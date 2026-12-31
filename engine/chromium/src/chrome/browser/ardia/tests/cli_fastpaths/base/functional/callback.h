@@ -40,7 +40,9 @@ class scoped_refptr {
  public:
   scoped_refptr() = default;
   scoped_refptr(T* p) : p_(p) {
-    if (p_) p_->AddRef();
+    if constexpr (kCounted) {
+      if (p_) p_->AddRef();
+    }
   }
   scoped_refptr(std::nullptr_t) : p_(nullptr) {}
   scoped_refptr(const scoped_refptr& other) : scoped_refptr(other.p_) {}
@@ -54,7 +56,9 @@ class scoped_refptr {
     return *this;
   }
   ~scoped_refptr() {
-    if (p_) p_->Release();
+    if constexpr (kCounted) {
+      if (p_) p_->Release();
+    }
   }
   void swap(scoped_refptr& other) noexcept { std::swap(p_, other.p_); }
   T* get() const { return p_; }
@@ -62,6 +66,10 @@ class scoped_refptr {
   T& operator*() const { return *p_; }
   explicit operator bool() const { return p_ != nullptr; }
  private:
+  static constexpr bool kCounted = requires(T* t) {
+    t->AddRef();
+    t->Release();
+  };
   T* p_ = nullptr;
 };
 
@@ -181,6 +189,7 @@ class ScopedClosureRunner {
     return *this;
   }
   ~ScopedClosureRunner() { RunAndReset(); }
+  explicit operator bool() const { return static_cast<bool>(closure_); }
   void RunAndReset() {
     if (closure_) std::move(closure_).Run();
   }
@@ -212,6 +221,11 @@ std::pair<OnceCallback<R(Args...)>, OnceCallback<R(Args...)>> SplitOnceCallback(
 struct DoNothing {
   operator OnceClosure() const { return OnceClosure([] {}); }
 };
+
+template <typename... Args>
+OnceClosure DoNothingWithBoundArgs(Args&&... args) {
+  return OnceClosure([held = std::make_tuple(std::forward<Args>(args)...)] {});
+}
 
 template <typename Sig>
 struct DoNothingAsImpl;

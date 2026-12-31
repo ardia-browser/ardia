@@ -1,16 +1,16 @@
 # Stats queries (ClickHouse)
 
-Run with `node scripts/telemetry-sql.mjs "<query>; <query>; …"` (read-only user from `~/.config/ardia/telemetry.env`).
+Run with `node scripts/dev/telemetry-sql.mjs "<query>; <query>; …"` (read-only user from `~/.config/ardia/telemetry.env`).
 Put every query you need in one call, separated by `;` (or pipe them on stdin): they run 4 at a time and print
 in order under `== n` headers. Each request costs about 0.35 s of network on top of the query, so one call with
 ten queries takes about as long as two calls with one each. Most queries take 0.1–0.2 s on the server; the
 slow ones are those without an `event` filter, which decode every row's `properties` map. Always filter on
 `event` (both tables sort by event, then date), and add a `timestamp >` filter when only recent events
 matter: that skips the September history entirely.
-`scripts/stats.mjs` already prints the whole report; these are for what it doesn't cover.
+`scripts/dev/stats.mjs` already prints the whole report; these are for what it doesn't cover.
 Everything is in `telemetry.events`: PostHog's event and property naming (`$pageview`, `$lib`…), one row per event, `properties`
 a `Map(String, String)` (booleans are `'true'`/`'false'`). `source` says who sent it: `ardia-site`,
-`ardia-app`, `ardia-feed` (update checks; `netnyahoo-site`, `-app` and `-feed` before the rename) or `posthog-cloud`
+`app`, `ardia-feed` (update checks; `netnyahoo-site`, `-app` and `-feed` before the rename) or `posthog-cloud`
 (history only: events from 2026-09-29 09:04 to 2026-09-30 14:31 UTC, before our own pipeline; nothing new
 arrives with it). Times are UTC.
 
@@ -21,9 +21,9 @@ Common filters. They are not SQL macros: paste the expression in place of the na
 SITE  = (source IN ('ardia-site', 'netnyahoo-site', 'posthog-cloud') AND properties['$lib'] IN ('web', 'ardia-web', 'netnyahoo-web')
          AND properties['$host'] IN ('ardia.dev', 'www.ardia.dev', 'netnyahoo.com', 'www.netnyahoo.com'))
 -- the Mac app's always-on anonymous daily count (one row per copy per UTC day, a fresh random distinct_id each time)
-DAILY = (event = 'daily_active' AND source = 'ardia-app' AND properties['$lib'] = 'ardia-daily' AND properties['$environment'] = 'production')
+DAILY = (event = 'daily_active' AND source = 'app' AND properties['$lib'] = 'ardia-daily' AND properties['$environment'] = 'production')
 -- the Mac app's opted-in telemetry
-APP   = (source IN ('ardia-app', 'netnyahoo-app', 'posthog-cloud') AND properties['$lib'] IN ('ardia-telemetry', 'netnyahoo-telemetry'))
+APP   = (source IN ('app', 'netnyahoo-app', 'posthog-cloud') AND properties['$lib'] IN ('telemetry', 'netnyahoo-telemetry'))
 -- the device the page acted on (Device.astro), with the user-agent rule for events from before 2026-10-29
 MAC   = if(properties['ardia_device'] = '', properties['$os'] = 'Mac OS X' AND properties['$device_type'] = 'Desktop', properties['ardia_device'] = 'mac')
 PHONE = if(properties['ardia_device'] = '', properties['$device_type'] IN ('Mobile', 'Tablet'), properties['ardia_device'] = 'phone')
@@ -116,6 +116,8 @@ FROM exposures GROUP BY variant;
 
 ## App and installs
 
+GPUI builds 0.2.50, 0.2.51 and their nightlies sent an empty channel. To include those nightlies in daily counts, count rows with `channel = 'nightly'` or a version ending in `-nightly.N`.
+
 ```sql
 -- Active users from the daily count. No ID: each copy sends one row per UTC day, flagged `first` (first ever),
 -- `weekly` (first in its ISO week) and `monthly` (first in its calendar month), so counting rows gives
@@ -138,7 +140,7 @@ SELECT properties['$app_version'] AS version, properties['channel'] AS channel, 
        properties['arch'] AS arch, count()
 FROM telemetry.events WHERE DAILY AND toDate(timestamp) = yesterday() GROUP BY version, channel, macos, arch ORDER BY 5 DESC;
 
--- First launches and checks per version (also: node scripts/update-checks.mjs)
+-- First launches and checks per version (also: node tools/checks/update-checks.mjs)
 SELECT properties['version'] AS v, countIf(properties['first'] = 'true') AS first_launches, count() AS checks
 FROM telemetry.events WHERE event = 'update_check' AND match(v, '^[0-9]+\\.[0-9]+\\.[0-9]+$')
 GROUP BY v ORDER BY v;
@@ -154,66 +156,50 @@ FROM telemetry.events WHERE APP AND timestamp > now() - INTERVAL 7 DAY GROUP BY 
 
 ## Errors
 
+Android reports historical process exits on return. Group by environment, reason and visibility before
+counting crashes. Older builds send every exit as `app_crashed`, including background low-memory kills
+(`reason=low_memory`, `foreground=no`). Native builds separate those as `app_background_evicted`. The timestamp
+is when the phone reported the exit. Only `ago` describes its age. Expo reports the Android API level in
+`$os_version` and native builds use the Android release string. These events contain no stack trace.
+
+```sql
+SELECT app_version, properties['$environment'] AS environment, properties['$os_version'] AS android_version,
+       properties['kind'] AS kind, properties['reason'] AS reason, properties['foreground'] AS foreground,
+       properties['ago'] AS age, count() AS reports, uniqExact(distinct_id) AS installs
+FROM telemetry.events
+WHERE source = 'ardia-phone' AND os = 'Android' AND event IN ('app_crashed', 'app_background_evicted')
+  AND timestamp >= now() - INTERVAL 6 HOUR
+GROUP BY ALL ORDER BY reports DESC;
+```
+
 ```sql
 -- New exceptions, site and app (last 24 h), grouped by type and message
 SELECT if(APP, 'app', 'site') AS where, properties['$exception_types'] AS type,
        substring(properties['$exception_values'], 1, 120) AS message,
-       if(properties['crashed_version'] != '', properties['crashed_version'], properties['$app_version']) AS app_version,
+       multiIf(properties['crashed_version'] != '', properties['crashed_version'], properties['source'] = 'native_crash', 'unknown', properties['$app_version']) AS app_version,
        count(), uniqExact(distinct_id), max(timestamp)
 FROM telemetry.events WHERE event = '$exception' AND (SITE OR APP) AND timestamp > now() - INTERVAL 24 HOUR
 GROUP BY where, type, message, app_version ORDER BY 5 DESC LIMIT 30;
 -- The stack is in properties['$exception_list'] (JSON). Plain warnings/errors (not events): telemetry.logs.
 ```
 
-A native crash is sent by the next launch, so `$app_version` names the build that reported it. `crashed_version` and `crashed_build` name the build that crashed, but only browser-process reports (`source = 'native_crash'`) carry them, and only when the crash report's version could be read. Helper reports (`source = 'helper_crash'`) never do, so the recipe falls back to `$app_version` for them, and after an update a helper crash is grouped under the reporting build.
+A native crash is sent by the next launch, so `$app_version` names the build that reported it. `crashed_version` names the build that crashed. On macOS builds from before #13967 that label can name a newer version, which an update had put in the app's place, and helper reports (`source = 'helper_crash'`) carry none, so the recipe falls back to `$app_version` for them. When the version matters there, trust the `Ardia` build ID in `crash_images` over the label. `crashed_build` is only on macOS browser reports. Linux and Windows reports, helpers included, always carry `crashed_version`: `unknown` when the crash came before the running version's first launch and the dump names no version. Never count `unknown`, or a `native_crash` with no version, against the build that sent it.
 
 ## Replays
 
-`node scripts/replay.mjs --list` lists recorded sessions (`telemetry.replay_sessions`); `node scripts/replay.mjs <session>`
+`node scripts/perf/replay.mjs --list` lists recorded sessions (`telemetry.replay_sessions`); `node scripts/perf/replay.mjs <session>`
 plays one locally. Find the session of an event with `session_id` on `telemetry.events`.
 
 ## AEO & Organic Search
 
-Run the full summary in one command with `node scripts/aeo-stats.mjs [days]` (default 30 days).
+Run `node scripts/dev/aeo-stats.mjs [days]` (default 30 days) for visitors, downloads and conversion by channel
+and landing page. The landing page report also breaks out search and AI traffic.
+
+For a custom query, start with the channel or landing page SQL in [aeo-stats.mjs](../../../scripts/dev/aeo-stats.mjs)
+so directory referrals and historical landing pages count the same way as in the summary. Replace `${SITE}` with the script's
+`SITE` filter and `${days}` with the number of days.
 
 ```sql
--- AI, search, and directory channels with download conversion (last 30 d; includes utm_source=chatgpt.com)
-SELECT
-  multiIf(
-    position(lower(properties['$current_url']), 'utm_source=chatgpt') > 0 OR lower(referring_domain) LIKE '%chatgpt%' OR lower(referring_domain) LIKE '%openai%', 'ChatGPT',
-    lower(referring_domain) LIKE '%perplexity%' OR position(lower(properties['$current_url']), 'utm_source=perplexity') > 0, 'Perplexity',
-    lower(referring_domain) LIKE '%claude%', 'Claude',
-    lower(referring_domain) LIKE '%gemini%', 'Gemini',
-    lower(referring_domain) LIKE '%google%', 'Google',
-    lower(referring_domain) LIKE '%duckduckgo%', 'DuckDuckGo',
-    lower(referring_domain) LIKE '%brave%', 'Brave Search',
-    lower(referring_domain) LIKE '%bing%', 'Bing',
-    lower(referring_domain) LIKE '%kagi%', 'Kagi',
-    lower(referring_domain) LIKE '%byearc%' OR lower(referring_domain) LIKE '%arclikes%' OR lower(referring_domain) LIKE '%alternativeto%' OR lower(referring_domain) LIKE '%opensourcealternatives%', 'Directories',
-    'Other'
-  ) AS channel,
-  uniqExactIf(distinct_id, event = '$pageview') AS visitors,
-  uniqExactIf(distinct_id, event = 'download_clicked') AS downloads,
-  round(100.0 * downloads / greatest(visitors, 1), 1) AS conv_pct
-FROM telemetry.events
-WHERE event IN ('$pageview', 'download_clicked') AND SITE AND timestamp > now() - INTERVAL 30 DAY
-GROUP BY channel
-ORDER BY visitors DESC;
-
--- Non-branded landing pages: search vs AI traffic and conversion (last 30 d)
-SELECT
-  pathname,
-  uniqExactIf(distinct_id, event = '$pageview') AS visitors,
-  uniqExactIf(distinct_id, event = '$pageview' AND (lower(referring_domain) LIKE '%google%' OR lower(referring_domain) LIKE '%duckduckgo%' OR lower(referring_domain) LIKE '%bing%' OR lower(referring_domain) LIKE '%brave%' OR lower(referring_domain) LIKE '%kagi%')) AS from_search,
-  uniqExactIf(distinct_id, event = '$pageview' AND (position(lower(properties['$current_url']), 'utm_source=chatgpt') > 0 OR lower(referring_domain) LIKE '%chatgpt%' OR lower(referring_domain) LIKE '%perplexity%' OR lower(referring_domain) LIKE '%claude%' OR lower(referring_domain) LIKE '%gemini%')) AS from_ai,
-  uniqExactIf(distinct_id, event = 'download_clicked') AS downloads,
-  round(100.0 * downloads / greatest(visitors, 1), 1) AS conv_pct
-FROM telemetry.events
-WHERE event IN ('$pageview', 'download_clicked') AND SITE AND timestamp > now() - INTERVAL 30 DAY
-  AND pathname IN ('/', '/arc/', '/cli/', '/benchmarks/', '/downloads/', '/vs/dia/', '/vs/helium/', '/guides/import-from-arc/', '/try/', '/press/')
-GROUP BY pathname
-ORDER BY visitors DESC;
-
 -- AI and search crawler hits (from nginx /_bot_crawl mirror, zero PII)
 SELECT properties['bot'] AS bot, pathname, count() AS hits
 FROM telemetry.events

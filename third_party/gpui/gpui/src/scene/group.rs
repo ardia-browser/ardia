@@ -1,11 +1,57 @@
 use std::{cell::RefCell, mem, rc::Rc};
 
+use super::glass_holes::{clip_hole, rect_covered_by_clipped_triangle, rect_fully_covered};
 use super::underlay::{GlassShape, fold_underlay};
 use super::{
-    Bounds, ContentMask, DrawOrder, HitboxId, LiquidGlassRegion, NativeViewId, PaintNativeView,
-    PaintOperation, Primitive, PrimitiveBatch, ScaledPixels, Scene, VisualEffectRegion,
+    Bounds, ContentMask, Corners, DrawOrder, HitboxId, LiquidGlassRegion, NativeViewId,
+    PaintNativeView, PaintOperation, Primitive, PrimitiveBatch, ScaledPixels, Scene,
+    VisualEffectRegion, point, size,
 };
-use crate::Rgba;
+use crate::{LiquidGlassStyle, Rgba};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(missing_docs)]
+pub struct GlassClip {
+    pub bounds: Bounds<ScaledPixels>,
+    pub corner_radii: Corners<ScaledPixels>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(missing_docs)]
+pub struct GlassHole {
+    pub alpha: f32,
+    pub bounds: Bounds<ScaledPixels>,
+    pub clip: Bounds<ScaledPixels>,
+    pub corner_radii: Corners<ScaledPixels>,
+    pub triangle: Option<[[f32; 2]; 3]>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(missing_docs)]
+pub struct ScrollBlur {
+    pub bounds: Bounds<ScaledPixels>,
+    pub top: ScaledPixels,
+    pub bottom: ScaledPixels,
+    pub radius: ScaledPixels,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[allow(missing_docs)]
+pub struct NativeGlassSurface {
+    pub id: u64,
+    pub bounds: Bounds<ScaledPixels>,
+    pub content_mask: Bounds<ScaledPixels>,
+    pub corner_radius: ScaledPixels,
+    pub style: LiquidGlassStyle,
+    pub tint: Option<Rgba>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct GroupStyle {
+    pub alpha: f32,
+    pub blur: Option<ScrollBlur>,
+    pub surface: Option<NativeGlassSurface>,
+}
 
 #[derive(Clone)]
 #[allow(missing_docs)]
@@ -15,6 +61,13 @@ pub struct PaintGroup {
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub alpha: f32,
+    pub scroll_blur: Option<ScrollBlur>,
+    pub surface: Option<NativeGlassSurface>,
+    pub(crate) upper_key: Option<u64>,
+    pub surface_glass: Rc<[LiquidGlassRegion]>,
+    pub(crate) rounded_clips: Rc<[GlassClip]>,
+    pub(super) surface_holes: Rc<[GlassHole]>,
+    pub(super) surface_occluded: bool,
     pub content: Rc<RefCell<Scene>>,
     pub(super) natives: Rc<[GroupNative]>,
     pub(super) holes: Rc<[(usize, Bounds<ScaledPixels>)]>,
@@ -60,7 +113,7 @@ pub enum SceneBatch {
 }
 
 pub(super) struct OpenGroup {
-    alpha: f32,
+    style: GroupStyle,
     pub(super) scene: Scene,
 }
 
@@ -117,10 +170,36 @@ impl GroupNative {
 #[allow(missing_docs)]
 impl Scene {
     pub fn push_group(&mut self, alpha: f32) {
-        self.paint_operations
-            .push(PaintOperation::StartGroup(alpha));
-        self.open_groups.push(OpenGroup {
+        self.push_styled_group(GroupStyle {
             alpha,
+            blur: None,
+            surface: None,
+        });
+    }
+
+    pub fn push_glass_surface(&mut self, surface: NativeGlassSurface, alpha: f32) {
+        self.push_styled_group(GroupStyle {
+            alpha,
+            blur: None,
+            surface: Some(surface),
+        });
+    }
+
+    #[allow(missing_docs)]
+    pub fn push_scroll_blur(&mut self, blur: ScrollBlur) {
+        self.push_styled_group(GroupStyle {
+            alpha: 1.,
+            blur: Some(blur),
+            surface: None,
+        });
+    }
+
+    pub(crate) fn push_styled_group(&mut self, style: GroupStyle) {
+        self.glass_surface_paints += usize::from(style.surface.is_some());
+        self.paint_operations
+            .push(PaintOperation::StartGroup(style));
+        self.open_groups.push(OpenGroup {
+            style,
             scene: Scene::default(),
         });
     }
@@ -128,11 +207,25 @@ impl Scene {
     #[cold]
     #[inline(never)]
     pub fn pop_group(&mut self) {
-        let Some(OpenGroup { alpha, mut scene }) = self.open_groups.pop() else {
+        let Some(OpenGroup {
+            style:
+                GroupStyle {
+                    alpha,
+                    blur,
+                    surface,
+                },
+            mut scene,
+        }) = self.open_groups.pop()
+        else {
             return;
         };
         self.paint_operations.push(PaintOperation::EndGroup);
-        let backings = if self.open_groups.is_empty() && alpha > 0. {
+        let surface_glass: Rc<[LiquidGlassRegion]> = if surface.is_some() {
+            mem::take(&mut scene.liquid_glass_regions).into()
+        } else {
+            Rc::from([])
+        };
+        let backings = if surface.is_none() && self.open_groups.is_empty() && alpha > 0. {
             scene
                 .liquid_glass_regions
                 .iter()
@@ -159,13 +252,31 @@ impl Scene {
         scene.adopted_native_views.clear();
         super::sort_small_by_order(&mut natives, GroupNative::order);
         scene.finish();
+        let lifted = scene
+            .groups
+            .extract_if(.., |group| {
+                group.surface.is_some() || group.upper_key.is_some()
+            })
+            .collect::<Vec<_>>();
+        let insert_lifted = |parent: &mut Scene| {
+            for mut group in lifted {
+                group.alpha *= alpha;
+                group.upper_key = None;
+                parent.try_insert_primitive(Primitive::Group(group));
+            }
+        };
         let bounds = natives
             .iter()
             .map(GroupNative::visible_bounds)
             .chain(scene.painted_bounds())
             .filter(|bounds| !bounds.is_empty())
             .reduce(|joined, bounds| joined.join(&bounds));
+        let bounds = match surface {
+            Some(surface) if !surface.bounds.is_empty() => Some(surface.bounds),
+            _ => bounds,
+        };
         let Some(bounds) = bounds else {
+            insert_lifted(self);
             return;
         };
         let natives = natives
@@ -193,17 +304,50 @@ impl Scene {
                     .map(move |hole| (index, hole))
             })
             .collect::<Vec<_>>();
+        let content_mask = match surface {
+            Some(surface) => ContentMask {
+                bounds: surface.content_mask,
+            },
+            None => ContentMask { bounds },
+        };
         self.try_insert_primitive(Primitive::Group(PaintGroup {
             order: 0,
             operation: self.paint_operations.len(),
             bounds,
-            content_mask: ContentMask { bounds },
+            content_mask,
             alpha,
+            scroll_blur: blur,
+            surface,
+            upper_key: None,
+            surface_glass,
+            rounded_clips: Rc::from([]),
+            surface_holes: Rc::from([]),
+            surface_occluded: false,
             content: Rc::new(RefCell::new(scene)),
             natives: natives.into(),
             holes: holes.into(),
             backings: backings.into(),
         }));
+        insert_lifted(self);
+    }
+
+    pub(crate) fn allows_glass_surface(&self) -> bool {
+        self.open_groups
+            .iter()
+            .all(|open| open.style.surface.is_none() && open.style.blur.is_none())
+    }
+
+    pub(crate) fn glass_surface_count(&self) -> usize {
+        self.glass_surface_paints
+    }
+
+    pub fn holds_groups(&self) -> bool {
+        !self.groups.is_empty()
+            || self.layers.frames.iter().any(|frame| {
+                frame.content.operations().any(|operation| {
+                    matches!(operation, PaintOperation::Primitive(Primitive::Group(_)))
+                })
+            })
     }
 
     pub fn is_painting_group(&self) -> bool {
@@ -307,7 +451,7 @@ impl Scene {
         fallback: Option<&Vec<Primitive>>,
     ) -> Option<Vec<Primitive>> {
         let fallback = fallback?;
-        let fading = self.open_groups.iter().any(|open| open.alpha < 1.);
+        let fading = self.open_groups.iter().any(|open| open.style.alpha < 1.);
         (fading
             && self
                 .open_groups
@@ -685,16 +829,19 @@ impl Scene {
             }
         }
         flat.finish();
+        flat.copy_platform_state_from(self);
         flat
     }
 
     pub(super) fn group_natives_of(primitive: &Primitive) -> Option<LiftedNatives> {
         match primitive {
-            Primitive::Group(group) if !group.natives.is_empty() => Some((
-                group.natives.clone(),
-                group.holes.clone(),
-                group.backings.clone(),
-            )),
+            Primitive::Group(group) if group.surface.is_some() || !group.natives.is_empty() => {
+                Some((
+                    group.natives.clone(),
+                    group.holes.clone(),
+                    group.backings.clone(),
+                ))
+            }
             _ => None,
         }
     }
@@ -786,6 +933,10 @@ pub struct CompositedGroup {
     pub bounds: Bounds<ScaledPixels>,
     pub alpha: f32,
     pub effects: Vec<u64>,
+    pub glass: Option<NativeGlassSurface>,
+    pub glass_children: Vec<LiquidGlassRegion>,
+    pub rounded_clips: Vec<GlassClip>,
+    pub holes: Vec<GlassHole>,
 }
 
 #[allow(missing_docs)]
@@ -801,41 +952,344 @@ impl CompositedGroup {
 
 #[allow(missing_docs)]
 impl Scene {
-    #[doc(hidden)]
-    pub fn has_composited_groups(&self) -> bool {
-        self.composited_candidates().next().is_some()
+    fn push_glass_piece(
+        &mut self,
+        mut primitive: Primitive,
+        at: DrawOrder,
+        bounds: Bounds<ScaledPixels>,
+        animation: Option<super::SpriteAnimation>,
+    ) {
+        primitive.content_mask_mut().bounds = bounds;
+        if let Primitive::Group(group) = &mut primitive {
+            group.bounds = bounds;
+        }
+        if let Primitive::MonochromeSprite(sprite) = &mut primitive
+            && let Some(mut animation) = animation
+        {
+            animation.sprite_index = self.monochrome_sprites.len();
+            sprite.animation = super::SpriteAnimationId(self.animations.len() as u32);
+            self.animations.push(animation);
+        }
+        self.push_primitive(primitive, at);
     }
 
-    pub fn composited_groups(&self) -> Vec<CompositedGroup> {
-        self.composited_candidates()
-            .map(|(index, key, bounds)| CompositedGroup {
-                index,
-                key,
-                bounds,
-                alpha: self.groups[index].alpha,
-                effects: vec![key],
+    fn lift_primitive(
+        &mut self,
+        upper: &mut Scene,
+        primitive: Primitive,
+        at: DrawOrder,
+        glass: Bounds<ScaledPixels>,
+    ) -> Option<Bounds<ScaledPixels>> {
+        if matches!(&primitive, Primitive::Group(group) if group.surface.is_some() || group.upper_key.is_some())
+        {
+            self.push_primitive(primitive, at);
+            return None;
+        }
+        let animation = match &primitive {
+            Primitive::MonochromeSprite(sprite) => self.animation_for(sprite.animation),
+            _ => None,
+        };
+        let visible = if animation.is_some() {
+            primitive.content_mask().bounds
+        } else {
+            primitive.clipped_bounds()
+        };
+        let overlap = visible.intersect(&glass);
+        if overlap.is_empty() {
+            self.push_primitive(primitive, at);
+            return None;
+        }
+        if visible != overlap {
+            for outside in super::underlay::outside(visible, glass) {
+                self.push_glass_piece(primitive.clone(), at, outside, animation);
+            }
+        }
+        if let Primitive::PolychromeSprite(sprite) = &primitive
+            && sprite.tile.texture_id.index >= 0xF100_0000
+        {
+            let key = crate::LayerKey(0x0100_0000 + (sprite.tile.texture_id.index - 0xF100_0000));
+            if !upper.layers.frames.iter().any(|frame| frame.key == key)
+                && let Some(frame) = self.layers.frames.iter().find(|frame| frame.key == key)
+            {
+                upper.layers.frames.push(frame.clone());
+            }
+        }
+        upper.push_glass_piece(primitive, at, overlap, animation);
+        Some(overlap)
+    }
+
+    fn surface_occluders(
+        &self,
+        order: DrawOrder,
+        bounds: Bounds<ScaledPixels>,
+    ) -> (Vec<GlassHole>, bool) {
+        let to_rect = |b: Bounds<ScaledPixels>| [b.left().0, b.top().0, b.right().0, b.bottom().0];
+        let from_rect = |r: [f32; 4]| Bounds {
+            origin: point(ScaledPixels(r[0]), ScaledPixels(r[1])),
+            size: size(ScaledPixels(r[2] - r[0]), ScaledPixels(r[3] - r[1])),
+        };
+        let surface_rect = to_rect(bounds);
+        let mut opaque = Vec::new();
+        let mut holes = Vec::new();
+        let mut occluded_by_triangle = false;
+        let mut add = |mut hole: GlassHole| {
+            if hole.alpha <= 0. || !hole.clip.intersects(&bounds) {
+                return;
+            }
+            hole.alpha = hole.alpha.min(1.);
+            if let Some(tri) = hole.triangle {
+                if hole.alpha >= 1. {
+                    let points = tri.map(|[ux, uy]| {
+                        [
+                            hole.bounds.origin.x.0 + hole.bounds.size.width.0 * ux,
+                            hole.bounds.origin.y.0 + hole.bounds.size.height.0 * uy,
+                        ]
+                    });
+                    occluded_by_triangle |=
+                        rect_covered_by_clipped_triangle(surface_rect, to_rect(hole.clip), points);
+                }
+                hole.corner_radii = Corners::default();
+            } else {
+                let c = hole.corner_radii;
+                let Some(rect) = clip_hole(
+                    to_rect(hole.bounds),
+                    to_rect(hole.clip),
+                    [
+                        c.top_left.0,
+                        c.top_right.0,
+                        c.bottom_right.0,
+                        c.bottom_left.0,
+                    ],
+                ) else {
+                    return;
+                };
+                if hole.alpha >= 1. {
+                    opaque.push(rect);
+                }
+                hole.bounds = from_rect(rect.bounds);
+                hole.clip = from_rect(rect.clip);
+                hole.corner_radii = Corners {
+                    top_left: ScaledPixels(rect.radii[0]),
+                    top_right: ScaledPixels(rect.radii[1]),
+                    bottom_right: ScaledPixels(rect.radii[2]),
+                    bottom_left: ScaledPixels(rect.radii[3]),
+                };
+            }
+            holes.push(hole);
+        };
+        for region in &self.liquid_glass_regions {
+            if region.order > order {
+                add(GlassHole {
+                    alpha: region.alpha,
+                    bounds: region.bounds,
+                    clip: region.visible_bounds(),
+                    corner_radii: Corners::all(region.corner_radius),
+                    triangle: region.triangle,
+                });
+            }
+        }
+        for region in &self.visual_effect_regions {
+            if region.order > order {
+                add(GlassHole {
+                    alpha: region.alpha,
+                    bounds: region.bounds,
+                    clip: region.visible_bounds(),
+                    corner_radii: region.corner_radii,
+                    triangle: region.triangle,
+                });
+            }
+        }
+        for view in self.attached_native_views() {
+            if view.order > order {
+                let clip = view.bounds.intersect(&view.content_mask.bounds);
+                add(GlassHole {
+                    alpha: view.opacity,
+                    bounds: if view.round_visible_clip {
+                        clip
+                    } else {
+                        view.bounds
+                    },
+                    clip,
+                    corner_radii: view.hole_corner_radii,
+                    triangle: None,
+                });
+            }
+        }
+        let occluded = occluded_by_triangle || rect_fully_covered(surface_rect, &opaque);
+        (holes, occluded)
+    }
+
+    pub(super) fn lift_paint_over_glass(&mut self) {
+        let mut occlusions = Vec::new();
+        for (index, group) in self.groups.iter().enumerate() {
+            let Some(_) = group.surface else {
+                continue;
+            };
+            let bounds = group.bounds.intersect(&group.content_mask.bounds);
+            if group.alpha <= 0. || bounds.is_empty() {
+                continue;
+            }
+            let (holes, occluded) = self.surface_occluders(group.order, bounds);
+            occlusions.push((index, holes, occluded));
+        }
+        for (index, holes, occluded) in occlusions {
+            self.groups[index].surface_holes = holes.into();
+            self.groups[index].surface_occluded = occluded;
+        }
+        let surfaces = self
+            .groups
+            .iter()
+            .filter_map(|group| {
+                let surface = group.surface?;
+                let bounds = group.bounds.intersect(&group.content_mask.bounds);
+                (group.alpha > 0. && !group.surface_occluded && !bounds.is_empty()).then_some((
+                    group.order,
+                    surface.id,
+                    bounds,
+                ))
             })
+            .collect::<Vec<_>>();
+        for (order, id, glass) in surfaces.into_iter().rev() {
+            let mut upper = Scene::default();
+            let mut bounds: Option<Bounds<ScaledPixels>> = None;
+            macro_rules! lift {
+                ($field:ident, $kind:ident) => {
+                    let start = self.$field.partition_point(|item| item.order <= order);
+                    for item in self.$field.split_off(start) {
+                        let at = item.order;
+                        if let Some(visible) =
+                            self.lift_primitive(&mut upper, Primitive::$kind(item), at, glass)
+                        {
+                            bounds = Some(bounds.map_or(visible, |prior| prior.join(&visible)));
+                        }
+                    }
+                };
+            }
+            lift!(shadows, Shadow);
+            lift!(quads, Quad);
+            lift!(paths, Path);
+            lift!(underlines, Underline);
+            lift!(monochrome_sprites, MonochromeSprite);
+            lift!(subpixel_sprites, SubpixelSprite);
+            lift!(polychrome_sprites, PolychromeSprite);
+            lift!(surfaces, Surface);
+            lift!(groups, Group);
+            let Some(bounds) = bounds else { continue };
+            let mut key = !id;
+            while self.groups.iter().any(|group| {
+                group.surface.is_some_and(|surface| surface.id == key)
+                    || group.upper_key == Some(key)
+            }) || self
+                .visual_effect_regions
+                .iter()
+                .any(|region| region.id == key)
+            {
+                key = key.wrapping_add(1);
+            }
+            let index = self
+                .groups
+                .iter()
+                .rposition(|group| group.surface.is_some_and(|surface| surface.id == id))
+                .unwrap();
+            let upper_clips = if upper.shadows.is_empty()
+                && upper.quads.is_empty()
+                && upper.paths.is_empty()
+                && upper.underlines.is_empty()
+                && upper.monochrome_sprites.is_empty()
+                && upper.subpixel_sprites.is_empty()
+                && upper.polychrome_sprites.is_empty()
+                && upper.surfaces.is_empty()
+                && !upper.groups.is_empty()
+                && !upper.groups[0].rounded_clips.is_empty()
+                && upper
+                    .groups
+                    .iter()
+                    .all(|g| g.rounded_clips == upper.groups[0].rounded_clips)
+            {
+                upper.groups[0].rounded_clips.clone()
+            } else {
+                Rc::from([])
+            };
+            self.groups.insert(
+                index + 1,
+                PaintGroup {
+                    operation: self.groups[index].operation,
+                    order,
+                    bounds,
+                    content_mask: ContentMask { bounds },
+                    alpha: 1.,
+                    scroll_blur: None,
+                    surface: None,
+                    upper_key: Some(key),
+                    surface_glass: Rc::from([]),
+                    rounded_clips: upper_clips,
+                    surface_holes: Rc::from([]),
+                    surface_occluded: false,
+                    content: Rc::new(RefCell::new(upper)),
+                    natives: Rc::from([]),
+                    holes: Rc::from([]),
+                    backings: Rc::from([]),
+                },
+            );
+        }
+    }
+
+    pub fn has_composited_groups(&self) -> bool {
+        !self.composited_groups().is_empty()
+    }
+    pub fn composited_groups(&self) -> Vec<CompositedGroup> {
+        if self.groups.is_empty() {
+            return Vec::new();
+        }
+        let candidates = self
+            .groups
+            .iter()
+            .enumerate()
+            .filter_map(|(index, group)| self.composited_group(index, group))
+            .collect::<Vec<_>>();
+        candidates
+            .iter()
+            .filter(|group| {
+                candidates
+                    .iter()
+                    .filter(|other| other.key == group.key)
+                    .count()
+                    == 1
+            })
+            .cloned()
             .collect()
     }
 
-    fn composited_candidates(&self) -> impl Iterator<Item = (usize, u64, Bounds<ScaledPixels>)> {
-        let mut candidates = smallvec::SmallVec::<[_; 4]>::new();
-        for (index, group) in self.groups.iter().enumerate() {
-            if let Some((key, bounds)) = self.composited_candidate(group) {
-                candidates.push((index, key, bounds));
-            }
+    fn composited_group(&self, index: usize, group: &PaintGroup) -> Option<CompositedGroup> {
+        if let Some(key) = group.upper_key {
+            return Some(CompositedGroup {
+                index,
+                key,
+                bounds: group.bounds,
+                alpha: 1.,
+                effects: Vec::new(),
+                glass: None,
+                glass_children: Vec::new(),
+                rounded_clips: group.rounded_clips.to_vec(),
+                holes: Vec::new(),
+            });
         }
-        if candidates.len() > 1 {
-            let mut keys = collections::FxHashMap::default();
-            for (_, key, _) in &candidates {
-                *keys.entry(*key).or_insert(0usize) += 1;
-            }
-            candidates.retain(|(_, key, _)| keys[key] == 1);
+        if let Some(surface) = group.surface {
+            let bounds = group.bounds.intersect(&group.content_mask.bounds);
+            return (!group.surface_occluded && !bounds.is_empty() && group.alpha > 0.).then(
+                || CompositedGroup {
+                    index,
+                    key: surface.id,
+                    bounds,
+                    alpha: group.alpha.min(1.),
+                    effects: Vec::new(),
+                    glass: Some(surface),
+                    glass_children: group.surface_glass.to_vec(),
+                    rounded_clips: group.rounded_clips.to_vec(),
+                    holes: group.surface_holes.to_vec(),
+                },
+            );
         }
-        candidates.into_iter()
-    }
-
-    fn composited_candidate(&self, group: &PaintGroup) -> Option<(u64, Bounds<ScaledPixels>)> {
         if !(group.alpha > 0. && group.alpha < 1.) {
             return None;
         }
@@ -866,7 +1320,17 @@ impl Scene {
         if shared_id || bounds.is_empty() || self.paints_over(group, bounds) {
             return None;
         }
-        Some((region.id, bounds))
+        Some(CompositedGroup {
+            index,
+            key: region.id,
+            bounds,
+            alpha: group.alpha,
+            effects: vec![region.id],
+            glass: None,
+            glass_children: Vec::new(),
+            rounded_clips: Vec::new(),
+            holes: Vec::new(),
+        })
     }
 
     fn paints_over(&self, group: &PaintGroup, bounds: Bounds<ScaledPixels>) -> bool {
@@ -913,7 +1377,9 @@ fn fills_opaquely(background: &crate::Background) -> bool {
         crate::BackgroundTag::LinearGradient => {
             background.colors.iter().all(|stop| stop.color.a >= 1.)
         }
-        crate::BackgroundTag::PatternSlash | crate::BackgroundTag::Checkerboard => false,
+        crate::BackgroundTag::PatternSlash
+        | crate::BackgroundTag::Checkerboard
+        | crate::BackgroundTag::FrameBlur => false,
     }
 }
 
@@ -1105,6 +1571,7 @@ mod tests {
             order: 0,
             bounds: square(x, 10.),
             content_mask: square(x, 10.),
+            continuous: false,
             corner_radii: crate::Corners::default(),
             material: crate::VisualEffectMaterial::Sidebar,
             blending: crate::VisualEffectBlending::BehindWindow,
@@ -2715,6 +3182,55 @@ mod tests {
         assert_eq!(painted(cx, 0.5, false), (0, vec![0.5, 0.5]));
     }
 
+    struct ScrollEdges;
+
+    impl Render for ScrollEdges {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            crate::canvas(
+                |_, _, _| (),
+                |bounds, _, window, _| {
+                    window.with_scroll_blur(bounds, px(16.), px(0.), px(4.), |window| {
+                        window.paint_quad(crate::fill(bounds, crate::red()));
+                    });
+                },
+            )
+            .size(px(60.))
+        }
+    }
+
+    #[crate::test]
+    fn a_window_without_groups_blurs_the_scrolled_edge_after_its_content(cx: &mut TestAppContext) {
+        for composites in [true, false] {
+            let window = cx.add_window(|_, _| ScrollEdges);
+            cx.test_window(window.into())
+                .set_composites_opacity_groups(composites);
+            window.update(cx, |_, window, _| window.refresh()).unwrap();
+            cx.run_until_parked();
+            window
+                .update(cx, |_, window, _| {
+                    let scale = window.scale_factor();
+                    let scene = &window.rendered_frame.scene;
+                    let blurs = scene
+                        .quads
+                        .iter()
+                        .map(|quad| quad.background.frame_blur_radius())
+                        .collect::<Vec<_>>();
+                    if composites {
+                        assert_eq!((scene.groups.len(), blurs), (1, vec![]));
+                        return;
+                    }
+                    assert_eq!(
+                        (scene.groups.len(), blurs),
+                        (0, vec![None, Some(4. * scale)])
+                    );
+                    let reach = crate::Background::frame_blur_reach(4. * scale);
+                    assert_eq!(scene.quads[1].bounds.size.height.0, 16. * scale + reach);
+                    assert!(scene.quads[0].order <= scene.quads[1].order);
+                })
+                .unwrap();
+        }
+    }
+
     fn faded_material(scene: &mut Scene, alpha: f32, material: VisualEffectRegion) {
         scene.insert_primitive(opaque(0., 40.));
         scene.push_group(alpha);
@@ -2864,5 +3380,529 @@ mod tests {
         faded_material(&mut scene, 0.3, effect(0.));
         scene.finish();
         assert!(scene.composited_groups().is_empty());
+    }
+
+    struct FadingGlass(bool);
+
+    impl Render for FadingGlass {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let button = || {
+                div()
+                    .size(px(12.))
+                    .opacity(if self.0 { 0.5 } else { 1. })
+                    .glass_surface(crate::GlassSurfaceStyle::default())
+            };
+            div().size_full().opacity_group().opacity(0.5).child(
+                div()
+                    .size_full()
+                    .opacity_group()
+                    .opacity(if self.0 { 0.25 } else { 1. })
+                    .child(button())
+                    .child(button()),
+            )
+        }
+    }
+
+    #[crate::test]
+    fn sibling_glass_surfaces_fade_with_each_enclosing_opacity_group(cx: &mut TestAppContext) {
+        for (nested, expected) in [(false, 0.5), (true, 0.0625)] {
+            let window = cx.add_window(|_, _| FadingGlass(nested));
+            let platform = cx.test_window(window.into());
+            platform.set_composites_opacity_groups(true);
+            platform.set_composites_liquid_glass(true);
+            window
+                .update(cx, |_, window, _| {
+                    window
+                        .set_background_appearance(crate::WindowBackgroundAppearance::LiquidGlass);
+                    window.refresh();
+                })
+                .unwrap();
+            cx.run_until_parked();
+            window
+                .update(cx, |_, window, _| {
+                    let layers = window.rendered_frame.scene.composited_groups();
+                    assert_eq!(layers.len(), 2);
+                    assert!(
+                        layers
+                            .iter()
+                            .all(|layer| layer.glass.is_some() && layer.alpha == expected)
+                    );
+                })
+                .unwrap();
+        }
+    }
+
+    #[test]
+    fn a_fading_surface_keeps_earlier_paint_below_and_later_paint_above() {
+        let mut scene = Scene::default();
+        scene.push_group(0.5);
+        scene.insert_primitive(opaque(0., 40.));
+        scene.push_group(0.25);
+        scene.insert_primitive(opaque(1., 30.));
+        scene.push_glass_surface(
+            NativeGlassSurface {
+                id: 7,
+                bounds: square(0., 40.),
+                content_mask: square(0., 40.),
+                corner_radius: ScaledPixels(4.),
+                style: LiquidGlassStyle::Regular,
+                tint: None,
+            },
+            0.5,
+        );
+        scene.pop_group();
+        scene.insert_primitive(opaque(2., 10.));
+        scene.pop_group();
+        scene.insert_primitive(opaque(3., 10.));
+        scene.pop_group();
+        scene.insert_primitive(opaque(4., 10.));
+        scene.finish();
+        let layers = scene.composited_groups();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].alpha, 0.0625);
+        let base = scene.groups[0].content.borrow();
+        assert_eq!(scene.groups[0].alpha, 0.5);
+        assert_eq!(base.quads[0].bounds, square(0., 40.));
+        assert_eq!(base.groups[0].alpha, 0.25);
+        assert_eq!(
+            base.groups[0].content.borrow().quads[0].bounds,
+            square(1., 30.)
+        );
+        let upper = scene.groups[layers[1].index].content.borrow();
+        assert_eq!(upper.quads[0].bounds, square(4., 10.));
+        assert_eq!(upper.groups[0].alpha, 0.5);
+        let outer = upper.groups[0].content.borrow();
+        assert_eq!(outer.quads[0].bounds, square(3., 10.));
+        assert_eq!(outer.groups[0].alpha, 0.25);
+        assert_eq!(
+            outer.groups[0].content.borrow().quads[0].bounds,
+            square(2., 10.)
+        );
+    }
+
+    #[test]
+    fn a_glass_surface_lifts_its_content_into_its_own_glass_layer_at_its_bounds() {
+        let surface = NativeGlassSurface {
+            id: 11,
+            bounds: square(0., 60.),
+            content_mask: square(0., 60.),
+            corner_radius: ScaledPixels(12.),
+            style: LiquidGlassStyle::Regular,
+            tint: None,
+        };
+        let tile = LiquidGlassRegion {
+            alpha: 0.4,
+            ..glass(20.)
+        };
+        let mut scene = Scene::default();
+        scene.insert_primitive(opaque(0., 80.));
+        scene.push_glass_surface(surface, 0.5);
+        scene.insert_liquid_glass(tile.clone());
+        scene.insert_primitive(opaque(10., 5.));
+        scene.pop_group();
+        scene.finish();
+        let lifted = scene.composited_groups();
+        assert_eq!(lifted.len(), 1);
+        assert_eq!(
+            (lifted[0].key, lifted[0].bounds, lifted[0].alpha),
+            (11, square(0., 60.), 0.5),
+            "the surface fades as one native layer at its own bounds"
+        );
+        assert_eq!(lifted[0].glass, Some(surface));
+        assert_eq!(
+            lifted[0]
+                .glass_children
+                .iter()
+                .map(|child| (child.id, child.bounds, child.alpha))
+                .collect::<Vec<_>>(),
+            vec![(tile.id, tile.bounds, 0.4)],
+            "glass painted on the surface rides on it, unfaded, since the surface fades it"
+        );
+        assert_eq!(
+            scene.quads.len(),
+            1,
+            "the surface's content stays out of L0"
+        );
+        assert!(scene.liquid_glass_regions.is_empty());
+        assert!(
+            scene.native_views.is_empty(),
+            "no glass sits under the Metal layer"
+        );
+    }
+
+    #[test]
+    fn glass_lifts_only_later_overlapping_paint_even_in_a_shared_layer() {
+        let mut scene = Scene::default();
+        scene.push_layer(square(0., 100.));
+        scene.insert_primitive(opaque(10., 20.));
+        scene.push_glass_surface(
+            NativeGlassSurface {
+                id: 7,
+                bounds: square(10., 50.),
+                content_mask: square(10., 50.),
+                corner_radius: ScaledPixels(4.),
+                style: LiquidGlassStyle::Regular,
+                tint: None,
+            },
+            1.,
+        );
+        scene.pop_group();
+        scene.insert_primitive(opaque(20., 5.));
+        scene.insert_primitive(opaque(55., 10.));
+        scene.insert_primitive(opaque(80., 10.));
+        scene.pop_layer();
+        scene.finish();
+        let layers = scene.composited_groups();
+        assert_eq!(layers.len(), 2);
+        assert_eq!(layers[0].glass.unwrap().id, 7);
+        assert!(layers[1].glass.is_none());
+        assert_eq!(layers[1].bounds, square(20., 40.));
+        let upper = scene.groups[layers[1].index].content.borrow();
+        assert_eq!(upper.quads[1].content_mask.bounds, square(55., 5.));
+        assert_eq!(scene.quads[1].content_mask.bounds, square(60., 5.));
+        assert_eq!(
+            upper
+                .quads
+                .iter()
+                .map(|quad| quad.bounds)
+                .collect::<Vec<_>>(),
+            [square(20., 5.), square(55., 10.)]
+        );
+        assert_eq!(
+            scene
+                .quads
+                .iter()
+                .map(|quad| quad.bounds)
+                .collect::<Vec<_>>(),
+            [square(10., 20.), square(55., 10.), square(80., 10.)]
+        );
+    }
+
+    #[test]
+    fn a_large_overlay_is_split_across_stacked_glass_in_draw_order() {
+        let mut scene = Scene::default();
+        for (id, x) in [(1, 10.), (2, 30.)] {
+            scene.push_glass_surface(
+                NativeGlassSurface {
+                    id,
+                    bounds: square(x, 40.),
+                    content_mask: square(x, 40.),
+                    corner_radius: ScaledPixels(4.),
+                    style: LiquidGlassStyle::Regular,
+                    tint: None,
+                },
+                1.,
+            );
+            scene.pop_group();
+        }
+        scene.push_group(0.5);
+        scene.insert_primitive(opaque(0., 500.));
+        scene.pop_group();
+        scene.finish();
+        let layers = scene.composited_groups();
+        assert_eq!(layers.len(), 4);
+        assert_eq!(layers[0].glass.unwrap().id, 1);
+        assert_eq!(layers[1].bounds, square(10., 20.));
+        assert_eq!(layers[2].glass.unwrap().id, 2);
+        assert_eq!(layers[3].bounds, square(30., 40.));
+        for layer in [&layers[1], &layers[3]] {
+            let upper = scene.groups[layer.index].content.borrow();
+            assert_eq!(upper.groups[0].bounds, layer.bounds);
+            assert_eq!(upper.groups[0].alpha, 0.5);
+        }
+    }
+
+    #[test]
+    fn glass_surface_clips_to_its_content_mask() {
+        let mut scene = Scene::default();
+        scene.push_glass_surface(
+            NativeGlassSurface {
+                id: 19,
+                bounds: square(10., 80.),
+                content_mask: square(30., 40.),
+                corner_radius: ScaledPixels(12.),
+                style: LiquidGlassStyle::Regular,
+                tint: None,
+            },
+            1.,
+        );
+        scene.pop_group();
+        scene.finish();
+        let layers = scene.composited_groups();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].bounds, square(30., 40.));
+    }
+
+    #[test]
+    fn fading_glass_occluders_keep_the_surface_until_the_overlay_is_opaque() {
+        for kind in ["glass", "triangle", "effect", "view"] {
+            for alpha in [0., 0.01, 0.5, 0.99, 1.] {
+                let mut scene = Scene::default();
+                scene.push_glass_surface(
+                    NativeGlassSurface {
+                        id: 41,
+                        bounds: square(0., 10.),
+                        content_mask: square(0., 10.),
+                        corner_radius: ScaledPixels(0.),
+                        style: LiquidGlassStyle::Regular,
+                        tint: None,
+                    },
+                    1.,
+                );
+                scene.insert_primitive(opaque(0., 10.));
+                scene.pop_group();
+                scene.push_group(alpha);
+                match kind {
+                    "glass" => scene.insert_liquid_glass(glass(0.)),
+                    "triangle" => scene.insert_liquid_glass(LiquidGlassRegion {
+                        triangle: Some([[0., 0.], [1., 0.], [0.5, 1.]]),
+                        ..glass_in(-20., -10., 50., 50.)
+                    }),
+                    "effect" => scene.insert_visual_effect(effect(0.)),
+                    _ => scene.insert_primitive(PaintNativeView::new(
+                        NativeViewId::for_test(7),
+                        HitboxId::placeholder(),
+                        square(0., 10.),
+                        ContentMask {
+                            bounds: square(0., 10.),
+                        },
+                        crate::Hsla::default(),
+                    )),
+                }
+                scene.insert_primitive(opaque(2., 4.));
+                scene.pop_group();
+                scene.finish();
+                let layers = scene.composited_groups();
+                let lower = layers.iter().find(|layer| layer.key == 41);
+                assert_eq!(lower.is_some(), alpha < 1., "{kind}, alpha={alpha}");
+                if alpha > 0. && alpha < 1. {
+                    assert_eq!(layers[0].key, 41);
+                    assert_eq!(layers[0].holes.len(), 1);
+                    assert_eq!(layers[0].holes[0].alpha, alpha);
+                    assert_eq!(layers[1].key, !41u64);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn native_glass_surface_covered_by_higher_order_native_overlays_is_occluded() {
+        for kind in ["liquid_glass", "visual_effect", "native_view"] {
+            let mut scene = Scene::default();
+            scene.push_glass_surface(
+                NativeGlassSurface {
+                    id: 41,
+                    bounds: square(40., 40.),
+                    content_mask: square(40., 40.),
+                    corner_radius: ScaledPixels(8.),
+                    style: LiquidGlassStyle::Regular,
+                    tint: None,
+                },
+                1.,
+            );
+            scene.insert_primitive(opaque(40., 40.));
+            scene.pop_group();
+            let cover = square(20., 80.);
+            match kind {
+                "liquid_glass" => scene.insert_liquid_glass(LiquidGlassRegion {
+                    id: 99,
+                    order: 0,
+                    bounds: cover,
+                    content_mask: cover,
+                    corner_radius: ScaledPixels(8.),
+                    tint: None,
+                    style: LiquidGlassStyle::Regular,
+                    group_id: None,
+                    alpha: 1.,
+                    triangle: None,
+                }),
+                "visual_effect" => scene.insert_visual_effect(VisualEffectRegion {
+                    id: 99,
+                    order: 0,
+                    bounds: cover,
+                    content_mask: cover,
+                    corner_radii: Corners::all(ScaledPixels(8.)),
+                    continuous: true,
+                    material: crate::VisualEffectMaterial::Popover,
+                    blending: crate::VisualEffectBlending::WithinWindow,
+                    state: crate::VisualEffectState::Active,
+                    emphasized: false,
+                    appearance: crate::BackdropAppearance::Dark,
+                    layers: None,
+                    alpha: 1.,
+                    triangle: None,
+                }),
+                _ => scene.insert_primitive(PaintNativeView::new(
+                    NativeViewId::for_test(7),
+                    HitboxId::placeholder(),
+                    cover,
+                    ContentMask { bounds: cover },
+                    crate::Hsla::default(),
+                )),
+            }
+            scene.insert_primitive(opaque(30., 60.));
+            scene.finish();
+            assert!(
+                scene.composited_groups().is_empty(),
+                "{kind} covering the full surface must occlude it and skip upper lifting"
+            );
+        }
+    }
+
+    #[test]
+    fn native_glass_surface_partially_covered_records_holes_and_ignores_lower_overlays() {
+        let mut scene = Scene::default();
+        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds {
+            origin: crate::point(ScaledPixels(x), ScaledPixels(y)),
+            size: crate::size(ScaledPixels(w), ScaledPixels(h)),
+        };
+        let lower = rect(0., 0., 120., 120.);
+        scene.insert_liquid_glass(LiquidGlassRegion {
+            id: 1,
+            order: 0,
+            bounds: lower,
+            content_mask: lower,
+            corner_radius: ScaledPixels(4.),
+            tint: None,
+            style: LiquidGlassStyle::Regular,
+            group_id: None,
+            alpha: 1.,
+            triangle: None,
+        });
+        let surface_bounds = rect(20., 20., 80., 80.);
+        scene.push_glass_surface(
+            NativeGlassSurface {
+                id: 42,
+                bounds: surface_bounds,
+                content_mask: surface_bounds,
+                corner_radius: ScaledPixels(10.),
+                style: LiquidGlassStyle::Regular,
+                tint: None,
+            },
+            1.,
+        );
+        scene.insert_primitive(crate::Quad {
+            bounds: surface_bounds,
+            content_mask: ContentMask {
+                bounds: surface_bounds,
+            },
+            background: crate::red().into(),
+            ..Default::default()
+        });
+        scene.pop_group();
+        let partial = rect(20., 20., 30., 80.);
+        scene.insert_liquid_glass(LiquidGlassRegion {
+            id: 2,
+            order: 0,
+            bounds: partial,
+            content_mask: partial,
+            corner_radius: ScaledPixels(12.),
+            tint: None,
+            style: LiquidGlassStyle::Regular,
+            group_id: None,
+            alpha: 1.,
+            triangle: None,
+        });
+        scene.finish();
+        let layers = scene.composited_groups();
+        assert_eq!(layers.len(), 1);
+        assert_eq!(layers[0].key, 42);
+        assert_eq!(layers[0].holes.len(), 1);
+        assert_eq!(layers[0].holes[0].bounds, partial);
+        assert_eq!(layers[0].holes[0].clip, partial);
+        assert_eq!(
+            layers[0].holes[0].corner_radii,
+            Corners::all(ScaledPixels(12.))
+        );
+        assert_eq!(layers[0].holes[0].triangle, None);
+    }
+
+    #[test]
+    fn triangle_and_rounded_native_view_occluders_preserve_shape() {
+        let rect = |x: f32, y: f32, w: f32, h: f32| Bounds {
+            origin: crate::point(ScaledPixels(x), ScaledPixels(y)),
+            size: crate::size(ScaledPixels(w), ScaledPixels(h)),
+        };
+        let mut tri_scene = Scene::default();
+        let corner_surface = rect(0., 80., 12., 12.);
+        tri_scene.push_glass_surface(
+            NativeGlassSurface {
+                id: 60,
+                bounds: corner_surface,
+                content_mask: corner_surface,
+                corner_radius: ScaledPixels(4.),
+                style: LiquidGlassStyle::Regular,
+                tint: None,
+            },
+            1.,
+        );
+        tri_scene.insert_primitive(crate::Quad {
+            bounds: corner_surface,
+            content_mask: ContentMask {
+                bounds: corner_surface,
+            },
+            background: crate::red().into(),
+            ..Default::default()
+        });
+        tri_scene.pop_group();
+        let tri_bounds = rect(0., 0., 100., 100.);
+        let triangle = [[0., 0.], [1., 0.], [0.5, 1.]];
+        tri_scene.insert_liquid_glass(LiquidGlassRegion {
+            id: 61,
+            order: 0,
+            bounds: tri_bounds,
+            content_mask: tri_bounds,
+            corner_radius: ScaledPixels(0.),
+            tint: None,
+            style: LiquidGlassStyle::Regular,
+            group_id: None,
+            alpha: 1.,
+            triangle: Some(triangle),
+        });
+        tri_scene.finish();
+        let tri_layers = tri_scene.composited_groups();
+        assert_eq!(tri_layers.len(), 1);
+        assert_eq!(tri_layers[0].holes.len(), 1);
+        assert_eq!(tri_layers[0].holes[0].triangle, Some(triangle));
+
+        let mut nv_scene = Scene::default();
+        let nv_corner = rect(0., 0., 8., 8.);
+        nv_scene.push_glass_surface(
+            NativeGlassSurface {
+                id: 70,
+                bounds: nv_corner,
+                content_mask: nv_corner,
+                corner_radius: ScaledPixels(2.),
+                style: LiquidGlassStyle::Regular,
+                tint: None,
+            },
+            1.,
+        );
+        nv_scene.insert_primitive(crate::Quad {
+            bounds: nv_corner,
+            content_mask: ContentMask { bounds: nv_corner },
+            background: crate::red().into(),
+            ..Default::default()
+        });
+        nv_scene.pop_group();
+        let mut nv = PaintNativeView::new(
+            NativeViewId::for_test(9),
+            HitboxId::placeholder(),
+            rect(0., 0., 100., 100.),
+            ContentMask {
+                bounds: rect(0., 0., 100., 100.),
+            },
+            crate::Hsla::default(),
+        );
+        nv.hole_corner_radii = Corners::all(ScaledPixels(40.));
+        nv_scene.insert_primitive(nv);
+        nv_scene.finish();
+        let nv_layers = nv_scene.composited_groups();
+        assert_eq!(nv_layers.len(), 1);
+        assert_eq!(nv_layers[0].holes.len(), 1);
+        assert_eq!(
+            nv_layers[0].holes[0].corner_radii,
+            Corners::all(ScaledPixels(40.))
+        );
     }
 }

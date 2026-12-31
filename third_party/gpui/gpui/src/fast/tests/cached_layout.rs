@@ -69,7 +69,7 @@ fn frames(retention: bool, initially_wrapped: bool, wrapped: bool) -> Vec<Vec<St
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
             window.simulate_next_frame(cx);
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             for record in &window.rendered_frame.retained.records {
                 if let (Some(layout), Some(rebuild)) = (&record.layout, &record.rebuild) {
                     assert_eq!(
@@ -114,4 +114,72 @@ fn splice_after_cached_view_gained_wrapper() {
 #[test]
 fn splice_after_cached_view_stayed() {
     assert_eq!(frames(true, true, true), frames(false, true, true));
+}
+
+#[test]
+fn a_view_that_switches_to_cached_paint_keeps_its_keyboard_focus() {
+    use crate::InteractiveElement as _;
+
+    struct Control;
+
+    impl Render for Control {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let focus = window.use_keyed_state("key", cx, |_, cx| cx.focus_handle().tab_stop(true));
+            let focus = focus.read(cx);
+            div()
+                .size_full()
+                .track_focus(focus)
+                .child(if focus.is_focused(window) {
+                    "focused"
+                } else {
+                    "blurred"
+                })
+        }
+    }
+
+    struct Host {
+        control: Entity<Control>,
+        cached: bool,
+    }
+
+    impl Render for Host {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let view = self.control.clone();
+            div().size_full().child(if self.cached {
+                view.cached(StyleRefinement::default().size_full())
+                    .into_any_element()
+            } else {
+                view.into_any_element()
+            })
+        }
+    }
+
+    let mut cx = TestAppContext::single();
+    let window = cx.add_window(|window, cx| {
+        window.set_view_retention(true);
+        Host {
+            control: cx.new(|_| Control),
+            cached: false,
+        }
+    });
+    cx.update_window(window.into(), |_, window, cx| window.draw(cx))
+        .unwrap();
+    window
+        .update(&mut cx, |host, _, cx| {
+            host.cached = true;
+            cx.notify();
+        })
+        .unwrap();
+    cx.update_window(window.into(), |_, window, cx| {
+        window.draw(cx);
+        window.draw(cx);
+        window.focus_next(cx);
+        let focus = window.focused(cx).expect("a tab stop");
+        window.draw(cx);
+        assert!(
+            focus.is_rendered(window),
+            "the focused control survived the redraw"
+        );
+    })
+    .unwrap();
 }

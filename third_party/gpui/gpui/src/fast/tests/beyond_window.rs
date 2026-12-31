@@ -16,7 +16,7 @@ use crate::{
     canvas, deferred, div,
     fast::beyond_window::{
         bands::BAND_SHIFT,
-        test_host::{place_popups, set_screens, simulate_placement, with_host},
+        test_host::{fail_presents, place_popups, set_screens, simulate_placement, with_host},
     },
     point, px, rgb, size,
 };
@@ -229,7 +229,7 @@ impl Fixture {
     fn frame(&self, cx: &mut TestAppContext) {
         cx.update_window(self.window, |_, window, cx| {
             if window.invalidator.is_dirty() {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             }
             crate::fast::composition::present(window);
         })
@@ -345,6 +345,27 @@ fn a_popup_draws_in_its_band_and_is_shown_beyond_the_window(cx: &mut TestAppCont
         base
     });
     assert_eq!(base, 0);
+}
+
+#[crate::test]
+fn a_popup_the_host_cannot_show_is_drawn_again_in_the_window(cx: &mut TestAppContext) {
+    let fixture = fixture(cx, true, Placement::Beyond, Nested::No);
+    fixture.frame(cx);
+    fixture.read(cx, fail_presents);
+    fixture.set_open(cx, true);
+
+    assert_eq!(fixture.presents_and_hides(cx), (1, 0));
+    assert!(fixture.shown(cx).is_empty());
+    let orders = fixture.quad_orders(cx, MENU);
+    assert_eq!(orders.len(), 1);
+    assert!(
+        orders[0] < 1 << BAND_SHIFT,
+        "the menu is drawn in the window"
+    );
+
+    fixture.frame(cx);
+    assert_eq!(fixture.presents_and_hides(cx), (1, 0));
+    assert!(fixture.shown(cx).is_empty());
 }
 
 #[crate::test]
@@ -501,7 +522,7 @@ fn a_popup_keeps_its_identity(cx: &mut TestAppContext, placement: Placement) {
         cx.notify();
     });
     cx.update_window(fixture.window, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
     })
     .unwrap();
@@ -618,7 +639,7 @@ fn a_press_the_window_cannot_see_reaches_only_the_popups(cx: &mut TestAppContext
     let field = fixture.menus.read_with(cx, |menus, _| menus.field.clone());
     cx.update_window(fixture.window, |_, window, cx| {
         window.focus(&field, cx);
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
         window.dispatch_event(
             PlatformInput::MouseMove(MouseMoveEvent {
@@ -776,7 +797,7 @@ fn a_hint_shown_while_hovered_stays_shown(cx: &mut TestAppContext) {
     let frame = |cx: &mut TestAppContext| {
         cx.update_window(any, |_, window, cx| {
             if window.invalidator.is_dirty() {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             }
             crate::fast::composition::present(window);
         })
@@ -946,7 +967,7 @@ fn custom_run(cx: &mut TestAppContext, room: Option<Bounds<Pixels>>, beyond: boo
     let any: AnyWindowHandle = window.into();
     cx.update_window(any, |_, window, cx| {
         if window.invalidator.is_dirty() {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
         }
         crate::fast::composition::present(window);
         let color: Hsla = rgb(CUSTOM).into();
@@ -1056,7 +1077,7 @@ fn a_full_window_layer_not_opted_in_is_left_as_it_was(cx: &mut TestAppContext) {
     });
     let any: AnyWindowHandle = window.into();
     cx.update_window(any, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
         let scale = window.scale_factor();
         let viewport = window.viewport_size();
@@ -1146,7 +1167,7 @@ fn where_the_platform_places_popups_anchored_ones_are_described_to_it(cx: &mut T
     });
     cx.update_window(fixture.window, |_, window, cx| {
         window.refresh();
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
     })
     .unwrap();
@@ -1169,7 +1190,7 @@ fn where_the_platform_places_popups_the_area_is_unknown(cx: &mut TestAppContext)
     });
     let any: AnyWindowHandle = window.into();
     cx.update_window(any, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
         let viewport = window.viewport_size();
         with_host(window, |host| {
@@ -1229,7 +1250,7 @@ fn where_the_platform_places_popups_each_placement_starts_from_the_layout(cx: &m
                 Bounds::new(laid_out.origin - point(px(0.), px(up)), bounds.size),
             );
             window.refresh();
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             crate::fast::composition::present(window);
         })
         .unwrap();
@@ -1346,7 +1367,7 @@ fn a_layer_is_placed_in_the_screen_it_is_attached_on(cx: &mut TestAppContext) {
     });
     let any: AnyWindowHandle = window.into();
     cx.update_window(any, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
         // The rooms are the ones presenting asks for: nothing to draw again.
         assert!(!window.invalidator.is_dirty());
@@ -1418,7 +1439,7 @@ fn where_the_platform_places_popups_a_childs_own_offset_is_described(cx: &mut Te
     });
     let any: AnyWindowHandle = window.into();
     cx.update_window(any, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
         let scale = window.scale_factor();
         let color: Hsla = rgb(SUBMENU).into();
@@ -1510,7 +1531,7 @@ fn where_the_platform_places_popups_one_placed_by_the_app_keeps_its_frame(cx: &m
         .unwrap()
     };
     cx.update_window(any, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
     })
     .unwrap();
@@ -1524,7 +1545,7 @@ fn where_the_platform_places_popups_one_placed_by_the_app_keeps_its_frame(cx: &m
                 Bounds::new(bounds.origin - point(px(0.4), px(0.4)), bounds.size),
             );
             window.refresh();
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             crate::fast::composition::present(window);
         })
         .unwrap();
@@ -1573,7 +1594,7 @@ fn where_the_platform_places_popups_a_moved_frame_stays_on_device_pixels(cx: &mu
     };
     cx.update_window(any, |_, window, cx| {
         assert_eq!(window.scale_factor(), 1.25);
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
     })
     .unwrap();
@@ -1591,7 +1612,7 @@ fn where_the_platform_places_popups_a_moved_frame_stays_on_device_pixels(cx: &mu
                 Bounds::new(laid_out + point(px(moved), px(moved)), bounds.size),
             );
             window.refresh();
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             crate::fast::composition::present(window);
         })
         .unwrap();
@@ -1676,7 +1697,7 @@ fn closing_a_submenu_while_parent_stays_open_evicts_submenu_atlas_tiles(cx: &mut
     };
 
     cx.update_window(any, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
         with_host(window, |host| {
             assert_eq!(host.shown.len(), 2);
@@ -1694,7 +1715,7 @@ fn closing_a_submenu_while_parent_stays_open_evicts_submenu_atlas_tiles(cx: &mut
         cx.notify();
     });
     cx.update_window(any, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         crate::fast::composition::present(window);
         with_host(window, |host| assert_eq!(host.shown.len(), 1));
         window.sweep_unused_atlas_images();

@@ -8,6 +8,7 @@
 //! topic.
 
 pub(crate) mod app_borrow;
+pub(crate) mod atlas_pool;
 pub(crate) mod backdrop;
 pub(crate) mod class_names;
 pub(crate) mod composition;
@@ -17,9 +18,13 @@ pub(crate) mod device_wake;
 pub(crate) mod draw_state;
 pub(crate) mod drop_target_helper;
 pub(crate) mod dynamic_textures;
+pub(crate) mod early_devices;
+pub(crate) mod font_faces;
 pub(crate) mod font_fallback;
 pub(crate) mod frame;
+pub(crate) mod frame_blur;
 pub(crate) mod frame_schedule;
+pub(crate) mod frame_shown;
 pub(crate) mod globals;
 pub(crate) mod initial_placement;
 pub(crate) mod layers;
@@ -27,9 +32,15 @@ pub(crate) mod layers;
 pub(crate) mod native_tests;
 pub(crate) mod occlusion;
 pub(crate) mod opaque_tiles;
+pub(crate) mod page_pointer;
 pub(crate) mod partial;
 pub(crate) mod pointer_exit;
 pub(crate) mod popup_host;
 pub(crate) mod rounded_clip;
 pub(crate) mod synthetic_italic;
 pub(crate) mod teardown;
+pub(crate) mod text_format_cache;
+#[cfg(test)]
+mod title_bar_pointer_tests;
+pub(crate) mod unfocused_open;
+pub(crate) mod winrt_factory;

@@ -24,11 +24,12 @@ use objc2_app_kit::{
 use objc2_core_graphics::{CGMutablePath, CGPath};
 #[cfg(test)]
 use objc2_foundation::NSString;
-use objc2_foundation::{NSPoint, NSRect, NSSize};
+use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize};
 use std::{
     cell::RefCell,
     ptr,
     rc::Rc,
+    slice,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
@@ -36,6 +37,21 @@ use std::{
 };
 
 const FALLBACK_MATERIAL: NSVisualEffectMaterial = NSVisualEffectMaterial::HUDWindow;
+const GEOMETRY_NOISE: f64 = 1. / 512.;
+
+pub(super) fn within_noise(values: &[f64], applied: &[f64]) -> bool {
+    values.len() == applied.len()
+        && values
+            .iter()
+            .zip(applied)
+            .all(|(value, applied)| (value - applied).abs() < GEOMETRY_NOISE)
+}
+
+fn keep_applied(values: &mut [f64], applied: &[f64]) {
+    if within_noise(values, applied) {
+        values.copy_from_slice(applied);
+    }
+}
 
 fn effect_class() -> &'static AnyClass {
     static CLASS: OnceLock<&'static AnyClass> = OnceLock::new();
@@ -116,11 +132,13 @@ pub(super) enum EffectMask {
     Rounded {
         radius: f64,
         corners: usize,
+        continuous: bool,
     },
     Shaped {
         clip: [f64; 4],
         size: [f64; 2],
         radii: [f64; 4],
+        continuous: bool,
         triangle: Option<[[f64; 2]; 3]>,
     },
 }
@@ -130,6 +148,7 @@ impl EffectMask {
         size: [f64; 2],
         clip: Option<[f64; 4]>,
         radii: [f64; 4],
+        continuous: bool,
         triangle: Option<[[f32; 2]; 3]>,
     ) -> Self {
         let [width, height] = size;
@@ -138,6 +157,7 @@ impl EffectMask {
                 clip: clip.unwrap_or([0., 0., width, height]),
                 size,
                 radii: [0.; 4],
+                continuous: false,
                 triangle: Some(
                     corners.map(|[x, y]| [width * f64::from(x), height * (1. - f64::from(y))]),
                 ),
@@ -159,19 +179,62 @@ impl EffectMask {
             None if radius == 0. => Self::Square,
             None if uniform => Self::Rounded {
                 radius,
-                corners: radii
-                    .into_iter()
-                    .zip([4, 8, 2, 1])
-                    .filter(|(corner, _)| *corner > 0.)
-                    .fold(0, |corners, (_, corner)| corners | corner),
+                corners: rounded_corners(radii),
+                continuous,
             },
             clip => Self::Shaped {
                 clip: clip.unwrap_or([0., 0., width, height]),
                 size,
                 radii,
+                continuous: continuous && uniform,
                 triangle: None,
             },
         }
+    }
+
+    fn settled(mut self, applied: &Self) -> Self {
+        match (&mut self, applied) {
+            (
+                Self::Rounded { radius, .. },
+                Self::Rounded {
+                    radius: applied, ..
+                },
+            ) => {
+                keep_applied(slice::from_mut(radius), slice::from_ref(applied));
+            }
+            (
+                Self::Shaped {
+                    clip,
+                    size,
+                    radii,
+                    triangle,
+                    ..
+                },
+                Self::Shaped {
+                    clip: applied_clip,
+                    size: applied_size,
+                    radii: applied_radii,
+                    triangle: applied_triangle,
+                    ..
+                },
+            ) => {
+                keep_applied(clip, applied_clip);
+                keep_applied(size, applied_size);
+                keep_applied(radii, applied_radii);
+                if let (Some(corners), Some(applied)) = (triangle, applied_triangle) {
+                    keep_applied(corners.as_flattened_mut(), applied.as_flattened());
+                }
+            }
+            _ => {}
+        }
+        self
+    }
+
+    fn same_shape(mut self, other: &Self) -> bool {
+        if let (Self::Shaped { clip, .. }, Self::Shaped { clip: other, .. }) = (&mut self, other) {
+            *clip = *other;
+        }
+        self == *other
     }
 
     fn shown(self, [width, height]: [f64; 2]) -> [f64; 4] {
@@ -183,12 +246,43 @@ impl EffectMask {
         }
     }
 
+    fn move_clip(self, previous: Self, view: &NSView) -> bool {
+        let Self::Shaped {
+            clip,
+            size: [width, height],
+            radii,
+            triangle,
+            ..
+        } = self
+        else {
+            return false;
+        };
+        if !self.same_shape(&previous) {
+            return false;
+        }
+        unsafe {
+            let layer: Option<Retained<AnyObject>> = msg_send![view, layer];
+            let Some(layer) = layer else { return false };
+            let mask: Option<Retained<AnyObject>> = msg_send![&*layer, mask];
+            let Some(mask) = mask else { return false };
+            if triangle.is_some() || radii.iter().any(|radius| *radius != 0.) {
+                let shapes: Option<Retained<NSArray<AnyObject>>> = msg_send![&*mask, sublayers];
+                let Some(shapes) = shapes.filter(|layers| layers.count() == 1) else {
+                    return false;
+                };
+                let shape = shapes.objectAtIndex(0);
+                let _: () = msg_send![&*shape, setFrame: rect([-clip[0], -clip[1], width, height])];
+            }
+            let _: () = msg_send![&*mask, setFrame: rect(clip)];
+        }
+        true
+    }
+
     fn apply(self, view: &NSView, size: [f64; 2], holes: &[[f64; 4]]) {
         let layer: Option<Retained<AnyObject>> = unsafe { msg_send![view, layer] };
         let Some(layer) = layer else {
             return;
         };
-        let circular = objc2_foundation::ns_string!("circular");
         let cut = (!holes.is_empty()).then(|| {
             let pieces = pieces_around(self.shown(size), holes.iter().copied());
             let [width, height] = size;
@@ -208,15 +302,18 @@ impl EffectMask {
             }
         });
         unsafe {
-            let (radius, corners, mask) = match self {
-                Self::Square => (0., 15, cut.map(|cut| cut([0., 0.]))),
-                Self::Rounded { radius, corners } => {
-                    (radius, corners, cut.map(|cut| cut([0., 0.])))
-                }
+            let (radius, corners, curve, mask) = match self {
+                Self::Square => (0., 15, false, cut.map(|cut| cut([0., 0.]))),
+                Self::Rounded {
+                    radius,
+                    corners,
+                    continuous,
+                } => (radius, corners, continuous, cut.map(|cut| cut([0., 0.]))),
                 Self::Shaped {
                     clip,
                     size,
                     radii,
+                    continuous,
                     triangle,
                 } => {
                     let mask = new_layer();
@@ -231,7 +328,11 @@ impl EffectMask {
                             None => set_layer_color(&mask, Some(&NSColor::blackColor())),
                         }
                     } else {
-                        let shape: Retained<AnyObject> = msg_send![class!(CAShapeLayer), layer];
+                        let shape: Retained<AnyObject> = if continuous {
+                            new_layer()
+                        } else {
+                            msg_send![class!(CAShapeLayer), layer]
+                        };
                         let [width, height] = size;
                         let _: () = msg_send![
                             &*shape,
@@ -239,6 +340,14 @@ impl EffectMask {
                         ];
                         match triangle {
                             Some(corners) => set_triangle_path(&shape, corners),
+                            None if continuous => {
+                                set_layer_color(&shape, Some(&NSColor::blackColor()));
+                                let radius = radii.into_iter().fold(0., f64::max);
+                                let _: () = msg_send![&*shape, setCornerRadius: radius];
+                                let _: () = msg_send![&*shape, setCornerCurve: corner_curve(true)];
+                                let _: () =
+                                    msg_send![&*shape, setMaskedCorners: rounded_corners(radii)];
+                            }
                             None => set_rounded_path(&shape, [0., 0., width, height], radii),
                         }
                         if let Some(cut) = &cut {
@@ -246,15 +355,31 @@ impl EffectMask {
                         }
                         let _: () = msg_send![&*mask, addSublayer: &*shape];
                     }
-                    (0., 15, Some(mask))
+                    (0., 15, false, Some(mask))
                 }
             };
             let _: () = msg_send![&*layer, setCornerRadius: radius];
-            let _: () = msg_send![&*layer, setCornerCurve: circular];
+            let _: () = msg_send![&*layer, setCornerCurve: corner_curve(curve)];
             let _: () = msg_send![&*layer, setMaskedCorners: corners];
             let _: () = msg_send![&*layer, setMasksToBounds: Bool::new(radius > 0.)];
             let _: () = msg_send![&*layer, setMask: mask.as_deref()];
         }
+    }
+}
+
+fn rounded_corners(radii: [f64; 4]) -> usize {
+    radii
+        .into_iter()
+        .zip([4, 8, 2, 1])
+        .filter(|(corner, _)| *corner > 0.)
+        .fold(0, |corners, (_, corner)| corners | corner)
+}
+
+fn corner_curve(continuous: bool) -> &'static objc2_foundation::NSString {
+    if continuous {
+        objc2_foundation::ns_string!("continuous")
+    } else {
+        objc2_foundation::ns_string!("circular")
     }
 }
 
@@ -325,7 +450,7 @@ impl EffectPlacement {
             {
                 return None;
             }
-            Some(rect)
+            (!within_noise(&rect, &[0., 0., width, height])).then_some(rect)
         } else {
             None
         };
@@ -339,7 +464,13 @@ impl EffectPlacement {
         .map(points);
         Some(Self {
             frame,
-            mask: EffectMask::new([width, height], clip, radii, region.triangle),
+            mask: EffectMask::new(
+                [width, height],
+                clip,
+                radii,
+                region.continuous,
+                region.triangle,
+            ),
             material: region.material,
             blending: region.blending,
             state: region.state,
@@ -359,6 +490,24 @@ impl EffectPlacement {
 
     fn size(&self) -> [f64; 2] {
         [self.frame[2], self.frame[3]]
+    }
+
+    fn settled(mut self, applied: &Self) -> Self {
+        keep_applied(&mut self.frame[2..], &applied.frame[2..]);
+        self.mask = self.mask.settled(&applied.mask);
+        keep_applied(self.holes.as_flattened_mut(), applied.holes.as_flattened());
+        self
+    }
+
+    fn needs_layout_after(&self, applied: &Self) -> bool {
+        self.size() != applied.size()
+            || !self.mask.same_shape(&applied.mask)
+            || self.holes != applied.holes
+            || self.material != applied.material
+            || self.blending != applied.blending
+            || self.state != applied.state
+            || self.emphasized != applied.emphasized
+            || self.appearance != applied.appearance
     }
 }
 
@@ -487,6 +636,7 @@ impl EffectLayout {
 pub(super) struct EffectView {
     view: Retained<NSView>,
     layers: Rc<RefCell<Option<LayerStack>>>,
+    applied: Rc<RefCell<Option<EffectPlacement>>>,
 }
 
 #[derive(Default)]
@@ -495,6 +645,10 @@ pub(super) struct EffectHost {
 }
 
 impl EffectHost {
+    pub(super) fn invalidate_frames(&mut self) {
+        self.views.invalidate_frames();
+    }
+
     pub(super) fn changes_shown(&self, layout: &EffectLayout) -> bool {
         self.views
             .changes_where(&layout.wanted_views(), |prev, next| {
@@ -511,14 +665,12 @@ impl EffectHost {
         host: &NSView,
         gpui_view: &NSView,
         containers: &[Container<'_>],
-        fullscreen: bool,
     ) -> Vec<(DrawOrder, Retained<NSView>)> {
         let wanted = layout.wanted_views();
         let mut ops = EffectOps {
             host,
             gpui_view,
             containers,
-            fullscreen,
             changed: Vec::new(),
         };
         let views = self.views.sync(&wanted, &mut ops);
@@ -546,10 +698,9 @@ impl EffectHost {
         effects: Option<&Self>,
         stale: &mut bool,
         looks_key: bool,
-        fullscreen: bool,
     ) {
         match effects {
-            Some(effects) => effects.sync_backings(looks_key, fullscreen),
+            Some(effects) => effects.sync_backings(looks_key),
             None => *stale = true,
         }
     }
@@ -558,21 +709,20 @@ impl EffectHost {
         effects: Option<&Self>,
         stale: &mut bool,
         looks_key: bool,
-        fullscreen: bool,
     ) {
         if let Some(effects) = effects.filter(|_| *stale) {
             *stale = false;
-            effects.sync_backings(looks_key, fullscreen);
+            effects.sync_backings(looks_key);
         }
     }
 
-    pub(super) fn sync_backings(&self, looks_key: bool, fullscreen: bool) {
+    pub(super) fn sync_backings(&self, looks_key: bool) {
         for view in self.views.views() {
             if let (Some(effect), Some(stack)) = (
                 view.view.downcast_ref::<NSVisualEffectView>(),
                 view.layers.borrow().as_ref(),
             ) {
-                stack.sync_effect_backing(effect, looks_key, fullscreen);
+                stack.sync_effect_backing(effect, looks_key, true);
             }
         }
     }
@@ -592,7 +742,6 @@ struct EffectOps<'a> {
     host: &'a NSView,
     gpui_view: &'a NSView,
     containers: &'a [Container<'a>],
-    fullscreen: bool,
     changed: Vec<Retained<NSView>>,
 }
 
@@ -620,7 +769,7 @@ impl EffectOps<'_> {
                     .view
                     .window()
                     .is_some_and(|window| super::backdrop_looks_key_window(&window)),
-                self.fullscreen,
+                true,
             );
         }
     }
@@ -636,6 +785,7 @@ impl PoolOps<EffectView, EffectPlacement> for EffectOps<'_> {
         EffectView {
             view,
             layers: Rc::default(),
+            applied: Rc::default(),
         }
     }
 
@@ -646,10 +796,18 @@ impl PoolOps<EffectView, EffectPlacement> for EffectOps<'_> {
         previous: Option<&EffectPlacement>,
     ) {
         let view = &effect_view.view;
+        let applied = effect_view.applied.take().filter(|_| previous.is_some());
+        let previous = applied.as_ref();
+        let settled = match previous {
+            Some(applied) => placement.clone().settled(applied),
+            None => placement.clone(),
+        };
+        let placement = &settled;
         let parent = self.parent(placement);
         let reparent =
             unsafe { view.superview() }.is_none_or(|superview| !std::ptr::eq(&*superview, parent));
         if reparent {
+            super::native_views::anchor_to_metal(view, std::ptr::eq(parent, self.host));
             match self.container(placement) {
                 Some(container) => container.view.addSubview_positioned_relativeTo(
                     view,
@@ -663,11 +821,18 @@ impl PoolOps<EffectView, EffectPlacement> for EffectOps<'_> {
                 ),
             }
         }
+        let mut resized = false;
         if previous.is_none_or(|previous| previous.frame != placement.frame) {
             let target = rect(placement.frame);
-            if view.frame() != target {
+            let current = view.frame();
+            if current != target {
                 layout_writes::record_in_view(Writer::VisualEffect, view);
-                view.setFrame(target);
+                resized = current.size != target.size;
+                if resized {
+                    view.setFrame(target);
+                } else {
+                    view.setFrameOrigin(target.origin);
+                }
             }
         }
         if let Some(effect) = view.downcast_ref::<NSVisualEffectView>() {
@@ -694,11 +859,16 @@ impl PoolOps<EffectView, EffectPlacement> for EffectOps<'_> {
         if previous.is_none_or(|previous| previous.alpha != placement.alpha) {
             view.setAlphaValue(placement.alpha);
         }
-        if previous.is_none_or(|previous| {
-            previous.mask != placement.mask
-                || previous.holes != placement.holes
-                || (!placement.holes.is_empty() && previous.size() != placement.size())
-        }) {
+        let size_changed = previous.is_none_or(|old| old.size() != placement.size());
+        let rebuild_mask = previous.is_none_or(|old| {
+            old.holes != placement.holes
+                || (!placement.holes.is_empty() && size_changed)
+                || (old.mask != placement.mask
+                    && (reparent
+                        || !placement.holes.is_empty()
+                        || !placement.mask.move_clip(old.mask, view)))
+        });
+        if rebuild_mask {
             placement
                 .mask
                 .apply(view, placement.size(), &placement.holes);
@@ -706,14 +876,12 @@ impl PoolOps<EffectView, EffectPlacement> for EffectOps<'_> {
         apply_layers(effect_view, placement, previous);
         self.sync_backing(effect_view);
         if reparent
-            || previous.is_none_or(|old| {
-                old.frame != placement.frame
-                    || old.mask != placement.mask
-                    || old.holes != placement.holes
-            })
+            || resized
+            || previous.is_none_or(|previous| placement.needs_layout_after(previous))
         {
             self.changed.push(view.clone());
         }
+        *effect_view.applied.borrow_mut() = Some(settled);
     }
 
     fn placement_parent(&self, placement: &EffectPlacement) -> *const NSView {
@@ -802,7 +970,6 @@ mod tests {
     };
     use objc2_app_kit::{NSAppearanceNameAqua, NSAppearanceNameDarkAqua};
     use objc2_core_graphics::CGColor;
-    use objc2_foundation::NSArray;
 
     fn region(x: f32, radii: [f32; 4]) -> VisualEffectRegion {
         VisualEffectRegion {
@@ -816,6 +983,7 @@ mod tests {
                 origin: point(ScaledPixels(0.), ScaledPixels(0.)),
                 size: size(ScaledPixels(800.), ScaledPixels(600.)),
             },
+            continuous: false,
             corner_radii: Corners {
                 top_left: ScaledPixels(radii[0]),
                 top_right: ScaledPixels(radii[1]),
@@ -868,7 +1036,8 @@ mod tests {
             rounded.mask,
             EffectMask::Rounded {
                 radius: 10.,
-                corners: 4 | 8
+                corners: 4 | 8,
+                continuous: false,
             }
         );
 
@@ -879,6 +1048,7 @@ mod tests {
                 clip: [0., 0., 50., 30.],
                 size: [50., 30.],
                 radii: [10., 4., 15., 0.],
+                continuous: false,
                 triangle: None,
             }
         );
@@ -895,12 +1065,13 @@ mod tests {
                 clip: [10., 0., 40., 20.],
                 size: [50., 30.],
                 radii: [10.; 4],
+                continuous: false,
                 triangle: None,
             }
         );
 
         assert_eq!(
-            EffectMask::new([50., 30.], None, [f64::NAN, -3., 0., 0.], None),
+            EffectMask::new([50., 30.], None, [f64::NAN, -3., 0., 0.], false, None),
             EffectMask::Square
         );
     }
@@ -924,7 +1095,6 @@ mod tests {
         gpui_view: Retained<NSView>,
         view: EffectView,
         applied: Option<EffectPlacement>,
-        fullscreen: bool,
     }
 
     impl Harness {
@@ -936,7 +1106,6 @@ mod tests {
                 host: &host,
                 gpui_view: &gpui_view,
                 containers: &[],
-                fullscreen: false,
                 changed: Vec::new(),
             }
             .create();
@@ -945,20 +1114,24 @@ mod tests {
                 gpui_view,
                 view,
                 applied: None,
-                fullscreen: false,
             }
         }
 
         fn apply(&mut self, placement: EffectPlacement) {
-            EffectOps {
+            self.lays_out(placement);
+        }
+
+        fn lays_out(&mut self, placement: EffectPlacement) -> bool {
+            let mut ops = EffectOps {
                 host: &self.host,
                 gpui_view: &self.gpui_view,
                 containers: &[],
-                fullscreen: self.fullscreen,
                 changed: Vec::new(),
-            }
-            .apply(&self.view, &placement, self.applied.as_ref());
+            };
+            ops.apply(&self.view, &placement, self.applied.as_ref());
+            let lays_out = !ops.changed.is_empty();
             self.applied = Some(placement);
+            lays_out
         }
 
         fn effect(&self) -> &NSVisualEffectView {
@@ -1061,6 +1234,7 @@ mod tests {
         placement.mask = EffectMask::Rounded {
             radius: 10.,
             corners: 15,
+            continuous: false,
         };
         harness.apply(placement);
         let layer: Option<Retained<AnyObject>> = unsafe { msg_send![&*harness.view.view, layer] };
@@ -1074,6 +1248,50 @@ mod tests {
             "GPUI's rounded rects and the cutout above the material are circular arcs; a continuous \
              curve leaves slivers at each corner where the window's grey shows"
         );
+    }
+
+    #[test]
+    fn a_continuous_material_keeps_its_curve_whole_and_while_it_slides_past_the_edge() {
+        let curve_of = |layer: &AnyObject| -> (String, f64) {
+            let curve: Retained<NSString> = unsafe { msg_send![layer, cornerCurve] };
+            (curve.to_string(), unsafe { msg_send![layer, cornerRadius] })
+        };
+        let mut whole = region(0., [20.; 4]);
+        whole.continuous = true;
+        let mut harness = Harness::new();
+        harness.apply(EffectPlacement::new(&whole, 2., [0., 0., 400., 300.]).unwrap());
+        let layer: Retained<AnyObject> = unsafe { msg_send![&*harness.view.view, layer] };
+        assert_eq!(curve_of(&layer), ("continuous".to_string(), 10.));
+
+        let mut sliding = region(60., [20.; 4]);
+        sliding.continuous = true;
+        sliding.content_mask = Bounds {
+            origin: point(ScaledPixels(80.), ScaledPixels(0.)),
+            size: size(ScaledPixels(800.), ScaledPixels(600.)),
+        };
+        harness.apply(EffectPlacement::new(&sliding, 2., [0., 0., 400., 300.]).unwrap());
+        let layer: Retained<AnyObject> = unsafe { msg_send![&*harness.view.view, layer] };
+        let mask: Option<Retained<AnyObject>> = unsafe { msg_send![&*layer, mask] };
+        let mask = mask.expect("a clipped mask");
+        let shapes: Retained<NSArray<AnyObject>> = unsafe { msg_send![&*mask, sublayers] };
+        assert_eq!(
+            curve_of(&shapes.objectAtIndex(0)),
+            ("continuous".to_string(), 10.)
+        );
+
+        sliding.bounds.origin.x = ScaledPixels(70.);
+        harness.apply(EffectPlacement::new(&sliding, 2., [0., 0., 400., 300.]).unwrap());
+        let moved: Retained<AnyObject> = unsafe { msg_send![&*layer, mask] };
+        assert!(std::ptr::eq(&*mask, &*moved));
+        let frame: NSRect = unsafe { msg_send![&*moved, frame] };
+        let shape_frame: NSRect = unsafe { msg_send![&*shapes.objectAtIndex(0), frame] };
+        assert_eq!(frame, rect([5., 0., 45., 30.]));
+        assert_eq!(shape_frame, rect([-5., 0., 50., 30.]));
+
+        sliding.continuous = false;
+        harness.apply(EffectPlacement::new(&sliding, 2., [0., 0., 400., 300.]).unwrap());
+        let reshaped: Retained<AnyObject> = unsafe { msg_send![&*layer, mask] };
+        assert!(!std::ptr::eq(&*mask, &*reshaped));
     }
 
     fn sublayers(layer: &AnyObject) -> Vec<*const AnyObject> {
@@ -1265,7 +1483,7 @@ mod tests {
         };
 
         placement.frame = [10., 20., 90., 70.];
-        placement.mask = EffectMask::new([90., 70.], None, [0.; 4], None);
+        placement.mask = EffectMask::new([90., 70.], None, [0.; 4], false, None);
         harness.apply(placement.clone());
         {
             let stack = harness.view.layers.borrow();
@@ -1349,15 +1567,15 @@ mod tests {
     fn a_backing_sync_waits_for_a_checked_out_pool() {
         let mut stale = false;
         let effects = EffectHost::default();
-        EffectHost::flush_deferred_backings(Some(&effects), &mut stale, false, false);
+        EffectHost::flush_deferred_backings(Some(&effects), &mut stale, false);
         assert!(!stale);
-        EffectHost::sync_or_defer_backings(None, &mut stale, false, true);
+        EffectHost::sync_or_defer_backings(None, &mut stale, false);
         assert!(stale, "a sync while the pool is out is kept for later");
-        EffectHost::flush_deferred_backings(None, &mut stale, false, true);
+        EffectHost::flush_deferred_backings(None, &mut stale, false);
         assert!(stale, "it waits until the pool is back");
-        EffectHost::flush_deferred_backings(Some(&effects), &mut stale, true, true);
+        EffectHost::flush_deferred_backings(Some(&effects), &mut stale, true);
         assert!(!stale, "restoring the pool runs it");
-        EffectHost::sync_or_defer_backings(Some(&effects), &mut stale, false, false);
+        EffectHost::sync_or_defer_backings(Some(&effects), &mut stale, false);
         assert!(!stale);
     }
 
@@ -1384,13 +1602,12 @@ mod tests {
     }
 
     #[test]
-    fn behind_window_effect_keeps_opaque_backing_in_fullscreen() {
+    fn behind_window_effect_keeps_opaque_backing_over_window_content() {
         for (appearance_side, material) in [
             (BackdropAppearance::Dark, VisualEffectMaterial::Raw(29)),
             (BackdropAppearance::Light, VisualEffectMaterial::Raw(13)),
         ] {
             let mut harness = Harness::new();
-            harness.fullscreen = true;
             let mut placement = panel(material);
             placement.blending = VisualEffectBlending::BehindWindow;
             placement.state = VisualEffectState::FollowsWindowActiveState;
@@ -1418,9 +1635,8 @@ mod tests {
     }
 
     #[test]
-    fn within_window_effect_keeps_vibrancy_in_fullscreen() {
+    fn within_window_effect_keeps_vibrancy() {
         let mut harness = Harness::new();
-        harness.fullscreen = true;
         let mut placement = panel(VisualEffectMaterial::Raw(29));
         placement.blending = VisualEffectBlending::WithinWindow;
         placement.state = VisualEffectState::FollowsWindowActiveState;
@@ -1439,7 +1655,7 @@ mod tests {
     }
 
     #[test]
-    fn effect_host_sync_applies_fullscreen_backing_on_first_frame_and_reuse() {
+    fn effect_host_keeps_behind_window_backing_opaque_on_first_frame_reuse_and_key_change() {
         let host = new_view([0., 0., 800., 600.]);
         let gpui_view = new_view([0., 0., 800., 600.]);
         host.addSubview(&gpui_view);
@@ -1453,7 +1669,7 @@ mod tests {
         let layout = EffectLayout::new(&[item], 2., [0., 0., 800., 600.]);
         let empty = EffectLayout::default();
 
-        effects.sync(&layout, &host, &gpui_view, &[], false);
+        let opaque = Some(rgba_bytes(BackdropAppearance::Light.opaque_material()));
         let current_backing = |effects: &EffectHost| {
             effects
                 .views
@@ -1461,17 +1677,18 @@ mod tests {
                 .next()
                 .and_then(|view| view.layers.borrow().as_ref().and_then(backing_rgba))
         };
-        assert_eq!(current_backing(&effects), None);
 
-        effects.sync(&empty, &host, &gpui_view, &[], false);
-        effects.sync(&layout, &host, &gpui_view, &[], true);
-        assert_eq!(
-            current_backing(&effects),
-            Some(rgba_bytes(BackdropAppearance::Light.opaque_material())),
-        );
+        effects.sync(&layout, &host, &gpui_view, &[]);
+        assert_eq!(current_backing(&effects), opaque);
 
-        effects.sync_backings(true, false);
-        assert_eq!(current_backing(&effects), None);
+        effects.sync(&empty, &host, &gpui_view, &[]);
+        effects.sync(&layout, &host, &gpui_view, &[]);
+        assert_eq!(current_backing(&effects), opaque);
+
+        for looks_key in [true, false, true] {
+            effects.sync_backings(looks_key);
+            assert_eq!(current_backing(&effects), opaque);
+        }
     }
 
     fn path_shows(layer: &AnyObject) -> impl Fn(f64, f64) -> bool {
@@ -1506,7 +1723,8 @@ mod tests {
             placement.mask,
             EffectMask::Rounded {
                 radius: 10.,
-                corners: 15
+                corners: 15,
+                continuous: false,
             }
         );
         assert_eq!(placement.holes, vec![[0., 0., 20., 30.]]);
@@ -1612,6 +1830,7 @@ mod tests {
                 clip: [0., 0., 50., 30.],
                 size: [50., 30.],
                 radii: [0.; 4],
+                continuous: false,
                 triangle: Some([[0., 30.], [25., 0.], [50., 30.]]),
             }
         );
@@ -1646,5 +1865,170 @@ mod tests {
         assert_eq!(harness.view.view.alphaValue(), 1.);
         faded.alpha = f32::NAN;
         assert_eq!(EffectPlacement::new(&faded, 2., [0.; 4]).unwrap().alpha, 1.);
+    }
+
+    const WINDOW: [f64; 4] = [0., 0., 400., 300.];
+
+    fn placed(region: &VisualEffectRegion) -> EffectPlacement {
+        EffectPlacement::new(region, 2., WINDOW).unwrap()
+    }
+
+    fn slid(region: &VisualEffectRegion, offset: f32) -> VisualEffectRegion {
+        let mut slid = region.clone();
+        let left = region.bounds.origin.x.0 + offset;
+        let right = region.bounds.origin.x.0 + region.bounds.size.width.0 + offset;
+        slid.bounds.origin.x = ScaledPixels(left);
+        slid.bounds.size.width = ScaledPixels(right - left);
+        slid
+    }
+
+    fn swipe_offsets() -> impl Iterator<Item = f32> {
+        (1..=240).map(|frame| frame as f32 * -1.37)
+    }
+
+    #[test]
+    fn a_whole_point_move_keeps_the_size_and_skips_the_layout_pass() {
+        let mut harness = Harness::new();
+        assert!(harness.lays_out(placed(&region(20., [20.; 4]))));
+        for x in [60., 100., 20.] {
+            assert!(!harness.lays_out(placed(&region(x, [20.; 4]))), "{x}");
+            let frame = harness.view.view.frame();
+            assert_eq!(frame.origin.x, f64::from(x) / 2.);
+            assert_eq!(frame.size, NSSize::new(50., 30.));
+        }
+    }
+
+    fn moved(region: &VisualEffectRegion, offset: f32) -> VisualEffectRegion {
+        let mut moved = region.clone();
+        moved.bounds.origin.x = ScaledPixels(region.bounds.origin.x.0 + offset);
+        moved
+    }
+
+    fn swipes_without_a_layout_pass(
+        panel: &VisualEffectRegion,
+        step: fn(&VisualEffectRegion, f32) -> VisualEffectRegion,
+    ) -> (usize, usize) {
+        let mut harness = Harness::new();
+        harness.apply(placed(panel));
+        let settled = harness.view.view.frame().size;
+        let (mut resized, mut clipped) = (0, 0);
+        for offset in swipe_offsets() {
+            let panel = step(panel, offset);
+            let placement = placed(&panel);
+            resized += usize::from(placement.size() != [settled.width, settled.height]);
+            clipped += usize::from(panel.is_clipped());
+            let wanted = placement.frame[0];
+            assert!(!harness.lays_out(placement), "{offset}");
+            let frame = harness.view.view.frame();
+            assert_eq!(frame.size, settled);
+            assert!((frame.origin.x - wanted).abs() < 1e-9);
+        }
+        (resized, clipped)
+    }
+
+    #[test]
+    fn a_fractional_swipe_moves_the_material_without_a_layout_pass() {
+        let mut panel = region(420.3, [20.; 4]);
+        panel.bounds.size.width = ScaledPixels(83.33);
+        panel.layers = Some(Arc::new(panel_layers()));
+        let (resized, _) = swipes_without_a_layout_pass(&panel, slid);
+        assert!(resized > 0, "the swipe never hit the size rounding");
+        let (_, clipped) = swipes_without_a_layout_pass(&panel, moved);
+        assert!(clipped > 0, "the swipe never hit the clip rounding");
+    }
+
+    #[test]
+    fn a_fractional_swipe_under_a_clip_moves_the_clip_without_a_layout_pass() {
+        let mut harness = Harness::new();
+        let mut panel = region(20.3, [20.; 4]);
+        panel.bounds.size.width = ScaledPixels(700.33);
+        panel.content_mask.size.width = ScaledPixels(440.);
+        harness.apply(placed(&panel));
+        let settled = harness.view.view.frame().size;
+        let layer: Retained<AnyObject> = unsafe { msg_send![&*harness.view.view, layer] };
+        let mut noisy = false;
+        for offset in swipe_offsets() {
+            let placement = placed(&slid(&panel, offset));
+            noisy |= placement.size() != [settled.width, settled.height];
+            let EffectMask::Shaped { clip, .. } = placement.mask else {
+                panic!("the panel stays clipped at {offset}");
+            };
+            assert!(!harness.lays_out(placement), "{offset}");
+            assert_eq!(harness.view.view.frame().size, settled);
+            let mask: Retained<AnyObject> = unsafe { msg_send![&*layer, mask] };
+            let shown: NSRect = unsafe { msg_send![&*mask, frame] };
+            assert!((shown.origin.x - clip[0]).abs() < GEOMETRY_NOISE);
+            assert!((shown.size.width - clip[2]).abs() < GEOMETRY_NOISE);
+        }
+        assert!(noisy, "the swipe never hit the size rounding");
+    }
+
+    #[test]
+    fn slow_growth_still_reaches_the_material() {
+        let mut harness = Harness::new();
+        let mut panel = region(20., [20.; 4]);
+        harness.apply(placed(&panel));
+        let mut layouts = 0;
+        for step in 1..=200 {
+            panel.bounds.size.width = ScaledPixels(100. + step as f32 * 0.001);
+            let placement = placed(&panel);
+            let wanted = placement.frame[2];
+            layouts += usize::from(harness.lays_out(placement));
+            assert!((harness.view.view.frame().size.width - wanted).abs() < GEOMETRY_NOISE);
+        }
+        assert!((1..200).contains(&layouts), "{layouts}");
+    }
+
+    #[test]
+    fn a_real_change_during_a_move_still_lays_the_material_out() {
+        let base = region(20., [20.; 4]);
+        let changes: [(&str, fn(&mut VisualEffectRegion)); 9] = [
+            ("width", |region| {
+                region.bounds.size.width = ScaledPixels(101.)
+            }),
+            ("height", |region| {
+                region.bounds.size.height = ScaledPixels(61.)
+            }),
+            ("radius", |region| {
+                region.corner_radii.top_left = ScaledPixels(12.)
+            }),
+            ("curve", |region| region.continuous = true),
+            ("material", |region| {
+                region.material = VisualEffectMaterial::Menu
+            }),
+            ("blending", |region| {
+                region.blending = VisualEffectBlending::BehindWindow;
+            }),
+            ("state", |region| region.state = VisualEffectState::Inactive),
+            ("emphasis", |region| region.emphasized = false),
+            ("appearance", |region| {
+                region.appearance = BackdropAppearance::Dark
+            }),
+        ];
+        for (name, change) in changes {
+            let mut harness = Harness::new();
+            assert!(harness.lays_out(placed(&base)), "{name}: first placement");
+            assert!(!harness.lays_out(placed(&slid(&base, -3.))), "{name}: move");
+            let mut changed = slid(&base, -6.);
+            change(&mut changed);
+            assert!(harness.lays_out(placed(&changed)), "{name}: change");
+            let frame = harness.view.view.frame();
+            assert_eq!(frame, rect(placed(&changed).frame), "{name}");
+            assert!(
+                !harness.lays_out(placed(&slid(&changed, -3.))),
+                "{name}: move on"
+            );
+        }
+    }
+
+    #[test]
+    fn an_invalidated_frame_is_placed_and_laid_out_again() {
+        let mut harness = Harness::new();
+        let placement = placed(&region(20., [20.; 4]));
+        harness.apply(placement.clone());
+        harness.view.view.setFrame(rect([0., 0., 10., 10.]));
+        harness.applied = None;
+        assert!(harness.lays_out(placement.clone()));
+        assert_eq!(harness.view.view.frame(), rect(placement.frame));
     }
 }

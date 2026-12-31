@@ -6,9 +6,8 @@ export const FAQ: Question[] = [
     answer: "Yes. Ardia is open source under GPL-3.0. You don’t need an Ardia account or subscription to browse.",
   },
   {
-    question: "What can I bring over from Arc?",
-    answer: "Choose the spaces you want to import. Ardia keeps their pinned tabs, nested folders, favorites, split views, themes and link rules. On Mac, you can also import saved passwords and cookies.",
-    more: { path: "arc/", label: "See how to switch from Arc." },
+    question: "What can I import from another browser?",
+    answer: "Depending on the browser, Ardia can import pinned tabs, nested folders, favorites, split views, themes and link rules. On Mac, you can also import saved passwords and cookies.",
   },
   {
     question: "Does Ardia include AI?",
@@ -18,13 +17,13 @@ export const FAQ: Question[] = [
   {
     question: "Which platforms does Ardia run on?",
     answer:
-      "Ardia runs on macOS (Apple Silicon and Intel, macOS 14 Sonoma+), Windows 10 and 11 (x64 and Arm64), Linux (x86-64 on Wayland and X11), iPhone and iPad (TestFlight), and Android (signed APK).",
+      "Ardia runs on macOS (Apple Silicon and Intel, macOS 14 Sonoma+), Windows 10 and 11 (x64 and Arm64), Linux (x86-64 and Arm64, on Wayland and X11), iPhone and iPad (TestFlight), and Android (signed APK).",
     more: { path: "downloads/", label: "Download for your platform." },
   },
   {
-    question: "How does Ardia compare with Dia and Helium?",
-    answer: "Ardia shares Helium’s Chromium privacy patches and includes uBlock Origin. You can put tabs at the top or in a sidebar, group them in folders and open up to three pages together. Our Mac benchmarks compare all three browsers.",
-    more: { path: "vs/dia/", label: "Compare Ardia and Dia." },
+    question: "How does Ardia compare with Helium?",
+    answer: "Ardia shares Helium’s Chromium privacy patches and includes uBlock Origin. You can put tabs at the top or in a sidebar, group them in folders and open up to three pages together. Our Mac benchmarks compare both browsers.",
+    more: { path: "vs/helium/", label: "Compare Ardia and Helium." },
   },
   {
     id: "install",
@@ -44,7 +43,6 @@ export const FAQ: Question[] = [
     question: "What does this website collect?",
     answer: "We host our own analytics and keep session replays for 30 days. We mask typed text and never store IP addresses or load third-party trackers.",
   },
-  { question: "Where does the name come from?", answer: "Ardia combines Arc and Dia, the two browsers that inspired the original sidebar and window design." },
 ];
 
 export const faqJsonLd = () => ({

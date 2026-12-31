@@ -222,55 +222,63 @@ impl Pasteboard {
         self.inner.dataForType(kind).map(|data| data.to_vec())
     }
 
-    pub fn write(&self, item: ClipboardItem) {
-        match item.entries.as_slice() {
-            [] => {
-                // Writing an empty list of entries just clears the clipboard.
-                self.inner.clearContents();
-            }
-            [ClipboardEntry::String(string)] => {
-                self.write_plaintext(string);
-            }
-            [ClipboardEntry::Image(image)] => {
-                self.write_image(image);
-            }
-            [ClipboardEntry::ExternalPaths(_)] => {}
-            _ => {
-                // Agus NB: We're currently only writing string entries to the clipboard when we have more than one.
-                //
-                // This was the existing behavior before I refactored the outer clipboard code:
-                // https://github.com/zed-industries/zed/blob/65f7412a0265552b06ce122655369d6cc7381dd6/crates/gpui/src/platform/mac/platform.rs#L1060-L1110
-                //
-                // Note how `any_images` is always `false`. We should fix that, but that's orthogonal to the refactor.
+    pub fn write(&self, item: ClipboardItem) -> bool {
+        if let [ClipboardEntry::Image(image)] = item.entries.as_slice() {
+            return self.write_image(image);
+        }
 
-                let mut combined = ClipboardString {
-                    text: String::new(),
-                    metadata: None,
-                };
-
-                for entry in item.entries {
-                    match entry {
-                        ClipboardEntry::String(text) => {
-                            combined.text.push_str(&text.text());
-                            if combined.metadata.is_none() {
-                                combined.metadata = text.metadata;
-                            }
-                        }
-                        _ => {}
+        let mut filenames = Vec::new();
+        let mut text: Option<ClipboardString> = None;
+        for entry in item.entries {
+            match entry {
+                ClipboardEntry::ExternalPaths(paths) => {
+                    for path in paths.paths() {
+                        let Some(path) = path.to_str().filter(|path| !path.contains('\0')) else {
+                            return false;
+                        };
+                        filenames.push(NSString::from_str(path));
                     }
                 }
-
-                self.write_plaintext(&combined);
+                ClipboardEntry::String(string) => {
+                    if let Some(combined) = &mut text {
+                        combined.text.push_str(&string.text);
+                        if combined.metadata.is_none() {
+                            combined.metadata = string.metadata;
+                        }
+                    } else {
+                        text = Some(string);
+                    }
+                }
+                ClipboardEntry::Image(_) => {}
             }
+        }
+
+        self.inner.clearContents();
+        if filenames.is_empty() && text.is_none() {
+            return false;
+        }
+        let files_written = filenames.is_empty() || self.write_files(&filenames);
+        let text_written = text.is_none_or(|text| self.write_plaintext(&text));
+        files_written && text_written
+    }
+
+    fn write_files(&self, filenames: &[Retained<NSString>]) -> bool {
+        let paths_array = NSArray::from_retained_slice(filenames);
+        #[expect(
+            deprecated,
+            reason = "Preserve the existing file-copy pasteboard format"
+        )]
+        unsafe {
+            self.inner
+                .setPropertyList_forType(&paths_array, NSFilenamesPboardType)
         }
     }
 
-    fn write_plaintext(&self, string: &ClipboardString) {
+    fn write_plaintext(&self, string: &ClipboardString) -> bool {
         unsafe {
-            self.inner.clearContents();
-
             let text_bytes = NSData::with_bytes(string.text.as_bytes());
-            self.inner
+            let written = self
+                .inner
                 .setData_forType(Some(&text_bytes), NSPasteboardTypeString);
 
             if let Some(metadata) = string.metadata.as_ref() {
@@ -283,16 +291,17 @@ impl Pasteboard {
                 self.inner
                     .setData_forType(Some(&metadata_bytes), &self.metadata_type);
             }
+            written
         }
     }
 
-    fn write_image(&self, image: &Image) {
+    fn write_image(&self, image: &Image) -> bool {
         self.inner.clearContents();
 
         let bytes = NSData::with_bytes(&image.bytes);
 
         self.inner
-            .setData_forType(Some(&bytes), UTType::from(image.format).inner());
+            .setData_forType(Some(&bytes), UTType::from(image.format).inner())
     }
 }
 
@@ -661,6 +670,49 @@ mod tests {
             }
             other => panic!("expected String, got {:?}", other),
         }
+
+        pasteboard.inner.clearContents();
+        pasteboard.write(item.clone());
+        assert_eq!(pasteboard.read(), Some(item));
+    }
+
+    #[test]
+    fn test_write_external_paths() {
+        let pasteboard = Pasteboard::unique();
+        let paths = [
+            PathBuf::from("/file.txt"),
+            PathBuf::from("/some file with spaces.txt"),
+            PathBuf::from("/dir/image.png"),
+        ];
+
+        let item = ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                paths.iter().cloned().collect(),
+            ))],
+        };
+        pasteboard.write(item);
+
+        let item = pasteboard.read().expect("should read clipboard item");
+        let [ClipboardEntry::ExternalPaths(files), ..] = item.entries.as_slice() else {
+            panic!("expected files, got {item:?}");
+        };
+        assert_eq!(files.paths(), &paths);
+    }
+
+    #[test]
+    fn test_invalid_path_preserves_clipboard() {
+        use std::os::unix::ffi::OsStrExt;
+
+        let pasteboard = Pasteboard::unique();
+        let original = ClipboardItem::new_string("previous contents".into());
+        pasteboard.write(original.clone());
+        let invalid = PathBuf::from(std::ffi::OsStr::from_bytes(b"/file-\xff"));
+        pasteboard.write(ClipboardItem {
+            entries: vec![ClipboardEntry::ExternalPaths(ExternalPaths(
+                [PathBuf::from("/valid"), invalid].into_iter().collect(),
+            ))],
+        });
+        assert_eq!(pasteboard.read(), Some(original));
     }
 
     fn write_only(pasteboard: &Pasteboard, kind: &str, bytes: &[u8]) {

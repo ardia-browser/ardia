@@ -60,7 +60,7 @@ fn window(cx: &mut TestAppContext) -> (WindowHandle<Rows>, Entity<Row>, Rc<Cell<
 
 fn draw(cx: &mut TestAppContext, window: WindowHandle<Rows>) -> Vec<String> {
     cx.update_window(window.into(), |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         window.describe_rendered_frame()
     })
     .unwrap()
@@ -249,7 +249,7 @@ fn siblings(cx: &mut TestAppContext) -> SiblingsWindow {
 
 fn draw_siblings(cx: &mut TestAppContext, window: WindowHandle<Siblings>) -> Vec<String> {
     cx.update_window(window.into(), |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         window.describe_rendered_frame()
     })
     .unwrap()
@@ -372,7 +372,7 @@ fn a_cached_view_is_rendered_again_only_when_it_has_to_be() {
     });
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -459,7 +459,7 @@ fn a_cached_view_is_rendered_again_when_the_pointer_moves_over_what_it_deferred(
     });
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -633,7 +633,7 @@ fn a_reused_cached_view_hands_the_platform_its_input_handler() {
             })
             .unwrap();
         let draw = |cx: &mut TestAppContext| {
-            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx))
                 .unwrap()
         };
         // Asked outside of any update, as the platform asks it.
@@ -722,7 +722,7 @@ fn a_moved_view_keeps_the_size_its_parent_gave_it() {
     });
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -889,7 +889,7 @@ fn a_view_that_read_a_notified_view_is_built_again_only_if_it_was_updated() {
     let child = window.read_with(&cx, |view, _| view.child.clone()).unwrap();
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -968,7 +968,7 @@ impl Render for PaintHost {
 
 fn backgrounds(cx: &mut TestAppContext, window: crate::AnyWindowHandle) -> Vec<String> {
     cx.update_window(window, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         window
             .painted_quads()
             .iter()
@@ -1008,8 +1008,8 @@ fn a_view_written_while_the_window_draws_is_rendered_again() {
     // it does not make the host itself out of date.
     let reused = cx
         .update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
-            window.draw(cx).clear(cx);
+            window.draw(cx);
+            window.draw(cx);
             window.next_frame.retained.reused_any() || window.rendered_frame.retained.reused_any()
         })
         .unwrap();
@@ -1280,7 +1280,7 @@ fn asking_the_focused_text_field_is_not_a_change_unless_it_notifies() {
     });
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -1387,7 +1387,7 @@ fn a_view_updated_without_a_notify_is_built_again_only_inside_a_notified_view() 
         .unwrap();
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -1491,7 +1491,7 @@ fn a_view_that_asked_whether_a_global_is_set_is_built_again_only_when_that_chang
     });
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -1543,7 +1543,7 @@ fn shell(
 
 fn draw_shell(cx: &mut TestAppContext, window: WindowHandle<Shell>) -> Vec<String> {
     cx.update_window(window.into(), |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         window.describe_rendered_frame()
     })
     .unwrap()
@@ -1713,7 +1713,7 @@ fn a_view_drawn_around_a_nested_view_is_reused_on_a_later_frame() {
         .unwrap();
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -1868,7 +1868,7 @@ fn a_view_around_a_notified_nested_view_is_drawn_around_it() {
         let child = window.read_with(&cx, |view, _| view.child.clone()).unwrap();
         let draw = |cx: &mut TestAppContext| {
             cx.update_window(window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 window.describe_rendered_frame()
             })
             .unwrap()
@@ -2455,7 +2455,7 @@ fn handing(cx: &mut TestAppContext, notify: bool) -> Handing {
 
 fn draw_handing(cx: &mut TestAppContext, window: WindowHandle<HandingHost>) -> Vec<String> {
     cx.update_window(window.into(), |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         window.describe_rendered_frame()
     })
     .unwrap()
@@ -2642,7 +2642,7 @@ fn an_element_no_longer_drawn_leaves_the_debug_bounds_of_a_retained_frame() {
     });
     let bounds = |cx: &mut TestAppContext, selector: &str| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.rendered_frame.debug_bounds.get(selector).copied()
         })
         .unwrap()
@@ -2867,7 +2867,7 @@ impl Nested {
     fn draw(&mut self) -> Vec<String> {
         self.cx
             .update_window(self.window.into(), |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 window.describe_rendered_frame()
             })
             .unwrap()
@@ -2956,6 +2956,47 @@ fn a_cached_view_is_built_again_unless_only_cached_views_in_it_changed() {
     nested.assert_full_redraw_draws(&drawn);
 }
 
+#[test]
+fn a_spliced_cached_view_keeps_its_clean_children_subscribed_to_window() {
+    let mut nested = Nested::new();
+    let (first, second, panel) = (
+        nested.cells[0].clone(),
+        nested.cells[1].clone(),
+        nested.panel.clone(),
+    );
+    let root = nested.window.root(&mut nested.cx).unwrap();
+    let before = nested.builds();
+    nested.cx.update(|cx| {
+        root.update(cx, |_, cx| cx.notify());
+        first.update(cx, |_, cx| cx.notify());
+    });
+    assert_eq!(
+        nested.builds(),
+        [before[0], before[1], before[2] + 1, before[3], before[4]],
+        "both cached ancestors were spliced around the notified cell"
+    );
+
+    second.update(&mut nested.cx, |_, cx| cx.notify());
+    assert_eq!(
+        nested.builds(),
+        [
+            before[0],
+            before[1],
+            before[2] + 1,
+            before[3] + 1,
+            before[4]
+        ],
+        "the clean sibling stayed subscribed and spliced the cached ancestors"
+    );
+
+    panel.update(&mut nested.cx, |_, cx| cx.notify());
+    assert_eq!(
+        nested.builds()[..4],
+        [before[0], before[1] + 1, before[2] + 1, before[3] + 1],
+        "the spliced cached parent stayed subscribed"
+    );
+}
+
 struct TextLeaf {
     builds: Rc<Cell<usize>>,
 }
@@ -3022,18 +3063,18 @@ fn adding_fonts_invalidates_retained_views_without_refresh(cx: &mut TestAppConte
     let window = cx.add_window(move |_, _| FontHost { trigger, leaf });
 
     cx.update_window(window.into(), |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert_eq!(builds.get(), 1);
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert_eq!(builds.get(), 1);
         assert!(window.rendered_frame.retained.reused_any());
 
         cx.text_system().add_fonts(Vec::new()).unwrap();
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert!(!window.rendered_frame.retained.reused_any());
         assert_eq!(builds.get(), 2);
 
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert!(window.rendered_frame.retained.reused_any());
         assert_eq!(builds.get(), 2);
     })
@@ -3057,23 +3098,23 @@ fn adding_fonts_mid_frame_does_not_panic_and_refreshes_next_frame(cx: &mut TestA
     });
 
     cx.update_window(window.into(), |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert_eq!(builds.get(), 1);
 
         trigger.update(cx, |trigger, cx| {
             trigger.add_fonts = true;
             cx.notify();
         });
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert_eq!(builds.get(), 2);
 
         // Next frame observes the new font generation from `begin_frame` and
         // rebuilds cleanly before resuming retention.
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert!(!window.rendered_frame.retained.reused_any());
         assert_eq!(builds.get(), 3);
 
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert!(window.rendered_frame.retained.reused_any());
         assert_eq!(builds.get(), 3);
     })
@@ -3115,7 +3156,7 @@ fn a_reused_record_with_no_keys_is_built_again() {
     });
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
         })
         .unwrap()
     };
@@ -3226,7 +3267,7 @@ fn a_cached_view_in_a_deferred_element_survives_its_parent_being_reused_then_reb
         .unwrap();
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -3234,7 +3275,7 @@ fn a_cached_view_in_a_deferred_element_survives_its_parent_being_reused_then_reb
     let fresh = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
             window.refresh();
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -3322,7 +3363,7 @@ fn a_cached_view_in_a_deferred_draw_stays_cached_while_its_root_is_rebuilt() {
         .unwrap();
     let draw = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -3330,7 +3371,7 @@ fn a_cached_view_in_a_deferred_draw_stays_cached_while_its_root_is_rebuilt() {
     let fresh = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
             window.refresh();
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.describe_rendered_frame()
         })
         .unwrap()
@@ -3362,4 +3403,349 @@ fn a_cached_view_in_a_deferred_draw_stays_cached_while_its_root_is_rebuilt() {
     assert_eq!(builds.get(), before + 1, "the changed child was not built");
     assert_ne!(changed, reused);
     assert_eq!(changed, fresh(&mut cx));
+}
+
+struct FocusReader {
+    focus: crate::FocusHandle,
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for FocusReader {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        let label = if self.focus.is_focused(window) {
+            "focused"
+        } else {
+            "blurred"
+        };
+        div().size_full().child(label)
+    }
+}
+
+struct FocusBlind {
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for FocusBlind {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        div().size_full().child("plain")
+    }
+}
+
+struct FocusPair {
+    builds: Rc<Cell<usize>>,
+    reader: Entity<FocusReader>,
+    blind: Entity<FocusBlind>,
+}
+
+impl Render for FocusPair {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        div()
+            .child(
+                self.reader
+                    .clone()
+                    .cached(StyleRefinement::default().w(px(100.)).h(px(20.))),
+            )
+            .child(
+                self.blind
+                    .clone()
+                    .cached(StyleRefinement::default().w(px(100.)).h(px(20.))),
+            )
+    }
+}
+
+#[test]
+fn moving_focus_rebuilds_only_the_views_that_read_it() {
+    let mut cx = TestAppContext::single();
+    let parent_builds = Rc::new(Cell::new(0));
+    let reader_builds = Rc::new(Cell::new(0));
+    let blind_builds = Rc::new(Cell::new(0));
+    let window = cx.add_window({
+        let builds = parent_builds.clone();
+        let (reader_builds, blind_builds) = (reader_builds.clone(), blind_builds.clone());
+        move |_, cx| FocusPair {
+            builds,
+            reader: cx.new(|cx| FocusReader {
+                focus: cx.focus_handle(),
+                builds: reader_builds,
+            }),
+            blind: cx.new(|_| FocusBlind {
+                builds: blind_builds,
+            }),
+        }
+    });
+    let handle = window
+        .update(&mut cx, |view, _, cx| view.reader.read(cx).focus.clone())
+        .unwrap();
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx);
+            window.describe_rendered_frame()
+        })
+        .unwrap()
+    };
+    let builds = || (reader_builds.get(), blind_builds.get());
+
+    draw(&mut cx);
+    assert_eq!(builds(), (1, 1));
+
+    let other = cx.update(|cx| cx.focus_handle());
+    cx.update_window(window.into(), |_, window, cx| window.focus(&other, cx))
+        .unwrap();
+    draw(&mut cx);
+    assert_eq!(builds(), (1, 1), "the reader's handle is still blurred");
+
+    let refreshing = cx
+        .update_window(window.into(), |_, window, cx| {
+            window.focus(&handle, cx);
+            window.refreshing
+        })
+        .unwrap();
+    assert!(
+        !refreshing,
+        "moving focus does not refresh the whole window"
+    );
+    draw(&mut cx);
+    assert_eq!(
+        builds(),
+        (2, 1),
+        "the view that read the focus is built again, the other is reused"
+    );
+
+    draw(&mut cx);
+    assert_eq!(
+        parent_builds.get(),
+        1,
+        "the frame after focus reuses the parent"
+    );
+
+    cx.update_window(window.into(), |_, window, cx| window.blur(cx))
+        .unwrap();
+    draw(&mut cx);
+    assert_eq!(builds(), (3, 1), "blurring rebuilds only the reader too");
+
+    draw(&mut cx);
+    assert_eq!(
+        parent_builds.get(),
+        1,
+        "the frame after blur reuses the parent"
+    );
+
+    window.update(&mut cx, |_, _, cx| cx.notify()).unwrap();
+    draw(&mut cx);
+    assert_eq!(builds(), (3, 1), "an unrelated frame reuses both");
+}
+
+struct KeysReader {
+    builds: Rc<Cell<usize>>,
+}
+
+impl Render for KeysReader {
+    fn render(&mut self, window: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        self.builds.set(self.builds.get() + 1);
+        let label = if window.modifiers().shift {
+            "shifted"
+        } else {
+            "plain"
+        };
+        div().size_full().child(label)
+    }
+}
+
+struct KeysHolder {
+    reader: Entity<KeysReader>,
+}
+
+impl Render for KeysHolder {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().child(
+            self.reader
+                .clone()
+                .cached(StyleRefinement::default().w(px(100.)).h(px(20.))),
+        )
+    }
+}
+
+#[test]
+fn activation_rebuilds_views_that_read_keys_released_while_inactive() {
+    let mut cx = TestAppContext::single();
+    let builds = Rc::new(Cell::new(0));
+    let window = cx.add_window({
+        let builds = builds.clone();
+        move |_, cx| KeysHolder {
+            reader: cx.new(|_| KeysReader { builds }),
+        }
+    });
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx);
+        })
+        .unwrap();
+    };
+    let mut platform_window = cx.test_window(window.into());
+
+    draw(&mut cx);
+    assert_eq!(builds.get(), 1);
+    platform_window.simulate_input(crate::PlatformInput::ModifiersChanged(
+        crate::ModifiersChangedEvent {
+            modifiers: crate::Modifiers {
+                shift: true,
+                ..Default::default()
+            },
+            capslock: Default::default(),
+        },
+    ));
+    draw(&mut cx);
+    assert_eq!(builds.get(), 2, "pressing shift rebuilds the reader");
+
+    platform_window.simulate_active_status_change(true);
+    draw(&mut cx);
+    assert!(
+        cx.update_window(window.into(), |_, window, _| !window.modifiers().shift)
+            .unwrap()
+    );
+    assert_eq!(
+        builds.get(),
+        3,
+        "shift released while inactive rebuilds the reader on activation"
+    );
+}
+
+struct Drawn {
+    prepaints: usize,
+}
+
+struct DrawingPart {
+    drawn: Entity<Drawn>,
+}
+
+impl Render for DrawingPart {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let drawn = self.drawn.clone();
+        div().size(px(20.)).child(
+            crate::canvas(
+                move |_, _, cx| drawn.update(cx, |drawn, _| drawn.prepaints += 1),
+                |_, _, _, _| {},
+            )
+            .size_full(),
+        )
+    }
+}
+
+struct PlainPart {
+    value: u32,
+}
+
+impl Render for PlainPart {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div().size(px(20.)).bg(crate::rgb(self.value))
+    }
+}
+
+struct Elsewhere {
+    prepaints: usize,
+}
+
+struct ElsewhereWriter {
+    elsewhere: Entity<Elsewhere>,
+}
+
+impl Render for ElsewhereWriter {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let elsewhere = self.elsewhere.clone();
+        div().size(px(20.)).child(
+            crate::canvas(
+                move |_, _, cx| elsewhere.update(cx, |elsewhere, _| elsewhere.prepaints += 1),
+                |_, _, _, _| {},
+            )
+            .size_full(),
+        )
+    }
+}
+
+struct DrawnHost {
+    drawn: Entity<Drawn>,
+    writer: Entity<DrawingPart>,
+    other: Entity<PlainPart>,
+    renders: Rc<Cell<usize>>,
+}
+
+impl Render for DrawnHost {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders.set(self.renders.get() + 1);
+        let drawn = self.drawn.read(cx);
+        let width = px(40. + drawn.prepaints.min(1) as f32);
+        let part = || StyleRefinement::default().w(px(20.)).h(px(20.));
+        div()
+            .flex()
+            .w(width)
+            .child(crate::AnyView::from(self.writer.clone()).cached(part()))
+            .child(crate::AnyView::from(self.other.clone()).cached(part()))
+    }
+}
+
+#[test]
+fn a_view_whose_parts_write_its_model_as_they_draw_is_drawn_around_another_part() {
+    let mut cx = TestAppContext::single();
+    let renders = Rc::new(Cell::new(0));
+    let window = cx.add_window({
+        let renders = renders.clone();
+        move |_, cx| {
+            let drawn = cx.new(|_| Drawn { prepaints: 0 });
+            DrawnHost {
+                writer: cx.new(|_| DrawingPart {
+                    drawn: drawn.clone(),
+                }),
+                other: cx.new(|_| PlainPart { value: 0x100 }),
+                drawn,
+                renders,
+            }
+        }
+    });
+    let draw = |cx: &mut TestAppContext| {
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx))
+            .unwrap()
+    };
+    draw(&mut cx);
+    draw(&mut cx);
+
+    let (writer, other, drawn) = window
+        .read_with(&cx, |host, _| {
+            (host.writer.clone(), host.other.clone(), host.drawn.clone())
+        })
+        .unwrap();
+    let before = drawn.read_with(&cx, |drawn, _| drawn.prepaints);
+    cx.update(|cx| {
+        window.update(cx, |_, _, cx| cx.notify()).unwrap();
+        writer.update(cx, |_, cx| cx.notify());
+    });
+    let after = drawn.read_with(&cx, |drawn, _| drawn.prepaints);
+    assert!(
+        after > before,
+        "the part wrote the model as it was prepainted"
+    );
+    let built = renders.get();
+
+    let elsewhere = cx.new(|_| Elsewhere { prepaints: 0 });
+    let writer_window = cx.add_window(|_, _| ElsewhereWriter {
+        elsewhere: elsewhere.clone(),
+    });
+    cx.update_window(writer_window.into(), |_, window, cx| window.draw(cx))
+        .unwrap();
+    assert!(elsewhere.read_with(&cx, |elsewhere, _| elsewhere.prepaints) > 0);
+
+    for value in 1..=3 {
+        other.update(&mut cx, |other, cx| {
+            other.value = 0x100 + value;
+            cx.notify();
+        });
+        draw(&mut cx);
+    }
+    assert_eq!(
+        renders.get(),
+        built,
+        "the host is drawn from last frame around the other part"
+    );
 }

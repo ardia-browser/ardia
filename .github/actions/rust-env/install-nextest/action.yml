@@ -1,0 +1,12 @@
+name: Install Nextest on cache miss
+description: Load the installer only when a job needs an uncached Nextest binary.
+inputs:
+  tool:
+    required: true
+    description: Pinned cargo-nextest version
+runs:
+  using: composite
+  steps:
+    - uses: taiki-e/install-action@fe39cc19c8f6b1bc171c48a13a5da942d7cdecbd
+      with:
+        tool: ${{ inputs.tool }}

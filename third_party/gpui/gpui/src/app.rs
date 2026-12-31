@@ -67,6 +67,7 @@ mod context;
 mod entity_map;
 #[cfg(any(test, feature = "test-support"))]
 mod headless_app_context;
+mod private_clipboard;
 #[cfg(any(test, feature = "test-support"))]
 mod test_app;
 #[cfg(any(test, feature = "test-support"))]
@@ -1146,6 +1147,7 @@ pub struct App {
     pub(crate) keystroke_observers: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) keystroke_interceptors: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) native_view_key_takers: SingleSubscriberSet<NativeViewKeyTaker>,
+    pub(crate) held_keys: crate::fast::held_keys::HeldKeys,
     pub(crate) keyboard_layout_observers: SingleSubscriberSet<Handler>,
     pub(crate) text_scale_factor_observers: SingleSubscriberSet<Handler>,
     missing_glyph_callback: Rc<MissingGlyphCallbackSlot>,
@@ -1215,6 +1217,7 @@ pub struct App {
     #[cfg(any(test, feature = "test-support", debug_assertions))]
     pub(crate) name: Option<&'static str>,
     pub(crate) text_rendering_mode: Rc<Cell<TextRenderingMode>>,
+    private_clipboard: Option<private_clipboard::PrivateClipboard>,
 
     pub(crate) window_update_stack: Vec<WindowUpdateEntry>,
     pub(crate) mode: GpuiMode,
@@ -1339,6 +1342,7 @@ impl App {
                 platform: platform.clone(),
                 text_system,
                 text_rendering_mode: Rc::new(Cell::new(TextRenderingMode::default())),
+                private_clipboard: None,
                 mode: GpuiMode::Production,
                 actions: Rc::new(ActionRegistry::default()),
                 pending_updates: 0,
@@ -1387,6 +1391,7 @@ impl App {
                 keystroke_observers: SingleSubscriberSet::new(),
                 keystroke_interceptors: SingleSubscriberSet::new(),
                 native_view_key_takers: SingleSubscriberSet::new(),
+                held_keys: Default::default(),
                 keyboard_layout_observers: SingleSubscriberSet::new(),
                 text_scale_factor_observers: SingleSubscriberSet::new(),
                 missing_glyph_callback: Rc::default(),
@@ -1423,9 +1428,9 @@ impl App {
 
                 #[cfg(any(test, feature = "test-support", debug_assertions))]
                 name: None,
-                element_arena: Rc::new(RefCell::new(Arena::new(1024 * 1024))),
+                element_arena: Rc::new(RefCell::new(Arena::new(256 * 1024))),
                 frame_demand_listener: FrameDemandListener::default(),
-                event_arena: Arena::new(1024 * 1024),
+                event_arena: Arena::new(64 * 1024),
                 event_arena_dirty: false,
 
                 #[cfg(any(test, gpui_leak_detection))]
@@ -1435,6 +1440,7 @@ impl App {
 
         init_app_menus(platform.as_ref(), &app.borrow());
         SystemWindowTabController::init(&mut app.borrow_mut());
+        app.borrow().install_late_fonts();
         #[cfg(feature = "profiler")]
         crate::profiler::journal::observe_power(&app.borrow());
 
@@ -1782,6 +1788,34 @@ impl App {
         self.pending_effects.push_back(Effect::RefreshWindows);
     }
 
+    #[allow(missing_docs)]
+    pub fn hot_reload_windows(&mut self) -> u64 {
+        let generation = self
+            .globals_by_type
+            .get(&TypeId::of::<crate::HotReloadGeneration>())
+            .and_then(|global| global.downcast_ref::<crate::HotReloadGeneration>())
+            .map_or(0, |current| current.0)
+            .wrapping_add(1);
+        self.set_global(crate::HotReloadGeneration(generation));
+        let mut leased = SmallVec::<[WindowId; 2]>::new();
+        for (id, window) in self.windows.iter_mut() {
+            match window.as_deref_mut() {
+                Some(window) => window.hot_reload(),
+                None => leased.push(id),
+            }
+        }
+        if !leased.is_empty() {
+            self.defer(move |cx| {
+                for id in leased {
+                    if let Some(Some(window)) = cx.windows.get_mut(id) {
+                        window.hot_reload();
+                    }
+                }
+            });
+        }
+        generation
+    }
+
     /// Returns whether a window's last frame read this entity without drawing it as a view.
     /// Notifying such an entity doesn't redraw the views that read it.
     ///
@@ -1846,10 +1880,17 @@ impl App {
     where
         W: 'static,
     {
-        self.observe_internal(entity, move |e, cx| {
-            on_notify(e, cx);
-            true
-        })
+        let observed = entity.downgrade();
+        self.new_observer(
+            entity.entity_id(),
+            Box::new(move |cx| {
+                let Some(entity) = observed.upgrade() else {
+                    return false;
+                };
+                on_notify(entity, cx);
+                true
+            }),
+        )
     }
 
     pub(crate) fn detect_accessed_entities<R>(
@@ -1880,28 +1921,6 @@ impl App {
         crate::fast::observers::observe_entity(self, key, value)
     }
 
-    pub(crate) fn observe_internal<W>(
-        &mut self,
-        entity: &Entity<W>,
-        mut on_notify: impl FnMut(Entity<W>, &mut App) -> bool + 'static,
-    ) -> Subscription
-    where
-        W: 'static,
-    {
-        let entity_id = entity.entity_id();
-        let handle = entity.downgrade();
-        self.new_observer(
-            entity_id,
-            Box::new(move |cx| {
-                if let Some(entity) = handle.upgrade() {
-                    on_notify(entity, cx)
-                } else {
-                    false
-                }
-            }),
-        )
-    }
-
     /// Arrange for the given callback to be invoked whenever the given entity emits an event of a given type.
     /// The callback is provided a handle to the emitting entity and a reference to the emitted event.
     pub fn subscribe<T, Event>(
@@ -1913,10 +1932,21 @@ impl App {
         T: 'static + EventEmitter<Event>,
         Event: 'static,
     {
-        self.subscribe_internal(entity, move |entity, event, cx| {
-            on_event(entity, event, cx);
-            true
-        })
+        let emitter = entity.downgrade();
+        self.new_subscription(
+            entity.entity_id(),
+            (
+                TypeId::of::<Event>(),
+                Box::new(move |event, cx| {
+                    let event = event.downcast_ref().expect("invalid event type");
+                    let Some(entity) = emitter.upgrade() else {
+                        return false;
+                    };
+                    on_event(entity, event, cx);
+                    true
+                }),
+            ),
+        )
     }
 
     pub(crate) fn new_subscription(
@@ -1928,32 +1958,6 @@ impl App {
         let (subscription, activate) = self.event_listeners.insert_pending(key, value);
         self.defer(move |_| activate());
         subscription
-    }
-    pub(crate) fn subscribe_internal<T, Evt>(
-        &mut self,
-        entity: &Entity<T>,
-        mut on_event: impl FnMut(Entity<T>, &Evt, &mut App) -> bool + 'static,
-    ) -> Subscription
-    where
-        T: 'static + EventEmitter<Evt>,
-        Evt: 'static,
-    {
-        let entity_id = entity.entity_id();
-        let handle = entity.downgrade();
-        self.new_subscription(
-            entity_id,
-            (
-                TypeId::of::<Evt>(),
-                Box::new(move |event, cx| {
-                    let event: &Evt = event.downcast_ref().expect("invalid event type");
-                    if let Some(entity) = handle.upgrade() {
-                        on_event(entity, event, cx)
-                    } else {
-                        false
-                    }
-                }),
-            ),
-        )
     }
 
     /// Returns handles to all open windows in the application.
@@ -2047,8 +2051,7 @@ impl App {
                     // this didn't cause any issues on non windows platforms as it seems we always won the race to on_request_frame
                     // on windows we quite frequently lose the race and return a window that has never rendered, which leads to a crash
                     // where DispatchTree::root_node_id asserts on empty nodes
-                    let clear = window.draw(cx);
-                    clear.clear(cx);
+                    window.draw(cx);
                     if !deferred_appearance && !window.appearance_observers.is_empty() {
                         window.defer(cx, |window: &mut Window, cx| window.appearance_changed(cx));
                     }
@@ -2094,6 +2097,11 @@ impl App {
     /// Returns the primary display that will be used for new windows.
     pub fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
         self.platform.primary_display()
+    }
+
+    #[allow(missing_docs)]
+    pub fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        self.platform.pointer_position()
     }
 
     /// Returns whether `screen_capture_sources` may work.
@@ -2299,6 +2307,11 @@ impl App {
         }))
     }
 
+    #[allow(missing_docs)]
+    pub fn trim_memory(&self) {
+        self.platform.trim_memory();
+    }
+
     /// Returns the appearance of the application's windows.
     pub fn window_appearance(&self) -> WindowAppearance {
         self.platform.window_appearance()
@@ -2328,9 +2341,18 @@ impl App {
         self.platform.text_scale_factor()
     }
 
+    #[allow(missing_docs)]
+    pub fn isolate_clipboard(&mut self, copied: impl Fn(&ClipboardItem) + 'static) {
+        self.private_clipboard
+            .get_or_insert_with(|| private_clipboard::PrivateClipboard::new(copied));
+    }
+
     /// Reads data from the platform clipboard.
     pub fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        self.platform.read_from_clipboard()
+        match &self.private_clipboard {
+            Some(private) => private.clipboard.read(),
+            None => self.platform.read_from_clipboard(),
+        }
     }
 
     /// Reads data from the platform clipboard, resolving once the contents
@@ -2343,7 +2365,10 @@ impl App {
     pub fn read_from_clipboard_async(
         &self,
     ) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
-        self.platform.read_from_clipboard_async()
+        match &self.private_clipboard {
+            Some(private) => Task::ready(Ok(private.clipboard.read())),
+            None => self.platform.read_from_clipboard_async(),
+        }
     }
 
     /// Sets the text rendering mode for the application.
@@ -2367,23 +2392,57 @@ impl App {
         self.power_mode = power_mode;
     }
 
-    /// Writes data to the platform clipboard.
-    pub fn write_to_clipboard(&self, item: ClipboardItem) {
-        self.platform.write_to_clipboard(item)
+    #[allow(missing_docs)]
+    pub fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
+        match &self.private_clipboard {
+            Some(private) => {
+                private.copy(item);
+                true
+            }
+            None => self.platform.write_to_clipboard(item),
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        match &self.private_clipboard {
+            Some(private) => {
+                private.copy(ClipboardItem::new_string(text));
+                copied(true)
+            }
+            None => self.platform.write_concealed_to_clipboard(text, copied),
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn write_to_clipboard_with_result(&self, item: ClipboardItem, done: Box<dyn FnOnce(bool)>) {
+        match &self.private_clipboard {
+            Some(private) => {
+                private.copy(item);
+                done(true);
+            }
+            None => self.platform.write_to_clipboard_with_result(item, done),
+        }
     }
 
     /// Reads data from the primary selection buffer.
     /// Only available on Linux.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub fn read_from_primary(&self) -> Option<ClipboardItem> {
-        self.platform.read_from_primary()
+        match &self.private_clipboard {
+            Some(private) => private.primary.read(),
+            None => self.platform.read_from_primary(),
+        }
     }
 
     /// Writes data to the primary selection buffer.
     /// Only available on Linux.
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     pub fn write_to_primary(&self, item: ClipboardItem) {
-        self.platform.write_to_primary(item)
+        match &self.private_clipboard {
+            Some(private) => private.primary.write(item),
+            None => self.platform.write_to_primary(item),
+        }
     }
 
     /// Reads data from macOS's "Find" pasteboard.
@@ -2542,6 +2601,15 @@ impl App {
         self.platform.prompt_for_paths(options)
     }
 
+    #[allow(missing_docs)]
+    pub fn prompt_for_paths_in(
+        &self,
+        parent: Option<AnyWindowHandle>,
+        options: PathPromptOptions,
+    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
+        self.platform.prompt_for_paths_in(parent, options)
+    }
+
     /// Displays a platform modal for selecting a new path where a file can be saved.
     ///
     /// The provided directory will be used to set the initial location.
@@ -2648,7 +2716,14 @@ impl App {
 
     #[inline(never)]
     fn flush_effects(&mut self) {
-        let mut emitted_event = false;
+        self.event_arena.begin_scope();
+        DropGuard::new(&mut *self, |app| app.event_arena.end_scope()).run_effects();
+        if self.event_arena_dirty && self.event_arena.clear() {
+            self.event_arena_dirty = false;
+        }
+    }
+
+    fn run_effects(&mut self) {
         loop {
             if self.entities.has_dropped() {
                 self.release_dropped_entities();
@@ -2666,10 +2741,7 @@ impl App {
                         emitter,
                         event_type,
                         event,
-                    } => {
-                        emitted_event = true;
-                        self.apply_emit_effect(emitter, event_type, &*event);
-                    }
+                    } => self.apply_emit_effect(emitter, event_type, &*event),
 
                     Effect::RefreshWindows => {
                         self.apply_refresh_effect();
@@ -2695,16 +2767,20 @@ impl App {
                 if matches!(self.mode, GpuiMode::Test { .. }) {
                     let dirty_windows: SmallVec<[AnyWindowHandle; 2]> = self
                         .windows
-                        .values()
+                        .values_mut()
                         .filter_map(|window| {
-                            let window = window.as_deref()?;
-                            window.invalidator.is_dirty().then_some(window.handle)
+                            let window = window.as_deref_mut()?;
+                            let loses_draws = window
+                                .platform_window
+                                .as_test()
+                                .is_some_and(|window| window.loses_draws());
+                            (window.invalidator.is_dirty() && !loses_draws).then_some(window.handle)
                         })
                         .collect();
                     if !dirty_windows.is_empty() {
                         for window in dirty_windows {
                             self.update_window_id_without_root(window.id, |window, cx| {
-                                window.draw(cx).clear(cx)
+                                window.draw(cx)
                             })
                             .unwrap();
                         }
@@ -2725,11 +2801,6 @@ impl App {
                         {
                             window.platform_window.schedule_frame();
                         }
-                    }
-
-                    if emitted_event || self.event_arena_dirty {
-                        self.event_arena.clear();
-                        self.event_arena_dirty = false;
                     }
                     break;
                 }
@@ -2850,8 +2921,14 @@ impl App {
         tid: TypeId,
         window: Option<WindowId>,
     ) {
-        if let Some(id) = window {
-            self.current_window_by_entity.insert(entity.entity_id(), id);
+        if let Some(id) = window.filter(|id| self.windows.contains_key(*id)) {
+            let replace = self
+                .current_window_by_entity
+                .get(&entity.entity_id())
+                .is_none_or(|existing| !self.windows.contains_key(*existing));
+            if replace {
+                self.current_window_by_entity.insert(entity.entity_id(), id);
+            }
         }
 
         if !self.has_new_entity_observers.get() {
@@ -2859,17 +2936,23 @@ impl App {
         }
 
         self.new_entity_observers.clone().retain(&tid, |observer| {
-            if let Some(id) = window {
-                self.update_window_id(id, {
-                    let entity = entity.clone();
-                    |_, window, cx| (observer)(entity, &mut Some(window), cx)
-                })
-                .expect("All windows should be off the stack when flushing effects");
-            } else {
-                (observer)(entity.clone(), &mut None, self)
-            }
+            self.with_creation_window(window, |mut window, cx| {
+                observer(entity.clone(), &mut window, cx)
+            });
             true
         });
+    }
+
+    pub(crate) fn with_creation_window<R>(
+        &mut self,
+        window: Option<WindowId>,
+        update: impl FnOnce(Option<&mut Window>, &mut App) -> R,
+    ) -> R {
+        let Some(id) = window.filter(|id| self.windows.contains_key(*id)) else {
+            return update(None, self);
+        };
+        self.update_window_id(id, |_, window, cx| update(Some(window), cx))
+            .expect("creation window is already being updated")
     }
 
     /// Run `f` against the entity's *current* window — the most recently
@@ -3002,8 +3085,9 @@ impl App {
         let mut cx = self.prepare_spawn();
         let app = cx.app.clone();
 
-        self.foreground_executor
-            .spawn(poll_while_app_unborrowed(app, async move { f(&mut cx).await }).boxed_local())
+        self.foreground_executor.spawn_boxed(
+            poll_while_app_unborrowed(app, async move { f(&mut cx).await }).boxed_local(),
+        )
     }
 
     /// Spawns the future returned by the given function on the main thread with
@@ -3043,6 +3127,21 @@ impl App {
     /// Accessor for the text system.
     pub fn text_system(&self) -> &Arc<TextSystem> {
         &self.text_system
+    }
+
+    fn install_late_fonts(&self) {
+        let platform_text_system = self.text_system.platform_text_system.clone();
+        if let Some(installed) = platform_text_system.install_late_fonts() {
+            self.spawn(async move |cx| {
+                if installed.await && cx.app.upgrade().is_some() {
+                    cx.update(|cx| {
+                        cx.text_system.fonts_changed();
+                        cx.refresh_windows();
+                    });
+                }
+            })
+            .detach();
+        }
     }
 
     /// Invokes a callback with grapheme clusters that exhausted font fallback.
@@ -3424,6 +3523,21 @@ impl App {
         }))
     }
 
+    #[expect(missing_docs)]
+    pub fn on_system_settings_changed(&self, callback: impl FnMut() + 'static) {
+        self.platform.on_system_settings_changed(Box::new(callback));
+    }
+
+    #[expect(missing_docs)]
+    pub fn on_session_end(&self, callback: impl FnMut(crate::SessionEnd) + 'static) {
+        self.platform.on_session_end(Box::new(callback));
+    }
+
+    #[expect(missing_docs)]
+    pub fn on_screen_lock(&self, callback: impl FnMut() + 'static) {
+        self.platform.on_screen_lock(Box::new(callback));
+    }
+
     /// Register a callback to be invoked when the application is about to restart.
     ///
     /// These callbacks are called before any `on_app_quit` callbacks.
@@ -3456,18 +3570,15 @@ impl App {
     /// Checks if the given action is bound in the current context, as defined by the app's current focus,
     /// the bindings in the element tree, and any global action listeners.
     pub fn is_action_available(&mut self, action: &dyn Action) -> bool {
-        let mut action_available = false;
         if let Some(window) = self.active_window()
             && let Ok(window_action_available) =
                 window.update(self, |_, window, cx| window.is_action_available(action, cx))
         {
-            action_available = window_action_available;
+            return window_action_available;
         }
 
-        action_available
-            || self
-                .global_action_listeners
-                .contains_key(&action.as_any().type_id())
+        self.global_action_listeners
+            .contains_key(&action.as_any().type_id())
     }
 
     /// Sets the menu bar for this application. This will replace any existing menu bar.
@@ -3507,6 +3618,13 @@ impl App {
         entries: Vec<SmallVec<[PathBuf; 2]>>,
     ) -> Task<Vec<SmallVec<[PathBuf; 2]>>> {
         self.platform.update_jump_list(menus, entries)
+    }
+
+    pub(crate) fn dispatch_menu_action(&mut self, action: &dyn Action) {
+        self.dispatch_action(action);
+        for window in self.windows() {
+            let _ = window.update(self, |_, window, cx| window.recover_stalled_frames(cx));
+        }
     }
 
     /// Dispatch an action to the currently active window or global action handler
@@ -3573,21 +3691,25 @@ impl App {
     /// The entity drawing the active drag. A new one is made for each drag gesture, so it tells
     /// one gesture from the next even when both drag the same kind of value.
     pub fn active_drag_view_id(&self) -> Option<EntityId> {
+        crate::fast::dependencies::read_active_drag(self);
         self.active_drag.as_ref().map(|drag| drag.view.entity_id())
     }
 
     /// Is there currently something being dragged?
     pub fn has_active_drag(&self) -> bool {
+        crate::fast::dependencies::read_active_drag(self);
         self.active_drag.is_some()
     }
 
     #[allow(missing_docs)]
     pub fn active_drag_value<T: 'static>(&self) -> Option<&T> {
+        crate::fast::dependencies::read_active_drag(self);
         self.active_drag.as_ref()?.value.downcast_ref::<T>()
     }
 
     /// Gets the cursor style of the currently active drag operation.
     pub fn active_drag_cursor_style(&self) -> Option<CursorStyle> {
+        crate::fast::dependencies::read_active_drag(self);
         self.active_drag.as_ref().and_then(|drag| drag.cursor_style)
     }
 
@@ -3601,7 +3723,12 @@ impl App {
             }) {
                 self.platform_owned_drag = None;
             }
-            window.refresh();
+            self.ambient_changed::<crate::fast::dependencies::ambient::ActiveDrag>();
+            let frame_owed = window.invalidator.is_dirty();
+            window.request_redraw();
+            if frame_owed {
+                window.invalidator.wake_platform();
+            }
             true
         } else {
             false
@@ -3636,6 +3763,13 @@ impl App {
         };
         self.active_drag = Some(drag);
         true
+    }
+
+    pub(crate) fn restored_platform_drag(&self, source_window: WindowId) -> bool {
+        self.platform_owned_drag.as_ref().is_some_and(|drag| {
+            drag.source_window == source_window
+                && matches!(&drag.state, PlatformOwnedDragState::RestoredInSourceWindow)
+        })
     }
 
     pub(crate) fn hand_restored_drag_to_platform(&mut self, source_window: WindowId) -> bool {
@@ -3860,6 +3994,7 @@ impl App {
         if !dropped.as_ref().is_some_and(|ids| ids.is_empty()) {
             for window in self.windows.values_mut().flatten() {
                 window.note_atlas_drops(dropped.as_deref());
+                window.sweep_atlas_images_outside_draw(true);
             }
         }
         if let Some(window) = current_window {
@@ -3957,6 +4092,11 @@ impl App {
                 invalidator.invalidate_view(entity_id, self);
             }
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn has_window_invalidator_entry(&self, entity_id: EntityId) -> bool {
+        self.window_invalidators_by_entity.contains_key(&entity_id)
     }
 
     /// Returns the name for this [`App`].
@@ -4186,8 +4326,21 @@ impl AppContext for App {
     /// The given function will be invoked with a [`Context`] and must return an object representing the entity. An
     /// [`Entity`] handle will be returned, which can be used to access the entity in a context.
     fn new<T: 'static>(&mut self, build_entity: impl FnOnce(&mut Context<T>) -> T) -> Entity<T> {
+        let reservation = self.reserve_entity();
+        self.insert_entity(reservation, build_entity)
+    }
+
+    fn reserve_entity<T: 'static>(&mut self) -> Reservation<T> {
+        Reservation(self.entities.reserve())
+    }
+
+    fn insert_entity<T: 'static>(
+        &mut self,
+        reservation: Reservation<T>,
+        build_entity: impl FnOnce(&mut Context<T>) -> T,
+    ) -> Entity<T> {
         self.update(|cx| {
-            let slot = cx.entities.reserve();
+            let slot = reservation.0;
             let entity_id = slot.entity_id();
             let entity = build_entity(&mut Context::new_context(cx, entity_id));
             let window = cx.window_update_stack.last().map(|state| state.window_id);
@@ -4203,22 +4356,6 @@ impl AppContext for App {
                 cx.current_window_by_entity.insert(entity_id, id);
             }
 
-            cx.entities.insert(slot, entity)
-        })
-    }
-
-    fn reserve_entity<T: 'static>(&mut self) -> Reservation<T> {
-        Reservation(self.entities.reserve())
-    }
-
-    fn insert_entity<T: 'static>(
-        &mut self,
-        reservation: Reservation<T>,
-        build_entity: impl FnOnce(&mut Context<T>) -> T,
-    ) -> Entity<T> {
-        self.update(|cx| {
-            let slot = reservation.0;
-            let entity = build_entity(&mut Context::new_context(cx, slot.entity_id()));
             cx.entities.insert(slot, entity)
         })
     }
@@ -4404,6 +4541,9 @@ pub struct AnyDrag {
     /// Whether the drag is handed to the platform as soon as the pointer is over a native view,
     /// not only when it leaves the window. Set for file drags.
     pub external_payload_over_native_views: bool,
+
+    #[allow(missing_docs)]
+    pub source_window: Option<WindowId>,
 }
 
 /// Lazily resolves the payload handed to the platform when an internal drag is
@@ -4548,9 +4688,229 @@ mod test {
     use std::os::unix::ffi::OsStringExt;
 
     use crate::{
-        AppContext, Context, Empty, FallbackFontClass, IntoElement, MissingGlyph, Render,
-        TestAppContext, Window,
+        AppContext, ClipboardItem, Context, Empty, FallbackFontClass, IntoElement, MissingGlyph,
+        Render, TestAppContext, Window,
     };
+
+    struct Emitter;
+    struct Payload {
+        text: String,
+        dropped: Rc<Cell<bool>>,
+    }
+    struct Overwrite([usize; 8]);
+
+    impl Drop for Payload {
+        fn drop(&mut self) {
+            self.dropped.set(true);
+        }
+    }
+
+    impl crate::EventEmitter<Payload> for Emitter {}
+    impl crate::EventEmitter<Overwrite> for Emitter {}
+
+    #[gpui::test]
+    fn shutdown_during_emit_keeps_event_alive(cx: &mut TestAppContext) {
+        let dropped = Rc::new(Cell::new(false));
+        let second_subscriber_ran = Rc::new(Cell::new(false));
+        let overwrite_received = Rc::new(Cell::new(false));
+        let emitter = cx.new(|_| Emitter);
+
+        cx.update(|cx| {
+            let first_emitter = emitter.clone();
+            let first_dropped = dropped.clone();
+            cx.subscribe(&emitter, move |_, payload: &Payload, cx| {
+                cx.shutdown();
+                assert!(
+                    !first_dropped.get(),
+                    "event was dropped while still borrowed by subscriber"
+                );
+                first_emitter.update(cx, |_, cx| cx.emit(Overwrite([0x41; 8])));
+                assert_eq!(payload.text, "hello world from heap allocation");
+            })
+            .detach();
+
+            let second_dropped = dropped.clone();
+            let ran = second_subscriber_ran.clone();
+            cx.subscribe(&emitter, move |_, payload: &Payload, _| {
+                assert!(!second_dropped.get());
+                assert_eq!(payload.text, "hello world from heap allocation");
+                ran.set(true);
+            })
+            .detach();
+
+            let received = overwrite_received.clone();
+            cx.subscribe(&emitter, move |_, event: &Overwrite, _| {
+                assert_eq!(event.0, [0x41; 8]);
+                received.set(true);
+            })
+            .detach();
+
+            emitter.update(cx, |_, cx| {
+                cx.emit(Payload {
+                    text: "hello world from heap allocation".into(),
+                    dropped: dropped.clone(),
+                });
+            });
+        });
+
+        assert!(second_subscriber_ran.get());
+        assert!(overwrite_received.get());
+        assert!(
+            dropped.get(),
+            "event should be dropped once the outermost flush_effects completes"
+        );
+    }
+
+    #[gpui::test]
+    fn events_of_a_nested_flush_are_dropped_by_the_outer_one(cx: &mut TestAppContext) {
+        let dropped = Rc::new(Cell::new(false));
+        let emitter = cx.new(|_| Emitter);
+        cx.update(|cx| {
+            cx.subscribe(&emitter, |_, _: &Payload, _| {}).detach();
+            let dropped = dropped.clone();
+            cx.defer(move |cx| {
+                emitter.update(cx, |_, cx| {
+                    cx.emit(Payload {
+                        text: String::new(),
+                        dropped: dropped.clone(),
+                    })
+                });
+                cx.shutdown();
+                assert!(!dropped.get());
+            });
+        });
+        assert!(dropped.get());
+        assert!(!cx.update(|cx| cx.event_arena_dirty));
+    }
+
+    #[gpui::test]
+    fn an_isolated_clipboard_never_reaches_the_platform(cx: &mut TestAppContext) {
+        let item = |text: &str| ClipboardItem::new_string(text.into());
+        cx.update(|cx| cx.write_to_clipboard(item("shared")));
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+
+        let copies = Rc::new(RefCell::new(Vec::new()));
+        let record = copies.clone();
+        cx.update(|cx| cx.isolate_clipboard(move |item| record.borrow_mut().push(item.clone())));
+        assert_eq!(cx.update(|cx| cx.read_from_clipboard()), None);
+        cx.update(|cx| cx.write_to_clipboard(item("private")));
+        cx.update(|cx| cx.isolate_clipboard(|_| panic!("the first listener stays")));
+        assert!(cx.update(|cx| cx.write_to_clipboard(item("private"))));
+        assert_eq!(*copies.borrow(), [item("private"), item("private")]);
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard()),
+            Some(item("private"))
+        );
+        let read = cx.update(|cx| cx.read_from_clipboard_async());
+        assert_eq!(
+            cx.foreground_executor().block_test(read).ok().flatten(),
+            Some(item("private"))
+        );
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+    }
+
+    #[gpui::test]
+    fn an_isolated_clipboard_keeps_a_concealed_copy_from_the_platform(cx: &mut TestAppContext) {
+        let item = |text: &str| ClipboardItem::new_string(text.into());
+        let conceal = |text: &str, cx: &crate::App| {
+            let (copied, answer) = std::sync::mpsc::channel();
+            cx.write_concealed_to_clipboard(
+                text.into(),
+                Box::new(move |succeeded| copied.send(succeeded).unwrap()),
+            );
+            answer.try_recv() == Ok(true)
+        };
+        assert!(cx.update(|cx| conceal("shared", cx)));
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+
+        let handed_over = Rc::new(RefCell::new(Vec::new()));
+        let record = handed_over.clone();
+        cx.update(|cx| cx.isolate_clipboard(move |item| record.borrow_mut().push(item.clone())));
+        assert!(cx.update(|cx| conceal("private", cx)));
+        assert_eq!(*handed_over.borrow(), [item("private")]);
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard()),
+            Some(item("private"))
+        );
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    #[gpui::test]
+    fn an_isolated_primary_selection_never_reaches_the_platform(cx: &mut TestAppContext) {
+        let item = |text: &str| ClipboardItem::new_string(text.into());
+        let platform = cx.update(|cx| cx.platform.clone());
+        cx.update(|cx| cx.write_to_primary(item("shared")));
+        assert_eq!(platform.read_from_primary(), Some(item("shared")));
+
+        cx.update(|cx| cx.isolate_clipboard(|_| panic!("a selection is not a copy")));
+        assert_eq!(cx.update(|cx| cx.read_from_primary()), None);
+        cx.update(|cx| cx.write_to_primary(item("private")));
+        assert_eq!(
+            cx.update(|cx| cx.read_from_primary()),
+            Some(item("private"))
+        );
+        assert_eq!(cx.update(|cx| cx.read_from_clipboard()), None);
+        assert_eq!(platform.read_from_primary(), Some(item("shared")));
+    }
+
+    #[gpui::test]
+    fn reserved_entities_use_the_insertion_window(cx: &mut TestAppContext) {
+        struct Created;
+        let first = cx.add_window(|_, _| Empty);
+        let second = cx.add_window(|_, _| Empty);
+        let observed = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = cx.read(|app| {
+            let observed = observed.clone();
+            app.observe_new::<Created>(move |_, window, cx| {
+                observed
+                    .borrow_mut()
+                    .push((cx.entity_id(), window.map(|w| w.window_handle())));
+            })
+        });
+        let reservation = first
+            .update(cx, |_, _, cx| cx.reserve_entity::<Created>())
+            .unwrap();
+        let id = reservation.entity_id();
+        assert!(observed.borrow().is_empty());
+        let mut target = second
+            .update(cx, |_, window, cx| window.to_async(cx))
+            .unwrap();
+        let entity = target.insert_entity(reservation, |_| Created);
+        assert_eq!(entity.entity_id(), id);
+        assert_eq!(observed.take(), [(id, Some(second.into()))]);
+        assert_eq!(
+            cx.with_window(id, |window, _| window.window_handle()),
+            Some(second.into())
+        );
+    }
+
+    #[gpui::test]
+    fn entity_creation_survives_window_close_before_delivery(cx: &mut TestAppContext) {
+        struct Created;
+        let window = cx.add_window(|_, _| Empty);
+        let observed = Rc::new(Cell::new(0));
+        let _subscription = cx.read(|app| {
+            let observed = observed.clone();
+            app.observe_new::<Created>(move |_, window, _| {
+                assert!(window.is_none());
+                observed.set(observed.get() + 1);
+            })
+        });
+        let mut closed = window
+            .update(cx, |_, window, cx| {
+                let target = window.to_async(cx);
+                cx.new(|_| Created);
+                window.remove_window();
+                target
+            })
+            .unwrap();
+        assert_eq!(observed.get(), 1);
+        let reservation = closed.reserve_entity();
+        let entity = closed.insert_entity(reservation, |_| Created);
+        assert_eq!(observed.get(), 2);
+        assert!(cx.with_window(entity.entity_id(), |_, _| ()).is_none());
+    }
 
     #[gpui::test]
     fn the_window_icon_reaches_open_windows_and_every_window_opened_after(cx: &mut TestAppContext) {
@@ -4687,7 +5047,15 @@ mod test {
         let window = cx.add_window(|_, _| crate::EmptyView);
         let (resume, resumed) = futures::channel::oneshot::channel::<()>();
 
+        let owner = cx.new(|_| ());
         cx.update_window(window.into(), |_, window, cx| {
+            owner.update(cx, |_, cx| {
+                cx.spawn({
+                    let bump = bump.clone();
+                    async move |_, cx| cx.update(bump)
+                })
+                .detach();
+            });
             cx.spawn({
                 let bump = bump.clone();
                 async move |cx| cx.update(bump)
@@ -4729,15 +5097,15 @@ mod test {
         })
         .unwrap();
         cx.run_until_parked();
-        assert_eq!(updates.get(), 5);
+        assert_eq!(updates.get(), 6);
 
         cx.update(|cx| {
             resume.send(()).unwrap();
             cx.background_executor().run_until_parked();
-            assert_eq!(updates.get(), 5);
+            assert_eq!(updates.get(), 6);
         });
         cx.run_until_parked();
-        assert_eq!(updates.get(), 6);
+        assert_eq!(updates.get(), 7);
     }
 
     #[gpui::test]
@@ -4952,6 +5320,39 @@ mod test {
         });
         cx.run_until_parked();
         assert_eq!(second_observed.borrow().len(), 2);
+    }
+
+    #[gpui::test]
+    async fn callbacks_and_tasks_do_not_retain_their_owner(cx: &mut TestAppContext) {
+        struct Source;
+        impl crate::EventEmitter<u32> for Source {}
+
+        let source = cx.new(|_| Source);
+        let owner = cx.new(|_| 0u32);
+        let (observation, subscription, task) = owner.update(cx, |_, cx| {
+            let observation = cx.observe(&source, |count, _, _| *count += 1);
+            let subscription = cx.subscribe(&source, |count, _, event, _| *count += *event);
+            let listener = cx.listener(|_, _: &(), _, _| {});
+            let task = cx.spawn(async move |owner, _| {
+                assert!(owner.upgrade().is_none());
+                drop(listener);
+            });
+            (observation, subscription, task)
+        });
+
+        source.update(cx, |_, cx| {
+            cx.notify();
+            cx.emit(10u32);
+        });
+        assert_eq!(owner.read_with(cx, |count, _| *count), 11);
+
+        drop(owner);
+        task.await;
+        source.update(cx, |_, cx| {
+            cx.notify();
+            cx.emit(10u32);
+        });
+        drop((observation, subscription));
     }
 
     #[test]

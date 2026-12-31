@@ -9,7 +9,7 @@ use windows::{
         Graphics::Gdi::*,
         UI::{
             HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
-            WindowsAndMessaging::USER_DEFAULT_SCREEN_DPI,
+            WindowsAndMessaging::{GetCursorPos, USER_DEFAULT_SCREEN_DPI},
         },
     },
     core::*,
@@ -17,7 +17,8 @@ use windows::{
 
 use crate::logical_point;
 use gpui::{
-    Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, point, refresh_interval_from_hz, size,
+    Bounds, DevicePixels, DisplayId, Pixels, PlatformDisplay, Point, point,
+    refresh_interval_from_hz, size,
 };
 
 #[derive(Debug, Clone, Copy)]
@@ -94,28 +95,31 @@ impl WindowsDisplay {
         WindowsDisplay::new(Self::display_id_for_monitor(monitor))
     }
 
+    pub fn under_pointer() -> Option<(DisplayId, Point<Pixels>)> {
+        let mut pointer = POINT::default();
+        unsafe { GetCursorPos(&mut pointer) }.log_err()?;
+        let monitor = unsafe { MonitorFromPoint(pointer, MONITOR_DEFAULTTONEAREST) };
+        let display = Self::new(Self::display_id_for_monitor(monitor))?;
+        let position = logical_point(pointer.x as f32, pointer.y as f32, display.scale_factor);
+        Some((display.display_id, position))
+    }
+
     /// The DPI scale factor of this monitor, independent of whatever monitor
     /// a not-yet-positioned window currently happens to be on.
     pub(crate) fn scale_factor(&self) -> f32 {
         self.scale_factor
     }
 
-    /// Check if the center point of given bounds is inside this monitor
     pub fn check_given_bounds(&self, bounds: Bounds<Pixels>) -> bool {
-        let center = bounds.center();
-        let center = POINT {
-            x: (center.x.as_f32() * self.scale_factor) as i32,
-            y: (center.y.as_f32() * self.scale_factor) as i32,
+        let bounds = bounds.to_device_pixels(self.scale_factor);
+        let rect = RECT {
+            left: bounds.left().0,
+            top: bounds.top().0,
+            right: bounds.right().0,
+            bottom: bounds.bottom().0,
         };
-        let monitor = unsafe { MonitorFromPoint(center, MONITOR_DEFAULTTONULL) };
-        if monitor.is_invalid() {
-            false
-        } else {
-            let Some(display) = WindowsDisplay::new(Self::display_id_for_monitor(monitor)) else {
-                return false;
-            };
-            display.uuid == self.uuid
-        }
+        let monitor = unsafe { MonitorFromRect(&rect, MONITOR_DEFAULTTONULL) };
+        !monitor.is_invalid() && Self::display_id_for_monitor(monitor) == self.display_id
     }
 
     pub fn displays() -> Vec<Rc<dyn PlatformDisplay>> {
@@ -241,4 +245,29 @@ fn get_scale_factor_for_monitor(monitor: HMONITOR) -> Result<f32> {
     unsafe { GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut dpi_x, &mut dpi_y) }?;
     assert_eq!(dpi_x, dpi_y);
     Ok(dpi_x as f32 / USER_DEFAULT_SCREEN_DPI as f32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WindowsDisplay;
+    use gpui::{Bounds, PlatformDisplay, point, px, size};
+
+    #[test]
+    fn bounds_that_overlap_a_display_are_accepted_when_their_center_is_outside() {
+        if WindowsDisplay::displays().len() != 1 {
+            return;
+        }
+        let Some(display) = WindowsDisplay::primary_monitor() else {
+            return;
+        };
+        let display_bounds = display.bounds();
+        let bounds = Bounds::new(
+            point(
+                display_bounds.origin.x - px(150.0),
+                display_bounds.origin.y + px(10.0),
+            ),
+            size(px(200.0), px(50.0)),
+        );
+        assert!(display.check_given_bounds(bounds));
+    }
 }

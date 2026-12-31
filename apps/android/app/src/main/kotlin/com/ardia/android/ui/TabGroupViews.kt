@@ -3,19 +3,15 @@ package com.ardia.android.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -65,7 +61,7 @@ sealed interface GroupNaming {
 }
 
 @Composable
-internal fun GroupNameDialog(browser: Browser, naming: GroupNaming, onDismiss: () -> Unit) {
+internal fun GroupNameDialog(browser: Browser, naming: GroupNaming, incognito: Boolean, onDismiss: () -> Unit) {
     var name by remember(naming) { mutableStateOf(naming.initial) }
     var failed by remember(naming) { mutableStateOf(false) }
     val creating = naming is GroupNaming.Create
@@ -86,20 +82,22 @@ internal fun GroupNameDialog(browser: Browser, naming: GroupNaming, onDismiss: (
         shape = Corners.panel,
         title = { Text(if (creating) TabGroupWords.newGroup else TabGroupWords.renameTitle, style = MaterialType.titleLarge) },
         text = {
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it; failed = false },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true,
-                shape = Corners.field,
-                label = { Text(TabGroupWords.name) },
-                isError = failed,
-                supportingText = if (failed) {
-                    { Text(TabGroupWords.createFailed) }
-                } else {
-                    null
-                },
-            )
+            NoPersonalizedLearning(incognito) {
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it; failed = false },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true,
+                    shape = Corners.field,
+                    label = { Text(TabGroupWords.name) },
+                    isError = failed,
+                    supportingText = if (failed) {
+                        { Text(TabGroupWords.createFailed) }
+                    } else {
+                        null
+                    },
+                )
+            }
         },
         confirmButton = {
             TextButton(onClick = confirm, enabled = creating || name.isNotBlank()) {
@@ -113,18 +111,18 @@ internal fun GroupNameDialog(browser: Browser, naming: GroupNaming, onDismiss: (
 @Composable
 internal fun TabGroupMenu(expanded: Boolean, onDismiss: () -> Unit, browser: Browser, tab: Tab, groups: List<TabGroup>, onNewGroup: (Tab) -> Unit) {
     val current = groups.firstOrNull { tab.id in it.tabIds }
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss, shape = Corners.field) {
-        DropdownMenuItem(text = { Text(TabGroupWords.newGroupMenu) }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); onNewGroup(tab) })
+    ExpressiveMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        menuItem(text = { Text(TabGroupWords.newGroupMenu) }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); onNewGroup(tab) })
         groups.filter { it.id != current?.id }.forEach { group ->
-            DropdownMenuItem(
+            menuItem(
                 text = { Text(TabGroupWords.addTo(group.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Symbol(ArdiaSymbols.squareStack) },
                 onClick = { onDismiss(); browser.addToTabGroup(group.id, listOf(tab.id)) },
             )
         }
         if (current != null) {
-            HorizontalDivider()
-            DropdownMenuItem(text = { Text(TabGroupWords.removeFromGroup) }, leadingIcon = { Symbol(ArdiaSymbols.minus) }, onClick = { onDismiss(); browser.removeFromTabGroups(listOf(tab.id)) })
+            nextGroup()
+            menuItem(text = { Text(TabGroupWords.removeFromGroup) }, leadingIcon = { Symbol(ArdiaSymbols.minus) }, onClick = { onDismiss(); browser.removeFromTabGroups(listOf(tab.id)) })
         }
     }
 }
@@ -151,7 +149,8 @@ internal fun GroupBadge(name: String, modifier: Modifier = Modifier) {
 internal fun TabGroupsSheet(browser: Browser, groups: List<TabGroup>, onRename: (TabGroup) -> Unit, onDismiss: () -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, shape = Corners.top(Radius.panel), containerColor = scheme.surfaceContainerLow) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, shape = Corners.top(Radius.panel), containerColor = scheme.surfaceContainerLow, contentWindowInsets = { sheetInsets() }) {
+        val room = sheetRoom()
         Text(
             TabGroupWords.tabGroups,
             modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
@@ -159,14 +158,14 @@ internal fun TabGroupsSheet(browser: Browser, groups: List<TabGroup>, onRename: 
             color = scheme.onSurface,
         )
         LazyColumn(
-            modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(horizontal = 16.dp),
+            modifier = Modifier.fillMaxWidth().solidNavigationStrip(scheme.surfaceContainerLow).heightIn(max = 480.dp + room).padding(horizontal = 16.dp),
+            contentPadding = PaddingValues(bottom = room),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             items(groups.size, key = { groups[it].id }) { index ->
                 TabGroupRow(browser, groups[index], segmentShape(index, groups.size), onRename)
             }
         }
-        Box(Modifier.height(24.dp))
     }
 }
 

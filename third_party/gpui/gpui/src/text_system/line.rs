@@ -1928,7 +1928,7 @@ mod tests {
         let window = cx.add_window(move |_, _| UnderlineHandlerTestView(Rc::new(paint)));
         for scale in [1., 1.25, 1.5, 2., 3.] {
             cx.simulate_window_scale_factor_change(window.into(), scale);
-            cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+            cx.update_window(window.into(), |_, window, cx| window.draw(cx))
                 .unwrap();
         }
     }
@@ -2068,6 +2068,36 @@ mod tests {
             final_part.runs[0].glyphs[0].position,
             point(px(0.0), px(1.0))
         );
+    }
+
+    #[test]
+    fn a_right_to_left_run_splits_by_byte_index() {
+        let line = make_shaped_line(
+            "אבגד",
+            &[(6, 0.0), (4, 10.0), (2, 20.0), (0, 30.0)],
+            40.0,
+            &[],
+        );
+        let mut cursor = line.cursor();
+        for (boundary, expected) in [(2, "א"), (4, "ב"), (6, "ג"), (8, "ד")] {
+            let piece = cursor.take_until(boundary);
+            assert_eq!(piece.text.as_ref(), expected);
+            let indices: Vec<usize> = piece
+                .runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
+                .collect();
+            assert_eq!(indices, vec![0], "{expected}");
+        }
+        let (left, right) = line.split_at(4);
+        let indices = |line: &ShapedLine| -> Vec<usize> {
+            line.runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.index))
+                .collect()
+        };
+        assert_eq!(indices(&left), vec![2, 0]);
+        assert_eq!(indices(&right), vec![2, 0]);
     }
 
     #[test]

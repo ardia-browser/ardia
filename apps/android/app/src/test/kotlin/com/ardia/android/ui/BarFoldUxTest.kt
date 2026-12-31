@@ -8,6 +8,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class BarFoldUxTest {
+    @Test
+    fun pageClearanceTracksTheFoldInBothDirections() {
+        val progress = listOf(0f, 0.25f, 0.5f, 0.75f, 1f, 0.5f, 0f)
+        assertEquals(listOf(168, 152, 135, 119, 102, 135, 168), progress.map { foldingBarHeight(168, 102, it) })
+        assertEquals(195, foldingBarHeight(288, 102, 0.5f))
+    }
+
+
     private fun present(
         collapses: Boolean = true,
         direction: MobileScrollDirection = MobileScrollDirection.DOWN,
@@ -60,6 +68,19 @@ class BarFoldUxTest {
         assertEquals(MobileScrollDirection.UP, tracker.offer(offsetDp = 5.0, atEnd = false, nowMs = 1000L, viewportHeightDp = 800.0))
         assertEquals(MobileScrollDirection.UP, tracker.sample(offsetDp = 80.0, atEnd = false, engineDirection = MobileScrollDirection.DOWN, nowMs = 1100L, viewportHeightDp = 500.0))
         assertEquals(MobileScrollDirection.DOWN, tracker.sample(offsetDp = 120.0, atEnd = false, engineDirection = MobileScrollDirection.DOWN, nowMs = 2200L, viewportHeightDp = 500.0))
+    }
+
+    @Test
+    fun aTappedPillStaysExpandedForAShortScrollUpAndFoldsOnTheNextScrollDown() {
+        val tracker = ScrollFoldTracker()
+        fun scrollTo(offsetDp: Double, engineDirection: MobileScrollDirection, nowMs: Long): BarPresentation =
+            present(direction = tracker.sample(offsetDp, atEnd = false, engineDirection = engineDirection, nowMs = nowMs, viewportHeightDp = 800.0))
+
+        assertEquals(BarPresentation.FOLDED, scrollTo(500.0, MobileScrollDirection.DOWN, nowMs = 1_000L))
+        tracker.snapTo(500.0)
+        assertEquals(BarPresentation.EXPANDED, scrollTo(485.0, MobileScrollDirection.UP, nowMs = 1_500L))
+        assertEquals(BarPresentation.EXPANDED, scrollTo(505.0, MobileScrollDirection.UP, nowMs = 2_000L))
+        assertEquals(BarPresentation.FOLDED, scrollTo(515.0, MobileScrollDirection.DOWN, nowMs = 2_500L))
     }
 
     @Test

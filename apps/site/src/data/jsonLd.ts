@@ -5,7 +5,7 @@ const PLUGINS_REPO = "https://github.com/ardia-browser/plugins";
 export const OPERATING_SYSTEMS = [
   `${MIN_MACOS} or later (Apple Silicon)`,
   "Windows 10 and 11 (x64 and Arm64)",
-  "Linux (x86-64, Wayland and X11)",
+  "Linux (x86-64 and Arm64, Wayland and X11)",
   "iOS (TestFlight)",
   "Android (APK)",
 ].join(", ");
@@ -15,7 +15,7 @@ export const FEATURE_LIST = [
   "Horizontal or vertical tabs and themes for each profile",
   "Chromium with Chrome Web Store extensions and DevTools",
   "Full uBlock Origin built in with Google background services removed",
-  "One-click Arc importer for spaces, pinned tabs, folders, splits, themes, passwords, cookies and Air Traffic Control rules",
+  "Browser import for spaces, pinned tabs, folders, splits, themes, passwords, cookies and link routing rules",
   "Optional Command Line plugin for scripts, Claude Code and Codex",
   "Split view up to three panes, Peek link previews, Little Ardia quick windows and auto Picture-in-Picture",
   "End-to-end encrypted sync through your own iCloud Drive or chosen folder",

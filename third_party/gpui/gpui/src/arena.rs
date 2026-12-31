@@ -131,6 +131,10 @@ impl Arena {
         self.chunks.iter().map(Chunk::capacity).sum()
     }
 
+    pub(crate) fn generation(&self) -> u64 {
+        self.current_generation
+    }
+
     /// Marks the start of a scope (e.g. a window draw) whose allocations must stay
     /// live until the scope ends, even if `clear` is called by a nested scope in
     /// the meantime.
@@ -157,14 +161,16 @@ impl Arena {
     /// invocations on Windows, or opening a window from within a draw), the nested
     /// draw's clear must not free memory the outer draw still references, so it is
     /// deferred: the outer draw's own clear will drop both draws' allocations.
-    pub fn clear(&mut self) {
+    pub fn clear(&mut self) -> bool {
         if self.scope_depth == 0 {
             self.force_clear();
+            true
         } else {
             log::debug!(
                 "deferring arena clear; {} enclosing scope(s) still active",
                 self.scope_depth
             );
+            false
         }
     }
 
@@ -176,13 +182,13 @@ impl Arena {
         self.generation.set(self.current_generation);
         crate::element::advance_global_id_epoch();
         let elements_used = self.elements.len();
-        self.elements.clear();
         for chunk in self.chunks.iter_mut().take(self.used_chunks) {
             chunk.reset();
         }
         let used = self.used_chunks;
         self.current_chunk_index = 0;
         self.used_chunks = 0;
+        self.elements.clear();
 
         self.peak_used_chunks = self.peak_used_chunks.max(used);
         self.peak_elements = self.peak_elements.max(elements_used);
@@ -274,7 +280,9 @@ impl Arena {
         let needed = layout
             .size()
             .saturating_add(layout.align().saturating_sub(1));
-        let size = if max_chunk <= INITIAL_CHUNK_SIZE {
+        let size = if layout.size() > max_chunk {
+            needed
+        } else if max_chunk <= INITIAL_CHUNK_SIZE {
             max_chunk
         } else {
             let cap = max_chunk.min(REGULAR_CHUNK_CAP);
@@ -291,13 +299,6 @@ impl Arena {
 
     #[inline(never)]
     fn allocate_next_chunk(&mut self, layout: alloc::Layout) -> *mut u8 {
-        if layout.size() > self.chunk_size.get() {
-            panic!(
-                "Arena chunk_size of {} is too small to allocate {} bytes",
-                self.chunk_size,
-                layout.size()
-            );
-        }
         if !self.chunks.is_empty() {
             self.current_chunk_index += 1;
             while self.current_chunk_index < self.chunks.len() {
@@ -421,13 +422,13 @@ mod tests {
     #[test]
     fn test_arena_grow() {
         let mut arena = Arena::new(8);
-        arena.alloc(|| 1u64);
-        arena.alloc(|| 2u64);
+        arena.alloc(|| [1u8; 8]);
+        arena.alloc(|| [2u8; 8]);
 
         assert_eq!(arena.capacity(), 16);
 
-        arena.alloc(|| 3u32);
-        arena.alloc(|| 4u32);
+        arena.alloc(|| [3u8; 4]);
+        arena.alloc(|| [4u8; 4]);
 
         assert_eq!(arena.capacity(), 24);
     }
@@ -530,6 +531,16 @@ mod tests {
     }
 
     #[test]
+    fn oversized_allocations_get_a_chunk_of_their_own() {
+        let mut arena = Arena::new(64);
+        let big = arena.alloc(|| [7u8; 1000]);
+        assert_eq!(big[999], 7);
+        let small = arena.alloc(|| 3u64);
+        assert_eq!(*small, 3);
+        assert!(arena.capacity() >= 1000 + 64);
+    }
+
+    #[test]
     fn test_arena_lazy_progressive_and_trim() {
         let mut arena = Arena::new(1024 * 1024);
         assert_eq!(arena.capacity(), 0);
@@ -555,5 +566,66 @@ mod tests {
             arena.clear();
         }
         assert_eq!(arena.capacity(), 0);
+    }
+
+    #[test]
+    fn test_clear_resets_chunks_after_drop_panic() {
+        struct PanicOnDrop;
+        impl Drop for PanicOnDrop {
+            fn drop(&mut self) {
+                panic!("drop boom");
+            }
+        }
+
+        let mut arena = Arena::new(16);
+        arena.alloc(|| [0u8; 16]);
+        arena.alloc(|| PanicOnDrop);
+
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| arena.clear()));
+        assert!(result.is_err());
+
+        arena.alloc(|| [1u8; 16]);
+        assert_eq!(arena.capacity(), 16);
+    }
+
+    #[test]
+    fn every_scope_sequence_keeps_values_until_the_outermost_scope_ends() {
+        const STEPS: u32 = 7;
+        for mut sequence in 0..4u32.pow(STEPS) {
+            let mut arena = Arena::new(64);
+            let mut depth = 0;
+            let mut live: Vec<(ArenaBox<Rc<()>>, Rc<()>)> = Vec::new();
+            for _ in 0..STEPS {
+                match sequence % 4 {
+                    0 => {
+                        arena.begin_scope();
+                        depth += 1;
+                    }
+                    1 if depth > 0 => {
+                        arena.end_scope();
+                        depth -= 1;
+                    }
+                    2 => {
+                        let value = Rc::new(());
+                        live.push((arena.alloc(|| value.clone()), value));
+                    }
+                    3 => {
+                        assert_eq!(arena.clear(), depth == 0);
+                        if depth == 0 {
+                            for (stored, value) in live.drain(..) {
+                                assert_ne!(stored.generation.get(), stored.allocated_at);
+                                assert_eq!(Rc::strong_count(&value), 1);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                sequence /= 4;
+                for (stored, value) in &live {
+                    assert!(Rc::ptr_eq(stored, value));
+                    assert_eq!(Rc::strong_count(value), 2);
+                }
+            }
+        }
     }
 }

@@ -3,7 +3,7 @@ Changes code from Helium's helium/core/ublock-setup-sources.patch, ublock-instal
 ublock-reconfigure-defaults.patch (GPL-3.0, The Helium Authors).
 
 Helium's uBlock Origin component (blockjmkbacgjkknlgpkjjiijinjdanf) is neither built nor loaded: Ardia runs its own
-uBlock Origin (fajbdaomknpkicfjcpipdmcpoamdmilh, packages/ardiacore/scripts/ubo.sh), loaded per profile with the
+uBlock Origin (fajbdaomknpkicfjcpipdmcpoamdmilh, engine/scripts/ubo.sh), loaded per profile with the
 navigation hold, which keeps every user's filters and settings; with both, two engines would filter every request.
 The build doesn't fetch Helium's uBO, so nothing depends on //third_party/ublock or its grit headers any more:
 ComponentLoader has no AddUBlock, chrome_paks.gni packs no ublock_resources.pak, and the component allowlist and the
@@ -108,7 +108,7 @@ syncs) an extension it doesn't have.
  #if BUILDFLAG(IS_CHROMEOS)
 --- a/chrome/chrome_paks.gni
 +++ b/chrome/chrome_paks.gni
-@@ -162,7 +162,6 @@ template("chrome_extra_paks") {
+@@ -157,7 +157,6 @@ template("chrome_extra_paks") {
        "$root_gen_dir/third_party/blink/public/resources/blink_resources.pak",
        "$root_gen_dir/third_party/blink/public/resources/inspector_overlay_resources.pak",
        "$root_gen_dir/third_party/blink/public/strings/permission_element_generated_strings.pak",
@@ -116,7 +116,7 @@ syncs) an extension it doesn't have.
        "$root_gen_dir/ui/resources/ui_lottie_resources.pak",
        "$root_gen_dir/ui/webui/resources/webui_resources.pak",
      ]
-@@ -200,7 +199,6 @@ template("chrome_extra_paks") {
+@@ -195,7 +194,6 @@ template("chrome_extra_paks") {
        "//third_party/blink/public:devtools_inspector_resources",
        "//third_party/blink/public:resources",
        "//third_party/blink/public/strings:permission_element_generated_strings",

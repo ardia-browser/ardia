@@ -36,6 +36,7 @@ use crate::{
         STYLE_BIT_CORNERS, STYLE_BIT_CURSOR, STYLE_BIT_DISPLAY, STYLE_BIT_FLEX, STYLE_BIT_GAP,
         STYLE_BIT_OVERFLOW, STYLE_BIT_PADDING, STYLE_BIT_SIZE, STYLE_BIT_TEXT, STYLE_MASK_ALL,
     },
+    window::drop_answer::DropMoment,
 };
 use collections::HashMap;
 use gpui_util::ResultExt;
@@ -60,7 +61,7 @@ type StackSafe<T> = stacksafe::StackSafe<T>;
 #[cfg(not(feature = "stacker"))]
 type StackSafe<T> = T;
 
-const DRAG_THRESHOLD: f64 = 2.;
+pub(crate) const DRAG_THRESHOLD: f64 = 2.;
 const DEFAULT_TOOLTIP_SHOW_DELAY: Duration = Duration::from_millis(500);
 const HOVERABLE_TOOLTIP_HIDE_DELAY: Duration = Duration::from_millis(500);
 
@@ -1365,6 +1366,12 @@ pub trait InteractiveElement: Sized {
         self
     }
 
+    #[allow(missing_docs)]
+    fn hit_outset(mut self, outset: Edges<Pixels>) -> Self {
+        self.interactivity().hit_outset = outset;
+        self
+    }
+
     /// Block non-scroll mouse interactions with elements behind this element's hitbox.
     /// The fluent API equivalent to [`Interactivity::block_mouse_except_scroll`].
     ///
@@ -1410,6 +1417,12 @@ pub trait InteractiveElement: Sized {
 /// A trait for elements that want to use the standard GPUI interactivity features
 /// that require state.
 pub trait StatefulInteractiveElement: InteractiveElement {
+    #[allow(missing_docs)]
+    fn observe_control_click(mut self, tag: u16) -> Self {
+        self.interactivity().aria.control_click = Some(tag);
+        self
+    }
+
     /// Set the accessible role for this element.
     ///
     /// See the [accessibility guide](crate::_accessibility) for an overview.
@@ -1446,6 +1459,18 @@ pub trait StatefulInteractiveElement: InteractiveElement {
     /// false on macOS).
     fn aria_disabled(mut self, disabled: bool) -> Self {
         self.interactivity().aria.disabled = disabled;
+        self
+    }
+
+    #[doc(hidden)]
+    fn aria_busy(mut self, busy: bool) -> Self {
+        self.interactivity().aria.busy = busy;
+        self
+    }
+
+    #[doc(hidden)]
+    fn aria_live(mut self, live: accesskit::Live) -> Self {
+        self.interactivity().aria.live = Some(live);
         self
     }
 
@@ -1892,10 +1917,11 @@ pub enum HoverListenerMode {
 
 impl HoverListenerMode {
     pub(crate) fn is_hovered(self, hitbox: &Hitbox, window: &Window) -> bool {
-        match self {
-            Self::InputModalityAware => hitbox.is_hovered(window),
-            Self::InputModalityIndependent => hitbox.id.is_hovered_ignoring_last_input(window),
-        }
+        !window.last_input_was_touch()
+            && match self {
+                Self::InputModalityAware => hitbox.is_hovered(window),
+                Self::InputModalityIndependent => hitbox.id.is_hovered_ignoring_last_input(window),
+            }
     }
 }
 
@@ -2421,6 +2447,7 @@ impl DivChildren {
 
 pub(crate) struct DivRare {
     prepaint_listener: Option<Box<dyn Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static>>,
+    prepaint_listener_ignores_scroll: bool,
     image_cache: Option<Box<dyn ImageCacheProvider>>,
     prepaint_order_fn: Option<Box<dyn Fn(&mut Window, &mut App) -> SmallVec<[usize; 8]>>>,
     prepainted_flags: Option<Box<[bool]>>,
@@ -2595,6 +2622,7 @@ impl Div {
         self.ensure_extra().rare.get_or_insert_with(|| {
             Box::new(DivRare {
                 prepaint_listener: None,
+                prepaint_listener_ignores_scroll: false,
                 image_cache: None,
                 prepaint_order_fn: None,
                 prepainted_flags: None,
@@ -2609,6 +2637,12 @@ impl Div {
         listener: impl Fn(Vec<Bounds<Pixels>>, &mut Window, &mut App) + 'static,
     ) -> Self {
         self.ensure_rare().prepaint_listener = Some(Box::new(listener));
+        self
+    }
+
+    #[allow(missing_docs)]
+    pub fn prepaint_listener_ignores_scroll(mut self, ignores: bool) -> Self {
+        self.ensure_rare().prepaint_listener_ignores_scroll = ignores;
         self
     }
 
@@ -2948,6 +2982,7 @@ impl Div {
     fn prepaint_inline_div(child: &mut InlineDivChild, window: &mut Window, cx: &mut App) {
         let bounds = window.layout_bounds(child.layout_id);
         child.bounds = bounds;
+        let parent_layout_id = window.replace_prepaint_layout_id(Some(child.layout_id));
         if child.div.extra.0.is_none() && !window.is_inspector_picking(cx) {
             if matches!(
                 child.div.children,
@@ -2960,9 +2995,10 @@ impl Div {
                 child.div.prepaint_plain_no_extra(bounds, window, cx);
                 crate::fast::layout_key::exit_prepaint_scope(window, scope);
             }
-            return;
+        } else {
+            Self::prepaint_inline_div_general(child, bounds, window, cx);
         }
-        Self::prepaint_inline_div_general(child, bounds, window, cx);
+        window.replace_prepaint_layout_id(parent_layout_id);
     }
 
     fn prepaint_inline_div_general(
@@ -3001,12 +3037,7 @@ impl Div {
                 let node_id = global_id.accesskit_node_id();
                 let mut node = accesskit::Node::new(role);
                 let scale = window.scale_factor();
-                node.set_bounds(accesskit::Rect {
-                    x0: (bounds.origin.x.0 * scale) as f64,
-                    y0: (bounds.origin.y.0 * scale) as f64,
-                    x1: ((bounds.origin.x.0 + bounds.size.width.0) * scale) as f64,
-                    y1: ((bounds.origin.y.0 + bounds.size.height.0) * scale) as f64,
-                });
+                node.set_bounds(crate::element::a11y_device_rect(bounds, scale));
                 child.div.write_a11y_info(&mut node);
                 window.a11y.node_bounds.insert(node_id, bounds);
                 pushed_a11y_node = window.a11y.nodes.push(node_id, node);
@@ -3771,7 +3802,7 @@ pub struct DivInspectorState {
     pub base_style: Box<StyleRefinement>,
     /// Inspects the bounds of the element.
     pub bounds: Bounds<Pixels>,
-    /// Size of the children of the element, or `bounds.size` if it has no children.
+    #[allow(missing_docs)]
     pub content_size: Size<Pixels>,
 }
 
@@ -4549,9 +4580,12 @@ impl Element for Div {
             if let Some(global_id) = global_id
                 && !crate::fast::layout::is_laying_out_list_row(window)
             {
-                window.with_element_state::<InteractiveElementState, _>(global_id, |state, _| {
-                    ((), state.unwrap_or_default())
-                });
+                window.with_element_state_mut::<InteractiveElementState, _>(
+                    global_id,
+                    |state, _| {
+                        state.get_or_insert_default();
+                    },
+                );
             }
             let layout_id = self.request_layout_plain_no_id(window, cx);
             return (layout_id, DivFrameState);
@@ -4657,17 +4691,16 @@ impl Element for Div {
     ) -> Option<Hitbox> {
         if self.is_plain_fast(inspector_id) {
             if let Some(global_id) = global_id {
-                window.with_element_state::<InteractiveElementState, _>(
+                window.with_element_state_mut::<InteractiveElementState, _>(
                     global_id,
                     |element_state, _| {
-                        let mut state = element_state.unwrap_or_default();
+                        let state = element_state.get_or_insert_default();
                         if let Some(long_press_tooltip_active) =
                             state.long_press_tooltip_active.as_ref()
                         {
                             long_press_tooltip_active.set(false);
                         }
                         state.active_tooltip.take();
-                        ((), state)
                     },
                 );
             }
@@ -4735,7 +4768,12 @@ impl Element for Div {
             *handle.last_origin.borrow_mut() = bounds.origin - window.element_offset();
         }
         let content_size = if child_layout_ids.is_empty() {
-            bounds.size
+            if let Some(scroll_handle) = interactivity.tracked_scroll_handle.as_ref() {
+                let mut state = scroll_handle.0.borrow_mut();
+                state.bounds_are_uniform = false;
+                state.child_bounds.clear();
+            }
+            Size::default()
         } else if let Some(lazy) = extra
             .scroll_cull
             .as_mut()
@@ -4767,6 +4805,18 @@ impl Element for Div {
                     &mut monotonic_x,
                 );
                 state.child_bounds.push(child_bounds);
+                if has_prepaint_listener {
+                    children_bounds.push(child_bounds);
+                }
+            }
+            if state.nested_items
+                && let [only] = child_layout_ids
+            {
+                state.child_bounds = window
+                    .layout_children(*only)
+                    .into_iter()
+                    .map(|id| window.layout_bounds(id))
+                    .collect();
             }
             (child_max - child_min).into()
         } else {
@@ -4876,10 +4926,17 @@ impl Element for Div {
                     });
                     crate::fast::layers::paint::end_children(window, cx, global_id, fast_layer);
 
-                    if let Some(listener) = rare.as_ref().and_then(|r| r.prepaint_listener.as_ref())
+                    if let Some(rare) = rare.as_ref()
+                        && let Some(listener) = rare.prepaint_listener.as_ref()
                     {
-                        crate::fast::layers::invalidate::note_uncarried(window);
-                        listener(children_bounds, window, cx);
+                        if rare.prepaint_listener_ignores_scroll {
+                            crate::fast::layers::invalidate::without_offset_reads(|| {
+                                listener(children_bounds, window, cx)
+                            });
+                        } else {
+                            crate::fast::layers::invalidate::note_uncarried(window);
+                            listener(children_bounds, window, cx);
+                        }
                     }
                 });
 
@@ -5059,8 +5116,11 @@ pub(crate) struct AriaProperties {
     pub(crate) column_index: Option<usize>,
     pub(crate) row_count: Option<usize>,
     pub(crate) column_count: Option<usize>,
+    pub(crate) control_click: Option<u16>,
     pub(crate) pressable: bool,
     pub(crate) disabled: bool,
+    pub(crate) busy: bool,
+    pub(crate) live: Option<accesskit::Live>,
 }
 
 /// The interactivity struct. Powers all of the general-purpose
@@ -5129,6 +5189,7 @@ pub struct Interactivity {
     pub(crate) tooltip_show_delay: Option<Duration>,
     pub(crate) window_control: Option<WindowControlArea>,
     pub(crate) hitbox_behavior: HitboxBehavior,
+    pub(crate) hit_outset: Edges<Pixels>,
     pub(crate) tab_index: Option<isize>,
     pub(crate) tab_group: bool,
     pub(crate) tab_stop: bool,
@@ -5210,6 +5271,7 @@ impl Interactivity {
             tooltip_show_delay: Default::default(),
             window_control: Default::default(),
             hitbox_behavior: Default::default(),
+            hit_outset: Default::default(),
             tab_index: Default::default(),
             tab_group: Default::default(),
             tab_stop: Default::default(),
@@ -5298,12 +5360,9 @@ impl Interactivity {
             },
         );
 
-        window.with_optional_element_state::<InteractiveElementState, _>(
+        window.with_optional_state_mut::<InteractiveElementState, _>(
             global_id,
-            |element_state, window| {
-                let mut element_state =
-                    element_state.map(|element_state| element_state.unwrap_or_default());
-
+            |mut element_state, window| {
                 if let Some(element_state) = element_state.as_ref()
                     && cx.has_active_drag()
                 {
@@ -5362,16 +5421,15 @@ impl Interactivity {
                 let last_scroll_viewport = element_state
                     .as_ref()
                     .and_then(|state| state.last_scroll_viewport);
-                let style = self.compute_style_internal(None, element_state.as_mut(), window, cx);
-                let layout_id = f(
+                let style = self.compute_style_internal(None, element_state.as_deref(), window, cx);
+                f(
                     style,
                     self.scroll_offset.as_deref(),
                     last_scroll_viewport,
                     self.tracked_scroll_handle.as_ref(),
                     window,
                     cx,
-                );
-                (layout_id, element_state)
+                )
             },
         )
     }
@@ -5453,17 +5511,15 @@ impl Interactivity {
                     .set_active_descendant(global_id.accesskit_node_id());
             }
         }
-        window.with_optional_element_state::<InteractiveElementState, _>(
+        window.with_optional_state_mut::<InteractiveElementState, _>(
             global_id,
-            |element_state, window| {
-                let mut element_state =
-                    element_state.map(|element_state| element_state.unwrap_or_default());
+            |mut element_state, window| {
                 let computed;
                 let style = match cached {
                     Some(style) if !cx.has_active_drag() => style,
                     _ => {
                         computed =
-                            self.compute_style_internal(None, element_state.as_mut(), window, cx);
+                            self.compute_style_internal(None, element_state.as_deref(), window, cx);
                         &computed
                     }
                 };
@@ -5472,10 +5528,12 @@ impl Interactivity {
                     if self.scroll_offset.is_some() {
                         element_state.last_scroll_viewport = Some(bounds.size);
                     }
-                    if let Some(clicked_state) = element_state.clicked_state.as_ref() {
-                        let clicked_state = clicked_state.borrow();
-                        self.active = Some(clicked_state.element);
-                    }
+                    self.active = Some(
+                        element_state
+                            .clicked_state
+                            .as_ref()
+                            .is_some_and(|state| state.borrow().element),
+                    );
                     if self.hover_style.is_some() || self.group_hover_style.is_some() {
                         element_state
                             .hover_state
@@ -5513,7 +5571,10 @@ impl Interactivity {
                         style.overflow_mask(bounds, window.current_rem_size()),
                         |window| {
                             let hitbox = if self.should_insert_hitbox(style, window, cx) {
-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+                                Some(window.insert_hitbox(
+                                    bounds.extend(self.hit_outset),
+                                    self.hitbox_behavior,
+                                ))
                             } else {
                                 None
                             };
@@ -5521,12 +5582,13 @@ impl Interactivity {
                             let (scroll_offset, scroll_max) =
                                 self.clamp_scroll_position(bounds, style, window, cx);
                             self.scroll_max = scroll_max;
-                            let children_opacity =
-                                window.children_opacity(style.opacity, style.opacity_group);
-                            let result = window.with_element_opacity(children_opacity, |window| {
+                            let children_opacity = window.children_opacity(
+                                style.opacity,
+                                style.opacity_group || style.glass_surface.is_some(),
+                            );
+                            window.with_element_opacity(children_opacity, |window| {
                                 f(style, scroll_offset, hitbox, window, cx)
-                            });
-                            (result, element_state)
+                            })
                         },
                     )
                 });
@@ -5598,15 +5660,7 @@ impl Interactivity {
                 .as_ref()
                 .map(|handle| handle.0.borrow_mut());
 
-            let rem_size = window.current_rem_size();
-            // Taffy lays the box out with the padding snapped to the device pixel
-            // grid (`to_taffy`); recomputed unsnapped, e.g. py_1 at a fractional
-            // rem size, it exceeds `bounds` and leaves the box scrollable by the
-            // sub-pixel difference.
-            let padding = style
-                .padding
-                .to_pixels(bounds.size.into(), rem_size)
-                .map(|edge| window.pixel_snap(*edge));
+            let padding = window.element_padding();
             let padding_size = size(padding.left + padding.right, padding.top + padding.bottom);
             // The floating point values produced by Taffy and ours often vary
             // slightly after ~5 decimal places. This can lead to cases where after
@@ -5683,12 +5737,9 @@ impl Interactivity {
         f: impl FnOnce(&Style, &mut Window, &mut App),
     ) {
         self.hovered = hitbox.map(|hitbox| hitbox.is_hovered(window));
-        window.with_optional_element_state::<InteractiveElementState, _>(
+        window.with_optional_state_mut::<InteractiveElementState, _>(
             global_id,
-            |element_state, window| {
-                let mut element_state =
-                    element_state.map(|element_state| element_state.unwrap_or_default());
-
+            |mut element_state, window| {
                 let computed;
                 let style = match cached {
                     Some(style)
@@ -5698,8 +5749,12 @@ impl Interactivity {
                         style
                     }
                     _ => {
-                        computed =
-                            self.compute_style_internal(hitbox, element_state.as_mut(), window, cx);
+                        computed = self.compute_style_internal(
+                            hitbox,
+                            element_state.as_deref(),
+                            window,
+                            cx,
+                        );
                         &computed
                     }
                 };
@@ -5714,7 +5769,7 @@ impl Interactivity {
                 self.paint_hover_group_handler(window, cx);
 
                 if style.visibility == Visibility::Hidden {
-                    return ((), element_state);
+                    return;
                 }
 
                 let mut tab_group = None;
@@ -5725,7 +5780,8 @@ impl Interactivity {
                 let (scale, rotation) = self.prepainted_transform;
                 let transform =
                     window.push_transform(bounds.center(), scale.unwrap_or((1., 1.)), rotation);
-                window.with_opacity(style.opacity, style.opacity_group, |window| {
+                let glass_id = global_id.map(GlobalElementId::path_hash);
+                window.with_opacity_or_glass_surface(glass_id, &style, bounds, |window| {
                     style.paint(bounds, window, cx, |window: &mut Window, cx: &mut App| {
                         if window.fast_layers.painting.is_some()
                             && let Some(hitbox) = hitbox
@@ -5794,7 +5850,7 @@ impl Interactivity {
 
                                             self.paint_mouse_listeners(
                                                 hitbox,
-                                                element_state.as_mut(),
+                                                element_state.as_deref_mut(),
                                                 window,
                                                 cx,
                                             );
@@ -5839,8 +5895,6 @@ impl Interactivity {
                     });
                 });
                 window.pop_transform(transform);
-
-                ((), element_state)
             },
         );
     }
@@ -6060,34 +6114,34 @@ impl Interactivity {
             })
         }
 
-        if self.hover_style.is_some()
-            || self.base_style.mouse_cursor.is_some()
-            || cx.active_drag.is_some() && !self.drag_over_styles.is_empty()
-        {
-            let hitbox = hitbox.clone();
-            let hover_state = self.hover_style.as_ref().and_then(|_| {
-                element_state
-                    .as_ref()
-                    .and_then(|state| state.hover_state.as_ref())
-                    .cloned()
-            });
-            crate::fast::pointer::note_painted_hover(&hover_state, false, &hitbox.id, window);
-            if let Some(hover_state) = hover_state {
-                let current_view = window.current_view();
-                let subtrees = crate::fast::retained::enclosing_retained_subtrees(window);
+        let hover_state = self.hover_style.as_ref().and_then(|_| {
+            element_state
+                .as_ref()
+                .and_then(|state| state.hover_state.clone())
+        });
+        crate::fast::pointer::note_painted_hover(
+            &hover_state,
+            self.hover_style.as_deref(),
+            false,
+            &hitbox.id,
+            window,
+        );
+        if let Some(hover_state) = hover_state {
+            let hitbox_id = hitbox.id;
+            let current_view = window.current_view();
+            let subtrees = crate::fast::retained::enclosing_retained_subtrees(window);
 
-                window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
-                    if phase != DispatchPhase::Capture {
-                        return;
-                    }
-                    let hovered = hitbox.is_hovered(window);
-                    if hovered != hover_state.borrow().element {
-                        hover_state.borrow_mut().element = hovered;
-                        crate::fast::retained::invalidate_retained_subtrees(window, &subtrees);
-                        cx.notify(current_view);
-                    }
-                });
-            }
+            window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture {
+                    return;
+                }
+                let hovered = hitbox_id.is_hovered(window);
+                if hovered != hover_state.borrow().element {
+                    hover_state.borrow_mut().element = hovered;
+                    crate::fast::retained::invalidate_retained_subtrees(window, &subtrees);
+                    cx.notify(current_view);
+                }
+            });
         }
 
         if let Some(group_hover) = self.group_hover_style.as_ref() {
@@ -6098,6 +6152,7 @@ impl Interactivity {
                     .cloned();
                 crate::fast::pointer::note_painted_hover(
                     &hover_state,
+                    Some(&group_hover.style),
                     true,
                     &group_hitbox_id,
                     window,
@@ -6124,7 +6179,7 @@ impl Interactivity {
         if let Some(drag_over_state) = element_state
             .as_ref()
             .and_then(|state| state.drag_over_state.clone())
-            .filter(|_| cx.active_drag.is_some())
+            .filter(|_| cx.has_active_drag())
         {
             let hitbox = hitbox.clone();
             let element_types = self
@@ -6165,8 +6220,6 @@ impl Interactivity {
             });
         }
 
-        let drag_cursor_style = self.base_style.as_ref().mouse_cursor;
-
         let mut drag_listener = mem::take(&mut self.drag_listener);
         let drop_listeners = mem::take(&mut self.drop_listeners);
         let click_listeners = mem::take(&mut self.click_listeners);
@@ -6175,33 +6228,33 @@ impl Interactivity {
 
         if !drop_listeners.is_empty() {
             let hitbox = hitbox.clone();
-            window.on_mouse_event({
-                move |_: &MouseUpEvent, phase, window, cx| {
-                    if let Some(drag) = &cx.active_drag
-                        && phase == DispatchPhase::Bubble
-                        && hitbox.is_hovered(window)
-                    {
-                        let drag_state_type = drag.value.as_ref().type_id();
-                        for (drop_state_type, listener) in &drop_listeners {
-                            if *drop_state_type == drag_state_type {
-                                let drag = cx
-                                    .active_drag
-                                    .take()
-                                    .expect("checked for type drag state type above");
-
-                                let mut can_drop = true;
-                                if let Some(predicate) = &can_drop_predicate {
-                                    can_drop = predicate(drag.value.as_ref(), window, cx);
-                                }
-
-                                if can_drop {
-                                    listener(drag.value.as_ref(), window, cx);
-                                    window.refresh();
-                                    cx.stop_propagation();
-                                }
-                            }
-                        }
-                    }
+            window.on_drop_moment(move |moment, window, cx| {
+                let Some(drag) = &cx.active_drag else {
+                    return;
+                };
+                if !hitbox.is_hovered(window) {
+                    return;
+                }
+                let dragged_type = drag.value.as_ref().type_id();
+                let Some((_, listener)) = drop_listeners
+                    .iter()
+                    .find(|(drop_type, _)| *drop_type == dragged_type)
+                else {
+                    return;
+                };
+                let drag = cx.active_drag.take().expect("checked above");
+                let takes = can_drop_predicate
+                    .as_ref()
+                    .is_none_or(|predicate| predicate(drag.value.as_ref(), window, cx));
+                window.drop_answer = Some(takes);
+                if moment == DropMoment::Over {
+                    cx.active_drag = Some(drag);
+                    return;
+                }
+                window.refresh();
+                if takes {
+                    listener(drag.value.as_ref(), window, cx);
+                    cx.stop_propagation();
                 }
             });
         }
@@ -6211,18 +6264,11 @@ impl Interactivity {
                 || !aux_click_listeners.is_empty()
                 || drag_listener.is_some()
             {
+                let control = (!click_listeners.is_empty())
+                    .then(|| self.control_click_tag())
+                    .flatten();
                 let pending_mouse_down = element_state
                     .pending_mouse_down
-                    .get_or_insert_with(Default::default)
-                    .clone();
-
-                let pending_keyboard_down = element_state
-                    .pending_keyboard_down
-                    .get_or_insert_with(Default::default)
-                    .clone();
-
-                let clicked_state = element_state
-                    .clicked_state
                     .get_or_insert_with(Default::default)
                     .clone();
 
@@ -6236,15 +6282,21 @@ impl Interactivity {
                             && hitbox.is_hovered(window)
                         {
                             *pending_mouse_down.borrow_mut() = Some(event.clone());
+                            window.control_pressed(control, &pending_mouse_down, event.position);
                             window.refresh();
                         }
                     }
                 });
 
-                window.on_mouse_event({
+                if drag_listener.is_some() {
+                    let clicked_state = element_state
+                        .clicked_state
+                        .get_or_insert_with(Default::default)
+                        .clone();
+                    let drag_cursor_style = self.base_style.as_ref().mouse_cursor;
                     let pending_mouse_down = pending_mouse_down.clone();
-                    let hitbox = hitbox.clone();
-                    move |event: &MouseMoveEvent, phase, window, cx| {
+                    let origin = hitbox.origin + point(self.hit_outset.left, self.hit_outset.top);
+                    window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                         if phase == DispatchPhase::Capture {
                             return;
                         }
@@ -6257,7 +6309,7 @@ impl Interactivity {
                             && mouse_down.button == MouseButton::Left
                         {
                             *clicked_state.borrow_mut() = ElementClickedState::default();
-                            let cursor_offset = event.position - hitbox.origin;
+                            let cursor_offset = event.position - origin;
                             let drag = (listener.render)(
                                 listener.value.as_ref(),
                                 cursor_offset,
@@ -6280,15 +6332,22 @@ impl Interactivity {
                                 external_payload_source,
                                 external_payload_over_native_views: listener
                                     .external_payload_over_native_views,
+                                source_window: Some(window.window_handle().window_id()),
                             });
                             pending_mouse_down.take();
-                            window.refresh();
+                            cx.ambient_changed::<crate::fast::dependencies::ambient::ActiveDrag>();
+                            window.request_redraw();
                             cx.stop_propagation();
                         }
-                    }
-                });
+                    });
+                }
 
                 if is_focused {
+                    let pending_keyboard_down = element_state
+                        .pending_keyboard_down
+                        .get_or_insert_with(Default::default)
+                        .clone();
+
                     // Record the focus generation at which an enter/space key
                     // down event happened on this element. The next key up
                     // event will be mapped to a click event if both of the
@@ -6306,6 +6365,9 @@ impl Interactivity {
                                 let is_activation_key = (stroke.key.eq("enter")
                                     || stroke.key.eq("space"))
                                     && !stroke.modifiers.modified();
+                                if is_activation_key && event.is_held {
+                                    return;
+                                }
                                 *pending_keyboard_down.borrow_mut() =
                                     is_activation_key.then_some(window.focus_generation);
                             }
@@ -6363,17 +6425,18 @@ impl Interactivity {
                         // so that it happens even if another event handler stops
                         // propagation.
                         DispatchPhase::Capture => {
-                            let mut pending_mouse_down = pending_mouse_down.borrow_mut();
-                            if pending_mouse_down.is_some() && hitbox.is_hovered(window) {
-                                captured_mouse_down = pending_mouse_down.take();
+                            let mut pending = pending_mouse_down.borrow_mut();
+                            if pending.is_some() && hitbox.is_hovered(window) {
+                                captured_mouse_down = pending.take();
+                                window.control_released(control, &pending_mouse_down, false);
                                 window.refresh();
-                            } else if pending_mouse_down.is_some() {
+                            } else if pending.is_some() {
                                 // Clear the pending mouse down event (without firing click handlers)
                                 // if the hitbox is not being hovered.
                                 // This avoids dragging elements that changed their position
                                 // immediately after being clicked.
                                 // See https://github.com/zed-industries/zed/issues/24600 for more details
-                                pending_mouse_down.take();
+                                pending.take();
                                 window.refresh();
                             }
                         }
@@ -6392,6 +6455,7 @@ impl Interactivity {
                                         for listener in &click_listeners {
                                             listener(&mouse_click, window, cx);
                                         }
+                                        window.control_released(control, &pending_mouse_down, true);
                                     }
                                     _ => {
                                         for listener in &aux_click_listeners {
@@ -6702,19 +6766,15 @@ impl Interactivity {
         window: &mut Window,
         cx: &mut App,
     ) -> Style {
-        window.with_optional_element_state(global_id, |element_state, window| {
-            let mut element_state =
-                element_state.map(|element_state| element_state.unwrap_or_default());
-            let style = self.compute_style_internal(hitbox, element_state.as_mut(), window, cx);
-            (style, element_state)
+        window.with_optional_state_mut(global_id, |element_state, window| {
+            self.compute_style_internal(hitbox, element_state.as_deref(), window, cx)
         })
     }
 
-    /// Called from internal methods that have already called with_element_state.
     fn compute_style_internal(
         &self,
         hitbox: Option<&Hitbox>,
-        element_state: Option<&mut InteractiveElementState>,
+        element_state: Option<&InteractiveElementState>,
         window: &mut Window,
         cx: &mut App,
     ) -> Style {
@@ -6747,8 +6807,9 @@ impl Interactivity {
                 let is_group_hovered =
                     if let Some(group_hitbox_id) = GroupHitboxes::get(&group_hover.group, cx) {
                         !window.last_input_was_touch() && group_hitbox_id.is_hovered(window)
-                    } else if let Some(element_state) = element_state.as_ref() {
+                    } else if let Some(element_state) = element_state {
                         !window.last_input_was_touch()
+                            && !window.last_input_was_keyboard()
                             && element_state
                                 .hover_state
                                 .as_ref()
@@ -6766,8 +6827,9 @@ impl Interactivity {
             if let Some(hover_style) = self.hover_style.as_ref() {
                 let is_hovered = if let Some(hitbox) = hitbox {
                     !window.last_input_was_touch() && hitbox.is_hovered(window)
-                } else if let Some(element_state) = element_state.as_ref() {
+                } else if let Some(element_state) = element_state {
                     !window.last_input_was_touch()
+                        && !window.last_input_was_keyboard()
                         && element_state
                             .hover_state
                             .as_ref()
@@ -6784,19 +6846,20 @@ impl Interactivity {
         }
 
         let recorded_drag_over = element_state
-            .as_ref()
             .and_then(|state| state.drag_over_state.as_ref())
             .map(|state| state.get())
             .filter(|_| hitbox.is_none());
         if (hitbox.is_some() || recorded_drag_over.is_some())
             && let Some(drag) = cx.active_drag.take()
         {
-            let mut can_drop = true;
-            if let Some(can_drop_predicate) = &self.can_drop_predicate {
-                can_drop = can_drop_predicate(drag.value.as_ref(), window, cx);
-            }
-
-            if can_drop {
+            let styles_drags =
+                !(self.drag_over_styles.is_empty() && self.group_drag_over_styles.is_empty());
+            if styles_drags
+                && self
+                    .can_drop_predicate
+                    .as_ref()
+                    .is_none_or(|predicate| predicate(drag.value.as_ref(), window, cx))
+            {
                 for (index, (state_type, group_drag_style)) in
                     self.group_drag_over_styles.iter().enumerate()
                 {
@@ -6830,12 +6893,10 @@ impl Interactivity {
         }
 
         if (self.active_style.is_some() || self.group_active_style.is_some())
-            && let Some(element_state) = element_state
+            && let Some(clicked_state) =
+                element_state.and_then(|state| state.clicked_state.as_ref())
         {
-            let clicked_state = element_state
-                .clicked_state
-                .get_or_insert_with(Default::default)
-                .borrow();
+            let clicked_state = clicked_state.borrow();
             if clicked_state.group
                 && let Some(group) = self.group_active_style.as_ref()
             {
@@ -6858,6 +6919,12 @@ impl Interactivity {
         }
         if let Some(label) = &self.aria.label {
             node.set_label(label.to_string());
+        }
+        if self.aria.busy {
+            node.set_busy();
+        }
+        if let Some(live) = self.aria.live {
+            node.set_live(live);
         }
         if self.aria.disabled {
             node.set_disabled();
@@ -6919,14 +6986,16 @@ impl Interactivity {
         if let Some(count) = self.aria.column_count {
             node.set_column_count(count);
         }
-        if !self.click_listeners.is_empty() || self.aria.pressable {
+        if !self.aria.disabled && (!self.click_listeners.is_empty() || self.aria.pressable) {
             node.add_action(accesskit::Action::Click);
         }
         if self.tracked_focus_handle.is_some() || self.focusable {
             node.add_action(accesskit::Action::Focus);
         }
-        for (action, _) in &self.a11y_action_listeners {
-            node.add_action(*action);
+        if !self.aria.disabled {
+            for (action, _) in &self.a11y_action_listeners {
+                node.add_action(*action);
+            }
         }
     }
 }
@@ -7023,6 +7092,9 @@ pub struct ElementHoverState {
 
     /// True if this element is hovered, false otherwise
     pub element: bool,
+
+    pub(crate) group_flips: crate::fast::pointer::HoverFlips,
+    pub(crate) element_flips: crate::fast::pointer::HoverFlips,
 }
 
 pub(crate) enum ActiveTooltip {
@@ -8150,6 +8222,7 @@ pub(crate) struct ScrollHandleState {
     pub(crate) scroll_to_bottom: bool,
     pub(crate) overflow: Point<Overflow>,
     active_item: Option<ScrollActiveItem>,
+    nested_items: bool,
     pub(crate) version: crate::fast::dependencies::StateVersion,
 }
 
@@ -8170,6 +8243,7 @@ struct ScrollActiveItem {
 enum ScrollStrategy {
     #[default]
     FirstVisible,
+    Inset(Pixels, Pixels),
     Top,
 }
 
@@ -8189,6 +8263,13 @@ impl ScrollHandle {
     /// Construct a new scroll handle.
     pub fn new() -> Self {
         Self(Rc::default())
+    }
+
+    #[allow(missing_docs)]
+    pub fn with_nested_items() -> Self {
+        let handle = Self::new();
+        handle.0.borrow_mut().nested_items = true;
+        handle
     }
 
     /// Get the current scroll offset.
@@ -8289,11 +8370,16 @@ impl ScrollHandle {
 
     /// Update [ScrollHandleState]'s active item for scrolling to in prepaint
     pub fn scroll_to_item(&self, ix: usize) {
+        self.scroll_to_item_with_insets(ix, Pixels::ZERO, Pixels::ZERO);
+    }
+
+    #[allow(missing_docs)]
+    pub fn scroll_to_item_with_insets(&self, ix: usize, top: Pixels, bottom: Pixels) {
         let mut state = self.0.borrow_mut();
         crate::fast::dependencies::StateVersion::bump(&state.version);
         state.active_item = Some(ScrollActiveItem {
             index: ix,
-            strategy: ScrollStrategy::default(),
+            strategy: ScrollStrategy::Inset(top, bottom),
         });
     }
 
@@ -8323,16 +8409,20 @@ impl ScrollHandle {
                 let mut scroll_offset = state.offset.borrow_mut();
 
                 match active_item.strategy {
-                    ScrollStrategy::FirstVisible => {
+                    ScrollStrategy::FirstVisible | ScrollStrategy::Inset(..) => {
                         if state.overflow.y == Overflow::Scroll {
-                            let child_height = bounds.size.height;
-                            let viewport_height = state.bounds.size.height;
-                            if child_height > viewport_height {
-                                scroll_offset.y = state.bounds.top() - bounds.top();
-                            } else if bounds.top() + scroll_offset.y < state.bounds.top() {
-                                scroll_offset.y = state.bounds.top() - bounds.top();
-                            } else if bounds.bottom() + scroll_offset.y > state.bounds.bottom() {
-                                scroll_offset.y = state.bounds.bottom() - bounds.bottom();
+                            let (top, bottom) = match active_item.strategy {
+                                ScrollStrategy::Inset(top, bottom) => (top, bottom),
+                                _ => (Pixels::ZERO, Pixels::ZERO),
+                            };
+                            let start = state.bounds.top() + top;
+                            let end = state.bounds.bottom() - bottom;
+                            if bounds.size.height > end - start
+                                || bounds.top() + scroll_offset.y < start
+                            {
+                                scroll_offset.y = start - bounds.top();
+                            } else if bounds.bottom() + scroll_offset.y > end {
+                                scroll_offset.y = end - bounds.bottom();
                             }
                         }
                     }
@@ -8419,10 +8509,55 @@ mod tests {
     use super::*;
     use crate::{
         AnyWindowHandle, AppContext as _, Context, GestureTuning, InputEvent, IntoElement,
-        Keystroke, MouseMoveEvent, TestAppContext, TouchEvent, TouchId, canvas,
-        util::FluentBuilder as _,
+        Keystroke, MouseMoveEvent, ScrollDelta, TestAppContext, TouchEvent, TouchId,
+        VisualTestContext, canvas, util::FluentBuilder as _,
     };
     use std::{cell::Cell, rc::Weak};
+
+    struct ScrollContainer {
+        scroll_handle: Option<ScrollHandle>,
+        reported: Rc<RefCell<Vec<Bounds<Pixels>>>>,
+    }
+
+    impl Render for ScrollContainer {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let reported = self.reported.clone();
+            let container = div()
+                .on_children_prepainted(move |bounds, _, _| *reported.borrow_mut() = bounds)
+                .id("container")
+                .w(px(100.))
+                .h(px(30.))
+                .overflow_y_scroll()
+                .children((0..3).map(|_| div().flex_none().w(px(10.)).h(px(20.))));
+            match &self.scroll_handle {
+                Some(scroll_handle) => container.track_scroll(scroll_handle),
+                None => container,
+            }
+        }
+    }
+
+    #[gpui::test]
+    fn children_prepainted_reports_children_of_a_tracked_scroll_container(cx: &mut TestAppContext) {
+        let expected = [px(0.), px(20.), px(40.)]
+            .map(|top| Bounds::new(point(px(0.), top), size(px(10.), px(20.))));
+
+        for scroll_handle in [None, Some(ScrollHandle::new())] {
+            let reported = Rc::new(RefCell::new(Vec::new()));
+            cx.add_window_view(|_, _| ScrollContainer {
+                scroll_handle: scroll_handle.clone(),
+                reported: reported.clone(),
+            });
+            assert_eq!(
+                *reported.borrow(),
+                expected,
+                "tracked: {}",
+                scroll_handle.is_some()
+            );
+            if let Some(scroll_handle) = scroll_handle {
+                assert_eq!(scroll_handle.bounds_for_item(2), Some(expected[2]));
+            }
+        }
+    }
 
     struct GroupHoverTestView {
         render_count: Rc<Cell<usize>>,
@@ -8489,7 +8624,7 @@ mod tests {
         });
         let window = AnyWindowHandle::from(window);
 
-        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window, |_, window, cx| window.draw(cx))
             .unwrap();
         assert_eq!(anonymous_paint_count.get(), 0);
         assert_eq!(stateful_width.get(), px(10.));
@@ -8589,6 +8724,112 @@ mod tests {
     }
 
     #[gpui::test]
+    fn interaction_state_is_allocated_only_for_installed_handlers(cx: &mut TestAppContext) {
+        struct View;
+
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .child(div().id("label"))
+                    .child(div().id("button").size(px(20.)).on_click(|_, _, _| {}))
+                    .child(canvas(
+                        |_, _, _| (),
+                        |_, _, window, _| {
+                            for id in ["label", "button"] {
+                                window.with_global_id(id.into(), |global_id, window| {
+                                    window.with_element_state_mut::<InteractiveElementState, _>(
+                                        global_id,
+                                        |state, _| {
+                                            let state = state.as_ref().unwrap();
+                                            assert_eq!(
+                                                state.clicked_state.is_some(),
+                                                id == "button"
+                                            );
+                                            assert!(state.pending_keyboard_down.is_none());
+                                        },
+                                    );
+                                });
+                            }
+                        },
+                    ))
+            }
+        }
+
+        let (_, cx) = cx.add_window_view(|_, _| View);
+        cx.update(|window, cx| window.draw(cx));
+    }
+
+    #[gpui::test]
+    fn clickable_cursor_needs_no_mouse_move_listeners(cx: &mut TestAppContext) {
+        struct DragPreview;
+
+        impl Render for DragPreview {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+            }
+        }
+
+        struct Button {
+            clicks: Rc<Cell<usize>>,
+            clickable: bool,
+            draggable: bool,
+        }
+
+        impl Render for Button {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let clicks = self.clicks.clone();
+                div().size_full().child(
+                    div()
+                        .id("button")
+                        .size(px(50.))
+                        .cursor_pointer()
+                        .when(self.clickable, |button| {
+                            button.on_click(move |_, _, _| clicks.set(clicks.get() + 1))
+                        })
+                        .when(self.draggable, |button| {
+                            button.on_drag((), |_, _, _, cx| cx.new(|_| DragPreview))
+                        }),
+                )
+            }
+        }
+
+        let clicks = Rc::new(Cell::new(0));
+        let (view, cx) = cx.add_window_view(|_, _| Button {
+            clicks: clicks.clone(),
+            clickable: true,
+            draggable: true,
+        });
+        let mut listeners_with = |clickable: bool, draggable: bool| {
+            view.update(cx, |view, cx| {
+                view.clickable = clickable;
+                view.draggable = draggable;
+                cx.notify();
+            });
+            cx.update(|window, cx| {
+                window.draw(cx);
+                window
+                    .rendered_frame
+                    .mouse_listeners
+                    .iter()
+                    .flatten()
+                    .count()
+            })
+        };
+        let draggable = listeners_with(true, true);
+        let clickable = listeners_with(true, false);
+        assert_eq!(draggable, clickable + 1);
+
+        let position = point(px(10.), px(10.));
+        cx.simulate_mouse_move(position, None, crate::Modifiers::default());
+        assert_eq!(
+            cx.update(|window, _| window.rendered_frame.cursor_style(window)),
+            Some(crate::CursorStyle::PointingHand)
+        );
+        cx.simulate_click(position, crate::Modifiers::default());
+        assert_eq!(clicks.get(), 1);
+    }
+
+    #[gpui::test]
     fn children_hidden_at_prepaint_are_not_painted_when_hover_shows_them(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, cx| DisplayOnHoverTestView {
             target_left: px(40.),
@@ -8596,7 +8837,7 @@ mod tests {
         });
         let any_window = AnyWindowHandle::from(window);
         cx.update_window(any_window, |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.simulate_mouse_move(point(px(10.), px(10.)), cx);
         })
         .unwrap();
@@ -8607,7 +8848,7 @@ mod tests {
                     cx.notify();
                 })
                 .unwrap();
-            cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+            cx.update_window(any_window, |_, window, cx| window.draw(cx))
                 .unwrap();
         }
     }
@@ -8627,7 +8868,7 @@ mod tests {
         let any_window = AnyWindowHandle::from(window);
 
         cx.update_window(any_window, |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.simulate_mouse_move(point(px(10.), px(10.)), cx);
         })
         .unwrap();
@@ -8639,7 +8880,7 @@ mod tests {
                 cx.notify();
             })
             .unwrap();
-        cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(any_window, |_, window, cx| window.draw(cx))
             .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true]);
 
@@ -8649,9 +8890,61 @@ mod tests {
                 cx.notify();
             })
             .unwrap();
-        cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(any_window, |_, window, cx| window.draw(cx))
             .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true, false]);
+    }
+
+    #[gpui::test]
+    fn group_drag_over_applies_to_elements_without_other_interactivity(cx: &mut TestAppContext) {
+        struct DraggedItem;
+        struct View;
+
+        impl Render for View {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .size_full()
+                    .child(
+                        div()
+                            .id("source")
+                            .size(px(20.))
+                            .on_drag(DraggedItem, |_, _, _, cx| cx.new(|_| crate::Empty)),
+                    )
+                    .child(
+                        div().size(px(50.)).group("target").child(
+                            div()
+                                .size(px(10.))
+                                .bg(crate::red())
+                                .group_drag_over::<DraggedItem>("target", |style| {
+                                    style.bg(crate::blue())
+                                }),
+                        ),
+                    )
+            }
+        }
+
+        fn paints(cx: &mut crate::VisualTestContext, color: crate::Hsla) -> bool {
+            cx.update(|window, cx| {
+                window.refresh();
+                window.draw(cx);
+                window
+                    .painted_quads()
+                    .iter()
+                    .any(|quad| quad.background == color.into())
+            })
+        }
+
+        let (_, cx) = cx.add_window_view(|_, _| View);
+        let left = crate::MouseButton::Left;
+        cx.simulate_mouse_down(point(px(5.), px(5.)), left, crate::Modifiers::none());
+        cx.simulate_mouse_move(point(px(15.), px(15.)), left, crate::Modifiers::none());
+        assert!(cx.update(|_, cx| cx.has_active_drag()));
+        assert!(paints(cx, crate::red()) && !paints(cx, crate::blue()));
+        cx.simulate_mouse_move(point(px(40.), px(60.)), left, crate::Modifiers::none());
+        assert!(paints(cx, crate::blue()) && !paints(cx, crate::red()));
+
+        cx.simulate_mouse_move(point(px(200.), px(200.)), left, crate::Modifiers::none());
+        assert!(paints(cx, crate::red()) && !paints(cx, crate::blue()));
     }
 
     #[gpui::test]
@@ -8667,14 +8960,14 @@ mod tests {
         let any_window = AnyWindowHandle::from(window);
 
         cx.update_window(any_window, |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.simulate_mouse_move(point(px(10.), px(10.)), cx);
         })
         .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true]);
 
         key_down(cx, any_window, "a");
-        cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(any_window, |_, window, cx| window.draw(cx))
             .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true, false]);
     }
@@ -8716,7 +9009,7 @@ mod tests {
         let pointer_position = point(px(10.), px(10.));
 
         cx.update_window(any_window, |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.simulate_mouse_move(pointer_position, cx);
         })
         .unwrap();
@@ -8729,12 +9022,12 @@ mod tests {
                 cx.notify();
             })
             .unwrap();
-        cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(any_window, |_, window, cx| window.draw(cx))
             .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true]);
 
         key_down(cx, any_window, "b");
-        cx.update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(any_window, |_, window, cx| window.draw(cx))
             .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true]);
 
@@ -8760,6 +9053,67 @@ mod tests {
     }
 
     #[gpui::test]
+    fn hover_listeners_end_with_a_touch_and_come_back_with_the_mouse(cx: &mut TestAppContext) {
+        let transitions = [
+            Rc::new(RefCell::new(Vec::new())),
+            Rc::new(RefCell::new(Vec::new())),
+        ];
+        let windows: [AnyWindowHandle; 2] = [
+            cx.add_window({
+                let hover_transitions = transitions[0].clone();
+                move |_, _| HoverListenerLayoutTestView {
+                    target_left: px(0.),
+                    hover_transitions,
+                }
+            })
+            .into(),
+            cx.add_window({
+                let hover_transitions = transitions[1].clone();
+                move |_, _| HoverListenerModeLayoutTestView {
+                    target_left: px(0.),
+                    hover_transitions,
+                }
+            })
+            .into(),
+        ];
+        let over = point(px(10.), px(10.));
+        for (window, transitions) in windows.into_iter().zip(transitions) {
+            cx.update_window(window, |_, window, cx| {
+                window.draw(cx);
+                window.simulate_mouse_move(over, cx);
+            })
+            .unwrap();
+            assert_eq!(*transitions.borrow(), [true]);
+
+            cx.update_window(window, |_, window, cx| {
+                for (phase, y) in [
+                    (TouchPhase::Started, 10.),
+                    (TouchPhase::Moved, 40.),
+                    (TouchPhase::Ended, 40.),
+                ] {
+                    window.dispatch_event(
+                        TouchEvent {
+                            id: TouchId(1),
+                            phase,
+                            position: point(px(10.), px(y)),
+                            ..Default::default()
+                        }
+                        .to_platform_input(),
+                        cx,
+                    );
+                }
+                window.draw(cx);
+            })
+            .unwrap();
+            assert_eq!(*transitions.borrow(), [true, false]);
+
+            cx.update_window(window, |_, window, cx| window.simulate_mouse_move(over, cx))
+                .unwrap();
+            assert_eq!(*transitions.borrow(), [true, false, true]);
+        }
+    }
+
+    #[gpui::test]
     fn default_hover_listener_remains_hovered_during_stationary_mouse_press(
         cx: &mut TestAppContext,
     ) {
@@ -8775,7 +9129,7 @@ mod tests {
         let mouse_position = point(px(10.), px(10.));
 
         cx.update_window(any_window, |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.simulate_mouse_move(mouse_position, cx);
         })
         .unwrap();
@@ -8793,7 +9147,7 @@ mod tests {
                 .to_platform_input(),
                 cx,
             );
-            window.draw(cx).clear(cx);
+            window.draw(cx);
         })
         .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true]);
@@ -8809,7 +9163,7 @@ mod tests {
                 .to_platform_input(),
                 cx,
             );
-            window.draw(cx).clear(cx);
+            window.draw(cx);
         })
         .unwrap();
         assert_eq!(*hover_transitions.borrow(), [true]);
@@ -9022,7 +9376,7 @@ mod tests {
                     .to_platform_input(),
                     cx,
                 );
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
         assert!(matches!(
@@ -9075,7 +9429,7 @@ mod tests {
 
         test_app
             .update_window(any_window, |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
 
@@ -9116,7 +9470,7 @@ mod tests {
 
         test_app
             .update_window(any_window, |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
 
@@ -9156,7 +9510,7 @@ mod tests {
                     .to_platform_input(),
                     cx,
                 );
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
         test_app.run_until_parked();
@@ -9178,7 +9532,7 @@ mod tests {
             .advance_clock(DEFAULT_TOOLTIP_SHOW_DELAY * 2);
         test_app.run_until_parked();
         test_app
-            .update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+            .update_window(any_window, |_, window, cx| window.draw(cx))
             .unwrap();
 
         assert!(
@@ -9301,7 +9655,7 @@ mod tests {
 
         leave_tooltip_owner(&mut test_app, any_window);
         test_app
-            .update_window(any_window, |_, window, cx| window.draw(cx).clear(cx))
+            .update_window(any_window, |_, window, cx| window.draw(cx))
             .unwrap();
 
         assert!(
@@ -9453,7 +9807,7 @@ mod tests {
 
         test_app
             .update_window(any_window, |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
 
@@ -9470,7 +9824,7 @@ mod tests {
                 let _receiver =
                     window.prompt(crate::PromptLevel::Warning, "message", None, &["Ok"], cx);
                 assert!(window.has_active_prompt());
-                window.draw(cx).clear(cx);
+                window.draw(cx);
             })
             .unwrap();
 
@@ -9496,7 +9850,7 @@ mod tests {
 
         test_app
             .update_window(any_window, |_, window, cx| {
-                window.draw(cx).clear(cx);
+                window.draw(cx);
                 let started = TouchEvent {
                     id: TouchId(1),
                     phase: TouchPhase::Started,
@@ -9534,7 +9888,7 @@ mod tests {
             }
         });
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             for (id, samples) in [
                 (
                     TouchId(1),
@@ -9582,6 +9936,28 @@ mod tests {
         element.interactivity().write_a11y_info(&mut node);
 
         assert_eq!(node.author_id(), Some("settings.buffer-font-size"));
+    }
+
+    #[test]
+    fn a_disabled_element_offers_no_action_but_focus() {
+        for disabled in [false, true] {
+            let mut element = div()
+                .id("reset-all")
+                .focusable()
+                .aria_pressable()
+                .aria_disabled(disabled)
+                .on_click(|_, _, _| {})
+                .on_a11y_action(accesskit::Action::Increment, |_, _, _| {});
+            let mut node = accesskit::Node::new(accesskit::Role::Button);
+
+            element.interactivity().write_a11y_info(&mut node);
+
+            assert_eq!(node.is_disabled(), disabled);
+            for action in [accesskit::Action::Click, accesskit::Action::Increment] {
+                assert_eq!(node.supports_action(action), !disabled, "{action:?}");
+            }
+            assert!(node.supports_action(accesskit::Action::Focus));
+        }
     }
 
     #[test]
@@ -9672,19 +10048,32 @@ mod tests {
             .unwrap();
         cx.run_until_parked();
         cx.update_window(window, |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
         })
         .unwrap();
     }
 
     fn key_down(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+        dispatch_key_down(cx, window, key, false);
+    }
+
+    fn key_repeat(cx: &mut TestAppContext, window: AnyWindowHandle, key: &str) {
+        dispatch_key_down(cx, window, key, true);
+    }
+
+    fn dispatch_key_down(
+        cx: &mut TestAppContext,
+        window: AnyWindowHandle,
+        key: &str,
+        is_held: bool,
+    ) {
         let os = cx.read(|cx| cx.platform_info().os);
         let keystroke = Keystroke::parse_with_os(key, os).unwrap();
         cx.update_window(window, |_, window, cx| {
             window.dispatch_event(
                 KeyDownEvent {
                     keystroke,
-                    is_held: false,
+                    is_held,
                     prefer_character_input: false,
                 }
                 .to_platform_input(),
@@ -9733,6 +10122,45 @@ mod tests {
 
         // ...so neither element is clicked: "a" never saw the up, and "b"
         // never saw the down.
+        assert!(clicks.borrow().is_empty(), "clicks: {:?}", clicks.borrow());
+    }
+
+    #[test]
+    fn keyboard_activation_ignores_repeats_after_focus_change() {
+        let (mut cx, window, clicks, focus_a, focus_b) = setup_keyboard_activation_test();
+
+        focus_and_draw(&mut cx, window, &focus_a);
+        key_down(&mut cx, window, "enter");
+        focus_and_draw(&mut cx, window, &focus_b);
+        key_repeat(&mut cx, window, "enter");
+        key_up(&mut cx, window, "enter");
+
+        assert!(clicks.borrow().is_empty(), "clicks: {:?}", clicks.borrow());
+    }
+
+    #[test]
+    fn keyboard_activation_survives_its_own_repeats() {
+        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test();
+
+        focus_and_draw(&mut cx, window, &focus_a);
+        key_down(&mut cx, window, "space");
+        key_repeat(&mut cx, window, "space");
+        key_repeat(&mut cx, window, "space");
+        key_up(&mut cx, window, "space");
+
+        assert_eq!(*clicks.borrow(), vec!["a"]);
+    }
+
+    #[test]
+    fn keyboard_activation_cleared_by_repeats_of_another_key() {
+        let (mut cx, window, clicks, focus_a, _focus_b) = setup_keyboard_activation_test();
+
+        focus_and_draw(&mut cx, window, &focus_a);
+        key_down(&mut cx, window, "a");
+        key_down(&mut cx, window, "enter");
+        key_repeat(&mut cx, window, "a");
+        key_up(&mut cx, window, "enter");
+
         assert!(clicks.borrow().is_empty(), "clicks: {:?}", clicks.borrow());
     }
 
@@ -9866,7 +10294,7 @@ mod tests {
                 }
             })
             .into();
-        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window, |_, window, cx| window.draw(cx))
             .unwrap();
 
         // Focus the *second* group's container, then advance like Tab would.
@@ -9879,6 +10307,169 @@ mod tests {
             .unwrap();
 
         assert_eq!(focused, Some(item_b.id));
+    }
+
+    struct ScrollView(Option<AnyElement>);
+
+    impl ScrollView {
+        fn wrap(element: impl IntoElement, cx: &mut App) -> AnyElement {
+            cx.new(|_| ScrollView(Some(element.into_any_element())))
+                .into_any_element()
+        }
+    }
+
+    impl Render for ScrollView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.0.take().unwrap()
+        }
+    }
+
+    #[gpui::test]
+    fn empty_scroll_container_does_not_scroll_by_its_padding(cx: &mut TestAppContext) {
+        struct Viewport {
+            handle: ScrollHandle,
+            has_child: bool,
+        }
+
+        impl Render for Viewport {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                div()
+                    .id("viewport")
+                    .size(px(100.))
+                    .p(px(12.))
+                    .overflow_scroll()
+                    .track_scroll(&self.handle)
+                    .when(self.has_child, |viewport| {
+                        viewport.child(div().flex_none().size(px(200.)))
+                    })
+            }
+        }
+
+        let handle = ScrollHandle::new();
+        let (view, cx) = cx.add_window_view(|_, _| Viewport {
+            handle: handle.clone(),
+            has_child: true,
+        });
+        let scroll = ScrollEvent {
+            position: point(px(50.), px(50.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-20.))),
+            ..Default::default()
+        };
+        cx.simulate_event(scroll.clone());
+        assert_eq!(handle.offset().y, px(-20.));
+        assert_eq!(handle.children_count(), 1);
+
+        view.update(cx, |view, cx| {
+            view.has_child = false;
+            cx.notify();
+        });
+        cx.update(|window, cx| window.draw(cx));
+        assert_eq!(handle.children_count(), 0);
+        assert_eq!(handle.bounds_for_item(0), None);
+        assert_eq!(handle.max_offset(), Point::default());
+        assert_eq!(handle.offset(), Point::default());
+
+        cx.simulate_event(scroll);
+        assert_eq!(handle.offset(), Point::default());
+    }
+
+    #[gpui::test]
+    fn images_do_not_scroll_by_their_padding(cx: &mut TestAppContext) {
+        fn check(cx: &mut VisualTestContext, build: impl FnOnce(&ScrollHandle) -> AnyElement) {
+            let handle = ScrollHandle::new();
+            handle.set_offset(point(px(-20.), px(-20.)));
+            cx.draw(Point::default(), size(px(100.), px(100.)), |_, cx| {
+                ScrollView::wrap(build(&handle), cx)
+            });
+            assert_eq!(handle.bounds().size, size(px(100.), px(100.)));
+            assert_eq!(handle.max_offset(), Point::default());
+            assert_eq!(handle.offset(), Point::default());
+        }
+
+        let cx = cx.add_empty_window();
+        check(cx, |handle| {
+            crate::img(Arc::new(crate::RenderImage::new(vec![image::Frame::new(
+                image::RgbaImage::new(1, 1),
+            )])))
+            .id("image")
+            .size_full()
+            .p(px(12.))
+            .overflow_scroll()
+            .track_scroll(handle)
+            .into_any_element()
+        });
+        check(cx, |handle| {
+            crate::svg()
+                .id("svg")
+                .size_full()
+                .p(px(12.))
+                .overflow_scroll()
+                .track_scroll(handle)
+                .into_any_element()
+        });
+    }
+
+    #[gpui::test]
+    fn padding_across_zero_does_not_create_scroll_overflow(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| window.set_scale_factor(1.));
+        let handle = ScrollHandle::new();
+        cx.draw(Point::default(), size(px(128.), px(128.)), |_, cx| {
+            let container = div()
+                .id("container")
+                .absolute()
+                .top(crate::relative(-0.5 / 128.))
+                .size(px(64.))
+                .pt(px(2.))
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .child(div().size_full());
+            ScrollView::wrap(div().size_full().child(container), cx)
+        });
+        let child = handle.bounds_for_item(0).unwrap();
+        assert_eq!(child.top() - handle.bounds().top(), px(1.));
+        assert_eq!(child.bottom(), handle.bounds().bottom());
+        assert_eq!(handle.max_offset().y, px(0.));
+    }
+
+    #[gpui::test]
+    fn scroll_extent_uses_containing_width_for_percentage_padding(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let handle = ScrollHandle::new();
+        cx.draw(Point::default(), size(px(400.), px(100.)), |_, cx| {
+            let container = div()
+                .id("container")
+                .w(px(200.))
+                .h(px(100.))
+                .py(crate::relative(0.1))
+                .overflow_y_scroll()
+                .track_scroll(&handle)
+                .child(div().w_full().h(px(60.)));
+            ScrollView::wrap(div().size_full().child(container), cx)
+        });
+        assert_eq!(handle.bounds_for_item(0).unwrap().top(), px(40.));
+        assert_eq!(handle.max_offset().y, px(40.));
+    }
+
+    #[gpui::test]
+    fn lists_use_containing_width_for_percentage_padding(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        let state = crate::ListState::new(3, crate::ListAlignment::Top, px(0.)).measure_all();
+        let handle = crate::UniformListScrollHandle::new();
+        cx.draw(Point::default(), size(px(400.), px(100.)), |_, cx| {
+            let list = crate::list(state.clone(), |_, _, _| div().h(px(20.)).into_any())
+                .size_full()
+                .py(crate::relative(0.1));
+            let uniform = crate::uniform_list("rows", 3, |range, _, _| {
+                range.map(|_| div().h(px(20.))).collect()
+            })
+            .track_scroll(&handle)
+            .size_full()
+            .py(crate::relative(0.1));
+            ScrollView::wrap(div().size_full().flex().child(list).child(uniform), cx)
+        });
+        assert_eq!(state.max_offset_for_scrollbar().y, px(40.));
+        assert_eq!(handle.0.borrow().base_handle.max_offset().y, px(40.));
     }
 
     #[gpui::test]
@@ -9917,7 +10508,7 @@ mod tests {
                 move |_, _| PaddedContainer { scroll_handle }
             })
             .into();
-        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window, |_, window, cx| window.draw(cx))
             .unwrap();
 
         assert_eq!(scroll_handle.max_offset().y, px(0.));
@@ -9958,7 +10549,7 @@ mod tests {
                 move |_, _| Strip { scroll_handle }
             })
             .into();
-        cx.update_window(window, |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window, |_, window, cx| window.draw(cx))
             .unwrap();
 
         // Five 40px items in a 100px strip: the last one ends at 200px.
@@ -9988,7 +10579,7 @@ mod tests {
     #[gpui::test]
     fn grid_cols_max_content_sizes_columns_to_their_content(cx: &mut TestAppContext) {
         let window = cx.add_window(|_, _| ContentSizedGrid);
-        cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
+        cx.update_window(window.into(), |_, window, cx| window.draw(cx))
             .unwrap();
 
         let mut bounds = |selector: &'static str| {

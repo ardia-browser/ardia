@@ -3,8 +3,9 @@ use std::{cell::Cell, rc::Rc};
 use crate::{
     AnyWindowHandle, AppContext as _, Context, InputEvent as _, InteractiveElement as _,
     IntoElement, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement as _,
-    Pixels, Point, Render, ScrollDelta, ScrollEvent, StatefulInteractiveElement as _, Styled as _,
-    TestAppContext, TouchPhase, Window, div, point, px,
+    PinchEvent, Pixels, PlatformInput, Point, Render, ScrollDelta, ScrollEvent,
+    StatefulInteractiveElement as _, Styled as _, TestAppContext, TouchDragEvent, TouchPhase,
+    Window, div, point, px,
 };
 
 fn press_and_move(window: &mut Window, cx: &mut crate::App, to: Point<Pixels>) {
@@ -79,14 +80,14 @@ fn press(window: &mut Window, cx: &mut crate::App, button: MouseButton) -> bool 
 fn an_event_reports_invalidating_a_window_that_was_already_dirty(cx: &mut TestAppContext) {
     let window: AnyWindowHandle = cx.add_window(|_, _| Counter { clicks: 0 }).into();
     cx.update_window(window, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert!(press(window, cx, MouseButton::Left), "a clean window");
         assert!(window.invalidator.is_dirty());
         assert!(
             press(window, cx, MouseButton::Left),
             "a window the last event already dirtied"
         );
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         let still = window.dispatch_event(
             MouseMoveEvent {
                 position: point(px(10.), px(10.)),
@@ -99,6 +100,43 @@ fn an_event_reports_invalidating_a_window_that_was_already_dirty(cx: &mut TestAp
         assert!(!still.invalidated, "an event that changes nothing");
     })
     .unwrap();
+}
+
+#[crate::test]
+fn input_asks_again_for_an_owed_frame_whose_request_was_lost(cx: &mut TestAppContext) {
+    let window: AnyWindowHandle = cx.add_window(|_, _| Counter { clicks: 0 }).into();
+    let mut platform = cx.test_window(window);
+    cx.update_window(window, |_, window, cx| window.draw(cx))
+        .unwrap();
+    for (name, event) in [
+        ("scroll", PlatformInput::Scroll(ScrollEvent::default())),
+        ("pinch", PlatformInput::Pinch(PinchEvent::default())),
+        (
+            "touch drag",
+            TouchDragEvent {
+                phase: TouchPhase::Moved,
+                start_position: point(px(10.), px(10.)),
+                position: point(px(20.), px(10.)),
+            }
+            .to_platform_input(),
+        ),
+    ] {
+        cx.update_window(window, |_, window, _| window.refresh())
+            .unwrap();
+        platform.lose_frame_request();
+        for step in 1..=3 {
+            let owes_a_frame = cx
+                .update_window(window, |_, window, _| window.wants_frame())
+                .unwrap();
+            assert!(owes_a_frame, "{name} {step}: the frame was never shown");
+            platform.lose_frame_request();
+            platform.simulate_dispatch(event.clone());
+            assert!(
+                platform.lose_frame_request(),
+                "{name} {step}: input on a window that still owes a frame asks for it again"
+            );
+        }
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -139,7 +177,7 @@ fn scroll_reports_invalidated(cx: &mut TestAppContext, work: ScrollWork) -> bool
             .to_platform_input(),
             cx,
         );
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         assert!(!window.invalidator.is_dirty());
     })
     .unwrap();
@@ -224,11 +262,11 @@ fn drop_under_occluding_preview(
         })
         .into();
     cx.update_window(window, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         press_and_move(window, cx, moves[0]);
         assert!(cx.has_active_drag());
         for position in &moves[1..] {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.dispatch_event(
                 MouseMoveEvent {
                     position: *position,
@@ -239,7 +277,7 @@ fn drop_under_occluding_preview(
                 cx,
             );
         }
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         release(window, cx, release_at);
         assert!(!cx.has_active_drag());
     })
@@ -280,7 +318,7 @@ fn an_exact_hit_inside_the_drag_preview_does_not_occlude(cx: &mut TestAppContext
         })
         .into();
     cx.update_window(window, |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         press_and_move(window, cx, point(px(25.), px(20.)));
         cx.active_drag.as_mut().unwrap().view = preview.into();
         cx.active_drag.as_mut().unwrap().cursor_offset = point(px(10.), px(10.));
@@ -294,8 +332,8 @@ fn an_exact_hit_inside_the_drag_preview_does_not_occlude(cx: &mut TestAppContext
             .to_platform_input(),
             cx,
         );
-        window.draw(cx).clear(cx);
-        window.draw(cx).clear(cx);
+        window.draw(cx);
+        window.draw(cx);
         assert!(window.view_cache_hit(preview_leaf.entity_id()));
         release(window, cx, target);
     })

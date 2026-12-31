@@ -34,8 +34,8 @@ import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
+import kotlin.math.sqrt
 
-private const val TILE_SIDE = 128
 private const val TILE_POINTS_PER_TEXEL = 0.5f
 private const val BASE_REACH = 0.75f
 
@@ -44,8 +44,10 @@ private object TextureTiles {
 
     fun bitmap(name: String): Bitmap? = synchronized(bitmaps) {
         bitmaps.getOrPut(name) {
-            themeTextureTile(name)?.takeIf { it.size == TILE_SIDE * TILE_SIDE }?.let { alpha ->
-                Bitmap.createBitmap(IntArray(alpha.size) { (alpha[it].toInt() and 0xFF) shl 24 }, TILE_SIDE, TILE_SIDE, Bitmap.Config.ARGB_8888)
+            themeTextureTile(name)?.let { alpha ->
+                val side = sqrt(alpha.size.toDouble()).toInt()
+                if (side == 0 || side * side != alpha.size) return@let null
+                Bitmap.createBitmap(IntArray(alpha.size) { (alpha[it].toInt() and 0xFF) shl 24 }, side, side, Bitmap.Config.ARGB_8888)
             }
         }
     }
@@ -88,16 +90,26 @@ fun ThemeDrawingBackdrop(theme: StoredTheme, modifier: Modifier = Modifier) {
             val rampBrush = if (ramp.size >= 2) Brush.linearGradient(ramp, base.first, base.second) else null
             val overlayBrush = overlay?.let { Brush.linearGradient(listOf(it.copy(alpha = 0f), it.copy(alpha = drawing.overlayAlpha.toFloat())), cross.first, cross.second) }
             val layer = drawing.layerAlpha.toFloat()
+            val layerPaint = if (layer > 0f) Paint().apply { alpha = layer } else null
+            val grainAlpha = drawing.grainAlpha.toFloat()
+            val textureBrush = if (grainAlpha > 0f) {
+                drawing.texture?.let(TextureTiles::bitmap)?.let { tile ->
+                    val shader = BitmapShader(tile, Shader.TileMode.REPEAT, Shader.TileMode.REPEAT).apply {
+                        setLocalMatrix(Matrix().apply { setScale(density * TILE_POINTS_PER_TEXEL, density * TILE_POINTS_PER_TEXEL) })
+                    }
+                    ShaderBrush(shader)
+                }
+            } else null
             onDrawBehind {
                 drawRect(fill)
                 drawRect(under)
-                if (layer > 0f) {
-                    drawContext.canvas.saveLayer(Rect(Offset.Zero, size), Paint().apply { alpha = layer })
+                if (layerPaint != null) {
+                    drawContext.canvas.saveLayer(Rect(Offset.Zero, size), layerPaint)
                     rampBrush?.let { drawRect(it) }
                     overlayBrush?.let { drawRect(it) }
                     drawContext.canvas.restore()
                 }
-                drawTexture(drawing.texture, drawing.grainAlpha.toFloat())
+                if (textureBrush != null) drawRect(textureBrush, alpha = grainAlpha)
             }
         },
     )

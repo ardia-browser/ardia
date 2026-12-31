@@ -4,9 +4,11 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
+import { STUCK } from "../lib/stuck.mjs";
 import { workflows } from "./workflows.mjs";
 
 const { package: packaging, sign } = workflows["_os-linux"].jobs;
+const bash = { skip: process.platform === "win32" && "drives bash scripts" };
 const release = readFileSync(new URL("../build/linux/release.sh", import.meta.url), "utf8");
 
 test("unsigned Linux packaging uses 8-vCPU Blacksmith runners and signing stays on GitHub", () => {
@@ -48,34 +50,34 @@ case "$*" in
   *--rpm*) name=rpm ;;
   *) name=formats ;;
 esac
-touch "$TEST_DIR/started-$name"
-for _ in $(seq 100); do
-  [ "$(ls "$TEST_DIR" | grep -c '^started-')" = 4 ] && break
-  sleep 0.05
-done
-[ "$(ls "$TEST_DIR" | grep -c '^started-')" = 4 ] || { echo "$name ran alone"; exit 3; }
 [ "$name" != "$FAILING" ] || { echo "$name broke"; exit 4; }`);
   for (const path of ["app.so.debug", "out/", "stage/"]) path.endsWith("/") ? mkdirSync(join(dir, path)) : writeFileSync(join(dir, path), "");
   const helpers = release.slice(release.indexOf("die() {"), release.indexOf("\ncpu=x64\n"));
   const formats = release.slice(release.indexOf("builds_lane() {"), release.indexOf('for built in "${built_names[@]}"; do\n  (cd "$out"'));
   const names = ["package", "deb", "rpm", "flatpak", "appimage", "cli", "symbols", "srcpkg"].map((name) => `${name}_name=${name}`).join(" ");
-  return spawnSync("bash", ["-c", `set -euo pipefail
+  const run = spawnSync("bash", ["-c", `set -euo pipefail
 ${helpers}
+wait() {
+  [ -e "$TEST_DIR/launched" ] || echo "\${#bg_pids[@]}" >"$TEST_DIR/launched"
+  builtin wait "$@"
+}
 lane=all version=1.0.0 cpu=x64 arch_flag=--package flatpak_mode=all defer_flatpak_repo= cli_args=() SOURCE_DATE_EPOCH=1
 out=$TEST_DIR/out stage_dir=$TEST_DIR/stage stage_root=$TEST_DIR/stage/ardia app_lib=$TEST_DIR/app.so pack=(python3 package.py) ${names}
 ${formats}
-echo "built \${built_names[*]}"`], { cwd: dir, encoding: "utf8", env: { ...process.env, TEST_DIR: dir, FAILING: failing, PATH: `${join(dir, "bin")}:${process.env.PATH}` }, timeout: 30_000 });
+echo "built \${built_names[*]}"`], { cwd: dir, encoding: "utf8", env: { ...process.env, TEST_DIR: dir, FAILING: failing, PATH: `${join(dir, "bin")}:${process.env.PATH}` }, timeout: STUCK });
+  return { ...run, launched: readFileSync(join(dir, "launched"), "utf8").trim() };
 }
 
-test("the package formats and the symbols archive are built at the same time", (t) => {
+test("the package formats and the symbols archive all start before the release waits for any of them", bash, (t) => {
   const run = pack(t);
   assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.launched, "4");
   assert.equal(run.stdout.trim(), "built package deb appimage srcpkg symbols rpm flatpak");
   assert.equal(run.stderr, "");
 });
 
 for (const [name, message] of [["symbols", /symbols broke[\s\S]*packing the app library's symbols into symbols failed/], ["formats", /formats broke[\s\S]*packaging package deb appimage failed/]])
-  test(`a failed ${name} build fails the release`, (t) => {
+  test(`a failed ${name} build fails the release`, bash, (t) => {
     const run = pack(t, name);
     assert.equal(run.status, 1, run.stderr);
     assert.match(run.stderr, message);

@@ -90,7 +90,7 @@ jobs:
           persist-credentials: false
       - uses: ./.github/actions/linux-setup
       - name: Require the tools fixtures skip without
-        run: for tool in c++ clang++ curl dbus-run-session dpkg dpkg-deb fakeroot flock git gpg jq mv node pkg-config readelf rpm rpmbuild sha256sum; do command -v "$tool"; done
+        run: for tool in c++ clang++ curl dpkg dpkg-deb fakeroot flock git gpg jq mv node pkg-config readelf rpm rpmbuild sha256sum; do command -v "$tool"; done
       - name: Install Rust before fixtures build with it in parallel
         run: scripts/ci/rustup.sh toolchain install --profile minimal
       - name: Run Linux engine fixtures

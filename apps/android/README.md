@@ -175,6 +175,8 @@ field. The Mac Tabs widget and `ardia://mac-tabs` follow `ardia_sync_offered`. T
 `files/System/snapshot.json`. Sends the sheet couldn't finish stay in the `ardia-share-sends` preferences and retry
 when sync next connects, for up to a day. Expo's snapshot, queue and pinned page shortcuts carry over.
 
+Search widget appearance and publication tokens belong to the launcher’s local widget IDs. They stay in `no_backup/search-widgets.json` so restoring a browser profile cannot apply them to another launcher (#12284).
+
 ## Copied and shared links
 
 `copyLink`, `shareLink` and the tab export in `ui/` drop trackers with the core's `cleanUrl`, the desktop's rule.

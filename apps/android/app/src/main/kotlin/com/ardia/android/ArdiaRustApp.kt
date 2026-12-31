@@ -16,6 +16,7 @@ import com.ardia.android.sync.AndroidSync
 import com.ardia.android.sync.SyncOwner
 import com.ardia.android.sync.SyncProcessWatch
 import com.ardia.android.system.AppLinkPreferences
+import com.ardia.android.system.SearchWidgetStyleStore
 import com.ardia.android.system.SystemEntryPoints
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.ui.FaviconCache
@@ -80,6 +81,8 @@ class ArdiaRustApp : EngineApplication(), SyncOwner {
     override fun onCreate() {
         super.onCreate()
         if (engineChild) return
+        SystemEntryPoints.watchWallpaper(this, scope)
+        scope.launch(Dispatchers.IO) { SearchWidgetStyleStore.recover(this@ArdiaRustApp) }
         com.ardia.logins.NativeLogins.install(this)
         FaviconCache.install(this)
         com.ardia.browser.SystemTrust.watch(this)

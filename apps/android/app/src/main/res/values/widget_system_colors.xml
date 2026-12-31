@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_system_ink">#FF181D18</color>
+    <color name="widget_system_capsule">#FFD4E8D1</color>
+</resources>

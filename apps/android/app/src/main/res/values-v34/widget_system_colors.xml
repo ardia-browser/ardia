@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_system_ink">@android:color/system_on_surface_light</color>
+    <color name="widget_system_capsule">@android:color/system_secondary_container_light</color>
+</resources>

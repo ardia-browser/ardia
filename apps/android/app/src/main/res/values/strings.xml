@@ -2,4 +2,32 @@
 <resources>
     <bool name="ardia_sync_offered">true</bool>
     <string name="app_name">Ardia Rust</string>
+    <string name="widget_basic_warning">If the widget is missing, you can replace its current layout with a basic search bar until the update succeeds.</string>
+    <string name="widget_use_basic">Use basic widget</string>
+    <string name="widget_keep">Keep widget</string>
+    <string name="widget_placement_failed">Could not update the Search widget. Keep it to retry in the background. It may be unavailable until the update succeeds.</string>
+    <string name="widget_retry">Retry</string>
+    <string name="widget_update_failed">Could not update the Search widget. Please try again.</string>
+    <string name="widget_customize_title">Customize Search</string>
+    <string name="widget_customize_reset">Reset</string>
+    <string name="widget_customize_back">Back</string>
+    <string name="widget_customize_icon">Icon</string>
+    <string name="widget_customize_theme">Theme</string>
+    <string name="widget_customize_transparency">Transparency</string>
+    <string name="widget_customize_color">Color</string>
+    <string name="widget_customize_brightness">Brightness</string>
+    <string name="widget_icon_monochrome">Monochrome</string>
+    <string name="widget_icon_default">Default</string>
+    <string name="widget_icon_midnight">Midnight</string>
+    <string name="widget_icon_daylight">Daylight</string>
+    <string name="widget_icon_plum">Plum</string>
+    <string name="widget_icon_ocean">Ocean</string>
+    <string name="widget_icon_mono">Mono</string>
+    <string name="widget_icon_noir">Noir</string>
+    <string name="widget_icon_minimal">Minimal</string>
+    <string name="widget_icon_paint">Paint</string>
+    <string name="widget_theme_system">System</string>
+    <string name="widget_theme_light">Light</string>
+    <string name="widget_theme_dark">Dark</string>
+    <string name="widget_theme_custom">Custom</string>
 </resources>

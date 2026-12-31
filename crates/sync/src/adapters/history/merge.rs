@@ -1,7 +1,10 @@
+use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
-use state::history::{History, HistoryEntry, MAX_ENTRIES, earliest};
+use state::history::{History, HistoryEntry, MAX_ENTRIES, earliest, page_key};
 use state::sync_engine::IndexMap;
+
+use super::Page;
 
 type Updates = IndexMap<String, Option<HistoryEntry>>;
 
@@ -19,74 +22,81 @@ fn merged_entry(now: &HistoryEntry, update: &HistoryEntry) -> HistoryEntry {
         } else {
             now.title.clone()
         },
-        favicon: now.favicon.clone(),
+        favicon: now.favicon.clone().or_else(|| update.favicon.clone()),
         visits: now.visits.max(update.visits),
-        last_visit: times.last().copied().unwrap_or(update.last_visit),
+        last_visit: now.last_visit.max(update.last_visit),
         visit_times: times.into_iter().collect(),
         earlier_visit: earliest([now.earlier_visit, update.earlier_visit]),
     };
     entry.keep_newest_visits();
+    let listed = u32::try_from(entry.visit_times.len()).unwrap_or(u32::MAX);
+    entry.visits = entry.visits.max(listed);
     entry
 }
 
+fn merged_page(listed: Option<&HistoryEntry>, mut updates: Vec<&HistoryEntry>) -> HistoryEntry {
+    updates.sort_by_key(|entry| (entry.last_visit, &entry.url));
+    let address = updates[0].url.clone();
+    let mut entries: Vec<HistoryEntry> = updates.into_iter().cloned().collect();
+    if let Some(listed) = listed {
+        match entries.iter_mut().find(|entry| entry.url == listed.url) {
+            Some(update) => *update = merged_entry(listed, update),
+            None => entries.push(listed.clone()),
+        }
+    }
+    entries.sort_by_key(|entry| Reverse(entry.last_visit));
+    let mut merged = entries.remove(0);
+    for older in &entries {
+        merged = merged_entry(&merged, older);
+    }
+    merged.url = address;
+    merged
+}
+
+fn updated_pages<'a>(current: &History, updates: &'a Updates) -> IndexMap<Page<'a>, HistoryEntry> {
+    let mut pages: IndexMap<Page, Vec<&HistoryEntry>> = IndexMap::default();
+    for update in updates.values().flatten() {
+        pages.entry(page_key(&update.url)).or_default().push(update);
+    }
+    pages
+        .into_iter()
+        .map(|(page, updates)| (page, merged_page(current.get(&updates[0].url), updates)))
+        .collect()
+}
+
 pub(super) fn merged_history(current: &History, updates: &Updates) -> Option<History> {
-    if current.len() + updates.len() > MAX_ENTRIES {
-        let next = rebuilt(current, updates);
+    let pages = updated_pages(current, updates);
+    if current.len() + pages.len() > MAX_ENTRIES {
+        let removed = |entry: &HistoryEntry| matches!(updates.get(&entry.url), Some(None));
+        let kept = current
+            .entries()
+            .filter(|entry| !removed(entry) && !pages.contains_key(&page_key(&entry.url)));
+        let next = History::from_entries(kept.chain(pages.values()).cloned());
         return (next != *current).then_some(next);
     }
     let mut next = current.clone();
     let mut changed = false;
-    let mut others = Vec::new();
     for (url, update) in updates {
-        let same = current.get(url).filter(|entry| entry.url == *url);
-        match (same, update) {
-            (Some(_), None) => {
-                next.remove(url);
-                changed = true;
-            }
-            (Some(now), Some(update)) => {
-                let merged = merged_entry(now, update);
-                if merged != *now {
-                    next.upsert(merged);
-                    changed = true;
-                }
-            }
-            (None, Some(update)) => others.push(update),
-            (None, None) => {}
+        if update.is_none()
+            && !pages.contains_key(&page_key(url))
+            && current.get(url).is_some_and(|entry| entry.url == *url)
+        {
+            changed |= next.remove(url);
         }
     }
-    for update in others {
-        let older_kept = next
-            .get(&update.url)
-            .is_some_and(|kept| kept.last_visit < update.last_visit);
-        if !older_kept {
-            next.upsert(update.clone());
+    for entry in pages.into_values() {
+        if current.get(&entry.url) != Some(&entry) {
+            next.upsert(entry);
             changed = true;
         }
     }
     changed.then_some(next)
 }
 
-fn rebuilt(current: &History, updates: &Updates) -> History {
-    let mut by_url: IndexMap<String, HistoryEntry> = current
-        .entries()
-        .filter(|entry| !matches!(updates.get(&entry.url), Some(None)))
-        .map(|entry| (entry.url.clone(), entry.clone()))
-        .collect();
-    for (url, update) in updates {
-        let Some(update) = update else { continue };
-        let entry = by_url
-            .get(url)
-            .map_or_else(|| update.clone(), |now| merged_entry(now, update));
-        by_url.insert(url.clone(), entry);
-    }
-    let mut list: Vec<HistoryEntry> = by_url.into_values().collect();
-    list.sort_by_key(|entry| std::cmp::Reverse(entry.last_visit));
-    History::from_entries(list)
-}
-
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use super::*;
 
     struct Steps(u64);
@@ -110,7 +120,7 @@ mod tests {
                 url: format!("https://p{page}.example{end}"),
                 title: ["", "One", "Two"][self.below(3) as usize].to_owned(),
                 favicon: None,
-                visits: self.below(4) as u32,
+                visits: (times.len() as u64 + self.below(4)) as u32,
                 last_visit: times[times.len() - 1],
                 visit_times: times,
                 earlier_visit: (self.below(2) == 0).then(|| -(self.below(5) as i64)),
@@ -173,8 +183,81 @@ mod tests {
         }
     }
 
+    fn check_against_every_visit(current: &History, updates: &Updates, case: &str) {
+        #[derive(Default)]
+        struct Known<'a> {
+            times: BTreeSet<i64>,
+            listed: Option<&'a str>,
+            planned: BTreeSet<(i64, &'a str)>,
+            titles: BTreeMap<&'a str, (i64, &'a str)>,
+            visits: u32,
+        }
+        let mut known: BTreeMap<Page, Known> = BTreeMap::new();
+        let rows = current.entries().map(|entry| (entry, false));
+        let planned = updates.values().flatten().map(|entry| (entry, true));
+        for (entry, planned) in rows.chain(planned) {
+            let page = known.entry(page_key(&entry.url)).or_default();
+            page.times.extend(&entry.visit_times);
+            if planned {
+                page.planned.insert((entry.last_visit, &entry.url));
+            } else {
+                page.listed = Some(&entry.url);
+            }
+            let title = page.titles.entry(&entry.url).or_default();
+            title.0 = title.0.max(entry.last_visit);
+            if title.1.is_empty() {
+                title.1 = &entry.title;
+            }
+            page.visits = page.visits.max(entry.visits);
+        }
+        known.retain(|_, page| {
+            let removed = page
+                .listed
+                .is_some_and(|url| updates.get(url) == Some(&None));
+            !page.planned.is_empty() || !removed
+        });
+        let changed = merged_history(current, updates);
+        assert!(
+            changed.as_ref().is_none_or(|next| next != current),
+            "{case}"
+        );
+        let merged = changed.unwrap_or_else(|| current.clone());
+        assert_eq!(merged.len(), known.len(), "{case}");
+        for mut page in known.into_values() {
+            let first = page.planned.first().map(|(_, url)| *url);
+            let url = first.or(page.listed).unwrap();
+            let entry = merged.get(url).unwrap();
+            assert_eq!(entry.url, url, "{case}");
+            assert!(page.times.iter().eq(&entry.visit_times), "{case}");
+            assert_eq!(page.times.last(), Some(&entry.last_visit), "{case}");
+            assert_eq!(
+                entry.visits,
+                page.visits.max(page.times.len() as u32),
+                "{case}"
+            );
+            page.titles.retain(|_, (_, title)| !title.is_empty());
+            let newest = page.titles.values().map(|(at, _)| *at).max();
+            let titles: Vec<&str> = page
+                .titles
+                .values()
+                .filter(|(at, _)| Some(*at) == newest)
+                .map(|(_, title)| *title)
+                .collect();
+            let titled = titles.is_empty() && entry.title.is_empty();
+            assert!(
+                titled || titles.contains(&&*entry.title),
+                "{case}: {titles:?}"
+            );
+        }
+        let again = merged_history(&merged, updates).unwrap_or_else(|| merged.clone());
+        assert!(merged.entries().all(|entry| {
+            let same = again.get(&entry.url).unwrap();
+            same.url == entry.url && same.visit_times == entry.visit_times
+        }));
+    }
+
     #[test]
-    fn merging_the_updates_matches_rebuilding_the_history() {
+    fn no_mix_of_addresses_loses_a_visit() {
         let mut clashes = 0;
         for seed in 1..=20_000u64 {
             let mut steps = Steps(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15));
@@ -190,12 +273,35 @@ mod tests {
                 .keys()
                 .filter(|url| current.get(url).is_some_and(|kept| kept.url != **url))
                 .count();
-            let full = rebuilt(&current, &updates);
-            let merged = merged_history(&current, &updates);
-            assert_eq!(merged.is_some(), full != current, "seed {seed}");
-            assert!(merged.is_none_or(|merged| merged == full), "seed {seed}");
+            check_against_every_visit(&current, &updates, &format!("seed {seed}"));
         }
         assert!(clashes > 1_000, "{clashes}");
+    }
+
+    #[test]
+    fn the_newer_address_keeps_its_visits_and_title_from_either_side() {
+        let page = |url: &str, title: &str, times: &[i64]| HistoryEntry {
+            url: url.into(),
+            title: title.into(),
+            favicon: None,
+            visits: times.len() as u32,
+            last_visit: times[times.len() - 1],
+            visit_times: times.to_vec(),
+            earlier_visit: None,
+        };
+        let older = page("https://a.example/docs", "Old", &[10, 20]);
+        let newer = page("https://a.example/docs/", "New", &[30, 40, 50]);
+        for (here, synced) in [(&older, &newer), (&newer, &older)] {
+            let current = History::from_entries([here.clone()]);
+            let updates = Updates::from([(synced.url.clone(), Some(synced.clone()))]);
+            let merged = merged_history(&current, &updates).unwrap();
+            assert_eq!(merged.len(), 1);
+            let entry = merged.get(&here.url).unwrap();
+            assert_eq!(entry.url, synced.url);
+            assert_eq!(entry.visit_times, [10, 20, 30, 40, 50]);
+            assert_eq!((entry.last_visit, entry.visits), (50, 5));
+            assert_eq!(entry.title, "New");
+        }
     }
 
     #[test]
@@ -222,18 +328,15 @@ mod tests {
         if std::env::var_os("ARDIA_BULK_BENCH").is_some() {
             let current = History::from_entries((10_000..60_000).map(row));
             let start = std::time::Instant::now();
-            let full = rebuilt(&current, &updates);
-            let before = start.elapsed().as_secs_f64() * 1e3;
-            let start = std::time::Instant::now();
             let merged = merged_history(&current, &updates).unwrap();
-            let after = start.elapsed().as_secs_f64() * 1e3;
-            assert_eq!(merged, full);
-            println!("one remote visit into 50000 rows: {before:.2} ms, now {after:.3} ms");
+            let took = start.elapsed().as_secs_f64() * 1e3;
+            assert_eq!(merged.len(), current.len() + 1);
+            println!("one remote visit into 50000 rows: {took:.3} ms");
         }
     }
 
     #[test]
-    fn exhaustive_merge_state_space_and_capacity_boundary_match_rebuilt() {
+    fn every_mix_of_three_addresses_and_the_size_limit_keeps_every_visit() {
         const URLS: [&str; 3] = [
             "https://a.example",
             "https://a.example/",
@@ -299,17 +402,9 @@ mod tests {
                                         current.get(url).is_some_and(|kept| kept.url != **url)
                                     })
                                     .count();
-                                let full = rebuilt(&current, &updates);
-                                let merged = merged_history(&current, &updates);
-                                assert_eq!(
-                                    merged.is_some(),
-                                    full != current,
-                                    "presence mismatch for current=({c0},{c1},{c2}) updates=({u0},{u1},{u2})"
-                                );
-                                assert!(
-                                    merged.is_none_or(|m| m == full),
-                                    "value mismatch for current=({c0},{c1},{c2}) updates=({u0},{u1},{u2})"
-                                );
+                                let case =
+                                    format!("current=({c0},{c1},{c2}) updates=({u0},{u1},{u2})");
+                                check_against_every_visit(&current, &updates, &case);
                                 cases += 1;
                             }
                         }
@@ -335,9 +430,17 @@ mod tests {
                 )),
             ),
         ]);
-        let full = rebuilt(&full_current, &boundary_updates);
-        let merged = merged_history(&full_current, &boundary_updates);
-        assert_eq!(merged.is_some(), full != full_current);
-        assert_eq!(merged.unwrap(), full);
+        let merged = merged_history(&full_current, &boundary_updates).unwrap();
+        assert_eq!(merged.len(), MAX_ENTRIES);
+        assert!(merged.get("https://cap-0.example/").is_none());
+        assert!(merged.get("https://brand-new-cap.example/").is_some());
+
+        let alias = "https://cap-0.example/#part";
+        let older_alias = Updates::from([(alias.to_owned(), Some(mk(alias, 0, "Old")))]);
+        let merged = merged_history(&full_current, &older_alias).unwrap();
+        assert_eq!(merged.len(), MAX_ENTRIES);
+        let entry = merged.get(alias).unwrap();
+        assert_eq!((entry.last_visit, entry.title.as_str()), (1, "Cap"));
+        assert_eq!(entry.visit_times, [0, 1]);
     }
 }

@@ -8,10 +8,11 @@ import { STUCK } from "../lib/stuck.mjs";
 import { readYaml } from "./workflows.mjs";
 
 const CONTRACTS = "node --test .github/land/*.test.cjs .github/vouch/*.test.cjs .github/cla/*.test.cjs .github/stale/*.test.cjs .github/quota/*.test.cjs";
+const BOUNDARIES = "node --test tools/checks/security/boundaries.test.mjs";
 const POOLED = [
   "tools/checks/lint-patterns.sh --test",
   "node tools/checks/lint-render-reach.mjs",
-  "node --test tools/checks/conventions/conventions.test.mjs tools/checks/security/boundaries.test.mjs",
+  "node --test tools/checks/conventions/conventions.test.mjs",
   "scripts/ci/desktop.sh invariants",
   "python3 -m unittest engine/scripts/tests/test_patch_lifecycle_check.py",
   "python3 -IB engine/scripts/patch-lifecycle-check.py",
@@ -39,6 +40,34 @@ const POOLED = [
   "pnpm -r --if-present run typecheck",
   "pnpm -r --if-present run test",
 ];
+const WINDOWS = [
+  "launch check-inputs-test python3 engine/windows/check_inputs_test.py",
+  "launch shared-host-tests bash -c 'cd engine/linux/tests && python3 -m unittest test_launch_switches test_extension_tab_activation'",
+  "launch prebuilt-test python3 engine/windows/prebuilt_test.py",
+  "launch api-v2-test python3 engine/windows/api_v2_test.py",
+  "launch desktop-parity-test python3 engine/windows/desktop_parity_test.py",
+  "launch check-inputs python3 engine/windows/check_inputs.py",
+  "launch series-win-test python3 engine/windows/series_win_test.py",
+  "launch startup-background-test python3 -m unittest discover -s engine/windows -p startup_background_test.py",
+  "launch launch-switches-test python3 -m unittest discover -s engine/windows/tests -p test_launch_switches.py",
+  "launch profile-path-test python3 -m unittest discover -s engine/windows/tests -p test_profile_path_normalization.py",
+  "launch crash-folder-test python3 -m unittest discover -s engine/windows/tests -p test_crash_folder.py",
+  "launch shell-choice-test python3 -m unittest discover -s engine/windows/tests -p test_shell_choice.py",
+  "launch extension-shortcuts-test python3 -m unittest discover -s engine/windows/tests -p test_extension_action_shortcuts.py",
+  "launch native-hosts-test python3 -m unittest discover -s engine/windows/tests -p test_native_hosts.py",
+  'launch_cc profile-op-policy-cc engine/windows/tests/profile_op_policy_test.cc "$RUNNER_TEMP/profile_op_policy_test"',
+  'launch_cc region-shape-cc engine/windows/tests/region_shape_test.cc "$RUNNER_TEMP/region_shape_test"',
+  'launch_cc extension-view-policy-cc engine/windows/tests/extension_view_policy_test.cc "$RUNNER_TEMP/extension_view_policy_test"',
+  'launch_cc page-theme-cc engine/windows/tests/page_theme_test.cc "$RUNNER_TEMP/page_theme_test"',
+  'launch_cc launch-features-cc engine/windows/tests/launch_features_test.cc "$RUNNER_TEMP/launch_features_test"',
+  'launch_cc start-failure-cc engine/windows/tests/start_failure_test.cc "$RUNNER_TEMP/start_failure_test"',
+  'launch_cc link-sender-policy-cc engine/windows/tests/link_sender_policy_test.cc "$RUNNER_TEMP/link_sender_policy_test"',
+  "launch start-settled-test python3 -m unittest discover -s engine/windows/tests -p test_start_settled.py",
+  'launch_cc start-settled-cc engine/windows/tests/start_settled_test.cc "$RUNNER_TEMP/start_settled_test"',
+  'launch_cc cli-control-file-policy-cc engine/windows/tests/cli_control_file_policy_test.cc "$RUNNER_TEMP/cli_control_file_policy_test"',
+  "launch test-log-test python3 -m unittest discover -s engine/windows/tests -p test_test_log.py",
+  "launch launch-defaults-test python3 -m unittest discover -s engine/core/tests",
+];
 const ORDERED = [
   ["pnpm exec tsrs -p spec/data", 'node --test "spec/data/*.test.ts" integrations/raycast/src/scripts.test.ts'],
   ["pnpm -r --if-present run typecheck", "pnpm -r --if-present run test"],
@@ -50,13 +79,15 @@ const LONGEST = [
   "tools/checks/lint-patterns.sh --test",
   "python3 scripts/ci/test-runner.test.py",
 ];
-const LANE = /^launch (\S+) bash -ec '\n([^']*)\n'\n/gm;
+const LANE = /^launch (\S+) (?:env CARGO_BUILD_JOBS=\d+ )?bash -ec '\n([^']*)\n'\n/gm;
+const WINDOWS_BLOCK = /^if \[ "\$WINDOWS_INPUTS" = true \]; then\n([\s\S]*?)^fi\n/m;
 
 const { steps } = readYaml("../actions/checks/action.yml").runs;
 const at = (name) => steps.findIndex((step) => step.name === name);
 const pool = steps[at("Repository checks")];
 const lanesOf = (run) => [...run.matchAll(LANE)].map(([, name, body]) => ({ name, commands: body.split("\n") }));
-const lanes = lanesOf(pool.run);
+const firstLane = pool.run.search(LANE);
+const lastLane = pool.run.indexOf('for pid in "${pids[@]}"');
 
 function problems(run) {
   const found = lanesOf(run);
@@ -81,28 +112,49 @@ test("a dropped, serial or reordered check is reported", () => {
   }
   const serial = pool.run.replace(LANE, (_, name, body) => `${body}\n`);
   assert.equal(problems(serial).filter((problem) => problem.startsWith("not in exactly one lane")).length, POOLED.length);
-  const oneLane = pool.run.replace(/\n'\nlaunch \S+ bash -ec '\n/g, "\n");
+  const oneLane = pool.run.replace(WINDOWS_BLOCK, "").replace(/\n'\nlaunch \S+ (?:env \S+ )?bash -ec '\n/g, "\n");
   assert.ok(problems(oneLane).includes("the longest checks share a lane"));
   const [first, then] = ORDERED[0];
   assert.deepEqual(problems(pool.run.replace(`${first}\n${then}`, `${then}\n${first}`)), [`out of order: ${first}`]);
 });
 
-test("what changes a tracked file or the Rust toolchain finishes before the lanes start", () => {
-  assert.equal(steps[at("CI contracts")].run, CONTRACTS, "shepherd.test.cjs rewrites .github/land/flaky.json while it runs");
-  const rust = steps[at("Install Rust before the repository checks build with it in parallel")];
+test("the boundary check and what changes shared files finish before the lanes start", () => {
+  const order = ["Install dependencies", "Security boundaries", "CI contracts", "Install Rust before the repository checks build with it in parallel", "Repository checks"].map(at);
+  assert.ok(order.every((index) => index >= 0));
+  assert.deepEqual(order, order.toSorted((a, b) => a - b));
+  const [, boundaries, contracts, rust] = order.map((index) => steps[index]);
+  assert.equal(boundaries.run, BOUNDARIES, "a lane could swap a file in the checkout while the boundary check reads it");
+  assert.equal(contracts.run, CONTRACTS, "shepherd.test.cjs rewrites .github/land/flaky.json while it runs");
   assert.deepEqual(rust.run.split("\n"), ["scripts/ci/rustup.sh toolchain install --profile minimal", "scripts/ci/rustup.sh target add x86_64-unknown-linux-musl"]);
-  for (const step of [steps[at("CI contracts")], rust]) {
-    assert.equal(step.if, undefined);
-    assert.ok(steps.indexOf(step) < steps.indexOf(pool), step.name);
-  }
+  for (const step of [boundaries, contracts, rust]) assert.equal(step.if, undefined, step.name);
+  assert.doesNotMatch(pool.run, /boundaries\.test|\.test\.cjs/);
 });
 
-test("the root, Rust and Windows inputs still choose their own steps", () => {
+test("the root and Rust inputs still choose their own steps", () => {
   assert.equal(steps[at("Root script tests")].if, "inputs.root == 'true'");
   assert.equal(steps[at("Root script tests")].run, "pnpm run test:root");
   assert.equal(steps[at("Check Rust formatting")].if, "inputs.rust == 'true'");
   assert.equal(steps[at("Workspace tests including sync vectors")].if, "inputs.rust == 'true'");
-  assert.equal(steps[at("Windows engine input checks")].if, "inputs.windows == 'true'");
+});
+
+test("lanes that build with Cargo leave processors for the others", () => {
+  for (const name of ["update-verifiers", "test-runner"]) assert.match(pool.run, new RegExp(`^launch ${name} env CARGO_BUILD_JOBS=4 bash -ec '$`, "m"));
+});
+
+test("the Windows input adds every Windows engine check to the lanes, and nothing else depends on it", () => {
+  assert.equal(pool.env.WINDOWS_INPUTS, "${{ inputs.windows }}");
+  assert.deepEqual(pool.run.match(WINDOWS_BLOCK)[1].trimEnd().split("\n").map((line) => line.trim()).sort(), WINDOWS.toSorted());
+  const launched = (windows) => {
+    const script = `launch() { echo "$1"; }\nlaunch_cc() { echo "$1"; }\n${pool.run.slice(firstLane, lastLane)}`;
+    const { status, stdout, stderr } = spawnSync("bash", ["--noprofile", "--norc", "-euc", script], { encoding: "utf8", timeout: STUCK, env: { PATH: process.env.PATH, RUNNER_TEMP: "/unused", WINDOWS_INPUTS: windows } });
+    assert.equal(status, 0, stderr);
+    return stdout.trim().split("\n").sort();
+  };
+  const always = lanesOf(pool.run).map(({ name }) => name);
+  const windows = WINDOWS.map((line) => line.split(" ")[1]);
+  assert.deepEqual(launched("false"), always.toSorted());
+  assert.deepEqual(launched("true"), [...always, ...windows].sort());
+  assert.equal(new Set([...always, ...windows]).size, always.length + windows.length);
 });
 
 function runLanes(t, bodies, cpus) {
@@ -112,12 +164,10 @@ function runLanes(t, bodies, cpus) {
   mkdirSync(bin);
   writeFileSync(join(bin, "nproc"), `#!/bin/sh\necho ${cpus}\n`);
   chmodSync(join(bin, "nproc"), 0o755);
-  const start = pool.run.indexOf("launch update-verifiers");
-  const end = pool.run.indexOf('for pid in "${pids[@]}"');
-  assert.ok(start > 0 && end > start);
+  assert.ok(firstLane > 0 && lastLane > firstLane);
   const stubs = Object.entries(bodies).map(([name, body]) => `launch ${name} bash -ec '\n${body}\n'\n`).join("");
   const script = join(dir, "step.sh");
-  writeFileSync(script, pool.run.slice(0, start) + stubs + pool.run.slice(end));
+  writeFileSync(script, pool.run.slice(0, firstLane) + stubs + pool.run.slice(lastLane));
   const summary = join(dir, "summary.md");
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", script], {
     encoding: "utf8",
@@ -135,7 +185,7 @@ test("lanes run at the same time, but never more than the runner has processors"
   let running = 0;
   const most = Math.max(...events.map((event) => (running += event === "start" ? 1 : -1)));
   assert.equal(most, 2);
-  assert.match(summary, /^\| Check \| Seconds \| Exit \|\n\| --- \| --- \| --- \|\n(?:\| [abcd] \| \d+ \| 0 \|\n){4}\n$/);
+  assert.match(summary, /^\| Check \| Seconds \| Exit \|\n\| --- \| --- \| --- \|\n(?:\| [abcd] \| \d+ \| 0 \|\n){4}$/);
 });
 
 test("a failed lane shows its whole log and fails the step, while the others still finish", (t) => {

@@ -893,6 +893,42 @@ pub fn advance_frames(browser: &Browser, cx: &mut TestAppContext, count: usize) 
     }
 }
 
+thread_local! {
+    static SEPARATE_PAGE: std::cell::RefCell<Option<(Arc<MockUiHost>, gpui::WindowId)>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub fn press_separate_page(browser: &Browser, cx: &mut TestAppContext) {
+    let window = gpui::AnyWindowHandle::from(browser.handle).window_id();
+    SEPARATE_PAGE.set(Some((browser.host.clone(), window)));
+    crate::keybindings::page_keyboard::set_page_keyboard_owner(|| {
+        SEPARATE_PAGE.with_borrow(|page| {
+            let (host, window) = page.as_ref()?;
+            host.page_has_keyboard().then_some(*window)
+        })
+    });
+    VisualTestContext::from_window(browser.handle.into(), cx).deactivate_window();
+    browser
+        .host
+        .give_keyboard_to(crate::mock::keyboard::KeyboardHolder::Page);
+    browser.host.press_page(&browser.window);
+    cx.run_until_parked();
+    browser.redraw(cx);
+}
+
+pub fn separate_page_with_keyboard(cx: &mut TestAppContext) -> Browser {
+    let browser = Browser::open_on_with(cx, state::platform::Platform::Windows, |host| {
+        host.enable_viewless_page_slots();
+    });
+    activate(cx, browser.handle.into());
+    browser.new_tab(cx, "https://first.example/");
+    browser.redraw(cx);
+    browser.settle_rows(cx);
+    advance_frames(&browser, cx, 4);
+    press_separate_page(&browser, cx);
+    browser
+}
+
 pub fn apply_settings(browser: &Browser, cx: &mut TestAppContext, patch: SettingsPatch) {
     browser.act(
         cx,

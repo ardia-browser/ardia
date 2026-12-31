@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import VALUES, WRITER, cpp_value, SOURCE, DESKTOP_SOURCE
+from support import CHROMIUM, DESKTOP_SOURCE, SOURCE, cpp_value
 
 FIXTURE_TOKEN = secrets.token_hex(16)
 
@@ -146,13 +146,10 @@ for (int scenario = 0; scenario < 10; ++scenario) {
 '''
         with tempfile.TemporaryDirectory(prefix='ardia-document-validation-') as scratch:
             root = pathlib.Path(scratch)
-            (root / 'base/json').mkdir(parents=True)
-            (root / 'base/values.h').write_text(VALUES)
-            (root / 'base/json/json_writer.h').write_text(WRITER)
             (root / 'main.cc').write_text(main.replace('@FIXTURE_TOKEN@', FIXTURE_TOKEN))
             compiler = shutil.which('clang++') or shutil.which('c++')
             binary = root / 'validation'
-            result = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), *[str(SOURCE / 'ardia/linux' / name) for name in ['ac_linux_documents.cc', 'ac_linux_document_schema.cc', 'ac_linux_document_reducer.cc']], str(root / 'main.cc'), '-o', str(binary)], capture_output=True, text=True)
+            result = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM), *[str(SOURCE / 'ardia/linux' / name) for name in ['ac_linux_documents.cc', 'ac_linux_document_schema.cc', 'ac_linux_document_reducer.cc']], str(root / 'main.cc'), '-o', str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

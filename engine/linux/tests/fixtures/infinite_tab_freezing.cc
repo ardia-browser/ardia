@@ -54,7 +54,7 @@ struct MediaSession {
 struct PageNode {
   content::WebContents* contents;
   base::WeakPtr<content::WebContents> GetWebContents() const {
-    return base::WeakPtr(contents);
+    return {contents, std::make_shared<bool>(true)};
   }
 };
 

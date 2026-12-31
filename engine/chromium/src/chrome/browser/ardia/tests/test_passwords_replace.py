@@ -9,6 +9,7 @@ import unittest
 TESTS = pathlib.Path(__file__).resolve().parent
 ROOT = TESTS.parent
 STUBS = TESTS / "passwords_replace"
+CHROMIUM = ROOT.parents[4] / "desktop/tests/chromium"
 SOURCE = ROOT / "ac_passwords_replace.cc"
 
 
@@ -26,7 +27,7 @@ class PasswordsReplaceTests(unittest.TestCase):
             compiled = subprocess.run([
                 "clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers", "-g",
                 "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
-                "-I", directory, "-I", str(STUBS), "-I", str(ROOT.parents[2]),
+                "-I", directory, "-I", str(STUBS), "-I", str(CHROMIUM), "-I", str(ROOT.parents[2]),
                 str(SOURCE), str(STUBS / "scenarios.cc"), "-o", str(executable),
             ], capture_output=True, text=True, timeout=180)
             self.assertEqual(compiled.returncode, 0, compiled.stderr)

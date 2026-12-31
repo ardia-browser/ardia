@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import VALUES, method as extract, LINUX
+from support import CHROMIUM, LINUX, method as extract
 
 HOST = (LINUX / 'ac_linux_host.cc').read_text()
 APP_HOST = (LINUX / 'ac_linux_app_host.cc').read_text()
@@ -16,6 +16,7 @@ HARNESS = r'''#include <cassert>
 #include <memory>
 #include <string>
 #include <vector>
+#include "base/functional/bind.h"
 #include "base/values.h"
 
 #define FROM_HERE 0
@@ -25,15 +26,6 @@ std::vector<std::function<void()>> posted;
 namespace chrome { void AttemptExit() { ++exits; } }
 struct DownloadCoreService { static int BlockingShutdownCountAllProfiles() { return downloads; } };
 namespace base {
-template <class> class OnceCallback;
-template <class R, class... A> class OnceCallback<R(A...)> {
- public:
-  template <class F> OnceCallback(F fn) : fn_(std::move(fn)) {}
-  R Run(A... args) && { auto fn = std::move(fn_); return fn(std::forward<A>(args)...); }
- private:
-  std::function<R(A...)> fn_;
-};
-inline std::function<void()> BindOnce(void (*fn)()) { return fn; }
 struct SingleThreadTaskRunner {
   static SingleThreadTaskRunner* GetCurrentDefault() { static SingleThreadTaskRunner runner; return &runner; }
   void PostTask(int, std::function<void()> task) { posted.push_back(std::move(task)); }
@@ -121,6 +113,7 @@ RESTART_HARNESS = r'''#include <cassert>
 #include <string>
 #include <utility>
 #include <vector>
+#include "base/functional/bind.h"
 #include "base/values.h"
 
 #define FROM_HERE 0
@@ -201,13 +194,6 @@ struct Reply {
 };
 
 namespace base {
-inline std::function<void()> BindOnce(void (*fn)()) { return fn; }
-template <class T> std::function<void()> BindOnce(void (T::*fn)(), T* self) {
-  return [fn, self] { (self->*fn)(); };
-}
-template <class T> std::function<void()> BindRepeating(void (T::*fn)(uint64_t), T* self, uint64_t value) {
-  return [fn, self, value] { (self->*fn)(value); };
-}
 struct SingleThreadTaskRunner {
   std::vector<std::function<void()>> posted;
   void PostTask(int, std::function<void()> task) { posted.push_back(std::move(task)); }
@@ -346,13 +332,11 @@ class QuitRouteTests(unittest.TestCase):
         ))
         with tempfile.TemporaryDirectory(prefix='ardia-quit-') as directory:
             root = pathlib.Path(directory)
-            (root / 'base').mkdir()
-            (root / 'base/values.h').write_text(VALUES)
             source = HARNESS.replace('BRANCH', branch).replace('APP_QUIT_METHODS', app_quit_methods)
             (root / 'main.cc').write_text(source)
             binary = root / 'quit'
             built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Werror', '-fsanitize=address,undefined',
-                                    '-fno-omit-frame-pointer', '-I', str(root), str(root / 'main.cc'), '-o', str(binary)],
+                                    '-fno-omit-frame-pointer', '-I', str(CHROMIUM), str(root / 'main.cc'), '-o', str(binary)],
                                    capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20)
@@ -374,14 +358,12 @@ class QuitRouteTests(unittest.TestCase):
         app_quit = extract(APP_HOST, '    if (verb == "app.quit") {')
         with tempfile.TemporaryDirectory(prefix='ardia-quit-restart-') as directory:
             root = pathlib.Path(directory)
-            (root / 'base').mkdir()
-            (root / 'base/values.h').write_text(VALUES)
             source = (RESTART_HARNESS.replace('RESTART_METHODS', restart_methods)
                       .replace('ANSWER_TERMINATE', answer_terminate).replace('APP_QUIT', app_quit))
             (root / 'main.cc').write_text(source)
             binary = root / 'quit-restart'
             built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
-                                    '-fno-omit-frame-pointer', '-I', str(root), str(root / 'main.cc'), '-o', str(binary)],
+                                    '-fno-omit-frame-pointer', '-I', str(CHROMIUM), str(root / 'main.cc'), '-o', str(binary)],
                                    capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,

@@ -5,7 +5,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import method as extract, ROOT, SOURCE, LINUX, DESKTOP_SOURCE
+from support import CHROMIUM, DESKTOP_SOURCE, LINUX, ROOT, SOURCE, method as extract
 
 HOST = (LINUX / 'ac_linux_host.cc').read_text()
 
@@ -109,7 +109,7 @@ class TypeaheadInputTests(unittest.TestCase):
             stubs = pathlib.Path(scratch) / 'stubs'
             for header in [source, LINUX / 'ac_linux_typeahead_input.h']:
                 for include in re.findall(r'#include "([^"]+)"', header.read_text()):
-                    if include.startswith('ardia/'):
+                    if include.startswith('ardia/') or (CHROMIUM / include).exists():
                         continue
                     path = stubs / include
                     path.parent.mkdir(parents=True, exist_ok=True)
@@ -117,7 +117,7 @@ class TypeaheadInputTests(unittest.TestCase):
             binary = pathlib.Path(scratch) / 'typeahead-input'
             built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-g',
                                     '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(stubs),
-                                    '-I', str(ROOT / 'tests/fixtures'), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), str(source),
+                                    '-I', str(ROOT / 'tests/fixtures'), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM), str(source),
                                     str(ROOT / 'tests/fixtures/typeahead_input_scenarios.cc'), '-o', str(binary)],
                                    capture_output=True, text=True, timeout=180)
             self.assertEqual(built.returncode, 0, built.stdout + built.stderr)

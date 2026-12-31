@@ -7,7 +7,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from support import ROOT, REPO, SOURCE, LINUX, DESKTOP_SOURCE, method
+from support import CHROMIUM, DESKTOP_SOURCE, LINUX, REPO, ROOT, SOURCE, method
 
 
 PLUGIN_SOURCE = r'''
@@ -208,9 +208,6 @@ class LinuxAppHostTests(unittest.TestCase):
         )
         with tempfile.TemporaryDirectory(prefix='ardia-gpui-peek-lifecycle-') as directory:
             root = Path(directory)
-            base_dir = root / 'base'
-            base_dir.mkdir(parents=True, exist_ok=True)
-            (base_dir / 'values.h').write_text(f'#include "{ROOT / "tests/fixtures/page_state.h"}"\n#include <limits>\n')
             harness = root / 'peek_lifecycle.cc'
             harness.write_text(
                 PEEK_LIFECYCLE_PRELUDE
@@ -222,7 +219,7 @@ class LinuxAppHostTests(unittest.TestCase):
             subprocess.run(
                 [compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
                  '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
-                 '-I', str(root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
+                 '-I', str(ROOT / 'tests'), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM),
                  str(harness),
                  str(LINUX / 'ac_linux_page_messages.cc'),
                  str(LINUX / 'ac_linux_link_gesture.cc'),
@@ -1029,70 +1026,15 @@ PEEK_LIFECYCLE_PRELUDE = r'''
 #include <iomanip>
 #include <set>
 #include <sstream>
-#include "base/values.h"
+#include <limits>
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "fixtures/page_state.h"
 #include "ardia/linux/ac_linux_page_messages.h"
 #include "ardia/linux/ac_linux_link_gesture.h"
 #include "ardia/linux/ac_linux_link_tabs.h"
 namespace base {
-enum { JSON_PARSE_RFC = 0 };
-template <class F, class First, class... A> auto RunBound(F& f, First&& first, A&&... a) {
-  if constexpr (std::is_member_function_pointer_v<F>) { if (auto* self = first.get()) (self->*f)(std::forward<A>(a)...); }
-  else return f(std::forward<First>(first), std::forward<A>(a)...);
-}
-template <class F, class... B> auto BindOnce(F f, B... b) { return [f = std::move(f), ...b = std::move(b)](auto&&... a) mutable { return RunBound(f, std::move(b)..., std::forward<decltype(a)>(a)...); }; }
 inline int Milliseconds(int ms) { return ms; }
-inline std::string EncodeJson(const Value& v) {
-  if (v.is_none()) return "null";
-  if (v.is_bool()) return v.GetBool() ? "true" : "false";
-  if (v.is_int()) return std::to_string(static_cast<int>(v.GetDouble()));
-  if (v.is_double()) { std::ostringstream o; o << std::setprecision(17) << v.GetDouble(); return o.str(); }
-  if (v.is_string()) return "\"" + v.GetString() + "\"";
-  std::string o = v.is_dict() ? "{" : "["; bool comma = false;
-  if (v.is_dict()) { for (const auto [k, item] : v.GetDict()) { if (comma) o += ','; comma = true; o += "\"" + k + "\":" + EncodeJson(item); } }
-  else { for (const auto& item : v.GetList()) { if (comma) o += ','; comma = true; o += EncodeJson(item); } }
-  return o + (v.is_dict() ? "}" : "]");
-}
-struct JSONWriter { static bool Write(const Value& v, std::string* o) { *o = EncodeJson(v); return true; } };
-struct JsonParser {
-  std::string_view t; size_t p = 0;
-  void Skip() { while (p < t.size() && std::isspace(static_cast<unsigned char>(t[p]))) ++p; }
-  std::optional<std::string> Str() {
-    if (p >= t.size() || t[p] != '"') return std::nullopt;
-    ++p; std::string o;
-    while (p < t.size() && t[p] != '"') { if (t[p] == '\\' && p + 1 < t.size()) ++p; o += t[p++]; }
-    if (p >= t.size()) return std::nullopt;
-    ++p; return o;
-  }
-  std::optional<Value> Val(int d) {
-    if (d <= 0) return std::nullopt;
-    Skip(); if (p >= t.size()) return std::nullopt;
-    if (t[p] == '"') { auto s = Str(); return s ? std::optional<Value>(Value(std::move(*s))) : std::nullopt; }
-    if (t[p] == '{') {
-      ++p; DictValue m; Skip();
-      if (p < t.size() && t[p] == '}') { ++p; return Value(std::move(m)); }
-      while (true) {
-        Skip(); auto k = Str(); if (!k) return std::nullopt;
-        Skip(); if (p >= t.size() || t[p] != ':') return std::nullopt;
-        ++p; auto v = Val(d - 1); if (!v) return std::nullopt;
-        m.Set(std::move(*k), std::move(*v)); Skip();
-        if (p < t.size() && t[p] == ',') { ++p; continue; }
-        if (p < t.size() && t[p] == '}') { ++p; return Value(std::move(m)); }
-        return std::nullopt;
-      }
-    }
-    if (t.substr(p, 4) == "true") { p += 4; return Value(true); }
-    if (t.substr(p, 5) == "false") { p += 5; return Value(false); }
-    if (t.substr(p, 4) == "null") { p += 4; return Value(); }
-    char* end = nullptr; double n = std::strtod(t.data() + p, &end);
-    if (end == t.data() + p) return std::nullopt;
-    p = static_cast<size_t>(end - t.data()); return Value(n);
-  }
-};
-struct JSONReader {
-  static std::optional<Value> Read(std::string_view j, int, int d) {
-    JsonParser s{j, 0}; auto v = s.Val(d); s.Skip(); return v && s.p == j.size() ? std::move(v) : std::nullopt;
-  }
-};
 }
 namespace gfx { struct PointF { float x_ = 0, y_ = 0; PointF() = default; PointF(float x, float y) : x_(x), y_(y) {} float x() const { return x_; } float y() const { return y_; } }; }
 struct SentTabEvent { std::string key, name; base::DictValue data; };

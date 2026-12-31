@@ -3,15 +3,13 @@ import subprocess
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run, ROOT, LINUX
+from support import LINUX, ROOT, compile_and_run
 
 
 class SiteControlsHelperTests(unittest.TestCase):
     def test_permissions_data_clearing_and_blocker_state_machine(self):
         with tempfile.TemporaryDirectory(prefix='ardia-site-controls-') as directory:
             include = pathlib.Path(directory) / 'include'
-            (include / 'base').mkdir(parents=True)
-            (include / 'base/values.h').write_text(VALUES)
             output = compile_and_run(self, 'site-controls', [
                 LINUX / 'ac_linux_site_controls.cc', ROOT / 'tests/fixtures/site_controls_scenarios.cc',
             ], extra_includes=[include])

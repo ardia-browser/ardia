@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from support import ROOT, SOURCE, DESKTOP_SOURCE
+from support import CHROMIUM, DESKTOP_SOURCE, ROOT, SOURCE
 
 FILES = [SOURCE / 'ardia/linux/ac_linux_media.cc', DESKTOP_SOURCE / 'ardia/desktop/ac_desktop_tab_policy.cc']
 FIXTURE = ROOT / 'tests/fixtures/media.h'
@@ -18,14 +18,14 @@ class MediaPolicyTests(unittest.TestCase):
         directory = Path(cls.directory.name)
         for source in FILES + [p.with_suffix('.h') for p in FILES]:
             for include in re.findall(r'#include "([^"]+)"', source.read_text()):
-                if include.startswith('ardia/'):
+                if include.startswith('ardia/') or include.startswith('base/') and (CHROMIUM / include).exists():
                     continue
                 header = directory / include
                 header.parent.mkdir(parents=True, exist_ok=True)
                 header.write_text(f'#include "{FIXTURE}"\n')
         cls.binary = directory / 'media-policy'
         pie = ['-no-pie'] if sys.platform.startswith('linux') else []
-        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', *pie, '-I', str(directory), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(ROOT / 'tests'), *map(str, FILES), str(ROOT / 'tests/media_policy_test.cc'), '-o', str(cls.binary)], check=True, text=True, timeout=120)
+        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', *pie, '-I', str(directory), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM), '-I', str(ROOT / 'tests'), *map(str, FILES), str(ROOT / 'tests/media_policy_test.cc'), '-o', str(cls.binary)], check=True, text=True, timeout=120)
 
     @classmethod
     def tearDownClass(cls):

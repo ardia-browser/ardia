@@ -1,0 +1,2 @@
+#pragma once
+#define ISOLATED_WORLD_ID_CHROME_INTERNAL 1

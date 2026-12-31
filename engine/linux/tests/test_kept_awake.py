@@ -3,7 +3,7 @@ import re
 import tempfile
 import unittest
 
-from support import DESKTOP, LINUX, ROOT, VALUES, compile_and_run
+from support import DESKTOP, LINUX, ROOT, compile_and_run
 from test_tab_sleep import STUBS
 
 WINDOWS = ROOT.parent.parent / 'engine/windows/src'
@@ -231,7 +231,7 @@ class PageNode {
   content::WebContents* web_contents = nullptr;
   bool uses_web_rtc = false;
   std::vector<const FrameNode*> mains;
-  base::WeakPtr<content::WebContents> GetWebContents() const { return base::WeakPtr<content::WebContents>(web_contents); }
+  base::WeakPtr<content::WebContents> GetWebContents() const { return base::WeakPtr<content::WebContents>(web_contents, std::make_shared<bool>(true)); }
   Graph* GetGraph() const { return graph; }
   bool UsesWebRTC() const { return uses_web_rtc; }
   const std::vector<const FrameNode*>& GetMainFrameNodes() const { return mains; }
@@ -247,26 +247,6 @@ OWN_REASONS_FIRST = '''    if (g_ardia_keeps_page && discard_reason != DiscardRe
       return CanDiscardResult::kProtected;
     }
 '''
-AUTO_RESET = r'''
-#pragma once
-#include <utility>
-namespace base {
-template <typename T>
-class AutoReset {
- public:
-  template <typename U>
-  AutoReset(T* variable, U&& value)
-      : variable_(variable), before_(std::exchange(*variable, std::forward<U>(value))) {}
-  AutoReset(const AutoReset&) = delete;
-  ~AutoReset() { *variable_ = before_; }
-
- private:
-  T* variable_;
-  T before_;
-};
-}
-'''
-
 WINDOWS_PAGE = {
     'ardia/win/host.h': r'''
 #pragma once
@@ -284,18 +264,6 @@ class Host {
 #pragma once
 #include "content/public/browser/devtools_agent_host.h"
 namespace ardia_win { inline const content::DevToolsAgentHostClient* EngineDevToolsClient(content::WebContents*) { return nullptr; } }
-''',
-    'base/memory/scoped_refptr.h': r'''
-#pragma once
-template <typename T>
-class scoped_refptr {
- public:
-  scoped_refptr(T* value = nullptr) : value_(value) {}
-  T* get() const { return value_; }
-  explicit operator bool() const { return value_ != nullptr; }
- private:
-  T* value_;
-};
 ''',
     'chrome/browser/devtools/devtools_window.h': r'''
 #pragma once
@@ -347,8 +315,7 @@ class KeptAwakeTests(unittest.TestCase):
     def test_each_reason_keeps_a_tab_awake_through_both_ways_the_app_asks(self):
         with tempfile.TemporaryDirectory(prefix='ardia-kept-awake-') as directory:
             include = pathlib.Path(directory) / 'include'
-            headers = {'base/values.h': VALUES, **STUBS, **PAGE, ELIGIBILITY: eligibility_that_asks_the_host(self),
-                       'base/auto_reset.h': AUTO_RESET}
+            headers = {**STUBS, **PAGE, ELIGIBILITY: eligibility_that_asks_the_host(self)}
             for path, text in headers.items():
                 (include / path).parent.mkdir(parents=True, exist_ok=True)
                 (include / path).write_text(text)
@@ -391,7 +358,7 @@ class KeptAwakeTests(unittest.TestCase):
         stub = eligibility_that_asks_the_host(self)
         with tempfile.TemporaryDirectory(prefix='ardia-windows-kept-awake-') as directory:
             include = pathlib.Path(directory) / 'include'
-            headers = {'base/values.h': VALUES, **STUBS, **PAGE, ELIGIBILITY: stub, 'base/auto_reset.h': AUTO_RESET}
+            headers = {**STUBS, **PAGE, ELIGIBILITY: stub}
             for path, text in headers.items():
                 (include / path).parent.mkdir(parents=True, exist_ok=True)
                 (include / path).write_text(text)
@@ -408,7 +375,7 @@ class KeptAwakeTests(unittest.TestCase):
     def test_memory_saver_comes_back_to_a_tab_windows_once_had_to_keep(self):
         with tempfile.TemporaryDirectory(prefix='ardia-windows-memory-saver-') as directory:
             include = pathlib.Path(directory) / 'include'
-            for path, text in {'base/values.h': VALUES, **STUBS, **PAGE, 'base/auto_reset.h': AUTO_RESET, **WINDOWS_PAGE}.items():
+            for path, text in {**STUBS, **PAGE, **WINDOWS_PAGE}.items():
                 (include / path).parent.mkdir(parents=True, exist_ok=True)
                 (include / path).write_text(text)
             output = compile_and_run(self, 'windows-memory-saver', [

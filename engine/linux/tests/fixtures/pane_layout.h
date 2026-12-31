@@ -13,50 +13,13 @@
 #include <vector>
 
 #include "ardia/desktop/ac_desktop_window_corners.h"
+#include "base/auto_reset.h"
+#include "base/functional/bind.h"
 
 namespace base {
-template <typename T> class WeakPtr {
- public:
-  WeakPtr() = default;
-  WeakPtr(T* value, std::weak_ptr<bool> alive) : value_(value), alive_(std::move(alive)) {}
-  T* get() const { return alive_.expired() ? nullptr : value_; }
-  T* operator->() const { return get(); }
-  explicit operator bool() const { return get(); }
- private:
-  T* value_ = nullptr;
-  std::weak_ptr<bool> alive_;
-};
-template <typename T> class WeakPtrFactory {
- public:
-  explicit WeakPtrFactory(T* value) : value_(value) {}
-  WeakPtr<T> GetWeakPtr() { return {value_, alive_}; }
- private:
-  T* value_;
-  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
-};
-class OnceClosure {
- public:
-  OnceClosure() = default;
-  template <typename F> OnceClosure(F fn) : fn_(std::move(fn)) {}
-  explicit operator bool() const { return static_cast<bool>(fn_); }
-  void Run() && { auto fn = std::move(fn_); if (fn) fn(); }
- private:
-  std::function<void()> fn_;
-};
-template <typename F, typename... Bound> OnceClosure BindOnce(F fn, Bound... bound) {
-  return OnceClosure([fn, bound...]() mutable { fn(std::move(bound)...); });
-}
 struct DictValue {
   DictValue& Set(const char*, const char* value) { type = value; return *this; }
   std::string type;
-};
-template <typename T> class AutoReset {
- public:
-  AutoReset(T* target, T value) : target_(target), previous_(*target) { *target_ = std::move(value); }
-  ~AutoReset() { *target_ = std::move(previous_); }
- private:
-  T* target_;
-  T previous_;
 };
 }
 

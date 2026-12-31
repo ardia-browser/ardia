@@ -4,7 +4,7 @@ import subprocess
 import tempfile
 import unittest
 
-from support import VALUES, WRITER, cpp_value, SOURCE, DESKTOP_SOURCE
+from support import CHROMIUM, DESKTOP_SOURCE, SOURCE, cpp_value
 
 
 class DocumentsTests(unittest.TestCase):
@@ -376,13 +376,10 @@ int main() {
     def run_main(self, compiler, main):
         with tempfile.TemporaryDirectory(prefix='ardia-documents-') as scratch:
             root = pathlib.Path(scratch)
-            (root / 'base/json').mkdir(parents=True)
-            (root / 'base/values.h').write_text(VALUES)
-            (root / 'base/json/json_writer.h').write_text(WRITER)
             (root / 'main.cc').write_text(main)
             binary = root / 'documents'
             sources = ['ac_linux_documents.cc', 'ac_linux_document_schema.cc', 'ac_linux_document_reducer.cc']
-            result = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), *[str(SOURCE / 'ardia/linux' / source) for source in sources], str(root / 'main.cc'), '-o', str(binary)], capture_output=True, text=True)
+            result = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM), *[str(SOURCE / 'ardia/linux' / source) for source in sources], str(root / 'main.cc'), '-o', str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

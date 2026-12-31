@@ -14,6 +14,7 @@ LINKS_SESSION = WINDOWS.parent / 'page_links_session.cc'
 
 PRELUDE = r'''
 #include "ardia/desktop/ac_desktop_extension_view_policy.h"
+#include "base/functional/bind.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdint>
@@ -27,23 +28,6 @@ PRELUDE = r'''
 
 constexpr int FROM_HERE = 0;
 namespace base {
-template <typename T> class RepeatingCallback;
-template <typename R, typename... A>
-class RepeatingCallback<R(A...)> {
- public:
-  template <typename F> RepeatingCallback(F f) : f_(std::move(f)) {}
-  R Run(A... args) const { return f_(args...); }
-  explicit operator bool() const { return !!f_; }
- private:
-  std::function<R(A...)> f_;
-};
-template <typename T> T* Unretained(T* t) { return t; }
-template <typename F, typename T>
-auto BindRepeating(F f, T* self) {
-  return [f, self](auto&&... args) { return std::invoke(f, self, std::forward<decltype(args)>(args)...); };
-}
-template <typename F, typename T, typename... A>
-auto BindOnce(F f, T* self, A... args) { return [=] { std::invoke(f, self, args...); }; }
 struct SingleThreadTaskRunner {
   static SingleThreadTaskRunner* GetCurrentDefault() { static SingleThreadTaskRunner r; return &r; }
   template <typename F> void PostTask(int, F) {}
@@ -494,7 +478,7 @@ class TabsInAppWindowsTests(unittest.TestCase):
             program.write_text(source)
             binary = program.with_suffix('')
             subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O1', '-g', '-Wall', '-Wextra', '-fsanitize=address,undefined',
-                            '-I', str(REPO / 'engine/desktop/src'),
+                            '-I', str(REPO / 'engine/desktop/src'), '-I', str(REPO / 'engine/desktop/tests/chromium'),
                             str(program), '-o', str(binary)], check=True, text=True, timeout=180)
             result = subprocess.run([str(binary)], text=True, timeout=120, capture_output=True, env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'})
         self.assertEqual((result.returncode, result.stdout), (0, 'ok\n'), result.stderr)

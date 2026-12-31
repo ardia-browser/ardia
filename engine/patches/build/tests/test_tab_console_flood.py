@@ -7,7 +7,8 @@ import unittest
 REPO = Path(__file__).resolve().parents[4]
 CHROMIUM = REPO / 'engine/chromium/src'
 TESTS = CHROMIUM / 'chrome/browser/ardia/tests'
-INCLUDES = [TESTS / 'cli_agentic_track_b/stubs', TESTS / 'cli_fastpaths', CHROMIUM]
+INCLUDES = [TESTS / 'cli_agentic_track_b/stubs', TESTS / 'cli_fastpaths',
+            REPO / 'engine/desktop/tests/chromium', CHROMIUM]
 SOURCE = REPO / 'engine/core/src/ardia/core/ac_tab_diagnostics.cc'
 
 FIXTURE = r"""

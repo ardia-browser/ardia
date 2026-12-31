@@ -4,7 +4,7 @@ import re
 import subprocess
 import tempfile
 import unittest
-from support import ROOT, SOURCE, DESKTOP_SOURCE
+from support import CHROMIUM, DESKTOP_SOURCE, ROOT, SOURCE
 
 FILES = [SOURCE / 'ardia/linux' / f'ac_linux_{name}.cc' for name in ['page_lease', 'security', 'history_zoom', 'theme', 'page_status', 'page_state']]
 FIXTURE = ROOT / 'tests/fixtures/page_state.h'
@@ -17,13 +17,13 @@ class PageStateTests(unittest.TestCase):
         directory = Path(cls.directory.name)
         for source in FILES + [p.with_suffix('.h') for p in FILES]:
             for include in re.findall(r'#include "([^"]+)"', source.read_text()):
-                if include.startswith('ardia/'):
+                if include.startswith('ardia/') or include.startswith('base/') and (CHROMIUM / include).exists():
                     continue
                 header = directory / include
                 header.parent.mkdir(parents=True, exist_ok=True)
                 header.write_text(f'#include "{FIXTURE}"\n')
         cls.binary = directory / 'page-state'
-        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-no-pie', '-I', str(directory), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), *map(str, FILES), str(ROOT / 'tests/page_state_test.cc'), '-o', str(cls.binary)], check=True, text=True, timeout=90)
+        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-no-pie', '-I', str(directory), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM), *map(str, FILES), str(ROOT / 'tests/page_state_test.cc'), '-o', str(cls.binary)], check=True, text=True, timeout=90)
 
     @classmethod
     def tearDownClass(cls):

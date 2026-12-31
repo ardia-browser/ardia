@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 PATCH = Path(__file__).resolve().parents[2] / 'patches' / 'chromium-mac-battery-read-off-main.patch'
+CHROMIUM = Path(__file__).resolve().parents[2] / 'desktop/tests/chromium'
 
 STUBS = r'''
 #include <cassert>
@@ -15,6 +16,7 @@ STUBS = r'''
 #include <type_traits>
 #include <utility>
 #include <vector>
+#include "base/functional/bind.h"
 
 struct World {
   int state = 0;
@@ -26,46 +28,14 @@ struct World {
 static World* world;
 
 namespace base {
-template <typename T> class OnceCallback;
-template <typename R, typename... A> class OnceCallback<R(A...)> {
- public:
-  OnceCallback() = default;
-  template <typename F> requires(!std::is_same_v<std::remove_cvref_t<F>, OnceCallback>)
-  OnceCallback(F f) : f_(std::move(f)) {}
-  OnceCallback(OnceCallback&&) = default;
-  OnceCallback& operator=(OnceCallback&&) = default;
-  R Run(A... a) && { auto f = std::exchange(f_, nullptr); assert(f); return f(a...); }
- private:
-  std::function<R(A...)> f_;
-};
-template <typename T> class WeakPtr {
- public:
-  WeakPtr() = default;
-  explicit WeakPtr(std::shared_ptr<T*> p) : p_(std::move(p)) {}
-  explicit operator bool() const { return p_ && *p_; }
-  T* get() const { return p_ ? *p_ : nullptr; }
- private:
-  std::shared_ptr<T*> p_;
-};
-template <typename T> class WeakPtrFactory {
- public:
-  explicit WeakPtrFactory(T* t) : p_(std::make_shared<T*>(t)) {}
-  ~WeakPtrFactory() { *p_ = nullptr; }
-  WeakPtr<T> GetWeakPtr() { return WeakPtr<T>(p_); }
- private:
-  std::shared_ptr<T*> p_;
-};
 struct MayBlock {};
 enum class TaskPriority { USER_VISIBLE };
 enum class TaskShutdownBehavior { CONTINUE_ON_SHUTDOWN };
 struct Traits { MayBlock block; TaskPriority priority; TaskShutdownBehavior shutdown; };
-template <typename R> std::function<R()> BindOnce(R (*f)()) { return f; }
-template <typename T, typename A> std::function<void(std::optional<int>)> BindOnce(void (T::*f)(A), WeakPtr<T> weak) {
-  return [f, weak](std::optional<int> value) { if (T* t = weak.get()) (t->*f)(value); };
-}
 struct ThreadPool {
-  static void PostTaskAndReplyWithResult(int, Traits, std::function<std::optional<int>()> read, std::function<void(std::optional<int>)> reply) {
-    world->jobs.push_back({[read] { world->on_worker = true; int value = *read(); world->on_worker = false; return value; }, std::move(reply)});
+  template <typename Read, typename Reply>
+  static void PostTaskAndReplyWithResult(int, Traits, Read read, Reply reply) {
+    world->jobs.push_back({[read]() mutable { world->on_worker = true; int value = *read(); world->on_worker = false; return value; }, std::move(reply)});
   }
 };
 struct BatteryLevelProvider {
@@ -171,5 +141,5 @@ class MacBatteryReadTests(unittest.TestCase):
             source = Path(directory) / 'battery.cc'
             source.write_text(STUBS + patched_class() + WALK)
             binary = Path(directory) / 'battery'
-            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O1', '-Wall', '-Werror', source, '-o', binary], check=True)
+            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-O1', '-Wall', '-Werror', '-I', CHROMIUM, source, '-o', binary], check=True)
             subprocess.run([binary], check=True)

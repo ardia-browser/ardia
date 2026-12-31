@@ -4,7 +4,7 @@ import re
 import subprocess
 import tempfile
 import unittest
-from support import ROOT, SOURCE, DESKTOP_SOURCE, method as body
+from support import CHROMIUM, DESKTOP_SOURCE, ROOT, SOURCE, method as body
 
 LAYER_SOURCE = SOURCE.parents[1] / 'chromium' / 'src'
 HOST = SOURCE / 'ardia/linux/ac_linux_host.cc'
@@ -17,19 +17,12 @@ PRELUDE = r'''
 #include "ardia/linux/ac_linux_page_state.h"
 #include "ardia/linux/ac_linux_page_commits.h"
 #include "ardia/linux/ac_linux_tab_bindings.h"
+#include "base/memory/raw_ptr.h"
 #include "chrome/browser/ardia/ac_load_signals.h"
 #include <set>
 #include <functional>
 #include <string_view>
 
-template<class T> struct raw_ptr {
-  T* pointer = nullptr;
-  raw_ptr(T* value = nullptr) : pointer(value) {}
-  raw_ptr& operator=(T* value) { pointer = value; return *this; }
-  operator T*() const { return pointer; }
-  T* operator->() const { return pointer; }
-  T* get() const { return pointer; }
-};
 int& DestroyedViews() { static int destroyed = 0; return destroyed; }
 namespace views { struct WebView { bool visible = true; content::WebContents* contents = nullptr; ~WebView() { ++DestroyedViews(); } bool GetVisible() { return visible; } void SetVisible(bool value) { visible = value; } void SetWebContents(content::WebContents* value) { contents = value; } }; }
 namespace base { template<class C, class V> bool Contains(const C& container, const V& value) { return std::find(container.begin(), container.end(), value) != container.end(); } }
@@ -43,8 +36,6 @@ struct HostMessageHandler {};
 namespace ardiacore { struct LinuxPageChannel { int detached = 0; static std::map<const content::WebContents*, LinuxPageChannel>& All() { static std::map<const content::WebContents*, LinuxPageChannel> all; return all; } static LinuxPageChannel* FromWebContents(content::WebContents* contents) { return &All()[contents]; } void Detach() { ++detached; } }; inline void TrackLinuxAutofillFocus(content::WebContents*) {} inline void RedeliverLinuxPermissionPrompts(content::WebContents*) {} }
 namespace ardia::desktop { inline void WatchPostedDocuments(content::WebContents*) {} }
 namespace ardia::linux_pip { inline void ClearIntent(content::WebContents*) {} }
-namespace base { template<class F, class... Args> auto BindOnce(F function, Args... args) { return [=]() { function(args...); }; } }
-namespace base { template<class C, class... P, class... Args> auto BindOnce(void (C::*method)(P...), WeakPtr<C> target, Args... args) { return [=]() { if (C* object = target.get()) (object->*method)(args...); }; } }
 #define FROM_HERE 0
 namespace base {
 std::vector<std::function<void()>>& PostedTasks() { static std::vector<std::function<void()>> tasks; return tasks; }
@@ -499,7 +490,7 @@ class PageHostJoinTests(unittest.TestCase):
         directory = Path(cls.directory.name)
         for source in FILES + [p.with_suffix('.h') for p in FILES]:
             for include in re.findall(r'#include "([^"]+)"', source.read_text()):
-                if include.startswith('ardia/'):
+                if include.startswith('ardia/') or include.startswith('base/') and (CHROMIUM / include).exists():
                     continue
                 header = directory / include
                 header.parent.mkdir(parents=True, exist_ok=True)
@@ -519,7 +510,7 @@ class PageHostJoinTests(unittest.TestCase):
         test = directory / 'join.cc'
         test.write_text(PRELUDE + '\n'.join(methods) + TESTS)
         cls.binary = directory / 'join'
-        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-no-pie', '-I', str(directory), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(LAYER_SOURCE), '-I', str(ROOT / 'tests'), *map(str, FILES), str(test), '-o', str(cls.binary)], check=True, text=True, timeout=120)
+        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-no-pie', '-I', str(directory), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM), '-I', str(LAYER_SOURCE), '-I', str(ROOT / 'tests'), *map(str, FILES), str(test), '-o', str(cls.binary)], check=True, text=True, timeout=120)
 
     @classmethod
     def tearDownClass(cls):

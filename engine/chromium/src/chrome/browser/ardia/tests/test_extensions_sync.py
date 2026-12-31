@@ -20,7 +20,7 @@ class ExtensionSyncTests(unittest.TestCase):
             include = pathlib.Path(directory) / "install.inc"
             include.write_text(source[helper:source.index("\n}", helper) + 2] + "\n" + source[prefs:reconcile])
             build_and_run(
-                self, [TESTS / "extension_replica/install.cc"], [directory, TESTS / "extension_replica"],
+                self, [TESTS / "extension_replica/install.cc"], [directory],
                 "extension sync installs passed", directory,
             )
 

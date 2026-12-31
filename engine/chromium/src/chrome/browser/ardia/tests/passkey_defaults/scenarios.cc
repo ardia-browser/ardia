@@ -1,10 +1,13 @@
 #include <cassert>
 #include <cstdio>
 #include <mutex>
+#include <optional>
 #include <semaphore>
 #include <thread>
 
-#include "base/functional/callback.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/no_destructor.h"
 
 using Reply = base::OnceCallback<void(bool)>;
 using IsUVPlatformAuthenticatorAvailableCallback = Reply;

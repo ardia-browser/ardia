@@ -498,7 +498,10 @@ void TestPageReaderParallelAndHitTester() {
     } else if (s.method == "DOMSnapshot.captureSnapshot") {
       const char* fid = s.session.empty() ? "F1" : "F2";
       base::ListValue strings;
-      strings.Append(fid).Append("https://example.com/").Append("#document").Append("BUTTON");
+      strings.Append(fid);
+      strings.Append("https://example.com/");
+      strings.Append("#document");
+      strings.Append("BUTTON");
       base::DictValue nodes;
       nodes.Set("backendNodeId", base::ListValue().Append(1).Append(10));
       nodes.Set("nodeName", base::ListValue().Append(2).Append(3));
@@ -509,7 +512,12 @@ void TestPageReaderParallelAndHitTester() {
                                .Append(base::ListValue().Append(0).Append(0).Append(1000).Append(700))
                                .Append(base::ListValue().Append(20).Append(50).Append(100).Append(40)));
       base::DictValue doc;
-      doc.Set("frameId", 0).Set("documentURL", 1).Set("scrollOffsetX", 0.0).Set("scrollOffsetY", 0.0).Set("nodes", std::move(nodes)).Set("layout", std::move(layout));
+      doc.Set("frameId", 0);
+      doc.Set("documentURL", 1);
+      doc.Set("scrollOffsetX", 0.0);
+      doc.Set("scrollOffsetY", 0.0);
+      doc.Set("nodes", std::move(nodes));
+      doc.Set("layout", std::move(layout));
       std::move(s.done).Run(base::DictValue().Set("strings", std::move(strings)).Set("documents", base::ListValue().Append(std::move(doc))));
     } else if (s.method == "Accessibility.getFullAXTree") {
       base::ListValue rprops;
@@ -765,7 +773,10 @@ void TestParallelOcclusionBurst() {
           base::DictValue().Set("clientWidth", 1000.0).Set("clientHeight", 700.0).Set("pageX", 0.0).Set("pageY", 0.0)));
     } else if (s.method == "DOMSnapshot.captureSnapshot") {
       base::ListValue strings;
-      strings.Append("F1").Append("https://example.com/").Append("#document").Append("BUTTON");
+      strings.Append("F1");
+      strings.Append("https://example.com/");
+      strings.Append("#document");
+      strings.Append("BUTTON");
       base::ListValue b_ids;
       base::ListValue n_names;
       base::ListValue attrs;
@@ -784,11 +795,19 @@ void TestParallelOcclusionBurst() {
         bounds.Append(base::ListValue().Append(i * 40).Append(20).Append(30).Append(30));
       }
       base::DictValue nodes;
-      nodes.Set("backendNodeId", std::move(b_ids)).Set("nodeName", std::move(n_names)).Set("attributes", std::move(attrs));
+      nodes.Set("backendNodeId", std::move(b_ids));
+      nodes.Set("nodeName", std::move(n_names));
+      nodes.Set("attributes", std::move(attrs));
       base::DictValue layout;
-      layout.Set("nodeIndex", std::move(l_nodes)).Set("bounds", std::move(bounds));
+      layout.Set("nodeIndex", std::move(l_nodes));
+      layout.Set("bounds", std::move(bounds));
       base::DictValue doc;
-      doc.Set("frameId", 0).Set("documentURL", 1).Set("scrollOffsetX", 0.0).Set("scrollOffsetY", 0.0).Set("nodes", std::move(nodes)).Set("layout", std::move(layout));
+      doc.Set("frameId", 0);
+      doc.Set("documentURL", 1);
+      doc.Set("scrollOffsetX", 0.0);
+      doc.Set("scrollOffsetY", 0.0);
+      doc.Set("nodes", std::move(nodes));
+      doc.Set("layout", std::move(layout));
       std::move(s.done).Run(base::DictValue().Set("strings", std::move(strings)).Set("documents", base::ListValue().Append(std::move(doc))));
     } else if (s.method == "Accessibility.getFullAXTree") {
       base::ListValue rprops;
@@ -842,7 +861,10 @@ void TestSettleEventDriven() {
   bool settled_ok = false;
   double waited_ms = -1.0;
   ardia::ArgsCall call;
-  call.args_.Set("tab", 1).Set("quietMs", 250).Set("idle", false).Set("frame", false);
+  call.args_.Set("tab", 1);
+  call.args_.Set("quietMs", 250);
+  call.args_.Set("idle", false);
+  call.args_.Set("frame", false);
   call.reply_.on_ok = [&](base::DictValue out) {
     settled_ok = out.FindBool("settled").value_or(false);
     waited_ms = out.FindDouble("waitedMs").value_or(-1.0);
@@ -878,7 +900,10 @@ void TestSettleEventDriven() {
   bool retry_settled = false;
   int idle_attempts = 0;
   ardia::ArgsCall call2;
-  call2.args_.Set("tab", 1).Set("quietMs", 0).Set("idle", true).Set("frame", false);
+  call2.args_.Set("tab", 1);
+  call2.args_.Set("quietMs", 0);
+  call2.args_.Set("idle", true);
+  call2.args_.Set("frame", false);
   call2.reply_.on_ok = [&](base::DictValue out) {
     retry_settled = out.FindBool("settled").value_or(false);
   };
@@ -919,7 +944,10 @@ void TestSettleEventDriven() {
     base::TimeTicks::MockNow() = base::TimeTicks();
     bool drop_req_settled = false;
     ardia::ArgsCall call3;
-    call3.args_.Set("tab", 1).Set("quietMs", 0).Set("idle", false).Set("frame", false);
+    call3.args_.Set("tab", 1);
+    call3.args_.Set("quietMs", 0);
+    call3.args_.Set("idle", false);
+    call3.args_.Set("frame", false);
     call3.reply_.on_ok = [&](base::DictValue out) {
       drop_req_settled = out.FindBool("settled").value_or(false);
     };
@@ -945,7 +973,10 @@ void TestSettleEventDriven() {
     bool iframe_settled = false;
     int iframe_loops = 0;
     ardia::ArgsCall call4;
-    call4.args_.Set("tab", 1).Set("quietMs", 0).Set("idle", true).Set("frame", false);
+    call4.args_.Set("tab", 1);
+    call4.args_.Set("quietMs", 0);
+    call4.args_.Set("idle", true);
+    call4.args_.Set("frame", false);
     call4.reply_.on_ok = [&](base::DictValue out) {
       iframe_settled = out.FindBool("settled").value_or(false);
       iframe_loops = out.FindInt("loops").value_or(0);
@@ -963,8 +994,8 @@ void TestSettleEventDriven() {
     cdp_state.dropped = 1;
     ardia::g_last_cdp->DispatchProtocolMessage(nullptr, {});
     base::DictValue attach_params;
-    attach_params.Set("sessionId", "S_CHILD")
-        .Set("targetInfo", base::DictValue().Set("type", "iframe"));
+    attach_params.Set("sessionId", "S_CHILD");
+    attach_params.Set("targetInfo", base::DictValue().Set("type", "iframe"));
     cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_params), "", 10, false);
     CHECK(!iframe_settled);
     CHECK(cdp_state.sent.size() == 2);
@@ -990,7 +1021,10 @@ void TestSettleEventDriven() {
     double fallback_waited = -1.0;
     wc.loading = true;
     ardia::ArgsCall call5;
-    call5.args_.Set("tab", 1).Set("quietMs", 100).Set("idle", false).Set("frame", false);
+    call5.args_.Set("tab", 1);
+    call5.args_.Set("quietMs", 100);
+    call5.args_.Set("idle", false);
+    call5.args_.Set("frame", false);
     call5.reply_.on_ok = [&](base::DictValue out) {
       fallback_settled = out.FindBool("settled").value_or(false);
       fallback_waited = out.FindDouble("waitedMs").value_or(-1.0);
@@ -1014,7 +1048,10 @@ void TestSettleEventDriven() {
     bool burst_settled = false;
     int burst_seen = 0;
     ardia::ArgsCall call6;
-    call6.args_.Set("tab", 1).Set("quietMs", 50).Set("idle", false).Set("frame", false);
+    call6.args_.Set("tab", 1);
+    call6.args_.Set("quietMs", 50);
+    call6.args_.Set("idle", false);
+    call6.args_.Set("frame", false);
     call6.reply_.on_ok = [&](base::DictValue out) {
       burst_settled = out.FindBool("settled").value_or(false);
       if (const base::DictValue* net = out.FindDict("network")) {
@@ -1357,7 +1394,10 @@ void TestTabOpQuickRecheckAndWarmProbePool() {
       base::ListValue ch;
       if (!ax_removed) ch.Append("2");
       if (show_modal) ch.Append("3");
-      if (show_menu) ch.Append("4").Append("7");
+      if (show_menu) {
+        ch.Append("4");
+        ch.Append("7");
+      }
       if (show_menu && !(change == Change::kImageMovesIn && presses > 0)) ch.Append("12");
       base::ListValue nodes;
       nodes.Append(MakeAxNode(1, -1, 1, "RootWebArea", "Root", std::move(rprops), std::move(ch)));
@@ -1397,19 +1437,27 @@ void TestTabOpQuickRecheckAndWarmProbePool() {
     }
     if (method == "DOMSnapshot.captureSnapshot") {
       base::ListValue strings;
-      strings.Append("MAIN").Append("https://example.test/").Append("#document").Append("BUTTON").Append("DIALOG");
+      strings.Append("MAIN");
+      strings.Append("https://example.test/");
+      strings.Append("#document");
+      strings.Append("BUTTON");
+      strings.Append("DIALOG");
       base::DictValue layout;
       base::ListValue node_idx;
-      node_idx.Append(0).Append(1);
+      node_idx.Append(0);
+      node_idx.Append(1);
       base::ListValue bounds;
-      bounds.Append(base::ListValue().Append(0.0).Append(0.0).Append(800.0).Append(600.0))
-            .Append(base::ListValue().Append(20.0).Append(20.0).Append(80.0).Append(30.0));
+      bounds.Append(base::ListValue().Append(0.0).Append(0.0).Append(800.0).Append(600.0));
+      bounds.Append(base::ListValue().Append(20.0).Append(20.0).Append(80.0).Append(30.0));
       base::ListValue bnodes;
-      bnodes.Append(1).Append(10);
+      bnodes.Append(1);
+      bnodes.Append(10);
       base::ListValue nnames;
-      nnames.Append(2).Append(3);
+      nnames.Append(2);
+      nnames.Append(3);
       base::ListValue attrs;
-      attrs.Append(base::ListValue()).Append(base::ListValue());
+      attrs.Append(base::ListValue());
+      attrs.Append(base::ListValue());
       if (show_modal) {
         node_idx.Append(2);
         bounds.Append(base::ListValue().Append(200.0).Append(200.0).Append(300.0).Append(200.0));
@@ -1431,7 +1479,14 @@ void TestTabOpQuickRecheckAndWarmProbePool() {
       nodes.Set("nodeName", std::move(nnames));
       nodes.Set("attributes", std::move(attrs));
       base::DictValue doc;
-      doc.Set("frameId", 0).Set("documentURL", 1).Set("scrollOffsetX", 0.0).Set("scrollOffsetY", 0.0).Set("contentWidth", 800.0).Set("contentHeight", 600.0).Set("nodes", std::move(nodes)).Set("layout", std::move(layout));
+      doc.Set("frameId", 0);
+      doc.Set("documentURL", 1);
+      doc.Set("scrollOffsetX", 0.0);
+      doc.Set("scrollOffsetY", 0.0);
+      doc.Set("contentWidth", 800.0);
+      doc.Set("contentHeight", 600.0);
+      doc.Set("nodes", std::move(nodes));
+      doc.Set("layout", std::move(layout));
       return base::DictValue().Set("documents", base::ListValue().Append(std::move(doc))).Set("strings", std::move(strings));
     }
     if (method == "Accessibility.getPartialAXTree") {
@@ -1775,8 +1830,8 @@ void TestTabOpQuickRecheckAndWarmProbePool() {
               *s.params.FindString("type") == "mouseMoved") {
             sent_attach = true;
             base::DictValue attach_params;
-            attach_params.Set("sessionId", "S_HOVER")
-                .Set("targetInfo", base::DictValue().Set("targetId", "T_HOVER").Set("type", "iframe"));
+            attach_params.Set("sessionId", "S_HOVER");
+            attach_params.Set("targetInfo", base::DictValue().Set("targetId", "T_HOVER").Set("type", "iframe"));
             cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_params), "", 10, false);
           }
           if (s.done) std::move(s.done).Run(respond_cdp(s.method, s.params, s.session));
@@ -2046,8 +2101,8 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
     CHECK(cdp_state.sent.empty());
 
     base::DictValue attach_a;
-    attach_a.Set("sessionId", "SID_A")
-        .Set("targetInfo",
+    attach_a.Set("sessionId", "SID_A");
+    attach_a.Set("targetInfo",
              base::DictValue().Set("targetId", "CHILD_A").Set("type", "iframe"));
     cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_a), "", 10, false);
     for (const auto& s : cdp_state.sent) {
@@ -2057,8 +2112,8 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
     cdp_state.sent.clear();
 
     base::DictValue attach_b;
-    attach_b.Set("sessionId", "SID_B")
-        .Set("targetInfo",
+    attach_b.Set("sessionId", "SID_B");
+    attach_b.Set("targetInfo",
              base::DictValue().Set("targetId", "CHILD_B").Set("type", "iframe"));
     cdp_state.event_sink.Run("Target.attachedToTarget", std::move(attach_b), "", 10, false);
     bool began_on_b = false;
@@ -2123,10 +2178,10 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
                   : s.session == "SID_B" ? "CHILD_B"
                                          : "MAIN_EV";
               base::ListValue strings;
-              strings.Append(frame_tok)
-                  .Append("https://example.test/")
-                  .Append("#document")
-                  .Append("BUTTON");
+              strings.Append(frame_tok);
+              strings.Append("https://example.test/");
+              strings.Append("#document");
+              strings.Append("BUTTON");
               base::DictValue layout;
               layout.Set("nodeIndex", base::ListValue().Append(0).Append(1));
               layout.Set(
@@ -2150,14 +2205,14 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
                             .Append(base::ListValue())
                             .Append(base::ListValue()));
               base::DictValue doc;
-              doc.Set("frameId", 0)
-                  .Set("documentURL", 1)
-                  .Set("scrollOffsetX", 0.0)
-                  .Set("scrollOffsetY", 0.0)
-                  .Set("contentWidth", 1000.0)
-                  .Set("contentHeight", 800.0)
-                  .Set("nodes", std::move(nodes))
-                  .Set("layout", std::move(layout));
+              doc.Set("frameId", 0);
+              doc.Set("documentURL", 1);
+              doc.Set("scrollOffsetX", 0.0);
+              doc.Set("scrollOffsetY", 0.0);
+              doc.Set("contentWidth", 1000.0);
+              doc.Set("contentHeight", 800.0);
+              doc.Set("nodes", std::move(nodes));
+              doc.Set("layout", std::move(layout));
               std::move(s.done).Run(
                   base::DictValue()
                       .Set("documents", base::ListValue().Append(std::move(doc)))
@@ -2195,7 +2250,10 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
 
     bool settled_ok = false;
     ardia::ArgsCall call;
-    call.args_.Set("tab", 1).Set("quietMs", 0).Set("idle", true).Set("frame", false);
+    call.args_.Set("tab", 1);
+    call.args_.Set("quietMs", 0);
+    call.args_.Set("idle", true);
+    call.args_.Set("frame", false);
     call.reply_.on_ok = [&](base::DictValue out) {
       settled_ok = out.FindBool("settled").value_or(false);
     };
@@ -2230,7 +2288,10 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
 
     bool settled_ok = false;
     ardia::ArgsCall call;
-    call.args_.Set("tab", 1).Set("quietMs", 0).Set("idle", true).Set("frame", false);
+    call.args_.Set("tab", 1);
+    call.args_.Set("quietMs", 0);
+    call.args_.Set("idle", true);
+    call.args_.Set("frame", false);
     call.reply_.on_ok = [&](base::DictValue out) {
       settled_ok = out.FindBool("settled").value_or(false);
     };
@@ -2313,7 +2374,10 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
 
     bool settled_ok = false;
     ardia::ArgsCall call;
-    call.args_.Set("tab", 1).Set("quietMs", 200).Set("idle", true).Set("frame", false);
+    call.args_.Set("tab", 1);
+    call.args_.Set("quietMs", 200);
+    call.args_.Set("idle", true);
+    call.args_.Set("frame", false);
     call.reply_.on_ok = [&](base::DictValue out) {
       settled_ok = out.FindBool("settled").value_or(false);
     };
@@ -2355,7 +2419,10 @@ void TestEventDrivenSessionWakeupAndSettleWorldCache() {
 
     bool settled_ok = false;
     ardia::ArgsCall call;
-    call.args_.Set("tab", 1).Set("quietMs", 0).Set("idle", true).Set("frame", false);
+    call.args_.Set("tab", 1);
+    call.args_.Set("quietMs", 0);
+    call.args_.Set("idle", true);
+    call.args_.Set("frame", false);
     call.reply_.on_ok = [&](base::DictValue out) {
       settled_ok = out.FindBool("settled").value_or(false);
     };
@@ -2865,7 +2932,10 @@ void TestSettleRequestsFollowChildSessions() {
   {
     std::optional<base::DictValue> out;
     ardia::ArgsCall call;
-    call.args_.Set("tab", 1).Set("quietMs", 0).Set("idle", false).Set("frame", false);
+    call.args_.Set("tab", 1);
+    call.args_.Set("quietMs", 0);
+    call.args_.Set("idle", false);
+    call.args_.Set("frame", false);
     call.reply_.on_ok = [&](base::DictValue o) { out = std::move(o); };
     call.reply_.on_err = [](std::string) { CHECK(false); };
     ac_cli_wait_settled(call);
@@ -2897,7 +2967,10 @@ void TestSettleRequestsFollowChildSessions() {
   {
     std::optional<base::DictValue> out;
     ardia::ArgsCall call;
-    call.args_.Set("tab", 1).Set("quietMs", 0).Set("idle", false).Set("frame", false);
+    call.args_.Set("tab", 1);
+    call.args_.Set("quietMs", 0);
+    call.args_.Set("idle", false);
+    call.args_.Set("frame", false);
     call.reply_.on_ok = [&](base::DictValue o) { out = std::move(o); };
     ac_cli_wait_settled(call);
     std::move(cdp_state.sent[0].done).Run(base::DictValue());
@@ -2920,7 +2993,8 @@ void TestSettleRequestsFollowChildSessions() {
 
 base::DictValue SnapshotDoc(int frame, int root, int button, size_t extra_ids) {
   base::ListValue ids;
-  ids.Append(root).Append(button);
+  ids.Append(root);
+  ids.Append(button);
   for (size_t i = 0; i < extra_ids; ++i) ids.Append(static_cast<int>(1000 + i));
   base::DictValue nodes;
   nodes.Set("backendNodeId", std::move(ids));
@@ -2932,13 +3006,22 @@ base::DictValue SnapshotDoc(int frame, int root, int button, size_t extra_ids) {
                            .Append(base::ListValue().Append(0).Append(0).Append(1000).Append(700))
                            .Append(base::ListValue().Append(40).Append(20).Append(30).Append(30)));
   base::DictValue doc;
-  doc.Set("frameId", frame).Set("documentURL", 1).Set("scrollOffsetX", 0.0).Set("scrollOffsetY", 0.0).Set("nodes", std::move(nodes)).Set("layout", std::move(layout));
+  doc.Set("frameId", frame);
+  doc.Set("documentURL", 1);
+  doc.Set("scrollOffsetX", 0.0);
+  doc.Set("scrollOffsetY", 0.0);
+  doc.Set("nodes", std::move(nodes));
+  doc.Set("layout", std::move(layout));
   return doc;
 }
 
 base::DictValue MainDoc(const std::string& frame, size_t extra_ids, bool with_child) {
   base::ListValue strings;
-  strings.Append(frame).Append("https://example.com/").Append("#document").Append("BUTTON").Append("F_C");
+  strings.Append(frame);
+  strings.Append("https://example.com/");
+  strings.Append("#document");
+  strings.Append("BUTTON");
+  strings.Append("F_C");
   base::ListValue documents;
   documents.Append(SnapshotDoc(0, 1, 11, extra_ids));
   if (with_child) documents.Append(SnapshotDoc(4, 21, 31, 0));
@@ -3757,7 +3840,10 @@ void TestSettleTrackingFailsClosed() {
     base::TimeTicks::MockNow() = base::TimeTicks();
     cdp_state.sent.clear();
     ardia::ArgsCall call;
-    call.args_.Set("tab", 1).Set("quietMs", quiet_ms).Set("idle", false).Set("frame", frame);
+    call.args_.Set("tab", 1);
+    call.args_.Set("quietMs", quiet_ms);
+    call.args_.Set("idle", false);
+    call.args_.Set("frame", frame);
     call.reply_.on_ok = [&started](base::DictValue o) { started.out = std::move(o); };
     call.reply_.on_err = [](std::string) { CHECK(false); };
     ac_cli_wait_settled(call);
@@ -4047,7 +4133,11 @@ void TestGeometryOnlyRefRefreshBypassesModalAndMaxRefs() {
           base::DictValue().Set("clientWidth", 1000.0).Set("clientHeight", 700.0).Set("pageX", 0.0).Set("pageY", 0.0)));
     } else if (s.method == "DOMSnapshot.captureSnapshot") {
       base::ListValue strings;
-      strings.Append("F1").Append("https://example.com/").Append("#document").Append("DIALOG").Append("BUTTON");
+      strings.Append("F1");
+      strings.Append("https://example.com/");
+      strings.Append("#document");
+      strings.Append("DIALOG");
+      strings.Append("BUTTON");
       base::DictValue nodes;
       nodes.Set("backendNodeId", base::ListValue().Append(1).Append(11).Append(12).Append(13));
       nodes.Set("nodeName", base::ListValue().Append(2).Append(3).Append(4).Append(4));
@@ -4060,7 +4150,12 @@ void TestGeometryOnlyRefRefreshBypassesModalAndMaxRefs() {
                                .Append(base::ListValue().Append(240).Append(140).Append(80).Append(30))
                                .Append(base::ListValue().Append(25).Append(50).Append(90).Append(35)));
       base::DictValue doc;
-      doc.Set("frameId", 0).Set("documentURL", 1).Set("scrollOffsetX", 0.0).Set("scrollOffsetY", 0.0).Set("nodes", std::move(nodes)).Set("layout", std::move(layout));
+      doc.Set("frameId", 0);
+      doc.Set("documentURL", 1);
+      doc.Set("scrollOffsetX", 0.0);
+      doc.Set("scrollOffsetY", 0.0);
+      doc.Set("nodes", std::move(nodes));
+      doc.Set("layout", std::move(layout));
       std::move(s.done).Run(base::DictValue().Set("strings", std::move(strings)).Set("documents", base::ListValue().Append(std::move(doc))));
     } else if (s.method == "Accessibility.getFullAXTree") {
       base::ListValue rprops;

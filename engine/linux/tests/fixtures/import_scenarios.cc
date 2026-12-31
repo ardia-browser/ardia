@@ -22,6 +22,7 @@
 #include "ardia/linux/ac_linux_import_secrets.h"
 #include "ardia/linux/ac_linux_import_zen.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/values.h"
 #include "third_party/boringssl/src/include/openssl/evp.h"
 
@@ -396,7 +397,7 @@ int main(int argc, char** argv) {
       out.Set("counted", CountBookmarkLinks(*parse.root));
       out.Set("root", std::move(*parse.root));
     }
-    std::cout << base::ToJson(out) << "\n";
+    std::cout << *base::WriteJson(out) << "\n";
     return 0;
   }
   if (command == "csv") {
@@ -407,7 +408,7 @@ int main(int argc, char** argv) {
     out.Set("invalid", parse.invalid);
     out.Set("error", parse.error_code);
     out.Set("credentials", Rows(parse.credentials));
-    std::cout << base::ToJson(out) << "\n";
+    std::cout << *base::WriteJson(out) << "\n";
     return 0;
   }
   if (command == "ini") {
@@ -420,7 +421,7 @@ int main(int argc, char** argv) {
       item.Set("default", entry.is_default);
       out.Append(std::move(item));
     }
-    std::cout << base::ToJson(out) << "\n";
+    std::cout << *base::WriteJson(out) << "\n";
     return 0;
   }
   if (command == "space-ids") {
@@ -433,7 +434,7 @@ int main(int argc, char** argv) {
       for (const std::string& id : *ids) list.Append(id);
       out.Set("ids", std::move(list));
     }
-    std::cout << base::ToJson(out) << "\n";
+    std::cout << *base::WriteJson(out) << "\n";
     return 0;
   }
   if (command == "sweep") {
@@ -443,7 +444,7 @@ int main(int argc, char** argv) {
   if (argc < 6) return 2;
   const Environment environment = MakeEnvironment(argv[2], argv[3], argv[4], argv[5]);
   if (command == "discover") {
-    std::cout << base::ToJson(ListBrowsers(environment)) << "\n";
+    std::cout << *base::WriteJson(ListBrowsers(environment)) << "\n";
     return 0;
   }
   if (command == "read") {
@@ -472,7 +473,7 @@ int main(int argc, char** argv) {
     out.Set("autofillPayload", AutofillPayload(outcome.addresses, outcome.cards, 0,
                                                std::max(outcome.addresses.size(), outcome.cards.size())).value());
     out.Set("progress", recorder.Take());
-    std::cout << base::ToJson(out) << "\n";
+    std::cout << *base::WriteJson(out) << "\n";
     return 0;
   }
   return 2;

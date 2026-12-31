@@ -4,7 +4,7 @@ import re
 import subprocess
 import tempfile
 import unittest
-from support import ROOT, SOURCE, DESKTOP_SOURCE, method as body
+from support import CHROMIUM, DESKTOP_SOURCE, ROOT, SOURCE, method as body
 
 HOST = SOURCE / 'ardia/linux/ac_linux_host.cc'
 FILES = [DESKTOP_SOURCE / 'ardia/desktop/ac_desktop_tab_policy.cc']
@@ -185,7 +185,7 @@ class TabGlueTests(unittest.TestCase):
         directory = Path(cls.directory.name)
         for source in FILES + [p.with_suffix('.h') for p in FILES]:
             for include in re.findall(r'#include "([^"]+)"', source.read_text()):
-                if include.startswith('ardia/'):
+                if include.startswith('ardia/') or include.startswith('base/') and (CHROMIUM / include).exists():
                     continue
                 header = directory / include
                 header.parent.mkdir(parents=True, exist_ok=True)
@@ -198,7 +198,7 @@ class TabGlueTests(unittest.TestCase):
         test = directory / 'glue.cc'
         test.write_text(PRELUDE + '\n'.join(methods) + TESTS)
         cls.binary = directory / 'glue'
-        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-no-pie', '-I', str(directory), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(ROOT / 'tests'), *map(str, FILES), str(test), '-o', str(cls.binary)], check=True, text=True, timeout=120)
+        subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-no-pie', '-I', str(directory), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM), '-I', str(ROOT / 'tests'), *map(str, FILES), str(test), '-o', str(cls.binary)], check=True, text=True, timeout=120)
 
     @classmethod
     def tearDownClass(cls):

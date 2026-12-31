@@ -1,38 +1,6 @@
-from support import VALUES, WRITER, method, ROOT
+from support import ROOT, method
 
 SOURCES = ['ac_linux_documents.cc', 'ac_linux_document_schema.cc', 'ac_linux_document_reducer.cc', 'ac_linux_document_service.cc', 'ac_linux_profiles.cc']
-
-
-def values():
-    return VALUES.replace('#include <map>', '#include <map>\n#include <optional>').replace('  size_t size() const { return entries_.size(); }', '''  size_t size() const { return entries_.size(); }
-  bool empty() const { return entries_.empty(); }''').replace('  const DictValue* FindDict', '''  std::optional<int> FindInt(std::string_view key) const {
-    auto* value = Find(key); return value && value->is_int() ? std::optional(value->GetInt()) : std::nullopt;
-  }
-  const ListValue* FindList(std::string_view key) const {
-    auto* value = Find(key); return value && value->is_list() ? &value->GetList() : nullptr;
-  }
-  const DictValue* FindDict''')
-
-
-REPEATING = r'''template<class Signature> class RepeatingCallback;
-template<class R, class... Args> class RepeatingCallback<R(Args...)> {
-  std::function<R(Args...)> callback_;
- public:
-  RepeatingCallback() = default;
-  RepeatingCallback(const RepeatingCallback&) = default;
-  RepeatingCallback(RepeatingCallback&&) = default;
-  RepeatingCallback& operator=(const RepeatingCallback&) = default;
-  RepeatingCallback& operator=(RepeatingCallback&&) = default;
-  template<class F> requires (!std::is_same_v<std::decay_t<F>, RepeatingCallback>)
-  RepeatingCallback(F&& callback) : callback_(std::forward<F>(callback)) {}
-  explicit operator bool() const { return bool(callback_); }
-  bool is_null() const { return !callback_; }
-  R Run(Args... args) const { return callback_(std::move(args)...); }
-};
-template<class F, class... Args> auto BindRepeating(F function, Args... args) {
-  return [function, args...](auto&&... rest) { return std::invoke(function, args..., std::forward<decltype(rest)>(rest)...); };
-}
-'''
 
 
 def host_methods():
@@ -91,6 +59,7 @@ TEMPLATE = r'''
 #include <utility>
 #include <vector>
 #include "ardia/linux/ac_linux_document_service.h"
+#include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "ardia/linux/ac_linux_close.h"
 using namespace ardia;
@@ -103,33 +72,6 @@ struct UnguessableToken {
   bool is_empty() const { return value == 0; }
   bool operator==(const UnguessableToken&) const = default;
 };
-template<class Signature> class OnceCallback;
-template<class R, class... Args> class OnceCallback<R(Args...)> {
-  std::move_only_function<R(Args...)> callback_;
- public:
-  OnceCallback() = default;
-  template<class F> OnceCallback(F&& callback) : callback_(std::forward<F>(callback)) {}
-  OnceCallback(OnceCallback&&) = default;
-  OnceCallback& operator=(OnceCallback&&) = default;
-  explicit operator bool() const { return bool(callback_); }
-  R Run(Args... args) { auto callback = std::move(callback_); return callback(std::move(args)...); }
-};
-template<class T> struct WeakPtr {
-  T* pointer;
-  std::shared_ptr<bool> alive;
-  explicit operator bool() const { return pointer && alive && *alive; }
-  T* operator->() const { assert(bool(*this)); return pointer; }
-  T* get() const { return bool(*this) ? pointer : nullptr; }
-  void reset() { pointer = nullptr; alive.reset(); }
-  T& operator*() const { return *operator->(); }
-};
-ARDIA_REPEATINGtemplate<class F, class... Args> auto BindOnce(F function, Args... args) {
-  return [function = std::move(function), ...args = std::move(args)](auto&&... rest) mutable {
-    if constexpr (requires { std::move(function).Run(std::move(args)..., std::forward<decltype(rest)>(rest)...); })
-      return std::move(function).Run(std::move(args)..., std::forward<decltype(rest)>(rest)...);
-    else return std::invoke(function, std::move(args)..., std::forward<decltype(rest)>(rest)...);
-  };
-}
 struct SingleThreadTaskRunner {
   std::deque<OnceCallback<void()>> tasks;
   std::deque<OnceCallback<void()>> timers;
@@ -501,7 +443,7 @@ void Watch(ShellHostView& host) {
   Drain(); assert(watched);
 }
 '''
-PRELUDE = TEMPLATE.replace('ARDIA_PROFILE', PROFILE).replace('ARDIA_HANDLER', HANDLER).replace('ARDIA_DIALOGS', DIALOGS).replace('ARDIA_REPEATING', REPEATING)
+PRELUDE = TEMPLATE.replace('ARDIA_PROFILE', PROFILE).replace('ARDIA_HANDLER', HANDLER).replace('ARDIA_DIALOGS', DIALOGS)
 
 
 def close_invoke():

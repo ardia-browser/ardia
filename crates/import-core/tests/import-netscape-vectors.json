@@ -2,7 +2,7 @@
   "sources": {
     "rust": "crates/import-core (netscape_bookmarks), the answer under expect",
     "swift": "run: packages/import/ios/Core/NetscapeBookmarks.swift (NetscapeBookmarks.load) on macOS 27.2, by tests/import-netscape/test_import_netscape.py",
-    "linux": "run: engine/ardiacore-linux/src/ardia/linux/ac_linux_import_formats.cc (ParseNetscapeBookmarks) built against engine/ardiacore-linux/tests/fixtures/import_base.h, by tests/import-netscape/test_import_netscape.py"
+    "linux": "run: engine/linux/src/ardia/linux/ac_linux_import_formats.cc (ParseNetscapeBookmarks) built against engine/desktop/tests/chromium, by tests/import-netscape/test_import_netscape.py"
   },
   "inputs": {
     "text": "the string as UTF-8",

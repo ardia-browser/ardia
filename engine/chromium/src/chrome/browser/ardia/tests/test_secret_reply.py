@@ -8,6 +8,7 @@ import unittest
 TESTS = pathlib.Path(__file__).resolve().parent
 ROOT = TESTS.parent
 STUBS = TESTS / "secret_reply"
+CHROMIUM = ROOT.parents[4] / "desktop/tests/chromium"
 BUILD_CONFIG = "#pragma once\n#define BUILDFLAG(flag) (BUILDFLAG_INTERNAL_##flag())\n#define BUILDFLAG_INTERNAL_IS_LINUX() (1)\n"
 
 
@@ -21,7 +22,7 @@ class SecretReplyFixtureTests(unittest.TestCase):
             compiled = subprocess.run([
                 "clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-g", "-O0",
                 "-fsanitize=undefined", "-fno-omit-frame-pointer", "-fno-builtin",
-                "-I", str(STUBS), "-I", directory, "-I", str(ROOT.parents[2]),
+                "-I", str(STUBS), "-I", str(CHROMIUM), "-I", directory, "-I", str(ROOT.parents[2]),
                 str(ROOT / "ac_sensitive_args.cc"), str(STUBS / "scenarios.cc"), "-o", str(executable),
             ], capture_output=True, text=True, timeout=180)
             self.assertEqual(compiled.returncode, 0, compiled.stderr)

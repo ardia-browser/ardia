@@ -4,7 +4,9 @@
 #include <string>
 #include <typeindex>
 #include <vector>
-#include "base/functional/callback.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/memory/raw_ptr.h"
 #include "ui/gfx/geometry/size.h"
 
 namespace content {

@@ -2,7 +2,7 @@ import pathlib
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run, ROOT, LINUX
+from support import LINUX, ROOT, compile_and_run
 
 
 STUBS = {
@@ -11,22 +11,6 @@ STUBS = {
 namespace base {
 struct TimeDelta { double seconds = 0; };
 inline TimeDelta Seconds(double seconds) { return TimeDelta{seconds}; }
-}
-''',
-    'base/memory/weak_ptr.h': r'''
-#pragma once
-namespace base {
-template <typename T>
-class WeakPtr {
- public:
-  WeakPtr() = default;
-  explicit WeakPtr(T* value) : value_(value) {}
-  T* get() const { return value_; }
-  T* operator->() const { return value_; }
-  explicit operator bool() const { return value_ != nullptr; }
- private:
-  T* value_ = nullptr;
-};
 }
 ''',
     'content/public/browser/web_contents.h': r'''
@@ -70,7 +54,7 @@ class PerformanceManager {
   static inline PageNode* page = nullptr;
   static bool IsAvailable() { return available; }
   static base::WeakPtr<PageNode> GetPrimaryPageNodeForWebContents(content::WebContents* value) {
-    return base::WeakPtr<PageNode>(value == contents ? page : nullptr);
+    return base::WeakPtr<PageNode>(value == contents ? page : nullptr, std::make_shared<bool>(true));
   }
 };
 }
@@ -146,9 +130,6 @@ class TabSleepTests(unittest.TestCase):
         condition = decision.split('FreezingType::kInfiniteTabs) &&', 1)[1].split(') {', 1)[0]
         with tempfile.TemporaryDirectory(prefix='ardia-freeze-') as directory:
             include = pathlib.Path(directory)
-            weak = 'base/memory/weak_ptr.h'
-            (include / weak).parent.mkdir(parents=True)
-            (include / weak).write_text(STUBS[weak])
             (include / 'page.inc').write_text(helpers)
             (include / 'decision.inc').write_text(f'return {condition};\n')
             compile_and_run(self, 'infinite-freeze', [ROOT / 'tests/fixtures/infinite_tab_freezing.cc'],
@@ -157,7 +138,7 @@ class TabSleepTests(unittest.TestCase):
     def test_a_hidden_tab_sleeps_only_when_chrome_allows_it(self):
         with tempfile.TemporaryDirectory(prefix='ardia-tab-sleep-') as directory:
             include = pathlib.Path(directory) / 'include'
-            for path, text in {'base/values.h': VALUES, **STUBS}.items():
+            for path, text in STUBS.items():
                 (include / path).parent.mkdir(parents=True, exist_ok=True)
                 (include / path).write_text(text)
             output = compile_and_run(self, 'tab-sleep', [

@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from support import ROOT, SOURCE, DESKTOP_SOURCE
+from support import CHROMIUM, DESKTOP_SOURCE, ROOT, SOURCE
 
 FILES = [SOURCE / 'ardia/linux' / f'ac_linux_{name}.cc' for name in ['page_messages', 'link_gesture', 'link_tabs', 'page_evaluation']]
 FIXTURE = ROOT / 'tests/fixtures/page_state.h'
@@ -18,7 +18,7 @@ class PageMessageTests(unittest.TestCase):
         directory = Path(cls.directory.name)
         for source in FILES + [p.with_suffix('.h') for p in FILES]:
             for include in re.findall(r'#include "([^"]+)"', source.read_text()):
-                if include.startswith('ardia/'):
+                if include.startswith('ardia/') or include.startswith('base/') and (CHROMIUM / include).exists():
                     continue
                 header = directory / include
                 header.parent.mkdir(parents=True, exist_ok=True)
@@ -27,7 +27,7 @@ class PageMessageTests(unittest.TestCase):
         pie = ['-no-pie'] if sys.platform.startswith('linux') else []
         subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
                         '-fsanitize=address,undefined', '-fno-omit-frame-pointer', *pie, '-I', str(directory),
-                        '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), *map(str, FILES), str(ROOT / 'tests/page_messages_test.cc'), '-o', str(cls.binary)],
+                        '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM), *map(str, FILES), str(ROOT / 'tests/page_messages_test.cc'), '-o', str(cls.binary)],
                        check=True, text=True, timeout=90)
 
     @classmethod

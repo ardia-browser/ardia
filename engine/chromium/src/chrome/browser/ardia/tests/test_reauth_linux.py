@@ -9,6 +9,7 @@ import unittest
 TESTS = pathlib.Path(__file__).resolve().parent
 ROOT = TESTS.parent
 STUBS = TESTS / "reauth_linux"
+CHROMIUM = ROOT.parents[4] / "desktop/tests/chromium"
 
 
 @unittest.skipUnless(shutil.which("clang++"), "clang++ is required")
@@ -18,7 +19,7 @@ class LinuxReauthTests(unittest.TestCase):
         result = subprocess.run([
             "clang++", "-std=c++20", "-Wall", "-Wextra", "-Werror", "-g",
             "-fsanitize=address,undefined", "-fno-omit-frame-pointer",
-            "-I", str(STUBS), "-I", str(ROOT.parents[2]),
+            "-I", str(STUBS), "-I", str(CHROMIUM), "-I", str(ROOT.parents[2]),
             str(ROOT / "ac_reauth_linux.cc"), str(STUBS / "scenarios.cc"), "-o", str(executable),
         ], capture_output=True, text=True, timeout=180)
         self.assertEqual(result.returncode, 0, result.stderr)

@@ -11,6 +11,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPO = ROOT.parents[1]
 SOURCE = ROOT / 'src'
 DESKTOP = SOURCE / 'ardia' / 'desktop'
+CHROMIUM = ROOT / 'tests/chromium'
 LINUX = REPO / 'engine/linux/src/ardia/linux'
 WIN = REPO / 'engine/windows/src/ardia/win'
 CHROMIUM_HEADERS = ('ac_desktop_app_links.h', 'ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_document_reducer.h',
@@ -408,6 +409,8 @@ HOST_HARNESS = r"""
 
 #include "ardia/desktop/ac_desktop_webui_process_policy.h"
 
+#include "base/functional/bind.h"
+
 #define FROM_HERE 0
 
 struct Profile {
@@ -425,25 +428,6 @@ enum TerminationStatus {
   TERMINATION_STATUS_LAUNCH_FAILED,
   TERMINATION_STATUS_OOM,
 };
-template <typename Signature>
-class RepeatingCallback;
-template <typename R, typename... Args>
-class RepeatingCallback<R(Args...)> {
- public:
-  RepeatingCallback() = default;
-  explicit RepeatingCallback(std::function<R(Args...)> run) : run_(std::move(run)) {}
-  R Run(Args... args) const { return run_(args...); }
- private:
-  std::function<R(Args...)> run_;
-};
-template <typename T>
-struct WeakPtr {
-  T* target = nullptr;
-  std::shared_ptr<bool> alive;
-  T* get() const { return alive && *alive ? target : nullptr; }
-  explicit operator bool() const { return get() != nullptr; }
-  T* operator->() const { return get(); }
-};
 class CallbackListSubscription {
  public:
   CallbackListSubscription() = default;
@@ -460,27 +444,6 @@ class CallbackListSubscription {
  private:
   std::function<void()> cancel_;
 };
-template <typename F, typename T>
-RepeatingCallback<void(bool)> BindRepeating(F run, WeakPtr<T> weak) {
-  return RepeatingCallback<void(bool)>([run, weak](bool value) { run(weak, value); });
-}
-template <typename T>
-class WeakPtrFactory {
- public:
-  explicit WeakPtrFactory(T* target) : target_(target), alive_(std::make_shared<bool>(true)) {}
-  ~WeakPtrFactory() { *alive_ = false; }
-  WeakPtr<T> GetWeakPtr() { return {target_, alive_}; }
- private:
-  T* target_;
-  std::shared_ptr<bool> alive_;
-};
-using OnceClosure = std::function<void()>;
-template <typename T>
-OnceClosure BindOnce(void (T::*method)(), WeakPtr<T> weak) {
-  return [method, weak] {
-    if (T* target = weak.get()) (target->*method)();
-  };
-}
 inline std::vector<OnceClosure>& Tasks() {
   static std::vector<OnceClosure> tasks;
   return tasks;
@@ -499,7 +462,6 @@ struct TimeDelta {
   double InSecondsF() const { return seconds; }
 };
 inline TimeDelta Milliseconds(int milliseconds) { return {milliseconds / 1000.0}; }
-using RepeatingClosure = RepeatingCallback<void()>;
 inline std::vector<std::shared_ptr<OnceClosure>>& Timers() {
   static std::vector<std::shared_ptr<OnceClosure>> timers;
   return timers;
@@ -514,7 +476,7 @@ class OneShotTimer {
     Timers().push_back(pending_);
   }
   void Stop() {
-    if (pending_) *pending_ = nullptr;
+    if (pending_) pending_->Reset();
     pending_.reset();
   }
   bool IsRunning() const { return pending_ && *pending_; }
@@ -533,8 +495,7 @@ inline size_t FireTimers() {
   for (auto& timer : timers) {
     if (!*timer) continue;
     auto task = std::move(*timer);
-    *timer = nullptr;
-    task();
+    std::move(task).Run();
     ++fired;
   }
   return fired;
@@ -671,7 +632,7 @@ using ardia::desktop_webui_process::WindowState;
 void RunTasks() {
   auto tasks = std::move(base::Tasks());
   base::Tasks().clear();
-  for (auto& task : tasks) task();
+  for (auto& task : tasks) std::move(task).Run();
 }
 
 struct Shell {
@@ -1689,7 +1650,7 @@ int main() {
             unit = pathlib.Path(scratch, 'program.cc')
             unit.write_text(program)
             binary = pathlib.Path(scratch, 'program')
-            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', *flags, '-I', str(SOURCE),
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', *flags, '-I', str(SOURCE), '-I', str(CHROMIUM),
                                     str(unit), '-o', str(binary)], capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
@@ -2344,113 +2305,14 @@ class DesktopProfileOpsTests(unittest.TestCase):
 #include <variant>
 #include <vector>
 
-#define FROM_HERE 0
-
-namespace base {
-struct FilePath {
-  std::string value;
-  FilePath() = default;
-  explicit FilePath(std::string v) : value(std::move(v)) {}
-  FilePath BaseName() const {
-    const size_t slash = value.find_last_of('/');
-    return FilePath(slash == std::string::npos ? value : value.substr(slash + 1));
-  }
-  bool operator==(const FilePath& other) const = default;
-  bool operator<(const FilePath& other) const { return value < other.value; }
-};
-
-struct Value {
-  std::variant<std::monostate, bool, int, double, std::string> data;
-  Value() = default;
-  explicit Value(bool v) : data(v) {}
-  explicit Value(int v) : data(v) {}
-  explicit Value(double v) : data(v) {}
-  explicit Value(std::string v) : data(std::move(v)) {}
-  bool is_bool() const { return std::holds_alternative<bool>(data); }
-  bool GetBool() const { return std::get<bool>(data); }
-};
-
-class DictValue {
- public:
-  void Set(std::string_view key, bool v) { entries_[std::string(key)] = Value(v); }
-  void Set(std::string_view key, int v) { entries_[std::string(key)] = Value(v); }
-  void Set(std::string_view key, double v) { entries_[std::string(key)] = Value(v); }
-  void Set(std::string_view key, std::string v) { entries_[std::string(key)] = Value(std::move(v)); }
-  void Set(std::string_view key, std::string_view v) { entries_[std::string(key)] = Value(std::string(v)); }
-  void Set(std::string_view key, const char* v) { entries_[std::string(key)] = Value(std::string(v)); }
-  const std::string* FindString(std::string_view key) const {
-    auto it = entries_.find(std::string(key));
-    return it != entries_.end() && std::holds_alternative<std::string>(it->second.data)
-               ? &std::get<std::string>(it->second.data)
-               : nullptr;
-  }
-  std::optional<bool> FindBool(std::string_view key) const {
-    auto it = entries_.find(std::string(key));
-    return it != entries_.end() && std::holds_alternative<bool>(it->second.data)
-               ? std::optional<bool>(std::get<bool>(it->second.data))
-               : std::nullopt;
-  }
-  std::optional<int> FindInt(std::string_view key) const {
-    auto it = entries_.find(std::string(key));
-    return it != entries_.end() && std::holds_alternative<int>(it->second.data)
-               ? std::optional<int>(std::get<int>(it->second.data))
-               : std::nullopt;
-  }
-  std::optional<double> FindDouble(std::string_view key) const {
-    auto it = entries_.find(std::string(key));
-    if (it == entries_.end()) return std::nullopt;
-    if (std::holds_alternative<double>(it->second.data)) return std::get<double>(it->second.data);
-    if (std::holds_alternative<int>(it->second.data)) return static_cast<double>(std::get<int>(it->second.data));
-    return std::nullopt;
-  }
-  size_t size() const { return entries_.size(); }
- private:
-  std::map<std::string, Value> entries_;
-};
-
-template <typename Signature>
-class OnceCallback;
-template <typename R, typename... Args>
-class OnceCallback<R(Args...)> {
- public:
-  OnceCallback() = default;
-  template <typename Fn>
-  OnceCallback(Fn fn)
-      : fn_([box = std::make_shared<std::decay_t<Fn>>(std::move(fn))](Args... args) {
-          return (*box)(std::forward<Args>(args)...);
-        }) {}
-  explicit operator bool() const { return static_cast<bool>(fn_); }
-  R Run(Args... args) && { return fn_(std::forward<Args>(args)...); }
- private:
-  std::function<R(Args...)> fn_;
-};
-
-template <typename Signature>
-class RepeatingCallback;
-template <typename R, typename... Args>
-class RepeatingCallback<R(Args...)> {
- public:
-  RepeatingCallback() = default;
-  template <typename Fn>
-  RepeatingCallback(Fn fn) : fn_(std::move(fn)) {}
-  explicit operator bool() const { return static_cast<bool>(fn_); }
-  R Run(Args... args) const { return fn_(std::forward<Args>(args)...); }
- private:
-  std::function<R(Args...)> fn_;
-};
-
-template <typename Fn, typename... Bound>
-auto BindOnce(Fn fn, Bound&&... bound) {
-  return [fn, tup = std::make_tuple(std::forward<Bound>(bound)...)](auto&&... call_args) mutable {
-    return std::apply(
-        [&](auto&&... b) { return fn(std::move(b)..., std::forward<decltype(call_args)>(call_args)...); },
-        std::move(tup));
-  };
-}
-}
+#include "base/files/file_path.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/values.h"
+#include "url/gurl.h"
 
 namespace ardia::desktop_paths {
-std::string Text(const base::FilePath& path) { return path.value; }
+std::string Text(const base::FilePath& path) { return path.value(); }
 }
 
 namespace password_manager::prefs {
@@ -2538,12 +2400,6 @@ struct SpareRenderProcessHostManager {
 namespace network::SimpleURLLoader {
 constexpr size_t kMaxBoundedStringDownloadSize = 1024 * 1024;
 }
-
-struct GURL {
-  std::string spec;
-  explicit GURL(std::string s) : spec(std::move(s)) {}
-  bool SchemeIsHTTPOrHTTPS() const { return spec.starts_with("http://") || spec.starts_with("https://"); }
-};
 
 namespace blink {
 bool IsSupportedImageMimeType(std::string_view mime) { return mime == "image/avif"; }
@@ -2650,7 +2506,7 @@ void StartDesktopIconFetch(GURL target,
     std::move(done).Run(std::move(d));
     return;
   }
-  g_icon_fetches.emplace_back(target.spec, max_bytes);
+  g_icon_fetches.emplace_back(target.spec(), max_bytes);
   base::DictValue d;
   d.Set("bytes", true);
   d.Set("data", "AQID");
@@ -2997,7 +2853,8 @@ int main() {
             unit = pathlib.Path(scratch, 'profile_ops_test.cc')
             unit.write_text(program)
             binary = pathlib.Path(scratch, 'profile_ops_test')
-            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(unit), '-o', str(binary)],
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(CHROMIUM),
+                                    str(unit), '-o', str(binary)],
                                    capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
@@ -3047,158 +2904,16 @@ int main() {
 #include <variant>
 #include <vector>
 
-#define FROM_HERE 0
-
-template <typename T>
-class scoped_refptr {
- public:
-  scoped_refptr() = default;
-  scoped_refptr(std::nullptr_t) : ptr_(nullptr) {}
-  explicit scoped_refptr(T* ptr) : ptr_(ptr) {}
-  T* get() const { return ptr_; }
-  T* operator->() const { return ptr_; }
-  explicit operator bool() const { return ptr_ != nullptr; }
- private:
-  T* ptr_ = nullptr;
-};
+#include "base/base64.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/memory/scoped_refptr.h"
+#include "base/scoped_observation.h"
+#include "base/time/time.h"
+#include "base/values.h"
+#include "url/gurl.h"
 
 namespace base {
-struct TimeDelta {
-  int seconds = 0;
-};
-constexpr TimeDelta Seconds(int s) { return {s}; }
-
-struct Value {
-  std::variant<std::monostate, bool, int, double, std::string> data;
-  Value() = default;
-  explicit Value(bool v) : data(v) {}
-  explicit Value(int v) : data(v) {}
-  explicit Value(double v) : data(v) {}
-  explicit Value(std::string v) : data(std::move(v)) {}
-};
-
-class DictValue {
- public:
-  void Set(std::string_view key, bool v) { entries_[std::string(key)] = Value(v); }
-  void Set(std::string_view key, std::string v) { entries_[std::string(key)] = Value(std::move(v)); }
-  void Set(std::string_view key, std::string_view v) { entries_[std::string(key)] = Value(std::string(v)); }
-  void Set(std::string_view key, const char* v) { entries_[std::string(key)] = Value(std::string(v)); }
-  const std::string* FindString(std::string_view key) const {
-    auto it = entries_.find(std::string(key));
-    return it != entries_.end() && std::holds_alternative<std::string>(it->second.data)
-               ? &std::get<std::string>(it->second.data)
-               : nullptr;
-  }
-  std::optional<bool> FindBool(std::string_view key) const {
-    auto it = entries_.find(std::string(key));
-    return it != entries_.end() && std::holds_alternative<bool>(it->second.data)
-               ? std::optional<bool>(std::get<bool>(it->second.data))
-               : std::nullopt;
-  }
-  std::optional<int> FindInt(std::string_view key) const {
-    auto it = entries_.find(std::string(key));
-    return it != entries_.end() && std::holds_alternative<int>(it->second.data)
-               ? std::optional<int>(std::get<int>(it->second.data))
-               : std::nullopt;
-  }
-  std::optional<double> FindDouble(std::string_view key) const {
-    auto it = entries_.find(std::string(key));
-    return it != entries_.end() && std::holds_alternative<double>(it->second.data)
-               ? std::optional<double>(std::get<double>(it->second.data))
-               : std::nullopt;
-  }
- private:
-  std::map<std::string, Value> entries_;
-};
-
-template <typename Signature>
-class OnceCallback;
-template <typename R, typename... Args>
-class OnceCallback<R(Args...)> {
- public:
-  OnceCallback() = default;
-  template <typename Fn>
-  OnceCallback(Fn fn)
-      : fn_([box = std::make_shared<std::decay_t<Fn>>(std::move(fn))](Args... args) {
-          return (*box)(std::forward<Args>(args)...);
-        }) {}
-  explicit operator bool() const { return static_cast<bool>(fn_); }
-  R Run(Args... args) && { return fn_(std::forward<Args>(args)...); }
- private:
-  std::function<R(Args...)> fn_;
-};
-
-template <typename Signature>
-class RepeatingCallback;
-template <typename R, typename... Args>
-class RepeatingCallback<R(Args...)> {
- public:
-  RepeatingCallback() = default;
-  template <typename Fn>
-  RepeatingCallback(Fn fn) : fn_(std::move(fn)) {}
-  explicit operator bool() const { return static_cast<bool>(fn_); }
-  R Run(Args... args) const { return fn_(std::forward<Args>(args)...); }
- private:
-  std::function<R(Args...)> fn_;
-};
-
-template <typename T>
-class WeakPtr {
- public:
-  WeakPtr() = default;
-  WeakPtr(T* ptr, std::shared_ptr<bool> alive)
-      : ptr_(ptr), alive_(std::move(alive)) {}
-  T* get() const { return (alive_ && *alive_) ? ptr_ : nullptr; }
-  explicit operator bool() const { return get() != nullptr; }
- private:
-  T* ptr_ = nullptr;
-  std::shared_ptr<bool> alive_;
-};
-
-template <typename T>
-class WeakPtrFactory {
- public:
-  explicit WeakPtrFactory(T* owner)
-      : owner_(owner), alive_(std::make_shared<bool>(true)) {}
-  ~WeakPtrFactory() { InvalidateWeakPtrs(); }
-  WeakPtr<T> GetWeakPtr() { return WeakPtr<T>(owner_, alive_); }
-  void InvalidateWeakPtrs() {
-    if (alive_) *alive_ = false;
-    alive_ = std::make_shared<bool>(true);
-  }
- private:
-  T* owner_;
-  std::shared_ptr<bool> alive_;
-};
-
-template <typename T>
-T* Unretained(T* ptr) {
-  return ptr;
-}
-
-template <typename Fn, typename T, typename... Bound>
-auto BindOnce(Fn fn, WeakPtr<T> weak, Bound&&... bound) {
-  return [fn, weak = std::move(weak),
-          tup = std::make_tuple(std::forward<Bound>(bound)...)](auto&&... call_args) mutable {
-    if (T* ptr = weak.get()) {
-      std::apply(
-          [&](auto&&... b) {
-            std::invoke(fn, ptr, std::move(b)..., std::forward<decltype(call_args)>(call_args)...);
-          },
-          std::move(tup));
-    }
-  };
-}
-
-template <typename Fn, typename... Bound>
-auto BindOnce(Fn fn, Bound&&... bound) {
-  return [fn, tup = std::make_tuple(std::forward<Bound>(bound)...)](auto&&... call_args) mutable {
-    return std::apply(
-        [&](auto&&... b) { return std::invoke(fn, std::move(b)..., std::forward<decltype(call_args)>(call_args)...); },
-        std::move(tup));
-  };
-}
-
 enum class TaskPriority { USER_VISIBLE };
 struct TaskTraits {
   TaskPriority priority = TaskPriority::USER_VISIBLE;
@@ -3220,7 +2935,7 @@ void FlushWorkerTasks() {
 
 struct ThreadPool {
   template <typename Task, typename Reply>
-  static void PostTaskAndReplyWithResult(int, TaskTraits, Task task, Reply reply) {
+  static void PostTaskAndReplyWithResult(Location, TaskTraits, Task task, Reply reply) {
     auto t = std::make_shared<Task>(std::move(task));
     auto r = std::make_shared<Reply>(std::move(reply));
     PendingWorkerTasks().push_back([t, r]() mutable {
@@ -3229,31 +2944,6 @@ struct ThreadPool {
     });
   }
 };
-
-std::string EncodeBytesBase64(const uint8_t* data, size_t len) {
-  static constexpr char kTable[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-  std::string out;
-  out.reserve(((len + 2) / 3) * 4);
-  for (size_t i = 0; i < len; i += 3) {
-    const uint32_t b0 = data[i];
-    const uint32_t b1 = i + 1 < len ? data[i + 1] : 0;
-    const uint32_t b2 = i + 2 < len ? data[i + 2] : 0;
-    const uint32_t triple = (b0 << 16) | (b1 << 8) | b2;
-    out.push_back(kTable[(triple >> 18) & 0x3F]);
-    out.push_back(kTable[(triple >> 12) & 0x3F]);
-    out.push_back(i + 1 < len ? kTable[(triple >> 6) & 0x3F] : '=');
-    out.push_back(i + 2 < len ? kTable[triple & 0x3F] : '=');
-  }
-  return out;
-}
-
-std::string Base64Encode(std::string_view input) {
-  return EncodeBytesBase64(reinterpret_cast<const uint8_t*>(input.data()), input.size());
-}
-
-std::string Base64Encode(const std::vector<uint8_t>& input) {
-  return EncodeBytesBase64(input.data(), input.size());
-}
 
 std::vector<std::function<void()>>& DeferredDeletes() {
   static std::vector<std::function<void()>> deletes;
@@ -3272,38 +2962,12 @@ struct SingleThreadTaskRunner {
     return &runner;
   }
   template <typename T>
-  bool DeleteSoon(int, const T* object) {
+  bool DeleteSoon(Location, const T* object) {
     DeferredDeletes().push_back([object] { delete object; });
     return true;
   }
 };
-
-template <typename Source, typename Observer>
-class ScopedObservation {
- public:
-  explicit ScopedObservation(Observer* observer) : observer_(observer) {}
-  ~ScopedObservation() { Reset(); }
-  void Observe(Source* source) {
-    Reset();
-    source_ = source;
-    source_->AddObserver(observer_);
-  }
-  void Reset() {
-    if (source_) {
-      source_->RemoveObserver(observer_);
-      source_ = nullptr;
-    }
-  }
- private:
-  Observer* observer_;
-  Source* source_ = nullptr;
-};
 }
-
-struct GURL {
-  std::string spec;
-  explicit GURL(std::string s) : spec(std::move(s)) {}
-};
 
 namespace net {
 constexpr int OK = 0;
@@ -3860,15 +3524,16 @@ int main() {
             unit = pathlib.Path(scratch, 'icon_fetch_test.cc')
             unit.write_text(program)
             binary = pathlib.Path(scratch, 'icon_fetch_test')
-            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(unit), '-o', str(binary)],
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(CHROMIUM),
+                                    str(unit), '-o', str(binary)],
                                    capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
             self.assertEqual(ran.returncode, 0, ran.stderr)
             sanitize = ['-g', '-fsanitize=address,undefined', '-fno-sanitize-recover=all']
             san_binary = pathlib.Path(scratch, 'icon_fetch_test_san')
-            san_built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', *sanitize, str(unit),
-                                        '-o', str(san_binary)], capture_output=True, text=True, timeout=120)
+            san_built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', *sanitize, '-I', str(CHROMIUM),
+                                        str(unit), '-o', str(san_binary)], capture_output=True, text=True, timeout=120)
             self.assertEqual(san_built.returncode, 0, san_built.stderr)
             san_ran = subprocess.run([str(san_binary)], capture_output=True, text=True, timeout=60)
             self.assertEqual(san_ran.returncode, 0, san_ran.stderr)
@@ -4679,30 +4344,9 @@ class TabCallDispatchTests(unittest.TestCase):
 #include <string_view>
 #include <vector>
 
-namespace base {
-std::string NumberToString(int value) { return std::to_string(value); }
-std::string StrCat(std::initializer_list<std::string_view> pieces) {
-  std::string out;
-  for (std::string_view piece : pieces) out.append(piece);
-  return out;
-}
-class DictValue {
- public:
-  void SetString(std::string key, std::string value) { strings_[std::move(key)] = std::move(value); }
-  void SetDouble(std::string key, double value) { doubles_[std::move(key)] = value; }
-  const std::string* FindString(std::string_view key) const {
-    auto it = strings_.find(std::string(key));
-    return it == strings_.end() ? nullptr : &it->second;
-  }
-  std::optional<double> FindDouble(std::string_view key) const {
-    auto it = doubles_.find(std::string(key));
-    return it == doubles_.end() ? std::nullopt : std::optional<double>(it->second);
-  }
- private:
-  std::map<std::string, std::string> strings_;
-  std::map<std::string, double> doubles_;
-};
-}
+#include "base/strings/strcat.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/values.h"
 
 namespace content {
 struct ChildId {
@@ -4752,7 +4396,7 @@ struct DummyReply {
 };
 base::DictValue ErrorDict(std::string_view message) {
   base::DictValue d;
-  d.SetString("error", std::string(message));
+  d.Set("error", std::string(message));
   return d;
 }
 void ReplyOk(DummyReply& reply) { reply.ok = true; }
@@ -4785,27 +4429,27 @@ int main() {
   assert(!HasLiveDesktopFrame(nullptr, empty));
 
   base::DictValue ask_main;
-  ask_main.SetString("frame", "1:2");
+  ask_main.Set("frame", "1:2");
   assert(HasLiveDesktopFrame(&tab, ask_main));
 
   base::DictValue ask_child_live;
-  ask_child_live.SetString("frame", "1:9");
+  ask_child_live.Set("frame", "1:9");
   assert(HasLiveDesktopFrame(&tab, ask_child_live));
 
   base::DictValue ask_child_dead;
-  ask_child_dead.SetString("frame", "1:10");
+  ask_child_dead.Set("frame", "1:10");
   assert(!HasLiveDesktopFrame(&tab, ask_child_dead));
 
   base::DictValue ask_non_primary;
-  ask_non_primary.SetString("frame", "2:5");
+  ask_non_primary.Set("frame", "2:5");
   assert(!HasLiveDesktopFrame(&tab, ask_non_primary));
 
   base::DictValue ask_missing;
-  ask_missing.SetString("frame", "99:99");
+  ask_missing.Set("frame", "99:99");
   assert(!HasLiveDesktopFrame(&tab, ask_missing));
 
   base::DictValue ask_frame_id;
-  ask_frame_id.SetString("frameId", "1:9");
+  ask_frame_id.Set("frameId", "1:9");
   assert(HasLiveDesktopFrame(&tab, ask_frame_id));
 
   main.live = false;
@@ -4813,8 +4457,8 @@ int main() {
   assert(HasLiveDesktopFrame(&tab, ask_child_live));
 
   base::DictValue factor_and_zoom;
-  factor_and_zoom.SetDouble("factor", 1.5);
-  factor_and_zoom.SetDouble("zoom", 2.0);
+  factor_and_zoom.Set("factor", 1.5);
+  factor_and_zoom.Set("zoom", 2.0);
   ardia::last_zoom_level.reset();
   DummyReply ok_reply;
   assert(RunSetZoom(&tab, factor_and_zoom, ok_reply));
@@ -4822,7 +4466,7 @@ int main() {
   assert(ardia::last_zoom_level && *ardia::last_zoom_level == 15.0);
 
   base::DictValue zoom_only;
-  zoom_only.SetDouble("zoom", 1.25);
+  zoom_only.Set("zoom", 1.25);
   ardia::last_zoom_level.reset();
   DummyReply zoom_reply;
   assert(RunSetZoom(&tab, zoom_only, zoom_reply));
@@ -4830,7 +4474,7 @@ int main() {
   assert(ardia::last_zoom_level && *ardia::last_zoom_level == 12.5);
 
   base::DictValue bad_factor;
-  bad_factor.SetDouble("factor", std::numeric_limits<double>::quiet_NaN());
+  bad_factor.Set("factor", std::numeric_limits<double>::quiet_NaN());
   ardia::last_zoom_level.reset();
   DummyReply bad_reply;
   assert(RunSetZoom(&tab, bad_factor, bad_reply));
@@ -4838,7 +4482,7 @@ int main() {
   assert(!ardia::last_zoom_level);
 
   base::DictValue zero_factor;
-  zero_factor.SetDouble("factor", 0.0);
+  zero_factor.Set("factor", 0.0);
   ardia::last_zoom_level.reset();
   DummyReply zero_reply;
   assert(RunSetZoom(&tab, zero_factor, zero_reply));
@@ -4860,7 +4504,7 @@ int main() {
             unit = pathlib.Path(scratch, 'tab_calls_test.cc')
             unit.write_text(program)
             binary = pathlib.Path(scratch, 'tab_calls_test')
-            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', str(unit),
+            built = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(CHROMIUM), str(unit),
                                     '-o', str(binary)], capture_output=True, text=True, timeout=120)
             self.assertEqual(built.returncode, 0, built.stderr)
             ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)

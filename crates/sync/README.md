@@ -86,6 +86,12 @@ by the pin's empty record (`removed_pins.rs`). A sleeping one nobody used is tak
 Which page the removed pin had is only known until Ardia restarts. After that such a tab stays beside the pin if the pin comes
 back with another page.
 
+When the pin stays removed, a computer coming back online can receive the removal and the open tab together (#18617).
+It applies the removal first. If its tab still shows the pin's own address and has no open-tab baseline yet, it lets the
+incoming open-tab record apply before publishing changes. Otherwise the old address would replace the page on sleeping copies.
+Only a record queued for application can delay publication. Turning tab sync off clears the queue and the baseline but keeps
+the shared record. When sync resumes, a local return to the former pin address can then sync normally.
+
 A computer that already had the page as its own pin before it joined knows the tab by its own key. So it notes in memory which
 pin such a tab was (#18569). When the pin comes back, the tab gets that pin's key, unless it has been pinned again by hand or
 another tab already has the key. The page is still there twice, once as the pin and once as the ordinary tab, after a restart in

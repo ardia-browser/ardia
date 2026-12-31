@@ -2,12 +2,12 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 use state::actions::same_address;
-use state::sync_engine::scope::ScopeState;
+use state::sync_engine::scope::{ExtractContext, ScopeState};
 use state::tabs::Tab;
 use state::{BrowserState, ProfileId};
 
 use super::ids::Ids;
-use super::open_tabs::{Mode, mode};
+use super::open_tabs::{Mode, mode, open_tab_value};
 use super::{PIN_HOME, PIN_TAB, pinned_members, synced_home, tab_mut};
 use crate::adapters::CycleContext;
 
@@ -24,8 +24,18 @@ impl LeftOver {
     }
 
     pub fn is_untouched(&self, tab: &Tab) -> bool {
-        let page = self.pages.get(tab.pin_key()).cloned().flatten();
-        tab.page.is_asleep() && page.is_some_and(|page| same_address(&page, &tab.url))
+        tab.page.is_asleep() && self.shows_pin_home(tab)
+    }
+
+    pub(super) fn page_is_coming(&self, cx: &ExtractContext, key: &str, tab: &Tab) -> bool {
+        self.shows_pin_home(tab) && open_tab_value(cx.pending_value(key)).is_some()
+    }
+
+    fn shows_pin_home(&self, tab: &Tab) -> bool {
+        self.pages
+            .get(tab.pin_key())
+            .and_then(Option::as_deref)
+            .is_some_and(|page| same_address(page, &tab.url))
     }
 
     pub(super) fn give_keys_back(&self, s: &mut BrowserState, profile: &ProfileId, ids: &Ids) {

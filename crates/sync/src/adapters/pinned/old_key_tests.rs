@@ -3360,3 +3360,144 @@ fn a_pin_that_outlives_its_folder_keeps_its_own_address() {
         }
     }
 }
+
+#[test]
+fn a_sleeping_shared_tab_keeps_its_page_when_an_offline_pin_stays_removed() {
+    for case in 0..16 {
+        let [shared, third_window, awake, unchanged] = [1, 2, 4, 8].map(|bit| case & bit != 0);
+        let case = format!(
+            "shared {shared}, third window {third_window}, awake {awake}, unchanged {unchanged}"
+        );
+        let (mut macs, _folder) = three_that_share_tabs(false);
+        let [a, b, c] = &macs;
+        let tab = pinned_tab(a, MAIL);
+        let key = format!("{}{tab}", super::open_tabs::OPEN_TAB);
+        let patch = SettingsPatch::new().set("shareTabsAcrossWindows", shared);
+        edit(
+            c,
+            Action::UpdateSettings {
+                patch,
+                from_sync: false,
+            },
+        );
+        let original = pinned_tab(c, MAIL);
+        for _ in 0..=usize::from(third_window) {
+            open_win(&c.store, &default_profile(), Some(OTHER));
+        }
+        settle(&[c, b, a]);
+        edit(
+            c,
+            Action::ActivateTab {
+                tab: original.clone(),
+            },
+        );
+        unpin_by_hand(b);
+        settle(&[b, c]);
+        show(c, &original, CHANGED, "Changed");
+        settle(&[b, c]);
+        let check_record = |m: &Mac| {
+            let inner = m.engine.inner.lock();
+            let record = inner
+                .scopes
+                .values()
+                .find_map(|scope| scope.records.get(&key))
+                .unwrap();
+            assert_eq!(record.v["u"], CHANGED, "{case} on {}", m.name);
+            assert_eq!(record.v["t"], "Changed", "{case} on {}", m.name);
+        };
+        check_record(b);
+        if !awake {
+            for w in c.store.snapshot().windows.keys() {
+                open(c, w, OTHER);
+            }
+            let s = c.store.snapshot();
+            let copies = s.tabs.values().filter(|t| t.pin_key() == tab.as_str());
+            let tabs = copies.map(|t| t.id.clone()).collect();
+            edit(c, Action::SleepTabs { tabs });
+            assert!(
+                !c.store.snapshot().tabs[&original].page.has_page(),
+                "{case}"
+            );
+        }
+        if !unchanged {
+            let pin = Some(TabPin::TILE);
+            edit(
+                a,
+                Action::SetPin {
+                    tab: tab.clone(),
+                    pin,
+                },
+            );
+        }
+        a.cycles(1);
+        check_record(a);
+        settle(&[a, b, c]);
+        settle(&[a, b, c]);
+        let check = |macs: &[Mac; 3]| {
+            for m in macs {
+                check_record(m);
+                assert_eq!(
+                    pins(&m.store.snapshot()),
+                    [format!("Work {DOCS}")],
+                    "{case} on {}",
+                    m.name
+                );
+            }
+            assert_eq!(
+                macs[2].store.snapshot().tabs[&original].url,
+                CHANGED,
+                "{case}"
+            );
+        };
+        check(&macs);
+        for m in &mut macs {
+            restart(m);
+        }
+        let [a, b, c] = &macs;
+        settle(&[a, b, c]);
+        check(&macs);
+        show(a, &tab, NEWS, "News");
+        settle(&[a, b, c]);
+        assert_eq!(b.store.snapshot().tabs[&tab].url, NEWS, "{case}");
+    }
+}
+
+#[test]
+fn resuming_tab_sync_publishes_a_local_return_to_a_removed_pins_address() {
+    let (macs, _folder) = three_that_share_tabs(false);
+    let [a, b, c] = &macs;
+    let tab = pinned_tab(a, MAIL);
+    let key = format!("{}{tab}", super::open_tabs::OPEN_TAB);
+    unpin_by_hand(b);
+    settle(&[b, a, c]);
+    show(a, &tab, CHANGED, "Changed");
+    settle(&[a, b, c]);
+
+    assert!(a.engine.set_type_synced("tabs", false));
+    a.cycles(1);
+    show(a, &tab, MAIL, "Mail");
+    let check = |m: &Mac, url: &str, based: bool| {
+        let inner = m.engine.inner.lock();
+        let state = inner
+            .scopes
+            .values()
+            .find(|scope| scope.records.contains_key(&key))
+            .unwrap();
+        assert_eq!(state.records[&key].v["u"], url, "{}", m.name);
+        assert!(!state.unapplied.contains(&key), "{}", m.name);
+        let base = ExtractContext::new(state, 0).base(&key);
+        assert_eq!(
+            base.map(|v| v["u"].clone()),
+            based.then(|| json!(url)),
+            "{}",
+            m.name
+        );
+    };
+    check(a, CHANGED, false);
+
+    assert!(a.engine.set_type_synced("tabs", true));
+    settle(&[a, b, c]);
+    for m in &macs {
+        check(m, MAIL, true);
+    }
+}

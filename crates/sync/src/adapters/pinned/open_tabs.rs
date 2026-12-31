@@ -616,6 +616,7 @@ impl OpenTabsAdapter {
 
     fn extract_tabs(&self, cx: &ExtractContext, s: Arc<BrowserState>) -> Extraction {
         let local = local_open_tabs(&s, &self.profile);
+        let left = super::removed_pins::left_over(&self.cx, &self.profile);
         let closed: HashSet<String> = closes(&self.cx, &self.profile).into_iter().collect();
         let base_tab = |key: &str| open_tab_value(cx.base(&format!("{OPEN_TAB}{key}")).as_ref());
         let local_depths = super::local_group_depths(&s, &self.profile, false);
@@ -645,14 +646,14 @@ impl OpenTabsAdapter {
             }
             for (key, tab) in &local.synced {
                 let was = base_tab(key);
-                let before = pages.seen.get(key).cloned();
-                let navigated_here = before.as_ref().is_some_and(|b| *b != tab.url)
-                    && !pages
-                        .from_sync
-                        .get(key)
-                        .is_some_and(|p| p.contains(&tab.url));
-                pages.seen.insert(key.clone(), tab.url.clone());
-                pages.from_sync.remove(key);
+                let before = pages.seen.insert(key.clone(), tab.url.clone());
+                let written = pages.from_sync.remove(key);
+                let navigated_here = before.is_some_and(|url| url != tab.url)
+                    && !written.is_some_and(|urls| urls.contains(&tab.url));
+                let record = format!("{OPEN_TAB}{key}");
+                if was.is_none() && left.page_is_coming(cx, &record, tab) {
+                    continue;
+                }
                 let u = match &was {
                     Some(was) if !navigated_here => was.u.clone(),
                     _ => tab.url.clone(),
@@ -687,7 +688,7 @@ impl OpenTabsAdapter {
                     a: to_minute(tab.last_active_at).max(was.as_ref().map_or(0, |w| w.a)),
                     u,
                 };
-                values.insert(format!("{OPEN_TAB}{key}"), tab_json(&value));
+                values.insert(record, tab_json(&value));
             }
         });
         let outgoing = super::told_pages::hold_told_pages(

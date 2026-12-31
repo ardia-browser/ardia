@@ -17,6 +17,7 @@ mod extraction;
 mod interrupted;
 mod key_lists;
 mod parts;
+mod pending;
 mod settled;
 mod superseded;
 mod turns;
@@ -768,6 +769,7 @@ pub struct ExtractContext<'a> {
     state: &'a ScopeState,
     overrides: Option<&'a super::apply_batches::Overrides>,
     pub single_apply: Option<&'a str>,
+    pending_apply: Option<&'a IndexSet<String>>,
     queued: std::cell::OnceCell<HashSet<String>>,
     pub now: Millis,
 }
@@ -778,6 +780,7 @@ impl<'a> ExtractContext<'a> {
             state,
             overrides: None,
             single_apply: None,
+            pending_apply: None,
             queued: std::cell::OnceCell::new(),
             now,
         }
@@ -1213,6 +1216,7 @@ struct Moment<'a> {
     launch: super::apply_batches::Launch<'a>,
     monotonic: fn() -> f64,
     give_up: Millis,
+    pending_apply: Option<&'a IndexSet<String>>,
 }
 
 fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> Option<Found> {
@@ -1222,6 +1226,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
         launch,
         monotonic,
         give_up: damaged_give_up,
+        pending_apply,
     } = at;
     if adapter.adopt_remote_on_join() && !state.joined {
         return None;
@@ -1257,7 +1262,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
         });
     }
     let first = {
-        let mut cx = ExtractContext::new(state, now);
+        let mut cx = ExtractContext::new(state, now).applying(pending_apply);
         if let Some((applied, key)) = &state.runtime.single_apply
             && *applied == prefix
             && state
@@ -1275,7 +1280,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
         let saves_whole = adapter.saves_whole();
         let mut again = |state: &ScopeState, overrides: &super::apply_batches::Overrides| {
             let cx = ExtractContext::with_overrides(state, now, overrides);
-            adapter.extract(&cx)
+            adapter.extract(&cx.applying(pending_apply))
         };
         super::apply_batches::recover_batches(
             state,
@@ -2003,6 +2008,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         launch: started,
         monotonic,
         give_up,
+        pending_apply: None,
     };
     let session_prefixes: Vec<String> = adapters
         .iter()
@@ -2067,7 +2073,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 clock,
                 device,
                 stamps.get(&i),
-                moment(now()),
+                moment(now()).applying(&keys),
             )
         };
         published += late.len();
@@ -2125,7 +2131,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 clock,
                 device,
                 stamps.get(&i),
-                moment(now()),
+                moment(now()).applying(&keys),
             );
             published += raced.len();
             for key in &raced {

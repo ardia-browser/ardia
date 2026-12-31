@@ -4026,9 +4026,16 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
                                      r'\+          params->options\.create_properties->window_id\) \{\n'
                                      r'\+        return RespondNow\(Error\("[^"]+"\)\);\n')
 
+    def test_the_current_app_window_decides_even_without_a_page(self):
+        details = self.patch[self.patch.index('+++ b/chrome/browser/extensions/chrome_extension_function_details.cc'):]
+        self.assertRegex(details, r'ardia_app_windows::CurrentWindowId\(function_\)\) \{\n'
+                                  r'\+    return ardia_app_windows::AnchorOf\(\*current\);')
+        self.assertIn('+  if (!window_controller && !app_window) {', self.patch)
+        self.assertIn('+  if (!current_browser && !app_window) {', self.patch)
+
     def test_a_new_tab_is_placed_only_in_a_window_of_its_own_profile(self):
         bind = self.patch[self.patch.index('+  std::optional<Placement> BindPlacement('):]
-        self.assertIn('if (!placement_ || placement_->profile != profile) {', bind[:bind.index('\n+  }\n+\n')])
+        self.assertIn('if (placement.profile != profile) {', bind[:bind.index('\n+  }\n+\n')])
         self.assertIn('placement.profile = ProfileKey(window->profile.get());',
                       patch_function(self.patch, '+void PlaceNextTab('))
 

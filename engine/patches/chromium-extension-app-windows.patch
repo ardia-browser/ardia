@@ -95,23 +95,41 @@ diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc b/chrome
  #include "chrome/browser/extensions/browser_extension_window_controller.h"
  #include "chrome/browser/extensions/chrome_extension_function_details.h"
  #include "chrome/browser/extensions/extension_tab_util.h"
-@@ -135,6 +139,15 @@
+@@ -125,16 +129,30 @@
+ 
+   WindowController* window_controller =
+       ChromeExtensionFunctionDetails(this).GetCurrentWindowController();
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++  const std::optional<int> app_window =
++      ardia_app_windows::CurrentWindowId(this);
++#else
++  constexpr std::optional<int> app_window;
++#endif
+-  if (!window_controller) {
++  if (!window_controller && !app_window) {
+     return RespondNow(Error(ExtensionTabUtil::kNoCurrentWindowError));
+   }
+   BrowserWindowInterface* current_browser =
+-      window_controller->GetBrowserWindowInterface();
+-  if (!current_browser) {
++      window_controller ? window_controller->GetBrowserWindowInterface()
++                        : nullptr;
++  if (!current_browser && !app_window) {
+     return RespondNow(
          Error(ExtensionTabUtil::kTabStripDoesNotSupportTabGroupsError));
    }
-
+ 
 +  int window_id = params->query_info.window_id.value_or(
 +      extension_misc::kUnknownWindowId);
 +  if (window_id == extension_misc::kCurrentWindowId) {
-+    window_id = ExtensionTabUtil::GetWindowId(current_browser);
-+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-+    window_id = ardia_app_windows::CurrentWindowId(this).value_or(window_id);
-+#endif
++    window_id = app_window ? *app_window
++                           : ExtensionTabUtil::GetWindowId(current_browser);
 +  }
 +
    ForEachCurrentBrowserWindowInterfaceOrderedByActivation(
        [&](BrowserWindowInterface* browser_window_interface) {
          if (!profile->IsSameOrParent(browser_window_interface->GetProfile())) {
-@@ -150,19 +163,6 @@
+@@ -150,19 +168,6 @@
                   ->IsVisibleToTabsAPIForExtension(
                       extension(), /*allow_dev_tools_windows=*/false)) {
            return true;
@@ -131,7 +149,7 @@ diff --git a/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc b/chrome
          }
 
          if (!ExtensionTabUtil::SupportsTabGroups(browser_window_interface)) {
-@@ -206,9 +206,12 @@
+@@ -206,9 +211,12 @@
              continue;
            }
 
@@ -1209,7 +1227,7 @@ new file mode 100644
 index 0000000..f5e57ee
 --- /dev/null
 +++ b/chrome/browser/extensions/ardia_app_windows.cc
-@@ -0,0 +1,1635 @@
+@@ -0,0 +1,1633 @@
 +#include "chrome/browser/extensions/ardia_app_windows.h"
 +
 +#include <algorithm>
@@ -1629,10 +1647,13 @@ index 0000000..f5e57ee
 +        bound != bound_placements_.end()) {
 +      return bound->second;
 +    }
-+    if (!placement_ || placement_->profile != profile) {
++    if (!placement_) {
 +      return std::nullopt;
 +    }
 +    const Placement placement = *std::exchange(placement_, std::nullopt);
++    if (placement.profile != profile) {
++      return std::nullopt;
++    }
 +    bound_placements_[tab] = placement;
 +    placed_in_[tab] = placement.app_window;
 +    Invalidate();
@@ -2564,11 +2585,6 @@ index 0000000..f5e57ee
 +  return TheRegistry().LastFocused(function);
 +}
 +
-+WindowController* CurrentAnchor(ExtensionFunction* function) {
-+  std::optional<int> id = CurrentWindowId(function);
-+  return id ? AnchorOf(*id) : nullptr;
-+}
-+
 +std::optional<int> LastFocusedWindowId(ExtensionFunction* function) {
 +  if (!Active() || !function || UnhostedWindowFocused(function)) {
 +    return std::nullopt;
@@ -2850,7 +2866,7 @@ new file mode 100644
 index 0000000..1183e6d
 --- /dev/null
 +++ b/chrome/browser/extensions/ardia_app_windows.h
-@@ -0,0 +1,162 @@
+@@ -0,0 +1,161 @@
 +#ifndef CHROME_BROWSER_EXTENSIONS_ARDIA_APP_WINDOWS_H_
 +#define CHROME_BROWSER_EXTENSIONS_ARDIA_APP_WINDOWS_H_
 +
@@ -2963,7 +2979,6 @@ index 0000000..1183e6d
 +bool IsAppWindowId(int window_id);
 +WindowController* AnchorOf(int window_id);
 +std::optional<int> CurrentWindowId(ExtensionFunction* function);
-+WindowController* CurrentAnchor(ExtensionFunction* function);
 +std::optional<int> LastFocusedWindowId(ExtensionFunction* function);
 +std::vector<int> WindowIdsFor(ExtensionFunction* function);
 +bool CanSee(ExtensionFunction* function, int window_id);
@@ -3033,9 +3048,9 @@ index b2ca26f..0e496b4 100644
  WindowController* ChromeExtensionFunctionDetails::GetCurrentWindowController()
      const {
 +#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
-+  if (WindowController* anchor =
-+          ardia_app_windows::CurrentAnchor(function_)) {
-+    return anchor;
++  if (std::optional<int> current =
++          ardia_app_windows::CurrentWindowId(function_)) {
++    return ardia_app_windows::AnchorOf(*current);
 +  }
 +#endif
    // If the delegate has an associated window controller, return it.

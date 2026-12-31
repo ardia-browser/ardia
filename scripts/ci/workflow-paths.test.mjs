@@ -107,12 +107,22 @@ test("CI splits the root and Linux Rust tests over runners without leaving any o
     for (const { "continue-on-error": ignored } of [job, ...job.steps]) assert.equal(ignored, undefined);
   }
 
-  const onPush = step(build, "cargo clippy");
-  const onPull = step(lint, "cargo clippy");
-  assert.equal(onPush.run, onPull.run);
-  assert.equal(onPush.if, "github.event_name == 'push'");
-  assert.equal(lint.if, build.if + " && github.event_name == 'pull_request'");
-  for (const command of ["GPUI_CHECKS_HERE=1 scripts/check.sh fmt", "scripts/ci/core-smoke.sh"]) assert.ok(onPull.run.split("\n").includes(command), command);
+  const linting = step(lint, "cargo clippy");
+  assert.equal(linting.if, undefined);
+  assert.equal(lint.if, build.if, "pull requests and pushes both lint beside the build");
+  assert.equal(lint.needs, "gate");
+  for (const command of ["GPUI_CHECKS_HERE=1 scripts/check.sh fmt", "cargo clippy --locked --workspace --exclude 'gpui*' --no-deps --all-targets -- -D warnings", "scripts/ci/core-smoke.sh"]) {
+    assert.ok(linting.run.split("\n").includes(command), command);
+    assert.equal(step(build, command), undefined, "the test shards wait for the build job, so it never lints");
+  }
+  const cache = (job) => job.steps.find(({ uses }) => uses === "./.github/actions/rust-env").with;
+  assert.equal(cache(lint).cache_prefix, cache(build).cache_prefix + "-lint", "each job saves its own cache");
+  assert.equal(cache(lint).fallback_cache_prefix, cache(build).cache_prefix);
+  for (const job of [build, lint]) {
+    const save = job.steps.at(-1);
+    assert.equal(save.uses, "./.github/actions/rust-cache-save");
+    assert.equal(save.if, "github.event_name == 'push'");
+  }
 });
 
 test("Linux and Windows build versioned release hosts and consume the prepared blocker", () => {
@@ -284,7 +294,7 @@ test("a single workspace lock determines the Cargo cache on each runner", () => 
 });
 
 test("each Windows build saves its own Cargo cache without compressing it twice", () => {
-  const { steps } = workflows["_os-windows"].jobs.build;
+  const { build: { steps }, check } = workflows["_os-windows"].jobs;
   const restore = steps.find((step) => step.uses === "./.github/actions/rust-env");
   assert.ok(restore.with.cache_prefix.endsWith("-${{ matrix.cpu }}"), "x64 and arm64 share a runner type, so one key would keep only the first save");
   const saves = steps.findIndex((step) => step.uses === "./.github/actions/rust-cache-save");
@@ -292,8 +302,7 @@ test("each Windows build saves its own Cargo cache without compressing it twice"
   assert.equal(wrapper.if, steps[saves].if + " && steps.rust.outputs.save == 'true'");
   assert.ok(wrapper.run.includes('echo "$GITHUB_WORKSPACE/.github/actions/rust-cache-save/windows" >> "$GITHUB_PATH"'));
   assert.ok(existsSync(path(".github/actions/rust-cache-save/windows/zstd")));
-  assert.ok(wrapper.run.includes("if [[ -d target/debug/incremental ]]; then python -I scripts/ci/test-runner.py stage-windows-incremental debug; fi"), "a release builds no tests, so it must keep the restored state");
-  const tests = steps.find((step) => step.name === "Native tests");
+  const tests = check.steps.find((step) => step.name === "Native tests");
   assert.equal(tests.env.CARGO_INCREMENTAL, "1");
   assert.ok(tests.run.indexOf("mv target/windows-incremental target/debug/incremental") < tests.run.indexOf("test-runner.py windows"));
   assert.ok(tests.run.includes("mv target/windows-incremental target/debug/incremental"));
@@ -329,9 +338,9 @@ test("desktop CI lints first-party crates without vendored GPUI, Linux runs the 
   const clippyScope = "--locked --workspace --exclude 'gpui*'";
   for (const [name, steps] of [
     ["linux", readYaml("../actions/checks/action.yml").runs.steps],
-    ["linux pull requests", ci.jobs["rust-lint"].steps],
+    ["linux CI", ci.jobs["rust-lint"].steps],
     ["macos", workflows["_os-macos"].jobs.build.steps],
-    ["windows", workflows["_os-windows"].jobs.build.steps],
+    ["windows", workflows["_os-windows"].jobs.check.steps],
   ]) {
     const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);
     assert.ok(commands.includes(`cargo clippy ${clippyScope} --no-deps --all-targets -- -D warnings`), name);
@@ -351,7 +360,7 @@ test("desktop CI lints first-party crates without vendored GPUI, Linux runs the 
     } else if (name === "windows") {
       assert.ok(!commands.some((command) => command.includes("cargo test")), "Linux already runs the portable tests (#20068)");
       const [scope, tests] = ["Select Windows test crates", "Native tests"].map((name) => steps.find((step) => step.name === name));
-      for (const step of [scope, tests]) assert.equal(step.if, "inputs.mode == 'ci' && matrix.cpu == 'x64'");
+      for (const step of [scope, tests]) assert.equal(step.if, undefined);
       assert.equal(scope.run, "python -I scripts/ci/plan.py --full");
       assert.equal(tests.env.CRATES, "${{ steps." + scope.id + ".outputs.windows_test_crates_csv }}");
       assert.equal(tests.env.UNIFY_CRATES, "${{ steps." + scope.id + ".outputs.windows_unify_crates_csv }}");
@@ -359,7 +368,7 @@ test("desktop CI lints first-party crates without vendored GPUI, Linux runs the 
         'python -I scripts/ci/test-runner.py windows "$REPORT" --in-place --harnesses focused --gpui-windows-checks --crates "$CRATES" --unify-crates "$UNIFY_CRATES"',
         'python -I scripts/ci/test-runner.py verify-windows "$REPORT"',
       ]);
-      const app = steps.find((step) => step.name === "Build Windows application");
+      const app = workflows["_os-windows"].jobs.build.steps.find((step) => step.name === "Build Windows application");
       assert.equal(app.if, undefined);
       assert.ok(app.run.includes('cargo build --locked --release -p app-host --target "$TARGET"'));
     }
@@ -401,7 +410,7 @@ test("CLI packaging validates every platform and never publishes a dry run", () 
   assert.equal(cli.on.workflow_dispatch.inputs.dry_run.default, true);
   assert.deepEqual(
     [cli.jobs["build-macos"]["runs-on"], ...cli.jobs.build.strategy.matrix.include.map(({ runner }) => runner)],
-    ci.jobs.cli.strategy.matrix.runner,
+    [...new Set(ci.jobs.cli.strategy.matrix.include.map(({ runner }) => runner))],
   );
   assert.equal(cli.jobs["sign-macos"]["runs-on"], "macos-26");
   assert.equal(cli.jobs["package-macos"]["runs-on"], "macos-26");
@@ -530,8 +539,8 @@ test("release packaging checks out all engine inputs", () => {
 });
 
 test("Windows verifies signatures in CI and checks the release installer hash before all seven shards", () => {
-  const { build, test, signpath } = workflows["_os-windows"].jobs;
-  for (const job of [build, signpath]) assert.ok(job.steps.some((step) => step.run === "scripts/build/windows/verify-authenticode.test.ps1"));
+  const { check, test, signpath } = workflows["_os-windows"].jobs;
+  for (const job of [check, signpath]) assert.ok(job.steps.some((step) => step.run === "scripts/build/windows/verify-authenticode.test.ps1"));
   assert.deepEqual(JSON.parse(test.strategy.matrix.shard.match(/'([^']*?,[^']*)'/)[1]), ["1,6,7", "2", "5", "3,4"]);
   assert.equal(test.env.CHECK_SHARD, "${{ matrix.shard }}");
   const run = test.steps.map((step) => step.run).join("\n");

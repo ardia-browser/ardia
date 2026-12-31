@@ -181,6 +181,14 @@ fn cancelling_the_switcher_gives_a_side_panel_beside_a_separate_page_its_keyboar
         panel_holds_focus(&browser, cx) && !browser.host.page_has_keyboard(),
         "the panel that had the keyboard gets it back, not the page"
     );
+
+    browser.keys(cx, "ctrl-tab");
+    browser.keys(cx, "enter");
+    frames(&browser, cx, 4);
+    assert!(
+        !panel_holds_focus(&browser, cx) && browser.host.page_has_keyboard(),
+        "the page the switcher picked gets the keyboard, not the panel beside it"
+    );
 }
 
 #[gpui::test]

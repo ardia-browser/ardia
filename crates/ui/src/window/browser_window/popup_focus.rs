@@ -14,7 +14,7 @@ pub(super) struct PopupKeys {
     opened: Option<(NativeViewHandle, bool)>,
     keyed: Option<(NativeViewHandle, FocusHandle)>,
     pub(super) panel: super::side_panel_focus::PanelKeys,
-    pub(super) before_switcher: Option<TabId>,
+    pub(super) before_switcher: Option<(TabId, Option<TabId>)>,
 }
 
 impl BrowserWindowView {

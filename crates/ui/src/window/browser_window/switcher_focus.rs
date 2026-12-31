@@ -1,4 +1,5 @@
 use gpui::{Context, Window};
+use state::TabId;
 
 use super::{BrowserWindowView, Msg};
 
@@ -32,7 +33,8 @@ impl BrowserWindowView {
                 || extension_view.is_some()
                 || (self.page_focus.is_some() && self.focus.is_focused(window)))
         {
-            self.popup_keys.before_switcher = extension_view;
+            let shown = self.active_tab().map(|tab| tab.id.clone());
+            self.popup_keys.before_switcher = extension_view.map(|slot| (slot, shown));
             self.switcher_took_page_focus = true;
             window.focus(&self.focus, cx);
         }
@@ -117,12 +119,17 @@ impl BrowserWindowView {
             return;
         }
         if self.focus.is_focused(window) {
-            let view = self.popup_keys.before_switcher.take();
+            let view = self.take_view_before_switcher();
             let returned = window.is_window_active()
                 && view.is_some_and(|slot| self.popup_natives.focus(&slot, window, cx));
             if !returned {
                 self.refocus_page(window, cx);
             }
         }
+    }
+
+    fn take_view_before_switcher(&mut self) -> Option<TabId> {
+        let (slot, shown) = self.popup_keys.before_switcher.take()?;
+        (self.active_tab().map(|tab| tab.id.clone()) == shown).then_some(slot)
     }
 }

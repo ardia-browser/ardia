@@ -16,9 +16,20 @@ const description = "Explore Ardia’s features, watch short demos and find shor
 const jsonLd = [aboutArdiaPage({ home, url, title, description }), breadcrumbs(home, ["Features", url])];
 const platforms: Record<PlatformId, string> = { mac: "macOS", windows: "Windows", linux: "Linux", iphone: "iPhone", android: "Android" };
 const categories = new Map(FEATURE_CATEGORIES.map(({ id, label }) => [id, label]));
+const shortLabels: Record<string, string> = {
+  "spaces-sidebar": "Spaces",
+  "tabs-folders": "Tabs",
+  "command-bar": "Command",
+  "split-peek-little": "Split",
+  "media-video": "Media",
+  "look-feel": "Look",
+  "privacy-speed": "Privacy",
+  "automation-cli": "CLI",
+  "sync-phone": "Sync",
+};
 const filters = [
-  { id: "", label: "Everything", count: FEATURE_STATS.total },
-  ...FEATURE_CATEGORIES.map(({ id, label }) => ({ id, label, count: FEATURE_STATS.byCategory[id] })),
+  { id: "", label: "All", fullLabel: "Everything", count: FEATURE_STATS.total },
+  ...FEATURE_CATEGORIES.map(({ id, label }) => ({ id, label: shortLabels[id] ?? label, fullLabel: label, count: FEATURE_STATS.byCategory[id] })),
 ];
 ---
 
@@ -54,8 +65,8 @@ const filters = [
             </button>
           </div>
           <div class="wall-categories" role="group" aria-label="Category">
-            {filters.map(({ id, label, count }) => (
-              <button type="button" value={id} aria-pressed={id === ""}>{label} <span>{count}</span></button>
+            {filters.map(({ id, label, fullLabel, count }) => (
+              <button type="button" value={id} aria-pressed={id === ""} title={`${fullLabel} (${count})`}>{label}</button>
             ))}
           </div>
         </div>

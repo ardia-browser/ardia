@@ -88,8 +88,9 @@ function filter() {
     return !tile.hidden;
   });
   for (const button of filters) {
+    const count = counts.get(button.value) ?? 0;
     button.setAttribute("aria-pressed", String(button.value === category));
-    button.querySelector("span")!.textContent = String(counts.get(button.value) ?? 0);
+    button.toggleAttribute("data-empty", count === 0);
   }
   gemCount.textContent = String(matchingGems);
   empty.hidden = results.length > 0;

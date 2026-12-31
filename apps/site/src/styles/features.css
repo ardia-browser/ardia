@@ -102,20 +102,22 @@
   top: calc(var(--navbar-height) + 10px);
   z-index: 2;
   margin-bottom: var(--ardia-space-large);
+  padding: 6px;
   border-radius: var(--radius-tray);
-  background: color-mix(in srgb, var(--paper) 82%, white);
+  background: color-mix(in srgb, var(--paper) 86%, white);
   backdrop-filter: blur(18px) saturate(1.2);
   box-shadow: var(--surface-floating);
   color: var(--ink-2);
-  overflow: clip;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
 }
 
 .wall-bar {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 6px 8px 6px 14px;
-  border-bottom: 1px solid var(--rule);
+  padding: 2px 2px 2px 10px;
 }
 
 .wall-search {
@@ -205,22 +207,22 @@
 .wall-gems[aria-pressed="true"] .gem-mark { color: inherit; }
 
 .wall-categories {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
   align-items: center;
-  justify-content: center;
-  gap: 4px 6px;
-  padding: 8px 12px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: calc(var(--radius-tray) - 6px);
+  background: var(--control-wash);
 }
 
 .wall-categories button {
-  flex: none;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 30px;
-  padding: 4px 12px;
-  border-radius: var(--radius-pill);
+  justify-content: center;
+  min-height: 32px;
+  padding: 4px 8px;
+  border-radius: calc(var(--radius-tray) - 9px);
   font-size: 0.84rem;
   font-weight: 540;
   color: var(--ink-2);
@@ -228,14 +230,15 @@
   outline-offset: var(--focus-inset);
 }
 
-.wall-categories button span { opacity: 0.6; }
+.wall-categories button[data-empty] { opacity: 0.4; }
 
 .wall-categories button[aria-pressed="true"] {
-  background: var(--wall-accent);
-  color: var(--paper);
+  background: var(--surface-card);
+  color: var(--ink);
+  font-weight: 620;
+  box-shadow: 0 1px 2px rgb(45 31 24 / 10%), var(--surface-ring);
+  transition: none;
 }
-
-.wall-categories button[aria-pressed="true"] span { opacity: 0.86; }
 
 .wall-grid {
   display: grid;
@@ -425,10 +428,13 @@ html:has(.wall-guide[open]) { overflow: hidden; }
 
 @media (hover: hover) {
   .wall-tile:hover { box-shadow: inset 0 0 0 1.5px var(--wall-accent); }
-  .wall-gems[aria-pressed="false"]:hover,
-  .wall-categories button[aria-pressed="false"]:hover {
+  .wall-gems[aria-pressed="false"]:hover {
     background: var(--control-wash);
     color: var(--ink);
+  }
+  .wall-categories button[aria-pressed="false"]:hover {
+    color: var(--ink);
+    background: color-mix(in srgb, var(--surface-card) 55%, transparent);
   }
 }
 
@@ -436,23 +442,31 @@ html:has(.wall-guide[open]) { overflow: hidden; }
   .wall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-@media (max-width: 640px) {
-  .wall-intro .page-title { font-size: clamp(2.75rem, 12vw, 4.25rem); }
-  .wall-stats { gap: 4px; font-size: var(--t-caption); }
-  .wall-stats span { padding-inline: 7px; }
-  .wall-bar { padding: 6px 8px 6px 12px; gap: 6px; }
-  .search-hint, .bar-rule { display: none; }
-  .wall-gems { padding: 0 10px; font-size: 0.8rem; }
+@media (max-width: 780px) {
   .wall-categories {
+    display: flex;
     flex-wrap: nowrap;
     justify-content: flex-start;
     overflow-x: auto;
     overscroll-behavior-x: contain;
     scrollbar-width: none;
-    padding: 6px 24px 6px 8px;
+    padding: 3px 24px 3px 3px;
     mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
   }
   .wall-categories::-webkit-scrollbar { display: none; }
+  .wall-categories button {
+    flex: none;
+    padding: 4px 12px;
+  }
+}
+
+@media (max-width: 640px) {
+  .wall-intro .page-title { font-size: clamp(2.75rem, 12vw, 4.25rem); }
+  .wall-stats { gap: 4px; font-size: var(--t-caption); }
+  .wall-stats span { padding-inline: 7px; }
+  .wall-bar { padding: 2px 2px 2px 8px; gap: 6px; }
+  .search-hint, .bar-rule { display: none; }
+  .wall-gems { padding: 0 10px; font-size: 0.8rem; }
   .wall-grid { grid-template-columns: minmax(0, 1fr); }
   .wall-guide nav { padding-inline: 4px; }
   .wall-guide nav button { --button-padding: 6px; }

@@ -275,6 +275,14 @@ pub fn sample_frame(
     })
 }
 
+pub fn end_step_run(window: &str) {
+    MOTION_TRACKS.with(|tracks| {
+        if let Some(track) = tracks.borrow_mut().get_mut(window) {
+            track.stepped_at = None;
+        }
+    });
+}
+
 pub fn shift_focus(window: &str, by: f32) {
     MOTION_TRACKS.with(|tracks| {
         if let Some(track) = tracks.borrow_mut().get_mut(window) {

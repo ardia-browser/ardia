@@ -1250,6 +1250,44 @@ fn hovering_a_shoulder_card_does_not_run_the_deck_away_under_a_still_pointer(
 }
 
 #[gpui::test]
+fn hovering_right_after_fast_presses_still_glides_the_deck(cx: &mut TestAppContext) {
+    let (browser, key) = open_deck_by_hand(cx, "deck-hover-run", 9);
+    for _ in 0..2 {
+        deck_trail_after_ctrl_tab(cx, &browser, &key, 2);
+    }
+    let target = crate::sidebar::tab_switcher::peek(&key)
+        .expect("open")
+        .index
+        + 1;
+    let shoulder = card_bounds_of(&browser, cx, &key, target);
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(
+        point(shoulder.right() - px(18.0), shoulder.center().y),
+        None,
+        gpui::Modifiers::control(),
+    );
+    visual.run_until_parked();
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(16));
+    browser.redraw(cx);
+    assert_eq!(
+        crate::sidebar::tab_switcher::peek(&key)
+            .expect("open")
+            .index,
+        target
+    );
+    let drawn = crate::sidebar::tab_switcher::motion::track(&key)
+        .expect("motion track")
+        .focus
+        .value;
+    assert!(
+        target as f64 - drawn > 0.5,
+        "the deck jumped under the pointer to {drawn} of {target}"
+    );
+    crate::sidebar::tab_switcher::cancel(&key);
+    crate::sidebar::motion_clock::run_freely();
+}
+
+#[gpui::test]
 fn pressing_a_receded_deck_card_with_assistive_technology_picks_that_card(cx: &mut TestAppContext) {
     use gpui::accesskit::{Action as A11yAction, Role};
 

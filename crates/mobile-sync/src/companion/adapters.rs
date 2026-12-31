@@ -11,6 +11,7 @@ use std::sync::Arc;
 use sync_merge::scope::ApplyRecords;
 use sync_merge::title_rest::TitleRest;
 use sync_merge::{Adapter, ExtractContext, Extraction, IndexMap, IndexSet, Millis};
+use sync_protocol::NEEDS_PROFILES;
 
 pub use history::{HistoryAdapter, ProfileVisit};
 pub use outbox::{BookmarksAdapter, LoginsAdapter, SendsAdapter};
@@ -157,10 +158,19 @@ impl Adapter for DeviceAdapter {
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
         let mut values = IndexMap::new();
         if !self.retiring {
-            values.insert(
-                self.key.clone(),
-                json!({ "n": self.name, "k": "phone", "f": ["send"], "s": day_of(cx.now) }),
-            );
+            let app = cx.state();
+            let device = self.key.strip_prefix(self.prefix())?;
+            let mut record =
+                json!({ "n": self.name, "k": "phone", "f": ["send"], "s": day_of(cx.now) });
+            if app.seen.keys().any(|id| id != device)
+                && super::view::profile_records(app).next().is_none()
+                && sync_merge::pull_settled(app)
+            {
+                record
+                    .as_object_mut()?
+                    .insert(NEEDS_PROFILES.to_owned(), Value::Bool(true));
+            }
+            values.insert(self.key.clone(), record);
         }
         let key = self.key.clone();
         let old = Arc::clone(&self.old);

@@ -12,3 +12,5 @@ pub mod local_files;
 pub mod logins;
 pub mod spaces;
 pub mod tabs;
+
+pub const NEEDS_PROFILES: &str = "needsProfiles";

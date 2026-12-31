@@ -88,6 +88,9 @@ data class SyncState(
     val lastSyncedAtMs: Long? = null,
 ) {
     val isEnabled: Boolean get() = pairing != null
+
+    internal fun withChainSeen(seen: SyncPairing): SyncState =
+        if (pairing == seen) copy(pairing = seen.copy(chainSeen = true)) else this
 }
 
 data class ReceivedTabNotice(val title: String, val url: String, val device: String, val deviceId: String, val spaceId: String?)
@@ -686,8 +689,9 @@ class AndroidSync(
             stateFlow.update { it.copy(pending = cycle.pending) }
             val pairing = stateFlow.value.pairing
             if (cycle.chainSeen && pairing != null && !pairing.chainSeen) {
-                val updated = pairing.copy(chainSeen = true)
-                if (io { pairingStore.save(updated) }) stateFlow.update { it.copy(pairing = updated) }
+                if (io { pairingStore.markChainSeen(pairing) }) {
+                    stateFlow.update { it.withChainSeen(pairing) }
+                }
             }
             cycle.snapshot?.let { showView(it.view, it.syncedAtMs) }
             when (cycle.status) {
@@ -827,7 +831,10 @@ class AndroidSync(
     }
 
     private fun showView(view: SyncView, syncedAtMs: Long?) {
+        val shown = view.profiles.mapTo(HashSet()) { it.syncId }
+        val lostSpace = stateFlow.value.view?.profiles.orEmpty().any { it.syncId !in shown }
         stateFlow.update { it.copy(view = view, lastSyncedAtMs = syncedAtMs ?: it.lastSyncedAtMs) }
+        if (lostSpace) store.noteIconsUnlisted()
     }
 
     private suspend fun pair(location: SyncLocation, entropy: ByteArray): Boolean {
@@ -851,7 +858,8 @@ class AndroidSync(
             }
             if (!vault.write(deviceId, entropy)) return@io null
             val stopped = SyncStopping.load(directory)
-            val ghosts = SyncPairing.replacedIds(previous, stopped, excluding = deviceId)
+            val known = SyncPairing.replacedIds(previous, stopped, excluding = deviceId)
+            val ghosts = SyncPairing.uniqueIds(known + vault.deviceIds(), excluding = deviceId)
             val pairing = SyncPairing(
                 deviceId = deviceId,
                 deviceName = deviceName,
@@ -873,7 +881,7 @@ class AndroidSync(
                 vault.delete(deviceId)
                 return@io null
             }
-            for (id in stopped?.deviceIds.orEmpty()) if (id != deviceId) vault.delete(id)
+            for (id in stopped?.deviceIds.orEmpty() + ghosts) if (id != deviceId) vault.delete(id)
             SyncStopping.clear(directory)
             previous?.let { leave(it, pairing) }
             pairing

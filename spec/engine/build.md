@@ -480,8 +480,10 @@ missing. `series.py check` doesn't replace it: it runs `apply.sh` itself, so a h
 copy too. Changing or removing a hook means restoring its file from the series (`series.py check --keep <dir>` writes
 the expected files) before `apply.sh` runs again.
 
-On macOS, a regular ArdiaCore window can keep its selected profile and native widget after Chromium closes its
-last tab strip. Opening, moving, restoring or duplicating a tab creates the Browser for that profile when needed.
+On macOS, a regular ArdiaCore window keeps an empty Browser for the profile it shows, so `chrome.windows` lists a window
+with only a New Tab (#20236). The Browser is made shortly after the window shows the profile, and closes when the window
+shows another profile and it has no tabs. Internal windows get none. Opening, moving, restoring or duplicating a tab
+creates the Browser for any other profile when needed.
 Explicit window close and engine shutdown handle windows with no Browser attached.
 
 Mac private windows retain empty Browsers because Chromium destroys a primary OTR profile after its last Browser

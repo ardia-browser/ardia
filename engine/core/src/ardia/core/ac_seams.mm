@@ -99,8 +99,10 @@ bool AllowsHiddenNavigate(const BrowserWindowInterface* browser) {
 
 bool KeepsWindowWithoutTabs(const BrowserWindowInterface* browser) {
   WindowHost* host = WindowHost::ForBrowser(browser);
-  return host && browser->GetProfile()->IsOffTheRecord() && !host->closing() &&
-         !browser_shutdown::IsTryingToQuit();
+  return host &&
+         (browser->GetProfile()->IsOffTheRecord() ||
+          host->ShowsProfile(browser->GetProfile())) &&
+         !host->closing() && !browser_shutdown::IsTryingToQuit();
 }
 
 bool OutlivesItsTabs(const BrowserWindowInterface* browser) {

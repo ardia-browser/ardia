@@ -26,6 +26,7 @@ def after_patch():
 FIXTURE = r"""
 #include <algorithm>
 #include <cassert>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -57,9 +58,21 @@ struct SingleThreadTaskRunner {
     return &runner;
   }
   int posted = 0;
-  void PostTask(int, int) { ++posted; }
+  std::vector<std::function<void()>> tasks;
+  void PostTask(int, std::function<void()>) { ++posted; }
+  void PostNonNestableTask(int, std::function<void()> task) { tasks.push_back(std::move(task)); }
+  void Run() {
+    for (auto& task : std::exchange(tasks, {})) {
+      task();
+    }
+  }
 };
-template <class... Args> int BindOnce(Args...) { return 0; }
+template <class F, class... Args> std::function<void()> BindOnce(F run, Args... args) {
+  if constexpr (std::is_class_v<F>) {
+    return [=] { run(args...); };
+  }
+  return {};
+}
 }
 
 struct Profile {
@@ -151,22 +164,28 @@ struct TabStrip {
 };
 struct BrowserWindowInterface {
   enum class CreationStatus { kOk };
-};
-auto GetBrowserWindowCreationStatusForProfile(const Profile&) {
-  return BrowserWindowInterface::CreationStatus::kOk;
-}
-struct Browser {
+  Profile* profile = nullptr;
+  WindowHost* host = nullptr;
+  bool open = false;
+  Profile* GetProfile() const { return profile; }
+  BrowserWindowInterface* GetWindow() { return this; }
+  void Close() { open = false; }
+  base::WeakPtr<BrowserWindowInterface> GetWeakPtr() { return {this}; }
   TabStrip tabs;
   bool closing = false;
   bool pending_delete = false;
   bool IsDeleteScheduled() const { return pending_delete; }
   TabStrip* GetTabStripModel() { return &tabs; }
 };
+struct Browser : BrowserWindowInterface {};
+auto GetBrowserWindowCreationStatusForProfile(const Profile&) {
+  return BrowserWindowInterface::CreationStatus::kOk;
+}
 struct ACBrowserWindow {
   Browser* value;
   Browser* browser() const { return value; }
 };
-bool IsClosing(Browser* browser) { return browser->closing || browser->IsDeleteScheduled(); }
+bool IsClosing(BrowserWindowInterface* browser) { return browser->closing || browser->IsDeleteScheduled(); }
 
 struct ProfileRef {
   Profile* value;
@@ -198,6 +217,7 @@ struct WindowHost {
   bool closed_immediately = false;
   static inline std::vector<WindowHost*> all;
   static const auto& All() { return all; }
+  static WindowHost* ForBrowser(const BrowserWindowInterface* browser);
   static void CloseBrowserlessWindows();
   static void HoldStartingProfile(Profile* profile);
   static void ReleaseProfileKeepAlives(const Profile* profile);
@@ -205,6 +225,9 @@ struct WindowHost {
   void set_internal(bool internal);
   bool HoldsProfileKeepAlive(const Profile* profile) const;
   void HoldActiveProfile();
+  void HostShownProfileSoon();
+  void CloseSoonIfLeftEmpty(Browser* browser);
+  bool ShowsProfile(const Profile* profile) const;
   Profile* active_profile() const { return active_profile_.get(); }
   base::WeakPtr<WindowHost> GetWeakPtr() { return {this}; }
   bool closing() const { return close_state_ == CloseState::kClosing; }
@@ -216,7 +239,12 @@ struct WindowHost {
     if (auto* existing = ExistingBrowserFor(profile)) {
       return existing;
     }
+    Browser& browser = made[profile];
+    browser.profile = profile;
+    browser.host = this;
+    browser.open = true;
     browsers_.emplace(profile, RawPtr<Browser>{&browser});
+    CloseSoonIfLeftEmpty(&browser);
     return &browser;
   }
   void VideoUpscalingInputsChanged() {}
@@ -228,7 +256,7 @@ struct WindowHost {
   void SetActiveProfile(Profile* profile);
   void BrowserWindowDestroyed(ACBrowserWindow* window);
   TabAdmission AdmitTabsFor(Profile* profile) const;
-  Browser browser;
+  std::map<Profile*, Browser> made;
 };
 
 namespace ardiacore {
@@ -262,7 +290,7 @@ namespace ardia {
 void StartTabHistoryCleaner() {}
 void InstallCliTabInterceptors() {}
 bool serves_shell = false;
-bool StartIpcHost(int) { return serves_shell; }
+bool StartIpcHost(std::function<void()>) { return serves_shell; }
 }
 void QuitEngine() {}
 
@@ -319,8 +347,11 @@ class BrowserLifetime(unittest.TestCase):
         source = FIXTURE + '\n' + '\n'.join([
             section(patch, 'namespace {', 'BrowserManagerService::BrowserManagerService'),
             section(host, 'WindowHost::TabAdmission WindowHost::AdmitTabsFor', 'bool WindowHost::LetsTabsGo'),
+            section(host, 'void WindowHost::CloseSoonIfLeftEmpty', 'BrowserWindow* WindowHost::HostChromeBrowser'),
             section(host, 'void WindowHost::SetActiveProfile', 'void WindowHost::set_internal'),
             section(host, 'void WindowHost::set_internal', 'bool WindowHost::IsActiveBrowser'),
+            'WindowHost* WindowHost::ForBrowser(const BrowserWindowInterface* browser) { return browser->host; }',
+            section((CORE / 'ac_seams.mm').read_text(), 'bool KeepsWindowWithoutTabs', 'bool OutlivesItsTabs'),
             section(closing, 'void WindowHost::BrowserWindowDestroyed', 'void ConfirmQuitWithDownloads'),
             section(closing, 'void WindowHost::CloseBrowserlessWindows', 'int WindowHost::DownloadsCancelledByClose'),
             section(mac, 'void ReleaseOffTheRecordProfile', 'void ApplyAutoPictureInPicture'),
@@ -402,6 +433,38 @@ int main() {
   assert(base::SingleThreadTaskRunner::GetCurrentDefault()->posted == 0);
   assert(destination.notifications == 1);
   assert(destination.AdmitTabsFor(&regular) == WindowHost::TabAdmission::kReady);
+
+  Profile shown{.otr = false}, next{.otr = false}, unlisted{.otr = false};
+  auto* runner = base::SingleThreadTaskRunner::GetCurrentDefault();
+  runner->tasks.clear();
+  WindowHost new_tab, automation;
+  new_tab.SetActiveProfile(&shown);
+  assert(!new_tab.ExistingBrowserFor(&shown));
+  runner->Run();
+  Browser* listed = new_tab.ExistingBrowserFor(&shown);
+  assert(listed && listed->open);
+  runner->Run();
+  assert(listed->open && KeepsWindowWithoutTabs(listed));
+  browser_shutdown::quitting = true;
+  assert(!KeepsWindowWithoutTabs(listed));
+  browser_shutdown::quitting = false;
+  new_tab.SetActiveProfile(&next);
+  assert(!KeepsWindowWithoutTabs(listed));
+  runner->Run();
+  assert(!listed->open);
+  new_tab.SetActiveProfile(nullptr);
+  runner->tasks.clear();
+  automation.set_internal(true);
+  automation.SetActiveProfile(&unlisted);
+  runner->Run();
+  assert(!automation.ExistingBrowserFor(&unlisted));
+  automation.set_internal(false);
+  runner->Run();
+  Browser* revealed = automation.ExistingBrowserFor(&unlisted);
+  assert(revealed && revealed->open);
+  automation.set_internal(true);
+  runner->Run();
+  assert(!revealed->open);
 
   WindowHost::all = {&destination, &webkit_only};
   WindowHost::CloseBrowserlessWindows();

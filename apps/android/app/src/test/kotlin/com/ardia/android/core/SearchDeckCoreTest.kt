@@ -10,6 +10,7 @@ import com.ardia.mobile.CoreConfig
 import com.ardia.mobile.NavigationCommit
 import com.ardia.mobile.OpenRequest
 import com.ardia.mobile.RemoteSuggestions
+import com.ardia.mobile.SavedSearchKind
 import com.ardia.mobile.SearchConfig
 import com.ardia.mobile.SuggestOptions
 import com.ardia.mobile.Suggestion
@@ -51,15 +52,16 @@ class SearchDeckCoreTest {
         val seeded = core()
         val tab = checkNotNull(seeded.tabs().apply(open("https://example.com/"), now).opened)
         seeded.tabs().commitNavigation(NavigationCommit(tab.id, 1u, "https://example.com/docs", "Example Docs", null, Transition.TYPED, canGoBack = false, canGoForward = false, committedMs = now))
+        seeded.tabs().apply(TabAction.Close(tab.id), now)
         seeded.shutdown()
         val core = core()
         val omnibox = core.omnibox()
-        omnibox.configure(SearchConfig(engineId = "google", customEngines = emptyList(), websiteFirst = true, switchToOpenTab = true))
+        omnibox.configure(SearchConfig(websiteFirst = true, switchToOpenTab = true))
         val options = SuggestOptions(8u, now, null, null, false, RemoteSuggestions(emptyList(), emptyList()))
         val cold = omnibox.suggest("exam", options, null)
         val warm = checkNotNull(omnibox.suggestWarm("exam", options))
         assertEquals(cold, warm)
-        assertTrue(warm.items.any { it is Suggestion.Page })
+        assertTrue(warm.items.any { it is Suggestion.Page && it.url == "https://example.com/docs" && it.visited && it.tabId == null })
         core.shutdown()
     }
 
@@ -67,14 +69,14 @@ class SearchDeckCoreTest {
     fun customSiteSearchesSaveScopeAndRefuseClearly() = runBlocking {
         val core = core()
         val omnibox = core.omnibox()
-        omnibox.configure(SearchConfig(engineId = "google", customEngines = emptyList(), websiteFirst = true, switchToOpenTab = true))
-        val saved = siteSearchOutcome { omnibox.saveSiteSearch(null, "Ardia Docs", "ad", "https://docs.example.org/search?q=%s", "") }
+        omnibox.configure(SearchConfig(websiteFirst = true, switchToOpenTab = true))
+        val saved = siteSearchOutcome { omnibox.saveSiteSearch(SavedSearchKind.SITE, null, "Ardia Docs", "ad", "https://docs.example.org/search?q=%s", "") }
         val site = (saved as SiteSearchOutcome.Saved).site
         assertEquals("ad", site.keyword)
-        assertEquals(listOf(site), omnibox.siteSearches())
-        val refused = siteSearchOutcome { omnibox.saveSiteSearch(null, "", "zz", "https://x.example.org/?q=%s", "") }
+        assertEquals(listOf(site), omnibox.siteSearches(SavedSearchKind.SITE))
+        val refused = siteSearchOutcome { omnibox.saveSiteSearch(SavedSearchKind.SITE, null, "", "zz", "https://x.example.org/?q=%s", "") }
         assertTrue((refused as SiteSearchOutcome.Refused).message.isNotBlank())
-        val duplicate = siteSearchOutcome { omnibox.saveSiteSearch(null, "Other", "ad", "https://y.example.org/?q=%s", "") }
+        val duplicate = siteSearchOutcome { omnibox.saveSiteSearch(SavedSearchKind.SITE, null, "Other", "ad", "https://y.example.org/?q=%s", "") }
         assertTrue(duplicate is SiteSearchOutcome.Refused)
 
         val keyword = checkNotNull(SearchScopeRules.keywordBeforeSpace("ad", "ad "))
@@ -85,11 +87,11 @@ class SearchDeckCoreTest {
         assertTrue(url, url.startsWith("https://docs.example.org/search?q=deck"))
         assertNotNull(omnibox.offeredSearchScope("ad", ""))
 
-        val edited = siteSearchOutcome { omnibox.saveSiteSearch(site.id, "Ardia Docs", "adocs", site.url, "") }
+        val edited = siteSearchOutcome { omnibox.saveSiteSearch(SavedSearchKind.SITE, site.id, "Ardia Docs", "adocs", site.url, "") }
         assertTrue(edited is SiteSearchOutcome.Saved)
         assertNull(omnibox.keywordSearchScope("ad"))
-        assertTrue(omnibox.removeSiteSearch(site.id))
-        assertTrue(omnibox.siteSearches().isEmpty())
+        assertTrue(omnibox.removeSiteSearch(SavedSearchKind.SITE, site.id))
+        assertTrue(omnibox.siteSearches(SavedSearchKind.SITE).isEmpty())
     }
 
     @Test

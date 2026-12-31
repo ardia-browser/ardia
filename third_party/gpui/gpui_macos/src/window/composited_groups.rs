@@ -3,9 +3,10 @@ use super::{
     frame_drawable::{Acquisition, FrameRequest},
     layout_writes::{self, Writer},
     liquid_glass::{
-        configure_glass, glass_class, mask_layer, new_glass_view, ns_color, transparent_class,
-        with_disabled_actions,
+        configure_glass, glass_class, mask_layer, new_glass_view, ns_color, set_layer_color,
+        transparent_class, with_disabled_actions,
     },
+    sliding_layer,
 };
 use gpui::{
     Bounds, CompositedGroup, DevicePixels, GlassClip, GlassHole, LiquidGlassRegion,
@@ -125,6 +126,21 @@ impl Prepared {
         })
     }
 
+    fn keep_paint_order(&mut self, groups: &[CompositedGroup]) {
+        let mut inline: Vec<Bounds<ScaledPixels>> = Vec::new();
+        for group in groups.iter().rev() {
+            let shown = group.slide.map_or(group.bounds, |slide| slide.clip);
+            let is_ready = |ready: &PreparedGroup| ready.group.index == group.index;
+            if inline.iter().any(|over| over.intersects(&shown))
+                || group.slide.is_some() && !self.groups.iter().any(is_ready)
+            {
+                inline.push(shown);
+                self.groups.retain(|ready| !is_ready(ready));
+                self.targets.retain(|target| target.index != group.index);
+            }
+        }
+    }
+
     pub(super) fn none() -> Self {
         Self {
             groups: Vec::new(),
@@ -212,6 +228,7 @@ pub(super) struct ContainerClip {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct ContainerHole {
+    pub(super) alpha: f32,
     pub(super) frame: [f64; 4],
     pub(super) clip: [f64; 4],
     pub(super) radii: [f64; 4],
@@ -289,6 +306,7 @@ fn hole_in_container(
         })
     });
     Some(ContainerHole {
+        alpha: hole.alpha,
         frame,
         clip,
         radii,
@@ -357,10 +375,10 @@ fn rounded_rect_cg_path(frame: [f64; 4], radii: [f64; 4]) -> impl std::ops::Dere
     CGPath::new_copy(Some(&path)).expect("cg path copy")
 }
 
-fn build_container_mask_path(
+fn build_container_mask_path<'a>(
     size: [f64; 2],
     rounded_clips: &[ContainerClip],
-    holes: &[ContainerHole],
+    holes: impl IntoIterator<Item = &'a ContainerHole>,
 ) -> impl std::ops::Deref<Target = CGPath> {
     let base = CGMutablePath::new();
     unsafe {
@@ -424,25 +442,77 @@ fn apply_container_mask(
     let Some(backing) = backing else {
         return;
     };
+    update_container_mask(&backing, size, rounded_clips, holes);
+}
+
+fn update_container_mask(
+    backing: &AnyObject,
+    size: [f64; 2],
+    rounded_clips: &[ContainerClip],
+    holes: &[ContainerHole],
+) {
     if rounded_clips.is_empty() && holes.is_empty() {
         unsafe {
-            let _: () = msg_send![&*backing, setMask: ptr::null::<AnyObject>()];
+            let _: () = msg_send![backing, setMask: ptr::null::<AnyObject>()];
         }
         return;
     }
-    let mask = mask_layer(&backing, true);
-    let path = build_container_mask_path(size, rounded_clips, holes);
-    let [width, height] = size;
-    let cg_path: *const CGPath = &*path;
-    unsafe {
-        let _: () = msg_send![
-            &*mask,
-            setFrame: NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height))
-        ];
-        let _: () = msg_send![&*mask, setFillRule: ns_string!("non-zero")];
-        let _: () = msg_send![&*mask, setPath: cg_path];
-        let _: () = msg_send![&*backing, setMask: &*mask];
+    let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(size[0], size[1]));
+    let attach = |parent: &AnyObject, path: &CGPath| {
+        let mask = mask_layer(parent, true);
+        let cg_path: *const CGPath = path;
+        unsafe {
+            let _: () = msg_send![&*mask, setFrame: frame];
+            let _: () = msg_send![&*mask, setFillRule: ns_string!("non-zero")];
+            let _: () = msg_send![&*mask, setPath: cg_path];
+            let _: () = msg_send![parent, setMask: &*mask];
+        }
+        mask
+    };
+    let opaque = holes.iter().filter(|hole| hole.alpha >= 1.);
+    let path = build_container_mask_path(size, rounded_clips, opaque);
+    let mut mask = attach(backing, &path);
+    for hole in holes.iter().filter(|hole| hole.alpha < 1.) {
+        let inverse = build_container_mask_path(size, &[], [hole]);
+        let next = attach(&mask, &inverse);
+        let kept = objc2_app_kit::NSColor::blackColor()
+            .colorWithAlphaComponent(f64::from(1. - hole.alpha));
+        unsafe {
+            set_layer_color(&next, Some(&kept));
+        }
+        mask = next;
     }
+    unsafe {
+        let _: () = msg_send![&*mask, setMask: ptr::null::<AnyObject>()];
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct GlassSlide {
+    pub(super) page: u64,
+    pub(super) glass: u64,
+    pub(super) offset: f32,
+}
+
+impl GlassSlide {
+    pub(super) fn all(groups: &[CompositedGroup], scale_factor: f32) -> Vec<Self> {
+        let slides = groups.iter().filter_map(|group| group.slide);
+        let glass = slides.filter_map(|slide| {
+            Some(Self {
+                page: slide.key,
+                glass: slide.glass?,
+                offset: slide.offset.0 / scale_factor,
+            })
+        });
+        glass.collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct SlidePlacement {
+    pub(super) offset: f32,
+    pub(super) page: [f64; 4],
+    pub(super) glass: Option<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -455,6 +525,7 @@ pub(super) struct ContainerPlacement {
     pub(super) glass: Option<SurfaceGlass>,
     pub(super) glass_frame: Option<[f64; 4]>,
     pub(super) clipped: bool,
+    pub(super) slide: Option<SlidePlacement>,
     pub(super) children: Vec<ChildGlass>,
     pub(super) rounded_clips: Vec<ContainerClip>,
     pub(super) holes: Vec<ContainerHole>,
@@ -480,11 +551,27 @@ impl CompositedLayout {
                 .iter()
                 .map(|prepared| {
                     let [x, y, _, _] = prepared.pixels.frame_in_host(scale_factor, gpui_frame);
-                    let frame = to_host(
-                        prepared
-                            .pixels
-                            .frame_in_gpui_view(scale_factor, gpui_frame[3]),
-                    );
+                    let mut shown = prepared
+                        .pixels
+                        .frame_in_gpui_view(scale_factor, gpui_frame[3]);
+                    let slide = prepared.group.slide.map(|slide| {
+                        let points = |value: ScaledPixels| f64::from(value.0) / scale_factor;
+                        let [_, bottom, width, height] = shown;
+                        shown = [
+                            points(slide.clip.left()),
+                            gpui_frame[3] - points(slide.clip.bottom()),
+                            points(slide.clip.size.width),
+                            points(slide.clip.size.height),
+                        ];
+                        let left = points(slide.page.left()) - shown[0];
+                        let page = [left, bottom - shown[1], width, height];
+                        SlidePlacement {
+                            offset: slide.offset.0 / scale_factor as f32,
+                            page,
+                            glass: slide.glass,
+                        }
+                    });
+                    let frame = to_host(shown);
                     let glass_frame = prepared.group.glass.as_ref().map(|surface| {
                         surface_frame_in_container(surface, prepared.pixels, scale_factor)
                     });
@@ -507,7 +594,8 @@ impl CompositedLayout {
                             style: surface.style,
                         }),
                         glass_frame,
-                        clipped,
+                        clipped: clipped || slide.is_some(),
+                        slide,
                         children: prepared
                             .group
                             .glass_children
@@ -557,6 +645,8 @@ struct CompositedLayer {
     in_use: DrawablesInUse,
     acquisition: Acquisition,
     applied: Option<ContainerPlacement>,
+    motion: Option<gpui::LayerMotion>,
+    slid: bool,
     below: Option<u64>,
     prepared: u64,
 }
@@ -628,6 +718,8 @@ impl CompositedLayer {
             in_use: DrawablesInUse::default(),
             acquisition: Acquisition::default(),
             applied: None,
+            motion: None,
+            slid: false,
             below: None,
             prepared: 0,
         }
@@ -671,7 +763,9 @@ impl CompositedLayer {
         let content_frame = if self.stage.is_some() {
             NSRect::new(NSPoint::new(-gx, -gy), NSSize::new(width, height))
         } else {
-            NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height))
+            let whole = [0., 0., width, height];
+            let [x, y, width, height] = placement.slide.map_or(whole, |slide| slide.page);
+            NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))
         };
         if self.applied.as_ref().map(|applied| applied.clipped) != Some(placement.clipped) {
             unsafe {
@@ -822,6 +916,7 @@ impl CompositedLayer {
         }
         self.below = None;
         self.applied = None;
+        self.motion = None;
     }
 }
 
@@ -844,7 +939,10 @@ impl ShownSurfaces {
             || (!groups.is_empty() && (self.scale != scale || self.frame != frame))
             || self.groups.iter().zip(groups).any(|(shown, next)| {
                 let old = &shown.group;
+                let spans =
+                    |group: &CompositedGroup| group.slide.map(|at| (at.clip, at.page, at.glass));
                 !next.effects.is_empty()
+                    || spans(old) != spans(next)
                     || !old.effects.is_empty()
                     || old.key != next.key
                     || old.bounds != next.bounds
@@ -881,6 +979,43 @@ pub(super) struct CompositedHost {
 impl CompositedHost {
     pub(super) fn set_deadline(&self, deadline: Instant) {
         self.deadline.set(Some(deadline));
+    }
+
+    pub(super) fn moves_layer(&mut self, key: u64, motion: Option<&gpui::LayerMotion>) -> bool {
+        let mut layers = self.layers.iter_mut();
+        let shown = |layer: &&mut CompositedLayer| layer.slid && layer.applied.is_some();
+        let Some(layer) = layers.find(|layer| layer.key == key && shown(layer)) else {
+            return false;
+        };
+        if let Some(motion) = motion
+            && layer.motion.as_ref() != Some(motion)
+        {
+            sliding_layer::drive(&layer.container, motion);
+            layer.motion = Some(motion.clone());
+        }
+        layer.motion.is_some()
+    }
+
+    pub(super) fn keep_motions(&mut self, drawn: &[PreparedGroup]) {
+        for layer in &mut self.layers {
+            let slides = |ready: &PreparedGroup| ready.group.slide.map(|slide| slide.key);
+            if !drawn.iter().any(|ready| slides(ready) == Some(layer.key)) {
+                layer.motion = None;
+            }
+        }
+    }
+
+    pub(super) fn glass_under(&self, key: u64) -> Option<u64> {
+        let layer = self.layers.iter().find(|layer| layer.key == key)?;
+        layer.applied.as_ref()?.slide?.glass
+    }
+
+    pub(super) fn glass_motion(&self, slide: &GlassSlide) -> (u64, gpui::LayerMotion) {
+        let layer = self.layers.iter().find(|layer| layer.key == slide.page);
+        let layer = layer.filter(|layer| layer.slid && layer.applied.is_some());
+        let motion = layer.and_then(|layer| layer.motion.clone());
+        let drawn = gpui::LayerMotion::Idle(slide.offset);
+        (slide.glass, motion.unwrap_or(drawn))
     }
 
     pub(super) fn is_idle(&self) -> bool {
@@ -1111,6 +1246,11 @@ impl CompositedHost {
                 .as_ref()
                 .map_or(gpui_view, |(_, view): &(u64, Retained<NSView>)| &**view);
             layer.place(placement.clone(), host, anchor, reorder);
+            let slid = std::mem::replace(&mut layer.slid, placement.slide.is_some());
+            if layer.motion.is_none() && (slid || layer.slid) {
+                let offset = placement.slide.map_or(0., |slide| slide.offset);
+                sliding_layer::drive(&layer.container, &gpui::LayerMotion::Idle(offset));
+            }
             previous = Some((layer.key, layer.container.clone()));
         }
         self.layers
@@ -1200,6 +1340,7 @@ pub(super) fn prepare(
             });
         prepared.groups.push(group);
     }
+    prepared.keep_paint_order(groups);
     prepared
 }
 
@@ -1207,6 +1348,28 @@ pub(super) fn prepare(
 mod tests {
     use super::*;
     use gpui::{point, size};
+
+    #[test]
+    fn the_glass_of_a_page_without_a_drawable_stays_with_its_inline_paint() {
+        let mut page = test_glass_group();
+        page.glass = None;
+        page.slide = Some(gpui::LayerSlide {
+            key: 9,
+            clip: page.bounds,
+            page: page.bounds,
+            offset: ScaledPixels(-90.),
+            glass: Some(7),
+            layered: true,
+        });
+        let plain = CompositedGroup {
+            slide: None,
+            ..page.clone()
+        };
+        let slides = GlassSlide::all(&[page, plain], 2.);
+        assert_eq!(slides.len(), 1);
+        let motion = CompositedHost::default().glass_motion(&slides[0]);
+        assert_eq!(motion, (7, gpui::LayerMotion::Idle(-45.)));
+    }
 
     #[test]
     fn collecting_the_glass_starts_its_wait_anew() {
@@ -1244,6 +1407,7 @@ mod tests {
             glass_children: Vec::new(),
             rounded_clips: Vec::new(),
             holes: Vec::new(),
+            slide: None,
         }
     }
 
@@ -1362,6 +1526,7 @@ mod tests {
                     glass_children: Vec::new(),
                     rounded_clips: Vec::new(),
                     holes: Vec::new(),
+                    slide: None,
                 },
                 pixels: PixelRect {
                     x: 20,
@@ -1411,6 +1576,7 @@ mod tests {
             glass_children: Vec::new(),
             rounded_clips: Vec::new(),
             holes: Vec::new(),
+            slide: None,
         };
         let mut composited = CompositedHost::default();
         like.setDrawableSize(NSSize::new(800., 600.));
@@ -1447,6 +1613,215 @@ mod tests {
             "a withdrawn container is out of the window, so the stacking must be redone"
         );
         assert_eq!(host.subviews().len(), 1);
+    }
+
+    #[test]
+    fn a_page_without_a_drawable_keeps_the_pages_under_it_inline_too() {
+        let page = |index: usize, left: f32| {
+            let clip = scaled(left, 20., 100., 100.);
+            let mut group = test_glass_group();
+            (group.index, group.key, group.glass) = (index, index as u64, None);
+            group.slide = Some(gpui::LayerSlide {
+                key: group.key,
+                clip,
+                page: clip,
+                offset: ScaledPixels(0.),
+                glass: None,
+                layered: true,
+            });
+            group
+        };
+        let groups = [page(0, 0.), page(1, 50.), page(2, 400.)];
+        let shown = |ready: &[usize]| {
+            let mut prepared = Prepared::none();
+            prepared
+                .groups
+                .extend(ready.iter().map(|index| PreparedGroup {
+                    group: groups[*index].clone(),
+                    pixels: PixelRect {
+                        x: 0,
+                        y: 20,
+                        width: 100,
+                        height: 100,
+                    },
+                }));
+            prepared.keep_paint_order(&groups);
+            let kept = prepared.groups.iter().map(|ready| ready.group.index);
+            kept.collect::<Vec<_>>()
+        };
+        assert_eq!(shown(&[0, 1, 2]), [0, 1, 2]);
+        assert_eq!(shown(&[0, 2]), [2], "the page under a missing one");
+        assert_eq!(shown(&[1, 2]), [1, 2], "the page over a missing one");
+        assert_eq!(shown(&[0, 1]), [0, 1], "a missing page elsewhere");
+    }
+
+    #[test]
+    fn glass_under_a_page_without_a_drawable_waits_for_it() {
+        let glass = test_glass_group();
+        let mut page = test_glass_group();
+        (page.index, page.key, page.glass) = (1, 1, None);
+        page.slide = Some(gpui::LayerSlide {
+            key: 1,
+            clip: scaled(100., 20., 200., 100.),
+            page: scaled(100., 20., 200., 100.),
+            offset: ScaledPixels(0.),
+            glass: None,
+            layered: true,
+        });
+        let window = size(DevicePixels(800), DevicePixels(600));
+        let ready = |group: &CompositedGroup| PreparedGroup {
+            group: group.clone(),
+            pixels: PixelRect::covering(group.bounds, window).unwrap(),
+        };
+        let groups = [glass.clone(), page.clone()];
+        let mut both = Prepared::none();
+        both.groups.extend([ready(&glass), ready(&page)]);
+        both.keep_paint_order(&groups);
+        assert_eq!(both.groups.len(), 2);
+        assert!(!both.missing_visible_glass(&groups, window));
+        let mut without_page = Prepared::none();
+        without_page.groups.push(ready(&glass));
+        without_page.keep_paint_order(&groups);
+        assert!(without_page.groups.is_empty(), "glass would cover the page");
+        assert!(without_page.missing_visible_glass(&groups, window));
+    }
+
+    #[test]
+    fn a_sliding_page_is_clipped_and_takes_motion_only_while_it_is_placed() {
+        let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+            return;
+        };
+        let like = CAMetalLayer::new();
+        like.setDevice(Some(&device));
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(400., 300.));
+        let host: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        let gpui_view: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        host.addSubview(&gpui_view);
+        let window = size(DevicePixels(800), DevicePixels(600));
+        let clip = scaled(20.75, 20.5, 99.5, 99.);
+        let group = CompositedGroup {
+            index: 0,
+            key: 7,
+            bounds: scaled(0., 20., 300., 100.),
+            alpha: 1.,
+            effects: Vec::new(),
+            glass: None,
+            glass_children: Vec::new(),
+            rounded_clips: Vec::new(),
+            holes: Vec::new(),
+            slide: Some(gpui::LayerSlide {
+                key: 7,
+                clip,
+                page: scaled(220., 20., 300., 100.),
+                offset: ScaledPixels(60.),
+                glass: None,
+                layered: true,
+            }),
+        };
+        let mut composited = CompositedHost::default();
+        let groups = composited
+            .layers_for(std::slice::from_ref(&group), &like, 2., window)
+            .into_iter()
+            .map(|layer| layer.group)
+            .collect::<Vec<_>>();
+        let motion = gpui::LayerMotion::Tracking(45.);
+        assert!(
+            !composited.moves_layer(7, Some(&motion)),
+            "nothing is placed yet"
+        );
+        let layout = CompositedLayout::new(
+            &groups,
+            2.,
+            [0., 0., 400., 300.],
+            composited.preparations(),
+            |rect| rect,
+        );
+        assert!(layout.containers[0].clipped);
+        let placed = composited.place(&layout, &host, &gpui_view);
+        let shown = placed[0].view.frame();
+        assert_eq!(shown.origin, NSPoint::new(10.375, 300. - 59.75));
+        assert_eq!(shown.size, NSSize::new(49.75, 49.5), "exactly the clip");
+        let page = placed[0].content.frame();
+        assert_eq!(shown.origin.x + page.origin.x, 110.);
+        assert_eq!(shown.origin.y + page.origin.y, 300. - 60.);
+        assert_eq!(page.size, NSSize::new(150., 50.), "every page pixel");
+        drop(placed);
+        assert!(!composited.moves_layer(7, None));
+        assert!(composited.moves_layer(7, Some(&motion)));
+        assert!(composited.moves_layer(7, None));
+        composited.keep_motions(&groups);
+        assert!(composited.moves_layer(7, None));
+        composited.keep_motions(&[]);
+        assert!(
+            !composited.moves_layer(7, None),
+            "a page drawn inline redraws before its layer is withdrawn"
+        );
+        assert!(composited.moves_layer(7, Some(&motion)));
+        let before = CompositedLayout {
+            planned_after: 0,
+            ..CompositedLayout::default()
+        };
+        composited.retire_unplaced(&before);
+        assert!(
+            !composited.moves_layer(7, None),
+            "a withdrawn page redraws again"
+        );
+    }
+
+    #[test]
+    fn a_container_reused_without_a_slide_sheds_its_offset() {
+        let Some(device) = objc2_metal::MTLCreateSystemDefaultDevice() else {
+            return;
+        };
+        let like = CAMetalLayer::new();
+        like.setDevice(Some(&device));
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(400., 300.));
+        let host: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        let gpui_view: Retained<NSView> =
+            unsafe { msg_send![msg_send![class!(NSView), alloc], initWithFrame: frame] };
+        host.addSubview(&gpui_view);
+        let window = size(DevicePixels(800), DevicePixels(600));
+        let mut group = test_glass_group();
+        group.glass = None;
+        let plain = group.clone();
+        group.slide = Some(gpui::LayerSlide {
+            key: group.key,
+            clip: group.bounds,
+            page: group.bounds,
+            offset: ScaledPixels(60.),
+            glass: None,
+            layered: true,
+        });
+        let mut composited = CompositedHost::default();
+        composited.layers_for(std::slice::from_ref(&group), &like, 2., window);
+        let place = |composited: &mut CompositedHost, group: &CompositedGroup| {
+            let groups = [PreparedGroup {
+                group: group.clone(),
+                pixels: PixelRect::covering(group.bounds, window).unwrap(),
+            }];
+            let view = [0., 0., 400., 300.];
+            let layout =
+                CompositedLayout::new(&groups, 2., view, composited.preparations(), |rect| rect);
+            composited.keep_motions(&groups);
+            let placed = composited.place(&layout, &host, &gpui_view);
+            let path = objc2_foundation::ns_string!("sublayerTransform.translation.x");
+            unsafe {
+                let layer: Retained<AnyObject> = msg_send![placed[0].view, layer];
+                let offset: Retained<AnyObject> = msg_send![&*layer, valueForKeyPath: path];
+                let offset: f64 = msg_send![&*offset, doubleValue];
+                offset
+            }
+        };
+        assert_eq!(place(&mut composited, &group), 30.);
+        let motion = gpui::LayerMotion::Tracking(45.);
+        assert!(composited.moves_layer(9, Some(&motion)));
+        assert_eq!(place(&mut composited, &group), 45.);
+        assert_eq!(place(&mut composited, &plain), 0.);
+        assert!(!composited.moves_layer(9, Some(&motion)));
+        assert_eq!(place(&mut composited, &plain), 0.);
     }
 
     #[test]
@@ -1490,6 +1865,7 @@ mod tests {
             }],
             rounded_clips: Vec::new(),
             holes: Vec::new(),
+            slide: None,
         };
         let mut composited = CompositedHost::default();
         let groups = composited
@@ -1755,6 +2131,7 @@ mod tests {
             glass_children: Vec::new(),
             rounded_clips: Vec::new(),
             holes: Vec::new(),
+            slide: None,
         };
         let mut composited = CompositedHost::default();
         let groups = composited
@@ -1805,6 +2182,7 @@ mod tests {
         host.addSubview(&gpui_view);
         let mut group = test_glass_group();
         group.holes.push(GlassHole {
+            alpha: 1.,
             bounds: scaled(20., 20., 100., 100.),
             clip: scaled(20., 20., 100., 100.),
             corner_radii: gpui::Corners::all(ScaledPixels(16.)),
@@ -1850,6 +2228,62 @@ mod tests {
     }
 
     #[test]
+    fn fading_glass_occluders_multiply_only_inside_their_clips_and_clear_on_reuse() {
+        use objc2_core_graphics::{
+            CGBitmapContextCreate, CGBitmapContextGetData, CGColorSpace, CGImageAlphaInfo,
+            kCGColorSpaceSRGB,
+        };
+
+        let layer: Retained<AnyObject> = unsafe { msg_send![class!(CALayer), layer] };
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(100., 100.));
+        unsafe {
+            let _: () = msg_send![&*layer, setFrame: frame];
+            set_layer_color(&layer, Some(&objc2_app_kit::NSColor::blackColor()));
+        }
+        let space = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB })).unwrap();
+        let sample = |holes: &[ContainerHole]| {
+            update_container_mask(&layer, [100., 100.], &[], holes);
+            let context = unsafe {
+                CGBitmapContextCreate(
+                    ptr::null_mut(),
+                    100,
+                    100,
+                    8,
+                    400,
+                    Some(&space),
+                    CGImageAlphaInfo::PremultipliedLast.0,
+                )
+            }
+            .unwrap();
+            unsafe {
+                let _: () = msg_send![&*layer, renderInContext: &*context];
+            }
+            let pixels = CGBitmapContextGetData(Some(&context)).cast::<u8>();
+            [5, 20, 40, 70, 90].map(|x| unsafe { *pixels.add(400 * 50 + 4 * x + 3) })
+        };
+        let hole = |alpha, left, width| ContainerHole {
+            alpha,
+            frame: [0., 0., 100., 100.],
+            clip: [left, 0., width, 100.],
+            radii: [0.; 4],
+            triangle: None,
+        };
+        let opaque = hole(1., 0., 10.);
+        for alpha in [0.01, 0.5, 0.99, 1., 0.5, 0.01] {
+            let samples = sample(&[opaque, hole(alpha, 0., 60.), hole(0.25, 30., 50.)]);
+            let kept = 1. - alpha;
+            for (value, expected) in samples.into_iter().zip([0., kept, kept * 0.75, 0.75, 1.]) {
+                assert!(
+                    (f32::from(value) - expected * 255.).abs() <= 2.,
+                    "{alpha}: {samples:?}"
+                );
+            }
+        }
+        assert_eq!(sample(&[opaque]), [0, 255, 255, 255, 255]);
+        assert_eq!(sample(&[]), [255; 5]);
+    }
+
+    #[test]
     fn mask_subtracts_overlapping_duplicate_clipped_triangle_holes_and_keeps_rounded_clip() {
         let contains = |path: &CGPath, x: f64, y: f64| unsafe {
             CGPath::contains_point(Some(path), ptr::null(), NSPoint::new(x, y), false)
@@ -1859,18 +2293,21 @@ mod tests {
             &[],
             &[
                 ContainerHole {
+                    alpha: 1.,
                     frame: [0., 0., 60., 60.],
                     clip: [0., 0., 60., 60.],
                     radii: [0.; 4],
                     triangle: None,
                 },
                 ContainerHole {
+                    alpha: 1.,
                     frame: [30., 30., 60., 60.],
                     clip: [30., 30., 60., 60.],
                     radii: [0.; 4],
                     triangle: None,
                 },
                 ContainerHole {
+                    alpha: 1.,
                     frame: [30., 30., 60., 60.],
                     clip: [30., 30., 60., 60.],
                     radii: [0.; 4],
@@ -1898,6 +2335,7 @@ mod tests {
             [100., 100.],
             &[],
             &[ContainerHole {
+                alpha: 1.,
                 frame: [0., 0., 100., 100.],
                 clip: [1., 0., 99., 100.],
                 radii: [40., 40., 40., 40.],
@@ -1911,6 +2349,7 @@ mod tests {
             [100., 100.],
             &[],
             &[ContainerHole {
+                alpha: 1.,
                 frame: [0., 0., 100., 100.],
                 clip: [0., 0., 100., 100.],
                 radii: [0.; 4],

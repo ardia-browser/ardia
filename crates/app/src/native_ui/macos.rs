@@ -454,7 +454,7 @@ fn fitted_at_pointer(menu: &NSMenu, mtm: MainThreadMarker) -> NSPoint {
     let Some(visible) = gpui_macos::visible_frame_at(pointer, mtm) else {
         return pointer;
     };
-    let size = menu.size();
+    let size = size_without_alternates(menu);
     let (x, y) = crate::native_ui::fitted_menu_corner(
         (pointer.x, pointer.y),
         (size.width, size.height),
@@ -466,6 +466,18 @@ fn fitted_at_pointer(menu: &NSMenu, mtm: MainThreadMarker) -> NSPoint {
         },
     );
     NSPoint::new(x, y)
+}
+
+fn size_without_alternates(menu: &NSMenu) -> NSSize {
+    let alternates: Vec<_> = menu
+        .itemArray()
+        .iter()
+        .filter(|item| item.isAlternate() && !item.isHidden())
+        .collect();
+    alternates.iter().for_each(|item| item.setHidden(true));
+    let size = menu.size();
+    alternates.iter().for_each(|item| item.setHidden(false));
+    size
 }
 
 pub fn file_icon_png(path: &str, points: f64) -> Option<Vec<u8>> {

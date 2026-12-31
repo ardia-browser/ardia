@@ -34,8 +34,14 @@ pub struct ScreenRoom {
 }
 
 pub fn fitted_menu_corner(pointer: (f64, f64), menu: (f64, f64), room: ScreenRoom) -> (f64, f64) {
-    let left = pointer.0.min((room.right - menu.0).max(room.left));
     let top = pointer.1.max((room.bottom + menu.1).min(room.top));
+    let widest = (room.right - menu.0).max(room.left);
+    let beside = [pointer.0 + 1., pointer.0 - menu.0 - 1.]
+        .into_iter()
+        .find(|left| (room.left..=widest).contains(left));
+    let left = beside
+        .filter(|_| top > pointer.1)
+        .unwrap_or(pointer.0.min(widest));
     (left, top)
 }
 
@@ -124,11 +130,11 @@ mod tests {
     fn a_menu_opened_near_the_bottom_of_the_screen_moves_up_until_it_fits() {
         assert_eq!(
             fitted_menu_corner((120., 300.), (220., 470.), ROOM),
-            (120., 550.)
+            (121., 550.)
         );
         assert_eq!(
             fitted_menu_corner((120., 81.), (220., 470.), ROOM),
-            (120., 550.)
+            (121., 550.)
         );
     }
 
@@ -157,6 +163,19 @@ mod tests {
     }
 
     #[test]
+    fn a_menu_that_moves_up_stays_beside_the_pointer_so_a_release_picks_no_row() {
+        for x in [0., 120., 1219., 1220., 1221., 1439.] {
+            let (left, top) = fitted_menu_corner((x, 100.), (220., 470.), ROOM);
+            assert!(
+                left > x || left + 220. < x,
+                "{x} is over the menu at {left}"
+            );
+            assert!(left >= ROOM.left && left + 220. <= ROOM.right);
+            assert_eq!(top, 550.);
+        }
+    }
+
+    #[test]
     fn a_menu_taller_or_wider_than_the_screen_keeps_its_top_left_on_screen() {
         assert_eq!(
             fitted_menu_corner((1400., 300.), (2000., 1200.), ROOM),
@@ -174,7 +193,7 @@ mod tests {
         };
         assert_eq!(
             fitted_menu_corner((-100., -1000.), (220., 470.), room),
-            (-220., -610.)
+            (-321., -610.)
         );
     }
 }

@@ -184,6 +184,17 @@ import WebKit
     #expect(seen.count > 100)
   }
 
+  @Test func `a bundle that is not a complete archive with files is refused`() throws {
+    let archive = try #require(
+      Data(base64Encoded: "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAYS5wa3Bhc3NoaVBLAQIUABQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABhLnBrcGFzc1BLBQYAAAAAAQABADYAAAAoAAAAAAA="))
+    #expect(WalletPass.isArchive(archive))
+    #expect(!WalletPass.isArchive(archive.dropLast(22)))
+    #expect(!WalletPass.isArchive(archive.prefix(40)))
+    #expect(!WalletPass.isArchive(archive.suffix(22)))
+    #expect(!WalletPass.isArchive(Data("<!doctype html><title>Sign in</title>".utf8)))
+    #expect(!WalletPass.isArchive(Data()))
+  }
+
   @Test func `only complete regular files up to 32 MiB are read`() throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: "ardia-pass-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

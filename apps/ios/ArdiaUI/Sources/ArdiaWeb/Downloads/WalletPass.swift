@@ -22,6 +22,11 @@ nonisolated enum WalletPass {
     return data
   }
 
+  static func isArchive(_ data: Data) -> Bool {
+    guard let end = data.range(of: Data([0x50, 0x4B, 0x05, 0x06]), options: .backwards) else { return false }
+    return data[..<end.lowerBound].range(of: Data([0x50, 0x4B, 0x01, 0x02]), options: .backwards) != nil
+  }
+
   #if os(iOS)
   enum Contents {
     case single(PKPass)
@@ -41,7 +46,7 @@ nonisolated enum WalletPass {
     guard let data = read(file), !Task.isCancelled else { return nil }
     switch kind {
     case .single: return try? .single(PKPass(data: data))
-    case .bundle: return .bundle(data)
+    case .bundle: return isArchive(data) ? .bundle(data) : nil
     }
   }
   #endif

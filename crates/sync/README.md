@@ -260,8 +260,9 @@ When two computers visit the same address before either syncs, one can have both
 only one of them. Sending the combined list later must leave a subsequent deletion in place (#18476). When a computer
 accepts a record, it remembers the visits it has at that moment. As long as the list holds nothing newer, sync puts it one
 clock tick after that record. A visit made afterwards isn't in what it remembered, so the list gets the usual fresh stamp
-and wins over the deletion, whatever either clock says. After a restart nothing is remembered, and the list also gets a
-fresh stamp: a deleted page can then come back, but no visit is lost.
+and wins over a deletion with an earlier one. If the deleting computer's clock is ahead, its deletion can still carry the later
+stamp and win over a visit it never saw. After a restart nothing is remembered, and the list also gets a fresh stamp, so a
+deleted page can come back.
 A record stamped at the time of its last visit can be a first upload at a new address. Its other visits may still be unknown to
 the computer that deleted the page, so they keep the usual fresh stamp too.
 This also works after more than 15 days offline. The age limit on moved addresses protects deletion records from early

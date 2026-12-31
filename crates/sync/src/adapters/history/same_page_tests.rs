@@ -279,7 +279,7 @@ fn only_a_new_visit_beats_a_deletion_while_a_merge_is_pending() {
 }
 
 #[test]
-fn a_visit_made_after_a_record_was_accepted_beats_a_deletion_whatever_the_clocks_say() {
+fn a_visit_made_after_a_record_was_accepted_beats_an_earlier_stamped_deletion() {
     for from_peer in [true, false] {
         for revisit in [true, false] {
             let transport = MemoryTransport::default();

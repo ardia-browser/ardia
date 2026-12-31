@@ -256,7 +256,7 @@ void DesktopTabObserver::SetSampledTheme(
   NoteNavigation();
 }
 
-void DesktopTabObserver::CloseAfterUnloadHandlers(bool window_closing) {
+void DesktopTabObserver::CloseAfterUnloadHandlers(bool already_asked) {
   if (close_step_ == CloseStep::kOpen) {
     close_step_ = CloseStep::kAwaitingBeforeUnload;
   }
@@ -265,7 +265,7 @@ void DesktopTabObserver::CloseAfterUnloadHandlers(bool window_closing) {
       base::BindOnce(&DesktopTabObserver::EnforceCloseDeadline,
                      weak_factory_.GetWeakPtr(), false),
       base::Seconds(2));
-  if (window_closing) {
+  if (already_asked) {
     StartUnload();
     return;
   }
@@ -274,6 +274,42 @@ void DesktopTabObserver::CloseAfterUnloadHandlers(bool window_closing) {
 
 bool DesktopTabObserver::closing_after_unload() const {
   return close_step_ != CloseStep::kOpen;
+}
+
+bool DesktopTabObserver::AsksBeforeLeaving() const {
+  return asking_before_leaving() ||
+         (!closing_after_unload() && web_contents()->NeedToFireBeforeUnload());
+}
+
+void DesktopTabObserver::AskBeforeLeaving(
+    base::OnceCallback<void(bool leave)> answer) {
+  if (asking_before_leaving() || !AsksBeforeLeaving()) {
+    std::move(answer).Run(!asking_before_leaving());
+    return;
+  }
+  only_asked_ = false;
+  leave_answer_ = std::move(answer);
+  web_contents()->DispatchBeforeUnload(false);
+}
+
+bool DesktopTabObserver::TakeOnlyAsked() {
+  return std::exchange(only_asked_, false) && !closing_after_unload();
+}
+
+void DesktopTabObserver::AnswerLeaveAsk(bool leave) {
+  if (!asking_before_leaving()) {
+    return;
+  }
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<DesktopTabObserver> tab, int document,
+             base::OnceCallback<void(bool leave)> answer, bool leave) {
+            std::move(answer).Run(
+                leave && (!tab || tab->document_count() == document));
+          },
+          weak_factory_.GetWeakPtr(), document_count_,
+          std::move(leave_answer_), leave));
 }
 
 void DesktopTabObserver::Send(std::string_view name, base::DictValue data) {
@@ -756,6 +792,8 @@ void DesktopTabObserver::DidFinishNavigation(content::NavigationHandle* handle) 
     }
   }
   if (handle->HasCommitted() && !handle->IsSameDocument()) {
+    only_asked_ = false;
+    AnswerLeaveAsk(false);
     if (!handle->IsErrorPage()) {
       document_count_ = document_count_ == std::numeric_limits<int>::max()
                             ? 1
@@ -889,6 +927,7 @@ void DesktopTabObserver::OnWebContentsFocused(content::RenderWidgetHost*) {
 
 void DesktopTabObserver::PrimaryMainFrameRenderProcessGone(
     base::TerminationStatus status) {
+  AnswerLeaveAsk(true);
   if (status == base::TERMINATION_STATUS_NORMAL_TERMINATION ||
       status == base::TERMINATION_STATUS_STILL_RUNNING) {
     return;
@@ -925,6 +964,7 @@ void DesktopTabObserver::DidToggleFullscreenModeForTab(bool entered_fullscreen,
 }
 
 void DesktopTabObserver::WebContentsDestroyed() {
+  AnswerLeaveAsk(true);
   SetDevToolsOpen(false);
   volume_timer_.Stop();
   media_session_receiver_.reset();
@@ -953,6 +993,10 @@ void DesktopTabObserver::WebContentsDestroyed() {
 }
 
 void DesktopTabObserver::BeforeUnloadFired(bool proceed) {
+  if (asking_before_leaving()) {
+    only_asked_ = proceed;
+    AnswerLeaveAsk(proceed);
+  }
   if (close_step_ == CloseStep::kOpen) {
     return;
   }

@@ -1292,7 +1292,8 @@ base::DictValue Host::CloseTab(const base::DictValue& args) {
               host->Hide(browser, found->second);
             }
           },
-          base::Unretained(this), key));
+          base::Unretained(this), key),
+      args.FindInt("agreedDocument"));
 }
 
 void Host::DeleteClosedTab(content::WebContents* contents) {

@@ -2795,7 +2795,8 @@ class LinuxAppHost : public BrowserCollectionObserver,
                 host->HidePage(browser, found->second, false);
               }
             },
-            base::Unretained(this), key));
+            base::Unretained(this), key),
+        args.FindInt("agreedDocument"));
   }
 
   base::DictValue DiscardOffer(const base::DictValue& args) {

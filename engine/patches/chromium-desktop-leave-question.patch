@@ -1,0 +1,43 @@
+Linux and Windows ask a page whether it may close without closing it, as ACWebContentsDelegate does on the Mac. The page
+being asked shows its question in Chromium's own dialog, its answer goes to the app instead of starting the unload, and
+the page can't close itself while the question is open. The hooks are null until a host installs them.
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -872,8 +872,15 @@
+   browser_ui_controller_->UpdateWindowForLoadingStateChanged(
+       source, should_show_loading_ui);
+ }
++
++bool (*g_ardia_leave_question_comes)(content::WebContents* contents) = nullptr;
++bool (*g_ardia_leave_only_asked)(content::WebContents* contents) = nullptr;
++bool (*g_ardia_leave_holds_close)(content::WebContents* contents) = nullptr;
+ 
+ void BrowserWebContentsDelegate::CloseContents(content::WebContents* source) {
++  if (g_ardia_leave_holds_close && g_ardia_leave_holds_close(source)) {
++    return;
++  }
+   unload_controller_->CloseContents(source);
+ }
+ 
+@@ -982,6 +989,10 @@
+     content::WebContents* web_contents,
+     bool proceed,
+     bool* proceed_to_fire_unload) {
++  if (g_ardia_leave_only_asked && g_ardia_leave_only_asked(web_contents)) {
++    *proceed_to_fire_unload = false;
++    return;
++  }
+   unload_controller_->BeforeUnloadFired(web_contents, proceed,
+                                         proceed_to_fire_unload);
+ }
+@@ -1239,6 +1250,10 @@
+ content::JavaScriptDialogManager*
+ BrowserWebContentsDelegate::GetJavaScriptDialogManager(
+     content::WebContents* source) {
++  if (source == g_ardia_window_close_dialog && g_ardia_leave_question_comes &&
++      g_ardia_leave_question_comes(source)) {
++    return javascript_dialogs::TabModalDialogManager::FromWebContents(source);
++  }
+   auto* active =
+       javascript_dialogs::AppModalDialogQueue::GetInstance()->active_dialog();
+   const bool showing_leave_dialog =

@@ -5434,6 +5434,7 @@ mod tests {
                     Some(error) => json!({ "error": error }),
                     None => json!({ "ok": true }),
                 },
+                "tab.op" if args["op"] == "asksBeforeLeaving" => json!(false),
                 "tab.op" if args["op"] == "nativeView" => json!({
                     "handle": (self.0.next_view.fetch_add(1, Ordering::Relaxed) + 4096).to_string()
                 }),

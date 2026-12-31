@@ -505,10 +505,18 @@ content::WebContents* DesktopHostCore::OpenNewTab(
   return contents;
 }
 
+bool DesktopHostCore::ClosesWithItsWindow(content::WebContents* contents) {
+  Browser* browser = BrowserOf(contents);
+  return browser_shutdown::IsTryingToQuit() ||
+         (browser &&
+          UnloadController::From(browser)->is_attempting_to_close_browser());
+}
+
 base::DictValue DesktopHostCore::CloseTab(
     const std::string& key,
     bool allow_before_unload,
-    base::OnceCallback<void(Browser*)> hide_if_shown) {
+    base::OnceCallback<void(Browser*)> hide_if_shown,
+    std::optional<int> agreed_document) {
   content::WebContents* contents = FindTab(key);
   if (!contents) {
     return OkDict();
@@ -539,8 +547,8 @@ base::DictValue DesktopHostCore::CloseTab(
     if (observer && !browser_shutdown::HasShutdownStarted() &&
         contents->NeedToFireBeforeUnloadOrUnloadEvents()) {
       observer->CloseAfterUnloadHandlers(
-          browser_shutdown::IsTryingToQuit() ||
-          UnloadController::From(browser)->is_attempting_to_close_browser());
+          agreed_document == observer->document_count() ||
+          ClosesWithItsWindow(contents));
       return OkDict();
     }
   } else if (!browser || index == TabStripModel::kNoTab) {

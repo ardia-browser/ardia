@@ -2414,6 +2414,36 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         Ok(())
     }
 
+    fn close_tab(&self, tab: EngineTabId, agreed_document: Option<i32>) -> EngineResult<()> {
+        let (key, native) = {
+            let mut guard = self.shared.state.lock();
+            let state = &mut *guard;
+            let entry = state
+                .tabs
+                .get_mut(&tab)
+                .ok_or(EngineError::UnknownTab(tab))?;
+            if let Phase::Opening { show, .. } = entry.phase {
+                entry.phase = Phase::Opening { close: true, show };
+                return Ok(());
+            }
+            let key = entry.key.clone();
+            let native = entry
+                .window
+                .and_then(|w| state.windows.get(&w))
+                .map_or(0, |w| w.native);
+            (key, native)
+        };
+        let mut args = json!({ "key": key });
+        if let Some(document) = agreed_document {
+            args["agreedDocument"] = json!(document);
+        }
+        self.fire("tab.close", args, native)?;
+        let mut events = Vec::new();
+        self.shared.state.lock().forget_tab(tab, &mut events);
+        self.shared.publish(events);
+        Ok(())
+    }
+
     fn require_host(&self, what: &'static str) -> EngineResult<()> {
         if self.transport.has_host_calls() {
             Ok(())
@@ -3181,8 +3211,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.answer_tab_prompt(tab, &command, Some(shown))
     }
 
-    fn close_agreed(&self, tab: EngineTabId, _: i32) -> EngineResult<()> {
-        self.close_now(tab)
+    fn close_agreed(&self, tab: EngineTabId, document: i32) -> EngineResult<()> {
+        self.on_owner()?;
+        self.require_host("drive tabs")?;
+        self.close_tab(tab, Some(document))
     }
 
     fn tab_command(&self, tab: EngineTabId, command: TabCommand) -> EngineResult<()> {
@@ -3190,31 +3222,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.on_owner()?;
         self.require_host("drive tabs")?;
         match command {
-            TabCommand::Close | TabCommand::CloseNow => {
-                let (key, native) = {
-                    let mut guard = self.shared.state.lock();
-                    let state = &mut *guard;
-                    let entry = state
-                        .tabs
-                        .get_mut(&tab)
-                        .ok_or(EngineError::UnknownTab(tab))?;
-                    if let Phase::Opening { show, .. } = entry.phase {
-                        entry.phase = Phase::Opening { close: true, show };
-                        return Ok(());
-                    }
-                    let key = entry.key.clone();
-                    let native = entry
-                        .window
-                        .and_then(|w| state.windows.get(&w))
-                        .map_or(0, |w| w.native);
-                    (key, native)
-                };
-                self.fire("tab.close", json!({ "key": key }), native)?;
-                let mut events = Vec::new();
-                self.shared.state.lock().forget_tab(tab, &mut events);
-                self.shared.publish(events);
-                Ok(())
-            }
+            TabCommand::Close | TabCommand::CloseNow => self.close_tab(tab, None),
             TabCommand::NoteShown { shown } => {
                 if !shown {
                     let (key, native, request) = {
@@ -3460,6 +3468,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
             }),
         );
         reply
+    }
+
+    fn asks_before_leaving(&self, tab: EngineTabId) -> EngineResult<bool> {
+        self.asks_before_leaving_op(tab)
     }
 
     fn ask_before_leaving(&self, tab: EngineTabId) -> Reply<bool> {

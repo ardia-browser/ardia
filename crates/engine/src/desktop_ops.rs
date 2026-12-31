@@ -709,6 +709,17 @@ impl<T: DesktopTransport> DesktopEngine<T> {
         }
     }
 
+    pub(super) fn asks_before_leaving_op(&self, tab: EngineTabId) -> EngineResult<bool> {
+        if self.shared.state.lock().tab(tab)?.phase != Phase::Live {
+            return Ok(false);
+        }
+        match self.now("tab.op", self.tab_target(tab, op("asksBeforeLeaving"))) {
+            Err(EngineError::Unsupported(_)) => Ok(false),
+            Err(EngineError::Service { message, .. }) if message == "no such tab" => Ok(false),
+            answer => typed("asksBeforeLeaving", answer?),
+        }
+    }
+
     pub(super) fn ask_before_leaving_op(&self, tab: EngineTabId) -> Reply<bool> {
         self.later(
             "tab.op",
@@ -1477,6 +1488,58 @@ mod tests {
         );
         s.engine.uncover_page(s.tab, u64::MAX, false).unwrap();
         assert_eq!(last(&s.host).1["cover"], json!("18446744073709551615"));
+    }
+
+    #[test]
+    fn a_page_says_whether_it_asks_and_a_page_the_host_lost_can_still_close() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let s = setup_backend(backend, true);
+            for (payload, asks) in [
+                (json!(true), true),
+                (json!(false), false),
+                (json!({ "error": "unsupported" }), false),
+                (json!({ "error": "no such tab" }), false),
+            ] {
+                answer(&s.host, "tab.op asksBeforeLeaving", payload.clone());
+                assert_eq!(s.engine.asks_before_leaving(s.tab), Ok(asks), "{payload}");
+            }
+            answer(&s.host, "tab.op asksBeforeLeaving", json!({ "ok": true }));
+            assert!(s.engine.asks_before_leaving(s.tab).is_err());
+            let v1 = setup_backend(backend, false);
+            assert_eq!(v1.engine.asks_before_leaving(v1.tab), Ok(false));
+            s.engine
+                .shared
+                .state
+                .lock()
+                .tabs
+                .get_mut(&s.tab)
+                .unwrap()
+                .phase = Phase::Opening {
+                close: false,
+                show: false,
+            };
+            assert_eq!(s.engine.asks_before_leaving(s.tab), Ok(false));
+        }
+    }
+
+    #[test]
+    fn an_agreed_close_names_the_document_that_agreed() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let agreed = setup_backend(backend, true);
+            let key = key_of(&agreed);
+            agreed.engine.close_agreed(agreed.tab, 7).unwrap();
+            let (verb, args, window) = last(&agreed.host);
+            assert_eq!((verb.as_str(), window), ("tab.close", WINDOW));
+            assert_eq!(args, json!({ "key": key, "agreedDocument": 7 }));
+            assert_eq!(
+                agreed.engine.close_agreed(agreed.tab, 7),
+                Err(EngineError::UnknownTab(agreed.tab))
+            );
+            let forced = setup_backend(backend, true);
+            let key = key_of(&forced);
+            forced.engine.close_now(forced.tab).unwrap();
+            assert_eq!(last(&forced.host).1, json!({ "key": key }));
+        }
     }
 
     #[test]

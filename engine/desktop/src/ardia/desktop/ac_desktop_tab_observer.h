@@ -141,8 +141,12 @@ class DesktopTabObserver : public content::WebContentsObserver,
   bool OnlyShowedOpeningBlank() const;
   void SetSampledTheme(std::optional<DesktopTabThemeSample> sample,
                        content::WeakDocumentPtr document);
-  void CloseAfterUnloadHandlers(bool window_closing);
+  void CloseAfterUnloadHandlers(bool already_asked);
   bool closing_after_unload() const;
+  bool AsksBeforeLeaving() const;
+  void AskBeforeLeaving(base::OnceCallback<void(bool leave)> answer);
+  bool asking_before_leaving() const { return !leave_answer_.is_null(); }
+  bool TakeOnlyAsked();
   void NoteNavigation();
   void NoteLoadingChange();
   void NoteHistoryChange();
@@ -260,6 +264,7 @@ class DesktopTabObserver : public content::WebContentsObserver,
   void StopWatchingKeys();
   void StartUnload();
   void EnforceCloseDeadline(bool unload_given);
+  void AnswerLeaveAsk(bool leave);
 
   enum class CloseStep { kOpen, kAwaitingBeforeUnload, kUnloading };
 
@@ -279,6 +284,8 @@ class DesktopTabObserver : public content::WebContentsObserver,
   int64_t opening_navigation_id_ = 0;
   int opening_entry_id_ = 0;
   CloseStep close_step_ = CloseStep::kOpen;
+  base::OnceCallback<void(bool leave)> leave_answer_;
+  bool only_asked_ = false;
   std::optional<DesktopTabThemeSample> sampled_theme_;
   content::WeakDocumentPtr sampled_theme_document_;
   std::vector<raw_ptr<content::RenderWidgetHost>> watched_widgets_;

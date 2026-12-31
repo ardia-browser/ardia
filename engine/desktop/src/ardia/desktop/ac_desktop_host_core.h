@@ -115,6 +115,7 @@ class DesktopHostCore {
   ~DesktopHostCore();
 
   static Browser* BrowserOf(content::WebContents* contents);
+  static bool ClosesWithItsWindow(content::WebContents* contents);
   static std::optional<int> ParseOfferId(std::string_view adopt);
 
   content::WebContents* FindTab(const std::string& key) const;
@@ -167,7 +168,8 @@ class DesktopHostCore {
   base::DictValue CloseTab(
       const std::string& key,
       bool allow_before_unload,
-      base::OnceCallback<void(Browser*)> hide_if_shown);
+      base::OnceCallback<void(Browser*)> hide_if_shown,
+      std::optional<int> agreed_document = std::nullopt);
   void DeleteClosedTab(content::WebContents* contents);
 
   void CloseBrowsersOfProfile(

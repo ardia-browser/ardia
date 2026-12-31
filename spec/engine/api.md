@@ -454,7 +454,7 @@ Status: **Win** exists in the shipping Windows engine (`host.cc` `Host::Call`, `
 |---|---|---|---|---|---|
 | `tab.create` | `{key, url?, profile?, container?, background?}` or `{key, adopt}`; `container` is the container id within `profile` (null for the profile's default storage; a request without the field never checks the page's partition); window = parent | `{tab}`, the Chromium tab id as an int32 | `open_tab`, `adopt_tab`, `adopt_offer` | `window_call {op:"openTab", container?}` / `{op:"adoptTab"}` | Win, Linux and Mac, container tabs included |
 | `tab.show` | `{key, visible, x?, y?, width?, height?, unit?, radius?, holes?}`; frame in the window's DIPs unless `unit:"px"`; `radius` rounds the page's corners; `holes` is a list of `[x, y, width, height, radius?]` in the same units, cut out of the page so app content over it shows through | `{ok: true}`; on Windows an `{error}` when the page window couldn't take the cut (the engine frees every region it built and asks the window to drop its region; the answer is `{error}` whether or not the window accepts that, and the app retries) | `show_tab`, `NoteShown`, `ActivateTab`, `PlaceTab` | the tab's view is placed by the app on the Mac | Win |
-| `tab.close` | `{key}` | `{ok}` | `Close`, `CloseNow`, `WindowCommand::Close` | `tab_call {op:"close"}` | Win |
+| `tab.close` | `{key, agreedDocument?}` (`agreedDocument` is the `documentCount` that answered `askBeforeLeaving` with leave; that document is not asked again) | `{ok}` | `Close`, `CloseNow`, `WindowCommand::Close` | `tab_call {op:"close"}` | Win |
 | `window.hidden` | `{}` | `{window}`, a decimal string in `[2^62, 2^63)` | `create_window` on Linux: a host-side hidden parent that `tab.create` accepts on X11 and Wayland and that is never mapped; `window.op {op:"setInternal"}` and `window.op {op:"setAutomation"}` answer `{ok}` for it and `window.op {op:"close"}` force-closes the pages it still owns and releases it | an engine window the app never shows | Linux |
 | `tab.discard` | `{adopt}` | `{ok}` | `refuse_offer`, a failed adopt | refusing a `windowCreatedByEngine` tab | Win |
 | `tab.offerHeard` | `{adopt}` | `{ok}` | marks an offer as seen so the engine doesn't fall back | none | Win |
@@ -554,7 +554,8 @@ answers `{"ok": true}` on desktop; the Mac answers `null` for most of them.
 | `executeExtensionAction` | `tab.op` | `extensionId` | outcome string | `execute_extension_action` |
 | `actionStates` | `tab.op` | `ids` | a map from extension id to `ExtensionActionState`, as the Mac bridge answers | `extension_action_states` |
 | `sidePanelUrl` | `tab.op` | `extensionId` | URL or null | `side_panel_url` |
-| `askBeforeLeaving` | `tab.op` | none | `{leave}` | `ask_before_leaving` |
+| `asksBeforeLeaving` | `tab.op` | none | bool: the page has a `beforeunload` handler or an open question | `asks_before_leaving` |
+| `askBeforeLeaving` | `tab.op` | none | `{leave}`, once the page or the person answered; the page stays open either way | `ask_before_leaving` |
 | `endSilentPage` | `tab.op` | `document` from the original question | `{ok}` acknowledges the request only | `TabCommand::EndSilentPage` |
 | `enterPip` | `tab.op` | `clickTime` | `PipEntry` | `enter_pip` |
 | `coverPage` / `uncoverPage` | `tab.op` | `keepShape` / `cover, fade` (`cover` a decimal string) | `{covered, cover}` with `cover` a decimal string / `{ok}` | `cover_page`, `uncover_page` |
@@ -567,7 +568,8 @@ The macOS host requires an unanswered question, no visible prompt and exclusive 
 UI sequence. If Chromium declines renderer shutdown, a deferred native close of that same silent
 document waits two more seconds for a reply, then starts the bounded per-tab unload. Showing a
 question, answering it or changing documents disarms the fallback. A task list cannot prove ownership. A worker can have no tab ID, and an OS PID can be reused.
-Linux and Windows return unsupported until they can track the pending question (#6739). No caller may
+Linux and Windows return unsupported until they check who shares the renderer (#6739); the close that follows ends such a
+page within four seconds. No caller may
 fall back to terminating a process by PID or treat the command as a Leave answer.
 
 Deleting a profile's data is one service on every OS, `engineCall("ac_profile_data_delete", "", {"folder"})` with the

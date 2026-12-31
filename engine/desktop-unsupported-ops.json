@@ -137,11 +137,6 @@
       "issue": 13519,
       "reason": "The service lives in the Mac's own layer (engine/core), so tabs.input falls back to DevTools"
     },
-    "tab.askBeforeLeaving": {
-      "status": "tracked",
-      "issue": 6739,
-      "reason": "beforeunload confirmation op is not wired in DispatchDesktopTabOp"
-    },
     "tab.autofillPrompt": {
       "status": "tracked",
       "issue": 13139,
@@ -174,7 +169,7 @@
     "tab.endSilentPage": {
       "status": "tracked",
       "issue": 6739,
-      "reason": "The host cannot verify a pending askBeforeLeaving question until it supports that operation"
+      "reason": "The host does not yet check that a silent page is alone in its renderer before ending it"
     },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",
@@ -460,11 +455,6 @@
       "issue": 13143,
       "reason": "Left out of the Windows build, and the app doesn't open links in installed apps on Windows yet"
     },
-    "tab.askBeforeLeaving": {
-      "status": "tracked",
-      "issue": 6739,
-      "reason": "beforeunload confirmation op is not wired in DispatchDesktopTabOp"
-    },
     "tab.autofillPrompt": {
       "status": "tracked",
       "issue": 13139,
@@ -497,7 +487,7 @@
     "tab.endSilentPage": {
       "status": "tracked",
       "issue": 6739,
-      "reason": "The host cannot verify a pending askBeforeLeaving question until it supports that operation"
+      "reason": "The host does not yet check that a silent page is alone in its renderer before ending it"
     },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",

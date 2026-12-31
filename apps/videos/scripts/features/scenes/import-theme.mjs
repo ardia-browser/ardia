@@ -26,7 +26,7 @@ export default {
   durationMin: 4,
   durationMax: 7,
   poster: 3.9,
-  clipAlt: "Preview and import opens in the Kitchen profile, then Import from Arc applies the Indigo Space’s blue gradient.",
+  clipAlt: "Preview and import opens in the Kitchen profile, then importing applies the Indigo Space’s blue gradient.",
   async setup({ call, sleep }) {
     const { opened } = await call("open_url", { url: "ardia://settings/profiles" });
     assert.equal(opened, true);

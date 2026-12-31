@@ -25,7 +25,7 @@ export default {
   durationMin: 4,
   durationMax: 7,
   poster: 2.7,
-  clipAlt: "The Arc importer lists Studio and Research together and brings over the pinned tabs from both Spaces.",
+  clipAlt: "The Space importer lists Studio and Research together and brings over the pinned tabs from both Spaces.",
   setup: openImport,
   async act({ call, move, click, sleep }) {
     const pins = async () => (await call("windows")).flatMap(w => w.tabs).filter(tab => tab.pinned);

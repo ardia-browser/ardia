@@ -107,6 +107,8 @@ function featureClipsProxy() {
         try {
           const headers = req.headers.range ? { range: String(req.headers.range) } : undefined;
           const upstream = await fetch(`${releaseBase}${file}`, { headers });
+          const contentRange = upstream.headers.get("content-range");
+          if (contentRange) res.setHeader("content-range", contentRange);
           if (!upstream.ok && upstream.status !== 206) {
             res.statusCode = upstream.status;
             res.end();
@@ -115,10 +117,8 @@ function featureClipsProxy() {
           res.statusCode = upstream.status;
           res.setHeader("Content-Type", ext === "mp4" ? "video/mp4" : "image/webp");
           res.setHeader("Accept-Ranges", "bytes");
-          for (const key of ["content-length", "content-range"]) {
-            const val = upstream.headers.get(key);
-            if (val) res.setHeader(key, val);
-          }
+          const contentLength = upstream.headers.get("content-length");
+          if (contentLength) res.setHeader("content-length", contentLength);
           res.setHeader("Cache-Control", "public, max-age=86400");
           res.end(Buffer.from(await upstream.arrayBuffer()));
         } catch (err) {

@@ -15,6 +15,11 @@ const title = "Features · Ardia";
 const description = "Explore Ardia’s features, watch short demos and find shortcuts and step-by-step guides for desktop and phone.";
 const jsonLd = [aboutArdiaPage({ home, url, title, description }), breadcrumbs(home, ["Features", url])];
 const platforms: Record<PlatformId, string> = { mac: "macOS", windows: "Windows", linux: "Linux", iphone: "iPhone", android: "Android" };
+const pcLabel = (list: readonly PlatformId[]) => {
+  const win = list.includes("windows");
+  const lin = list.includes("linux");
+  return win && lin ? "Windows/Linux" : win ? "Windows" : "Linux";
+};
 const categories = new Map(FEATURE_CATEGORIES.map(({ id, label }) => [id, label]));
 const shortLabels: Record<string, string> = {
   "spaces-sidebar": "Spaces",
@@ -127,7 +132,7 @@ const filters = [
                       <div class="guide-shortcut">
                         {label && <strong>{label}</strong>}
                         {mac.length > 0 && <span class="wall-keys">Mac {mac.map(key => <kbd>{key}</kbd>)}</span>}
-                        {pc && <span class="wall-keys">Windows/Linux {pc.map(key => <kbd>{key}</kbd>)}</span>}
+                        {pc && <span class="wall-keys">{pcLabel(item.platforms)} {pc.map(key => <kbd>{key}</kbd>)}</span>}
                       </div>
                     ))}
                   </>

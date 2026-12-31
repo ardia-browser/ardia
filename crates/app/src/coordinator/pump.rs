@@ -77,6 +77,18 @@ fn event_needs_reconcile(event: &engine::EngineEvent) -> bool {
     }
 }
 
+#[cfg(test)]
+#[test]
+fn an_app_badge_never_asks_for_a_browser_refresh() {
+    let badge = engine::ServiceEvent {
+        topic: "webApp.badge".into(),
+        profile: None,
+        off_the_record: false,
+        payload: serde_json::json!({"window": 1, "count": 2}),
+    };
+    assert!(!event_needs_reconcile(&engine::EngineEvent::Service(badge)));
+}
+
 fn noop_poll(task: &mut LocalTask) -> Poll<()> {
     let waker = futures::task::noop_waker();
     let mut context = Context::from_waker(&waker);

@@ -259,15 +259,28 @@ fn a_dock_that_starts_again_is_sent_the_counts_once_more() {
         dock.request_name(DOCK).await.unwrap();
         launcher.clone().follow_dock(starts, |_| false).await;
         assert_eq!(launcher.0.lock().pending(), [(MAIL.to_owned(), 7)]);
+        want(&launcher, 0);
+        assert_eq!(
+            launcher.0.lock().pending(),
+            [(MAIL.to_owned(), 0)],
+            "the new dock may have read the old count"
+        );
+        publish().await;
+        assert_eq!(updates.next().await, 0);
+        assert!(launcher.0.lock().sent.is_empty());
+        want(&launcher, 7);
         publish().await;
         assert_eq!(updates.next().await, 7);
         let before = launcher.0.lock().dock_starts;
         launcher.0.lock().dock_starts += 1;
-        launcher.0.lock().sent.clear();
-        launcher.0.lock().note_sent(MAIL.into(), 7, before);
-        assert!(
-            !launcher.0.lock().pending().is_empty(),
-            "a count sent before the restart doesn't count as shown"
-        );
+        for (sent, wanted) in [(7, 7), (0, 0)] {
+            launcher.0.lock().note_sent(MAIL.into(), sent, before);
+            want(&launcher, wanted);
+            assert_eq!(
+                launcher.0.lock().pending(),
+                [(MAIL.to_owned(), wanted)],
+                "a count sent before the restart doesn't count as shown"
+            );
+        }
     });
 }

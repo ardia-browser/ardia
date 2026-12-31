@@ -15,6 +15,7 @@ use crate::coordinator::AppCoordinator;
 const SEND_GAP: Duration = Duration::from_millis(250);
 const BUS_TIMEOUT: Duration = Duration::from_secs(3);
 const RETRIES: u32 = 6;
+const UNKNOWN: i64 = -1;
 const DOCK: &str = "com.canonical.Unity";
 
 #[derive(Default, Clone)]
@@ -93,9 +94,8 @@ impl Badges {
 
     fn note_sent(&mut self, desktop: String, count: i64, dock_starts: u64) {
         if dock_starts != self.dock_starts {
-            return;
-        }
-        if count == 0 {
+            self.sent.insert(desktop, UNKNOWN);
+        } else if count == 0 {
             self.sent.remove(&desktop);
         } else {
             self.sent.insert(desktop, count);
@@ -226,7 +226,7 @@ impl Launcher {
             {
                 let mut badges = self.0.lock();
                 badges.dock_starts += 1;
-                badges.sent.clear();
+                badges.sent.values_mut().for_each(|sent| *sent = UNKNOWN);
             }
             if !resend(&self) {
                 return;

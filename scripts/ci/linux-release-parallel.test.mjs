@@ -65,15 +65,15 @@ test("package checks don't start when the release assets are wrong", bash, (t) =
 for (const name of Object.keys(CHECKS))
   test(`a failed ${name} check fails the release and shows its log, and the others still finish`, bash, (t) => {
     const { status, stdout, read } = verifyRelease(t, { [name]: "echo last words >&2\nexit 7" });
-    assert.equal(status, 1);
+    assert.equal(status, 7);
     assert.match(stdout, new RegExp(`::group::${name} \\(exit 7\\)\n${name} says hello\nlast words\n${name} ended after \\d+s with exit 7\n::endgroup::\n::error::The ${name} check failed with exit 7`));
     assert.equal(stdout.match(/::error::/g).length, 1);
     for (const other of Object.keys(CHECKS)) assert.notEqual(read(`${other}.ran`), null, other);
   });
 
-test("every failed package check is reported, not only the first", bash, (t) => {
+test("every failed package check is reported, and the step exits with the first one's code", bash, (t) => {
   const { status, stdout } = verifyRelease(t, { deb: "exit 4", appimage: "kill -9 $$" });
-  assert.equal(status, 1);
+  assert.equal(status, 4);
   assert.match(stdout, /::error::The deb check failed with exit 4/);
   assert.match(stdout, /::error::The appimage check failed with exit 137/);
 });

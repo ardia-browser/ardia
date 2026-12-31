@@ -12,7 +12,7 @@
   "features": {
     "adaptive-dark-mode": {
       "title": "Adaptive Dark Mode (Night Shade)",
-      "core": "ardia-browsing-core",
+      "core": "browsing",
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
@@ -21,7 +21,7 @@
     },
     "agent-tab-fork": {
       "title": "Agent background tab fork (tabs.clone)",
-      "core": "ardia-state",
+      "core": "state",
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
@@ -30,19 +30,16 @@
     },
     "air-traffic-control": {
       "title": "Air Traffic Control link routing",
-      "core": "ardia-browsing-core",
+      "core": "browsing",
       "macos": "shared",
-      "windows": "tracked:#13148",
+      "windows": "shared",
       "linux": "tracked:#13148",
       "iphone": "shared",
-      "android": "shared",
-      "needs": [
-        "stub:ardia-app.link_sources#current_sender"
-      ]
+      "android": "shared"
     },
     "auto-archive-tabs": {
       "title": "Auto-archive inactive tabs",
-      "core": "ardia-browsing-core",
+      "core": "browsing",
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
@@ -51,7 +48,7 @@
     },
     "bookmarks": {
       "title": "Bookmarks",
-      "core": "ardia-mobile-store",
+      "core": "mobile-store",
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
@@ -60,7 +57,7 @@
     },
     "cloud-sync": {
       "title": "Encrypted E2E sync (Spaces, Tabs, History, Bookmarks, Logins)",
-      "core": "ardia-sync-merge, ardia-sync-protocol",
+      "core": "sync-merge, sync-protocol",
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
@@ -69,7 +66,7 @@
     },
     "content-blocking": {
       "title": "Ad, tracker, and cookie banner blocking",
-      "core": "ardia-content-rules",
+      "core": "content-rules",
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
@@ -78,7 +75,7 @@
     },
     "custom-site-searches": {
       "title": "Custom site searches & bangs",
-      "core": "ardia-omnibox",
+      "core": "omnibox",
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
@@ -87,7 +84,7 @@
     },
     "downloads": {
       "title": "Downloads manager",
-      "core": "ardia-mobile-store",
+      "core": "mobile-store",
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
@@ -96,7 +93,7 @@
     },
     "duplicate-tabs": {
       "title": "Duplicate tab detection",
-      "core": "ardia-browsing-core",
+      "core": "browsing",
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
@@ -105,7 +102,7 @@
     },
     "element-zap": {
       "title": "Hide Distracting Items (Element Zap)",
-      "core": "ardia-mobile-store",
+      "core": "mobile-store",
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
@@ -123,7 +120,7 @@
     },
     "history": {
       "title": "Browsing history",
-      "core": "ardia-browsing-core, ardia-mobile-store",
+      "core": "browsing, mobile-store",
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
@@ -132,7 +129,7 @@
     },
     "incognito": {
       "title": "Incognito / Private browsing",
-      "core": "ardia-mobile-store",
+      "core": "mobile-store",
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
@@ -159,7 +156,7 @@
     },
     "omnibox": {
       "title": "Omnibox URL safety, ranking, and inline completion",
-      "core": "ardia-omnibox",
+      "core": "omnibox",
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
@@ -177,7 +174,7 @@
     },
     "password-autofill": {
       "title": "Synced password vault and autofill",
-      "core": "ardia-sync-merge, ardia-crypto",
+      "core": "sync-merge, crypto",
       "macos": "shared",
       "windows": "tracked:#13139",
       "linux": "tracked:#13139",
@@ -191,14 +188,14 @@
       "title": "Automatic Picture in Picture on tab switch",
       "core": "platform-native",
       "macos": "implemented",
-      "windows": "tracked:#8567",
+      "windows": "implemented",
       "linux": "tracked:#8567",
       "iphone": "implemented",
       "android": "tracked:#13902"
     },
     "plugin-host-contract": {
       "title": "Platform-agnostic plugin host capabilities and command contract",
-      "core": "ardia-browsing-core",
+      "core": "browsing",
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
@@ -216,12 +213,21 @@
     },
     "reading-list": {
       "title": "Reading List",
-      "core": "ardia-mobile-store",
+      "core": "mobile-store",
       "macos": "tracked:#11987",
       "windows": "tracked:#11987",
       "linux": "tracked:#11987",
       "iphone": "shared",
       "android": "shared"
+    },
+    "secure-dns": {
+      "title": "Secure DNS for Chromium tabs",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-devtools-and-engine",
+      "android": "desktop-only:desktop-devtools-and-engine"
     },
     "sidebar-library": {
       "title": "Library page past the first Space",
@@ -243,7 +249,7 @@
     },
     "spaces": {
       "title": "Spaces / Profiles",
-      "core": "ardia-sync-merge, ardia-mobile-store",
+      "core": "sync-merge, mobile-store",
       "macos": "shared",
       "windows": "tracked:#13142",
       "linux": "tracked:#13142",
@@ -255,7 +261,7 @@
     },
     "tab-groups-and-tidy": {
       "title": "Tab groups and Tidy Tabs",
-      "core": "ardia-mobile-store",
+      "core": "mobile-store",
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
@@ -264,7 +270,7 @@
     },
     "themes": {
       "title": "Space and custom themes",
-      "core": "ardia-theme, ardia-browsing-core",
+      "core": "theme, browsing",
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
@@ -340,7 +346,7 @@
       "android": "implemented",
       "mobileBasis": "alternate-app-icon-tint",
       "needs": [
-        "stub:ardia-app.app_icon_choice#icon_theme"
+        "stub:app.app_icon_choice#icon_theme"
       ]
     },
     "appLinksFirst": {
@@ -374,7 +380,7 @@
     },
     "autoPictureInPicture": {
       "macos": "implemented",
-      "windows": "tracked:#8567",
+      "windows": "implemented",
       "linux": "tracked:#8567",
       "iphone": "implemented",
       "android": "tracked:#13902",
@@ -550,15 +556,16 @@
       "macos": "shared",
       "windows": "shared",
       "linux": "shared",
-      "iphone": "tracked:#11986",
-      "android": "tracked:#11986"
+      "iphone": "shared",
+      "android": "tracked:#11986",
+      "mobileKey": "search.customSearchEngines"
     },
     "customSearchUrl": {
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
-      "iphone": "tracked:#11986",
-      "android": "tracked:#11986"
+      "iphone": "desktop-only:desktop-older-single-search-address",
+      "android": "desktop-only:desktop-older-single-search-address"
     },
     "customSiteSearches": {
       "macos": "shared",
@@ -596,7 +603,7 @@
       "iphone": "desktop-only:desktop-windowing",
       "android": "desktop-only:desktop-windowing",
       "needs": [
-        "stub:ardia-app.page_window_drag#install"
+        "stub:app.page_window_drag#install"
       ]
     },
     "elementOutlines": {
@@ -613,7 +620,7 @@
       "iphone": "desktop-only:desktop-dual-engine",
       "android": "desktop-only:desktop-dual-engine",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
       ]
     },
     "engineSwitchAsksAboutUnsavedWork": {
@@ -623,7 +630,7 @@
       "iphone": "desktop-only:desktop-dual-engine",
       "android": "desktop-only:desktop-dual-engine",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
       ]
     },
     "engineSwitchCarriesSiteData": {
@@ -633,7 +640,7 @@
       "iphone": "desktop-only:desktop-dual-engine",
       "android": "desktop-only:desktop-dual-engine",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
       ]
     },
     "engineSwitchKeepsPage": {
@@ -643,7 +650,7 @@
       "iphone": "desktop-only:desktop-dual-engine",
       "android": "desktop-only:desktop-dual-engine",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
       ]
     },
     "extendWebsiteColor": {
@@ -836,7 +843,7 @@
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux",
       "needs": [
-        "stub:ardia-app.mouse_gestures#install"
+        "stub:app.mouse_gestures#install"
       ]
     },
     "mouseShortcuts": {
@@ -909,7 +916,7 @@
       "iphone": "desktop-only:desktop-dual-engine",
       "android": "desktop-only:desktop-dual-engine",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
       ]
     },
     "omniboxProviders": {
@@ -927,7 +934,7 @@
       "android": "implemented",
       "mobileKey": "browsing.appLinks",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_APP_SHIMS"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_APP_SHIMS"
       ]
     },
     "openLinksInLittleArdia": {
@@ -951,7 +958,7 @@
       "iphone": "desktop-only:desktop-dual-engine",
       "android": "desktop-only:desktop-dual-engine",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
       ]
     },
     "pageFrame": {
@@ -1082,13 +1089,10 @@
     },
     "popupsOpenAsTabs": {
       "macos": "implemented",
-      "windows": "tracked:#7167",
+      "windows": "implemented",
       "linux": "tracked:#7167",
       "iphone": "tracked:#11987",
-      "android": "tracked:#11987",
-      "needs": [
-        "op:tab.openPopupWindow"
-      ]
+      "android": "tracked:#11987"
     },
     "pressMotion": {
       "macos": "implemented",
@@ -1104,7 +1108,7 @@
       "iphone": "desktop-only:desktop-dual-engine",
       "android": "desktop-only:desktop-dual-engine",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
       ]
     },
     "readerFont": {
@@ -1136,6 +1140,13 @@
       "linux": "implemented",
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
+    },
+    "roundedCorners": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
     },
     "searchEngine": {
       "macos": "shared",
@@ -1359,7 +1370,7 @@
       "android": "implemented",
       "mobileBasis": "built-in-bar-tab-swipe",
       "needs": [
-        "stub:ardia-app.page_swipe#system_swipe_enabled"
+        "stub:app.page_swipe#system_swipe_enabled"
       ]
     },
     "switchToExistingTab": {
@@ -1399,7 +1410,7 @@
       "android": "tracked:#11987",
       "mobileBasis": "built-in-iphone-haptics",
       "needs": [
-        "stub:ardia-app.native_ui#haptic_alignment"
+        "stub:app.native_ui#haptic_alignment"
       ]
     },
     "tabStripMode": {
@@ -1522,7 +1533,7 @@
       "iphone": "desktop-only:desktop-dual-engine",
       "android": "desktop-only:desktop-dual-engine",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
       ]
     },
     "websiteEngines": {
@@ -1532,7 +1543,7 @@
       "iphone": "desktop-only:desktop-dual-engine",
       "android": "desktop-only:desktop-dual-engine",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
       ]
     },
     "windowButtons": {
@@ -1601,7 +1612,7 @@
       "iphone": "desktop-only:desktop-workflow-command",
       "android": "desktop-only:desktop-workflow-command",
       "needs": [
-        "stub:ardia-app.capture#AppCopies::takes_frames"
+        "stub:app.capture#AppCopies::takes_frames"
       ]
     },
     "captureFullPage": {
@@ -1618,7 +1629,7 @@
       "iphone": "desktop-only:desktop-workflow-command",
       "android": "desktop-only:desktop-workflow-command",
       "needs": [
-        "stub:ardia-app.capture#AppCopies::takes_frames"
+        "stub:app.capture#AppCopies::takes_frames"
       ]
     },
     "caretBrowsing": {
@@ -1956,7 +1967,7 @@
       "windows": "shared",
       "linux": "shared",
       "iphone": "shared",
-      "android": "shared",
+      "android": "tracked:#13532",
       "mobileAction": "MoveToSpace"
     },
     "moveTabToWindow": {
@@ -2544,7 +2555,7 @@
       "iphone": "desktop-only:desktop-devtools-and-engine",
       "android": "desktop-only:desktop-devtools-and-engine",
       "needs": [
-        "stub:ardia-app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
+        "stub:app.coordinator.platform#AppCoordinator::SUPPORTS_WEBKIT"
       ]
     },
     "togglePin": {

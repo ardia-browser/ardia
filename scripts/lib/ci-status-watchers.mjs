@@ -2,6 +2,7 @@ import { spawnSync } from "node:child_process";
 import { lstatSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, isAbsolute, join, sep } from "node:path";
+import { killGroup } from "./end-group.mjs";
 
 const onWindows = process.platform === "win32";
 const runningBefore = new Map();
@@ -45,27 +46,29 @@ export function watchersIn(folder, rows, before, own = process.pid, uid = proces
   return rows.filter((row) => watcher.test(row.args) && row.pid > 1 && row.uid === uid && row.pid !== own && !ownLine.has(row.pid) && !before.has(identity(row)));
 }
 
-function end(target) {
+function endAlone(pid) {
   try {
-    process.kill(target, "SIGKILL");
+    process.kill(pid, "SIGKILL");
   } catch (error) {
     if (error.code !== "ESRCH") throw error;
   }
 }
 
-export async function endCiStatusWatchers(scratch, patience = 10_000) {
+export async function endCiStatusWatchers(scratch, patience = 10_000, { now = Date.now, wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) } = {}) {
   const folder = checkedScratchFolder(scratch);
   if (onWindows) return;
   const groups = new Set();
-  for (const deadline = Date.now() + patience; ; ) {
+  let signalled = false;
+  for (const deadline = now() + patience; ; signalled = true) {
     const rows = processes();
     const ownGroup = rows.find(({ pid }) => pid === process.pid).pgid;
     const watchers = watchersIn(folder, rows, runningBefore.get(folder));
     for (const { pid, pgid } of watchers) if (pid === pgid && pgid !== ownGroup) groups.add(pgid);
     const left = rows.filter((row) => (watchers.includes(row) || groups.has(row.pgid)) && !row.args.endsWith("<defunct>"));
     if (left.length === 0) return;
-    if (Date.now() > deadline) throw new Error(`ci-status watchers still run in ${folder}:\n${left.map(({ pid, args }) => `${pid} ${args}`).join("\n")}`);
-    for (const target of new Set(left.map(({ pid, pgid }) => (groups.has(pgid) ? -pgid : pid)))) end(target);
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    if (signalled && now() > deadline) throw new Error(`ci-status watchers still run in ${folder}:\n${left.map(({ pid, args }) => `${pid} ${args}`).join("\n")}`);
+    for (const pgid of new Set(left.map((row) => row.pgid).filter((pgid) => groups.has(pgid)))) killGroup(pgid);
+    for (const { pid, pgid } of left) if (!groups.has(pgid)) endAlone(pid);
+    await wait(20);
   }
 }

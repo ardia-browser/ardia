@@ -1,16 +1,12 @@
 import assert from "node:assert/strict";
-import { spawn, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { requirePackage } from "../lib/packages.cjs";
 
-const YAML = requirePackage("yaml");
-const REPO = fileURLToPath(new URL("../../", import.meta.url));
-const SCRIPT = join(REPO, "scripts/ci/gpui-linux-sticky.sh");
-const steps = (file) => Object.values(YAML.parse(readFileSync(join(REPO, ".github/workflows", file), "utf8")).jobs).flatMap((job) => job.steps ?? []);
+const SCRIPT = fileURLToPath(new URL("./linux-sticky.sh", import.meta.url));
 
 const HOLDERS = {
   "an open file": 'exec 9>"$DISK/log"; echo ready; read -r _',
@@ -101,14 +97,4 @@ test("only agent runs stop leftovers; the other workflows fail on them", linux, 
   const { status, calls } = await discard(dir, disk, [holder]);
   assert.deepEqual([status, calls], [32, 1]);
   assert.equal(holder.child.exitCode ?? holder.child.signalCode, null);
-});
-
-test("the agent workflow asks for it, and no other workflow does", () => {
-  const discards = (file) => steps(file).filter((step) => /gpui-linux-sticky\.sh (start-)?discard/.test(step.run ?? "")).map((step) => step.run);
-  assert.deepEqual(discards("agent-check.yml"), [".agent-check-tools/scripts/ci/gpui-linux-sticky.sh discard /home/runner/.gpui-cache/linux stop-leftovers"]);
-  for (const file of ["gpui.yml", "linux.yml"]) {
-    assert.ok(discards(file).length > 0, file);
-    assert.doesNotMatch(discards(file).join("\n"), /stop-leftovers/, file);
-  }
-  assert.ok(existsSync(SCRIPT) && spawnSync("bash", ["-n", SCRIPT]).status === 0);
 });

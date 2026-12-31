@@ -14,6 +14,8 @@ use std::{
 };
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
+use super::file_dialog;
+#[cfg(any(feature = "wayland", feature = "x11"))]
 use anyhow::ensure;
 use anyhow::{Context as _, anyhow};
 #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -61,7 +63,7 @@ pub(crate) const KEYRING_LABEL: &str = "zed-github-account";
 const FILE_PICKER_PORTAL_MISSING: &str = "Your system has no file picker for apps. Install xdg-desktop-portal and the version for your desktop, then try again.";
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
-fn file_picker_problem(error: ashpd::Error) -> anyhow::Error {
+pub(super) fn file_picker_problem(error: ashpd::Error) -> anyhow::Error {
     use ashpd::zbus;
 
     let nobody_answers = |error: &zbus::Error| match error {
@@ -69,6 +71,8 @@ fn file_picker_problem(error: ashpd::Error) -> anyhow::Error {
             name.as_str(),
             "org.freedesktop.DBus.Error.ServiceUnknown"
                 | "org.freedesktop.DBus.Error.NameHasNoOwner"
+                | "org.freedesktop.DBus.Error.UnknownInterface"
+                | "org.freedesktop.DBus.Error.UnknownMethod"
         ),
         zbus::Error::FDO(error) => matches!(
             **error,
@@ -1210,6 +1214,12 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().active_window()
     }
 
+    fn trim_memory(&self) {
+        if let Ok(connection) = self.connection.try_borrow() {
+            connection.trim_memory();
+        }
+    }
+
     fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
         self.connection.borrow().window_stack()
     }
@@ -1238,16 +1248,31 @@ impl Platform for LinuxPlatform {
         &self,
         options: PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
+        self.prompt_for_paths_in(None, options)
+    }
+
+    fn prompt_for_paths_in(
+        &self,
+        parent: Option<AnyWindowHandle>,
+        options: PathPromptOptions,
+    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
         let (done_tx, done_rx) = oneshot::channel();
 
         #[cfg(not(any(feature = "wayland", feature = "x11")))]
-        let _ = (done_tx.send(Ok(None)), options);
+        let _ = (done_tx.send(Ok(None)), parent, options);
 
         #[cfg(any(feature = "wayland", feature = "x11"))]
-        let (identifier, picker) = {
-            let connection = self.connection.borrow();
-            (connection.window_identifier(), connection.picker_opened())
+        let Ok((identifier, picker)) = self.connection.borrow().open_picker(parent) else {
+            log::info!("this window's file dialog is already open");
+            let _ = done_tx.send(Ok(None));
+            return done_rx;
         };
+
+        #[cfg(any(feature = "wayland", feature = "x11"))]
+        if parent.is_some() && picker.is_none() {
+            let _ = done_tx.send(Ok(None));
+            return done_rx;
+        }
 
         #[cfg(any(feature = "wayland", feature = "x11"))]
         self.foreground_executor()
@@ -1259,35 +1284,25 @@ impl Platform for LinuxPlatform {
                     "Open File"
                 };
 
-                let request = match ashpd::desktop::file_chooser::OpenFileRequest::default()
-                    .identifier(identifier.await)
-                    .modal(true)
-                    .title(title)
-                    .accept_label(options.prompt.as_ref().map(gpui::SharedString::as_str))
-                    .multiple(options.multiple)
-                    .directory(options.directories)
-                    .send()
+                let mut fields = std::collections::HashMap::from([
+                    ("multiple", options.multiple.into()),
+                    ("directory", options.directories.into()),
+                ]);
+                if let Some(prompt) = options.prompt.as_ref() {
+                    fields.insert("accept_label", prompt.as_str().into());
+                }
+                let result = file_dialog::choose("OpenFile", identifier.await, title, fields)
                     .await
-                {
-                    Ok(request) => request,
-                    Err(err) => {
-                        let _ = done_tx.send(Err(file_picker_problem(err)));
-                        return;
-                    }
-                };
-
-                let result = match request.response() {
-                    Ok(response) => Ok(Some(
-                        response
-                            .uris()
-                            .iter()
-                            .filter_map(|uri: &ashpd::Uri| url::Url::parse(uri.as_str()).ok())
-                            .filter_map(|uri: url::Url| uri.to_file_path().ok())
-                            .collect::<Vec<_>>(),
-                    )),
-                    Err(ashpd::Error::Response(_)) => Ok(None),
-                    Err(e) => Err(e.into()),
-                };
+                    .map(|response| {
+                        response.map(|files| {
+                            files
+                                .uris()
+                                .iter()
+                                .filter_map(|uri| url::Url::parse(uri.as_str()).ok())
+                                .filter_map(|uri| uri.to_file_path().ok())
+                                .collect()
+                        })
+                    });
                 let _ = done_tx.send(result);
             })
             .detach();
@@ -1305,9 +1320,10 @@ impl Platform for LinuxPlatform {
         let _ = (done_tx.send(Ok(None)), directory, suggested_name);
 
         #[cfg(any(feature = "wayland", feature = "x11"))]
-        let (identifier, picker) = {
-            let connection = self.connection.borrow();
-            (connection.window_identifier(), connection.picker_opened())
+        let Ok((identifier, picker)) = self.connection.borrow().open_picker(None) else {
+            log::info!("this window's file dialog is already open");
+            let _ = done_tx.send(Ok(None));
+            return done_rx;
         };
 
         #[cfg(any(feature = "wayland", feature = "x11"))]
@@ -1318,35 +1334,33 @@ impl Platform for LinuxPlatform {
 
                 async move {
                     let _picker = picker;
-                    let mut request_builder =
-                        ashpd::desktop::file_chooser::SaveFileRequest::default()
-                            .identifier(identifier.await)
-                            .modal(true)
-                            .title("Save File")
-                            .current_folder(directory)
-                            .expect("pathbuf should not be nul terminated");
+                    use std::os::unix::ffi::OsStrExt as _;
 
-                    if let Some(suggested_name) = suggested_name {
-                        request_builder = request_builder.current_name(suggested_name.as_str());
-                    }
-
-                    let request = match request_builder.send().await {
-                        Ok(request) => request,
-                        Err(err) => {
-                            let _ = done_tx.send(Err(file_picker_problem(err)));
+                    let folder = std::ffi::CString::new(directory.as_os_str().as_bytes());
+                    let folder = match folder {
+                        Ok(folder) => folder.into_bytes_with_nul(),
+                        Err(error) => {
+                            let _ = done_tx.send(Err(error.into()));
                             return;
                         }
                     };
-
-                    let result = match request.response() {
-                        Ok(response) => Ok(response
-                            .uris()
-                            .first()
-                            .and_then(|uri: &ashpd::Uri| url::Url::parse(uri.as_str()).ok())
-                            .and_then(|uri: url::Url| uri.to_file_path().ok())),
-                        Err(ashpd::Error::Response(_)) => Ok(None),
-                        Err(e) => Err(e.into()),
-                    };
+                    let mut fields =
+                        std::collections::HashMap::from([("current_folder", folder.into())]);
+                    if let Some(name) = suggested_name {
+                        fields.insert("current_name", name.into());
+                    }
+                    let result =
+                        file_dialog::choose("SaveFile", identifier.await, "Save File", fields)
+                            .await
+                            .map(|response| {
+                                response.and_then(|files| {
+                                    files
+                                        .uris()
+                                        .first()
+                                        .and_then(|uri| url::Url::parse(uri.as_str()).ok())
+                                        .and_then(|uri| uri.to_file_path().ok())
+                                })
+                            });
                     let _ = done_tx.send(result);
                 }
             })
@@ -1595,6 +1609,21 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().write_to_clipboard(item)
     }
 
+    fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        self.connection
+            .borrow()
+            .write_concealed_to_clipboard(text, copied)
+    }
+
+    fn write_to_clipboard_with_result(&self, item: ClipboardItem, done: Box<dyn FnOnce(bool)>) {
+        #[cfg(feature = "wayland")]
+        if let DisplayConnection::Wayland(connection) = &*self.connection.borrow() {
+            connection.write_to_clipboard_with_result(item, done);
+            return;
+        }
+        done(self.write_to_clipboard(item));
+    }
+
     fn read_from_primary(&self) -> Option<ClipboardItem> {
         self.connection.borrow().read_from_primary()
     }
@@ -1738,13 +1767,36 @@ pub(super) const PIPE_READ_TIMEOUT: Duration = Duration::from_secs(4);
 
 #[cfg(any(feature = "wayland", feature = "x11"))]
 pub(super) fn read_fd_with_timeout(
-    mut fd: filedescriptor::FileDescriptor,
+    fd: filedescriptor::FileDescriptor,
     timeout: Duration,
+) -> Result<Vec<u8>> {
+    read_fd(fd, |_| Ok(timeout))
+}
+
+#[cfg(feature = "wayland")]
+pub(super) fn read_fd_up_to(
+    fd: filedescriptor::FileDescriptor,
+    limit: usize,
+    until: std::time::Instant,
+) -> Result<Vec<u8>> {
+    read_fd(fd, |read| {
+        anyhow::ensure!(read <= limit, "more than {limit} bytes on the pipe");
+        until
+            .checked_duration_since(std::time::Instant::now())
+            .context("no time is left to read the pipe")
+    })
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+fn read_fd(
+    mut fd: filedescriptor::FileDescriptor,
+    mut wait: impl FnMut(usize) -> Result<Duration>,
 ) -> Result<Vec<u8>> {
     fd.set_non_blocking(true)?;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
     loop {
+        let timeout = wait(buffer.len())?;
         let mut poll_fds = [filedescriptor::pollfd {
             fd: fd.as_raw_fd(),
             events: filedescriptor::POLLIN,
@@ -2852,6 +2904,44 @@ mod tests {
 
             let bytes = read_fd_with_timeout(pipe.read, PIPE_READ_TIMEOUT).unwrap();
             assert_eq!(bytes, b"hello clipboard");
+        }
+
+        #[cfg(feature = "wayland")]
+        #[test]
+        fn a_bounded_read_stops_at_its_limit_and_when_a_writer_dribbles() {
+            use super::super::{read_fd, read_fd_up_to};
+            let sent = |bytes: usize| {
+                let mut pipe = filedescriptor::Pipe::new().unwrap();
+                pipe.write.write_all(&vec![b'a'; bytes]).unwrap();
+                pipe
+            };
+            let started = Instant::now();
+            let soon = started + PIPE_READ_TIMEOUT;
+            let pipe = sent(100);
+            drop(pipe.write);
+            let whole = read_fd_up_to(pipe.read, 100, soon).unwrap();
+            assert_eq!(whole.len(), 100);
+
+            let pipe = sent(101);
+            let huge = read_fd_up_to(pipe.read, 100, soon).unwrap_err();
+            assert!(huge.to_string().contains("more than 100 bytes"));
+
+            let pipe = sent(10);
+            let late = read_fd_up_to(pipe.read, 100, started).unwrap_err();
+            assert!(late.to_string().contains("no time is left"));
+
+            let mut pipe = sent(1);
+            let mut waits = 0;
+            let dribbled = read_fd(pipe.read, |read| {
+                assert_eq!(read, waits);
+                anyhow::ensure!(waits < 5, "no time left");
+                waits += 1;
+                if waits > 1 {
+                    pipe.write.write_all(b"a")?;
+                }
+                Ok(PIPE_READ_TIMEOUT)
+            });
+            assert!(dribbled.unwrap_err().to_string().contains("no time left"));
         }
 
         #[test]

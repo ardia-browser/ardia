@@ -651,10 +651,7 @@ impl OpenTabsAdapter {
                 let navigated_here = before.is_some_and(|url| url != tab.url)
                     && !written.is_some_and(|urls| urls.contains(&tab.url));
                 let record = format!("{OPEN_TAB}{key}");
-                if was.is_none()
-                    && left.shows_pin_home(tab)
-                    && open_tab_value(cx.pending_value(&record)).is_some()
-                {
+                if was.is_none() && left.page_is_coming(cx, &record, tab) {
                     continue;
                 }
                 let u = match &was {

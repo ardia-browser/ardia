@@ -23,7 +23,10 @@ esac
 [ -z "$QG_CALLS" ] || printf '%s\\n' "$*" >> "$QG_CALLS"
 case "$1" in
   --input-type=module) exec "$QG_NODE" "$@" ;;
-  */quick-gate-previous.mjs) echo "\${2%.*}.$((\${2##*.} - 1))"; exit 0 ;;
+  */quick-gate-previous.mjs)
+    [ "$2" != "$QG_LOOKUP_FAILS_FOR" ] || exit 1
+    if [ -n "$QG_ONLY_NIGHTLY" ]; then [ "$2" = "$QG_ONLY_NIGHTLY" ] || echo "$QG_ONLY_NIGHTLY"; exit 0; fi
+    echo "\${2%.*}.$((\${2##*.} - 1))"; exit 0 ;;
   */gate-verdict.mjs) printf '%s' "$QG_VERDICT"; exit "\${QG_VERDICT_STATUS:-0}" ;;
   */bench-sweep.mjs) [ -z "$QG_REAL_SWEEP" ] || exec "$QG_NODE" "$@"; exit "\${QG_SWEEP_STATUS:-0}" ;;
 esac
@@ -307,6 +310,30 @@ test("a candidate whose name isn't its version is compared with the nightly befo
     assert.deepEqual(listed(join(scratch, "downloads")), [dmgUrl("0.2.51-nightly.8"), dmgUrl("0.2.51-nightly.1")]);
     assert.deepEqual(listed(join(scratch, "mounted")).map((file) => file.split("/").at(-1)), ["Ardia-0.2.51-nightly.1.dmg"]);
   });
+});
+
+test("a lookup by file name that finds nothing or fails leaves the choice to the candidate's real version", macOnly, () => {
+  const { curl, hdiutil } = DOWNLOAD_TOOLS;
+  for (const [env, control] of [[{ QG_ONLY_NIGHTLY: "0.2.51-nightly.9" }, "0.2.51-nightly.9"], [{ QG_LOOKUP_FAILS_FOR: "0.2.51-nightly.9" }, "0.2.51-nightly.1"]]) {
+    withGate({ archive: "Ardia-0.2.51-nightly.9.zip", givenControl: false, tools: { curl, hdiutil }, env, args: (ctx) => ["--out", verdictOut(ctx)] }, ({ run, prep, scratch, log }) => {
+      assert.equal(run.status, 12, log);
+      assert.ok(prep, `the prepare never started: ${log}`);
+      assert.deepEqual(listed(join(scratch, "downloads")), [dmgUrl(control)]);
+      assert.deepEqual(listed(join(scratch, "mounted")).map((file) => file.split("/").at(-1)), [`Ardia-${control}.dmg`]);
+    });
+  }
+});
+
+test("a candidate that really is the only published nightly, or whose own lookup fails, still stops the gate", macOnly, () => {
+  const { curl, hdiutil } = DOWNLOAD_TOOLS;
+  for (const [env, why] of [[{ QG_ONLY_NIGHTLY: "0.2.51-nightly.2" }, /no published nightly other than 0\.2\.51-nightly\.2/], [{ QG_LOOKUP_FAILS_FOR: "0.2.51-nightly.2" }, /couldn't list the published nightlies/]]) {
+    withGate({ archive: "Ardia-0.2.51-nightly.2.zip", givenControl: false, tools: { curl, hdiutil }, env, args: (ctx) => ["--out", verdictOut(ctx)] }, ({ run, prep, scratch, log }) => {
+      assert.equal(run.status, 10, log);
+      assert.match(run.stderr, why);
+      assert.equal(prep, null);
+      assert.deepEqual(listed(join(scratch, "downloads")), []);
+    });
+  }
 });
 
 test("a control that can't be downloaded stops the gate and leaves no DMG for the next run to trust", macOnly, () => {

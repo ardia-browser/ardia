@@ -117,7 +117,7 @@ named=""
 if [ -z "$control" ]; then
   if [ -z "$previous" ] && [[ "$work_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+)?$ ]]; then
     named="$work_name"
-    find_previous "$named"
+    previous="$(node "$here/quick-gate-previous.mjs" "$named" 2>/dev/null)" || previous=""
   fi
   [ -z "$previous" ] || start_download
 fi

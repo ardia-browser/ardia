@@ -12,7 +12,7 @@ that list changes. scripts/invariants/site-setting-values.mjs fails until it mat
 const at = (path) => new URL(`../../${path}`, import.meta.url);
 const FILE = "spec/engine/site-setting-values.json";
 
-export const siteSettingTypes = (source) => Object.fromEntries([...source.matchAll(/\{"(\w+)", ContentSettingsType::(\w+)\}/g)].map(([, name, type]) => [name, type]));
+export const siteSettingTypes = (source) => Object.fromEntries([...source.matchAll(/\{"(\w+)", ContentSettingsType::(\w+)(?:, true)?\}/g)].map(([, name, type]) => [name, type]));
 export const pinnedChromium = (env) => env.match(/^export CHROMIUM_VERSION=(\S+)$/m)[1];
 
 export function valuesIn(registry, type) {

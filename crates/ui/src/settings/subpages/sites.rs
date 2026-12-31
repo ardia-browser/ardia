@@ -191,7 +191,10 @@ pub(super) fn site_page(
             })
             .collect();
         let mut line = row(format!("site-setting:{}", setting.kind), &p).title(setting.label);
-        if setting.is_default {
+        if setting.kind == "thirdPartyCookies" {
+            line = line
+                .description("Allow embedded sites to use their cookies here in Chromium tabs.");
+        } else if setting.is_default {
             let effective =
                 data::effective_site_value(setting.kind, &setting.value, block_autoplay);
             let shown = data::SITE_VALUES

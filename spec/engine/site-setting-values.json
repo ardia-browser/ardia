@@ -14,6 +14,7 @@
     "clipboard": { "type": "CLIPBOARD_READ_WRITE", "takes": ["allow", "block", "ask"] },
     "automaticDownloads": { "type": "AUTOMATIC_DOWNLOADS", "takes": ["allow", "block", "ask"] },
     "cookies": { "type": "COOKIES", "takes": ["allow", "block"] },
+    "thirdPartyCookies": { "type": "COOKIES", "takes": ["allow", "block"] },
     "midi": { "type": "MIDI_SYSEX", "takes": ["allow", "block", "ask"] },
     "sensors": { "type": "SENSORS", "takes": ["allow", "block", "ask"] },
     "windowManagement": { "type": "WINDOW_MANAGEMENT", "takes": ["allow", "block", "ask"] },

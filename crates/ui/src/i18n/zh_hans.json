@@ -241,6 +241,8 @@
  "All sites": "所有网站",
  "All time": "所有时间",
  "Allow": "允许",
+ "Third-party cookies": "第三方 Cookie",
+ "Allow embedded sites to use their cookies here in Chromium tabs.": "允许嵌入的网站在 Chromium 标签页中于此网站使用其 Cookie。",
  "Allow Ardia in System Settings › Privacy & Security › Calendars to see your meetings here.": "在“系统设置 › 隐私与安全性 › 日历”中允许 Ardia，即可在此查看你的会议。",
  "Allow Ardia to use the passkeys saved on this Mac, from the Passwords app and other passkey apps, in WebKit and Chromium pages.": "允许 Ardia 在 WebKit 和 Chromium 网页中使用这台 Mac 上存储的通行密钥，包括来自“密码”App 和其他通行密钥 App 的通行密钥。",
  "Allow JavaScript from Apple Events": "允许来自 Apple 事件的 JavaScript",

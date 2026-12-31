@@ -523,7 +523,7 @@ pub fn card_input(id: Option<&str>, name: &str, month: Option<u32>, year: Option
     input
 }
 
-pub const SITE_SETTINGS: [(&str, &str); 18] = [
+pub const SITE_SETTINGS: [(&str, &str); 19] = [
     ("popups", "Pop-ups and redirects"),
     ("camera", "Camera"),
     ("microphone", "Microphone"),
@@ -537,6 +537,7 @@ pub const SITE_SETTINGS: [(&str, &str); 18] = [
     ("clipboard", "Clipboard"),
     ("automaticDownloads", "Automatic downloads"),
     ("cookies", "Cookies"),
+    ("thirdPartyCookies", "Third-party cookies"),
     ("midi", "MIDI devices"),
     ("windowManagement", "Window management"),
     ("localFonts", "Fonts"),

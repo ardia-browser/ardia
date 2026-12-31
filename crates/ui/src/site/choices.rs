@@ -5,17 +5,20 @@ const ASK_ALLOW_BLOCK: &[SettingValue] =
     &[SettingValue::Ask, SettingValue::Allow, SettingValue::Block];
 const ALLOW_BLOCK: &[SettingValue] = &[SettingValue::Allow, SettingValue::Block];
 
-const NEVER_ASKS: [&str; 6] = [
+const NEVER_ASKS: [&str; 7] = [
     "popups",
     "sound",
     "autoplay",
     "javascript",
     "images",
     "cookies",
+    "thirdPartyCookies",
 ];
 
 pub fn choices_for(kind: &str) -> &'static [SettingValue] {
-    if NEVER_ASKS.contains(&kind) {
+    if kind == "thirdPartyCookies" {
+        &[SettingValue::Allow]
+    } else if NEVER_ASKS.contains(&kind) {
         ALLOW_BLOCK
     } else {
         ASK_ALLOW_BLOCK

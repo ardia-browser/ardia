@@ -100,7 +100,11 @@ fn get(c: &AppCoordinator, _: u64, p: Value, done: Done) {
 }
 
 fn can_hold(kind: &str, value: &str) -> Result<(), ControlError> {
-    if value == SettingValue::Ask.as_str() && !choices_for(kind).contains(&SettingValue::Ask) {
+    let choices = choices_for(kind);
+    if value != SettingValue::Default.as_str() && !choices.iter().any(|v| v.as_str() == value) {
+        if choices == [SettingValue::Allow] {
+            return Err(bad(format!("{kind} only accepts allow or default.")));
+        }
         return Err(bad(format!(
             "{kind} can't be set to ask; use allow, block or default."
         )));
@@ -360,7 +364,7 @@ fn site_params() -> Value {
     )
 }
 
-const SETTING_TYPES: [&str; 23] = [
+const SETTING_TYPES: [&str; 24] = [
     "popups",
     "camera",
     "microphone",
@@ -374,6 +378,7 @@ const SETTING_TYPES: [&str; 23] = [
     "clipboard",
     "automaticDownloads",
     "cookies",
+    "thirdPartyCookies",
     "midi",
     "sensors",
     "windowManagement",
@@ -399,7 +404,7 @@ pub const METHODS: &[SocketMethod] = &[
     },
     method! {
         "sites.set", true, Later(set), "{type: {value, isDefault, autoBlocked?}}",
-        "Allow, block or ask for one permission on an origin, or put it back to the default",
+        "Allow, block or ask for one permission on an origin, or put it back to the default. thirdPartyCookies takes allow or default on the top-level origin",
         schema::obj(json!({
             "profile": schema::profile(),
             "origin": {"type": "string", "pattern": "^https?://[^/?#\\s]+$", "description": "An origin like https://example.com"},
@@ -466,13 +471,25 @@ mod tests {
     fn sites_set_takes_every_setting_a_site_has_in_settings() {
         let set = METHODS.iter().find(|m| m.name == "sites.set").unwrap();
         let checked = |kind: &str| {
-            let asked = json!({ "origin": "https://a.test", "type": kind, "value": "block" });
+            let asked = json!({ "origin": "https://a.test", "type": kind, "value": "allow" });
             set.checked(&asked).is_ok()
         };
         for (kind, _) in ui::settings::data::SITE_SETTINGS {
             assert!(checked(kind), "{kind}");
         }
         assert!(!checked("no-such-setting"));
+    }
+
+    #[test]
+    fn third_party_cookies_only_take_the_two_settings_choices() {
+        let kind = "thirdPartyCookies";
+        let values: Vec<_> = ui::site::choices::site_values_for(kind)
+            .map(|(value, _)| *value)
+            .collect();
+        assert_eq!(values, ["default", "allow"]);
+        for value in ["default", "allow", "block", "ask"] {
+            assert_eq!(can_hold(kind, value).is_ok(), values.contains(&value));
+        }
     }
 
     #[test]

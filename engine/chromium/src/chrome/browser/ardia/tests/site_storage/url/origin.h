@@ -6,7 +6,7 @@ class Origin {
  public:
   static Origin Create(const GURL& url) {
     Origin origin;
-    origin.serialized_ = url.scheme() + "://" + url.host();
+    origin.serialized_ = url.scheme() + "://" + url.host() + (url.port().empty() ? "" : ":" + url.port());
     return origin;
   }
   std::string Serialize() const { return serialized_; }

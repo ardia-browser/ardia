@@ -14,9 +14,15 @@ class HostContentSettingsMap {
   void AddObserver(content_settings::Observer* observer) { observers_.insert(observer); }
   void RemoveObserver(content_settings::Observer* observer) { observers_.erase(observer); }
   bool IsOffTheRecord() const { return off_the_record_; }
-  ContentSetting GetContentSetting(const GURL& primary_url, const GURL&, ContentSettingsType type) const {
+  ContentSetting GetContentSetting(const GURL& primary_url, const GURL& secondary_url, ContentSettingsType type) const {
     auto found = values_.find({url::Origin::Create(primary_url).Serialize(), type});
-    return found == values_.end() ? CONTENT_SETTING_ASK : found->second;
+    if (found != values_.end()) return found->second;
+    if (type != ContentSettingsType::COOKIES) return CONTENT_SETTING_ASK;
+    for (const auto& rule : cookie_rules) {
+      if (secondary_url.is_valid() && rule.primary_pattern == ContentSettingsPattern::Wildcard() &&
+          rule.secondary_pattern == ContentSettingsPattern::FromURLNoWildcard(secondary_url)) return rule.setting;
+    }
+    return CONTENT_SETTING_BLOCK;
   }
   void SetContentSettingDefaultScope(const GURL& primary_url,
                                      const GURL&,
@@ -33,6 +39,22 @@ class HostContentSettingsMap {
                                         ContentSettingsTypeSet(type));
     }
   }
+  std::vector<ContentSettingPatternSource> cookie_rules;
+  void SetContentSettingCustomScope(const ContentSettingsPattern& primary,
+                                    const ContentSettingsPattern& secondary,
+                                    ContentSettingsType type,
+                                    ContentSetting setting) {
+    if (type != ContentSettingsType::COOKIES) return;
+    std::erase_if(cookie_rules, [&](const auto& rule) {
+      return rule.primary_pattern == primary && rule.secondary_pattern == secondary;
+    });
+    if (setting != CONTENT_SETTING_DEFAULT) {
+      cookie_rules.push_back({.primary_pattern = primary, .secondary_pattern = secondary, .setting = setting});
+    }
+    for (auto* observer : observers_) {
+      observer->OnContentSettingChanged(primary, secondary, ContentSettingsTypeSet(type));
+    }
+  }
   std::vector<ContentSettingPatternSource> GetSettingsForOneType(ContentSettingsType type) const {
     std::vector<ContentSettingPatternSource> rules;
     for (const auto& [key, setting] : values_) {
@@ -45,6 +67,7 @@ class HostContentSettingsMap {
           .setting = setting,
       });
     }
+    if (type == ContentSettingsType::COOKIES) rules.insert(rules.end(), cookie_rules.begin(), cookie_rules.end());
     return rules;
   }
   bool off_the_record_ = false;

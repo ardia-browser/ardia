@@ -1071,7 +1071,10 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
             blocks.push(
                 div()
                     .mt(px(subpages::SECTION_TOP))
-                    .child(tagged("plugin-approvals-card".into(), rows_group(&p, allowed)))
+                    .child(tagged(
+                        "plugin-approvals-card".into(),
+                        rows_group(&p, allowed),
+                    ))
                     .into_any_element(),
             );
         }

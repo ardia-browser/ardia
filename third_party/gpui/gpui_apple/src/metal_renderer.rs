@@ -816,29 +816,31 @@ struct ChromeSurface {
 }
 
 impl ChromeSurface {
-    fn keep_queue_moving(&mut self) {
-        let layer = &self.image.layer;
-        if self.queue_pixel.is_some() {
+    fn keep_queue_moving(&mut self, fills: bool) {
+        if self.queue_pixel.is_none() && !fills {
             return;
         }
+        let layer = &self.image.layer;
         let size = layer.drawableSize();
         let point = 1. / layer.contentsScale().max(1.);
         let bounds = layer.bounds().size;
-        let pixel = CALayer::new();
-        pixel.setFrame(CGRect::new(
-            CGPoint::new(bounds.width / 2., bounds.height / 2.),
-            CGSize::new(point, point),
-        ));
-        pixel.setContentsRect(CGRect::new(
-            CGPoint::new(0.5, 0.5),
-            CGSize::new(1. / size.width.max(1.), 1. / size.height.max(1.)),
-        ));
-        pixel.setOpacity(QUEUE_PIXEL_OPACITY);
         with_disabled_actions(|| {
-            unsafe { pixel.setContents(self.queue.as_deref()) };
-            layer.addSublayer(&pixel);
+            let pixel = self.queue_pixel.get_or_insert_with(|| {
+                let pixel = CALayer::new();
+                pixel.setOpacity(QUEUE_PIXEL_OPACITY);
+                unsafe { pixel.setContents(self.queue.as_deref()) };
+                layer.addSublayer(&pixel);
+                pixel
+            });
+            pixel.setFrame(CGRect::new(
+                CGPoint::new(bounds.width / 2., bounds.height / 2.),
+                CGSize::new(point, point),
+            ));
+            pixel.setContentsRect(CGRect::new(
+                CGPoint::new(0.5, 0.5),
+                CGSize::new(1. / size.width.max(1.), 1. / size.height.max(1.)),
+            ));
         });
-        self.queue_pixel = Some(pixel);
     }
 
     fn set_contents(&self, contents: Option<&objc2::runtime::AnyObject>) {
@@ -1751,7 +1753,9 @@ impl MetalRenderer {
 
     #[allow(missing_docs)]
     pub fn set_has_link_frames(&mut self, has_link_frames: bool) {
-        self.has_link_frames = has_link_frames;
+        if mem::replace(&mut self.has_link_frames, has_link_frames) != has_link_frames {
+            self.keep_chrome_surfaces();
+        }
     }
 
     #[allow(missing_docs)]
@@ -2011,10 +2015,10 @@ impl MetalRenderer {
         if link_frame == Some(LinkFrame::Show) {
             self.chrome_surfaces.restore_queues();
             self.sync_transaction_mode();
-        } else if link_frame == Some(LinkFrame::Fill)
+        } else if link_frame.is_some()
             && let Some(frame) = self.chrome_surfaces.shown.borrow_mut().first_mut()
         {
-            frame.keep_queue_moving();
+            frame.keep_queue_moving(link_frame == Some(LinkFrame::Fill));
         }
         let viewport_size: Size<DevicePixels> = size(
             (texture.width() as i32).into(),
@@ -6870,6 +6874,42 @@ mod tests {
         assert_eq!(pixels(), 0, "{between:?}");
         assert!(!layer.presentsWithTransaction() && !renderer.presents_in_transaction());
         assert!(!renderer.chrome_surfaces_bound() && !renderer.uses_chrome_surfaces());
+        Ok(())
+    }
+
+    #[test]
+    fn the_queue_pixel_follows_a_window_that_shrinks_during_a_return() -> Result<()> {
+        let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
+        renderer.set_has_link_frames(true);
+        renderer.set_deferred_present_ready(Some(Arc::new(|| {})));
+        let layer = renderer.layer().context("the Metal layer")?.retain();
+        let resize = |renderer: &mut MetalRenderer, width: i32, height: i32| {
+            layer.setBounds(CGRect::new(
+                CGPoint::new(0., 0.),
+                CGSize::new(f64::from(width), f64::from(height)),
+            ));
+            renderer.update_drawable_size(size(DevicePixels(width), DevicePixels(height)));
+        };
+        resize(&mut renderer, 64, 32);
+        draw_chrome(&mut renderer, &layer)?;
+        renderer.set_chrome_transaction(true);
+        draw_chrome(&mut renderer, &layer)?;
+        renderer.set_chrome_transaction(false);
+        renderer.release_chrome_surfaces();
+        for _ in 0..2 {
+            draw_link_frame(&mut renderer, &layer)?;
+        }
+        let pixel_at = || -> Result<(f64, f64)> {
+            let pixel = unsafe { layer.sublayers() }
+                .context("the queue pixel")?
+                .objectAtIndex(0);
+            Ok((pixel.frame().origin.x, pixel.frame().origin.y))
+        };
+        assert_eq!(pixel_at()?, (32., 16.));
+        resize(&mut renderer, 16, 8);
+        renderer.release_chrome_surfaces();
+        draw_link_frame(&mut renderer, &layer)?;
+        assert_eq!(pixel_at()?, (8., 4.), "WindowServer can't see the queue");
         Ok(())
     }
 

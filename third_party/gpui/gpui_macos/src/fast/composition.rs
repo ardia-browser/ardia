@@ -1426,6 +1426,9 @@ fn switch_frame_source(window_state: &Rc<Mutex<MacWindowState>>) {
             FrameSource::Metal(metal_frames)
         }
     };
+    state
+        .renderer
+        .set_has_link_frames(matches!(frame_source, FrameSource::Metal(_)));
     state.frame_source = frame_source;
     state.start_display_link(window_state);
 }

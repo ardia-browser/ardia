@@ -6744,6 +6744,21 @@ mod macos {
                 window.debug_state()
             );
         }
+        for (round, (width, height)) in [(500., 400.), (320., 260.)].into_iter().enumerate() {
+            moves();
+            run_main_queue(0.25);
+            unsafe {
+                let mut frame: Rect = msg_send![&*host, frame];
+                (frame.width, frame.height) = (width, height);
+                let _: () = msg_send![&*host, setFrame: frame, display: Bool::YES];
+            }
+            waker();
+            assert!(
+                run_main_queue_until(|| !shows_surface() && !health("presents_with_transaction")),
+                "a window that shrank never settled in round {round}: {}",
+                window.debug_state()
+            );
+        }
         println!("attached_macos: a window on screen settled after each motion");
         set_host_visible(&host, false);
         let _: () = unsafe { msg_send![&*host, orderOut: ptr::null_mut::<AnyObject>()] };

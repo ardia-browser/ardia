@@ -139,7 +139,8 @@ function readWord(text, start) {
   let quote = "";
   let variable = "";
   let tail = "";
-  for (let index = start; index < text.length && text[index] !== "\n"; index += 1) {
+  let index = start;
+  for (; index < text.length && text[index] !== "\n"; index += 1) {
     const char = text[index];
     if (char === quote) quote = "";
     else if (quote === "'") tail += char;
@@ -157,27 +158,40 @@ function readWord(text, start) {
       tail = "";
     } else tail += char;
   }
-  return { variable, tail };
+  return { variable, tail, word: text.slice(start, index) };
+}
+
+function valuesOf(shell, variable) {
+  return [...shell.matchAll(new RegExp(`(?<=^|[\\s;&|(])${variable}=`, "gm"))].map((match) => match.index + match[0].length);
 }
 
 function pathTails(shell, start, seen = []) {
   const { variable, tail } = readWord(shell, start);
-  if (!variable || seen.includes(variable)) return [tail];
-  const values = [...shell.matchAll(new RegExp(`(?<=^|[\\s;&|(])${variable}=`, "gm"))];
+  const values = variable && !seen.includes(variable) ? valuesOf(shell, variable) : [];
   if (!values.length) return [tail];
-  return values.flatMap((value) => pathTails(shell, value.index + value[0].length, [...seen, variable])).map((head) => head + tail);
+  return values.flatMap((value) => pathTails(shell, value, [...seen, variable])).map((head) => head + tail);
+}
+
+function namesItsFolder(shell, start, seen = []) {
+  return [...readWord(shell, start).word.matchAll(/\$\{?(\w+)/g)].every(([, variable]) => {
+    if (variable === "0" || variable === "BASH_SOURCE") return true;
+    const values = seen.includes(variable) ? [] : valuesOf(shell, variable);
+    return values.length > 0 && values.every((value) => namesItsFolder(shell, value, [...seen, variable]));
+  });
 }
 
 export function sourcedFiles(path, text, files) {
   const shell = (WORKFLOW.test(path) ? workflowShell(text) : text).replace(/^[ \t]*#.*$/gm, "");
   const found = new Set();
   for (const match of shell.matchAll(SOURCE_COMMAND)) {
-    for (const tail of pathTails(shell, match.index + match[0].length)) {
+    const start = match.index + match[0].length;
+    const exact = namesItsFolder(shell, start);
+    for (const tail of pathTails(shell, start)) {
       if (!tail.includes("/") && !SHELL_EXTENSIONS.test(tail)) continue;
       const near = [posix.join(posix.dirname(path), tail), posix.join(".", tail).replace(/^\//, "")];
       const known = near.filter((file) => file !== path && files.has(file));
       const suffix = posix.join("/", tail);
-      const matches = known.length ? known : [...files.keys()].filter((file) => file !== path && `/${file}`.endsWith(suffix));
+      const matches = exact && known.length ? known : [...files.keys()].filter((file) => file !== path && `/${file}`.endsWith(suffix));
       for (const file of matches) found.add(file);
     }
   }

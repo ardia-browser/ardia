@@ -146,6 +146,28 @@ test("a library is judged through other libraries, and libraries that source eac
   assert.deepEqual(flagged({ "s/run.sh": `${strict}one="$two"\ntwo="$one"\n. "$one/a.sh"\n`, "s/a.sh": EARLY }), ["s/a.sh:2"]);
 });
 
+test("a library beside the script doesn't hide one elsewhere when nothing in the script says which folder is meant", () => {
+  const files = { "s/lib.sh": "harmless() { :; }\n", "other/lib.sh": EARLY };
+  for (const body of [
+    '. "$DIR/lib.sh"\n',
+    '. "${DIR}/lib.sh"\n',
+    '. "${DIR:-.}/lib.sh"\n',
+    '. "$1/lib.sh"\n',
+    '. "$(cd "$DIR" && pwd)/lib.sh"\n',
+    'here="$DIR"\n. "$here/lib.sh"\n',
+    'DIR="${DIR:-.}"\n. "$DIR/lib.sh"\n',
+  ])
+    assert.deepEqual(flagged({ ...files, "s/run.sh": strict + body }), ["other/lib.sh:2"], body);
+  for (const body of [
+    ". ./lib.sh\n",
+    '. "$(dirname "$0")/lib.sh"\n',
+    '. "${BASH_SOURCE[0]%/*}/lib.sh"\n',
+    'here="$(cd "$(dirname "$0")" && pwd)"\n. "$here/lib.sh"\n',
+    'root="$(cd "$(dirname "$0")/.." && pwd)"\nstages="$root/s"\n. "$stages/lib.sh"\n',
+  ])
+    assert.deepEqual(flagged({ ...files, "s/run.sh": strict + body }), [], body);
+});
+
 test("a library no pipefail script sources is left alone", () => {
   const plain = "#!/bin/bash\n";
   assert.deepEqual(flagged({ "s/run.sh": `${plain}. "$here/a.sh"\n`, "s/a.sh": EARLY }), []);

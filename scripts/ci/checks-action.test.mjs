@@ -9,6 +9,7 @@ import { readYaml } from "./workflows.mjs";
 
 const CONTRACTS = "node --test .github/land/*.test.cjs .github/vouch/*.test.cjs .github/cla/*.test.cjs .github/stale/*.test.cjs .github/quota/*.test.cjs";
 const BOUNDARIES = "node --test tools/checks/security/boundaries.test.mjs";
+const UPDATE_VERIFIERS = "python3 -m unittest crates/import-core/tests/linux-update/test_linux_update.py crates/import-core/tests/windows-update/test_windows_update.py";
 const POOLED = [
   "tools/checks/lint-patterns.sh --test",
   "node tools/checks/lint-render-reach.mjs",
@@ -17,7 +18,6 @@ const POOLED = [
   "python3 -m unittest engine/scripts/tests/test_patch_lifecycle_check.py",
   "python3 -IB engine/scripts/patch-lifecycle-check.py",
   "python3 -IB engine/patches/build/tests/test_patch_docs.py",
-  "python3 -m unittest crates/import-core/tests/linux-update/test_linux_update.py crates/import-core/tests/windows-update/test_windows_update.py",
   "pnpm exec tsrs -p spec/data",
   'node --test "spec/data/*.test.ts" integrations/raycast/src/scripts.test.ts',
   'node --test "plugins/pdf-viewer/test/*.test.ts" plugins/kitchen-sink/test/sink.test.ts engine/desktop/tests/media_command_script.test.mjs',
@@ -74,7 +74,6 @@ const ORDERED = [
   ['c++ -std=c++20 -Wall -Werror engine/tests/prerender-posts.test.cc -o "$RUNNER_TEMP/prerender-posts"', '"$RUNNER_TEMP/prerender-posts"'],
 ];
 const LONGEST = [
-  "python3 -m unittest crates/import-core/tests/linux-update/test_linux_update.py crates/import-core/tests/windows-update/test_windows_update.py",
   "python3 -m unittest discover -s plugins/cli/bench/harness",
   "tools/checks/lint-patterns.sh --test",
   "python3 scripts/ci/test-runner.test.py",
@@ -87,7 +86,7 @@ const at = (name) => steps.findIndex((step) => step.name === name);
 const pool = steps[at("Repository checks")];
 const lanesOf = (run) => [...run.matchAll(LANE)].map(([, name, body]) => ({ name, commands: body.split("\n") }));
 const firstLane = pool.run.search(LANE);
-const lastLane = pool.run.indexOf("failed=0\n");
+const lastLane = pool.run.lastIndexOf("report 0\n");
 
 function problems(run) {
   const found = lanesOf(run);
@@ -118,16 +117,18 @@ test("a dropped, serial or reordered check is reported", () => {
   assert.deepEqual(problems(pool.run.replace(`${first}\n${then}`, `${then}\n${first}`)), [`out of order: ${first}`]);
 });
 
-test("the boundary check and what changes shared files finish before the lanes start", () => {
-  const order = ["Install dependencies", "Security boundaries", "CI contracts", "Install Rust before the repository checks build with it in parallel", "Repository checks"].map(at);
+test("security checks and what changes shared files finish before the lanes start", () => {
+  const order = ["Install dependencies", "Security boundaries", "CI contracts", "Install Rust before the repository checks build with it in parallel", "Update verifiers", "Repository checks"].map(at);
   assert.ok(order.every((index) => index >= 0));
   assert.deepEqual(order, order.toSorted((a, b) => a - b));
-  const [, boundaries, contracts, rust] = order.map((index) => steps[index]);
+  const [, boundaries, contracts, rust, verifiers] = order.map((index) => steps[index]);
   assert.equal(boundaries.run, BOUNDARIES, "a lane could swap a file in the checkout while the boundary check reads it");
   assert.equal(contracts.run, CONTRACTS, "shepherd.test.cjs rewrites .github/land/flaky.json while it runs");
   assert.deepEqual(rust.run.split("\n"), ["scripts/ci/rustup.sh toolchain install --profile minimal", "scripts/ci/rustup.sh target add x86_64-unknown-linux-musl"]);
-  for (const step of [boundaries, contracts, rust]) assert.equal(step.if, undefined, step.name);
-  assert.doesNotMatch(pool.run, /boundaries\.test|\.test\.cjs/);
+  assert.equal(verifiers.run, UPDATE_VERIFIERS, "a lane could swap the verifier's sources while it is built and tested");
+  assert.equal(verifiers.env, undefined);
+  for (const step of [boundaries, contracts, rust, verifiers]) assert.equal(step.if, undefined, step.name);
+  assert.doesNotMatch(pool.run, /boundaries\.test|\.test\.cjs|test_(?:linux|windows)_update/);
 });
 
 test("the root and Rust inputs still choose their own steps", () => {
@@ -137,8 +138,8 @@ test("the root and Rust inputs still choose their own steps", () => {
   assert.equal(steps[at("Workspace tests including sync vectors")].if, "inputs.rust == 'true'");
 });
 
-test("lanes that build with Cargo leave processors for the others", () => {
-  for (const name of ["update-verifiers", "test-runner"]) assert.match(pool.run, new RegExp(`^launch ${name} env CARGO_BUILD_JOBS=4 bash -ec '$`, "m"));
+test("the lane that builds with Cargo leaves processors for the others", () => {
+  assert.match(pool.run, /^launch test-runner env CARGO_BUILD_JOBS=4 bash -ec '$/m);
 });
 
 test("the Windows input adds every Windows engine check to the lanes, and nothing else depends on it", () => {
@@ -157,7 +158,7 @@ test("the Windows input adds every Windows engine check to the lanes, and nothin
   assert.equal(new Set([...always, ...windows]).size, always.length + windows.length);
 });
 
-function runLanes(t, bodies, cpus) {
+function runLanes(t, bodies, cpus, { env = {}, prelude = "" } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "checks-action-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const bin = join(dir, "bin");
@@ -167,15 +168,15 @@ function runLanes(t, bodies, cpus) {
   assert.ok(firstLane > 0 && lastLane > firstLane);
   const stubs = Object.entries(bodies).map(([name, body]) => `launch ${name} bash -ec '\n${body}\n'\n`).join("");
   const script = join(dir, "step.sh");
-  writeFileSync(script, pool.run.slice(0, firstLane) + stubs + pool.run.slice(lastLane));
+  writeFileSync(script, pool.run.slice(0, firstLane) + prelude + stubs + pool.run.slice(lastLane));
   const summary = join(dir, "summary.md");
   const result = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", script], {
     encoding: "utf8",
     timeout: STUCK,
-    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary },
+    env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_STEP_SUMMARY: summary, ...env },
   });
   const read = (path) => (existsSync(path) ? readFileSync(path, "utf8") : "");
-  return { ...result, summary: read(summary), events: read(join(dir, "events")).trim().split("\n") };
+  return { ...result, summary: read(summary), events: read(join(dir, "events")).trim().split("\n"), child: Number(read(join(dir, "child"))) };
 }
 
 test("lanes run at the same time, but never more than the runner has processors", (t) => {
@@ -205,9 +206,9 @@ test("a killed lane fails the step", (t) => {
 
 test("exit codes come from the parent shell's wait, never from a file a lane can write", (t) => {
   assert.doesNotMatch(pool.run, /\.status\b|\bwait -n\b/, "wait -n could take a lane's exit code before the loop reads it");
-  assert.equal(pool.run.match(/\bwait\b/g).length, 1);
-  assert.match(pool.run, /^for i in "\$\{!pids\[@\]\}"; do\n {2}name=\$\{names\[\$i\]\}\n {2}rc=0\n {2}wait "\$\{pids\[\$i\]\}" \|\| rc=\$\?\n/m);
-  assert.equal(pool.run.match(/^ {4}exit "\$rc"\n {2}\) &\n {2}pids\+=\("\$!"\)$/gm).length, 2);
+  assert.deepEqual(pool.run.match(/\bwait\b.*/g), ['wait "${pids[$i]}" || rc=$?', 'wait "$lane" || rc=$?']);
+  assert.match(pool.run, /^ {2}for i in "\$\{!pids\[@\]\}"; do\n {4}name=\$\{names\[\$i\]\}\n {4}rc=0\n {4}wait "\$\{pids\[\$i\]\}" \|\| rc=\$\?\n/m);
+  assert.equal(pool.run.match(/ >"\$logs\/\$name\.log" 2>&1 &\n {4}set \+m\n {4}finish_lane "\$name" "\$!"\n {2}\) &\n {2}pids\+=\("\$!"\)$/gm).length, 2);
 
   const folder = '"$RUNNER_TEMP/repository-checks"';
   const forge = `for end in status elapsed exit; do echo 0 >${folder}/bad.$end; done`;
@@ -231,4 +232,45 @@ test("every exit code survives until it is read, however early its lane ended", 
   const { status, summary } = runLanes(t, Object.fromEntries(codes.map((code, index) => [`lane-${index}`, `exit ${code}`])), 6);
   assert.equal(status, 1);
   assert.deepEqual([...summary.matchAll(/^\| lane-\d+ \| \d+ \| (\d+) \|$/gm)].map(([, code]) => Number(code)), codes);
+});
+
+const gone = (pid) => {
+  assert.ok(pid > 1);
+  assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+};
+
+test("a hung lane is stopped with its children, and its log and every other failed lane's are shown", (t) => {
+  const { status, stdout, summary, child } = runLanes(t, {
+    hung: 'echo hung here\nsleep 900 &\necho $! >"$RUNNER_TEMP/child"\nwait',
+    bad: "echo bad here\nexit 3",
+    after: "echo quiet",
+  }, 2, { env: { CHECKS_LANE_TIMEOUT: "2" } });
+  assert.equal(status, 1);
+  assert.match(stdout, /::group::FAIL hung \(exit 124, \d+s\)\nhung here\n(?:.*\n)*?hung was stopped after 2s\n::endgroup::\n/);
+  assert.match(stdout, /::group::FAIL bad \(exit 3, \d+s\)\nbad here\n::endgroup::\nok {4}\d+s {2}after\n/);
+  assert.match(summary, /\| hung \| \d+ \| 124 \|\n\| bad \| \d+ \| 3 \|\n\| after \| \d+ \| 0 \|/);
+  gone(child);
+});
+
+const AFTER_READY = 'sleep() { until [ -s "$RUNNER_TEMP/child" ]; do [ -d "$RUNNER_TEMP" ] || exit 1; command sleep 0.05; done; SECONDS=$((SECONDS + 1000)); }\n';
+
+test("a lane that ignores the request to stop is killed", (t) => {
+  const { status, stdout, child } = runLanes(t, { stubborn: 'trap "" TERM\necho $$ >"$RUNNER_TEMP/child"\nwhile true; do read -r _ < /dev/zero; done' }, 2, { prelude: AFTER_READY });
+  assert.equal(status, 1);
+  assert.match(stdout, /::group::FAIL stubborn \(exit 124, /);
+  gone(child);
+});
+
+test("the processor cap is never lifted: with no free slot the step fails and still reports", (t) => {
+  const { status, stdout, summary } = runLanes(t, { started: 'echo $$ >"$RUNNER_TEMP/child"' }, 2, {
+    prelude: `launch first bash -ec '\necho $$ >"$RUNNER_TEMP/child"\nexit 3\n'\n${AFTER_READY}jobs() { echo 1; echo 2; }\n`,
+  });
+  assert.equal(status, 1);
+  assert.match(stdout, /^::error::No lane ended in time, so started and the lanes after it did not start\n::group::FAIL first \(exit 3, \d+s\)\n::endgroup::\n$/);
+  assert.doesNotMatch(summary, /started/);
+});
+
+test("every launcher waits for a slot before it starts a lane", () => {
+  assert.equal(pool.run.match(/^ {2}take_slot \|\| give_up "\$name"\n {2}names\+=\("\$name"\)$/gm).length, 2);
+  assert.match(pool.run, /^lane_timeout=\$\{CHECKS_LANE_TIMEOUT:-600\}$/m);
 });

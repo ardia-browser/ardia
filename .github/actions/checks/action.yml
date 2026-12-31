@@ -41,6 +41,9 @@ runs:
         scripts/ci/rustup.sh toolchain install --profile minimal
         scripts/ci/rustup.sh target add x86_64-unknown-linux-musl
     - shell: bash
+      name: Update verifiers
+      run: python3 -m unittest crates/import-core/tests/linux-update/test_linux_update.py crates/import-core/tests/windows-update/test_windows_update.py
+    - shell: bash
       name: Repository checks
       env:
         PYTHONDONTWRITEBYTECODE: "1"
@@ -50,45 +53,89 @@ runs:
         logs="$RUNNER_TEMP/repository-checks"
         mkdir -p "$logs"
         limit=$(nproc 2>/dev/null || echo 4)
-        deadline=$((SECONDS + 600))
+        lane_timeout=${CHECKS_LANE_TIMEOUT:-600}
+        grace=15
         names=()
         pids=()
+        report() {
+          local failed=$1 i name rc elapsed
+          printf '| Check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
+          for i in "${!pids[@]}"; do
+            name=${names[$i]}
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            elapsed=$(cat "$logs/$name.elapsed" 2>/dev/null || true)
+            [[ $elapsed =~ ^[0-9]+$ ]] || elapsed=-
+            echo "| $name | $elapsed | $rc |" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$rc" -eq 0 ]; then
+              echo "ok    ${elapsed}s  $name"
+            else
+              echo "::group::FAIL $name (exit $rc, ${elapsed}s)"
+              cat "$logs/$name.log" || true
+              echo "::endgroup::"
+              failed=1
+            fi
+          done
+          exit "$failed"
+        }
+        take_slot() {
+          local deadline=$((SECONDS + lane_timeout + grace + 30))
+          until [ "$(jobs -rp | wc -l)" -lt "$limit" ]; do
+            (( SECONDS < deadline )) || return 1
+            sleep 0.1
+          done
+        }
+        give_up() {
+          echo "::error::No lane ended in time, so $1 and the lanes after it did not start"
+          report 1
+        }
+        finish_lane() {
+          local name=$1 lane=$2 rc=0 started=$SECONDS deadline=$((SECONDS + lane_timeout))
+          until ! kill -0 "$lane" 2>/dev/null || (( SECONDS >= deadline )); do
+            sleep 0.1
+          done
+          if kill -0 "$lane" 2>/dev/null; then
+            rc=124
+            kill -TERM -- "-$lane" 2>/dev/null || true
+            deadline=$((SECONDS + grace))
+            until ! kill -0 -- "-$lane" 2>/dev/null || (( SECONDS >= deadline )); do
+              sleep 0.1
+            done
+            kill -KILL -- "-$lane" 2>/dev/null || true
+            echo "$name was stopped after ${lane_timeout}s" >>"$logs/$name.log"
+          else
+            wait "$lane" || rc=$?
+          fi
+          echo "$((SECONDS - started))" >"$logs/$name.elapsed"
+          exit "$rc"
+        }
         launch() {
           local name=$1
           shift
-          until [ "$(jobs -rp | wc -l)" -lt "$limit" ] || (( SECONDS > deadline )); do
-            sleep 0.1
-          done
+          take_slot || give_up "$name"
           names+=("$name")
           (
-            started=$(date +%s)
-            rc=0
-            "$@" >"$logs/$name.log" 2>&1 || rc=$?
-            echo "$(( $(date +%s) - started ))" >"$logs/$name.elapsed"
-            exit "$rc"
+            set -m
+            "$@" >"$logs/$name.log" 2>&1 &
+            set +m
+            finish_lane "$name" "$!"
           ) &
           pids+=("$!")
         }
         launch_cc() {
           local name=$1 src=$2 bin=$3
-          until [ "$(jobs -rp | wc -l)" -lt "$limit" ] || (( SECONDS > deadline )); do
-            sleep 0.1
-          done
+          take_slot || give_up "$name"
           names+=("$name")
           (
-            started=$(date +%s)
-            rc=0
-            { c++ -std=c++20 -Wall -Wextra -Werror -I engine/windows/src "$src" -o "$bin" && "$bin"; } >"$logs/$name.log" 2>&1 || rc=$?
-            echo "$(( $(date +%s) - started ))" >"$logs/$name.elapsed"
-            exit "$rc"
+            set -m
+            { c++ -std=c++20 -Wall -Wextra -Werror -I engine/windows/src "$src" -o "$bin" && "$bin"; } >"$logs/$name.log" 2>&1 &
+            set +m
+            finish_lane "$name" "$!"
           ) &
           pids+=("$!")
         }
         launch cli-bench-harness bash -ec '
         python3 -m unittest discover -s plugins/cli/bench/harness
-        '
-        launch update-verifiers env CARGO_BUILD_JOBS=4 bash -ec '
-        python3 -m unittest crates/import-core/tests/linux-update/test_linux_update.py crates/import-core/tests/windows-update/test_windows_update.py
         '
         launch lint-patterns bash -ec '
         tools/checks/lint-patterns.sh --test
@@ -167,25 +214,7 @@ runs:
         c++ -std=c++20 -Wall -Werror engine/tests/prerender-posts.test.cc -o "$RUNNER_TEMP/prerender-posts"
         "$RUNNER_TEMP/prerender-posts"
         '
-        failed=0
-        printf '| Check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
-        for i in "${!pids[@]}"; do
-          name=${names[$i]}
-          rc=0
-          wait "${pids[$i]}" || rc=$?
-          elapsed=$(cat "$logs/$name.elapsed" 2>/dev/null || true)
-          [[ $elapsed =~ ^[0-9]+$ ]] || elapsed=-
-          echo "| $name | $elapsed | $rc |" >> "$GITHUB_STEP_SUMMARY"
-          if [ "$rc" -eq 0 ]; then
-            echo "ok    ${elapsed}s  $name"
-          else
-            echo "::group::FAIL $name (exit $rc, ${elapsed}s)"
-            cat "$logs/$name.log" || true
-            echo "::endgroup::"
-            failed=1
-          fi
-        done
-        exit "$failed"
+        report 0
     - shell: bash
       name: Root script tests
       if: inputs.root == 'true'

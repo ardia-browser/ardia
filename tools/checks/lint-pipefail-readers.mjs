@@ -120,7 +120,12 @@ export function workflowShell(text) {
   return kept.join("\n");
 }
 
-const SOURCE_COMMAND = /(?<=^|[\s;&|({"'`])(?:source|\.)[ \t]+(?=[\w"'$./~`])/gm;
+const SOURCE_COMMAND = /(?<=^|[\s;&|({"'`])(?:source|\.)[ \t]+(?=[\w"'$./~`\0])/gm;
+const VARIABLE = /\$\{?(\w+)|(?<=^|[\s;&|(])(\w+)=/gm;
+const LIBRARY_FOLDER = /\$\(dirname (?:-- )?"?\$\{?BASH_SOURCE(?:\[0\])?\}?"?\)|\$\{BASH_SOURCE(?:\[0\])?%\/\*\}/g;
+const STARTED_FOLDER = /\$\(dirname (?:-- )?"?\$(?:0|\{0\})"?\)|\$\{0%\/\*\}/g;
+const SAME_FOLDER = /\$\(cd (?:-- )?"?([^"$`()\s;&|]+)"? && pwd(?: -P)?\)/g;
+const MOST_PATHS = 64;
 
 function expansionEnd(text, start) {
   if (text[start] === "`") return text.indexOf("`", start + 1);
@@ -136,14 +141,12 @@ function expansionEnd(text, start) {
 }
 
 function readWord(text, start) {
+  const parts = [{ text: "" }];
   let quote = "";
-  let variable = "";
-  let tail = "";
-  let index = start;
-  for (; index < text.length && text[index] !== "\n"; index += 1) {
+  for (let index = start; index < text.length && text[index] !== "\n"; index += 1) {
     const char = text[index];
     if (char === quote) quote = "";
-    else if (quote === "'") tail += char;
+    else if (quote === "'") parts.at(-1).text += char;
     else if (!quote && /["']/.test(char)) {
       if (/^(?:[\s;&|)]|$)/.test(text.slice(index + 1, index + 2))) break;
       quote = char;
@@ -152,55 +155,66 @@ function readWord(text, start) {
     else if (char === "$" || char === "`") {
       const end = expansionEnd(text, index);
       if (end === -1) break;
-      const name = text.slice(index).match(/^\$(?:(\w+)|\{(\w+)\})/);
-      variable = name?.[1] ?? name?.[2] ?? "";
+      const name = text.slice(index, index + 200).match(/^\$(?:(\w+)|\{(\w+)\})/);
+      parts.push({ variable: name?.[1] ?? name?.[2] ?? "", text: "" });
       index = name ? index + name[0].length - 1 : end;
-      tail = "";
-    } else tail += char;
+    } else parts.at(-1).text += char;
   }
-  return { variable, tail, word: text.slice(start, index) };
+  return parts;
 }
 
-function valuesOf(shell, variable) {
-  return [...shell.matchAll(new RegExp(`(?<=^|[\\s;&|(])${variable}=`, "gm"))].map((match) => match.index + match[0].length);
+function joinPaths(heads, tails) {
+  const kept = heads.length * tails.length <= MOST_PATHS || heads.every((head) => !head) ? heads : ["*"];
+  return [...new Set(kept.flatMap((head) => tails.map((tail) => (/^[*\0]/.test(tail) ? tail : head + tail))))];
 }
 
-function pathTails(shell, start, seen = []) {
-  const { variable, tail } = readWord(shell, start);
-  const values = variable && !seen.includes(variable) ? valuesOf(shell, variable) : [];
-  if (!values.length) return [tail];
-  return values.flatMap((value) => pathTails(shell, value, [...seen, variable])).map((head) => head + tail);
-}
-
-function namesItsFolder(shell, start, seen = []) {
-  return [...readWord(shell, start).word.matchAll(/\$\{?(\w+)/g)].every(([, variable]) => {
-    if (variable === "0" || variable === "BASH_SOURCE") return true;
-    const values = seen.includes(variable) ? [] : valuesOf(shell, variable);
-    return values.length > 0 && values.every((value) => namesItsFolder(shell, value, [...seen, variable]));
-  });
-}
-
-export function sourcedFiles(path, text, files) {
-  const shell = (WORKFLOW.test(path) ? workflowShell(text) : text).replace(/^[ \t]*#.*$/gm, "");
-  const found = new Set();
-  for (const match of shell.matchAll(SOURCE_COMMAND)) {
-    const start = match.index + match[0].length;
-    const exact = namesItsFolder(shell, start);
-    for (const tail of pathTails(shell, start)) {
-      if (!tail.includes("/") && !SHELL_EXTENSIONS.test(tail)) continue;
-      const near = [posix.join(posix.dirname(path), tail), posix.join(".", tail).replace(/^\//, "")];
-      const known = near.filter((file) => file !== path && files.has(file));
-      const suffix = posix.join("/", tail);
-      const matches = exact && known.length ? known : [...files.keys()].filter((file) => file !== path && `/${file}`.endsWith(suffix));
-      for (const file of matches) found.add(file);
+function sourcedPaths(shell) {
+  const starts = new Map();
+  for (const match of shell.matchAll(VARIABLE)) {
+    const [whole, used, set] = match;
+    const name = used ?? set;
+    if (!starts.has(name)) starts.set(name, used ? [-1] : []);
+    if (set) starts.get(name).push(match.index + whole.length);
+  }
+  const known = new Map();
+  let depth = 0;
+  const pathsAt = (start) => (start < 0 ? ["*"] : readWord(shell, start).reduce((heads, { variable, text }) => joinPaths(variable === undefined ? heads : joinPaths(heads, valuesOf(variable)), [text]), [""]));
+  const valuesOf = (variable) => {
+    if (!known.has(variable)) {
+      if (depth === MOST_PATHS) return ["*"];
+      depth += 1;
+      known.set(variable, ["*"]);
+      known.set(variable, [...new Set((starts.get(variable) ?? [-1]).flatMap(pathsAt))]);
+      depth -= 1;
     }
+    return known.get(variable);
+  };
+  return new Set([...shell.matchAll(SOURCE_COMMAND)].flatMap((match) => pathsAt(match.index + match[0].length)));
+}
+
+export function sourcedFiles(path, text, files, { started = false } = {}) {
+  const folder = () => `\0/${posix.dirname(path)}`;
+  let shell = (WORKFLOW.test(path) ? workflowShell(text) : text).replace(/^[ \t]*#.*$/gm, "").replace(/\\\n/g, "").replace(LIBRARY_FOLDER, folder);
+  if (started) shell = shell.replace(STARTED_FOLDER, folder);
+  const found = new Set();
+  for (const written of sourcedPaths(shell.replace(SAME_FOLDER, "$1"))) {
+    if (written.startsWith("\0")) {
+      const file = posix.join(written.slice(2));
+      if (files.has(file)) found.add(file);
+      continue;
+    }
+    const tail = written.replace(/^\*[^/]*/, "");
+    if (!tail.includes("/") && !SHELL_EXTENSIONS.test(tail)) continue;
+    const ending = posix.join("/", tail);
+    for (const file of files.keys()) if (file !== path && `/${file}`.endsWith(ending)) found.add(file);
   }
   return [...found];
 }
 
 export function filesUnderPipefail(files) {
+  const libraries = new Set([...files].flatMap(([path, text]) => sourcedFiles(path, text, files)));
   const reached = new Set([...files].filter(([path, text]) => runsUnderPipefail(path, text)).map(([path]) => path));
-  for (const path of reached) for (const file of sourcedFiles(path, files.get(path), files)) reached.add(file);
+  for (const path of reached) for (const file of sourcedFiles(path, files.get(path), files, { started: !libraries.has(path) })) reached.add(file);
   return reached;
 }
 

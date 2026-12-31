@@ -156,16 +156,52 @@ test("a library beside the script doesn't hide one elsewhere when nothing in the
     '. "$(cd "$DIR" && pwd)/lib.sh"\n',
     'here="$DIR"\n. "$here/lib.sh"\n',
     'DIR="${DIR:-.}"\n. "$DIR/lib.sh"\n',
+    '[ -n "$DIR" ] || DIR="$(dirname "$0")"\n. "$DIR/lib.sh"\n',
+    'DIR=other\nNAME=lib.sh\n. "$DIR/$NAME"\n',
+    '. "$DIR/$(basename "$0")/../lib.sh"\n',
+    "cd other\n. ./lib.sh\n",
+    "source \\\n  other/lib.sh\n",
+    '. "$(cat folder)/lib.sh"\n',
   ])
     assert.deepEqual(flagged({ ...files, "s/run.sh": strict + body }), ["other/lib.sh:2"], body);
   for (const body of [
-    ". ./lib.sh\n",
     '. "$(dirname "$0")/lib.sh"\n',
+    '. \\\n  "$(dirname "$0")/lib.sh"\n',
+    'NAME=lib.sh\n. "$(dirname "$0")/$NAME"\n',
     '. "${BASH_SOURCE[0]%/*}/lib.sh"\n',
     'here="$(cd "$(dirname "$0")" && pwd)"\n. "$here/lib.sh"\n',
     'root="$(cd "$(dirname "$0")/.." && pwd)"\nstages="$root/s"\n. "$stages/lib.sh"\n',
   ])
     assert.deepEqual(flagged({ ...files, "s/run.sh": strict + body }), [], body);
+});
+
+test("$0 in a library is the script that was started, not the library, and BASH_SOURCE is the library", () => {
+  const files = { "s/run.sh": `${strict}. "$root/helpers/bridge.sh"\n`, "helpers/lib.sh": "harmless() { :; }\n", "s/lib.sh": EARLY };
+  const started = '. "$(dirname "$0")/lib.sh"\n';
+  assert.deepEqual(flagged({ ...files, "helpers/bridge.sh": started }), ["s/lib.sh:2"]);
+  assert.deepEqual(flagged({ ...files, "helpers/bridge.sh": strict + started }), ["s/lib.sh:2"]);
+  assert.deepEqual(flagged({ ...files, "helpers/bridge.sh": '. "$(dirname "${BASH_SOURCE[0]}")/lib.sh"\n' }), []);
+});
+
+test("a folder above the script's own is worked out, not guessed from what sits beside the script", () => {
+  const run = `${strict}up="$(cd "$(dirname "$0")/.." && pwd)"\n. "$up/lib.sh"\n`;
+  assert.deepEqual(flagged({ "a/b/run.sh": run, "a/b/lib.sh": "harmless() { :; }\n", "a/lib.sh": EARLY, "c/lib.sh": EARLY }), ["a/lib.sh:2"]);
+});
+
+test("variables that multiply the possible paths are read in well under a second, without losing the library", () => {
+  const chain = (first, second, length = 25) => Array.from({ length }, (_, n) => `v${n}="$v${n + 1}${first}"\nv${n}="$v${n + 1}${second}"\n`).join("");
+  for (const [body, library] of [
+    [`${chain("", "")}v25="$root/other"\n`, "other/lib.sh"],
+    [chain("/a", "/b"), `${"a/".repeat(25)}lib.sh`],
+    [chain("a", "b"), `${"a".repeat(25)}/lib.sh`],
+    [`${chain("", "")}v25="$v0"\n`, "other/lib.sh"],
+    [chain("", "", 5000), "other/lib.sh"],
+  ]) {
+    const files = new Map([["s/run.sh", `${strict}${body}. "$v0/lib.sh"\n`], [library, EARLY]]);
+    const start = performance.now();
+    assert.deepEqual([...filesUnderPipefail(files)], ["s/run.sh", library]);
+    assert.ok(performance.now() - start < 1000, body.slice(0, 40));
+  }
 });
 
 test("a library no pipefail script sources is left alone", () => {

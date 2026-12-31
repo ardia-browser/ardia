@@ -1,3 +1,5 @@
+mod outputs;
+
 use std::{
     cell::{Cell, Ref, RefCell, RefMut},
     ffi::c_void,
@@ -8,8 +10,9 @@ use std::{
 };
 
 use calloop::ping::Ping;
-use collections::{FxHashMap, HashMap};
+use collections::FxHashMap;
 use futures::channel::oneshot::Receiver;
+use outputs::{OutputEvent, WindowOutputs};
 
 use anyhow::Context as _;
 use raw_window_handle as rwh;
@@ -160,8 +163,7 @@ pub struct WaylandWindowState {
     kde_blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
     background_effects: Option<ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1>,
     viewport: Option<wp_viewport::WpViewport>,
-    outputs: HashMap<ObjectId, Output>,
-    display: Option<(ObjectId, Output)>,
+    outputs: WindowOutputs,
     pub(crate) globals: Globals,
     /// Taken when the window is dropped. Its GPU objects use the Wayland connection, so they
     /// mustn't outlive the window, which a display mode switch relies on.
@@ -765,8 +767,7 @@ impl WaylandWindowState {
             background_effects: None,
             viewport,
             globals,
-            outputs: HashMap::default(),
-            display: None,
+            outputs: WindowOutputs::default(),
             renderer: Some(renderer),
             bounds: options.bounds,
             scale: 1.0,
@@ -829,6 +830,7 @@ impl WaylandWindowState {
     fn update_subpixel_layout(&mut self) {
         use wayland_client::protocol::wl_output::Subpixel;
         let is_bgr = self
+            .outputs
             .display
             .as_ref()
             .and_then(|(_, output)| output.subpixel)
@@ -841,7 +843,7 @@ impl WaylandWindowState {
     fn opening_output(&self) -> Option<(Size<DevicePixels>, f32)> {
         if let Some(parent) = &self.parent {
             let parent = parent.state.borrow();
-            if let Some((_, output)) = &parent.display {
+            if let Some((_, output)) = &parent.outputs.display {
                 return Some((output.bounds.size, parent.scale));
             }
         }
@@ -852,28 +854,6 @@ impl WaylandWindowState {
             self.scale
         };
         Some((output.bounds.size, scale))
-    }
-
-    pub fn primary_output_scale(&mut self) -> i32 {
-        let mut scale = 1;
-        // Keep the display the surface last left only while it is on no
-        // other output.
-        let mut current_output = self
-            .display
-            .take()
-            .filter(|(id, _)| self.outputs.is_empty() || self.outputs.contains_key(id));
-        for (id, output) in self.outputs.iter() {
-            if let Some((_, output_data)) = &current_output {
-                if output.scale > output_data.scale {
-                    current_output = Some((id.clone(), output.clone()));
-                }
-            } else {
-                current_output = Some((id.clone(), output.clone()));
-            }
-            scale = scale.max(output.scale);
-        }
-        self.display = current_output;
-        scale
     }
 
     pub fn inset(&self) -> Pixels {
@@ -911,6 +891,56 @@ impl PresentationState {
 #[cfg(test)]
 mod placement_tests {
     use super::*;
+
+    #[test]
+    fn a_resize_survives_managed_mode_changes_across_display_scales() {
+        let initial = size(px(800.), px(600.));
+        let resized = size(px(973.), px(671.));
+        for first in [1., 1.25, 1.5, 2.] {
+            for second in [1., 1.25, 1.5, 2.] {
+                for fullscreen_first in [false, true] {
+                    let mut normal = Bounds::new(Point::default(), initial);
+                    let mut live = (initial, first);
+                    let mut previous = (false, false);
+                    for (requested, fullscreen, maximized, scale) in [
+                        (Some(resized), false, false, first),
+                        (
+                            Some(size(px(1280.), px(720.))),
+                            fullscreen_first,
+                            !fullscreen_first,
+                            first,
+                        ),
+                        (
+                            Some(size(px(1440.), px(900.))),
+                            !fullscreen_first,
+                            fullscreen_first,
+                            second,
+                        ),
+                        (None, false, false, second),
+                    ] {
+                        let mut configure = InProgressConfigure {
+                            size: requested,
+                            fullscreen,
+                            maximized,
+                            resizing: requested == Some(resized),
+                            visibility: WindowVisibility::Visible,
+                            tiling: if fullscreen || maximized {
+                                Tiling::tiled()
+                            } else {
+                                Tiling::default()
+                            },
+                        };
+                        configure.resolve_size(previous.0, previous.1, px(0.), None, &mut normal);
+                        live = changed_size_and_scale(live, configure.size, Some(scale))
+                            .unwrap_or(live);
+                        assert_eq!(live, (requested.unwrap_or(resized), scale));
+                        assert_eq!(normal.size, resized);
+                        previous = (maximized, fullscreen || maximized);
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn an_unsized_floating_window_fits_on_open_and_restores_that_size() {
@@ -2485,67 +2515,16 @@ impl WaylandWindowStatePtr {
         }
     }
 
-    #[allow(clippy::mutable_key_type)]
-    pub fn handle_surface_event(
-        &self,
-        event: wl_surface::Event,
-        outputs: HashMap<ObjectId, Output>,
-    ) {
-        let mut state = self.state.borrow_mut();
-
+    pub fn handle_surface_event(&self, event: wl_surface::Event, entered: Option<Output>) {
         match event {
             wl_surface::Event::Enter { output } => {
-                let id = output.id();
-
-                let Some(output) = outputs.get(&id) else {
-                    return;
-                };
-
-                state.outputs.insert(id, output.clone());
-
-                let previous_display = state.display.as_ref().map(|(id, _)| id.clone());
-                let scale = state.primary_output_scale();
-                let display_changed =
-                    state.display.as_ref().map(|(id, _)| id) != previous_display.as_ref();
-                state.update_subpixel_layout();
-
-                // We use `PreferredBufferScale` instead to set the scale if it's available
-                if state.surface.version() < wl_surface::EVT_PREFERRED_BUFFER_SCALE_SINCE {
-                    state.surface.set_buffer_scale(scale);
-                    drop(state);
-                    self.rescale(scale as f32);
-                } else {
-                    drop(state);
-                }
-                if display_changed {
-                    self.report_display_changed();
-                }
-                self.request_redraw();
+                self.update_outputs(&output.id(), OutputEvent::Enter(entered));
             }
             wl_surface::Event::Leave { output } => {
-                state.outputs.remove(&output.id());
-
-                let previous_display = state.display.as_ref().map(|(id, _)| id.clone());
-                let scale = state.primary_output_scale();
-                let display_changed =
-                    state.display.as_ref().map(|(id, _)| id) != previous_display.as_ref();
-                state.update_subpixel_layout();
-
-                // We use `PreferredBufferScale` instead to set the scale if it's available
-                if state.surface.version() < wl_surface::EVT_PREFERRED_BUFFER_SCALE_SINCE {
-                    state.surface.set_buffer_scale(scale);
-                    drop(state);
-                    self.rescale(scale as f32);
-                } else {
-                    drop(state);
-                }
-                if display_changed {
-                    self.report_display_changed();
-                }
-                self.request_redraw();
+                self.update_outputs(&output.id(), OutputEvent::Leave);
             }
             wl_surface::Event::PreferredBufferScale { factor } => {
-                // We use `WpFractionalScale` instead to set the scale if it's available
+                let state = self.state.borrow();
                 if state.globals.fractional_scale_manager.is_none() {
                     state.surface.set_buffer_scale(factor);
                     drop(state);
@@ -2778,19 +2757,36 @@ impl WaylandWindowStatePtr {
         }
     }
 
-    /// Updates the window's copy of an output it is on after the compositor
-    /// changes the output's properties, such as its mode.
-    pub fn handle_output_changed(&self, id: &ObjectId, output: &Output) {
+    pub fn handle_output_changed(&self, id: &ObjectId, output: Option<&Output>) {
+        self.update_outputs(
+            id,
+            output.map_or(OutputEvent::Removed, OutputEvent::Changed),
+        );
+    }
+
+    fn update_outputs(&self, id: &ObjectId, event: OutputEvent<'_>) {
         let mut state = self.state.borrow_mut();
-        let Some(entered) = state.outputs.get_mut(id) else {
+        let previous = state.outputs.display.as_ref().map(|(id, _)| id.clone());
+        if !state.outputs.apply(id, event) {
             return;
-        };
-        *entered = output.clone();
-        if let Some((display_id, display)) = &mut state.display
-            && display_id == id
-        {
-            *display = output.clone();
         }
+        let changed = state.outputs.display.as_ref().map(|(id, _)| id) != previous.as_ref();
+        state.update_subpixel_layout();
+        let scale = state.outputs.buffer_scale(
+            state.surface.version(),
+            state.globals.fractional_scale_manager.is_some(),
+        );
+        if let Some(scale) = scale {
+            state.surface.set_buffer_scale(scale);
+        }
+        drop(state);
+        if let Some(scale) = scale {
+            self.rescale(scale as f32);
+        }
+        if changed {
+            self.report_display_changed();
+        }
+        self.request_redraw();
     }
 
     fn report_visibility(&self, visibility: WindowVisibility) {
@@ -2820,7 +2816,7 @@ impl WaylandWindowStatePtr {
     }
 
     pub fn primary_output_scale(&self) -> i32 {
-        self.state.borrow_mut().primary_output_scale()
+        self.state.borrow().outputs.scale()
     }
 }
 
@@ -2975,6 +2971,7 @@ impl PlatformWindow for WaylandWindow {
         // The compositor only names the window's output after mapping it. With
         // one output the window can only be there, so don't wait for `enter`.
         let (id, display) = state
+            .outputs
             .display
             .clone()
             .or_else(|| state.client.sole_output())?;

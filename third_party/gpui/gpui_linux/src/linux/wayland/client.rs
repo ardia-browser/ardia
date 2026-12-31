@@ -3190,8 +3190,12 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for WaylandClientStat
                 {
                     output.release();
                 }
+                let windows = state.windows.values().cloned().collect::<Vec<_>>();
+                drop(state);
+                for window in windows {
+                    window.handle_output_changed(&id, None);
+                }
                 if was_complete {
-                    drop(state);
                     this.report_displays_changed();
                 }
             }
@@ -3344,11 +3348,18 @@ impl Dispatch<wl_surface::WlSurface, ()> for WaylandClientStatePtr {
         let Some(window) = get_window(&mut state, &surface.id()) else {
             return;
         };
-        #[allow(clippy::mutable_key_type)]
-        let outputs = state.outputs.clone();
+        let entered = if let wl_surface::Event::Enter { output } = &event {
+            let id = output.id();
+            if !state.wl_outputs.contains_key(&id) {
+                return;
+            }
+            state.outputs.get(&id).cloned()
+        } else {
+            None
+        };
         drop(state);
 
-        window.handle_surface_event(event, outputs);
+        window.handle_surface_event(event, entered);
     }
 }
 
@@ -3412,7 +3423,7 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
                 let windows = state.windows.values().cloned().collect::<Vec<_>>();
                 drop(state);
                 for window in windows {
-                    window.handle_output_changed(&id, &complete);
+                    window.handle_output_changed(&id, Some(&complete));
                 }
                 this.report_displays_changed();
             }

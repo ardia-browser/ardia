@@ -1778,6 +1778,24 @@ mod tests {
     }
 
     #[test]
+    fn a_resized_page_and_its_clip_keep_their_logical_edges_across_scales() {
+        for width in 799..=805 {
+            for height in 597..=603 {
+                for scale in [1., 1.25, 1.5, 2., 1.25, 1.] {
+                    let w = width as f32 * scale;
+                    let h = height as f32 * scale;
+                    let page = bounds(-17. * scale, 37. * scale, w, h);
+                    let mask = bounds(0., 0., w, h);
+                    let placement = native_view_frame(view(page, mask), scale).unwrap();
+                    assert_eq!(placement.frame, rect(-17, 37, width, height));
+                    assert_eq!(placement.visible, rect(0, 37, width - 17, height - 37));
+                    assert_eq!(placement.scale, scale);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_page_inside_its_mask_is_placed_whole_at_its_logical_frame() {
         let placed = native_view_frame(
             view(

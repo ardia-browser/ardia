@@ -16,7 +16,7 @@ pub const SETTLE_VEL_EPS: f32 = 0.005;
 pub const OPEN_START_SCALE: f32 = 0.96;
 pub const OPEN_LIFT_PX: f32 = 5.0;
 pub const FAST_JUMP_THRESHOLD: f32 = 6.0;
-pub const MAX_FOCUS_TRAIL: f64 = 1.0;
+pub const STEP_RUN_GAP: Duration = duration::MEDIUM;
 
 crate::window::forget::window_state! {
     static MOTION_TRACKS: HashMap<String, MotionTrack>;
@@ -55,12 +55,6 @@ impl Spring {
         self.value = value;
         self.target = value;
         self.velocity = 0.0;
-    }
-
-    fn trail_within(&mut self, target: f64, limit: f64) {
-        if target != self.target && !self.is_settled() {
-            self.value = self.value.clamp(target - limit, target + limit);
-        }
     }
 
     fn step_focus(&mut self, dt: f32) -> bool {
@@ -121,6 +115,7 @@ pub struct MotionTrack {
     pub scroll: Spring,
     pub last_tick: Instant,
     pub pulse_started: Instant,
+    pub stepped_at: Option<Instant>,
     pub last_index: usize,
     pub initialized_scroll: bool,
 }
@@ -138,6 +133,7 @@ impl MotionTrack {
             scroll: Spring::settled(0.0),
             last_tick: now,
             pulse_started: now,
+            stepped_at: None,
             last_index: initial_index,
             initialized_scroll: false,
         }
@@ -158,9 +154,15 @@ impl MotionTrack {
             .clamp(0.0, MAX_FRAME_DT);
         self.last_tick = now;
 
+        let mut in_run = false;
         if target_index != self.last_index {
+            in_run = self.focus.target == self.last_index as f64
+                && self
+                    .stepped_at
+                    .is_some_and(|at| now.saturating_duration_since(at) < STEP_RUN_GAP);
             self.last_index = target_index;
             self.pulse_started = now;
+            self.stepped_at = Some(now);
         }
 
         let target_focus = f64::from(target_focus);
@@ -182,7 +184,9 @@ impl MotionTrack {
             self.focus.snap(target_focus);
             self.scroll.snap(target_scroll);
         } else {
-            self.focus.trail_within(target_focus, MAX_FOCUS_TRAIL);
+            if in_run {
+                self.focus.snap(target_focus);
+            }
             if track_scroll {
                 self.scroll.target = target_scroll;
             }
@@ -420,88 +424,58 @@ mod tests {
     }
 
     #[test]
-    fn rapid_steps_finish_the_previous_glide_before_starting_the_next() {
+    fn a_step_soon_after_another_lands_at_once() {
         let now = motion_clock::now();
         let mut track = MotionTrack::start(now, 0, false);
         pick(&mut track, now, 16, 1);
-        let mid_glide = track.focus.value;
-        assert!(mid_glide > 0.0 && mid_glide < 1.0);
-        pick(&mut track, now, 32, 2);
-        assert!(
-            (1.0..2.0).contains(&track.focus.value),
-            "the deck trails near {}",
-            track.focus.value
-        );
+        assert!(track.focus.value > 0.0 && track.focus.value < 1.0);
+        for (millis, index) in [(32, 2), (48, 1), (64, 4)] {
+            pick(&mut track, now, millis, index);
+            assert_eq!(track.focus.value, index as f64);
+        }
     }
 
     #[test]
-    fn a_quick_reversal_turns_back_without_jumping_forward() {
+    fn a_step_after_a_pause_glides_again() {
         let now = motion_clock::now();
         let mut track = MotionTrack::start(now, 0, false);
         pick(&mut track, now, 16, 1);
         pick(&mut track, now, 32, 2);
-        let mid_glide = track.focus.value;
-        pick(&mut track, now, 48, 1);
-        assert!(
-            track.focus.value <= mid_glide,
-            "the deck jumped forward from {mid_glide} to {}",
-            track.focus.value
-        );
-        let mut previous = track.focus.value;
-        for frame in 4..40 {
-            pick(&mut track, now, frame * 16, 1);
-            assert!(track.focus.value <= previous + 1e-9);
-            previous = track.focus.value;
-        }
-        assert_eq!(track.focus.value, 1.0);
+        pick(&mut track, now, 432, 2);
+        pick(&mut track, now, 448, 3);
+        assert!(track.focus.value > 2.0 && track.focus.value < 3.0);
     }
 
     #[test]
-    fn presses_landing_in_one_frame_leave_the_deck_a_card_behind_at_most() {
+    fn a_trackpad_scrub_after_a_step_keeps_gliding() {
         let now = motion_clock::now();
         let mut track = MotionTrack::start(now, 0, false);
         pick(&mut track, now, 16, 1);
-        pick(&mut track, now, 32, 4);
-        assert!(
-            track.focus.value >= 3.0,
-            "the deck trails near {} for a pick at 4",
-            track.focus.value
-        );
+        track.focus.snap(1.6);
+        pick(&mut track, now, 32, 2);
+        assert!(track.focus.value > 1.6 && track.focus.value < 2.0);
     }
 
     #[test]
-    fn twelve_fast_presses_keep_the_deck_within_a_card_of_the_pick() {
-        let now = motion_clock::now();
-        let mut track = MotionTrack::start(now, 0, false);
-        let mut worst = 0.0f64;
-        for frame in 1..=120u64 {
-            let at = frame * 16;
-            let index = (at / 33).min(12) as usize;
-            pick(&mut track, now, at, index);
-            worst = worst.max(index as f64 - track.focus.value);
-        }
-        assert!(worst <= 1.0, "the deck trailed the pick by {worst} cards");
-        assert_eq!(track.focus.value, 12.0);
-    }
-
-    #[test]
-    fn no_press_sequence_leaves_a_gliding_deck_more_than_a_card_behind() {
+    fn no_press_sequence_leaves_the_deck_sliding_after_the_first_step() {
         const COUNT: usize = 5;
         const MOVES: [usize; 4] = [0, 1, COUNT - 1, 2];
         let now = motion_clock::now();
         for sequence in 0..MOVES.len().pow(7) {
             let mut track = MotionTrack::start(now, 0, false);
             let (mut index, mut rest) = (0, sequence);
+            let mut stepped = false;
             for frame in 1..=7u64 {
                 let next = (index + MOVES[rest % MOVES.len()]) % COUNT;
                 rest /= MOVES.len();
-                let mid_glide = next != index && !track.focus.is_settled();
+                let follows_a_step = stepped && next != index;
+                stepped |= next != index;
                 index = next;
                 pick(&mut track, now, frame * 16, index);
-                let trail = (index as f64 - track.focus.value).abs();
                 assert!(
-                    !mid_glide || trail <= 1.0,
-                    "sequence {sequence} left the deck {trail} cards behind"
+                    !follows_a_step || track.focus.value == index as f64,
+                    "sequence {sequence} left the deck sliding at {}",
+                    track.focus.value
                 );
                 assert!((0.0..=(COUNT - 1) as f64).contains(&track.focus.value));
             }

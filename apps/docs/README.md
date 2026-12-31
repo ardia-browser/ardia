@@ -52,7 +52,7 @@ date: "2026-12-01"
 
 The title is the page's heading, so the text starts right away. Its first paragraph is shown large under the title. Then name the file in `docs/meta.json`, without `.md`, where it belongs in the sidebar. A page in `docs/cli/` goes into `docs/cli/meta.json`. A category is a line such as `---[panel-left]Browsing---`, with one of [these icons](https://bloodydocs.com/docs/ui/components/icon).
 
-Link to other pages by their file, such as `[Sync](./sync.md#set-up-sync)`. Editors and GitHub can follow such a link, and `bloody check` can tell when it leads nowhere.
+Link to other pages by their file, such as `[Sync](./sync.md#turn-on-sync-on-your-first-computer)`. Editors and GitHub can follow such a link, and `bloody check` can tell when it leads nowhere.
 
 Notes, steps, tabs, cards and lists that open work without imports:
 

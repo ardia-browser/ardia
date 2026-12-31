@@ -8,23 +8,42 @@
     const style = getComputedStyle(node);
     return style.display === "contents" && style.visibility === "visible" && Number(style.opacity) !== 0;
   };
+  const independent = (node) => /^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL|BUTTON|SELECT|TEXTAREA|SUMMARY|LABEL)$/i.test(node.tagName)
+    || node.matches?.('a[href],area[href],input:not([type="hidden"]),audio[controls],video[controls]') || node.isContentEditable
+    || /(?:^|\s)(?:button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|treeitem|textbox|searchbox|combobox|spinbutton|slider|listbox)(?:\s|$)/i.test(node.getAttribute?.("role"));
   const visit = (parent, text) => {
+    let content = null;
+    let blocked = false;
     const assigned = parent.tagName === "SLOT" ? parent.assignedNodes() : [];
     const children = assigned.length ? assigned : (parent.shadowRoot || parent).childNodes;
     for (const node of children) {
       if (node.nodeType === 1) {
-        if (--remaining < 0) return null;
-        const rect = node.getBoundingClientRect();
-        if (rect.width >= 2 && rect.height >= 2 && (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))) return node;
+        if (--remaining < 0) return { content: null, blocked: true };
+        if (independent(node)) {
+          blocked = true;
+          continue;
+        }
         const inner = visit(node, text && renderedText(node));
-        if (inner) return inner;
-      } else if (text && parent !== el && node.nodeType === 3 && node.data.trim()) {
+        blocked ||= inner.blocked;
+        if (content) continue;
+        if (!inner.blocked) {
+          const rect = node.getBoundingClientRect();
+          if (rect.width >= 2 && rect.height >= 2 && (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))) content = node;
+        }
+        content ??= inner.content;
+      } else if (!content && text && parent !== el && node.nodeType === 3 && node.data.trim()) {
         const range = document.createRange();
         range.selectNodeContents(node);
-        for (const rect of range.getClientRects()) if (rect.width >= 2 && rect.height >= 2) return rect;
+        for (const rect of range.getClientRects()) {
+          if (rect.width >= 2 && rect.height >= 2) {
+            content = rect;
+            break;
+          }
+        }
       }
+      if (content && parent === el) break;
     }
-    return null;
+    return { content, blocked };
   };
   let text = withText && renderedText(el);
   if (text) {
@@ -36,5 +55,5 @@
       }
     }
   }
-  return visit(el, text);
+  return visit(el, text).content;
 }

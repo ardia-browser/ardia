@@ -291,7 +291,8 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     let hidden = rect.top < 0 || rect.left < 0 || rect.bottom > innerHeight || rect.right > innerWidth;
-    for (let p = el.parentElement; p && !hidden; p = p.parentElement) {
+    const parent = (node) => node.assignedSlot || node.parentElement || node.parentNode?.host;
+    for (let p = parent(el); p && !hidden; p = parent(p)) {
       const style = getComputedStyle(p);
       if (style.overflowX === "visible" && style.overflowY === "visible") continue;
       const c = p.getBoundingClientRect();
@@ -299,7 +300,6 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
     }
     if (hidden) {
       if (facts.textBox) {
-        const parent = (node) => node.assignedSlot || node.parentElement || node.parentNode?.host;
         let current = rect;
         for (let p = parent(el); p; p = parent(p)) {
           if (p === document.scrollingElement) break;
@@ -702,7 +702,7 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
   }
   if (!facts.box && !humanScroll) throw notVisible(element);
   const measure = facts.textBox
-    ? async () => (await prepareAction(page, element, fx, fy, false)).textBox ?? null
+    ? async () => (await prepareAction(page, element, fx, fy, false)).textBox ?? elementBox(page, element)
     : () => elementBox(page, element);
   let box: Box | null = null;
   if (stale) {

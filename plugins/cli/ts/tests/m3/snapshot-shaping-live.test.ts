@@ -395,23 +395,41 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
     expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
     const card = '<div style="opacity:0"><a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a></div>';
     expect(browse("eval", `document.querySelector("main").innerHTML = ${JSON.stringify(card)}`).status).toBe(0);
-    expect(browse("snapshot", "-i").out).not.toContain('link "Option 1" [ref=');
+    const snapshot = browse("snapshot", "-i");
+    expect(snapshot.status, snapshot.err).toBe(0);
+    expect(snapshot.out).not.toContain('link "Option 1" [ref=');
   });
 
-  for (const [name, body] of [
-    ["heading", '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>'],
-    ["humanized heading", '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>'],
-    ["offscreen heading", '<div style="height:200vh"></div><a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>'],
-    ["scrollable panel", '<div style="height:100px;overflow:auto"><div style="height:200vh"></div><a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a></div>'],
+  test("boxless option cards cannot use embedded frames as click targets", () => {
+    expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+    const cards = '<a href="/one" style="display:contents" aria-label="Frame link"><iframe></iframe></a><div id="host"><iframe></iframe></div>';
+    const shadow = '<button style="display:contents" aria-label="Frame button"><slot></slot></button>';
+    expect(browse("eval", `(() => {
+      document.querySelector("main").innerHTML = ${JSON.stringify(cards)};
+      document.querySelector("#host").attachShadow({mode:"open"}).innerHTML = ${JSON.stringify(shadow)};
+    })()`).status).toBe(0);
+    const snapshot = browse("snapshot", "-i");
+    expect(snapshot.status, snapshot.err).toBe(0);
+    expect(snapshot.out).not.toContain('link "Frame link" [ref=');
+    expect(snapshot.out).not.toContain('button "Frame button" [ref=');
+  });
+
+  const heading = '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>';
+  for (const [name, body, shadow = ""] of [
+    ["heading", heading],
+    ["humanized heading", heading],
+    ["offscreen heading", `<div style="height:200vh"></div>${heading}`],
+    ["scrollable panel", `<div style="height:100px;overflow:auto"><div style="height:200vh"></div>${heading}</div>`],
     ["labelled heading", '<a href="/one" aria-label="Option 1" style="display:contents"><h2 aria-hidden="true" style="display:contents">Option 1</h2></a>'],
     ["paragraph", '<a href="/one" style="display:contents"><p style="display:contents">Option 1</p></a>'],
     ["button", '<button style="display:contents"><h2 style="display:contents">Option 1</h2></button>'],
-    ["shadow", '<div role="link" tabindex="0" style="display:contents" id="card" aria-label="Option 1"></div>'],
-    ["slot", '<div id="card"><h2>Option 1</h2></div>'],
+    ["shadow", '<div role="link" tabindex="0" style="display:contents" id="card" aria-label="Option 1"></div>', "<p>Option 1</p>"],
+    ["slot", '<div id="card"><h2>Option 1</h2></div>', '<a href="/one" style="display:contents"><slot></slot></a>'],
+    ["clipped shadow", '<div style="height:60px;overflow:auto"><div style="height:120px"></div><div id="card"></div></div>', heading],
+    ["clipped slot", `<div id="card">${heading}</div>`, '<div style="height:60px;overflow:auto"><div style="height:120px"></div><slot></slot></div>'],
   ] as const) {
     test(`boxless option cards expose clickable refs through ${name} content`, () => {
       expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
-      const shadow = name === "shadow" ? "<p>Option 1</p>" : name === "slot" ? '<a href="/one" style="display:contents"><slot></slot></a>' : "";
       expect(browse("eval", `(() => {
         const main = document.querySelector("main");
         main.innerHTML = ${JSON.stringify(body)};

@@ -80,9 +80,14 @@ async function storedKeys(port) {
   if (!background) return null;
   const socket = new WebSocket(background.webSocketDebuggerUrl);
   try {
-    await new Promise((ok, fail) => ((socket.onopen = ok), (socket.onerror = fail), setTimeout(fail, 3000)));
+    await new Promise((ok, fail) => {
+      const timer = setTimeout(fail, 3000);
+      socket.onopen = () => (clearTimeout(timer), ok());
+      socket.onerror = (error) => (clearTimeout(timer), fail(error));
+    });
     const reply = await new Promise((ok) => {
       const timer = setTimeout(() => ok(null), 5000);
+      socket.onclose = () => (clearTimeout(timer), ok(null));
       socket.onmessage = (m) => (clearTimeout(timer), ok(JSON.parse(m.data)));
       socket.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: {
         expression: STORED_KEYS,
@@ -97,7 +102,7 @@ async function storedKeys(port) {
   }
 }
 
-export async function waitForUboEngine({ port, dataDir, deadlineMs = 120_000, quietMs = 10_000, pollMs = 500, log = () => {} }) {
+export async function waitForUboEngine({ port, dataDir, deadlineMs = 120_000, quietMs = 10_000, pollMs = 500, wait = sleep, log = () => {} }) {
   const start = Date.now();
   const end = start + deadlineMs;
   let stored = null;
@@ -112,12 +117,12 @@ export async function waitForUboEngine({ port, dataDir, deadlineMs = 120_000, qu
     return engineSaved(now ?? undefined);
   };
   do {
-    while (!(await saved())) await sleep(pollMs);
+    while (!(await saved())) await wait(pollMs);
     let signature = uboSignature(dataDir);
     let still = Date.now();
     while (Date.now() - still < quietMs || !uboSettled(dataDir)) {
       if (Date.now() > end) throw new Error(`uBlock Origin's storage didn't settle within ${deadlineMs / 1000} s (log ${(uboLogBytes(dataDir) / 1048576).toFixed(1)} MB)`);
-      await sleep(pollMs);
+      await wait(pollMs);
       const now = uboSignature(dataDir);
       if (now !== signature) (signature = now), (still = Date.now());
     }

@@ -13,7 +13,6 @@ use std::sync::atomic::{
 };
 use std::time::{Duration, Instant};
 
-use crate::hist::Histogram;
 use crate::names::{FrameSlot, Span};
 use crate::spans::SpanStats;
 use crate::trace;

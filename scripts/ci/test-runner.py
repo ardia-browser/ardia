@@ -361,6 +361,7 @@ LINUX_HARNESS_SECONDS = {
     ("ui", "shots"): 23,
 }
 LINUX_WEIGHT_PER_HARNESS_SECOND = 80
+LINUX_TEST_WEIGHTS = {"sync": 16}
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 5
@@ -3092,7 +3093,11 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None, cancelled=No
         ]
         jobs += [LibtestJob(pkg, target, exe, manifest_dir, [name]) for name in singletons]
         size = MACOS_INTEGRATION_CHUNK_TESTS if macos and (pkg, target) == ("app", "integration") else chunk_size
-        jobs += [LibtestJob(pkg, target, exe, manifest_dir, chunk) for chunk in libtest_chunks(rest, size)]
+        each = None if macos else LINUX_TEST_WEIGHTS.get(pkg)
+        jobs += [
+            LibtestJob(pkg, target, exe, manifest_dir, chunk, weight=each and each * len(chunk))
+            for chunk in libtest_chunks(rest, size)
+        ]
     if not expected and not macos:
         raise ValueError(
             f"linux: zero tests listed across {runnable} test binaries of {', '.join(sorted(allowed))}"
@@ -3480,8 +3485,8 @@ def build_linux_tests(
         needed_executables = {pair: executables[pair] for pair in harnesses}
         if ("gpui_linux", "shadow_knockout") in executables and "gpui_linux" in allowed:
             needed_executables[("gpui_linux", "shadow_knockout")] = executables[("gpui_linux", "shadow_knockout")]
-        so_files = {path for path in runtime if path.suffix.lower() == ".so"}
-        files = runtime_files(so_files | {exe for exe, _ in needed_executables.values()} | {entry[3] for entry in standard})
+        launched = {path for path in runtime if path.suffix.lower() == ".so" or path.parent == target_base / "debug"}
+        files = runtime_files(launched | {exe for exe, _ in needed_executables.values()} | {entry[3] for entry in standard})
         archive = out_dir / LINUX_TESTS_ARCHIVE
         doctests = pack_with_doctests(pack, files, archive, target_base, pkg_flags, packages, root, cancel=cancel)
     if prune_stale:

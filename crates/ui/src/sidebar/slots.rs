@@ -170,8 +170,10 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
     };
     let page_height =
         (c.layout.height - c.layout.header - field - extension_row - footer_height(c)).max(0.0);
+    let composited = pager_moving
+        && super::pager::layers::play_whole_settle(&window_key, &c.state.profile_order, window);
     let frames = Frames::for_motion(
-        pager_moving || tile_transition::in_motion(&window_key),
+        (pager_moving && !composited) || tile_transition::in_motion(&window_key),
         footer_moving(&window_key, now),
     );
     let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(c, c.layout.sidebar_width, index));
@@ -226,6 +228,7 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
             }
         })
         .child(frames)
+        .children(composited.then(|| super::pager::layers::until_landed(c)))
         .child(folders::folder_panel(
             surface,
             &surface.sections.tiles,

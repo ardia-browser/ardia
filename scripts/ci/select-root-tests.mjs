@@ -43,25 +43,16 @@ const RUN_BY_NO_JOB_YET = [
   /^the Expo app is gone$/,
   /with cargo and a filled registry cache$/,
 ];
-const FULL_RUN_SHARDS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
+const FULL_RUN_SHARDS = [1, 2, 3, 4];
 const SHARD_SECONDS = 30;
-const SHARD_WORKERS = 4;
+const SHARD_WORKERS = 8;
 const FILE_TIMEOUT_MS = 6 * 60_000;
 const SHARD_ONE_BASE_PENALTY = 12;
 const SHARD_ONE_DOCS_PENALTY = 36;
 const SHARD_ONE_PIN_PENALTY = 28;
 
-export const CONVENTIONS_OWNED_TESTS = new Set([
-  "scripts/ci/apt-update.test.mjs",
-  "scripts/ci/mobile-tests-run.test.mjs",
-  "scripts/ci/test-files-run.test.mjs",
-  "tools/checks/code-map.test.mjs",
-  "tools/checks/design-tokens-check.test.mjs",
-  "tools/checks/parity-check.test.mjs",
-  "tools/checks/telemetry-schema-check.test.mjs",
-]);
-
 const HEAVY_SECONDS = {
+  "scripts/perf/desktop/rival-stop.test.mjs": 169,
   "scripts/dev/agent/run.test.mjs": 91,
   "scripts/release/signed-carryover.test.mjs": 82,
   "scripts/ci/workflow-paths.test.mjs": 77,
@@ -142,6 +133,7 @@ const HEAVY_SECONDS = {
 };
 
 const TEST_PARTS = {
+  "scripts/perf/desktop/rival-stop.test.mjs": 6,
   "scripts/dev/agent/run.test.mjs": 6,
   "scripts/ci/workflow-paths.test.mjs": 3,
   "scripts/check.test.mjs": 2,
@@ -173,7 +165,7 @@ const CARGO_PATH_CONSUMERS = new Set([
   "scripts/build/linux/release.sh",
   "scripts/build/linux/update-verify.sh",
 ]);
-const GPUI_INVARIANTS_SCAN_PATTERN = /^(?:(?:crates|engine|mobile|plugins|spec\/data|apps|scripts|tools\/checks|third_party\/gpui)\/.*\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)|.*\.(?:rs|mm?|swift|psm?1))$/s;
+const GPUI_INVARIANTS_SCAN_PATTERN = /^(?:(?:crates|engine|mobile|plugins|spec\/data|apps|scripts|tools\/checks|third_party\/gpui)\/.*\.(?:rs|mm|m|h|hh|c|cc|cpp|swift|kt|java|toml|json|ya?ml|js|cjs|mjs|ts|tsx|py|sh)|.*\.(?:rs|mm?|swift|psm?1|sh))$/s;
 const ENTRY_GUARDS_SCAN_PATTERN = /\.(?:[cm]?js|m?ts)$/;
 const CONTROL_START_SCAN_PATTERN = /^scripts\/.*\.(?:mjs|ps1)$/s;
 const END_GROUP_SCAN_PATTERN = /^scripts\/(?:.*\.(?:mjs|js|py|sh)|(?:.*\/)?[^./]+)$/s;
@@ -196,7 +188,7 @@ const SCANNED_TEXT = new Map([
   ["scripts/release/sparkle-key.test.mjs", [/^(?!docs\/|.*\.(?:md|mp4|wav|png|jpg)$)/s, /generate_(?:keys|appcast)|sign_(?:update)/, { skipsBinary: true }]],
 ]);
 const PRIVACY_SCAN_PATTERN = /^(?:crates|engine|spec\/data)\/|^spec\/privacy\.md$|^spec\/data\/official-plugins\.json$/;
-const OFFICIAL_PLUGINS_LINUX_IMPORTS = new Set(["scripts/build/linux/runtime_files.py", "scripts/build/linux/elf_fixture.py"]);
+const OFFICIAL_PLUGINS_LINUX_IMPORTS = new Set(["scripts/build/linux/runtime_files.py", "scripts/build/linux/elf_fixture.py", "scripts/build/linux/interruptible.py"]);
 const UBO_SOURCE_PATTERN = /^crates\/(?:app\/resources\/ubo\.sh|app\/src\/content_blocker\/|ui\/src\/settings\/data\.rs)/;
 const MOBILE_OR_CLI_PATTERN = /^(?:apps\/(?:phone|android|ios)|packaging\/cli)\//;
 const SCANNED_ONLY_APP_PATTERN = /^apps\/(?:bot|dashboard|videos)\//;
@@ -785,7 +777,7 @@ function runPlan() {
     changedFiles,
     textOf: changedTexts(changedFiles),
   });
-  const files = full ? null : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromGitTree, namedPathsOf: namedPathsOnDisk })?.filter((file) => !CONVENTIONS_OWNED_TESTS.has(file)) ?? null;
+  const files = full ? null : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromGitTree, namedPathsOf: namedPathsOnDisk });
   const shards = chooseShards({ full, files, penalty: shardOnePenalty(process.env) });
   console.log(`Planned root tests: full=${full} files=${files ? files.length : "all"} shards=${JSON.stringify(shards)}`);
   if (process.env.GITHUB_OUTPUT) {
@@ -831,8 +823,7 @@ async function runTests() {
     changedFiles,
     textOf: changedTexts(changedFiles),
   });
-  const selected = full ? expandFromDisk(globs) : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromDisk, namedPathsOf: namedPathsOnDisk });
-  const files = selected.filter((file) => !CONVENTIONS_OWNED_TESTS.has(file));
+  const files = full ? expandFromDisk(globs) : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromDisk, namedPathsOf: namedPathsOnDisk });
   const shard = Math.max(1, Number.parseInt(process.env.SHARD ?? "1", 10) || 1);
   const totalShards = Math.max(1, Number.parseInt(process.env.SHARDS ?? "1", 10) || 1);
   const concurrency = Math.max(1, Number.parseInt(process.env.TEST_CONCURRENCY ?? "", 10) || availableParallelism());

@@ -531,6 +531,7 @@ settings! {
 }
 
 mod edits;
+mod lookup;
 mod meta;
 pub use edits::SettingsEdits;
 pub use meta::{AppliedPatch, SettingsMeta};
@@ -583,10 +584,6 @@ impl Settings {
         } else {
             SelectedTopApp::Fill
         }
-    }
-
-    pub fn info(key: &str) -> Option<&'static SettingInfo> {
-        SETTINGS.iter().find(|s| s.key == key)
     }
 
     pub fn from_value(raw: Option<&Value>) -> Settings {

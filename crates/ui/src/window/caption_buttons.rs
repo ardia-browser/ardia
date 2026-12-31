@@ -1094,7 +1094,8 @@ pub fn corner_captions(
     if shown.is_empty() {
         return Vec::new();
     }
-    let p = if corner_in_strip(c.layout) {
+    let in_strip = corner_in_strip(c.layout);
+    let p = if in_strip {
         c.look.ink().p
     } else {
         corner_toolbar_palette(

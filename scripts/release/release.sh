@@ -361,13 +361,17 @@ if [ "$delta_count" != 0 ] && [ -s "$base_feed" ] \
 fi
 [ -n "$sparkle" ] || start_bg "$work/sparkle.log" "$stages/sparkle.sh"
 [ "$phase" = sign ] || "$stages/launch-check.sh" "$app"
+dmg_mode=--dmg-only
 if [ "$notarize" = 1 ]; then
   echo "==> Notarize app"
-  if [ "$sign_stage" = package ]; then
-    "$stages/notarize.sh" "$app" "$dist" --prepared
-  else
-    "$stages/notarize.sh" "$app" "$dist"
+  [ "$sign_stage" = package ] || ditto -c -k --keepParent "$app" "$dist/notarize.zip"
+  if [ "${RELEASE_SKIP_DMG:-0}" != 1 ]; then
+    dmg_mode=--dmg-finish
+    start_bg "$work/dmg-prepare.log" "$stages/package.sh" "$dist" "$version" "$identity" --dmg-prepare
+    dmg_prepare_pid="$bg_pid"
   fi
+  "$stages/notarize.sh" "$app" "$dist" --prepared
+  [ "$sign_stage" = package ] || rm "$dist/notarize.zip"
 fi
 if [ "$sign_stage" != package ]; then
   wait "$symbols_pid" || { cat "$symbols_log"; die "packing app symbols failed"; }
@@ -376,12 +380,16 @@ fi
 dmg_pid=""
 dmg_log="$work/dmg.log"
 if [ "${RELEASE_SKIP_DMG:-0}" != 1 ]; then
+  if [ "$dmg_mode" = --dmg-finish ]; then
+    wait "$dmg_prepare_pid" || { cat "$work/dmg-prepare.log" >&2; die "preparing $stem.dmg failed (above)"; }
+    cat "$work/dmg-prepare.log"
+  fi
   start_bg "$dmg_log" bash -euo pipefail -c '
-    "$1/package.sh" "$2" "$3" "$4" --dmg-only
+    "$1/package.sh" "$2" "$3" "$4" "$7"
     if [ "$5" = 1 ]; then
       "$1/notarize.sh" "$2/$6.dmg" "$2"
     fi
-  ' _ "$stages" "$dist" "$version" "$identity" "$notarize" "$stem"
+  ' _ "$stages" "$dist" "$version" "$identity" "$notarize" "$stem" "$dmg_mode"
   dmg_pid="$bg_pid"
 fi
 

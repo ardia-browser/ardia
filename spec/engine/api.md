@@ -776,7 +776,7 @@ Each event goes on exactly one topic, and each has one source. These names are d
 | `media` | `audible, muted?` | `AudioChanged` |
 | `unresponsive` / `responsive` | | `Unresponsive` / `Responsive` |
 | `focus` | | `FocusGained` |
-| `questionShown` (Chromium is showing an app-modal dialog for the tab, such as its leave or reload question) | | `PageQuestionShown` |
+| `questionShown` (Chromium is asking something over the tab: its leave or reload question, or a box on the page itself, such as `alert`, `confirm` or `prompt`) | | `PageQuestionShown` |
 | `windowClose` | | `TabWillClose`, `TabRemoved` |
 | anything else (`autoplayBlocked`, `command`, `externalApp`, `openWindow`, `pagePress`, …) | | `ServiceEvent { topic: "tab.<name>" }` |
 

@@ -3992,6 +3992,10 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
   }
 
+  void OnTabBlockedStateChanged(tabs::TabInterface* tab) override {
+    ardia::desktop::DesktopTabObserver::NoteTabBlocked(tab);
+  }
+
   void OnTabStripModelChanged(TabStripModel* tab_strip_model,
                               const TabStripModelChange& change,
                               const TabStripSelectionChange& selection) override {

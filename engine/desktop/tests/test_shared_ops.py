@@ -2086,9 +2086,12 @@ class TabInterface {
  public:
   explicit TabInterface(content::WebContents* contents) : contents_(contents) {}
   content::WebContents* GetContents() const { return contents_; }
+  bool IsBlocked() const { return blocked_; }
+  void set_blocked(bool blocked) { blocked_ = blocked; }
 
  private:
   content::WebContents* contents_;
+  bool blocked_ = false;
 };
 }
 #endif
@@ -3684,6 +3687,19 @@ struct AppModalDialogObserver {
 };
 }
 ''',
+    'components/javascript_dialogs/app_modal_dialog_queue.h': r'''
+#pragma once
+namespace javascript_dialogs {
+struct AppModalDialogQueue {
+  bool active = false;
+  static AppModalDialogQueue* GetInstance() {
+    static AppModalDialogQueue queue;
+    return &queue;
+  }
+  bool HasActiveDialog() const { return active; }
+};
+}
+''',
     'ardia/core/ac_host_visibility.h': r'''
 #ifndef ARDIA_CORE_AC_HOST_VISIBILITY_H_
 #define ARDIA_CORE_AC_HOST_VISIBILITY_H_
@@ -4267,6 +4283,8 @@ OBSERVER_TEST_MAIN = r'''
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "components/javascript_dialogs/app_modal_dialog_controller.h"
+#include "components/javascript_dialogs/app_modal_dialog_queue.h"
+#include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
@@ -4526,6 +4544,34 @@ void TestPageQuestionsNameTheirTab() {
   assert((asked == std::vector<std::string>{"second", "first"}));
   observer->ReleaseKey();
   for (auto* silent : {&first, &unwatched, static_cast<content::WebContents*>(nullptr)}) show(silent);
+  assert(asked.size() == 2);
+}
+
+void TestABoxOverThePageIsAPageQuestion() {
+  std::vector<std::string> asked;
+  DesktopTabObserverDelegate delegate;
+  delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
+    assert(topic == "tab" && *payload.FindString("name") == "questionShown");
+    asked.push_back(*payload.FindString("key"));
+  });
+  content::WebContents page(nullptr, 1), unwatched(nullptr, 2);
+  DesktopTabObserver::Attach(&page, "page", delegate);
+  auto turn = [](content::WebContents* contents, bool blocked) {
+    tabs::TabInterface tab(contents);
+    tab.set_blocked(blocked);
+    DesktopTabObserver::NoteTabBlocked(&tab);
+  };
+  turn(&page, true);
+  assert((asked == std::vector<std::string>{"page"}));
+  turn(&page, false);
+  turn(&unwatched, true);
+  assert(asked.size() == 1);
+  auto* queue = javascript_dialogs::AppModalDialogQueue::GetInstance();
+  queue->active = true;
+  turn(&page, true);
+  assert(asked.size() == 1);
+  queue->active = false;
+  turn(&page, true);
   assert(asked.size() == 2);
 }
 
@@ -4993,6 +5039,7 @@ int main() {
   TestHostHooks();
   TestDesktopDevToolsLifetime();
   TestPageQuestionsNameTheirTab();
+  TestABoxOverThePageIsAPageQuestion();
   TestDesktopTabObserverMediaSession();
   TestThePagesVolumeReachesTheApp();
   TestFaviconUpdatesIncludeClears();

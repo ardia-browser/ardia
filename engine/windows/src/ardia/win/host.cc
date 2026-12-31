@@ -2732,6 +2732,10 @@ void Host::OnTabStripModelChanged(TabStripModel* tab_strip_model,
   }
 }
 
+void Host::OnTabBlockedStateChanged(tabs::TabInterface* tab) {
+  ardia::desktop::DesktopTabObserver::NoteTabBlocked(tab);
+}
+
 void Host::OnBrowserCreated(BrowserWindowInterface* browser) {
   if (!core_.HandleBrowserCreated(browser, this)) {
     ReleaseTabsInApp(browser->GetTabStripModel());

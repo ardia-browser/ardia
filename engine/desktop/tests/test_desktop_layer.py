@@ -162,6 +162,13 @@ class DesktopLayerTests(unittest.TestCase):
                   and re.search(r'public (javascript_dialogs::)?AppModalDialogObserver\b', path.read_text())]
         self.assertEqual(['ac_desktop_tab_observer.cc', 'ac_tab_bridge.mm'], sorted(takers))
 
+    def test_both_hosts_tell_the_app_when_a_box_covers_a_page(self):
+        for host in ('engine/linux/src/ardia/linux/ac_linux_app_host.cc', 'engine/windows/src/ardia/win/host.cc'):
+            with self.subTest(host=host):
+                self.assertRegex((REPO / host).read_text(),
+                                 r'OnTabBlockedStateChanged\(tabs::TabInterface\* tab\)(?: override)? \{\s*'
+                                 r'ardia::desktop::DesktopTabObserver::NoteTabBlocked\(tab\);')
+
     def test_every_source_is_built_exactly_once(self):
         listed = gn_sources((DESKTOP / 'BUILD.gn').read_text())
         self.assertEqual(len(listed), len(set(listed)))

@@ -920,3 +920,129 @@ fn a_deletion_made_after_the_list_was_read_stays_requested() {
     assert!(!doc.lock().extra.contains_key(super::REMOVALS));
     assert_eq!(device.visits(), None);
 }
+
+fn linked(cx: &CycleContext) -> Arc<parking_lot::Mutex<state::sync::SyncDoc>> {
+    let link = ProfileLink {
+        sync_id: "default".into(),
+        enabled: true,
+        extra: Default::default(),
+    };
+    cx.doc.lock().profiles.insert("default".into(), link);
+    cx.doc.clone()
+}
+
+fn ask_to_clear(cx: &CycleContext, since: i64, until: i64) {
+    let request = state::actions::Action::ClearHistory {
+        profile: ProfileId::default_profile(),
+        since: Some(since),
+        until,
+    };
+    let removal = super::HistoryRemoval::from_action(&request, || cx.host.state(), || until);
+    assert!(removal.unwrap().record_in(&mut linked(cx).lock()));
+}
+
+#[test]
+fn a_clear_that_leaves_nothing_to_send_is_retired_at_once() {
+    let transport = MemoryTransport::default();
+    let mut device = Device::new("AAAA", Version::Now, vec![docs_at(START)]);
+    let cleared = START + 2 * STEP;
+    device.edit(|history| history.record_visit(PAGES[1], "Docs", None, cleared));
+    device.sync(&transport, cleared + STEP);
+    device.edit(|history| {
+        history.remove_between(cleared, cleared + 1);
+    });
+    assert_eq!(device.visits(), Some(vec![START]));
+    ask_to_clear(&device.cx, cleared, cleared + 1);
+    let sent = transport.all_ops().len();
+    device.sync(&transport, cleared + 2 * STEP);
+    assert_eq!(transport.all_ops().len(), sent);
+    assert!(!device.cx.doc.lock().extra.contains_key(super::REMOVALS));
+}
+
+struct ReadyLater(HistoryAdapter, usize);
+
+impl Adapter for ReadyLater {
+    fn prefix(&self) -> &str {
+        self.0.prefix()
+    }
+
+    fn extract(
+        &mut self,
+        cx: &state::sync_engine::scope::ExtractContext,
+    ) -> Option<state::sync_engine::scope::Extraction> {
+        if self.1 > 0 {
+            self.1 -= 1;
+            return None;
+        }
+        self.0.extract(cx)
+    }
+
+    fn apply(
+        &mut self,
+        visible: &IndexMap<String, Value>,
+        changed: &IndexSet<String>,
+        records: &state::sync_engine::scope::ApplyRecords,
+    ) -> bool {
+        self.0.apply(visible, changed, records)
+    }
+
+    fn accepts_single_upsert(&self) -> bool {
+        self.0.accepts_single_upsert()
+    }
+
+    fn extract_uses_base(&self) -> bool {
+        self.0.extract_uses_base()
+    }
+
+    fn edited_at(&self, value: &Value) -> Option<i64> {
+        self.0.edited_at(value)
+    }
+}
+
+#[test]
+fn a_page_missing_after_a_partial_clear_comes_back_whenever_history_gets_ready() {
+    for looks_missed in 0..4 {
+        let transport = MemoryTransport::default();
+        let (keep, cleared) = (START, START + 3 * STEP);
+        let mut page = docs_at(cleared);
+        page.visits = 2;
+        page.visit_times = vec![keep, cleared];
+        let mut device = Device::new("AAAA", Version::Now, vec![page]);
+        device.sync(&transport, START + 4 * STEP);
+        let mut restarted = Device::new("AAAA", Version::Now, Vec::new());
+        restarted.scope = ScopeState::from_value(&device.scope.to_value()).unwrap();
+        ask_to_clear(&restarted.cx, cleared, cleared + 1);
+        let at = START + 5 * STEP;
+        let (other, visit) = visits_of("https://other.example/", &[at]);
+        transport.inject_at("p:x", "BBBB", at, vec![(&other, visit)]);
+        for cycle in 1..5 {
+            let now = at + cycle * STEP;
+            let clock: Arc<dyn Fn() -> i64 + Send + Sync> = Arc::new(move || now);
+            let history = HistoryAdapter::new(restarted.cx.clone(), ProfileId::default_profile());
+            let missed = if cycle == 1 { looks_missed } else { 0 };
+            let adapter = ReadyLater(history.with_clock(clock.clone()), missed);
+            let mut stamps = Clock::with_clock("AAAA", None, clock.clone());
+            for record in restarted.scope.records.values() {
+                stamps.observe(&record.h);
+            }
+            sync_scope(SyncScopeArgs {
+                scope: "p:x",
+                state: &mut restarted.scope,
+                transport: &transport,
+                adapters: &mut [Box::new(adapter)],
+                clock: &mut stamps,
+                device: "AAAA",
+                now: &*clock,
+                options: ScopeOptions {
+                    persist_applying: Some(Box::new(|_| Ok(()))),
+                    ..ScopeOptions::default()
+                },
+            })
+            .unwrap();
+            restarted.cx.view.refresh();
+        }
+        let ops = transport.all_ops();
+        assert!(ops.iter().all(|(_, v)| !v.is_null()), "{looks_missed}");
+        assert_eq!(restarted.visits(), Some(vec![keep]), "{looks_missed}");
+    }
+}

@@ -387,7 +387,9 @@ pub(super) fn extract_for_adapter(
     });
     drop(guard);
     match removals {
-        Some((scope, pending)) if is_current => pending.settle(cycle, scope, extraction),
+        Some((scope, pending)) if is_current => {
+            pending.settle(cycle, scope, extraction, state.joined)
+        }
         _ => extraction,
     }
 }

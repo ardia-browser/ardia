@@ -103,7 +103,10 @@ impl HistoryRemoval {
             }
             pending.ranges.push((self.since.unwrap_or(0), self.until));
         }
-        pending.pages.extend(self.pages);
+        for (page, until) in self.pages {
+            let known = pending.pages.entry(page).or_insert(until);
+            *known = (*known).max(until);
+        }
         all.insert(scope, serde_json::json!(pending));
         true
     }
@@ -162,23 +165,30 @@ impl Removals {
         cycle: &CycleContext,
         scope: String,
         extraction: Extraction,
+        joined: bool,
     ) -> Extraction {
         let doc = cycle.doc.clone();
         let saved = serde_json::json!(self);
+        if joined && self.targets.is_empty() {
+            retire(&mut doc.lock(), &scope, &saved);
+            return extraction;
+        }
         extraction.on_published(move |keys| {
-            if !self.targets.is_subset(keys) {
-                return;
-            }
-            let mut doc = doc.lock();
-            if let Some(all) = doc.extra.get_mut(REMOVALS).and_then(Value::as_object_mut)
-                && all.get(&scope) == Some(&saved)
-            {
-                all.remove(&scope);
-                if all.is_empty() {
-                    doc.extra.shift_remove(REMOVALS);
-                }
+            if self.targets.is_subset(keys) {
+                retire(&mut doc.lock(), &scope, &saved);
             }
         })
+    }
+}
+
+fn retire(doc: &mut SyncDoc, scope: &str, saved: &Value) {
+    if let Some(all) = doc.extra.get_mut(REMOVALS).and_then(Value::as_object_mut)
+        && all.get(scope) == Some(saved)
+    {
+        all.remove(scope);
+        if all.is_empty() {
+            doc.extra.shift_remove(REMOVALS);
+        }
     }
 }
 
@@ -220,6 +230,9 @@ mod tests {
         };
         let removal = HistoryRemoval::from_action(&action, || state.clone(), || now).unwrap();
         assert!(removal.record_in(&mut doc));
+        let gone = || Arc::new(BrowserState::default());
+        let again = HistoryRemoval::from_action(&action, gone, || now + 1).unwrap();
+        assert!(again.record_in(&mut doc));
         let saved = doc.extra.get(REMOVALS).unwrap()[crate::profile_scope("default")].clone();
         let mut pending: Removals = serde_json::from_value(saved).unwrap();
         let mut value = HistoryValue {

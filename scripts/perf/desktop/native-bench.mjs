@@ -1854,7 +1854,7 @@ async function main() {
     const energyCounter = await ownEnergyCounter({ acperf, sleep });
     for (const side of sides) side.results.meta.energyCounter = energyCounter;
     if (energyCounter === "absent") log("no hardware energy counter: both power rows are NOT MEASURED; CPU, wakeups and frames still are, without the background tabs' page waits");
-    const energyCtx = { Instance, freshDir, acperf, sleep, log, base, opt, ops, usage, usageDelta, energyCounter };
+    const energyCtx = { Instance, freshDir, readyForGpui, acperf, sleep, log, base, opt, ops, usage, usageDelta, energyCounter };
     await interleaved(+opt.runs, (side, i) => energyRun(energyCtx, side, i));
   }
   if (only.has("windows")) await interleaved(+opt.runs, windowsRun);

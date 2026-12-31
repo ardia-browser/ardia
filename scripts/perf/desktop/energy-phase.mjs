@@ -1,6 +1,6 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { gpuiSeedSession, readyForGpui } from "./driver.mjs";
+import { gpuiSeedSession } from "./driver.mjs";
 
 const ENERGY_TABS = 3;
 const PAGE_WAIT_MS = 30_000;
@@ -70,7 +70,7 @@ async function energyWindow({ usage, usageDelta, sleep }, app, secs) {
 }
 
 export async function energyRun(ctx, side, i) {
-  const { Instance, freshDir, acperf, sleep, log, base, opt, ops } = ctx;
+  const { Instance, freshDir, readyForGpui, acperf, sleep, log, base, opt, ops } = ctx;
   const dir = freshDir(side, `energy-${i}`);
   writeFileSync(join(dir, "session.json"), JSON.stringify(energySession(side, base())));
   if (side.gpui) readyForGpui(dir);

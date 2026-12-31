@@ -3,11 +3,13 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { testFolder } from "../../lib/test-folder.mjs";
+import { readyForGpui } from "./driver.mjs";
 import { energyRun, ownEnergyCounter, probeEnergyCounter } from "./energy-phase.mjs";
 import { GATE_ROWS, QUICK_GATE_ROWS, gateVerdict, notMeasured, unmeasuredPower, verdictTable } from "./gate-verdict.mjs";
 import { ENERGY_ROW_NAMES, summary } from "./native-summary.mjs";
 
 const BUSY_NS = 200e6;
+const BENCH_CLIENT = { key: "code:feedbeef:/opt/bin/node", path: "/opt/bin/node" };
 const POWER_LABELS = ["idle power, visible window", "video power"];
 const POWER_NAMES = Object.values(ENERGY_ROW_NAMES);
 
@@ -77,6 +79,7 @@ async function runPhase(energyCounter, milliwatts) {
       return dir;
     },
     acperf: () => ({ out: '{"asleep":false,"locked":false}' }),
+    readyForGpui: (dir) => readyForGpui(dir, BENCH_CLIENT),
     log: () => {},
     base: () => "http://127.0.0.1:1",
     opt: { "energy-idle": "60", "energy-video": "30", "video-file": "video.mp4" },
@@ -144,5 +147,6 @@ test("power that was measured is judged even when the probe found no counter", a
 test("native-bench probes once before the energy rounds and records the result on both sides", () => {
   const bench = readFileSync(new URL("./native-bench.mjs", import.meta.url), "utf8");
   assert.equal(bench.match(/ownEnergyCounter\(\{/g).length, 1);
+  assert.match(bench, /const energyCtx = \{[^}]*\breadyForGpui\b[^}]*\};/);
   assert.match(bench, /await ownEnergyCounter\([^\n]*\n\s*for \(const side of sides\) side\.results\.meta\.energyCounter = energyCounter;[\s\S]*interleaved\(\+opt\.runs, \(side, i\) => energyRun\(energyCtx, side, i\)\)/);
 });

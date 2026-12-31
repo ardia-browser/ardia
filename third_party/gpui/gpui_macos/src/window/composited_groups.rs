@@ -488,6 +488,27 @@ fn update_container_mask(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct GlassSlide {
+    pub(super) page: u64,
+    pub(super) glass: u64,
+    pub(super) offset: f32,
+}
+
+impl GlassSlide {
+    pub(super) fn all(groups: &[CompositedGroup], scale_factor: f32) -> Vec<Self> {
+        let slides = groups.iter().filter_map(|group| group.slide);
+        let glass = slides.filter_map(|slide| {
+            Some(Self {
+                page: slide.key,
+                glass: slide.glass?,
+                offset: slide.offset.0 / scale_factor,
+            })
+        });
+        glass.collect()
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct SlidePlacement {
     pub(super) offset: f32,
     pub(super) page: [f64; 4],
@@ -989,13 +1010,12 @@ impl CompositedHost {
         layer.applied.as_ref()?.slide?.glass
     }
 
-    pub(super) fn glass_motions(&self) -> Vec<(u64, gpui::LayerMotion)> {
-        let motion = |layer: &CompositedLayer| {
-            let slide = layer.applied.as_ref()?.slide?;
-            let at = gpui::LayerMotion::Idle(slide.offset);
-            Some((slide.glass?, layer.motion.clone().unwrap_or(at)))
-        };
-        self.layers.iter().filter_map(motion).collect()
+    pub(super) fn glass_motion(&self, slide: &GlassSlide) -> (u64, gpui::LayerMotion) {
+        let layer = self.layers.iter().find(|layer| layer.key == slide.page);
+        let layer = layer.filter(|layer| layer.slid && layer.applied.is_some());
+        let motion = layer.and_then(|layer| layer.motion.clone());
+        let drawn = gpui::LayerMotion::Idle(slide.offset);
+        (slide.glass, motion.unwrap_or(drawn))
     }
 
     pub(super) fn is_idle(&self) -> bool {
@@ -1328,6 +1348,28 @@ pub(super) fn prepare(
 mod tests {
     use super::*;
     use gpui::{point, size};
+
+    #[test]
+    fn the_glass_of_a_page_without_a_drawable_stays_with_its_inline_paint() {
+        let mut page = test_glass_group();
+        page.glass = None;
+        page.slide = Some(gpui::LayerSlide {
+            key: 9,
+            clip: page.bounds,
+            page: page.bounds,
+            offset: ScaledPixels(-90.),
+            glass: Some(7),
+            layered: true,
+        });
+        let plain = CompositedGroup {
+            slide: None,
+            ..page.clone()
+        };
+        let slides = GlassSlide::all(&[page, plain], 2.);
+        assert_eq!(slides.len(), 1);
+        let motion = CompositedHost::default().glass_motion(&slides[0]);
+        assert_eq!(motion, (7, gpui::LayerMotion::Idle(-45.)));
+    }
 
     #[test]
     fn collecting_the_glass_starts_its_wait_anew() {

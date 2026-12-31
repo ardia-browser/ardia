@@ -2,7 +2,6 @@ use std::path::Path;
 use std::sync::Arc;
 
 use state::ProfileId;
-use sync::adapters::history::HistoryRemoval;
 pub use sync::choices::{ChoiceAck, SyncChoice};
 use sync::choices::{WriteChoices, write_choices_each};
 use sync::quit::Stop;
@@ -141,29 +140,14 @@ pub fn choose_then(coordinator: &AppCoordinator, choice: SyncChoice, ack: Option
     }
 }
 
-pub(crate) fn note_history_removal(coordinator: &AppCoordinator, removal: HistoryRemoval) {
-    if running(coordinator).is_some() || can_build(coordinator) {
-        choose_then(coordinator, SyncChoice::HistoryRemoval(removal), None);
-    }
-}
-
 fn apply_choice(engine: &Arc<SyncEngine>, held: HeldChoice) {
     let HeldChoice { choice, ack } = held;
     match choice {
         SyncChoice::Type(data_type, on) => engine.queue_type_synced_then(&data_type, on, ack),
         SyncChoice::Profile(profile, on) => engine.queue_profile_synced_then(&profile, on, ack),
         SyncChoice::OpenTabs(profile, on) => engine.queue_open_tabs_synced_then(&profile, on, ack),
-        SyncChoice::HistoryRemoval(removal) => {
-            engine.record_history_removal(removal);
-            if let Some(ack) = ack {
-                ack.answer(true);
-            }
-        }
-        SyncChoice::Stop => {
-            if let Some(ack) = ack {
-                ack.answer(true);
-            }
-        }
+        SyncChoice::HistoryRemoval(removal) => engine.record_history_removal(removal),
+        SyncChoice::Stop => ack.into_iter().for_each(|ack| ack.answer(true)),
     }
 }
 

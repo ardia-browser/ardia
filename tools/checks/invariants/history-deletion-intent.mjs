@@ -4,7 +4,7 @@ import { app, functionBody, matches, production, read, state, sync } from "../..
 
 test("sync records every user history deletion and never treats an engine notification as a request (#18266)", () => {
   const dispatch = functionBody(production(read(`${app}/held_windows.rs`)), "dispatch_to_store");
-  assert.match(dispatch, /HistoryRemoval::from_action\([\s\S]*?self\.commit_to_store\(action\)\?[\s\S]*?note_history_removal\(self, removal\)/, "a removal is recorded once it is committed");
+  assert.match(dispatch, /HistoryRemoval::from_action\([\s\S]*?self\.commit_to_store\(action\)\?[\s\S]*?SyncChoice::HistoryRemoval\(removal\)/, "a removal is recorded once it is committed");
   const actions = production(read(`${state}/actions/mod.rs`));
   const deletes = matches(actions, /Action::((?:Remove|Clear)History\w*)\s*\{/g);
   assert.ok(deletes.length >= 3);

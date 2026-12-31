@@ -1,5 +1,4 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
@@ -154,13 +153,6 @@ pub(crate) struct Queued {
     message: WorkerMsg,
 }
 
-#[cfg(test)]
-impl Queued {
-    pub(crate) fn into_message(self) -> WorkerMsg {
-        self.message
-    }
-}
-
 trait Carried {
     fn message(&self) -> &WorkerMsg;
     fn message_mut(&mut self) -> &mut WorkerMsg;
@@ -202,12 +194,6 @@ pub(crate) struct Queue {
     budget: Arc<EmitBudget>,
 }
 
-pub(crate) fn drop_panic_payload(payload: Box<dyn std::any::Any + Send>) {
-    if let Err(nested) = catch_unwind(AssertUnwindSafe(move || drop(payload))) {
-        std::mem::forget(nested);
-    }
-}
-
 impl Queue {
     fn new(tx: Sender<Queued>, stamp: Option<StampHook>) -> Self {
         Self {
@@ -222,25 +208,15 @@ impl Queue {
     }
 
     fn send_held(&self, message: WorkerMsg, held: Option<Held>) -> bool {
-        let (stamp, panic_payload) = match self.stamp.as_ref() {
-            Some(stamp) => match catch_unwind(AssertUnwindSafe(|| stamp())) {
-                Ok(stamp) => (stamp, None),
-                Err(payload) => (None, Some(payload)),
-            },
-            None => (None, None),
-        };
-        let sent = self
-            .tx
-            .send(Queued {
-                stamp,
-                held,
-                message,
-            })
-            .is_ok();
-        if let Some(payload) = panic_payload {
-            drop_panic_payload(payload);
-        }
-        sent
+        crate::host_module::with_safe_stamp(self.stamp.as_deref(), |stamp| {
+            self.tx
+                .send(Queued {
+                    stamp,
+                    held,
+                    message,
+                })
+                .is_ok()
+        })
     }
 }
 
@@ -396,21 +372,6 @@ pub(crate) enum WorkerMsg {
 #[derive(Clone)]
 pub struct HostLink {
     queue: Queue,
-}
-
-#[cfg(test)]
-impl HostLink {
-    pub(crate) fn test_channel(
-        stamp: Option<Arc<dyn Fn() -> DispatchStamp + Send + Sync>>,
-    ) -> (Self, Receiver<Queued>) {
-        let (tx, rx) = channel();
-        (
-            Self {
-                queue: Queue::new(tx, stamp),
-            },
-            rx,
-        )
-    }
 }
 
 impl HostLink {
@@ -1594,6 +1555,26 @@ fn store_duration(slot: &AtomicU64, duration: Duration) {
 mod tests {
     use super::*;
     use futures::StreamExt;
+
+    impl Queued {
+        pub(crate) fn into_message(self) -> WorkerMsg {
+            self.message
+        }
+    }
+
+    impl HostLink {
+        pub(crate) fn test_channel(
+            stamp: Option<Arc<dyn Fn() -> DispatchStamp + Send + Sync>>,
+        ) -> (Self, Receiver<Queued>) {
+            let (tx, rx) = channel();
+            (
+                Self {
+                    queue: Queue::new(tx, stamp),
+                },
+                rx,
+            )
+        }
+    }
 
     #[test]
     fn a_flood_of_coalesced_pointer_events_leaves_room_for_clicks_and_keys() {

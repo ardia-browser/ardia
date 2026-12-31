@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -8,7 +9,49 @@ use parking_lot::Mutex;
 use serde_json::Value as JsonValue;
 
 use crate::engine::{CallId, Epoch, ErrorKind, ScriptError};
-use crate::runtime::{HostLink, drop_panic_payload};
+use crate::runtime::HostLink;
+
+thread_local! {
+    static ACTIVE_CALL: Cell<Option<(Epoch, CallId)>> = const { Cell::new(None) };
+}
+
+struct ActiveCallGuard(Option<(Epoch, CallId)>);
+
+impl ActiveCallGuard {
+    fn enter(epoch: Epoch, call: CallId) -> Self {
+        Self(ACTIVE_CALL.with(|active| active.replace(Some((epoch, call)))))
+    }
+}
+
+impl Drop for ActiveCallGuard {
+    fn drop(&mut self) {
+        ACTIVE_CALL.with(|active| active.set(self.0));
+    }
+}
+
+pub(crate) fn drop_panic_payload(payload: Box<dyn std::any::Any + Send>) {
+    if let Err(nested) = catch_unwind(AssertUnwindSafe(move || drop(payload))) {
+        std::mem::forget(nested);
+    }
+}
+
+pub(crate) fn with_safe_stamp<T, R>(
+    stamp: Option<&(impl Fn() -> Option<T> + ?Sized)>,
+    send: impl FnOnce(Option<T>) -> R,
+) -> R {
+    let (stamp, payload) = match stamp {
+        Some(stamp) => match catch_unwind(AssertUnwindSafe(stamp)) {
+            Ok(stamp) => (stamp, None),
+            Err(payload) => (None, Some(payload)),
+        },
+        None => (None, None),
+    };
+    let result = send(stamp);
+    if let Some(payload) = payload {
+        drop_panic_payload(payload);
+    }
+    result
+}
 
 pub const BUILTIN_MODULES: &[&str] = &["ardia/ui", "ardia/ui/jsx-runtime", "ardia/widgets"];
 
@@ -355,6 +398,7 @@ impl HostRegistry {
                         Arc::clone(&label),
                         Arc::clone(&settled),
                     );
+                    let _active = ActiveCallGuard::enter(epoch, call);
                     if let Err(payload) =
                         catch_unwind(AssertUnwindSafe(move || function(args, responder)))
                     {
@@ -413,6 +457,7 @@ fn settle_once(
     outcome: Result<String, String>,
 ) {
     if !settled.swap(true, Ordering::AcqRel) {
+        let _active = ActiveCallGuard::enter(epoch, call);
         link.settle(epoch, call, outcome);
     }
 }
@@ -468,7 +513,14 @@ impl Responder {
 impl Drop for Responder {
     fn drop(&mut self) {
         if !self.settled.swap(true, Ordering::AcqRel) {
-            let outcome = if std::thread::panicking() {
+            let own_panic = std::thread::panicking()
+                && ACTIVE_CALL.with(|active| {
+                    active
+                        .get()
+                        .is_none_or(|current| current == (self.epoch, self.call))
+                });
+            let _active = ActiveCallGuard::enter(self.epoch, self.call);
+            let outcome = if own_panic {
                 Err(format!("{} panicked in the host", self.label))
             } else {
                 Err("the host dropped this call without answering".to_owned())
@@ -1745,5 +1797,135 @@ async function runCase(fn, after) {
                 }
             }
         }
+    }
+
+    #[test]
+    fn unrelated_unwind_in_stamp_hook_preserves_quiet_drop_message() {
+        use std::sync::atomic::AtomicUsize;
+        use std::sync::mpsc::channel;
+        use std::time::Duration;
+
+        use crate::loader::MemorySource;
+        use crate::runtime::{RuntimeConfig, ShellRuntime};
+
+        let stored_pending = Arc::new(Mutex::new(None::<Responder>));
+        let arm_drop = Arc::new(AtomicBool::new(false));
+        let dropped_while_panicking = Arc::new(AtomicUsize::new(0));
+        let (done_tx, done_rx) = channel::<JsonValue>();
+        let done_tx = Mutex::new(done_tx);
+        let bg_handles = Arc::new(Mutex::new(Vec::<std::thread::JoinHandle<()>>::new()));
+
+        let stored_for_pending = Arc::clone(&stored_pending);
+        let stored_for_stamp = Arc::clone(&stored_pending);
+        let arm_for_boom = Arc::clone(&arm_drop);
+        let arm_for_bg_boom = Arc::clone(&arm_drop);
+        let arm_for_stamp = Arc::clone(&arm_drop);
+        let dropped_for_stamp = Arc::clone(&dropped_while_panicking);
+        let bg_handles_for_fn = Arc::clone(&bg_handles);
+
+        let module = HostModule::new("m")
+            .sync_fn("report", Signature::new(), move |args| {
+                let _ = done_tx
+                    .lock()
+                    .send(args.into_iter().next().unwrap_or(JsonValue::Null));
+                Ok(JsonValue::Null)
+            })
+            .async_fn("pending", Signature::new(), move |_, responder| {
+                *stored_for_pending.lock() = Some(responder);
+            })
+            .async_fn("boom", Signature::new(), move |_, _responder| {
+                arm_for_boom.store(true, Ordering::Release);
+                panic!("boom host bug");
+            })
+            .async_fn("bgBoom", Signature::new(), move |_, responder| {
+                let arm = Arc::clone(&arm_for_bg_boom);
+                let handle = std::thread::spawn(move || {
+                    let _held = responder;
+                    arm.store(true, Ordering::Release);
+                    panic!("background boom host bug");
+                });
+                bg_handles_for_fn.lock().push(handle);
+            });
+
+        let source = MemorySource::new();
+        source.insert(
+            "app.js",
+            r#"
+import { report, pending, boom, bgBoom } from "m";
+
+async function settleResult(promise) {
+  try {
+    return { ok: true, value: await promise };
+  } catch (error) {
+    return { ok: false, error: error.message };
+  }
+}
+
+(async () => {
+  const pendingSync = pending();
+  const boomSync = boom();
+  const [p1, b1] = await Promise.all([settleResult(pendingSync), settleResult(boomSync)]);
+
+  const pendingBg = pending();
+  const boomBg = bgBoom();
+  const [p2, b2] = await Promise.all([settleResult(pendingBg), settleResult(boomBg)]);
+
+  report({ pendingSync: p1, boomSync: b1, pendingBg: p2, boomBg: b2 });
+})();
+"#,
+        );
+
+        let runtime = ShellRuntime::spawn(RuntimeConfig::memory(source).host_module(module).carry(
+            move || {
+                if std::thread::panicking()
+                    && arm_for_stamp.swap(false, Ordering::AcqRel)
+                    && let Some(responder) = stored_for_stamp.lock().take()
+                {
+                    dropped_for_stamp.fetch_add(1, Ordering::AcqRel);
+                    drop(responder);
+                }
+                None
+            },
+            |_, run| run(),
+        ))
+        .unwrap();
+
+        runtime
+            .load_blocking("app.js", Duration::from_secs(30))
+            .unwrap();
+        let results = done_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        for handle in bg_handles.lock().drain(..) {
+            let _ = handle.join();
+        }
+        assert!(runtime.shutdown(Duration::from_secs(30)));
+        assert_eq!(dropped_while_panicking.load(Ordering::Acquire), 2);
+        assert_eq!(
+            results["pendingSync"],
+            serde_json::json!({
+                "ok": false,
+                "error": "the host dropped this call without answering"
+            })
+        );
+        assert_eq!(
+            results["boomSync"],
+            serde_json::json!({
+                "ok": false,
+                "error": "m.boom panicked in the host"
+            })
+        );
+        assert_eq!(
+            results["pendingBg"],
+            serde_json::json!({
+                "ok": false,
+                "error": "the host dropped this call without answering"
+            })
+        );
+        assert_eq!(
+            results["boomBg"],
+            serde_json::json!({
+                "ok": false,
+                "error": "m.bgBoom panicked in the host"
+            })
+        );
     }
 }

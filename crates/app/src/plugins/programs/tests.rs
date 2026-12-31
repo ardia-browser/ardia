@@ -1616,22 +1616,28 @@ fn check_native_launcher(file: &str, nested: bool) {
     "#;
     let closes_before_worker = r#"
         const { spawn } = require('node:child_process');
+        const { once } = require('node:events');
+        const pipe = `\\\\.\\pipe\\ardia-launcher-${process.pid}`;
+        const worker = "require('node:net').connect(process.argv[1]).resume()";
         const start = `
-            const worker = require('node:child_process').spawn(
-                process.argv[1],
-                ['-e', 'setTimeout(() => {}, 30000)'],
-                { detached: true, windowsHide: true, stdio: 'ignore' },
-            );
-            worker.unref();
-            console.log(worker.pid);
+            const [node, worker, pipe] = process.argv.slice(1);
+            require('node:child_process').spawn(node, ['-e', worker, pipe], {
+                detached: true, windowsHide: true, stdio: 'ignore',
+            }).unref();
         `;
+        const limit = setTimeout(() => { throw new Error('still open') }, 20000);
         process.env.PATH = process.argv[1];
-        const child = spawn('ardia', ['-e', start, process.execPath], { windowsHide: true });
-        let worker = '';
-        child.stdout.on('data', data => worker += data);
-        child.on('close', code => {
-            if (code !== 0) throw new Error(`exit ${code}`);
-            process.kill(Number(worker));
+        const server = require('node:net').createServer().listen(pipe, async () => {
+            const connected = once(server, 'connection');
+            const args = ['-e', start, process.execPath, worker, pipe];
+            const child = spawn('ardia', args, { windowsHide: true });
+            child.stdout.resume();
+            child.stderr.resume();
+            const [[code], [socket]] = await Promise.all([once(child, 'close'), connected]);
+            process.exitCode = code;
+            clearTimeout(limit);
+            socket.destroy();
+            server.close();
         });
     "#;
     let run_probe = |script: &str| {

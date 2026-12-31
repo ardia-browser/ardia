@@ -1138,6 +1138,7 @@ pub struct MetalRenderer {
     chrome_transaction: bool,
     chrome_surfaces: ChromeSurfaces,
     link_frame: Option<LinkFrame>,
+    has_link_frames: bool,
     display_link_mode: DisplayLinkMode,
     opaque: bool,
     shows_native_views: bool,
@@ -1513,6 +1514,7 @@ impl MetalRenderer {
             chrome_transaction: false,
             chrome_surfaces: ChromeSurfaces::default(),
             link_frame: None,
+            has_link_frames: false,
             display_link_mode: DisplayLinkMode::Detached,
             is_apple_gpu,
             is_unified_memory,
@@ -1713,6 +1715,7 @@ impl MetalRenderer {
             || self.chrome_transaction
             || self.renewal.pending()
             || self.chrome_surfaces.is_bound()
+            || (self.chrome_surfaces.is_showing() && !self.has_link_frames)
     }
 
     fn settled_link_frame(&self) -> Option<LinkFrame> {
@@ -1729,6 +1732,11 @@ impl MetalRenderer {
     fn draws_into_queue(&self) -> bool {
         self.settled_link_frame()
             .is_some_and(|frame| frame != LinkFrame::Hold)
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_has_link_frames(&mut self, has_link_frames: bool) {
+        self.has_link_frames = has_link_frames;
     }
 
     #[allow(missing_docs)]
@@ -1754,7 +1762,9 @@ impl MetalRenderer {
 
     #[allow(missing_docs)]
     pub fn is_returning_to_queue(&self) -> bool {
-        self.chrome_surfaces.is_showing() && self.chrome_surfaces.returning.borrow().is_leaving()
+        self.has_link_frames
+            && self.chrome_surfaces.is_showing()
+            && self.chrome_surfaces.returning.borrow().is_leaving()
     }
 
     #[allow(missing_docs)]
@@ -2118,7 +2128,7 @@ impl MetalRenderer {
 
     #[allow(missing_docs)]
     pub fn chrome_surfaces_bound(&self) -> bool {
-        self.chrome_surfaces.is_showing()
+        self.chrome_surfaces.is_bound() || self.is_returning_to_queue()
     }
 
     #[allow(missing_docs)]
@@ -2126,6 +2136,7 @@ impl MetalRenderer {
         (self.chrome_transaction
             || self.chrome_surfaces.is_bound()
             || (self.chrome_surfaces.is_showing()
+                && self.has_link_frames
                 && !self.renewal.pending()
                 && !self.draws_into_queue()))
             && self.deferred_present_ready.is_some()
@@ -6760,18 +6771,6 @@ mod tests {
         unsafe { layer.contents() }.context("displayed chrome")
     }
 
-    fn return_to_queue(renderer: &mut MetalRenderer, layer: &CAMetalLayer) -> Result<()> {
-        renderer.release_chrome_surfaces();
-        for _ in 0..LINK_FRAMES_TO_RETURN {
-            draw_link_frame(renderer, layer)?;
-        }
-        assert!(
-            !renderer.chrome_surfaces_bound(),
-            "the queue never came back"
-        );
-        Ok(())
-    }
-
     const LINK_FRAMES_TO_RETURN: usize = 2 * queue_return::DRAWABLES + 2;
 
     #[derive(Clone, Copy, Debug, PartialEq)]
@@ -6788,6 +6787,7 @@ mod tests {
     fn returns_to_the_queue_with(between: Between, after: usize) -> Result<()> {
         let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
         let full = size(DevicePixels(32), DevicePixels(16));
+        renderer.set_has_link_frames(true);
         renderer.update_drawable_size(full);
         renderer.set_deferred_present_ready(Some(Arc::new(|| {})));
         let layer = renderer.layer().context("the Metal layer")?.retain();
@@ -6885,6 +6885,67 @@ mod tests {
     }
 
     #[test]
+    fn letting_go_of_the_chrome_surfaces_shows_no_older_picture() -> Result<()> {
+        for stalled in [false, true] {
+            let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
+            renderer.update_drawable_size(size(DevicePixels(32), DevicePixels(16)));
+            renderer.set_deferred_present_ready(Some(Arc::new(|| {})));
+            let layer = renderer.layer().context("the Metal layer")?.retain();
+            let queue = draw_chrome(&mut renderer, &layer)?;
+            renderer.set_chrome_transaction(true);
+            for _ in 0..3 {
+                draw_chrome(&mut renderer, &layer)?;
+            }
+            let current = draw_chrome(&mut renderer, &layer)?;
+            let shows = |picture: &objc2::runtime::AnyObject| {
+                unsafe { layer.contents() }.is_some_and(|now| ptr::eq(&*now, picture))
+            };
+            assert!(shows(&current) && !shows(&queue));
+
+            renderer.set_chrome_transaction(false);
+            renderer.release_chrome_surfaces();
+            assert!(!renderer.uses_chrome_surfaces() && !renderer.chrome_surfaces_bound());
+            assert!(shows(&current), "letting go put the old queue on screen");
+            assert!(layer.presentsWithTransaction());
+
+            if stalled {
+                let gpu = renderer.stall_gpu_queue()?;
+                let drawable = layer.nextDrawable().context("a drawable")?;
+                renderer.set_display_link_attached(true);
+                renderer.set_frame_drawable(Some(drawable));
+                let drawn = renderer.draw(&Scene::default());
+                let kept = shows(&current);
+                let present = renderer.take_deferred_present();
+                let ready = present.as_ref().is_some_and(DeferredPresent::is_ready);
+                gpu.release();
+                assert!(finished(drawn)?);
+                let present = present.context("deferred queue restoration")?;
+                assert!(kept && !ready, "the GPU was still stalled");
+                assert!(present.is_ready() && shows(&current));
+                present.present();
+                renderer.set_display_link_attached(false);
+            } else {
+                draw_chrome(&mut renderer, &layer)?;
+            }
+            assert!(shows(&queue), "the next frame goes through the queue again");
+            renderer.set_chrome_transaction(false);
+            assert!(!renderer.presents_in_transaction());
+            assert!(!layer.presentsWithTransaction());
+
+            renderer.set_chrome_transaction(true);
+            let bound = draw_chrome(&mut renderer, &layer)?;
+            renderer.release_chrome_surfaces();
+            let moved = draw_chrome(&mut renderer, &layer)?;
+            assert!(!ptr::eq(&*bound, &*moved) && !ptr::eq(&*moved, &*queue));
+            assert!(
+                renderer.chrome_surfaces_bound(),
+                "moving chrome binds again"
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
     fn chrome_queue_handoffs_never_animate_an_old_picture() -> Result<()> {
         use objc2_quartz_core::{CALayer, CARenderer};
 
@@ -6926,12 +6987,7 @@ mod tests {
                 if returning {
                     renderer.release_chrome_surfaces();
                 }
-                let picture = if returning {
-                    return_to_queue(&mut renderer, &layer)?;
-                    unsafe { layer.contents() }.context("the returned queue")
-                } else {
-                    draw_chrome(&mut renderer, &layer)
-                };
+                let picture = draw_chrome(&mut renderer, &layer);
                 let actions = CATransaction::disableActions();
                 CATransaction::commit();
                 CATransaction::flush();
@@ -7130,14 +7186,14 @@ mod tests {
                 "coming back shows an older picture: Apple GPU {apple_gpu}, hidden {hides}"
             );
             assert_eq!(
-                !renderer.is_returning_to_queue(),
+                renderer.uses_chrome_surfaces(),
                 stays,
                 "Apple GPU {apple_gpu}, hidden {hides}"
             );
             assert_eq!(
                 layer.presentsWithTransaction(),
-                stays,
-                "Apple GPU {apple_gpu}, hidden {hides}"
+                renderer.presents_in_transaction(),
+                "the layer presents the way the renderer does: Apple GPU {apple_gpu}, hidden {hides}"
             );
         }
         Ok(())

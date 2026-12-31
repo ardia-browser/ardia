@@ -2236,6 +2236,8 @@ impl MacWindow {
                 let delivery =
                     deferred_presents::DeferredPresentDelivery::new(Rc::downgrade(&window.0));
                 let mut lock = window.0.lock();
+                let has_link_frames = matches!(lock.frame_source, FrameSource::Metal(_));
+                lock.renderer.set_has_link_frames(has_link_frames);
                 lock.renderer
                     .set_deferred_present_ready(Some(delivery.ready()));
                 lock.deferred_present_delivery = Some(delivery);

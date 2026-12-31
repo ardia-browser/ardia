@@ -1117,6 +1117,7 @@ test("macOS chrome moves only with its rendered scene and ready drawable", () =>
   assert.match(body(metal, "configure_layer"), /setMaximumDrawableCount\(queue_return::DRAWABLES\)/, "the queue returns once this many drawables hold the current picture");
   assert.match(body(metal, "keep_chrome_surfaces"), /returning\.borrow_mut\(\)\.cancel\(\)/);
   assert.doesNotMatch(body(metal, "keep_chrome_surfaces"), /queue_pixel|removeFromSuperlayer/, "WindowServer takes nothing from a queue it can't see, so a canceled return must keep the pixel or the link runs out of drawables");
+  assert.match(body(metal, "is_returning_to_queue"), /self\.has_link_frames\s*&& self\.chrome_surfaces\.is_showing\(\)/, "a window without a Metal display link can't fill its queue, so its next frame brings the queue back as before");
   assert.match(body(metal, "settled_link_frame"), /!self\.presents_with_transaction[\s\S]*?&& self\.composited_targets\.is_empty\(\)[\s\S]*?shows_only\(layer\)/, "overlay layers have no link to overwrite their drawables with (#18760)");
   assert.match(body(`${mac}.rs`, "metal_frame"), /begin_link_frame\(\)[\s\S]*?callback\([\s\S]*?chrome_return::after_link_frame\(/);
   assert.equal(production(read(metal)).match(/\.leave_with_the_next_frame\(\)/g)?.length, 1, "one owner starts the return to the queue");

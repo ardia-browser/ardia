@@ -1,4 +1,22 @@
-use super::wire_profile_name;
+use super::{EngineError, wire_profile_name};
+
+pub(super) fn is_missing_profile_error(error: &EngineError) -> bool {
+    match error {
+        EngineError::UnknownProfile(_) => true,
+        EngineError::Failed(message) | EngineError::Service { message, .. } => {
+            let lower = message.to_ascii_lowercase();
+            lower.contains("profile")
+                && (lower.contains("not load")
+                    || lower.contains("didn't load")
+                    || lower.contains("unknown")
+                    || lower.contains("missing")
+                    || lower.contains("destroyed")
+                    || lower.contains("released")
+                    || lower.contains("closed"))
+        }
+        _ => false,
+    }
+}
 
 pub(super) fn windows_profile_directory(wire_name: &str) -> String {
     if wire_name.is_empty() {

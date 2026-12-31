@@ -53,6 +53,7 @@ mod profile_folder;
 #[path = "desktop_window_flags.rs"]
 mod window_flags;
 
+use profile_folder::is_missing_profile_error;
 pub use profile_folder::profile_folder_on_disk;
 
 pub type Done = Box<dyn FnOnce(EngineResult<Value>) + Send>;
@@ -1001,24 +1002,6 @@ fn chromium_tab_id(answer: &Value) -> Option<i32> {
         .get("tab")
         .and_then(Value::as_i64)
         .and_then(|tab| i32::try_from(tab).ok())
-}
-
-fn is_missing_profile_error(error: &EngineError) -> bool {
-    match error {
-        EngineError::UnknownProfile(_) => true,
-        EngineError::Failed(message) | EngineError::Service { message, .. } => {
-            let lower = message.to_ascii_lowercase();
-            lower.contains("profile")
-                && (lower.contains("not load")
-                    || lower.contains("didn't load")
-                    || lower.contains("unknown")
-                    || lower.contains("missing")
-                    || lower.contains("destroyed")
-                    || lower.contains("released")
-                    || lower.contains("closed"))
-        }
-        _ => false,
-    }
 }
 
 fn evaluated(answer: &Value) -> EngineResult<Option<Value>> {
@@ -3315,7 +3298,11 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         tab: EngineTabId,
         extension_id: &str,
     ) -> EngineResult<String> {
-        self.execute_extension_op(tab, extension_id)
+        self.extension_tab_query(
+            tab,
+            "executeExtensionAction",
+            json!({ "extensionId": extension_id }),
+        )
     }
 
     fn extension_action_menu(
@@ -3324,7 +3311,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         extension_id: &str,
         command: &str,
     ) -> EngineResult<Vec<ExtensionMenuItem>> {
-        self.extension_menu_op(tab, extension_id, command)
+        self.tab_query(
+            tab,
+            json!({ "op": "extensionActionMenu", "extensionId": extension_id, "command": command }),
+        )
     }
 
     fn extension_action_states(

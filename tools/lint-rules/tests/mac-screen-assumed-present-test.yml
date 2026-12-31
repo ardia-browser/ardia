@@ -13,6 +13,8 @@ valid:
 invalid:
   - 'fn primary(main: MainThreadMarker) { let screens = NSScreen::screens(main); screens.firstObject().expect("no primary screen"); }'
   - 'fn primary(main: MainThreadMarker) { let screens: Retained<NSArray<NSScreen>> = NSScreen::screens(main); screens.firstObject().unwrap(); }'
+  - 'fn primary(main: MainThreadMarker) { let screens = objc2_app_kit::NSScreen::screens(main); screens.firstObject().unwrap(); }'
+  - 'fn primary(main: MainThreadMarker) { let listed = objc2_app_kit::NSScreen::screens(main); listed.iter().next().expect("a screen"); }'
   - 'fn listed() { let listed: Vec<*mut AnyObject> = screens(); listed.first().expect("a screen"); }'
   - 'fn primary(main: MainThreadMarker) { let listed = NSScreen::screens(main); listed.iter().next().unwrap(); }'
   - 'fn key() -> Retained<NSScreen> { NSScreen::mainScreen(main_thread_marker().unwrap()).unwrap() }'

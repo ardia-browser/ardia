@@ -4,6 +4,11 @@ severity: error
 message: "macOS can list no screen at all, so expecting one here panics and can abort Ardia while it launches"
 note: "Use screens.firstObject()? and handle a missing display. This check also covers the raw screens() helper and cannot see earlier emptiness guards."
 utils:
+  screen-source:
+    kind: call_expression
+    has:
+      field: function
+      regex: '^(.*::NSScreen::|NSScreen::)?screens$'
   screen-list:
     any:
       - all:
@@ -22,9 +27,7 @@ utils:
                           pattern: $LIST
                       - has:
                           field: value
-                          any:
-                            - pattern: NSScreen::screens($$$)
-                            - pattern: screens()
+                          matches: screen-source
                   - kind: parameter
                     all:
                       - has:
@@ -33,19 +36,18 @@ utils:
                       - has:
                           field: type
                           regex: '\bNSScreen\b'
+      - matches: screen-source
       - kind: call_expression
         has:
           field: function
-          any:
-            - regex: '^(.*::NSScreen::|NSScreen::)?screens$'
-            - kind: field_expression
-              all:
-                - has:
-                    field: field
-                    regex: '^iter$'
-                - has:
-                    field: value
-                    matches: screen-list
+          kind: field_expression
+          all:
+            - has:
+                field: field
+                regex: '^iter$'
+            - has:
+                field: value
+                matches: screen-list
   screen-lookup:
     kind: call_expression
     has:

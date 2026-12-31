@@ -55,6 +55,13 @@ test("only Rust lanes format, and every lane uses the scoped lint runners", () =
   assert.doesNotMatch(JSON.stringify(steps), /ast-grep scan|cargo fmt --all/);
 });
 
+test("Windows engine checks run the shared launch and tab activation tests even when Linux is skipped", () => {
+  const windows = readYaml("../actions/checks/action.yml").runs.steps.find((step) => step.name === "Windows engine input checks");
+  assert.equal(windows.if, "inputs.windows == 'true'");
+  const modules = windows.run.match(/^launch \S+ bash -c 'cd engine\/linux\/tests && python3 -m unittest ([^']+)'$/m)[1].split(/\s+/);
+  for (const name of ["test_launch_switches", "test_extension_tab_activation"]) assert.ok(modules.includes(name), name);
+});
+
 test("shared checks have the history needed to verify Windows engine pins", () => {
   for (const job of [ci.jobs.checks, release.jobs["generalized-tests"]]) {
     const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
@@ -133,7 +140,11 @@ for (const os of platforms) {
     }
     assert.match(jobs.sign.if, /inputs.mode == 'release' && github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main'/);
     assert.deepEqual(jobs.test.needs, ["build", "sign"]);
-    assert.ok(jobs.test.if.includes("inputs.mode == 'ci' || needs.sign.result == 'success'"));
+    if (os === "macos") {
+      assert.ok(jobs.test.if.includes("(inputs.mode == 'release' && needs.sign.result == 'success') || (inputs.mode == 'ci' && (inputs.mac_keyboard || inputs.mac_scripts))"));
+    } else {
+      assert.ok(jobs.test.if.includes("inputs.mode == 'ci' || needs.sign.result == 'success'"));
+    }
     assert.doesNotMatch(JSON.stringify(jobs.build), /secrets\./);
     for (const cpu of ["x64", "arm64"]) assert.ok(jobs.build.strategy.matrix.cpu.includes(cpu));
   });
@@ -179,15 +190,22 @@ test("macOS CI warms a separate Cargo cache on main after both AppKit checks pas
   const save = steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
   assert.ok(save, "the AppKit job restores a cache it never saves");
   assert.ok(steps.indexOf(restore) < steps.indexOf(keyboard) && steps.indexOf(keyboard) < steps.indexOf(save));
-  assert.equal(restore.if, "inputs.mode == 'ci'");
+  assert.equal(restore.if, "inputs.mode == 'ci' && inputs.mac_keyboard");
   assert.equal(keyboard.if, restore.if);
   assert.match(keyboard.run, /scripts\/ci\/desktop\.sh keyboard\s+cargo test --locked -p engine --test appkit_main_thread/);
   assert.notEqual(restore.with.cache_prefix, build.steps.find(rustEnv).with.cache_prefix);
-  assert.equal(save.if, "inputs.mode == 'ci' && github.event_name == 'push' && github.ref == 'refs/heads/main'");
+  assert.equal(save.if, "inputs.mode == 'ci' && inputs.mac_keyboard && github.event_name == 'push' && github.ref == 'refs/heads/main'");
   assert.ok(restore.id);
   for (const key of ["key_prefix", "lock", "save", "main_scope"]) {
     assert.equal(save.with[key], "${{ steps." + restore.id + ".outputs." + key + " }}");
   }
+  const daily = workflows.maintenance.jobs["warm-appkit-cache"];
+  assert.ok(daily, "daily AppKit cache warm job keeps the cache fresh when main doesn't touch keyboard files");
+  assert.equal(daily["runs-on"], "macos-26");
+  const dailyRestore = daily.steps.find(rustEnv);
+  const dailySave = daily.steps.find((step) => step.uses === "./.github/actions/rust-cache-save");
+  assert.equal(dailyRestore.with.cache_prefix, restore.with.cache_prefix);
+  assert.equal(dailySave.if, "github.ref == 'refs/heads/main' && !inputs.dry_run");
 });
 
 test("desktop CI lints first-party crates without vendored GPUI and runs the full workspace test suite", () => {
@@ -203,7 +221,8 @@ test("desktop CI lints first-party crates without vendored GPUI and runs the ful
       assert.ok(commands.includes("cargo test --locked -p gpui_platform --no-run"), name);
       assert.ok(commands.some((command) => command.endsWith("cargo test --locked --workspace --exclude gpui_platform")), name);
       const macTest = workflows["_os-macos"].jobs.test;
-      assert.equal(macTest["runs-on"], "macos-26");
+      assert.equal(macTest["runs-on"], "${{ matrix.cpu == 'x64' && 'blacksmith-6vcpu-macos-27' || 'macos-26' }}");
+      assert.match(macTest.strategy.matrix.cpu, /\["arm64", "x64"\].*\|\| '\["arm64"\]'/);
       const keyboard = macTest.steps.find((step) => step.name === "AppKit keyboard and activation regressions");
       assert.equal(keyboard.env.ARDIA_REQUIRE_KEYBOARD, "1");
     } else if (name === "linux") {

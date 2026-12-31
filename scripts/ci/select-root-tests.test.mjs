@@ -16,6 +16,21 @@ const YAML = requirePackage("yaml");
 const allGlobs = readRootTestGlobs();
 const fullShards = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
+test("test:root reports a worker's exit code or signal even before it reports a test", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "worker-exit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = JSON.parse(readFileSync("package.json", "utf8")).scripts["test:root"];
+  const flags = script.split(/\s+/).filter((arg) => arg.startsWith("--test"));
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  const files = [join(dir, "quit.mjs"), join(dir, "killed.mjs")];
+  writeFileSync(files[0], "process.exitCode = 17;");
+  writeFileSync(files[1], 'process.kill(process.pid, "SIGKILL");');
+  const { status, stdout, stderr } = spawnSync(process.execPath, [...flags, ...files], { env, encoding: "utf8", timeout: STUCK });
+  assert.equal(status, 1, stderr);
+  assert.match(stdout + stderr, /quit\.mjs.*exit 17/);
+  if (process.platform !== "win32") assert.match(stdout + stderr, /killed\.mjs.*SIGKILL/);
+});
+
 test("full runs and unavailable file lists plan ten shards", () => {
   for (const input of [
     { eventName: "push" },
@@ -460,10 +475,11 @@ test("a check in its own file counts for the test that runs it", () => {
   const checks = globSync("tools/checks/invariants/*.mjs").map((file) => file.replace(/\\/g, "/"));
   assert.ok(checks.length > 0);
   const named = namedPaths(testFile, testSource(testFile));
+  const macTest = "tools/checks/mac-invariants.test.mjs";
   const macSource = `${testSource(testFile)}\nprocess.platform === ${JSON.stringify("darwin")}`;
   for (const check of checks) {
     assert.ok(named.has(check), `a change to ${check} doesn't run it`);
-    assert.deepEqual(macTestFiles({ changedFiles: [check], sources: new Map([[testFile, macSource]]) }), [testFile], `a change to ${check} doesn't run it on the Mac`);
+    assert.deepEqual(macTestFiles({ changedFiles: [check], sources: new Map([[macTest, macSource]]) }), [macTest], `a change to ${check} doesn't run it on the Mac`);
   }
   assert.ok(named.has("scripts/lib/gpui-source.mjs") && !named.has("lib/gpui-source.mjs"), "a path in a check is relative to the check's own folder");
   assert.match(readFileSync("scripts/ci/select-root-tests.mjs", "utf8"), /macSkipLeftOut\(file, testSource\(file\), reason\)/);
@@ -565,7 +581,7 @@ test("a hung test is named in a run of listed files too (#19050)", (t) => {
   assert.match(stderr, /Failed files: stuck\.test\.mjs/);
 });
 
-test("a test file that hangs is stopped and named", (t) => {
+test("a test file that hangs is stopped and named", async (t) => {
   const { cwd, status, stderr } = hangingRun(t, "hangs", 'import { writeFileSync } from "node:fs"; import { test } from "node:test"; writeFileSync("pid", String(process.pid)); test("ends", () => {}); test("hangs", () => { writeFileSync("ready", ""); return new Promise(() => setInterval(() => {}, 1000)); });');
   assert.equal(status, 1);
   assert.match(stderr, /FAIL hangs\.test\.mjs .*signal=SIGKILL/);
@@ -573,7 +589,8 @@ test("a test file that hangs is stopped and named", (t) => {
   assert.match(stderr, /Still running: "hangs" \(1 finished\)/);
   assert.match(stderr, /\n  \d+ \S+ \S*node .*hangs\.test\.mjs\n    \d+ \S+ \S*node .*hangs\.test\.mjs\n/);
   assert.match(stderr, /Failed files: hangs\.test\.mjs/);
-  assert.equal(isAlive(Number(readFileSync(join(cwd, "pid"), "utf8"))), false, "the hung test itself is stopped too");
+  const pid = Number(readFileSync(join(cwd, "pid"), "utf8"));
+  await t.waitFor(() => assert.equal(isAlive(pid), false, "the hung test itself is stopped too"), { timeout: STUCK });
 });
 
 test("a test file that hangs while it loads says so and shows the command it waits for", (t) => {
@@ -596,13 +613,13 @@ test("a hung test is named with its group when an earlier test with the same nam
   assert.match(stderr, /Still running: "Android > opens" \(1 finished\)/);
 });
 
-test("a file whose test ends but leaves a process holding its output fails, and that process is stopped", (t) => {
+test("a file whose test ends but leaves a process holding its output fails, and that process is stopped", async (t) => {
   const { cwd, status, stderr } = hangingRun(t, "leaves", 'import { spawnSync } from "node:child_process"; import { test } from "node:test"; test("leaves", () => { spawnSync("sh", ["-c", "sleep 603 & echo $! >pid; (while kill -0 $PPID; do sleep 0.02; done 2>/dev/null; : > ready) &"], { stdio: "inherit" }); });');
   const left = Number(readFileSync(join(cwd, "pid"), "utf8"));
   t.after(() => isAlive(left) && process.kill(left, "SIGKILL"));
   assert.equal(status, 1, stderr);
   assert.match(stderr, /leaves\.test\.mjs didn't finish within 0\.1 s, so it was stopped/);
-  assert.equal(isAlive(left), false, "a process whose launcher has exited is stopped too");
+  await t.waitFor(() => assert.equal(isAlive(left), false, "a process whose launcher has exited is stopped too"), { timeout: STUCK });
 });
 
 test("a root test failure with an open issue names that issue", () => {
@@ -633,7 +650,7 @@ test("ordinary crate edits run the fast embed test without the full workflow-pat
   }
 });
 
-const macSources = () => new Map(rootTests().map((file) => [file, readFileSync(file, "utf8")]).filter(([file, source]) => needsMac(file, source)));
+const macSources = () => new Map(rootTests().map((file) => [file, testSource(file)]).filter(([file, source]) => needsMac(file, source)));
 
 test("a pull request runs the Mac-only tests it changes or whose scripts it changes, and starts no Mac otherwise", () => {
   const sources = macSources();
@@ -646,7 +663,8 @@ test("a pull request runs the Mac-only tests it changes or whose scripts it chan
   assert.ok(picked("scripts/mobile/build-core.sh").includes("scripts/lib/cargo-path.test.mjs"), "a file named outside the script folders counts too");
   assert.ok(picked("engine/prebuilt/macos-arm64.tsv").includes("engine/tests/engine-match.test.mjs"));
   assert.ok(picked("engine/core/src/ardia/core/ac_video_upscaling.mm").includes("engine/tests/video-upscaling.test.mjs"));
-  for (const file of ["scripts/release/README.md", "crates/ui/src/lib.rs", "scripts/ci/promises.test.mjs", "scripts/lib/new.test.mjs"]) assert.deepEqual(picked(file), [], file);
+  for (const file of ["scripts/release/README.md", "crates/ui/src/lib.rs", "crates/app/src/shell/mod.rs", "scripts/ci/promises.test.mjs", "scripts/lib/new.test.mjs"]) assert.deepEqual(picked(file), [], file);
+  assert.ok(selectGlobs({ eventName: "pull_request", fullCi: "false", allGlobs: readRootTestGlobs(), changedFiles: ["crates/app/src/shell/mod.rs"] }).globs.includes("tools/checks/invariants.test.mjs"), "Linux checks still run invariants.test.mjs for Rust changes");
   const all = picked(".github/workflows/_os-macos.yml");
   assert.ok(all.length > 25);
   assert.deepEqual(macTestFiles({ changedFiles: null, sources }), all, "an unreadable diff runs them all");

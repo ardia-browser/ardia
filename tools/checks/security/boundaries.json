@@ -89,6 +89,17 @@
       "detected": false
     },
     {
+      "id": "native:windows-window-creation",
+      "source": "native",
+      "guard": "Any program on the desktop can send WM_NCCREATE to a GPUI window with an address of its choosing. The window procedures never read an address from it: a new window's data waits on the thread that creates it, is taken once, and only by a window that has none yet. Any other WM_NCCREATE is refused.",
+      "checks": [
+        "third_party/gpui/gpui_windows/src/fast/creation.rs#only_the_window_being_made_gets_the_context",
+        "third_party/gpui/gpui_windows/src/platform.rs#a_creation_message_from_another_program_is_refused_by_the_platform_window",
+        "third_party/gpui/gpui_windows/src/window.rs#a_creation_message_from_another_program_is_refused_by_a_window"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:ui-response-diagnostics",
       "source": "native",
       "guard": "Native GPUI input and display callbacks produce only fixed activity, control, window and source categories, code line numbers, counts and timings. No event text, control labels, page content, positions or identifiers. Private browser windows count only under the fixed category private (spec/privacy.md: a private window adds to counts, never a URL or a title), and windows the store doesn't know stay unreported. Require the same sharing period to report an outcome. The local reporting CLI independently validates categories and numbers before printing.",
@@ -1139,6 +1150,21 @@
       "detected": false
     },
     {
+      "id": "native:windows-shell-open",
+      "source": "native",
+      "guard": "Windows sends absolute file paths and validated external links to the desktop Explorer process. Empty targets and embedded NULs are refused. The target is one UTF-16 string with the open verb and no arguments. A failed handoff never retries the handler inside Ardia.",
+      "checks": [
+        "crates/app/src/native_ui/shell.rs#pub fn open_file_path(",
+        "crates/app/src/native_ui/shell/links.rs#fn external_link(",
+        "crates/app/src/native_ui/shell/windows.rs#fn desktop_shell(",
+        "crates/app/src/native_ui/shell/windows.rs#fn shell_open(",
+        "crates/app/src/native_ui/shell/desktop_tests.rs#fn a_windows_download_hands_explorer_one_literal_path_and_returns_its_answer",
+        "crates/app/src/native_ui/shell/desktop_tests.rs#fn a_windows_download_never_opens_a_truncated_filename",
+        "tools/checks/invariants/windows-shell-open.mjs"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:desktop-relaunch",
       "source": "native",
       "guard": "Only a committed restart or update can start a waiter. The running executable selects an absolute app bundle, Linux executable or package launcher, or Windows executable. APPIMAGE must name an executable and APPDIR must match the running package. The Unix waiter receives separate arguments and waits for pipe closure. Windows waits on an inherited process handle and reads literal paths from its environment. Explicit data folders stay explicit and default profiles keep their native layout. Restart forwards only effective IPC suppression, safe mode and the explicit engine selector as literal arguments.",
@@ -1680,6 +1706,20 @@
       "detected": false
     },
     {
+      "id": "windows-second-launch:openedBy",
+      "source": "other-app",
+      "guard": "Windows GPUI app: the Ardia.exe a link starts names its parent process (NoteLinkSender) by file name and file description and hands both to the running Ardia on its command line. Another program can claim any name there, so the name only picks an Air Traffic rule, fills the list of recent apps and reaches approved link.opening hooks as the source they document; the link itself passes admit_incoming_url like every other link. A parent that started after its child is a reused process id and names no app, and neither do Ardia itself and the programs that open links for others (AppThatSent). An empty name is no sender (url_sender).",
+      "checks": [
+        "engine/windows/src/ardia/win/link_sender.cc#NoteLinkSender",
+        "engine/windows/src/ardia/win/link_sender_policy.h#AppThatSent",
+        "engine/windows/tests/link_sender_policy_test.cc#AppThatSent",
+        "crates/engine/src/bridge_event.rs#fn url_sender(",
+        "crates/engine/src/desktop.rs#a_relaunch_names_the_app_its_links_came_from",
+        "crates/app/src/links.rs#pub fn admit_incoming_url("
+      ],
+      "detected": false
+    },
+    {
       "id": "windows-webui-relaunch:openUrls",
       "source": "other-app",
       "guard": "Windows WebUI host (--ardia-shell=webui): a second launch of Ardia hands its command-line arguments to the running browser (WebUIRelaunched); WebUIRelaunchUrls keeps only arguments that parse as valid URLs (a relative file path is fixed up against the caller's folder first) whose scheme is http, https or file, each at most 32 KiB and at most 64 of them (RelaunchUrlAccepted); the registry queues them and delivers them only as ArdiaShell onOpenURLs to the most recently active browser window that is not private, not a utility window, not closing, and whose live shell document called ArdiaShell.listenForOpenURLs for its current renderer generation (DeliverOpenUrls, OpenUrlsListening); engine/windows/tests/webui_window_policy_test.cc runs the hostile corpus through the scheme and size rules",
@@ -2068,13 +2108,15 @@
     {
       "id": "iphone-favicons:siteIcon",
       "source": "page",
-      "guard": "The iPhone app draws a site's icon from the site itself. The host comes from the page's address and must be an http(s) name with a dot that is not .localhost, .local or .internal; only https://<host>/apple-touch-icon.png and /favicon.ico are requested, plus, for the five Google apps on docs.google.com, a fixed ssl.gstatic.com address that the shared core picks (browsing shared_hosts::app_icon), through the checked fetcher in iphone-page-images:addresses. The loader itself keeps at most 8 MB of icon files in Caches/SiteIcons, named by a hash of the host or of that fixed address, and clearing deletes that folder. Incognito views pass isPrivate, which the Favicon initializer requires, and never request or store an icon. The loader has no network access until the app gives it that fetcher. Files over 1 MiB and images over 4096 px on a side are refused before decoding, and at most 192 px is decoded",
+      "guard": "The iPhone app draws a site's icon from the site itself. The host comes from the page's address and must be an http(s) name with a dot that is not .localhost, .local or .internal; only https://<host>/apple-touch-icon.png and /favicon.ico are requested, plus, for the five Google apps on docs.google.com, a fixed ssl.gstatic.com address that the shared core picks (browsing shared_hosts::app_icon), through the checked fetcher in iphone-page-images:addresses. The loader itself keeps at most 8 MB of icon files in Caches/SiteIcons, named by a hash of the host or of that fixed address, and clearing deletes that folder. An icon is saved only when neither it nor any redirect to it said Cache-Control: no-store or private. Incognito views pass isPrivate, which the Favicon initializer requires, and never request or store an icon. The loader has no network access until the app gives it that fetcher. Files over 1 MiB and images over 4096 px on a side are refused before decoding, and at most 192 px is decoded",
       "checks": [
         "apps/ios/ArdiaUI/Sources/ArdiaDesign/Components/FaviconLoader.swift#nonisolated static func siteHost",
         "apps/ios/ArdiaUI/Sources/ArdiaDesign/Components/FaviconLoader.swift#public func load",
         "apps/ios/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#incognitoNeverAsksForAnIcon",
         "apps/ios/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#onlyTheSiteItselfIsAsked",
-        "apps/ios/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#clearingLeavesNoIconInMemoryOrOnDisk"
+        "apps/ios/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#clearingLeavesNoIconInMemoryOrOnDisk",
+        "apps/ios/ArdiaUI/Tests/ArdiaDesignTests/FaviconLoaderTests.swift#anIconThatMayNotBeStoredStaysInMemoryOnly",
+        "apps/ios/ArdiaUI/Tests/ArdiaWebTests/PageImageFetcherTests.swift#aSecureIconMayBeStoredOnlyWhenEveryHopAllowsIt"
       ],
       "detected": false
     },
@@ -2257,6 +2299,18 @@
         "crates/app/src/password_app_pairing.rs#the_told_file_is_read_only_as_a_small_regular_file",
         "crates/app/src/password_app_pairing.rs#saving_the_told_file_replaces_a_link_instead_of_writing_through_it"
       ]
+    },
+    {
+      "id": "other-app-file-dialog:linux",
+      "source": "other-app",
+      "guard": "A file dialog accepts a portal Response only from the unique D-Bus sender that returned its handle and only on that request path. Only URIs that convert to local paths reach the caller. A change of portal owner ends a pending request only when the departing owner accepted that request.",
+      "checks": [
+        "third_party/gpui/gpui_linux/src/linux/file_dialog.rs#async fn wait_for_choice",
+        "third_party/gpui/gpui_linux/src/linux/file_dialog/tests.rs#only_the_service_and_handle_that_accepted_the_dialog_can_answer_or_end_it",
+        "third_party/gpui/gpui_linux/src/linux/platform.rs#fn prompt_for_paths_in",
+        "third_party/gpui/gpui_linux/src/linux/platform.rs#fn prompt_for_new_path"
+      ],
+      "detected": false
     },
     {
       "id": "other-app-drag:linux",
@@ -2487,6 +2541,14 @@
       "guard": "Port of the boolean profile flags (sync-adapter:profileAdapters.ts#profileTopAppsAdapter and #profileOpenTabsAdapter): a boolean",
       "checks": [
         "crates/sync/src/adapters/app.rs#impl Adapter for ProfileFlagAdapter"
+      ]
+    },
+    {
+      "id": "rust-sync-adapter:sync/src/adapters/spaces.rs#ComputerSpacesAdapter",
+      "source": "sync",
+      "guard": "Which Spaces each computer has or deleted: apply uses nothing, and what this computer writes comes from its own profiles",
+      "checks": [
+        "crates/sync/src/adapters/spaces.rs#impl Adapter for ComputerSpacesAdapter"
       ]
     },
     {
@@ -3817,6 +3879,18 @@
       "detected": false
     },
     {
+      "id": "native:windows-child-process-arguments",
+      "source": "native",
+      "guard": "The Windows app reads the command line of the processes the Toolhelp snapshot lists as its own direct children, through NtQueryInformationProcess(ProcessCommandLineInformation) on a query-only handle: command_line_of refuses more than 128 KiB, a failed read and a length past the end of the buffer. arguments_of splits it with CommandLineToArgvW, so a quoted path that contains a switch stays one argument, and a failed split gives nothing. is_gpu_command and gpu_access::reading_of match whole switches after argv[0], and a GPU helper needs --type=gpu-process and a numeric --gpu-recent-crash-count; the result only shows a notice, counts numbers and picks the process whose end is watched",
+      "checks": [
+        "crates/app/src/child_cpu/windows.rs#fn command_line_of",
+        "crates/app/src/child_cpu/windows.rs#a_path_with_spaces_or_a_switch_in_it_stays_one_argument",
+        "crates/app/src/child_cpu/mod.rs#pub fn is_gpu_command",
+        "crates/app/src/gpu_access.rs#pub fn reading_of"
+      ],
+      "detected": false
+    },
+    {
       "id": "chrome-docks:session-state",
       "source": "plugin",
       "guard": "Persisted session files first pass guard::parse under Limits::SESSION (64 MiB and depth/node caps), session_from_doc deserializes window rows without cloning the raw window array, and DockRail/Docks streaming serde Visitors (BoundedPanelId, active_panel, rail_panels, removed_panels) validate panel ids (non-empty, no control or whitespace chars, at most MAX_PANEL_ID_LEN = 128 bytes), deduplicate entries, cap rail panels at MAX_DOCK_PANELS (64) and removed history at MAX_REMOVED_PANELS (256), drain excess elements with IgnoredAny, and clamp dock sizes to MIN_DOCK_SIZE..=MAX_DOCK_SIZE (120..=1600 px)",
@@ -3914,6 +3988,19 @@
         "crates/app/src/plugins/v3/programs.rs#SPOOFED_OFFICIAL",
         "crates/app/src/plugins/programs.rs#fn check_link(",
         "crates/app/src/plugins/v3/programs_tests.rs#reserved_names_official_and_claims_are_not_self_asserted"
+      ],
+      "detected": false
+    },
+    {
+      "id": "programmable-plugin:windows-program-launchers",
+      "source": "plugin",
+      "guard": "A Windows program publishes in the checked account bin folder. Only a companion matching its recorded digest is managed. The native launcher requires the exact batch template, a plain version and an executable path under Programs or ProgramsV3, and passes arguments directly to the executable. Confined instances never change the account PATH. The registry transaction records which entry Ardia added and withdrawal leaves manual entries alone.",
+      "checks": [
+        "crates/app/src/plugins/programs/os/account.rs#fn edit(",
+        "crates/app/src/plugins/programs/os/account.rs#places.confined.is_some()",
+        "crates/app/src/plugins/programs/os/companion.rs#fn matches(",
+        "crates/app/src/plugins/programs/os/dispatch.rs#cmd::is_version",
+        "crates/app/src/plugins/programs/tests.rs#windows_native_launcher_preserves_arguments_and_follows_the_active_copy"
       ],
       "detected": false
     },
@@ -4312,6 +4399,18 @@
       "detected": false
     },
     {
+      "id": "mobile-core:deletedSpaces",
+      "source": "sync",
+      "guard": "The phone requires an explicit deletion, complete sync records, no known computer holding the Space and a surviving Space. It checks the Space id and saves a receipt in the same transaction as the history deletion and tab archive.",
+      "checks": [
+        "crates/mobile-sync/src/companion/spaces.rs#fn every_computer_said(",
+        "crates/mobile-sync/src/companion/spaces.rs#fn note_deleted_spaces(",
+        "crates/mobile-store/src/store_spaces.rs#pub fn clear_deleted_space(",
+        "crates/mobile-sync/tests/integration/deleted_spaces.rs#fn a_space_is_deleted_only_when_a_computer_said_so_and_every_other_one_surely_lacks_it("
+      ],
+      "detected": false
+    },
+    {
       "id": "mobile-core:outbox",
       "source": "phone-app-group",
       "guard": "Outbox items are written to a temporary file, synced and renamed, capped at 64 KiB and 100 waiting items. On drain each file name must be a 13 digit time plus a canonical UUID matching the id inside, the envelope version must be known, items older than seven days or dated more than a day ahead are deleted, the URL is validated again with UrlSource::Outbox and titles and ids are cleaned; anything else is moved to SetAside unread. Applied ids are recorded in SQLite and shared tabs dedupe by received key, so a drain repeated after a crash opens each page once",
@@ -4332,6 +4431,18 @@
         "crates/mobile-store/src/legacy.rs#pub const EXPO_SCHEMA_VERSION",
         "crates/mobile-store/src/legacy/read.rs#fn decode_state(",
         "crates/mobile-store/tests/integration/store.rs#fn a_corrupt_or_newer_or_missing_expo_database_is_left_alone("
+      ],
+      "detected": false
+    },
+    {
+      "id": "mobile-core:customSiteSearches",
+      "source": "phone-legacy",
+      "guard": "Imported site searches must fit a 256 KiB array. Only the first 100 readable searches with distinct IDs and shortcuts and valid HTTP(S) templates can become active. Configured engines keep their shortcuts. Editing the list preserves unreadable entries.",
+      "checks": [
+        "crates/browsing/src/settings/site_searches.rs#pub fn read(",
+        "crates/omnibox/src/site_search.rs#pub fn readable_site_searches",
+        "crates/mobile-store/tests/integration/sites.rs#fn an_unreadable_site_search_hides_only_itself_and_survives_every_save(",
+        "crates/mobile/src/browsing_tests.rs#fn recovered_site_searches_leave_configured_engine_shortcuts_alone("
       ],
       "detected": false
     },

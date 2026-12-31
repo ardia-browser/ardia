@@ -13,7 +13,7 @@ SOURCE = ROOT / 'src'
 DESKTOP = SOURCE / 'ardia' / 'desktop'
 LINUX = REPO / 'engine/linux/src/ardia/linux'
 WIN = REPO / 'engine/windows/src/ardia/win'
-CHROMIUM_HEADERS = ('ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_document_reducer.h',
+CHROMIUM_HEADERS = ('ac_desktop_app_links.h', 'ac_desktop_clipboard.h', 'ac_desktop_crash.h', 'ac_desktop_document_reducer.h',
                     'ac_desktop_engine_api.h', 'ac_desktop_engine_ops.h', 'ac_desktop_extension_requests.h',
                     'ac_desktop_extension_view.h',
                     'ac_desktop_extension_windows.h', 'ac_desktop_host_core.h', 'ac_desktop_link_to_copy.h',
@@ -131,6 +131,17 @@ class DesktopLayerTests(unittest.TestCase):
                 self.assertNotIn('ShownBrowserIn(', opening)
                 self.assertNotIn('.shown.empty()', opening)
 
+    def test_both_hosts_look_for_an_extension_view_before_a_tab(self):
+        for path, start, find in (
+            (LINUX / 'ac_linux_app_host.cc', '  void DispatchTabCall(', 'FindTab('),
+            (LINUX / 'ac_linux_app_host.cc', '  void DispatchTabOp(', 'FindTab('),
+            (WIN / 'host.cc', '  if (verb == "tab.call") {', ' Find('),
+            (WIN / 'host.cc', 'void Host::DispatchTabOp(', ' Find('),
+        ):
+            with self.subTest(host=path.name, handler=start.strip()):
+                handler = path.read_text().split(start, 1)[1]
+                self.assertIn('extension_views_.find(key)', handler[:handler.index(find)])
+
     def test_devtools_lifetime_reaches_both_desktop_hosts(self):
         patches = REPO / 'engine/patches'
         name = 'chromium-desktop-devtools-lifecycle.patch'
@@ -227,6 +238,19 @@ def run_with_real_code(name, parts):
 
 @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
 class StandaloneHeaderTests(unittest.TestCase):
+    def test_extension_page_focus_requires_the_windows_keyboard(self):
+        def before_tab_lookup(path, start):
+            handler = path.read_text().split(start, 1)[1]
+            return handler[handler.index('{') + 1:handler.index('content::WebContents* contents = Find')]
+
+        calls = (DESKTOP / 'ac_desktop_tab_calls.cc').read_text()
+        start = calls.index('base::DictValue CallDesktopExtensionView(')
+        run_with_real_code('extension_view_focus_test.cc', {
+            'CALL': calls[start:calls.index('\n}', start) + 2],
+            'LINUX': before_tab_lookup(LINUX / 'ac_linux_app_host.cc', 'void DispatchTabCall('),
+            'WINDOWS': before_tab_lookup(WIN / 'host.cc', 'if (verb == "tab.call")'),
+        })
+
     def test_extension_view_ownership_for_integer_and_pointer_windows(self):
         compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory(prefix='ardia-extension-view-') as scratch:
@@ -3891,6 +3915,27 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
     patch = (REPO / 'engine/patches/chromium-extension-app-windows.patch').read_text()
     host = (DESKTOP / 'ac_desktop_extension_windows.cc').read_text()
     app_host = (LINUX / 'ac_linux_app_host.cc').read_text()
+
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_windows_remembers_the_last_activation_before_another_app_takes_focus(self):
+        host = (WIN / 'host.cc').read_text()
+
+        def methods(source, owner, names):
+            blocks = []
+            for name in names:
+                start = source.index(f'{owner}::{name}(')
+                block = source[source.rindex('\n', 0, start):source.index('\n}', start) + 2]
+                blocks.append(block.replace(f'{owner}::', '', 1))
+            return '\n'.join(blocks)
+
+        start = self.patch.index('+  void RememberActivation(')
+        record = self.patch[start:self.patch.index('\n+  }', start) + 5]
+        run_with_real_code('windows_extension_activation_test.cc', {
+            'HOST': methods(host, 'Host', ['ParentOfBrowser', 'IsUsersParent', 'RememberActivation', 'ParentActivated',
+                                           'PageActivationChanged']),
+            'DESKTOP': methods(self.host, 'DesktopExtensionWindows', ['ClearOtherFocus', 'WindowActivated']),
+            'RECORD': re.sub(r'(?m)^\+', '', record),
+        })
 
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_group_objects_use_the_member_window_and_the_host_after_removal(self):

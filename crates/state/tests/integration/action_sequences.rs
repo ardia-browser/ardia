@@ -1774,7 +1774,7 @@ classify_actions! {
         SetZoom SetEngine MarkPageMade RequestAgain SetPrompts ForgetPages ReturnToPinnedUrl
         ToggleReopenAtPinnedUrl SetSyncMark RememberFolderLooks ForgetFolderLooks
         ForgetSyncRetired UpdateProfile ShareProfileData CreateContainer UpdateContainer
-        DeleteContainer ApplySyncedSettings InferSettings SetShortcut ResetShortcut SetFind
+        DeleteContainer ApplyConfigSettings ApplySyncedSettings InferSettings SetShortcut ResetShortcut SetFind
         SetPopover SetCommandBar PushToast DismissToast RemoveDownload RemoveDownloads
         NoteEngineDownloadsListed ClearDownloadAddresses KeepDownloadAddresses SettleDownloadAddresses ForgetEngineRemovals RecordVisit UpdateVisit RemoveHistory RemoveHistoryPages
         DropHistoryPages DropHistoryRanges ClearHistory RecordTypedRedirect ReplaceHistory AddBookmark RemoveBookmark MoveBookmark
@@ -3196,6 +3196,31 @@ fn an_undone_clear_after_reopening_a_cleaned_copy_leaves_no_key_shared() {
 }
 
 #[test]
+fn ungrouping_keeps_a_sleeping_pin_after_closing_duplicates() {
+    use Op::*;
+    replay(&[
+        Settings(74),
+        TidyPins(0),
+        AddToGroup(0, 0),
+        Navigate(0),
+        Activate(0),
+        GroupTabs(vec![0], true),
+        Close(vec![0], false),
+        Reopen(None),
+        Commit(114, false),
+        DropIntoSplit(76, 45, 0),
+        OpenWindow(0, true),
+        CloseElsewhere(vec![0], false),
+        AddToGroup(0, 2),
+        NewTab(0, false, None, false),
+        Close(vec![218], false),
+        Reopen(None),
+        CloseDuplicates(0),
+        Ungroup(0),
+    ]);
+}
+
+#[test]
 fn moving_a_shared_tab_behind_keeps_the_destination_page() {
     use Op::*;
     replay(&[
@@ -3218,26 +3243,31 @@ fn moving_a_shared_tab_behind_keeps_the_destination_page() {
 }
 
 #[test]
-fn ungrouping_keeps_a_sleeping_pin_after_closing_duplicates() {
+fn replay_background_move_19488() {
     use Op::*;
     replay(&[
-        Settings(74),
-        TidyPins(0),
-        AddToGroup(0, 0),
-        Navigate(0),
-        Activate(0),
-        GroupTabs(vec![0], true),
-        Close(vec![0], false),
-        Reopen(None),
-        Commit(114, false),
-        DropIntoSplit(76, 45, 0),
-        OpenWindow(0, true),
-        CloseElsewhere(vec![0], false),
-        AddToGroup(0, 2),
+        PinTabs(vec![0], 1),
         NewTab(0, false, None, false),
-        Close(vec![218], false),
+        Group(vec![29]),
+        PinGroup(0, false),
+        SplitPane(0, 0),
+        Close(vec![44], false),
+        Settings(53),
+        RestoreClosed(0, None),
+        Duplicate(20),
+        OpenWindow(0, false),
+        PinTabs(vec![14, 189], 1),
+        CloseWindow(1),
+        Peek(52),
+        Undo(0),
         Reopen(None),
-        CloseDuplicates(0),
-        Ungroup(0),
+        Reopen(None),
+        NewTab(0, false, None, false),
+        RestoreLayout(0, 0, true),
+        Reopen(None),
+        Close(vec![18], false),
+        OpenWindow(0, true),
+        RestoreLayout(14, 43, true),
+        MoveBehind(67, 20, None),
     ]);
 }

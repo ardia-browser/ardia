@@ -1283,12 +1283,13 @@ fn main() {
 
         feature = 'VaapiOnNvidiaGPUs'
         wayland = '--ozone-platform=wayland'
+        driver = {'FIXTURE_NVIDIA_VERSION': '580.142', 'NVD_BACKEND': 'direct'}
         for asked, kept in [([], False), ([f'--enable-features=Other,{feature}'], True), ([f'--disable-features={feature}'], False)]:
             with self.subTest(asked=asked):
-                self.assertEqual(any(s.startswith('--enable-features=') and feature in s for s in start([wayland, *asked], FIXTURE_NVIDIA_VERSION='580.142')['switch']),
+                self.assertEqual(any(s.startswith('--enable-features=') and feature in s for s in start([wayland, *asked], **driver)['switch']),
                                  not any(a.startswith('--disable') for a in asked))
-                failed = start([wayland, *asked], FIXTURE_NVIDIA_VERSION='580.142', FIXTURE_FAILED_WAYLAND_START='1')
-                restarted = start(chromium_restart(failed), FIXTURE_NVIDIA_VERSION='580.142')
+                failed = start([wayland, *asked], **driver, FIXTURE_FAILED_WAYLAND_START='1')
+                restarted = start(chromium_restart(failed), **driver)
                 enabled, = [s.split('=', 1)[1].split(',') for s in restarted['switch'] if s.startswith('--enable-features=')]
                 self.assertEqual(feature in enabled, kept)
                 self.assertEqual('Other' in enabled, kept)

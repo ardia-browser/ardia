@@ -218,6 +218,7 @@
     "chromium-viz-compositor-hang-watchdog.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A hung viz compositor thread is never restarted"},
     "chromium-viz-keep-undrawn-frames.patch": {"class": "permanent-core", "area": "automation", "why": "Background tabs the command line works in keep drawing"},
     "chromium-web-app-clean-up-keeps-containers.patch": {"class": "permanent-core", "area": "containers", "why": "Storage clean-up keeps container data"},
+    "chromium-incognito-redirect-keeps-regular-profile.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A page kept out of Incognito can still open in the Incognito window"},
     "chromium-web-app-tab-without-click-stays-behind.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A tab a web app opens without a click brings the browser forward"},
     "chromium-webstore-direct.patch": {"class": "permanent-core", "area": "extensions", "why": "Web Store installs go straight to Google"},
     "chromium-webrtc-audio-extension-renumber.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A call that renumbers an audio header extension crashes the page"},

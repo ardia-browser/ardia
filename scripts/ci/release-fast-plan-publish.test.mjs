@@ -114,7 +114,7 @@ test("publish bundles the engine source, tags and updates main from a checkout w
   });
   const newest = save({ "later.md": "later\n" });
   git(dir, "clone", "-q", "--bare", seed, origin);
-  writeFileSync(join(bin, "gh"), "#!/bin/bash\n", { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), '#!/bin/bash\nif [ "$1 $2" = "release view" ]; then echo "$RELEASE"; [ "$FOUND" = 1 ]; fi\n', { mode: 0o755 });
   writeFileSync(join(bin, "curl"), '#!/bin/bash\nwhile [ "$1" != -o ]; do shift; done\necho source > "$2"\n', { mode: 0o755 });
   writeFileSync(join(bin, "xz"), "#!/bin/bash\nexec cat\n", { mode: 0o755 });
   writeFileSync(join(bin, "sha256sum"), '#!/bin/bash\necho "digest  $1"\n', { mode: 0o755 });
@@ -125,9 +125,9 @@ test("publish bundles the engine source, tags and updates main from a checkout w
   git(work, "fetch", "-q", "--no-tags", "--depth=1", "origin", released);
   git(work, "checkout", "-q", "--detach", "FETCH_HEAD");
   assert.notEqual(attempt(work, "git", ["cat-file", "-e", engine]).status, 0, "the engine's source commit starts out missing");
-  const step = (name) => {
+  const step = (name, release = { RELEASE: "release not found" }) => {
     const { run, env: own } = named(publish, name);
-    return attempt(work, "bash", ["-e", "-c", run], { ...own, TAG_SHA: released });
+    return attempt(work, "bash", ["-e", "-c", run], { ...own, TAG_SHA: released, ...release });
   };
   const passes = (name) => {
     const result = step(name);
@@ -145,8 +145,14 @@ test("publish bundles the engine source, tags and updates main from a checkout w
 
   git(work, "tag", "-d", "v1.2.3-nightly.1");
   passes("Tag the tested commit");
-  git(origin, "tag", "-f", "v1.2.3-nightly.1", newest);
   git(work, "tag", "-d", "v1.2.3-nightly.1");
+  for (const release of [{ RELEASE: "https://example.invalid/v1.2.3-nightly.1", FOUND: "1" }, { RELEASE: "HTTP 502" }]) {
+    const result = step("Tag the tested commit", release);
+    assert.equal(result.status, 1, "a rerun never reaches uploads that could replace a release's files");
+    assert.match(result.stdout, /^::error::.*(?:already has a release or a draft|couldn't check)/);
+    assert.equal(git(work, "tag"), "");
+  }
+  git(origin, "tag", "-f", "v1.2.3-nightly.1", newest);
   assert.notEqual(step("Tag the tested commit").status, 0, "a published tag never moves");
   assert.equal(git(origin, "rev-parse", "refs/tags/v1.2.3-nightly.1"), newest);
 });

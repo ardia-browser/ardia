@@ -292,7 +292,7 @@ test("release gates only permit an explicit performance skip after all platform 
   for (const os of platforms) assert.ok(publish.if.includes("needs." + os + ".result == 'success'"));
   assert.match(publish.if, /needs.perf-gate.result == 'success' \|\| \(inputs.skip_perf && needs.perf-gate.result == 'skipped'\)/);
   for (const step of publish.steps.filter((step) => step.run?.includes("git push origin"))) assert.match(step.if, /!inputs.dry_run/);
-  const assets = publish.steps.filter((step) => step.uses?.startsWith("actions/download-artifact@")).map((step) => step.with.name);
+  const assets = [...publish.steps.find((step) => step.name === "Download the platform artifacts").run.matchAll(/^start ([\w-]+) /gm)].map((match) => match[1]);
   assert.deepEqual(assets.sort(), ["linux-arm64", "linux-x64", "macos-arm64", "macos-x64", "windows"]);
 });
 

@@ -169,7 +169,7 @@ test("a release Apple rejects while the image is being built leaves no scratch f
   const rejected = sign({ HOLD_IMAGE: "1", REJECT: "app" });
   assert.notEqual(rejected.status, 0);
   assert.match(rejected.stderr, /notarization failed: xcrun notarytool log app/);
-  assert.deepEqual(events(), ["app submitted", "image started"].sort(), "the image was still being built");
+  assert.deepEqual(events().sort(), ["app submitted", "image started"], "the image was still being built");
   for (const left of ["dmg", "dmg-rw.dmg", "dmg-mnt"]) assert.ok(!existsSync(join(dist, left)), left + " is left over");
   const { status, stdout, stderr } = sign();
   assert.equal(status, 0, stdout + stderr);

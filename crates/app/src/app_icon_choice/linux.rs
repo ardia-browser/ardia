@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use state::persistence::DataDir;
 
-use super::PreparedIcon;
+use super::{PreparedIcon, TaskbarIcon};
 
 pub(super) fn prepare(
     image: Arc<image::RgbaImage>,
@@ -16,4 +16,8 @@ pub(super) fn prepare(
     }
 }
 
-pub(super) fn show_on_taskbar(_icon: Option<&PreparedIcon>) {}
+pub(super) fn show_on_taskbar(taskbar: TaskbarIcon) {
+    if let TaskbarIcon::Custom(path) = taskbar {
+        let _ = path;
+    }
+}

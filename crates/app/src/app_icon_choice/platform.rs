@@ -84,6 +84,12 @@ pub struct PreparedIcon {
     pub taskbar_failed: bool,
 }
 
+pub(super) enum TaskbarIcon {
+    Default,
+    Custom(PathBuf),
+    Keep,
+}
+
 type Prepared = HashMap<&'static str, Option<PreparedIcon>>;
 
 static PREPARED: Mutex<Option<Prepared>> = Mutex::new(None);
@@ -342,7 +348,15 @@ pub fn apply_to_windows(cx: &mut gpui::App, again: impl FnOnce() + Send + 'stati
         Step::Nothing => {}
         Step::Prepare(id) => prepare(id, again),
         Step::Apply(icon) => {
-            backend::show_on_taskbar(icon.as_ref());
+            let taskbar = match &icon {
+                None => TaskbarIcon::Default,
+                Some(icon) if icon.taskbar_failed => TaskbarIcon::Keep,
+                Some(icon) => icon
+                    .taskbar
+                    .clone()
+                    .map_or(TaskbarIcon::Keep, TaskbarIcon::Custom),
+            };
+            backend::show_on_taskbar(taskbar);
             if record(shown, cx.set_window_icon(icon.map(|icon| icon.image))) {
                 telemetry::counts::count("app_icon_window_icon_refusals");
                 cx.refresh_windows();

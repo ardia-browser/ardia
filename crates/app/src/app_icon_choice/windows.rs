@@ -22,8 +22,8 @@ use windows::Win32::{
 };
 use windows::core::{BSTR, GUID, HSTRING, Interface as _};
 
-use super::PreparedIcon;
 use super::taskbar::{default_icon_for, same_path_icase, shortcut_dirs_from, shortcut_matches};
+use super::{PreparedIcon, TaskbarIcon};
 
 const PATH_CHARS: usize = 1024;
 
@@ -62,20 +62,24 @@ pub(super) fn prepare(
     }
 }
 
-pub(super) fn show_on_taskbar(icon: Option<&PreparedIcon>) {
-    let file = icon.and_then(|icon| icon.taskbar.clone());
-    gpui_platform::windows_use_taskbar_icon_file(file.clone());
+pub(super) fn show_on_taskbar(taskbar: TaskbarIcon) {
+    let next = match taskbar {
+        TaskbarIcon::Default => {
+            gpui_platform::windows_use_taskbar_icon_file(None);
+            SyncSlot::NextDefault
+        }
+        TaskbarIcon::Custom(path) => {
+            gpui_platform::windows_use_taskbar_icon_file(Some(path.clone()));
+            SyncSlot::NextCustom(path)
+        }
+        TaskbarIcon::Keep => {
+            gpui_platform::windows_use_taskbar_icon_file(None);
+            return;
+        }
+    };
     if cfg!(test) || super::super::is_scratch() {
         return;
     }
-    let next = match icon {
-        None => SyncSlot::NextDefault,
-        Some(icon) if icon.taskbar_failed => return,
-        Some(_) => match file {
-            Some(path) => SyncSlot::NextCustom(path),
-            None => return,
-        },
-    };
     let sync = SHORTCUT_SYNC.with(|sync| Arc::clone(sync));
     let starts = {
         let mut slot = sync.lock().unwrap_or_else(|e| e.into_inner());

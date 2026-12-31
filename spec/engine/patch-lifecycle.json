@@ -59,6 +59,7 @@
     "chromium-extension-tab-move-closing-window.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Tab moves into or out of a closing window"},
     "chromium-extension-tab-opener.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "openerTabId is lost before tabs.onCreated"},
     "chromium-extension-updates.patch": {"class": "permanent-core", "area": "extensions", "why": "Extension updates come from Google's service"},
+    "chromium-extension-session-restore-window.patch": {"class": "permanent-core", "area": "extensions", "why": "A Mac window with only a New Tab has no tab to restore next to"},
     "chromium-extension-window-asked-bounds.patch": {"class": "permanent-core", "area": "extensions", "why": "Ardia follows a new window's bounds only when the extension gave some"},
     "chromium-extension-window-hidden.patch": {"class": "permanent-core", "area": "extensions", "why": "Ardia's own windows stay out of extension APIs"},
     "chromium-favicon-peek-without-recovery.patch": {"class": "permanent-core", "area": "tabs-and-session", "why": "A private lookup never repairs the regular profile's database"},

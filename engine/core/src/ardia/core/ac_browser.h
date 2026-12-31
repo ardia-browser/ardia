@@ -110,7 +110,7 @@ class WindowHost : public TabStripModelObserver,
   void RequestActivation(Browser* browser);
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
   bool IsActiveBrowser(const Browser* browser) const;
-  bool ShowsProfile(const Profile* profile) const;
+  bool KeepsEmpty(const BrowserWindowInterface* browser) const;
   void set_internal(bool internal);
   bool HoldsProfileKeepAlive(const Profile* profile) const;
   bool internal() const { return internal_; }

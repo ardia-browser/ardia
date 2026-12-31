@@ -311,6 +311,7 @@ void WindowHost::BrowserWindowDestroyed(ACBrowserWindow* window) {
                                   close_attempt_));
   } else if (close_state_ == CloseState::kOpen) {
     NotifyCanTakeTabs();
+    HostShownProfileSoon();
   }
 }
 

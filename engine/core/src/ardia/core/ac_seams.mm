@@ -101,7 +101,7 @@ bool KeepsWindowWithoutTabs(const BrowserWindowInterface* browser) {
   WindowHost* host = WindowHost::ForBrowser(browser);
   return host &&
          (browser->GetProfile()->IsOffTheRecord() ||
-          host->ShowsProfile(browser->GetProfile())) &&
+          host->KeepsEmpty(browser)) &&
          !host->closing() && !browser_shutdown::IsTryingToQuit();
 }
 

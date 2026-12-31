@@ -44,6 +44,10 @@
   ardiacore::WindowHost* host = ardiacore::WindowHost::ForNSWindow(window);
   Profile* profile = host ? host->active_profile() : nullptr;
   Browser* browser = profile ? host->ExistingBrowserFor(profile) : nullptr;
+  if (browser && !profile->IsOffTheRecord() &&
+      browser->GetTabStripModel()->empty()) {
+    return ui::PerformKeyEquivalentResult::kUnhandled;
+  }
   ardiacore::ACBrowserWindow* browser_window =
       browser ? ardiacore::ACBrowserWindow::FromWindow(
                     BrowserWindow::FromBrowser(browser))

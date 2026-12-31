@@ -159,7 +159,8 @@ struct ScopedProfileKeepAlive {
 
 struct WindowHost;
 struct TabStrip {
-  bool empty() const { return true; }
+  bool no_tabs = true;
+  bool empty() const { return no_tabs; }
   void RemoveObserver(WindowHost*) {}
 };
 struct BrowserWindowInterface {
@@ -182,7 +183,11 @@ auto GetBrowserWindowCreationStatusForProfile(const Profile&) {
   return BrowserWindowInterface::CreationStatus::kOk;
 }
 struct ACBrowserWindow {
-  Browser* value;
+  Browser* value = nullptr;
+  ACBrowserWindow(Browser* browser) : value(browser) {}
+  ACBrowserWindow(base::WeakPtr<WindowHost>) {}
+  static bool IsOurs(Browser*) { return false; }
+  void AttachBrowser(Browser* browser) { value = browser; }
   Browser* browser() const { return value; }
 };
 bool IsClosing(BrowserWindowInterface* browser) { return browser->closing || browser->IsDeleteScheduled(); }
@@ -227,7 +232,14 @@ struct WindowHost {
   void HoldActiveProfile();
   void HostShownProfileSoon();
   void CloseSoonIfLeftEmpty(Browser* browser);
-  bool ShowsProfile(const Profile* profile) const;
+  bool KeepsEmpty(const BrowserWindowInterface* browser) const;
+  bool internal() const { return internal_; }
+  ACBrowserWindow* HostChromeBrowser(Browser* browser);
+  void AddBrowser(Browser* added) {
+    added->host = this;
+    added->open = true;
+    browsers_[added->profile] = RawPtr<Browser>{added};
+  }
   Profile* active_profile() const { return active_profile_.get(); }
   base::WeakPtr<WindowHost> GetWeakPtr() { return {this}; }
   bool closing() const { return close_state_ == CloseState::kClosing; }
@@ -236,6 +248,9 @@ struct WindowHost {
     return found == browsers_.end() ? nullptr : found->second.get();
   }
   Browser* BrowserFor(Profile* profile) {
+    if (AdmitTabsFor(profile) != TabAdmission::kReady) {
+      return nullptr;
+    }
     if (auto* existing = ExistingBrowserFor(profile)) {
       return existing;
     }
@@ -348,6 +363,8 @@ class BrowserLifetime(unittest.TestCase):
             section(patch, 'namespace {', 'BrowserManagerService::BrowserManagerService'),
             section(host, 'WindowHost::TabAdmission WindowHost::AdmitTabsFor', 'bool WindowHost::LetsTabsGo'),
             section(host, 'void WindowHost::CloseSoonIfLeftEmpty', 'BrowserWindow* WindowHost::HostChromeBrowser'),
+            'using BrowserWindow = ACBrowserWindow;',
+            section(host, 'BrowserWindow* WindowHost::HostChromeBrowser', 'void WindowHost::AddBrowser'),
             section(host, 'void WindowHost::SetActiveProfile', 'void WindowHost::set_internal'),
             section(host, 'void WindowHost::set_internal', 'bool WindowHost::IsActiveBrowser'),
             'WindowHost* WindowHost::ForBrowser(const BrowserWindowInterface* browser) { return browser->host; }',
@@ -452,6 +469,39 @@ int main() {
   assert(!KeepsWindowWithoutTabs(listed));
   runner->Run();
   assert(!listed->open);
+  WindowHost busy;
+  Browser* page = busy.BrowserFor(&next);
+  page->tabs.no_tabs = false;
+  runner->Run();
+  assert(page->open);
+  Browser* emptied = new_tab.ExistingBrowserFor(&next);
+  assert(emptied && emptied->open);
+  Browser opened{};
+  opened.profile = &next;
+  assert(new_tab.HostChromeBrowser(&opened));
+  assert(new_tab.ExistingBrowserFor(&next) == &opened);
+  runner->Run();
+  assert(!emptied->open && opened.open);
+  opened.tabs.no_tabs = false;
+  Browser refused{};
+  refused.profile = &next;
+  assert(!new_tab.HostChromeBrowser(&refused));
+  runner->Run();
+  assert(opened.open);
+  ACBrowserWindow gone{&opened};
+  new_tab.BrowserWindowDestroyed(&gone);
+  assert(!new_tab.ExistingBrowserFor(&next));
+  runner->Run();
+  assert(new_tab.ExistingBrowserFor(&next));
+  Profile hidden_profile;
+  WindowHost incognito_window;
+  incognito_window.SetActiveProfile(&hidden_profile);
+  Browser* kept = incognito_window.ExistingBrowserFor(&hidden_profile);
+  incognito_window.SetActiveProfile(nullptr);
+  runner->Run();
+  assert(kept->open && KeepsWindowWithoutTabs(kept));
+  incognito_window.close_state_ = WindowHost::CloseState::kClosing;
+  assert(!KeepsWindowWithoutTabs(kept));
   new_tab.SetActiveProfile(nullptr);
   runner->tasks.clear();
   automation.set_internal(true);

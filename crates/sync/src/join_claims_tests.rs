@@ -9,9 +9,9 @@ use state::{BrowserState, ProfileId};
 
 use super::tests::{Mac, mac, open_win, pstr, tmp};
 
-fn park_tile(m: &Mac, url: &str) {
+fn park_as(m: &Mac, url: &str, as_what: &str) {
     let parked: ParkedPins = serde_json::from_value(serde_json::json!({
-        "tabs": [{"id": "parked-pin", "profileId": "default", "url": url, "pinnedUrl": url, "pin": {"as": "tile"}}],
+        "tabs": [{"id": "parked-pin", "profileId": "default", "url": url, "pinnedUrl": url, "pin": {"as": as_what}}],
         "groups": []
     }))
     .unwrap();
@@ -20,6 +20,10 @@ fn park_tile(m: &Mac, url: &str) {
         .parked_pins
         .insert(profile(), parked);
     m.store.replace(s);
+}
+
+fn park_tile(m: &Mac, url: &str) {
+    park_as(m, url, "tile");
 }
 
 const TILES: [&str; 2] = ["https://mail.example/", "https://chat.example/channels/@me"];
@@ -728,5 +732,70 @@ fn a_page_in_a_nested_group_never_takes_the_place_of_the_same_page_one_level_up(
             .collect();
         assert_eq!(inside, [page], "{}: {here:?}", m.name);
         assert_eq!(here.pins[page].len(), 2, "{}: {here:?}", m.name);
+    }
+}
+
+#[test]
+fn every_parked_pin_takes_the_presentation_its_partner_published() {
+    #[derive(Clone, Copy)]
+    enum Shown {
+        Row,
+        Tile,
+        Folder,
+    }
+    let (onto, inside) = ("https://onto.example/", "https://inside.example/");
+    for shown in [Shown::Row, Shown::Tile, Shown::Folder] {
+        let (_a, b, _dir) = joined(
+            |a| match shown {
+                Shown::Row => {
+                    pin_as(a, onto, TabPin::Row);
+                }
+                Shown::Tile => {
+                    pin_as(a, onto, TabPin::TILE);
+                }
+                Shown::Folder => {
+                    let host = pin_as(a, onto, TabPin::TILE);
+                    let tab = pin_as(a, inside, TabPin::TILE);
+                    let act = Action::AddToTileFolder {
+                        tabs: vec![tab],
+                        onto: host,
+                        before: None,
+                    };
+                    a.store.dispatch(act).unwrap();
+                }
+            },
+            |b| {
+                open_win(&b.store, &profile(), None);
+                park_tile(b, onto);
+            },
+        );
+        let s = b.store.snapshot();
+        let mut pins: Vec<Option<TabPin>> = s
+            .tabs
+            .values()
+            .filter(|t| t.url == onto && t.pin.is_some())
+            .map(|t| t.pin.clone())
+            .collect();
+        for p in s
+            .persisted
+            .parked_pins
+            .get(&profile())
+            .into_iter()
+            .flat_map(|p| &p.tabs)
+        {
+            if p.snapshot.pinned_url.as_deref() == Some(onto) || p.snapshot.url == onto {
+                pins.push(p.snapshot.pin.clone());
+            }
+        }
+        assert_eq!(pins.len(), 1, "{}: {pins:?}", b.name);
+        let pin = pins[0].as_ref().expect("the parked pin has no pin");
+        match shown {
+            Shown::Row => assert!(pin.is_row(), "{}: {pin:?}", b.name),
+            Shown::Tile => {
+                assert!(pin.is_tile(), "{}: {pin:?}", b.name);
+                assert!(pin.folder().is_none(), "{}: {pin:?}", b.name);
+            }
+            Shown::Folder => assert!(pin.folder().is_some(), "{}: {pin:?}", b.name),
+        }
     }
 }

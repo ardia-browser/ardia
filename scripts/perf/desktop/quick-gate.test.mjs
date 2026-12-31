@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -466,6 +466,17 @@ test("--verdict judges two rounds from two Macs with the real gate-verdict on an
     const missing = judge("--verdict", dirs[0], join(scratch, "never-uploaded"), "--out", scratch);
     assert.equal(missing.status, 2, missing.stdout + missing.stderr);
     assert.match(missing.stdout, /never-uploaded left no notes[\s\S]*gate: INVALID/);
+    const absent = judge("--verdict", join(scratch, "absent-1"), join(scratch, "absent-2"), "--out", scratch);
+    assert.equal(absent.status, 2, absent.stdout + absent.stderr);
+    assert.match(absent.stdout, /^gate: INVALID$/m);
+
+    const alias = join(scratch, "alias");
+    symlinkSync(dirs[0], alias);
+    for (const again of [`${dirs[0]}/`, join(dirs[0], "..") + "/./round1", alias]) {
+      const twice = judge("--verdict", dirs[0], again, "--out", scratch);
+      assert.equal(twice.status, 64, `one round judged twice as ${again}: ${twice.stdout}`);
+      assert.doesNotMatch(twice.stdout, /^gate: /m);
+    }
 
     for (const args of [["--verdict", ...dirs], ["--verdict", dirs[0], dirs[0], "--out", scratch], ["--verdict", dirs[0]], ["app.zip", "--verdict", ...dirs, "--out", scratch], ["--verdict", ...dirs, "--only-round", "1", "--out", scratch]]) assert.equal(judge(...args).status, 64, args.join(" "));
   } finally {

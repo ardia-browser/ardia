@@ -39,7 +39,7 @@ while [ $# -gt 0 ]; do
     --out) out="${2:?}"; shift 2 ;;
     --port) port="${2:?}"; shift 2 ;;
     --only-round) case "${2:-}" in 1 | 2) only_round="$2"; shift 2 ;; *) usage ;; esac ;;
-    --verdict) [ $# -ge 3 ] && [ "$2" != "$3" ] || usage; rounds=("$2" "$3"); shift 3 ;;
+    --verdict) [[ $# -ge 3 && "$2" != "$3" && ! "$2" -ef "$3" ]] || usage; rounds=("$2" "$3"); shift 3 ;;
     -*) usage ;;
     *) [ -z "$candidate" ] || usage; candidate="$1"; shift ;;
   esac

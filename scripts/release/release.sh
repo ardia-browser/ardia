@@ -85,6 +85,7 @@ fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/ac-release-work.XXXXXX")"
 bg_pids=()
+dmg_prepare_pid=""
 start_bg() {
   local log="$1"
   shift
@@ -113,6 +114,11 @@ cleanup_release() {
   for pid in "${bg_pids[@]+"${bg_pids[@]}"}"; do
     stop_bg_group "$pid"
   done
+  if [ -n "$dmg_prepare_pid" ]; then
+    [ ! -d "$dist/dmg-mnt" ] || hdiutil detach "$dist/dmg-mnt" -force >/dev/null 2>&1 || true
+    [ ! -d "$dist/dmg" ] || ardia_ls_forget "$dist/dmg" || true
+    rm -rf "$dist/dmg" "$dist/dmg-rw.dmg" "$dist/dmg-mnt" || true
+  fi
   rm -rf "$work"
 }
 trap cleanup_release EXIT

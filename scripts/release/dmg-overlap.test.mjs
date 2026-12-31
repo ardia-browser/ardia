@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,11 @@ while [ $# -gt 0 ]; do
   shift
 done
 case "$verb" in
-  create) tar -cf "$image" -C "$folder" .; echo "image built" >> "$LOG/events" ;;
+  create)
+    if [ "\${HOLD_IMAGE:-0}" = 1 ]; then echo "image started" >> "$LOG/events"; while [ -d "$LOG" ]; do sleep 0.05; done; exit 1; fi
+    tar -cf "$image" -C "$folder" .
+    echo "image built" >> "$LOG/events"
+    ;;
   attach) tar -xf "$image" -C "$mnt"; echo "$image" > "$LOG/mounted" ;;
   detach)
     [ -f "$LOG/mounted" ] || exit 1
@@ -33,7 +37,16 @@ case "$verb" in
     find "$mnt" -mindepth 1 -delete
     rm "$LOG/mounted"
     ;;
-  convert) cp "$image" "$out" ;;
+  convert)
+    if [ "\${LOSE_TICKET:-0}" = 1 ]; then
+      mkdir "$TMPDIR/converted"
+      tar -xf "$image" -C "$TMPDIR/converted"
+      rm "$TMPDIR/converted/Ardia.app/Contents/CodeResources"
+      tar -cf "$out" -C "$TMPDIR/converted" .
+    else
+      cp "$image" "$out"
+    fi
+    ;;
 esac`;
 
 const XCRUN = `code_of() {
@@ -53,7 +66,7 @@ case "$1 $2" in
     echo "id: $name"
     ;;
   "notarytool wait")
-    if [ "$3" = app ]; then until grep -qx "image built" "$LOG/events"; do [ -d "$LOG" ] || exit 1; sleep 0.05; done; fi
+    if [ "$3" = app ]; then until grep -qxE "image (built|started)" "$LOG/events"; do [ -d "$LOG" ] || exit 1; sleep 0.05; done; fi
     if [ "\${REJECT:-}" = "$3" ]; then echo "status: Invalid"; exit 0; fi
     cat "$LOG/$3.submitted" >> "$LOG/tickets"
     echo "$3 accepted" >> "$LOG/events"
@@ -95,7 +108,7 @@ function box() {
   for (const name of ["curl", "mount", "SetFile", "codesign"]) stub("bin/" + name, ":");
   stub("engine/engine-key.sh", "echo abc");
   stub("scripts/release/engine-checks.sh", "port_build_matches() { :; }\nchromium_version_of() { echo 150.0.0.0; }\ncommitted_chromium_matches() { :; }\nframework_is_published_engine() { :; }");
-  stub("scripts/release/export-sign.sh", 'cp -R "$2/Products/Applications" "$1/export"');
+  stub("scripts/release/export-sign.sh", 'rm -rf "$1/export"; cp -R "$2/Products/Applications" "$1/export"');
   stub("scripts/release/verify.sh", 'test -d "$1"');
   stub("scripts/lib/pack-symbols.sh", 'echo packed > "$4"; echo uuid > "$5"');
   stub("scripts/release/notes.sh", 'echo "$*"');
@@ -141,6 +154,7 @@ test("a rejected or unstapled app or DMG fails the release and says which", { sk
     [{ REJECT: "dmg" }, /notarization failed: xcrun notarytool log dmg[\s\S]*building or notarizing Ardia-0\.2\.52\.dmg failed/],
     [{ FAIL_STAPLE: "app" }, /no staple for app/],
     [{ FAIL_STAPLE: "image" }, /no staple for image[\s\S]*couldn't staple the app in the DMG[\s\S]*building or notarizing Ardia-0\.2\.52\.dmg failed/],
+    [{ LOSE_TICKET: "1" }, /the app in the finished DMG lost its ticket[\s\S]*building or notarizing Ardia-0\.2\.52\.dmg failed/],
     [{ FAIL_STAPLE: "dmg" }, /no staple for dmg[\s\S]*building or notarizing Ardia-0\.2\.52\.dmg failed/],
   ]) {
     const { status, stdout, stderr } = box().sign(env);
@@ -148,6 +162,36 @@ test("a rejected or unstapled app or DMG fails the release and says which", { sk
     assert.match(stdout + stderr, said);
     assert.doesNotMatch(stdout, /Notarized and stapled\./);
   }
+});
+
+test("a release Apple rejects while the image is being built leaves no scratch files, and a retry succeeds", { skip }, () => {
+  const { dist, sign, events, holds } = box();
+  const rejected = sign({ HOLD_IMAGE: "1", REJECT: "app" });
+  assert.notEqual(rejected.status, 0);
+  assert.match(rejected.stderr, /notarization failed: xcrun notarytool log app/);
+  assert.deepEqual(events(), ["app submitted", "image started"].sort(), "the image was still being built");
+  for (const left of ["dmg", "dmg-rw.dmg", "dmg-mnt"]) assert.ok(!existsSync(join(dist, left)), left + " is left over");
+  const { status, stdout, stderr } = sign();
+  assert.equal(status, 0, stdout + stderr);
+  assert.ok(holds("Ardia-0.2.52.dmg").includes("Ardia.app/Contents/CodeResources"));
+});
+
+test("--dmg-prepare starts afresh over what a killed one left", { skip }, () => {
+  const { dist, run, holds } = box();
+  mkdirSync(join(dist, "export"));
+  assert.equal(spawnSync("cp", ["-R", join(dist, "Ardia.xcarchive/Products/Applications/Ardia.app"), join(dist, "export")]).status, 0);
+  mkdirSync(join(dist, "dmg/Ardia.app"), { recursive: true });
+  mkdirSync(join(dist, "dmg-mnt"));
+  const linked = join(dist, "linked");
+  mkdirSync(linked);
+  symlinkSync(linked, join(dist, "dmg/Applications"));
+  for (const left of ["dmg/Ardia.app/partial", "dmg/stale", "dmg-rw.dmg"]) writeFileSync(join(dist, left), "left over");
+  const { status, stdout, stderr } = run("package.sh", [dist, version, "identity", "--dmg-prepare"]);
+  assert.equal(status, 0, stdout + stderr);
+  const inside = holds("dmg-rw.dmg");
+  assert.ok(inside.includes("Ardia.app/Contents/MacOS/Ardia") && inside.includes("Applications"));
+  assert.ok(!inside.some((path) => /partial|stale/.test(path)), String(inside));
+  assert.deepEqual(readdirSync(linked), [], "the new link went into the folder the old one points to");
 });
 
 test("check-packages.sh refuses a stapled DMG whose app has no ticket of its own", { skip }, () => {

@@ -28,8 +28,7 @@ release_dmg_mnt() { hdiutil detach "$dmg_mnt" -force >/dev/null 2>&1 || true; }
 drop_dmg() { rm -f "$dmg"; }
 if [ "$mode" != --dmg-finish ]; then
   echo "==> Package DMG"
-  mkdir -p "$staging"
-  rm -rf "$staging/Ardia.app"
+  rm -rf "$staging" && mkdir "$staging"
   cp -cpR "$app" "$staging/Ardia.app" 2>/dev/null || { rm -rf "$staging/Ardia.app"; ditto "$app" "$staging/Ardia.app"; }
   ln -s /Applications "$staging/Applications"
   cp "$root/packaging/macos/dmg/background.tiff" "$staging/.background.tiff"
@@ -37,6 +36,7 @@ if [ "$mode" != --dmg-finish ]; then
   cp "$app/Contents/Resources/AppIcon.icns" "$staging/.VolumeIcon.icns"
   mkdir -p "$staging/.fseventsd" && touch "$staging/.fseventsd/no_log"
   [ "$mode" != --dmg-prepare ] || head -c 4194304 /dev/zero > "$staging/$ticket_room"
+  [ ! -d "$dmg_mnt" ] || release_dmg_mnt
   rm -rf "$dmg_rw" "$dmg_mnt"
   hdiutil_retry drop_dmg_rw create -volname Ardia -srcfolder "$staging" -format UDRW -ov "$dmg_rw" >/dev/null
   ardia_ls_forget "$staging"
@@ -52,17 +52,27 @@ if [ "$mode" = --dmg-finish ]; then
   echo "==> Staple the app in the DMG"
   rm -f "$dmg_mnt/$ticket_room"
   xcrun stapler staple "$dmg_mnt/Ardia.app" || { release_dmg_mnt; die "couldn't staple the app in the DMG"; }
+  xcrun stapler validate "$dmg_mnt/Ardia.app" || { release_dmg_mnt; die "the app in the DMG has no valid ticket"; }
 fi
 SetFile -a C "$dmg_mnt" || { release_dmg_mnt; die "couldn't flag the volume's icon"; }
 dmg_mounted() { mount | grep -F " on $(cd "$dmg_mnt" && pwd -P) (" >/dev/null; }
-for attempt in 1 2 3 4 5; do
-  hdiutil detach "$dmg_mnt" >/dev/null 2>&1 || true
-  dmg_mounted || break
-  [ "$attempt" = 5 ] && { release_dmg_mnt; ! dmg_mounted || die "couldn't eject $dmg_mnt"; break; }
-  sleep 2
-done
+eject_dmg() {
+  local attempt
+  for attempt in 1 2 3 4 5; do
+    hdiutil detach "$dmg_mnt" >/dev/null 2>&1 || true
+    dmg_mounted || break
+    [ "$attempt" = 5 ] && { release_dmg_mnt; ! dmg_mounted || die "couldn't eject $dmg_mnt"; break; }
+    sleep 2
+  done
+}
+eject_dmg
 dmg_chunks=(-imagekey udif-chunk-size=8192)
 [ "${ARDIA_DMG_CHUNK:-on}" = off ] && dmg_chunks=()
 hdiutil_retry drop_dmg convert "$dmg_rw" -format ULFO ${dmg_chunks[@]+"${dmg_chunks[@]}"} -ov -o "$dmg" >/dev/null
+if [ "$mode" = --dmg-finish ]; then
+  hdiutil_retry release_dmg_mnt attach "$dmg" -readonly -nobrowse -noautoopen -noverify -mountpoint "$dmg_mnt" >/dev/null
+  xcrun stapler validate "$dmg_mnt/Ardia.app" || { release_dmg_mnt; drop_dmg; die "the app in the finished DMG lost its ticket"; }
+  eject_dmg
+fi
 rm -rf "$dmg_rw" "$dmg_mnt"
 sign_as "$identity" "$dmg"

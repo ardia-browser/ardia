@@ -85,6 +85,35 @@ fn a_swipe_moves_each_page_and_its_glass_in_a_layer_that_rests(cx: &mut TestAppC
 }
 
 #[gpui::test]
+fn pages_slide_in_layers_in_every_style_and_address_bar_place(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for style in ["glass", "classic"] {
+        for address in ["sidebar", "toolbar"] {
+            let browser = two_pages_of_tiles(cx, true);
+            if style == "classic" {
+                browser.visual(cx).composite_mac_glass(false);
+                browser.visual(cx).set_composites_visual_effects(false);
+            }
+            let look = SettingsPatch::new().set("interfaceStyle", style);
+            browser.patch(cx, look.set("addressBar", address));
+            browser.settle_rows(cx);
+            swipe(&browser, cx, 0.0, ScrollPhase::Began);
+            for _ in 0..4 {
+                swipe(&browser, cx, -40.0, ScrollPhase::Changed);
+            }
+            let layers = slides(&browser, cx);
+            assert_eq!(layers.len(), 2, "{style}, address bar in the {address}");
+            let glass = layers.iter().all(|layer| layer.glass.is_some());
+            assert_eq!(
+                glass,
+                style == "glass",
+                "{style}, address bar in the {address}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn a_released_swipe_plays_the_pagers_own_curve_and_ends_without_layers(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
     let browser = two_pages_of_tiles(cx, true);

@@ -434,7 +434,7 @@ impl Scene {
 }
 
 impl Scene {
-    pub(super) fn paints_beneath_slide(&self, visible: Bounds<ScaledPixels>) -> bool {
+    pub(crate) fn paints_beneath_slide(&self, visible: Bounds<ScaledPixels>) -> bool {
         let mut depth = 0usize;
         self.paint_operations.iter().any(|operation| {
             let primitive = match operation {
@@ -452,11 +452,22 @@ impl Scene {
             let shows = match primitive {
                 Primitive::Group(group) => group.slide.is_none(),
                 Primitive::Quad(quad) => !is_invisible(quad),
+                Primitive::Shadow(shadow) => !fades_before(shadow, visible),
                 _ => true,
             };
             shows && primitive.clipped_bounds().intersects(&visible)
         })
     }
+}
+
+fn fades_before(shadow: &Shadow, rows: Bounds<ScaledPixels>) -> bool {
+    const FAINTEST_ALPHA: f32 = 0.02;
+    const TAIL_BEYOND_ONE_SIGMA: f32 = 0.16;
+    let shape = shadow.shape_bounds;
+    let gap = (rows.top() - shape.bottom()).max(shape.top() - rows.bottom());
+    paints_only_a_tail(shadow)
+        && gap >= shadow.blur_radius
+        && shadow.color.a * TAIL_BEYOND_ONE_SIGMA < FAINTEST_ALPHA
 }
 
 type ShadowKey = ([u32; 9], u32, crate::Hsla);

@@ -80,6 +80,26 @@ pub(crate) struct GroupStyle {
 }
 
 impl SceneSnapshot {
+    pub(crate) fn glass_rows(
+        &self,
+        rest: Point<ScaledPixels>,
+        clip: Bounds<ScaledPixels>,
+    ) -> Bounds<ScaledPixels> {
+        let glass = self.paint_operations.iter().filter_map(|operation| {
+            let PaintOperation::LiquidGlass(region) = operation else {
+                return None;
+            };
+            let shown = region.visible_bounds();
+            let origin = point(clip.origin.x, shown.origin.y + rest.y);
+            Some(Bounds::new(
+                origin,
+                size(clip.size.width, shown.size.height),
+            ))
+        });
+        let rows = glass.filter(|row| !row.is_empty());
+        rows.reduce(|rows, row| rows.join(&row)).unwrap_or_default()
+    }
+
     pub(crate) fn slide(
         &self,
         key: u64,
@@ -302,9 +322,6 @@ impl Scene {
         let empty = slide.on_screen().is_empty() || slide.page.is_empty();
         let nested = !self.layer_stack.is_empty() || self.fast_rounded_clip.is_active();
         if empty || nested || self.effects_active() {
-            return false;
-        }
-        if slide.glass.is_some() && self.paints_beneath_slide(slide.clip) {
             return false;
         }
         self.push_styled_group(GroupStyle {
@@ -1780,41 +1797,6 @@ mod tests {
         scene.pop_group();
     }
 
-    fn rounded(bounds: Bounds<ScaledPixels>) -> crate::fast::rounded_clip::Shape {
-        let radius = size(ScaledPixels(4.), ScaledPixels(4.));
-        crate::fast::rounded_clip::Shape {
-            bounds,
-            radii: Corners {
-                top_left: radius,
-                top_right: radius,
-                bottom_right: radius,
-                bottom_left: radius,
-            },
-            force_with_effects: false,
-        }
-    }
-
-    #[test]
-    fn a_sliding_page_leaves_rounded_clips_elsewhere_as_they_are_at_rest() {
-        use crate::fast::rounded_clip::{ClipOperation, record};
-        for (fades, compiled) in [(false, true), (true, false)] {
-            let mut scene = Scene::default();
-            record(&mut scene, ClipOperation::Begin(rounded(square(200., 40.))));
-            scene.insert_primitive(opaque(200., 40.));
-            record(&mut scene, ClipOperation::End);
-            assert!(scene.try_push_sliding_layer(sliding(1, square(0., 40.))));
-            if fades {
-                overlapping_group(&mut scene, 0.5);
-            } else {
-                scene.insert_primitive(opaque(10., 5.));
-            }
-            scene.pop_group();
-            scene.finish();
-            assert_eq!(scene.fast_rounded_clip.compiled, compiled, "fades: {fades}");
-            assert_eq!(layered_keys(&scene), [1], "fades: {fades}");
-        }
-    }
-
     #[test]
     fn a_cached_page_left_without_effects_around_it_keeps_rounded_clips_working() {
         use crate::fast::rounded_clip::{ClipOperation, record};
@@ -1946,6 +1928,41 @@ mod tests {
         assert!(keys.contains(&!7));
     }
 
+    fn rounded(bounds: Bounds<ScaledPixels>) -> crate::fast::rounded_clip::Shape {
+        let radius = size(ScaledPixels(4.), ScaledPixels(4.));
+        crate::fast::rounded_clip::Shape {
+            bounds,
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_right: radius,
+                bottom_left: radius,
+            },
+            force_with_effects: false,
+        }
+    }
+
+    #[test]
+    fn a_sliding_page_leaves_rounded_clips_elsewhere_as_they_are_at_rest() {
+        use crate::fast::rounded_clip::{ClipOperation, record};
+        for (fades, compiled) in [(false, true), (true, false)] {
+            let mut scene = Scene::default();
+            record(&mut scene, ClipOperation::Begin(rounded(square(200., 40.))));
+            scene.insert_primitive(opaque(200., 40.));
+            record(&mut scene, ClipOperation::End);
+            assert!(scene.try_push_sliding_layer(sliding(1, square(0., 40.))));
+            if fades {
+                overlapping_group(&mut scene, 0.5);
+            } else {
+                scene.insert_primitive(opaque(10., 5.));
+            }
+            scene.pop_group();
+            scene.finish();
+            assert_eq!(scene.fast_rounded_clip.compiled, compiled, "fades: {fades}");
+            assert_eq!(layered_keys(&scene), [1], "fades: {fades}");
+        }
+    }
+
     fn tile(group: u64, id: u64, x: f32) -> LiquidGlassRegion {
         LiquidGlassRegion {
             id,
@@ -1965,7 +1982,8 @@ mod tests {
         let slide = page.slide(key, Point::default(), clip, ScaledPixels(offset));
         let slide = slide.expect("tiles of one group can slide");
         assert_eq!(slide.glass, Some(key + 100));
-        if !scene.try_push_sliding_layer(slide) {
+        let rows = page.glass_rows(Point::default(), clip);
+        if scene.paints_beneath_slide(rows) || !scene.try_push_sliding_layer(slide) {
             return false;
         }
         let rest = point(-slide.page.origin.x, ScaledPixels(0.));
@@ -2045,6 +2063,34 @@ mod tests {
             scene.insert_visual_effect(effect(0.));
             scene.insert_primitive(opaque(x, 5.));
             assert_eq!(slide_with_tile(&mut scene, 1, 0.), slides, "paint at {x}");
+        }
+        let mut scene = Scene::default();
+        let mut above = opaque(0., 40.);
+        above.bounds.origin.y = ScaledPixels(-6.);
+        above.bounds.size.height = ScaledPixels(5.);
+        above.content_mask.bounds = above.bounds;
+        scene.insert_primitive(above);
+        assert!(slide_with_tile(&mut scene, 1, 0.), "paint above the tiles");
+        for (gap, alpha, slides) in [(5., 0.1, true), (3., 0.1, false), (5., 0.5, false)] {
+            let shape = Bounds {
+                origin: point(ScaledPixels(0.), ScaledPixels(-20. - gap)),
+                size: size(ScaledPixels(40.), ScaledPixels(20.)),
+            };
+            let reach = shape.dilate(ScaledPixels(12.));
+            let mut scene = Scene::default();
+            scene.insert_primitive(crate::Shadow {
+                order: 0,
+                blur_radius: ScaledPixels(4.),
+                bounds: reach,
+                corner_radii: Default::default(),
+                content_mask: ContentMask { bounds: reach },
+                color: crate::black().opacity(alpha),
+                shape_bounds: shape,
+                shape_corner_radii: Default::default(),
+                inset: false.into(),
+                knockout: crate::Shadow::knockout_from_shape(Point::default()),
+            });
+            assert_eq!(slide_with_tile(&mut scene, 1, 0.), slides, "{gap} {alpha}");
         }
     }
 

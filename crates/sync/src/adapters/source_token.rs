@@ -188,11 +188,13 @@ mod tests {
         assert_ne!(after.1, last.1);
     }
 
+    type Release = fn(&Mutex<AdapterMemory>, &ProfileId);
+
     #[test]
     fn releasing_history_forgets_every_history_slot() {
         let profile = ProfileId::default_profile();
         let bookmarks = bookmark_source_slot(&profile);
-        let releases: [(&str, fn(&Mutex<AdapterMemory>, &ProfileId)); 3] = [
+        let releases: [(&str, Release); 3] = [
             ("profile", |memory, profile| {
                 memory.lock().release_history_snapshots(profile);
             }),

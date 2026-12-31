@@ -213,7 +213,10 @@ fn reader_and_zoom(browser: &Browser, cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn narrow_toolbar_keeps_page_controls_inside_the_field_beside_a_pin(cx: &mut TestAppContext) {
+    use super::corner_plate_overlays::{Drawn, desktops};
     use super::support::setting;
+    let (_, platform, buttons) = desktops()[1];
+    let _drawn = Drawn::on(platform, buttons);
     let browser = pinned_toolbar(cx, theme::layout::MIN_WINDOW_WIDTH);
     setting(&browser, cx, "windowButtons", "hidden");
     reader_and_zoom(&browser, cx);

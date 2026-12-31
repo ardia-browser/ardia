@@ -72,6 +72,8 @@ pub(super) fn placed_menu(
         emit: c.emit.clone(),
         takes_focus,
         browser_owned: target.is_some(),
+        under_toolbar: target == Some(&MenuTarget::App)
+            && crate::window::caption_buttons::CornerRow::of(c.layout).fills_toolbar,
         placement: target
             .filter(|target| {
                 menu_slot(target).is_some_and(|(slot, key)| {

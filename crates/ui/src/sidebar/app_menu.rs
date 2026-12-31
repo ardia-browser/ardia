@@ -23,6 +23,7 @@ pub fn button(
     radius: f32,
     glyph: f32,
     keyboard_anchor: impl Fn() -> gpui::Point<gpui::Pixels> + 'static,
+    drop: Option<f32>,
 ) -> IconButton {
     let emit = emit.clone();
     IconButton::new("app-menu-button", glyph_icon, p)
@@ -30,9 +31,12 @@ pub fn button(
         .glyph(glyph)
         .tooltip("Menu", p)
         .on_click(move |event, window, cx| {
-            let at = match event {
-                gpui::ClickEvent::Keyboard(_) => keyboard_anchor(),
-                _ => event.position(),
+            let at = match (event, drop) {
+                (_, Some(drop)) => {
+                    keyboard_anchor() + gpui::point(crate::scale::px(0.0), crate::scale::px(drop))
+                }
+                (gpui::ClickEvent::Keyboard(_), None) => keyboard_anchor(),
+                (_, None) => event.position(),
             };
             emit.send(Msg::Menu(Some((MenuTarget::App, at))), window, cx)
         })

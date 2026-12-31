@@ -222,6 +222,7 @@ fn header_menu_button(c: &Chrome, center: [f32; 2]) -> Option<AnyElement> {
                 height: TOOLS_PLATE,
                 radius: theme::tokens::radius::toolbar(),
                 glyph: TOOLS_GLYPH,
+                drop: None,
             },
             center,
             origin: [c.layout.sidebar.map_or(0.0, |rect| rect.x), 0.0],

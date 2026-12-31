@@ -1446,6 +1446,7 @@ struct MenuList {
     emit: Emit,
     takes_focus: bool,
     browser_owned: bool,
+    under_toolbar: bool,
     placement: Option<(state::WindowId, MenuTarget)>,
 }
 
@@ -1624,6 +1625,7 @@ impl RenderOnce for MenuList {
             keys: keys.clone(),
             parents,
             room,
+            under_toolbar: self.under_toolbar,
         };
         let mut root = div()
             .relative()
@@ -1715,6 +1717,7 @@ struct MenuCtx {
     keys: gpui::Entity<MenuKeys>,
     parents: Vec<usize>,
     room: f32,
+    under_toolbar: bool,
     scrolls: Vec<gpui::ScrollHandle>,
 }
 
@@ -1794,6 +1797,9 @@ fn level(
         p,
     )
     .debug_selector(move || selector.into())
+    .when(ctx.under_toolbar && !p.glass, |panel| {
+        panel.shadow(crate::primitives::controls::shadows_below(p))
+    })
     .when(back, |panel| panel.child(back_row(ctx, depth, columns)))
     .child(
         div()

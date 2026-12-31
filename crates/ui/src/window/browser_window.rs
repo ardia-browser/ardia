@@ -5444,7 +5444,7 @@ impl BrowserWindowView {
         }
         let toolbar_row = layout.toolbar;
         layout.align_toolbar_lights(full_toolbar_row);
-        layout.toolbar_row = toolbar_row;
+        layout.settle_toolbar_row(toolbar_row, &self.window_id);
         layout.custom_bar = developer_bar && !page_full;
         self.layout = Some(layout);
         let peek_lift = if developer_bar {

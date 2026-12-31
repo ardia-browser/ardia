@@ -39,6 +39,15 @@ pub fn panel_shadows(p: &Palette) -> Vec<BoxShadow> {
     vec![level_shadow(p.popover_shadow, &shadow::POPOVER)]
 }
 
+pub fn shadows_below(p: &Palette) -> Vec<BoxShadow> {
+    const BLUR_REACH: f32 = 1.5;
+    let level = ShadowLevel {
+        offset: [0.0, shadow::POPOVER.radius * BLUR_REACH],
+        ..shadow::POPOVER
+    };
+    vec![level_shadow(p.popover_shadow, &level)]
+}
+
 pub fn card_shadows(p: &Palette) -> Vec<BoxShadow> {
     vec![level_shadow(p.card_shadow, &shadow::POPOVER)]
 }

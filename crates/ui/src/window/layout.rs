@@ -91,6 +91,7 @@ pub struct ChromeLayout {
     pub toolbar_place: ToolbarPlace,
     pub toolbar: f32,
     pub toolbar_row: f32,
+    pub peeked_row: f32,
     pub caption_row: f32,
     pub custom_bar: bool,
     pub page_full_screen: bool,
@@ -124,9 +125,9 @@ impl ChromeLayout {
 
     fn reserve_side_panel_room_beside(&mut self, room: f32, undocked_room: f32) {
         let narrowed = (self.card.w - room).max(0.0);
+        let floor = crate::window::caption_buttons::CornerRow::of(self).floor();
         if let Some(corner) = self.caption_corner.as_mut() {
-            corner[0] = (corner[0] - (self.card.w - narrowed))
-                .max(crate::window::caption_buttons::corner_floor());
+            corner[0] = (corner[0] - (self.card.w - narrowed)).max(floor);
         }
         self.card.w = narrowed;
         self.held.reserve_side_panel(undocked_room);
@@ -179,9 +180,9 @@ impl ChromeLayout {
             inner_w,
             (card.h - top - bottom).max(0.0),
         );
+        let floor = crate::window::caption_buttons::CornerRow::of(self).floor();
         if let Some(corner) = self.caption_corner.as_mut().filter(|at| at[1] >= card.y) {
-            corner[0] = (corner[0] - (card.right() - self.card.right()))
-                .max(crate::window::caption_buttons::corner_floor());
+            corner[0] = (corner[0] - (card.right() - self.card.right())).max(floor);
             corner[1] += top;
         }
         let fit_h = |span| {
@@ -445,6 +446,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             toolbar_place,
             toolbar,
             toolbar_row: toolbar,
+            peeked_row: 0.0,
             caption_row: 0.0,
             custom_bar: false,
             page_full_screen: false,
@@ -556,6 +558,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         toolbar_place,
         toolbar,
         toolbar_row: toolbar,
+        peeked_row: 0.0,
         caption_row: 0.0,
         custom_bar: false,
         page_full_screen: false,

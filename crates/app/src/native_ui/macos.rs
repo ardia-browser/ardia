@@ -9,7 +9,7 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSControlStateValueOff, NSControlStateValueOn,
-    NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSScreen, NSWindow, NSWindowButton,
+    NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSWindow, NSWindowButton,
     NSWorkspace,
 };
 use objc2_core_foundation::{CFData, CFRetained};
@@ -17,9 +17,7 @@ use objc2_core_graphics::{
     CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
     kCGColorSpaceSRGB,
 };
-use objc2_foundation::{
-    NSDictionary, NSFileManager, NSMouseInRect, NSPoint, NSRect, NSSize, NSString, NSURL,
-};
+use objc2_foundation::{NSDictionary, NSFileManager, NSPoint, NSSize, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
 use state::WindowId;
 use ui::NativeMenuItem;
@@ -436,8 +434,7 @@ pub fn popup(
     if let Some(bounds) = bounds {
         gpui_macos::present_popup(&menu, bounds, items.iter().position(|item| item.checked));
     } else {
-        let corner = fitted_at_pointer(&menu, mtm);
-        menu.popUpMenuPositioningItem_atLocation_inView(None, corner, None);
+        menu.popUpMenuPositioningItem_atLocation_inView(None, fitted_at_pointer(&menu, mtm), None);
     }
     let on_close = CHOSEN.with(Cell::get);
     crate::native_ui::after_menu_actions(
@@ -454,7 +451,7 @@ pub fn popup(
 
 fn fitted_at_pointer(menu: &NSMenu, mtm: MainThreadMarker) -> NSPoint {
     let pointer = NSEvent::mouseLocation();
-    let Some(visible) = visible_frame_at(pointer, mtm) else {
+    let Some(visible) = gpui_macos::visible_frame_at(pointer, mtm) else {
         return pointer;
     };
     let size = menu.size();
@@ -469,14 +466,6 @@ fn fitted_at_pointer(menu: &NSMenu, mtm: MainThreadMarker) -> NSPoint {
         },
     );
     NSPoint::new(x, y)
-}
-
-fn visible_frame_at(point: NSPoint, mtm: MainThreadMarker) -> Option<NSRect> {
-    NSScreen::screens(mtm)
-        .iter()
-        .find(|screen| NSMouseInRect(point, screen.frame(), false))
-        .or_else(|| NSScreen::mainScreen(mtm))
-        .map(|screen| screen.visibleFrame())
 }
 
 pub fn file_icon_png(path: &str, points: f64) -> Option<Vec<u8>> {

@@ -34,8 +34,8 @@ pub struct ScreenRoom {
 }
 
 pub fn fitted_menu_corner(pointer: (f64, f64), menu: (f64, f64), room: ScreenRoom) -> (f64, f64) {
-    let left = pointer.0.min(room.right - menu.0).max(room.left);
-    let top = pointer.1.max(room.bottom + menu.1).min(room.top);
+    let left = pointer.0.min((room.right - menu.0).max(room.left));
+    let top = pointer.1.max((room.bottom + menu.1).min(room.top));
     (left, top)
 }
 
@@ -141,6 +141,10 @@ mod tests {
         assert_eq!(
             fitted_menu_corner((1220., 550.), (220., 470.), ROOM),
             (1220., 550.)
+        );
+        assert_eq!(
+            fitted_menu_corner((-4., 890.), (220., 470.), ROOM),
+            (-4., 890.)
         );
     }
 

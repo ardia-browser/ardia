@@ -1,25 +1,20 @@
 id: menu-opened-at-raw-pointer
 language: rust
 severity: error
-message: "opens an NSMenu with its corner pinned to the raw pointer"
-note: "popUpMenuPositioningItem pins the menu's top-left corner to the location it is given and scrolls when the menu runs off the screen, so a context menu opened low on the screen hides its last rows and pushes its submenus far above their rows (#19325). Fit the corner to the screen first with native_ui::fitted_menu_corner."
+message: "opens an NSMenu on the screen without fitting its corner first"
+note: "popUpMenuPositioningItem pins the menu's top-left corner to the location it is given and scrolls when the menu runs off the screen, so a context menu opened low on the screen hides its last rows and pushes its submenus far above their rows (#19325). Pass fitted_at_pointer(menu, mtm) as the location."
 ignores:
   - crates/**/tests/**
   - third_party/gpui/*/tests/**
   - third_party/gpui/*/examples/**
 rule:
   all:
-    - kind: call_expression
-    - has:
-        field: function
-        kind: field_expression
-        has:
-          field: field
-          regex: ^popUpMenuPositioningItem_atLocation_inView$
-    - has:
-        field: arguments
-        has:
-          kind: call_expression
-          regex: \bmouseLocation\b
+    - any:
+        - pattern: $MENU.popUpMenuPositioningItem_atLocation_inView($ITEM, $AT, None)
+        - pattern: $CLASS::popUpMenuPositioningItem_atLocation_inView($MENU, $ITEM, $AT, None)
     - not:
         matches: in-test-code
+constraints:
+  AT:
+    not:
+      regex: ^fitted_at_pointer\(

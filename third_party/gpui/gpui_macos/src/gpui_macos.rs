@@ -47,6 +47,7 @@ pub(crate) use keyboard::*;
 pub(crate) use platform::*;
 pub(crate) use window::*;
 
+pub use display::visible_frame_at;
 pub use fast::menu::{PopupOption, present_popup, show_popup};
 pub use metal_prewarm::start as prewarm_metal;
 pub use platform::MacPlatform;

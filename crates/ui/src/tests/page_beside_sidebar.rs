@@ -484,3 +484,58 @@ fn a_viewport_takes_the_pane_corners_only_where_it_reaches_them(cx: &mut TestApp
         settle(&browser, cx);
     }
 }
+
+#[gpui::test]
+fn a_mounted_viewport_gets_its_new_corners_without_another_reason_to_draw(cx: &mut TestAppContext) {
+    use crate::chrome_slots::{self, Composition, Contribution, SlotId};
+    use crate::window::viewports::tab_viewport;
+    use gpui::{div, prelude::*, px};
+
+    let _clock = SteppedClock::start();
+    let browser = frameless(cx);
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("roundedCorners", true)
+            .set("sidebarSide", "left")
+            .set("addressBar", "sidebar"),
+    );
+    let docked = browser.new_tab(cx, "https://docked.example/");
+    let host = browser.new_tab(cx, "https://host.example/");
+    mount(&browser, cx, &[&docked, &host]);
+    let inset = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let (shown, drawn) = (docked.clone(), inset.clone());
+    let handle = cx.update(|cx| {
+        chrome_slots::register(
+            Contribution::new(
+                "reader",
+                SlotId::ContentRoot,
+                Composition::Replace,
+                move |_, _| {
+                    let inset = drawn.load(std::sync::atomic::Ordering::Relaxed);
+                    div()
+                        .size_full()
+                        .p(px(inset as f32))
+                        .child(tab_viewport(shown.clone()))
+                        .into_any_element()
+                },
+            )
+            .for_key(host.to_string()),
+            cx,
+        )
+    });
+    settle(&browser, cx);
+    for (width, expected) in [
+        (40, [0., 0., 0., 0.]),
+        (0, [26., 0., 0., 26.]),
+        (40, [0., 0., 0., 0.]),
+    ] {
+        inset.store(width, std::sync::atomic::Ordering::Relaxed);
+        browser.redraw(cx);
+        for _ in 0..8 {
+            crate::tests::ambient_frames::step(&browser, cx, FRAME);
+        }
+        assert_eq!(page(&browser, cx, &docked), expected, "inset by {width}");
+    }
+    cx.update(|cx| assert!(handle.dispose(cx)));
+}

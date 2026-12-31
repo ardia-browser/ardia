@@ -374,7 +374,7 @@ fn place(window: gpui::WindowId, tab: &TabId, corners: Corners<f32>) -> Placemen
         Placement::Live {
             view: mounts.views.get(tab).cloned(),
             drawn: mounts.drawn.remove(tab),
-            fresh: !mounts.previous.iter().any(|(mounted, _)| mounted == tab),
+            fresh: !mounts.previous.contains(&(tab.clone(), corners)),
             background: mounts.background,
         }
     })

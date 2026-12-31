@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import { connectLocal, controlPipePaths, isWindowsPipe, type LocalSocket } from "../../windows-pipe.ts";
 import path from "node:path";
-import { FULL_RETRY_MS, FULL_WAIT_MS, hungUp, saysFull, SOCKET_FULL } from "../../full-socket.ts";
+import { FULL_RETRY_MS, FULL_WAIT_MS, hungUp, noRoom, saysFull, SOCKET_FULL } from "../../full-socket.ts";
 import { firstAccepting } from "../../socket-folder.ts";
 import { expandUser, LINUX, uid, WINDOWS } from "../../paths.ts";
 import { Cancelled, currentSignal, sleep, untilCancelled } from "../cdp/cancel.ts";
@@ -416,12 +416,13 @@ export async function controlGrant(
   timeout: number,
   signal: AbortSignal | null = currentSignal(),
   servedBy: number | null = null,
+  roomWait = FULL_WAIT_MS,
 ): Promise<unknown> {
   if (signal?.aborted) throw new Cancelled();
   releaseControlGrant(file, caller, method);
   const ask = (left: number) => controlGrantOnce(file, caller, method, params, left, signal, servedBy);
   const deadline = performance.now() + timeout * 1000;
-  const giveUp = performance.now() + FULL_WAIT_MS;
+  const giveUp = performance.now() + roomWait;
   try {
     return await whenFree(timeout, signal, ask, giveUp);
   } catch (error) {
@@ -557,7 +558,15 @@ export class SocketFull extends NotConnected {
 }
 
 export function connectFailure(error: Error): NotConnected {
-  return hungUp(error) ? new SocketFull() : new NotConnected(error.message, (error as NodeJS.ErrnoException).code === "ENOENT");
+  return noRoom(error) ? new SocketFull() : new NotConnected(error.message, (error as NodeJS.ErrnoException).code === "ENOENT");
+}
+
+export function neverConnected(error: unknown): boolean {
+  return error instanceof NotConnected && !(error instanceof SocketFull && error.afterBreak);
+}
+
+export function socketFull(error: unknown): boolean {
+  return error instanceof SocketFull;
 }
 
 export class MethodUnknown extends ControlRefused {
@@ -597,8 +606,9 @@ export async function controlCall(
   signal: AbortSignal | null = currentSignal(),
   servedBy: number | null = null,
   sent?: () => void,
+  roomWait = FULL_WAIT_MS,
 ): Promise<unknown> {
-  return whenFree(timeout, signal, (left) => controlCallOnce(file, caller, method, params, left, signal, servedBy, sent));
+  return whenFree(timeout, signal, (left) => controlCallOnce(file, caller, method, params, left, signal, servedBy, sent), performance.now() + roomWait);
 }
 
 async function whenFree(timeout: number, signal: AbortSignal | null, attempt: (left: number) => Promise<unknown>, until = performance.now() + FULL_WAIT_MS): Promise<unknown> {
@@ -714,11 +724,12 @@ export async function appCall(
   const file = controlSocket(state);
   if (file === null) throw new ControlRefused("unreachable", "this connection has no control socket");
   const deadline = performance.now() + timeout * 1000;
-  return firstAccepting(controlCandidates(state, file), (candidate) => {
+  const attempt = async (candidate: string) => {
     const left = (deadline - performance.now()) / 1000;
     if (left <= 0) throw new ControlRefused("timeout", `the control socket didn't answer ${method} in time`);
-    return controlCall(candidate, state.caller, method, params, left, signal, state.endpoint?.servedBy ?? null, sent);
-  }, (error) => error instanceof NotConnected && !(error instanceof SocketFull && error.afterBreak));
+    return controlCall(candidate, state.caller, method, params, left, signal, state.endpoint?.servedBy ?? null, sent, 0);
+  };
+  return whenFree(timeout, signal, () => firstAccepting(controlCandidates(state, file), attempt, neverConnected, socketFull));
 }
 
 export async function appWindows(state: AppTabState, timeout = WINDOWS_TIMEOUT * 2): Promise<unknown[] | null> {

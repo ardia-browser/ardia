@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
-import { closePath, O_DIRECTORY, type EntryInfo, flock, listAt, mkdirAt, openAt, removeDirAt, renameAt, statAt, statBytesAt, swapAt, unlinkAt } from "../libc.ts";
-import { codeOf, errnoOf, strerror, uid } from "../paths.ts";
+import { closePath, O_DIRECTORY, type EntryInfo, flock, listAt, mkdirAt, openAt, openFileAt, removeDirAt, renameAt, statAt, statBytesAt, swapAt, unlinkAt } from "../libc.ts";
+import { codeOf, errnoOf, strerror, uid, WINDOWS } from "../paths.ts";
 import { privateWindows } from "../windows.ts";
 import { reprText } from "../util/repr.ts";
 
@@ -125,7 +125,8 @@ export function readFile(dir: number, name: string): Buffer | null {
 }
 
 export function writeFile(dir: number, name: string, data: Uint8Array, mode = 0o644): void {
-  const fd = os(() => openAt(dir, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, mode), name);
+  const flags = O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW;
+  const fd = os(() => (WINDOWS ? openFileAt(dir, name, flags, mode) as number : openAt(dir, name, flags, mode)), name);
   try {
     if (process.platform === "win32" && !privateWindows(fd)) throw new StoreError(`${name} must be a private file of yours`);
     let offset = 0;

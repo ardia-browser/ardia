@@ -910,7 +910,13 @@ windows("scripts list without a running Ardia waits for a change that is still b
     await writer.lock(() => false);
     renameSync(join(records, "one"), join(records, ".replaced.one.0123456789ab"));
     const listing = listed(undefined);
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    let settled = false;
+    void listing.finally(() => { settled = true; });
+    const deadline = performance.now() + 200;
+    while (performance.now() < deadline) {
+      await Bun.sleep(10);
+      expect(settled).toBe(false);
+    }
     renameSync(join(records, ".replaced.one.0123456789ab"), join(records, "one"));
     writer.unlock();
     const result = await listing;
@@ -938,7 +944,8 @@ test("a cancelled MCP call leaves the daemon it was starting to come up", async 
   try {
     const cancel = new AbortController();
     const call = (daemon as unknown as { persistentConn: (signal?: AbortSignal) => Promise<unknown> }).persistentConn(cancel.signal).catch((error: unknown) => error);
-    while (tries < 2) await Bun.sleep(1);
+    const deadline = performance.now() + 5000;
+    while (tries < 2 && performance.now() < deadline) await Bun.sleep(1);
     cancel.abort();
     expect(((await call) as BrowseError).code).toBe("interrupted");
     up = true;

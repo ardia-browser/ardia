@@ -54,7 +54,7 @@ case $target in
 esac
 case $target in
   bun-windows-x64|bun-windows-x64-baseline|bun-windows-arm64|''|bun-darwin-arm64|bun-darwin-x64|bun-linux-x64-baseline|bun-linux-arm64) ;;
-  *) echo "build.sh: the target is bun-darwin-arm64, bun-darwin-x64, bun-linux-x64-baseline bun-linux-arm64 or a Windows Bun target, got $target" >&2; exit 64 ;;
+  *) echo "build.sh: the target is bun-darwin-arm64, bun-darwin-x64, bun-linux-x64-baseline, bun-linux-arm64 or a Windows Bun target, got $target" >&2; exit 64 ;;
 esac
 bun=$(command -v bun 2>/dev/null || true)
 [ -n "$bun" ] || bun=$HOME/.bun/bin/bun
@@ -108,7 +108,9 @@ fi
 if command -v sha256sum >/dev/null 2>&1; then digest="sha256sum"; else digest="shasum -a 256"; fi
 sources=$(find src assets vendor native -type f | LC_ALL=C sort | xargs $digest | $digest | cut -c1-12)
 build_id="$version+$sources"
-"$bun" build src/main.ts --compile --minify --format=esm --splitting \
+entry=src/main.ts
+[ -z "$windows" ] || entry=src/windows-main.ts
+"$bun" build "$entry" --compile --minify --format=esm --splitting \
   --no-compile-autoload-dotenv --no-compile-autoload-bunfig \
   --no-compile-autoload-tsconfig --no-compile-autoload-package-json \
   --define "ARDIA_CLI_VERSION=\"$version\"" \

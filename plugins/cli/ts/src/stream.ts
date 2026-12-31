@@ -4,7 +4,7 @@ import { matchesTarget, targetPid, checkSocket, ControlFailure, HELLO_NOTICE, HE
 import { turnedAway } from "./connection.ts";
 import { dumps, field, type JsonObject, object, parse, same, TooDeep, type Value } from "./json.ts";
 import { peerUid } from "./libc.ts";
-import { hungUp, onceThereIsRoom, saysFull, SOCKET_FULL } from "./full-socket.ts";
+import { hungUp, noRoom, onceThereIsRoom, saysFull, SOCKET_FULL } from "./full-socket.ts";
 import { baseName, errnoOf, LINUX, strerror, uid } from "./paths.ts";
 import { MAX_LINE_BYTES, MIN_APP_PROTOCOL, PROTOCOL } from "./protocol.ts";
 import { firstAccepting } from "./socket-folder.ts";
@@ -348,7 +348,7 @@ function connectSocket(path: string, timeout: number, stopped?: AbortSignal): Pr
       settle();
       const errno = errnoOf(error);
       socket.destroy();
-      if (hungUp(error)) reject(new Full());
+      if (noRoom(error)) reject(new Full());
       else if (socket instanceof PipeSocket) reject(unreachable(error.message));
       else reject(errno === ENOENT || errno === ECONNREFUSED ? unreachable() : unreachable(`${name}: ${strerror(errno)}`));
     });
@@ -399,6 +399,7 @@ async function connectOnce(paths: string | readonly [string, ...string[]], calle
       return { path, socket };
     },
     (error) => error instanceof Unreachable && !(error instanceof Stopped),
+    (error) => error instanceof Full,
   );
   const name = baseName(path);
   const fd = socketFd(socket);

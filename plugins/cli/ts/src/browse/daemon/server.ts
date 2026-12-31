@@ -165,7 +165,9 @@ export class Daemon {
     arm: armWatchdog,
     disarm: disarmWatchdog,
   };
-  exit: (code: number) => void = (code) => process.exit(code);
+  exit: (code: number) => void = (code) => {
+    process.exitCode = code;
+  };
   private watchdogState: "idle" | "armed" | "failed" = "idle";
   private stopNow: () => void = () => {};
   private readonly stopped: Promise<void>;

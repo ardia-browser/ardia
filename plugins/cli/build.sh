@@ -14,9 +14,12 @@
 #   ARDIA_SIGNED_FROM=<folder> builds nothing: it packs both tarballs from a plugin folder signed elsewhere (the
 #   release's signing job), after checking it has no links, its plugin.json carries the version, and its ardia and
 #   ardia-core say the version with one build id. ARDIA_BUN_ONLY=1 ships the Bun executable alone as bin/ardia.
+#   On Windows it runs in Git Bash and always ships the Bun executable alone, as bin/ardia.exe with libexec/esbuild.exe.
+#   ARDIA_CLI_PLATFORM=windows-x64|windows-arm64 names the platform, which must be the host's; without it the host's
+#   architecture is used. Both executables' PE headers are checked against it before anything is packed.
 set -eu
 
-case "${1:-}" in ''|-h|--help) sed -n '2,16s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
+case "${1:-}" in ''|-h|--help) sed -n '2,20s/^# \{0,1\}//p' "$0"; exit 0 ;; esac
 
 here=$(cd "$(dirname "$0")" && pwd)
 out=$(mkdir -p "$1" && cd "$1" && pwd)
@@ -93,7 +96,7 @@ fi
 links=$(find "$dest" -type l | head -n 5)
 [ -z "$links" ] || { echo "build.sh: Ardia copies a plugin's programs without links, and these are links: $links" >&2; exit 1; }
 if [ -n "${ARDIA_SIGN_CMD:-}" ]; then
-  [ -e "$dest/bin/ardia-core" ] || { echo "build.sh: a signed build ships ardia and ardia-core, and this one was built --bun-only" >&2; exit 1; }
+  [ -n "$suffix" ] || [ -e "$dest/bin/ardia-core" ] || { echo "build.sh: a signed build ships ardia and ardia-core, and this one was built --bun-only" >&2; exit 1; }
   sh -c "$ARDIA_SIGN_CMD" ardia-sign "$dest" || { echo "build.sh: ARDIA_SIGN_CMD failed on $dest" >&2; exit 1; }
   links=$(find "$dest" -type l | head -n 5)
   [ -z "$links" ] || { echo "build.sh: after ARDIA_SIGN_CMD, the plugin folder has links, which Ardia refuses: $links" >&2; exit 1; }

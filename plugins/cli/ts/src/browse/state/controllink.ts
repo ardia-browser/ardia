@@ -1,7 +1,8 @@
+import { onceThereIsRoom } from "../../full-socket.ts";
 import { firstAccepting } from "../../socket-folder.ts";
 import { connectLocal, type LocalSocket } from "../../windows-pipe.ts";
 import { type Caller, PROTOCOL, servedBy, wire } from "../daemon/announce.ts";
-import { type AppTabState, connectFailure, ControlRefused, controlCandidates, controlSocket, MethodUnknown, NotConnected, OtherInstance, SocketFull, socketProblem } from "./apptabs.ts";
+import { type AppTabState, connectFailure, ControlRefused, controlCandidates, controlSocket, MethodUnknown, NotConnected, OtherInstance, SocketFull, socketFull, socketProblem } from "./apptabs.ts";
 import { record } from "./records.ts";
 
 export const LINK_OPEN_TIMEOUT = 5;
@@ -143,5 +144,6 @@ export class ControlLink {
 export async function openLink(state: AppTabState): Promise<ControlLink | null> {
   const file = controlSocket(state);
   if (file === null) return null;
-  return firstAccepting(controlCandidates(state, file), (candidate) => ControlLink.open(candidate, state.caller, state.endpoint?.servedBy ?? null), (error) => error instanceof NotConnected);
+  const attempt = (candidate: string) => ControlLink.open(candidate, state.caller, state.endpoint?.servedBy ?? null);
+  return onceThereIsRoom(() => firstAccepting(controlCandidates(state, file), attempt, (error) => error instanceof NotConnected, socketFull), socketFull);
 }

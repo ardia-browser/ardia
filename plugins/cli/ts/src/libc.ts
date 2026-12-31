@@ -1,6 +1,6 @@
 import fs, { realpathSync } from "node:fs";
 import { getSystemErrorMap, getSystemErrorMessage } from "node:util";
-import { closeWindows, directoryFlag, lockWindows, mkdirPrivateWindows, openPrivateWindows, openWindows, renameWindows, windowsFootprint, windowsPathAt, windowsProcess } from "./windows.ts";
+import { armWindowsWatchdog, closeWindows, directoryFlag, disarmWindowsWatchdog, lockWindows, mkdirPrivateWindows, openPrivateWindows, openWindows, renameWindows, windowsFootprint, windowsPathAt, windowsProcess } from "./windows.ts";
 import { constants } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -239,24 +239,13 @@ export function sizeAt(dir: number, name: Name): number {
   return checked(native().sizeAt(dir, name), "fstatat", name);
 }
 
-let windowsWatchdog: ReturnType<typeof setTimeout> | undefined;
-
 export function armWatchdog(dir: number, name: string, dev: bigint, ino: bigint, ms: number, code: number): number {
-  if (WINDOWS) {
-    if (windowsWatchdog !== undefined) return -constants.errno.EBUSY;
-    windowsWatchdog = setTimeout(() => process.exit(code), ms);
-    return 0;
-  }
-  return native().armWatchdog(dir, name, dev, ino, Math.max(1, Math.min(86_400_000, Math.round(ms))), code);
+  const wait = Math.max(1, Math.min(86_400_000, Math.round(ms)));
+  return WINDOWS ? armWindowsWatchdog(wait, code) : native().armWatchdog(dir, name, dev, ino, wait, code);
 }
 
 export function disarmWatchdog(): number {
-  if (WINDOWS) {
-    clearTimeout(windowsWatchdog);
-    windowsWatchdog = undefined;
-    return 0;
-  }
-  return native().disarmWatchdog();
+  return WINDOWS ? disarmWindowsWatchdog() : native().disarmWatchdog();
 }
 
 export function registerGroup(group: number): number | null {
@@ -331,7 +320,7 @@ export function flock(fd: number, exclusive: boolean, wait: boolean): boolean {
 
 export function watchLifeline(fd: number): void {
   if (WINDOWS && fd === 0) {
-    process.stdin.once("end", () => process.exit(0));
+    process.stdin.once("end", () => process.kill(process.pid, "SIGKILL"));
     process.stdin.resume();
     return;
   }

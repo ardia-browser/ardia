@@ -5,7 +5,7 @@ import { connectLocal, controlPipePaths, isWindowsPipe, PipeSocket, type LocalSo
 import { peerUid } from "./libc.ts";
 import { Connection, type EventLine, Stop } from "./connection.ts";
 import { dumps, field, object, same, type Value } from "./json.ts";
-import { hungUp, onceThereIsRoom, saysFull, SOCKET_FULL } from "./full-socket.ts";
+import { noRoom, onceThereIsRoom, saysFull, SOCKET_FULL } from "./full-socket.ts";
 import { baseName, errnoOf, join, LINUX, purePath, envSet, expandUser, home, strerror, uid, WINDOWS } from "./paths.ts";
 import { MIN_APP_PROTOCOL, PROTOCOL, SOCKET_FILE } from "./protocol.ts";
 import { toStderr } from "./printable.ts";
@@ -108,7 +108,6 @@ export function targetControlFile(target: ControlTarget): string {
   return controlFilePath(target.root, LINUX, !target.isDefault, WINDOWS, target.fromEnv);
 }
 
-// The installed and environment-selected profiles can share a pipe prefix.
 export async function targetPid(dataDir: string | undefined): Promise<number | null> {
   if (!WINDOWS) return null;
   const target = dataTarget(dataDir);
@@ -239,7 +238,7 @@ function connectSocket(path: string, timeout: number, candidates: readonly strin
       clearTimeout(timer);
       const errno = errnoOf(error);
       socket.destroy();
-      if (hungUp(error)) reject(fullSocket());
+      if (noRoom(error)) reject(fullSocket());
       else if (isWindowsPipe(path)) reject(errno === ENOENT ? new ControlFailure({ kind: "unreachable", message: `${missingControl(SOCKET_FILE, seen())} (${error.message})`, sent: false, missing: true }) : unreachable(error.message));
       else if (errno === ECONNREFUSED) reject(unreachable(`nothing accepts on ${path}`));
       else reject(errno === ENOENT ? socketMissing(path, candidates, seen) : unreachable(socketRefusal(path, errno)));
@@ -462,6 +461,7 @@ async function localSession<T>(dataDir: string | undefined, wait: HelloWait, wat
           return { path, socket };
         },
         (error) => error instanceof ControlFailure && error.failure.kind === "unreachable",
+        foundFull,
       );
     },
     controlMissing,

@@ -1,7 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import fs from "node:fs";
 import { constants } from "node:os";
-import { basename, join, resolve, toNamespacedPath } from "node:path";
+import { basename, dirname, join, resolve, toNamespacedPath } from "node:path";
 import { dlopen, ptr, toArrayBuffer, type Pointer } from "bun:ffi";
 
 export const INVALID_HANDLE = 0xffffffffffffffffn;
@@ -9,6 +9,7 @@ const { errno } = constants;
 const GENERIC_READ = 0x80000000;
 const GENERIC_WRITE = 0x40000000;
 const SHARE_ALL = 7;
+const CREATE_NEW = 1;
 const OPEN_EXISTING = 3;
 const OPEN_ALWAYS = 4;
 const OPEN_REPARSE_POINT = 0x00200000;
@@ -48,6 +49,10 @@ function loadKernel() {
     CancelIoEx: { args: ["u64", "ptr"], returns: "bool" },
     CreateEventW: { args: ["ptr", "bool", "bool", "ptr"], returns: "u64" },
     LocalFree: { args: ["u64"], returns: "u64" },
+    GetModuleHandleW: { args: ["ptr"], returns: "u64" },
+    GetProcAddress: { args: ["u64", "ptr"], returns: "u64" },
+    CreateTimerQueueTimer: { args: ["ptr", "u64", "u64", "u64", "u32", "u32", "u32"], returns: "bool" },
+    DeleteTimerQueueTimer: { args: ["u64", "u64", "u64"], returns: "bool" },
   }).symbols;
 }
 
@@ -73,10 +78,25 @@ const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION = 9;
 const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x2000;
 const PROCESS_TERMINATE = 0x0001;
 const PROCESS_SET_QUOTA = 0x0100;
+const EXECUTE_ONLY_ONCE = 8;
+const UNIX_EPOCH = 116444736000000000n;
+
+export function canonicalDestination(folder: string, real: (path: string) => string = fs.realpathSync.native): string {
+  const full = resolve(folder);
+  const rest = [basename(full)];
+  for (let at = dirname(full); ; at = dirname(at)) {
+    try {
+      return join(real(at), ...rest);
+    } catch {
+      if (dirname(at) === at) return full;
+      rest.unshift(basename(at));
+    }
+  }
+}
 
 export function withWindowsMutex(folder: string, write: () => void): void {
   const api = win32Api();
-  const key = createHash("sha256").update(resolve(folder).toLowerCase()).digest("hex");
+  const key = createHash("sha256").update(canonicalDestination(folder).toLowerCase()).digest("hex");
   const mutex = api.CreateMutexW(null, false, ptr(wide("ArdiaSkill-" + key)));
   if (!mutex) throw winError("EACCES", errno.EACCES, folder);
   try {
@@ -106,7 +126,6 @@ export class WindowsJob {
     return undefined;
   }
 
-  // The launcher may run before the parent returns from spawn. Never run user code until assigned.
   static waitForMembership(name: string): boolean {
     const api = win32Api();
     const job = api.OpenJobObjectW(4, false, ptr(wide(name)));
@@ -296,7 +315,8 @@ function sidString(value: bigint): string | undefined {
 function ownerOnly<T>(inherit: boolean, create: (attributes: Pointer) => T): T {
   const api = win32Api();
   const advapi = security ??= loadSecurity();
-  const sddl = wide(`D:P(A;${inherit ? "OICI" : ""};FA;;;${windowsSid()})`);
+  const user = windowsSid();
+  const sddl = wide(`O:${user}D:P(A;${inherit ? "OICI" : ""};FA;;;${user})`);
   const descriptor = Buffer.alloc(8);
   if (!advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW(ptr(sddl), 1, ptr(descriptor), null)) throw new Error("Cannot create private Windows permissions");
   const address = descriptor.readBigUInt64LE();
@@ -323,7 +343,6 @@ export function mkdirPrivateWindows(path: string): void {
   });
 }
 
-// Permit the normal Windows profile ACL as well as our protected owner-only ACL.
 export function privateWindows(fd: number): boolean {
   const file = windowsPathAt(fd);
   const api = win32Api();
@@ -348,7 +367,8 @@ export function privateWindows(fd: number): boolean {
       const address = ace.readBigUInt64LE();
       const header = new DataView(toArrayBuffer(Number(address) as Pointer, 0, 8));
       const type = header.getUint8(0);
-      if (type === 1 || (header.getUint8(1) & 8) !== 0) continue; // deny or inherit-only
+      const inheritOnly = (header.getUint8(1) & 8) !== 0;
+      if (type === 1 || inheritOnly) continue;
       if (type !== 0) return false;
       const trustee = sidString(address + 8n);
       if (trustee !== user && trustee !== "S-1-5-18" && trustee !== "S-1-5-32-544") return false;
@@ -360,16 +380,59 @@ export function privateWindows(fd: number): boolean {
   }
 }
 
+function createPrivateFile(path: string): boolean {
+  return ownerOnly(false, (attributes) => {
+    const api = win32Api();
+    const handle = api.CreateFileW(ptr(wide(toNamespacedPath(resolve(path)))), (GENERIC_READ | GENERIC_WRITE) >>> 0, SHARE_ALL, attributes, CREATE_NEW, OPEN_REPARSE_POINT, 0n);
+    if (handle !== INVALID_HANDLE) {
+      api.CloseHandle(handle);
+      return true;
+    }
+    switch (api.GetLastError()) {
+      case 80:
+      case 183: return false;
+      case 2:
+      case 3: throw winError("ENOENT", errno.ENOENT, path);
+      case 32: throw winError("EBUSY", errno.EBUSY, path);
+      default: throw winError("EACCES", errno.EACCES, path);
+    }
+  });
+}
+
 export function openPrivateWindows(path: string, flags: number, mode: number): number {
-  const fd = openWindows(path, flags & ~fs.constants.O_TRUNC, mode);
+  const { O_CREAT, O_EXCL, O_TRUNC } = fs.constants;
+  const created = (flags & O_CREAT) !== 0 && createPrivateFile(path);
+  if (!created && (flags & O_CREAT) !== 0 && (flags & O_EXCL) !== 0) throw winError("EEXIST", errno.EEXIST, path);
+  let fd: number | undefined;
   try {
+    fd = openWindows(path, flags & ~(O_CREAT | O_EXCL | O_TRUNC), mode);
     if (!privateWindows(fd)) throw winError("EACCES", errno.EACCES, path);
-    if (flags & fs.constants.O_TRUNC) fs.ftruncateSync(fd, 0);
+    if (flags & O_TRUNC) fs.ftruncateSync(fd, 0);
     return fd;
   } catch (error) {
-    closeWindows(fd);
+    if (fd !== undefined) closeWindows(fd);
+    if (created) fs.rmSync(path, { force: true });
     throw error;
   }
+}
+
+let watchdog: bigint | undefined;
+
+export function armWindowsWatchdog(ms: number, code: number): number {
+  if (watchdog !== undefined) return -errno.EBUSY;
+  const api = win32Api();
+  const exit = api.GetProcAddress(api.GetModuleHandleW(ptr(wide("kernel32.dll"))), ptr(Buffer.from("ExitProcess\0", "latin1")));
+  const timer = Buffer.alloc(8);
+  if (exit === 0n || !api.CreateTimerQueueTimer(ptr(timer), 0n, exit, BigInt(code), ms, 0, EXECUTE_ONLY_ONCE)) return -errno.EIO;
+  watchdog = timer.readBigUInt64LE();
+  return 0;
+}
+
+export function disarmWindowsWatchdog(): number {
+  if (watchdog === undefined) return 0;
+  if (!win32Api().DeleteTimerQueueTimer(0n, watchdog, INVALID_HANDLE)) return -errno.EIO;
+  watchdog = undefined;
+  return 0;
 }
 
 export function windowsSid(): string {
@@ -391,23 +454,34 @@ export function windowsFootprint(pid: number): number | null {
   }
 }
 
-function processRow(pid: number): { ppid: number; name: string } | undefined {
+type ProcessRow = { pid: number; ppid: number; name: string };
+
+function processTable(wanted: (row: ProcessRow) => boolean, limit = Number.POSITIVE_INFINITY): ProcessRow[] | undefined {
   const api = win32Api();
   const snapshot = api.CreateToolhelp32Snapshot(2, 0);
   if (snapshot === INVALID_HANDLE) return undefined;
   const entry = Buffer.alloc(568);
   entry.writeUInt32LE(entry.length);
+  const found: ProcessRow[] = [];
   try {
-    for (let ok = api.Process32FirstW(snapshot, ptr(entry)); ok; ok = api.Process32NextW(snapshot, ptr(entry))) {
-      if (entry.readUInt32LE(8) === pid) {
-        const name = entry.toString("utf16le", 44).split("\0")[0] ?? "";
-        return { ppid: entry.readUInt32LE(32), name };
-      }
+    for (let ok = api.Process32FirstW(snapshot, ptr(entry)); ok && found.length < limit; ok = api.Process32NextW(snapshot, ptr(entry))) {
+      const row = { pid: entry.readUInt32LE(8), ppid: entry.readUInt32LE(32), name: entry.toString("utf16le", 44).split("\0")[0] ?? "" };
+      if (wanted(row)) found.push(row);
     }
-    return undefined;
+    return found;
   } finally {
     api.CloseHandle(snapshot);
   }
+}
+
+export type NamedProcess = { pid: number; path: string; uptime: number | null };
+
+export function windowsProcessesNamed(name: string): NamedProcess[] | undefined {
+  return processTable((row) => row.name.toLowerCase() === name.toLowerCase())?.map(({ pid }) => {
+    const known = windowsProcess(pid);
+    if (known === null) return { pid, path: "", uptime: null };
+    return { pid, path: known.path, uptime: Math.max(0, Math.floor(Date.now() / 1000 - Number((BigInt(known.started) - UNIX_EPOCH) / 10_000_000n))) };
+  });
 }
 
 export function windowsProcess(pid: number): { ppid: number; started: string; name: string; path: string } | null {
@@ -415,7 +489,7 @@ export function windowsProcess(pid: number): { ppid: number; started: string; na
   const handle = api.OpenProcess(0x1000, false, pid);
   if (handle === 0n) return null;
   try {
-    const row = processRow(pid);
+    const row = processTable((entry) => entry.pid === pid, 1)?.[0];
     if (!row) return null;
     const times = Buffer.alloc(32);
     const file = Buffer.alloc(65536);

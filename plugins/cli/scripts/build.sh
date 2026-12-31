@@ -12,12 +12,14 @@
 # libexec folders of a folder built before (plugins/cli/build.sh's signed plugin folder) instead of building them, with
 # the same layout, after checking that its ardia (and ardia-core, when there is one) says <version> with one build
 # id. The platform defaults to
-# the host's and must match it (macos-arm64, linux-x64 or linux-arm64), since the build runs the
+# the host's and must match it (macos-arm64, linux-x64, linux-arm64, windows-x64 or windows-arm64), since the build runs the
 # program it made. linux-x64 builds on Bun's baseline runtime (bun-linux-x64-baseline), so ardia-core runs on x86-64
 # CPUs without AVX2 (Celeron, Pentium Silver, Atom, pre-2013 Intel). Needs Bun 1.4.5 (on PATH or ~/.bun/bin/bun), a
 # C compiler (xcrun clang on macOS, cc on Linux) and
 # the network for esbuild from npm, which is pinned by sha256 and npm's sha512 integrity and cached in
-# ~/Library/Caches/ardia-cli-build on macOS and ${XDG_CACHE_HOME:-~/.cache}/ardia-cli-build on Linux.
+# ~/Library/Caches/ardia-cli-build on macOS and ${XDG_CACHE_HOME:-~/.cache}/ardia-cli-build on Linux and Windows.
+# Windows builds run in Git Bash with no C compiler: bin/ardia.exe is the Bun executable alone, with no launcher or addon,
+# beside libexec/esbuild.exe. ARDIA_CLI_PLATFORM names the host's platform when Git Bash reports another architecture.
 set -eu
 
 bun_version=1.4.5

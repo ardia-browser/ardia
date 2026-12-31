@@ -1,3 +1,4 @@
+import { onceThereIsRoom } from "../full-socket.ts";
 import fs from "node:fs";
 import { basename } from "node:path";
 import http from "node:http";
@@ -9,7 +10,7 @@ import { codeOf, errnoOf, LINUX, uid, WINDOWS } from "../paths.ts";
 import { addSecret, redact } from "../redact.ts";
 import { connectAt, openPath, peerPid, peerUid, socketInfoAt, strerror } from "../libc.ts";
 import { announcePath, announcePaths, SOCKET_FILE } from "./daemon/announce.ts";
-import { ControlRefused, controlGrant, MethodUnknown, NotConnected, OtherInstance, releaseControlGrant, SocketFull, socketProblem, UnsafeSocket } from "./state/apptabs.ts";
+import { ControlRefused, controlGrant, MethodUnknown, neverConnected, NotConnected, OtherInstance, releaseControlGrant, SocketFull, socketFull, socketProblem, UnsafeSocket } from "./state/apptabs.ts";
 import { closeFd, readFdUpTo } from "./paths.ts";
 import { Cancelled, checkCancelled, currentSignal } from "./cdp/cancel.ts";
 import { CONTROL_FILE, controlFilePath, firstAccepting } from "../socket-folder.ts";
@@ -312,9 +313,9 @@ export function fromControlFile(file: string, signal: (pid: number, sig: 0) => u
 export const DEVTOOLS_ENDPOINT_METHOD = "control.devtoolsEndpoint";
 export const DEVTOOLS_ENDPOINT_TIMEOUT = 70;
 
-export type EndpointCall = (socketFile: string, signal: AbortSignal | null, servedBy: number) => Promise<unknown>;
+export type EndpointCall = (socketFile: string, signal: AbortSignal | null, servedBy: number, roomWait?: number) => Promise<unknown>;
 
-const askSocket: EndpointCall = (socketFile, signal, servedBy) => controlGrant(socketFile, null, DEVTOOLS_ENDPOINT_METHOD, null, DEVTOOLS_ENDPOINT_TIMEOUT, signal, servedBy);
+const askSocket: EndpointCall = (socketFile, signal, servedBy, roomWait) => controlGrant(socketFile, null, DEVTOOLS_ENDPOINT_METHOD, null, DEVTOOLS_ENDPOINT_TIMEOUT, signal, servedBy, roomWait);
 
 function grantedEndpoint(answer: unknown): { port: bigint; token: string; generation: bigint } {
   const fields = answer instanceof Map ? Object.fromEntries(answer) : (answer as Record<string, unknown> | null) ?? {};
@@ -327,10 +328,6 @@ function grantedEndpoint(answer: unknown): { port: bigint; token: string; genera
   }
   addSecret(token);
   return { port, token, generation };
-}
-
-function neverConnected(error: unknown): boolean {
-  return error instanceof NotConnected && !(error instanceof SocketFull && error.afterBreak);
 }
 
 function passedOver(error: unknown): boolean {
@@ -351,13 +348,13 @@ export async function fromControl(
   const others = new Set<string>();
   const missing = new Set<string>();
   const used: { socket: string | null; unsafe: UnsafeSocket | null } = { socket: null, unsafe: null };
-  let answer: unknown;
-  try {
-    answer = await firstAccepting(
+  const pipes = isWindowsPipe(candidates[0]);
+  const ask = () =>
+    firstAccepting(
       candidates,
       async (candidate) => {
         try {
-          const granted = await call(candidate, signal, servedBy);
+          const granted = await call(candidate, signal, servedBy, pipes ? 0 : undefined);
           used.socket = candidate;
           return granted;
         } catch (error) {
@@ -370,7 +367,11 @@ export async function fromControl(
         }
       },
       passedOver,
+      socketFull,
     );
+  let answer: unknown;
+  try {
+    answer = await (pipes ? onceThereIsRoom(ask, socketFull) : ask());
   } catch (thrown) {
     const error = neverConnected(thrown) && used.unsafe !== null ? used.unsafe : thrown;
     if (error instanceof Cancelled) throw error;

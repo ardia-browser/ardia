@@ -168,7 +168,8 @@ that is CPython 3.13 behaviour the program reproduces on purpose, in the shared 
   to the terminal untouched; event data such as `ARDIA_TITLE` and `ARDIA_URL` comes from pages, so a program that
   prints it should escape control characters, as the CLI's own output does.
 - `ardia hooks run|install|uninstall|list` runs the hooks in `hooks.json`, at login through a LaunchAgent on macOS
-  or a systemd user service on Linux (see Linux below and `docs/automation.md`).
+  or a systemd user service on Linux (see Linux below and `docs/automation.md`). Windows has no background service for
+  them yet: `install` refuses, and hooks run while `ardia hooks run` is open in a terminal.
 - `ardia plugins list|install|check|remove|enable|disable|call|path` installs and manages plugins in the config
   folder's `plugins/`; `enable`, `disable` and `call` need Ardia running with control on, and `enable` only opens the
   consent sheet in Ardia (see `docs/plugins.md`).
@@ -1414,7 +1415,8 @@ Ardia runs no AI and never reads them itself.
   punycode). Without it, it's the session's tab's site, so that form needs Ardia (and auto-attaches like any command);
   with it, or for `list`, it runs without the browser. For `set` and `append` the first of two or more arguments is
   taken as the site only when it looks like one (a dot, a port or `localhost`), else all of them are the text.
-- One markdown file per site, `<data dir>/Notes/<host[:port]>.md`: the folder is made 0700 and must be a real folder
+- One markdown file per site, `<data dir>/Notes/<host[:port]>.md` (on Windows `:` is written `%3A` and the first letter of
+  a reserved name is escaped, so `aux.example` is `%61ux.example.md`): the folder is made 0700 and must be a real folder
   the user owns, files are 0600 and opened relative to it with `O_NOFOLLOW` (a link or anything but a regular file is
   refused), writes go to a temp
   file that's renamed over the old one, and each site holds at most 8 KB (`code: "notes_too_large"`, nothing
@@ -3125,7 +3127,7 @@ own environment minus every `ARDIA_*` variable, plus `ARDIA_CLI_HOME`, `ARDIA_CL
   then `installed <bin path>` or `uninstalled`, or `error <message>` with exit 1.
 
 `$ARDIA_CLI_HOME` defaults to `~/Library/Application Support/Ardia/CLI` (on Linux
-`${XDG_DATA_HOME:-~/.local/share}/ardia/cli`). The installed version is
+`${XDG_DATA_HOME:-~/.local/share}/ardia/cli`, on Windows `%LOCALAPPDATA%\Ardia\CLI`). The installed version is
 `basename "$(readlink "$ARDIA_CLI_HOME/current")"`. Ardia on Linux installs the copy its package bundles, named
 `ardia-cli-<app version>-linux-x64.tar.gz` (the name its engine's installer expects; ardia's
 `scripts/release/official-plugins.py linux-cli` renames the pinned tarball), so there the folder is named after the app's

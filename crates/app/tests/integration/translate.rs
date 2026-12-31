@@ -31,6 +31,7 @@ struct Model {
     slow: bool,
     downloading: AtomicBool,
     missing: AtomicBool,
+    arrived: Mutex<Vec<String>>,
     prepared: AtomicU64,
     problem: Mutex<Option<Problem>>,
     asking: Mutex<Option<futures::channel::oneshot::Receiver<()>>>,
@@ -100,14 +101,15 @@ impl Translator for FakeTranslator {
         })
     }
 
-    fn ready(&self, _source: &str, target: &str) -> Answer<bool> {
+    fn ready(&self, source: &str, target: &str) -> Answer<bool> {
         let model = Arc::clone(&self.0);
+        let source = source.to_owned();
         let released = waits::held_if_asked(&model, Some(target));
         Box::pin(async move {
             if let Some(released) = released {
                 let _ = released.await;
             }
-            Ok(!model.downloading.load(Ordering::SeqCst))
+            Ok(!model.downloading.load(Ordering::SeqCst) || model.arrived.lock().contains(&source))
         })
     }
 
@@ -1445,6 +1447,50 @@ fn a_mixed_page_is_translated_again_once_a_language_has_downloaded_unless_the_or
         };
         assert_eq!(h.page.lock().applied, expected, "original {keeps_original}");
     }
+}
+
+#[test]
+fn a_second_language_that_scrolled_away_is_still_waited_for_and_then_let_go() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let tab = always_offered(&h);
+    let show = |passages: Value| {
+        let mut page = h.page.lock();
+        page.served = false;
+        page.passages = Some(passages);
+    };
+    show(json!([
+        [1, [[2, "Guten Tag"]], 0],
+        [3, [[4, "Bonjour"]], 0]
+    ]));
+    h.model.downloading.store(true, Ordering::SeqCst);
+    choose_translate(&h, &tab);
+    assert_eq!(h.model.prepared.load(Ordering::SeqCst), 2);
+    show(json!([[1, [[2, "Guten Tag"]], 0]]));
+    h.model.arrived.lock().push("de".to_owned());
+    pass(GAP);
+    assert_eq!(
+        h.page.lock().applied,
+        [(2, Some("[en]Guten Tag".to_owned()))]
+    );
+    show(json!([[3, [[4, "Bonjour"]], 0]]));
+    h.model.arrived.lock().push("fr".to_owned());
+    pass(GAP);
+    assert!(
+        h.page
+            .lock()
+            .applied
+            .contains(&(4, Some("[en]Bonjour".to_owned())))
+    );
+    let passes = h.page.lock().reverted;
+    for _ in 0..5 {
+        pass(GAP);
+    }
+    assert_eq!(
+        h.page.lock().reverted,
+        passes,
+        "nothing is left to wait for"
+    );
 }
 
 #[test]

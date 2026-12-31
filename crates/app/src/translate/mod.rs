@@ -129,7 +129,7 @@ pub struct TranslateBook {
     stages: HashMap<TabId, TranslateStage>,
     watching: HashMap<TabId, u64>,
     waiting: HashMap<TabId, Asked>,
-    asked_downloads: HashMap<TabId, (u64, Vec<String>)>,
+    asked_downloads: HashMap<TabId, (u64, Vec<String>, Vec<String>)>,
     detections: HashMap<TabId, u64>,
     generations: u64,
     tokens: u64,
@@ -1023,10 +1023,13 @@ impl AppCoordinator {
         let mut token: Option<String> = None;
         let watch = FirstPassWatch::default();
         let ready = if mixed {
-            if let Some((of, asked)) = self.bridge.lock().translate.asked_downloads.get(tab)
+            if let Some((of, asked, waiting)) =
+                self.bridge.lock().translate.asked_downloads.get(tab)
                 && *of == request
             {
-                watch.languages.borrow_mut().asked.clone_from(asked);
+                let languages = &mut watch.languages.borrow_mut();
+                languages.asked.clone_from(asked);
+                languages.waiting.clone_from(waiting);
             }
             Ok(true)
         } else {
@@ -1094,7 +1097,8 @@ impl AppCoordinator {
                 if !downloading.is_empty() && self.still_asked(tab, request) {
                     let asked = watch.languages.borrow().asked.clone();
                     let book = &mut self.bridge.lock().translate;
-                    book.asked_downloads.insert(tab.clone(), (request, asked));
+                    book.asked_downloads
+                        .insert(tab.clone(), (request, asked, downloading.clone()));
                 }
                 if !downloading.is_empty() && self.still_asked(tab, request) {
                     self.wait_for_languages(tab, request, downloading, target, origin);

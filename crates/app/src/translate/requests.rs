@@ -83,6 +83,12 @@ impl AppCoordinator {
                     .upgrade()
                     .filter(|app| app.still_asked(&tab, request) && clock.now() < until)
                 {
+                    if let Some((of, _, waiting)) =
+                        app.bridge.lock().translate.asked_downloads.get_mut(&tab)
+                        && *of == request
+                    {
+                        waiting.retain(|source| Some(source) != downloaded.as_ref());
+                    }
                     app.translate_page_from(tab, request, downloaded, Some(target), origin);
                 }
                 return;

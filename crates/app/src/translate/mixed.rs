@@ -17,14 +17,19 @@ enum Readiness {
 pub(super) struct Languages {
     known: HashMap<String, Readiness>,
     pub(super) asked: Vec<String>,
+    pub(super) waiting: Vec<String>,
 }
 
 impl Languages {
     pub(super) fn downloading(&self) -> Vec<String> {
-        let waiting = self.known.iter();
-        waiting
-            .filter(|(_, ready)| **ready == Readiness::Downloading)
-            .map(|(language, _)| language.clone())
+        let found = self.known.iter();
+        let found = found.filter(|(_, ready)| **ready == Readiness::Downloading);
+        let unseen = self.waiting.iter();
+        let unseen = unseen.filter(|language| !self.known.contains_key(*language));
+        found
+            .map(|(language, _)| language)
+            .chain(unseen)
+            .cloned()
             .collect()
     }
 

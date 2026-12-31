@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Quick nightly perf gate: a nightly candidate against the previous published nightly, seven rows, two interleaved
-# rounds of `native-bench --quick` under the perflab lock (about 12-15 minutes on mini, 10 on a GitHub-hosted runner).
+# rounds of `native-bench --quick` under the perflab lock (about 12-15 minutes on mini, 11 on a GitHub-hosted runner).
 #
 #   scripts/perf/desktop/quick-gate.sh <candidate: Ardia.app, .dmg or .zip> [options]
 #     --previous <version>   the control nightly (default: the newest published nightly that isn't the candidate)
@@ -13,7 +13,7 @@
 # profile swipe → main-thread run-loop turn p99, swipe to an unopened and to an opened profile → page shown, new window → on screen. A row fails when the pooled ranges separate
 # or the candidate is worse in both rounds by more than the control's own round-to-round spread (gate-verdict.mjs).
 # On a GitHub-hosted runner (RUNNER_ENVIRONMENT) fileproviderd, which has no account to sync there, must be still for 10 s
-# before a round instead of 60 (GATE_STILL_SECONDS overrides it), and the 1-tab idle window is 10 s instead of 20.
+# before a round instead of 60 (GATE_STILL_SECONDS overrides it). Every judged row is sampled the same on any host.
 # Both copies are signed ad hoc (scratch launches use the mock keychain), so it runs over ssh with a locked keychain.
 # INT, TERM or HUP (scripts/dev/agent/locked passes them to this script alone) stops the running bench's whole process group
 # (HUP reaches it as TERM, which native-bench quits its instances on), waits for it, stops the app instances under --out
@@ -139,7 +139,6 @@ echo "quick-gate: $version (candidate) against $control_version (control) in $ou
 bench=(node "$here/native-bench.mjs" --port "$port" --quick --template-cache "$out/templates")
 if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
   export GATE_STILL_SECONDS="${GATE_STILL_SECONDS:-10}"
-  bench+=(--quick-idle 10)
 fi
 labels=(--label candidate --control-label control)
 child="" launching="" pending_signal="" pending_code=""

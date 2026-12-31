@@ -242,13 +242,15 @@ test("an empty verdict fails the gate even when an old verdict.md says it passed
 const waited = (seconds) => [1, 2].map((r) => `quick-gate: round ${r}: waited ${seconds} s until fileproviderd was still\n`).join("");
 const WAITED = waited(60);
 
-test("only a GitHub-hosted runner gets the short quiet wait and idle window, and both kinds run two full rounds", macOnly, () => {
+test("only a GitHub-hosted runner gets the short quiet wait, and every host samples the judged rows the same in two full rounds", macOnly, () => {
+  const bench = readFileSync(join(here, "native-bench.mjs"), "utf8");
+  for (const [option, seconds] of [["quick-settle", 15], ["quick-idle", 20]]) assert.ok(bench.includes(`"${option}": { type: "string", default: "${seconds}" }`), option);
   const passing = { QG_BENCH_STATUS: "0", QG_VERDICT: "gate: pass (2 rounds)" };
-  for (const [env, seconds, hosted] of [
-    [{}, 60, false],
-    [{ GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "self-hosted" }, 60, false],
-    [{ GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" }, 10, true],
-    [{ RUNNER_ENVIRONMENT: "github-hosted", GATE_STILL_SECONDS: "25" }, 25, true],
+  for (const [env, seconds] of [
+    [{}, 60],
+    [{ GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "self-hosted" }, 60],
+    [{ GITHUB_ACTIONS: "true", RUNNER_ENVIRONMENT: "github-hosted" }, 10],
+    [{ RUNNER_ENVIRONMENT: "github-hosted", GATE_STILL_SECONDS: "25" }, 25],
   ]) {
     withGate({ args: (ctx) => ["--out", verdictOut(ctx)], env: { ...passing, ...env } }, (ctx) => {
       const label = JSON.stringify(env);
@@ -259,8 +261,7 @@ test("only a GitHub-hosted runner gets the short quiet wait and idle window, and
       assert.equal(rounds.length, 2, label);
       for (const round of rounds) {
         assert.match(round, / --quick /, label);
-        assert.equal(round.includes(" --quick-idle 10 "), hosted, `${label}: ${round}`);
-        assert.doesNotMatch(round, /--only|--runs|--launch-runs|--quick-settle/, label);
+        assert.doesNotMatch(round, /--only|--runs|--launch-runs|--quick-settle|--quick-idle/, label);
       }
     });
   }

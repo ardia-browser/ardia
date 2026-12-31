@@ -34,6 +34,7 @@ pub struct PageBatch {
     pub gone: bool,
     pub done: usize,
     pub total: usize,
+    pub all_skipped: bool,
 }
 
 impl PageBatch {
@@ -46,6 +47,7 @@ impl PageBatch {
             gone: object.get("gone").and_then(Value::as_bool).unwrap_or(false),
             done: object.get("done").and_then(Value::as_u64).unwrap_or(0) as usize,
             total: object.get("total").and_then(Value::as_u64).unwrap_or(0) as usize,
+            all_skipped: false,
         })
     }
 }
@@ -325,6 +327,9 @@ pub async fn drain_passages<P: DrainPort + 'static>(port: Rc<P>) -> Result<bool,
                 }
                 continue;
             }
+            if batch.all_skipped && batch.more {
+                continue;
+            }
         }
         if running.is_empty() && backlog.is_empty() {
             break;
@@ -511,6 +516,33 @@ mod tests {
             holding: Cell::new(true),
             ..FakePage::default()
         })
+    }
+
+    #[test]
+    fn a_batch_with_nothing_to_translate_doesnt_end_the_pass_while_more_is_on_screen() {
+        let skipped = |more| PageBatch {
+            more,
+            all_skipped: true,
+            ..PageBatch::default()
+        };
+        let foreign = PageBatch {
+            passages: vec![passage(1, "eins")],
+            more: true,
+            ..PageBatch::default()
+        };
+        let page = Rc::new(FakePage {
+            batches: RefCell::new(VecDeque::from(vec![
+                Some(skipped(true)),
+                Some(skipped(true)),
+                Some(foreign),
+                Some(skipped(false)),
+            ])),
+            holding: Cell::new(true),
+            ..FakePage::default()
+        });
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Ok(true));
+        assert_eq!(*page.applied.borrow(), [(10, Some("EINS".to_owned()))]);
     }
 
     fn long_batch(ids: std::ops::RangeInclusive<i64>, more: bool) -> PageBatch {

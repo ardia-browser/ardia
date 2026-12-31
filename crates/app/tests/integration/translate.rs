@@ -179,6 +179,7 @@ struct Page {
     next_fails: bool,
     served: bool,
     passages: Option<Value>,
+    later: std::collections::VecDeque<Value>,
     applied: Vec<(i64, Option<String>)>,
     reverted: usize,
     asked: Vec<Vec<Value>>,
@@ -265,9 +266,16 @@ impl Harness {
                     page.asked.push(args);
                     let first = !page.served;
                     page.served = true;
+                    let passages = if first {
+                        page.passages
+                            .clone()
+                            .unwrap_or_else(|| json!([[1, [[2, "Bonjour"], [3, " le monde"]], 0]]))
+                    } else {
+                        page.later.pop_front().unwrap_or_else(|| json!([]))
+                    };
                     json!({
-                        "passages": if first { page.passages.clone().unwrap_or_else(|| json!([[1, [[2, "Bonjour"], [3, " le monde"]], 0]])) } else { json!([]) },
-                        "more": false, "gone": !page.active, "done": 1, "total": 1
+                        "passages": passages,
+                        "more": !page.later.is_empty(), "gone": !page.active, "done": 1, "total": 1
                     })
                 }
                 PageOp::Apply => {
@@ -1331,6 +1339,52 @@ fn always_offer_translates_foreign_passages_outside_the_sample_and_respects_excl
     assert!(!h.app.translate_view(&tab).translated);
     assert!(h.app.translate_view(&tab).source.is_none());
     assert!(menu().is_empty());
+}
+
+#[test]
+fn always_offer_reaches_a_foreign_reply_below_a_batch_already_in_the_target_language() {
+    let h = Harness::new(false);
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH, ENGLISH, ENGLISH]);
+    {
+        let mut page = h.page.lock();
+        page.passages = Some(json!([[1, [[2, ENGLISH]], 0]]));
+        page.later = [
+            json!([[3, [[4, ENGLISH]], 0]]),
+            json!([[5, [[6, "Guten Tag"]], 0]]),
+        ]
+        .into();
+    }
+    h.loaded(&tab);
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("alwaysOfferTranslate", true),
+            from_sync: false,
+        })
+        .unwrap();
+    h.pump();
+    h.engine.emit(EngineEvent::ContextMenuCommand {
+        tab: h.app.engine_tab(&tab).unwrap(),
+        item: "translatePage".into(),
+        text: String::new(),
+        modifiers: json!({}),
+    });
+    h.pump();
+    assert_eq!(
+        h.page.lock().applied,
+        [(6, Some("[en]Guten Tag".to_owned()))]
+    );
+    let on_screen = h
+        .page
+        .lock()
+        .asked
+        .iter()
+        .take(3)
+        .all(|args| args[3] == true);
+    assert!(
+        on_screen,
+        "the pass that can download a language finds the reply"
+    );
 }
 
 #[test]

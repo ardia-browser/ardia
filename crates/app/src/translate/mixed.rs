@@ -43,6 +43,7 @@ impl PageDrain {
             skipped.extend(passage.pieces.iter().map(|(id, _)| *id));
         }
         batch.passages.retain(|passage| passage.language.is_some());
+        batch.all_skipped = batch.passages.is_empty() && !skipped.is_empty();
         if !live() {
             return None;
         }

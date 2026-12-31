@@ -9,7 +9,7 @@ Plugins add features to Ardia itself, and Chrome extensions work as they do in C
 A plugin is a folder with a `plugin.json` file. It can add commands to the command bar, buttons to the toolbar, items to tab menus, sidebar views, panels, address bar results, themes, settings rows, and commands for your terminal. Plugins load and unload without a restart, and nothing a plugin adds ever shows up in a private window.
 
 :::note{notitle}
-Plugins run on macOS. On Linux and Windows, Settings › Plugins says they aren't available yet. Chrome extensions work on every platform.
+The official Command Line plugin installs on macOS, Linux and Windows. Chrome extensions work on every platform.
 :::
 
 ## Official plugins

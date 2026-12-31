@@ -59,7 +59,7 @@ fn nest(m: &Mac, child: &str, parent: &str) {
     edit(m, nest);
 }
 
-fn pins(s: &BrowserState) -> Vec<String> {
+pub(super) fn pins(s: &BrowserState) -> Vec<String> {
     let members = pinned_group_members(&s.groups);
     let mut pins = Vec::new();
     for t in s.tabs.values() {
@@ -248,7 +248,7 @@ fn last_stamp(m: &Mac) -> String {
     synced.unwrap_or_default().max(edited)
 }
 
-fn change_next(later: &Mac, earlier: &Mac, now: i64) {
+pub(super) fn change_next(later: &Mac, earlier: &Mac, now: i64) {
     let (before, own) = (last_stamp(earlier), last_stamp(later));
     let device = later.engine.doc.lock().device_id.clone();
     let clock = || {
@@ -383,7 +383,7 @@ fn in_both_orders(
     }
 }
 
-fn mail_in(m: &Mac, name: &str) {
+pub(super) fn mail_in(m: &Mac, name: &str) {
     let tabs = vec![tab_at(m, MAIL)];
     let group = folder(m, name);
     edit(m, Action::DropIntoGroup { group, tabs });

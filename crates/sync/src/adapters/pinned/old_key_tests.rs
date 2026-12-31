@@ -3231,6 +3231,212 @@ fn put_files(folder: &std::path::Path, files: &Files) {
     }
 }
 
+fn sync_in_own_copy(m: &Mac, folder: &std::path::Path, before: &Files, cycles: usize) {
+    let mut both = files_in(folder);
+    put_files(folder, before);
+    m.cycles(cycles);
+    for (path, bytes) in files_in(folder) {
+        if before.get(&path) != Some(&bytes) {
+            both.insert(path, bytes);
+        }
+    }
+    put_files(folder, &both);
+}
+
+const RECONNECT_ORDERS: [&str; 6] = ["aabbcc", "aaccbb", "bbaacc", "bbccaa", "ccaabb", "ccbbaa"];
+
+#[test]
+fn only_a_newer_pin_waits_for_a_removed_folder_and_only_until_the_deadline() {
+    let m = mac("pc-wait");
+    let profile = default_profile();
+    open_win(&m.store, &profile, Some(OTHER));
+    let key = format!("{PIN_TAB}page");
+    let pin = json!({"u": CHANGED, "g": "gone", "pos": "a0"});
+    let mut scope = scope_of(&[
+        (key.clone(), pin.clone()),
+        (format!("{PIN_GROUP}gone"), Value::Null),
+        (format!("{PIN_HOME}page"), json!(MAIL)),
+    ]);
+    scope.base.insert(key.clone(), pin.to_string());
+    let changed = IndexSet::from([key.clone()]);
+    let left = super::removed_pins::LeftOver::default();
+    let held = super::told_pages::HeldPages::default();
+    for stamp in 1..=3 {
+        scope.records.get_mut(&key).unwrap().h = format!("{stamp:013}-0000-other");
+        let records = ApplyRecords::new(&scope, 10, 5, true, &|| false);
+        let after = pinned_state(
+            &m.store.snapshot(),
+            &profile,
+            &scope.visible("pin"),
+            &changed,
+            &records,
+            (&left, &held),
+        )
+        .unwrap()
+        .state;
+        assert_eq!(after.tabs[&TabId::new("page")].pin_home(), MAIL);
+        for now in [14, 15, 16] {
+            let values = super::extract::pinned_values(
+                &after,
+                &profile,
+                &|k| records.base(k),
+                &Default::default(),
+                now,
+            );
+            let expected = (stamp > 2 && now < 15).then_some("gone");
+            assert_eq!(values[&key]["g"].as_str(), expected, "{stamp}, {now}");
+        }
+    }
+}
+
+#[test]
+fn a_waiting_pin_keeps_every_link_of_a_deep_path_and_a_loop_ends() {
+    const LEVELS: usize = 40;
+    let m = mac("pc-deep");
+    let profile = default_profile();
+    open_win(&m.store, &profile, Some(OTHER));
+    for top in ["gone", "f0"] {
+        let key = format!("{PIN_TAB}page");
+        let mut links = vec![(format!("{PIN_NEST_TAB}page"), json!({"g": "f0"}))];
+        for level in 0..LEVELS {
+            let parent = match level + 1 {
+                LEVELS => top.to_owned(),
+                next => format!("f{next}"),
+            };
+            let folder = json!({"n": format!("Folder {level}"), "p": parent});
+            links.push((format!("{PIN_NEST_GROUP}f{level}"), folder));
+        }
+        let mut entries = vec![
+            (key.clone(), json!({"u": MAIL, "g": "gone", "pos": "a0"})),
+            (format!("{PIN_GROUP}gone"), Value::Null),
+            (format!("{PIN_HOME}page"), json!(MAIL)),
+        ];
+        entries.extend(links.iter().cloned());
+        let mut scope = scope_of(&entries);
+        for (key, value) in entries.iter().filter(|(_, value)| !value.is_null()) {
+            scope.base.insert(key.clone(), value.to_string());
+        }
+        scope.records.get_mut(&key).unwrap().h = format!("{:013}-0000-other", 3);
+        let records = ApplyRecords::new(&scope, 10, 5, true, &|| false);
+        let left = super::removed_pins::LeftOver::default();
+        let held = super::told_pages::HeldPages::default();
+        let waiting = pinned_state(
+            &m.store.snapshot(),
+            &profile,
+            &scope.visible("pin"),
+            &IndexSet::from([key.clone()]),
+            &records,
+            (&left, &held),
+        )
+        .unwrap()
+        .state;
+        let (cx, _engine) = crate::adapters::data_engine::fake::context(waiting, "AAAA");
+        let mut adapter = super::PinnedAdapter {
+            cx,
+            profile: profile.clone(),
+        };
+        let sent = adapter.extract(&ExtractContext::new(&scope, 14)).unwrap();
+        assert_eq!(sent.values[&key]["g"], "gone", "{top}");
+        let ignores = sent.ignore.as_ref().unwrap();
+        for (link, _) in &links {
+            assert!(
+                sent.values.contains_key(link) || ignores(link),
+                "{top}: {link} would be deleted"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_returning_pin_keeps_its_subfolder_when_the_outer_folder_survives() {
+    for order in RECONNECT_ORDERS {
+        let (macs, folder) = three_with_a_folder(false, false);
+        let [a, b, c] = &macs;
+        let tab = pinned_tab(a, MAIL);
+        super::unsent_move_tests::mail_in(a, "Work");
+        put_into(a, "New");
+        settle(&[a, b, c]);
+        let want = [format!("Work {DOCS}"), format!("Work/New {MAIL}")];
+        assert_eq!(super::unsent_move_tests::pins(&c.store.snapshot()), want);
+        let before = files_in(folder.path());
+        let tabs = vec![pinned_tab(c, MAIL)];
+        edit(c, Action::RemoveFromGroups { tabs });
+        unpin_by_hand(c);
+        settle(&[c, b]);
+        assert_eq!(
+            super::unsent_move_tests::pins(&c.store.snapshot()),
+            [format!("Work {DOCS}")]
+        );
+        super::unsent_move_tests::change_next(a, c, state::store::now_ms());
+        go_on(a, &tab, CHANGED, true);
+        sync_in_own_copy(a, folder.path(), &before, 3);
+        sync_in_order(&macs, order);
+        settle(&[a, b, c]);
+        assert_eq!(a.store.snapshot().tabs[&tab].url, CHANGED, "{order}");
+        for m in &macs {
+            let found = super::unsent_move_tests::pins(&m.store.snapshot());
+            assert_eq!(found, want, "{order}, {}", m.name);
+        }
+    }
+}
+
+#[test]
+fn the_last_pin_keeps_its_folder_when_its_offline_edit_wins() {
+    for order in RECONNECT_ORDERS {
+        for (inside, nest, writes) in [
+            (false, true, false),
+            (false, true, true),
+            (false, false, true),
+            (true, false, true),
+            (false, false, false),
+        ] {
+            let case = format!("{order}, inside {inside}, nest {nest}, wrote offline {writes}");
+            let (macs, folder) = three_with_a_folder(false, false);
+            let [a, b, c] = &macs;
+            put_into(a, "New");
+            if inside {
+                put_into(a, "Newer");
+            }
+            settle(&[a, b, c]);
+            assert_eq!(own_addresses(&macs), [[MAIL]; 3], "{case}");
+            let before = files_in(folder.path());
+            if inside {
+                assert!(is_in_folder(c, "Newer"), "{case}");
+                let tabs = vec![pinned_tab(c, MAIL)];
+                edit(c, Action::RemoveFromGroups { tabs });
+                assert!(is_in_folder(c, "New"), "{case}");
+            }
+            unpin_by_hand(c);
+            settle(&[c, b]);
+            assert!(!is_in_folder(c, "New"));
+            super::unsent_move_tests::change_next(a, c, state::store::now_ms());
+            let tab = pinned_tab(a, MAIL);
+            if nest {
+                put_into(a, "Newer");
+            } else {
+                go_on(a, &tab, CHANGED, true);
+            }
+            if writes {
+                sync_in_own_copy(a, folder.path(), &before, 3);
+            }
+            sync_in_order(&macs, order);
+            settle(&[a, b, c]);
+            if !nest {
+                assert_eq!(a.store.snapshot().tabs[&tab].url, CHANGED, "{case}");
+            }
+            let mut want = vec![format!("Work {DOCS}")];
+            if nest || writes {
+                let path = if nest || inside { "New/Newer" } else { "New" };
+                want.insert(0, format!("{path} {MAIL}"));
+            }
+            for m in &macs {
+                let found = super::unsent_move_tests::pins(&m.store.snapshot());
+                assert_eq!(found, want, "{case}, {}", m.name);
+            }
+        }
+    }
+}
+
 #[test]
 fn a_pin_browsed_on_in_a_copy_of_the_folder_that_was_not_uploaded_keeps_its_address() {
     for case in 0..6 {
@@ -3243,19 +3449,10 @@ fn a_pin_browsed_on_in_a_copy_of_the_folder_that_was_not_uploaded_keeps_its_addr
         let before = files_in(folder.path());
         unpin_by_hand(c);
         settle(&[c, b]);
-        let uploaded = files_in(folder.path());
         wait_for_later_time(&macs);
         let tab = pinned_tab(a, MAIL);
         go_on(a, &tab, CHANGED, true);
-        put_files(folder.path(), &before);
-        a.cycles(syncs_offline);
-        let mut both = uploaded;
-        for (path, bytes) in files_in(folder.path()) {
-            if before.get(&path) != Some(&bytes) {
-                both.insert(path, bytes);
-            }
-        }
-        put_files(folder.path(), &both);
+        sync_in_own_copy(a, folder.path(), &before, syncs_offline);
         sync_in_order(&macs, order);
         sync_in_order(&macs, "bbc");
         settle(&[a, b, c]);

@@ -4196,11 +4196,18 @@ mod macos {
             "the restart put an older sidebar on screen"
         );
         list(None, gpui::green());
-        assert_ne!(
-            bound_surface(layer),
-            current,
-            "the next frame replaces the picture without showing the queue early"
-        );
+        if window.debug_state()["frame_source"]["kind"] == "CAMetalDisplayLink" {
+            assert_ne!(
+                bound_surface(layer),
+                current,
+                "the next frame replaces the picture without showing the queue early"
+            );
+        } else {
+            assert!(
+                !is_surface(layer_contents(layer)),
+                "without link frames the next frame goes through the queue"
+            );
+        }
         set_host_visible(&host, false);
     }
 

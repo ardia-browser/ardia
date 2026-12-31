@@ -175,8 +175,9 @@ export function lastUsedMs(dir, { statOf = lstatOrNull, levels = 3 } = {}) {
 export function openPaths({ timeoutMs } = {}) {
   const result = spawnSync("lsof", ["-w", "-n", "-P", "-FpRn"], { encoding: "utf8", maxBuffer: 512 * 1024 * 1024, timeout: timeoutMs, killSignal: "SIGKILL" });
   const lines = result.stdout?.split("\n") ?? [];
-  if (result.error || !lines.includes(`p${process.pid}`)) {
-    const why = result.error?.message ?? `it ended with ${result.signal ?? result.status} and left out process ${process.pid}: ${result.stderr.trim().slice(0, 300)}`;
+  if (result.error || result.signal || !lines.includes(`p${process.pid}`)) {
+    const ended = result.signal ? `${result.signal} ended it early` : `it ended with ${result.status} and left out process ${process.pid}`;
+    const why = result.error?.message ?? `${ended}: ${result.stderr.trim().slice(0, 300)}`;
     console.error(`build-folders: no complete list of open files from lsof (${why})`);
     return null;
   }

@@ -58,6 +58,16 @@ test("the open files are readable wherever lsof lists this process, first includ
   assert.equal(listed(lockHolder, other), null, "a list without this process is incomplete");
   assert.equal(listed(`printf 'p%s0\\nR1\\nn/longer\\n' "$PPID"`), null, "a longer id isn't this process");
   assert.equal(listed("exit 1"), null);
+  for (const signal of ["KILL", "TERM"]) assert.equal(listed(own, `kill -${signal} $$`), null, `SIG${signal} cut the list short after this process`);
+});
+
+test("--prune deletes nothing when a signal ends lsof after it listed this process (#20340)", () => {
+  const dir = folder(fresh(), "ardia-remote/target/wt");
+  const old = stale(dir);
+  const refused = withProgram("lsof", `printf 'p%s\\nR1\\nfcwd\\nn/own\\n' "$PPID"\nkill -KILL $$`, () => prune(dir));
+  assert.equal(refused.status, 75, refused.stderr);
+  assert.match(refused.stderr, /SIGKILL ended it early/);
+  assert.equal(fs.existsSync(old), true);
 });
 
 test("--prune says why lsof's list can't be used, and deletes nothing (#20195)", () => {

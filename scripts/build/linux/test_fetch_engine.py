@@ -76,7 +76,7 @@ git show "${3:-HEAD}:engine/key"
             git('add', '.')
             git('-c', 'user.name=Test', '-c', 'user.email=test@example.org', 'commit', '-qm', key)
         git('clone', '--depth=1', source.as_uri(), str(self.repo))
-        cached = self.repo / 'apps/browser/build-ardiacore/prebuilt-linux-x86_64' / OLD[:12]
+        cached = self.repo / 'target/prebuilt-engine/linux-x86_64' / OLD[:12]
         cached.mkdir(parents=True)
         (cached / '.complete').write_text(SHA + '\n')
         self.cached = cached

@@ -621,6 +621,27 @@ test("a change to the Linux ELF checks official-plugins.py imports runs the offi
   assert.ok(!selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: ["scripts/build/linux/x11_click.py"] }).globs.includes("scripts/release/official-plugins.test.mjs"));
 });
 
+test("every folder, glob and test file the selector names exists", () => {
+  const source = readFileSync("scripts/ci/select-root-tests.mjs", "utf8");
+  const files = trackedFiles();
+  const folders = [...source.matchAll(/file\.startsWith\("([^"]+)"\)/g)].map(([, folder]) => folder);
+  const tests = [...source.matchAll(/"([\w./*-]+\.test\.(?:mjs|ts))"/g)].map(([, glob]) => glob);
+  assert.ok(folders.length > 20 && tests.length > 100, `${folders.length} folders, ${tests.length} tests`);
+  assert.deepEqual(folders.filter((folder) => !files.some((file) => file.startsWith(folder))), []);
+  assert.deepEqual([...new Set(tests)].filter((glob) => !files.some((file) => globToRegExp(glob).test(file))), []);
+  assert.doesNotMatch(source, /\bpackages(?:\||\)|\\\/)|\bphone\|/, "a scan names a folder that is gone");
+});
+
+test("a Raycast change runs its own tests instead of the whole suite", () => {
+  const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: ["integrations/raycast/src/scripts.ts"] });
+  assert.equal(full, false);
+  assert.ok(globs.includes("integrations/raycast/src/scripts.test.ts"));
+});
+
+test("a Windows packaging change runs the Windows engine tests", () => {
+  assert.ok(picksFor("packaging/windows/install.ps1")("engine/windows/tests/prebuilt.test.mjs"));
+});
+
 test("ordinary crate edits run the fast embed test without the full workflow-paths suite, while manifest, workflow and cargo-path changes still run workflow-paths", () => {
   const tests = rootTests();
   const sources = new Map(tests.map((testFile) => [testFile, readFileSync(testFile, "utf8")]));

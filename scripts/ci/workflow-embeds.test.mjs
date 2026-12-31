@@ -9,21 +9,21 @@ import { embeddedInputs, REPO, tracked, unwatchedEmbeds, workspaceCrates } from 
 import "../lib/scratch-git.mjs";
 
 test("workspace checks run on every embedded Rust input", () => {
-  const { inputs } = embeddedInputs();
-  assert.ok(inputs.length > 100);
-  const paths = new Set(inputs.flatMap(({ reads }) => reads));
-  for (const path of paths) {
-    const name = path
-      .replace("packages/ardiacore/", "engine/core/")
-      .replace("scripts/linux/", "scripts/build/linux/")
-      .replace("scripts/windows/", "scripts/build/windows/")
-      .replace("extras/plugins/", "plugins/")
-      .replace("apps/browser/official-plugins.json", "official-plugins.json");
-    assert.ok(plan([name]).rust, name);
-  }
+  const embeds = embeddedInputs();
+  assert.ok(embeds.inputs.length > 100);
+  assert.deepEqual(unwatchedEmbeds(embeds), []);
 });
 
-test("the embed check reports a cross-crate embed plan.py misses, an unwatched out-of-tree embed, and skips test-only embeds for the release builds", (t) => {
+test("the embed check asks the planner CI runs", () => {
+  const input = { file: "crates/a/src/lib.rs", path: "docs/a.md", reads: ["docs/a.md"], test: false, macos: false };
+  assert.deepEqual(unwatchedEmbeds({ inputs: [input] }), [
+    "crates/a/src/lib.rs reads docs/a.md, but plan.mjs skips macos, linux, windows when only it changes",
+    "crates/a/src/lib.rs reads docs/a.md, but plan.mjs skips the Rust checks when only it changes",
+  ]);
+  assert.deepEqual(unwatchedEmbeds({ inputs: [{ ...input, path: "../a.md" }] }), ["crates/a/src/lib.rs embeds ../a.md, outside the repository"]);
+});
+
+test("the embed check reports an unwatched out-of-tree embed, and lets a test-only embed run on one system", (t) => {
   const root = mkdtempSync(join(tmpdir(), "gpui-embeds-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const write = (path, text) => {
@@ -60,28 +60,25 @@ test("the embed check reports a cross-crate embed plan.py misses, an unwatched o
     ["crates/b/src/lib.rs", "scripts/ci/rustup.sh", true],
     ["crates/b/src/lib.rs", "spec/data/bangList.json", false],
   ]);
-  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**"], linux: ["crates/**", "!spec/data/tlds.ts"], windows: ["crates/a/**"] }), [
-    "crates/b/src/lib.rs embeds crates/a/fixture.json, but plan.py doesn't select b when it changes",
-    "crates/b/src/lib.rs embeds scripts/ci/rustup.sh, but a change to it doesn't start gpui.yml",
-    "crates/b/src/lib.rs embeds spec/data/bangList.json, but a change to it doesn't start gpui.yml",
-    "crates/b/src/lib.rs embeds spec/data/bangList.json, but a change to it doesn't start linux.yml",
-    "crates/b/src/lib.rs embeds spec/data/tlds.ts, but a change to it doesn't start gpui.yml",
-    "crates/b/src/lib.rs reads crates/a/fixture.json on Linux and Windows, but plan.py skips the Linux and Windows tests when only it changes",
-  ], "a macOS-only read the workflow excludes on purpose stays excluded");
-  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**"], linux: ["crates/**"], windows: ["crates/a/**"] }), [
-    "crates/b/src/lib.rs embeds crates/a/fixture.json, but plan.py doesn't select b when it changes",
-    "crates/b/src/lib.rs embeds scripts/ci/rustup.sh, but a change to it doesn't start gpui.yml",
-    "crates/b/src/lib.rs embeds spec/data/bangList.json, but a change to it doesn't start gpui.yml",
-    "crates/b/src/lib.rs embeds spec/data/bangList.json, but a change to it doesn't start linux.yml",
-    "crates/b/src/lib.rs embeds spec/data/tlds.ts, but a change to it doesn't start gpui.yml",
-    "crates/b/src/lib.rs embeds spec/data/tlds.ts, but a change to it doesn't start linux.yml",
-    "crates/b/src/lib.rs reads crates/a/fixture.json on Linux and Windows, but plan.py skips the Linux and Windows tests when only it changes",
+  const planned = (starts) => (path) => Object.fromEntries(["rust", "macos", "linux", "windows"].map((lane) => [lane, path.startsWith("crates/") || (starts[lane] ?? []).includes(path)]));
+  const lib = "crates/b/src/lib.rs reads";
+  const skips = "when only it changes";
+  assert.deepEqual(unwatchedEmbeds(embeds, planned({})), [
+    `${lib} scripts/ci/rustup.sh, but plan.mjs skips macos, linux, windows ${skips}`,
+    `${lib} scripts/ci/rustup.sh, but plan.mjs skips the Rust checks ${skips}`,
+    `${lib} spec/data/bangList.json, but plan.mjs skips macos, linux, windows ${skips}`,
+    `${lib} spec/data/bangList.json, but plan.mjs skips the Rust checks ${skips}`,
+    `${lib} spec/data/tlds.ts, but plan.mjs skips macos ${skips}`,
+    `${lib} spec/data/tlds.ts, but plan.mjs skips the Rust checks ${skips}`,
   ]);
-  writeFileSync(join(root, "Cargo.lock"), 'version = 4\n\n[[package]]\nname = "a"\nversion = "0.1.0"\n\n[[package]]\nname = "b"\nversion = "0.1.0"\ndependencies = [\n "a",\n]\n');
-  assert.deepEqual(unwatchedEmbeds(embeddedInputs(root), { gpui: ["crates/**", "spec/data/**", "scripts/**"], linux: ["crates/**", "spec/data/**"], windows: [] }), []);
+  const all = ["scripts/ci/rustup.sh", "spec/data/bangList.json", "spec/data/tlds.ts"];
+  assert.deepEqual(unwatchedEmbeds(embeds, planned({ rust: all, macos: ["spec/data/tlds.ts"], linux: all, windows: [] })), [
+    `${lib} spec/data/bangList.json, but plan.mjs skips macos, windows ${skips}`,
+  ], "a test-only read needs one system, a macOS-only read needs only the Mac");
+  assert.deepEqual(unwatchedEmbeds(embeds, planned({ rust: all, macos: all, linux: ["spec/data/bangList.json"], windows: ["spec/data/bangList.json"] })), []);
 });
 
-test("the embed check reports a portable test or build script that reads a file plan.py calls macOS-only, and skips reads behind a macOS gate or a macOS-only module", (t) => {
+test("the embed check reports a portable test or build script that reads a file the plan calls macOS-only, and skips reads behind a macOS gate or a macOS-only module", (t) => {
   const root = mkdtempSync(join(tmpdir(), "gpui-macos-reads-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const write = (path, text) => {
@@ -185,31 +182,19 @@ test("the embed check reports a portable test or build script that reads a file 
     ["crates/b/build.rs", "crates/b/swift/kit/any", true],
     ["third_party/gpui/gpui_macos/src/lib.rs", "third_party/gpui/gpui_macos/src/window.mm", false],
   ]);
-  const skipped = (from, read) => `${from} reads ${read} on Linux and Windows, but plan.py skips the Linux and Windows tests when only it changes`;
-  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: [], windows: [] }), [
+  assert.deepEqual(embeds.inputs.find((input) => input.path === "crates/a/src/services/any").reads, ["crates/a/src/services/probe.cc", "crates/a/src/services/probe.mm"], "a directory the build script filters by extension is read only for those extensions");
+  const skipped = (from, read) => `${from} reads ${read}, but plan.mjs skips linux, windows when only it changes`;
+  const macOnly = (path) => ({ rust: true, macos: true, linux: !/\.(?:mm|swift)$/.test(path), windows: !/\.(?:mm|swift)$/.test(path) });
+  assert.deepEqual(unwatchedEmbeds(embeds, macOnly), [
     skipped("crates/a/build.rs", "crates/a/src/after/after.mm"),
     skipped("crates/a/build.rs", "crates/a/src/either/either.mm"),
     skipped("crates/a/build.rs", "crates/a/src/elsewise/elsewise.mm"),
     skipped("crates/a/build.rs", "crates/a/src/services/probe.mm"),
-    skipped("crates/a/src/lib.rs", "crates/a/fixtures/Old.swift"),
     skipped("crates/a/src/lib.rs", "crates/a/src/not.mm"),
     skipped("crates/a/src/lib.rs", "crates/a/src/spaced.mm"),
     skipped("crates/a/src/twice.rs", "crates/a/src/twice.mm"),
+    skipped("third_party/gpui/gpui_macos/src/lib.rs", "third_party/gpui/gpui_macos/src/window.mm"),
   ]);
-  const unstarted = (from, read) => `${from} reads ${read} on Linux and Windows, but a change to it doesn't start linux.yml`;
-  assert.deepEqual(embeds.inputs.find((input) => input.path === "crates/a/src/services/any").reads, ["crates/a/src/services/probe.cc", "crates/a/src/services/probe.mm"], "a directory the build script filters by extension is read only for those extensions");
-  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: ["crates/**", "!**/*.mm"], windows: [] }).filter((miss) => miss.includes("linux.yml")), [
-    unstarted("crates/a/build.rs", "crates/a/src/after/after.mm"),
-    unstarted("crates/a/build.rs", "crates/a/src/either/either.mm"),
-    unstarted("crates/a/build.rs", "crates/a/src/elsewise/elsewise.mm"),
-    unstarted("crates/a/build.rs", "crates/a/src/services/probe.mm"),
-    unstarted("crates/a/src/lib.rs", "crates/a/src/not.mm"),
-    unstarted("crates/a/src/lib.rs", "crates/a/src/spaced.mm"),
-    unstarted("crates/a/src/twice.rs", "crates/a/src/twice.mm"),
-  ], "a release build skips only the reads behind a macOS gate");
-  assert.deepEqual(unwatchedEmbeds(embeds, { gpui: ["crates/**", "third_party/**"], linux: ["crates/a/build.rs", "crates/a/src/services/*.cc", "crates/a/src/either/**", "crates/a/src/elsewise/**", "crates/a/src/after/**"], windows: [] }).filter((miss) => miss.includes(" reads ") && miss.includes("linux.yml")), [
-    unstarted("crates/a/build.rs", "crates/a/src/services/probe.mm"),
-  ], "a positive rule narrowed below a directory the build script reads is caught without any negative rule");
 });
 
 test("Checks and its repository job start on every manifest, lockfile and Rust source the embed check reads", () => {
@@ -217,5 +202,5 @@ test("Checks and its repository job start on every manifest, lockfile and Rust s
   const { crates } = workspaceCrates(REPO, files);
   const read = ["Cargo.toml", "Cargo.lock", ...crates.map((crate) => `${crate}/Cargo.toml`), ...files.filter((file) => file.endsWith(".rs") && crates.some((crate) => file.startsWith(`${crate}/`)))];
   assert.ok(read.includes("third_party/gpui/gpui/Cargo.toml"), "the embed check still reads the vendored GPUI manifests");
-  assert.deepEqual(read.filter((path) => !plan([path.replace("packages/core-rs/crates/", "crates/")]).rust), []);
+  assert.deepEqual(read.filter((path) => !plan([path]).rust), []);
 });

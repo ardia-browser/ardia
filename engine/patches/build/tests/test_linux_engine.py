@@ -99,7 +99,7 @@ class Fixture:
             shutil.copy2(REPO / relative, target)
         (self.repo / 'engine/prebuilt').mkdir(parents=True, exist_ok=True)
         (self.repo / 'engine/prebuilt/linux-x64.tsv').write_text('')
-        (self.repo / '.gitignore').write_text('apps/browser/build-ardiacore/\n')
+        (self.repo / '.gitignore').write_text('/target\n')
         build = self.repo / 'engine/patches/build'
         build.mkdir(parents=True)
         (build / 'env.sh').write_text('export CHROMIUM_VERSION=156.0.1.2\n')
@@ -140,7 +140,7 @@ class Fixture:
 
     @property
     def store(self):
-        return self.repo / 'apps' / 'browser' / 'build-ardiacore' / 'prebuilt-linux-x86_64'
+        return self.repo / 'target' / 'prebuilt-engine' / 'linux-x86_64'
 
 
 class ArchiveMaker:
@@ -931,7 +931,7 @@ class FetcherTests(unittest.TestCase):
         result = self.fetch('--arch', 'linux-arm64', script=MAC_FETCH)
         self.assertEqual(result.returncode, 0, result.stderr)
         engine = pathlib.Path(result.stdout.strip())
-        self.assertEqual(engine, self.fixture.repo / 'apps' / 'browser' / 'build-ardiacore' / 'prebuilt-linux-arm64' / key[:12])
+        self.assertEqual(engine, self.fixture.repo / 'target' / 'prebuilt-engine' / 'linux-arm64' / key[:12])
         manifest = json.loads((engine / 'manifest.json').read_text())
         self.assertEqual((manifest['engine_key'], manifest['target_cpu']), (key, 'arm64'))
         archive.unlink()

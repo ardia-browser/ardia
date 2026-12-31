@@ -365,7 +365,7 @@ export async function launch(app, opts = {}) {
   app = resolve(app);
   const installed = (path) => [path, realPath(path)].some((candidate) => /^\/(applications|system)(\/|$)/i.test(candidate));
   if (installed(app) || (opts.runsFrom && installed(resolve(opts.runsFrom))))
-    throw new Error("never an installed app: pass a build (apps/browser/build-*)");
+    throw new Error("never an installed app: pass a build (target/gpui-app/Ardia.app)");
   app = realPath(app);
   const data = resolve(opts.data ?? join(process.env.TMPDIR ?? "/tmp", `ac-instance-${process.pid}-${Date.now()}`));
   if (opts.fresh) rmSync(data, { recursive: true, force: true });

@@ -363,7 +363,7 @@ class WaylandDispatchProbeTests(unittest.TestCase):
         subprocess.run(['git', 'config', 'user.name', 'test'], cwd=repo, check=True)
         subprocess.run(['git', 'add', 'engine/engine-key.sh'], cwd=repo, check=True)
         subprocess.run(['git', 'commit', '-q', '-m', 'init'], cwd=repo, check=True)
-        cached = engine(repo / 'apps' / 'browser' / 'build-ardiacore' / 'prebuilt-linux-x86_64' / key[:12], chrome())
+        cached = engine(repo / 'target' / 'prebuilt-engine' / 'linux-x86_64' / key[:12], chrome())
         shutil.copyfile(delivers, cached / WAYLAND)
         write_manifest(cached, key)
         (cached / '.complete').write_text(f'{sha}\n')

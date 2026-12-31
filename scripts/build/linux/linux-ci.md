@@ -146,7 +146,7 @@ The fetcher checks an archive in this order:
 1. it verifies the SHA-256 before unpacking;
 2. it rejects entries outside `ardiacore-linux-x64/`, links pointing outside it, and special files;
 3. it checks the manifest's engine key and platform;
-4. it moves the engine into `apps/browser/build-ardiacore/prebuilt-linux-x86_64/<key12>/`, and marks it complete
+4. it moves the engine into `target/prebuilt-engine/linux-x86_64/<key12>/`, and marks it complete
    last.
 
 It reads the local table first, then the cache, then the published table on `main`, so CI on an older commit still

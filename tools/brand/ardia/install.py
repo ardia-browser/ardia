@@ -30,8 +30,8 @@ def desktop():
     for dest in (
         UI / "app-icon.png",
         UI / "onboarding/app-icon.png",
-        ROOT / "apps/browser/assets/app-icon.png",
-        ROOT / "extras/raycast-ardia/assets/icon.png",
+        ROOT / "crates/app/assets/app-icon.png",
+        ROOT / "integrations/raycast/assets/icon.png",
     ):
         tile_512.save(dest)
 
@@ -67,7 +67,7 @@ def engine():
     for name in ("product_logo", "product_logo_animation"):
         (theme / f"{name}.svg").write_text(f'<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="256" height="256" viewBox="0 0 256 256"><image width="256" height="256" xlink:href="data:image/png;base64,{payload}"/></svg>\n')
     sizes = [(n, n) for n in (16, 20, 24, 32, 40, 48, 64, 96, 128, 256)]
-    tile.save(ROOT / "scripts/windows/engine/inputs/Ardia.ico", sizes=sizes)
+    tile.save(ROOT / "engine/windows/inputs/Ardia.ico", sizes=sizes)
     with tempfile.TemporaryDirectory() as directory:
         temp = Path(directory)
         catalog = temp / "Ardia.xcassets"

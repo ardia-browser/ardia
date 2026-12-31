@@ -63,7 +63,6 @@ export const CONVENTIONS_OWNED_TESTS = new Set([
 
 const HEAVY_SECONDS = {
   "scripts/dev/agent/run.test.mjs": 91,
-  "scripts/release/signed-carryover.test.mjs": 82,
   "scripts/ci/workflow-paths.test.mjs": 77,
   "scripts/build/linux/crash-report-test.test.mjs": 75,
   "scripts/build/linux/smoke-wayland-input.test.mjs": 44,
@@ -137,7 +136,6 @@ const HEAVY_SECONDS = {
   "scripts/build/linux/browser-slot.test.mjs": 3,
   "scripts/build/linux/location-check.test.mjs": 3,
   "scripts/mobile/build-android-core.test.mjs": 3,
-  "scripts/release/saved-login.test.mjs": 3,
   "scripts/release/windows-feeds.test.mjs": 3,
 };
 
@@ -150,7 +148,6 @@ const TEST_PARTS = {
   "scripts/build/linux/smoke-wayland.test.mjs": 2,
   "scripts/release/appcast.test.mjs": 2,
   "scripts/release/publish.test.mjs": 2,
-  "scripts/release/signed-carryover.test.mjs": 3,
 };
 
 const FULL_RUN_FILES = new Set([
@@ -189,16 +186,16 @@ const SCANNED_PATHS = new Map([
   ["scripts/ci/app-types.test.mjs", /^apps\/(?:site|dashboard)\/(?:[^/]+\.(?:ts|mjs)|(?:src|scripts)\/.*\.(?:tsx?|m?js|astro))$/s],
 ]);
 const SCANNED_TEXT = new Map([
-  ["scripts/dev/agent/run.test.mjs", [/^(?:scripts|infra|engine|packages|\.agents\/skills)\//, /gh auth (?:status)/]],
+  ["scripts/dev/agent/run.test.mjs", [/^(?:scripts|infra|engine|\.agents\/skills)\//, /gh auth (?:status)/]],
   ["scripts/dev/agent/start-workflow.test.mjs", [/^(?:(?:\.agents|\.github|scripts)\/|.*\/README\.md$)/, /gh workflow (?:run)\b|\/(?:dispatches)\b/]],
   ["scripts/ci/metal-toolchain.test.mjs", [/^(?:\.github|scripts)\//, /-downloadComponent (?:MetalToolchain)/]],
-  ["scripts/lib/cargo-path.test.mjs", [/^(?:scripts|(?:apps|packages)\/[^/]+\/scripts)\/(?!.*\.test\.(?:[cm]?[jt]s|ps1)$)/s, /\.cargo\}?[\\/]bin|rustup(?:\.sh)?"?\s+target\s+add\b/i]],
+  ["scripts/lib/cargo-path.test.mjs", [/^(?:scripts|apps\/[^/]+\/scripts)\/(?!.*\.test\.(?:[cm]?[jt]s|ps1)$)/s, /\.cargo\}?[\\/]bin|rustup(?:\.sh)?"?\s+target\s+add\b/i]],
   ["scripts/release/sparkle-key.test.mjs", [/^(?!docs\/|.*\.(?:md|mp4|wav|png|jpg)$)/s, /generate_(?:keys|appcast)|sign_(?:update)/, { skipsBinary: true }]],
 ]);
 const PRIVACY_SCAN_PATTERN = /^(?:crates|engine|spec\/data)\/|^spec\/privacy\.md$|^spec\/data\/official-plugins\.json$/;
 const OFFICIAL_PLUGINS_LINUX_IMPORTS = new Set(["scripts/build/linux/runtime_files.py", "scripts/build/linux/elf_fixture.py"]);
 const UBO_SOURCE_PATTERN = /^crates\/(?:app\/resources\/ubo\.sh|app\/src\/content_blocker\/|ui\/src\/settings\/data\.rs)/;
-const MOBILE_OR_CLI_PATTERN = /^(?:apps\/(?:phone|android|ios)|packaging\/cli)\//;
+const MOBILE_OR_CLI_PATTERN = /^(?:apps\/(?:android|ios)|packaging\/cli)\//;
 const SCANNED_ONLY_APP_PATTERN = /^apps\/(?:bot|dashboard|videos)\//;
 const DOT_CONFIG_PATTERN = /^\.(?:github|agents|config)\//;
 
@@ -313,7 +310,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
       if (UBO_SOURCE_PATTERN.test(file)) {
         selected.add("engine/tests/ubo-*.test.mjs");
       }
-    } else if (file.startsWith("engine/") || file.startsWith("crates/app/assets/offline-game") || file.startsWith("engine/")) {
+    } else if (file.startsWith("engine/") || file.startsWith("crates/app/assets/offline-game")) {
       selected.add("engine/*.test.mjs");
       selected.add("engine/tests/*.test.mjs");
       selected.add("engine/scripts/*.test.mjs");
@@ -325,14 +322,6 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
       selected.add("scripts/release/engine-checks.test.mjs");
       selected.add("scripts/release/shipped-engine.test.mjs");
       selected.add("tools/checks/security/boundaries.test.mjs");
-    } else if (file.startsWith("packages/")) {
-      selected.add("engine/tests/*.test.mjs");
-      selected.add("tools/checks/invariants.test.mjs");
-      selected.add("scripts/ci/workflow-paths.test.mjs");
-      selected.add("scripts/ci/parity-tests.test.mjs");
-      selected.add("scripts/ci/promises.test.mjs");
-      selected.add("tools/checks/security/boundaries.test.mjs");
-      selected.add("apps/site/src/**/*.test.ts");
     } else if (file.startsWith("apps/site/") || file.startsWith("infra/site/") || file === "scripts/perf/vs-browsers.md") {
       selected.add("apps/site/src/**/*.test.ts");
       selected.add("scripts/release-notes-paths.test.mjs");
@@ -362,7 +351,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
       selected.add("scripts/ci/workflow-paths.test.mjs");
     } else if (SCANNED_ONLY_APP_PATTERN.test(file)) {
       continue;
-    } else if (file.startsWith("extras/")) {
+    } else if (file.startsWith("integrations/")) {
       selected.add("integrations/raycast/src/scripts.test.ts");
       selected.add("tools/checks/invariants.test.mjs");
     } else if (DOT_CONFIG_PATTERN.test(file)) {
@@ -389,11 +378,9 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
       selected.add("scripts/ci/workflow-paths.test.mjs");
     } else if (file.startsWith("scripts/build/windows/") || file.startsWith("packaging/windows/")) {
       selected.add("scripts/build/windows/**/*.test.mjs");
-      selected.add("scripts/windows/engine/**/*.test.mjs");
+      selected.add("engine/windows/tests/*.test.mjs");
       selected.add("engine/engine-key.test.mjs");
       selected.add("tools/checks/invariants.test.mjs");
-    } else if (file.startsWith("scripts/engine/")) {
-      selected.add("scripts/engine/*.test.mjs");
     } else if (file.startsWith("scripts/dev/symbols/")) {
       selected.add("scripts/dev/symbols/*.test.mjs");
       selected.add("scripts/dev/symbolicate-crash.test.mjs");
@@ -567,7 +554,6 @@ const FILLS_A_RUNNER = new Set([
   "scripts/build/linux/crash-report-test.test.mjs",
   "scripts/build/linux/smoke-wayland-input.test.mjs",
   "scripts/build/linux/smoke-wayland.test.mjs",
-  "scripts/release/signed-carryover.test.mjs",
 ]);
 
 export const fillsARunner = (unit) => FILLS_A_RUNNER.has(unit.split("#")[0]);

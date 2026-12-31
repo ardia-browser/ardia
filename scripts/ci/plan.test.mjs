@@ -23,7 +23,7 @@ const lanes = (files, options) => {
 const desktop = ["macos", "linux", "windows"];
 for (const [files, expected] of [
   [["README.md"], []],
-  [[".config/sgconfig.yml", "crates/ui/src/lib.rs", "crates/shell-migration/src/lib.rs", "engine/desktop/a.cc", "packaging/cli/a.sh"], desktop],
+  [[".config/sgconfig.yml", "crates/ui/src/lib.rs", "crates/shell-migration/src/lib.rs", "engine/desktop/a.cc", "packaging/cli/a.sh", "scripts/linux/linux-update.pem"], desktop],
   [["engine/linux/a.cc", "packaging/nix/packages.json"], ["linux"]],
   [["packaging/windows/a.ps1", "engine/windows/a.cc"], ["windows"]],
   [["packaging/macos/build.sh", ".github/workflows/_os-macos.yml", "scripts/dev/agent/build-folders-lib.mjs", "scripts/perf/desktop/acmark.test.mjs", "scripts/native-popover.test.mjs", "tools/checks/invariants.test.mjs", "tools/checks/ux-invariants.test.mjs"], ["macos"]],

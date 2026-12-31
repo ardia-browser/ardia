@@ -409,7 +409,7 @@ jobs:
           rm -f unsigned/archive.tar
       - name: Give the candidate the published app's contents and entitlements
         run: |-
-          scripts/release/prepare-export.sh "$RUNNER_TEMP/export" "$APP" -
+          bash scripts/release/prepare-export.sh "$RUNNER_TEMP/export" "$APP" -
           codesign --force --deep --sign - "$APP"
           codesign --force --sign - --entitlements crates/app/resources/release/Ardia.entitlements "$APP"
           codesign --verify --deep --strict "$APP"
@@ -506,7 +506,7 @@ jobs:
           rm -f unsigned/archive.tar
       - name: Give the candidate the published app's contents and entitlements
         run: |-
-          scripts/release/prepare-export.sh "$RUNNER_TEMP/export" "$APP" -
+          bash scripts/release/prepare-export.sh "$RUNNER_TEMP/export" "$APP" -
           codesign --force --deep --sign - "$APP"
           codesign --force --sign - --entitlements crates/app/resources/release/Ardia.entitlements "$APP"
           codesign --verify --deep --strict "$APP"

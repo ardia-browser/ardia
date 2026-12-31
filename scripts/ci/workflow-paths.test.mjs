@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { chooseShards } from "./select-root-tests.mjs";
 import { jobs, readYaml, workflows } from "./workflows.mjs";
@@ -31,6 +31,19 @@ test("all workflow dependencies, local calls and pinned external actions resolve
       }
     }
   }
+});
+
+test("every script a workflow step runs directly is executable", () => {
+  const direct = /^\s*((?:scripts|engine|packaging|tools)\/[\w./-]+)(?=\s|$)/gm;
+  const broken = [];
+  let checked = 0;
+  for (const { name, id, job } of jobs) for (const { run = "" } of job.steps ?? []) for (const [, script] of run.replaceAll("\\\n", " ").matchAll(direct)) {
+    if (script.endsWith(".ps1") || !existsSync(path(script))) continue;
+    checked += 1;
+    if (!(statSync(path(script)).mode & 0o111)) broken.push(`${name}/${id}: ${script}`);
+  }
+  assert.ok(checked > 20, `${checked} scripts checked`);
+  assert.deepEqual(broken, []);
 });
 
 test("every desktop and mobile caller grants the permissions of every called job", () => {

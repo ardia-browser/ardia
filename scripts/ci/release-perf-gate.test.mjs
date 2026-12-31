@@ -59,7 +59,7 @@ test("the candidate gets the published app's contents and entitlements before it
     assert.ok(unpack > 0 && shape === unpack + 1 && gate === shape + 1);
     assert.equal(job.steps[unpack].run, named(mac.jobs.ux, "Unpack and validate the unsigned archive").run);
     assert.deepEqual(job.steps[shape].run.split("\n"), [
-      'scripts/release/prepare-export.sh "$RUNNER_TEMP/export" "$APP" -',
+      'bash scripts/release/prepare-export.sh "$RUNNER_TEMP/export" "$APP" -',
       'codesign --force --deep --sign - "$APP"',
       'codesign --force --sign - --entitlements crates/app/resources/release/Ardia.entitlements "$APP"',
       'codesign --verify --deep --strict "$APP"',

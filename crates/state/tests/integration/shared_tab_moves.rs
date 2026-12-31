@@ -628,6 +628,59 @@ fn move_tabs_behind_keeps_history_after_a_mirror_loads_and_sleeps() {
 }
 
 #[test]
+fn move_tabs_behind_keeps_every_saved_history_when_both_copies_have_a_key() {
+    let mut w = World::new();
+    let from = w.open();
+    let to = w.open();
+    w.set_setting("shareTabsAcrossWindows", true);
+    let owner = w.open_tab(&from, "a.com");
+    w.open_tab(&from, "b.com");
+    let mirror = copy_in(&w.state, &to, &owner);
+    let start = reloaded(&w.state, w.now);
+    let older = TabId::new("older");
+    let shown = [&owner, &mirror];
+    for owner_key in [None, Some(&owner), Some(&older)] {
+        for mirror_key in [None, Some(&mirror), Some(&owner), Some(&older)] {
+            for before in start.windows[&to].tab_ids.iter().map(Some).chain([None]) {
+                let mut state = start.clone();
+                for (tab, key) in shown.into_iter().zip([owner_key, mirror_key]) {
+                    let tabs = Arc::make_mut(&mut state.tabs);
+                    Arc::make_mut(tabs.get_mut(tab).unwrap()).page.wake =
+                        key.map(state::model::restore_id);
+                }
+                let case = format!("{owner_key:?} onto {mirror_key:?} before {before:?}");
+                let mut owed = HashSet::from([state.tabs[&owner].history_key()]);
+                owed.extend(mirror_key.cloned());
+                let mut w = World::from_state(state);
+                w.ids = IdGen::with_launch("move");
+                w.act(Action::ActivateTab {
+                    tab: mirror.clone(),
+                });
+                w.act(Action::MoveTabsBehind {
+                    window: to.clone(),
+                    tabs: vec![owner.clone()],
+                    before: before.cloned(),
+                });
+                check_invariants(&w.state);
+                assert_eq!(w.active(&to), mirror, "{case}");
+                assert_eq!(w.state.tabs.contains_key(&owner), owed.len() == 2, "{case}");
+                for state in [w.state.clone(), reloaded(&w.state, w.now)] {
+                    let kept: HashSet<_> = shown
+                        .into_iter()
+                        .filter_map(|id| state.tabs.get(id))
+                        .map(|tab| tab.history_key())
+                        .collect();
+                    assert_eq!(kept, owed, "{case}");
+                    if let Some(tab) = state.tabs.get(&owner) {
+                        assert!(tab.page.pending_restore().is_some(), "{case}");
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn move_tabs_behind_leaves_the_blank_at_the_old_mirror_position() {
     for (moving_owner, reload) in [(false, false), (true, false), (false, true), (true, true)] {
         let mut w = World::new();

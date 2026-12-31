@@ -580,6 +580,10 @@ impl Tx<'_> {
                             let _ = self.edit_tab(&kept.id, Topics::TABS, false, |e| {
                                 e.page.wake = Some(wake)
                             });
+                        } else if kept.page.pending_restore().is_some()
+                            && kept.page.wake != Some(wake)
+                        {
+                            demoted.insert(t.id.clone());
                         }
                     }
                     _ => {
@@ -598,7 +602,7 @@ impl Tx<'_> {
                 .contains_key(id.as_str())
                 .then(|| self.ids.tab().as_str().to_owned());
             let _ = self.edit_tab(id, Topics::TABS, false, |e| {
-                if key.is_some() && e.live.discarded && !e.page.has_page() {
+                if key.is_some() && !e.page.has_page() {
                     e.page
                         .wake
                         .get_or_insert_with(|| crate::model::restore_id(id));

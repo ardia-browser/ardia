@@ -42,6 +42,8 @@ pub struct ColorRoles {
     pub tab_selected_border: [RgbaColor; 2],
     pub tab_selected_shadow: RgbaColor,
     pub tab_selected_shadow_radius: f32,
+    pub tab_group_fill: RgbaColor,
+    pub tab_group_stroke: RgbaColor,
     pub pinned_resting: RgbaColor,
     pub pinned_resting_stroke: RgbaColor,
     pub pinned_selected_fill: RgbaColor,
@@ -164,6 +166,8 @@ pub const DARK: ColorRoles = ColorRoles {
     tab_selected_border: [white(0.15), white(0.15)],
     tab_selected_shadow: white(0.15),
     tab_selected_shadow_radius: 15.0,
+    tab_group_fill: white(0.1),
+    tab_group_stroke: white(0.1),
     pinned_resting: DARK_BASE.fill,
     pinned_resting_stroke: DARK_BASE.hover,
     pinned_selected_fill: white(0.25),
@@ -256,6 +260,8 @@ pub const LIGHT: ColorRoles = ColorRoles {
     tab_selected_border: [white(0.98), black(0.06)],
     tab_selected_shadow: black(0.12),
     tab_selected_shadow_radius: 12.5,
+    tab_group_fill: black(0.05),
+    tab_group_stroke: black(0.1),
     pinned_resting: LIGHT_BASE.fill,
     pinned_resting_stroke: black(0.2),
     pinned_selected_fill: white(0.7),
@@ -359,8 +365,6 @@ pub struct ChromeTokens {
     pub command_bar_primary_text: RgbaColor,
     pub downloads_button_tint: RgbaColor,
     pub primary_1200: RgbaColor,
-    pub tab_group_neutral_background: RgbaColor,
-    pub tab_group_sidebar_stroke: RgbaColor,
 }
 
 pub const CHROME_DARK: ChromeTokens = ChromeTokens {
@@ -372,8 +376,6 @@ pub const CHROME_DARK: ChromeTokens = ChromeTokens {
     command_bar_primary_text: RgbaColor::WHITE,
     downloads_button_tint: rgba(247, 245, 255, 0.78),
     primary_1200: white(0.09),
-    tab_group_neutral_background: white(0.1),
-    tab_group_sidebar_stroke: white(0.1),
 };
 
 pub const CHROME_LIGHT: ChromeTokens = ChromeTokens {
@@ -385,8 +387,6 @@ pub const CHROME_LIGHT: ChromeTokens = ChromeTokens {
     command_bar_primary_text: hex(0x0F182C),
     downloads_button_tint: black(0.78),
     primary_1200: black(0.09),
-    tab_group_neutral_background: black(0.05),
-    tab_group_sidebar_stroke: black(0.1),
 };
 
 pub const fn chrome(dark: bool) -> &'static ChromeTokens {

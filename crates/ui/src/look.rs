@@ -304,8 +304,8 @@ impl Palette {
             badge_fill: c(roles.badge_fill),
             progress_track: c(roles.progress_track),
             scrim: c(roles.scrim),
-            group_box: c(chrome.tab_group_neutral_background),
-            group_stroke: c(chrome.tab_group_sidebar_stroke),
+            group_box: c(roles.tab_group_fill),
+            group_stroke: c(roles.tab_group_stroke),
             downloads_tint: c(themed(|r| r.icon, chrome.downloads_button_tint)),
             prompt_fill: c(roles.prompt_fill),
             prompt_fill_hover: c(roles.prompt_fill_hover),
@@ -465,6 +465,13 @@ impl Look {
             && theme.roles.go_button != theme::theme_file::base_roles(theme.roles.dark).go_button
         {
             telemetry::counts::count("theme_go_button_tints");
+        }
+        let stock = tokens::roles(theme.roles.dark);
+        if counted
+            && (theme.roles.tab_group_fill != stock.tab_group_fill
+                || theme.roles.tab_group_stroke != stock.tab_group_stroke)
+        {
+            telemetry::counts::count("theme_tab_group_tints");
         }
         Look::with_theme(state, key, theme, counted)
     }

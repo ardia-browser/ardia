@@ -26,6 +26,8 @@ fn color_roles(theme: &Theme) -> Vec<Swatch> {
         ("tab_selected", r.tab_selected),
         ("tab_selected_text", r.tab_selected_text),
         ("tab_selected_shadow", r.tab_selected_shadow),
+        ("tab_group_fill", r.tab_group_fill),
+        ("tab_group_stroke", r.tab_group_stroke),
         ("pinned_resting", r.pinned_resting),
         ("pinned_resting_stroke", r.pinned_resting_stroke),
         ("pinned_selected_fill", r.pinned_selected_fill),
@@ -382,7 +384,7 @@ mod tests {
                     assert!(roles.insert(name));
                 }
             }
-            assert_eq!(roles.len(), 86);
+            assert_eq!(roles.len(), 88);
             assert!(values.len() < roles.len());
         }
     }

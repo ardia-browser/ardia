@@ -188,11 +188,26 @@ import WebKit
     let archive = try #require(
       Data(base64Encoded: "UEsDBBQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAYS5wa3Bhc3NoaVBLAQIUABQAAAAAAAAAIQCsKpPYAgAAAAIAAAAIAAAAAAAAAAAAAACAAQAAAABhLnBrcGFzc1BLBQYAAAAAAQABADYAAAAoAAAAAAA="))
     #expect(WalletPass.isArchive(archive))
-    #expect(!WalletPass.isArchive(archive.dropLast(22)))
-    #expect(!WalletPass.isArchive(archive.prefix(40)))
+    for cut in 1...archive.count {
+      #expect(!WalletPass.isArchive(archive.dropLast(cut)), "cut by \(cut)")
+    }
+    #expect(WalletPass.isArchive((Data([1, 2, 3]) + archive).dropFirst(3)))
     #expect(!WalletPass.isArchive(archive.suffix(22)))
+    let footer = archive.count - 22
+    func changed(_ offset: Int, to value: UInt8) -> Data {
+      var copy = archive
+      copy[footer + offset] = value
+      return copy
+    }
+    #expect(!WalletPass.isArchive(changed(10, to: 0)))
+    #expect(!WalletPass.isArchive(changed(12, to: 0xFF)))
+    #expect(!WalletPass.isArchive(changed(15, to: 0xFF)))
+    #expect(!WalletPass.isArchive(changed(16, to: 0)))
+    #expect(!WalletPass.isArchive(changed(19, to: 0xFF)))
+    let commented = changed(20, to: 2)
+    #expect(!WalletPass.isArchive(commented + Data([0x68])))
+    #expect(WalletPass.isArchive(commented + Data([0x68, 0x69])))
     #expect(!WalletPass.isArchive(Data("<!doctype html><title>Sign in</title>".utf8)))
-    #expect(!WalletPass.isArchive(Data()))
   }
 
   @Test func `only complete regular files up to 32 MiB are read`() throws {

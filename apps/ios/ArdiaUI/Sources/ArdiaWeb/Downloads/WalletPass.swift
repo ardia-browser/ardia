@@ -23,8 +23,15 @@ nonisolated enum WalletPass {
   }
 
   static func isArchive(_ data: Data) -> Bool {
-    guard let end = data.range(of: Data([0x50, 0x4B, 0x05, 0x06]), options: .backwards) else { return false }
-    return data[..<end.lowerBound].range(of: Data([0x50, 0x4B, 0x01, 0x02]), options: .backwards) != nil
+    guard let end = data.range(of: Data([0x50, 0x4B, 0x05, 0x06]), options: .backwards)?.lowerBound, data.endIndex - end >= 22 else { return false }
+    func number(at offset: Int, bytes: Int) -> Int {
+      data[(end + offset)..<(end + offset + bytes)].reversed().reduce(0) { $0 << 8 | Int($1) }
+    }
+    let directory = data.startIndex + number(at: 16, bytes: 4)
+    return number(at: 10, bytes: 2) > 0
+      && data.endIndex - end >= 22 + number(at: 20, bytes: 2)
+      && directory + number(at: 12, bytes: 4) <= end
+      && data[directory..<end].starts(with: [0x50, 0x4B, 0x01, 0x02])
   }
 
   #if os(iOS)

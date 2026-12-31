@@ -85,12 +85,8 @@ pub(super) fn show_on_taskbar(icon: Option<&PreparedIcon>) {
         return;
     }
     let worker = Arc::clone(&sync);
-    let carried = crate::counted::carried();
-    let started = std::thread::Builder::new()
-        .name("ardia-shortcut-icon".into())
-        .spawn(move || {
-            let _counting = carried.enter();
-            ::platform::scheduling::ThreadRole::Utility.apply();
+    let started =
+        crate::counted::utility_under("ardia-shortcut-icon", crate::counted::token(), move || {
             let _com = ComGuard(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok());
             loop {
                 let target = {

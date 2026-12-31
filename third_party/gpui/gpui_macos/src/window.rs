@@ -3988,7 +3988,7 @@ impl PlatformWindow for MacWindow {
     }
 
     fn supports_layer_motion(&self) -> bool {
-        true
+        sliding_layer::plays_in_real_time()
     }
 
     fn moves_layer(&self, key: u64, motion: Option<&gpui::LayerMotion>) -> bool {

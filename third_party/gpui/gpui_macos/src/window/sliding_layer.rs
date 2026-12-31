@@ -1,5 +1,5 @@
 use super::liquid_glass::with_disabled_actions;
-use gpui::LayerMotion;
+use gpui::{LayerMotion, STEPPED_ANIMATION_CLOCK};
 use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
 use objc2_app_kit::NSView;
 use objc2_foundation::{NSArray, ns_string};
@@ -10,6 +10,10 @@ use std::time::Instant;
 
 #[cfg(test)]
 mod tests;
+
+pub(super) fn plays_in_real_time() -> bool {
+    STEPPED_ANIMATION_CLOCK.get().is_none()
+}
 
 pub(super) fn drive(container: &NSView, motion: &LayerMotion) {
     let layer: Option<Retained<CALayer>> = unsafe { msg_send![container, layer] };
@@ -22,9 +26,12 @@ pub(super) fn drive(container: &NSView, motion: &LayerMotion) {
     };
     with_disabled_actions(|| {
         layer.removeAnimationForKey(path);
-        let rest = number(motion.rest());
+        let stepped = STEPPED_ANIMATION_CLOCK.get();
+        let held = stepped.map_or(motion.rest(), |(base, ahead)| motion.offset(base + ahead));
+        let rest = number(held);
         let _: () = unsafe { msg_send![&*layer, setValue: &*rest, forKeyPath: path] };
-        let Some(settle) = motion.animation(Instant::now()) else {
+        let playing = motion.animation(Instant::now());
+        let Some(settle) = playing.filter(|_| stepped.is_none()) else {
             return;
         };
         let values: Vec<_> = settle.keyframes.iter().map(|at| number(*at)).collect();

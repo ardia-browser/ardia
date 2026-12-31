@@ -59,3 +59,27 @@ fn a_settle_that_already_ended_only_holds_its_target() {
     assert!(layer.animationKeys().is_none_or(|keys| keys.is_empty()));
     assert_eq!(held(&layer), 40.);
 }
+
+#[test]
+fn a_stepped_clock_holds_the_layer_where_that_clock_is() {
+    let (view, layer) = container();
+    let started = Instant::now();
+    let mut slide = SlidingLayer {
+        key: 1,
+        motion: LayerMotion::Idle(300.),
+    };
+    slide.settle(px(0.), SETTLE, started, |elapsed| {
+        px(300. - 150. * elapsed.as_secs_f32())
+    });
+    drive(&view, &slide.motion);
+    assert!(layer.animationKeys().is_some_and(|keys| !keys.is_empty()));
+    assert!(plays_in_real_time());
+
+    STEPPED_ANIMATION_CLOCK.set(Some((started, Duration::from_millis(800))));
+    let real_time = plays_in_real_time();
+    drive(&view, &slide.motion);
+    STEPPED_ANIMATION_CLOCK.set(None);
+    assert!(!real_time, "new slides are drawn inline");
+    assert!(layer.animationKeys().is_none_or(|keys| keys.is_empty()));
+    assert!((held(&layer) - 180.).abs() < 0.5, "at {}", held(&layer));
+}

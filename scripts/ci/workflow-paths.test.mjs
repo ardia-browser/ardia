@@ -104,7 +104,9 @@ test("CI splits the root and Linux Rust tests over runners without leaving any o
   assert.deepEqual(verify.needs, ["gate", "rust-build", "rust-tests"]);
   for (const job of [root, shards]) assert.equal(job.strategy["fail-fast"], false);
   for (const job of [checks, root, build, shards, verify, lint]) {
-    for (const { "continue-on-error": ignored } of [job, ...job.steps]) assert.equal(ignored, undefined);
+    for (const { uses, "continue-on-error": ignored } of [job, ...job.steps]) {
+      assert.equal(ignored, uses?.startsWith("useblacksmith/stickydisk@") ? true : undefined);
+    }
   }
 
   const linting = step(lint, "cargo clippy");

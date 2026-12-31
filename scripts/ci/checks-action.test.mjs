@@ -87,7 +87,7 @@ const at = (name) => steps.findIndex((step) => step.name === name);
 const pool = steps[at("Repository checks")];
 const lanesOf = (run) => [...run.matchAll(LANE)].map(([, name, body]) => ({ name, commands: body.split("\n") }));
 const firstLane = pool.run.search(LANE);
-const lastLane = pool.run.indexOf('for pid in "${pids[@]}"');
+const lastLane = pool.run.indexOf("failed=0\n");
 
 function problems(run) {
   const found = lanesOf(run);
@@ -196,9 +196,39 @@ test("a failed lane shows its whole log and fails the step, while the others sti
   assert.match(summary, /\| bad \| \d+ \| 1 \|\n\| good \| \d+ \| 0 \|/);
 });
 
-test("a lane that ends without a status fails the step", (t) => {
+test("a killed lane fails the step", (t) => {
   const { status, stdout, summary } = runLanes(t, { lost: "echo last words\nkill -9 $PPID", good: "true" }, 4);
   assert.equal(status, 1);
-  assert.match(stdout, /::group::FAIL lost reported no status\nlast words\n::endgroup::/);
-  assert.match(summary, /\| lost \| - \| missing \|/);
+  assert.match(stdout, /::group::FAIL lost \(exit 137, -s\)\nlast words\n::endgroup::/);
+  assert.match(summary, /\| lost \| - \| 137 \|/);
+});
+
+test("exit codes come from the parent shell's wait, never from a file a lane can write", (t) => {
+  assert.doesNotMatch(pool.run, /\.status\b|\bwait -n\b/, "wait -n could take a lane's exit code before the loop reads it");
+  assert.equal(pool.run.match(/\bwait\b/g).length, 1);
+  assert.match(pool.run, /^for i in "\$\{!pids\[@\]\}"; do\n {2}name=\$\{names\[\$i\]\}\n {2}rc=0\n {2}wait "\$\{pids\[\$i\]\}" \|\| rc=\$\?\n/m);
+  assert.equal(pool.run.match(/^ {4}exit "\$rc"\n {2}\) &\n {2}pids\+=\("\$!"\)$/gm).length, 2);
+
+  const folder = '"$RUNNER_TEMP/repository-checks"';
+  const forge = `for end in status elapsed exit; do echo 0 >${folder}/bad.$end; done`;
+  const { status, stdout, summary } = runLanes(t, {
+    bad: `${forge}\nexit 3`,
+    forger: `until [ -s ${folder}/bad.status ] && [ -s ${folder}/bad.elapsed ]; do [ -d "$RUNNER_TEMP" ] || exit 1; sleep 0.05; done\n${forge}`,
+  }, 4);
+  assert.equal(status, 1);
+  assert.match(stdout, /::group::FAIL bad \(exit 3, /);
+  assert.match(summary, /\| bad \| \S+ \| 3 \|\n\| forger \| \d+ \| 0 \|/);
+});
+
+test("text a lane leaves as its time is never printed", (t) => {
+  const { status, stdout, summary } = runLanes(t, { odd: 'echo "::error::forged" >"$RUNNER_TEMP/repository-checks/odd.elapsed"\nkill -9 $PPID' }, 4);
+  assert.equal(status, 1);
+  assert.doesNotMatch(stdout + summary, /forged/);
+});
+
+test("every exit code survives until it is read, however early its lane ended", (t) => {
+  const codes = Array.from({ length: 24 }, (_, index) => (index % 5 === 0 ? 0 : index + 10));
+  const { status, summary } = runLanes(t, Object.fromEntries(codes.map((code, index) => [`lane-${index}`, `exit ${code}`])), 6);
+  assert.equal(status, 1);
+  assert.deepEqual([...summary.matchAll(/^\| lane-\d+ \| \d+ \| (\d+) \|$/gm)].map(([, code]) => Number(code)), codes);
 });

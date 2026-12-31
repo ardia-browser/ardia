@@ -50,34 +50,37 @@ runs:
         logs="$RUNNER_TEMP/repository-checks"
         mkdir -p "$logs"
         limit=$(nproc 2>/dev/null || echo 4)
+        deadline=$((SECONDS + 600))
         names=()
         pids=()
         launch() {
           local name=$1
           shift
-          while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do
-            wait -n 2>/dev/null || true
+          until [ "$(jobs -rp | wc -l)" -lt "$limit" ] || (( SECONDS > deadline )); do
+            sleep 0.1
           done
           names+=("$name")
           (
             started=$(date +%s)
             rc=0
             "$@" >"$logs/$name.log" 2>&1 || rc=$?
-            printf '%s %s %s\n' "$rc" "$name" "$(( $(date +%s) - started ))" >"$logs/$name.status"
+            echo "$(( $(date +%s) - started ))" >"$logs/$name.elapsed"
+            exit "$rc"
           ) &
           pids+=("$!")
         }
         launch_cc() {
           local name=$1 src=$2 bin=$3
-          while [ "$(jobs -rp | wc -l)" -ge "$limit" ]; do
-            wait -n 2>/dev/null || true
+          until [ "$(jobs -rp | wc -l)" -lt "$limit" ] || (( SECONDS > deadline )); do
+            sleep 0.1
           done
           names+=("$name")
           (
             started=$(date +%s)
             rc=0
             { c++ -std=c++20 -Wall -Wextra -Werror -I engine/windows/src "$src" -o "$bin" && "$bin"; } >"$logs/$name.log" 2>&1 || rc=$?
-            printf '%s %s %s\n' "$rc" "$name" "$(( $(date +%s) - started ))" >"$logs/$name.status"
+            echo "$(( $(date +%s) - started ))" >"$logs/$name.elapsed"
+            exit "$rc"
           ) &
           pids+=("$!")
         }
@@ -164,27 +167,20 @@ runs:
         c++ -std=c++20 -Wall -Werror engine/tests/prerender-posts.test.cc -o "$RUNNER_TEMP/prerender-posts"
         "$RUNNER_TEMP/prerender-posts"
         '
-        for pid in "${pids[@]}"; do
-          wait "$pid" || true
-        done
         failed=0
         printf '| Check | Seconds | Exit |\n| --- | --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
-        for name in "${names[@]}"; do
-          if [ ! -f "$logs/$name.status" ]; then
-            echo "::group::FAIL $name reported no status"
-            cat "$logs/$name.log" || true
-            echo "::endgroup::"
-            echo "| $name | - | missing |" >> "$GITHUB_STEP_SUMMARY"
-            failed=1
-            continue
-          fi
-          read -r rc _ elapsed <"$logs/$name.status"
+        for i in "${!pids[@]}"; do
+          name=${names[$i]}
+          rc=0
+          wait "${pids[$i]}" || rc=$?
+          elapsed=$(cat "$logs/$name.elapsed" 2>/dev/null || true)
+          [[ $elapsed =~ ^[0-9]+$ ]] || elapsed=-
           echo "| $name | $elapsed | $rc |" >> "$GITHUB_STEP_SUMMARY"
           if [ "$rc" -eq 0 ]; then
             echo "ok    ${elapsed}s  $name"
           else
             echo "::group::FAIL $name (exit $rc, ${elapsed}s)"
-            cat "$logs/$name.log"
+            cat "$logs/$name.log" || true
             echo "::endgroup::"
             failed=1
           fi

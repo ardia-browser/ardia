@@ -82,9 +82,9 @@ export function redactedText(text: string): string {
 
 const CARD_PROBES = new Map([
   ["b84750a361476279", "snapshot.boxless"],
-  ["1b945d21d0e6cf7a", "snapshot.boxless"],
+  ["55ea130b05f3043f", "snapshot.boxless"],
   ["ed301867f840af09", "prepareAction"],
-  ["8edaad24a4de8141", "prepareAction"],
+  ["5d552cbde80f9f1d", "prepareAction"],
 ]);
 
 export function replayCardProbe(message: Message): Message {

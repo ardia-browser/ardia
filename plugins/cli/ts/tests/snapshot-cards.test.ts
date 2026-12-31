@@ -29,6 +29,26 @@ test("a boxless card reaches content through shadow roots and assigned slots", (
   expect(probe()({ ...card, shadowRoot: { childNodes: [] } })).toBeNull();
 });
 
+test("the traversal limit preserves a checked child but never an unchecked wrapper", () => {
+  const content = probe();
+  const heading = { ...wrapper([]), getBoundingClientRect: () => box };
+  const filler = Array.from({ length: 400 }, () => wrapper([]));
+  const card = (children: unknown[]) => wrapper([{ ...wrapper(children), getBoundingClientRect: () => box }]);
+  for (const withText of [false, true]) {
+    expect(content(card([heading, ...filler]), withText)).toBe(heading);
+    expect(content(card([...filler, heading]), withText)).toBeNull();
+  }
+});
+
+test("a label stands in for a link only without an associated control", () => {
+  const content = probe();
+  const label = { ...wrapper([]), tagName: "LABEL", control: null, getBoundingClientRect: () => box };
+  for (const withText of [false, true]) {
+    expect(content(wrapper([label]), withText)).toBe(label);
+    expect(content(wrapper([{ ...label, control: {} }]), withText)).toBeNull();
+  }
+});
+
 test("a card with only display:contents descendants needs rendered, nonblank text", () => {
   const styles = ["contents", "block"].flatMap((display) =>
     ["visible", "hidden"].flatMap((visibility) => ["1", "0"].map((opacity) => ({ display, visibility, opacity }))),

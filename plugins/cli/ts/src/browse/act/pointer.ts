@@ -260,6 +260,17 @@ export async function settledBox(page: Page, element: Element, first: Box | null
   return box;
 }
 
+const CLIP_BOX = `(p) => {
+      const c = p.getBoundingClientRect();
+      const sx = p.offsetWidth > 0 ? c.width / p.offsetWidth : 1;
+      const sy = p.offsetHeight > 0 ? c.height / p.offsetHeight : 1;
+      const left = c.left + (p.clientLeft || 0) * sx;
+      const top = c.top + (p.clientTop || 0) * sy;
+      const width = (p.clientWidth > 0 ? p.clientWidth : p.offsetWidth || c.width / sx) * sx;
+      const height = (p.clientHeight > 0 ? p.clientHeight : p.offsetHeight || c.height / sy) * sy;
+      return { left, top, right: left + width, bottom: top + height, width, height, sx, sy };
+    }`;
+
 export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
   if (!el.isConnected) return { connected: false };
   const facts = {
@@ -291,12 +302,13 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
     let hidden = rect.top < 0 || rect.left < 0 || rect.bottom > innerHeight || rect.right > innerWidth;
+    const clipBox = ${CLIP_BOX};
     const parent = (node) => node.assignedSlot || node.parentElement || node.parentNode?.host;
     for (let p = parent(el); p && !hidden; p = parent(p)) {
       const style = getComputedStyle(p);
       if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-      const c = p.getBoundingClientRect();
-      hidden = cx < c.left || cx > c.right || cy < c.top || cy > c.bottom;
+      const c = facts.textBox ? clipBox(p) : p.getBoundingClientRect();
+      hidden = cx < c.left || cx >= c.right || cy < c.top || cy >= c.bottom;
     }
     if (hidden) {
       if (facts.textBox) {
@@ -305,13 +317,13 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
           if (p === document.scrollingElement) break;
           const style = getComputedStyle(p);
           if (style.overflowX === "visible" && style.overflowY === "visible") continue;
-          const bounds = p.getBoundingClientRect();
+          const bounds = clipBox(p);
           const x = current.left + current.width / 2;
           const y = current.top + current.height / 2;
           const left = x < bounds.left || x >= bounds.right ? x - bounds.left - bounds.width / 2 : 0;
           const top = y < bounds.top || y >= bounds.bottom ? y - bounds.top - bounds.height / 2 : 0;
           if (!left && !top) continue;
-          p.scrollBy({ left, top, behavior: "instant" });
+          p.scrollBy({ left: left / bounds.sx, top: top / bounds.sy, behavior: "instant" });
           current = largest();
           if (!current) return facts;
         }
@@ -429,16 +441,7 @@ export const PREPARE_POSITIONED_ACTION = `(el, fx, fy, scroll, watch, offset = n
   if (!rect) return facts;
   if (scroll) {
     const rectBefore = rect;
-    const clipBox = (p) => {
-      const c = p.getBoundingClientRect();
-      const sx = p.offsetWidth > 0 ? c.width / p.offsetWidth : 1;
-      const sy = p.offsetHeight > 0 ? c.height / p.offsetHeight : 1;
-      const left = c.left + (p.clientLeft || 0) * sx;
-      const top = c.top + (p.clientTop || 0) * sy;
-      const width = (p.clientWidth > 0 ? p.clientWidth : p.offsetWidth || c.width / sx) * sx;
-      const height = (p.clientHeight > 0 ? p.clientHeight : p.offsetHeight || c.height / sy) * sy;
-      return { left, top, right: left + width, bottom: top + height, width, height, sx, sy };
-    };
+    const clipBox = ${CLIP_BOX};
     const parentOf = (node) => node.assignedSlot || node.parentElement || (node.parentNode && node.parentNode.host) || null;
     const cx = offset ? rect.left + offset[0] : rect.left + rect.width / 2;
     const cy = offset ? rect.top + offset[1] : rect.top + rect.height / 2;

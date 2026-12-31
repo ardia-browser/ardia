@@ -2549,9 +2549,12 @@
     {
       "id": "rust-sync-adapter:sync/src/adapters/history.rs#HistoryAdapter",
       "source": "sync",
-      "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter: http and https entries only (is_web_url), recorded and never opened on receipt; file: entries are neither published nor applied",
+      "guard": "Only HTTP and HTTPS entries are recorded and none are opened on receipt. An optional earlierVisit must be an integer no later than the oldest of 50 timestamps. It can only link two addresses of the same page from the same sender and never adds a visit to history or the engine.",
       "checks": [
-        "crates/sync/src/adapters/history.rs#impl Adapter for HistoryAdapter"
+        "crates/sync/src/adapters/history.rs#impl Adapter for HistoryAdapter",
+        "crates/sync/src/adapters/history.rs#fn history_value",
+        "crates/sync/src/adapters/history.rs#fn leave_out_moved",
+        "crates/sync/src/adapters/history/same_page_tests.rs#fn only_a_move_keeps_closed_tabs_across_the_visit_limit"
       ]
     },
     {

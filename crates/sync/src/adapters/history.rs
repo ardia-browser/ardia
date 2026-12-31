@@ -35,11 +35,27 @@ pub struct HistoryValue {
     pub t: String,
     pub n: f64,
     pub vt: Vec<i64>,
+    pub earlier_visit: Option<i64>,
 }
 
 impl HistoryValue {
     pub fn to_value(&self) -> Value {
         json!({ "t": self.t, "n": state::json::js_number(self.n), "vt": self.vt })
+    }
+
+    fn sync_value(&self, now: i64) -> Value {
+        let mut value = self.to_value();
+        if let Some(at) = self.earlier_visit
+            && at >= history_since_ms(now)
+        {
+            value["earlierVisit"] = json!(at);
+        }
+        value
+    }
+
+    fn move_visits(mut self) -> Vec<i64> {
+        self.vt.extend(self.earlier_visit);
+        self.vt
     }
 
     fn last_visit(&self) -> i64 {
@@ -57,7 +73,16 @@ pub fn history_value(value: Option<&Value>) -> Option<HistoryValue> {
         .iter()
         .map(|t| t.as_f64().map(|t| t as i64))
         .collect::<Option<Vec<i64>>>()?;
-    Some(HistoryValue { t, n, vt })
+    let earlier_visit = v
+        .get("earlierVisit")
+        .and_then(Value::as_i64)
+        .filter(|at| vt.len() == RECORD_VISIT_TIMES && vt.iter().all(|time| time >= at));
+    Some(HistoryValue {
+        t,
+        n,
+        vt,
+        earlier_visit,
+    })
 }
 
 pub fn expired(key: &str, value: &Value, now: i64) -> bool {
@@ -76,6 +101,9 @@ pub fn local_value(entry: &HistoryEntry) -> HistoryValue {
     HistoryValue {
         t: entry.title.clone(),
         n: f64::from(entry.visits),
+        earlier_visit: entry
+            .earlier_visit
+            .filter(|_| vt.len() == RECORD_VISIT_TIMES),
         vt,
     }
 }
@@ -161,7 +189,7 @@ pub fn extract_values(
     base: &dyn Fn(&str) -> Option<Value>,
 ) -> (IndexMap<String, Value>, HashSet<String>, Option<i64>) {
     let (values, older) = extract_entries(history, now, |key, entry| {
-        visit_of(entry, history_value(base(key).as_ref())).to_value()
+        visit_of(entry, history_value(base(key).as_ref())).sync_value(now)
     });
     (values, older, floor_of(history))
 }
@@ -378,7 +406,7 @@ fn leave_out_moved(
         if let Some(addresses) = live.get_mut(&page_key(record_id(HISTORY, key)))
             && let Some(value) = history_value(Some(value))
         {
-            addresses.push((sender(key), value.vt));
+            addresses.push((sender(key), value.move_visits()));
         }
     }
     let kept: Vec<String> = forget
@@ -388,8 +416,9 @@ fn leave_out_moved(
             let Some(before) = history_value(records.base(&key).as_ref()) else {
                 return true;
             };
+            let previous = before.move_visits();
             !live[&page_key(url)].iter().any(|(from, visits)| {
-                *from == sender(&key) && before.vt.iter().any(|at| near(visits, *at))
+                *from == sender(&key) && previous.iter().any(|at| near(visits, *at))
             })
         })
         .cloned()

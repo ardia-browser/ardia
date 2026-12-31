@@ -134,7 +134,8 @@ The history lists `docs`, `docs/` and `docs#part` as one entry, but each address
   the next sync only asks for pages that are still in history (#18739). For the same reason, Recently Closed and typed redirects are cleaned after the
   calls even if one failed.
 - A moved address leaves Recently Closed and typed redirects alone. A deleted one is forgotten in both (#18703). It was a move if the live address came from the
-  same device and still has a visit of the old one.
+  same device and still has a visit of the old one. When the newest 50 visits fill the record, an optional `earlierVisit`
+  can still match the two addresses (#19747). It stays within the sync window and never adds a visit to the browser.
 - Of two live addresses, the one with the older last visit is listed. Versions before this rule do the same, so an old and a new
   version agree.
 

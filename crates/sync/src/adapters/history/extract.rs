@@ -47,9 +47,9 @@ fn entry_value(
 ) -> Value {
     let local = local_value(entry);
     let Some(base) = cx.base_json(key) else {
-        return local.to_value();
+        return local.sync_value(cx.now);
     };
-    let value = local.to_value();
+    let value = local.sync_value(cx.now);
     if canonical(&value) == base {
         if outside(local.last_visit()) && cx.state().base.contains_key(key) {
             ignored.insert(key.to_owned());
@@ -61,7 +61,7 @@ fn entry_value(
     {
         ignored.insert(key.to_owned());
     }
-    merged_visit(local, known).to_value()
+    merged_visit(local, known).sync_value(cx.now)
 }
 
 fn listed_elsewhere<'a>(

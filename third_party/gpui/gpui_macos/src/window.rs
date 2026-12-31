@@ -3411,9 +3411,10 @@ impl PlatformWindow for MacWindow {
                             window.styleMask().contains(NSWindowStyleMask::FullScreen),
                         )
                     {
-                        window.orderOut(None);
+                        keyboard_holder::raise_from_another_space(window);
+                    } else {
+                        keyboard_holder::show_in_front_with_keyboard(window);
                     }
-                    keyboard_holder::show_in_front_with_keyboard(window);
                 }
             })
             .detach();
@@ -6246,6 +6247,7 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
         backdrop.set_key(looks_key);
     }
     sync_effect_backings(&mut lock, looks_key);
+    let in_passing = keyboard_holder::only_holds_the_keyboard_in_passing(lock.native_window());
     drop(lock);
     crate::fast::composition::window_activation_changed(&window_state, is_active);
 
@@ -6268,6 +6270,10 @@ extern "C" fn window_did_change_key_status(this: &AnyObject, selector: Sel, _: *
         } else {
             lock.activated_least_once = true;
         }
+    }
+
+    if in_passing {
+        return;
     }
 
     executor
@@ -7793,6 +7799,13 @@ mod tests {
         assert!(!paces_with_metal_frames(true, true));
         assert!(!paces_with_metal_frames(false, false));
         assert!(!paces_with_metal_frames(false, true));
+    }
+
+    #[test]
+    fn raising_a_window_from_another_space_tells_no_other_window_it_has_the_keyboard() {
+        assert!(keyboard_holder::passes_by(Some(1), 2));
+        assert!(!keyboard_holder::passes_by(Some(1), 1));
+        assert!(!keyboard_holder::passes_by(None, 2));
     }
 
     #[test]

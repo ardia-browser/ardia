@@ -140,6 +140,7 @@ pub mod media_artwork;
 pub mod menu_bridge;
 pub mod menu_marks;
 pub use platform::menu_swatch;
+pub mod hdr;
 pub mod menu_test;
 pub mod menu_tracking;
 pub mod middle_click_autoscroll;

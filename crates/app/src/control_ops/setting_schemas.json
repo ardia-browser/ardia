@@ -1334,6 +1334,15 @@
   "synced": true
  },
  {
+  "key": "hdrContent",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "pageScrollBars",
   "schema": {
    "type": "string",

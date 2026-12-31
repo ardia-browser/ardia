@@ -977,6 +977,9 @@ pub const ROWS: &[Row] = &[
     row("appearance.adaptiveDarkMode", Appearance, "Look", "Adaptive Dark Mode", Toggle("adaptiveDarkMode"))
         .explains("Darkens light sites when Ardia is dark. Sites with their own color preferences stay unchanged.")
         .keys("adaptive dark mode dark websites dark pages force dark dark reader night mode invert darken web content safari color scheme"),
+    row("appearance.hdrContent", Appearance, "Look", "HDR content", Toggle("hdrContent"))
+        .explains("Display images and videos in HDR. Takes effect after you quit and reopen Ardia.")
+        .keys("hdr high dynamic range edr bright video media images display color profile sdr accessibility oled xdr"),
     row("appearance.interfaceStyle", Appearance, "Look", "Interface style", CardChoice("interfaceStyle", STYLES))
         .says("Glass uses Liquid Glass. Classic is flat, like Dia.")
         .keys("liquid glass glass classic flat translucent transparency glow frosted")
@@ -1762,6 +1765,37 @@ mod tests {
         search_in(row.title, settings, system)
             .iter()
             .any(|hit| hit.id == row.id)
+    }
+
+    #[test]
+    fn hdr_content_sits_under_look_and_is_searchable() {
+        let r = row("appearance.hdrContent");
+        assert_eq!(
+            (r.pane, r.section, r.title),
+            (Pane::Appearance, "Look", "HDR content")
+        );
+        assert_eq!(
+            (r.control, r.explained),
+            (Control::Toggle("hdrContent"), true)
+        );
+        assert!(
+            r.description
+                .ends_with("Takes effect after you quit and reopen Ardia.")
+        );
+        let settings = Settings::default();
+        for system in [mac_system(), linux_system(), windows_system()] {
+            assert!(r.available_in(&system));
+            assert!(r.shown_in(&settings, &system));
+            for query in ["hdr", "high dynamic range", "edr", "sdr", "oled"] {
+                assert!(
+                    search_in(query, &settings, &system)
+                        .iter()
+                        .any(|hit| hit.id == r.id),
+                    "expected {query:?} to find {}",
+                    r.id
+                );
+            }
+        }
     }
 
     #[test]

@@ -820,6 +820,7 @@
   "appearance": "auto",
   "adaptiveDarkMode": false,
   "adaptiveDarkModeSites": {},
+  "hdrContent": true,
   "autoGroupMeetingTabs": true,
   "autoHideTabs": false,
   "autoPictureInPicture": true,

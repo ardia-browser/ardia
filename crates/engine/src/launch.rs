@@ -25,6 +25,10 @@ UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
 pub const UNFOCUSED_FULL_SCREEN_REFUSAL: &str = "SuppressFullscreenFromUnfocusedView";
 pub const NATIVE_SHARE_PICKER: &str = "UseSCContentSharingPicker";
 pub const MIDDLE_CLICK_AUTOSCROLL: &str = "HeliumMiddleClickAutoscroll";
+#[cfg(target_os = "macos")]
+pub const DISABLE_HDR_COLOR_PROFILE: &str = "display-p3-d65";
+#[cfg(not(target_os = "macos"))]
+pub const DISABLE_HDR_COLOR_PROFILE: &str = "srgb";
 pub const PWA_NAVIGATION_CAPTURING: &str = "PwaNavigationCapturing";
 pub const ENERGY_SAVER_KEEPS_FULL_FRAME_RATE: &str = "--energy-saver-fps-limit=9001";
 pub const PROFILE_DISK_CACHE_BYTES: u32 = 512 * 1024 * 1024;
@@ -51,6 +55,7 @@ pub struct LaunchOptions {
     pub tab_freezing: bool,
     pub native_share_picker: bool,
     pub middle_click_autoscroll: bool,
+    pub disable_hdr: bool,
     pub extra_switches: Vec<String>,
     pub passthrough: Vec<String>,
 }
@@ -104,6 +109,7 @@ impl LaunchOptions {
             tab_freezing: true,
             native_share_picker: false,
             middle_click_autoscroll: false,
+            disable_hdr: false,
             extra_switches: Vec::new(),
             passthrough: Vec::new(),
         }
@@ -174,6 +180,9 @@ impl LaunchOptions {
         }
         if !self.allows_page_full_screen_without_key_window() {
             args = keep_feature_enabled(args, UNFOCUSED_FULL_SCREEN_REFUSAL);
+        }
+        if self.disable_hdr && !has_force_color_profile(&args) {
+            args.push(format!("--force-color-profile={DISABLE_HDR_COLOR_PROFILE}"));
         }
         args = drop_malformed_enables(args);
         js_flags::merge(&mut args);
@@ -257,6 +266,19 @@ pub fn is_auto_accept_switch(arg: &str) -> bool {
 }
 
 pub const RESERVED_SWITCHES: &[&str] = &["user-data-dir"];
+
+fn has_force_color_profile(args: &[String]) -> bool {
+    args.iter().any(|arg| {
+        let trimmed = arg.trim_matches(chromium_whitespace);
+        let stripped = trimmed
+            .strip_prefix("--")
+            .or_else(|| trimmed.strip_prefix('-'));
+        stripped.is_some_and(|rest| {
+            let name = rest.split_once('=').map_or(rest, |(name, _)| name);
+            name.eq_ignore_ascii_case("force-color-profile")
+        })
+    })
+}
 
 pub fn is_reserved_switch(arg: &str) -> bool {
     let arg = arg.trim_matches(chromium_whitespace);
@@ -1102,6 +1124,7 @@ mod tests {
     }
 
     mod freezing;
+    mod hdr;
     mod middle_click_autoscroll;
     mod renderer;
     mod rust_parsers;

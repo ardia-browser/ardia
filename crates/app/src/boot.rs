@@ -500,7 +500,7 @@ fn run_standalone(
     platform::install_background_guard(&config)?;
     if !engine.is_started() {
         crate::content_blocker::migrate_legacy_storage(&config.chromium_data_dir());
-        engine.run_with_args(&config.launch_options().to_args())?;
+        engine.run_with_args(&crate::hdr::launch_options(&config).to_args())?;
     }
     if let Some(adoption) = adoption
         && let Err(refusal) = take_adoption(adoption, &config)

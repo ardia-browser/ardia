@@ -22,11 +22,13 @@ function problems({ release, ...platforms }) {
   const [checkout, source, moved] = [at(isCheckout), at(({ id }) => id === "source"), at(({ run }) => run?.startsWith("git checkout --force --detach"))];
   check(checkout === 0 && source > checkout && moved === source + 1, "generalized-tests picks the commit, then checks it out");
   check(picks.steps[moved]?.run === 'git checkout --force --detach "$SOURCE_SHA"' && picks.steps[moved]?.env.SOURCE_SHA === "${{ steps.source.outputs.source_sha }}", "generalized-tests checks out the picked commit");
+  check(picks.steps.find(({ id }) => id === "plan")?.env.SOURCE_SHA === "${{ steps.source.outputs.source_sha }}", "generalized-tests looks up the picked commit's CI");
   picks.steps.forEach((step, index) => {
     const repository = step.uses?.startsWith("./") || /\bscripts\//.test(step.run ?? "");
     check(!repository || index === source || index > moved, `generalized-tests runs ${step.name ?? step.uses} on the picked commit`);
     check(!isCheckout(step) || index === checkout, "generalized-tests checks out once");
   });
+  for (const { name, run } of jobs.publish.steps) check(!/\bgit (?:checkout|switch|reset|restore|pull|merge|rebase)\b/.test(run ?? ""), `publish stays on the picked commit in ${name}`);
   for (const [id, job] of Object.entries(jobs)) {
     const refs = job.uses ? [job.with?.ref] : job.steps.filter(isCheckout).map((step) => step.with?.ref);
     for (const ref of refs) check(ref === PICKED, `release/${id} builds the picked commit`);
@@ -60,6 +62,14 @@ test("the release commit check catches each way back to the dispatched commit", 
     assert.deepEqual(broken(({ release }) => (release.jobs[id].needs = ["macos"])), [`release/${id} can read the picked commit`]);
   }
   assert.deepEqual(broken(({ release }) => (release.jobs.publish.env.TAG_SHA = "${{ github.sha }}")), ["release never reads the dispatched commit"]);
+  const plan = (release) => release.jobs["generalized-tests"].steps.find(({ id }) => id === "plan");
+  for (const other of ["${{ github.workflow_sha }}", "${{ inputs.commit }}", undefined])
+    assert.deepEqual(broken(({ release }) => (plan(release).env.SOURCE_SHA = other)), ["generalized-tests looks up the picked commit's CI"]);
+  const site = "Update Nix pins and site downloads";
+  assert.deepEqual(
+    broken(({ release }) => (release.jobs.publish.steps.find(({ name }) => name === site).run = 'git fetch origin main\ngit checkout --force --detach FETCH_HEAD\nnode scripts/release/site-version.mjs "$VERSION"')),
+    [`publish stays on the picked commit in ${site}`],
+  );
   assert.ok(broken(({ release }) => release.jobs["generalized-tests"].steps.splice(3, 1)).length > 0, "no switch to the picked commit");
   assert.ok(broken(({ release }) => release.jobs["generalized-tests"].steps.splice(1, 0, { uses: "./.github/actions/checks" })).length > 0, "checks before the switch");
 });

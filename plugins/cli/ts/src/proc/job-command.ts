@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { codeOf } from "../paths.ts";
 import { WindowsJob } from "../windows.ts";
 
 export type StartReport = { started: true } | { failed: string };
@@ -16,8 +17,7 @@ function start(command: readonly string[], report: (message: StartReport) => voi
     const failed = (error: unknown) => {
       if (reported) return;
       reported = true;
-      const code = (error as NodeJS.ErrnoException | undefined)?.code;
-      report({ failed: typeof code === "string" ? code : "EIO" });
+      report({ failed: codeOf(error) ?? "EIO" });
       resolve(NOT_STARTED);
     };
     try {

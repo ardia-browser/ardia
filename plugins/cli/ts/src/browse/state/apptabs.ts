@@ -3,7 +3,7 @@ import { connectLocal, controlPipePaths, isWindowsPipe, type LocalSocket } from 
 import path from "node:path";
 import { FULL_RETRY_MS, FULL_WAIT_MS, hungUp, noRoom, saysFull, SOCKET_FULL } from "../../full-socket.ts";
 import { firstAccepting } from "../../socket-folder.ts";
-import { expandUser, LINUX, uid, WINDOWS } from "../../paths.ts";
+import { codeOf, expandUser, LINUX, uid, WINDOWS } from "../../paths.ts";
 import { Cancelled, currentSignal, sleep, untilCancelled } from "../cdp/cancel.ts";
 import { BrowseError, Unreachable } from "../daemon-errors.ts";
 import { announcePaths, type Caller, pairedSocket, PROTOCOL, servedBy as serverOf, SOCKET_FILE, wire } from "../daemon/announce.ts";
@@ -558,7 +558,7 @@ export class SocketFull extends NotConnected {
 }
 
 export function connectFailure(error: Error): NotConnected {
-  return noRoom(error) ? new SocketFull() : new NotConnected(error.message, (error as NodeJS.ErrnoException).code === "ENOENT");
+  return noRoom(error) ? new SocketFull() : new NotConnected(error.message, codeOf(error) === "ENOENT");
 }
 
 export function neverConnected(error: unknown): boolean {

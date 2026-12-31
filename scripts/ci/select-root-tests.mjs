@@ -905,7 +905,7 @@ async function runTests() {
     textOf: changedTexts(changedFiles),
   });
   const selected = full ? expandFromDisk(globs) : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromDisk, namedPathsOf: namedPathsOnDisk });
-  const files = selected.filter((file) => !runByChecksAction(file));
+  const files = process.env.GITHUB_JOB === "root-tests" ? selected.filter((file) => !runByChecksAction(file)) : selected;
   const { shard, totalShards, concurrency } = shardSettings();
   const penalty = totalShards > 1 ? shardOnePenalty(process.env) : 0;
   const units = testUnits(files);

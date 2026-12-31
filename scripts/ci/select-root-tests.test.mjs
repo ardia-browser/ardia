@@ -807,11 +807,12 @@ test("--run takes affected tests on a pull request, and every test when it can't
   const ran = ({ cwd = full, sha = head, ...env } = {}) => {
     writeFileSync(event, JSON.stringify({ pull_request: { head: { sha } } }));
     const output = execFileSync(process.execPath, [resolve("scripts/ci/select-root-tests.mjs"), "--run"], {
-      cwd, encoding: "utf8", env: { PATH: process.env.PATH, EVENT_NAME: "pull_request", GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event, FULL_CI: "false", ...env },
+      cwd, encoding: "utf8", env: { PATH: process.env.PATH, EVENT_NAME: "pull_request", GITHUB_EVENT_NAME: "pull_request", GITHUB_EVENT_PATH: event, GITHUB_JOB: "root-tests", FULL_CI: "false", ...env },
     });
     return [...output.matchAll(/^PASS (\S+)/gm)].map(([, file]) => file).sort();
   };
   assert.deepEqual(ran(), [always, affected]);
+  assert.deepEqual(ran({ GITHUB_JOB: "", FULL_CI: "true" }), [always, unaffected, affected, named]);
   const everything = [always, unaffected, affected];
   for (const [why, options] of Object.entries({
     push: { EVENT_NAME: "push", GITHUB_EVENT_NAME: "push" },

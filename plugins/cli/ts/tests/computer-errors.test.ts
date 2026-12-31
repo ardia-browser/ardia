@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, test } from "bun:test";
 import "./libc-loaded.ts";
+import { until } from "./fake-ardia.ts";
 import { writeSome } from "../src/libc.ts";
 import { CommandIo } from "../src/cmdio.ts";
 import { APP_BINARY, APP_NAME, BUNDLE_ID, tools, VERSION } from "../src/computer/driver.ts";
@@ -79,7 +80,7 @@ function infoPlist(): string {
 `;
 }
 
-type Box = { root: string; app: string; socket: string; out: string[]; err: string[]; driver: string[]; io: CommandIo; log: () => string[] };
+type Box = { root: string; app: string; socket: string; out: string[]; err: string[]; driver: string; io: CommandIo; log: () => string[] };
 
 function box(options: { installed?: boolean; open?: "fails" | "opens" } = {}): Box {
   counter += 1;
@@ -123,7 +124,7 @@ function box(options: { installed?: boolean; open?: "fails" | "opens" } = {}): B
     const file = path.join(applications, "driver.log");
     return fs.existsSync(file) ? fs.readFileSync(file, "utf8").trimEnd().split("\n").map((line) => line.replace(/\S*ardia-cua-check-[0-9]+-[0-9a-f]+\.sock/, "<check>")) : [];
   };
-  return { root, app, socket, out, err, driver: [], io, log };
+  return { root, app, socket, out, err, driver: "", io, log };
 }
 
 async function listen(socket: string): Promise<void> {
@@ -154,7 +155,7 @@ async function run(b: Box, argv: string[], closedStdout = false, stuckStderr?: (
       return;
     }
     if (fd === 2) b.err.push(Buffer.from(bytes).toString("utf8"));
-    else b.driver.push(`${fd}:${Buffer.from(bytes).toString("utf8")}`);
+    else b.driver += Buffer.from(bytes).toString("utf8");
     done();
   };
   try {
@@ -285,7 +286,7 @@ macOnly("a malformed call with no service running fails at once as bad_arguments
   assert.ok(performance.now() - started < 15_000);
   assert.equal(b.io.errorCode, "bad_arguments");
   assert.ok(!fs.existsSync(path.join(b.root, "opened")));
-  assert.deepEqual(b.driver, []);
+  assert.equal(b.driver, "");
   assert.equal(errText(b), "error: positional JSON arg to 'cua-driver call' did not parse: EOF while parsing an object at line 1 column 1\n       received: {\n");
   assert.deepEqual(b.log(), ["call get_screen_size { --socket <check>"]);
 });
@@ -380,7 +381,7 @@ macOnly("a failed call with a running daemon is classified after the fact", asyn
   process.env.STUB_STDOUT = "Missing required integer field: pid";
   assert.equal(await run(b, ["call", "get_window_state", '{"pid":"Secret Notes"}']), 1);
   assert.equal(b.io.errorCode, "tool_failed");
-  assert.deepEqual(b.driver, ["1:Missing required integer field: pid\n"]);
+  assert.equal(b.driver, "Missing required integer field: pid\n");
   assert.equal(errText(b), "");
   assert.deepEqual(b.log(), ['call get_window_state {"pid":"Secret Notes"}', "permissions status --json"]);
 
@@ -464,7 +465,23 @@ macOnly("permissions status keeps exit 0 and adds the fix when a grant is missin
   assert.equal(await run(b, ["permissions"]), 0);
   assert.equal(b.io.errorCode, undefined);
   assert.match(errText(b), /doesn't have the Accessibility permission yet/);
-  assert.deepEqual(b.driver, ["1:Accessibility:    ❌ not granted\nScreen Recording: ✅ granted\n"]);
+  assert.equal(b.driver, "Accessibility:    ❌ not granted\nScreen Recording: ✅ granted\n");
+});
+
+macOnly("driver output that arrives in two pieces is passed on whole and in order", async () => {
+  const b = box();
+  await listen(b.socket);
+  const firstRead = path.join(b.root, "first-read");
+  fs.writeFileSync(
+    path.join(b.app, APP_BINARY),
+    `#!/bin/sh\necho one\nfor _ in $(seq 500); do [ -e ${quoted(firstRead)} ] && break; sleep 0.02; done\necho two\n`,
+  );
+  const status = run(b, ["list-tools"]);
+  await until(() => b.driver !== "", 10);
+  assert.equal(b.driver, "one\n");
+  fs.writeFileSync(firstRead, "");
+  assert.equal(await status, 0);
+  assert.equal(b.driver, "one\ntwo\n");
 });
 
 macOnly("a driver that can't be spawned is driver_spawn_failed", async () => {
@@ -725,7 +742,7 @@ macOnly("a closed stdout during the argument check is stdout_closed, not bad_arg
 macOnly("a call the driver answers without a service, like --version, never starts one", async () => {
   const b = box();
   assert.equal(await run(b, ["call", "--version"]), 0);
-  assert.deepEqual(b.driver, [`1:cua-driver ${VERSION}\n`]);
+  assert.equal(b.driver, `cua-driver ${VERSION}\n`);
   assert.equal(b.io.errorCode, undefined);
   assert.ok(!fs.existsSync(path.join(b.root, "opened")));
   assert.deepEqual(b.log(), ["call --version --socket <check>"]);

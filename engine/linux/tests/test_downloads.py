@@ -3,15 +3,13 @@ import re
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run, ROOT, LINUX
+from support import LINUX, ROOT, compile_and_run
 
 
 class DownloadHelperTests(unittest.TestCase):
     def test_ids_paths_requests_snapshots_routes_clears_and_file_gates(self):
         with tempfile.TemporaryDirectory(prefix='ardia-downloads-') as directory:
             root = pathlib.Path(directory)
-            (root / 'include/base').mkdir(parents=True)
-            (root / 'include/base/values.h').write_text(VALUES)
             output = compile_and_run(self, 'downloads', [
                 LINUX / 'ac_linux_downloads.cc', LINUX / 'ac_linux_file_drop.cc',
                 ROOT / 'tests/fixtures/downloads_scenarios.cc',

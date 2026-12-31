@@ -14,6 +14,7 @@ WINDOWS_ACCEPTED = REPO / 'engine/windows/accepted-patches.txt'
 APPLY = REPO / 'engine/core/apply.sh'
 ENV = REPO / 'engine/patches/build/env.sh'
 FIXTURE = Path(__file__).resolve().parent / 'fixtures/user-script-listener'
+CHROMIUM = REPO / 'engine/desktop/tests/chromium'
 LISTENER = 'chrome/browser/extensions/user_script_listener.cc'
 LISTENER_HEADER = 'chrome/browser/extensions/user_script_listener.h'
 MANAGER = 'extensions/browser/user_script_manager.cc'
@@ -40,6 +41,9 @@ HARNESS = r'''#include <cstdio>
 #include <utility>
 #include <vector>
 
+#include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
+
 #define FROM_HERE 0
 int g_check_failures = 0;
 int g_error_logs = 0;
@@ -61,87 +65,6 @@ struct TimeDelta {
   long long ms = 0;
 };
 constexpr TimeDelta Seconds(long long s) { return {s * 1000}; }
-
-template <class Sig>
-class OnceCallback;
-template <class R, class... A>
-class OnceCallback<R(A...)> {
- public:
-  OnceCallback() = default;
-  template <class F, class = std::enable_if_t<!std::is_same_v<std::decay_t<F>, OnceCallback>>>
-  OnceCallback(F f) : f_(std::move(f)) {}
-  bool is_null() const { return !f_; }
-  R Run(A... a) && {
-    auto f = std::move(f_);
-    f_ = nullptr;
-    return f(std::forward<A>(a)...);
-  }
-
- private:
-  std::function<R(A...)> f_;
-};
-using OnceClosure = OnceCallback<void()>;
-
-template <class T>
-class WeakPtr {
- public:
-  WeakPtr() = default;
-  WeakPtr(T* p, std::shared_ptr<bool> alive) : p_(p), alive_(std::move(alive)) {}
-  T* get() const { return alive_ && *alive_ ? p_ : nullptr; }
-  T* operator->() const { return get(); }
-  explicit operator bool() const { return get() != nullptr; }
-
- private:
-  T* p_ = nullptr;
-  std::shared_ptr<bool> alive_;
-};
-template <class T>
-class WeakPtrFactory {
- public:
-  explicit WeakPtrFactory(T* p) : p_(p) {}
-  ~WeakPtrFactory() { *alive_ = false; }
-  WeakPtr<T> GetWeakPtr() { return WeakPtr<T>(p_, alive_); }
-
- private:
-  T* p_;
-  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
-};
-
-template <class T>
-struct UnretainedWrapper {
-  T* p;
-};
-template <class T>
-UnretainedWrapper<T> Unretained(T* p) { return {p}; }
-template <class T>
-T* Receiver(T* p) { return p; }
-template <class T>
-T* Receiver(UnretainedWrapper<T> p) { return p.p; }
-template <class T>
-T* Receiver(const WeakPtr<T>& p) { return p.get(); }
-
-template <class F, class Recv, class... Bound>
-auto BindOnce(F f, Recv recv, Bound... bound) {
-  return [=](auto&&... rest) {
-    auto* self = Receiver(recv);
-    if (!self) {
-      return;
-    }
-    (self->*f)(bound..., std::forward<decltype(rest)>(rest)...);
-  };
-}
-
-template <class T>
-class raw_ptr {
- public:
-  raw_ptr(T* p = nullptr) : p_(p) {}
-  T* get() const { return p_; }
-  operator T*() const { return p_; }
-  T* operator->() const { return p_; }
-
- private:
-  T* p_;
-};
 
 template <class T>
 using circular_deque = std::deque<T>;
@@ -778,7 +701,7 @@ def build(scratch, patched):
     source = root.parent / 'harness.cc'
     source.write_text(program(root))
     binary = root.parent / 'harness'
-    compiled = subprocess.run([COMPILER, '-std=c++20', '-w', '-o', str(binary), str(source)], capture_output=True,
+    compiled = subprocess.run([COMPILER, '-std=c++20', '-w', '-I', str(CHROMIUM), '-o', str(binary), str(source)], capture_output=True,
                               text=True)
     if compiled.returncode:
         raise AssertionError(compiled.stderr)

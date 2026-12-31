@@ -20,6 +20,7 @@ LINUX = SOURCE / 'ardia/linux'
 DESKTOP_SOURCE = ROOT.parent / 'desktop/src'
 QUIET_TIME = ROOT.parent / 'chromium/src/chrome/browser/ardia/ac_quiet_time.h'
 DESKTOP = DESKTOP_SOURCE / 'ardia/desktop'
+CHROMIUM = ROOT.parent / 'desktop/tests/chromium'
 FIXTURES = ROOT / 'tests/fixtures'
 CORE_RS = REPO
 
@@ -42,235 +43,6 @@ def core_rs_flags(test, directory):
         link.symlink_to(CORE_RS / 'crates/engine-ffi/include', target_is_directory=True)
     system = ['-lpthread', '-ldl', '-lm'] if platform.system() == 'Linux' else []
     return ['-I', str(headers)], [str(target / 'debug/libardia_core.a'), *system]
-
-VALUES = r'''
-#pragma once
-#include <concepts>
-#include <cstddef>
-#include <cstdint>
-#include <map>
-#include <memory>
-#include <string>
-#include <string_view>
-#include <utility>
-#include <variant>
-#include <vector>
-namespace base {
-class DictValue;
-class ListValue;
-using BlobStorage = std::vector<uint8_t>;
-class Value {
- public:
-  enum class Type { NONE, BOOLEAN, INT, DOUBLE, STRING, BINARY, DICT, LIST };
-  Value() = default;
-  explicit Value(bool value) : value_(value) {}
-  explicit Value(int value) : value_(value) {}
-  explicit Value(double value) : value_(value) {}
-  explicit Value(std::string_view value) : value_(std::string(value)) {}
-  explicit Value(const char* value) : value_(std::string(value)) {}
-  explicit Value(std::string&& value) : value_(std::move(value)) {}
-  explicit Value(BlobStorage&& value) : value_(std::move(value)) {}
-  explicit Value(DictValue&&);
-  explicit Value(ListValue&&);
-  Value(Value&&) = default;
-  Value& operator=(Value&&) = default;
-  Value(const Value&) = delete;
-  Value& operator=(const Value&) = delete;
-  Type type() const { return static_cast<Type>(value_.index()); }
-  bool is_none() const { return type() == Type::NONE; }
-  bool is_bool() const { return type() == Type::BOOLEAN; }
-  bool is_int() const { return type() == Type::INT; }
-  bool is_double() const { return type() == Type::DOUBLE; }
-  bool is_string() const { return type() == Type::STRING; }
-  bool is_blob() const { return type() == Type::BINARY; }
-  bool is_dict() const { return type() == Type::DICT; }
-  bool is_list() const { return type() == Type::LIST; }
-  double GetDouble() const { return is_int() ? std::get<int>(value_) : std::get<double>(value_); }
-  int GetInt() const { return std::get<int>(value_); }
-  bool GetBool() const { return std::get<bool>(value_); }
-  const std::string& GetString() const { return std::get<std::string>(value_); }
-  const BlobStorage& GetBlob() const { return std::get<BlobStorage>(value_); }
-  DictValue& GetDict() { return *std::get<std::shared_ptr<DictValue>>(value_); }
-  const DictValue& GetDict() const { return *std::get<std::shared_ptr<DictValue>>(value_); }
-  ListValue& GetList() { return *std::get<std::shared_ptr<ListValue>>(value_); }
-  const ListValue& GetList() const { return *std::get<std::shared_ptr<ListValue>>(value_); }
-  DictValue TakeDict() &&;
-  Value Clone() const;
-  friend bool operator==(const Value&, const Value&);
- private:
-  std::variant<std::monostate, bool, int, double, std::string, BlobStorage,
-               std::shared_ptr<DictValue>, std::shared_ptr<ListValue>> value_;
-};
-class DictValue {
- public:
-  DictValue() = default;
-  DictValue(DictValue&&) = default;
-  DictValue& operator=(DictValue&&) = default;
-  DictValue(const DictValue&) = delete;
-  DictValue& operator=(const DictValue&) = delete;
-  class const_iterator {
-   public:
-    using Inner = std::map<std::string, Value, std::less<>>::const_iterator;
-    explicit const_iterator(Inner inner) : inner_(inner) {}
-    std::pair<const std::string&, const Value&> operator*() const { return {inner_->first, inner_->second}; }
-    const_iterator& operator++() { ++inner_; return *this; }
-    bool operator==(const const_iterator& other) const { return inner_ == other.inner_; }
-    bool operator!=(const const_iterator& other) const { return inner_ != other.inner_; }
-   private:
-    Inner inner_;
-  };
-  const_iterator begin() const { return const_iterator(entries_.begin()); }
-  const_iterator end() const { return const_iterator(entries_.end()); }
-  size_t size() const { return entries_.size(); }
-  bool contains(std::string_view key) const { return entries_.contains(key); }
-  const Value* Find(std::string_view key) const {
-    auto found = entries_.find(key);
-    return found == entries_.end() ? nullptr : &found->second;
-  }
-  const DictValue* FindDict(std::string_view key) const {
-    auto* value = Find(key); return value && value->is_dict() ? &value->GetDict() : nullptr;
-  }
-  const std::string* FindString(std::string_view key) const {
-    auto* value = Find(key); return value && value->is_string() ? &value->GetString() : nullptr;
-  }
-  Value* Set(std::string_view key, Value&& value) & {
-    auto [entry, inserted] = entries_.insert_or_assign(std::string(key), std::move(value));
-    return &entry->second;
-  }
-  DictValue&& Set(std::string_view key, Value&& value) && { Set(key, std::move(value)); return std::move(*this); }
-  Value* Set(std::string_view key, DictValue&& value) & { return Set(key, Value(std::move(value))); }
-  DictValue&& Set(std::string_view key, DictValue&& value) && { Set(key, std::move(value)); return std::move(*this); }
-  Value* Set(std::string_view key, std::string_view value) & { return Set(key, Value(value)); }
-  DictValue&& Set(std::string_view key, std::string_view value) && { Set(key, value); return std::move(*this); }
-  template <class Flag> requires std::same_as<Flag, bool>
-  Value* Set(std::string_view key, Flag value) & { return Set(key, Value(value)); }
-  bool Remove(std::string_view key) { return entries_.erase(std::string(key)) != 0; }
-  DictValue Clone() const {
-    DictValue result;
-    for (const auto& [key, value] : entries_) result.Set(key, value.Clone());
-    return result;
-  }
-  friend bool operator==(const DictValue& a, const DictValue& b) { return a.entries_ == b.entries_; }
- private:
-  std::map<std::string, Value, std::less<>> entries_;
-};
-class ListValue {
- public:
-  ListValue() = default;
-  ListValue(ListValue&&) = default;
-  ListValue& operator=(ListValue&&) = default;
-  ListValue(const ListValue&) = delete;
-  ListValue& operator=(const ListValue&) = delete;
-  auto begin() const { return entries_.begin(); }
-  auto end() const { return entries_.end(); }
-  size_t size() const { return entries_.size(); }
-  const Value& operator[](size_t index) const { return entries_[index]; }
-  void Append(Value&& value) & { entries_.push_back(std::move(value)); }
-  ListValue&& Append(Value&& value) && { Append(std::move(value)); return std::move(*this); }
-  ListValue Clone() const {
-    ListValue result;
-    for (const auto& value : entries_) result.Append(value.Clone());
-    return result;
-  }
-  friend bool operator==(const ListValue& a, const ListValue& b) { return a.entries_ == b.entries_; }
- private:
-  std::vector<Value> entries_;
-};
-inline Value::Value(DictValue&& value) : value_(std::make_shared<DictValue>(std::move(value))) {}
-inline Value::Value(ListValue&& value) : value_(std::make_shared<ListValue>(std::move(value))) {}
-inline DictValue Value::TakeDict() && { return std::move(GetDict()); }
-inline Value Value::Clone() const {
-  switch (type()) {
-    case Type::NONE: return Value();
-    case Type::BOOLEAN: return Value(GetBool());
-    case Type::INT: return Value(GetInt());
-    case Type::DOUBLE: return Value(GetDouble());
-    case Type::STRING: return Value(std::string(GetString()));
-    case Type::BINARY: return Value(BlobStorage(GetBlob()));
-    case Type::DICT: return Value(GetDict().Clone());
-    case Type::LIST: return Value(GetList().Clone());
-  }
-  __builtin_unreachable();
-}
-inline bool operator==(const Value& a, const Value& b) {
-  if (a.type() != b.type()) return false;
-  switch (a.type()) {
-    case Value::Type::NONE: return true;
-    case Value::Type::BOOLEAN: return a.GetBool() == b.GetBool();
-    case Value::Type::INT: return a.GetInt() == b.GetInt();
-    case Value::Type::DOUBLE: return a.GetDouble() == b.GetDouble();
-    case Value::Type::STRING: return a.GetString() == b.GetString();
-    case Value::Type::BINARY: return a.GetBlob() == b.GetBlob();
-    case Value::Type::DICT: return a.GetDict() == b.GetDict();
-    case Value::Type::LIST: return a.GetList() == b.GetList();
-  }
-  __builtin_unreachable();
-}
-class ValueView {
- public:
-  ValueView(const Value& value) : value_(&value) {}
-  ValueView(const DictValue& value) : value_(&value) {}
-  ValueView(const ListValue& value) : value_(&value) {}
-  Value Clone() const {
-    return std::visit([](auto* value) -> Value {
-      using T = std::remove_cv_t<std::remove_pointer_t<decltype(value)>>;
-      if constexpr (std::is_same_v<T, Value>) return value->Clone();
-      else return Value(value->Clone());
-    }, value_);
-  }
- private:
-  std::variant<const Value*, const DictValue*, const ListValue*> value_;
-};
-}
-'''
-
-WRITER = r'''
-#pragma once
-#include <cmath>
-#include <iomanip>
-#include <optional>
-#include <sstream>
-#include "base/values.h"
-namespace base {
-enum JsonOptions { OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION = 2 };
-inline std::string Escape(std::string_view text) {
-  std::string result = "\"";
-  const char hex[] = "0123456789abcdef";
-  for (unsigned char c : text) {
-    if (c == '"' || c == '\\') { result += '\\'; result += c; }
-    else if (c < 32) { result += "\\u00"; result += hex[c >> 4]; result += hex[c & 15]; }
-    else result += c;
-  }
-  return result + "\"";
-}
-inline std::string Encode(const Value& value) {
-  if (value.is_none()) return "null";
-  if (value.is_bool()) return value.GetBool() ? "true" : "false";
-  if (value.is_int()) return std::to_string(value.GetInt());
-  if (value.is_double()) { std::ostringstream out; out << std::setprecision(17) << value.GetDouble(); return out.str(); }
-  if (value.is_string()) return Escape(value.GetString());
-  std::string out = value.is_dict() ? "{" : "[";
-  bool comma = false;
-  if (value.is_dict()) {
-    for (const auto& [key, item] : value.GetDict()) {
-      if (comma) out += ',';
-      comma = true;
-      out += Escape(key) + ':' + Encode(item);
-    }
-  } else if (value.is_list()) {
-    for (const auto& item : value.GetList()) {
-      if (comma) out += ',';
-      comma = true;
-      out += Encode(item);
-    }
-  }
-  return out + (value.is_dict() ? "}" : "]");
-}
-inline std::optional<std::string> WriteJsonWithOptions(ValueView value, uint32_t, size_t = 1000) {
-  return Encode(value.Clone());
-}
-}
-'''
 
 
 def cpp_string(text):
@@ -340,7 +112,7 @@ def compile_and_run(test, name, sources, args=(), extra_includes=()):
             compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
             '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
             *[f'-I{path}' for path in extra_includes], '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
-            '-I', str(QUIET_TIME.parents[3]),
+            '-I', str(QUIET_TIME.parents[3]), '-I', str(CHROMIUM),
             *[str(source) for source in sources], '-o', str(executable),
         ], capture_output=True, text=True, timeout=120)
         test.assertEqual(compiled.returncode, 0, compiled.stderr)
@@ -351,8 +123,6 @@ def compile_and_run(test, name, sources, args=(), extra_includes=()):
 
 WEBKIT_OFFSET = 11644473600000000
 SHIMS = {
-    'base/values.h': '#include "import_base.h"\n',
-    'base/json/json_reader.h': '#include "import_base.h"\n',
     'third_party/sqlite/sqlite3.h': '#include <sqlite3.h>\n',
     'third_party/boringssl/src/include/openssl/evp.h': '#include <openssl/evp.h>\n',
     'third_party/boringssl/src/include/openssl/hmac.h': '#include <openssl/hmac.h>\n',
@@ -498,11 +268,10 @@ class ImportFixture(unittest.TestCase):
         for name, text in SHIMS.items():
             (include / name).parent.mkdir(parents=True, exist_ok=True)
             (include / name).write_text(text)
-        shutil.copy(FIXTURES / 'import_base.h', include / 'import_base.h')
         binary = root / 'import-scenarios'
         compiled = subprocess.run([
             compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined',
-            '-fno-omit-frame-pointer', f'-I{include}', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
+            '-fno-omit-frame-pointer', f'-I{include}', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM),
             *[str(LINUX / name) for name in IMPORT_SOURCES],
             '-Wl,--wrap=opendir,--wrap=readdir', str(FIXTURES / 'import_scenarios.cc'), '-lsqlite3', '-lcrypto', '-ldl', '-o', str(binary),
         ], capture_output=True, text=True, timeout=300)

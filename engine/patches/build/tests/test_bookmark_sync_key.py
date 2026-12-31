@@ -120,7 +120,8 @@ int main() {
   const auto* folder = Find(&model, "folder");
   const auto* url = Find(&model, "url");
   auto apply = [&](const BookmarkNode* node, base::DictValue fields) {
-    fields.Set("op", "update").Set("id", node->id);
+    fields.Set("op", "update");
+    fields.Set("id", node->id);
     const auto op = ParseOp(base::Value(std::move(fields)));
     assert(op);
     const auto result = Apply(&model, *op);
@@ -165,7 +166,8 @@ int main() {
     auto fields = base::DictValue().Set("op", "update").Set("id", url->id)
         .Set("key", std::move(key));
     if (include_edits) {
-      fields.Set("t", "must not save").Set("u", "https://invalid.example/");
+      fields.Set("t", "must not save");
+      fields.Set("u", "https://invalid.example/");
     }
     auto op = ParseOp(base::Value(std::move(fields)));
     assert(op);
@@ -215,6 +217,6 @@ base::ListValue InvalidUpdates(BookmarkModel* model,
             binary = Path(directory) / 'fixture'
             cpp.write_text(FIXTURE + '\nnamespace ardia {\n' + key + '\n'
                            + source[start:end] + '\n}\n' + batch + SCENARIOS)
-            subprocess.run(['clang++', '-std=c++20', '-I', str(ARDIA / 'tests/extension_replica'),
+            subprocess.run(['clang++', '-std=c++20', '-I', str(REPO / 'engine/desktop/tests/chromium'),
                             str(cpp), '-o', str(binary)], check=True)
             subprocess.run([str(binary)], check=True)

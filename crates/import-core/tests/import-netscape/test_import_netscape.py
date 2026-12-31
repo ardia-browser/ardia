@@ -16,7 +16,7 @@ CORE = HERE.parents[3]
 VECTORS = HERE.parent / 'import-netscape-vectors.json'
 HOSTILE = REPO / 'tools/checks/security/hostile-inputs.mjs'
 LINUX_SOURCE = REPO / 'engine/linux/src'
-LINUX_SHIM = REPO / 'engine/linux/tests/fixtures/import_base.h'
+CHROMIUM = REPO / 'engine/desktop/tests/chromium'
 REQUIRED = set(filter(None, os.environ.get('ARDIA_REQUIRE_IMPORT_CROSSCHECK', '').split(',')))
 WHITE_SPACE = set('\t\n\v\f\r \x85\xa0     　') | {chr(c) for c in range(0x2000, 0x200b)}
 PLATFORMS = {'swift', 'linux'}
@@ -120,12 +120,9 @@ class LinuxNetscapeBookmarks(CrossCheck, unittest.TestCase):
             unavailable('linux', 'a C++ compiler is unavailable')
         cls.scratch = tempfile.TemporaryDirectory(prefix='ardia-import-netscape-linux-')
         root = pathlib.Path(cls.scratch.name)
-        (root / 'include/base').mkdir(parents=True)
-        shutil.copy(LINUX_SHIM, root / 'include/import_base.h')
-        (root / 'include/base/values.h').write_text('#include "import_base.h"\n')
         cls.binary = root / 'netscape-bookmarks'
         sanitize = ['-fsanitize=address,undefined', '-fno-omit-frame-pointer'] if platform.system() == 'Linux' else []
-        built = subprocess.run([compiler, '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', *sanitize, '-I', str(root / 'include'),
+        built = subprocess.run([compiler, '-std=c++20', '-O1', '-Wall', '-Wextra', '-Werror', *sanitize, '-I', str(CHROMIUM),
                                 '-I', str(LINUX_SOURCE), str(LINUX_SOURCE / 'ardia/linux/ac_linux_import_formats.cc'),
                                 str(HERE / 'linux.cc'), '-o', str(cls.binary)], capture_output=True, text=True, timeout=600)
         if built.returncode != 0:

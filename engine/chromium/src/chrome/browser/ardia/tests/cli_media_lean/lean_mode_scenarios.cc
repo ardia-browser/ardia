@@ -254,7 +254,8 @@ void TestALeaseOutlivingItsTabIsHarmless() {
 void TestParametersAreChecked() {
   Tab tab;
   base::DictValue unknown;
-  unknown.Set("enabled", true).Set("everything", true);
+  unknown.Set("enabled", true);
+  unknown.Set("everything", true);
   auto refused = ardia::RunSetLeanMode(unknown, &tab.contents);
   CHECK(!refused.has_value());
   CHECK(refused.error() == "ardia: unknown parameter everything");

@@ -4,7 +4,8 @@ import subprocess
 import tempfile
 import unittest
 
-from document_host_fixture import ROOT, SOURCES, PRELUDE, WRITER, close_invoke, host_methods, values
+from document_host_fixture import PRELUDE, ROOT, SOURCES, close_invoke, host_methods
+from support import CHROMIUM
 
 
 SUPPORT = r'''
@@ -478,12 +479,9 @@ class DocumentCloseTests(unittest.TestCase):
             raise unittest.SkipTest('C++ compiler is unavailable')
         cls.scratch = tempfile.TemporaryDirectory(prefix='ardia-document-close-')
         root = Path(cls.scratch.name)
-        (root / 'base/json').mkdir(parents=True)
-        (root / 'base/values.h').write_text(values())
-        (root / 'base/json/json_writer.h').write_text(WRITER)
         (root / 'main.cc').write_text(PRELUDE + host_methods() + close_invoke() + SUPPORT + MAIN)
         cls.binary = root / 'close'
-        result = subprocess.run([compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(root), '-I', str(ROOT / 'src'), '-I', str(ROOT.parent / 'desktop' / 'src'), *[str(ROOT / 'src/ardia/linux' / source) for source in SOURCES], str(root / 'main.cc'), '-o', str(cls.binary)], capture_output=True, text=True, timeout=300)
+        result = subprocess.run([compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(ROOT / 'src'), '-I', str(ROOT.parent / 'desktop' / 'src'), '-I', str(CHROMIUM), *[str(ROOT / 'src/ardia/linux' / source) for source in SOURCES], str(root / 'main.cc'), '-o', str(cls.binary)], capture_output=True, text=True, timeout=300)
         if result.returncode:
             raise AssertionError(result.stdout + result.stderr)
 

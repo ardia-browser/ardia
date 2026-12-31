@@ -2,15 +2,13 @@ import pathlib
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run, ROOT, LINUX
+from support import LINUX, ROOT, compile_and_run
 
 
 class IdleProfileTests(unittest.TestCase):
     def test_an_idle_profile_unloads_only_when_nothing_keeps_it(self):
         with tempfile.TemporaryDirectory(prefix='ardia-idle-profiles-') as directory:
             include = pathlib.Path(directory) / 'include'
-            (include / 'base').mkdir(parents=True)
-            (include / 'base/values.h').write_text(VALUES)
             output = compile_and_run(self, 'idle-profiles', [
                 LINUX / 'ac_linux_idle_profiles.cc', ROOT / 'tests/fixtures/idle_profiles_scenarios.cc',
             ], extra_includes=[include])

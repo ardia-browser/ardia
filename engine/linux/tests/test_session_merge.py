@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 
-from support import VALUES, WRITER, cpp_string, cpp_value, SOURCE, DESKTOP_SOURCE
+from support import CHROMIUM, DESKTOP_SOURCE, SOURCE, cpp_string, cpp_value
 
 
 CASES = [
@@ -51,8 +51,8 @@ void Check(const std::string& name, base::Value original, base::Value local,
            base::Value current, base::Value expected) {
   auto result = ardia::MergeLinuxSession(original.GetDict(), local.GetDict(), current.GetDict());
   if (!result || *result != expected.GetDict()) {
-    std::cerr << name << " expected " << base::Encode(expected) << " got "
-              << (result ? base::Encode(base::Value(result->Clone())) : "rejected") << '\n';
+    std::cerr << name << " expected " << *base::WriteJson(expected) << " got "
+              << (result ? *base::WriteJson(*result) : "rejected") << '\n';
     std::abort();
   }
   auto repeated = ardia::MergeLinuxSession(original.GetDict(), local.GetDict(), *result);
@@ -143,12 +143,9 @@ int main() {
 '''
         with tempfile.TemporaryDirectory(prefix='ardia-session-merge-') as scratch:
             root = pathlib.Path(scratch)
-            (root / 'base/json').mkdir(parents=True)
-            (root / 'base/values.h').write_text(VALUES)
-            (root / 'base/json/json_writer.h').write_text(WRITER)
             (root / 'main.cc').write_text(main)
             binary = root / 'session-merge'
-            result = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), str(SOURCE / 'ardia/linux/ac_linux_session.cc'), str(root / 'main.cc'), '-o', str(binary)], capture_output=True, text=True)
+            result = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM), str(SOURCE / 'ardia/linux/ac_linux_session.cc'), str(root / 'main.cc'), '-o', str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -176,40 +173,16 @@ int main() {
             'SessionWriteResult MergeAndWriteSession(',
         ]).replace('base::DictValue session;\n}', 'base::DictValue session;\n};')
         callback = extract('[](base::FilePath profile_path, std::string source_window,')
-        writer = WRITER.replace('inline std::optional<std::string> WriteJsonWithOptions',
-                                'inline std::map<std::string, Value> fixture_json;\ninline std::optional<std::string> WriteJsonWithOptions')
-        writer = writer.replace('return Encode(value.Clone());',
-                                'auto copy = value.Clone(); auto text = Encode(copy); fixture_json.insert_or_assign(text, std::move(copy)); return text;')
-        reader = r'''
-#pragma once
-#include <functional>
-#include "base/json/json_writer.h"
-namespace base {
-using FilePath = std::string;
-inline constexpr int JSON_PARSE_RFC = 0;
-struct JSONReader {
-  static std::optional<Value> Read(std::string_view text, int, size_t) {
-    auto found = fixture_json.find(std::string(text));
-    return found == fixture_json.end() ? std::nullopt : std::make_optional(found->second.Clone());
-  }
-};
-template<typename T> class OnceCallback;
-template<> class OnceCallback<void(bool, Value)> {
- public:
-  explicit OnceCallback(std::function<void(bool, Value)> fn) : fn_(std::move(fn)) {}
-  OnceCallback(OnceCallback&&) = default;
-  OnceCallback(const OnceCallback&) = delete;
-  void Run(bool ok, Value value) { std::exchange(fn_, {})(ok, std::move(value)); }
- private:
-  std::function<void(bool, Value)> fn_;
-};
-}
-'''
         prelude = r'''
 #include <cassert>
 #include <iostream>
 #include "ardia/linux/ac_linux_session.h"
+#include "base/functional/callback.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+namespace base {
+using FilePath = std::string;
+}
 namespace ardia {
 constexpr char kSessionName[] = "linux-session.json";
 std::optional<std::string> document;
@@ -328,13 +301,9 @@ auto& Hosts() { return hosts; }
 '''
         with tempfile.TemporaryDirectory(prefix='ardia-session-worker-') as scratch:
             root = pathlib.Path(scratch)
-            (root / 'base/json').mkdir(parents=True)
-            (root / 'base/values.h').write_text(VALUES)
-            (root / 'base/json/json_writer.h').write_text(writer)
-            (root / 'base/json/json_reader.h').write_text(reader)
             (root / 'worker.cc').write_text(main)
             binary = root / 'session-worker'
-            result = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), str(SOURCE / 'ardia/linux/ac_linux_session.cc'), str(root / 'worker.cc'), '-o', str(binary)], capture_output=True, text=True)
+            result = subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM), str(SOURCE / 'ardia/linux/ac_linux_session.cc'), str(root / 'worker.cc'), '-o', str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

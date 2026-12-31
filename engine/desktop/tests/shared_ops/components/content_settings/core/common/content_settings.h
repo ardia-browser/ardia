@@ -1,0 +1,2 @@
+#pragma once
+enum ContentSetting { CONTENT_SETTING_DEFAULT = 0, CONTENT_SETTING_ALLOW = 1, CONTENT_SETTING_BLOCK = 2 };

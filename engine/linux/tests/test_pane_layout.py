@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from support import ROOT
+from support import CHROMIUM, ROOT
 
 
 HOST = ROOT / 'src/ardia/linux/ac_linux_host.cc'
@@ -354,7 +354,7 @@ class PaneLayoutTests(unittest.TestCase):
         root = pathlib.Path(cls.temp.name)
         (root / 'main.cc').write_text(code + MAIN)
         cls.binary = root / 'pane'
-        result = subprocess.run([compiler, '-std=c++20', '-I', str(ROOT / 'src'), '-I', str(ROOT.parent / 'desktop' / 'src'), '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
+        result = subprocess.run([compiler, '-std=c++20', '-I', str(ROOT / 'src'), '-I', str(ROOT.parent / 'desktop' / 'src'), '-I', str(CHROMIUM), '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter',
                                  '-Wno-unused-private-field', '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
                                  str(root / 'main.cc'), '-o', str(cls.binary)], capture_output=True, text=True, timeout=120)
         if result.returncode:

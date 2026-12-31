@@ -3,20 +3,16 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
-from support import ROOT, SOURCE, LINUX, DESKTOP_SOURCE
+from support import CHROMIUM, DESKTOP_SOURCE, LINUX, ROOT, SOURCE
 
-FIXTURE = ROOT / 'tests/fixtures/page_state.h'
 
 
 class AppearanceTests(unittest.TestCase):
     def test_the_three_modes_parse_and_the_call_is_advertised(self):
         with tempfile.TemporaryDirectory(prefix='ardia-appearance-') as directory:
-            header = Path(directory) / 'base/values.h'
-            header.parent.mkdir(parents=True)
-            header.write_text(f'#include "{FIXTURE}"\n')
             binary = Path(directory) / 'appearance'
             subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', directory, '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
+                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM),
                             str(ROOT / 'tests/appearance_test.cc'), '-o', str(binary)],
                            check=True, text=True, timeout=180)
             result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,

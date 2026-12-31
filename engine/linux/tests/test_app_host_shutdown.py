@@ -3,7 +3,7 @@ import re
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run, method as extract, ROOT
+from support import ROOT, compile_and_run, method as extract
 
 APP_HOST = (ROOT / 'src/ardia/linux/ac_linux_app_host.cc').read_text()
 SHUTDOWN_PATHS = ('  void StopLibrary() {', '  void FailStart(const std::string& reason) {',
@@ -485,8 +485,6 @@ class LinuxAppHostShutdownTests(unittest.TestCase):
         methods = '\n'.join(extract(APP_HOST, signature) for signature in (*SHUTDOWN_PATHS, '  void ReleaseKeepAliveForQuit()'))
         with tempfile.TemporaryDirectory(prefix='ardia-app-host-shutdown-') as directory:
             root = pathlib.Path(directory)
-            (root / 'base').mkdir()
-            (root / 'base/values.h').write_text(VALUES)
             (root / 'main.cc').write_text(HARNESS.replace('SHUTDOWN_METHODS', methods))
             compile_and_run(self, 'app-host-shutdown', [root / 'main.cc'], extra_includes=[root])
 

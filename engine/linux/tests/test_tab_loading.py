@@ -4,7 +4,7 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from support import SOURCE, method as body
+from support import CHROMIUM, SOURCE, method as body
 
 LAYER_SOURCE = SOURCE.parents[1] / 'chromium' / 'src'
 HOST = SOURCE / 'ardia/linux/ac_linux_host.cc'
@@ -24,6 +24,7 @@ PRELUDE = r'''
 #include <variant>
 #include <vector>
 
+#include "base/functional/bind.h"
 #include "chrome/browser/ardia/ac_load_signals.h"
 
 #define FROM_HERE 0
@@ -39,27 +40,6 @@ struct DictValue {
   bool Flag(const std::string& key) const { auto found = values.find(key); return found != values.end() && std::get<bool>(found->second); }
   double Number(const std::string& key) const { return std::get<double>(values.at(key)); }
 };
-template <class T> class WeakPtr {
- public:
-  WeakPtr() = default;
-  WeakPtr(T* value, std::weak_ptr<bool> alive) : value_(value), alive_(std::move(alive)) {}
-  T* get() const { return alive_.expired() ? nullptr : value_; }
-  explicit operator bool() const { return get() != nullptr; }
- private:
-  T* value_ = nullptr;
-  std::weak_ptr<bool> alive_;
-};
-template <class T> class WeakPtrFactory {
- public:
-  explicit WeakPtrFactory(T* value) : value_(value) {}
-  WeakPtr<T> GetWeakPtr() { return WeakPtr<T>(value_, alive_); }
- private:
-  T* value_;
-  std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
-};
-template <class C> std::function<void()> BindOnce(void (C::*method)(), WeakPtr<C> target) {
-  return [=]() { if (C* object = target.get()) (object->*method)(); };
-}
 struct SequencedTaskRunner {
   static SequencedTaskRunner* GetCurrentDefault() { static SequencedTaskRunner runner; return &runner; }
   std::vector<std::function<void()>> tasks;
@@ -443,7 +423,7 @@ class TabLoadingTests(unittest.TestCase):
             binary = Path(directory) / 'loading'
             build = subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
                                     '-fsanitize=address,undefined', '-fno-omit-frame-pointer',
-                                    '-I', str(LAYER_SOURCE), str(test), '-o', str(binary)],
+                                    '-I', str(LAYER_SOURCE), '-I', str(CHROMIUM), str(test), '-o', str(binary)],
                                    capture_output=True, text=True, timeout=120)
             self.assertEqual(build.returncode, 0, build.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,

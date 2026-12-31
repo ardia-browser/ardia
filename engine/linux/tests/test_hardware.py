@@ -4,11 +4,10 @@ import shutil
 import subprocess
 import tempfile
 import unittest
-from support import ROOT, REPO, SOURCE, LINUX, DESKTOP_SOURCE
+from support import CHROMIUM, DESKTOP_SOURCE, LINUX, REPO, ROOT, SOURCE
 
 PATCHES = ROOT.parent / 'patches'
 PATCH = PATCHES / 'chromium-linux-thin-scroll-bars.patch'
-FIXTURE = ROOT / 'tests/fixtures/page_state.h'
 THEME_SOURCE_157 = '''// static
 size_t NativeTheme::UpdateNotificationDelayScoper::num_instances_ = 0;
 
@@ -44,12 +43,9 @@ THEME_HEADER_157 = '''  // underpinnings to the `OsSettingsProvider`, as well as
 class HardwareTests(unittest.TestCase):
     def test_the_reply_has_the_macs_fields_with_bounded_honest_values(self):
         with tempfile.TemporaryDirectory(prefix='ardia-hardware-') as directory:
-            header = Path(directory) / 'base/values.h'
-            header.parent.mkdir(parents=True)
-            header.write_text(f'#include "{FIXTURE}"\n')
             binary = Path(directory) / 'hardware'
             subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g',
-                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', directory, '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE),
+                            '-fsanitize=address,undefined', '-fno-omit-frame-pointer', '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(CHROMIUM),
                             str(ROOT / 'tests/hardware_test.cc'), '-o', str(binary)],
                            check=True, text=True, timeout=180)
             result = subprocess.run([str(binary)], text=True, timeout=60, capture_output=True,

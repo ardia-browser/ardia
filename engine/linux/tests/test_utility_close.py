@@ -4,7 +4,8 @@ import subprocess
 import tempfile
 import unittest
 
-from document_host_fixture import ROOT, SOURCES, PRELUDE, WRITER, host_methods, values, close_invoke
+from document_host_fixture import PRELUDE, ROOT, SOURCES, close_invoke, host_methods
+from support import CHROMIUM
 
 
 class UtilityCloseTests(unittest.TestCase):
@@ -70,12 +71,9 @@ int main() {
         self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory(prefix='ardia-close-dispatch-') as scratch:
             root = Path(scratch)
-            (root / 'base/json').mkdir(parents=True)
-            (root / 'base/values.h').write_text(values())
-            (root / 'base/json/json_writer.h').write_text(WRITER)
             (root / 'main.cc').write_text(PRELUDE + host_methods() + close_invoke() + main)
             binary = root / 'close'
-            result = subprocess.run([compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-I', str(root), '-I', str(ROOT / 'src'), '-I', str(ROOT.parent / 'desktop' / 'src'), *[str(ROOT / 'src/ardia/linux' / name) for name in SOURCES], str(root / 'main.cc'), '-o', str(binary)], capture_output=True, text=True)
+            result = subprocess.run([compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'src'), '-I', str(ROOT.parent / 'desktop' / 'src'), '-I', str(CHROMIUM), *[str(ROOT / 'src/ardia/linux' / name) for name in SOURCES], str(root / 'main.cc'), '-o', str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -123,12 +121,9 @@ int main() {
         self.assertIsNotNone(compiler)
         with tempfile.TemporaryDirectory(prefix='ardia-private-close-') as scratch:
             root = Path(scratch)
-            (root / 'base/json').mkdir(parents=True)
-            (root / 'base/values.h').write_text(values())
-            (root / 'base/json/json_writer.h').write_text(WRITER)
             (root / 'main.cc').write_text(PRELUDE + host_methods() + close_invoke() + main)
             binary = root / 'close'
-            result = subprocess.run([compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-I', str(root), '-I', str(ROOT / 'src'), '-I', str(ROOT.parent / 'desktop' / 'src'), *[str(ROOT / 'src/ardia/linux' / name) for name in SOURCES], str(root / 'main.cc'), '-o', str(binary)], capture_output=True, text=True)
+            result = subprocess.run([compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-I', str(ROOT / 'src'), '-I', str(ROOT.parent / 'desktop' / 'src'), '-I', str(CHROMIUM), *[str(ROOT / 'src/ardia/linux' / name) for name in SOURCES], str(root / 'main.cc'), '-o', str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             result = subprocess.run([str(binary)], capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

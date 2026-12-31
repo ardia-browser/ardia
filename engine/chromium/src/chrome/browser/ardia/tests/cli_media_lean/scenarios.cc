@@ -551,9 +551,9 @@ void SendCdpScreenshot(int session,
                        std::optional<base::DictValue>* sent,
                        std::optional<std::string>* failed) {
   ardia::ArgsCall call;
-  call.args_.Set("owner", std::string("cdp-owner"))
-      .Set("session", session)
-      .Set("method", std::string("Page.captureScreenshot"));
+  call.args_.Set("owner", std::string("cdp-owner"));
+  call.args_.Set("session", session);
+  call.args_.Set("method", std::string("Page.captureScreenshot"));
   call.reply_.on_ok = [sent](base::DictValue value) { *sent = std::move(value); };
   call.reply_.on_err = [failed](std::string error) { *failed = std::move(error); };
   ac_cli_devtools_send(call);
@@ -574,9 +574,9 @@ void TestOffscreenCdpScreenshotKeepsTheQueueCap() {
 
   std::optional<int> session;
   ardia::ArgsCall open;
-  open.args_.Set("owner", std::string("cdp-owner"))
-      .Set("tab", 1)
-      .Set("scope", std::string("full"));
+  open.args_.Set("owner", std::string("cdp-owner"));
+  open.args_.Set("tab", 1);
+  open.args_.Set("scope", std::string("full"));
   open.reply_.on_ok = [&](base::DictValue value) {
     session = value.FindInt("session");
   };
@@ -660,9 +660,9 @@ void TestOffscreenCdpScreenshotKeepsTheQueueCap() {
     std::optional<base::DictValue> sent;
     std::optional<std::string> failed;
     ardia::ArgsCall call;
-    call.args_.Set("owner", std::string("cdp-owner"))
-        .Set("session", *session)
-        .Set("method", std::string("DOM.getDocument"));
+    call.args_.Set("owner", std::string("cdp-owner"));
+    call.args_.Set("session", *session);
+    call.args_.Set("method", std::string("DOM.getDocument"));
     call.reply_.on_ok = [&](base::DictValue value) { sent = std::move(value); };
     call.reply_.on_err = [&](std::string error) { failed = std::move(error); };
     ac_cli_devtools_send(call);
@@ -680,9 +680,9 @@ void TestOffscreenCdpScreenshotKeepsTheQueueCap() {
     std::optional<base::DictValue> sent;
     std::optional<std::string> failed;
     ardia::ArgsCall call;
-    call.args_.Set("owner", std::string("cdp-owner"))
-        .Set("session", *session)
-        .Set("method", std::string("DOM.describeNode"));
+    call.args_.Set("owner", std::string("cdp-owner"));
+    call.args_.Set("session", *session);
+    call.args_.Set("method", std::string("DOM.describeNode"));
     call.reply_.on_ok = [&](base::DictValue value) { sent = std::move(value); };
     call.reply_.on_err = [&](std::string error) { failed = std::move(error); };
     ac_cli_devtools_send(call);
@@ -698,10 +698,10 @@ void TestOffscreenCdpScreenshotKeepsTheQueueCap() {
       return std::vector<uint8_t>(encoded_bytes, 0x42);
     };
     ardia::ArgsCall call;
-    call.args_.Set("owner", std::string("cdp-owner"))
-        .Set("session", *session)
-        .Set("method", std::string("Page.captureScreenshot"))
-        .Set("params", base::DictValue().Set("format", std::string("webp")));
+    call.args_.Set("owner", std::string("cdp-owner"));
+    call.args_.Set("session", *session);
+    call.args_.Set("method", std::string("Page.captureScreenshot"));
+    call.args_.Set("params", base::DictValue().Set("format", std::string("webp")));
     call.reply_.on_ok = [sent](base::DictValue value) { *sent = std::move(value); };
     call.reply_.on_err = [failed](std::string error) { *failed = std::move(error); };
     ac_cli_devtools_send(call);
@@ -764,9 +764,9 @@ void TestAnUncopyableSurfaceIsNeverForwardedToChromium() {
 
     std::optional<int> session;
     ardia::ArgsCall open;
-    open.args_.Set("owner", std::string("cdp-owner"))
-        .Set("tab", 1)
-        .Set("scope", std::string("full"));
+    open.args_.Set("owner", std::string("cdp-owner"));
+    open.args_.Set("tab", 1);
+    open.args_.Set("scope", std::string("full"));
     open.reply_.on_ok = [&](base::DictValue value) {
       session = value.FindInt("session");
     };
@@ -839,7 +839,8 @@ void TestScreenshotMaxEdgeAndFreshFrame() {
   {
     std::string err;
     base::DictValue good;
-    good.Set("maxEdge", 1024).Set("freshFrame", false);
+    good.Set("maxEdge", 1024);
+    good.Set("freshFrame", false);
     auto parsed = ardia::ScreenshotOptionsFromArgs(good, &err);
     CHECK(parsed.has_value());
     CHECK(parsed->max_edge == 1024);
@@ -1252,14 +1253,16 @@ void TestScreenshotWebpQueueCapAndDeadline() {
   {
     std::string err;
     base::DictValue webp_args;
-    webp_args.Set("format", "webp").Set("quality", 75);
+    webp_args.Set("format", "webp");
+    webp_args.Set("quality", 75);
     auto parsed = ardia::ScreenshotOptionsFromArgs(webp_args, &err);
     CHECK(parsed.has_value());
     CHECK(parsed->format == ardia::ScreenshotFormat::kWebp);
     CHECK(parsed->quality == 75);
 
     base::DictValue cdp_webp;
-    cdp_webp.Set("format", "webp").Set("quality", 60);
+    cdp_webp.Set("format", "webp");
+    cdp_webp.Set("quality", 60);
     auto parsed_cdp = ardia::ScreenshotOptionsFromCdp(cdp_webp);
     CHECK(parsed_cdp.has_value());
     CHECK(parsed_cdp->format == ardia::ScreenshotFormat::kWebp);
@@ -1499,10 +1502,10 @@ void TestPluginDevtoolsOpenChecksLiveUrls() {
   {
     std::optional<std::string> err;
     ardia::ArgsCall open;
-    open.args_.Set("owner", std::string("plugin-owner"))
-        .Set("tab", 42)
-        .Set("scope", std::string("full"))
-        .Set("localFiles", false);
+    open.args_.Set("owner", std::string("plugin-owner"));
+    open.args_.Set("tab", 42);
+    open.args_.Set("scope", std::string("full"));
+    open.args_.Set("localFiles", false);
     open.reply_.on_err = [&](std::string msg) { err = std::move(msg); };
     ac_cli_devtools_open(open);
     CHECK(err.has_value());
@@ -1513,10 +1516,10 @@ void TestPluginDevtoolsOpenChecksLiveUrls() {
   {
     std::optional<std::string> err;
     ardia::ArgsCall open;
-    open.args_.Set("owner", std::string("plugin-owner"))
-        .Set("tab", 42)
-        .Set("scope", std::string("full"))
-        .Set("localFiles", false);
+    open.args_.Set("owner", std::string("plugin-owner"));
+    open.args_.Set("tab", 42);
+    open.args_.Set("scope", std::string("full"));
+    open.args_.Set("localFiles", false);
     open.reply_.on_err = [&](std::string msg) { err = std::move(msg); };
     ac_cli_devtools_open(open);
     CHECK(err.has_value());
@@ -1528,10 +1531,10 @@ void TestPluginDevtoolsOpenChecksLiveUrls() {
   {
     std::optional<base::DictValue> ok;
     ardia::ArgsCall open;
-    open.args_.Set("owner", std::string("plugin-owner"))
-        .Set("tab", 42)
-        .Set("scope", std::string("full"))
-        .Set("localFiles", false);
+    open.args_.Set("owner", std::string("plugin-owner"));
+    open.args_.Set("tab", 42);
+    open.args_.Set("scope", std::string("full"));
+    open.args_.Set("localFiles", false);
     open.reply_.on_ok = [&](base::DictValue v) { ok = std::move(v); };
     ac_cli_devtools_open(open);
     CHECK(ok.has_value());
@@ -1547,9 +1550,9 @@ void TestPluginDevtoolsOpenChecksLiveUrls() {
     std::optional<base::DictValue> sent;
     std::optional<std::string> failed;
     ardia::ArgsCall call;
-    call.args_.Set("owner", std::string("plugin-owner"))
-        .Set("session", *session)
-        .Set("method", std::string("Runtime.evaluate"));
+    call.args_.Set("owner", std::string("plugin-owner"));
+    call.args_.Set("session", *session);
+    call.args_.Set("method", std::string("Runtime.evaluate"));
     call.reply_.on_ok = [&](base::DictValue v) { sent = std::move(v); };
     call.reply_.on_err = [&](std::string e) { failed = std::move(e); };
     ac_cli_devtools_send(call);
@@ -1571,10 +1574,10 @@ void TestPluginDevtoolsOpenChecksLiveUrls() {
   std::optional<int> err_session;
   {
     ardia::ArgsCall open;
-    open.args_.Set("owner", std::string("plugin-owner"))
-        .Set("tab", 42)
-        .Set("scope", std::string("full"))
-        .Set("localFiles", false);
+    open.args_.Set("owner", std::string("plugin-owner"));
+    open.args_.Set("tab", 42);
+    open.args_.Set("scope", std::string("full"));
+    open.args_.Set("localFiles", false);
     open.reply_.on_ok = [&](base::DictValue v) {
       err_session = v.FindInt("session");
     };
@@ -1586,9 +1589,9 @@ void TestPluginDevtoolsOpenChecksLiveUrls() {
     std::optional<base::DictValue> sent;
     std::optional<std::string> failed;
     ardia::ArgsCall call;
-    call.args_.Set("owner", std::string("plugin-owner"))
-        .Set("session", *err_session)
-        .Set("method", std::string("Runtime.evaluate"));
+    call.args_.Set("owner", std::string("plugin-owner"));
+    call.args_.Set("session", *err_session);
+    call.args_.Set("method", std::string("Runtime.evaluate"));
     call.reply_.on_ok = [&](base::DictValue v) { sent = std::move(v); };
     call.reply_.on_err = [&](std::string e) { failed = std::move(e); };
     ac_cli_devtools_send(call);
@@ -1611,9 +1614,9 @@ void TestPluginDevtoolsOpenChecksLiveUrls() {
   std::optional<int> shot_session;
   {
     ardia::ArgsCall open;
-    open.args_.Set("owner", std::string("shot-owner"))
-        .Set("tab", 42)
-        .Set("scope", std::string("full"));
+    open.args_.Set("owner", std::string("shot-owner"));
+    open.args_.Set("tab", 42);
+    open.args_.Set("scope", std::string("full"));
     open.reply_.on_ok = [&](base::DictValue v) {
       shot_session = v.FindInt("session");
     };
@@ -1625,10 +1628,10 @@ void TestPluginDevtoolsOpenChecksLiveUrls() {
     std::optional<base::DictValue> sent;
     std::optional<std::string> failed;
     ardia::ArgsCall call;
-    call.args_.Set("owner", std::string("shot-owner"))
-        .Set("session", *shot_session)
-        .Set("method", std::string("Page.captureScreenshot"))
-        .Set("params", std::move(params));
+    call.args_.Set("owner", std::string("shot-owner"));
+    call.args_.Set("session", *shot_session);
+    call.args_.Set("method", std::string("Page.captureScreenshot"));
+    call.args_.Set("params", std::move(params));
     call.reply_.on_ok = [&](base::DictValue v) { sent = std::move(v); };
     call.reply_.on_err = [&](std::string e) { failed = std::move(e); };
     ac_cli_devtools_send(call);
@@ -1645,11 +1648,11 @@ void TestPluginDevtoolsOpenChecksLiveUrls() {
     std::optional<base::DictValue> sent;
     std::optional<std::string> failed;
     ardia::ArgsCall call;
-    call.args_.Set("owner", std::string("shot-owner"))
-        .Set("session", *shot_session)
-        .Set("method", std::string("Page.captureScreenshot"))
-        .Set("timeoutMs", 50)
-        .Set("params", base::DictValue().Set("marks", true));
+    call.args_.Set("owner", std::string("shot-owner"));
+    call.args_.Set("session", *shot_session);
+    call.args_.Set("method", std::string("Page.captureScreenshot"));
+    call.args_.Set("timeoutMs", 50);
+    call.args_.Set("params", base::DictValue().Set("marks", true));
     call.reply_.on_ok = [&](base::DictValue v) { sent = std::move(v); };
     call.reply_.on_err = [&](std::string e) { failed = std::move(e); };
     ac_cli_devtools_send(call);
@@ -1664,11 +1667,11 @@ void TestPluginDevtoolsOpenChecksLiveUrls() {
     std::optional<base::DictValue> sent;
     std::optional<std::string> failed;
     ardia::ArgsCall call;
-    call.args_.Set("owner", std::string("shot-owner"))
-        .Set("session", *shot_session)
-        .Set("method", std::string("Page.captureScreenshot"))
-        .Set("timeoutMs", 1.0)
-        .Set("params", base::DictValue().Set("marks", true));
+    call.args_.Set("owner", std::string("shot-owner"));
+    call.args_.Set("session", *shot_session);
+    call.args_.Set("method", std::string("Page.captureScreenshot"));
+    call.args_.Set("timeoutMs", 1.0);
+    call.args_.Set("params", base::DictValue().Set("marks", true));
     call.reply_.on_ok = [&](base::DictValue v) { sent = std::move(v); };
     call.reply_.on_err = [&](std::string e) { failed = std::move(e); };
     ac_cli_devtools_send(call);

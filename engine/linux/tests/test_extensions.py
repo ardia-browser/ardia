@@ -3,15 +3,13 @@ import re
 import tempfile
 import unittest
 
-from support import VALUES, compile_and_run, method, REPO, LINUX, FIXTURES
+from support import FIXTURES, LINUX, REPO, compile_and_run, method
 
 
 class ExtensionHelperTests(unittest.TestCase):
     def test_requests_manifests_listing_changes_prompts_and_surface_books(self):
         with tempfile.TemporaryDirectory(prefix='ardia-extensions-') as directory:
             root = pathlib.Path(directory)
-            (root / 'base').mkdir()
-            (root / 'base/values.h').write_text(VALUES)
             output = compile_and_run(self, 'extensions', [LINUX / 'ac_linux_extensions.cc', FIXTURES / 'extensions_scenarios.cc'],
                                      extra_includes=[root])
         self.assertIn('extensions scenarios passed', output)
@@ -59,8 +57,6 @@ class ExtensionRouteTests(unittest.TestCase):
                      'OnExtensionUninstalled', 'RegistryChanged', 'EmitRegistryChange']
         with tempfile.TemporaryDirectory(prefix='ardia-registry-') as directory:
             root = pathlib.Path(directory)
-            (root / 'base').mkdir()
-            (root / 'base/values.h').write_text(VALUES)
             methods = [method(source, 'void ' + name + '(') for name in callbacks]
             (root / 'callbacks.h').write_text('\n'.join(methods).replace(' override', ''))
             compile_and_run(self, 'registry', [FIXTURES / 'extension_registry.cc'], extra_includes=[root])

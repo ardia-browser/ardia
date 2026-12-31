@@ -4,24 +4,17 @@
 #include <string>
 #include <string_view>
 #include <vector>
-#include "dialog_callbacks.h"
+#include "base/functional/bind.h"
+#include "base/location.h"
+#include "base/memory/raw_ptr.h"
+#include "base/scoped_observation.h"
 
-template<class T> using raw_ptr = T*;
 namespace base {
-template<class T, class O> class ScopedObservation {
-  O* observer_;
-  T* source_ = nullptr;
- public:
-  explicit ScopedObservation(O* observer) : observer_(observer) {}
-  ~ScopedObservation() { Reset(); }
-  void Observe(T* source) { source_ = source; source_->AddObserver(observer_); }
-  void Reset() { if (auto* source = std::exchange(source_, nullptr)) source->RemoveObserver(observer_); }
-};
 class SingleThreadTaskRunner {
  public:
   std::vector<OnceClosure> tasks;
   static SingleThreadTaskRunner* GetCurrentDefault() { static SingleThreadTaskRunner runner; return &runner; }
-  void PostTask(int, OnceClosure task) { tasks.push_back(std::move(task)); }
+  void PostTask(Location, OnceClosure task) { tasks.push_back(std::move(task)); }
   void Drain() {
     while (!tasks.empty()) {
       auto work = std::move(tasks); tasks.clear();

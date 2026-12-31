@@ -19,13 +19,14 @@ WARNINGS = [
     "-Wno-unused-parameter",
     "-Wno-unused-private-field",
 ]
+CHROMIUM = pathlib.Path(__file__).resolve().parents[6] / "desktop/tests/chromium"
 OBJECT_SECONDS = 180
 LINK_SECONDS = 180
 RUN_SECONDS = 60
 
 
 def compile_objects(test, directory, sources, includes, optimization):
-    flags = [flag for include in includes for flag in ("-I", str(include))]
+    flags = [flag for include in [*includes, CHROMIUM] for flag in ("-I", str(include))]
     objects = [pathlib.Path(directory) / f"{index}-{pathlib.Path(source).stem}.o" for index, source in enumerate(sources)]
 
     def compile_object(source, output):

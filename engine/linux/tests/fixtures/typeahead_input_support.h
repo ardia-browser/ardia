@@ -14,51 +14,16 @@
 #include <utility>
 #include <vector>
 
+#include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
+
 #define BUILDFLAG(flag) (BUILDFLAG_##flag)
 #define BUILDFLAG_IS_LINUX 1
 #define BUILDFLAG_IS_WIN 0
 #define BUILDFLAG_IS_MAC 0
 #define BUILDFLAG_IS_CHROMEOS 0
 
-template <class T> using raw_ptr = T*;
-
 namespace base {
-
-template <class Signature> class RepeatingCallback;
-template <class R, class... A> class RepeatingCallback<R(A...)> {
- public:
-  RepeatingCallback() = default;
-  template <class F>
-    requires std::is_invocable_r_v<R, const F&, A...>
-  RepeatingCallback(F f) : f_(std::move(f)) {}
-  R Run(A... args) const { return f_(std::forward<A>(args)...); }
-  explicit operator bool() const { return static_cast<bool>(f_); }
-
- private:
-  std::function<R(A...)> f_;
-};
-
-template <class T> class WeakPtr {
- public:
-  WeakPtr() = default;
-  WeakPtr(std::nullptr_t) {}
-  explicit WeakPtr(std::shared_ptr<T*> target) : target_(std::move(target)) {}
-  explicit operator bool() const { return target_ && *target_; }
-  T* get() const { return target_ ? *target_ : nullptr; }
-
- private:
-  std::shared_ptr<T*> target_;
-};
-
-template <class T> class WeakPtrFactory {
- public:
-  explicit WeakPtrFactory(T* target) : target_(std::make_shared<T*>(target)) {}
-  ~WeakPtrFactory() { *target_ = nullptr; }
-  WeakPtr<T> GetWeakPtr() { return WeakPtr<T>(target_); }
-
- private:
-  std::shared_ptr<T*> target_;
-};
 
 namespace i18n {
 enum TextDirection { UNKNOWN_DIRECTION, RIGHT_TO_LEFT, LEFT_TO_RIGHT };

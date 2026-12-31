@@ -120,7 +120,13 @@ impl SceneSnapshot {
                 }
                 PaintOperation::Primitive(Primitive::NativeView(_)) => return None,
                 PaintOperation::Primitive(primitive) => {
-                    painted = primitive.clipped_bounds().join(&painted);
+                    let mut shown = primitive.clipped_bounds();
+                    if let Primitive::MonochromeSprite(sprite) = primitive
+                        && self.animations.get(sprite.animation.0 as usize).is_some()
+                    {
+                        shown = shown.dilate(shown.size.width.max(shown.size.height));
+                    }
+                    painted = shown.join(&painted);
                 }
                 PaintOperation::StartGroup(style) if style.surface.is_none() => {}
                 PaintOperation::StartLayer(_)
@@ -135,7 +141,7 @@ impl SceneSnapshot {
             origin: point(ScaledPixels(left), clip.origin.y),
             size: size(ScaledPixels(width), clip.size.height),
         };
-        self.animations.is_empty().then_some(LayerSlide {
+        Some(LayerSlide {
             key,
             clip,
             page,
@@ -2118,6 +2124,54 @@ mod tests {
             };
             assert_eq!(slide.map(|slide| slide.offset), Some(ScaledPixels(9.)));
         }
+    }
+
+    #[test]
+    fn a_page_with_a_spinner_slides_in_a_layer_that_keeps_turning_it() {
+        let mut page = Scene::default();
+        page.insert_primitive(opaque(0., 40.));
+        let at = square(30., 10.);
+        let turn = crate::TimedTransformation::new(std::time::Duration::from_secs(1))
+            .to(crate::Transformation::rotate(crate::radians(3.)));
+        page.insert_animated_sprite(
+            crate::MonochromeSprite {
+                order: 0,
+                bounds: at,
+                content_mask: ContentMask {
+                    bounds: square(-500., 1000.),
+                },
+                color: crate::red(),
+                tile: crate::AtlasTile {
+                    texture_id: crate::AtlasTextureId {
+                        index: 0,
+                        kind: crate::AtlasTextureKind::Monochrome,
+                    },
+                    tile_id: crate::TileId(0),
+                    padding: 0,
+                    bounds: Default::default(),
+                },
+                transformation: crate::TransformationMatrix::unit(),
+                animation: crate::scene::SpriteAnimationId::NONE,
+            },
+            crate::SpriteAnimation::new(turn, point(crate::px(35.), crate::px(5.)), 1.),
+        );
+        let page = page.into_snapshot();
+        let slide = page
+            .slide(1, Point::default(), square(0., 40.), ScaledPixels(-9.))
+            .expect("a spinner is no reason to redraw the slide");
+        assert_eq!(slide.page.right(), ScaledPixels(50.), "room to turn in");
+        let mut scene = Scene::default();
+        assert!(scene.try_push_sliding_layer(slide));
+        scene.replay_snapshot_translated(&page, Point::default(), slide.texture());
+        scene.pop_group();
+        scene.finish();
+        assert_eq!(layered_keys(&scene), [1]);
+        assert_eq!(scene.animation_frame_interval(), Some(Default::default()));
+        let turned =
+            |scene: &Scene| scene.groups[0].content.borrow().monochrome_sprites[0].transformation;
+        let before = turned(&scene);
+        scene.advance_animations(std::time::Duration::from_millis(400));
+        assert_ne!(turned(&scene), before);
     }
 
     #[test]

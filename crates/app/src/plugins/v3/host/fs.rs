@@ -650,7 +650,7 @@ mod tests {
             std::fs::write(&replacement, "second").unwrap();
             std::fs::rename(replacement, &file).unwrap();
             expect(&file, "modified");
-            std::fs::write(&file, "longer").unwrap();
+            std::fs::write(&file, "longer than the second").unwrap();
             expect(&file, "modified");
             std::fs::remove_file(&file).unwrap();
             expect(&file, "removed");

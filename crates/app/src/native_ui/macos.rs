@@ -9,15 +9,17 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSBitmapImageFileType, NSBitmapImageRep, NSControlStateValueOff, NSControlStateValueOn,
-    NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSScreen, NSWindow,
-    NSWindowButton, NSWorkspace,
+    NSEvent, NSEventModifierFlags, NSImage, NSMenu, NSMenuItem, NSScreen, NSWindow, NSWindowButton,
+    NSWorkspace,
 };
 use objc2_core_foundation::{CFData, CFRetained};
 use objc2_core_graphics::{
     CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
     kCGColorSpaceSRGB,
 };
-use objc2_foundation::{NSDictionary, NSFileManager, NSPoint, NSRect, NSSize, NSString, NSURL};
+use objc2_foundation::{
+    NSDictionary, NSFileManager, NSMouseInRect, NSPoint, NSRect, NSSize, NSString, NSURL,
+};
 use objc2_uniform_type_identifiers::UTType;
 use state::WindowId;
 use ui::NativeMenuItem;
@@ -470,15 +472,9 @@ fn fitted_at_pointer(menu: &NSMenu, mtm: MainThreadMarker) -> NSPoint {
 }
 
 fn visible_frame_at(point: NSPoint, mtm: MainThreadMarker) -> Option<NSRect> {
-    let contains = |frame: NSRect| {
-        point.x >= frame.origin.x
-            && point.x <= frame.origin.x + frame.size.width
-            && point.y >= frame.origin.y
-            && point.y <= frame.origin.y + frame.size.height
-    };
     NSScreen::screens(mtm)
         .iter()
-        .find(|screen| contains(screen.frame()))
+        .find(|screen| NSMouseInRect(point, screen.frame(), false))
         .or_else(|| NSScreen::mainScreen(mtm))
         .map(|screen| screen.visibleFrame())
 }

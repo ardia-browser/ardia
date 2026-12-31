@@ -33,11 +33,7 @@ pub struct ScreenRoom {
     pub top: f64,
 }
 
-pub fn fitted_menu_corner(
-    pointer: (f64, f64),
-    menu: (f64, f64),
-    room: ScreenRoom,
-) -> (f64, f64) {
+pub fn fitted_menu_corner(pointer: (f64, f64), menu: (f64, f64), room: ScreenRoom) -> (f64, f64) {
     let left = pointer.0.min(room.right - menu.0).max(room.left);
     let top = pointer.1.max(room.bottom + menu.1).min(room.top);
     (left, top)
@@ -126,24 +122,42 @@ mod tests {
 
     #[test]
     fn a_menu_opened_near_the_bottom_of_the_screen_moves_up_until_it_fits() {
-        assert_eq!(fitted_menu_corner((120., 300.), (220., 470.), ROOM), (120., 550.));
-        assert_eq!(fitted_menu_corner((120., 81.), (220., 470.), ROOM), (120., 550.));
+        assert_eq!(
+            fitted_menu_corner((120., 300.), (220., 470.), ROOM),
+            (120., 550.)
+        );
+        assert_eq!(
+            fitted_menu_corner((120., 81.), (220., 470.), ROOM),
+            (120., 550.)
+        );
     }
 
     #[test]
     fn a_menu_that_fits_opens_at_the_pointer() {
-        assert_eq!(fitted_menu_corner((120., 700.), (220., 470.), ROOM), (120., 700.));
-        assert_eq!(fitted_menu_corner((1220., 550.), (220., 470.), ROOM), (1220., 550.));
+        assert_eq!(
+            fitted_menu_corner((120., 700.), (220., 470.), ROOM),
+            (120., 700.)
+        );
+        assert_eq!(
+            fitted_menu_corner((1220., 550.), (220., 470.), ROOM),
+            (1220., 550.)
+        );
     }
 
     #[test]
     fn a_menu_opened_near_the_right_edge_moves_left_until_it_fits() {
-        assert_eq!(fitted_menu_corner((1400., 700.), (220., 470.), ROOM), (1220., 700.));
+        assert_eq!(
+            fitted_menu_corner((1400., 700.), (220., 470.), ROOM),
+            (1220., 700.)
+        );
     }
 
     #[test]
     fn a_menu_taller_or_wider_than_the_screen_keeps_its_top_left_on_screen() {
-        assert_eq!(fitted_menu_corner((1400., 300.), (2000., 1200.), ROOM), (0., 875.));
+        assert_eq!(
+            fitted_menu_corner((1400., 300.), (2000., 1200.), ROOM),
+            (0., 875.)
+        );
     }
 
     #[test]
@@ -154,6 +168,9 @@ mod tests {
             right: 0.,
             top: -25.,
         };
-        assert_eq!(fitted_menu_corner((-100., -1000.), (220., 470.), room), (-220., -610.));
+        assert_eq!(
+            fitted_menu_corner((-100., -1000.), (220., 470.), room),
+            (-220., -610.)
+        );
     }
 }

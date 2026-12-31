@@ -89,7 +89,7 @@ struct ScreenMac {
   void UpdateDisplays() {
 ${update}  }
 ${lookup}};
-enum Event { kNewObjects, kOtherMonitor, kReusedNumber, kNotice, kChangeAndNotice, kAskFirst, kAskSecond, kAskUnlisted, kAskNone, kEvents };
+enum Event { kNewObjects, kOtherMonitor, kReusedNumber, kNewUnlisted, kNotice, kChangeAndNotice, kAskFirst, kAskSecond, kAskUnlisted, kAskNone, kEvents };
 struct World {
   std::deque<FakeScreen> objects;
   ScreenMac mac;
@@ -125,6 +125,7 @@ struct World {
       case kNewObjects: Replace(first, first->monitor, first->area); Replace(second, second->monitor, second->area); Replace(unlisted, unlisted->monitor, unlisted->area); break;
       case kOtherMonitor: Replace(second, ++monitors, second->area); break;
       case kReusedNumber: unlisted = Make(unlisted->monitor, unlisted->area + 1); break;
+      case kNewUnlisted: Replace(unlisted, unlisted->monitor, unlisted->area); break;
       case kNotice: Notice(); break;
       case kChangeAndNotice: first->area++; second->area++; unlisted->area++; Notice(); break;
       case kAskFirst: Ask(first); break;
@@ -170,7 +171,7 @@ test("a screen macOS swapped in before its notice is built once, and is never an
   assert.equal(builds, 1, `100 questions about one new screen object built its display ${builds} times`);
   assert.deepEqual(
     [orders, wrong, rebuilt, keptForNone],
-    [9 ** 6, 0, 0, 0],
+    [10 ** 6, 0, 0, 0],
     "orders of six events, answers for another monitor or with old values, screens built twice between notices, entries kept for no screen",
   );
 });

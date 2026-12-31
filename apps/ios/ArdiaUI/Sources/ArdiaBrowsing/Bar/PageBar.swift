@@ -36,6 +36,9 @@ struct PageBar: View {
   let presentation: BarPresentation
   let pillShift: CGFloat
   let tabCount: Int
+  var tabGroupName: String? = nil
+  let normalCount: Int
+  let hasGroups: Bool
   let recentTabs: [RecentTab]
   let tint: RGBA?
   let lineColor: RGB
@@ -102,8 +105,8 @@ struct PageBar: View {
       navButton
         .frame(width: nav.width, height: nav.height, alignment: geometry.strip == nil ? .center : .bottom)
         .overlay(alignment: geometry.strip == nil ? .leading : .bottom) {
-          PullGhost(fold: fold) { bar in
-            PullLeadingGhost(spaces: bar.spaces)
+          PullGhost(fold: fold) { _ in
+            PullLeadingGhost()
               .frame(width: geometry.control, height: geometry.control)
               .offset(y: geometry.pullGhostDrop)
           }
@@ -130,8 +133,10 @@ struct PageBar: View {
   }
 
   private var tabsButton: some View {
-    Button(action: actions.openDeck) {
-      TabCountGlyph(count: tabCount)
+    let isGroup = tabGroupName != nil
+    let label = tabGroupName.map { String(localized: "Tab Group, \($0)") } ?? String(localized: "Tabs")
+    return Button(action: actions.openDeck) {
+      TabCountGlyph(count: tabCount, isGroup: isGroup)
         .foregroundStyle(.primary)
         .frame(width: geometry.control, height: geometry.control)
         .contentShape(.rect)
@@ -141,9 +146,9 @@ struct PageBar: View {
     .buttonStyle(.ardiaGlyphOnGlass)
     .roundMenuPreview()
     .contextMenu { tabsMenu }
-    .accessibilityLabel(String(localized: "Tabs"))
+    .accessibilityLabel(label)
     .accessibilityShowsLargeContentViewer {
-      Label(String(localized: "Tabs"), systemImage: "square.on.square")
+      Label(label, systemImage: isGroup ? "rectangle.stack" : "square.on.square")
     }
     .accessibilityValue(tabCount == 1 ? String(localized: "1 tab") : String(localized: "\(tabCount) tabs"))
     .accessibilityHint(String(localized: "Touch and hold for tab options."))
@@ -214,7 +219,11 @@ struct PageBar: View {
         .frame(width: address.width, height: geometry.control)
         .opacity(1 - fold)
         .modifier(PullGlyphs())
-        .overlay { PullGhost(fold: fold) { _ in PullSearchGhost() } }
+        .overlay {
+          PullGhost(fold: fold) { _ in
+            PullSearchGhost(count: normalCount, hasGroups: hasGroups, incognito: incognito, grouped: tabGroupName != nil)
+          }
+        }
         .allowsHitTesting(fold == 0)
         .accessibilityHidden(fold > 0)
       pillContent
@@ -403,14 +412,8 @@ private struct PullGhost<Ghost: View>: View {
 }
 
 private struct PullLeadingGhost: View {
-  let spaces: Bool
-
   var body: some View {
-    if spaces {
-      Image(systemName: "laptopcomputer").font(.system(size: BarGlyph.deckGhost, weight: .medium))
-    } else {
-      IncognitoEyes(size: IncognitoEyes.Size.control)
-    }
+    Image(systemName: "magnifyingglass").font(.system(size: BarGlyph.deckGhost, weight: .medium))
   }
 }
 
@@ -422,7 +425,7 @@ struct DeckRaisedStandIn: View {
 
   var body: some View {
     if let frame = geometry.deckRaisedButton, let bar = deckTransition?.bar, bar.handed {
-      PullLeadingGhost(spaces: bar.spaces)
+      PullLeadingGhost()
         .fontWeight(.medium)
         .foregroundStyle(.primary)
         .frame(width: frame.width, height: frame.height)
@@ -436,17 +439,30 @@ struct DeckRaisedStandIn: View {
 }
 
 private struct PullSearchGhost: View {
+  let count: Int
+  let hasGroups: Bool
+  let incognito: Bool
+  let grouped: Bool
+
   var body: some View {
-    HStack(spacing: Spacing.tight) {
-      Image(systemName: "magnifyingglass")
-        .font(.system(size: BarGlyph.deckSearch, weight: .medium))
-        .foregroundStyle(.primary)
-      Text(String(localized: "Search Tabs"))
-        .font(.callout)
-        .foregroundStyle(Color(uiColor: .placeholderText))
+    let selected = incognito ? 0 : (grouped ? 2 : 1)
+    let symbols = ["eyes", "square.on.square", "rectangle.stack"]
+    HStack(spacing: 0) {
+      ForEach(0 ..< (hasGroups ? 3 : 2), id: \.self) { index in
+        Group {
+          if hasGroups {
+            Image(systemName: symbols[index])
+              .font(.system(size: BarGlyph.deckGhost, weight: .medium))
+          } else {
+            Text(index == 0 ? TabGroupCopy.incognitoTitle : TabGroupCopy.normalTabTitle(count))
+              .font(.subheadline.weight(.medium))
+          }
+        }
+        .foregroundStyle((index == selected ? SemanticColor.text : SemanticColor.supporting).scheme.style)
+        .frame(maxWidth: .infinity)
+      }
     }
-    .padding(.horizontal, Spacing.page)
-    .frame(maxWidth: .infinity, alignment: .leading)
+    .frame(width: hasGroups ? 176 : 216)
   }
 }
 
@@ -464,7 +480,6 @@ private enum BarGlyph {
   static let addressEnds = SearchAnchorEnds(leading: "magnifyingglass", leadingSize: search, trailing: "ellipsis", trailingSize: menu)
   static let incognito: CGFloat = 15
   static let deckGhost: CGFloat = 18
-  static let deckSearch: CGFloat = 14
 }
 
 private struct MorphID: ViewModifier {

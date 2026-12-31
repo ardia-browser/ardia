@@ -1364,10 +1364,147 @@ struct DeckModelTests {
   @Test func `only the deck's Incognito switch sets the mode itself`() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/ArdiaDeck/Views/DeckRoot.swift").standardizedFileURL
     var text = try String(contentsOf: root, encoding: .utf8)
-    let start = try #require(text.range(of: "func toggleSide() {"))
+    let start = try #require(text.range(of: "func selectSegment(_ segment: DeckSegment) {"))
     let end = try #require(text.range(of: "\n  }\n", range: start.upperBound..<text.endIndex))
     text.removeSubrange(start.lowerBound..<end.upperBound)
     #expect(text.contains(".onAppear { controller.enter() }"))
     #expect(!text.contains("isIncognito"))
+  }
+
+  @Test func `tab count copy formats zero, singular, and plural counts`() {
+    #expect(DeckCopy.tabCount(0) == "Tabs")
+    #expect(DeckCopy.tabCount(1) == "1 Tab")
+    #expect(DeckCopy.tabCount(4) == "4 Tabs")
+  }
+
+  @Test func `each deck segment restores its own tabs and card placement`() throws {
+    deck.createTabGroup(name: "Research", tabIDs: ["t1"])
+    let group = try #require(deck.normalGroups.first)
+    for start in [DeckSegment.normal, .incognito, .groups] {
+      for end in [DeckSegment.normal, .incognito, .groups] {
+        deck.selectSegment(start, reduceMotion: true)
+        deck.selectSegment(end, reduceMotion: true)
+        #expect(deck.activeSegment == end)
+        #expect(deck.focusedTab?.isPrivate == end.isIncognito)
+        #expect(deck.tabs.count == (end.isIncognito ? 1 : 5))
+        #expect(deck.centring.value == (end.isIncognito ? 1 : 0))
+        deck.openGroup(group.id)
+        #expect(deck.tabs.map(\.id) == ["t1"])
+        #expect(deck.centring.value == 1)
+        deck.closeGroup()
+        #expect(deck.tabs.count == 5)
+        #expect(deck.centring.value == 0)
+      }
+    }
+  }
+
+  @Test func `undo close reveals an ungrouped tab outside the open group`() throws {
+    deck.close("t3")
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    deck.openGroup(try #require(deck.normalGroups.first).id)
+    deck.undoClose(refocus: nil)
+    #expect(deck.activeSegment == .normal)
+    #expect(deck.tabs.contains { $0.title == "Tab 3" })
+  }
+
+  @Test func `selecting groups segment lists groups, opening one filters tabs, and ungrouping falls back`() throws {
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    let group = try #require(deck.normalGroups.first)
+    #expect(deck.activeSegment == .normal)
+
+    deck.selectSegment(.groups, reduceMotion: true)
+    #expect(deck.activeSegment == .groups)
+    #expect(deck.showingGroups)
+    #expect(deck.activeGroupID == nil)
+    #expect(deck.filteredGroups.map(\.id) == [group.id])
+
+    deck.openGroup(group.id)
+    #expect(deck.activeGroupID == group.id)
+    #expect(deck.tabs.map(\.id) == ["t1", "t2"])
+
+    deck.selectSegment(.incognito, reduceMotion: true)
+    #expect(deck.activeSegment == .incognito)
+    #expect(!deck.showingGroups)
+    #expect(deck.side == .incognito)
+
+    deck.openGroup(group.id)
+    #expect(deck.activeSegment == .groups)
+    #expect(deck.activeGroupID == group.id)
+
+    deck.ungroupTabGroup(id: group.id)
+    #expect(deck.activeSegment == .normal)
+    #expect(!deck.showingGroups)
+    #expect(deck.activeGroupID == nil)
+    #expect(deck.filteredGroups.isEmpty)
+  }
+
+  @Test func `entering the deck on a grouped tab opens that tab group screen directly`() throws {
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    let group = try #require(deck.normalGroups.first)
+
+    deck.enter(focusing: "t2")
+    #expect(deck.activeSegment == .groups)
+    #expect(deck.showingGroups)
+    #expect(deck.activeGroupID == group.id)
+    #expect(deck.tabs.map(\.id) == ["t1", "t2"])
+
+    deck.enter(focusing: "t3")
+    #expect(deck.activeSegment == .normal)
+    #expect(!deck.showingGroups)
+    #expect(deck.activeGroupID == nil)
+  }
+
+  @Test func `a rejected space switch leaves the open group intact`() throws {
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    let group = try #require(deck.normalGroups.first)
+    deck.openGroup(group.id)
+    source.setSpaces([Self.home])
+    deck.slideToSpace(Self.work, reduceMotion: false)
+    #expect(deck.activeGroupID == group.id)
+    #expect(deck.leaving == nil)
+    #expect(deck.tabs.map(\.id) == ["t1", "t2"])
+  }
+
+  @Test func `a stale group menu cannot close tabs that have moved out of the group`() throws {
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    let group = try #require(deck.normalGroups.first)
+    source.perform(.moveToSpace(id: "t2", spaceId: Self.work.id))
+    deck.closeTabGroup(group)
+    #expect(Set(source.snapshot.tabs.map(\.id)).isSuperset(of: group.tabIDs))
+    #expect(!source.snapshot.canReopen)
+  }
+
+  @Test func `partial group closure keeps the remaining tabs visible without confirming success`() throws {
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    let group = try #require(deck.normalGroups.first)
+    let partial = DeckModel(source: PartialGroupClose(source), app: app)
+    partial.closeTabGroup(group)
+    #expect(partial.normalGroups.first?.tabIDs == ["t2"])
+    #expect(!app.haptics.played.contains(.impact))
+    #expect(app.toasts.current?.outcome == .error)
+  }
+
+  @Test func `closing a tab group closes all its tabs and removes the group`() throws {
+    deck.createTabGroup(name: "Research", tabIDs: ["t1", "t2"])
+    let group = try #require(deck.normalGroups.first)
+
+    deck.closeTabGroup(group)
+    #expect(deck.normalGroups.isEmpty)
+    #expect(deck.snapshot.tabs(on: .normal).map(\.id) == ["t3", "t4", "t5"])
+  }
+}
+
+private final class PartialGroupClose: DeckSource {
+  let source: ShellDeckSource
+
+  init(_ source: ShellDeckSource) { self.source = source }
+
+  var snapshot: DeckSnapshot { source.snapshot }
+
+  func currentID(for id: String) -> String { source.currentID(for: id) }
+
+  func perform(_ action: DeckAction) -> Bool {
+    guard case .close(let ids) = action, let first = ids.first else { return false }
+    return source.perform(.close(ids: [first]))
   }
 }

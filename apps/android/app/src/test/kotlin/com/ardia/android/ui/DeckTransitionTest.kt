@@ -9,6 +9,13 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DeckTransitionTest {
+    @Test
+    fun onlyAllTabsGetsTheLongerReturnMotion() {
+        assertEquals(300, deckGroupBoundsSpec(DeckSegment.Groups).durationMillis)
+        assertEquals(380, deckGroupBoundsSpec(DeckSegment.Normal).durationMillis)
+        assertEquals(300, deckGroupBoundsSpec(DeckSegment.Incognito).durationMillis)
+    }
+
     private val page = DeckRect(left = 0f, top = 0f, width = 1080f, height = 2400f)
     private val card = DeckRect(left = 162f, top = 360f, width = 751f, height = 1669f)
     private val pose = DeckTransitionPose(pageFrame = page, cardFrame = card, pageCornerDp = 0f, cardCornerDp = 24f)
@@ -31,6 +38,36 @@ class DeckTransitionTest {
         receivedKey = null,
         receivedFromDevice = null,
     )
+
+    @Test
+    fun sharedBarTracksCardProgressWithoutOvershooting() {
+        assertEquals(0f, pose.barMorph(-0.1f), 0f)
+        assertEquals(1f, pose.barMorph(1.1f), 0f)
+        var previous = 0f
+        for (step in 0..1000) {
+            val progress = step / 1000f
+            val morph = pose.barMorph(progress)
+            assertTrue(morph in previous..1f)
+            assertEquals(1f - morph, pose.barMorph(1f - progress), 0.00001f)
+            previous = morph
+        }
+    }
+
+    @Test
+    fun bottomBarsFadeThroughWithoutOverlappingLegibleLabels() {
+        assertEquals(0f, pose.barAlpha(-0.1f), 0f)
+        assertEquals(1f, pose.barAlpha(1.1f), 0f)
+        var previous = 0f
+        for (step in 0..1000) {
+            val progress = step / 1000f
+            val fraction = pose.barAlpha(progress)
+            assertTrue(fraction in previous..1f)
+            val pageAlpha = pose.barAlpha(1f - progress)
+            assertTrue(minOf(fraction, pageAlpha) < 0.07f)
+            assertTrue(fraction + pageAlpha > 0f)
+            previous = fraction
+        }
+    }
 
     @Test
     fun poseInterpolatesFrameCornerAndShadowBetweenPageAndCard() {

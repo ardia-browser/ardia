@@ -1,3 +1,5 @@
+import ArdiaShell
+
 nonisolated public enum DeckCopy {
   public static let undo = "Undo"
   public static let noOpenTabs = "No Open Tabs"
@@ -7,11 +9,13 @@ nonisolated public enum DeckCopy {
   public static let searchTabs = "Search Tabs"
   public static let tabs = "Tabs"
   public static let incognitoTab = "Incognito Tab"
-  public static let incognito = "Incognito"
+  public static let incognito = TabGroupCopy.incognitoTitle
   public static let pinnedToMac = "Pinned to Mac"
   public static let unpinnedFromMac = "Unpinned from Mac"
 
   public static func movedToSpace(_ name: String) -> String { "Moved to \(name)" }
+
+  public static func tabCount(_ count: Int) -> String { TabGroupCopy.normalTabTitle(count) }
 
   public static func noResultsMessage(_ query: String) -> String {
     "Check the spelling or try a new search for “\(query)”."

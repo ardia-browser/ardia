@@ -578,18 +578,19 @@ class Browser(
         frozenSwipeState.value = null
     }
 
-    fun closeTab(id: String, next: String? = null) {
-        if (peekState.value?.sourceTabId == id) endPeek(lingers = false)
+    fun closeTab(id: String, next: String? = null): Boolean {
         val wasSelected = store.snapshot.value.selectedId == id
         val tab = tab(id)
         if (wasSelected && next != null) store.apply(TabAction.Select(next))
-        store.apply(TabAction.Close(id))
-        forgetPage(id)
-        pictures.forget(id)
-        if (!wasSelected) return
-        val next = store.snapshot.value.selected()?.takeIf { it.isPrivate == tab?.isPrivate }
-        if (surfaceState.value == Surface.Browsing) {
-            if (next != null) showTab(next.id) else showDeck()
+        val ended = store.apply(TabAction.Close(id))?.endedPageIds
+        return releaseClosedPage(id, ended) {
+            if (peekState.value?.sourceTabId == id) endPeek(lingers = false)
+            forgetPage(id)
+            pictures.forget(id)
+            if (wasSelected && surfaceState.value == Surface.Browsing) {
+                val selected = store.snapshot.value.selected()?.takeIf { it.isPrivate == tab?.isPrivate }
+                if (selected != null) showTab(selected.id) else showDeck()
+            }
         }
     }
 

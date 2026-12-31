@@ -128,6 +128,13 @@ fun Browser.addToTabGroup(id: String, tabIds: List<String>): Boolean = store.cha
 
 fun Browser.removeFromTabGroups(tabIds: List<String>): Boolean = store.changeGroups { it.removeTabs(tabIds) }
 
+fun Browser.closeTabGroup(group: TabGroup) {
+    val members = store.tabGroups.list().firstOrNull { it.id == group.id && !it.isPrivate }?.tabIds.orEmpty().toSet()
+    val visible = visibleTabs(false).mapTo(HashSet()) { it.id }
+    val failed = closeGroupMembers(group.tabIds, members.intersect(visible)) { closeTab(it) }
+    if (failed > 0) notice("Couldn’t close ${TabGroupWords.tabCount(failed)}")
+}
+
 fun Browser.ungroupTabGroup(id: String): Boolean = store.changeGroups { it.ungroup(id) }
 
 fun Browser.expandGroupOf(tabId: String?) {

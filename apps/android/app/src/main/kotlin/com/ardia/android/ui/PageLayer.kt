@@ -401,7 +401,15 @@ fun FrameLayout.adopt(view: View?) {
     addView(view, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
 }
 
-fun barModel(browser: Browser, state: PageState, tabUrl: String, tabFavicon: String?, isPrivate: Boolean, tabCount: Int): PageBarModel {
+fun barModel(
+    browser: Browser,
+    state: PageState,
+    tabUrl: String,
+    tabFavicon: String?,
+    isPrivate: Boolean,
+    tabCount: Int,
+    tabGroupName: String? = null,
+): PageBarModel {
     val url = state.url ?: tabUrl
     val display = runCatching { displayUrl(url) }.getOrNull()
     val host = display?.hostUnicode?.takeIf { it.isNotEmpty() }?.removePrefix("www.") ?: shownHost(url)
@@ -414,6 +422,7 @@ fun barModel(browser: Browser, state: PageState, tabUrl: String, tabFavicon: Str
         tabCount = tabCount,
         progress = state.progress,
         loading = state.isLoading,
+        tabGroupName = tabGroupName,
     )
 }
 
@@ -462,6 +471,7 @@ internal fun BrowsingBar(
             .map { (it[SettingKey.COLLAPSE_BOTTOM_BAR] as? SettingValue.Bool)?.v1 ?: true }
             .distinctUntilChanged()
     }.collectAsState(initial = (browser.store.settingValues.value[SettingKey.COLLAPSE_BOTTOM_BAR] as? SettingValue.Bool)?.v1 ?: true)
+    val allGroups by browser.store.groups.collectAsState()
     val finding by browser.finding.collectAsState()
     val state = page?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
     val fullscreen = page?.fullscreen?.collectAsState()?.value
@@ -471,6 +481,7 @@ internal fun BrowsingBar(
     val model = remember(
         state.url,
         tab.url,
+        tab.id,
         state.title,
         state.favicon,
         state.faviconUrl,
@@ -479,9 +490,11 @@ internal fun BrowsingBar(
         state.progress,
         state.security,
         tab.isPrivate,
-        line.size,
+        line.map { it.id },
+        allGroups,
     ) {
-        barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
+        val activeGroup = if (tab.isPrivate) null else allGroups.firstOrNull { tab.id in it.tabIds }
+        barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, activeGroup?.tabIds?.count { id -> line.any { it.id == id } } ?: line.size, activeGroup?.name)
     }
     val scrollTracker = remember(tab.id) { ScrollFoldTracker() }
     val scrollMemo = remember(tab.id) { ScrollMemo(page?.scrollRevision?.value ?: 0L) }

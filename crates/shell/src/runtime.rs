@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, SyncSender, channel, sync_channel};
@@ -153,6 +154,13 @@ pub(crate) struct Queued {
     message: WorkerMsg,
 }
 
+#[cfg(test)]
+impl Queued {
+    pub(crate) fn into_message(self) -> WorkerMsg {
+        self.message
+    }
+}
+
 trait Carried {
     fn message(&self) -> &WorkerMsg;
     fn message_mut(&mut self) -> &mut WorkerMsg;
@@ -194,6 +202,12 @@ pub(crate) struct Queue {
     budget: Arc<EmitBudget>,
 }
 
+pub(crate) fn drop_panic_payload(payload: Box<dyn std::any::Any + Send>) {
+    if let Err(nested) = catch_unwind(AssertUnwindSafe(move || drop(payload))) {
+        std::mem::forget(nested);
+    }
+}
+
 impl Queue {
     fn new(tx: Sender<Queued>, stamp: Option<StampHook>) -> Self {
         Self {
@@ -208,14 +222,25 @@ impl Queue {
     }
 
     fn send_held(&self, message: WorkerMsg, held: Option<Held>) -> bool {
-        let stamp = self.stamp.as_ref().and_then(|stamp| stamp());
-        self.tx
+        let (stamp, panic_payload) = match self.stamp.as_ref() {
+            Some(stamp) => match catch_unwind(AssertUnwindSafe(|| stamp())) {
+                Ok(stamp) => (stamp, None),
+                Err(payload) => (None, Some(payload)),
+            },
+            None => (None, None),
+        };
+        let sent = self
+            .tx
             .send(Queued {
                 stamp,
                 held,
                 message,
             })
-            .is_ok()
+            .is_ok();
+        if let Some(payload) = panic_payload {
+            drop_panic_payload(payload);
+        }
+        sent
     }
 }
 
@@ -371,6 +396,21 @@ pub(crate) enum WorkerMsg {
 #[derive(Clone)]
 pub struct HostLink {
     queue: Queue,
+}
+
+#[cfg(test)]
+impl HostLink {
+    pub(crate) fn test_channel(
+        stamp: Option<Arc<dyn Fn() -> DispatchStamp + Send + Sync>>,
+    ) -> (Self, Receiver<Queued>) {
+        let (tx, rx) = channel();
+        (
+            Self {
+                queue: Queue::new(tx, stamp),
+            },
+            rx,
+        )
+    }
 }
 
 impl HostLink {

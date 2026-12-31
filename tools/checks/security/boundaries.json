@@ -4604,6 +4604,17 @@
       ]
     },
     {
+      "id": "native:linux-web-app-launchers",
+      "source": "native",
+      "guard": "Linux reads at most 1 MiB per legacy desktop entry without running it. Every copy in the applications, desktop and autostart directories must name an Ardia executable, or the AppImage this Ardia runs from, and the same data folder. Any other data folder argument refuses it. Only the default folder accepts an omitted data directory. Creation and deletion recheck ownership.",
+      "checks": [
+        "engine/linux/src/ardia/linux/ac_linux_web_app_launchers.h#LauncherRunsInDataFolder",
+        "engine/linux/src/ardia/linux/ac_linux_web_app_launchers.h#OwnerOfWebAppLauncher",
+        "engine/linux/tests/test_web_app_launchers.py#test_all_combinations_of_missing_owned_and_foreign_launcher_copies"
+      ],
+      "detected": false
+    },
+    {
       "id": "native:default-browser-settings",
       "source": "native",
       "guard": "Settings checks eligibility on a worker before probing or changing the default. Linux and Windows skip isolated instances. Outside Flatpak, Linux bounds the first ardia.desktop to 64 KiB, requires both web schemes and matches an absolute Exec path to this installation without running it. Linux refuses empty or relative search components before a match in XDG data directories or a bare TryExec lookup, and rejects XDG paths subject to shell expansion. Before using a lower-priority registration, Linux checks for nested entries in earlier directories, stopping at 32 levels or 8,192 entries. Outside Flatpak, Ardia selects the first regular xdg-settings file its effective user can execute on PATH and runs it only if its path is absolute. Separate xdg-mime and link router queries and commands run by xdg-settings still use the inherited PATH. Windows bounds registry strings to 64 KiB, checks both URL associations and matches the registered command to the current executable. Only a fixed Default Apps URI is opened.",

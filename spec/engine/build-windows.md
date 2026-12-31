@@ -492,6 +492,7 @@ a Windows build needs.
 | `chromium-linux-media-player-pip.patch` | applies (`linux,win`) | OS-neutral | The content-side candidates and request calls (`ArdiaLinuxPictureInPictureCandidates`), widened; called only by the host. `linux-hooks.gn` copies `ac_linux_content_hooks.h` |
 | `chromium-linux-shell-above-input.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_shell_passes_point` in `BrowserView::ShouldDescendIntoChildForEventHandling`; null until a BrowserView-hosted shell sets it |
 | `chromium-linux-branding.patch` | left out (`linux`) | OS-neutral | Linux only |
+| `chromium-linux-web-app-launchers.patch` | left out (`linux`) | Linux only | Linux desktop entries and window classes |
 | `chromium-linux-wayland-cursor-fallback.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-pip-in-window.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_video_overlay`, `-auto_pip_allowed`, `-keeps_picture_in_picture`, widened; all null until the host sets them |
 | `chromium-linux-glass-compositing.patch` | left out (`linux`) | OS-neutral | Linux only |

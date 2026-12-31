@@ -144,6 +144,7 @@
     "chromium-linux-wayland-tab-drag.patch": {"class": "retire-phase-4", "group": "wayland", "why": "Shared seat data device and pointer targeting over hosted pages", "gate": "The shell owns the data device, pointer and drags"},
     "chromium-linux-web-store-uninstall.patch": {"class": "permanent-core", "area": "extensions", "why": "Uninstall dialog in Ardia's UI"},
     "chromium-linux-wheel-zoom.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Wheel zoom switch"},
+    "chromium-linux-web-app-launchers.patch": {"class": "permanent-core", "area": "data-safety", "why": "Web app launcher names of one data folder's own, so no other install's launcher is replaced or deleted"},
     "chromium-linux-widevine-component.patch": {"class": "permanent-core", "area": "media", "why": "Widevine CDM on Linux"},
     "chromium-linux-window-minimum-size.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Minimum size of a hosted BrowserView", "gate": "The shell sizes its own windows"},
     "chromium-linux-window-state.patch": {"class": "retire-phase-4", "group": "linux-frame", "why": "GTK button layout and tiled edges of Chromium's window", "gate": "The shell reads both from the desktop itself"},

@@ -48,6 +48,12 @@ shared document names). The GPUI app keeps its documents in `${XDG_DATA_HOME:-~/
   headless keeps Chromium's throwaway profile. `--dump-dom`, `--print-to-pdf` and `--screenshot` without
   `--headless` still host the GPUI app, so they keep the earlier profile like any other launch. Without that profile,
   Chromium lives in `ardia-gpui/Chromium`.
+- **A data folder's web apps have launchers of their own** (`ac_linux_web_app_launchers.h`). The launcher, icon, file
+  type package and window class of an installed app are named `ardia-<data folder hash>-<app id>-<profile folder>`.
+  Chromium's `chrome-<app id>-<profile folder>` is shared by every browser and data folder, so it is kept only while
+  every launcher of that name starts Ardia on this data folder. A launcher cleanup or repair covers both prefixes.
+  Extension popups and `--app=<url>` windows have no launcher and keep Chromium's class. Each profile gives the apps
+  that lost their launcher to the shared name one back, once (`web_apps.ardia_launchers_restored`).
 - **The documents are imported once** (`crates/app/src/webui_import.rs`), before the store opens and after
   any backup of an earlier GPUI or React Native folder is decided and taken. A valid `linux-webui-imported.json`
   counts as adopted (`has_valid_marker`), so a folder only the import filled is never backed up, on that start or a

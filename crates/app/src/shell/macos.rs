@@ -87,6 +87,7 @@ impl ShellBackend for Shell {
         &self,
         window: &WindowId,
         handle: AnyWindowHandle,
+        as_deferred: bool,
         cx: &mut App,
     ) -> bool {
         let destination =
@@ -98,16 +99,16 @@ impl ShellBackend for Shell {
                 let Some(native) = crate::window_frames::utility_native(native_window) else {
                     return false;
                 };
-                crate::little_space::switch_to_space(native, destination, background)
+                crate::little_space::switch_to_space(native, destination, as_deferred, background)
             })
             .unwrap_or(false)
     }
 
-    fn space_switch_pending(handle: AnyWindowHandle, cx: &mut App) -> bool {
+    fn retarget_pending_space_switch(handle: AnyWindowHandle, cx: &mut App) -> bool {
         handle
             .update(cx, |_, native_window, _| {
                 crate::window_frames::utility_native(native_window)
-                    .is_some_and(crate::little_space::is_pending)
+                    .is_some_and(crate::little_space::retarget_if_pending)
             })
             .unwrap_or(false)
     }

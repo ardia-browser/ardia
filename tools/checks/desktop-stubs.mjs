@@ -15,7 +15,7 @@ const NOOP_EXPRESSION = new RegExp(
       "",
       "\\(\\)",
       "false",
-      "None",
+      "(?:[A-Za-z_][A-Za-z0-9_]*::)*None",
       "0(?:\\.0)?(?:[iu](?:8|16|32|64|128|size)|f32|f64)?",
       '""',
       "(?:Vec|String|[A-Z][A-Za-z]*(?:Map|Set))::new\\(\\)",

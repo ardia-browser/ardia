@@ -393,16 +393,17 @@ pub fn target_for(
     crate::little_space::pick_browser_space_target(app_hidden, &candidates)
 }
 
-pub fn is_pending(little: NativeWindowHandle) -> bool {
+pub fn retarget_if_pending(little: NativeWindowHandle) -> bool {
     if !on_main_thread() || !acted_full_screen::plausible_object(little) {
         return false;
     }
-    with(|host| host.machine.pending_for(little.0 as usize)).unwrap_or(false)
+    with(|host| host.machine.retarget_focus(little.0 as usize)).unwrap_or(false)
 }
 
 pub fn switch_to_space(
     little_handle: NativeWindowHandle,
     destination_handle: Option<NativeWindowHandle>,
+    as_deferred: bool,
     background: bool,
 ) -> bool {
     if background || !on_main_thread() {
@@ -413,6 +414,21 @@ pub fn switch_to_space(
     };
     acted_full_screen::join_full_screen_spaces(little_handle, SpaceBehavior::AuxiliaryOnly);
     let little_key = Retained::as_ptr(&little) as usize;
+    if as_deferred {
+        let enrolled = with(|host| {
+            if host.machine.defer_into_active(little_key) {
+                host.windows
+                    .insert(little_key, Weak::from_retained(&little));
+                true
+            } else {
+                false
+            }
+        })
+        .unwrap_or(false);
+        if enrolled {
+            return true;
+        }
+    }
     let destination = destination_handle
         .filter(|dest| dest.0 != little_handle.0)
         .and_then(retain_window);

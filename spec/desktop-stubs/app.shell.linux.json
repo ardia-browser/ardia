@@ -9,7 +9,7 @@
     "Shell::install_identity": "desktop-only:linux-windows-carry-the-app-id",
     "Shell::observe_utility": "desktop-only:macos-key-window",
     "Shell::restore_minimized": "desktop-only:the-window-manager-restores-on-activation",
-    "Shell::space_switch_pending": "desktop-only:mission-control-spaces",
+    "Shell::retarget_pending_space_switch": "desktop-only:mission-control-spaces",
     "Shell::switch_to_window_space": "desktop-only:mission-control-spaces"
   }
 }

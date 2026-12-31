@@ -7,13 +7,14 @@ pub fn target_for(
     crate::little_space::SpaceTarget::None
 }
 
-pub fn is_pending(_little: NativeWindowHandle) -> bool {
+pub fn retarget_if_pending(_little: NativeWindowHandle) -> bool {
     false
 }
 
 pub fn switch_to_space(
     _little: NativeWindowHandle,
     _destination: Option<NativeWindowHandle>,
+    _as_deferred: bool,
     _background: bool,
 ) -> bool {
     false

@@ -28,6 +28,7 @@ impl AppCoordinator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpenPresentation {
     SwitchSpace,
+    DeferSpaceSwitch,
     FocusPending,
     Present,
     None,
@@ -36,11 +37,14 @@ pub(crate) enum OpenPresentation {
 pub(crate) fn open_presentation(
     background: bool,
     switches_space: bool,
+    defer_space_switch: bool,
     has_pending_focus: bool,
     present_if_unfocused: bool,
 ) -> OpenPresentation {
     if !background && switches_space {
         OpenPresentation::SwitchSpace
+    } else if defer_space_switch {
+        OpenPresentation::DeferSpaceSwitch
     } else if !background && has_pending_focus {
         OpenPresentation::FocusPending
     } else if present_if_unfocused {

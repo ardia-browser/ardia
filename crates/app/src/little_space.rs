@@ -149,6 +149,34 @@ impl<T: Copy + Eq> SpaceSwitchMachine<T> {
         self.active.is_some_and(|active| active.little == little) || self.deferred.contains(&little)
     }
 
+    pub fn defer_into_active(&mut self, little: T) -> bool {
+        let Some(active) = self.active else {
+            return false;
+        };
+        if active.little != little && !self.deferred.contains(&little) {
+            self.deferred.push(little);
+        }
+        true
+    }
+
+    pub fn retarget_focus(&mut self, window: T) -> bool {
+        let Some(active) = self.active.as_mut() else {
+            return false;
+        };
+        if active.little == window {
+            return true;
+        }
+        let Some(pos) = self.deferred.iter().position(|other| *other == window) else {
+            return false;
+        };
+        let previous = active.little;
+        active.little = self.deferred.remove(pos);
+        if !self.deferred.contains(&previous) {
+            self.deferred.push(previous);
+        }
+        true
+    }
+
     pub fn active(&self) -> Option<ActiveSwitch<T>> {
         self.active
     }
@@ -368,6 +396,26 @@ mod tests {
         );
         assert!(!machine.pending_for(10));
         assert!(!machine.pending_for(20));
+    }
+
+    #[test]
+    fn retarget_focus_promotes_deferred_window_to_winner_and_defers_into_active() {
+        let mut machine = SpaceSwitchMachine::default();
+        assert!(!machine.defer_into_active(10));
+        assert!(!machine.retarget_focus(10));
+        let g1 = machine.begin(20, 100);
+        assert!(machine.defer_into_active(10));
+        assert!(machine.pending_for(10));
+        assert!(machine.retarget_focus(10));
+        assert!(machine.retarget_focus(10));
+        assert!(!machine.retarget_focus(99));
+        assert_eq!(
+            machine.on_space_changed(g1, true),
+            SwitchOutcome::Complete {
+                winner: 10,
+                deferred: vec![20],
+            }
+        );
     }
 
     #[test]

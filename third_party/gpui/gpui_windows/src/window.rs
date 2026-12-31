@@ -640,6 +640,9 @@ impl WindowsWindow {
         this.state.border_offset.update(hwnd)?;
         let placement =
             retrieve_window_placement(hwnd, display, params.bounds, &this.state.border_offset)?;
+        if params.icon.is_some() {
+            this.state.window_icon.show(hwnd, params.icon);
+        }
         if params.show {
             let mut placement = placement;
             if !params.focus {
@@ -655,9 +658,6 @@ impl WindowsWindow {
                 placement,
                 state: WindowOpenState::Windowed,
             }));
-        }
-        if params.icon.is_some() {
-            this.state.window_icon.show(hwnd, params.icon);
         }
 
         setup.finish();

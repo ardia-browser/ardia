@@ -453,6 +453,11 @@ pub fn note_instance(scratch: bool) {
     SCRATCH_INSTANCE.store(scratch, Ordering::Relaxed);
 }
 
+#[cfg(windows)]
+pub(super) fn is_scratch() -> bool {
+    SCRATCH_INSTANCE.load(Ordering::Relaxed)
+}
+
 fn changes_the_bundle() -> bool {
     crate::bundle_icon::bundle_changes_allowed(SCRATCH_INSTANCE.load(Ordering::Relaxed))
 }

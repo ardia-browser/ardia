@@ -4,7 +4,8 @@ the network service its sandbox:
 - A launch waits on the launcher thread until descriptors are free, for up to a second from its request, so launches in a
   row don't add up. A process that couldn't be started for another reason pauses that thread for 250 ms.
 - The network service starts about once a second at most, on average. Chromium starts it again at once whenever it ends,
-  without any limit, so a shortage of the whole Mac could make it start and die over and over.
+  without any limit, so a shortage of the whole Mac could make it start and die over and over. This goes by the name of
+  the service, so it also holds when a policy or a switch turns its sandbox off.
 - A helper that never started reports `kHelperNeverStartedErrorCode`. After `LAUNCH_RESULT_FAILURE`, Chromium runs the
   network service without its sandbox until the next start, because it takes every failed launch for a sandbox problem.
   On the Mac, a sandbox problem never shows up as a failed launch of that service.
@@ -95,12 +96,20 @@ The graphics process is an exception: Chromium still counts each failed launch, 
  #include "content/public/common/content_paths.h"
  #include "content/public/common/content_switches.h"
  #include "content/public/common/result_codes.h"
-@@ -98,6 +101,26 @@
+@@ -31,6 +34,7 @@
+ #include "sandbox/policy/sandbox.h"
+ #include "sandbox/policy/sandbox_type.h"
+ #include "sandbox/policy/switches.h"
++#include "services/network/public/mojom/network_service.mojom.h"
+ 
+ namespace content {
+ namespace internal {
+@@ -98,6 +102,26 @@
  bool ChildProcessLauncherHelper::BeforeLaunchOnLauncherThread(
      FileMappedForLaunch& files_to_register,
      base::LaunchOptions* options) {
-+  if (sandbox::policy::SandboxTypeFromCommandLine(*command_line_) ==
-+      sandbox::mojom::Sandbox::kNetwork) {
++  if (command_line_->GetSwitchValueASCII(switches::kUtilitySubType) ==
++      network::mojom::NetworkService::Name_) {
 +    static base::TimeTicks next_network_service_start;
 +    const base::TimeDelta early =
 +        next_network_service_start - base::TimeTicks::Now();
@@ -122,7 +131,7 @@ The graphics process is an exception: Chromium still counts each failed launch, 
    // Convert FD mapping to FileHandleMappingVector.
    options->fds_to_remap = files_to_register.GetMappingWithIDAdjustment(
        base::GlobalDescriptors::kBaseDescriptor);
-@@ -157,6 +180,11 @@
+@@ -157,6 +181,11 @@
          return false;
        }
  
@@ -134,7 +143,7 @@ The graphics process is an exception: Chromium still counts each failed launch, 
        if (can_cache_policy) {
          SandboxProfileCache::Get().Insert(sandbox_type, serialized_policy_);
        }
-@@ -166,6 +194,7 @@
+@@ -166,6 +195,7 @@
      int pipe = seatbelt_exec_client_->GetReadFD();
      if (pipe < 0) {
        LOG(ERROR) << "The file descriptor for the sandboxed child is invalid.";
@@ -142,7 +151,7 @@ The graphics process is an exception: Chromium still counts each failed launch, 
        return false;
      }
  
-@@ -190,7 +219,10 @@
+@@ -190,7 +220,10 @@
    ChildProcessLauncherHelper::Process process;
    process.process = base::LaunchProcess(*command_line(), *options);
    *launch_result = process.process.IsValid() ? LAUNCH_RESULT_SUCCESS

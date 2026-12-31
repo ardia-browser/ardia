@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { perfReport, pickVersions, regressions, toRow } from "./perf-stats.mjs";
-import { EVENTS, causesQuery, metricsQuery, newSignalsQuery, versionsQuery } from "./stats/perf-queries.mjs";
+import { EVENTS, NEW_SIGNAL, causesQuery, metricsQuery, newSignalsQuery, versionsQuery } from "./stats/perf-queries.mjs";
 
 const NOW = Date.UTC(2026, 11, 31, 12);
 const SINCE = NOW / 1000 - 7 * 86400;
@@ -110,4 +110,39 @@ test("--json carries the rows and the flags", async () => {
   const data = JSON.parse(await perfReport({ now: NOW, json: true, query: fake() }));
   assert.equal(data.since, NOW - 7 * 864e5);
   assert.deepEqual(data.regressions.map((r) => r.metric), ["total_mb"]);
+});
+
+test("only installs behind a percentile count toward the 50, and a retried report counts once", () => {
+  for (const event of Object.keys(EVENTS)) {
+    assert.ok(metricsQuery(event, SINCE, ["0.2.53"]).includes("m.1, uniqExactIf(DistinctId, isNotNull(m.3)), quantileExact"), event);
+  }
+  assert.match(newSignalsQuery(SINCE, ["0.2.53"]), /uniqExactIf\(DistinctId, isNotNull\(toFloat64OrNull\(kv\.2\)\)\)/);
+  const summed = [causesQuery(SINCE, ["0.2.53"]), newSignalsQuery(SINCE, ["0.2.53"]), ...Object.keys(EVENTS).map((e) => metricsQuery(e, SINCE, ["0.2.53"]))];
+  for (const sql of summed) assert.match(sql, /FROM telemetry\.otel_logs FINAL\b/);
+});
+
+test("freeze causes still show when the stall query fails", async () => {
+  const text = await perfReport({ now: NOW, query: fake({ failing: "Event = 'perf_gpui'" }) });
+  assert.match(text, /\| macOS \| 0\.2\.53 \| – \| – \| – \| window_server \(ipc\) 80% \|/);
+  assert.match(text, /Couldn't fetch:\*\* perf_gpui/);
+});
+
+test("None means something was compared and nothing got worse", async () => {
+  const memory = (...rows) => async (sql) => {
+    if (sql.startsWith("SELECT AppVersion, uniqExact")) return [["0.2.53", "900"], ["0.2.52", "700"]];
+    return sql.includes("Event = 'perf_memory'") ? rows.map(([version, os, installs]) => [version, os, "total_mb", installs, 1, 2, 3, null]) : [];
+  };
+  const verdict = async (...rows) => /same channel\)\n- (.*)/.exec(await perfReport({ now: NOW, query: memory(...rows) }))[1];
+  assert.equal(await verdict(["0.2.53", "macOS", "900"], ["0.2.52", "macOS", "700"]), "None");
+  assert.equal(await verdict(["0.2.53", "macOS", "900"]), "No data to compare");
+  assert.equal(await verdict(["0.2.53", "macOS", "900"], ["0.2.52", "Linux", "700"]), "No data to compare");
+  assert.equal(await verdict(["0.2.53", "macOS", "900"], ["0.2.52", "macOS", "49"]), "No data to compare");
+});
+
+test("the name search finds the fields of #20137 and #20145 and leaves ordinary events alone", () => {
+  const found = (names) => names.filter((name) => new RegExp(NEW_SIGNAL).test(name));
+  const added = ["stall_culprit_session_save", "focus_change_burst", "idle_presents_with_transaction_stuck", "gpu_wakeups_per_s",
+    "browser_graphics_mb", "network_mb", "renderer_mb", "renderer_max_mb", "webkit_mb"];
+  assert.deepEqual(found(added), added);
+  assert.deepEqual(found(["app_stuck", "app_gate_stuck", "settings_changed", "app_fps_drop", "page_process_gone", "perf_omnibox"]), []);
 });

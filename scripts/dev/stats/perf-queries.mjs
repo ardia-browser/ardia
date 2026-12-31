@@ -1,6 +1,6 @@
 import { RELEASE_VERSION } from "./queries.mjs";
 
-export const NEW_SIGNAL = "resource|footprint|rss|culprit|pacing|hitch|compressed|swapped|wakeups|(^|_)hang";
+export const NEW_SIGNAL = "resource|footprint|rss|culprit|pacing|hitch|compressed|swapped|wakeups|transaction|_mb$|_burst$|(^|_)hang";
 export const NEW_SIGNAL_HOURS = 24;
 const CAUSES = 3;
 const CONTEXT = "^[$]|^(distinct_id|event|uuid|ingest_key|arch|watch_report)$";
@@ -64,19 +64,20 @@ WHERE Event = 'perf_memory' AND ${scope(sinceSec)} GROUP BY AppVersion`;
 export function metricsQuery(event, sinceSec, versions) {
   const tuples = EVENTS[event].map(([name, p50, p95, p99, top = NONE, bottom = NONE]) =>
     `('${name}', ${[p50, p95, p99, top, bottom].map((v) => `toFloat64(${numbers(v)})`).join(", ")})`);
-  return `SELECT AppVersion, Os, m.1, uniqExact(DistinctId), quantileExact(0.5)(m.2), quantileExact(0.95)(m.3), quantileExact(0.99)(m.4), sum(m.5) / sum(m.6)
-FROM telemetry.otel_logs ARRAY JOIN [${tuples.join(",\n")}] AS m
+  return `SELECT AppVersion, Os, m.1, uniqExactIf(DistinctId, isNotNull(m.3)), quantileExact(0.5)(m.2), quantileExact(0.95)(m.3), quantileExact(0.99)(m.4), sum(m.5) / sum(m.6)
+FROM telemetry.otel_logs FINAL ARRAY JOIN [${tuples.join(",\n")}] AS m
 WHERE Event = '${event}' AND ${scope(sinceSec, versions)} AND (isNotNull(m.3) OR isNotNull(m.5)) GROUP BY 1, 2, 3`;
 }
 
 export const causesQuery = (sinceSec, versions) => `SELECT AppVersion, Os,
   if(LogAttributes['cause'] != '', LogAttributes['cause'], if(LogAttributes['activity'] != '', LogAttributes['activity'], 'unknown')) AS cause,
   LogAttributes['wait'] AS waiting, count() AS freezes, round(100 * freezes / sum(freezes) OVER (PARTITION BY AppVersion, Os)) AS share
-FROM telemetry.otel_logs WHERE Event = 'app_freeze' AND ${scope(sinceSec, versions)}
+FROM telemetry.otel_logs FINAL WHERE Event = 'app_freeze' AND ${scope(sinceSec, versions)}
 GROUP BY AppVersion, Os, cause, waiting ORDER BY freezes DESC LIMIT ${CAUSES} BY AppVersion, Os`;
 
-export const newSignalsQuery = (sinceSec, versions) => `SELECT AppVersion, Os, concat(Event, '.', kv.1) AS signal, uniqExact(DistinctId),
+export const newSignalsQuery = (sinceSec, versions) => `SELECT AppVersion, Os, concat(Event, '.', kv.1) AS signal,
+  if(countIf(isNotNull(toFloat64OrNull(kv.2))) > 0, uniqExactIf(DistinctId, isNotNull(toFloat64OrNull(kv.2))), uniqExact(DistinctId)),
   quantileExact(0.5)(toFloat64OrNull(kv.2)), quantileExact(0.95)(toFloat64OrNull(kv.2)), quantileExact(0.99)(toFloat64OrNull(kv.2)), NULL, topK(1)(kv.2)[1]
-FROM telemetry.otel_logs ARRAY JOIN arrayFilter(x -> NOT match(x.1, '${CONTEXT}') AND x.1 NOT IN (${list(READ)})
+FROM telemetry.otel_logs FINAL ARRAY JOIN arrayFilter(x -> NOT match(x.1, '${CONTEXT}') AND x.1 NOT IN (${list(READ)})
   AND (match(Event, '${NEW_SIGNAL}') OR match(x.1, '${NEW_SIGNAL}')), CAST(LogAttributes, 'Array(Tuple(String, String))')) AS kv
 WHERE (Event IN (${list([...Object.keys(EVENTS), "app_freeze"])}) OR match(Event, '${NEW_SIGNAL}')) AND ${scope(sinceSec, versions)} GROUP BY 1, 2, 3`;

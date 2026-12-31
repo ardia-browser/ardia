@@ -46,8 +46,8 @@ const number = (value) => (value === null || value === undefined ? null : Number
 export const toRow = ([version, os, metric, installs, p50, p95, p99, rate, sample]) =>
   ({ version, os, metric, installs: Number(installs), p50: number(p50), p95: number(p95), p99: number(p99), rate: number(rate), sample });
 
-export function regressions(rows) {
-  const found = [];
+function comparisons(rows) {
+  const pairs = [];
   const series = Map.groupBy(rows, (r) => `${r.os}|${r.metric}|${nightly(r.version)}`);
   for (const group of series.values()) {
     const [{ metric }] = group;
@@ -56,13 +56,16 @@ export function regressions(rows) {
     for (let i = 0; i + 1 < ordered.length; i++) {
       const [now, before] = [ordered[i], ordered[i + 1]];
       if (Math.min(now.installs, before.installs) < MIN_INSTALLS || now.p95 === null || before.p95 === null) continue;
-      const rise = now.p95 - before.p95;
-      if (rise <= before.p95 * WORSE_BY || rise < (METRICS[metric]?.[2] ?? 0)) continue;
-      found.push({ os: now.os, metric, version: now.version, previous: before.version, from: before.p95, to: now.p95, installs: [now.installs, before.installs] });
+      pairs.push({ os: now.os, metric, version: now.version, previous: before.version, from: before.p95, to: now.p95, installs: [now.installs, before.installs] });
     }
   }
+  return pairs;
+}
+
+const worse = ({ metric, from, to }) => to - from > from * WORSE_BY && to - from >= (METRICS[metric]?.[2] ?? 0);
+export function regressions(rows) {
   const size = (r) => (r.from ? r.to / r.from : Infinity);
-  return found.sort((a, b) => newestFirst(a.version, b.version) || size(b) - size(a));
+  return comparisons(rows).filter(worse).sort((a, b) => newestFirst(a.version, b.version) || size(b) - size(a));
 }
 
 const show = (value) => (value === null || value === undefined ? "–" : value.toLocaleString("en-US", { maximumFractionDigits: Math.abs(value) < 10 ? 1 : 0 }));
@@ -90,20 +93,21 @@ export function formatReport({ since, now, versions, rows, causes, signals, prob
   const out = [`**Ardia performance, ${new Date(since).toISOString().slice(0, 16)} to ${new Date(now).toISOString().slice(0, 16)} UTC** (copies that share usage; – means not sent)`];
   const flags = regressions([...rows, ...signals]);
   out.push("", `**Worse than the version before** (p95 up more than ${WORSE_BY * 100}%, ${MIN_INSTALLS}+ installs each, same channel)`);
-  if (!flags.length) out.push(rows.length ? "- None" : "- No data to compare");
+  if (!flags.length) out.push(comparisons([...rows, ...signals]).length ? "- None" : "- No data to compare");
   for (const f of flags) {
     const unit = METRICS[f.metric]?.[1] ?? "";
     const rise = f.from ? `+${show((100 * (f.to - f.from)) / f.from)}%` : "from zero";
     out.push(`- **${f.version}** ${f.os}: ${label(f.metric)} ${show(f.from)} → ${show(f.to)}${unit} (${rise} on ${f.previous}; ${show(f.installs[0])} and ${show(f.installs[1])} installs)`);
   }
   if (flags.length) out.push("", "A flag is a lead to check, not proof: people on a new version can differ in tabs, hardware and time since launch.");
-  const places = SYSTEMS.flatMap((os) => versions.map((version) => [version, os])).filter(([version, os]) => rows.some((r) => r.version === version && r.os === os));
+  const places = SYSTEMS.flatMap((os) => versions.map((version) => [version, os])).filter(([version, os]) => [...rows, ...causes].some((r) => r.version === version && r.os === os));
   for (const [title, note, columns] of SECTIONS) {
     const body = places.flatMap(([version, os]) => {
-      const installs = Math.max(0, ...columns.map(([, metric]) => cell(version, os, metric)?.installs ?? 0));
-      if (!installs) return [];
+      const cells = columns.flatMap(([, metric]) => cell(version, os, metric) ?? []);
       const top = causes.filter((c) => c.version === version && c.os === os).map((c) => `${c.cause}${c.waiting ? ` (${c.waiting})` : ""} ${c.share}%`);
-      return [[os, version, `${show(installs)}${installs < MIN_INSTALLS ? " (few)" : ""}`,
+      if (!cells.length && !(top.length && columns.some(([, metric]) => metric === "causes"))) return [];
+      const installs = cells.length ? Math.max(...cells.map((r) => r.installs)) : null;
+      return [[os, version, `${show(installs)}${cells.length && installs < MIN_INSTALLS ? " (few)" : ""}`,
         ...columns.map(([, metric, format]) => (metric === "causes" ? top.join(", ") || "–" : format(cell(version, os, metric))))]];
     });
     out.push("", `**${title}** (${note})`, "", ...table(["System", "Version", "Installs", ...columns.map(([name]) => name)], body));

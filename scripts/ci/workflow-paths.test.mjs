@@ -168,6 +168,54 @@ test("release gates only permit an explicit performance skip after all platform 
   assert.deepEqual(assets.sort(), ["linux-arm64", "linux-x64", "macos-arm64", "macos-x64", "windows"]);
 });
 
+const PERF_GATE_CALL = /scripts\/perf\/desktop\/(?:"?\$gate"?|quick|stable)-gate(?:\.sh|-previous\.mjs)\b/;
+const GH_API_CALL = /(?:^|[\n;&|(]\s*|&&\s*|\|\|\s*|=\s*)gh\s+(?:api|release|run|pr|workflow|auth)\b/;
+
+function unauthenticatedApiSteps(entries) {
+  const missing = [];
+  for (const [name, workflow] of entries) {
+    for (const [jobId, job] of Object.entries(workflow.jobs ?? {})) {
+      const permissions = job.permissions ?? workflow.permissions ?? {};
+      for (const step of job.steps ?? []) {
+        const run = step.run ?? "";
+        const perfGate = PERF_GATE_CALL.test(run);
+        if (!perfGate && !GH_API_CALL.test(run)) continue;
+        const env = { ...workflow.env, ...job.env, ...step.env };
+        const token = env.GH_TOKEN ?? env.GITHUB_TOKEN ?? "";
+        if (!token) missing.push(`${name}/${jobId}/${step.id ?? step.name ?? "step"}: missing GH_TOKEN`);
+        if (perfGate && permissions.contents !== "read" && permissions.contents !== "write") {
+          missing.push(`${name}/${jobId}/${step.id ?? step.name ?? "step"}: missing contents permission`);
+        }
+      }
+    }
+  }
+  return missing;
+}
+
+test("perf-gate and every workflow step querying GitHub passes a token and keeps release read permission", () => {
+  const sample = (stepEnv, permissions) => unauthenticatedApiSteps([[
+    "sample",
+    {
+      permissions,
+      jobs: {
+        gate: {
+          steps: [{ id: "perf", env: stepEnv, run: 'scripts/perf/desktop/"$gate"-gate.sh candidate.zip --out out' }],
+        },
+      },
+    },
+  ]]);
+  assert.deepEqual(sample({}, { contents: "read" }), ["sample/gate/perf: missing GH_TOKEN"]);
+  assert.deepEqual(sample({ GH_TOKEN: "${{ github.token }}" }, {}), ["sample/gate/perf: missing contents permission"]);
+  assert.deepEqual(sample({ GH_TOKEN: "${{ github.token }}" }, { contents: "read" }), []);
+
+  const perf = release.jobs["perf-gate"];
+  assert.equal(perf.permissions?.contents, "read");
+  const step = perf.steps.find((entry) => entry.id === "perf");
+  assert.ok(step?.run?.includes('scripts/perf/desktop/"$gate"-gate.sh'));
+  assert.equal(step.env?.GH_TOKEN, "${{ github.token }}");
+  assert.deepEqual(unauthenticatedApiSteps(Object.entries(workflows)), []);
+});
+
 test("a single workspace lock determines the Cargo cache on each runner", () => {
   const setup = jobs.flatMap(({ job }) => job.steps ?? []).filter((step) => step.uses === "./.github/actions/rust-env");
   assert.ok(setup.length >= 7);

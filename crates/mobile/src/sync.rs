@@ -20,7 +20,8 @@ pub use bridge::{
     LocalStore, LocalStoreError, SyncFolder, SyncFolderError, sync_folder_at, sync_store_at,
 };
 pub use records::{
-    CachedSyncView, SyncAttention, SyncCycle, SyncSnapshot, SyncStart, SyncStarted, SyncView,
+    CachedSyncView, SavedSpaceIcon, SyncAttention, SyncCycle, SyncSnapshot, SyncStart, SyncStarted,
+    SyncView,
 };
 
 use crate::core::Inner;
@@ -109,6 +110,13 @@ pub struct SyncSession {
     cancel: mobile_sync::CancelToken,
     device_id: String,
     takes_mac_engine: bool,
+}
+
+impl Inner {
+    fn next_sync_view(&self) -> u64 {
+        let given = &self.sync_views;
+        given.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+    }
 }
 
 impl SyncSession {
@@ -236,7 +244,7 @@ impl SyncSession {
         let deadline = cycle_deadline(deadline_ms);
         let inner = Arc::clone(&self.inner);
         let takes_mac_engine = self.takes_mac_engine;
-        let outcome = self
+        let (outcome, view_revision) = self
             .with_engine(move |engine| {
                 inner.desk.drain_quietly(engine, now_ms());
                 if let Ok(receipts) = inner.store.space_receipts() {
@@ -250,11 +258,11 @@ impl SyncSession {
                 if let Ok(outcome) = &outcome {
                     Self::announce(&inner, takes_mac_engine, outcome);
                 }
-                Ok(outcome)
+                Ok((outcome, inner.next_sync_view()))
             })
             .await?;
         match outcome {
-            Ok(outcome) => Ok(outcome.into()),
+            Ok(outcome) => Ok(SyncCycle::new(outcome, view_revision)),
             Err(error) => {
                 if error == SyncError::StateUnreadable {
                     self.inner.hub.send(CoreEvent::SyncNeedsAttention {
@@ -321,7 +329,7 @@ impl SyncSession {
         &self,
         profile_sync_id: String,
         icon: Option<String>,
-    ) -> CoreResult<SyncView> {
+    ) -> CoreResult<SavedSpaceIcon> {
         checked_text(&profile_sync_id, "profile")?;
         if icon
             .as_deref()
@@ -334,7 +342,10 @@ impl SyncSession {
             let view = engine.set_space_icon(&profile_sync_id, icon.as_deref())?;
             inner.spaces.learn(&view, &inner.store, &inner.hub);
             inner.hub.send(CoreEvent::SyncViewChanged);
-            Ok(view.into())
+            Ok(SavedSpaceIcon {
+                view: view.into(),
+                view_revision: inner.next_sync_view(),
+            })
         })
         .await
     }
@@ -568,16 +579,18 @@ mod tests {
             }
             release.send(()).unwrap();
             hold.await.unwrap();
+            let mut cycled = 0;
             if !delayed {
-                cycle.as_mut().await.unwrap();
+                cycled = cycle.as_mut().await.unwrap().view_revision;
             }
-            session
+            let saved = session
                 .set_space_icon(profile.clone(), Some("🎨".into()))
                 .await
                 .unwrap();
             if delayed {
-                cycle.await.unwrap();
+                cycled = cycle.await.unwrap().view_revision;
             }
+            assert!(0 < cycled && cycled < saved.view_revision);
             let spaces = rig.core.tabs().spaces();
             let space = spaces.iter().find(|s| s.id == profile).unwrap();
             assert_eq!(space.icon.as_deref(), Some("🎨"));

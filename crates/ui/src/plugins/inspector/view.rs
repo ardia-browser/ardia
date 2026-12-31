@@ -430,6 +430,7 @@ impl Render for PluginInspectorView {
         self.place_lights(window);
         let look = crate::look::Look::new(&state::BrowserState::default(), "", window.appearance());
         let p = &look.p;
+        crate::window::client_frame::match_title_bar(window, p.panel);
         let banner = self.snapshot.safe_mode.clone();
         let latched = self.snapshot.latched || banner.is_some();
         let header = div()

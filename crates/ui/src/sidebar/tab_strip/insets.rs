@@ -18,7 +18,9 @@ pub fn strip_keeps_light_slot(platform: Platform, frame: WindowFrame, peeking: b
 }
 
 pub fn strip_left(frame: WindowFrame, menu: bool) -> f32 {
-    if !frame.full_screen {
+    let system_caption =
+        frame.titled_by_desktop && crate::window::caption_buttons::platform() == Platform::Windows;
+    if !frame.full_screen && !system_caption {
         strip_lights_width() + LIGHTS_GAP
     } else if menu {
         full_screen_menu_right(frame) + LIGHTS_GAP

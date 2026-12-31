@@ -137,6 +137,13 @@ impl WindowsWindowInner {
             WM_NCCALCSIZE => self.handle_calc_client_size(handle, wparam, lparam),
             WM_DPICHANGED => self.handle_dpi_changed_msg(handle, wparam, lparam),
             WM_DISPLAYCHANGE => self.handle_display_change_msg(handle),
+            WM_NCHITTEST | WM_NCMOUSEMOVE | WM_NCLBUTTONDBLCLK | WM_NCLBUTTONDOWN
+            | WM_NCRBUTTONDOWN | WM_NCMBUTTONDOWN | WM_NCLBUTTONUP | WM_NCRBUTTONUP
+            | WM_NCMBUTTONUP
+                if !self.hide_title_bar =>
+            {
+                None
+            }
             WM_NCHITTEST => self.handle_hit_test_msg(handle, lparam),
             WM_PAINT => self.handle_paint_msg(handle),
             WM_CLOSE => self.handle_close_msg(handle),
@@ -1213,11 +1220,6 @@ impl WindowsWindowInner {
             None
         };
 
-        if !self.hide_title_bar {
-            // If the OS draws the title bar, we don't need to handle hit test messages.
-            return drag_area;
-        }
-
         let dpi = unsafe { GetDpiForWindow(handle) };
         // We do not use the OS title bar, so the default `DefWindowProcW` will only register a 1px edge for resizes
         // We need to calculate the frame thickness ourselves and do the hit test manually.
@@ -1437,6 +1439,11 @@ impl WindowsWindowInner {
         lparam: LPARAM,
     ) -> Option<isize> {
         if wparam.0 != 0 {
+            if wparam.0 == SPI_SETHIGHCONTRAST.0 as usize
+                && let Some(color) = self.caption_color.get()
+            {
+                crate::window_frame::apply_caption_color(handle, color);
+            }
             self.state.click_state.system_update(wparam.0);
             self.state.border_offset.update(handle).log_err();
             // system settings may emit a window message which wants to take the refcell self.state, so drop it

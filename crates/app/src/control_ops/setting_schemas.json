@@ -1029,6 +1029,19 @@
   "synced": true
  },
  {
+  "key": "windowsTitleBar",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "ardia",
+    "windows"
+   ]
+  },
+  "default": "ardia",
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "windowButtons",
   "schema": {
    "type": "string",

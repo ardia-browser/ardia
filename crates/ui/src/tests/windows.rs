@@ -950,6 +950,43 @@ impl Drop for DrawnAs {
 }
 
 #[gpui::test]
+fn windows_title_bar_changes_only_at_startup(cx: &mut TestAppContext) {
+    use crate::window::client_frame::{install_title_bar, windows_title_bar};
+    use state::settings::WindowsTitleBar;
+    let row = rows::find("appearance.windowsTitleBar").unwrap();
+    assert!(row.explained && row.description.contains("Restart Ardia"));
+    let settings = Settings::default();
+    let system = rows::System::default();
+    for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+        let _drawn = DrawnAs::on(platform);
+        let windows = platform == Platform::Windows;
+        assert_eq!(row.shown_in(&settings, &system), windows);
+        let hits = rows::search_in("Title bar", &settings, &system);
+        assert_eq!(
+            hits.iter()
+                .any(|hit| hit.id == "appearance.windowsTitleBar"),
+            windows
+        );
+    }
+    let _windows = DrawnAs::on(Platform::Windows);
+    let mut s = Win::settings(cx);
+    s.reveal("appearance.windowsTitleBar");
+    assert_eq!(s.cfg().windows_title_bar, WindowsTitleBar::Ardia);
+    for (pick, choice) in [
+        ("windows", WindowsTitleBar::Windows),
+        ("ardia", WindowsTitleBar::Ardia),
+    ] {
+        let before = windows_title_bar();
+        s.host.set_menu_pick(Some(Some(pick.into())));
+        s.click("popup:appearance.windowsTitleBar");
+        assert_eq!(s.cfg().windows_title_bar, choice);
+        assert_eq!(windows_title_bar(), before);
+        install_title_bar(s.cfg().windows_title_bar);
+        assert_ne!(windows_title_bar(), before);
+    }
+}
+
+#[gpui::test]
 fn linux_settings_choose_native_buttons_traffic_lights_or_none(cx: &mut TestAppContext) {
     use state::settings::WindowButtons;
     let _linux = DrawnAs::on(Platform::Linux);

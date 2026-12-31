@@ -282,7 +282,7 @@ pub fn window_options(spec: WindowSpec) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(spec.bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some(spec.title.into()),
-            appears_transparent: true,
+            appears_transparent: !client_frame::windows_title_bar(),
             traffic_light_position: Some(spec.lights),
         }),
         window_background: chrome_background(),
@@ -382,6 +382,20 @@ mod tests {
             "Wayland has no protocol to keep a window above other apps"
         );
         assert!(offers_keep_on_top_button_on(Mac, false));
+    }
+
+    #[test]
+    fn all_windows_classes_follow_the_startup_title_bar() {
+        use state::settings::WindowsTitleBar;
+        caption_buttons::draw_as(Some(state::shortcuts::Platform::Windows));
+        for mode in [WindowsTitleBar::Windows, WindowsTitleBar::Ardia] {
+            client_frame::install_title_bar(mode);
+            for class in WindowClass::ALL {
+                let titlebar = window_options(spec(class)).titlebar.unwrap();
+                assert_eq!(titlebar.appears_transparent, mode == WindowsTitleBar::Ardia);
+            }
+        }
+        caption_buttons::draw_as(None);
     }
 
     #[test]

@@ -36,6 +36,7 @@ string_enum!(SelectedTabGlowSetting { Full = "full", Soft = "soft", Off = "off" 
 string_enum!(SidebarTextContrast { Auto = "auto", Standard = "standard", High = "high" } default Auto);
 string_enum!(SelectedTopApp { Ring = "ring", Fill = "fill", Outline = "outline" } default Ring);
 string_enum!(InterfaceStyle { Glass = "glass", Classic = "classic" } default Glass);
+string_enum!(WindowsTitleBar { Ardia = "ardia", Windows = "windows" } default Ardia);
 string_enum!(WindowButtons { Native = "native", TrafficLights = "trafficLights", Hidden = "hidden" } default Native);
 string_enum!(BatterySaverWhen { LowBattery = "lowBattery", Unplugged = "unplugged", Never = "never" } default LowBattery);
 string_enum!(UnloadProfilesAfter { Never = "never", FiveMinutes = "5m", FifteenMinutes = "15m", OneHour = "1h", TwoHours = "2h" } default FifteenMinutes);
@@ -448,6 +449,7 @@ settings! {
     selected_top_app: "selectedTopApp" => SelectedTopApp = SelectedTopApp::Ring, any, true;
     element_outlines: "elementOutlines" => bool = true, any, true;
     interface_style: "interfaceStyle" => InterfaceStyle = InterfaceStyle::Glass, any, true;
+    windows_title_bar: "windowsTitleBar" => WindowsTitleBar = WindowsTitleBar::Ardia, any, false;
     window_buttons: "windowButtons" => WindowButtons = WindowButtons::Native, any, false;
     glass_tint_with_theme: "glassTintWithTheme" => bool = false, any, true;
     glass_tint_amount: "glassTintAmount" => f64 = 0.8, fraction, true;
@@ -853,7 +855,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 166);
+        assert_eq!(SETTINGS.len(), 167);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

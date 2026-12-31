@@ -1444,7 +1444,7 @@ impl OnboardingWindowView {
         let root = div()
             .when_some(fade, |this, fade| this.opacity(fade))
             .id("onboarding-window")
-            .children(self.backdrop.fallback(window))
+            .children(self.backdrop.fallback(window, None))
             .key_context("ArdiaWindow OnboardingWindow")
             .track_focus(&self.focus)
             .size_full()

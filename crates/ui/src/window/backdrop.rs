@@ -2,8 +2,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    BackdropGradient, BackdropGradients, BackdropLayerSpec, IntoElement, Pixels, Point,
-    RenderImage, Rgba, Window,
+    BackdropGradient, BackdropGradients, BackdropLayerSpec, Pixels, Point, RenderImage, Rgba,
+    Window,
 };
 
 use crate::primitives::theme_bridge::blend_backdrops;
@@ -543,14 +543,14 @@ impl BackdropDriver {
         Some(PanelFallback { image, grain })
     }
 
-    pub fn fallback(&mut self, window: &mut Window) -> Option<impl IntoElement + use<>> {
-        self.painted_fallback(window)
-            .map(|PanelFallback { image, grain }| {
-                crate::window::backdrop_fallback::element(image, grain)
-            })
-    }
-
-    pub fn painted_fallback(&mut self, window: &mut Window) -> Option<PanelFallback> {
+    pub fn painted_fallback(
+        &mut self,
+        window: &mut Window,
+        canvas: Option<gpui::Hsla>,
+    ) -> Option<PanelFallback> {
+        if let Some(color) = canvas {
+            super::client_frame::match_title_bar(window, color);
+        }
         let backdrop = self.fallback_backdrop(window);
         if self.gradient_override.is_none() || backdrop.is_none() {
             self.flush_swipe_rasters(window);
@@ -570,6 +570,9 @@ impl BackdropDriver {
         let image = match &self.raster {
             Some((shown, image)) if *shown == key => Arc::clone(image),
             _ => {
+                if canvas.is_none() && super::client_frame::windows_title_bar() {
+                    window.set_titlebar_color(backdrop.titlebar_color(size));
+                }
                 let image = backdrop.image(size);
                 self.retire_raster(Some((key, Arc::clone(&image))), window);
                 image

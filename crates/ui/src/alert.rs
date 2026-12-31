@@ -205,8 +205,9 @@ impl AlertView {
 }
 
 impl Render for AlertView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
+        crate::window::client_frame::match_title_bar(window, p.panel);
         let paragraphs = self.spec.paragraphs();
         let buttons = self
             .spec
@@ -372,6 +373,7 @@ pub fn window_options(bounds: Bounds<Pixels>) -> WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from(WINDOW_TITLE)),
+            appears_transparent: crate::window::client_frame::custom_windows_frame(),
             ..TitlebarOptions::default()
         }),
         focus: true,

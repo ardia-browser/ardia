@@ -6,7 +6,9 @@ mod page_frame;
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
 use crate::primitives::icons::Icon;
+use crate::window::caption_buttons;
 use state::settings::{OnLaunch, Settings};
+use state::shortcuts::Platform;
 
 #[cfg(test)]
 use std::collections::HashSet;
@@ -178,6 +180,7 @@ pub enum When {
     TabHoverMenu,
     AppIcons,
     WindowButtons,
+    WindowsTitleBar,
     SyncOn,
     ExtensionSearch,
     WebKitOffered,
@@ -266,9 +269,8 @@ impl Row {
             When::LoginItems => system.login_items,
             When::CalendarSource | When::Calendar => system.calendar_source,
             When::AppIcons => system.app_icons,
-            When::WindowButtons => crate::window::caption_buttons::style_choosable(
-                crate::window::caption_buttons::platform(),
-            ),
+            When::WindowsTitleBar => caption_buttons::platform() == Platform::Windows,
+            When::WindowButtons => caption_buttons::style_choosable(caption_buttons::platform()),
             When::Updater => system.updater,
             When::OfficialPlugins => system.official_plugins,
             When::OfficialCli => system.official_cli,
@@ -329,6 +331,7 @@ impl Row {
             | When::CalendarSource
             | When::AppIcons
             | When::WindowButtons
+            | When::WindowsTitleBar
             | When::Updater
             | When::OfficialPlugins
             | When::OfficialCli
@@ -522,6 +525,7 @@ const MODES: Cards = &[
 ];
 const STYLES: Cards = &[("glass", "Glass", ""), ("classic", "Classic", "")];
 const GLOWS: Options = &[("full", "Full"), ("soft", "Soft"), ("off", "Off")];
+const WINDOWS_TITLE_BAR: Options = &[("ardia", "Ardia"), ("windows", "Windows")];
 const WINDOW_BUTTONS: Options = &[
     ("native", "Native"),
     ("trafficLights", "Traffic lights"),
@@ -1067,6 +1071,10 @@ pub const ROWS: &[Row] = &[
     row("appearance.tabCornerRadius", Appearance, "Page frame", "Tab corners", Control::Custom(C::TabCorners))
         .says("How round tab corners are. 10 pt is Dia's.")
         .keys("corner corners radius rounded round square tab shape tab corners rounded tabs pill"),
+    row("appearance.windowsTitleBar", Appearance, "Window", "Title bar", Popup("windowsTitleBar", WINDOWS_TITLE_BAR))
+        .explains("Restart Ardia to apply this change to all windows.")
+        .keys("titlebar window controls system native frame close minimize maximize")
+        .when(When::WindowsTitleBar, ""),
     row("appearance.windowButtons", Appearance, "Window buttons", "Window buttons", Popup("windowButtons", WINDOW_BUTTONS))
         .says("Ardia's own minimize, maximize and close at the top right, traffic lights at the top left, or the desktop's own title bar and buttons where the desktop draws them.")
         .keys("window controls title bar titlebar close button minimize maximize traffic lights gnome kde native decorations linux hidden none tiling i3 sway hyprland button layout desktop system frame client side server side")

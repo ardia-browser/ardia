@@ -2654,7 +2654,7 @@ impl SettingsWindowView {
         );
         div()
             .id("settings-window")
-            .children(self.backdrop.fallback(window))
+            .children(self.backdrop.fallback(window, Some(p.canvas())))
             .key_context("ArdiaWindow SettingsWindow")
             .track_focus(&self.focus)
             .capture_any_mouse_down(cx.listener(|view, _: &gpui::MouseDownEvent, _, _| {

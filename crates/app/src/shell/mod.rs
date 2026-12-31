@@ -127,6 +127,7 @@ fn open_placeholder_with_focus(
         window_bounds: bounds,
         titlebar: Some(TitlebarOptions {
             title: Some(SharedString::from(title.to_owned())),
+            appears_transparent: ui::window::client_frame::custom_windows_frame(),
             ..TitlebarOptions::default()
         }),
         focus,
@@ -469,6 +470,9 @@ pub fn install(
     mode: ShellMode,
 ) {
     Shell::install_identity(cx);
+    ui::window::client_frame::install_title_bar(
+        coordinator.store().snapshot().settings.windows_title_bar,
+    );
     if !::platform::scheduling::ThreadRole::Interactive.apply() {
         log::debug!("the host kept the UI thread at its existing priority");
     }

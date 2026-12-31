@@ -1543,6 +1543,13 @@
       "linux": "implemented",
       "iphone": "desktop-only:desktop-windowing",
       "android": "desktop-only:desktop-windowing"
+    },
+    "windowsTitleBar": {
+      "macos": "not-applicable:win32-title-bar-is-windows-only",
+      "windows": "implemented",
+      "linux": "not-applicable:win32-title-bar-is-windows-only",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
     }
   },
   "commands": {

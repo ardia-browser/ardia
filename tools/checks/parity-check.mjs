@@ -54,6 +54,7 @@ export const NOT_APPLICABLE_REASONS = new Map([
   ["metalfx-is-an-apple-framework", ["windows", "linux"]],
   ["no-share-dialog-every-linux-desktop-supports", ["linux"]],
   ["webkit-engine-is-macos-only", ["windows", "linux"]],
+  ["win32-title-bar-is-windows-only", ["macos", "linux"]],
 ]);
 
 export const DESKTOP_ONLY_CATCHALL_CEILINGS = {

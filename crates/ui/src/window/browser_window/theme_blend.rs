@@ -48,7 +48,7 @@ impl ThemeBlend {
     }
 
     fn paint(driver: &mut BackdropDriver, window_id: &str, window: &mut Window) -> bool {
-        let painted = driver.painted_fallback(window);
+        let painted = driver.painted_fallback(window, None);
         let shown = painted.is_some();
         hover_card::note_painted_backdrop(window_id, painted);
         shown

@@ -1479,7 +1479,7 @@ impl LittleArdiaWindowView {
         let page_full = self.state.fullscreen_tab(self.window_id.as_str()).is_some();
         div()
             .id("little-ardia")
-            .children(self.backdrop.fallback(window))
+            .children(self.backdrop.fallback(window, None))
             .key_context(if page_full {
                 "ArdiaWindow LittleArdia PageFullScreen"
             } else {
@@ -1633,6 +1633,9 @@ pub fn nav_left(frame: WindowFrame) -> f32 {
     let first = theme::layout::lights::LITTLE_ARDIA_CENTER;
     let platform = caption_buttons::platform();
     let gap = SMALL_BAR_GAP * 3.0;
+    if platform == state::shortcuts::Platform::Windows && frame.titled_by_desktop {
+        return gap;
+    }
     let after_buttons = if platform == state::shortcuts::Platform::Mac && !frame.full_screen {
         crate::primitives::theme_bridge::mac_traffic_lights_end(first[0], gap)
     } else {

@@ -216,14 +216,16 @@ impl WindowFrame {
 }
 
 pub fn titled_by_desktop(window: &Window) -> bool {
-    window.window_decorations() == Decorations::Server
-        && super::client_frame::server_supplies_titlebar()
+    super::client_frame::windows_title_bar()
+        || (platform() == Platform::Linux
+            && window.window_decorations() == Decorations::Server
+            && super::client_frame::server_supplies_titlebar())
 }
 
 pub fn sides(platform: Platform, maximized: bool, frame: WindowFrame) -> Sides {
     let (style, layout) = match platform {
+        Platform::Windows | Platform::Linux if frame.titled_by_desktop => return Sides::default(),
         Platform::Windows => (WindowButtons::Native, None),
-        Platform::Linux if frame.titled_by_desktop => (WindowButtons::Hidden, None),
         Platform::Linux => (style(), desktop_layout()),
         Platform::Mac => return Sides::default(),
     };
@@ -430,7 +432,7 @@ pub fn caption_row(platform: Platform, spot: Spot, frame: WindowFrame) -> bool {
 }
 
 pub fn wants_corner(platform: Platform, spot: Spot, frame: WindowFrame) -> bool {
-    if platform == Platform::Linux {
+    if platform == Platform::Linux || (platform == Platform::Windows && frame.titled_by_desktop) {
         !placement(platform, spot, false, frame).corner.is_empty()
     } else {
         spot.bare()
@@ -897,7 +899,9 @@ pub fn controls_on_screen(
     frame: WindowFrame,
 ) -> bool {
     let platform = platform();
-    let (count, row_end) = if platform == Platform::Linux {
+    let (count, row_end) = if platform == Platform::Linux
+        || (platform == Platform::Windows && frame.titled_by_desktop)
+    {
         let placed = placement(platform, spot, false, frame);
         (placed.spot.len(), placed.row_end.len())
     } else {
@@ -2106,6 +2110,43 @@ mod tests {
     }
 
     #[test]
+    fn windows_system_caption_leaves_only_the_app_menu_in_the_chrome() {
+        let _windows = Pinned::on(Platform::Windows);
+        for full_screen in [false, true] {
+            let frame = WindowFrame {
+                full_screen,
+                titled_by_desktop: true,
+            };
+            assert_eq!(utility_row_right([20., 10.], Platform::Windows, frame), 0.);
+            for spot in [
+                Spot::FieldSidebar,
+                Spot::ToolbarSidebar,
+                Spot::Strip,
+                Spot::Bare,
+                Spot::BareToolbar,
+            ] {
+                for maximized in [false, true] {
+                    let placed = placement(Platform::Windows, spot, maximized, frame);
+                    assert_eq!(
+                        placed.spot,
+                        if spot.bare() {
+                            vec![]
+                        } else {
+                            vec![Control::Menu]
+                        }
+                    );
+                    assert!(!wants_corner(Platform::Windows, spot, frame));
+                    assert!(placed.corner.is_empty());
+                    assert_eq!(
+                        strip_peek_controls(Platform::Windows, maximized, frame, false),
+                        [Control::Menu]
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn windows_draws_the_menu_and_caption_buttons_where_the_mac_has_traffic_lights() {
         assert!(controls(Platform::Mac, false, WindowFrame::OWN).is_empty());
         assert_eq!(
@@ -2959,7 +3000,7 @@ mod tests {
     }
 
     #[test]
-    fn a_window_the_desktop_titles_places_controls_as_hidden_does_and_only_on_linux() {
+    fn a_linux_window_the_desktop_titles_places_controls_as_hidden_does() {
         let _linux = Pinned::on(Platform::Linux);
         let titled = WindowFrame {
             full_screen: false,
@@ -2986,11 +3027,6 @@ mod tests {
                         placement(Platform::Linux, spot, maximized, titled),
                         hidden,
                         "{case}"
-                    );
-                    assert_eq!(
-                        placement(Platform::Windows, spot, maximized, titled),
-                        placement(Platform::Windows, spot, maximized, WindowFrame::OWN),
-                        "{case}: Windows keeps its buttons"
                     );
                 }
             }

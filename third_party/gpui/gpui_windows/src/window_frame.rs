@@ -45,7 +45,6 @@ pub(crate) fn window_styles(
     kind: &WindowKind,
     is_resizable: bool,
     is_minimizable: bool,
-    draws_own_title_bar: bool,
 ) -> (WINDOW_EX_STYLE, WINDOW_STYLE) {
     if *kind == WindowKind::PopUp {
         return (WS_EX_TOOLWINDOW | WS_EX_TOPMOST, WINDOW_STYLE(0));
@@ -60,7 +59,7 @@ pub(crate) fn window_styles(
     if *kind == WindowKind::Dialog {
         return (WS_EX_DLGMODALFRAME, style | WS_POPUP | WS_CAPTION);
     }
-    if draws_own_title_bar && keeps_system_frame(kind) {
+    if keeps_system_frame(kind) {
         style |= WS_CAPTION;
     }
     (WS_EX_APPWINDOW, style)
@@ -197,6 +196,56 @@ pub(crate) fn supports_corner_preference() -> bool {
     windows_build() >= FIRST_BUILD_WITH_CORNER_PREFERENCE
 }
 
+fn caption_text(color: COLORREF) -> COLORREF {
+    let [r, g, b, _] = color.0.to_le_bytes().map(|value| {
+        let c = f32::from(value) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let luminance = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    if luminance > 0.179 {
+        COLORREF(0)
+    } else {
+        COLORREF(0x00ff_ffff)
+    }
+}
+
+pub(crate) fn apply_caption_color(hwnd: HWND, color: COLORREF) {
+    use windows::Win32::UI::Accessibility::{HCF_HIGHCONTRASTON, HIGHCONTRASTW};
+    let size = std::mem::size_of::<HIGHCONTRASTW>() as u32;
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: size,
+        ..Default::default()
+    };
+    let system = unsafe {
+        SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            size,
+            Some((&raw mut contrast).cast()),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+    }
+    .is_err()
+        || contrast.dwFlags.contains(HCF_HIGHCONTRASTON);
+    for (attribute, value) in [
+        (DWMWA_CAPTION_COLOR, color),
+        (DWMWA_TEXT_COLOR, caption_text(color)),
+    ] {
+        let value = if system { COLORREF(u32::MAX) } else { value };
+        unsafe {
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                attribute,
+                (&raw const value).cast(),
+                std::mem::size_of_val(&value) as u32,
+            );
+        }
+    }
+}
+
 pub(crate) fn set_corner_preference(
     hwnd: HWND,
     preference: Option<DWM_WINDOW_CORNER_PREFERENCE>,
@@ -297,12 +346,16 @@ mod tests {
 
     fn app_window() -> AppWindow {
         register_class();
-        let (extended, style) = window_styles(&WindowKind::Normal, true, true, true);
+        window_with_class(CLASS)
+    }
+
+    fn window_with_class(class: PCWSTR) -> AppWindow {
+        let (extended, style) = window_styles(&WindowKind::Normal, true, true);
         let instance = unsafe { GetModuleHandleW(None) }.expect("the test module");
         let hwnd = unsafe {
             CreateWindowExW(
                 extended | WS_EX_NOREDIRECTIONBITMAP,
-                CLASS,
+                class,
                 None,
                 style,
                 80,
@@ -370,22 +423,20 @@ mod tests {
     }
 
     #[test]
-    fn app_windows_with_their_own_title_bar_keep_the_system_caption_frame() {
+    fn app_windows_keep_the_caption_frame_for_both_title_bars() {
         for kind in [WindowKind::Normal, WindowKind::Floating] {
-            let (extended, style) = window_styles(&kind, true, true, true);
+            let (extended, style) = window_styles(&kind, true, true);
             assert_eq!(style & WS_CAPTION, WS_CAPTION, "{kind:?}");
             assert_eq!(style & WS_THICKFRAME, WS_THICKFRAME, "{kind:?}");
             assert_eq!(extended, WS_EX_APPWINDOW, "{kind:?}");
         }
-        let (_, system_title_bar) = window_styles(&WindowKind::Normal, true, true, false);
-        assert_eq!(system_title_bar & WS_CAPTION, WINDOW_STYLE(0));
-        let (popup_extended, popup) = window_styles(&WindowKind::PopUp, true, true, true);
+        let (popup_extended, popup) = window_styles(&WindowKind::PopUp, true, true);
         assert_eq!(popup, WINDOW_STYLE(0));
         assert_eq!(popup_extended, WS_EX_TOOLWINDOW | WS_EX_TOPMOST);
-        let (dialog_extended, dialog) = window_styles(&WindowKind::Dialog, false, false, true);
+        let (dialog_extended, dialog) = window_styles(&WindowKind::Dialog, false, false);
         assert_eq!(dialog & (WS_POPUP | WS_CAPTION), WS_POPUP | WS_CAPTION);
         assert_eq!(dialog_extended, WS_EX_DLGMODALFRAME);
-        let (_, fixed) = window_styles(&WindowKind::Normal, false, false, true);
+        let (_, fixed) = window_styles(&WindowKind::Normal, false, false);
         assert_eq!(
             fixed & (WS_THICKFRAME | WS_MAXIMIZEBOX | WS_MINIMIZEBOX),
             WINDOW_STYLE(0)
@@ -402,6 +453,18 @@ mod tests {
         assert!(is_kept_on_top(window.0));
         set_kept_on_top(window.0, false).expect("the window leaves the topmost band");
         assert!(!is_kept_on_top(window.0));
+    }
+
+    #[test]
+    fn the_system_caption_sits_above_the_client_area() {
+        let window = window_with_class(w!("STATIC"));
+        let mut frame = RECT::default();
+        unsafe { GetWindowRect(window.0, &mut frame) }.expect("the window rect");
+        let mut origin = POINT::default();
+        unsafe { ClientToScreen(window.0, &mut origin) }
+            .ok()
+            .expect("the client origin");
+        assert!(origin.y - frame.top > origin.x - frame.left);
     }
 
     #[test]
@@ -826,6 +889,15 @@ mod tests {
                 path.display()
             );
         }
+    }
+
+    #[test]
+    fn caption_text_contrasts_with_the_workspace() {
+        use windows::Win32::Foundation::COLORREF;
+        assert_eq!(super::caption_text(COLORREF(0xff0000)), COLORREF(0xffffff));
+        assert_eq!(super::caption_text(COLORREF(0x00ff00)), COLORREF(0));
+        assert_eq!(super::caption_text(COLORREF(0xffffff)), COLORREF(0));
+        assert_eq!(super::caption_text(COLORREF(0)), COLORREF(0xffffff));
     }
 
     #[test]

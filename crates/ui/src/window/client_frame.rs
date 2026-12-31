@@ -1,8 +1,10 @@
+use std::cell::Cell;
+
 use gpui::{
     AnyElement, CursorStyle, Decorations, IntoElement, MouseButton, ParentElement, ResizeEdge,
     Styled, Tiling, Window, WindowDecorations, div, prelude::*, px,
 };
-use state::settings::WindowButtons;
+use state::settings::{WindowButtons, WindowsTitleBar};
 use state::shortcuts::Platform;
 
 use crate::window::caption_buttons::platform;
@@ -67,7 +69,26 @@ pub fn wanted_decorations(style: WindowButtons) -> WindowDecorations {
 }
 
 thread_local! {
-    static SERVER_TITLEBAR: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static WINDOWS_TITLE_BAR: Cell<WindowsTitleBar> = const { Cell::new(WindowsTitleBar::Ardia) };
+    static SERVER_TITLEBAR: Cell<bool> = const { Cell::new(false) };
+}
+
+pub fn install_title_bar(choice: WindowsTitleBar) {
+    WINDOWS_TITLE_BAR.with(|bar| bar.set(choice));
+}
+
+pub fn windows_title_bar() -> bool {
+    platform() == Platform::Windows && WINDOWS_TITLE_BAR.with(Cell::get) == WindowsTitleBar::Windows
+}
+
+pub(crate) fn match_title_bar(window: &Window, color: gpui::Hsla) {
+    if windows_title_bar() {
+        window.set_titlebar_color(color.to_rgb());
+    }
+}
+
+pub fn custom_windows_frame() -> bool {
+    platform() == Platform::Windows && !windows_title_bar()
 }
 
 fn expects_server_titlebar(style: WindowButtons, backend: &str) -> bool {
@@ -81,7 +102,7 @@ pub(crate) fn sync_style(style: WindowButtons, cx: &gpui::App) -> bool {
 }
 
 pub(super) fn server_supplies_titlebar() -> bool {
-    SERVER_TITLEBAR.with(std::cell::Cell::get)
+    SERVER_TITLEBAR.with(Cell::get)
 }
 
 pub fn follow_decorations(style: WindowButtons, asked: &mut WindowDecorations, window: &Window) {

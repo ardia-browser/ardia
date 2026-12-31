@@ -84,7 +84,22 @@ impl Premultiplied {
     }
 }
 
+impl super::backdrop::BackdropDriver {
+    pub fn fallback(
+        &mut self,
+        window: &mut gpui::Window,
+        canvas: Option<gpui::Hsla>,
+    ) -> Option<impl IntoElement + use<>> {
+        self.painted_fallback(window, canvas)
+            .map(|PanelFallback { image, grain }| element(image, grain))
+    }
+}
+
 impl FallbackBackdrop {
+    pub(super) fn titlebar_color(&self, size: [f32; 2]) -> Rgba {
+        self.color_at([size[0] * 0.5, 0.0], size)
+    }
+
     pub fn dark(&self) -> bool {
         self.spec.appearance != BackdropAppearance::Light
     }
@@ -487,6 +502,27 @@ mod tests {
         );
         assert!(close(dark.color_at([600.0, 380.0], SIZE), dark.material()));
         assert!(close(light.color_at([10.0, 10.0], SIZE), light.material()));
+    }
+
+    #[test]
+    fn titlebar_samples_the_middle_of_the_top_edge() {
+        let red = color(1.0, 0.0, 0.0, 1.0);
+        let blue = color(0.0, 0.0, 1.0, 1.0);
+        let mut backdrop = FallbackBackdrop {
+            spec: BackdropLayerSpec {
+                active_opacity: 1.0,
+                ..clear_spec(BackdropAppearance::Light)
+            },
+            gradients: BackdropGradients {
+                opacity: 1.0,
+                ..Default::default()
+            },
+            active: true,
+        };
+        for (end, expected) in [([1.0, 1.0], color(0.5, 0.0, 0.5, 1.0)), ([0.0, 0.0], red)] {
+            backdrop.gradients.base = Some(BackdropGradient::even(&[red, blue], [0.0, 1.0], end));
+            assert!(close(backdrop.titlebar_color(SIZE), expected));
+        }
     }
 
     #[test]

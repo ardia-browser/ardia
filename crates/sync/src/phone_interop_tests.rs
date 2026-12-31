@@ -1404,6 +1404,17 @@ mod folded_folders {
             self.quit_and_reopen();
         }
 
+        fn shown_again_in_the_session_note(&self) -> usize {
+            let s = self.mac.store.snapshot();
+            let notes = s.persisted.extra.get("foldedGroups");
+            let notes = notes.and_then(|all| all["default"].as_object());
+            notes
+                .into_iter()
+                .flatten()
+                .filter(|(_, v)| v.is_null())
+                .count()
+        }
+
         fn go_back_to_the_session_note_from_before_a_downgrade(&mut self) {
             let mut next = (*self.mac.store.snapshot()).clone();
             Arc::make_mut(&mut next.persisted)
@@ -1532,6 +1543,19 @@ mod folded_folders {
             synced.mac.cycles(3);
             synced.check(&format!("{tree:?}"));
         }
+    }
+
+    #[test]
+    fn a_folder_shown_again_leaves_the_session_note_once_no_copy_lists_it() {
+        let mut synced = a_mac_that_just_synced_a_phones_deep_tree(Tree::OpenTabs);
+        synced.mac.cycles(1);
+        let level = MAX_GROUP_DEPTH + 3;
+        let to_the_top = json!({"n": "Shown", "i": null, "c": null, "p": null});
+        let op = (format!("otab:g:G{level}"), to_the_top);
+        phone_writes_file(&synced.mac, &synced._folder, 2, vec![op]);
+        synced.mac.cycles(3);
+        assert!(synced.local(level).is_some());
+        assert_eq!(synced.shown_again_in_the_session_note(), 0);
     }
 
     #[test]

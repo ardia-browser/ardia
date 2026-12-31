@@ -207,6 +207,7 @@ fn add_missing_folds(
 }
 
 pub(super) fn keep_folds(cx: &CycleContext, profile: &ProfileId, state: &mut ScopeState) {
+    let copy = state.other.get(FOLDED_GROUPS).and_then(Value::as_object);
     let kept = cx.host.update_state(|s| {
         let mut folds = all_folds(s, profile, state);
         add_missing_folds(s, profile, state, &mut folds);
@@ -226,6 +227,7 @@ pub(super) fn keep_folds(cx: &CycleContext, profile: &ProfileId, state: &mut Sco
                 }
             }
         }
+        folds.retain(|key, keeper| keeper.is_string() || copy.is_some_and(|c| c.contains_key(key)));
         let noted: Map<String, Value> = folds.clone().into_iter().collect();
         let mut next = s.clone();
         let changed = save_folds(&mut next, profile, noted);

@@ -38,6 +38,17 @@ impl ClipOperation {
         }
     }
 
+    pub(crate) fn transformed(self, transform: &crate::scene::PaintTransform) -> Self {
+        match self {
+            Self::Begin(mut shape) => {
+                shape.bounds = transform.bounds(shape.bounds);
+                shape.radii = shape.radii.map(|radius| transform.size(*radius));
+                Self::Begin(shape)
+            }
+            Self::End => Self::End,
+        }
+    }
+
     pub(crate) fn hash(self, hasher: &mut impl std::hash::Hasher) {
         match self {
             Self::Begin(shape) => {

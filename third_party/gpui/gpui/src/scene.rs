@@ -1581,7 +1581,7 @@ impl Scene {
                     self.insert_visual_effect_or(region, fallback);
                 }
                 PaintOperation::FastRoundedClip(fast_clip) => {
-                    crate::fast::rounded_clip::record(self, *fast_clip)
+                    crate::fast::rounded_clip::record(self, fast_clip.transformed(&transform))
                 }
             }
         }
@@ -3444,6 +3444,42 @@ mod tests {
             scene.liquid_glass_regions[0].content_mask.size.width.0,
             300.
         );
+    }
+
+    #[test]
+    fn a_replayed_snapshot_moves_its_rounded_clips_with_its_paint() {
+        use crate::fast::rounded_clip::{ClipOperation, Shape, record};
+        let bounds = |left: f32| Bounds {
+            origin: point(ScaledPixels(left), ScaledPixels(10.)),
+            size: size(ScaledPixels(40.), ScaledPixels(20.)),
+        };
+        let shape = Shape {
+            bounds: bounds(10.),
+            radii: Corners::all(size(ScaledPixels(6.), ScaledPixels(6.))),
+            force_with_effects: false,
+        };
+        let mut source = Scene::default();
+        record(&mut source, ClipOperation::Begin(shape));
+        record(&mut source, ClipOperation::End);
+        let mut scene = Scene::default();
+        let everywhere = Bounds {
+            origin: point(ScaledPixels(-500.), ScaledPixels(-500.)),
+            size: size(ScaledPixels(1000.), ScaledPixels(1000.)),
+        };
+        scene.replay_snapshot_translated(
+            &source.into_snapshot(),
+            point(ScaledPixels(-25.5), ScaledPixels(0.)),
+            everywhere,
+        );
+        let clips = scene.paint_operations.iter().filter_map(|step| match step {
+            PaintOperation::FastRoundedClip(ClipOperation::Begin(shape)) => Some(*shape),
+            _ => None,
+        });
+        let moved = Shape {
+            bounds: bounds(-15.5),
+            ..shape
+        };
+        assert_eq!(clips.collect::<Vec<_>>(), [moved]);
     }
 
     #[test]

@@ -293,6 +293,16 @@ impl Scene {
         if self.groups.iter().all(|group| group.slide.is_none()) {
             return;
         }
+        let taken = |key: u64| {
+            let slides = self.groups.iter().filter_map(|group| group.slide);
+            let mut surfaces = self.groups.iter().filter_map(|group| group.surface);
+            slides.filter(|slide| slide.key == key).count() > 1
+                || surfaces.any(|surface| surface.id == key)
+                || self
+                    .visual_effect_regions
+                    .iter()
+                    .any(|region| region.id == key)
+        };
         let (mut layered, mut inline) = (Vec::new(), Vec::<Bounds<ScaledPixels>>::new());
         let (mut spent, mut inside) = (0., false);
         for operation in self.paint_operations.iter().rev() {
@@ -308,9 +318,8 @@ impl Scene {
                 })) => {
                     inside = true;
                     let pixels = slide.page.size.width.0 * slide.page.size.height.0;
-                    let slides = self.groups.iter().filter_map(|group| group.slide);
                     if spent + pixels <= MAX_SLIDING_PIXELS
-                        && slides.filter(|other| other.key == slide.key).count() == 1
+                        && !taken(slide.key)
                         && !inline.iter().any(|over| over.intersects(&slide.clip))
                     {
                         spent += pixels;
@@ -1320,6 +1329,7 @@ impl Scene {
             let mut key = !id;
             while self.groups.iter().any(|group| {
                 group.surface.is_some_and(|surface| surface.id == key)
+                    || group.slide.is_some_and(|slide| slide.key == key)
                     || group.upper_key == Some(key)
             }) || self
                 .visual_effect_regions
@@ -1741,19 +1751,50 @@ mod tests {
         assert_eq!(layered_keys(&scene), [2]);
     }
 
+    fn surface(id: u64, bounds: Bounds<ScaledPixels>) -> NativeGlassSurface {
+        NativeGlassSurface {
+            id,
+            bounds,
+            content_mask: bounds,
+            corner_radius: ScaledPixels(4.),
+            style: LiquidGlassStyle::Regular,
+            tint: None,
+        }
+    }
+
+    #[test]
+    fn a_page_that_shares_its_key_with_glass_keeps_the_pages_under_it_inline() {
+        for (id, expected) in [(7, vec![7]), (9, vec![9, 1, 7])] {
+            let mut scene = Scene::default();
+            scene.push_glass_surface(surface(id, square(300., 40.)), 1.);
+            scene.insert_primitive(opaque(300., 40.));
+            scene.pop_group();
+            slide_within(&mut scene, 1, square(0., 100.));
+            slide_within(&mut scene, 7, square(50., 100.));
+            scene.finish();
+            assert_eq!(layered_keys(&scene), expected, "glass {id}");
+        }
+    }
+
+    #[test]
+    fn paint_lifted_over_glass_never_takes_the_key_of_a_sliding_page() {
+        let mut scene = Scene::default();
+        scene.push_glass_surface(surface(7, square(0., 100.)), 1.);
+        scene.insert_primitive(opaque(0., 100.));
+        scene.pop_group();
+        slide_within(&mut scene, !7, square(200., 40.));
+        scene.insert_primitive(opaque(10., 10.));
+        scene.finish();
+        let keys = layered_keys(&scene);
+        assert_eq!(keys.len(), 3, "{keys:?}");
+        assert!(keys.contains(&!7));
+    }
+
     #[test]
     fn a_page_drawn_inline_over_glass_is_lifted_above_it() {
         for (over, lifted) in [(None, false), (Some(80.), true)] {
             let mut scene = Scene::default();
-            let surface = NativeGlassSurface {
-                id: 7,
-                bounds: square(0., 100.),
-                content_mask: square(0., 100.),
-                corner_radius: ScaledPixels(4.),
-                style: LiquidGlassStyle::Regular,
-                tint: None,
-            };
-            scene.push_glass_surface(surface, 1.);
+            scene.push_glass_surface(surface(7, square(0., 100.)), 1.);
             scene.insert_primitive(opaque(0., 100.));
             scene.pop_group();
             slide_within(&mut scene, 1, square(0., 100.));

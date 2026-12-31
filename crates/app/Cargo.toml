@@ -73,7 +73,7 @@ objc2.workspace = true
 security-framework = "3"
 block2 = "0.6"
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "block2"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSBitmapImageRep", "NSCell", "NSEvent", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "NSScreen", "NSText", "libc", "NSView", "NSWorkspace", "objc2-core-graphics", "objc2-uniform-type-identifiers"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSBitmapImageRep", "NSCell", "NSEvent", "NSImage", "NSImageRep", "NSMenu", "NSMenuItem", "NSPanel", "NSResponder", "NSRunningApplication", "NSScreen", "NSText", "NSWindow", "libc", "NSView", "NSWorkspace", "objc2-core-graphics", "objc2-uniform-type-identifiers"] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSAttributedString", "NSEnumerator", "NSDate", "NSHTTPCookie", "NSData", "NSDictionary", "NSError", "NSFileManager", "NSGeometry", "NSObject", "NSString", "NSURL", "NSURLRequest", "NSURLResponse", "NSValue", "NSArray", "NSBundle", "NSUUID", "NSRegularExpression", "NSRange", "NSObjCRuntime"] }
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTType"] }
 raw-window-handle = "0.6"
@@ -140,6 +140,8 @@ x11rb = { version = "0.13.1", features = ["allow-unsafe-code", "xtest"] }
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-web-kit = { version = "0.3.2", default-features = false, features = ["std", "WKNavigationAction", "WKUserContentController", "WKUserScript", "WKWebView", "WKWebViewConfiguration", "WKWebpagePreferences"] }
 gpui_macos = { workspace = true, features = ["font-kit"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphics", "NSGraphicsContext", "NSPanel", "NSResponder", "NSRunningApplication", "NSWindow"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSRunLoop"] }
 
 [[test]]
 name = "macos_harnesses"

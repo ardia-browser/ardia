@@ -1,0 +1,6 @@
+{
+  "source": "crates/app/src/question_keys/platform.rs",
+  "stubs": {
+    "install": "desktop-only:appkit-modal-question"
+  }
+}

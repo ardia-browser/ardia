@@ -93,6 +93,7 @@ MACOS_APP_CASES = (
     "native_popover_size",
     "native_windows",
     "password_popover",
+    "question_keys",
     "quit_question_attached",
     "translation_errors",
     "webkit_exit_teardown",

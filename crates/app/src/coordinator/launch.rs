@@ -155,6 +155,7 @@ impl AppCoordinator {
             })
         });
         crate::held_keys::install();
+        crate::question_keys::install(self.weak());
         crate::mouse_shortcuts::install(self.weak());
         crate::mouse_gestures::install(self.weak());
         crate::scroll_phase::install();

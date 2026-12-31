@@ -134,6 +134,11 @@ pub(crate) mod private_pasteboard;
 pub(crate) mod process_group;
 #[path = "../profiling/platform.rs"]
 pub(crate) mod profiling;
+#[path = "../question_keys/platform.rs"]
+pub(crate) mod question_keys;
+#[cfg(test)]
+#[path = "../question_keys/report.rs"]
+pub(crate) mod question_keys_report;
 #[path = "../recorder/platform.rs"]
 pub(crate) mod recorder;
 #[path = "../sync_engine/recovery_kit/platform.rs"]

@@ -229,6 +229,10 @@ pub mod pty;
 #[cfg(test)]
 #[path = "../download_mover/quarantine_tests.rs"]
 mod quarantine_tests;
+#[path = "../question_keys/macos.rs"]
+pub(crate) mod question_keys;
+#[path = "../question_keys/report.rs"]
+pub(crate) mod question_keys_report;
 #[path = "../recorder/macos.rs"]
 pub(crate) mod recorder;
 #[path = "../sync_engine/recovery_kit/macos.rs"]

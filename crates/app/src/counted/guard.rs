@@ -146,6 +146,7 @@ const REVIEWED: &[(&str, &str)] = &[
     ("plugins/v3/ui.rs install executor", "per-event"),
     ("power_up/mod.rs start thread", "no-telemetry"),
     ("profiling/macos.rs watch_app_active block", "no-telemetry"),
+    ("question_keys/macos.rs install block", "per-event"),
     ("recorder/macos.rs drive executor", "per-event"),
     ("report.rs finish_trace thread", "no-telemetry"),
     ("report.rs save_draft thread", "no-telemetry"),

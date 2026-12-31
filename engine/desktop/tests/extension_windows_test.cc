@@ -148,6 +148,12 @@ void AWindowIsListedForTheProfileOfItsShownPageWithoutAWebTab() {
   EXPECT(membership.Place({}).empty());
 }
 
+void AShownNewTabGivesItsOwnProfilesWindowTheFocus() {
+  EXPECT(windows::HomeHasFocus(kNoTab, kNoTab));
+  EXPECT(!windows::HomeHasFocus(3, kNoTab));
+  EXPECT(!windows::HomeHasFocus(kNoTab, 4));
+}
+
 void TheShownTabIsActiveElseTheFirst() {
   EXPECT(windows::ChooseActive({1, 2, 3}, {}) == 1);
   EXPECT(windows::ChooseActive({1, 2, 3}, {3}) == 3);
@@ -631,6 +637,7 @@ int main() {
   DuplicatesInAListCountOnce();
   AReservedWindowStaysListedUntilTheWindowGoes();
   AWindowIsListedForTheProfileOfItsShownPageWithoutAWebTab();
+  AShownNewTabGivesItsOwnProfilesWindowTheFocus();
   TheShownTabIsActiveElseTheFirst();
   TheAppsSelectedTabIsActiveWhenListed();
   SelectingAnAppDrawnTabActivatesItWhileTheShownOneStays();

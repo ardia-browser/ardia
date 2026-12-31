@@ -32,6 +32,14 @@ Registry& TheRegistry() { static Registry registry; return registry; }
 bool Active() { return true; }
 bool VisibleTo(ExtensionFunction*, const Profile* profile) { return profile == &regular; }
 std::optional<int> CurrentWindowId(ExtensionFunction* function) { return function->current; }
+std::optional<int> WindowOfTab(int tab) {
+  for (const WindowRecord& window : TheRegistry().Current().windows) {
+    for (int listed : window.tabs) {
+      if (listed == tab) return window.id;
+    }
+  }
+  return std::nullopt;
+}
 
 @@CHECKS@@
 
@@ -44,4 +52,8 @@ int main() {
   assert(HasNoWebTab(&in_full, 2) && HasNoWebTab(&in_empty, kCurrent));
   for (int window : {kCurrent, 1, 3, 9, 404}) assert(!HasNoWebTab(&in_full, window));
   assert(!HasNoWebTab(&nowhere, kCurrent));
+  assert(CurrentWindowHasNoWebTab(&in_empty));
+  assert(!CurrentWindowHasNoWebTab(&in_full) && !CurrentWindowHasNoWebTab(&nowhere));
+  assert(SeenWindowOfTab(&in_full, 30) == 3);
+  assert(!SeenWindowOfTab(&in_full, 90) && !SeenWindowOfTab(&in_full, 404));
 }

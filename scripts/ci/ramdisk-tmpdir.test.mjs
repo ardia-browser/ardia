@@ -106,3 +106,25 @@ test("--help prints the usage and a missing command is refused", () => {
   assert.doesNotMatch(help.stdout, /set -euo/);
   assert.equal(spawnSync("bash", [script], { encoding: "utf8" }).status, 64);
 });
+
+test("cancellation during attach records the device before cleanup", { timeout: STUCK }, async (t) => {
+  const bin = mkdtempSync(join(tmpdir(), "ramdisk-cancel-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const log = join(bin, "log");
+  writeFileSync(join(bin, "hdiutil"), `#!/usr/bin/env bash
+if [ "$1" = attach ]; then
+  kill -TERM 0
+  echo /dev/disk-made-up
+else
+  echo "$1 $2" >> "${log}"
+fi
+`, { mode: 0o755 });
+  writeFileSync(join(bin, "diskutil"), "#!/usr/bin/env bash\nexit 1\n", { mode: 0o755 });
+  const child = spawn("bash", [script, "bash", "-c", `echo command >> "${log}"`], {
+    detached: true,
+    env: { ...envFor(sectors), PATH: bin + ":" + process.env.PATH },
+  });
+  const signal = await new Promise((resolve) => child.on("close", (_, signal) => resolve(signal)));
+  assert.equal(signal, "SIGTERM");
+  assert.equal(readFileSync(log, "utf8"), "detach /dev/disk-made-up\n");
+});

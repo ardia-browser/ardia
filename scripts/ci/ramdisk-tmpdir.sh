@@ -32,12 +32,21 @@ cleanup() {
 trap cleanup EXIT
 
 attach_ramdisk() {
-  local raw node
+  local raw node pending="" status=0
   if ! [[ "$sectors" =~ ^[1-9][0-9]*$ ]]; then
     return 1
   fi
-  raw=$(hdiutil attach -nomount "ram://${sectors}" 2>/dev/null) || return 1
-  dev=$(printf '%s\n' "$raw" | awk 'NR == 1 { print $1 }')
+  trap 'pending=TERM' TERM
+  trap 'pending=INT' INT
+  trap 'pending=HUP' HUP
+  raw=$(trap '' TERM INT HUP; exec hdiutil attach -nomount "ram://${sectors}" 2>/dev/null) || status=$?
+  dev=${raw%%[[:space:]]*}
+  trap - TERM INT HUP
+  if [ -n "$pending" ]; then
+    kill -s "$pending" "$$"
+    return 1
+  fi
+  [ "$status" -eq 0 ] || return 1
   [ -n "$dev" ] || return 1
   diskutil erasevolume APFS "$vol" "$dev" >/dev/null 2>&1 || return 1
   node=$(mount | awk -v at="/Volumes/${vol}" '$3 == at { print $1 }')

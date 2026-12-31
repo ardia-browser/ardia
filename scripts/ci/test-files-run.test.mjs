@@ -315,6 +315,8 @@ test("a crate's C++ test needs Cargo to run its tests, not only build them", () 
   assert.deepEqual(testFilesNothingRuns(fixture({ ...example, ".github/workflows/a.yml": step("cargo test -p tool") })), ["crates/tool/tests/probe.cc"], "cargo test only builds examples");
   const runner = (run) => orphansOf(`|\n          args=(macos "$out" --crates tool)\n          ${run}`);
   assert.deepEqual(runner('python3 -I scripts/ci/test-runner.py "${args[@]}"'), []);
+  assert.deepEqual(runner("scripts/ci/ramdisk-tmpdir.sh --tests-only python3 -I scripts/ci/test-runner.py macos"), []);
+  assert.deepEqual(runner("scripts/ci/ramdisk-tmpdir.sh --tests-only python3 -I scripts/ci/test-runner.py prune-lint"), ["crates/tool/tests/probe.cc"]);
   assert.deepEqual(runner("python3 -I scripts/ci/test-runner.py prune-lint"), ["crates/tool/tests/probe.cc"], "arguments that are never passed run nothing");
   for (const run of ["cargo test -p tool --no-run", "cargo nextest run --no-run -p tool", "cargo test --doc -p tool", "cargo test -p tool --test other", "cargo test -p tool --test=other -- --nocapture", "cargo test -p other", "echo cargo test -p tool", "cargo build -p tool"]) {
     assert.deepEqual(orphansOf(run), ["crates/tool/tests/probe.cc"], run);

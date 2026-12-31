@@ -394,7 +394,8 @@ const runsWholeFixtureSuite = ({ command }) => FIXTURE_RUNNER.test(command) && !
 function platformsTestingCrate(crate, commands, read) {
   const name = read(`${crate}/Cargo.toml`).match(/^name\s*=\s*"([^"]+)"/m)?.[1];
   return new Set(commands.flatMap(({ command, block }) => {
-    const python = words(command.match(PYTHON)?.[1] ?? "").filter((word) => !/^-[A-Zuv]+$/.test(word));
+    const invocation = command.replace(/^\s*scripts\/ci\/ramdisk-tmpdir\.sh\s+--tests-only\s+/, "");
+    const python = words(invocation.match(PYTHON)?.[1] ?? "").filter((word) => !/^-[A-Zuv]+$/.test(word));
     if (python[0] === CARGO_RUNNER) {
       const passed = /"\$\{args\[@\]\}"/.test(command) ? block.map((other) => other.command.match(/^\s*args=\((\S+)/)?.[1]) : [python[1]];
       return passed.filter((subcommand) => ["macos", "linux", "windows"].includes(subcommand));

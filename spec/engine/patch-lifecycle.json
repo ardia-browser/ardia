@@ -160,6 +160,7 @@
     "chromium-mac-passkey-configured-cached.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "AuthenticationServices query on the UI thread"},
     "chromium-mac-secure-enclave-token-watcher.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A second TKTokenWatcher; send with the shared watcher patch"},
     "chromium-mac-soft-navigation-time-origin.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Fixed on Chromium main (kInvalidTimeOrigin); drop at the pin that has it"},
+    "chromium-mac-space-query-only-when-needed.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "The window server is asked about Spaces where the answer changes nothing"},
     "chromium-mac-token-watcher-shared.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A new TKTokenWatcher for each call"},
     "chromium-mac-window-order-only-when-used.patch": {"class": "retire-phase-4", "group": "appkit-window", "why": "Window occlusion check over the engine's NSWindows", "gate": "The shell tells the engine which pages are visible"},
     "chromium-mac-window-restoration.patch": {"class": "retire-phase-4", "group": "appkit-window", "why": "NSWindow restoration archive of hosted windows", "gate": "The engine opens no NSWindow"},

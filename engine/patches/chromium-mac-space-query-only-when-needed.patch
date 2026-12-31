@@ -1,0 +1,83 @@
+Mac only (#16095). "Is this window on a visible Space?" is a round trip to the window server on the main thread, without
+a limit, and Chromium asked it where the answer could change nothing, so a late answer froze the browser for nothing. Now
+it asks only after the cheaper tests leave the answer to decide:
+- closing or ordering out a window outside immersive full screen doesn't ask;
+- neither does ordering the children of a window that has none;
+- a change of visibility or Space asks once and reuses the answer;
+- moving a window asks only when the key window changed screens;
+- finding the window at a point asks only about a visible window under it.
+AppKit still asks by itself inside window ordering and focus changes.
+
+--- a/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
++++ b/components/remote_cocoa/app_shim/native_widget_mac_nswindow.mm
+@@ -1284,13 +1284,8 @@ struct NSEdgeAndCornerThicknesses {
+     return;
+   }
+ 
+-  // Only remove from groups if this window is not on the active space.
+-  if (self.onActiveSpace) {
+-    return;
+-  }
+-
+   // Only remove from groups if the browser is in immersive fullscreen.
+-  if (![self immersiveFullscreen]) {
++  if (![self immersiveFullscreen] || self.onActiveSpace) {
+     return;
+   }
+ 
+--- a/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
++++ b/components/remote_cocoa/app_shim/native_widget_ns_window_bridge.mm
+@@ -731,8 +731,8 @@ void NativeWidgetNSWindowBridge::SetBoun
+   // If the window has focus but is not on the active space and the window was
+   // moved to a different display, re-activate it to switch the space to the
+   // active window. (crbug.com/1316543)
+-  if ([window_ isKeyWindow] && ![window_ isOnActiveSpace] &&
+-      [window_ screen] != previous_screen) {
++  if ([window_ isKeyWindow] && [window_ screen] != previous_screen &&
++      ![window_ isOnActiveSpace]) {
+     SetVisibilityState(WindowVisibilityState::kShowAndActivateWindow);
+   }
+ }
+@@ -1619,10 +1619,10 @@ void NativeWidgetNSWindowBridge::OnSpace
+   // space is already visible and may not become the key window (e.g. the
+   // immersive fullscreen overlay window), so OnVisibilityChanged() and
+   // OnWindowKeyStatusChangedTo() will not be called to order its children.
+-  if (window_.onActiveSpace) {
++  bool is_visible_on_screen = window_.onActiveSpace;
++  if (is_visible_on_screen) {
+     OrderChildren();
+   }
+-  bool is_visible_on_screen = window_.onActiveSpace;
+   if (base::FeatureList::IsEnabled(
+           ::features::kDetectSpaceChangeViaOcclusion)) {
+     is_visible_on_screen =
+@@ -2260,7 +2260,7 @@ void NativeWidgetNSWindowBridge::OrderCh
+   // Bail here (and call OrderChildren() in a few places) to defer adding
+   // children until the window is visible.
+   NSWindow* window = window_;
+-  if (!window.visible || !window.onActiveSpace) {
++  if (child_windows_.empty() || !window.visible || !window.onActiveSpace) {
+     return;
+   }
+   for (NativeWidgetNSWindowBridge* child : child_windows_) {
+--- a/ui/display/mac/screen_mac.mm
++++ b/ui/display/mac/screen_mac.mm
+@@ -574,17 +574,13 @@ class ScreenMac : public Screen {
+         continue;
+       }
+ 
+-      if (!window.onActiveSpace) {
+-        continue;
+-      }
+-
+       // NativeWidgetMac::Close() calls -orderOut: on NSWindows before actually
+       // closing them.
+       if (!window.visible) {
+         continue;
+       }
+ 
+-      if (NSPointInRect(ns_point, window.frame)) {
++      if (NSPointInRect(ns_point, window.frame) && window.onActiveSpace) {
+         return gfx::NativeWindow(window);
+       }
+     }

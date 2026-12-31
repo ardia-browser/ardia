@@ -80,13 +80,15 @@ impl BrowserWindowView {
     }
 
     pub(super) fn leave_extension_view_for_pressed_page(
-        &self,
+        &mut self,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.popup_natives.holds_focus(window, cx)
-            && page_has_keyboard_in(window.window_handle().window_id())
-        {
+        if !page_has_keyboard_in(window.window_handle().window_id()) {
+            return;
+        }
+        self.popup_keys.before_switcher = None;
+        if self.popup_natives.holds_focus(window, cx) {
             window.focus(&self.focus, cx);
         }
     }

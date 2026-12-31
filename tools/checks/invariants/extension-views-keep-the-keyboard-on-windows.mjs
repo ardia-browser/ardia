@@ -28,6 +28,10 @@ function problems(source) {
   if (follows < 0 || follows > activate.indexOf("active_status_change.take()")) {
     found.push("Windows tells GPUI which hosted view has the keyboard before it says the window is active, or the page takes the keyboard from a clicked extension view");
   }
+  const left = body(eventsFile, "handle_kill_focus_msg");
+  if (!/WM_KILLFOCUS => self\.handle_kill_focus_msg\(\)/.test(production(source(eventsFile))) || !/\.spawn\(async move \{\s*this\.native_views\.follow_keyboard\(\);/.test(left)) {
+    found.push("Windows tells GPUI when a hosted view takes the keyboard from an already active window, once SetFocus has returned (#16035)");
+  }
   return found;
 }
 
@@ -48,6 +52,7 @@ test("the check notices when any piece is taken out", () => {
     [popupFile, " || page_has_keyboard_in(window.window_handle().window_id())", ""],
     [windowFile, "self.leave_extension_view_for_pressed_page(window, cx);", ""],
     [eventsFile, "this.native_views.follow_activation(this.hwnd());", ""],
+    [eventsFile, "this.native_views.follow_keyboard();", ""],
   ]) {
     assert.equal(problems(without(file, from, to)).length, 1, `${file} without ${from}`);
   }

@@ -71,12 +71,18 @@ impl StallCulprit {
         let mut last = (0, Self::OsEventLoop);
         for event in events {
             let at_ns = event.timestamp_ns;
-            match event.kind {
-                EventKind::FocusChange => focus.changed(at_ns),
-                EventKind::FrameStart | EventKind::FrameEnd => last = (at_ns, Self::FramePresent),
-                EventKind::EngineIpcSend => last = (at_ns, Self::IpcWait),
-                EventKind::EngineIpcRecv => last = (at_ns, Self::EngineReply),
-                _ => {}
+            let kind = match event.kind {
+                EventKind::FocusChange => {
+                    focus.changed(at_ns);
+                    continue;
+                }
+                EventKind::FrameStart | EventKind::FrameEnd => Self::FramePresent,
+                EventKind::EngineIpcSend => Self::IpcWait,
+                EventKind::EngineIpcRecv => Self::EngineReply,
+                _ => continue,
+            };
+            if at_ns >= last.0 {
+                last = (at_ns, kind);
             }
         }
         let recent = |at_ns| stall_ns.saturating_sub(at_ns) <= RECENT_NS;

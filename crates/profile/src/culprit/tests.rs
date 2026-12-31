@@ -120,6 +120,23 @@ fn a_stall_nothing_measured_is_named_by_the_events_just_before_it() {
 }
 
 #[test]
+fn the_latest_event_names_a_stall_even_when_an_older_one_was_recorded_after_it() {
+    let event = |kind, timestamp_ns| FlightEvent {
+        kind,
+        timestamp_ns,
+        ..FlightEvent::default()
+    };
+    let events = [
+        event(EventKind::EngineIpcSend, 1_000_000_020),
+        event(EventKind::FrameEnd, 1_000_000_010),
+    ];
+    assert_eq!(
+        StallCulprit::before(1_000_000_030, &events),
+        StallCulprit::IpcWait
+    );
+}
+
+#[test]
 fn measured_work_keeps_its_own_name_and_counts_under_a_fixed_one() {
     with_clock(|clock| {
         repeat(clock, EventKind::FocusChange, 10, ms(12));

@@ -3,19 +3,9 @@ import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
+import { plan } from "./plan.mjs";
 
 export const REPO = fileURLToPath(new URL("../../", import.meta.url));
-
-export const globPattern = (glob) =>
-  new RegExp(`^${glob.replace(/[.+^${}()|[\]\\]/g, "\\$&").replace(/\*\*\//g, "\u0001").replace(/\*\*/g, "\0").replace(/\*/g, "[^/]*").replace(/\0/g, ".*").replace(/\u0001/g, "(?:.*/)?")}$`);
-
-export function matched(globs, path) {
-  let included = false;
-  for (const glob of globs) {
-    if (glob.startsWith("!") ? globPattern(glob.slice(1)).test(path) : globPattern(glob).test(path)) included = !glob.startsWith("!");
-  }
-  return included;
-}
 
 export const tracked = (root = REPO) => {
   const run = spawnSync("git", ["ls-files", "-z", "--cached", "--others", "--exclude-standard"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 });
@@ -239,29 +229,13 @@ export function workspaceCrates(root, files) {
       }
     }
   }
-  const names = new Map(members.map((dir) => [readFileSync(join(root, dir, "Cargo.toml"), "utf8").match(/^name\s*=\s*"([^"]+)"/m)[1], dir]));
-  return { crates: [...crates].sort(), members, names };
-}
-
-function lockedDependencies(root, names) {
-  const lock = readFileSync(join(root, "Cargo.lock"), "utf8");
-  const packages = {};
-  for (const block of lock.split(/\n\[\[package\]\]\n/).slice(1)) {
-    const name = block.match(/^name = "([^"]+)"/m)[1];
-    if (!names.has(name) || /^source = /m.test(block)) continue;
-    const listed = [...(block.match(/^dependencies = \[\n((?:[^\]]*\n)*?)\]/m)?.[1] ?? "").matchAll(/"([^" ]+)[^"]*"/g)].map(([, dep]) => dep);
-    packages[names.get(name)] = {
-      name,
-      dependencies: listed.filter((dep) => names.has(dep)).map((dep) => names.get(dep)),
-    };
-  }
-  return packages;
+  return { crates: [...crates].sort() };
 }
 
 export function embeddedInputs(root = REPO) {
   const files = tracked(root);
   const known = new Set(files);
-  const { crates, members, names } = workspaceCrates(root, files);
+  const { crates } = workspaceCrates(root, files);
   const crateOf = (file) => crates.filter((crate) => file.startsWith(`${crate}/`)).sort((a, b) => b.length - a.length)[0];
   const exists = (path) => path !== "" && !path.startsWith("..") && (known.has(path) || files.some((file) => file.startsWith(`${path}/`)));
   const inputs = [];
@@ -288,62 +262,25 @@ export function embeddedInputs(root = REPO) {
       inputs.push({ file, crate, path: probe, reads, test: false, build: true, macos: macos(found.index) });
     }
   }
-  return { inputs, members, packages: lockedDependencies(root, names) };
+  return { inputs };
 }
 
-function plannedScopes(packages, queries) {
-  const script = [
-    "import importlib.util, json, sys",
-    "spec = importlib.util.spec_from_file_location('gpui_plan', sys.argv[1])",
-    "planner = importlib.util.module_from_spec(spec)",
-    "spec.loader.exec_module(planner)",
-    "data = json.load(sys.stdin)",
-    "plans = [planner.plan(data['packages'], [path]) for path in data['paths']]",
-    "print(json.dumps([{key: plan[key] for key in ('crates', 'run_linux_portable', 'run_windows_tests', 'linux_crates_csv', 'windows_test_crates_csv')} for plan in plans]))",
-  ].join("\n");
-  const run = spawnSync("python3", ["-I", "-c", script, join(REPO, "scripts/ci/plan.py")], {
-    input: JSON.stringify({ packages: Object.fromEntries(Object.entries(packages).map(([dir, { name, dependencies }]) => [dir, { name, dependencies: dependencies.map((dep) => ({ path: join(REPO, dep) })) }])), paths: queries }),
-    encoding: "utf8",
-  });
-  assert.equal(run.status, 0, run.stderr);
-  return JSON.parse(run.stdout);
-}
+const PLATFORMS = ["macos", "linux", "windows", "ios", "android"];
 
-export function unwatchedEmbeds({ inputs, members, packages }, workflows) {
+export function unwatchedEmbeds({ inputs }, planned = (path) => plan([path])) {
+  const plans = new Map();
+  const scope = (path) => plans.get(path) ?? plans.set(path, planned(path)).get(path);
   const misses = new Set();
-  const queries = [...new Set(inputs.flatMap((input) => [input.path, input.file, ...input.reads]))];
-  const planned = plannedScopes(packages, queries);
-  const byPath = new Map(queries.map((path, at) => [path, planned[at]]));
-  for (const input of inputs) {
-    const from = `${input.file} embeds ${input.path}`;
-    if (input.path.startsWith("..")) misses.add(`${from}, outside the repository`);
-    if (!matched(workflows.gpui, input.path)) misses.add(`${from}, but a change to it doesn't start gpui.yml`);
-    const name = packages[input.crate]?.name;
-    if (members.includes(input.crate) ? !byPath.get(input.path).crates.includes(name) : byPath.get(input.path).crates.length !== Object.keys(packages).length) {
-      misses.add(`${from}, but plan.py doesn't select ${name ?? `every crate that compiles ${input.crate}`} when it changes`);
+  for (const { file, path, reads, test, macos } of inputs) {
+    if (path.startsWith("..")) {
+      misses.add(`${file} embeds ${path}, outside the repository`);
+      continue;
     }
-    const consumer = byPath.get(input.file);
-    const hasCrate = (csv) => !name || csv.split(",").includes(name);
-    const offMacos = (consumer.run_linux_portable && hasCrate(consumer.linux_crates_csv))
-      || (consumer.run_windows_tests && hasCrate(consumer.windows_test_crates_csv));
-    if (offMacos && !input.macos) {
-      for (const read of input.reads.filter((read) => {
-        const scope = byPath.get(read);
-        return !(scope.run_linux_portable && hasCrate(scope.linux_crates_csv))
-          && !(scope.run_windows_tests && hasCrate(scope.windows_test_crates_csv));
-      })) {
-        misses.add(`${input.file} reads ${read} on Linux and Windows, but plan.py skips the Linux and Windows tests when only it changes`);
-      }
-    }
-    if (input.test) continue;
-    for (const platform of ["linux", "windows"]) {
-      if (!matched(workflows[platform], input.file)) continue;
-      const excluded = (path) => workflows[platform].some((glob) => glob.startsWith("!") && globPattern(glob.slice(1)).test(path));
-      if (!excluded(input.path) && !matched(workflows[platform], input.path)) misses.add(`${from}, but a change to it doesn't start ${platform}.yml`);
-      if (!offMacos || input.macos) continue;
-      for (const read of input.reads.filter((read) => !matched(workflows[platform], read) && (read !== input.path || excluded(read)))) {
-        misses.add(`${input.file} reads ${read} on Linux and Windows, but a change to it doesn't start ${platform}.yml`);
-      }
+    const platforms = PLATFORMS.filter((platform) => scope(file)[platform] && (platform === "macos" || !macos));
+    for (const read of new Set([path, ...reads])) {
+      if (!scope(read).rust) misses.add(`${file} reads ${read}, but plan.mjs skips the Rust checks when only it changes`);
+      const skipped = platforms.filter((platform) => !scope(read)[platform]);
+      if (skipped.length && (!test || skipped.length === platforms.length)) misses.add(`${file} reads ${read}, but plan.mjs skips ${skipped.join(", ")} when only it changes`);
     }
   }
   return [...misses].sort();

@@ -14,10 +14,10 @@ from PIL import Image, ImageChops, ImageColor, ImageFilter, ImageOps, ImageStat
 
 ROOT = Path(__file__).resolve().parents[3]
 MAC = ROOT / "crates/app/resources"
-IOS = ROOT / "apps/iphone/App/Assets.xcassets"
-IOS_ONBOARDING = ROOT / "apps/iphone/ArdiaUI/Sources/ArdiaOnboarding/Resources/Onboarding.xcassets"
+IOS = ROOT / "apps/ios/App/Assets.xcassets"
+IOS_ONBOARDING = ROOT / "apps/ios/ArdiaUI/Sources/ArdiaOnboarding/Resources/Onboarding.xcassets"
 ANDROID_APP = ROOT / "apps/android/app/src/main/res"
-RES = ROOT / "packages/phone/android/res-launcher"
+RES = ROOT / "mobile/shared/android/res-launcher"
 SOURCE = Path(__file__).parent / "source"
 ICTOOL = Path("/Applications/Xcode.app/Contents/Applications/Icon Composer.app/Contents/Executables/ictool")
 PARTS = ("back", "front", "sun")

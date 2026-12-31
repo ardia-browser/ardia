@@ -35,8 +35,8 @@ Environment:
   ARDIACORE_PREBUILT_TABLE_URL     published table URL, or none (default the
                                    copy on the main branch of <repo>)
   ARDIACORE_PREBUILT_LINUX_TABLE   local table path (default the checked-in one)
-Engines are cached in apps/browser/build-ardiacore/prebuilt-linux-x86_64 (or
-prebuilt-linux-arm64 for arm64).'
+Engines are cached in target/prebuilt-engine/linux-x86_64 (or linux-arm64 for
+arm64).'
 nearest=0 deepen=0 print_history=0
 cpu=""
 while [ $# -gt 0 ]; do
@@ -66,7 +66,7 @@ root=$(cd "$here/../../.." && pwd)
 repo=${ARDIACORE_PREBUILT_REPO:-ardia-browser/ardia}
 assets=${ARDIACORE_PREBUILT_ASSETS:-https://github.com/$repo/releases/download}
 table=${ARDIACORE_PREBUILT_LINUX_TABLE:-$root/engine/prebuilt/$table_name}
-store=$root/apps/browser/build-ardiacore/prebuilt-$arch
+store=$root/target/prebuilt-engine/$arch
 table_url=${ARDIACORE_PREBUILT_TABLE_URL:-https://raw.githubusercontent.com/$repo/main/engine/prebuilt/$table_name}
 archive_root=ardiacore-linux-$cpu
 die() { echo "fetch-engine.sh: $*" >&2; exit 1; }

@@ -92,6 +92,7 @@
     "chromium-hosted-omnibox-keyword-provider-only.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Skips omnibox providers of a toolbar a hosted window never shows", "gate": "No BrowserView builds a location bar"},
     "chromium-html-fastpath-character-references.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "The fast HTML parser reads past a closing quote"},
     "chromium-html-fastpath-sectioning-tags.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Common tags leave the fast HTML parser"},
+    "chromium-http-auth-hook.patch": {"class": "permanent-core", "area": "ui-seam", "why": "HTTP sign-in prompt in Ardia's UI"},
     "chromium-idle-timers-off.patch": {"class": "permanent-core", "area": "performance", "why": "Idle wakeups for features Ardia never shows"},
     "chromium-initial-document-access.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Tells the app when a page touches a blank tab"},
     "chromium-isolated-world-trusted-events.patch": {"class": "permanent-core", "area": "automation", "why": "Page scripts ignore untrusted input"},

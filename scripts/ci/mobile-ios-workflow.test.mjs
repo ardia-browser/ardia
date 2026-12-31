@@ -73,7 +73,7 @@ test("only main saves the iOS caches, and only the core and the package checkout
   assert.deepEqual([...ios.steps, ...ui.steps].filter(({ uses }) => uses?.startsWith("actions/cache@")), []);
 });
 
-test("a failure in either half of the UI job fails it and prints the script log", (t) => {
+test("a failure in either half of the UI job fails it and prints the script log", { skip: process.platform === "win32" && "drives bash scripts" }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "mobile-ios-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   for (const tool of ["node", "swift"]) {

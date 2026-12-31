@@ -33,6 +33,7 @@ use ui::site::model::{
 use ui::{HostCommand, UiHost as _, host_data::HostTopics};
 
 pub use grammar::{MAX_HIDING_FILTER, hidden_list, hiding_filter, savable_picked_selector};
+pub use hold::{NAVIGATION_HOLD_AT_MOST, NAVIGATION_HOLD_FOR, NAVIGATION_HOLD_RENEWED_EVERY};
 pub use launch::{LAUNCH_READ_FOR, LAUNCH_READ_LONGEST_WAIT, LAUNCH_RECOVERY_FOR, slow_start_wait};
 pub use migration::migrate_legacy_storage;
 pub use scripts::{is_blocked_page, opens_behind};
@@ -47,7 +48,6 @@ pub const PAGE_IDLE: Duration = Duration::from_secs(10);
 pub const SETTLE_AFTER_LAUNCH: Duration = Duration::from_millis(1500);
 pub const INHERIT_FOR: Duration = Duration::from_secs(180);
 pub const PAGE_LOAD_LIMIT: Duration = Duration::from_secs(10);
-pub const NAVIGATION_HOLD_FOR: Duration = Duration::from_secs(10);
 const START_AGAIN_AFTER: [Duration; 3] = [
     Duration::from_millis(250),
     Duration::from_secs(1),
@@ -1083,11 +1083,7 @@ impl AppCoordinator {
                 let Some(coordinator) = me.upgrade() else {
                     return;
                 };
-                coordinator.finish_blocker_hold(
-                    profile,
-                    generation,
-                    error.clone().map_or(Ok(()), Err),
-                );
+                coordinator.finish_inherited_hold(profile, generation, error.as_ref());
                 let Some(error) = error else {
                     return;
                 };

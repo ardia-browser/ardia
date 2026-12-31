@@ -350,7 +350,7 @@ pub enum ProfileCommand {
     Release,
     SetFlag { flag: ProfileFlag, on: bool },
     WarmSpareRenderer,
-    HoldNavigationsUntilRulesetsOf { extension_id: String },
+    HoldNavigationsUntilRulesetsOf { extension_id: String, renew: bool },
     ReleaseNavigationHold { reason: String },
     ReleaseNavigationHoldReady,
     WatchCastRoutes,

@@ -2802,7 +2802,7 @@ NSDictionary<NSString *, ProfileOp> *ProfileOps() {
         return [profile loadComponentExtension:Str(a, @"path")];
       },
       @"warmSpareRenderer" : PROFILE_VOID([profile warmSpareRenderer]),
-      @"holdNavigationsUntilRulesetsOf" : PROFILE_VOID([profile holdNavigationsUntilRulesetsOf:Str(a, @"extensionId")]),
+      @"holdNavigationsUntilRulesetsOf" : PROFILE_VOID([profile holdNavigationsUntilRulesetsOf:Str(a, @"extensionId") renew:Flag(a, @"renew")]),
       @"releaseNavigationHold" : PROFILE_VOID([profile releaseNavigationHold:Str(a, @"reason")]),
       @"releaseNavigationHoldReady" : PROFILE_VOID([profile releaseNavigationHoldReady]),
       @"watchCastRoutes" : PROFILE_VOID([profile watchCastRoutes]),

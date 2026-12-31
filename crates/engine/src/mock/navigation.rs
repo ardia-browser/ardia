@@ -47,6 +47,7 @@ impl MockState {
 
     pub(super) fn note_hold(&mut self, profile: EngineProfileId, command: &ProfileCommand) {
         match command {
+            ProfileCommand::HoldNavigationsUntilRulesetsOf { renew: true, .. } => {}
             ProfileCommand::HoldNavigationsUntilRulesetsOf { .. } => {
                 self.navigations.holds.insert(profile);
             }
@@ -155,7 +156,31 @@ mod tests {
     fn hold() -> ProfileCommand {
         ProfileCommand::HoldNavigationsUntilRulesetsOf {
             extension_id: "blocker".into(),
+            renew: false,
         }
+    }
+
+    #[test]
+    fn asking_for_more_time_never_starts_a_hold() {
+        let engine = MockBrowserEngine::started();
+        let profile = block_on(engine.load_profile("Profile 1")).unwrap();
+        let more = ProfileCommand::HoldNavigationsUntilRulesetsOf {
+            extension_id: "blocker".into(),
+            renew: true,
+        };
+        assert_eq!(
+            serde_json::to_value(&more).unwrap(),
+            serde_json::json!({
+                "op": "holdNavigationsUntilRulesetsOf",
+                "extensionId": "blocker",
+                "renew": true,
+            })
+        );
+        engine.profile_command(profile, more.clone()).unwrap();
+        assert!(!engine.holds_navigations(profile));
+        engine.profile_command(profile, hold()).unwrap();
+        engine.profile_command(profile, more).unwrap();
+        assert!(engine.holds_navigations(profile));
     }
 
     #[test]

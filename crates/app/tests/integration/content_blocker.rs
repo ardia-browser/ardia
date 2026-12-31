@@ -872,6 +872,20 @@ impl RestoredLaunch {
             .collect()
     }
 
+    fn renewals(&self, profile: engine::EngineProfileId) -> usize {
+        let renews = |call: &MockCall| {
+            matches!(call, MockCall::Profile(
+                id,
+                engine::ProfileCommand::HoldNavigationsUntilRulesetsOf { renew: true, .. },
+            ) if *id == profile)
+        };
+        self.engine
+            .calls()
+            .iter()
+            .filter(|call| renews(call))
+            .count()
+    }
+
     fn stored_whitelist_reads(&self) -> Vec<String> {
         self.engine
             .calls()
@@ -1029,7 +1043,7 @@ fn a_secondary_profile_restored_alone_waits_for_ublock_origin_and_the_blocker_re
 
 #[test]
 fn a_ublock_origin_that_never_answers_lets_the_restored_page_go_after_the_hold_limit() {
-    use app::content_blocker::NAVIGATION_HOLD_FOR;
+    use app::content_blocker::{NAVIGATION_HOLD_AT_MOST, NAVIGATION_HOLD_FOR};
     let (store, _) = store_restoring_in("blocker-stuck", false);
     let started = Instant::now();
     let now = Arc::new(parking_lot::Mutex::new(started));
@@ -1045,9 +1059,18 @@ fn a_ublock_origin_that_never_answers_lets_the_restored_page_go_after_the_hold_l
             launch.app.poll_parked();
         }
     };
-    advance(NAVIGATION_HOLD_FOR - Duration::from_millis(1));
-    assert!(launch.engine.holds_navigations(request.profile));
-    advance(NAVIGATION_HOLD_FOR);
+    let seconds = (1..NAVIGATION_HOLD_AT_MOST.as_secs()).map(Duration::from_secs);
+    for waited in seconds.chain([NAVIGATION_HOLD_AT_MOST - Duration::from_millis(1)]) {
+        advance(waited);
+        assert!(
+            launch.engine.holds_navigations(request.profile),
+            "{waited:?}"
+        );
+        let renewed = launch.renewals(request.profile) as u64;
+        assert!(renewed >= waited.as_secs() / 3, "{renewed} in {waited:?}");
+    }
+    assert!(NAVIGATION_HOLD_FOR < NAVIGATION_HOLD_AT_MOST);
+    advance(NAVIGATION_HOLD_AT_MOST);
     pump_until(&launch.app, |app| {
         app.poll_parked();
         !launch.engine.holds_navigations(request.profile)
@@ -1056,6 +1079,33 @@ fn a_ublock_origin_that_never_answers_lets_the_restored_page_go_after_the_hold_l
         launch.releases(request.profile).as_slice(),
         [engine::ProfileCommand::ReleaseNavigationHold { .. }]
     ));
+}
+
+#[test]
+fn a_page_waits_for_a_ublock_origin_that_needs_longer_than_the_engine_waits_by_itself() {
+    use app::content_blocker::{LAUNCH_READ_FOR, NAVIGATION_HOLD_FOR};
+    let (store, _) = store_restoring_in("blocker-slow", false);
+    let started = Instant::now();
+    let now = Arc::new(parking_lot::Mutex::new(started));
+    let launch = RestoredLaunch::start(store, Some(Arc::clone(&now)));
+    let request = launch.restored_request();
+    assert!(request.held);
+    assert!(LAUNCH_READ_FOR > NAVIGATION_HOLD_FOR);
+    for second in 1..=LAUNCH_READ_FOR.as_secs() + 5 {
+        *now.lock() = started + Duration::from_secs(second);
+        let reading = Arc::clone(&now);
+        launch.app.set_clock(move || *reading.lock());
+        for _ in 0..20 {
+            launch.app.pump();
+            launch.app.poll_parked();
+        }
+        assert!(
+            launch.engine.holds_navigations(request.profile),
+            "the page went ahead after {second} s: {:?}",
+            launch.releases(request.profile)
+        );
+    }
+    launch.wake_and_wait_for_ready(request.profile);
 }
 
 #[test]

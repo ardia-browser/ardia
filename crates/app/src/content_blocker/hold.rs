@@ -1,3 +1,25 @@
+use std::time::{Duration, Instant};
+
+pub const NAVIGATION_HOLD_FOR: Duration = Duration::from_secs(10);
+pub const NAVIGATION_HOLD_AT_MOST: Duration = Duration::from_secs(45);
+pub const NAVIGATION_HOLD_RENEWED_EVERY: Duration = Duration::from_secs(2);
+
+pub(crate) fn may_wait_on(waited: Duration, loaded: bool) -> bool {
+    let limit = if loaded {
+        NAVIGATION_HOLD_AT_MOST
+    } else {
+        NAVIGATION_HOLD_FOR
+    };
+    waited < limit
+}
+
+pub(crate) fn next_look(began: Instant, now: Instant) -> Instant {
+    let limits = [NAVIGATION_HOLD_FOR, NAVIGATION_HOLD_AT_MOST];
+    let mut ends = limits.map(|limit| began + limit).into_iter();
+    let end = ends.find(|end| *end > now).unwrap_or(now);
+    end.min(now + NAVIGATION_HOLD_RENEWED_EVERY)
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Phase {
     #[default]
@@ -169,7 +191,7 @@ impl<P: Copy + Eq> Holds<P> {
 const DEFAULT: usize = 0;
 
 #[cfg(any(test, kani))]
-const EVENTS: u8 = 14;
+const EVENTS: u8 = 15;
 
 #[cfg(any(test, kani))]
 #[derive(Default)]
@@ -208,6 +230,7 @@ struct Model {
     loaded: [bool; 2],
     loads: [bool; 2],
     warms: Pending,
+    slow: Pending,
     inherits: Pending,
     timers: [(usize, u64); 6],
     armed: usize,
@@ -299,8 +322,19 @@ impl Model {
             return;
         };
         self.ready[DEFAULT] |= ok;
-        self.finish(DEFAULT, generation, ok);
+        if ok || !self.loaded[DEFAULT] {
+            self.finish(DEFAULT, generation, ok);
+        } else if generation.is_some() && generation == self.slots[DEFAULT] {
+            self.slow.start(generation);
+        }
         self.settle();
+    }
+
+    fn answered_late(&mut self) {
+        if let Some(generation) = self.slow.next() {
+            self.ready[DEFAULT] = true;
+            self.finish(DEFAULT, generation, true);
+        }
     }
 
     fn inherited(&mut self, ok: bool) {
@@ -312,7 +346,11 @@ impl Model {
         if ok {
             self.finish_write(1, self.stored_off[DEFAULT]);
         }
-        self.finish(1, generation, ok);
+        if ok || !current || !self.loaded[1] {
+            self.finish(1, generation, ok);
+        } else {
+            self.inherits.start(generation);
+        }
     }
 
     fn expire(&mut self) {
@@ -391,6 +429,7 @@ impl Model {
             10 => self.ask_stored(),
             11 => self.stored_answer(),
             12 => self.start_write(DEFAULT),
+            13 => self.answered_late(),
             _ if self.writing[DEFAULT] > 0 => self.finish_write(DEFAULT, false),
             _ => {}
         }
@@ -400,9 +439,11 @@ impl Model {
     }
 
     fn finish_work(&mut self) {
-        while self.warms.any() || self.inherits.any() {
+        while self.warms.any() || self.slow.any() || self.inherits.any() {
             if self.warms.any() {
                 self.warmed(true);
+            } else if self.slow.any() {
+                self.answered_late();
             } else {
                 self.inherited(true);
             }
@@ -457,6 +498,44 @@ mod tests {
             check(&events, true);
             check(&events, false);
         }
+    }
+
+    #[test]
+    fn a_hold_is_renewed_in_time_and_always_ends_whenever_the_blocker_loads() {
+        const ENGINE_WAITS: Duration = Duration::from_secs(10);
+        let began = Instant::now();
+        for loads_at in (0..=60_000).step_by(250).map(Duration::from_millis) {
+            for late in (0..=2_000).step_by(100).map(Duration::from_millis) {
+                let (mut now, mut renewed) = (began, began);
+                let ended = loop {
+                    now = next_look(began, now) + late;
+                    assert!(now - renewed < ENGINE_WAITS, "the engine lets go first");
+                    let waited = now - began;
+                    if !may_wait_on(waited, waited >= loads_at) {
+                        break waited;
+                    }
+                    renewed = now;
+                };
+                let limit = if loads_at <= ended {
+                    NAVIGATION_HOLD_AT_MOST
+                } else {
+                    NAVIGATION_HOLD_FOR
+                };
+                let longest = limit + NAVIGATION_HOLD_RENEWED_EVERY + late;
+                assert!((limit..=longest).contains(&ended), "{loads_at:?} {ended:?}");
+            }
+        }
+        let exact = |loaded| {
+            let mut now = began;
+            loop {
+                now = next_look(began, now);
+                if !may_wait_on(now - began, loaded) {
+                    break now - began;
+                }
+            }
+        };
+        assert_eq!(exact(false), NAVIGATION_HOLD_FOR);
+        assert_eq!(exact(true), NAVIGATION_HOLD_AT_MOST);
     }
 
     #[test]

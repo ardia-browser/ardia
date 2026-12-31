@@ -2797,6 +2797,22 @@ test("an empty Engine CI cancellation displaced by a skipped edit preserves the 
   }
 });
 
+test("a draft Engine CI run that skipped planning cannot cover a cancelled ready-for-review run", () => {
+  const draft = { id: 10, app: "github-actions", workflow: "Engine CI", event: "pull_request", hasRun: true, status: "COMPLETED", conclusion: "SUCCESS" };
+  const ready = { ...draft, id: 20, conclusion: "CANCELLED" };
+  const edit = { ...draft, id: 30, conclusion: "SKIPPED" };
+  const job = (name, conclusion, suiteId = draft.id) => run(draft.workflow, name, { suiteId, conclusion });
+  const verdict = (gate, plan) => evalGate({
+    suites: [draft, ready, edit],
+    contexts: [...green(), job("checks", "SUCCESS"), job("gate", gate), ...plan, job("checks", "SKIPPED", edit.id)],
+  });
+  for (const plan of [[job("plan", "SKIPPED")], [], [job("plan", "SUCCESS", 5)]]) {
+    assert.match(verdict("SUCCESS", plan).reasons.join("\n"), /Engine CI \(no jobs ran\)/);
+  }
+  assert.equal(verdict("SUCCESS", [job("plan", "SUCCESS")]).state, "success");
+  assert.equal(verdict("SKIPPED", [job("plan", "SKIPPED")]).state, "success");
+});
+
 test("an all-skipped labeled run never hides an earlier failed, running, or draft suite of the same pull_request workflow", () => {
   const skippedSuite = (id, workflow) => ({ id, app: "github-actions", workflow, event: "pull_request", hasRun: true, status: "COMPLETED", conclusion: "SKIPPED" });
   const skippedJobs = (suiteId, workflow) => [

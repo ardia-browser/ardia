@@ -59,6 +59,15 @@ test("title and body edits cannot displace queued pull request workflows", () =>
   }
 });
 
+test("the engine store skips metadata-only runs and still collects artifacts from partial builds", () => {
+  const { store } = workflow("pr-gate.yml").jobs;
+  const runs = new Function("github", "vars", `return ${store.if}`);
+  for (const conclusion of ["skipped", "cancelled", "success", "failure"]) {
+    const github = { event_name: "workflow_run", event: { workflow_run: { event: "pull_request", conclusion } } };
+    assert.equal(runs(github, { ENGINE_CI_ENABLED: "true" }), ["success", "failure"].includes(conclusion), conclusion);
+  }
+});
+
 test("a Mac engine seed chunk counts as finished only when its build succeeded", () => {
   const action = parse(read(".github/actions/engine-seed-mac/action.yml"));
   const job = action.runs;

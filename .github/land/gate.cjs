@@ -336,7 +336,8 @@ function displacedEngineEdit(suite, previous, contexts, suites, skipped) {
   if (previous?.status !== "COMPLETED" || previous.conclusion !== "SUCCESS") return false;
   if (contexts.some((job) => job?.suiteId === suite.id)) return false;
   if (!suites.some((later) => later.id > suite.id && skipped.has(later.id) && runKey(later) === runKey(suite))) return false;
-  return contexts.some((job) => job?.suiteId === previous.id && job.name === "checks" && job.status === "COMPLETED" && job.conclusion === "SUCCESS");
+  const passed = (name) => contexts.some((job) => job?.suiteId === previous.id && job.name === name && job.status === "COMPLETED" && job.conclusion === "SUCCESS");
+  return passed("checks") && (!passed("gate") || passed("plan"));
 }
 
 function withoutIgnoredSkips(contexts, suites = []) {

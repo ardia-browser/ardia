@@ -208,15 +208,15 @@ pub(crate) fn webkit_helper_bytes() -> Option<u64> {
     if unsafe { responsible_for(me) } != me {
         return None;
     }
-    let helpers = crate::platform::child_cpu::children_up_to(LAUNCHD, MAX_PROCESSES)
+    let services = crate::platform::child_cpu::children_up_to(LAUNCHD, MAX_PROCESSES);
+    if services.is_empty() {
+        return None;
+    }
+    services
         .into_iter()
-        .filter(|pid| is_webkit_helper(*pid) && unsafe { responsible_for(*pid) } == me);
-    Some(
-        helpers
-            .filter_map(rusage)
-            .map(|info| info.ri_phys_footprint)
-            .sum(),
-    )
+        .filter(|pid| is_webkit_helper(*pid) && unsafe { responsible_for(*pid) } == me)
+        .map(|pid| rusage(pid).map(|info| info.ri_phys_footprint))
+        .sum()
 }
 
 fn is_webkit_helper(pid: libc::pid_t) -> bool {

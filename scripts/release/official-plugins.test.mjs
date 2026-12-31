@@ -265,8 +265,8 @@ test("arm64 Linux requires its own standalone command pin", () => {
   assert.equal(execFileSync("tar", ["-xOzf", out, "ardia-cli-0.2.48/bin/ardia"], { encoding: "utf8" }), "arm64");
 });
 
-function windowsRelease(artifacts, platform, { path = "bin/ardia.exe", files = { "bin/ardia.exe": "MZ" } } = {}) {
-  const manifest = { manifest: 3, id: "cli", version: "0.3.0", contributes: { programs: [{ name: "ardia", path, claim: true }] } };
+function windowsRelease(artifacts, platform, { path = "bin/ardia.exe", files = { "bin/ardia.exe": "MZ" }, programs = [{ name: "ardia", path, claim: true }] } = {}) {
+  const manifest = { manifest: 3, id: "cli", version: "0.3.0", contributes: { programs } };
   tarball(artifacts, `cli-plugin-0.3.0-${platform}.tar.gz`, "cli", { "plugin.json": JSON.stringify(manifest), ...files });
   tarball(artifacts, `ardia-cli-0.3.0-${platform}.tar.gz`, "ardia-cli-0.3.0", { "bin/ardia.exe": "MZ" });
 }
@@ -308,6 +308,11 @@ test("a Windows plugin folder whose program Windows can't run, or that lacks it,
   windowsRelease(artifacts, "windows-x64", { files: { "bin/ardia": "#!/bin/sh\n" } });
   run([...args, "pin", "cli", "0.3.0"]);
   assert.match(run([...args, "fetch", "cli", "windows-x64", join(dir, "b.tar.gz")], { ok: false }), /declares the program 'bin\/ardia\.exe' in cli\/plugin\.json, and cli\/bin\/ardia\.exe isn't in it/);
+  for (const programs of [{ name: "ardia", path: "bin/ardia.exe" }, "bin/ardia.exe", null]) {
+    windowsRelease(artifacts, "windows-x64", { programs });
+    run([...args, "pin", "cli", "0.3.0"]);
+    assert.match(run([...args, "fetch", "cli", "windows-x64", join(dir, "b.tar.gz")], { ok: false }), /has a contributes\.programs in cli\/plugin\.json that isn't a list/);
+  }
   assert.equal(existsSync(join(dir, "a.tar.gz")) || existsSync(join(dir, "b.tar.gz")), false);
   windowsRelease(artifacts, "windows-x64");
   run([...args, "pin", "cli", "0.3.0"]);
@@ -388,8 +393,10 @@ test("a macOS release checkout without scripts/build/linux still signs, verifies
   assert.equal(signed.plugins[0].name, realPin.plugins[0].name);
   sparseRun(["verify-registry", sparseRun(["registry"]).trim()]);
   const history = JSON.parse(readFileSync(historyFile, "utf8"));
-  const macos = realPin.plugins[0].artifacts["macos-arm64"].sha256;
-  const upcoming = history.plugins[realPin.plugins[0].name].filter((entry) => entry.artifact === macos && entry.version === realPin.plugins[0].version).at(-1).release;
+  const [{ name, version, artifacts: pinned }] = realPin.plugins;
+  const upcoming = "v99.0.0";
+  history.plugins[name].push({ release: upcoming, version, artifact: pinned["macos-arm64"].sha256 });
+  writeFileSync(join(sparse, "spec/data/official-plugins-history.json"), JSON.stringify(history));
   assert.match(sparseRun(["history-check", "--upcoming", upcoming]), /matches the pinned plugins/);
   const args = ["--pin", pin, "--from", artifacts];
   sparseRun([...args, "fetch", "cli", "macos-arm64", join(dir, "macos.tar.gz")]);

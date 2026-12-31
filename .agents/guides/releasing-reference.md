@@ -222,8 +222,9 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
    stable in it (`publish.sh` would refuse it), or the build number isn't above every other build in it, stable or
    nightly. The feed is one request with a 4-second limit and an 8 MB cap (counted in bytes as it streams, and on a feed file), parsed
    with Python's ElementTree (no DTD, one plain `<channel>` with its items directly in it, as `appcast.py` reads it). Every later step takes the version, build number and
-   minimum macOS from the values it checked. Then it stops if the tree under `version.env`, `crates/app/assets`, `spec/data`, `packages`, `engine` or `packaging/macos/dmg` has uncommitted
-   changes, if the fetched framework's Chromium version doesn't match `env.sh` or is older than the newest shipped
+   minimum macOS from the values it checked. Then it stops if git can't read the tree or a release input (`version.env`, `crates`, `third_party`, `Cargo.toml`,
+   `Cargo.lock`, `rust-toolchain.toml`, `engine`, `spec/data`, `packaging/macos/dmg`, `scripts/build`, `scripts/lib`,
+   `scripts/release`, `LICENSE`, `LICENSE.Apache-2.0` or `NOTICE`) or the version's release notes have uncommitted changes, if the fetched framework's Chromium version doesn't match `env.sh` or is older than the newest shipped
    release, or if `macos-arm64.tsv` (or `macos-x64.tsv` for Intel) lists no published engine for
    HEAD's macOS engine key. Then it runs the stages in `scripts/release/` (`archive.sh`,
    `export-sign.sh`, `verify.sh`, `launch-check.sh`, `notarize.sh`, `package.sh`, `notes.sh`, `appcast.sh`; each
@@ -247,9 +248,10 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
      restart. The prebuilt engine archive is packed from a copy taken before pruning, so a checkout that fetches it
      gets every locale, SwiftShader and the first-run resources, and the kill switches work there too,
    - signs Chrome's framework inside out as Chrome signs its own (`chrome/installer/mac/signing/parts.py`): the
-     helpers under the hardened runtime with library validation, except the renderer and GPU ones (Aperitif's too),
-     which get `allow-jit` (`engine/scripts/signing`) instead; then the framework, then the app again with
-     the entitlements the export gave it,
+     helpers under the hardened runtime with library validation, except the renderer and GPU ones (Aperitif's too).
+     The renderer ones get `allow-jit` (`engine/scripts/signing`). The GPU ones don't, unlike Chrome's: only
+     SwiftShader makes code there. When the bundle keeps it (`ARDIA_PRUNE_SWIFTSHADER=off`), they get `allow-jit` too,
+     and `verify.sh` expects it. Then the framework, then the app again with the entitlements the export gave it,
    - checks what an in-place update depends on: bundle id `com.ardia.browser`, executable `Ardia`, the
      designated requirement (our team), the keychain groups, Sparkle's feed and key and the usage strings in
      `Info.plist`; that every piece of code is Developer ID with a timestamp and no `get-task-allow`; and that the app
@@ -680,7 +682,8 @@ checks its UUID against the executable. It refuses:
 
 - a port whose compiled-in `official-plugins.json` isn't this release's pin;
 - entitlements the release isn't signed with (`crates/app/resources/release/Ardia.entitlements`; the main
-  executable has no `allow-jit`; the renderer and GPU helpers carry their own);
+  executable and the GPU helpers have no `allow-jit`, unless the bundle keeps SwiftShader, whose GPU helpers need it;
+  the renderer helpers carry it);
 - a bundler without the flags it uses;
 - an engine whose Chromium version isn't the port's `env.sh`.
 

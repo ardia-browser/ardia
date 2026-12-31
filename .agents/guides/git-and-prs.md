@@ -9,8 +9,9 @@ They are for a Mac that runs many agents, and do nothing in a clone that hasn't 
 - **Shared history**: all worktrees of a clone share one history. `git fetch` or `git pull` with `--depth`, `--deepen` or `--shallow-*` in any of them cuts it off for all, and then `git log`, `git merge-base` and commit counts are wrong everywhere. `guard-git` blocks these options there, with the same limits as above. Fetch the ref without them, or make a separate small copy with `git clone --depth 1`. `git rev-parse --is-shallow-repository` says whether it has happened.
 - **Killing by name**: `scripts/dev/agent/guard-kill` blocks `pkill`, `killall` and kills by pattern.
 - The last three see a command only through a `PreToolUse` `Bash` hook running `"$CLAUDE_PROJECT_DIR"/scripts/dev/agent/guard-launch guard-git` (and `guard-kill`) in `.claude/settings.local.json` or `~/.claude/settings.json`, or the equivalent in your harness.
-- **Turn on** for one clone (all its worktrees): `scripts/dev/agent/guard-launch --enable` (sets `git config ardia.agentGuards true` and installs the hook). For every clone: `git config --global ardia.agentGuards true`, and `worktree-setup` installs the hook.
-- **Turn off**: `scripts/dev/agent/guard-launch --disable` (unsets this clone's `ardia.agentGuards` and removes the hook only if the guard wrote it). Until then an installed hook keeps guarding `main`, whatever the setting says.
+- **Turn on** for one clone (all its worktrees): `scripts/dev/agent/guard-launch --enable` (sets `git config ardia.agentGuards true` and installs the hook). For every clone: `git config --global ardia.agentGuards true`, then `scripts/dev/agent/guard-launch --install` in each clone installs the hook (`worktree-setup` runs it too). A worktree's own `ardia.agentGuards=false` turns the `PreToolUse` checks off there; an installed hook still guards `main`.
+- **Your own hook or `core.hooksPath`**: the guard never overwrites a `pre-push` hook that differs from its own, and installs none when `core.hooksPath` names a folder. While `core.hooksPath` is set, even to nothing (which turns every hook off, so unset it), `--enable` exits 1, as it does when any worktree sets its own `core.hooksPath`, and it and `--install` print one shell line for the hook git runs. Put it before anything there that reads stdin, where git sends the refs being pushed; the line keeps a copy, so what follows still reads them. Make that hook executable (`chmod +x`), or git skips it. The guard can't check such a hook, so `--enable` keeps saying it can't confirm after you add the line.
+- **Turn off**: `scripts/dev/agent/guard-launch --disable` (unsets this clone's `ardia.agentGuards` and removes the hook only if the guard wrote it and no worktree still opts in, counting one whose folder is out of reach or deleted until `git worktree prune` drops it). It leaves `ARDIA_AGENT_GUARDS` and a worktree's or global setting for you to clear. An installed hook keeps guarding `main` whatever the setting says, and so does a line you added to your own hook until you remove it.
 - The hook runs `origin/main`'s copy of the guard, so old worktrees follow today's rules.
 
 ## Worktrees and Dependencies
@@ -109,6 +110,15 @@ Never serialize the video before the push or CI before the video: the video gate
   - Label a PR `land` (`scripts/dev/agent/land <pr>`) only when it is truly ready (CI green, every bot/human review thread resolved, review rounds complete, real-input proof done).
   - Once a PR has `land`, leave it alone until it merges: a push, a description edit, a comment or a review request can restart its checks and send its merge gate to the back of the queue. Add late results after it merges. If it needs a change first, such as a conflict or a real defect, ask whoever added the label to take it off before you change anything, and to put it back when the PR is ready.
   - Auto-merge stays off: once the Land gate is green (Codex reviewed the head, conflict-free, no `hold` label), merge by hand with `gh pr merge <pr> --squash --match-head-commit <head>`. Never use `gh pr merge --auto` on a clean PR (it merges immediately, bypassing holds).
+
+## Blast Radius Check
+
+Before editing a non-trivial change, and again before merging it, check these five points. Put what you found under `## Blast radius` in the PR description, or `None` with the reason.
+1. **Callers and all 5 platforms.** Read every caller, every piece of shared state and every lock the change touches, on macOS, Linux (X11 and Wayland), Windows, iOS and Android.
+2. **Open PRs.** Search the open PRs for the same files or subsystem (`gh pr list -R ardia-browser/ardia --search "<subsystem>"`) and read the ones that overlap. Two PRs can merge without a git conflict and still break each other.
+3. **Runtime and resource side effects.** Consider startup latency, idle wakeups, 120 Hz frame pacing, RAM and VRAM, engine cache keys (a changed key means a rebuild) and the safety of user data.
+4. **Canary and rollback.** Isolate a risky change where possible, and check that reverting it leaves nothing broken, including data it has already written.
+5. **Real-hardware or live proof.** When OS, GPU, compositor or network timing is involved, verify on real hardware or in a live environment. Unit tests and synthetic benchmarks alone are not enough. If you can't run it there, say so in the PR.
 
 ## Every Bug Gets Three Questions
 

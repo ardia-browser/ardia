@@ -14,5 +14,6 @@ test("Linux follows installed app title, Badging API and window lifetime (#18630
 
 test("installed app badges follow the tab unread settings even without a new title (#18630)", () => {
   assert.match(production(read(`${app}/events_pump.rs`)), /"webApp.badge"\s*=>\s*\{?\s*self\.launcher_badges\.update\(self, Some\(&service.payload\)\)/);
+  assert.match(production(read(`${app}/coordinator/pump.rs`)), /fn service_is_metadata[\s\S]*?ServiceTopic::AppBadge[\s\S]*?\n\}/, "a badge never redraws the browser");
   assert.match(production(read(`${app}/coordinator/pump.rs`)), /Topics::SETTINGS[\s\S]*?coordinator\.launcher_badges\.update\(coordinator, None\)/);
 });

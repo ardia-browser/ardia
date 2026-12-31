@@ -47,6 +47,7 @@ fn service_is_metadata(topic: engine::ServiceTopic) -> bool {
             | ServiceTopic::BookmarksChanged
             | ServiceTopic::EngineCounts
             | ServiceTopic::PagePressed
+            | ServiceTopic::AppBadge
             | ServiceTopic::CliDevTools
     )
 }

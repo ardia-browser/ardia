@@ -948,6 +948,7 @@ pub enum ServiceTopic {
     CliDevTools,
     EngineCounts,
     PagePressed,
+    AppBadge,
     Other,
 }
 
@@ -968,6 +969,7 @@ impl ServiceEvent {
             "cliDevTools" => ServiceTopic::CliDevTools,
             "engine.counts" => ServiceTopic::EngineCounts,
             "tab.pagePress" => ServiceTopic::PagePressed,
+            "webApp.badge" => ServiceTopic::AppBadge,
             _ => ServiceTopic::Other,
         }
     }

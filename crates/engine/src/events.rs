@@ -1544,6 +1544,30 @@ mod tests {
     }
 
     #[test]
+    fn a_flood_of_app_badges_keeps_the_last_word_of_every_window() {
+        let bus = EventBus::with_capacity(8);
+        let ev = bus.subscribe();
+        let badge = |payload: serde_json::Value| {
+            crate::abi::decode_service_event("webApp.badge", &payload.to_string())
+        };
+        let count = |window: u64, n: u64| badge(json!({"window": window, "count": n}));
+        for n in 0..64 {
+            bus.publish(count(1, n));
+            bus.publish(count(2, n));
+        }
+        let closed = badge(json!({"window": 1}));
+        bus.publish(closed.clone());
+        for n in 0..64 {
+            bus.publish(count(3, n));
+        }
+        let left = ev.drain();
+        assert_eq!(left.len(), 3);
+        for last in [closed, count(2, 63), count(3, 63)] {
+            assert!(left.contains(&last), "{last:?}");
+        }
+    }
+
+    #[test]
     fn state_coalescing_blocked_counts_and_accessors() {
         let (bus, ev) = sub(EventBus::new());
         let commit = E::DocumentCommitted { tab: t(1) };

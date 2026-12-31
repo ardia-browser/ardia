@@ -9,5 +9,5 @@ use crate::coordinator::AppCoordinator;
 pub fn install(cx: &mut App, coordinator: &Arc<AppCoordinator>) {
     let (options, reduce_motion) = platform::observe(cx, Arc::downgrade(coordinator));
     options.apply(cx);
-    cx.set_reduce_motion(reduce_motion);
+    ui::reduce_motion::set_system(reduce_motion, cx);
 }

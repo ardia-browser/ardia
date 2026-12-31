@@ -1,6 +1,7 @@
 mod command_bar;
 mod link_options;
 mod little_ardia;
+mod motion;
 mod page_frame;
 
 use crate::host::ProfileFlagKind as Flag;
@@ -997,6 +998,7 @@ pub const ROWS: &[Row] = &[
         .says("How the selected pinned tile looks.")
         .keys("ring outline outlined border fill filled top apps pinned tile pinned tab selected tile active tile white ring classic")
         .when(When::Outlines, "Turn on Outlines around tiles and fields to use this"),
+    motion::REDUCE_MOTION,
     row("appearance.appIcon", Appearance, "Look", "App Icon", Control::Custom(C::AppIcon))
         .says(APP_ICON_PLACES)
         .keys("dock icon taskbar icon window icon logo")
@@ -1686,6 +1688,8 @@ mod tests {
             ("edge", "shortcuts.mouseGestures"),
             ("dark", "appearance.theme"),
             ("borderless", "appearance.pageFrame"),
+            ("a11y", "appearance.reduceMotion"),
+            ("reduced motion", "appearance.reduceMotion"),
         ] {
             assert!(has_hit(query, &settings, id), "{query}");
         }

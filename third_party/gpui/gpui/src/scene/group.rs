@@ -304,6 +304,17 @@ impl Scene {
                     .iter()
                     .any(|region| region.id == key)
         };
+        let (mut open_layers, mut nested) = (0usize, Vec::new());
+        for operation in &self.paint_operations {
+            match operation {
+                PaintOperation::StartLayer(_) => open_layers += 1,
+                PaintOperation::EndLayer => open_layers = open_layers.saturating_sub(1),
+                PaintOperation::StartGroup(style) if open_layers > 0 => {
+                    nested.extend(style.slide.map(|slide| slide.key));
+                }
+                _ => {}
+            }
+        }
         let (mut layered, mut inline) = (Vec::new(), Vec::<Bounds<ScaledPixels>>::new());
         let (mut spent, mut inside) = (0., false);
         for operation in self.paint_operations.iter().rev() {
@@ -321,6 +332,7 @@ impl Scene {
                     let pixels = slide.page.size.width.0 * slide.page.size.height.0;
                     if spent + pixels <= MAX_SLIDING_PIXELS
                         && !taken(slide.key)
+                        && !nested.contains(&slide.key)
                         && !inline.iter().any(|over| over.intersects(&slide.clip))
                     {
                         spent += pixels;
@@ -1717,6 +1729,33 @@ mod tests {
         scene.pop_layer();
         assert!(scene.try_push_sliding_layer(sliding(1, square(0., 100.))));
         scene.pop_group();
+    }
+
+    #[test]
+    fn a_cached_page_replayed_inside_a_paint_layer_is_drawn_inline() {
+        let mut cached = Scene::default();
+        cached.insert_visual_effect(effect(0.));
+        let page = cached.len();
+        slide_within(&mut cached, 1, square(0., 100.));
+        cached.finish();
+        for (in_layer, expected) in [(false, vec![1]), (true, vec![])] {
+            let mut scene = Scene::default();
+            scene.insert_visual_effect(effect(0.));
+            if in_layer {
+                scene.push_layer(square(0., 100.));
+            }
+            scene.replay(page..cached.len(), &cached);
+            if in_layer {
+                scene.pop_layer();
+            }
+            scene.finish();
+            assert_eq!(scene.groups.len(), 1);
+            assert_eq!(
+                layered_keys(&scene),
+                expected,
+                "in a paint layer: {in_layer}"
+            );
+        }
     }
 
     fn layered_keys(scene: &Scene) -> Vec<u64> {

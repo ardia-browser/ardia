@@ -5130,7 +5130,7 @@ impl Window {
     pub(crate) fn advance_scene_animations(&mut self, cx: &App) {
         let elapsed = cx.background_executor().now() - cx.synced_animation_epoch;
         self.rendered_frame.scene.advance_animations(elapsed);
-        self.advance_sliding_layers(cx.background_executor().now());
+        self.advance_sliding_layers(sliding_layer::motion_now(cx));
     }
 
     /// Runs all callbacks scheduled via [`Self::on_next_frame`], returning how many ran.

@@ -230,6 +230,25 @@ fn a_window_without_layer_motion_paints_the_page_where_the_curve_is(cx: &mut Tes
         .unwrap();
 }
 
+#[crate::test]
+fn a_page_follows_the_stepped_animation_clock_while_one_is_set(cx: &mut TestAppContext) {
+    let start = Instant::now();
+    let mut layer = layer_at(px(300.));
+    layer.settle(px(0.), Duration::from_secs(1), start, |elapsed| {
+        px(300. * (1. - elapsed.as_secs_f32()))
+    });
+    crate::STEPPED_ANIMATION_CLOCK.set(Some((start, Duration::from_millis(400))));
+    let window = cx.add_window(|_, _| Page { layer });
+    cx.run_until_parked();
+    let left = window.update(cx, |_, window, _| {
+        let quads = &window.rendered_frame.scene.quads;
+        quads[0].bounds.left().0 / window.scale_factor()
+    });
+    crate::STEPPED_ANIMATION_CLOCK.set(None);
+    let left = left.unwrap();
+    assert!((left - 180.).abs() < 0.5, "at {left}");
+}
+
 #[derive(Clone, Copy, Debug)]
 struct Slid {
     page_width: f32,

@@ -95,6 +95,14 @@ impl SlidingLayer {
     }
 }
 
+pub(super) fn motion_now(cx: &App) -> Instant {
+    let stepped = crate::STEPPED_ANIMATION_CLOCK.get();
+    stepped.map_or_else(
+        || cx.background_executor().now(),
+        |(base, ahead)| base + ahead,
+    )
+}
+
 impl Window {
     pub fn supports_layer_motion(&self) -> bool {
         self.platform_window.supports_layer_motion()
@@ -117,7 +125,7 @@ impl Window {
         cx: &App,
     ) {
         self.invalidator.debug_assert_paint();
-        let now = cx.background_executor().now();
+        let now = motion_now(cx);
         let offset = px(layer.motion.offset(now));
         let scale = self.scale_factor();
         let rest = moved.scale(scale);

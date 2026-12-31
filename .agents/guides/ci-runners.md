@@ -37,7 +37,8 @@ GitHub's five Macs are left to these jobs:
 - `_os-macos.yml` `test` in CI, when a change touches keyboard or activation code in Ardia's Mac windows (#18152) or has the
   `full-ci` label. Its tests ask macOS which window has the keyboard. Blacksmith's Macs have a locked screen, so no window has
   it there. The free Linux `gate` decides first with `scripts/ci/mac-keyboard-needed.mjs`: any change to a file in its `WHOLE`
-  list needs the Mac, and in the `KEYBOARD_LINES` files only changed keyboard code does. `build` compiles
+  list needs the Mac. In a `KEYBOARD_LINES` file, a changed line that names the keyboard or window activation needs it, and so
+  does any change inside a function that moves the keyboard, even on a line that doesn't mention it. `build` compiles
   `question_keeps_keyboard` and `appkit_main_thread` on Blacksmith and hands them over as the run's `appkit-tests` artifact, so
   the GitHub Mac only runs them (#19579). Keep Cargo and Metal off that job.
 
@@ -209,7 +210,8 @@ execution environment.
 - A job that runs beside a build saves its own Cargo cache on `main` and falls back to another job's when it has none.
   `rust-lint` uses `workspace-Linux-X64-lint` (#20092), Windows `check` uses `workspace-Windows-X64-x64-check` (#20091) and macOS
   `clippy` uses `workspace-macOS-ARM64-clippy` (#20183); each falls back to its build's. Windows `clippy` uses
-  `workspace-Windows-X64-x64-clippy` and falls back to `check`'s (#20147). `main` saves all but `rust-lint`'s at most once an hour.
+  `workspace-Windows-X64-x64-clippy` and falls back to `check`'s (#20147). For all but `rust-lint`, `main` saves each cache
+  key at most once per UTC clock hour. A new lockfile or toolchain makes a new key, so it can add a save in the same hour.
   Cargo 1.100 keeps compiler output in `target/<profile>/build/<package>/<hash>/out`, with no `deps` or `.fingerprint` folder,
   and build scripts and fingerprints there have no file extension either. Trim a cache with `test-runner.py`, never with a
   `find` or glob in a workflow: the macOS and Windows `clippy` jobs drop test programs with `prune-test-programs`.

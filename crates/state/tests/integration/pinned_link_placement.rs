@@ -3,6 +3,7 @@ use state::actions::{Action, NewTab};
 use state::model::{TabLayout, TabPin};
 use state::settings::{NewTabPosition, SettingsPatch, TabStripMode};
 use state::splits::SplitSide;
+use state::windows::WindowKind;
 use state::{TabId, WindowId};
 
 const POSITIONS: [NewTabPosition; 3] = [
@@ -177,6 +178,37 @@ fn a_link_opened_in_front_from_a_pinned_tab_follows_new_tab_position() {
         let link = w.open_child(&win, &pinned, "https://front.example/", false);
         assert_eq!(index_of(&w, &win, &link), expected, "{position:?}");
         assert_eq!(w.active(&win), link, "{position:?}");
+        check_invariants(&w.state);
+    }
+}
+
+#[test]
+fn a_little_ardia_page_a_pinned_tab_opened_follows_new_tab_position_when_it_opens_in_ardia() {
+    for position in POSITIONS {
+        let (mut w, win, pinned, regular) = pinned_window(position, TabPin::Row);
+        let little = w
+            .act(Action::OpenWindow {
+                kind: WindowKind::LittleArdia,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .window
+            .expect("a Little Ardia window");
+        let page = w
+            .act(Action::NewTab {
+                window: little.clone(),
+                tab: NewTab {
+                    url: Some("https://little.example/".into()),
+                    opener: Some(pinned),
+                    ..NewTab::default()
+                },
+            })
+            .tab
+            .expect("a page in Little Ardia");
+        let expected = positioned_index(&w, &win, position, &regular);
+        w.act(Action::PromoteLittleArdia { window: little });
+        assert_eq!(index_of(&w, &win, &page), expected, "{position:?}");
         check_invariants(&w.state);
     }
 }

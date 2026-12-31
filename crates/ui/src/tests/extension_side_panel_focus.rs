@@ -237,7 +237,7 @@ fn a_tab_opened_while_away_gets_the_keyboard_instead_of_the_remembered_side_pane
 ) {
     let browser = switcher_open_over_a_focused_panel(cx);
     leave_ardia(&browser, cx);
-    browser.new_tab(cx, "https://third.example/");
+    let third = browser.new_tab(cx, "https://third.example/");
     browser.redraw(cx);
     frames(&browser, cx, 4);
     assert!(
@@ -250,6 +250,7 @@ fn a_tab_opened_while_away_gets_the_keyboard_instead_of_the_remembered_side_pane
         !panel_holds_focus(&browser, cx) && browser.host.page_has_keyboard(),
         "the page now shown gets the keyboard, not the panel remembered for another tab (#16035)"
     );
+    assert_eq!(browser.host.page_focus_asks().last(), Some(&third));
 }
 
 #[gpui::test]

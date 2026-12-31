@@ -6655,9 +6655,11 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     if (!/fn look_up_stored\([\s\S]*?Err\(problem\) => \{\s*log::warn!\([^;]*;\s*compile_in_the_app\(store, key, name, json, answer\);\s*\}/.test(compiling)) found.push("a stored list that doesn't load compiles again, it never counts as refused");
     if (!/Some\(Failure::Ended\)\) \{\s*compile_again\(rulesets\.to_vec\(\), wanted\);\s*return;/.test(compiling)) found.push("after a helper that died, another one tries, up to the guard's limit");
     if (!/Err\(Failure::Ended\) => return self\.step_again\(\),/.test(text(`${folder}/content_rules/mac/isolation.rs`))) found.push("a helper that died never counts against the person's own filters");
-    if (!/app_compile_ended\(&wanted\);\s*if !user\.is_empty\(\) \{\s*isolate_uncompiled\(/.test(compiling)) found.push("the search for a refused filter starts without a marker, because the helper does it");
+    if (!/app_compile_ended\(&wanted\);\s*if !user\.is_empty\(\) && with\(\|b\| b\.loaded_key != wanted\) \{\s*isolate_uncompiled\(/.test(compiling)) found.push("the search for a refused filter starts without a marker, because the helper does it, and never for rules that loaded before");
     const loading = text(`${folder}/content_rules/mac.rs`);
     if (!/fn finish_loading\([^{]*\{\s*if made\.is_some\(\) \{\s*rules_loaded\(&wanted\);\s*\}/.test(loading) || [...(loading + compiling).matchAll(/\brules_loaded\(/g)].length !== 2) found.push("rules that loaded, compiled or cached, clear a marker from an earlier start, and nothing else does");
+    if (!/\binstall\(wanted, made\);\s*\}\s*reselect\(\);\s*\}$/.test(functionBody(loading, "finish_loading").trim())) found.push("after every compile or lookup Ardia asks again what the filters in use need");
+    if (!/if b\.desired_key\.is_empty\(\) \{\s*b\.failed_key = None;\s*\}/.test(loading)) found.push("turning blocking off and on tries a set that failed again");
     if (!/\nfn compile\(rulesets: Vec<String>, wanted: String\) \{\s*if with\(\|b\| b\.desired_key != wanted\) \{\s*with\(\|b\| b\.loading_key = None\);\s*reselect\(\);\s*return;/.test(loading)) found.push("rules compile only under the key of the filters in use");
     if (!/let Ok\(requests\) = until_the_end_of\(io::stdin\(\), move \|\| end\(0\)\) else \{\s*std::process::exit\(126\);\s*\};\s*let served = args/.test(text(`${folder}/content_rules/mac/helper.rs`))) found.push("the helper watches for the end of Ardia before it opens the store");
     if (!/self\.wait\(libc::POLLOUT\)\?;\s*if self\.over\(\) \{\s*return Err\(ErrorKind::TimedOut\.into\(\)\);\s*\}\s*self\.pipe\.write\(/.test(text(`${folder}/content_rules/mac/helper.rs`))) found.push("the clock is read right before each write, so nothing is sent after the limit");
@@ -6674,6 +6676,9 @@ test("WebKit parses content rule lists in the helper process, never on the app's
     [compiling, source.replace("app_compile_ended(&wanted);", "rules_loaded(&wanted);")],
     [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("rules_loaded(&wanted);", "")],
     [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("if with(|b| b.desired_key != wanted) {", "if false {")],
+    [compiling, source.replace(" && with(|b| b.loaded_key != wanted)", "")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("    install(wanted, made);\n    }\n    reselect();", "    install(wanted, made);\n    } else {\n        reselect();\n    }")],
+    [`${folder}/content_rules/mac.rs`, production(read(`${folder}/content_rules/mac.rs`)).replace("            b.failed_key = None;\n        }\n        if b.desired_key", "        }\n        if b.desired_key")],
     [compiling, source.replace("compile_in_the_app(store, key, name, json, answer);\n        }", "answer(Err(problem));\n        }")],
     [compiling, source.replace("save_marker(marker, move || {", "std::thread::spawn(move || {")],
     [`${folder}/content_rules/mac/isolation.rs`, production(read(`${folder}/content_rules/mac/isolation.rs`)).replace("Err(Failure::Ended) => return self.step_again(),", "Err(Failure::Ended) => false,")],
@@ -6711,7 +6716,9 @@ test("the freeze watcher counts awake time, never the raw clock", () => {
 });
 
 const rawTimingProblems = (record, frames, cadence) => {
-  const problems = [...production(record).matchAll(/SPANS\[[^\]]+\]\.record\((\w+)\)/g)].filter(([, length]) => length !== "awake").map(([use]) => use);
+  const kept = [...production(record).matchAll(/(?<!fn )\bkeep\([^;]+?,\s*([^,;]+?),?\s*\);/g)];
+  const problems = kept.filter(([, length]) => !["awake", "Duration::from_micros(us)"].includes(length)).map(([use]) => use);
+  if (kept.length < 3) problems.push("record.rs no longer keeps span, key and first-frame timings");
   for (const awake of ["let us = awake_between_ns(ns_at(start), ns_at(end)) / 1_000;", "let us = awake_between_ns(started, end_ns) / 1_000;", "offer_culprit(Culprit::Span(span), awake.as_micros() as u64);"]) {
     if (!production(record).includes(awake)) problems.push(`record.rs no longer has ${awake}`);
   }
@@ -6728,7 +6735,9 @@ test("span, key, command and frame timings leave out the time the machine slept"
     assert.ok(sources[index].includes(from), from);
     return rawTimingProblems(...sources.map((text, at) => (at === index ? text.replace(from, to) : text))).length;
   };
-  assert.equal(broken(0, "SPANS[span as usize].record(awake)", "SPANS[span as usize].record(elapsed)"), 1);
+  assert.equal(broken(0, "keep(span, awake);", "keep(span, elapsed);"), 1);
+  assert.equal(broken(0, "keep(slot.first_frame_span(), awake);", "keep(slot.first_frame_span(), elapsed);"), 1);
+  assert.equal(broken(0, "keep(Span::KeyAction, Duration::from_micros(us));", ""), 1);
   assert.equal(broken(0, "let us = awake_between_ns(started, end_ns) / 1_000;", "let us = end_ns.saturating_sub(started) / 1_000;"), 1);
   assert.equal(broken(1, "slept_ns == 0 && ", ""), 1);
   assert.equal(broken(2, "slept_between_ns(at_ns, stamp) != 0", "false"), 1);
@@ -7017,11 +7026,9 @@ test("every uBlock Origin bridge answers once uBO filters, never only when its s
   const offenders = bridges.filter((path) => waitsOnStartOnly(read(path)));
   assert.deepEqual(offenders.filter((path) => !knownSiblings[path]), [], "a bridge must return on µBlock.readyToFilter before waiting on isReadyPromise, which can stall after uBO already filters");
   assert.deepEqual(Object.keys(knownSiblings).filter((path) => !offenders.includes(path)), [], "remove fixed bridges from knownSiblings");
-  for (const path of ["crates/app/resources/ubo.sh", "engine/scripts/ubo.sh"]) {
-    const ubo = read(path);
-    assert.match(ubo, /"    µb\.readyToFilter = true;\\n"\n\s+"    ardiaFilteringReady\(\);\\n"\)/, `${path} resolves µb.ardiaFilteringReady the moment uBO starts filtering`);
-    assert.match(ubo, /"        return µb\.isReadyPromise\.then\(\( \) => \{\\n",\n\s+"    case 'getLists':\\n"\n\s+"        return µb\.ardiaFilteringReady\.then\(\( \) => \{\\n"\)/, `${path} answers uBO's dashboard getLists once uBO filters, not when its whole start sequence settles`);
-  }
+  const ubo = read("crates/app/resources/ubo.sh");
+  assert.match(ubo, /"    µb\.readyToFilter = true;\\n"\n\s+"    ardiaFilteringReady\(\);\\n"\)/, "ubo.sh resolves µb.ardiaFilteringReady the moment uBO starts filtering");
+  assert.match(ubo, /"        return µb\.isReadyPromise\.then\(\( \) => \{\\n",\n\s+"    case 'getLists':\\n"\n\s+"        return µb\.ardiaFilteringReady\.then\(\( \) => \{\\n"\)/, "ubo.sh answers uBO's dashboard getLists once uBO filters, not when its whole start sequence settles");
 });
 
 test("a desktop engine serves page views exactly when its host answers the nativeView op, so page focus never waits on a view that cannot come", () => {

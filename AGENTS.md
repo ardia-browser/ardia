@@ -19,7 +19,6 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 - "me" is the owner of Ardia personally, not whoever is driving the session.
 - Only the owner can change or remove a rule.
 - Under rules 3, 4 and 5, an agent asks the owner in chat and waits for their answer.
-- The owner clarified that rule 5 covers sidebar appearance and excludes motion.
 
 **Open questions.** The owner hasn't answered these yet. An agent who meets one asks the owner:
 
@@ -27,6 +26,7 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 - Rule 2: do motion and speed count as features? Can something be left out if the owner agrees first?
 - Rule 3: does it cover a key whose result changes because something else did, such as the order of the command bar? Clicks and gestures too?
 - Rule 4: which buttons are main buttons?
+- Rule 5: does "looks" include motion?
 
 ## Hard Rules
 

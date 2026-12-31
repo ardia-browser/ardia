@@ -202,6 +202,15 @@ test("a mixed selection keeps the built UI tests and leaves out the gated focuse
   assert.doesNotMatch(result.cargo.join("\n"), /focused_attached_windows|--test \*/);
 });
 
+test("on Windows the last test target reaches cargo without a carriage return", (t) => {
+  const python = spawnSync("sh", ["-c", "command -v python3"], { encoding: "utf8" }).stdout.trim();
+  tool("python3", `"${python}" "$@" | awk '{ printf "%s\\r\\n", $0 }'`);
+  t.after(() => rmSync(join(bin, "python3")));
+  const result = run(["--crates", "ui", "test"], { os: "MINGW64_NT" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.cargo.some((line) => line.endsWith("--bins --test integration --test shots")), result.calls.join("\n"));
+});
+
 test("the test step compares ui's reference images in CI, where the shots harness refuses to draw nothing (#16503)", () => {
   const pictures = (result) => {
     assert.equal(result.status, 0, result.stderr);

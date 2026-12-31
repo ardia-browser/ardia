@@ -352,7 +352,7 @@ PY
             read -ra cases
             for name in "${cases[@]}"; do harnesses+=("macos_harnesses $name"); done
           fi
-        } <"$logs/targets"
+        } < <(tr -d '\r' <"$logs/targets")
         if [[ " ${tested[*]} " == *" gpui_platform "* ]]; then
           case "$(uname -s)" in
             Linux) harnesses+=("--test attached_linux") ;;

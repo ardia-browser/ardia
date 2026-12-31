@@ -3717,3 +3717,74 @@ fn moving_a_loose_pin_into_a_folder_after_its_address_changed_sends_the_open_pag
         assert_eq!(page_told_for(m, NEWS).0, MAIL, "{}", m.name);
     }
 }
+
+#[test]
+fn a_second_rename_survives_delayed_delivery_after_offline_sync() {
+    for offline in [0, 1, 3] {
+        for delay in 0..=2 {
+            let (macs, folder) = three_with_a_pin(PinPlace::Loose, false);
+            let [a, b, c] = &macs;
+            put_into(a, "Inbox");
+            settle(&[a, b, c]);
+            let tab = pinned_tab(a, MAIL);
+            let key = a.store.snapshot().tabs[&tab].pin_key().to_owned();
+            let path = folder.path();
+            let before = files_in(path);
+            show(a, &tab, CHANGED, "Changed");
+            unpin_by_hand(c);
+            settle(&[c, b]);
+            let mut uploaded = files_in(path);
+            wait_for_later_time(&macs);
+            let rename = |name: &str| {
+                edit(
+                    a,
+                    Action::RenameTab {
+                        tab: tab.clone(),
+                        title: Some(name.into()),
+                    },
+                );
+            };
+            put_files(path, &before);
+            rename("Manual");
+            a.cycles(offline);
+            uploaded.extend(
+                files_in(path)
+                    .into_iter()
+                    .filter(|(k, v)| before.get(k) != Some(v)),
+            );
+            put_files(path, &uploaded);
+            a.cycles(1);
+            c.cycles(1);
+            let name = |m: &Mac| {
+                m.store
+                    .snapshot()
+                    .tabs
+                    .values()
+                    .find(|t| t.pin.is_some() && t.pin_key() == key)
+                    .and_then(|t| t.custom_title.clone())
+            };
+            assert_eq!(name(c).as_deref(), Some("Manual"));
+            let first = files_in(path);
+            rename("Handbook");
+            a.cycles(1);
+            let mut both = files_in(path);
+            put_files(path, &first);
+            c.cycles(delay);
+            both.extend(
+                files_in(path)
+                    .into_iter()
+                    .filter(|(k, v)| first.get(k) != Some(v)),
+            );
+            put_files(path, &both);
+            settle(&[c, a, b]);
+            for m in &macs {
+                assert_eq!(
+                    name(m).as_deref(),
+                    Some("Handbook"),
+                    "{} offline={offline} delay={delay}",
+                    m.name
+                );
+            }
+        }
+    }
+}

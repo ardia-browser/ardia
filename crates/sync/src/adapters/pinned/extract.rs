@@ -395,11 +395,7 @@ fn defer_ungrouping(
             continue;
         }
         let Some(was) = cx.base(key) else { continue };
-        if !lost_folder(cx, &was)
-            || value["t"] != was["t"]
-            || value["i"] != was["i"]
-            || (cx.has_pulled() && !has_news(cx, key))
-        {
+        if !lost_folder(cx, &was) || value["t"] != was["t"] || value["i"] != was["i"] {
             continue;
         }
         let home = super::synced_home(cx.base(&format!("{PIN_HOME}{id}")).as_ref());

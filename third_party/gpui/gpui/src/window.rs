@@ -3431,7 +3431,7 @@ impl Window {
                 // Native destruction can re-enter while the app is borrowed.
                 // Schedule both operations without borrowing the app here.
                 cx.spawn(async move |cx| {
-                    cx.update(|cx| {
+                    cx.try_update(|cx| {
                         // App-driven closure may already have removed the window.
                         if cx.windows.contains_key(window_id) {
                             handle
@@ -3440,7 +3440,8 @@ impl Window {
                                 .log_err();
                         }
                         SystemWindowTabController::remove_tab(cx, window_id);
-                    });
+                    })
+                    .ok();
                 })
                 .detach();
             }

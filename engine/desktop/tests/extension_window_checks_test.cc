@@ -41,10 +41,12 @@ struct Contents {
   content::WebContents page;
 };
 struct WindowRecord {
+  WindowRecord(int window, const Profile& owner, std::vector<int> listed)
+      : id(window), profile(owner), tabs(std::move(listed)), app_window(window) {}
   int id;
   const Profile& profile;
   std::vector<int> tabs;
-  int app_window = id;
+  int app_window;
   int active = policy::kNoTab;
 };
 struct Model {

@@ -127,10 +127,13 @@ test("CI splits the root and Linux Rust tests over runners without leaving any o
   }
 });
 
-test("root tests require the crash-report fixtures on GitHub Ubuntu", () => {
+test("root tests require the crash-report fixtures and give them a loopback-only namespace on Blacksmith", () => {
   const job = ci.jobs["root-tests"];
-  assert.equal(job["runs-on"], "ubuntu-24.04");
+  assert.match(job["runs-on"], /^blacksmith-\d+vcpu-ubuntu-2404$/);
   const step = job.steps.find((step) => step.run === "node scripts/ci/select-root-tests.mjs --run");
+  const loopback = job.steps.find((step) => step.run === "sudo sysctl -w net.core.fb_tunnels_only_for_init_net=2");
+  assert.ok(loopback && job.steps.indexOf(loopback) < job.steps.indexOf(step));
+  assert.equal(loopback.if, undefined);
   assert.equal(step.env.ARDIA_REQUIRE_CRASH_FIXTURES, "1");
   const file = "scripts/build/linux/crash-report-test.test.mjs";
   const result = spawnSync(process.execPath, ["--test", "--test-name-pattern=with a made-up app", file], {
@@ -350,7 +353,7 @@ test("desktop CI lints first-party crates without vendored GPUI, Linux runs the 
     ["linux", readYaml("../actions/checks/action.yml").runs.steps],
     ["linux CI", ci.jobs["rust-lint"].steps],
     ["macos", workflows["_os-macos"].jobs.build.steps],
-    ["windows", workflows["_os-windows"].jobs.check.steps],
+    ["windows", ["clippy", "check"].flatMap((id) => workflows["_os-windows"].jobs[id].steps)],
   ]) {
     const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);
     assert.ok(commands.includes(`cargo clippy ${clippyScope} --no-deps --all-targets -- -D warnings`), name);

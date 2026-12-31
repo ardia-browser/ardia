@@ -891,7 +891,12 @@ fn main() {
             ('535.183.01', '', [wayland], []),
             ('620.bad.01', '', [wayland], []),
             ('620.85.02invalid', '', [wayland], []),
-            ('620.85', '', [wayland], []),
+            ('580.142', '', [wayland], [feature]),
+            ('565.77', 'direct', [wayland], [feature]),
+            ('565.57', '', [wayland], []),
+            ('565.', '', [wayland], []),
+            ('620', '', [wayland], []),
+            ('620.85.02.01', '', [wayland], []),
             ('620.85.02' + ' ' * 64, '', [wayland], []),
             ('', '', [wayland], []),
             ('620.85.02', 'egl', [wayland], []),
@@ -1275,6 +1280,19 @@ fn main() {
         later = start(chromium_restart(restarted))
         self.assertEqual(later['arg'], [])
         self.assertEqual([value for values in later.values() for value in values if value in asked or 'example.com' in value], [])
+
+        feature = 'VaapiOnNvidiaGPUs'
+        wayland = '--ozone-platform=wayland'
+        for asked, kept in [([], False), ([f'--enable-features=Other,{feature}'], True), ([f'--disable-features={feature}'], False)]:
+            with self.subTest(asked=asked):
+                self.assertEqual(any(s.startswith('--enable-features=') and feature in s for s in start([wayland, *asked], FIXTURE_NVIDIA_VERSION='580.142')['switch']),
+                                 not any(a.startswith('--disable') for a in asked))
+                failed = start([wayland, *asked], FIXTURE_NVIDIA_VERSION='580.142', FIXTURE_FAILED_WAYLAND_START='1')
+                restarted = start(chromium_restart(failed), FIXTURE_NVIDIA_VERSION='580.142')
+                enabled, = [s.split('=', 1)[1].split(',') for s in restarted['switch'] if s.startswith('--enable-features=')]
+                self.assertEqual(feature in enabled, kept)
+                self.assertEqual('Other' in enabled, kept)
+                self.assertIn('V8ConcurrentSparkplug', enabled)
 
     def test_app_library_mode_requires_a_regular_file_or_symlink_to_one(self):
         dir_bundle = self.root / 'app-library-dir-entry'

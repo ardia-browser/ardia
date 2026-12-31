@@ -3089,7 +3089,8 @@ Both are ports of the Mac's native code (`ArdiaWebView+Peek.mm`, `ArdiaWebView+T
   profiles unless `VaapiOnNvidiaGPUs` is enabled. Ardia enables that probe when `/sys/module/nvidia/version`
   reports 565.57.01 or newer and `NVD_BACKEND` is unset or `direct`, following the
   [driver's Chrome guidance](https://github.com/elFarto/nvidia-vaapi-driver#chrome). Chromium still decides
-  which codecs the active GPU can decode. To compare with the upstream default, restart Ardia with
+  which codecs the active GPU can decode. The X11 restart after a failed Wayland start drops the probe again
+  unless `--enable-features` asked for it. To compare with the upstream default, restart Ardia with
   `--disable-features=VaapiOnNvidiaGPUs`. On hybrid systems check the GPU process's render node when comparing
   playback with `vainfo`. The shell can use a different GPU.
 - **`tabs.reportCommits {on}`** turns on the Mac's commit stamps for one window's tabs, until its renderer goes

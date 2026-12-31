@@ -438,6 +438,8 @@ settings! {
     sidebar_width: "sidebarWidth" => f64 = f64::from(DEFAULT_SIDEBAR_WIDTH), positive, false;
     show_sidebar_button: "showSidebarButton" => bool = true, any, true;
     show_clear_button: "showClearButton" => bool = true, any, true;
+    show_new_tab_button: "showNewTabButton" => bool = true, any, true;
+    show_nav_buttons: "showNavButtons" => bool = true, any, true;
     tidy_tabs: "tidyTabs" => bool = false, any, true;
     balanced_top_apps: "balancedTopApps" => bool = false, any, true;
     selected_tab_glow: "selectedTabGlow" => SelectedTabGlowSetting = SelectedTabGlowSetting::Full, any, true;
@@ -531,7 +533,7 @@ settings! {
 
 mod edits;
 mod meta;
-pub use edits::SettingsEdits;
+pub use edits::{AppliedPatch, SettingsEdits};
 pub use meta::SettingsMeta;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -573,14 +575,6 @@ impl SettingsPatch {
     pub fn is_empty(&self) -> bool {
         self.0.is_empty()
     }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct AppliedPatch {
-    pub keys: Vec<String>,
-    pub rejected: Vec<String>,
-    pub auto_hide_changed: bool,
-    pub tab_layout_changed: bool,
 }
 
 impl Settings {
@@ -853,7 +847,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 166);
+        assert_eq!(SETTINGS.len(), 168);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

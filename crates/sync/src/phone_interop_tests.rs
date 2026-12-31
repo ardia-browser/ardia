@@ -472,7 +472,7 @@ fn a_desktop_icon_edit_made_while_the_first_phone_icon_arrives_is_kept() {
             let stamp = state::sync_engine::Clock::with_clock(
                 "iconduringaaaaaaaaaaaaaaaa",
                 None,
-                Arc::new(state::store::now_ms),
+                Arc::new(|| state::store::now_ms() - 1_000),
             )
             .tick();
             app.put_record(

@@ -4044,6 +4044,18 @@ class LinuxAppHost : public BrowserCollectionObserver,
     }
   };
 
+  void WatchAppBadge(BrowserWindowInterface* browser) {
+    auto* profile = browser->GetProfile();
+    if (browser->GetType() != BrowserWindowInterface::TYPE_APP ||
+        profile->IsOffTheRecord()) {
+      return;
+    }
+    if (auto* manager = badging::BadgeManagerFactory::GetForProfile(profile)) {
+      manager->SetDelegate(std::make_unique<LauncherDelegate>(profile, manager));
+      ReportAppBadge(browser);
+    }
+  }
+
   void OnTabChangedAt(tabs::TabInterface* tab, TabChangeType change) override {
     if (change == TabChangeType::kAll) {
       ReportAppBadge(tab->GetBrowserWindowInterface());
@@ -4103,14 +4115,7 @@ class LinuxAppHost : public BrowserCollectionObserver,
   }
 
   void OnBrowserCreated(BrowserWindowInterface* browser) override {
-    if (browser->GetType() == BrowserWindowInterface::TYPE_APP &&
-        !browser->GetProfile()->IsOffTheRecord()) {
-      auto* profile = browser->GetProfile();
-      if (auto* manager = badging::BadgeManagerFactory::GetForProfile(profile)) {
-        manager->SetDelegate(std::make_unique<LauncherDelegate>(profile, manager));
-        ReportAppBadge(browser);
-      }
-    }
+    WatchAppBadge(browser);
     if (core_.HandleBrowserCreated(browser, this)) {
       ParkBrowser(static_cast<Browser*>(browser));
     } else {

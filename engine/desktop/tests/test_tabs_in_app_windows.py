@@ -161,6 +161,9 @@ struct LinuxPageChannel {
 };
 struct LinuxAppHost : TabStripModelObserver, BrowserCollectionObserver {
   void SyncCliHoldOf(Browser*) {}
+  static Browser* BrowserOf(content::WebContents* c) { return DesktopHostCore::BrowserOf(c); }
+  void ReportAppBadge(Browser*) {}
+  void WatchAppBadge(Browser*) {}
   struct HostedBrowser { int parent = 1; std::string owner_key, shown; };
   std::map<Browser*, HostedBrowser> hosted_;
   std::map<int, Browser*> extension_view_browsers_;

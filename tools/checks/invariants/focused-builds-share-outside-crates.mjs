@@ -64,24 +64,37 @@ const unmatched = (crates, focused, checked = [...crates.keys()]) => {
   }
   const asked = new Map();
   for (const { key, features } of [...selected].flatMap(built)) asked.set(key, new Set([...(asked.get(key) ?? []), ...features]));
-  const named = new Set(crates.get(SHARED).map(({ key }) => key));
   return checked.flatMap((crate) => crates.get(crate)
-    .filter(({ name, key, optional }) => !optional && !crates.has(name) && asked.has(key) && !named.has(key))
+    .filter(({ name, key, optional }) => !optional && !crates.has(name) && asked.has(key))
     .map(({ key, features }) => ({ key, more: features.filter((feature) => !asked.get(key).has(feature)) }))
     .filter(({ more }) => more.length)
     .map(({ key, more }) => `${focused}: ${crate} also builds ${key} with ${more.join(", ")}`));
 };
 
-test("an outside crate that only an unselected crate builds with more features is in test-features, so a focused build reuses the warm snapshot (#20214)", () => {
+const inThisWorkspace = (readManifest = read) => {
   const workspace = read("Cargo.toml");
   const members = quoted(workspace.match(/^members = \[([^\]]*)\]/m)[1]);
-  const crates = readWorkspace(members.map((path) => read(`${path}/Cargo.toml`)), workspace);
+  const crates = readWorkspace(members.map((path) => readManifest(`${path}/Cargo.toml`)), workspace);
   const ours = [...crates.keys()].filter((_, index) => members[index].startsWith("crates/"));
   for (const crate of [...FOCUSED, SHARED]) assert.ok(crates.get(crate)?.length, `${crate} moved: point this check at it`);
-  assert.deepEqual(FOCUSED.flatMap((crate) => unmatched(crates, crate, ours)), [], "add the crate to the dev-dependencies of crates/test-features/Cargo.toml with every feature `cargo tree --workspace` shows for it");
+  return FOCUSED.flatMap((crate) => unmatched(crates, crate, ours));
+};
+
+test("test-features asks for every feature an unselected crate turns on in an outside crate, so a focused build reuses the warm snapshot (#20214)", () => {
+  assert.deepEqual(inThisWorkspace(), [], "add the features to the crate's entry in the dev-dependencies of crates/test-features/Cargo.toml, with every other feature `cargo tree --workspace` shows for it");
 });
 
-test("the focused build check finds a feature only an unselected crate turns on, and accepts one test-features names", () => {
+test("a feature hotpatch adds to syn is found although test-features already names syn", () => {
+  const changed = (path) => {
+    if (path !== "crates/hotpatch/Cargo.toml") return read(path);
+    const manifest = read(path).replace(/^(syn = .*features = \[)/m, '$1"visit-mut", ');
+    assert.notEqual(manifest, read(path), "hotpatch still asks for syn");
+    return manifest;
+  };
+  assert.deepEqual(inThisWorkspace(changed), FOCUSED.map((crate) => `${crate}: hotpatch also builds syn 2 with visit-mut`));
+});
+
+test("the focused build check finds a feature only an unselected crate turns on, and accepts one test-features asks for", () => {
   const workspace = '[workspace.dependencies]\nserde = { version = "1", features = ["derive"] }\n';
   const manifest = (name, body = "") => `[package]\nname = "${name}"\n${body}`;
   const found = (app, other, shared = "") => unmatched(readWorkspace([manifest("app", app), manifest("other", other), manifest(SHARED, shared)], workspace), "app");
@@ -92,7 +105,8 @@ test("the focused build check finds a feature only an unselected crate turns on,
   assert.deepEqual(found(slim, printing.replace("[dependencies]", "[target.'cfg(all(unix, not(target_os = \"linux\")))'.dependencies]")), problem);
   assert.deepEqual(found(slim, '[dependencies]\nsyn = "2"\n'), ["app: other also builds syn 2 with default"]);
   assert.deepEqual(found('[dependencies]\nserde = "1"\n', "[dependencies]\nserde.workspace = true\n"), ["app: other also builds serde 1 with derive"]);
-  assert.deepEqual(found(slim, printing, '[dev-dependencies]\nsyn = { version = "2", features = ["full"] }\n'), []);
+  assert.deepEqual(found(slim, printing, '[dev-dependencies]\nsyn = { version = "2", features = ["printing"] }\n'), []);
+  assert.deepEqual(found(slim, printing, '[dev-dependencies]\nsyn = { version = "2", features = ["visit"] }\n'), problem, "naming the crate without the feature is not enough");
   assert.deepEqual(found(`${slim}\n[dependencies]\nother = { path = "../other" }\n`, printing), [], "a crate the build selects adds its own features");
   assert.deepEqual(found(slim, printing.replace("[dependencies]", "[target.'cfg(windows)'.dependencies]")), []);
   assert.deepEqual(found(slim, printing.replace('"2.0.4"', '"3"')), [], "another major version is another crate");

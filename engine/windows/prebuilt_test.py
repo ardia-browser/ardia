@@ -6,8 +6,8 @@ series_win.py applies. The macOS and Linux tables get the same check for each fo
 CARRIED_BEFORE: the commit its built key's engine-<built key:12> tag names must key to the built key, and to the row's
 key with the test paths of the commit that added the row (this checkout's for a row not committed yet), so a later
 test path leaves earlier rows valid. The pin's source must also be the source pinned where HEAD meets the base branch
-(origin/$GITHUB_BASE_REF, origin/main by default), in each of HEAD's parents and, on a push, at the commit the push
-replaced, or a commit after them, so a pull request that moves the Windows pin back fails, and a push that does is
+(origin/$GITHUB_BASE_REF, origin/main by default), in each of HEAD's parents and, on a push, at the last green CI
+commit, or a commit after them, so a pull request that moves the Windows pin back fails, and a push that does is
 reported once its run completes. A pin whose key is HEAD's own
 Windows key is exempt: it is the engine of this tree's inputs, the rule commit-tables.sh pins by. Needs
 the source commits, tags and the base branch's history in this checkout (CI checks out with fetch-depth: 0).
@@ -162,14 +162,6 @@ def carried_row_problems(table, platform, text, before_text, current_test_paths=
             problems.append(f'{where}: {source[:12]}, which {tag} was built from, keys to {rekeyed[:12]} with {rules}, '
                             'so the row would serve an engine built from other sources')
     return problems
-
-
-def pushed_from():
-    if os.environ.get('GITHUB_EVENT_NAME') != 'push':
-        return None
-    with open(os.environ['GITHUB_EVENT_PATH']) as f:
-        before = json.load(f).get('before') or ''
-    return before if before.strip('0') else None
 
 
 def rollback_problem(repo, source, base, before=None, keys_this_tree=lambda: False):
@@ -368,7 +360,7 @@ class PrebuiltKeyTest(unittest.TestCase):
                          'the engine\'s source commit with this checkout\'s test paths')
 
     def test_the_source_is_the_base_branchs_pinned_source_or_a_commit_after_it(self):
-        problem = rollback_problem(build.REPO, self.pin['source'], BASE, pushed_from(),
+        problem = rollback_problem(build.REPO, self.pin['source'], BASE, os.environ.get('BASE_SHA'),
                                    lambda: engine_key('win', 'HEAD') == self.pin['key'])
         self.assertIsNone(problem)
 

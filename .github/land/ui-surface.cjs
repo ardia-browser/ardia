@@ -225,8 +225,12 @@ function parsePatchLines(patch, options = {}) {
   return { added, removed, hunks };
 }
 
-const LAYOUT = new Set(("id absolute relative inset_0 size_0 size_full flex flex_none flex_col min_w_0 w h px ml gap overflow_hidden " +
-  "on_mouse_down_out into_any_element left_0 right_0 top mt justify_end justify_center items_center debug_selector flex_wrap max_w key_context track_focus").split(" "));
+const LAYOUT = new RegExp("^(?:" + [
+  "id|absolute|relative|overflow_hidden|on_mouse_down_out|into_any_element|debug_selector|key_context|track_focus",
+  "(?:[pm][xytblr]?|gap(?:_[xy])?|(?:m(?:in|ax)_)?(?:w|h|size)|inset|top|bottom|left|right)(?:_(?:neg_)?(?:\\d+(?:p5|_\\d+)?|px|full|auto))?",
+  "flex(?:_(?:1|auto|initial|none|basis|(?:row|col)(?:_reverse)?|(?:no)?wrap|wrap_reverse|(?:grow|shrink)(?:_[01])?))?",
+  "(?:items|justify|content|self)_(?:start|end|center|between|around|evenly|baseline|stretch|normal)",
+].join("|") + ")$");
 
 function countSignals(text) {
   const counts = Object.fromEntries(COUNT_SIGNALS.map(([name, pattern]) => [name, pattern ? (text.match(pattern) || []).length : 0]));
@@ -258,7 +262,7 @@ function countSignals(text) {
         && (tokens[i + 3] === "div" && tokens[i + 4] === "(" && tokens[i + 5] === ")"
           || /^(?:svg|img|gradient_fill)$/.test(tokens[i + 3]) && tokens[i + 4] === "("
           || /^(?:IconButton|PillButton)$/.test(tokens[i + 3]) && tokens[i + 4] === "::" && tokens[i + 5] === "new" && tokens[i + 6] === "(");
-      const visible = method !== "bg" && !wrapper && !LAYOUT.has(method);
+      const visible = method !== "bg" && !wrapper && !LAYOUT.test(method);
       if (method === "bg" && !div.painted) counts.background++;
       if (visible && !div.visible) counts.new_element++;
       div.painted ||= method === "bg";
@@ -317,7 +321,7 @@ function returnedListWrappers({ before, after }) {
     const name = before[oldEnd - 1]?.trim();
     if (!name || !/^[a-z_]\w*$/.test(name) || after[newEnd - 1]?.trim() !== ".children(" + name + ")") continue;
     let k = newEnd - 2;
-    while (LAYOUT.has(/^\.(\w+)\((?:px\([\w:]+\))?\)$/.exec(after[k]?.trim())?.[1])) k--;
+    while (LAYOUT.test(/^\.(\w+)\((?:px\([\w:]+\))?\)$/.exec(after[k]?.trim())?.[1])) k--;
     if (after[k]?.trim() === "div()") count++;
   }
   return count;

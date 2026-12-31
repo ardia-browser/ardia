@@ -918,6 +918,19 @@ test("painted helpers and helpers accepting arbitrary children require approval"
   }
 });
 
+test("sizing, spacing and flex methods alone pass, and never hide what they wrap", () => {
+  const layout = ["flex_1()", "flex_row()", "flex_grow()", "flex_shrink_0()", "p(px(4.0))", "p_2()", "pt(px(4.0))", "px_1p5()", "pb_4()",
+    "m_auto()", "mt_neg_1()", "gap_x_2()", "gap_y(px(2.0))", "w_full()", "h_full()", "min_h_0()", "max_w_full()", "size(px(8.0))", "size_4()",
+    "items_start()", "justify_between()", "content_center()", "self_end()", "top_0()", "bottom(px(1.0))", "w_1_2()"];
+  for (const method of layout) {
+    checkBothSources("div().flex()", "div().flex()." + method, "clean");
+    checkBothSources("div().flex()." + method, "div().flex()." + method + ".child(label)", "needs_approval");
+  }
+  for (const method of ["top_bar()", "p_badge()", "flex_card()", "items(rows)", "size_label()", "text_color(ink)", "opacity(0.5)"]) {
+    checkBothSources("div().flex()", "div().flex()." + method, "needs_approval");
+  }
+});
+
 test("div IDs are metadata and cannot mask visible children", () => {
   const wrapper = 'div().id("wrapper").size_full()';
   checkBothSources(wrapper, wrapper + '.child("New")', "needs_approval");

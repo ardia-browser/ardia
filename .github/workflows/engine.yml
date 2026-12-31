@@ -946,7 +946,7 @@ jobs:
               (( SECONDS < deadline )) || { failed=1; echo "::error::No checker test ended in time, so $name and the ones after it did not start"; break 2; }
               sleep 0.1
             done
-            timeout -k 15s "$lane_timeout" python3 -m unittest "$file" -v > "$logs/$name.txt" 2>&1 &
+            timeout -s KILL "$lane_timeout" python3 -m unittest "$file" -v > "$logs/$name.txt" 2>&1 &
             names+=("$name")
             pids+=("$!")
           done

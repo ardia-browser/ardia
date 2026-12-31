@@ -43,7 +43,7 @@ test("the parent shell's wait is the only source of a checker test's exit code",
   assert.deepEqual(run.match(/\bwait\b.*/g), ['wait "${pids[$i]}" || rc=$?'], "wait -n could take an exit code before the loop reads it");
   assert.deepEqual(run.match(/\brc=.*/g), ["rc=0", "rc=$?"]);
   assert.match(run, /^lane_timeout=300$/m);
-  assert.match(run, /^ {2}timeout -k 15s "\$lane_timeout" python3 -m unittest "\$file" -v > "\$logs\/\$name\.txt" 2>&1 &\n {2}names\+=\("\$name"\)\n {2}pids\+=\("\$!"\)$/m);
+  assert.match(run, /^ {2}timeout -s KILL "\$lane_timeout" python3 -m unittest "\$file" -v > "\$logs\/\$name\.txt" 2>&1 &\n {2}names\+=\("\$name"\)\n {2}pids\+=\("\$!"\)$/m);
 });
 
 test("a failing checker test can't pass, whatever it or another one leaves beside the logs", (t) => {
@@ -82,13 +82,13 @@ test("checker tests run at the same time, but never more than the runner has pro
   assert.equal(most, 2);
 });
 
-test("a hung checker test is stopped with its children and fails the step, and the rest are still reported", async (t) => {
+test("a hung checker test is stopped with its children, even one that ignores SIGTERM, and fails the step, and the rest are still reported", async (t) => {
   const { status, stdout, read } = runChecker(t, {
-    hung: `child = subprocess.Popen(["sleep", "900"])\nopen(${mark("child")}, "w").write(str(child.pid))\nprint("hung here", flush=True)\nos.kill(os.getppid(), signal.SIGALRM)\nchild.wait()`,
+    hung: `child = subprocess.Popen(["sleep", "900"], preexec_fn=lambda: signal.signal(signal.SIGTERM, signal.SIG_IGN))\nopen(${mark("child")}, "w").write(str(child.pid))\nprint("hung here", flush=True)\nos.kill(os.getppid(), signal.SIGALRM)\nchild.wait()`,
     late: "pass",
   }, { cpus: 1 });
   assert.equal(status, 1);
-  assert.match(stdout, /^::group::test_hung\.py \(exit 124\)\n(?:(?!::endgroup::).*\n)*hung here$/m);
+  assert.match(stdout, /^::group::test_hung\.py \(exit 137\)\n(?:(?!::endgroup::).*\n)*hung here$/m);
   assert.match(stdout, /^::group::test_late\.py \(exit 0\)$/m);
   assert.ok(await ended(Number(read("child"))), "the hung test's child still runs");
 });

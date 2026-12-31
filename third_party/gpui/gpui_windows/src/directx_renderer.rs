@@ -20,7 +20,7 @@ use windows::{
     core::{HSTRING, Interface},
 };
 
-use crate::directx_renderer::shader_resources::{RawShaderBytes, ShaderModule, ShaderTarget};
+use crate::fast::shared_pipelines::{PipelineCache, PipelineObjects};
 use crate::*;
 use gpui::*;
 
@@ -269,8 +269,9 @@ impl DirectXRenderer {
             .context("Creating DirectX resources")?;
         let globals = DirectXGlobalElements::new(&devices.device)
             .context("Creating DirectX global elements")?;
-        let pipelines = DirectXRenderPipelines::new(&devices.device)
-            .context("Creating DirectX render pipelines")?;
+        let pipelines =
+            DirectXRenderPipelines::new(&devices.device, &directx_devices.fast_pipelines)
+                .context("Creating DirectX render pipelines")?;
         let fast_frame = crate::fast::frame::FrameState::for_adapter(&atlas, &devices.adapter);
         let fast_partial = crate::fast::partial::Partial::for_adapter(&devices.adapter);
 
@@ -426,16 +427,16 @@ impl DirectXRenderer {
         self.atlas
             .handle_device_lost(&directx_devices.device, &directx_devices.device_context);
         crate::fast::atlas_pool::connect(&directx_devices.fast_idle_flush, &self.atlas);
-        let moved = self.move_pipelines(&directx_devices.device);
+        let moved = self.move_pipelines(directx_devices);
         self.devices = None;
         moved
     }
 
-    fn move_pipelines(&mut self, device: &ID3D11Device) -> Result<()> {
-        self.globals =
-            DirectXGlobalElements::new(device).context("Creating DirectXGlobalElements")?;
-        self.pipelines =
-            DirectXRenderPipelines::new(device).context("Creating DirectXRenderPipelines")?;
+    fn move_pipelines(&mut self, devices: &DirectXDevices) -> Result<()> {
+        self.globals = DirectXGlobalElements::new(&devices.device)
+            .context("Creating DirectXGlobalElements")?;
+        self.pipelines = DirectXRenderPipelines::new(&devices.device, &devices.fast_pipelines)
+            .context("Creating DirectXRenderPipelines")?;
         Ok(())
     }
 
@@ -1306,87 +1307,51 @@ impl DirectXResources {
 }
 
 impl DirectXRenderPipelines {
-    pub fn new(device: &ID3D11Device) -> Result<Self> {
-        let shadow_pipeline = PipelineState::new(
-            device,
-            "shadow_pipeline",
-            ShaderModule::Shadow,
-            4,
-            create_blend_state(device)?,
-        )?;
-        let quad_pipeline = PipelineState::new(
-            device,
-            "quad_pipeline",
-            ShaderModule::Quad,
-            64,
-            create_blend_state(device)?,
-        )?;
-        let path_tile_pipeline = PipelineState::new(
-            device,
-            "path_tile_pipeline",
-            ShaderModule::PathTile,
-            64,
-            create_blend_state(device)?,
-        )?;
-        let path_curves = StructuredBuffer::new(device, "path_curves", 256)?;
-        let path_paints = StructuredBuffer::new(device, "path_paints", 64)?;
-        let underline_pipeline = PipelineState::new(
-            device,
-            "underline_pipeline",
-            ShaderModule::Underline,
-            4,
-            create_blend_state(device)?,
-        )?;
-        let mono_sprites = PipelineState::new(
-            device,
-            "monochrome_sprite_pipeline",
-            ShaderModule::MonochromeSprite,
-            512,
-            create_blend_state(device)?,
-        )?;
-        let subpixel_sprites = PipelineState::new(
-            device,
-            "subpixel_sprite_pipeline",
-            ShaderModule::SubpixelSprite,
-            512,
-            create_blend_state_for_subpixel_rendering(device)?,
-        )?;
-        let poly_sprites = PipelineState::new(
-            device,
-            "polychrome_sprite_pipeline",
-            ShaderModule::PolychromeSprite,
-            16,
-            create_blend_state(device)?,
-        )?;
-        let native_view_erases = PipelineState::new(
-            device,
-            "native_view_erase_pipeline",
-            ShaderModule::NativeView,
-            4,
-            create_erase_blend_state(device)?,
-        )?;
-        let opaque_quad_pipeline = OpaqueQuadPipeline::new(device)?;
-        let frame_blur = PipelineState::new(
-            device,
-            "frame_blur_pipeline",
-            ShaderModule::FrameBlur,
-            1,
-            create_blend_state(device)?,
-        )?;
-
+    pub(crate) fn new(device: &ID3D11Device, cache: &PipelineCache) -> Result<Self> {
+        let shared = cache.get(device)?;
         Ok(Self {
-            shadow_pipeline,
-            quad_pipeline,
-            opaque_quad_pipeline,
-            frame_blur,
-            path_tile_pipeline,
-            path_curves,
-            path_paints,
-            underline_pipeline,
-            mono_sprites,
-            subpixel_sprites,
-            poly_sprites,
-            native_view_erases,
+            shadow_pipeline: PipelineState::new(device, "shadow_pipeline", &shared.shadow, 4)?,
+            quad_pipeline: PipelineState::new(device, "quad_pipeline", &shared.quad, 64)?,
+            opaque_quad_pipeline: OpaqueQuadPipeline(shared.opaque_quad.clone()),
+            frame_blur: PipelineState::new(device, "frame_blur_pipeline", &shared.frame_blur, 1)?,
+            path_tile_pipeline: PipelineState::new(
+                device,
+                "path_tile_pipeline",
+                &shared.path_tile,
+                64,
+            )?,
+            path_curves: StructuredBuffer::new(device, "path_curves", 256)?,
+            path_paints: StructuredBuffer::new(device, "path_paints", 64)?,
+            underline_pipeline: PipelineState::new(
+                device,
+                "underline_pipeline",
+                &shared.underline,
+                4,
+            )?,
+            mono_sprites: PipelineState::new(
+                device,
+                "monochrome_sprite_pipeline",
+                &shared.mono_sprite,
+                512,
+            )?,
+            subpixel_sprites: PipelineState::new(
+                device,
+                "subpixel_sprite_pipeline",
+                &shared.subpixel_sprite,
+                512,
+            )?,
+            poly_sprites: PipelineState::new(
+                device,
+                "polychrome_sprite_pipeline",
+                &shared.poly_sprite,
+                16,
+            )?,
+            native_view_erases: PipelineState::new(
+                device,
+                "native_view_erase_pipeline",
+                &shared.native_view_erase,
+                4,
+            )?,
         })
     }
 
@@ -1828,25 +1793,21 @@ impl<T> PipelineState<T> {
     fn new(
         device: &ID3D11Device,
         label: &'static str,
-        shader_module: ShaderModule,
+        shared: &PipelineObjects,
         buffer_size: usize,
-        blend_state: ID3D11BlendState,
     ) -> Result<Self> {
-        let vertex = {
-            let raw_shader = RawShaderBytes::new(shader_module, ShaderTarget::Vertex)?;
-            create_vertex_shader(device, raw_shader.as_bytes())?
-        };
-        let fragment = {
-            let raw_shader = RawShaderBytes::new(shader_module, ShaderTarget::Fragment)?;
-            create_fragment_shader(device, raw_shader.as_bytes())?
-        };
-
+        let PipelineObjects {
+            vertex,
+            fragment,
+            blend_state,
+            depth_stencil_state,
+        } = shared.clone();
         Ok(PipelineState {
             vertex,
             fragment,
             instances: StructuredBuffer::new(device, label, buffer_size)?,
             blend_state,
-            depth_stencil_state: create_depth_stencil_state(device, D3D11_DEPTH_WRITE_MASK_ZERO)?,
+            depth_stencil_state,
         })
     }
 
@@ -1924,31 +1885,9 @@ impl<T> PipelineState<T> {
 
 /// Draws opaque rectangles ahead of everything else, writing depth so that
 /// later passes skip the pixels they cover.
-pub(crate) struct OpaqueQuadPipeline {
-    pub(crate) vertex: ID3D11VertexShader,
-    pub(crate) fragment: ID3D11PixelShader,
-    pub(crate) blend_state: ID3D11BlendState,
-    pub(crate) depth_stencil_state: ID3D11DepthStencilState,
-}
+pub(crate) struct OpaqueQuadPipeline(PipelineObjects);
 
 impl OpaqueQuadPipeline {
-    fn new(device: &ID3D11Device) -> Result<Self> {
-        let vertex = {
-            let raw_shader = RawShaderBytes::new(ShaderModule::OpaqueQuad, ShaderTarget::Vertex)?;
-            create_vertex_shader(device, raw_shader.as_bytes())?
-        };
-        let fragment = {
-            let raw_shader = RawShaderBytes::new(ShaderModule::OpaqueQuad, ShaderTarget::Fragment)?;
-            create_fragment_shader(device, raw_shader.as_bytes())?
-        };
-        Ok(OpaqueQuadPipeline {
-            vertex,
-            fragment,
-            blend_state: create_opaque_blend_state(device)?,
-            depth_stencil_state: create_depth_stencil_state(device, D3D11_DEPTH_WRITE_MASK_ALL)?,
-        })
-    }
-
     /// Draws every quad, last first. The vertex shader drops all but opaque
     /// rectangles.
     pub(crate) fn draw(
@@ -1970,10 +1909,10 @@ impl OpaqueQuadPipeline {
             device_context,
             slice::from_ref(&quad_pipeline.instances.view),
             D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP,
-            &self.vertex,
-            &self.fragment,
-            &self.blend_state,
-            &self.depth_stencil_state,
+            &self.0.vertex,
+            &self.0.fragment,
+            &self.0.blend_state,
+            &self.0.depth_stencil_state,
         );
         unsafe { device_context.DrawInstanced(4, quad_count, 0, 0) };
         Ok(())
@@ -2155,7 +2094,7 @@ fn create_rasterizer_state(device: &ID3D11Device) -> Result<ID3D11RasterizerStat
 
 // https://learn.microsoft.com/en-us/windows/win32/api/d3d11/ns-d3d11-d3d11_blend_desc
 #[inline]
-fn create_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
+pub(crate) fn create_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
     let mut desc = D3D11_BLEND_DESC::default();
     desc.RenderTarget[0].BlendEnable = true.into();
     desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
@@ -2173,7 +2112,7 @@ fn create_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
 }
 
 #[inline]
-fn create_opaque_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
+pub(crate) fn create_opaque_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
     let mut desc = D3D11_BLEND_DESC::default();
     desc.RenderTarget[0].BlendEnable = false.into();
     desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
@@ -2191,7 +2130,7 @@ fn create_opaque_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> 
 }
 
 #[inline]
-fn create_erase_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
+pub(crate) fn create_erase_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
     let mut desc = D3D11_BLEND_DESC::default();
     desc.RenderTarget[0].BlendEnable = true.into();
     desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
@@ -2209,7 +2148,7 @@ fn create_erase_blend_state(device: &ID3D11Device) -> Result<ID3D11BlendState> {
 }
 
 #[inline]
-fn create_depth_stencil_state(
+pub(crate) fn create_depth_stencil_state(
     device: &ID3D11Device,
     write_mask: D3D11_DEPTH_WRITE_MASK,
 ) -> Result<ID3D11DepthStencilState> {
@@ -2237,7 +2176,9 @@ fn create_depth_stencil_state(
 }
 
 #[inline]
-fn create_blend_state_for_subpixel_rendering(device: &ID3D11Device) -> Result<ID3D11BlendState> {
+pub(crate) fn create_blend_state_for_subpixel_rendering(
+    device: &ID3D11Device,
+) -> Result<ID3D11BlendState> {
     let mut desc = D3D11_BLEND_DESC::default();
     desc.RenderTarget[0].BlendEnable = true.into();
     desc.RenderTarget[0].BlendOp = D3D11_BLEND_OP_ADD;
@@ -2256,7 +2197,10 @@ fn create_blend_state_for_subpixel_rendering(device: &ID3D11Device) -> Result<ID
 }
 
 #[inline]
-fn create_vertex_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11VertexShader> {
+pub(crate) fn create_vertex_shader(
+    device: &ID3D11Device,
+    bytes: &[u8],
+) -> Result<ID3D11VertexShader> {
     unsafe {
         let mut shader = None;
         device.CreateVertexShader(bytes, None, Some(&mut shader))?;
@@ -2265,7 +2209,10 @@ fn create_vertex_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11Ver
 }
 
 #[inline]
-fn create_fragment_shader(device: &ID3D11Device, bytes: &[u8]) -> Result<ID3D11PixelShader> {
+pub(crate) fn create_fragment_shader(
+    device: &ID3D11Device,
+    bytes: &[u8],
+) -> Result<ID3D11PixelShader> {
     unsafe {
         let mut shader = None;
         device.CreatePixelShader(bytes, None, Some(&mut shader))?;

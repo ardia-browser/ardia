@@ -89,6 +89,7 @@ pub struct WindowsPlatform {
     /// Set to stop the current `VSyncProvider` thread, which runs while windowed.
     vsync_stop: RefCell<Option<Arc<AtomicBool>>>,
     early_devices: RefCell<Option<Early<DirectXDevices>>>,
+    first_use: RefCell<Option<crate::fast::first_use::FirstUse>>,
     // The below members will never change throughout the entire lifecycle of the app.
     /// Created with `headless()`: never windowed, and without a real text system.
     headless: bool,
@@ -256,9 +257,11 @@ impl WindowsPlatform {
                 "this thread already runs an attached GPUI platform"
             ));
         }
+        let first_use = crate::fast::first_use::FirstUse::start();
         let early_devices = Early::start(DirectXDevices::new);
         let platform = Self::new(false)?;
         *platform.early_devices.borrow_mut() = early_devices;
+        *platform.first_use.borrow_mut() = Some(first_use);
         *platform.inner.host_quit.borrow_mut() = Some(Rc::new(request_host_quit));
         ATTACHED_PLATFORM.with(|attached| *attached.borrow_mut() = Rc::downgrade(&platform.inner));
         Ok(platform)
@@ -266,6 +269,11 @@ impl WindowsPlatform {
 
     fn is_attached(&self) -> bool {
         self.inner.is_attached()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn finish_first_use(&self) {
+        drop(self.first_use.borrow_mut().take());
     }
 
     pub fn new(headless: bool) -> Result<Self> {
@@ -349,6 +357,7 @@ impl WindowsPlatform {
             initial_windowing: RefCell::new(None),
             vsync_stop: RefCell::new(None),
             early_devices: RefCell::new(None),
+            first_use: RefCell::new(None),
             headless,
             icon,
             background_executor,
@@ -1894,6 +1903,7 @@ impl WindowsPlatform {
 impl Drop for WindowsPlatform {
     fn drop(&mut self) {
         drop(self.early_devices.borrow_mut().take());
+        drop(self.first_use.borrow_mut().take());
         if let Some(helper) = &self.drop_target_helper {
             helper.finish_prewarm();
         }

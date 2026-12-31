@@ -908,7 +908,7 @@ impl Harness {
     }
 
     fn with_device(device: ID3D11Device, context: ID3D11DeviceContext) -> Option<Harness> {
-        let pipelines = match DirectXRenderPipelines::new(&device) {
+        let pipelines = match DirectXRenderPipelines::new(&device, &Default::default()) {
             Ok(pipelines) => pipelines,
             Err(error) => {
                 assert!(

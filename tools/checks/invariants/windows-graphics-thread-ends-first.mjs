@@ -8,6 +8,7 @@ const threads = {
   "dispatcher.rs": ["real-time audio, which its caller ends"],
   "fast/drop_target_helper.rs": ["the platform waits for it"],
   "fast/early_devices.rs": ["joined when Early is dropped"],
+  "fast/first_use.rs": ["joined when FirstUse is dropped"],
   "platform.rs": ["the VSync thread stops with its platform, and a join would deadlock its window messages"],
 };
 
@@ -20,6 +21,9 @@ test("the Windows threads that a process must not stop halfway end before their 
   const joined = teardown.indexOf("drop(self.early_devices.borrow_mut().take());");
   const destroyed = teardown.indexOf("DestroyWindow(self.handle)");
   assert.ok(joined > 0 && joined < destroyed, "the platform waits for the thread first");
+  const loaded = teardown.indexOf("drop(self.first_use.borrow_mut().take());");
+  assert.ok(loaded > 0 && loaded < destroyed, "the platform waits for the thread that loads libraries");
+  assert.match(production(read(`${windows}/fast/first_use.rs`)), /impl Drop for FirstUse \{\s*fn drop\(&mut self\) \{[^}]*\.join\(\)/);
   const prewarmed = teardown.indexOf("helper.finish_prewarm();");
   assert.ok(prewarmed > 0 && prewarmed < destroyed, "the platform waits for the drag and drop thread (#18491)");
   const dragDrop = production(read(`${windows}/fast/drop_target_helper.rs`));

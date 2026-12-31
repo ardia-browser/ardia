@@ -42,6 +42,7 @@ pub(crate) struct DirectXDevices {
     pub(crate) device: ID3D11Device,
     pub(crate) device_context: ID3D11DeviceContext,
     pub(crate) fast_idle_flush: crate::fast::atlas_pool::IdleFlush,
+    pub(crate) fast_pipelines: crate::fast::shared_pipelines::PipelineCache,
 }
 
 impl DirectXDevices {
@@ -64,12 +65,15 @@ impl DirectXDevices {
             _ => unreachable!(),
         }
 
+        let fast_pipelines = crate::fast::shared_pipelines::PipelineCache::default();
+        fast_pipelines.get(&device).log_err();
         Ok(Self {
             adapter,
             dxgi_factory,
             device,
             device_context,
             fast_idle_flush: Default::default(),
+            fast_pipelines,
         })
     }
 }

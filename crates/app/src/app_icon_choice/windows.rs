@@ -76,7 +76,7 @@ pub(super) fn show_on_taskbar(icon: Option<&PreparedIcon>) {
             None => return,
         },
     };
-    let sync = SHORTCUT_SYNC.with(Arc::clone);
+    let sync = SHORTCUT_SYNC.with(|sync| Arc::clone(sync));
     let starts = {
         let mut slot = sync.lock().unwrap_or_else(|e| e.into_inner());
         matches!(std::mem::replace(&mut *slot, next), SyncSlot::Idle)

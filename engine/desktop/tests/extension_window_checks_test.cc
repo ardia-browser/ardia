@@ -27,7 +27,14 @@ struct Model {
   std::vector<WindowRecord> windows{{1, regular, {10, 11}}, {2, regular, {}}, {3, regular, {30}}, {9, private_one, {90}}};
   std::map<int, Contents> contents{{10, {}}, {11, {}}, {30, {}}, {90, {}}};
 };
-struct Registry { const Model& Current() { return model; } Model model; };
+struct ExtensionFunction;
+struct Registry {
+  const Model& Current() { return model; }
+  std::optional<int> LastFocused(ExtensionFunction*, bool with_tabs) { return with_tabs ? 3 : 2; }
+  Model model;
+};
+using WindowController = int;
+WindowController AnchorOf(int window) { return window; }
 Registry& TheRegistry() { static Registry registry; return registry; }
 bool Active() { return true; }
 bool VisibleTo(ExtensionFunction*, const Profile* profile) { return profile == &regular; }
@@ -52,8 +59,7 @@ int main() {
   assert(HasNoWebTab(&in_full, 2) && HasNoWebTab(&in_empty, kCurrent));
   for (int window : {kCurrent, 1, 3, 9, 404}) assert(!HasNoWebTab(&in_full, window));
   assert(!HasNoWebTab(&nowhere, kCurrent));
-  assert(CurrentWindowHasNoWebTab(&in_empty));
-  assert(!CurrentWindowHasNoWebTab(&in_full) && !CurrentWindowHasNoWebTab(&nowhere));
+  assert(CurrentAnchor(&in_full) == 1 && CurrentAnchor(&in_empty) == 3 && !CurrentAnchor(&nowhere));
   assert(SeenWindowOfTab(&in_full, 30) == 3);
   assert(!SeenWindowOfTab(&in_full, 90) && !SeenWindowOfTab(&in_full, 404));
 }

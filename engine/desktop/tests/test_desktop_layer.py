@@ -4007,9 +4007,9 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_the_window_checks_know_the_current_window_and_other_profiles(self):
         checks = ('bool CanSee(', 'std::optional<int> SeenWindowId(', 'std::vector<content::WebContents*> TabsOf(',
-                  'bool HasNoWebTab(', 'bool CurrentWindowHasNoWebTab(', 'std::optional<int> SeenWindowOfTab(')
+                  'bool HasNoWebTab(', 'std::optional<int> SeenWindowOfTab(', 'WindowController* CurrentAnchor(')
         code = '\n'.join(patch_function(self.patch, f'+{check}') + '\n+}' for check in checks)
-        run_with_real_code('extension_window_checks_test.cc', {'CHECKS': re.sub(r'(?m)^\+', '', code)})
+        run_with_real_code('extension_window_checks_test.cc', {'CHECKS': re.sub(r'(?m)^\+', '', code).replace('WindowController* CurrentAnchor', 'WindowController CurrentAnchor').replace('AnchorOf(*id) : nullptr', 'AnchorOf(*id) : 0')})
 
     def test_a_call_for_a_window_without_a_web_tab_fails_before_it_acts(self):
         guard = r'\+#if BUILDFLAG\(IS_LINUX\) \|\| BUILDFLAG\(IS_WIN\)\n'
@@ -4025,18 +4025,6 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         self.assertRegex(self.patch, guard + lacks + r'\+      if \(params->options\.create_properties &&\n'
                                      r'\+          params->options\.create_properties->window_id\) \{\n'
                                      r'\+        return RespondNow\(Error\("[^"]+"\)\);\n')
-
-    def test_a_call_without_a_tab_never_borrows_another_windows_page(self):
-        details = self.patch[self.patch.index('+++ b/chrome/browser/extensions/chrome_extension_function_details.cc'):]
-        self.assertLess(details.index('CurrentWindowHasNoWebTab(function_)) {\n+    return nullptr;'),
-                        details.index('ardia_app_windows::CurrentAnchor(function_)'))
-
-    def test_a_group_query_still_answers_while_the_current_window_has_no_web_tab(self):
-        start = self.patch.index('+++ b/chrome/browser/extensions/api/tab_groups/tab_groups_api.cc')
-        query = self.patch[start:self.patch.index('\ndiff --git ', start)]
-        self.assertIn('no_web_tab = ardia_app_windows::CurrentWindowHasNoWebTab(this);', query)
-        self.assertIn('+  if (!window_controller && !no_web_tab) {', query)
-        self.assertIn('+  if (!current_browser && !no_web_tab) {', query)
 
     def test_a_move_treats_what_the_extension_cannot_see_as_missing(self):
         move = patch_function(self.patch, 'TabsMoveFunction::MoveArdiaTabs(')

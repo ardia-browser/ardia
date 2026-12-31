@@ -1356,6 +1356,7 @@ unsafe fn create_gpui_surface(
         ivar(object, OVERLAY_INPUT_IVAR)
             .load_ptr::<*mut c_void>(object)
             .write(Rc::into_raw(input_regions.clone()).cast_mut().cast());
+        crate::window::direct_touch::attach(view, window_state);
     }
 
     let scale_factor = state.scale_factor();

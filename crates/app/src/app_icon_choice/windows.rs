@@ -3,23 +3,22 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use state::persistence::DataDir;
-use windows::Win32::Foundation::PROPERTYKEY;
-use windows::Win32::Storage::EnhancedStorage::{
-    PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchIconResource,
-};
-use windows::Win32::System::Com::StructuredStorage::{
-    PROPVARIANT, PVCHF_DEFAULT, PropVariantChangeType,
-};
-use windows::Win32::System::Com::{
-    CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-    CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ, STGM_READWRITE,
-};
-use windows::Win32::System::Variant::VT_LPWSTR;
-use windows::Win32::UI::Shell::PropertiesSystem::IPropertyStore;
-use windows::Win32::UI::Shell::{
-    FOLDERID_Desktop, FOLDERID_Programs, FOLDERID_RoamingAppData, IShellLinkW, KF_FLAG_DEFAULT,
-    SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT, SHCNF_IDLIST, SHCNF_PATHW,
-    SHChangeNotify, SHGetKnownFolderPath, SLGP_RAWPATH, ShellLink,
+use windows::Win32::{
+    Foundation::PROPERTYKEY,
+    Storage::EnhancedStorage::{PKEY_AppUserModel_ID, PKEY_AppUserModel_RelaunchIconResource},
+    System::{
+        Com::{
+            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
+            CoTaskMemFree, CoUninitialize, IPersistFile, STGM_READ, STGM_READWRITE,
+            StructuredStorage::{PROPVARIANT, PVCHF_DEFAULT, PropVariantChangeType},
+        },
+        Variant::VT_LPWSTR,
+    },
+    UI::Shell::{
+        FOLDERID_Desktop, FOLDERID_Programs, FOLDERID_RoamingAppData, IShellLinkW, KF_FLAG_DEFAULT,
+        PropertiesSystem::IPropertyStore, SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLUSHNOWAIT,
+        SHCNF_IDLIST, SHCNF_PATHW, SHChangeNotify, SHGetKnownFolderPath, SLGP_RAWPATH, ShellLink,
+    },
 };
 use windows::core::{BSTR, GUID, HSTRING, Interface as _};
 
@@ -27,7 +26,18 @@ use super::PreparedIcon;
 use super::taskbar::{default_icon_for, same_path_icase, shortcut_dirs_from, shortcut_matches};
 
 const PATH_CHARS: usize = 1024;
-static SHORTCUT_SYNC: Mutex<(Option<Option<PathBuf>>, bool)> = Mutex::new((None, false));
+
+#[derive(Default)]
+enum SyncSlot {
+    #[default]
+    Idle,
+    Running,
+    NextDefault,
+    NextCustom(PathBuf),
+}
+
+static SHORTCUT_SYNC: crate::control_scope::PerScope<Arc<Mutex<SyncSlot>>> =
+    crate::control_scope::PerScope::new();
 
 struct ComGuard(bool);
 
@@ -57,14 +67,16 @@ pub(super) fn show_on_taskbar(file: Option<PathBuf>) {
     if cfg!(test) || super::super::is_scratch() {
         return;
     }
+    let sync = SHORTCUT_SYNC.with(Arc::clone);
+    let next = file.map_or(SyncSlot::NextDefault, SyncSlot::NextCustom);
     let starts = {
-        let mut q = SHORTCUT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-        q.0 = Some(file);
-        !std::mem::replace(&mut q.1, true)
+        let mut slot = sync.lock().unwrap_or_else(|e| e.into_inner());
+        matches!(std::mem::replace(&mut *slot, next), SyncSlot::Idle)
     };
     if !starts {
         return;
     }
+    let worker = Arc::clone(&sync);
     let carried = crate::counted::carried();
     let started = std::thread::Builder::new()
         .name("ardia-shortcut-icon".into())
@@ -74,12 +86,15 @@ pub(super) fn show_on_taskbar(file: Option<PathBuf>) {
             let _com = ComGuard(unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) }.is_ok());
             loop {
                 let target = {
-                    let mut q = SHORTCUT_SYNC.lock().unwrap_or_else(|e| e.into_inner());
-                    let Some(target) = q.0.take() else {
-                        q.1 = false;
-                        return;
-                    };
-                    target
+                    let mut slot = worker.lock().unwrap_or_else(|e| e.into_inner());
+                    match std::mem::replace(&mut *slot, SyncSlot::Running) {
+                        SyncSlot::NextDefault => None,
+                        SyncSlot::NextCustom(path) => Some(path),
+                        SyncSlot::Running | SyncSlot::Idle => {
+                            *slot = SyncSlot::Idle;
+                            return;
+                        }
+                    }
                 };
                 let _ = catch_unwind(AssertUnwindSafe(|| {
                     if let Ok(exe) = std::env::current_exe() {
@@ -102,7 +117,7 @@ pub(super) fn show_on_taskbar(file: Option<PathBuf>) {
         });
     if let Err(problem) = started {
         log::warn!("[app-icon] couldn't start shortcut icon sync: {problem}");
-        SHORTCUT_SYNC.lock().unwrap_or_else(|e| e.into_inner()).1 = false;
+        *sync.lock().unwrap_or_else(|e| e.into_inner()) = SyncSlot::Idle;
     }
 }
 
@@ -125,35 +140,37 @@ fn sync_shortcuts_in(
 ) -> usize {
     let target_icon = icon.map_or_else(|| default_icon_for(executable), Path::to_path_buf);
     let mut updated = 0usize;
-    for path in dirs
-        .iter()
-        .filter_map(|dir| std::fs::read_dir(dir).ok())
-        .flatten()
-        .filter_map(Result::ok)
-        .map(|entry| entry.path())
-        .filter(|p| {
-            p.extension()
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for path in entries.flatten().map(|e| e.path()) {
+            let is_lnk = path
+                .extension()
                 .and_then(|e| e.to_str())
-                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"))
-        })
-    {
-        match update_shortcut_icon(&path, app_id, executable, &target_icon, icon.is_some()) {
-            Ok(true) => {
-                updated += 1;
-                if notify {
-                    let wide = HSTRING::from(path.as_os_str());
-                    unsafe {
-                        SHChangeNotify(
-                            SHCNE_UPDATEITEM,
-                            SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
-                            Some(wide.as_ptr().cast()),
-                            None,
-                        );
+                .is_some_and(|e| e.eq_ignore_ascii_case("lnk"));
+            if !is_lnk {
+                continue;
+            }
+            match update_shortcut_icon(&path, app_id, executable, &target_icon, icon.is_some()) {
+                Ok(true) => {
+                    updated += 1;
+                    if notify {
+                        let wide = HSTRING::from(path.as_os_str());
+                        let ptr = Some(wide.as_ptr().cast());
+                        unsafe {
+                            SHChangeNotify(
+                                SHCNE_UPDATEITEM,
+                                SHCNF_PATHW | SHCNF_FLUSHNOWAIT,
+                                ptr,
+                                None,
+                            );
+                        }
                     }
                 }
+                Ok(false) => {}
+                Err(e) => log::debug!("[app-icon] couldn't update {}: {e}", path.display()),
             }
-            Ok(false) => {}
-            Err(e) => log::debug!("[app-icon] couldn't update {}: {e}", path.display()),
         }
     }
     if updated > 0 && notify {
@@ -163,8 +180,8 @@ fn sync_shortcuts_in(
                 SHCNF_IDLIST | SHCNF_FLUSHNOWAIT,
                 None,
                 None,
-            );
-        }
+            )
+        };
     }
     updated
 }
@@ -182,14 +199,8 @@ fn read_property_text(store: &IPropertyStore, key: &PROPERTYKEY) -> Option<Strin
 
 fn lpstr_variant(text: &str) -> windows::core::Result<PROPVARIANT> {
     let mut value = PROPVARIANT::default();
-    unsafe {
-        PropVariantChangeType(
-            &mut value,
-            &PROPVARIANT::from(text),
-            PVCHF_DEFAULT,
-            VT_LPWSTR,
-        )
-    }?;
+    let src = PROPVARIANT::from(text);
+    unsafe { PropVariantChangeType(&mut value, &src, PVCHF_DEFAULT, VT_LPWSTR) }?;
     Ok(value)
 }
 
@@ -203,41 +214,32 @@ fn update_shortcut_icon(
     let path_wide = HSTRING::from(path.as_os_str());
     let link: IShellLinkW = unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }?;
     unsafe { link.cast::<IPersistFile>()?.Load(&path_wide, STGM_READ) }?;
-
     let store: IPropertyStore = link.cast()?;
-    let shortcut_app_id = read_property_text(&store, &PKEY_AppUserModel_ID);
     let mut buf = [0u16; PATH_CHARS];
-    let shortcut_target =
-        unsafe { link.GetPath(&mut buf, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32) }
-            .ok()
-            .map(|()| read_wide(&buf))
-            .filter(|text| !text.is_empty())
-            .map(PathBuf::from);
-    if !shortcut_matches(
-        shortcut_app_id.as_deref(),
-        shortcut_target.as_deref(),
-        app_id,
-        executable,
-    ) {
+    let target = unsafe { link.GetPath(&mut buf, std::ptr::null_mut(), SLGP_RAWPATH.0 as u32) }
+        .ok()
+        .map(|()| read_wide(&buf))
+        .filter(|s| !s.is_empty())
+        .map(PathBuf::from);
+    let id = read_property_text(&store, &PKEY_AppUserModel_ID);
+    if !shortcut_matches(id.as_deref(), target.as_deref(), app_id, executable) {
         return Ok(false);
     }
-
     let mut icon_index = 0i32;
-    let current_icon = unsafe { link.GetIconLocation(&mut buf, &mut icon_index) }
+    let current = unsafe { link.GetIconLocation(&mut buf, &mut icon_index) }
         .ok()
         .map(|()| read_wide(&buf))
         .unwrap_or_default();
     let target_text = target_icon.to_string_lossy();
     let expected_relaunch = format!("{target_text},0");
-    let relaunch_icon = read_property_text(&store, &PKEY_AppUserModel_RelaunchIconResource);
-    let icon_ok = icon_index == 0 && same_path_icase(&current_icon, &target_text);
-    let relaunch_ok = relaunch_icon
+    let relaunch = read_property_text(&store, &PKEY_AppUserModel_RelaunchIconResource);
+    let icon_ok = icon_index == 0 && same_path_icase(&current, &target_text);
+    let relaunch_ok = relaunch
         .as_deref()
-        .is_none_or(|existing| custom_icon && same_path_icase(existing, &expected_relaunch));
+        .is_none_or(|s| custom_icon && same_path_icase(s, &expected_relaunch));
     if icon_ok && relaunch_ok {
         return Ok(false);
     }
-
     let writable: IShellLinkW =
         unsafe { CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER) }?;
     let persist: IPersistFile = writable.cast()?;
@@ -245,16 +247,16 @@ fn update_shortcut_icon(
         persist.Load(&path_wide, STGM_READWRITE)?;
         writable.SetIconLocation(&HSTRING::from(target_icon.as_os_str()), 0)?;
     }
-    if relaunch_icon.is_some() {
-        let writable_store: IPropertyStore = writable.cast()?;
-        let value = if custom_icon {
+    if relaunch.is_some() {
+        let wstore: IPropertyStore = writable.cast()?;
+        let val = if custom_icon {
             lpstr_variant(&expected_relaunch)?
         } else {
             PROPVARIANT::default()
         };
         unsafe {
-            writable_store.SetValue(&PKEY_AppUserModel_RelaunchIconResource, &value)?;
-            writable_store.Commit()?;
+            wstore.SetValue(&PKEY_AppUserModel_RelaunchIconResource, &val)?;
+            wstore.Commit()?;
         }
     }
     unsafe { persist.Save(&path_wide, true) }?;

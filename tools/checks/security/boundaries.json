@@ -445,12 +445,13 @@
       ]
     },
     {
-      "id": "page-script-message-count:engine/ios/page_script.js",
+      "id": "page-script-message-count:ardia/linux/page_script.js",
       "source": "page",
-      "guard": "The copy the Linux engine compiles in. Every send or post call, including those with a kind computed at run time; each literal kind has its own row. The count changes when a send is added, so a new one gets reviewed",
+      "guard": "The script the Linux engine compiles in: the Mac script with the edits in generate_page_script.py. Every send or post call, including those with a kind computed at run time; each literal kind has its own row. The count changes when a send is added, so a new one gets reviewed",
       "count": 36,
       "checks": [
-        "engine/ios/page_script.js"
+        "crates/engine/src/page_script.js",
+        "engine/linux/src/ardia/linux/generate_page_script.py#LINUX_EDITS"
       ]
     },
     {
@@ -855,12 +856,13 @@
       ]
     },
     {
-      "id": "page-script-listener-count:engine/ios/page_script.js",
+      "id": "page-script-listener-count:ardia/linux/page_script.js",
       "source": "page",
-      "guard": "The copy the Linux engine compiles in. Listener calls excluding aliases supplied through object arguments. Each event type has its own row",
+      "guard": "The script the Linux engine compiles in: the Mac script with the edits in generate_page_script.py. Listener calls excluding aliases supplied through object arguments. Each event type has its own row",
       "count": 64,
       "checks": [
-        "engine/ios/page_script.js"
+        "crates/engine/src/page_script.js",
+        "engine/linux/src/ardia/linux/generate_page_script.py#LINUX_EDITS"
       ]
     },
     {
@@ -873,12 +875,13 @@
       ]
     },
     {
-      "id": "page-script-listener-count:engine/ios/page_script.js#object-arguments",
+      "id": "page-script-listener-count:ardia/linux/page_script.js#object-arguments",
       "source": "page",
-      "guard": "The copy the Linux engine compiles in. Listener aliases supplied through object arguments, including the deferred field provider. Each event type has its own row.",
+      "guard": "The script the Linux engine compiles in: the Mac script with the edits in generate_page_script.py. Listener aliases supplied through object arguments, including the deferred field provider. Each event type has its own row.",
       "count": 6,
       "checks": [
-        "engine/ios/page_script.js#fieldEnvironment"
+        "crates/engine/src/page_script.js#fieldEnvironment",
+        "engine/linux/src/ardia/linux/generate_page_script.py#LINUX_EDITS"
       ]
     },
     {

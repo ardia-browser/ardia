@@ -86,7 +86,7 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
   - Without the translation units a `BUILD.gn` under `engine/` lists only inside `if (is_mac)`, such as
     `ac_external_apps.mm`. Headers there stay in both keys, since Linux code may include them.
   - Plus what `engine/linux/copies.tsv` lists (`<source><TAB><target>`, read by `apply.sh` and the key alike):
-    a few `engine/core` headers, `engine/ios/page_script.js` and the logos.
+    a few `engine/core` headers, `crates/engine/src/page_script.js` and the logos.
   - Plus `crates/app/assets/offline-game` and its pipeline, because the Linux build packs the offline game too
     (`game-resource.sh`).
   `engine/engine-key.sh --platform linux --paths` gives the git pathspecs of those inputs; uncommitted changes there

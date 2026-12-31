@@ -1,4 +1,5 @@
 use std::io::{self, Read};
+use std::os::windows::io::{AsRawHandle, RawHandle};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -46,6 +47,18 @@ fn target(exe: &Path) -> Option<PathBuf> {
 #[link(name = "kernel32")]
 unsafe extern "system" {
     fn SetConsoleCtrlHandler(handler: extern "system" fn(u32) -> i32, add: i32) -> i32;
+    fn SetHandleInformation(handle: RawHandle, mask: u32, flags: u32) -> i32;
+}
+
+fn keep_original_stdio_from_child() {
+    const HANDLE_FLAG_INHERIT: u32 = 1;
+    for handle in [
+        io::stdin().as_raw_handle(),
+        io::stdout().as_raw_handle(),
+        io::stderr().as_raw_handle(),
+    ] {
+        unsafe { SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) };
+    }
 }
 
 extern "system" fn wait_for_child(event: u32) -> i32 {
@@ -64,6 +77,7 @@ fn main() -> io::Result<()> {
     if unsafe { SetConsoleCtrlHandler(wait_for_child, 1) } == 0 {
         return Err(io::Error::last_os_error());
     }
+    keep_original_stdio_from_child();
     let status = Command::new(program)
         .args(std::env::args_os().skip(1))
         .status()?;

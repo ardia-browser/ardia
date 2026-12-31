@@ -1614,15 +1614,40 @@ fn check_native_launcher(file: &str, nested: bool) {
             process.exitCode = 1;
         }
     "#;
-    let run = || {
+    let closes_before_worker = r#"
+        const { spawn } = require('node:child_process');
+        const start = `
+            const worker = require('node:child_process').spawn(
+                process.argv[1],
+                ['-e', 'setTimeout(() => {}, 30000)'],
+                { detached: true, windowsHide: true, stdio: 'ignore' },
+            );
+            worker.unref();
+            console.log(worker.pid);
+        `;
+        process.env.PATH = process.argv[1];
+        const child = spawn('ardia', ['-e', start, process.execPath], { windowsHide: true });
+        let worker = '';
+        child.stdout.on('data', data => worker += data);
+        child.on('close', code => {
+            if (code !== 0) throw new Error(`exit ${code}`);
+            process.kill(Number(worker));
+        });
+    "#;
+    let run_probe = |script: &str| {
         Command::new("node")
-            .args(["-e", probe])
+            .args(["-e", script])
             .arg(runnable_path(&s.places.bin_dir))
             .status()
             .unwrap()
             .success()
     };
+    let run = || run_probe(probe);
     assert!(run());
+    assert!(
+        run_probe(closes_before_worker),
+        "a detached worker kept the launcher's stdio open"
+    );
     let store = s.places.plugin_store("cli");
     assert!(swap_link(&store, CURRENT, "../wrong"));
     assert!(!run());

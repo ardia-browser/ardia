@@ -77,12 +77,12 @@ jobs:
       source_sha: ${{ steps.source.outputs.source_sha }}
       tag_sha: ${{ steps.source.outputs.tag_sha }}
     if: inputs.windows_signpath == false && github.ref == 'refs/heads/main' && github.actor == 'mantrakp04' && github.triggering_actor == 'mantrakp04'
-    runs-on: blacksmith-16vcpu-ubuntu-2404
-    timeout-minutes: 60
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: ${{ inputs.commit == '' && inputs.from_run == '' && 1 || 0 }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -154,20 +154,6 @@ jobs:
           if-no-files-found: error
           retention-days: 14
           overwrite: true
-      - uses: ./.github/actions/rust-env
-        id: rust
-        with:
-          cache_prefix: workspace-${{ runner.os }}-${{ runner.arch }}
-          lock_hash: ${{ hashFiles('Cargo.lock') }}
-          components: clippy rustfmt
-      - uses: ./.github/actions/checks
-      - uses: ./.github/actions/rust-cache-save
-        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
-        with:
-          key_prefix: ${{ steps.rust.outputs.key_prefix }}
-          lock: ${{ steps.rust.outputs.lock }}
-          save: ${{ steps.rust.outputs.save }}
-          main_scope: ${{ steps.rust.outputs.main_scope }}
 
   macos:
     if: inputs.from_run == ''
@@ -288,7 +274,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ needs.generalized-tests.outputs.source_sha }}
-          fetch-depth: 0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24

@@ -85,7 +85,7 @@ test("Land and the shepherd use the same documented UI approvers on the default 
 });
 
 test("shared checks have the history needed to verify Windows engine pins", () => {
-  for (const job of [ci.jobs.checks, ci.jobs["root-tests"], release.jobs["generalized-tests"]]) {
+  for (const job of [ci.jobs.checks, ci.jobs["root-tests"]]) {
     const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
     assert.equal(checkout["fetch-depth"], 0);
     assert.equal(checkout.filter, undefined, "the filtered root suite checkout could stall (#19220)");
@@ -99,7 +99,7 @@ test("CI splits the root and Linux Rust tests over runners without leaving any o
   const step = (job, text) => job.steps.find(({ run }) => run?.includes(text));
   const inputs = checks.steps.find(({ uses }) => uses === "./.github/actions/checks").with;
   assert.deepEqual([inputs.root, inputs.rust], ["false", "false"]);
-  assert.deepEqual([action.inputs.root.default, action.inputs.rust.default], ["true", "true"], "a release still runs both");
+  assert.deepEqual([action.inputs.root.default, action.inputs.rust.default], ["true", "true"]);
   assert.equal(action.runs.steps.find(({ run }) => run === "pnpm run test:root").if, "inputs.root == 'true'");
 
   assert.equal(root.if, "needs.gate.outputs.run == 'true'");

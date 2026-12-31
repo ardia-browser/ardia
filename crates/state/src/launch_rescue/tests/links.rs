@@ -13,7 +13,7 @@ fn refused(dir: &DataDir) {
 #[test]
 fn a_linked_session_is_refused() {
     let (_folder, dir) = data_dir();
-    put_aside(&dir, "20251231-235959", b"older");
+    put_aside(&dir, "20251231-235959", &session_named("older"));
     let elsewhere = dir.root().join("elsewhere.json");
     fs::write(&elsewhere, SAVED).unwrap();
     let aside = put_aside(&dir, STAMP, b"");

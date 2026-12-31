@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Value, json};
 
 use crate::persistence::session::missing::opened_copy_is_from;
-use crate::persistence::session::{LoadOptions, LoadReport, SESSION, SessionFiles};
+use crate::persistence::session::{LoadOptions, LoadReport, SESSION, SessionFiles, usable_session};
 use crate::persistence::{DataDir, Limits, PersistError};
 use crate::store::{BrowserStore, now_ms};
 
@@ -139,11 +139,19 @@ fn read_up_to_the_limit(path: &Path) -> io::Result<Vec<u8>> {
     Ok(bytes)
 }
 
-fn set_aside_session(dir: &DataDir, stamp: &str) -> Option<Vec<u8>> {
+fn worth_putting_back(session: Vec<u8>) -> Option<String> {
+    matches!(usable_session(&session), Ok(_) | Err("newer"))
+        .then(|| String::from_utf8(session).ok())
+        .flatten()
+}
+
+fn set_aside_session(dir: &DataDir, stamp: &str) -> Option<String> {
     let path = dir.root().join(RECOVERY_FOLDER).join(stamp).join(SESSION);
     fs::symlink_metadata(&path)
         .is_ok_and(|found| found.is_file())
-        .then(|| read_up_to_the_limit(&path).unwrap_or_default())
+        .then(|| read_up_to_the_limit(&path).ok())
+        .flatten()
+        .and_then(worth_putting_back)
 }
 
 fn tried(dir: &DataDir) -> Option<Try> {
@@ -171,7 +179,7 @@ fn reopen(
     let memory = json!({ "setAside": stamp, "known": known }).to_string();
     let written = dir
         .write_atomic(TRIED, memory.as_bytes())
-        .and_then(|()| write_session(&String::from_utf8(session).unwrap_or_default()));
+        .and_then(|()| write_session(&session));
     if written.is_err() && first_try && !dir.exists(SESSION) {
         let _ = forget_the_try(dir);
     }
@@ -247,6 +255,15 @@ fn guard_took_the_session(dir: &DataDir, note: GuardNote) -> bool {
     !note.settled_before && !set_aside_sessions(dir).is_empty()
 }
 
+fn session_to_reopen_is_lost(dir: &DataDir, note: GuardNote) -> bool {
+    let found = set_aside_sessions(dir);
+    let before = tried(dir);
+    match plan(note, before.as_ref(), &found, dir.exists(SESSION)) {
+        Plan::Reopen(stamp) => set_aside_session(dir, stamp).is_none(),
+        Plan::AsUsual | Plan::LeaveUnloaded => false,
+    }
+}
+
 pub struct Opened {
     pub store: BrowserStore,
     pub report: LoadReport,
@@ -257,10 +274,11 @@ pub struct Opened {
 pub fn open(dir: DataDir, options: LoadOptions, note: Option<GuardNote>) -> io::Result<Opened> {
     let after_a_crash = note.is_some_and(|note| !note.settled_before);
     let note = note.filter(|note| !a_copy_is_newer_than_what_was_set_aside(&dir, options, *note));
-    let guard_took_session = note.is_some_and(|note| guard_took_the_session(&dir, note));
+    let lost = note.is_some_and(|note| session_to_reopen_is_lost(&dir, note));
+    let guard_took_session = !lost && note.is_some_and(|note| guard_took_the_session(&dir, note));
     let prepared = note.map_or(Ok(false), |note| prepare(&dir, note));
     let tabs_unloaded = match prepared {
-        Ok(tabs_unloaded) => tabs_unloaded,
+        Ok(tabs_unloaded) => tabs_unloaded || lost,
         Err(_) => after_a_crash && dir.exists(SESSION),
     };
     let problem = prepared.err();

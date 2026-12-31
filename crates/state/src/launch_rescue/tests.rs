@@ -10,6 +10,7 @@ mod links;
 mod missing;
 mod orders;
 mod sign_out;
+mod unusable;
 mod walk;
 
 const SAVED: &str = include_str!("../../tests/fixtures/session-v12.json");
@@ -38,6 +39,12 @@ fn put_aside(dir: &DataDir, stamp: &str, session: &[u8]) -> std::path::PathBuf {
     fs::create_dir_all(&folder).expect("a recovery folder");
     fs::write(folder.join(SESSION), session).expect("a set-aside session");
     folder.join(SESSION)
+}
+
+fn session_named(name: &str) -> Vec<u8> {
+    json!({ "version": 12, "tabs": [], "name": name })
+        .to_string()
+        .into_bytes()
 }
 
 fn saved_session(dir: &DataDir) -> Option<Vec<u8>> {
@@ -169,8 +176,8 @@ fn nothing_to_bring_back_opens_empty() {
 #[test]
 fn only_the_newest_folder_with_an_exact_timestamp_counts() {
     let (_folder, dir) = data_dir();
-    put_aside(&dir, "20251231-235959", b"older");
-    put_aside(&dir, STAMP, b"newest");
+    put_aside(&dir, "20251231-235959", &session_named("older"));
+    put_aside(&dir, STAMP, &session_named("newest"));
     for name in [
         "20261222-0815000",
         "20261222-08150",
@@ -188,7 +195,7 @@ fn only_the_newest_folder_with_an_exact_timestamp_counts() {
         assert!(!is_stamp(name), "{name}");
     }
     for name in ["20261222-0815000", "20261322-081500", "zzz"] {
-        put_aside(&dir, name, b"wrong name");
+        put_aside(&dir, name, &session_named("wrong name"));
     }
     fs::write(
         dir.root().join(RECOVERY_FOLDER).join("20270101-000000"),
@@ -196,23 +203,26 @@ fn only_the_newest_folder_with_an_exact_timestamp_counts() {
     )
     .unwrap();
     assert!(prepare(&dir, JUST_SET_ASIDE).unwrap());
-    assert_eq!(saved_session(&dir).unwrap(), b"newest");
+    assert_eq!(saved_session(&dir).unwrap(), session_named("newest"));
 }
 
 #[test]
 fn a_newer_folder_the_guard_left_empty_is_passed_over() {
     let (_folder, dir) = data_dir();
-    put_aside(&dir, "20261222-081400", b"the last session");
+    put_aside(&dir, "20261222-081400", &session_named("the last session"));
     fs::create_dir_all(dir.root().join(RECOVERY_FOLDER).join(STAMP)).unwrap();
     assert!(prepare(&dir, UNFINISHED).unwrap());
-    assert_eq!(saved_session(&dir).unwrap(), b"the last session");
+    assert_eq!(
+        saved_session(&dir).unwrap(),
+        session_named("the last session")
+    );
 }
 
 #[test]
 fn a_session_already_in_place_is_never_replaced() {
     for note in [JUST_SET_ASIDE, UNFINISHED, SETTLED] {
         let (_folder, dir) = data_dir();
-        put_aside(&dir, STAMP, b"set aside");
+        put_aside(&dir, STAMP, &session_named("set aside"));
         dir.write_atomic(SESSION, b"in place").unwrap();
         assert!(!prepare(&dir, note).unwrap());
         assert_eq!(saved_session(&dir).unwrap(), b"in place");
@@ -260,10 +270,10 @@ fn a_try_is_forgotten_only_once_the_guard_counts_the_start_as_finished() {
 #[test]
 fn a_second_set_aside_opens_empty_even_after_the_clock_went_back() {
     let (_folder, dir) = data_dir();
-    put_aside(&dir, STAMP, b"first");
+    put_aside(&dir, STAMP, &session_named("first"));
     assert!(prepare(&dir, JUST_SET_ASIDE).unwrap());
     dir.remove(SESSION).unwrap();
-    put_aside(&dir, "20261222-071500", b"second");
+    put_aside(&dir, "20261222-071500", &session_named("second"));
     assert!(!prepare(&dir, JUST_SET_ASIDE).unwrap());
     assert!(!dir.exists(SESSION));
 }

@@ -2021,6 +2021,13 @@ class RunnerTest(unittest.TestCase):
         self.active = 0
         self.most_active = 0
 
+    def test_ramdisk_tmpdir_is_scoped_to_test_processes(self):
+        with patch.dict(os.environ, {"TMPDIR": "build", "ARDIA_TEST_TMPDIR": "tests"}):
+            env = gpui.libtest_env(self.scratch)
+            self.assertEqual(env["TMPDIR"], "tests")
+            self.assertNotIn("ARDIA_TEST_TMPDIR", env)
+            self.assertEqual(os.environ["TMPDIR"], "build")
+
     def note(self, event):
         with self.lock:
             self.events.append(event)

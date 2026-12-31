@@ -1,3 +1,5 @@
+mod join;
+
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -438,6 +440,7 @@ fn replaced_at(
     state: &BrowserState,
     profile: &ProfileId,
     visible: &IndexMap<String, Value>,
+    join: Option<&join::Join>,
     prepared: Option<(&Arc<BookmarkTree>, &Arc<BookmarkTree>)>,
     now: i64,
 ) -> Option<BrowserState> {
@@ -445,7 +448,7 @@ fn replaced_at(
     let tree = state.bookmarks.get(&engine)?;
     let next_tree = match prepared {
         Some((seen, built)) if Arc::ptr_eq(tree, seen) => Arc::clone(built),
-        _ => Arc::new(applied_tree(tree, visible, now)?),
+        _ => Arc::new(join::build(tree, visible, join, now)?),
     };
     if *next_tree == **tree {
         return None;
@@ -453,15 +456,6 @@ fn replaced_at(
     let mut next = state.clone();
     Arc::make_mut(&mut next.bookmarks).insert(engine, next_tree);
     Some(next)
-}
-
-fn replaced(
-    state: &BrowserState,
-    profile: &ProfileId,
-    visible: &IndexMap<String, Value>,
-    prepared: Option<(&Arc<BookmarkTree>, &Arc<BookmarkTree>)>,
-) -> Option<BrowserState> {
-    replaced_at(state, profile, visible, prepared, state::store::now_ms())
 }
 
 impl BookmarksAdapter {
@@ -494,6 +488,16 @@ impl Adapter for BookmarksAdapter {
     }
 
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
+        let scope = cx.state();
+        if super::pinned::claims::joining(scope)
+            || scope
+                .apply_as
+                .as_ref()
+                .and_then(|modes| modes.get(BOOKMARK))
+                .is_some_and(|mode| mode == "joining")
+        {
+            return None;
+        }
         let state = self.cx.view.profile_view(&self.profile)?;
         if !self.read_from_chrome(&state) {
             return None;
@@ -513,7 +517,7 @@ impl Adapter for BookmarksAdapter {
         &mut self,
         visible: &IndexMap<String, Value>,
         _changed: &IndexSet<String>,
-        _records: &ApplyRecords,
+        records: &ApplyRecords,
     ) -> bool {
         let state = self.cx.host.state();
         if !self.read_from_chrome(&state) {
@@ -522,8 +526,9 @@ impl Adapter for BookmarksAdapter {
         let Some(tree) = state.bookmarks_of(&self.profile) else {
             return false;
         };
-        let now = state::store::now_ms();
-        let Some(next_tree) = applied_tree(tree, visible, now) else {
+        let now = records.now;
+        let join = join::Join::new(records);
+        let Some(next_tree) = join::build(tree, visible, join.as_ref(), now) else {
             return false;
         };
         if next_tree == **tree {
@@ -534,7 +539,8 @@ impl Adapter for BookmarksAdapter {
         let profile = self.profile.clone();
         let visible = visible.clone();
         data_engine::edit_state(&self.cx, move |state| {
-            replaced(state, &profile, &visible, Some((&seen, &built)))
+            let prepared = Some((&seen, &built));
+            replaced_at(state, &profile, &visible, join.as_ref(), prepared, now)
         })
     }
 }
@@ -543,7 +549,7 @@ impl Adapter for BookmarksAdapter {
 mod tests {
     use super::*;
     use crate::adapters::data_engine::fake;
-    use crate::adapters::tests_support::{MemoryTransport, run_cycle};
+    use crate::adapters::tests_support::{MemoryTransport, run_cycle_with_clock};
     use serde_json::json;
     use state::sync_engine::scope::ScopeState;
 
@@ -555,12 +561,13 @@ mod tests {
     }
 
     fn cycle(transport: &MemoryTransport, cx: &CycleContext, scope: &mut ScopeState, device: &str) {
-        run_cycle(
+        run_cycle_with_clock(
             transport,
             "p:x",
             scope,
             device,
             vec![adapter(cx, &ProfileId::default_profile())],
+            &|| 1_800_000_000_000,
         );
     }
 
@@ -612,6 +619,180 @@ mod tests {
     const A: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
     const F: &str = "ffffffff-ffff-4fff-8fff-ffffffffffff";
     const C: &str = "cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    const B: &str = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+    const D: &str = "dddddddd-dddd-4ddd-8ddd-dddddddddddd";
+
+    #[test]
+    fn bookmark_join_claims_matching_nodes_before_publishing_local_children() {
+        for waits in 0..=2 {
+            let transport = MemoryTransport::default();
+            let profile = ProfileId::default_profile();
+            let (a, _) = fake::context(
+                state_with(tree(vec![
+                    (F, "bar@default", None, "Work"),
+                    (A, F, Some("https://a.example/"), "Remote"),
+                ])),
+                "AAAA",
+            );
+            let (b, engine) = fake::context(
+                state_with(tree(vec![
+                    (B, "bar@default", None, "Work"),
+                    (C, B, Some("https://a.example"), "Local"),
+                    (D, B, Some("https://d.example/"), "Mine"),
+                ])),
+                "BBBB",
+            );
+            let mut sa = ScopeState {
+                joined: true,
+                ..ScopeState::default()
+            };
+            cycle(&transport, &a, &mut sa, "AAAA");
+            let mut sb = ScopeState {
+                await_remote: Some(true),
+                ..ScopeState::default()
+            };
+            engine.closed.lock().push(profile.clone());
+            for _ in 0..waits {
+                cycle(&transport, &b, &mut sb, "BBBB");
+                assert!(sb.joined);
+                assert_eq!(sb.unapplied.len(), 2);
+                assert_eq!(sb.visible(BOOKMARK).len(), 2);
+            }
+            engine.closed.lock().clear();
+            cycle(&transport, &b, &mut sb, "BBBB");
+            assert!(sb.joined);
+            assert_eq!(sb.visible(BOOKMARK).len(), 2);
+            cycle(&transport, &b, &mut sb, "BBBB");
+            cycle(&transport, &a, &mut sa, "AAAA");
+            for cx in [&a, &b] {
+                let state = cx.host.state();
+                let t = state.bookmarks_of(&profile).unwrap();
+                assert_eq!(t.children("bar@default"), &[BookmarkId::new(F)]);
+                assert_eq!(t.children(F), &[BookmarkId::new(A), BookmarkId::new(D)]);
+                assert_eq!(t.get(A).unwrap().title(), "Remote");
+            }
+            assert_eq!(sa.visible(BOOKMARK), sb.visible(BOOKMARK));
+            assert_eq!(sa.visible(BOOKMARK).len(), 3);
+        }
+    }
+
+    #[test]
+    fn bookmark_join_reserves_exact_keys_and_honors_tombstones() {
+        let transport = MemoryTransport::default();
+        let (cx, _) = fake::context(
+            state_with(tree(vec![
+                (B, "bar@default", None, "Work"),
+                (F, "bar@default", None, "Old"),
+                (A, B, Some("https://a.example/"), "Deleted"),
+                (C, B, Some("https://c.example/"), "Mine"),
+            ])),
+            "BBBB",
+        );
+        transport.inject_at(
+            "p:x",
+            "AAAA",
+            1_800_000_000_000,
+            vec![
+                (
+                    &format!("bm:{F}"),
+                    json!({"k":"f","p":"bar","t":"Work","a":7,"pos":"V"}),
+                ),
+                (&format!("bm:{A}"), Value::Null),
+            ],
+        );
+        let mut scope = ScopeState {
+            await_remote: Some(true),
+            ..ScopeState::default()
+        };
+        let profile = ProfileId::default_profile();
+        for _ in 0..3 {
+            cycle(&transport, &cx, &mut scope, "BBBB");
+            let state = cx.host.state();
+            let t = state.bookmarks_of(&profile).unwrap();
+            assert_eq!(t.children("bar@default").len(), 2);
+            assert_eq!(t.children(B), &[BookmarkId::new(C)]);
+            assert_eq!(t.get(F).unwrap().title(), "Work");
+            assert!(t.get(A).is_none());
+            assert!(scope.records[&format!("bm:{A}")].v.is_null());
+        }
+    }
+
+    #[test]
+    fn exhaustive_bookmark_join_pairs_siblings_once_in_position_order() {
+        let profile = ProfileId::default_profile();
+        for folder in [false, true] {
+            for local_count in 0..=2 {
+                for remote_count in 0..=2 {
+                    for same_parent in [false, true] {
+                        for reverse_delivery in [false, true] {
+                            let url = (!folder).then_some("https://example.org/doc#one");
+                            let mut nodes = vec![(B, "bar@default", None, "Top")];
+                            for id in [A, C].into_iter().take(local_count) {
+                                nodes.push((id, B, url, "Repeated"));
+                            }
+                            let (cx, _) = fake::context(state_with(tree(nodes)), "BBBB");
+                            let parent = if same_parent { F } else { "other@default" };
+                            let mut remote = vec![(F, "bar@default", None, "Top")];
+                            for id in [D, "legacy"].into_iter().take(remote_count) {
+                                remote.push((id, parent, url, "Repeated"));
+                            }
+                            let mut visible = extract_values(&tree(remote), &|_| None);
+                            if reverse_delivery {
+                                visible.reverse();
+                            }
+                            let scope = ScopeState::default();
+                            let records = ApplyRecords::new(&scope, 1, 1, false, &|| false);
+                            let mut receiver = adapter(&cx, &profile);
+                            for _ in 0..2 {
+                                assert!(receiver.apply(&visible, &IndexSet::new(), &records));
+                                let state = cx.host.state();
+                                let t = state.bookmarks_of(&profile).unwrap();
+                                let matched = if same_parent {
+                                    local_count.min(remote_count)
+                                } else {
+                                    0
+                                };
+                                let values = extract_values(t, &|_| None);
+                                assert_eq!(values.len(), 1 + local_count + remote_count - matched);
+                                assert!(visible.keys().all(|key| values.contains_key(key)));
+                                for (i, id) in [A, C].into_iter().take(local_count).enumerate() {
+                                    assert_eq!(t.get(id).is_some(), i >= matched);
+                                    if i >= matched {
+                                        assert_eq!(values[&format!("bm:{id}")]["p"], F);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bookmark_join_rechecks_local_children_added_before_install() {
+        let profile = ProfileId::default_profile();
+        let seen = Arc::new(tree(vec![(B, "bar@default", None, "Work")]));
+        let remote = tree(vec![(F, "bar@default", None, "Work")]);
+        let visible = extract_values(&remote, &|_| None);
+        let scope = ScopeState {
+            await_remote: Some(true),
+            ..ScopeState::default()
+        };
+        let records = ApplyRecords::new(&scope, 1, 1, true, &|| false);
+        let join = join::Join::new(&records);
+        let built = Arc::new(join::build(&seen, &visible, join.as_ref(), 1).unwrap());
+        let edited = state_with(tree(vec![
+            (B, "bar@default", None, "Work"),
+            (C, B, Some("https://c.example/"), "Mine"),
+        ]));
+        let prepared = Some((&seen, &built));
+        let installed =
+            replaced_at(&edited, &profile, &visible, join.as_ref(), prepared, 1).unwrap();
+        let current = installed.bookmarks_of(&profile).unwrap();
+        assert_eq!(current.children(F), &[BookmarkId::new(C)]);
+        assert!(current.get(B).is_none());
+    }
 
     #[test]
     fn legacy_ids_map_to_the_same_uuid_as_the_old_app() {
@@ -1257,9 +1438,10 @@ mod tests {
                         _ => Arc::new(make_tree((init_kind + 2) % 4)),
                     };
                     let install_state = state_with_tree(Arc::clone(&install_tree));
-                    let expected = replaced_at(&install_state, &profile, &visible, None, now);
+                    let expected = replaced_at(&install_state, &profile, &visible, None, None, now);
                     let prepared = built.as_ref().map(|b| (&seen, b));
-                    let actual = replaced_at(&install_state, &profile, &visible, prepared, now);
+                    let actual =
+                        replaced_at(&install_state, &profile, &visible, None, prepared, now);
                     assert_eq!(
                         actual.as_ref().and_then(|s| s.bookmarks_of(&profile)),
                         expected.as_ref().and_then(|s| s.bookmarks_of(&profile)),
@@ -1279,9 +1461,9 @@ mod tests {
                     if interleave == 3 {
                         let retry_state = state_with_tree(Arc::new(make_tree((init_kind + 3) % 4)));
                         let retry_expected =
-                            replaced_at(&retry_state, &profile, &visible, None, now);
+                            replaced_at(&retry_state, &profile, &visible, None, None, now);
                         let retry_actual =
-                            replaced_at(&retry_state, &profile, &visible, prepared, now);
+                            replaced_at(&retry_state, &profile, &visible, None, prepared, now);
                         assert_eq!(
                             retry_actual.as_ref().and_then(|s| s.bookmarks_of(&profile)),
                             retry_expected

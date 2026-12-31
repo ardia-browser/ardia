@@ -15,12 +15,18 @@ on:
       engine_floor:
         type: string
         default: ''
+      ref:
+        type: string
+        default: ''
       mac_keyboard:
         type: boolean
         default: false
       mac_scripts:
         type: boolean
         default: false
+      base_sha:
+        type: string
+        default: ''
     secrets:
       MACOS_CERTIFICATE_P12:
         required: false
@@ -58,6 +64,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         timeout-minutes: 6
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
           fetch-depth: 1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
@@ -119,6 +126,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -199,6 +207,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -247,8 +256,10 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ inputs.base_sha != '' && '0' || '2' }}
+          filter: ${{ inputs.base_sha != '' && 'blob:none' || '' }}
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
@@ -258,6 +269,7 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: macOS script tests
         env:
+          BASE_SHA: ${{ inputs.base_sha }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
@@ -278,6 +290,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
@@ -307,7 +320,7 @@ jobs:
         run: scripts/release/signing.sh setup
       - name: Sign, notarize and create the appcast
         env:
-          GPUI_PORT_SHA: ${{ github.sha }}
+          GPUI_PORT_SHA: ${{ inputs.ref }}
           NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
           NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
         run: scripts/release/release.sh "$VERSION" --phase sign
@@ -345,6 +358,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
           fetch-depth: 2
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce

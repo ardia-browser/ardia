@@ -446,7 +446,7 @@ fn restoring_a_pinned_visit_keeps_its_own_zoom_and_mute_together() {
                         (later_url, later, false, close_again),
                     ] {
                         w.act(Action::ActivateTab { tab: pin.clone() });
-                        go_to(&mut w, &pin, url);
+                        w.report_url(&pin, url);
                         w.act(Action::SetZoom {
                             tab: pin.clone(),
                             zoom,

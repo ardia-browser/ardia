@@ -605,6 +605,16 @@ mod macos {
         unsafe { msg_send![class!(NSString), stringWithUTF8String: text.as_ptr()] }
     }
 
+    fn test_pasteboard() -> Retained<AnyObject> {
+        unsafe {
+            let uuid: Retained<AnyObject> = msg_send![class!(NSUUID), UUID];
+            let uuid: Retained<AnyObject> = msg_send![&*uuid, UUIDString];
+            let name: Retained<AnyObject> =
+                msg_send![&*ns_string(c"dev.gpui.test."), stringByAppendingString: &*uuid];
+            msg_send![class!(NSPasteboard), pasteboardWithName: &*name]
+        }
+    }
+
     fn post(name: &CStr) {
         unsafe {
             let name = ns_string(name);
@@ -1699,9 +1709,7 @@ mod macos {
 
     fn drag_text(plain_text: &AnyObject) -> Retained<AnyObject> {
         let pasteboard: Retained<AnyObject> = unsafe {
-            let pasteboard: *mut AnyObject =
-                msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
-            let pasteboard = Retained::retain(pasteboard).expect("a pasteboard");
+            let pasteboard = test_pasteboard();
             let _: isize = msg_send![&*pasteboard, clearContents];
             let text = ns_string(c"dragged text");
             let written: Bool = msg_send![&*pasteboard, setString: &*text, forType: plain_text];
@@ -3267,7 +3275,7 @@ mod macos {
             during_render, settled,
             "{source}: a render that moves the traffic lights leaves the buttons for its frame, or a screen refresh shows them at the new layout's spot over the old one"
         );
-        assert!(drew, "{source}: the frame draws");
+        assert!(drew, "{source}: the frame draws: {}", window.debug_state());
         assert!(
             with_transaction,
             "{source}: the frame that moves the buttons presents in the Core Animation transaction that moves them"
@@ -4080,8 +4088,7 @@ mod macos {
 
     fn html_only_clipboard_reads_as_plain_text_on_the_main_thread() {
         unsafe {
-            let pasteboard: Retained<AnyObject> =
-                msg_send![class!(NSPasteboard), pasteboardWithUniqueName];
+            let pasteboard = test_pasteboard();
             let html = ns_string(c"public.html");
             let types: Retained<AnyObject> = msg_send![class!(NSArray), arrayWithObject: &*html];
             let _: isize = msg_send![
@@ -6609,7 +6616,7 @@ mod macos {
                 if chrome {
                     scene.traffic_lights = Some((point(px(30.), px(26.)), 1.));
                 }
-                let drew = window.draw(&scene);
+                let drew = drawn(&*window, &scene);
                 let state = window.debug_state();
                 assert_eq!(state["composited_groups"]["frames"], u64::from(composited));
                 assert_eq!(state["composited_groups"]["link_frames_deferred"], 0);
@@ -6671,7 +6678,7 @@ mod macos {
                 let mut scene = Scene::default();
                 scene.insert_liquid_glass(region(1, scaled(40., 40., 400., 200.), None));
                 scene.finish();
-                let drew = window.draw(&scene);
+                let drew = drawn(&*window, &scene);
                 let before_hide = window.debug_state();
                 set_host_visible(&host, false);
                 let after_hide = window.debug_state();

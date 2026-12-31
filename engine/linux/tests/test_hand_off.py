@@ -116,6 +116,25 @@ class HandOffTests(unittest.TestCase):
     def test_a_lost_answer_after_a_request_is_never_resent(self):
         self.run_case('hung-up')
 
+    def test_only_a_request_sent_whole_and_never_settled_says_what_may_have_opened(self):
+        self.run_case('unconfirmed')
+
+    def test_only_a_reply_that_agrees_with_itself_says_nothing_opened(self):
+        self.run_case('nothing-opened')
+
+    def test_a_request_cut_short_never_says_it_may_have_opened(self):
+        self.run_case('partly-written')
+
+    def test_a_link_sent_in_the_grace_is_never_forgotten_by_a_later_failure(self):
+        self.run_case('unconfirmed-in-grace')
+
+    def test_the_late_answer_it_reads_is_the_one_the_running_ardia_sends(self):
+        self.assertIn('inline constexpr std::string_view kNoAnswerInTime =\n'
+                      '    "Ardia didn\'t answer in time; the request may still run.";',
+                      (LINUX / 'ac_linux_hand_off.h').read_text())
+        self.assertIn('pub const NO_ANSWER_IN_TIME: &str = "Ardia didn\'t answer in time; the request may still run.";',
+                      (REPO / 'crates/app/src/control_protocol.rs').read_text())
+
     def test_a_saturated_backlog_is_retried_until_the_deadline_and_never_blocks(self):
         self.run_case('saturated')
 

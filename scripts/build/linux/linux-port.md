@@ -2762,7 +2762,8 @@ before its path, or an ASCII space, control character or DEL anywhere. It always
 quit. No renderer starts and no sandbox switch is added. An older engine, a missing socket, a missing or unheld lock,
 files or additional switches leave the sandbox refusal in place. Exit zero means the running browser accepted the links
 for processing. An opening rule can still cancel or redirect them. If the connection closes or the reply times out after
-sending, check the running browser before retrying. The launcher never resends an unconfirmed request.
+sending, the message says that the links may have opened and to check which ones did before trying again. The launcher
+never resends an unconfirmed request.
 
 When the engine hosts the GPUI app, a second launch for the same data folder never becomes a second browser. A launch
 normally reaches the running browser through Chromium's process singleton, which hands over its command line as stock:
@@ -2968,7 +2969,7 @@ prerequisite for naming the Linux executable `ardia`.
   retried, and the clock, the sleep and the poll come from a `Pacer` the tests replace. If the engine lock is let go
   while the launch waits, the running Ardia quit, and the launch, which no longer holds the singleton, stops and says
   to open Ardia again. After a request is written, a lost or invalid answer ends it, since the link may already be
-  open.
+  open, and the message says so (The answer, below).
 - **An earlier Ardia** that predates the engine lock holds only `ardia.lock`. Chromium's singleton still reaches it
   first; only when the singleton was taken anyway and the engine lock is this launch's does `HandOffAfterSingleton` find
   that file held, with a brief `flock(LOCK_SH | LOCK_NB)` that it releases at once and that only the engine lock's
@@ -2985,9 +2986,14 @@ prerequisite for naming the Linux executable `ardia`.
   links finds it still holding its lock, the engine prints that Ardia is running with the folder. A normal hand-off
   exits `NORMAL_EXIT_PROCESS_NOTIFIED`, which `ChromeMain` reports as a normal exit. The AppImage’s
   `--ardia-hand-off-only` mode returns zero directly. Otherwise it prints one line on stderr naming the folder and why (the socket
-  belongs to another user or another process, it refused, it sent an invalid reply, it didn't answer or open in time, it
-  quit, a switch needs a launch of its own, or the links were more than 64 or not ones it takes from another app) and
-  exits `PROFILE_IN_USE` (21); it never opens the profile.
+  belongs to another user or another process, it refused, it didn't open in time, it quit, a switch needs a launch of
+  its own, or the links were more than 64 or not ones it takes from another app) and
+  exits `PROFILE_IN_USE` (21); it never opens the profile. A request that was written whole and never settled (the
+  running Ardia hung up, didn't answer in time, answered that the request may still run, or sent an invalid reply) gets
+  a line of its own with the same exit code: how many links it accepted and how many it didn't confirm, that those
+  links or the window may have opened, and to check before trying again. A request that was only partly
+  written can't have opened anything, since the running Ardia drops a line without its newline, so it keeps the
+  "couldn't hand off" line.
 - **A window launch through Chromium's singleton.** The app library adds `--no-startup-window` to every launch, and the
   singleton hands that command line to the running browser, so stock Chromium would open nothing. Ardia marks the
   switch it adds with `--ardia-added-no-startup-window`. `ProcessCmdLineImpl` (`chromium-linux-open-urls.patch`) drops

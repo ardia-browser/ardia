@@ -494,7 +494,7 @@ std::optional<std::string> ReadLine(int fd, std::string& buffer, Pacer& pacer, i
   }
 }
 
-enum class Reply { kOpened, kRefused, kClosed, kUnknownMethod, kInvalid };
+enum class Reply { kOpened, kNotOpened, kRefused, kClosed, kUnknownMethod, kLate, kLost };
 
 Reply ReadReply(const Json& reply, size_t id, size_t most, std::string* message, size_t* opened) {
   const Json* answer_id = reply.Find("id");
@@ -504,6 +504,9 @@ Reply ReadReply(const Json& reply, size_t id, size_t most, std::string* message,
   const bool connection = !answer_id || answer_id->kind == Json::Kind::kNull;
   if (matches && !error && result) {
     const Json* count = result->Find("opened");
+    const Json* links = result->Find("links");
+    const bool no_links = !links || (links->kind == Json::Kind::kNumber && links->text == "0");
+    if (count && most == 0 && count->kind == Json::Kind::kBool && !count->boolean && no_links) return Reply::kNotOpened;
     if (count && most == 0 && count->kind == Json::Kind::kBool && count->boolean) {
       *opened = 1;
       return Reply::kOpened;
@@ -516,19 +519,23 @@ Reply ReadReply(const Json& reply, size_t id, size_t most, std::string* message,
       }
     }
   }
-  if (!error || result || error->kind != Json::Kind::kObject || (!matches && !connection)) return Reply::kInvalid;
+  if (!error || result || error->kind != Json::Kind::kObject || (!matches && !connection)) return Reply::kLost;
   const Json* code = error->Find("code");
   const Json* text = error->Find("message");
   const bool unknown = code && code->kind == Json::Kind::kString && code->text == "unknown_method";
   const bool launch_only = code && code->kind == Json::Kind::kString && code->text == "refused" && text &&
                            text->kind == Json::Kind::kString && text->text == kLaunchOnlyRefusal;
   if (matches && (unknown || launch_only)) return Reply::kUnknownMethod;
+  if (matches && text && text->kind == Json::Kind::kString && text->text == kNoAnswerInTime) return Reply::kLate;
   *message = text && text->kind == Json::Kind::kString ? Shown(text->text) : std::string("no reason given");
   return matches ? Reply::kRefused : Reply::kClosed;
 }
 
+constexpr char kInvalidReply[] = "it sent an invalid reply";
+constexpr char kLateReply[] = "it didn't answer in time";
+
 struct Asked {
-  Reply reply = Reply::kInvalid;
+  Reply reply = Reply::kLost;
   size_t opened = 0;
   std::optional<size_t> links;
   std::string message;
@@ -546,10 +553,11 @@ Asked Ask(int connection,
   if (!request.empty() && SendAll(connection, request, pacer, deadline, &asked.problem) != WriteResult::kSent) {
     return asked;
   }
-  const std::optional<std::string> line = ReadLine(connection, buffer, pacer, deadline, &asked.problem);
+  const std::optional<std::string> line = ReadLine(connection, buffer, pacer, deadline, &asked.message);
   if (!line) return asked;
+  asked.message = kInvalidReply;
   const std::optional<Json> reply = JsonReader(*line).Document();
-  asked.reply = reply ? ReadReply(*reply, id, most, &asked.message, &asked.opened) : Reply::kInvalid;
+  if (reply) asked.reply = ReadReply(*reply, id, most, &asked.message, &asked.opened);
   const Json* result = reply && asked.reply == Reply::kOpened ? reply->Find("result") : nullptr;
   const Json* links = result ? result->Find("links") : nullptr;
   if (links && links->kind == Json::Kind::kNumber) asked.links = ParseNumber<size_t>(links->text, 10);
@@ -588,6 +596,32 @@ Outcome Failed(const std::string& message) {
   outcome.verdict = Verdict::kFailed;
   outcome.err = Line(message);
   return outcome;
+}
+
+std::string Unconfirmed(const std::string& who,
+                        const std::string& folder,
+                        const std::string& why,
+                        const Sent& sent,
+                        size_t asked,
+                        const std::string& window = std::string()) {
+  const std::string start = who + " using " + folder + " ";
+  const std::string links = std::to_string(asked) + " links";
+  const std::string count = std::to_string(sent.unconfirmed);
+  if (sent.unconfirmed == 0) {
+    return start + "was asked for " + window + ", but " + why +
+           ", so the window may have opened. Check for it before trying again.";
+  }
+  const std::string place = window.empty() ? window : " for " + window;
+  if (asked == 1) {
+    return start + "didn't confirm the link" + place + ", because " + why +
+           ", so the link may have opened. Check whether it opened before trying again.";
+  }
+  std::string what = "didn't confirm " + (sent.unconfirmed < asked ? count + " of " : std::string()) + links;
+  if (sent.opened > 0) {
+    what = "accepted " + std::to_string(sent.opened) + " of " + links + " but didn't confirm " + count + " more";
+  }
+  return start + what + place + ", because " + why + ", so " + (sent.unconfirmed == 1 ? "that link" : "those links") +
+         " may have opened" + (sent.opened > 0 ? " too" : "") + ". Check which links opened before trying again.";
 }
 
 Outcome ProfileInUse(std::optional<pid_t> holder, const std::string& profile_dir) {
@@ -637,6 +671,7 @@ struct Graced {
   bool first_sent = false;
   std::string buffer;
   std::string unanswered;
+  std::string unconfirmed;
   std::string problem;
 };
 
@@ -678,7 +713,7 @@ bool AskFirst(Graced& graced, Descriptor socket, const std::string& request, Pac
   }
   const std::optional<std::string> line = ReadLine(socket.get(), graced.buffer, pacer, end, &why);
   if (!line && pacer.Now() < end) {
-    graced.unanswered = why;
+    graced.unconfirmed = why;
     return false;
   }
   if (line) graced.buffer.insert(0, *line + "\n");
@@ -727,6 +762,23 @@ Graced AwaitGrace(const std::string& socket_path,
   }
 }
 
+Sent FirstSent(const Launch& launch, const std::vector<std::string>& urls) {
+  Sent sent;
+  sent.unconfirmed = SentAsOneBatch(urls, launch.activation) ? urls.size() : 1;
+  return sent;
+}
+
+Outcome NotStarted(const std::string& problem, const Launch& launch, const Graced& graced, const Holder& holder) {
+  std::string message = "Ardia didn't start because " + problem + ".";
+  if (graced.first_sent || !graced.unconfirmed.empty()) {
+    const Takeable takeable = PlanLaunch(launch.argv, Candidates(launch)).takeable;
+    message += " " + Unconfirmed(Who(holder()), launch.data_dir,
+                                 graced.unconfirmed.empty() ? "this launch stopped before it answered" : graced.unconfirmed,
+                                 FirstSent(launch, takeable.urls), takeable.asked);
+  }
+  return Failed(message);
+}
+
 std::string Shortfall(const Takeable& takeable) {
   const std::string cap = "at most " + std::to_string(ardia::linux_open_urls::kLaunchUrls) + " links at once";
   if (takeable.over_cap == 0) return "it takes only http, https, file and ardia links from other apps";
@@ -768,8 +820,16 @@ Sent Deliver(int connection,
       case Reply::kClosed:
         sent.problem = "it refused: " + asked.message;
         return sent;
-      case Reply::kInvalid:
-        sent.problem = "it sent an invalid reply";
+      case Reply::kNotOpened:
+        sent.problem = kInvalidReply;
+        return sent;
+      case Reply::kLate:
+        sent.unconfirmed = urls.size();
+        sent.unsettled = kLateReply;
+        return sent;
+      case Reply::kLost:
+        sent.unconfirmed = urls.size();
+        sent.unsettled = asked.message;
         return sent;
       case Reply::kUnknownMethod:
         break;
@@ -795,8 +855,16 @@ Sent Deliver(int connection,
         sent.problem = "it refused: " + asked.message;
         return sent;
       case Reply::kUnknownMethod:
-      case Reply::kInvalid:
-        sent.problem = "it sent an invalid reply";
+      case Reply::kNotOpened:
+        sent.problem = kInvalidReply;
+        return sent;
+      case Reply::kLate:
+        ++sent.unconfirmed;
+        sent.unsettled = kLateReply;
+        break;
+      case Reply::kLost:
+        ++sent.unconfirmed;
+        sent.unsettled += (sent.unsettled.empty() ? "" : ", then ") + asked.message;
         return sent;
     }
   }
@@ -840,6 +908,10 @@ Outcome Hand(const Launch& launch,
   const Plan plan = PlanLaunch(launch.argv, Candidates(launch));
   if (plan.kind == Plan::Kind::kRefuse) return refuse_as(Who(holder()), plan.reason);
   if (!graced.unanswered.empty()) return refuse_as(Who(holder()), graced.unanswered);
+  if (!graced.unconfirmed.empty()) {
+    return Failed(Unconfirmed(Who(holder()), folder, graced.unconfirmed, FirstSent(launch, plan.takeable.urls),
+                              plan.takeable.asked));
+  }
   Reach reach;
   if (graced.first_sent) {
     reach.socket = std::move(graced.live);
@@ -868,6 +940,11 @@ Outcome Hand(const Launch& launch,
     if (!asked.problem.empty()) return refuse(asked.problem);
     Outcome outcome;
     outcome.verdict = Verdict::kHandedOff;
+    const auto unconfirmed = [&](const std::string& why) {
+      Sent sent;
+      sent.unconfirmed = plan.window_urls.size();
+      return Failed(Unconfirmed(who, folder, why, sent, plan.window_urls.size() + plan.unread, WindowName(plan)));
+    };
     switch (asked.reply) {
       case Reply::kOpened: {
         const size_t sent_links = plan.window_urls.size();
@@ -893,13 +970,18 @@ Outcome Hand(const Launch& launch,
         return refuse("it refused to open a window: " + asked.message);
       case Reply::kClosed:
         return refuse("it refused: " + asked.message);
-      case Reply::kInvalid:
-        return refuse("it sent an invalid reply");
+      case Reply::kNotOpened:
+        return refuse(kInvalidReply);
+      case Reply::kLate:
+        return unconfirmed(kLateReply);
+      case Reply::kLost:
+        return unconfirmed(asked.message);
     }
   }
   const Takeable& takeable = plan.takeable;
   const Sent sent = Deliver(reach.socket.get(), takeable.urls, graced.first_sent, graced.buffer, pacer, deadline,
                             first_id, launch.activation);
+  if (sent.unconfirmed > 0) return Failed(Unconfirmed(who, folder, sent.unsettled, sent, takeable.asked));
   if (sent.opened < takeable.asked) {
     const std::string why = sent.problem.empty() ? Shortfall(takeable) : sent.problem;
     if (sent.opened == 0) return refuse(why);
@@ -1677,9 +1759,10 @@ Outcome HandOffAfterSingleton(const Launch& launch,
     return ProfileInUse(legacy->pid, profile.dir);
   }
   release();
-  if (state != LockState::kHeld) return Failed("Ardia didn't start because " + problem + ".");
+  if (state != LockState::kHeld) return NotStarted(problem, launch, graced, engine_holder);
   if (!engine_held ||
-      (profile_held && !graced.first_sent && ProbeShared(engine_fd, engine_path, &problem) != LockState::kHeld)) {
+      (profile_held && !graced.first_sent && graced.unconfirmed.empty() &&
+       ProbeShared(engine_fd, engine_path, &problem) != LockState::kHeld)) {
     return ProfileInUse(HolderPid(profile.fd.get()), profile.dir);
   }
   const Recheck recheck = [engine_fd, &engine_path](std::string* why) {
@@ -1746,7 +1829,7 @@ Outcome HandOffToEarlier(const Launch& launch,
     }
   }
   release_singleton();
-  if (state != LockState::kHeld) return Failed("Ardia didn't start because " + problem + ".");
+  if (state != LockState::kHeld) return NotStarted(problem, launch, graced, holder);
   bool released = false;
   Outcome outcome = Hand(launch, pacer, recheck, fd, &released, std::move(graced));
   if (released) {

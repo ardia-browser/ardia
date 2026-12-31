@@ -1,13 +1,12 @@
 (el, roleOf) => {
-  const opaque = (node) => !node.shadowRoot && (node.tagName?.includes("-") || node.hasAttribute?.("is"));
-  if (opaque(el)) return null;
   let remaining = 400;
-  const renderedText = (style) => style.display === "contents" && style.visibility === "visible" && Number(style.opacity) !== 0;
-  const independent = (node) => opaque(node) || /^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL|BUTTON|SELECT|TEXTAREA|SUMMARY)$/i.test(node.tagName)
+  const passesText = (style) => (style.display === "contents" || style.visibility !== "visible") && Number(style.opacity) !== 0;
+  const independent = (node, style = getComputedStyle(node)) => style.visibility === "visible" && (
+    /^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL|BUTTON|SELECT|TEXTAREA|SUMMARY)$/i.test(node.tagName)
     || (node.tagName === "LABEL" && node.control !== null)
-    || node.matches?.('a[href],area[href],input:not([type="hidden"]),audio[controls],video[controls]') || node.isContentEditable
-    || /^(button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|treeitem|textbox|searchbox|combobox|spinbutton|slider|listbox)$/.test(roleOf(node));
-  const visit = (parent, text) => {
+    || node.matches?.('a[href],area[href],input:not([type="hidden"]),audio[controls],video[controls]') || (node.isContentEditable && !node.parentElement?.isContentEditable)
+    || /^(button|link|checkbox|radio|switch|tab|menuitem|menuitemcheckbox|menuitemradio|option|treeitem|textbox|searchbox|combobox|spinbutton|slider|listbox)$/.test(roleOf(node)));
+  const visit = (parent, text, visible) => {
     let content = null;
     let blocked = false;
     const assigned = parent.tagName === "SLOT" ? parent.assignedNodes() : [];
@@ -16,20 +15,21 @@
       if (node.nodeType === 1) {
         if (--remaining < 0) return { content, blocked: true };
         const style = getComputedStyle(node);
-        if (style.display === "none" || (style.display !== "contents" && node.checkVisibility?.({ checkVisibilityCSS: true }) === false)) continue;
-        if (independent(node)) {
+        if (style.display === "none" || style.contentVisibility === "hidden") continue;
+        if (independent(node, style)) {
           blocked = true;
           continue;
         }
-        const inner = visit(node, text && renderedText(style));
+        const shown = style.visibility === "visible";
+        const inner = visit(node, text && passesText(style), shown);
         blocked ||= inner.blocked;
         if (content) continue;
-        if (!inner.blocked) {
+        if (shown && !inner.blocked) {
           const rect = node.getBoundingClientRect();
           if (rect.width >= 2 && rect.height >= 2 && (!node.checkVisibility || node.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }))) content = node;
         }
         content ??= inner.content;
-      } else if (!content && text && parent !== el && node.nodeType === 3 && node.data.trim()) {
+      } else if (!content && text && visible && parent !== el && node.nodeType === 3 && node.data.trim()) {
         const range = document.createRange();
         range.selectNodeContents(node);
         for (const rect of range.getClientRects()) {
@@ -43,7 +43,8 @@
     }
     return { content, blocked };
   };
-  let text = renderedText(getComputedStyle(el));
+  const style = getComputedStyle(el);
+  let text = passesText(style);
   if (text) {
     const parent = (node) => node.assignedSlot || node.parentElement || node.parentNode?.host;
     for (let p = parent(el); p; p = parent(p)) {
@@ -53,6 +54,6 @@
       }
     }
   }
-  const content = visit(el, text).content;
+  const content = visit(el, text, style.visibility === "visible").content;
   return content && { content, independent };
 }

@@ -414,16 +414,19 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
     expect(snapshot.out).not.toContain('button "Frame button" [ref=');
   });
 
-  test("boxless option cards exclude opaque shadow children", () => {
+  for (const tag of ["div", "x-panel"]) test(`boxless option cards exclude opaque shadow children on ${tag}`, () => {
     expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
     expect(browse("eval", `(() => {
       const root = document.querySelector("main").attachShadow({ mode: "open" });
-      root.innerHTML = '<a href="/one" aria-label="Opaque" style="display:contents"><x-panel style="display:block"></x-panel></a>';
-      root.querySelector("x-panel").attachShadow({ mode: "closed" }).innerHTML = "<p>Contents</p>";
+      root.innerHTML = '<a href="/one" aria-label="Opaque" style="display:contents"><${tag} style="display:block"></${tag}></a>';
+      root.querySelector("${tag}").attachShadow({ mode: "closed" }).innerHTML = "<p>Contents</p>";
     })()`).status).toBe(0);
     const snapshot = browse("snapshot", "-i");
     expect(snapshot.status, snapshot.err).toBe(0);
     expect(snapshot.out).not.toContain('link "Opaque" [ref=');
+    const click = browse("click", "a", "--no-changes", "--no-humanize");
+    expect(click.status, click.err).toBe(1);
+    expect(click.err).toContain("covered");
   });
 
   for (const display of ["contents", "block"]) {
@@ -443,10 +446,41 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
     });
   }
 
+  for (const name of ["offscreen", "shadow", "slot"]) {
+    test(`boxless option cards in a same-process frame with ${name} content`, () => {
+      expect(browse("open", `http://127.0.0.1:${pagePort}/cards`, "--no-changes").status).toBe(0);
+      expect(browse("eval", `(() => {
+        const frame = document.createElement("iframe");
+        frame.style.cssText = "width:400px;height:200px;margin-top:${name === "offscreen" ? "200vh" : "0"}";
+        document.querySelector("main").append(frame);
+        const body = frame.contentDocument.body;
+        const link = '<a href="/one" style="display:contents"><h2>Option 1</h2></a>';
+        if ("${name}" === "slot") {
+          body.innerHTML = "<h2>Option 1</h2>";
+          body.attachShadow({mode:"open"}).innerHTML = '<a href="/one" style="display:contents"><slot></slot></a>';
+        } else if ("${name}" === "shadow") {
+          body.innerHTML = '<div role="link" aria-label="Option 1" tabindex="0" style="display:contents"></div>';
+          body.firstChild.attachShadow({mode:"open"}).innerHTML = "<p>Option 1</p>";
+        } else body.innerHTML = link;
+        (body.shadowRoot || body).querySelector('a,[role="link"]').onclick = event => { event.preventDefault(); document.title = "Picked"; };
+      })()`).status).toBe(0);
+      const snapshot = browse("snapshot", "-i").out;
+      const ref = /link "Option 1" \[ref=([\w]+)\]/u.exec(snapshot)?.[1];
+      expect(ref, snapshot).toBeDefined();
+      const clicked = browse("click", `@${ref}`, "--no-changes", "--no-humanize");
+      expect(clicked.status, clicked.err).toBe(0);
+      expect(browse("get", "title").out.trim()).toBe("Picked");
+    });
+  }
+
   const heading = '<a href="/one" style="display:contents"><h2 style="display:contents">Option 1</h2></a>';
   for (const [name, body, shadow = ""] of [
     ["heading", heading],
     ["humanized heading", heading],
+    ["humanized scroll", `<div style="height:80px;overflow:auto"><div style="height:160px"></div>${heading}</div><button style="position:absolute;top:140px;left:0;width:300px;height:120px">Other</button>`],
+    ["restored visibility", '<a href="/one" style="display:contents"><section style="visibility:hidden"><h2 style="visibility:visible">Option 1</h2></section></a>'],
+    ["light DOM", '<a href="/one" style="display:contents"><x-card><h2>Option 1</h2></x-card></a>'],
+    ["inherited editability", '<div contenteditable><a href="/one" style="display:contents"><span>Option 1</span></a></div>'],
     ["offscreen heading", `<div style="height:200vh"></div>${heading}`],
     ["scrollable panel", `<div style="height:100px;overflow:auto"><div style="height:200vh"></div>${heading}</div>`],
     ["scaled panel", `<div style="width:160px;height:100px;overflow:auto;transform:scale(.5,.75);transform-origin:top left"><div style="padding:320px 0 0 400px;width:160px">${heading}</div></div>`],
@@ -483,7 +517,7 @@ describe.skipIf(!CHROME)("snapshot shaping against headless Chrome", () => {
         expect(hovered.status, hovered.err).toBe(0);
         expect(browse("get", "title").out.trim()).toBe("Hovered");
       }
-      const clicked = browse("click", `@${match![1]}`, "--no-changes", name === "humanized heading" ? "--humanize" : "--no-humanize");
+      const clicked = browse("click", `@${match![1]}`, "--no-changes", name.startsWith("humanized") ? "--humanize" : "--no-humanize");
       expect(clicked.status, clicked.err).toBe(0);
       expect(browse("get", "title").out.trim()).toBe("Picked");
     });

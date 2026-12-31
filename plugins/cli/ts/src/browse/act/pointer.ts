@@ -16,6 +16,7 @@ import {
 } from "../js/index.ts";
 import { flag } from "../metrics.ts";
 import { localRootOffset, mapLocalPoint, sendIn } from "../state/frames.ts";
+import { closedHost } from "../state/pierce.ts";
 import { firstFrame } from "../state/frames-drawn.ts";
 import { comeForward } from "../state/front.ts";
 import type { Element, Page } from "../state/page.ts";
@@ -367,15 +368,19 @@ export const PREPARE_ACTION = `(el, fx, fy, scroll, watch) => {
       if (!inner || inner === hit) break;
       hit = inner;
     }
+    globalThis.ardiaBrowseContent ??= new WeakMap();
+    const checked = { target, hit: null };
+    globalThis.ardiaBrowseContent.set(el, checked);
+    let blocker = null;
     for (let node = hit; node; node = parent(node)) {
       if (node === el) {
-        cover = null;
+        checked.hit = hit;
+        cover = blocker;
         break;
       }
-      if (fallback.independent(node)) return { connected: true, blocked: ardiaBrowse.describe(node) };
+      if (!blocker && fallback.independent(node)) blocker = ardiaBrowse.describe(node);
     }
-  }
-  if (cover && !cover.startsWith("nothing")) {
+  } else if (cover && !cover.startsWith("nothing")) {
     const root = el.getRootNode();
     if (root instanceof ShadowRoot) {
       const inner = root.elementFromPoint(x, y);
@@ -594,7 +599,6 @@ type Facts = {
   box?: boolean;
   contentBox?: Box;
   contentElement?: boolean;
-  blocked?: string;
   cover?: string | null;
   x?: number;
   y?: number;
@@ -609,7 +613,6 @@ async function prepareAction(page: Page, element: Element, fx: number, fy: numbe
     { frame: element.frame, read: !scroll },
   )) as Facts;
   if (!facts.connected) throw new BrowseError(`Element ${element.label} was removed from the page`);
-  if (facts.blocked) throw new BrowseError(`Element ${element.label} is covered by ${facts.blocked}`, { coveredBy: facts.blocked }, "covered");
   if (facts.shown) page.shownAt = monotonic();
   return facts;
 }
@@ -668,6 +671,14 @@ function outsideMain([x, y]: [number, number], vp: Viewport): boolean {
 
 const HOLDS_HIT = "(el, hit) => el === hit || el.contains(hit) || (!!el.labels && Array.from(el.labels).some((label) => label === hit || label.contains(hit)))";
 
+const HOLDS_CONTENT = `(el, hit) => {
+  for (let node = hit; node; node = node.assignedSlot || node.parentElement || node.parentNode?.host) {
+    if (node === el) return true;
+    if (node.parentNode?.mode === "closed" || /^(IFRAME|FRAME|OBJECT|EMBED|FENCEDFRAME|PORTAL)$/.test(node.tagName)) return false;
+  }
+  return false;
+}`;
+
 export type FrameCover = { where: string; at: CoverAt | null };
 
 async function frameOwners(page: Page, frame: string): Promise<Set<string>> {
@@ -687,7 +698,13 @@ async function frameOwners(page: Page, frame: string): Promise<Set<string>> {
   return owners;
 }
 
-export async function outsideItsFrame(page: Page, element: Element, x: number, y: number): Promise<FrameCover | null> {
+export async function outsideItsFrame(page: Page, element: Element, x: number, y: number, content = false): Promise<FrameCover | null> {
+  if (content) {
+    const remote = asRecord(await page.call("(el) => globalThis.ardiaBrowseContent?.get(el)?.hit", [element], { frame: element.frame, byValue: false, read: true }));
+    const id = remote["objectId"];
+    if (typeof id !== "string" || await closedHost(page, element.frame, id)) return { where: "unverified or closed shadow content", at: null };
+    if (element.frame === page.mainFrame) return null;
+  }
   if (page.sessionFor(element.frame) !== page.session) return null;
   let hit: Record<string, unknown>;
   try {
@@ -700,15 +717,25 @@ export async function outsideItsFrame(page: Page, element: Element, x: number, y
   const frame = typeof hit["frameId"] === "string" && hit["frameId"] ? hit["frameId"] : element.frame;
   const backend = hit["backendNodeId"];
   if (frame !== element.frame) {
-    if (typeof backend === "number" && (await frameOwners(page, element.frame)).has(JSON.stringify([frame, backend]))) return null;
+    if (!content && typeof backend === "number" && (await frameOwners(page, element.frame)).has(JSON.stringify([frame, backend]))) return null;
     flag("frame_point_unconfirmed", true);
     return { where, at: typeof backend === "number" ? { frame, backend } : null };
   }
-  if (typeof backend !== "number" || backend === element.backendId) return null;
+  if (typeof backend !== "number") return content ? { where, at: null } : null;
+  if (backend === element.backendId) return null;
   const node = await page.resolveBackend(backend, element.frame, "the node at the click point");
-  if (node === null || (await page.call(HOLDS_HIT, [element, node], { frame: element.frame, read: true }))) return null;
+  if (!node) return content ? { where, at: { frame, backend } } : null;
+  if (await page.call(content ? HOLDS_CONTENT : HOLDS_HIT, [element, node], { frame: element.frame, read: true })) return null;
   flag("frame_point_unconfirmed", true);
   return { where, at: { frame, backend } };
+}
+
+async function scrollTarget(page: Page, element: Element, facts: Facts): Promise<Element> {
+  if (!facts.contentElement) return element;
+  const remote = await page.call("(el) => globalThis.ardiaBrowseContent?.get(el)?.target", [element], { frame: element.frame, byValue: false, read: true });
+  const target = await page.elementFrom(remote, element.frame, "visible content");
+  if (!target) throw notVisible(element);
+  return target;
 }
 
 export async function targetPoint(page: Page, element: Element, humanize: boolean, checkCover = true, waitForEnabled = false, position: Position | null = null): Promise<Point> {
@@ -748,7 +775,7 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
     let point: [number, number];
     [point, box] = await aimAt(page, element, box, facts, fx, fy, position);
     if (outsideMain(point, vp)) {
-      await scrollIntoViewIfNeeded(page, element);
+      await scrollIntoViewIfNeeded(page, await scrollTarget(page, element, facts));
       stale = true;
     }
   }
@@ -769,7 +796,7 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
     }
     if (round > 0 || stale) facts = await prepareAction(page, element, fx, fy, false, true, position);
     [[cx, cy], box] = await aimAt(page, element, box, facts, fx, fy, position);
-    if (!checkCover) return [cx, cy, { connected: true, counts: facts.counts ?? null }];
+    if (!checkCover && !facts.contentBox) return [cx, cy, { connected: true, counts: facts.counts ?? null }];
     cover = facts.cover ?? null;
     if (cover && position === null && humanize && (fx !== 0.5 || fy !== 0.5)) {
       fx = 0.5;
@@ -778,11 +805,11 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
       [[cx, cy], box] = await aimAt(page, element, box, facts, fx, fy, position);
       cover = facts.cover ?? null;
     }
-    if (!cover && !inMain) {
-      const outside = await outsideItsFrame(page, element, cx, cy);
+    if (!cover && (!inMain || facts.contentBox)) {
+      const outside = await outsideItsFrame(page, element, cx, cy, !!facts.contentBox);
       if (outside !== null) [cover, coverAt] = [outside.where, outside.at];
     }
-    if (!cover) break;
+    if (!cover || !checkCover) break;
     const [hx, hy] = [facts.x ?? 0, facts.y ?? 0];
     if (!tried.has(`consent ${cover}`) && !cover.startsWith("nothing")) {
       tried.add(`consent ${cover}`);
@@ -805,7 +832,7 @@ export async function targetPoint(page: Page, element: Element, humanize: boolea
   }
   const hx = facts.x ?? 0;
   const hy = facts.y ?? 0;
-  if (checkCover) {
+  if (checkCover || facts.contentBox) {
     if (cover && cover.startsWith("nothing")) {
       const vp = await viewport(page, element.frame);
       const where = `${element.label} is outside the visible page (its middle is at ${fixed(hx, 0)},${fixed(hy, 0)} in a ${vp.width}×${vp.height} viewport)`;
@@ -951,7 +978,8 @@ const FIND_CONSENT = `(x, y) => {
   return store({ button: best.button, name: best.name, choice: ["reject", "accept", "close"][best.rank], kind: "consent", layer: ardiaBrowse.describe(best.root) });
 }`;
 
-async function enclosingHitConfirmed(page: Page, button: Element, x: number, y: number): Promise<boolean> {
+async function enclosingHitConfirmed(page: Page, button: Element, x: number, y: number, facts: Facts): Promise<boolean> {
+  if (facts.contentBox) return (await outsideItsFrame(page, button, x, y, true)) === null;
   if (button.frame === page.mainFrame) return true;
   if (page.sessionFor(button.frame) !== page.session) return false;
   let hit: Record<string, unknown>;
@@ -1016,7 +1044,7 @@ export async function dismissedConsent(page: Page, element: Element, x: number, 
     }
     tx = roundCoordinate(tx);
     ty = roundCoordinate(ty);
-    if (!(await enclosingHitConfirmed(page, button, tx, ty))) return false;
+    if (!(await enclosingHitConfirmed(page, button, tx, ty, facts))) return false;
     const input = inputOf(page);
     let clicked = false;
     try {
@@ -1026,7 +1054,7 @@ export async function dismissedConsent(page: Page, element: Element, x: number, 
         if (!afterMove.box || afterMove.cover) return;
         const [[rx, ry]] = await aimAt(page, button, null, afterMove, 0.5, 0.5);
         if (roundCoordinate(rx) !== tx || roundCoordinate(ry) !== ty) return;
-        if (!(await enclosingHitConfirmed(page, button, tx, ty))) return;
+        if (!(await enclosingHitConfirmed(page, button, tx, ty, afterMove))) return;
         await input.pointer.down("left");
         await input.pointer.up("left");
         clicked = true;

@@ -1631,12 +1631,14 @@
     {
       "id": "cli-browse:boxless-card-content",
       "source": "frame",
-      "guard": "Snapshot refs and pointer targeting inspect up to 400 descendant elements through open shadow roots and slots. They skip non-rendered subtrees and exclude frame owners, independent controls and opaque custom hosts. The pointer checks the hit and its composed ancestors before using a descendant box or text rectangle.",
+      "guard": "Snapshot refs and pointer targeting inspect up to 400 descendant elements through open shadow roots and slots. They skip non-rendered subtrees and exclude frame owners and independent controls. CDP identifies closed shadow hosts and verifies the final hit belongs to the same frame and reaches the intended control through open roots or slots.",
       "checks": [
         "plugins/cli/ts/src/browse/js/actions.visible-content.js.txt#const independent",
         "plugins/cli/ts/src/browse/snapshot/collect.ts#ACTIONS_VISIBLE_CONTENT",
         "plugins/cli/ts/src/browse/act/pointer.ts#ACTIONS_VISIBLE_CONTENT",
         "plugins/cli/ts/src/browse/act/pointer.ts#fallback.independent(node)",
+        "plugins/cli/ts/src/browse/state/pierce.ts#closedHost",
+        "plugins/cli/ts/src/browse/act/pointer.ts#HOLDS_CONTENT",
         "plugins/cli/ts/tests/m3/snapshot-shaping-live.test.ts#reject a control covering",
         "plugins/cli/ts/tests/m3/snapshot-shaping-live.test.ts#exclude opaque shadow children",
         "plugins/cli/ts/tests/m3/snapshot-shaping-live.test.ts#cannot use embedded frames"

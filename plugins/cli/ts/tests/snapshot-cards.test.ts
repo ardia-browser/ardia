@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { PREPARE_ACTION, targetPoint, VISIBLE_CONTENT } from "../src/browse/act/pointer.ts";
+import { outsideItsFrame, PREPARE_ACTION, targetPoint, VISIBLE_CONTENT } from "../src/browse/act/pointer.ts";
 import { Element } from "../src/browse/state/page.ts";
 import { FakeRenderer } from "./m3/act-fakes.ts";
 
@@ -54,14 +54,23 @@ test("non-rendered subtrees do not block a visible card wrapper", () => {
   }
 });
 
-test("only open custom hosts can supply a card's visible content", () => {
+test("custom elements can supply visible light DOM as well as open shadow content", () => {
   const content = probe();
   for (const host of [{ tagName: "X-PANEL" }, { tagName: "DIV", hasAttribute: (name: string) => name === "is" }]) {
     const child = { ...wrapper([]), ...host, shadowRoot: null, getBoundingClientRect: () => box };
-    expect(content(wrapper([child]))).toBeNull();
+    expect(content(wrapper([child]))).toBe(child);
     const open = { ...child, shadowRoot: { childNodes: [] } };
     expect(content(wrapper([open]))).toBe(open);
   }
+});
+
+test("a hidden wrapper can have visible children, including inherited editable content", () => {
+  const content = probe();
+  const heading = { ...wrapper([]), getBoundingClientRect: () => box, isContentEditable: true, parentElement: { isContentEditable: true } };
+  const section = { ...wrapper([heading]), display: "block", visibility: "hidden", tagName: "BUTTON", checkVisibility: () => false };
+  expect(content(wrapper([section]))).toBe(heading);
+  expect(content(wrapper([{ ...section, contentVisibility: "hidden" }]))).toBeNull();
+  expect(content(wrapper([{ ...heading, parentElement: {} }]))).toBeNull();
 });
 
 test("only the first recognized role decides whether a card child is independent", () => {
@@ -118,6 +127,46 @@ test("a text-only card can gain a layout box while settling", async () => {
   expect(renderer.sent.some(([method]) => method === "DOM.getContentQuads")).toBe(true);
 });
 
+test("an offscreen frame scrolls the rendered child and rechecks the new point", async () => {
+  const card = new Element("child", "card", 1, "@f1e1");
+  const heading = new Element("child", "heading", 2, "heading");
+  class Frame extends FakeRenderer {
+    override async call(fn: string, args: unknown[] = []): Promise<unknown> {
+      if (fn === PREPARE_ACTION) {
+        const y = this.sent.some(([method]) => method === "DOM.scrollIntoViewIfNeeded") ? 30 : 1500;
+        return { connected: true, box: true, contentBox: [10, 20, 60, 40], contentElement: true, top: [35, y] };
+      }
+      if (fn.includes("?.hit")) return { objectId: "heading" };
+      if (args[1] === heading) return true;
+      return super.call(fn, args);
+    }
+    async elementFrom() { return heading; }
+    async resolveBackend() { return heading; }
+    override async send(method: string, params: Record<string, unknown> | null = null) {
+      if (method === "DOM.getNodeForLocation") return { backendNodeId: 2, frameId: "child" };
+      return super.send(method, params);
+    }
+  }
+  const frame = new Frame();
+  expect((await targetPoint(frame.page, card, false)).slice(0, 2)).toEqual([35, 30]);
+  expect(frame.params.find(([method]) => method === "DOM.scrollIntoViewIfNeeded")?.[1]).toEqual({ backendNodeId: 2 });
+});
+
+test("a content point needs a confirmed hit in its own frame outside closed roots", async () => {
+  const card = new Element("child", "card", 1, "@f1e1");
+  for (const kind of ["other frame", "closed", "unresolved", "unavailable", "open"]) {
+    const renderer = new FakeRenderer();
+    const page = renderer.page;
+    page.send = async (method) => {
+      if (method === "DOM.getNodeForLocation") return kind === "unavailable" ? {} : { frameId: kind === "other frame" ? "F" : "child", backendNodeId: 2 };
+      return { node: { shadowRoots: [{ shadowRootType: kind }] } };
+    };
+    page.resolveBackend = async () => kind === "unresolved" ? null : new Element("F", "child", 2, "child");
+    page.call = async (fn) => fn.includes("?.hit") ? { objectId: "heading" } : true;
+    expect(await outsideItsFrame(page, card, 32, 20, true) === null).toBe(kind === "open");
+  }
+});
+
 test("shared targeting checks the actual hit for both text and boxed shadow content", () => {
   class Rect {
     left = 10;
@@ -149,9 +198,9 @@ test("shared targeting checks the actual hit for both text and boxed shadow cont
     };
     const aim = prepare(win, document, Rect, style, api, 800, 600);
     expect(aim(card, 0.5, 0.5, false, false)).toMatchObject({ top: [50, 30], contentElement: boxed });
-    for (const tagName of ["IFRAME", "FRAME", "OBJECT", "EMBED", "BUTTON", "X-PANEL"]) {
+    for (const tagName of ["IFRAME", "FRAME", "OBJECT", "EMBED", "BUTTON"]) {
       hit = { parentElement: { tagName, parentNode: { host: card } } };
-      expect(aim(card, 0.5, 0.5, false, false).blocked).toBe(tagName);
+      expect(aim(card, 0.5, 0.5, false, false)).toMatchObject({ top: [50, 30], cover: tagName, box: true });
     }
   }
 });

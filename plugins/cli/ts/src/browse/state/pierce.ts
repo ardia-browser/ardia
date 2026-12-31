@@ -21,6 +21,12 @@ const BOXES_ALL = `(s, ...roots) => (${FOUND})(s, roots).slice(0, 1000).map((el)
 const READ_ALL = `(s, ...roots) => { const found = (${FOUND})(s, roots); return {matched: found.length, text: found.map((el) => ardiaBrowse.readable(el)).filter(Boolean).join('\\n\\n')}; }`;
 const DOCUMENT = "() => document";
 
+export async function closedHost(page: Page, frame: string, objectId: string): Promise<boolean> {
+  const result = await page.send("DOM.describeNode", { objectId, depth: 1, pierce: true }, { session: page.sessionFor(frame) });
+  const roots = record(result["node"])["shadowRoots"];
+  return Array.isArray(roots) && roots.some((root) => record(root)["shadowRootType"] === "closed");
+}
+
 export function shadowBackends(document: Json): number[] {
   const out: number[] = [];
   const walk = (node: Json) => {

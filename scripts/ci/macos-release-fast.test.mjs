@@ -94,7 +94,7 @@ test("a nightly fetches the one zip its delta needs, a stable three", () => {
     const { result, log } = packaging(version);
     const { status, stdout, stderr } = result(env);
     assert.equal(status, 0, stdout + stderr);
-    assert.equal(log("curl").split("\n").length, count, version);
+    assert.equal(log("curl").split("\n").filter(Boolean).length, count, version);
   }
 });
 

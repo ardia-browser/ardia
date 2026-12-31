@@ -322,7 +322,8 @@ actually updating a copy of the previous build from the whole zip (`update-test.
   2026-12-29 (f247547decf). The smoke script's help still names them, but it calls neither.
 - **Intel:** the script reads only the Apple Silicon zip and feed.
 
-By hand, check the build the way the script can't: launch
+By hand, check the build the way the script can't. The artifact holds the zip, not an unpacked app, so unpack it first with
+`ditto -x -k dist/<version>/Ardia-<version>.zip dist/<version>/export`. Then launch
 `dist/<version>/export/Ardia.app` with `ARDIA_BACKGROUND=1`, a throwaway `ARDIA_DATA_DIR` and
 `ARDIA_REMOTE_DEBUGGING_PORT`, and load a page over CDP. Afterwards `codesign --verify --deep --strict` must still
 pass on it.
@@ -455,22 +456,41 @@ When `publish.sh` stops because the latest stable release has no usable `appcast
 that deleted the old file and then failed, or an asset removed by hand), put the last good feed back and re-run the
 publish (in CI, re-run the Release workflow's failed jobs).
 
-`publish.sh` attaches the merged feed to every `v<version>` release, nightlies included, so the newest published one, stable or nightly, has the last
-good feed:
+1. **Download the best copy.** `publish.sh` attaches the merged feed to every Mac release, nightlies included, so start with the newest
+   published one, stable or nightly:
 
-```bash
-gh release download v<newest published version> -R ardia-browser/ardia -p appcast.xml -D /tmp/feed
-node scripts/release/feed-check.mjs /tmp/feed/appcast.xml <newest published version>
-gh release upload "$(gh release view -R ardia-browser/ardia --json tagName -q .tagName)" -R ardia-browser/ardia --clobber /tmp/feed/appcast.xml
-```
+   ```bash
+   gh release download v<version> -R ardia-browser/ardia -p appcast.xml -D /tmp/feed
+   node scripts/release/feed-check.mjs /tmp/feed/appcast.xml <version>
+   ```
 
-If that copy is missing or fails the check, go back one release at a time. The last resort is the `appcast.xml` in a Release run's
-`macos-arm64` artifact (kept 3 days). A run that promoted a dry run has none, so it would be the dry run's. **That copy can be stale:** it is
-the live feed from when the job signed, plus its own release, so it lacks every release published after that.
+   If it is missing or fails the check, go back one release at a time. The last resort is the `appcast.xml` in a Release run's `macos-arm64`
+   artifact (kept 3 days). A run that promoted a dry run has none, so it would be the dry run's. **That copy can be stale:** it is the live
+   feed from when the job signed, plus its own release, so it lacks every release published after that.
+2. **Compare it with the published releases, whichever copy it is.** `feed-check.mjs` only shows that the file is a whole appcast with items, not that
+   any release is in it. The second command lists every published release with an Apple Silicon Mac build. Each one that is newer than the
+   feed's oldest item must be in the first list:
 
-A feed from an older release or an artifact drops the releases published since, and the next publish doesn't bring them back. Before uploading it,
-compare it with `gh release list -R ardia-browser/ardia`, then add each missing release, oldest first, from the
-`appcast.xml` on that release: `python3 -I scripts/release/appcast.py merge <feed> <that release's appcast.xml> <its version> <new feed>`.
+   ```bash
+   grep -o '<sparkle:shortVersionString>[^<]*' /tmp/feed/appcast.xml | cut -d'>' -f2
+   gh api --paginate 'repos/ardia-browser/ardia/releases?per_page=100' --jq '.[] | select(.draft == false) | (.tag_name | ltrimstr("v")) as $v | select(any(.assets[]; .name == "Ardia-\($v).zip")) | $v'
+   ```
+
+3. **Add each missing release, oldest first.** The next publish doesn't bring them back. `merge` copies one version's item out of any feed that has it: that
+   release's own `appcast.xml`, a newer release's, or the one in the `macos-arm64` artifact of the run that signed it. This command writes the
+   result over the file that step 4 uploads:
+
+   ```bash
+   python3 -I scripts/release/appcast.py merge /tmp/feed/appcast.xml <feed with the item> <missing version> /tmp/feed/appcast.xml
+   ```
+
+   When no copy of an item is left, leave that release out and publish a newer one, which people on older versions are then offered. Never write
+   an item by hand: it carries the zip's EdDSA signature.
+4. **Compare again, then upload it.** The file must be named `appcast.xml`:
+
+   ```bash
+   gh release upload "$(gh release view -R ardia-browser/ardia --json tagName -q .tagName)" -R ardia-browser/ardia --clobber /tmp/feed/appcast.xml
+   ```
 
 `PUBLISH_NEW_FEED=1` with a local `publish.sh` is only for a genuinely new feed (the first release on a new
 repo), never to get past a lost one: it publishes a feed without any earlier release. A dry run only notes a missing

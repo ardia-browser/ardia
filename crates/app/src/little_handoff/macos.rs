@@ -302,6 +302,8 @@ pub fn closed(window: &WindowId) {
         );
     } else if !activate(&app) {
         return;
+    } else {
+        crate::platform::link_activation::keep_browsers_behind();
     }
     log::info!("closing Little Ardia went back to the app it came from");
     telemetry::counts::add_for(consent.as_ref(), "little_ardia_returns_to_app", 1);

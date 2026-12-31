@@ -833,6 +833,9 @@
   }
 
   window.__ardia = {
+    requestPasswords(data) {
+      post("fieldProvider", data);
+    },
     blockAutoplay() {
       if (isTop) askedPlay ??= askedPlayback();
     },

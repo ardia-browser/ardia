@@ -13,6 +13,11 @@ pub(crate) use window_sight::of as window_sight;
 #[path = "../../window_sight/macos.rs"]
 mod window_sight;
 
+#[path = "../../apple_passwords/macos.rs"]
+mod apple_passwords;
+pub(crate) const PASSWORD_PANEL: Option<crate::apple_passwords::PasswordPanel> =
+    Some(apple_passwords::open);
+
 impl Drop for EngineSide {
     fn drop(&mut self) {
         for (_, view) in self.hosted.values() {

@@ -1223,8 +1223,15 @@ pub fn choice_plugin(choice: &str) -> Option<&str> {
     choice.strip_prefix("plugin:")
 }
 
+pub const APPLE_PASSWORDS: &str = "apple";
+const HAS_APPLE_PASSWORDS: bool = matches!(
+    crate::platform_copy::PLATFORM,
+    crate::platform_copy::Platform::Mac
+);
+
 pub fn is_choice(value: &str) -> bool {
     value == "ardia"
+        || (HAS_APPLE_PASSWORDS && value == APPLE_PASSWORDS)
         || value == "none"
         || choice_plugin(value).is_some_and(|name| {
             let mut chars = name.chars();
@@ -1312,6 +1319,9 @@ pub fn handed_over_note(effective: &str, plugins: &[ManagerPlugin]) -> Option<St
     if offers_password_saving(effective) {
         return None;
     }
+    if effective == APPLE_PASSWORDS {
+        return Some("Click the key in a sign-in field to search all your Apple Passwords. Ardia won’t offer to save passwords. Saved Ardia logins can still fill.".to_owned());
+    }
     if effective == "none" {
         return Some("Your password manager extension handles logins in this profile, so Ardia doesn't offer to save them.".to_owned());
     }
@@ -1376,6 +1386,13 @@ pub fn manager_options(
         .filter(|stored| *stored != effective && choice_plugin(stored).is_some())
         .map(str::to_owned);
     let mut options = vec![("ardia".to_owned(), "Ardia".to_owned(), false)];
+    if HAS_APPLE_PASSWORDS {
+        options.push((
+            APPLE_PASSWORDS.to_owned(),
+            "Apple Passwords".to_owned(),
+            false,
+        ));
+    }
     options.extend(
         plugins
             .iter()
@@ -1742,11 +1759,12 @@ pub fn run(
             if let Some((profile, choice)) = argument.split_once(':')
                 && is_choice(choice)
             {
-                telemetry::counts::count(match choice {
-                    "ardia" => "password_manager_chose_ardia",
-                    "none" => "password_manager_chose_none",
-                    _ => "password_manager_chose_plugin",
-                });
+                match choice {
+                    "ardia" => telemetry::counts::count("password_manager_chose_ardia"),
+                    "none" => telemetry::counts::count("password_manager_chose_none"),
+                    APPLE_PASSWORDS => {}
+                    _ => telemetry::counts::count("password_manager_chose_plugin"),
+                }
                 let profile = ProfileId::new(profile);
                 for id in sharing_data(&view.state, &profile) {
                     view.host.dispatch(Action::UpdateProfile {
@@ -2350,7 +2368,18 @@ mod tests {
             }),
         );
         assert_eq!(value, "plugin:gone");
-        let titles: Vec<&str> = options.iter().map(|(_, t, _)| t.as_str()).collect();
+        assert_eq!(is_choice("apple"), HAS_APPLE_PASSWORDS);
+        assert_eq!(
+            options
+                .iter()
+                .any(|(id, title, _)| id == "apple" && title == "Apple Passwords"),
+            HAS_APPLE_PASSWORDS
+        );
+        let titles: Vec<&str> = options
+            .iter()
+            .filter(|(id, _, _)| id != "apple")
+            .map(|(_, t, _)| t.as_str())
+            .collect();
         assert_eq!(
             titles,
             vec![

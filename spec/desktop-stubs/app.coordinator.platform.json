@@ -10,6 +10,7 @@
     "AppCoordinator::cancel_scroll_for_engine_tab": "desktop-only:appkit-event-path",
     "AppCoordinator::docked_devtools_focused": "desktop-only:page-keys-check-devtools-themselves",
     "AppCoordinator::open_meadow_view": "desktop-only:intro-meadow-is-drawn-only-on-macos",
+    "PASSWORD_PANEL": "desktop-only:appkit-passwords-panel-is-macos-only",
     "close_meadow": "desktop-only:intro-meadow-is-drawn-only-on-macos",
     "cover_screen": "desktop-only:intro-meadow-is-drawn-only-on-macos",
     "document_pip_just_pressed": "tracked:#12460",

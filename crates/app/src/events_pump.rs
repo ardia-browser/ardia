@@ -1387,6 +1387,12 @@ impl AppCoordinator {
                 self.on_extension_window_request(request)
             }
             EngineEvent::PageMessage { tab, message } => {
+                if message.main_frame
+                    && matches!(message.kind.as_str(), "hello" | "peekHello")
+                    && let Some(id) = self.state_tab(tab)
+                {
+                    self.page_passwords_ready(&id);
+                }
                 if self.peek_page_message(tab, &message) {
                 } else if message.kind == "newTabLink" {
                     self.note_link_click_message(tab, &message);
@@ -1408,6 +1414,15 @@ impl AppCoordinator {
                         self.focused_link_frames.remove(&tab);
                     }
                     self.tell_page_scroll_direction(tab);
+                } else if message.kind == "fieldProvider" && message.main_frame {
+                    if let (Some(id), Some(data)) = (self.state_tab(tab), message.data()) {
+                        self.request_apple_passwords(
+                            &id,
+                            Some(tab),
+                            message.origin.as_deref(),
+                            &data,
+                        );
+                    }
                 } else if message.kind == crate::page_scroll_direction::ASK && message.main_frame {
                     self.answer_page_scroll_direction(tab);
                 } else if message.kind == "scroll" && message.main_frame {

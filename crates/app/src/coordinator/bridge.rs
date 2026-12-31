@@ -150,6 +150,7 @@ pub(crate) struct TabRuntime {
     pub launch_card: bool,
     pub closing: bool,
     pub scrolled_down: bool,
+    pub password_generation: Option<u64>,
     pub page_origin: PageOrigin,
     pub back_to_new_tab: bool,
     pub new_tab_shown: Option<(String, String, Option<String>)>,

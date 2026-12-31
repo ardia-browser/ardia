@@ -348,6 +348,11 @@ impl AppCoordinator {
         if topics.intersects(Topics::SETTINGS | Topics::PROFILES) {
             self.post(|coordinator| coordinator.sync_user_scripts());
         }
+        if topics.intersects(Topics::PROFILES)
+            && crate::platform::coordinator_platform::PASSWORD_PANEL.is_some()
+        {
+            self.post(AppCoordinator::sync_apple_passwords);
+        }
         self.sync_app_icon_on_update(topics);
         if topics.intersects(Topics::BOOKMARKS) && self.bookmarks_need_push(&update.state) {
             self.post(|coordinator| coordinator.push_engine_bookmarks());

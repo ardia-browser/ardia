@@ -212,8 +212,13 @@
     {
       "id": "chromium-page-message:fieldProvider",
       "source": "frame",
-      "guard": "Same-site checked against the browser-verified origin; the system panel is Apple's own and opens only while visible. The Mac app's Chromium pages send it too, but the app drops it unread",
-      "checks": []
+      "guard": "Chromium and WebKit accept only a main-frame key click for an opted-in profile, the current generation, an allowed field and the exact HTTPS origin. AppKit requires the page editor in the key window and handles the selection itself.",
+      "checks": [
+        "crates/app/src/apple_passwords.rs#only_a_current_login_field_from_the_exact_secure_origin_can_request_passwords",
+        "crates/app/src/apple_passwords/macos.rs#editor.isDescendantOf",
+        "crates/app/src/webkit/services.rs#\"fieldProvider\" if message.main_frame",
+        "crates/app/src/events_pump.rs#message.kind == \"fieldProvider\" && message.main_frame"
+      ]
     },
     {
       "id": "chromium-page-message:fieldProviderHint",

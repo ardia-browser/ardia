@@ -25,7 +25,7 @@ const POOLED = [
   'node --test "apps/videos/scripts/features/*.test.mjs"',
   '(cd apps/dashboard && node --import ./test-resolve.mjs --test "src/**/*.test.ts")',
   "(cd apps/dashboard/pipeline && python3 -m unittest test_attention test_lead_metrics)",
-  "node --test crates/app/src/translate/pageTranslator.test.mjs infra/vault/test/*.test.mjs",
+  "node --test crates/app/src/translate/pageTranslator.test.mjs \"crates/webkit/tests/*.test.mjs\" infra/vault/test/*.test.mjs",
   "node --test plugins/cloud-vault/test/*.test.ts plugins/opencode-sidechat/test/*.test.ts plugins/zen-tiling-shell/test/*.test.ts",
   "python3 -m unittest discover -s plugins/cli/bench/harness",
   "python3 scripts/build/linux/linux_formats_test.py",

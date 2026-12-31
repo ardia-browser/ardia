@@ -2453,6 +2453,14 @@ WebContents::~WebContents() {
 }
 }
 
+namespace ardia::desktop {
+std::string answered_app_link;
+void ResolveDesktopExternalApp(const std::string& id, bool open, bool remember) {
+  answered_app_link = id + (open ? " open" : " closed") + (remember ? " always" : "");
+}
+base::ListValue DesktopExternalLaunchesForTest() { return {}; }
+}
+
 namespace {
 
 using namespace ardia::desktop;
@@ -2831,6 +2839,15 @@ void TestEngineOpsAndInstallPrompt() {
     assert(HostContentSettingsMapFactory::GetForProfile(&later_profile)->settings_[ContentSettingsType::AUTO_PICTURE_IN_PICTURE] == CONTENT_SETTING_ALLOW);
   }
 
+  {
+    base::DictValue answer;
+    answer.Set("requestId", "x7");
+    answer.Set("open", true);
+    answer.Set("remember", true);
+    auto taken = DispatchDesktopEngineOp("resolveExternalApp", answer, hooks);
+    assert(taken && taken->GetDict().FindBool("ok") == true);
+    assert(ardia::desktop::answered_app_link == "x7 open always");
+  }
   {
     base::DictValue args;
     args.Set("pauses", true);
@@ -4600,6 +4617,9 @@ void TestDesktopTabObserverMediaSession() {
   assert(sent.size() == 12);
 
   obs->WasDiscarded();
+  assert(obs->media_session_active() && sent.size() == 12);
+  wc->discarded_ = true;
+  obs->WasDiscarded();
   assert(!obs->media_session_active());
   assert(sent.size() == 14);
   assert(sent[12].topic == "bridge" && *sent[12].payload.FindString("json") == "null");
@@ -4828,6 +4848,9 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
   assert(sent[0].payload.FindDict("data")->FindBool("isLoading") == true);
 
   sent.clear();
+  observer->WasDiscarded();
+  assert(sent.empty());
+
   content::NavigationHandle second;
   second.url_ = GURL("https://second.ardia.test/");
   wc->main_frame_.url_ = second.url_;

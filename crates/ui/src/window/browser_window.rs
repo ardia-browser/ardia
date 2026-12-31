@@ -4319,6 +4319,8 @@ impl BrowserWindowView {
             },
             morph,
         );
+        computed.resize_corner =
+            crate::window::client_frame::top_right_resize_corner(window, corner.current);
         let minimalism = self.state.minimalism_in(id);
         if self.state.settings.rounds_frameless_cards(minimalism) {
             computed.frame = computed.frame.rounding_frameless_cards(corner.windowed);
@@ -5299,6 +5301,7 @@ impl Render for BrowserWindowView {
         crate::sidebar::drag::note_frame();
         if !cx.has_active_drag() {
             crate::sidebar::drag::outside_drag_ended(&self.window_id);
+            crate::content::toolbar_extensions::forget_drag(&self.window_id);
         }
         let glows = crate::ntp::GlowPass::begin();
         let root = self.render_root(window, cx);

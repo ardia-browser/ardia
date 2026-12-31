@@ -23,6 +23,8 @@ import kotlinx.coroutines.launch
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 
+data class FinishedDownload(val fileName: String, val isPrivate: Boolean)
+
 class DownloadCenter internal constructor(
     scope: CoroutineScope,
     private val system: SystemDownloads,
@@ -36,7 +38,7 @@ class DownloadCenter internal constructor(
     private val records = ConcurrentHashMap<Long, DownloadRecord>()
     private val replacing = ConcurrentHashMap<String, String>()
     private val countWindows = ConcurrentHashMap<Long, Long>()
-    private val finishedFlow = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val finishedFlow = MutableSharedFlow<FinishedDownload>(extraBufferCapacity = 4)
     val finished = finishedFlow.asSharedFlow()
 
     val active: StateFlow<List<DownloadProgress>> = system.active
@@ -72,7 +74,7 @@ class DownloadCenter internal constructor(
                 if (!outcome.isPrivate) put(done)
                 val opened = countWindows.remove(identified.id)
                 if (!outcome.isPrivate) NativeTelemetry.countIn(if (outcome is DownloadOutcome.Finished) Counted.DownloadsSaved else Counted.DownloadsFailed, opened)
-                if (outcome is DownloadOutcome.Finished) finishedFlow.tryEmit(outcome.fileName)
+                if (outcome is DownloadOutcome.Finished) finishedFlow.tryEmit(FinishedDownload(outcome.fileName, outcome.isPrivate))
             }
         }
         scope.launch {

@@ -17,7 +17,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -402,7 +401,24 @@ private fun PageMenuPattern() {
 @Composable
 private fun ToastPattern() {
     GalleryCard("Toast") {
-        Snackbar { Text("Copied URL") }
-        Snackbar(action = { TextButton(onClick = {}) { Text("Undo") } }) { Text("Closed 3 Tabs") }
+        ArdiaToastCard(
+            toast = ArdiaToast(key = "gallery-copied", title = "Copied Link", icon = ArdiaSymbols.link),
+        )
+        ArdiaToastCard(
+            toast = ArdiaToast(
+                key = "gallery-undo",
+                title = "Closed 3 duplicate tabs",
+                icon = ArdiaSymbols.squareOnSquare,
+                action = ToastAction("Undo") {},
+            ),
+        )
+        ArdiaToastCard(
+            toast = ArdiaToast(
+                key = "gallery-warning",
+                title = "Couldn’t download report.pdf",
+                detail = "Check your connection and try again.",
+                tone = ToastTone.Warning,
+            ),
+        )
     }
 }

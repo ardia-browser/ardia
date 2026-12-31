@@ -276,6 +276,7 @@ fun StartCustomizeSheet(store: StartPreferencesStore, onAirTraffic: () -> Unit, 
     val preferences by store.current.collectAsState()
     val scheme = MaterialTheme.colorScheme
     ModalBottomSheet(onDismissRequest = onDismiss, shape = Corners.top(Radius.sheet), contentWindowInsets = { sheetInsets() }) {
+        SheetToastHost()
         Column(
             Modifier.fillMaxWidth().solidNavigationStrip(scheme.surfaceContainerLow).verticalScroll(rememberScrollState()).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Spacing.large),
         ) {

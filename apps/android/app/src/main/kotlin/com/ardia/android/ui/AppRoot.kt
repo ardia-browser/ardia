@@ -29,12 +29,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Snackbar
-import androidx.compose.material3.SnackbarHost
-import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
@@ -81,7 +79,11 @@ import com.ardia.android.theme.ThemeChoice
 import com.ardia.android.theme.appearanceOf
 import com.ardia.android.theme.materialYouOn
 import com.ardia.browser.PageRequest
+import com.ardia.design.ArdiaLogoMark
+import com.ardia.design.ArdiaSymbols
 import com.ardia.design.LocalReduceMotion
+import com.ardia.design.Radius
+import com.ardia.design.ToastTokens
 import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import com.ardia.mobile.Tab
@@ -219,7 +221,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit, on
         Surface.Browsing -> selected?.isPrivate == true
         else -> incognito
     }
-    val snackbar = remember { SnackbarHostState() }
+    val toasts = rememberToastCenter()
     val dismissedCertificates = rememberDismissedCertificates()
     var voicePrivate by rememberSaveable { mutableStateOf(false) }
     val voiceLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -246,17 +248,34 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit, on
         NativeTelemetry.reportFirstFrame()
         onDrawn()
     }
-    LaunchedEffect(browser) { browser.notices.collect { snackbar.showSnackbar(it) } }
-    LaunchedEffect(browser) { browser.downloads.finished.collect { snackbar.showSnackbar("Downloaded $it") } }
+    LaunchedEffect(browser) { browser.notices.collect { toasts.show(noticeToToast(it)) } }
+    LaunchedEffect(browser) {
+        browser.downloads.finished.collect { finished ->
+            toasts.show(
+                ArdiaToast(
+                    key = if (finished.isPrivate) "download:private" else "download:${finished.fileName}",
+                    title = if (finished.isPrivate) "Download complete" else "Downloaded ${finished.fileName}",
+                    icon = ArdiaSymbols.arrowDownCircleFill,
+                    outcome = ToastOutcome.Success,
+                ),
+            )
+        }
+    }
+    val covered = screenOpen || !onboarded
+    val browsing = surface == Surface.Browsing
+    val readingCovers = research != null || (browsing && page != null && (reader?.pageId == page?.id || summary?.pageId == page?.id))
+    val pageCovers = browsing && (pageMenu || fullscreen != null || request != null || peek != null)
+    val overlayVisible = covered || search != null || linkMenu != null || readingCovers || pageCovers
+    val miniPlayer = rememberMiniPlayer(browser, overlayVisible)
+    val toastBottomAnchor = when {
+        covered -> ToastTokens.barGap
+        browsing && barCollapsed -> Bar.pillHeight + Bar.inset + ToastTokens.barGap
+        else -> Bar.height + Bar.inset + ToastTokens.barGap + miniPlayerRoom(miniPlayer, surface, barCollapsed)
+    }
+    CompositionLocalProvider(LocalToastCenter provides toasts) {
     ArdiaRustTheme(choice, synced, incognito = privateContext, pageTone = pageTone.takeIf { surface == Surface.Browsing }) {
         val scheme = MaterialTheme.colorScheme
         val dark = LocalAppDark.current
-        val covered = screenOpen || !onboarded
-        val browsing = surface == Surface.Browsing
-        val readingCovers = research != null || (browsing && page != null && (reader?.pageId == page?.id || summary?.pageId == page?.id))
-        val pageCovers = browsing && (pageMenu || fullscreen != null || request != null || peek != null)
-        val overlayVisible = covered || search != null || linkMenu != null || readingCovers || pageCovers
-        val miniPlayer = rememberMiniPlayer(browser, overlayVisible)
         val pageUnderStatus by remember(deckTransition, surface) {
             derivedStateOf {
                 val activeDeck = deckTransition.active
@@ -379,12 +398,6 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit, on
             if (peekRequest == null && surface == Surface.Browsing && !covered) peek?.page?.let { UntrustedCertificatePrompt(it, dismissedCertificates) }
             DownloadConfirmHost(browser)
             ReadingOverlays(browser.reading, page, browsing = surface == Surface.Browsing)
-            if (!screenOpen) {
-                SnackbarHost(
-                    snackbar,
-                    modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(bottom = Bar.height + Bar.inset * 2 + miniPlayerRoom(miniPlayer, surface, barCollapsed)),
-                ) { Snackbar(it) }
-            }
         }
     }
     ArdiaRustTheme(choice, synced) {
@@ -396,14 +409,12 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit, on
                 (library ?: lastSection.value)?.let { LibraryScreen(browser, it) }
             }
             BrowserOverlay(visible = settingsOpen) { SettingsScreen(browser) }
-            if (screenOpen) {
-                SnackbarHost(
-                    snackbar,
-                    modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars),
-                ) { Snackbar(it) }
-            }
             NativeOnboarding(browser, visible = !onboarded)
         }
+    }
+    ArdiaRustTheme(choice, synced, incognito = privateContext && !covered) {
+        ArdiaToastHost(toasts, bottomAnchor = toastBottomAnchor)
+    }
     }
 }
 

@@ -150,6 +150,7 @@ internal fun TabGroupsSheet(browser: Browser, groups: List<TabGroup>, onRename: 
     val scheme = MaterialTheme.colorScheme
     val sheet = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, shape = Corners.top(Radius.panel), containerColor = scheme.surfaceContainerLow, contentWindowInsets = { sheetInsets() }) {
+        SheetToastHost()
         val room = sheetRoom()
         Text(
             TabGroupWords.tabGroups,

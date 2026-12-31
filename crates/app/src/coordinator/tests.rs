@@ -1951,17 +1951,27 @@ fn rejected_update_holds_quits_and_download_confirmations() {
     assert!(!crate::updater::rejected_update_outstanding());
 }
 
-fn warned_quit_shortcut_app() -> (Arc<AppCoordinator>, WindowId) {
+fn quit_shortcut_app(settings: SettingsPatch) -> (Arc<AppCoordinator>, WindowId) {
     let (app, _) = plain_app();
     let window = open_window(&app, WindowKind::Main, None, None);
     app.pump();
     app.dispatch_action(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("warnBeforeQuitting", true),
+        patch: settings,
         from_sync: false,
     })
     .unwrap();
     app.take_effects();
     (app, window)
+}
+
+fn press_twice() -> SettingsPatch {
+    SettingsPatch::new()
+        .set("warnBeforeQuitting", true)
+        .set("pressTwiceToQuit", true)
+}
+
+fn warned_quit_shortcut_app() -> (Arc<AppCoordinator>, WindowId) {
+    quit_shortcut_app(press_twice())
 }
 
 fn quit_hints(app: &AppCoordinator, window: &WindowId) -> Vec<u64> {
@@ -2093,12 +2103,35 @@ fn a_quit_press_after_a_hint_nobody_saw_asks_however_late_it_comes() {
 
 #[test]
 fn the_quit_shortcut_quits_at_once_when_it_isnt_warned() {
-    let (app, _) = plain_app();
-    open_window(&app, WindowKind::Main, None, None);
-    app.pump();
-    app.take_effects();
-    app.quit_shortcut_pressed();
-    assert!(quits(&app));
+    for (twice, press) in [
+        (false, "quit:shortcut"),
+        (true, "quit:shortcut"),
+        (false, "quit:heldShortcut"),
+        (true, "quit:heldShortcut"),
+    ] {
+        let (app, window) = quit_shortcut_app(SettingsPatch::new().set("pressTwiceToQuit", twice));
+        app.run_app_command(window, press);
+        assert!(quits(&app), "{press} with pressTwiceToQuit {twice}");
+    }
+}
+
+#[test]
+fn the_quit_shortcut_asks_with_the_dialog_unless_pressing_twice_was_chosen() {
+    let warnings = crate::close_warnings::WarningCaptureGuard::new();
+    for press in ["quit:shortcut", "quit:heldShortcut"] {
+        let (app, window) = quit_shortcut_app(SettingsPatch::new().set("warnBeforeQuitting", true));
+        app.run_app_command(window.clone(), press);
+        let _unanswered = warnings.take_reply().expect("the first press asks");
+        assert!(
+            quit_hints(&app, &window).is_empty() && !quits(&app),
+            "{press}"
+        );
+        let asking = current_attempt(&app);
+        app.run_app_command(window, press);
+        assert!(comes_forward(&app), "{press} brings the question forward");
+        assert!(warnings.take_reply().is_none() && !app.is_shutting_down());
+        assert_eq!(current_attempt(&app), asking);
+    }
 }
 
 #[test]
@@ -2173,7 +2206,7 @@ fn the_quit_shortcut_brings_an_open_quit_question_forward_and_never_answers_it()
 fn the_quit_shortcut_keeps_the_download_question_when_downloads_are_running() {
     let (app, _) = quitting_app();
     app.dispatch_action(Action::UpdateSettings {
-        patch: SettingsPatch::new().set("warnBeforeQuitting", true),
+        patch: press_twice(),
         from_sync: false,
     })
     .unwrap();

@@ -1,6 +1,7 @@
 use std::time::{Duration, Instant};
 
 use state::commands::Command;
+use state::settings::QuitShortcut;
 use state::windows::{Toast, ToastKind};
 use state::{Action, WindowId};
 use ui::quit_shortcut::{HELD, PRESSED};
@@ -75,10 +76,16 @@ impl AppCoordinator {
     pub(crate) fn take_quit_shortcut(&self, command: &str) -> bool {
         match command {
             PRESSED => self.quit_shortcut_pressed(),
-            HELD => {}
+            HELD if self.quits_on_a_second_press() => {}
+            HELD => self.request_quit_from_user(),
             _ => return false,
         }
         true
+    }
+
+    fn quits_on_a_second_press(&self) -> bool {
+        self.store()
+            .read(|state| state.settings.quit_shortcut() == QuitShortcut::PressTwice)
     }
 
     pub(crate) fn note_quit_hint_shown(&self, window: &WindowId, toasts: &[u64]) {
@@ -111,7 +118,7 @@ impl AppCoordinator {
         let last = self.withdraw_quit_hint();
         let state = self.store().snapshot();
         let can_hint = last != LastHint::Unseen
-            && state.settings.warn_before_quitting
+            && state.settings.quit_shortcut() == QuitShortcut::PressTwice
             && !self.is_shutting_down()
             && !self.has_key_utility()
             && !self.settings_is_key()

@@ -2323,9 +2323,10 @@ impl WgpuRenderer {
         self.surface_config.width = width;
         self.surface_config.height = height;
         self.surface_config.alpha_mode = alpha_mode;
-        if let Some(mode) = config.preferred_present_mode {
-            self.preferred_present_mode = Some(mode);
-        }
+        self.preferred_present_mode = config.preferred_present_mode;
+        self.surface_config.present_mode = config
+            .preferred_present_mode
+            .unwrap_or(wgpu::PresentMode::Fifo);
         crate::fast::composition::clamp_present_mode(self, &surface, is_x11);
 
         self.prepared = None;

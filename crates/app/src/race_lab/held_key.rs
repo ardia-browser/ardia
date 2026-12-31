@@ -1,6 +1,6 @@
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 
 use parking_lot::Mutex;
@@ -9,9 +9,11 @@ use zeroize::Zeroizing;
 use super::GIVE_UP;
 use crate::sync_engine::keys::KeyStore;
 
-static HOLDS: LazyLock<Mutex<HashMap<PathBuf, Hold>>> = LazyLock::new(Mutex::default);
+thread_local! {
+    static HOLDS: RefCell<HashMap<PathBuf, Hold>> = RefCell::default();
+}
 
-struct Hold {
+pub(crate) struct Hold {
     reading: Sender<()>,
     released: Receiver<()>,
 }
@@ -30,7 +32,7 @@ impl HeldKey {
             reading: tell_reading,
             released,
         };
-        let earlier = HOLDS.lock().insert(dir.to_path_buf(), hold);
+        let earlier = HOLDS.with_borrow_mut(|holds| holds.insert(dir.to_path_buf(), hold));
         assert!(earlier.is_none(), "the sync key is already held");
         Self {
             dir: dir.to_path_buf(),
@@ -49,7 +51,7 @@ impl HeldKey {
 
 impl Drop for HeldKey {
     fn drop(&mut self) {
-        HOLDS.lock().remove(&self.dir);
+        drop(take(&self.dir));
     }
 }
 
@@ -103,8 +105,11 @@ impl KeyStore for HeldKeyStore {
     }
 }
 
-pub(crate) fn on_cold_start(dir: &Path, keys: Box<dyn KeyStore>) -> Box<dyn KeyStore> {
-    let hold = HOLDS.lock().remove(dir);
+pub(crate) fn take(dir: &Path) -> Option<Hold> {
+    HOLDS.with_borrow_mut(|holds| holds.remove(dir))
+}
+
+pub(crate) fn holding(keys: Box<dyn KeyStore>, hold: Option<Hold>) -> Box<dyn KeyStore> {
     if hold.is_none() {
         return keys;
     }
@@ -125,7 +130,7 @@ mod tests {
         let files = FileKeyStore::new(dir);
         assert!(files.save(&KEY, "dev"));
         let key = HeldKey::new(dir);
-        let keys = on_cold_start(dir, Box::new(files));
+        let keys = holding(Box::new(files), take(dir));
         let (send, read) = channel();
         std::thread::spawn(move || {
             for _ in 0..2 {
@@ -164,6 +169,6 @@ mod tests {
     fn a_held_key_nobody_read_holds_nothing_once_it_is_dropped() {
         let dir = tempfile::tempdir().expect("data dir");
         drop(HeldKey::new(dir.path()));
-        assert!(!HOLDS.lock().contains_key(dir.path()));
+        assert!(take(dir.path()).is_none());
     }
 }

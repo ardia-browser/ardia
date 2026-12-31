@@ -17,11 +17,29 @@ pub fn uses_keychain(data_dir: &Path, scratch: bool) -> bool {
     !scratch && data_dir == default
 }
 
-pub fn for_cold_start(data_dir: &Path, scratch: bool) -> Box<dyn KeyStore> {
-    let keys = store_for(data_dir, scratch);
+pub struct ColdStartKeys {
+    pub scratch: bool,
     #[cfg(test)]
-    let keys = crate::race_lab::held_key::on_cold_start(data_dir, keys);
-    keys
+    held: Option<crate::race_lab::held_key::Hold>,
+}
+
+impl ColdStartKeys {
+    pub fn new(data_dir: &Path, scratch: bool) -> Self {
+        #[cfg(not(test))]
+        let _ = data_dir;
+        Self {
+            scratch,
+            #[cfg(test)]
+            held: crate::race_lab::held_key::take(data_dir),
+        }
+    }
+
+    pub fn store(&mut self, data_dir: &Path) -> Box<dyn KeyStore> {
+        let keys = store_for(data_dir, self.scratch);
+        #[cfg(test)]
+        let keys = crate::race_lab::held_key::holding(keys, self.held.take());
+        keys
+    }
 }
 
 #[cfg(test)]

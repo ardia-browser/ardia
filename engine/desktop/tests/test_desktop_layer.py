@@ -4007,9 +4007,9 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
     def test_the_window_checks_know_the_current_window_and_other_profiles(self):
         checks = ('bool CanSee(', 'std::optional<int> SeenWindowId(', 'std::vector<content::WebContents*> TabsOf(',
-                  'bool HasNoWebTab(', 'std::optional<int> SeenWindowOfTab(', 'WindowController* CurrentAnchor(')
+                  'bool HasNoWebTab(', 'std::optional<int> SeenWindowOfTab(', 'WindowController* AnchorOf(')
         code = '\n'.join(patch_function(self.patch, f'+{check}') + '\n+}' for check in checks)
-        run_with_real_code('extension_window_checks_test.cc', {'CHECKS': re.sub(r'(?m)^\+', '', code).replace('WindowController* CurrentAnchor', 'WindowController CurrentAnchor').replace('AnchorOf(*id) : nullptr', 'AnchorOf(*id) : 0')})
+        run_with_real_code('extension_window_checks_test.cc', {'CHECKS': re.sub(r'(?m)^\+', '', code)})
 
     def test_a_call_for_a_window_without_a_web_tab_fails_before_it_acts(self):
         guard = r'\+#if BUILDFLAG\(IS_LINUX\) \|\| BUILDFLAG\(IS_WIN\)\n'
@@ -4025,6 +4025,12 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         self.assertRegex(self.patch, guard + lacks + r'\+      if \(params->options\.create_properties &&\n'
                                      r'\+          params->options\.create_properties->window_id\) \{\n'
                                      r'\+        return RespondNow\(Error\("[^"]+"\)\);\n')
+
+    def test_a_new_tab_is_placed_only_in_a_window_of_its_own_profile(self):
+        bind = self.patch[self.patch.index('+  std::optional<Placement> BindPlacement('):]
+        self.assertIn('if (!placement_ || placement_->profile != profile) {', bind[:bind.index('\n+  }\n+\n')])
+        self.assertIn('placement.profile = ProfileKey(window->profile.get());',
+                      patch_function(self.patch, '+void PlaceNextTab('))
 
     def test_a_move_treats_what_the_extension_cannot_see_as_missing(self):
         move = patch_function(self.patch, 'TabsMoveFunction::MoveArdiaTabs(')

@@ -535,7 +535,10 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
                     path.parent.mkdir(parents=True, exist_ok=True)
                     path.write_text(f'#!/usr/bin/env bash\necho "{name} $*" >> calls\necho "log of {name}"\nexit {code if name in failing else 0}\n')
                     path.chmod(0o755)
-                env = dict(os.environ, CPU='arm64', VERSION='1.0.0', RUNNER_TEMP=scratch)
+                tools = root / 'bin'
+                tools.mkdir()
+                add_timeout_tool(tools)
+                env = dict(os.environ, PATH=f'{tools}:{os.environ["PATH"]}', CPU='arm64', VERSION='1.0.0', RUNNER_TEMP=scratch)
                 result = subprocess.run(['bash', '-euc', command], cwd=root, env=env, capture_output=True, text=True, timeout=60)
                 first, *calls = (root / 'calls').read_text().splitlines()
                 self.assertTrue(first.startswith(f'{assets} '), first)

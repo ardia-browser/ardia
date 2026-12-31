@@ -1,9 +1,9 @@
+use engine::LinkActivation;
 use state::actions::{Action, NewTab};
 use state::windows::WindowKind;
 use state::{BrowserState, ProfileId};
 
 use crate::coordinator::AppCoordinator;
-use crate::links::LinkActivation;
 
 const REGULAR_ONLY_HOSTS: [&str; 4] = ["settings", "help", "extensions", "password-manager"];
 

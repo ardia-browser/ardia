@@ -5,13 +5,14 @@ use state::{ProfileId, WindowId};
 
 use crate::common::Harness;
 
-const PAGES: [&str; 6] = [
+const PAGES: [&str; 7] = [
     "chrome://settings/",
     "chrome://help/",
     "chrome://extensions/shortcuts",
     "chrome://password-manager/passwords",
     "ardia://settings/cookies",
     "about:settings",
+    "view-source:chrome://settings/",
 ];
 
 fn incognito(h: &Harness) -> WindowId {

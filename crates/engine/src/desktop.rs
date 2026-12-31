@@ -3315,11 +3315,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         tab: EngineTabId,
         extension_id: &str,
     ) -> EngineResult<String> {
-        self.extension_tab_query(
-            tab,
-            "executeExtensionAction",
-            json!({ "extensionId": extension_id }),
-        )
+        self.execute_extension_op(tab, extension_id)
     }
 
     fn extension_action_menu(
@@ -3328,10 +3324,7 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         extension_id: &str,
         command: &str,
     ) -> EngineResult<Vec<ExtensionMenuItem>> {
-        self.tab_query(
-            tab,
-            json!({ "op": "extensionActionMenu", "extensionId": extension_id, "command": command }),
-        )
+        self.extension_menu_op(tab, extension_id, command)
     }
 
     fn extension_action_states(

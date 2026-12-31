@@ -3,11 +3,35 @@ use crate::wire_engine::typed_desktop;
 
 use super::{
     DesktopEngine, DesktopShared, DesktopState, DesktopTransport, EngineError, EngineEvent,
-    EngineProfileId, EngineResult, EngineTabId, EngineWindowId, ExtensionWindowRequest,
-    ExtensionWindowState, PressedKey, Value, WindowCommand, json,
+    EngineProfileId, EngineResult, EngineTabId, EngineWindowId, ExtensionMenuItem,
+    ExtensionWindowRequest, ExtensionWindowState, PressedKey, Value, WindowCommand, json,
 };
 
 impl<T: DesktopTransport> DesktopEngine<T> {
+    pub(super) fn execute_extension_op(
+        &self,
+        tab: EngineTabId,
+        extension_id: &str,
+    ) -> EngineResult<String> {
+        self.extension_tab_query(
+            tab,
+            "executeExtensionAction",
+            json!({ "extensionId": extension_id }),
+        )
+    }
+
+    pub(super) fn extension_menu_op(
+        &self,
+        tab: EngineTabId,
+        extension_id: &str,
+        command: &str,
+    ) -> EngineResult<Vec<ExtensionMenuItem>> {
+        self.tab_query(
+            tab,
+            json!({ "op": "extensionActionMenu", "extensionId": extension_id, "command": command }),
+        )
+    }
+
     pub(super) fn extension_shortcut_op(
         &self,
         tab: EngineTabId,

@@ -5002,8 +5002,18 @@ struct MenuModel {
   int GetTypeAt(size_t i) const { return ids[i] == -1 ? TYPE_SEPARATOR : 0; }
   int GetCommandIdAt(size_t i) const { return ids[i]; }
   MenuModel* GetSubmenuModelAt(size_t i) { return ids[i] == 0 ? child : nullptr; }
-  std::u16string GetLabelAt(size_t) const { return u"Send"; }
+  std::u16string GetLabelAt(size_t) const { return u"&Save && close"; }
 };
+}
+namespace gfx {
+std::u16string RemoveAccelerator(const std::u16string& label) {
+  std::u16string shown;
+  for (size_t i = 0; i < label.size(); ++i) {
+    if (label[i] == u'&' && ++i == label.size()) break;
+    shown += label[i];
+  }
+  return shown;
+}
 }
 namespace extensions {
 struct ContextMenuMatcher {
@@ -5054,6 +5064,8 @@ int main() {
         if (!items.empty()) {
           const auto& rows = *items[0].GetDict().FindList("children");
           assert(rows.size() == ((visible & 6) == 6 ? 3u : 1u));
+          assert(*items[0].GetDict().FindString("title") == "Save & close");
+          assert(*rows[0].GetDict().FindString("title") == "Save & close");
           if (rows.size() == 3) {
             assert(*rows[1].GetDict().FindString("kind") == "separator");
             assert(rows[0].GetDict().FindBool("checked") == true);

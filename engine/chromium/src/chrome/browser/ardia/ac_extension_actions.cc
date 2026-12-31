@@ -42,6 +42,7 @@
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
+#include "ui/gfx/text_utils.h"
 #include "ui/menus/simple_menu_model.h"
 
 namespace ardia {
@@ -146,7 +147,8 @@ struct ActionMenu {
       }
       row.Set("kind", "item");
       row.Set("key", key);
-      row.Set("title", base::UTF16ToUTF8(model.GetLabelAt(i)));
+      row.Set("title", base::UTF16ToUTF8(
+                           gfx::RemoveAccelerator(model.GetLabelAt(i))));
       row.Set("enabled", active);
       row.Set("checked", matcher.IsCommandIdChecked(id));
       items.Append(std::move(row));

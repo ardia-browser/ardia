@@ -1,0 +1,20 @@
+Mac only. Each sandboxed helper gets its sandbox rules through a pipe. When Ardia had no file descriptors left, `pipe()`
+failed and `SeatbeltExecClient` stopped the whole browser (#20227). Now it logs the error and leaves both ends at -1.
+`ChildProcessLauncherHelper::BeforeLaunchOnLauncherThread` already refuses a launch whose `GetReadFD()` is negative, so
+only that helper fails to start, and it never runs without a sandbox.
+
+--- a/sandbox/mac/seatbelt_exec.cc
++++ b/sandbox/mac/seatbelt_exec.cc
+@@ -83,8 +83,10 @@
+ }  // namespace switches
+ 
+ SeatbeltExecClient::SeatbeltExecClient() {
+-  if (pipe(pipe_) != 0)
+-    logging::PFatal("SeatbeltExecClient: pipe failed");
++  if (pipe(pipe_) != 0) {
++    logging::PError("SeatbeltExecClient: pipe failed");
++    pipe_[0] = pipe_[1] = -1;
++  }
+ }
+ 
+ SeatbeltExecClient::~SeatbeltExecClient() {

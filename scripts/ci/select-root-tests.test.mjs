@@ -16,6 +16,21 @@ const YAML = requirePackage("yaml");
 const allGlobs = readRootTestGlobs();
 const fullShards = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10];
 
+test("test:root reports a worker's exit code or signal even before it reports a test", (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "worker-exit-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = JSON.parse(readFileSync("package.json", "utf8")).scripts["test:root"];
+  const flags = script.split(/\s+/).filter((arg) => arg.startsWith("--test"));
+  const { NODE_TEST_CONTEXT, ...env } = process.env;
+  const files = [join(dir, "quit.mjs"), join(dir, "killed.mjs")];
+  writeFileSync(files[0], "process.exitCode = 17;");
+  writeFileSync(files[1], 'process.kill(process.pid, "SIGKILL");');
+  const { status, stdout, stderr } = spawnSync(process.execPath, [...flags, ...files], { env, encoding: "utf8", timeout: STUCK });
+  assert.equal(status, 1, stderr);
+  assert.match(stdout + stderr, /quit\.mjs.*exit 17/);
+  if (process.platform !== "win32") assert.match(stdout + stderr, /killed\.mjs.*SIGKILL/);
+});
+
 test("full runs and unavailable file lists plan ten shards", () => {
   for (const input of [
     { eventName: "push" },
@@ -234,6 +249,12 @@ test("a pull request that changes any PowerShell script runs the check that a pr
   const scripts = trackedFiles().filter((file) => file.endsWith(".ps1"));
   assert.ok(scripts.includes("scripts/build/windows/keep-in-front.ps1") && scripts.some((file) => file.startsWith("scripts/dev/test-lab/")));
   assert.deepEqual([...scripts, "scripts/dev/agent/new.ps1", "tools/new.psm1"].filter((file) => !picksFor(file)("tools/checks/invariants.test.mjs")), []);
+});
+
+test("every shell script picks the invariants, which look for a second copy of it", () => {
+  const scripts = execFileSync("git", ["ls-files", "-z", "--", "*.sh", ":!third_party"], { encoding: "utf8" }).split("\0").filter(Boolean);
+  assert.ok(scripts.includes("packaging/cli/install.sh") && scripts.includes("infra/site/deploy.sh"));
+  assert.deepEqual([...scripts, "new.sh"].filter((file) => !picksFor(file)("tools/checks/invariants.test.mjs")), []);
 });
 
 test("a pull request that changes anything the privacy host scan reads runs it", () => {

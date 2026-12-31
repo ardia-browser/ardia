@@ -4,9 +4,9 @@
 commands on a small CDP client of its own (`ts/src/browse/cdp/link.ts` and `browser.ts`, over Bun's WebSocket). The other commands run Ardia's own commands, stream its events,
 run hooks and userscripts, edit its config and read its browsing data.
 
-It lives here, in ardia-browser/plugins (`plugins/cli`), with its own version (`plugin.json`, which `ardia --version`
+It lives here, in ardia-browser/ardia (`plugins/cli`), with its own version (`plugin.json`, which `ardia --version`
 reports), tests, CI and releases (`cli-v<version>`, below). Ardia ships it as the **Command Line** plugin: each Ardia
-release bundles the version pinned in ardia's `apps/browser/official-plugins.json`, signs it with the app, and offers it
+release bundles the version pinned in `spec/data/official-plugins.json`, signs it with the app, and offers it
 in Settings › Plugins and onboarding as a one-click install; once installed it stays, and Ardia keeps `~/.local/bin/ardia`
 linked to its copy (ardia's `docs/plugins.md` › programs). An `ardia` installed the old way is adopted on update. Linux,
 which has no plugins yet, bundles the pinned linux-x64 tarball and installs it with `install.sh` (below). The app and
@@ -328,7 +328,9 @@ mouse position, so a humanized path starts where the last one ended. `ardia brow
   still owes an answer for (up to 5 minutes, so a tab made that late is closed again) and no capture lease
   (console or errors, network log, HAR, route, trace, record, stream, init scripts, emulation; an action's own network
   watch, see Changes after actions, ends with the action and never counts), the daemon drops the
-  CDP connection so the control pill goes away, but keeps its state. The next command reconnects: it re-reads and
+  CDP connection so the control pill goes away, and closes the control-socket connection its DevTools token rides on, so
+  an idle session takes none of the socket's connection slots (ardia-browser/ardia#10546), but keeps its state. The next
+  command reconnects: it asks the control socket for a fresh token, re-reads and
   re-checks `ArdiaControl.json` (or `/json/version`) and refuses, ending the session, if the browser instance
   (`pid:generation:browser path`, or the browser WebSocket path) changed. Admission and the idle check run on one
   event loop under the command lock, so a disconnect never races a command.
@@ -3088,7 +3090,7 @@ own environment minus every `ARDIA_*` variable, plus `ARDIA_CLI_HOME`, `ARDIA_CL
 
 `install.sh [--version V] [--sha256 DIGEST] [--uninstall]` (run with `/bin/sh`; `--help`):
 
-- Downloads `https://github.com/ardia-browser/plugins/releases/download/cli-v<V>/ardia-cli-<V>-macos-arm64.tar.gz` on macOS
+- Downloads `https://github.com/ardia-browser/ardia/releases/download/cli-v<V>/ardia-cli-<V>-macos-arm64.tar.gz` on macOS
   and `…/ardia-cli-<V>-linux-x64.tar.gz` on Linux (https only) into a private temp dir; it runs on Apple silicon and
   x86_64 Linux and stops with an error anywhere else. Without `--version` it
   takes the latest release that has the asset. `--sha256` is the only
@@ -3164,16 +3166,17 @@ its interpreter, `SharedArrayBuffer` is undefined (the code never uses it or `At
 ID as `bin/ardia`, or library validation refuses it. The macOS tarball for hand installs stays unsigned, as it always
 was (`install.sh` clears its quarantine).
 
-**Releasing** (`.github/workflows/cli-release.yml`): bump `version` in `plugin.json`, merge, and push the tag
+**Releasing** (`.github/workflows/release-plugins.yml`): bump `version` in `plugin.json`, merge, and push the tag
 `cli-v<version>` (the workflow refuses a tag that isn't `plugin.json`'s version). It builds with Bun on macOS (arm64)
 and Linux (x86_64), checks each build says its version, carries the addon and esbuild, has no `python/` and no links,
 and publishes the GitHub release `cli-v<version>` with `cli-plugin-<version>-<platform>.tar.gz`,
-`ardia-cli-<version>-<platform>.tar.gz`, `install.sh` and a `.sha256` for each. Every pull request runs the same build
-as a dry run, and `workflow_dispatch` runs it with `dry_run` (default on). It needs no secrets beyond the workflow's own
-token.
+`ardia-cli-<version>-<platform>.tar.gz`, `install.sh` and a `.sha256` for each. `install.sh` is `plugins/cli/install.sh` with its `repo=` set to the
+repo that publishes it. CI builds and tests the command on every pull request that touches it or the control socket, and
+`workflow_dispatch` runs the release with `dry_run` (default on).
 
-Then in ardia: `scripts/release/official-plugins.py pin cli <version>` writes the release's SHA-256s into
-`apps/browser/official-plugins.json`, and the next Ardia release bundles it.
+Then `scripts/release/official-plugins.py pin --write-installer packaging/cli/install.sh cli <version>` writes the
+release's SHA-256s into `spec/data/official-plugins.json` and its installer into `packaging/cli/install.sh`, and the next
+Ardia release bundles both.
 
 ## Test
 

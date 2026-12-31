@@ -80,4 +80,4 @@ export const newSignalsQuery = (sinceSec, versions) => `SELECT AppVersion, Os, c
   quantileExact(0.5)(toFloat64OrNull(kv.2)), quantileExact(0.95)(toFloat64OrNull(kv.2)), quantileExact(0.99)(toFloat64OrNull(kv.2)), NULL, topK(1)(kv.2)[1]
 FROM telemetry.otel_logs FINAL ARRAY JOIN arrayFilter(x -> NOT match(x.1, '${CONTEXT}') AND x.1 NOT IN (${list(READ)})
   AND (match(Event, '${NEW_SIGNAL}') OR match(x.1, '${NEW_SIGNAL}')), CAST(LogAttributes, 'Array(Tuple(String, String))')) AS kv
-WHERE (Event IN (${list([...Object.keys(EVENTS), "app_freeze"])}) OR match(Event, '${NEW_SIGNAL}')) AND ${scope(sinceSec, versions)} GROUP BY 1, 2, 3`;
+WHERE (startsWith(Event, 'perf_') OR Event = 'app_freeze' OR match(Event, '${NEW_SIGNAL}')) AND ${scope(sinceSec, versions)} GROUP BY 1, 2, 3`;

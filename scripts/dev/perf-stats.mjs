@@ -4,6 +4,7 @@ import { parseSince } from "./stats/since.mjs";
 import { clickhouse } from "./telemetry-env.mjs";
 
 export const MIN_INSTALLS = 50;
+const RELEASED_INSTALLS = 5;
 export const WORSE_BY = 0.15;
 const STABLES = 3;
 const NIGHTLIES = 2;
@@ -42,30 +43,34 @@ export function pickVersions(rows) {
   return [...nightlies, ...stables].map(([v]) => v).sort(newestFirst);
 }
 
+const newerWithFew = (rows, versions) => rows.map(([version, installs]) => [version, Number(installs)])
+  .filter(([v, installs]) => nightly(v) && installs >= RELEASED_INSTALLS && installs < MIN_INSTALLS && versions.filter(nightly).every((picked) => compareVersions(v, picked) > 0))
+  .sort((a, b) => newestFirst(a[0], b[0])).slice(0, NIGHTLIES);
+
+const FIELD = /^[a-z][a-z0-9_]{0,48}(?:\.[a-z][a-z0-9_]{0,48})?$/;
+const word = (value) => (!value || /^[\w.:+-]{1,40}$/.test(value) ? value : "other");
+const wellFormed = ({ os, metric }) => SYSTEMS.includes(os) && (metric === undefined || FIELD.test(metric));
 const number = (value) => (value === null || value === undefined ? null : Number(value));
 export const toRow = ([version, os, metric, installs, p50, p95, p99, rate, sample]) =>
-  ({ version, os, metric, installs: Number(installs), p50: number(p50), p95: number(p95), p99: number(p99), rate: number(rate), sample });
+  ({ version, os, metric, installs: Number(installs), p50: number(p50), p95: number(p95), p99: number(p99), rate: number(rate), sample: word(sample) });
 
-function comparisons(rows) {
-  const pairs = [];
-  const series = Map.groupBy(rows, (r) => `${r.os}|${r.metric}|${nightly(r.version)}`);
-  for (const group of series.values()) {
-    const [{ metric }] = group;
-    if (!METRICS[metric] && !GROWS_WORSE.test(metric)) continue;
-    const ordered = group.toSorted((a, b) => newestFirst(a.version, b.version));
-    for (let i = 0; i + 1 < ordered.length; i++) {
-      const [now, before] = [ordered[i], ordered[i + 1]];
-      if (Math.min(now.installs, before.installs) < MIN_INSTALLS || now.p95 === null || before.p95 === null) continue;
-      pairs.push({ os: now.os, metric, version: now.version, previous: before.version, from: before.p95, to: now.p95, installs: [now.installs, before.installs] });
-    }
-  }
-  return pairs;
+function comparisons(rows, versions = [...new Set(rows.map((r) => r.version))]) {
+  const at = new Map(rows.map((r) => [`${r.version}|${r.os}|${r.metric}`, r]));
+  const ordered = versions.toSorted(newestFirst);
+  return rows.flatMap((now) => {
+    const { os, metric, version } = now;
+    const previous = ordered.find((v) => nightly(v) === nightly(version) && compareVersions(v, version) < 0);
+    const before = at.get(`${previous}|${os}|${metric}`);
+    if (!before || (!METRICS[metric] && !GROWS_WORSE.test(metric))) return [];
+    if (Math.min(now.installs, before.installs) < MIN_INSTALLS || now.p95 === null || before.p95 === null) return [];
+    return [{ os, metric, version, previous, from: before.p95, to: now.p95, installs: [now.installs, before.installs] }];
+  });
 }
 
 const worse = ({ metric, from, to }) => to - from > from * WORSE_BY && to - from >= (METRICS[metric]?.[2] ?? 0);
-export function regressions(rows) {
+export function regressions(rows, versions) {
   const size = (r) => (r.from ? r.to / r.from : Infinity);
-  return comparisons(rows).filter(worse).sort((a, b) => newestFirst(a.version, b.version) || size(b) - size(a));
+  return comparisons(rows, versions).filter(worse).sort((a, b) => newestFirst(a.version, b.version) || size(b) - size(a));
 }
 
 const show = (value) => (value === null || value === undefined ? "–" : value.toLocaleString("en-US", { maximumFractionDigits: Math.abs(value) < 10 ? 1 : 0 }));
@@ -87,18 +92,22 @@ const SECTIONS = [
     ["session.save", "session_save", spread], ["engine.reply", "engine_reply", spread]]],
 ];
 
-export function formatReport({ since, now, versions, rows, causes, signals, problems = [] }) {
+export function formatReport({ since, now, versions, rows, causes, signals, tooFew, problems }) {
   const byCell = new Map(rows.map((r) => [`${r.version}|${r.os}|${r.metric}`, r]));
   const cell = (version, os, metric) => byCell.get(`${version}|${os}|${metric}`);
   const out = [`**Ardia performance, ${new Date(since).toISOString().slice(0, 16)} to ${new Date(now).toISOString().slice(0, 16)} UTC** (copies that share usage; – means not sent)`];
-  const flags = regressions([...rows, ...signals]);
+  const all = [...rows, ...signals];
+  const flags = regressions(all, versions);
+  const partial = problems.some((p) => !p.startsWith("freeze causes"));
   out.push("", `**Worse than the version before** (p95 up more than ${WORSE_BY * 100}%, ${MIN_INSTALLS}+ installs each, same channel)`);
-  if (!flags.length) out.push(comparisons([...rows, ...signals]).length ? "- None" : "- No data to compare");
+  if (!flags.length) out.push(!comparisons(all, versions).length ? "- No data to compare" : partial ? "- None in what could be fetched" : "- None");
   for (const f of flags) {
     const unit = METRICS[f.metric]?.[1] ?? "";
     const rise = f.from ? `+${show((100 * (f.to - f.from)) / f.from)}%` : "from zero";
     out.push(`- **${f.version}** ${f.os}: ${label(f.metric)} ${show(f.from)} → ${show(f.to)}${unit} (${rise} on ${f.previous}; ${show(f.installs[0])} and ${show(f.installs[1])} installs)`);
   }
+  if (flags.length && partial) out.push("- Some numbers couldn't be fetched, so more may be worse");
+  if (tooFew.length) out.push("", `Too new to compare, under ${MIN_INSTALLS} installs: ${tooFew.map(([v, installs]) => `${v} (${installs})`).join(", ")}`);
   if (flags.length) out.push("", "A flag is a lead to check, not proof: people on a new version can differ in tabs, hardware and time since launch.");
   const places = SYSTEMS.flatMap((os) => versions.map((version) => [version, os])).filter(([version, os]) => [...rows, ...causes].some((r) => r.version === version && r.os === os));
   for (const [title, note, columns] of SECTIONS) {
@@ -126,7 +135,8 @@ export function formatReport({ since, now, versions, rows, causes, signals, prob
 export async function perfReport({ since: from, json = false, now = Date.now(), query = clickhouse }) {
   const since = from ? parseSince(from, now) : now - DAYS * 864e5;
   const sinceSec = Math.floor(since / 1000);
-  const versions = pickVersions(await query(versionsQuery(sinceSec)));
+  const active = await query(versionsQuery(sinceSec));
+  const versions = pickVersions(active);
   const problems = [];
   const read = async (name, sql) => {
     try {
@@ -143,10 +153,10 @@ export async function perfReport({ since: from, json = false, now = Date.now(), 
     ...Object.keys(EVENTS).map((event) => read(event, metricsQuery(event, sinceSec, versions))),
   ]);
   const data = {
-    since, now, versions, problems,
-    rows: metrics.flat().map(toRow),
-    signals: signals.map(toRow),
-    causes: causes.map(([version, os, cause, waiting, freezes, share]) => ({ version, os, cause, waiting, freezes: Number(freezes), share: Number(share) })),
+    since, now, versions, problems, tooFew: newerWithFew(active, versions),
+    rows: metrics.flat().map(toRow).filter(wellFormed),
+    signals: signals.map(toRow).filter(wellFormed),
+    causes: causes.map(([version, os, cause, waiting, freezes, share]) => ({ version, os, cause: word(cause), waiting: word(waiting), freezes: Number(freezes), share: Number(share) })).filter(wellFormed),
   };
-  return json ? JSON.stringify({ ...data, regressions: regressions([...data.rows, ...data.signals]) }) : formatReport(data);
+  return json ? JSON.stringify({ ...data, regressions: regressions([...data.rows, ...data.signals], versions) }) : formatReport(data);
 }

@@ -27,7 +27,7 @@ bool LinuxTabSleepsOrCanSleep(content::WebContents* contents, bool sleep) {
   using performance_manager::PerformanceManager;
   if (!contents) return false;
   if (contents->WasDiscarded()) return true;
-  if (contents->NeedToFireBeforeUnload() || !PerformanceManager::IsAvailable()) return false;
+  if (!PerformanceManager::IsAvailable()) return false;
   base::WeakPtr<performance_manager::PageNode> page = PerformanceManager::GetPrimaryPageNodeForWebContents(contents);
   if (!page) return false;
   auto* eligibility = policies::DiscardEligibilityPolicy::GetFromGraph(page->GetGraph());

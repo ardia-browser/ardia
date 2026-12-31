@@ -60,9 +60,6 @@ bool SleepsOrCanSleep(content::WebContents* contents, bool sleep) {
   if (contents->WasDiscarded()) {
     return true;
   }
-  if (contents->NeedToFireBeforeUnload()) {
-    return false;
-  }
   if (!PerformanceManager::IsAvailable()) {
     return false;
   }

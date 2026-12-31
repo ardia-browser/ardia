@@ -10,6 +10,8 @@ use objc2::{class, sel};
 use objc2_foundation::{NSPoint, NSSize};
 use parking_lot::Mutex;
 
+mod file_promises;
+
 const LATEST_SECOND_END: Duration = Duration::from_secs(60);
 
 type Begin = unsafe extern "C-unwind" fn(
@@ -33,6 +35,7 @@ type DragImage = unsafe extern "C-unwind" fn(
 type Ended = unsafe extern "C-unwind" fn(*mut AnyObject, Sel, *mut AnyObject, NSPoint, usize);
 
 static BEGIN: OnceLock<Begin> = OnceLock::new();
+static BEGIN_BY_GESTURE: OnceLock<Begin> = OnceLock::new();
 static DRAG_IMAGE: OnceLock<DragImage> = OnceLock::new();
 
 #[derive(Default)]
@@ -152,8 +155,24 @@ unsafe extern "C-unwind" fn begin(
     source: *mut AnyObject,
 ) -> *mut AnyObject {
     guard_source(source);
+    file_promises::outlive_their_source(items);
     let original = BEGIN.get().expect("the original is kept before the hook");
     unsafe { original(view, selector, items, event, source) }
+}
+
+unsafe extern "C-unwind" fn begin_by_gesture(
+    view: *mut AnyObject,
+    selector: Sel,
+    items: *mut AnyObject,
+    gesture: *mut AnyObject,
+    source: *mut AnyObject,
+) -> *mut AnyObject {
+    guard_source(source);
+    file_promises::outlive_their_source(items);
+    let original = BEGIN_BY_GESTURE
+        .get()
+        .expect("the original is kept before the hook");
+    unsafe { original(view, selector, items, gesture, source) }
 }
 
 fn guarded_drag_image() -> Imp {
@@ -212,6 +231,12 @@ pub(crate) fn end_each_drag_once() {
         &BEGIN,
         unsafe { std::mem::transmute::<Begin, Imp>(begin) },
     );
+    let by_gesture = sel!(beginDraggingSessionWithItems:gesture:source:);
+    if view.responds_to(by_gesture) {
+        hook(view, by_gesture, &BEGIN_BY_GESTURE, unsafe {
+            std::mem::transmute::<Begin, Imp>(begin_by_gesture)
+        });
+    }
     hook(
         view,
         drag_image_selector(),

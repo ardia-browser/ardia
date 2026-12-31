@@ -8,6 +8,8 @@ pub use cosmic_text_system::*;
 #[cfg(not(target_family = "wasm"))]
 pub use fast::device_recovery::DeviceRecovery;
 pub use fast::dynamic_textures::WgpuDynamicTexture;
+#[cfg(not(target_family = "wasm"))]
+pub use fast::early_gpu::{EarlyGpu, driver_loads_on_this_thread, outranks_opengl};
 pub use fast::font_weights;
 pub use fast::late_fonts::LateFonts;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]

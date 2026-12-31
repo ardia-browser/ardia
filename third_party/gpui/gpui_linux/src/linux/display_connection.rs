@@ -158,6 +158,10 @@ impl DisplayConnection {
         dispatch!(self, connection => connection.trim_memory(), headless => ())
     }
 
+    pub(crate) fn prepare_graphics(&self) {
+        dispatch!(self, connection => connection.prepare_graphics(), headless => ())
+    }
+
     pub(crate) fn window_stack(&self) -> Option<Vec<AnyWindowHandle>> {
         dispatch!(self, connection => connection.window_stack(), headless => None)
     }

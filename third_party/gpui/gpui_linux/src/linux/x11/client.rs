@@ -193,6 +193,7 @@ pub struct X11ClientState {
     pub(crate) pinch_scale: f32,
 
     pub(crate) gpu_context: GpuContext,
+    pub(crate) early_gpu: Option<gpui_wgpu::EarlyGpu>,
     pub(crate) compositor_gpu: Option<CompositorGpuHint>,
 
     pub(crate) scale_factor: f32,
@@ -599,6 +600,7 @@ impl X11Connection {
                 fast_key_repeats: crate::fast::x11_key_repeats::KeyRepeats::watching(),
                 pinch_scale: 1.0,
                 gpu_context: Rc::new(RefCell::new(None)),
+                early_gpu: None,
                 compositor_gpu,
                 scale_factor,
 
@@ -830,6 +832,14 @@ impl X11Client {
             }
         }));
         Ok(())
+    }
+
+    pub(crate) fn prepare_graphics(&self) {
+        let mut state = self.0.borrow_mut();
+        if state.early_gpu.is_none() && state.gpu_context.borrow().is_none() {
+            state.early_gpu =
+                gpui_wgpu::EarlyGpu::start(state.compositor_gpu, gpui_wgpu::outranks_opengl);
+        }
     }
 
     pub(crate) fn trim_memory(&self) {
@@ -2305,6 +2315,7 @@ impl X11Client {
         let scale_factor = state.scale_factor;
         let appearance = state.common.borrow().appearance;
         let compositor_gpu = state.compositor_gpu.take();
+        let early_gpu = state.early_gpu.take();
         let supports_xinput_gestures = state.supports_xinput_gestures;
         let is_bgr = state
             .resource_database
@@ -2320,6 +2331,7 @@ impl X11Client {
             X11ClientStatePtr(Rc::downgrade(&self.0)),
             state.common.borrow().foreground_executor.clone(),
             state.gpu_context.clone(),
+            early_gpu,
             compositor_gpu,
             params,
             &xcb_connection,

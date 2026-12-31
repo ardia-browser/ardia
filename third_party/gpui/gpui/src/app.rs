@@ -493,6 +493,10 @@ impl Application {
         self
     }
 
+    pub fn prepare_graphics(&self) {
+        self.0.borrow().platform.prepare_graphics();
+    }
+
     /// Sets the windowing mode the app starts in. See [`App::request_windowing`].
     ///
     /// Defaults to windowed. On Linux, the default environment is the process's own, and the app

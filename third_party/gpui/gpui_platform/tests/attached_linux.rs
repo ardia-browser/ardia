@@ -26,7 +26,10 @@ mod linux_host {
         size,
     };
     use gpui_platform::{ATTACHED_NEEDS_X11, FdInterest, HostLoop, HostWatch};
-    use raw_window_handle::RawWindowHandle;
+    use raw_window_handle::{
+        DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, RawDisplayHandle,
+        RawWindowHandle,
+    };
     use std::{
         cell::{Cell, RefCell},
         ffi::c_void,
@@ -597,6 +600,7 @@ mod linux_host {
         );
         a_page_stays_up_until_the_next_one_draws(&host, &platform, &engine);
         a_window_builds_no_pipelines_until_it_draws(&host, &platform, &engine);
+        windows_draw_with_the_gpu_loaded_early(&host, &platform, &engine);
         a_page_waits_for_its_window_while_another_app_has_the_keys(&host, &platform, &engine);
         a_window_manager_can_give_a_dialog_the_keys_after_ardia_moved_them(&host, &platform);
         keys_nobody_holds_follow_the_pointer_out_of_ardia_and_back(&host, &platform, &engine);
@@ -3485,6 +3489,74 @@ mod linux_host {
         assert!(built() <= 4, "a new opacity rebuilds only what is drawn");
 
         drop(window);
+        host.pump_for(Duration::from_millis(50));
+    }
+
+    #[derive(Clone, Debug)]
+    struct GpuTarget(RawDisplayHandle, RawWindowHandle);
+
+    unsafe impl Send for GpuTarget {}
+    unsafe impl Sync for GpuTarget {}
+
+    impl HasDisplayHandle for GpuTarget {
+        fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+            Ok(unsafe { DisplayHandle::borrow_raw(self.0) })
+        }
+    }
+
+    impl HasWindowHandle for GpuTarget {
+        fn window_handle(&self) -> Result<raw_window_handle::WindowHandle<'_>, HandleError> {
+            Ok(unsafe { raw_window_handle::WindowHandle::borrow_raw(self.1) })
+        }
+    }
+
+    fn windows_draw_with_the_gpu_loaded_early(
+        host: &PollLoop,
+        platform: &Rc<dyn Platform>,
+        engine: &RustConnection,
+    ) {
+        use gpui_wgpu::{EarlyGpu, GpuContext, WgpuRenderer, WgpuSurfaceConfig};
+
+        let (first, _) = open_window(platform, 42);
+        let (second, _) = open_window(platform, 43);
+        let target = |window: &dyn PlatformWindow| {
+            let RawWindowHandle::Xcb(mut handle) = window.window_handle().unwrap().as_raw() else {
+                panic!("an X11 window has an XCB handle")
+            };
+            let page = create_page(engine);
+            engine.sync().unwrap();
+            handle.window = page.try_into().unwrap();
+            let display = window.display_handle().unwrap().as_raw();
+            GpuTarget(display, RawWindowHandle::Xcb(handle))
+        };
+        let open = |context: &GpuContext, early, target: &GpuTarget| {
+            let config = WgpuSurfaceConfig {
+                size: gpui::size(gpui::DevicePixels(10), gpui::DevicePixels(10)),
+                transparent: false,
+                preferred_present_mode: None,
+            };
+            let before = gpui_wgpu::driver_loads_on_this_thread();
+            let renderer = WgpuRenderer::new(context.clone(), early, target, config, None)
+                .expect("a renderer for the window");
+            let loads = gpui_wgpu::driver_loads_on_this_thread() - before;
+            (renderer, loads)
+        };
+        for (accepts, expected) in [
+            ((|_| true) as fn(gpui_wgpu::wgpu::DeviceType) -> bool, 0),
+            (|_| false, 1),
+        ] {
+            let context = GpuContext::default();
+            let early = EarlyGpu::start(None, accepts);
+            assert!(early.is_some());
+            let (mut one, loads) = open(&context, early, &target(&*first));
+            assert_eq!(loads, expected, "driver loads on the window's thread");
+            let (mut two, loads) = open(&context, None, &target(&*second));
+            assert_eq!(loads, 0, "a later window shares the first one's GPU");
+            let mut scene = Scene::default();
+            scene.finish();
+            assert!(one.draw(&scene) && two.draw(&scene), "both windows draw");
+        }
+        drop((first, second));
         host.pump_for(Duration::from_millis(50));
     }
 

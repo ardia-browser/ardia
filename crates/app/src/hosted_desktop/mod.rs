@@ -104,6 +104,7 @@ pub fn start(
 ) -> anyhow::Result<()> {
     anyhow::ensure!(!is_running(), "the app already runs on this thread");
     crate::boot::prepare_environment(&config);
+    app.prepare_graphics();
     platform::remember_own_executable();
     let Prepared {
         instance,

@@ -1,37 +1,90 @@
-use state::TabId;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use state::history::same_entry;
+use state::{Action, Millis, TabId};
 
 use super::WebKitNavigation;
 use crate::coordinator::AppCoordinator;
 
+pub(super) struct WaitingVisit {
+    folder: String,
+    url: String,
+    at: Millis,
+    cancelled: AtomicBool,
+}
+
+impl WaitingVisit {
+    fn deleted_by(&self, action: &Action) -> bool {
+        match action {
+            Action::RemoveHistory { url, .. } => same_entry(&self.url, url),
+            Action::RemoveHistoryPages { urls, .. } | Action::DropHistoryPages { urls, .. } => {
+                urls.iter().any(|url| same_entry(&self.url, url))
+            }
+            Action::ClearHistory { since, until, .. } => {
+                since.is_none_or(|since| self.at >= since) && self.at <= *until
+            }
+            Action::DropHistoryRanges { ranges, .. } => ranges.as_ref().is_none_or(|ranges| {
+                ranges
+                    .iter()
+                    .any(|(since, until)| (since..=until).contains(&&self.at))
+            }),
+            _ => false,
+        }
+    }
+}
+
 impl AppCoordinator {
+    pub(crate) fn cancel_waiting_visits(&self, action: &Action) {
+        let (Action::RemoveHistory { profile, .. }
+        | Action::RemoveHistoryPages { profile, .. }
+        | Action::DropHistoryPages { profile, .. }
+        | Action::ClearHistory { profile, .. }
+        | Action::DropHistoryRanges { profile, .. }) = action
+        else {
+            return;
+        };
+        let folder = self.store().snapshot().engine_profile(profile);
+        for visit in &self.bridge.lock().webkit.waiting_visits {
+            if let Some(visit) = visit.upgrade()
+                && visit.folder == folder
+                && visit.deleted_by(action)
+            {
+                visit.cancelled.store(true, Ordering::Release);
+            }
+        }
+    }
+
     pub(super) fn note_webkit_visit(&self, tab: &TabId, nav: &WebKitNavigation, settled: bool) {
         if nav.url != nav.committed_url {
             return;
         }
         if let Some((profile, at)) = self.record_visit(tab, &nav.title, Some(&nav.url), None) {
-            let folder = self.store().snapshot().engine_profile(&profile);
+            let visit = Arc::new(WaitingVisit {
+                folder: self.store().snapshot().engine_profile(&profile),
+                url: nav.url.clone(),
+                at,
+                cancelled: AtomicBool::new(false),
+            });
+            if self.service_profile_dir(&profile).is_none() {
+                let waiting = &mut self.bridge.lock().webkit.waiting_visits;
+                waiting.retain(|visit| visit.strong_count() > 0);
+                waiting.push(Arc::downgrade(&visit));
+            }
             let owner = profile.clone();
-            let url = nav.url.clone();
             let title = nav.title.clone();
             self.with_service_profile(&profile, move |app, dir| {
                 let (Some(engine), Some(dir)) = (app.engine(), dir) else {
                     return;
                 };
-                let state = app.store().snapshot();
-                if state.engine_profile(&owner) != folder
-                    || !state
-                        .history
-                        .get(&folder)
-                        .and_then(|history| history.get(&url))
-                        .is_some_and(|row| {
-                            row.visit_times.contains(&at) || row.earlier_visit == Some(at)
-                        })
+                if visit.cancelled.load(Ordering::Acquire)
+                    || app.store().snapshot().engine_profile(&owner) != visit.folder
                 {
                     return;
                 }
                 let reply = engine::Services::new(engine.as_ref(), &dir)
                     .history()
-                    .record_visit(&url, &title, at);
+                    .record_visit(&visit.url, &title, visit.at);
                 app.spawn(async move {
                     if let Err(problem) = reply.await {
                         log::warn!("couldn't save a WebKit visit: {problem}");

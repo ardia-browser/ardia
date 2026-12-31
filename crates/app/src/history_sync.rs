@@ -618,6 +618,9 @@ impl AppCoordinator {
         if actions.is_empty() {
             return;
         }
+        for action in &actions {
+            self.cancel_waiting_visits(action);
+        }
         if let Err(problem) = self.store.dispatch_batch(actions) {
             log::warn!("couldn't remove deleted history pages: {problem}");
         }

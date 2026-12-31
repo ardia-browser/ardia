@@ -171,6 +171,7 @@ pub struct WebKitBook {
     cooling: HashSet<TabId>,
     kept_for_cli: HashSet<TabId>,
     visits: HashMap<TabId, u64>,
+    pub(super) waiting_visits: Vec<std::sync::Weak<super::visits::WaitingVisit>>,
     documents: HashMap<TabId, u64>,
     reported_urls: HashMap<TabId, String>,
     mode_generation: u64,

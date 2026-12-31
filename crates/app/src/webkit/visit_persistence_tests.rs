@@ -1,13 +1,16 @@
 use std::sync::Arc;
+use std::sync::atomic::{AtomicI64, Ordering};
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use state::{Action, ProfileId, windows::WindowKind};
 
 use super::WebKitNavigation;
+use crate::coordinator::AppCoordinator;
 use crate::coordinator::tests::{plain_app, unstarted_app_with};
 
 const URL: &str = "https://stream.example/watch";
+const START: i64 = 1_795_000_000_000;
 
 fn navigation(url: &str, title: &str) -> WebKitNavigation {
     WebKitNavigation {
@@ -116,40 +119,50 @@ fn only_new_public_committed_webkit_visits_reach_the_engine() {
     assert_eq!(*writes.lock(), [URL, next]);
 }
 
-#[test]
-fn webkit_visits_wait_for_their_unloaded_profile_without_reviving_cleared_history() {
-    use engine::{BrowserEngine, mock_gate::HeldKind};
+struct Unloaded {
+    app: Arc<AppCoordinator>,
+    engine: Arc<engine::MockBrowserEngine>,
+    profile: ProfileId,
+    tab: state::TabId,
+    now: Arc<AtomicI64>,
+    pages: Arc<Mutex<Vec<Value>>>,
+}
 
-    let _scope = crate::control_scope::ControlScope::isolated();
-    for clear in [false, true] {
-        let (app, engine) = plain_app();
+impl Unloaded {
+    fn new() -> Self {
+        use engine::{BrowserEngine, mock_gate::HeldKind};
+
+        let now = Arc::new(AtomicI64::new(START));
+        let clock = now.clone();
+        let store = state::BrowserStore::in_memory_with_clock(
+            ui::mock::fresh_state(),
+            state::ids::IdGen::with_launch("webkit-visits"),
+            move || clock.load(Ordering::Relaxed),
+        );
+        let engine = Arc::new(engine::MockBrowserEngine::started());
+        let app = AppCoordinator::new(Arc::new(store), engine.clone(), Default::default());
+        app.start();
+        app.pump();
         let window = app.store().snapshot().window_order[0].clone();
-        let profile = app
-            .dispatch_action(Action::CreateProfile {
-                name: "Work".into(),
-                color: None,
-                icon: None,
-            })
-            .unwrap()
-            .profile
-            .unwrap();
-        let tab = app
-            .dispatch_action(Action::NewTab {
-                window,
-                tab: state::NewTab {
-                    profile: Some(profile.clone()),
-                    background: true,
-                    ..Default::default()
-                },
-            })
-            .unwrap()
-            .tab
-            .unwrap();
+        let create = Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        };
+        let profile = app.dispatch_action(create).unwrap().profile.unwrap();
+        let open = Action::NewTab {
+            window,
+            tab: state::NewTab {
+                profile: Some(profile.clone()),
+                background: true,
+                ..Default::default()
+            },
+        };
+        let tab = app.dispatch_action(open).unwrap().tab.unwrap();
         app.pump();
         assert_eq!(app.store().snapshot().tabs[&tab].profile_id, profile);
         let loaded = app.resolve_profile(&profile).unwrap();
         let dir = app.service_profile_dir(&profile).unwrap();
-        let expected_dir = dir.clone();
         engine.release_profile(loaded).unwrap();
         app.forget_engine_profile(loaded);
         assert!(app.service_profile_dir(&profile).is_none());
@@ -163,35 +176,150 @@ fn webkit_visits_wait_for_their_unloaded_profile_without_reviving_cleared_histor
             written.lock().push(args["pages"][0].clone());
             Ok(json!({"added": 1}))
         });
-        app.webkit_document_committed(&tab);
-        let nav = navigation(URL, "Live");
-        app.note_webkit_visit(&tab, &nav, false);
-        app.note_webkit_visit(&tab, &nav, true);
-        let at = app
-            .store()
-            .snapshot()
-            .history_of(&profile)
-            .unwrap()
-            .get(URL)
-            .unwrap()
-            .last_visit;
-        assert!(pages.lock().is_empty());
-        if clear {
-            app.dispatch_action(Action::ClearHistory {
-                profile: profile.clone(),
-                since: None,
-                until: at,
-            })
-            .unwrap();
+        Self {
+            app,
+            engine,
+            profile,
+            tab,
+            now,
+            pages,
         }
-        engine.gate().stop_holding();
-        assert_eq!(engine.gate().release_all(), 1);
-        app.poll_parked();
-        assert_eq!(
-            app.service_profile_dir(&profile).as_deref(),
-            Some(expected_dir.as_str())
+    }
+
+    fn visit(&self, url: &str, at: i64) {
+        self.now.store(at, Ordering::Relaxed);
+        self.app.webkit_document_committed(&self.tab);
+        let nav = navigation(url, "Live");
+        self.app.note_webkit_visit(&self.tab, &nav, false);
+        self.app.note_webkit_visit(&self.tab, &nav, true);
+        assert!(self.pages.lock().is_empty());
+    }
+
+    fn load(&self) -> Vec<Value> {
+        self.engine.gate().stop_holding();
+        assert_eq!(self.engine.gate().release_all(), 1);
+        self.app.poll_parked();
+        assert!(self.app.service_profile_dir(&self.profile).is_some());
+        std::mem::take(&mut *self.pages.lock())
+    }
+}
+
+#[test]
+fn every_visit_made_while_a_profile_loads_is_saved_even_when_its_row_forgets_the_time() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let kept = state::history::MAX_VISIT_TIMES as i64;
+    let rising: Vec<i64> = (0..kept + 2).map(|step| START + step).collect();
+    let mut clock_moved_back = vec![START];
+    clock_moved_back.extend((0..kept).map(|step| START + 100 + step));
+    clock_moved_back.push(START + 75);
+    for times in [rising, clock_moved_back] {
+        let world = Unloaded::new();
+        for at in &times {
+            world.visit(URL, *at);
+        }
+        let state = world.app.store().snapshot();
+        let row = state.history_of(&world.profile).unwrap().get(URL).unwrap();
+        assert!(
+            times
+                .iter()
+                .any(|at| !row.visit_times.contains(at) && row.earlier_visit != Some(*at)),
+            "the row no longer lists one of these visits"
         );
-        let expected = (!clear).then(|| json!({"u": URL, "t": "Live", "v": [at]}));
-        assert_eq!(pages.lock().as_slice(), expected.as_slice());
+        let expected: Vec<Value> = times
+            .iter()
+            .map(|at| json!({"u": URL, "t": "Live", "v": [at]}))
+            .collect();
+        assert_eq!(world.load(), expected);
+    }
+}
+
+#[test]
+fn only_a_delete_that_covers_a_waiting_visit_cancels_its_write() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let other = "https://other.example/";
+    let at = START + 10;
+    type Delete = fn(ProfileId) -> Action;
+    let deletes: [(Delete, bool); 9] = [
+        (
+            |profile| Action::RemoveHistory {
+                profile,
+                url: URL.into(),
+            },
+            true,
+        ),
+        (
+            |profile| Action::RemoveHistoryPages {
+                profile,
+                urls: vec![URL.into()],
+            },
+            true,
+        ),
+        (
+            |profile| Action::DropHistoryPages {
+                profile,
+                urls: vec![URL.into()],
+            },
+            true,
+        ),
+        (
+            |profile| Action::ClearHistory {
+                profile,
+                since: None,
+                until: START + 10,
+            },
+            true,
+        ),
+        (
+            |profile| Action::ClearHistory {
+                profile,
+                since: Some(START + 11),
+                until: START + 20,
+            },
+            false,
+        ),
+        (
+            |profile| Action::DropHistoryRanges {
+                profile,
+                ranges: None,
+                wipe_cache: false,
+            },
+            true,
+        ),
+        (
+            |profile| Action::DropHistoryRanges {
+                profile,
+                ranges: Some(vec![(START, START + 9), (START + 10, START + 10)]),
+                wipe_cache: false,
+            },
+            true,
+        ),
+        (
+            |profile| Action::DropHistoryRanges {
+                profile,
+                ranges: Some(vec![(START, START + 9)]),
+                wipe_cache: false,
+            },
+            false,
+        ),
+        (
+            |_| Action::ClearHistory {
+                profile: ProfileId::default_profile(),
+                since: None,
+                until: START + 20,
+            },
+            false,
+        ),
+    ];
+    for (case, (delete, cancels)) in deletes.into_iter().enumerate() {
+        let world = Unloaded::new();
+        world.visit(URL, at);
+        let action = delete(world.profile.clone());
+        world.app.dispatch_action(action).unwrap();
+        world.visit(other, START + 30);
+        let mut expected = vec![json!({"u": other, "t": "Live", "v": [START + 30]})];
+        if !cancels {
+            expected.insert(0, json!({"u": URL, "t": "Live", "v": [at]}));
+        }
+        assert_eq!(world.load(), expected, "delete {case}");
     }
 }

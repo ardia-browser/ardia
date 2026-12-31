@@ -377,7 +377,10 @@ impl Peer {
         } else {
             IdGen::with_launch(self.device)
         };
-        next.apply(action, NOW, &ids).unwrap();
+        let outcome = next.apply(action, NOW, &ids).unwrap();
+        for change in &outcome.changes.bookmark_edits {
+            assert!(bookmarks::BookmarkEdit::from(change).record(&mut self.doc));
+        }
         let marks = pin_choices::choice_marks(&self.browser, &next);
         if let Some(marked) = pin_choices::with_marks(&next, &marks, &mut || self.clock.tick()) {
             next = marked;

@@ -335,6 +335,14 @@ impl Model for Domain {
             Property::<Self>::always("no silent loss", |m, s| {
                 !s.settled || s.peers.iter().all(|p| s.required.is_subset(&p.objects(*m)))
             }),
+            Property::<Self>::always("unopposed bookmark deletions survive", |m, s| {
+                *m != Domain::Bookmarks
+                    || !s.settled
+                    || s.peers
+                        .iter()
+                        .any(|p| !matches!(p.edit, None | Some(DeleteFolder | DeleteUrl)))
+                    || s.peers.iter().all(|p| p.objects(*m) == s.required)
+            }),
             Property::<Self>::sometimes("follow-up and sync", |_, s| {
                 s.settled
                     && s.peers

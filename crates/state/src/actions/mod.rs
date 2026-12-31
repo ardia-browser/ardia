@@ -70,7 +70,7 @@ mod window_placement;
 use crate::omnibox::url::same_page;
 pub use action::{Action, GroupPatch, GroupPlace, NewTab, PageUpdate, ProfileLane, ProfilePatch};
 pub(crate) use changes::settle_cast_popovers;
-pub use changes::{ChangeSet, DownloadChange, Topics};
+pub use changes::{BookmarkChange, ChangeSet, DownloadChange, Topics};
 use changes::{push_unique, push_unique_tracked};
 pub use group_moves::can_move_group;
 pub use new_tab_command::NewTabSource;

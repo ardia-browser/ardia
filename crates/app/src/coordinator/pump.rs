@@ -243,6 +243,14 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_store_update(&self, update: &Update) {
+        for change in &update.changes.bookmark_edits {
+            let edit = sync::adapters::bookmarks::BookmarkEdit::from(change);
+            crate::sync_engine::ui_bridge::when_ready(self, move |engine| {
+                if let Some(engine) = engine {
+                    engine.record_bookmark_edit(edit);
+                }
+            });
+        }
         let changed = update.changes.topics;
         if changed.intersects(Topics::WINDOWS | Topics::CHROME | Topics::TABS | Topics::LIVE) {
             let mut bridge = self.bridge.lock();

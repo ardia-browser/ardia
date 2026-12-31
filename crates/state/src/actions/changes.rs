@@ -54,11 +54,25 @@ pub enum DownloadChange {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum BookmarkChange {
+    Removed {
+        owner: ProfileId,
+        tree: Arc<BookmarkTree>,
+        ids: Vec<BookmarkId>,
+    },
+    Restored {
+        owner: ProfileId,
+        ids: Vec<BookmarkId>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct ChangeSet {
     pub topics: Topics,
     pub tabs: Vec<TabId>,
     pub windows: Vec<WindowId>,
     pub profiles: Vec<ProfileId>,
+    pub bookmark_edits: Vec<BookmarkChange>,
     pub history_deleted_profiles: Vec<ProfileId>,
     pub groups: Vec<GroupId>,
     pub closed_cast_dialogs: Vec<i32>,
@@ -78,6 +92,7 @@ impl Default for ChangeSet {
             tabs: Vec::new(),
             windows: Vec::new(),
             profiles: Vec::new(),
+            bookmark_edits: Vec::new(),
             history_deleted_profiles: Vec::new(),
             groups: Vec::new(),
             closed_cast_dialogs: Vec::new(),
@@ -294,6 +309,7 @@ impl ChangeSet {
         extend_unique(&mut self.tabs, &other.tabs);
         extend_unique(&mut self.windows, &other.windows);
         extend_unique(&mut self.profiles, &other.profiles);
+        self.bookmark_edits.extend_from_slice(&other.bookmark_edits);
         extend_unique(&mut self.groups, &other.groups);
         extend_unique(&mut self.splits, &other.splits);
     }

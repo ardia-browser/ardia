@@ -16,25 +16,16 @@ The client starts the server itself and talks to it over standard input and outp
 
 ## Claude Code, Codex and Cursor
 
-On macOS and Linux:
-
 ```bash
 ardia mcp install
 ardia mcp status
 ```
 
-On Windows, in PowerShell, give it the full path:
-
-```powershell
-ardia mcp install --command "$env:LOCALAPPDATA\Ardia\bin\ardia.exe"
-ardia mcp status
-```
+`install` adds Ardia to the clients it finds and keeps your other servers. It finds Claude Code by its config file, and Codex and Cursor by their config file or settings folder, where it creates the file if it's missing. Use `--client claude`, `--client codex` or `--client cursor` for one of them, and `--dry-run` to see the change first. `ardia mcp uninstall` removes only Ardia's entry.
 
 :::warning{notitle}
-**On Windows, always use the full path, in every client.** With just `ardia`, a client can run an `ardia.exe` from the project folder you opened instead of Ardia's.
+**On Windows, run `ardia mcp install` again if you ran it with Command Line 0.12.2.** That version saved just `ardia`, and a client can then run an `ardia.exe` from the project folder you opened instead of Ardia's. Newer versions save the full path. `ardia mcp status` marks the entries to fix with ✗.
 :::
-
-`install` adds Ardia to the clients it finds and keeps your other servers. It finds Claude Code by its config file, and Codex and Cursor by their config file or settings folder, where it creates the file if it's missing. Use `--client claude`, `--client codex` or `--client cursor` for one of them, and `--dry-run` to see the change first. `ardia mcp uninstall` removes only Ardia's entry.
 
 ## T3 Code
 
@@ -45,9 +36,9 @@ Under **MCP servers**, click **Add server**.
 
 ### Choose Command and fill it in [!toc]
 
-Set **Name** to `ardia`. Set **Command** to `ardia`, or on Windows to the full path. Then add one argument: `mcp`.
+Set **Name** to `ardia`. Set **Command** to `ardia`, or on Windows to the full path of `ardia.exe`. Then add one argument: `mcp`.
 
-To copy the full path on Windows, run this in PowerShell:
+To get the full path on Windows, run this in PowerShell:
 
 ```powershell
 "$env:LOCALAPPDATA\Ardia\bin\ardia.exe"
@@ -73,7 +64,7 @@ Add a server that runs a local command (often called **stdio**), with `mcp` as i
 }
 ```
 
-On Windows, use the full path with your user name, and double each backslash:
+On Windows, always use the full path, so the client can't run an `ardia.exe` from the project folder instead. Put in your user name and double each backslash:
 
 ```json
 {

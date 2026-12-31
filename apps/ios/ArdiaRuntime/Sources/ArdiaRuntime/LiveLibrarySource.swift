@@ -347,6 +347,21 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
     }
   }
 
+  func savedDownload(id: String) async throws -> DownloadItem? {
+    let client = try await client()
+    var records: [DownloadRecord] = []
+    var cursor: DownloadCursor?
+    repeat {
+      let page = try await client.downloads.page(before: cursor, limit: Self.pageLimit)
+      records += page
+      if page.contains(where: { $0.id == id }) {
+        return Self.items(records, savedIn: downloadsDirectory).first { $0.id == id }
+      }
+      cursor = page.last.map { DownloadCursor(startedMs: $0.startedMs, id: $0.id) }
+    } while cursor != nil
+    return nil
+  }
+
   public func removeDownloads(ids: [String]) async throws {
     guard !ids.isEmpty else { return }
     let removedPrivate = actions.removePrivateDownloads(ids)

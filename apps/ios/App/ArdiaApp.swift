@@ -62,8 +62,8 @@ struct ArdiaApp: App {
     let library = live.map { LibraryStore(source: $0.library) } ?? (BuildFlags.isTestBuild ? LibraryDemo.store(arguments: arguments) : LibraryStore(source: PreviewLibrarySource()))
     WebSession.shared.attachWallet(model)
     library.openWalletPass = { [weak model] file, kind, isPrivate in
-      guard !isPrivate || model?.showsPrivatePage == true else { return false }
-      return WebSession.shared.downloads.openWalletPass(file, kind: kind, isPrivate: isPrivate)
+      guard let model else { return false }
+      return LiveNotifications.openPass(file, kind: kind, isPrivate: isPrivate, model: model, downloads: WebSession.shared.downloads)
     }
     if let live {
       settings = live.settings

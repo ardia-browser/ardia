@@ -179,10 +179,15 @@ public final class LiveNotifications: NSObject {
   }
 
   static func openSavedPass(_ id: UUID, library: LiveLibrarySource, downloads: DownloadCenter) async -> Bool {
-    guard let saved = try? await library.downloads().first(where: { !$0.isPrivate && $0.id == id.uuidString.lowercased() }),
+    guard let saved = try? await library.savedDownload(id: id.uuidString.lowercased()),
       let file = saved.fileURL, let kind = saved.walletPass
     else { return false }
     return downloads.openWalletPass(file, kind: kind, isPrivate: false)
+  }
+
+  public static func openPass(_ file: URL, kind: WalletPassKind, isPrivate: Bool, model: AppModel, downloads: DownloadCenter) -> Bool {
+    guard kind.isSupported, !isPrivate || enterPrivateContext(model) else { return false }
+    return downloads.openWalletPass(file, kind: kind, isPrivate: isPrivate)
   }
 
   private func showDownloads(_ model: AppModel) {

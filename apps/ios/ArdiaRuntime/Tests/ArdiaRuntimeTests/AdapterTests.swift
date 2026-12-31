@@ -753,6 +753,22 @@ struct AdapterTests {
     #expect(LiveNotifications.enterPrivateContext(model))
     #expect(model.showsPrivatePage)
     #expect(model.selectedTab?.id == other.id)
+    model.send(.present(.library(.downloads)))
+    model.send(.openDeck)
+    model.isIncognito = false
+    #expect(model.isShowingPrivate && !model.showsPrivatePage)
+    var offers: [WalletQueue.Offer] = []
+    center.onPass = {
+      offers.append($0)
+      return true
+    }
+    let pass = firstTarget.deletingLastPathComponent().appending(path: "ticket.pkpass")
+    #expect(LiveNotifications.openPass(pass, kind: .single, isPrivate: false, model: model, downloads: center))
+    #expect(!model.showsPrivatePage)
+    #expect(LiveNotifications.openPass(pass, kind: .single, isPrivate: true, model: model, downloads: center))
+    #expect(model.showsPrivatePage)
+    #expect(offers.map(\.isPrivate) == [false, true])
+    center.onPass = nil
 
     let listed = try await library.downloads()
     #expect(listed.count == 1)
@@ -1121,6 +1137,17 @@ struct AdapterRuleTests {
     }
     #expect(await LiveNotifications.openSavedPass(item.id, library: library, downloads: downloads))
     #expect(offered == .init(file: file.resolvingSymlinksInPath().standardizedFileURL, isPrivate: false, kind: .bundle))
+    for newer in 1...Int64(LiveLibrarySource.pageLimit) {
+      let other = DownloadRecord(
+        id: UUID().uuidString.lowercased(), sourceUrl: "", fileName: "report \(newer).pdf", mimeType: nil, expectedBytes: nil, receivedBytes: 1,
+        state: .finished, failure: nil, startedMs: record.startedMs + newer, finishedMs: record.startedMs + newer)
+      _ = try await client.downloads.put(record: other)
+    }
+    #expect(try await !library.downloads().contains { $0.id == record.id })
+    offered = nil
+    #expect(await LiveNotifications.openSavedPass(item.id, library: library, downloads: downloads))
+    #expect(offered?.kind == .bundle)
+    #expect(await !LiveNotifications.openSavedPass(UUID(), library: library, downloads: downloads))
     await runtime.close()
   }
 

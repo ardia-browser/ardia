@@ -37,8 +37,10 @@ GitHub's five Macs are left to these jobs:
 - `_os-macos.yml` `test` in CI, when a change touches keyboard or activation code in Ardia's Mac windows (#18152) or has the
   `full-ci` label. Its tests ask macOS which window has the keyboard. Blacksmith's Macs have a locked screen, so no window has
   it there. The free Linux `gate` decides first with `scripts/ci/mac-keyboard-needed.mjs`: any change to a file in its `WHOLE`
-  list needs the Mac. In a `KEYBOARD_LINES` file, a changed line that names the keyboard or window activation needs it, and so
-  does any change inside a function that moves the keyboard, even on a line that doesn't mention it. `build` compiles
+  list needs the Mac. In a `KEYBOARD_LINES` file, a changed line needs it only when it matches the `KEYBOARD` pattern, or when
+  the function around it has a line that matches `MOVES_KEYBOARD`. Other activation code doesn't count: flipping
+  `if needs_activation` in `crates/app/src/pip_activation/macos.rs` starts the macOS lane without these tests. Add the
+  `full-ci` label when the gate misses a change that matters here. `build` compiles
   `question_keeps_keyboard` and `appkit_main_thread` on Blacksmith and hands them over as the run's `appkit-tests` artifact, so
   the GitHub Mac only runs them (#19579). Keep Cargo and Metal off that job.
 

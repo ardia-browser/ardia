@@ -28,7 +28,7 @@ function configs(root: string) {
 }
 
 const install = (extra: Partial<ManageArgs> = {}): ManageArgs => ({ action: "install", clients: [...CLIENTS], dryRun: false, json: false, command: null, help: false, ...extra });
-const installed = (self: string | null, ...found: string[]): Installed => ({ self, folders: () => found });
+const installed = (self: string | null, onPath: string | null = null): Installed => ({ self, onPath: () => onPath });
 
 function savedCommands(root: string): (string | undefined)[] {
   const paths = configs(root);
@@ -85,18 +85,27 @@ function store(root: string): string {
   return self;
 }
 
-windows("an install Ardia manages saves its launcher, which outlives updates", () => {
+windows("an install Ardia manages saves its launcher, which outlives updates, whatever is on PATH", () => {
   const root = scratch();
   const self = store(join(root, "ours"));
   const other = store(join(root, "other"));
-  const ours = launcher(join(root, "bin"), "..\\ours\\ProgramsV3\\");
+  const ours = launcher(join(root, "ours", "bin"), "..\\ProgramsV3\\");
+  const foreign = launcher(join(root, "other", "bin"), "..\\ProgramsV3\\");
+  for (const onPath of [null, foreign, ours]) expect(savedCommand(null, true, installed(self, onPath))).toBe(ours);
+  expect(savedCommand(null, true, installed(other, ours))).toBe(foreign);
+});
+
+windows("a launcher elsewhere counts only when it starts this install", () => {
+  const root = scratch();
+  const self = store(join(root, "ours"));
+  store(join(root, "other"));
+  const custom = launcher(join(root, "custom"), "..\\ours\\ProgramsV3\\");
   const foreign = launcher(join(root, "foreign"), "..\\other\\ProgramsV3\\");
-  const bare = join(root, "bare");
-  mkdirSync(bare);
-  writeFileSync(join(bare, "ardia.exe"), "");
-  expect(savedCommand(null, true, installed(self, bare, dirname(foreign), dirname(ours)))).toBe(ours);
-  expect(savedCommand(null, true, installed(other, dirname(ours), dirname(foreign)))).toBe(foreign);
-  expect(savedCommand(null, true, installed(self, "", ".", bare, dirname(foreign)))).toBe(self);
+  const bare = join(root, "bare", "ardia.exe");
+  mkdirSync(dirname(bare));
+  writeFileSync(bare, "");
+  expect(savedCommand(null, true, installed(self, custom))).toBe(custom);
+  for (const onPath of [null, foreign, bare]) expect(savedCommand(null, true, installed(self, onPath))).toBe(self);
 });
 
 windows("a command given by name or relative path is saved in full", () => {

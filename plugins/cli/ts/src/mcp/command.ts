@@ -1,18 +1,18 @@
 import { readFileSync, realpathSync } from "node:fs";
 import { win32 } from "node:path";
 import { isCompiledPath } from "../install.ts";
-import { envSet, expandUser, home, WINDOWS } from "../paths.ts";
+import { expandUser, WINDOWS } from "../paths.ts";
 import { windowsProgram } from "../proc/program.ts";
 import { windowsFold } from "../windows.ts";
 
 const LAUNCHER_MARKER = '@set "ARDIA_LAUNCHER=cli/current/bin/ardia.exe"';
 const LAUNCHER_POINTER = /^@set \/p ARDIA_VERSION=<"%~dp0([^"%]+)"\r?$/mu;
 
-export type Installed = { self: string | null; folders: () => readonly string[] };
+export type Installed = { self: string | null; onPath: () => string | null };
 
 const RUNNING: Installed = {
   self: isCompiledPath(import.meta.path) ? process.execPath : null,
-  folders: () => [expandUser(envSet("ARDIA_CLI_BIN_DIR") ?? win32.join(home(), ".local", "bin")), win32.dirname(windowsProgram("ardia.exe") ?? "")],
+  onPath: () => windowsProgram("ardia.exe"),
 };
 
 export function isBareName(command: string): boolean {
@@ -27,10 +27,11 @@ function real(path: string): string | null {
   }
 }
 
-function launcherFor(self: string, folders: readonly string[]): string | null {
-  const pointer = real(win32.join(win32.dirname(win32.dirname(win32.dirname(self))), "current"));
+function launcherFor(self: string, onPath: string | null): string | null {
+  const plugin = win32.resolve(self, "..", "..", "..");
+  const pointer = real(win32.join(plugin, "current"));
   if (pointer === null) return null;
-  for (const folder of folders.filter((entry) => win32.isAbsolute(entry))) {
+  for (const folder of [win32.resolve(plugin, "..", "..", "bin"), ...(onPath === null ? [] : [win32.dirname(onPath)])]) {
     const launcher = windowsProgram("ardia.exe", folder);
     if (launcher === null) continue;
     try {
@@ -45,5 +46,5 @@ function launcherFor(self: string, folders: readonly string[]): string | null {
 export function savedCommand(given: string | null, windows: boolean = WINDOWS, installed: Installed = RUNNING): string | null {
   if (!windows) return given;
   if (given !== null && given.trim()) return isBareName(given) ? windowsProgram(given) : win32.resolve(expandUser(given));
-  return installed.self === null ? null : launcherFor(installed.self, installed.folders()) ?? installed.self;
+  return installed.self === null ? null : launcherFor(installed.self, installed.onPath()) ?? installed.self;
 }

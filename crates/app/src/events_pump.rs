@@ -3583,10 +3583,16 @@ mod batch_tests {
             app.apply_counted_events(vec![crate::counted::Counted::new(shown(title))]);
         };
         send("Inbox");
-        assert!(
-            app.page_update_for(&shown("In\u{202e}box"), &PageBatch::default())
-                .is_none()
-        );
+        let titled = engine::EngineEvent::TitleChanged {
+            tab: page,
+            title: "In\u{202e}box".into(),
+        };
+        for repeated in [shown("In\u{202e}box"), titled] {
+            assert!(
+                app.page_update_for(&repeated, &PageBatch::default())
+                    .is_none()
+            );
+        }
         app.bridge.lock().runtime_mut(&tab).back_to_new_tab = true;
         UiHost::send(&**app, HostCommand::GoBack(tab.clone()));
         assert!(UiHost::new_tab_shown(&**app, &tab));

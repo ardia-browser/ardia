@@ -104,6 +104,17 @@ impl ToolbarPopoverAnchor {
     }
 }
 
+pub fn share_button_bounds(window: &str, tab: &TabId) -> Option<Bounds<Pixels>> {
+    FIELD_BOUNDS.with(|map| {
+        let map = map.borrow();
+        let trigger = map
+            .get(window)?
+            .toolbar_triggers
+            .get(&(tab.clone(), "share"))?;
+        (trigger.rendered.strong_count() > 0).then_some(trigger.bounds)
+    })
+}
+
 pub fn other_toolbar_popover_bounds(window: &str, active: &TabId) -> Vec<Bounds<Pixels>> {
     FIELD_BOUNDS.with(|map| {
         let map = map.borrow();

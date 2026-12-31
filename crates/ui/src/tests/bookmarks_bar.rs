@@ -2115,3 +2115,36 @@ fn window_shortcuts_still_work_after_the_new_folder_prompt_closes(cx: &mut TestA
         keys_reach_the_window(&browser, cx, &case);
     }
 }
+
+#[gpui::test]
+fn share_button_anchor_tracks_only_the_visible_action(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, "https://example.com/");
+    let anchor = || crate::window::hover_hold::share_button_bounds(browser.window.as_str(), &tab);
+    for (bar, side, selector) in [
+        ("toolbar", "left", "url-share"),
+        ("sidebar", "left", "field-share"),
+        ("sidebar", "right", "field-share"),
+    ] {
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("addressBar", bar)
+                .set("sidebarSide", side)
+                .set("addressBarButtons", "always")
+                .set("addressBarAction", "share"),
+        );
+        browser.redraw(cx);
+        let drawn = browser.bounds(cx, selector);
+        assert_eq!(
+            drawn.is_some(),
+            state::platform::PlatformProfile::current()
+                .capabilities
+                .address_bar_share()
+        );
+        assert_eq!(anchor(), drawn, "{bar} on the {side}");
+        browser.patch(cx, SettingsPatch::new().set("addressBarAction", "copyLink"));
+        browser.redraw(cx);
+        assert_eq!(anchor(), None);
+    }
+}

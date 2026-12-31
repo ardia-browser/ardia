@@ -272,10 +272,16 @@ pub fn retain_toolbar_fields(window: &str, keep: impl Fn(&TabId) -> bool) {
     });
 }
 
-pub fn retain_toolbar_popover_triggers(window: &str, keep: impl Fn(&TabId) -> bool) {
+pub fn retain_toolbar_popover_triggers(
+    window: &str,
+    peek: Option<&TabId>,
+    keep: impl Fn(&TabId) -> bool,
+) {
     FIELD_BOUNDS.with(|map| {
         if let Some(entry) = map.borrow_mut().get_mut(window) {
-            entry.toolbar_triggers.retain(|(tab, _), _| keep(tab));
+            entry
+                .toolbar_triggers
+                .retain(|(tab, _), _| Some(tab) == peek || keep(tab));
         }
     });
 }

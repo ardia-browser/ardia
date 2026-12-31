@@ -1,8 +1,9 @@
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use state::persistence::DataDir;
 
-use super::{PreparedIcon, TaskbarIcon};
+use super::PreparedIcon;
 
 pub(super) fn prepare(
     image: Arc<image::RgbaImage>,
@@ -16,8 +17,4 @@ pub(super) fn prepare(
     }
 }
 
-pub(super) fn show_on_taskbar(taskbar: TaskbarIcon) {
-    if let TaskbarIcon::Custom(path) = taskbar {
-        let _ = path;
-    }
-}
+pub(super) fn show_on_taskbar(_file: Option<PathBuf>, _custom: bool) {}

@@ -28,6 +28,9 @@ sync = { workspace = true, features = ["test-hooks"] }
 webkit = { workspace = true, features = ["test-hooks"] }
 state = { workspace = true, features = ["test-hooks"] }
 gpui = { workspace = true, features = ["test-support"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+syn = { version = "2", features = ["extra-traits", "fold", "full", "visit"] }
 
 [features]
 focused-windows = ["harnesses"]

@@ -348,6 +348,11 @@ class BrowserLifetime(unittest.TestCase):
             closing, 'void WindowHost::FinishWidgetClose', 'void WindowHost::CloseBrowserlessWindows')
         self.assertIn('widget_->CloseNow()', finish_close)
         self.assertIn('active_profile_keep_alive_.reset()', finish_close)
+        for cancel in ('void WindowHost::CancelClose() {', 'void WindowHost::QuitCancelled() {'):
+            self.assertIn('HostShownProfileSoon();', section(closing, cancel, '\n}\n'))
+        close = section((CORE / 'ac_browser_window.mm').read_text(), 'void ACBrowserWindow::Close() {', '\n}\n')
+        self.assertLess(close.index('!(unload && unload->is_attempting_to_close_browser())'),
+                        close.index('WindowHost::CloseRequestedByUser'))
         self.assertIn('WindowHost::ReleaseProfileKeepAlives(profile)', section(
             mac, 'class MacDeletionHost', 'MacProfileDeletionHost()'))
         self.assertIn('WindowHost::ReleaseAllProfileKeepAlives()', section(

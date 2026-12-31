@@ -150,6 +150,7 @@ void WindowHost::CancelClose() {
     UnloadController::From(browser)->ResetBeforeUnloadForShutdown();
   }
   NotifyCloseCancelled();
+  HostShownProfileSoon();
 }
 
 void WindowHost::NotifyCloseCancelled() {
@@ -355,6 +356,7 @@ void WindowHost::QuitCancelled() {
     }
   }
   NotifyCloseCancelled();
+  HostShownProfileSoon();
 }
 
 }

@@ -197,13 +197,14 @@ void ACBrowserWindow::Close() {
   Profile* profile = browser_->GetProfile();
   closed_by_chrome_ = host_ && !host_->closing() && !browser_shutdown::IsTryingToQuit() &&
                       !IsProfileDying(profile) && !IsProfileDeleting(profile);
+  UnloadController* unload = UnloadController::From(browser_);
   if (closed_by_chrome_ && !profile->IsOffTheRecord() && host_->KeepsEmpty(browser_) &&
-      browser_->GetTabStripModel()->empty()) {
+      browser_->GetTabStripModel()->empty() &&
+      !(unload && unload->is_attempting_to_close_browser())) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&WindowHost::CloseRequestedByUser, host_));
     return;
   }
-  UnloadController* unload = UnloadController::From(browser_);
   if (unload) {
     if ((host_ && host_->closing()) || browser_shutdown::IsTryingToQuit()) {
       CloseBlankTabsBeforeWindowCloses(browser_);

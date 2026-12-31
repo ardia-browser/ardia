@@ -193,7 +193,8 @@ const benchesIn = new Map();
 
 async function endBench(bench) {
   bench.kill("SIGKILL");
-  const table = () => spawnSync("ps", ["-A", "-ww", "-o", "pgid=,args="], { encoding: "utf8" }).stdout.split("\n");
+  const table = () => spawnSync("ps", ["-A", "-ww", "-o", "pgid=,stat=,args="], { encoding: "utf8" }).stdout
+    .split("\n").filter((line) => !/^\s*\d+\s+Z/.test(line));
   const groupOf = (line) => Number(line.trim().split(/\s+/)[0]);
   const groups = new Set(table().filter((line) => line.includes(` ${bench.pid} ${LOCKED} `)).map(groupOf));
   assert.ok(await until(() => !groups.size || !table().some((line) => groups.has(groupOf(line)))), "a lock call outlived its bench");
@@ -460,8 +461,12 @@ ${open}
   };
   const energy = () => start(ENERGY, ["run", "--browsers", "dia", "--app", `dia=${app}`, "--rounds", "1", "--launches", "hidden", "--max-load", "1000"]);
   const takenBy = ({ pid }) => {
-    const holder = join(cwd, "lock", "ac-perflab.holder");
-    return existsSync(holder) && readFileSync(holder, "utf8").split(" ")[2] === `energy-${pid}`;
+    try {
+      return readFileSync(join(cwd, "lock", "ac-perflab.holder"), "utf8").split(" ")[2] === `energy-${pid}`;
+    } catch (error) {
+      if (error.code === "ENOENT") return false;
+      throw error;
+    }
   };
   return { cwd, app, start, energy, takenBy };
 }

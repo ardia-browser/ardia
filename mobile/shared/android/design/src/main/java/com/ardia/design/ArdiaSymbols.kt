@@ -582,7 +582,7 @@ object ArdiaSymbols {
         "arrow.up.left.and.arrow.down.right" to { arrowUpLeftAndArrowDownRight },
         "arrow.down.right.and.arrow.up.left" to { arrowDownRightAndArrowUpLeft },
         "pip.enter" to { pipEnter },
-    ) + extraSymbolsByName
+    ) + extraSymbolsByName + spaceSymbolsByName
 
     val names: Set<String> get() = byName.keys
 

@@ -185,21 +185,19 @@ impl SyncSession {
         self.lane.run(move || work(&mut engine.lock())).await
     }
 
-    fn announce(&self, outcome: &CycleOutcome) {
-        let hub = &self.inner.hub;
+    fn announce(inner: &Inner, takes_mac_engine: bool, outcome: &CycleOutcome) {
+        let hub = &inner.hub;
         hub.send(CoreEvent::SyncStatusChanged {
             status: outcome.status,
             chain_seen: outcome.chain_seen,
             pending: outcome.pending,
         });
         if let Some(snapshot) = &outcome.snapshot {
-            if self.takes_mac_engine && outcome.status == ChainStatus::Ok {
-                let _ = self.inner.take_mac_engine(snapshot.view.search.as_ref());
+            if takes_mac_engine && outcome.status == ChainStatus::Ok {
+                let _ = inner.take_mac_engine(snapshot.view.search.as_ref());
             }
             hub.send(CoreEvent::SyncViewChanged);
-            self.inner
-                .spaces
-                .learn(&snapshot.view, &self.inner.store, hub);
+            inner.spaces.learn(&snapshot.view, &inner.store, hub);
         }
         if outcome.status == ChainStatus::Missing && outcome.chain_seen {
             hub.send(CoreEvent::SyncNeedsAttention {
@@ -236,27 +234,27 @@ impl SyncSession {
         let ticket = self.cancel.ticket();
         checked_text(&local.device_name, "device name")?;
         let deadline = cycle_deadline(deadline_ms);
-        let desk = self.inner.desk.clone();
-        let store = Arc::clone(&self.inner.store);
+        let inner = Arc::clone(&self.inner);
+        let takes_mac_engine = self.takes_mac_engine;
         let outcome = self
             .with_engine(move |engine| {
-                desk.drain_quietly(engine, now_ms());
-                if let Ok(receipts) = store.space_receipts() {
+                inner.desk.drain_quietly(engine, now_ms());
+                if let Ok(receipts) = inner.store.space_receipts() {
                     engine.set_space_receipts(receipts);
                 }
                 let outcome = engine.cycle_since(ticket, &local, retiring, Some(deadline));
                 if let Ok(outcome) = &outcome {
-                    settle_deleted_spaces(&store, outcome);
+                    settle_deleted_spaces(&inner.store, outcome);
                 }
-                desk.drain_quietly(engine, now_ms());
+                inner.desk.drain_quietly(engine, now_ms());
+                if let Ok(outcome) = &outcome {
+                    Self::announce(&inner, takes_mac_engine, outcome);
+                }
                 Ok(outcome)
             })
             .await?;
         match outcome {
-            Ok(outcome) => {
-                self.announce(&outcome);
-                Ok(outcome.into())
-            }
+            Ok(outcome) => Ok(outcome.into()),
             Err(error) => {
                 if error == SyncError::StateUnreadable {
                     self.inner.hub.send(CoreEvent::SyncNeedsAttention {
@@ -317,6 +315,28 @@ impl SyncSession {
     pub async fn acknowledge_removals(&self, removals: Vec<HistoryRemoval>) -> CoreResult<()> {
         self.with_engine(move |engine| Ok(engine.acknowledge_removals(&removals)?))
             .await
+    }
+
+    pub async fn set_space_icon(
+        &self,
+        profile_sync_id: String,
+        icon: Option<String>,
+    ) -> CoreResult<SyncView> {
+        checked_text(&profile_sync_id, "profile")?;
+        if icon
+            .as_deref()
+            .is_some_and(|value| browsing::icon_face::icon_face(value).is_none())
+        {
+            return Err(CoreError::invalid("icon", InvalidReason::Malformed));
+        }
+        let inner = Arc::clone(&self.inner);
+        self.with_engine(move |engine| {
+            let view = engine.set_space_icon(&profile_sync_id, icon.as_deref())?;
+            inner.spaces.learn(&view, &inner.store, &inner.hub);
+            inner.hub.send(CoreEvent::SyncViewChanged);
+            Ok(view.into())
+        })
+        .await
     }
 
     pub async fn add_bookmark(
@@ -521,4 +541,46 @@ pub fn sync_prepare_fresh(
         &device_id,
         &ghosts,
     )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::delivery_tests::Rig;
+    use crate::tests::phone_browsing;
+
+    #[tokio::test]
+    async fn space_icon_is_current_in_both_cycle_reply_orders() {
+        for delayed in [true, false] {
+            let rig = Rig::new().await;
+            let (session, profile) = rig.paired().await;
+            session.forget_view().await.unwrap();
+            let (release, wait) = std::sync::mpsc::channel();
+            let mut hold = std::pin::pin!(session.lane.run(move || {
+                wait.recv().unwrap();
+                Ok(())
+            }));
+            let mut cycle = std::pin::pin!(session.cycle(phone_browsing(), false, None));
+            tokio::select! {
+                biased;
+                _ = hold.as_mut() => panic!("lane released early"),
+                _ = cycle.as_mut() => panic!("cycle passed the held lane"),
+                () = std::future::ready(()) => {}
+            }
+            release.send(()).unwrap();
+            hold.await.unwrap();
+            if !delayed {
+                cycle.as_mut().await.unwrap();
+            }
+            session
+                .set_space_icon(profile.clone(), Some("🎨".into()))
+                .await
+                .unwrap();
+            if delayed {
+                cycle.await.unwrap();
+            }
+            let spaces = rig.core.tabs().spaces();
+            let space = spaces.iter().find(|s| s.id == profile).unwrap();
+            assert_eq!(space.icon.as_deref(), Some("🎨"));
+        }
+    }
 }

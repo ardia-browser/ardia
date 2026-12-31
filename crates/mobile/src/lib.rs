@@ -92,7 +92,7 @@ pub use crate::features::{
 };
 pub use crate::flight::FlightSample;
 pub use crate::groups::TabGroups;
-pub use crate::icon_face::{IconFace, icon_face};
+pub use crate::icon_face::{IconFace, SpaceIconChoice, icon_face, space_icon_choices};
 pub use crate::library::{BookmarkAdded, GonePages, SettingEntry, Settings, Space};
 pub use crate::logging::{CoreLogger, LogLevel, clear_logger, set_logger};
 pub use crate::omnibox::{

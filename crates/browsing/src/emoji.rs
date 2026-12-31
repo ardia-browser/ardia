@@ -30,6 +30,7 @@ fn fold_char(c: char) -> char {
     }
 }
 
+#[must_use]
 pub fn fold(text: &str) -> String {
     text.chars()
         .filter(|c| !('\u{0300}'..='\u{036f}').contains(c))
@@ -46,6 +47,7 @@ fn words_of(text: &str) -> String {
     format!(" {folded}")
 }
 
+#[must_use]
 pub fn emoji_sections() -> &'static [EmojiSection] {
     static SECTIONS: OnceLock<Vec<EmojiSection>> = OnceLock::new();
     SECTIONS.get_or_init(|| {
@@ -71,6 +73,7 @@ pub fn emoji_sections() -> &'static [EmojiSection] {
     })
 }
 
+#[must_use]
 pub fn search_terms(query: &str) -> Vec<String> {
     fold(query)
         .trim()
@@ -84,10 +87,12 @@ fn has_terms(words: &str, terms: &[String]) -> bool {
     terms.iter().all(|term| words.contains(&format!(" {term}")))
 }
 
+#[must_use]
 pub fn matches_terms(text: &str, terms: &[String]) -> bool {
     has_terms(&words_of(text), terms)
 }
 
+#[must_use]
 pub fn search_emoji(terms: &[String]) -> Vec<&'static EmojiEntry> {
     let mut by_word = Vec::new();
     let mut by_name = Vec::new();
@@ -116,6 +121,7 @@ fn bare(icon: &str) -> String {
     icon.replace('\u{fe0f}', "")
 }
 
+#[must_use]
 pub fn same_icon(a: Option<&str>, b: Option<&str>) -> bool {
     match (a, b) {
         (Some(a), Some(b)) => a == b || bare(a) == bare(b),
@@ -189,9 +195,15 @@ mod tests {
     #[test]
     fn whole_word_name_matches_rank_first() {
         let found = search_emoji(&search_terms("Cat"));
-        assert!(!found.is_empty());
-        assert!(found[0].name.split(' ').any(|word| word == "cat"));
-        assert!(search_emoji(&search_terms("zzqqxx")).is_empty());
+        assert!(
+            found
+                .first()
+                .is_some_and(|entry| entry.name.split(' ').any(|word| word == "cat"))
+        );
+        assert_eq!(
+            search_emoji(&search_terms("zzqqxx")),
+            Vec::<&EmojiEntry>::new()
+        );
     }
 
     #[test]
@@ -210,7 +222,7 @@ mod tests {
 
     #[test]
     fn the_phones_show_every_emoji_in_the_picker_as_it_is() {
-        use browsing::icon_face::{IconFace, icon_face};
+        use crate::icon_face::{IconFace, icon_face};
         let picker: Vec<&str> = emoji_sections()
             .iter()
             .flat_map(|section| section.emoji.iter().map(|entry| entry.emoji))

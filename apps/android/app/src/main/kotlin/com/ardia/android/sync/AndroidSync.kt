@@ -375,6 +375,20 @@ class AndroidSync(
 
     val canSend: Boolean get() = session != null
 
+    fun setSpaceIcon(id: String, icon: String?, finished: (Boolean) -> Unit) {
+        scope.launch { finished(saveSpaceIcon(id, icon)) }
+    }
+
+    private suspend fun saveSpaceIcon(id: String, icon: String?): Boolean {
+        val current = session ?: return false
+        val view = try { current.setSpaceIcon(id, icon) } catch (_: CoreException) { return false }
+        if (session === current) {
+            showView(view, null)
+            scope.launch { cycleNow() }
+        }
+        return true
+    }
+
     suspend fun send(url: String, title: String, toDeviceId: String, profileSyncId: String, key: String = UUID.randomUUID().toString().lowercase()): Boolean {
         val current = session ?: return false
         return try {
@@ -685,6 +699,7 @@ class AndroidSync(
             val local = io { LocalBrowsingBuilder.build(store, deviceName, fetchedDue) }
             val cycle = current.cycle(local, false, deadlineMs)
             if (session !== current) return
+            cycle.snapshot?.let { showView(it.view, it.syncedAtMs) }
             fetchedDue = cycle.visitsDue
             stateFlow.update { it.copy(pending = cycle.pending) }
             val pairing = stateFlow.value.pairing
@@ -693,7 +708,6 @@ class AndroidSync(
                     stateFlow.update { it.withChainSeen(pairing) }
                 }
             }
-            cycle.snapshot?.let { showView(it.view, it.syncedAtMs) }
             when (cycle.status) {
                 ChainStatus.OK -> {
                     val now = System.currentTimeMillis()

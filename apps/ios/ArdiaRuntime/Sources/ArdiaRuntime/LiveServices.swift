@@ -99,6 +99,7 @@ public final class LiveServices {
           guard let sync else { return SpacesState(sync: .off) }
           return ViewMapping.spaces(view: sync.view, health: sync.health, currentSpace: deckSource?.snapshot.currentSpaceId)
         },
+        setSpaceIcon: { [weak sync] id, icon in await sync?.setSpaceIcon(id: id, icon: icon) ?? false },
         privateDownloads: { [weak web, weak model] in
           guard let model, let downloads = web?.downloads else { return [] }
           return LiveLibrarySource.privateItems(from: downloads, showingPrivate: model.isShowingPrivate)

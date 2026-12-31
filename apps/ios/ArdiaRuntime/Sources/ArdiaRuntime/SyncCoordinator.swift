@@ -1035,6 +1035,14 @@ public final class SyncCoordinator {
     return true
   }
 
+  public func setSpaceIcon(id: String, icon: String?) async -> Bool {
+    guard let session, let view = try? await session.setSpaceIcon(profile: id, icon: icon) else { return false }
+    guard self.session === session else { return true }
+    apply(view: view, syncedAtMs: nil)
+    Task { await cycleNow() }
+    return true
+  }
+
   public func send(url: String, title: String, to deviceId: String, profile: String) async -> Bool {
     guard let session else { return false }
     let key = UUID().uuidString.lowercased()

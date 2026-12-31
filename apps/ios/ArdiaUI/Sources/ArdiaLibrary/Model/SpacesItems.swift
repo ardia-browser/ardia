@@ -159,6 +159,7 @@ nonisolated public struct SpacePage: Identifiable, Hashable, Sendable {
   public var id: String
   public var name: String
   public var symbol: String?
+  public var emoji: String?
   public var look: SpaceLook
   public var pinned: [SpaceLink]
   public var folders: [SpaceFolder]
@@ -167,12 +168,13 @@ nonisolated public struct SpacePage: Identifiable, Hashable, Sendable {
   public var devices: [SpaceDevice]
 
   public init(
-    id: String, name: String, symbol: String? = nil, look: SpaceLook, pinned: [SpaceLink] = [], folders: [SpaceFolder] = [],
+    id: String, name: String, symbol: String? = nil, emoji: String? = nil, look: SpaceLook, pinned: [SpaceLink] = [], folders: [SpaceFolder] = [],
     pinnedTabs: [SpaceNode] = [], bookmarks: [SpaceNode] = [], devices: [SpaceDevice] = []
   ) {
     self.id = id
     self.name = name
     self.symbol = symbol
+    self.emoji = emoji
     self.look = look
     self.pinned = pinned
     self.folders = folders

@@ -18,6 +18,7 @@ path = "preview.rs"
 required-features = ["preview"]
 
 [dependencies]
+browsing.workspace = true
 dev-dylib = { workspace = true, optional = true }
 theme.workspace = true
 state.workspace = true
@@ -55,7 +56,6 @@ serde.workspace = true
 serde_json.workspace = true
 
 [dev-dependencies]
-browsing.workspace = true
 theme = { workspace = true, features = ["test-hooks"] }
 gpui = { workspace = true, features = ["test-support"] }
 proptest = "1"

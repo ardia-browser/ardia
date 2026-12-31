@@ -168,6 +168,7 @@ fun SyncedSpacesScreen(browser: Browser, onClose: () -> Unit) {
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.statusBars)) {
             Row(Modifier.fillMaxWidth().height(Bar.topAppBar).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 BarIconButton(ArdiaSymbols.arrowRight, "Close Spaces", onClose, flipped = true, tint = scheme.onSurface)
+                if (profile != null && sync != null) SpaceIconButton(profile, sync, browser.incognito.collectAsState().value, browser::notice)
                 Text(profile?.name ?: "Spaces", modifier = Modifier.weight(1f).padding(horizontal = 8.dp).semantics { heading() }, style = MaterialType.titleLarge, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 BarIconButton(ArdiaSymbols.archivebox, "Archive", { browser.openArchive() })
             }

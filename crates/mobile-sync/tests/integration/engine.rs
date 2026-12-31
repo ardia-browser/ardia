@@ -1404,3 +1404,115 @@ fn a_title_that_keeps_changing_still_rests_when_saving_it_failed_first() {
     assert!(phone.syncs(630, "a", "3"));
     assert_eq!(phone.sent_titles(), ["0", "1", "3"]);
 }
+
+#[test]
+fn space_icon_save_depends_on_the_state_write_and_retries_the_display_cache() {
+    let (folder, entropy) = mac_world(36);
+    let store = Arc::new(MemoryStore::new());
+    let mut engine = phone(
+        "iconsaaaaaaaaaaaaaaaaaaaaa",
+        folder,
+        Arc::clone(&store),
+        &entropy,
+        'p',
+    );
+    let local = browsing("Phone");
+    let first = engine.cycle(&local, false, None).unwrap().snapshot.unwrap();
+    let id = &first.view.profiles[0].sync_id;
+    store.fail_writes(&[LocalFile::State]);
+    assert_eq!(
+        engine.set_space_icon(id, Some("☀️")),
+        Err(SyncError::CouldNotSave)
+    );
+    store.fail_writes(&[]);
+    engine.forget_view();
+    let after = engine.cycle(&local, false, None).unwrap().snapshot.unwrap();
+    assert_eq!(after.view, first.view);
+    store.fail_writes(&[LocalFile::Snapshot]);
+    let edited = engine.set_space_icon(id, Some("🎨")).unwrap();
+    assert_eq!(edited.profiles[0].icon.as_deref(), Some("🎨"));
+    store.fail_writes(&[]);
+    engine.cycle(&local, false, None).unwrap();
+    let CachedSnapshot::Read(snapshot) = engine.cached_snapshot() else {
+        panic!("missing repaired cache")
+    };
+    assert_eq!(snapshot.view, edited);
+}
+
+#[test]
+fn a_newer_peer_space_icon_survives_retries_and_profile_failure() {
+    const DEVICE: &str = "iconretryaaaaaaaaaaaaaaaaa";
+    const ID: &str = "personalaaaaaaaaaaaaaaaa";
+    for restart in [true, false] {
+        for peer in [Some("🌙"), None] {
+            let (folder, entropy) = mac_world(37);
+            let keys = SyncKeys::from_entropy(&entropy).unwrap();
+            let store = Arc::new(MemoryStore::new());
+            let cancelling = Arc::new(Cancelling {
+                inner: Arc::clone(&folder),
+                token: Mutex::new(None),
+            });
+            SyncEngine::prepare_fresh(store.as_ref(), DEVICE, &[]).unwrap();
+            let mut engine = SyncEngine::new(
+                DEVICE,
+                &entropy,
+                Arc::clone(&cancelling) as Arc<dyn SyncFolder>,
+                "file:///sync/",
+                Arc::clone(&store) as Arc<dyn LocalStore>,
+                options(START, 'p'),
+            )
+            .unwrap();
+            let local = browsing("Phone");
+            engine.cycle(&local, false, None).unwrap();
+            engine.set_space_icon(ID, Some("🎨")).unwrap();
+            if restart {
+                for (seq, file) in [
+                    (2, "maaaaaaaaaaaaaaaaaaaaaaaad"),
+                    (3, "maaaaaaaaaaaaaaaaaaaaaaaaf"),
+                ] {
+                    mac_log(
+                        &keys,
+                        &folder,
+                        &format!("p:{ID}"),
+                        seq,
+                        &json!([{"k":"zz:peer", "h":sync_merge::format_hlc(START, seq, MAC), "v":seq}]),
+                        file,
+                    );
+                }
+                *cancelling.token.lock() = Some(engine.cancel_token());
+                let cut = engine.cycle(&local, false, None).unwrap();
+                assert_eq!(cut.status, ChainStatus::Unavailable);
+                assert!(store.raw(LocalFile::Journal.name()).is_some());
+            }
+            mac_log(
+                &keys,
+                &folder,
+                "app",
+                2,
+                &json!([{"k":format!("pico:{ID}"), "h":sync_merge::format_hlc(START+100, 0, MAC), "v":{"i":peer}}]),
+                "maaaaaaaaaaaaaaaaaaaaaaaae",
+            );
+            if restart {
+                drop(engine);
+                engine = SyncEngine::new(
+                    DEVICE,
+                    &entropy,
+                    folder,
+                    "file:///sync/",
+                    store,
+                    options(START + 200, 'r'),
+                )
+                .unwrap();
+            }
+            for _ in 0..2 {
+                engine.forget_view();
+                let next = engine.cycle(&local, false, None).unwrap().snapshot.unwrap();
+                assert_eq!(
+                    next.view.profiles[0].icon.as_deref(),
+                    peer,
+                    "restart={restart}"
+                );
+            }
+        }
+    }
+}

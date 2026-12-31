@@ -14,6 +14,7 @@ struct SpacesSheet: View {
   @State private var state: SpacesState?
   @State private var page: String?
   @State private var deviceID: String?
+  @State private var editing: SpacePage?
 
   var body: some View {
     VStack(spacing: 0) {
@@ -36,6 +37,12 @@ struct SpacesSheet: View {
       let opened = next.pages.first { $0.id == (page ?? next.currentId) } ?? next.pages.first
       page = opened?.id
       deviceID = (opened?.selectedDevice(id: deviceID) ?? next.selectedDevice(id: deviceID))?.id
+    }
+    .sheet(item: $editing) { space in
+      SpaceIconPicker(space: space, source: store.source) {
+        state = await store.source.spaces()
+        editing = nil
+      }
     }
     .onChange(of: page) { _, next in
       guard let next, spaceDirectory?.currentSpaceID != next else { return }
@@ -81,6 +88,16 @@ struct SpacesSheet: View {
 
   private var header: some View {
     HStack(spacing: Spacing.tight) {
+      if let space = currentSpace {
+        Button { editing = space } label: {
+          spaceIcon(space)
+            .textRole(.label)
+            .frame(width: HitTarget.minimum, height: HitTarget.minimum)
+        }
+        .buttonStyle(.ardiaGlyphOnGlass)
+        .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .circle)
+        .accessibilityLabel(Text("Change icon for \(space.name)"))
+      }
       VStack(alignment: .leading, spacing: Spacing.scale[2]) {
         SpacesDeviceTitle(devices: devices, current: currentDevice, fallbackTitle: currentSpace?.name ?? String(localized: "Spaces"), selection: deviceSelection)
         if case .on(let attention?) = state?.sync {
@@ -103,6 +120,11 @@ struct SpacesSheet: View {
     .padding(.bottom, Spacing.tight)
   }
 
+  @ViewBuilder
+  private func spaceIcon(_ space: SpacePage) -> some View {
+    if let emoji = space.emoji { Text(emoji) } else { Image(systemName: space.symbol ?? "square.stack") }
+  }
+
   private var spaceFooter: some View {
     HStack(spacing: Spacing.tight) {
       ForEach(pages) { space in
@@ -111,7 +133,7 @@ struct SpacesSheet: View {
         Button {
           withAnimation(Motion.layout.animation(reduceMotion: reduceMotion)) { page = space.id }
         } label: {
-          Image(systemName: space.symbol ?? "square.stack")
+          spaceIcon(space)
             .textRole(.supporting)
             .fontWeight(selected ? .semibold : .regular)
             .foregroundStyle(selected ? tint : SemanticColor.supporting.color.opacity(0.65))

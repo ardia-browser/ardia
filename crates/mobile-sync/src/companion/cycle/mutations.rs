@@ -49,6 +49,51 @@ impl Companion {
         ))
     }
 
+    pub fn set_space_icon(
+        &mut self,
+        id: &str,
+        icon: Option<&str>,
+        host: &dyn Host,
+        now: sync_merge::Millis,
+    ) -> Result<Mutation, CompanionError> {
+        if !self.is_live(id) {
+            return Ok(Mutation::REFUSED);
+        }
+        let c = self.state_mut()?;
+        let app = c.scopes.get_mut(APP).ok_or(CompanionError::NotLoaded)?;
+        let previous = app.clone();
+        let mut clock = crate::clock::clock(&c.device, c.clock.as_deref(), now);
+        let key = format!("pico:{id}");
+        let value = json!({"i":icon});
+        if let Some(record) = app.records.get(&key) {
+            clock.observe(&record.h);
+        }
+        let stamp = clock.tick();
+        let previous_clock = c.clock.replace(stamp.clone());
+        app.put_record(
+            &key,
+            sync_merge::SyncRecord {
+                h: stamp.clone(),
+                v: value.clone(),
+                o: (c.device.clone(), app.seq + 1),
+            },
+        );
+        app.put_base(&key, sync_merge::canonical(&value));
+        app.outbox.retain(|op| op.k != key);
+        app.outbox.push(sync_merge::Op {
+            k: key,
+            h: stamp,
+            v: value,
+        });
+        let saved = self.save(true, host);
+        if !saved {
+            let c = self.state_mut()?;
+            c.scopes.insert(APP.to_owned(), previous);
+            c.clock = previous_clock;
+        }
+        Ok(Mutation::saved(saved))
+    }
+
     pub fn send(&mut self, input: &SendInput, host: &dyn Host) -> Result<Mutation, CompanionError> {
         if !self.is_live(&input.profile) {
             self.state_mut()?;

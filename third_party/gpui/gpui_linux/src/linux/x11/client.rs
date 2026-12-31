@@ -832,6 +832,14 @@ impl X11Client {
         Ok(())
     }
 
+    pub(crate) fn trim_memory(&self) {
+        if let Ok(state) = self.0.try_borrow() {
+            for window in state.windows.values() {
+                window.trim_memory();
+            }
+        }
+    }
+
     pub(crate) fn has_windows(&self) -> bool {
         !self.0.borrow().windows.is_empty()
     }
@@ -1350,9 +1358,18 @@ impl X11Client {
             Event::ClientMessage(event) => {
                 let window = self.get_window(event.window)?;
                 let [atom, arg1, arg2, arg3, arg4] = event.data.as_data32();
-                let delete_window_atom = self.0.borrow().atoms.WM_DELETE_WINDOW;
+                let atoms = self.0.borrow().atoms;
+                if event.type_ == atoms.WM_PROTOCOLS
+                    && event.format == 32
+                    && atom == atoms.WM_TAKE_FOCUS
+                {
+                    if event.window == window.x_window && window.state.borrow().takes_focus {
+                        window.native_views.take_focus(arg1);
+                    }
+                    return Some(());
+                }
 
-                if atom == delete_window_atom {
+                if atom == atoms.WM_DELETE_WINDOW {
                     if window.should_close() {
                         // window "x" button clicked by user
                         // Rest of the close logic is handled in drop_window()
@@ -2544,26 +2561,30 @@ impl X11Client {
         Some(handles)
     }
 
-    fn focused_window(&self) -> Option<X11WindowStatePtr> {
-        let focused = self.0.borrow().keyboard_focused_window?;
-        self.get_window(focused)
-    }
-
-    pub(crate) fn window_identifier(
-        &self,
-    ) -> impl Future<Output = Option<WindowIdentifier>> + Send + 'static {
-        let owner = self.focused_window().map(|window| window.x_window as u64);
-        std::future::ready(owner.map(WindowIdentifier::from_xid))
-    }
-
     pub(crate) fn open_picker(
         &self,
-    ) -> Result<
-        Option<crate::linux::open_pickers::OpenPicker>,
-        crate::linux::open_pickers::PickerIsOpen,
-    > {
-        let window = self.focused_window();
-        window.map(|window| window.pickers.open()).transpose()
+        parent: Option<AnyWindowHandle>,
+    ) -> Result<crate::linux::open_pickers::Picker, crate::linux::open_pickers::PickerIsOpen> {
+        let window = match parent {
+            Some(parent) => self
+                .0
+                .borrow()
+                .windows
+                .values()
+                .find(|window| window.handle() == parent)
+                .map(|entry| entry.window.clone()),
+            None => self
+                .0
+                .borrow()
+                .keyboard_focused_window
+                .and_then(|id| self.get_window(id)),
+        };
+        let picker = window
+            .as_ref()
+            .map(|window| window.pickers.open())
+            .transpose()?;
+        let identifier = window.map(|window| WindowIdentifier::from_xid(window.x_window as u64));
+        Ok((Box::pin(std::future::ready(identifier)), picker))
     }
 }
 

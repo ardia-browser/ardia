@@ -108,6 +108,7 @@ pub struct WindowsPlatform {
     has_package_identity: bool,
     app_identity: RefCell<Option<(String, String)>>,
     system_notifications: RefCell<SystemNotificationState>,
+    _ole: OleApartment,
 }
 
 type HostQuit = Rc<dyn Fn()>;
@@ -178,6 +179,7 @@ struct PlatformCallbacks {
     system_wake: Cell<Option<Box<dyn FnMut()>>>,
     power_mode_change: Cell<Option<Box<dyn FnMut()>>>,
     displays_changed: Cell<Option<Box<dyn FnMut()>>>,
+    system_settings_changed: Cell<Option<Box<dyn FnMut()>>>,
 }
 
 impl WindowsPlatformState {
@@ -269,9 +271,7 @@ impl WindowsPlatform {
     pub fn new(headless: bool) -> Result<Self> {
         let power_subscription = power::Registration::subscribe();
         crate::fast::winrt_factory::keep_factories_loaded();
-        unsafe {
-            OleInitialize(None).context("unable to initialize Windows OLE")?;
-        }
+        let ole = OleApartment::new().context("unable to initialize Windows OLE")?;
         // A platform that can become windowed needs the real text system from the start: the app
         // keeps the one it's created with.
         let text_system: Arc<dyn PlatformTextSystem> = if !headless {
@@ -298,6 +298,7 @@ impl WindowsPlatform {
             directx_devices: None,
             dispatcher: None,
         };
+        let _creating = unsafe { crate::fast::creation::Creating::from(&raw mut context) };
         // A hidden top-level window rather than a message-only one, since only
         // top-level windows receive system broadcasts such as `WM_DISPLAYCHANGE`
         // and `WM_ENDSESSION`, which the app needs even with no windows open.
@@ -314,7 +315,7 @@ impl WindowsPlatform {
                 None,
                 None,
                 None,
-                Some(&raw const context as *const _),
+                None,
             )
         };
         let inner = context
@@ -362,6 +363,7 @@ impl WindowsPlatform {
             invalidate_devices: Arc::new(AtomicBool::new(false)),
             app_identity: RefCell::new(None),
             system_notifications: RefCell::new(SystemNotificationState::new()),
+            _ole: ole,
         })
     }
 
@@ -1006,6 +1008,14 @@ impl Platform for WindowsPlatform {
         self.inner.state.callbacks.quit.set(Some(callback));
     }
 
+    fn on_system_settings_changed(&self, callback: Box<dyn FnMut()>) {
+        self.inner
+            .state
+            .callbacks
+            .system_settings_changed
+            .set(Some(callback));
+    }
+
     fn on_session_end(&self, callback: Box<dyn FnMut(SessionEnd)>) {
         self.inner.state.callbacks.session_end.set(Some(callback));
     }
@@ -1510,6 +1520,7 @@ impl WindowsPlatformInner {
             | WM_GPUI_DOCK_MENU_ACTION
             | WM_GPUI_KEYBOARD_LAYOUT_CHANGED
             | WM_GPUI_DISPLAYS_CHANGED
+            | WM_GPUI_SYSTEM_SETTINGS_CHANGED
             | WM_GPUI_ATTACHED_QUIT
             | WM_GPUI_GPU_DEVICE_LOST => {
                 crate::fast::app_borrow::handle_event(self, msg, wparam, lparam)
@@ -1529,7 +1540,10 @@ impl WindowsPlatformInner {
                 self.with_callback(|callbacks| &callbacks.screen_lock, |callback| callback());
                 Some(0)
             }
-            WM_DISPLAYCHANGE => self.handle_display_change(handle),
+            WM_DISPLAYCHANGE => self.post_change(handle, WM_GPUI_DISPLAYS_CHANGED),
+            WM_SETTINGCHANGE | WM_THEMECHANGED | WM_SYSCOLORCHANGE => {
+                self.post_change(handle, WM_GPUI_SYSTEM_SETTINGS_CHANGED)
+            }
             WM_QUERYENDSESSION => self.tell_session_end(SessionEnd::Asked, 1),
             WM_ENDSESSION if wparam.0 != 0 => self.handle_end_session(),
             WM_ENDSESSION => self.tell_session_end(SessionEnd::Cancelled, 0),
@@ -1552,6 +1566,13 @@ impl WindowsPlatformInner {
             WM_GPUI_DOCK_MENU_ACTION => self.handle_dock_action_event(lparam.0 as _),
             WM_GPUI_KEYBOARD_LAYOUT_CHANGED => self.handle_keyboard_layout_change(),
             WM_GPUI_DISPLAYS_CHANGED => self.handle_displays_changed(),
+            WM_GPUI_SYSTEM_SETTINGS_CHANGED => {
+                self.with_callback(
+                    |callbacks| &callbacks.system_settings_changed,
+                    |callback| callback(),
+                );
+                Some(0)
+            }
             WM_GPUI_GPU_DEVICE_LOST => self.handle_device_lost(lparam),
             WM_GPUI_ATTACHED_QUIT => {
                 if self.attached_quit.get() == AttachedQuit::Pending {
@@ -1563,13 +1584,13 @@ impl WindowsPlatformInner {
         }
     }
 
-    fn handle_display_change(&self, handle: HWND) -> Option<isize> {
+    fn post_change(&self, handle: HWND, message: u32) -> Option<isize> {
         // Broadcasts can be delivered while the app is mid-update, e.g. inside a
         // COM call, so report the change from the message loop instead.
         unsafe {
             PostMessageW(
                 Some(handle),
-                WM_GPUI_DISPLAYS_CHANGED,
+                message,
                 WPARAM(self.validation_number),
                 LPARAM(0),
             )
@@ -1904,9 +1925,6 @@ impl Drop for WindowsPlatform {
             DestroyWindow(self.handle)
                 .context("Destroying platform window")
                 .log_err();
-        }
-        unsafe {
-            OleUninitialize();
         }
     }
 }
@@ -2317,9 +2335,10 @@ unsafe extern "system" fn window_procedure(
 ) -> LRESULT {
     let _turn = gpui::main_loop::main_loop_turn();
     if msg == WM_NCCREATE {
-        let params = unsafe { &*(lparam.0 as *const CREATESTRUCTW) };
-        let creation_context = params.lpCreateParams as *mut PlatformWindowCreateContext;
-        let creation_context = unsafe { &mut *creation_context };
+        let context = unsafe { crate::fast::creation::take_context(hwnd) };
+        let Some(creation_context): Option<&mut PlatformWindowCreateContext> = context else {
+            return LRESULT(0);
+        };
 
         let Some(main_sender) = creation_context.main_sender.take() else {
             creation_context.inner = Some(Err(anyhow!("missing main sender")));
@@ -2473,6 +2492,81 @@ mod tests {
         let helper = platform.drop_target_helper.as_ref().unwrap();
         helper.finish_prewarm();
         platform
+    }
+
+    #[test]
+    fn accessibility_broadcasts_reach_the_app_after_the_synchronous_message_returns() {
+        use std::{cell::Cell, rc::Rc};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, SendMessageW, WM_SETTINGCHANGE,
+            WM_SYSCOLORCHANGE, WM_THEMECHANGED,
+        };
+
+        let platform = platform_with_its_threads_done();
+        let calls = Rc::new(Cell::new(0));
+        let count = calls.clone();
+        platform.on_system_settings_changed(Box::new(move || count.set(count.get() + 1)));
+        let event = super::WM_GPUI_SYSTEM_SETTINGS_CHANGED;
+        for (before, message) in [WM_SETTINGCHANGE, WM_THEMECHANGED, WM_SYSCOLORCHANGE]
+            .into_iter()
+            .enumerate()
+        {
+            unsafe { SendMessageW(platform.handle, message, None, None) };
+            assert_eq!(calls.get(), before);
+            let mut msg = MSG::default();
+            assert!(
+                unsafe { PeekMessageW(&mut msg, Some(platform.handle), event, event, PM_REMOVE) }
+                    .as_bool()
+            );
+            unsafe { DispatchMessageW(&msg) };
+            assert_eq!(calls.get(), before + 1);
+        }
+    }
+
+    #[test]
+    fn a_dropped_platform_releases_what_it_holds_before_it_leaves_ole() {
+        use crate::util::in_single_threaded_apartment;
+        use std::{cell::Cell, rc::Rc};
+
+        struct Held(Rc<Cell<Option<bool>>>);
+
+        impl Drop for Held {
+            fn drop(&mut self) {
+                self.0.set(Some(in_single_threaded_apartment()));
+            }
+        }
+
+        std::thread::spawn(|| {
+            let platform = WindowsPlatform::new(true).unwrap();
+            let released_in_ole = Rc::new(Cell::new(None));
+            let held = Held(released_in_ole.clone());
+            platform.on_open_urls(Box::new(move |_| {
+                let _held = &held;
+            }));
+            assert!(in_single_threaded_apartment());
+            drop(platform);
+            assert_eq!(released_in_ole.get(), Some(true));
+            assert!(!in_single_threaded_apartment());
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[test]
+    fn a_creation_message_from_another_program_is_refused_by_the_platform_window() {
+        use windows::Win32::{
+            Foundation::{LPARAM, LRESULT},
+            UI::WindowsAndMessaging::{CREATESTRUCTW, SendMessageW, WM_NCCREATE},
+        };
+
+        let platform = WindowsPlatform::new(true).unwrap();
+        let forged = CREATESTRUCTW {
+            lpCreateParams: 0x10 as *mut _,
+            ..Default::default()
+        };
+        let lparam = LPARAM(&raw const forged as isize);
+        let answer = unsafe { SendMessageW(platform.handle, WM_NCCREATE, None, Some(lparam)) };
+        assert_eq!(answer, LRESULT(0));
     }
 
     #[test]

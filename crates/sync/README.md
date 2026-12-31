@@ -61,6 +61,12 @@ has no noted time, so it doesn't bring an ungrouped folder back.
 What stays: Ardia notes a time only for moving a pin. A removal, a new name, a new address or a moved folder that wasn't sent
 before is undone when the computer joins again (#18459).
 
+## A pin that arrives before its folder
+
+While the folder is missing, edits keep the pin's position in that folder. If the position is unusable, edits wait until the
+folder arrives or the wait expires so the pin can get a position among its neighbors (#6899). A new record for the pin itself
+can still replace the edit. Receiving the folder alone leaves the edit intact.
+
 ## A removed pin that comes back
 
 After a pin is removed elsewhere, its tab can stay open as an ordinary tab, and a person may go on in it. If the pin comes back,

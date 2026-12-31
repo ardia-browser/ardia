@@ -5,6 +5,7 @@ use state::groups::{self, GroupColor};
 use state::model::TabPin;
 use state::sync_engine::IndexMap;
 use state::sync_engine::assign_positions;
+use state::sync_engine::order::valid_position;
 use state::sync_engine::scope::{ExtractContext, Extraction};
 use state::{BrowserState, ProfileId};
 
@@ -376,6 +377,21 @@ pub fn extract_pinned(
     let s = cycle.view.profile_view(profile)?;
     let recorded = super::recorded_folds(cycle, profile, cx.state(), PIN_NEST_GROUP);
     let mut values = pinned_values(&s, profile, &|k| cx.base(k), &recorded, cx.now);
+    let mut deferred = HashSet::new();
+    if s.persisted.pin_sync.contains_key(profile.as_str()) {
+        values.retain(|key, value| {
+            if key.starts_with(PIN_TAB)
+                && !value
+                    .get("pos")
+                    .and_then(Value::as_str)
+                    .is_some_and(valid_position)
+            {
+                deferred.insert(key.clone());
+                return false;
+            }
+            true
+        });
+    }
     let outgoing = super::told_pages::hold_told_pages(
         cycle,
         (&s, profile),
@@ -420,7 +436,7 @@ pub fn extract_pinned(
     let cycle = cycle.clone();
     let profile = profile.clone();
     let extraction = Extraction::of(values)
-        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k))
+        .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k) || deferred.contains(k))
         .republishing(move |k| republished.contains(k))
         .keeping_local(move |k| kept.contains(k))
         .on_published(move |keys| {

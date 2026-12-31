@@ -7,6 +7,7 @@ use state::closed::{ParkedGroup, ParkedPins, ParkedTab};
 use state::groups::{self, Groups, TabGroup};
 use state::model::{TabPage, TabPin};
 use state::sync_engine::canon::utf16_order;
+use state::sync_engine::order::valid_position;
 use state::sync_engine::scope::ApplyRecords;
 use state::sync_engine::{IndexMap, IndexSet};
 use state::tabs::Tab;
@@ -828,9 +829,14 @@ pub fn pinned_state(
             } else {
                 row_home(&v.u, old.pinned_url.as_deref())
             };
-            tab.custom_title = v.t.clone();
-            tab.custom_icon = v.i.clone();
-            if old.page.is_asleep() && !keeps_page {
+            let deferred = !valid_position(&v.pos)
+                && sync.get(&key).and_then(|entry| entry.get("g")).is_some()
+                && !changed.contains(&format!("{PIN_TAB}{key}"));
+            if !deferred {
+                tab.custom_title = v.t.clone();
+                tab.custom_icon = v.i.clone();
+            }
+            if old.page.is_asleep() && !keeps_page && !deferred {
                 if old.url != v.u {
                     tab.page.wake = None;
                 }

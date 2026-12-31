@@ -18,6 +18,8 @@ mod told_pages;
 mod tree;
 #[cfg(test)]
 mod unsent_move_tests;
+#[cfg(test)]
+mod waiting_tests;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;

@@ -4,7 +4,7 @@ import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { chooseShards } from "./select-root-tests.mjs";
 import { jobs, readYaml, workflows } from "./workflows.mjs";
@@ -31,6 +31,19 @@ test("all workflow dependencies, local calls and pinned external actions resolve
       }
     }
   }
+});
+
+test("every script a workflow step runs directly is executable", () => {
+  const direct = /^\s*((?:scripts|engine|packaging|tools)\/[\w./-]+)(?=\s|$)/gm;
+  const broken = [];
+  let checked = 0;
+  for (const { name, id, job } of jobs) for (const { run = "" } of job.steps ?? []) for (const [, script] of run.replaceAll("\\\n", " ").matchAll(direct)) {
+    if (script.endsWith(".ps1") || !existsSync(path(script))) continue;
+    checked += 1;
+    if (!(statSync(path(script)).mode & 0o111)) broken.push(`${name}/${id}: ${script}`);
+  }
+  assert.ok(checked > 20, `${checked} scripts checked`);
+  assert.deepEqual(broken, []);
 });
 
 test("every desktop and mobile caller grants the permissions of every called job", () => {
@@ -66,8 +79,26 @@ test("Windows engine checks run the shared launch and tab activation tests even 
   for (const name of ["test_launch_switches", "test_extension_tab_activation"]) assert.ok(modules.includes(name), name);
 });
 
+test("Land and the shepherd use the same documented UI approvers on the default branch", () => {
+  const file = ".github/UI_APPROVERS.td";
+  const logins = readFileSync(path(file), "utf8").trim().split(/\s+/);
+  assert.deepEqual(logins, ["mantrakp04", "shivamhwp", "araeyn"]);
+  for (const doc of ["AGENTS.md", ".agents/guides/landing.md", ".agents/guides/git-and-prs.md"]) {
+    const text = readFileSync(path(doc), "utf8");
+    assert.ok(text.includes(file), doc);
+    for (const login of logins) assert.ok(text.includes("@" + login), doc);
+  }
+  const land = workflows["pr-gate"].jobs;
+  const shepherd = workflows.maintenance.jobs.shepherd;
+  for (const job of [land.evaluate, land.sweep, land.labels, shepherd]) {
+    const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+    assert.equal(checkout.ref, "${{ github.event.repository.default_branch }}");
+    assert.ok(checkout["sparse-checkout"].split("\n").some((line) => line === ".github" || line === "/" + file));
+  }
+});
+
 test("shared checks have the history needed to verify Windows engine pins", () => {
-  for (const job of [ci.jobs.checks, ci.jobs["root-tests"], release.jobs["generalized-tests"]]) {
+  for (const job of [ci.jobs.checks, ci.jobs["root-tests"]]) {
     const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
     assert.equal(checkout["fetch-depth"], 0);
     assert.equal(checkout.filter, undefined, "the filtered root suite checkout could stall (#19220)");
@@ -81,7 +112,7 @@ test("CI splits the root and Linux Rust tests over runners without leaving any o
   const step = (job, text) => job.steps.find(({ run }) => run?.includes(text));
   const inputs = checks.steps.find(({ uses }) => uses === "./.github/actions/checks").with;
   assert.deepEqual([inputs.root, inputs.rust], ["false", "false"]);
-  assert.deepEqual([action.inputs.root.default, action.inputs.rust.default], ["true", "true"], "a release still runs both");
+  assert.deepEqual([action.inputs.root.default, action.inputs.rust.default], ["true", "true"]);
   assert.equal(action.runs.steps.find(({ run }) => run === "pnpm run test:root").if, "inputs.root == 'true'");
 
   assert.equal(root.if, "needs.gate.outputs.run == 'true'");
@@ -176,6 +207,43 @@ test("mobile and Arch jobs reference checked-in release inputs", () => {
   assert.ok(existsSync(path(key)) && arch.run.includes('$PWD/' + key + ':/' + key + ':ro'));
 });
 
+test("main keeps one running push and the newest pending push while PRs cancel by ref", () => {
+  const evaluate = (value, github) => typeof value === "boolean" ? value :
+    new Function("github", "return " + (value.match(/\$\{\{(.+)\}\}/)?.[1] ?? value))(github);
+  const queue = (github) => [evaluate(ci.concurrency.group, github), evaluate(ci.concurrency["cancel-in-progress"], github)];
+  assert.equal(ci.concurrency.queue, undefined);
+  const main = "refs/heads/main";
+  for (const run_id of [1, 2, 3]) {
+    assert.deepEqual(queue({ event_name: "push", ref: main, event: {}, run_id }), [main, false]);
+    for (const draft of [false, true]) {
+      for (const action of ci.on.pull_request.types) {
+        for (const name of action === "labeled" ? ["full-ci", "land", "hold"] : [""]) {
+          const ref = "refs/pull/9/merge";
+          const event = { action, label: { name }, pull_request: { draft } };
+          const github = { event_name: "pull_request", ref, event, run_id };
+          assert.deepEqual(queue(github), [evaluate(ci.jobs.gate.if, github) ? ref : run_id, true], action + " " + name);
+        }
+      }
+    }
+  }
+});
+
+test("only pushes give the planner a token and all push selectors share its base", () => {
+  const { gate, checks, macos } = ci.jobs;
+  const step = (id) => gate.steps.find((step) => step.id === id);
+  assert.equal(gate.permissions.actions, "read");
+  assert.equal(ci.permissions.actions, undefined);
+  assert.equal(step("plan").env.GH_TOKEN, "${{ github.event_name == 'push' && github.token || '' }}");
+  assert.equal(gate.outputs.base_sha, "${{ steps.plan.outputs.base_sha }}");
+  for (const id of ["mac-keyboard", "mac-scripts"]) assert.equal(step(id).env.BASE_SHA, gate.outputs.base_sha);
+  assert.equal(checks.steps.find((step) => step.uses === "./.github/actions/checks").env.BASE_SHA, "${{ needs.gate.outputs.base_sha }}");
+  const pins = readFileSync(path("engine/windows/prebuilt_test.py"), "utf8");
+  assert.match(pins, /rollback_problem\(build.REPO, .*pushed_from\(\)/);
+  assert.equal(macos.with.base_sha, "${{ needs.gate.outputs.base_sha }}");
+  const { steps } = workflows["_os-macos"].jobs.scripts;
+  assert.equal(steps.find((step) => step.run?.includes("--run-mac")).env.BASE_SHA, "${{ inputs.base_sha }}");
+});
+
 test("one path classifier controls all CI lanes", () => {
   assert.deepEqual(Object.keys(ci.on), ["pull_request", "push"]);
   assert.deepEqual(ci.on.push.branches, ["main"]);
@@ -229,7 +297,7 @@ test("release gates only permit an explicit performance skip after all platform 
   assert.equal(inputs.dry_run.default, true);
   assert.equal(inputs.skip_perf.default, false);
   const { publish, "perf-gate": perf } = release.jobs;
-  assert.deepEqual(perf.needs, ["macos"]);
+  assert.deepEqual(perf.needs, ["generalized-tests", "macos"]);
   assert.deepEqual(publish.needs, ["generalized-tests", ...platforms, "perf-gate"]);
   assert.equal(inputs.from_run.default, "");
   assert.ok(publish.if.includes("needs.generalized-tests.result == 'success'"));
@@ -237,7 +305,7 @@ test("release gates only permit an explicit performance skip after all platform 
   for (const os of platforms) assert.ok(publish.if.includes("needs." + os + ".result == 'success'"));
   assert.match(publish.if, /needs.perf-gate.result == 'success' \|\| \(inputs.skip_perf && needs.perf-gate.result == 'skipped'\)/);
   for (const step of publish.steps.filter((step) => step.run?.includes("git push origin"))) assert.match(step.if, /!inputs.dry_run/);
-  const assets = publish.steps.filter((step) => step.uses?.startsWith("actions/download-artifact@")).map((step) => step.with.name);
+  const assets = [...publish.steps.find((step) => step.name === "Download the platform artifacts").run.matchAll(/^start ([\w-]+) /gm)].map((match) => match[1]);
   assert.deepEqual(assets.sort(), ["linux-arm64", "linux-x64", "macos-arm64", "macos-x64", "windows"]);
 });
 
@@ -252,7 +320,7 @@ function unauthenticatedApiSteps(entries) {
       const permissions = job.permissions ?? workflow.permissions ?? {};
       for (const step of job.steps ?? []) {
         const run = step.run ?? "";
-        const perfGate = PERF_GATE_CALL.test(run);
+        const perfGate = PERF_GATE_CALL.test(run.replaceAll("quick-gate.sh --verdict ", ""));
         if (!perfGate && !GH_API_CALL.test(run)) continue;
         const env = { ...workflow.env, ...job.env, ...step.env };
         const token = env.GH_TOKEN ?? env.GITHUB_TOKEN ?? "";
@@ -290,11 +358,17 @@ test("perf-gate and every workflow step querying GitHub passes a token and keeps
     assert.deepEqual(sample({ GH_TOKEN: "${{ github.token }}" }, {}, wrapped), [], wrapped);
   }
 
-  const perf = release.jobs["perf-gate"];
-  assert.equal(perf.permissions?.contents, "read");
-  const step = perf.steps.find((entry) => entry.id === "perf");
-  assert.ok(step?.run?.includes('scripts/perf/desktop/"$gate"-gate.sh'));
-  assert.equal(step.env?.GH_TOKEN, "${{ github.token }}");
+  const verdict = "scripts/perf/desktop/quick-gate.sh --verdict one two --out out";
+  assert.deepEqual(sample({}, {}, verdict), [], "judging saved rounds asks GitHub nothing");
+  assert.deepEqual(sample({}, { contents: "read" }, `${verdict}\nscripts/perf/desktop/quick-gate.sh app --out out`), ["sample/gate/perf: missing GH_TOKEN"]);
+
+  for (const [id, gate] of [["perf-round", "quick"], ["perf-gate-stable", "stable"]]) {
+    const perf = workflows["_os-macos"].jobs[id];
+    assert.equal(perf.permissions?.contents, "read");
+    const step = perf.steps.find((entry) => entry.id === "perf");
+    assert.ok(step?.run?.includes(`scripts/perf/desktop/${gate}-gate.sh`));
+    assert.equal(step.env?.GH_TOKEN, "${{ github.token }}");
+  }
   assert.deepEqual(unauthenticatedApiSteps(Object.entries(workflows)), []);
 });
 

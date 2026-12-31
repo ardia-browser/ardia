@@ -27,7 +27,8 @@
 //                             before use, and both sides' startup components must match
 //     --stored-templates      only use the templates in --template-cache, and stop when they can't be used
 //     --template-max-age <h>  a cached template older than this is made again (default 12; 0 never caches): the CRLSet
-//                             and uBO's lists move, so an old one would download them inside the runs
+//                             and uBO's lists move, so an old one would download them inside the runs. With
+//                             --quick the launch that makes one asks for the startup components after 10 s, not 60
 //     --only <a,b>            phases (default launch,session,throttle,sample):
 //                               launch     cold launches
 //                               session    one instance per run with all of: idle, memory, switch, newtab, newwindow
@@ -58,6 +59,13 @@
 //                                          being shown again (warm), pooled into p50/p90/slowest per lap. A missed swipe
 //                                          ends its lap; the warm lap starts from the profile really shown (alone, with its
 //                                          own seed). --launch-settle seconds after Personal paints before the first swipe
+//                               energy     a visible window (energy-phase.mjs): power, CPU, wakeups and presented frames while
+//                                          idle (--energy-idle seconds, default 60) and with a local video (--energy-video
+//                                          seconds, default 30).
+//                                          A probe first reads this process's energy count while it's busy. When macOS
+//                                          counts none (a virtual machine), both power rows say so and the 30 s waits
+//                                          for the two background tabs to paint are left out; the rest is measured, with
+//                                          --quick after 10 s instead of 20 and over 10 s windows by default
 //                               windows    8 new windows per run, alone
 //                               throttle   hidden animating tabs' rAF and timer rates
 //                               churn      leak check: open and close 10 tabs 5 times
@@ -201,10 +209,11 @@ import { appEnv, isAlive, launchVariables, mergeLaunchEnv } from "../../lib/inst
 import { buildSeed } from "./seed.mjs";
 import { waitForUboEngine } from "./ubo-cache.mjs";
 import { launchedTree, listenerPid, quitTargets, signalIfSame, stopTree, survivors } from "./processes.mjs";
-import { componentsMismatch, componentsState, jointProblems, templateProblems, templateSizes, uboVersionsDiffer, waitForStartupComponents, withNewCopies } from "./template-state.mjs";
+import { componentsMismatch, componentsState, jointProblems, templateLaunchArgs, templateProblems, templateSizes, uboVersionsDiffer, waitForStartupComponents, withNewCopies } from "./template-state.mjs";
 import { parseSettings, profileSeed } from "./profile-seed.mjs";
 import { COLD_PROFILE_TABS, COLD_PROFILES_PHASE, NEXT_FRAMES_EXPRESSION, coldProfileCount, SWIPE_FORWARD_DX, SWIPE_PAINT_TIMEOUT_MS, SWIPE_SETTLE_MS, coldActiveMarker, coldProfileId, coldProfileIndex, coldProfilesProblems, coldProfilesSeed, pagePainted, percentiles, runLaps, swipeLatency } from "./cold-profiles.mjs";
 import { closeSample, countWindows, swipeStats } from "./vitals/invariants.mjs";
+import { energyRun, ownEnergyCounter } from "./energy-phase.mjs";
 import { frameTable, framesLibrary, framesRun } from "./frames-phase.mjs";
 import { LOADING_FIXTURE, summary } from "./native-summary.mjs";
 import { appIdentity, copyCachedTemplate, defaultCacheDir, fileSha256, keyProblems, lookupTemplate, sourceChanged, storePair, TEMPLATE_MAX_AGE_HOURS, templateKey, cachedAgeHours, uboSeeded, uboVersion } from "./template-cache.mjs";
@@ -227,8 +236,8 @@ const { values: opt } = parseArgs({
     "quick-idle": { type: "string", default: "20" },
     adhoc: { type: "boolean" },
     "video-file": { type: "string" },
-    "energy-idle": { type: "string", default: "60" },
-    "energy-video": { type: "string", default: "30" },
+    "energy-idle": { type: "string" },
+    "energy-video": { type: "string" },
     idle: { type: "string", default: "60" },
     "idle-one-tab": { type: "boolean" },
     "launch-settle": { type: "string", default: "30" },
@@ -560,7 +569,7 @@ class Instance {
     this.cdp = new Cdp(this.port);
     this.seq = 0;
     this.env = [];
-    this.traceArgs = [];
+    this.launchArgs = [];
     this.tracked = new Map();
   }
   track() {
@@ -611,7 +620,7 @@ class Instance {
     }, ...extra.map((e) => ({ [e.slice(0, e.indexOf("="))]: e.slice(e.indexOf("=") + 1) }))));
     stopping.signal.throwIfAborted();
     execFileSync("open", ["-g", "-n", "--stdout", this.appLog, "--stderr", this.appLog, ...Object.entries(env).flatMap(([k, v]) => ["--env", `${k}=${v}`]), this.app,
-      "--args", "--mute-audio", ...this.traceArgs, ...(process.env.BENCH_ALLOW_APP_NAP ? [] : ["-NSAppSleepDisabled", "YES"])]);
+      "--args", "--mute-audio", ...this.launchArgs, ...(process.env.BENCH_ALLOW_APP_NAP ? [] : ["-NSAppSleepDisabled", "YES"])]);
     this.discovery = this.discoverPid(main);
     live.add(this);
     await this.discovery;
@@ -821,7 +830,9 @@ async function makeTemplate(side) {
     writeFileSync(join(dir, "session.json"), JSON.stringify(gpuiSeedSession(`${base()}/static?id=seed`, {}, { secondProfileUrl: opt.quick ? `${base()}/static?id=work` : null })));
     writeGpuiAccess(dir);
   }
-  const app = await new Instance(side, dir).launch();
+  const app = new Instance(side, dir);
+  app.launchArgs = templateLaunchArgs(opt);
+  await app.launch();
   const waited = {};
   try {
     if (side.gpui) await app.pageState("id=seed", 30_000, (s) => s.fcp);
@@ -927,7 +938,7 @@ async function launchRun(side, i) {
   const traceFile = join(app.dataDir, "startup-trace.json");
   if (opt["trace-startup"]) {
     const trace = startupTrace(app.gpui, opt["trace-startup"], traceFile);
-    app.traceArgs = trace.args;
+    app.launchArgs = trace.args;
     app.env.push(...trace.env);
   }
   const sampleFile = join(side.dir, "traces", `launch-${i}.txt`);
@@ -1411,8 +1422,6 @@ async function swipeToPage(app, marker, dx) {
   return ms;
 }
 
-const ENERGY_TABS = 3;
-
 function ownVideo() {
   mkdirSync(toolDir, { recursive: true });
   const file = join(toolDir, "bench-video.mp4");
@@ -1422,77 +1431,6 @@ function ownVideo() {
     return undefined;
   }
   return file;
-}
-
-function energySession(side) {
-  const tabs = Array.from({ length: ENERGY_TABS }, (_, k) => `${base()}/static?id=${k ? `e${k}` : "seed"}`);
-  const session = gpuiSeedSession(tabs[0]);
-  const first = session.tabs[0];
-  for (const [k, url] of [...tabs.slice(1), `${base()}/video?id=video`].entries())
-    session.tabs.push({ ...first, id: `t-energy-${k}`, url, title: `Energy ${k}`, lastActiveAt: 2 + k });
-  session.windows[0].tabIds = session.tabs.map((t) => t.id);
-  if (!side.gpui) delete session.settings.cliControl;
-  return session;
-}
-
-async function presentedFrames(app) {
-  if (!app.gpui) return NaN;
-  const p = await app.ctl.must("profile").catch(() => null);
-  return p?.frames?.main?.frames ?? NaN;
-}
-
-async function energyWindow(app, secs) {
-  const framesBefore = await presentedFrames(app);
-  const a = usage(app.pid);
-  await sleep(secs * 1000);
-  const b = usage(app.pid);
-  const framesAfter = await presentedFrames(app);
-  return { ...usageDelta(a, b), secs, framesPerSec: (framesAfter - framesBefore) / secs };
-}
-
-async function energyRun(side, i) {
-  const dir = freshDir(side, `energy-${i}`);
-  writeFileSync(join(dir, "session.json"), JSON.stringify(energySession(side)));
-  if (side.gpui) readyForGpui(dir);
-  const app = new Instance(side, dir);
-  app.visible = true;
-  const readDisplay = () => {
-    try {
-      return JSON.parse(acperf("display").out);
-    } catch {
-      return null;
-    }
-  };
-  const mergeDisplay = (a, b) => (a && b ? { asleep: !!(a.asleep || b.asleep), locked: !!(a.locked || b.locked) } : null);
-  const r = { idle: null, video: null, videoPlaying: false, display: null };
-  try {
-    r.display = readDisplay();
-    await app.launch();
-    await app.pageState("id=seed", 30_000, (s) => s.fcp);
-    for (let k = 1; k < ENERGY_TABS; k++) await app.pageState(`id=e${k}`, 30_000, (s) => s.fcp).catch(() => null);
-    await sleep(20_000);
-    r.display = mergeDisplay(r.display, readDisplay());
-    r.idle = await energyWindow(app, +opt["energy-idle"]);
-    r.display = mergeDisplay(r.display, readDisplay());
-    if (opt["video-file"] && +opt["energy-video"] > 0) {
-      const video = (await tabIds(app)).find(([, url]) => url.includes("/video?"));
-      if (video) {
-        await ops.switchTo(app, video[0]);
-        await sleep(5000);
-        const target = await app.cdp.find("id=video");
-        const playing = target && (await app.cdp.send(target, "Runtime.evaluate", { expression: "(() => { const v = document.querySelector('video'); return !!v && !v.paused && v.currentTime > 1; })()", returnByValue: true }));
-        r.videoPlaying = !!playing?.result?.value;
-        r.display = mergeDisplay(r.display, readDisplay());
-        r.video = await energyWindow(app, +opt["energy-video"]);
-        r.display = mergeDisplay(r.display, readDisplay());
-      }
-    }
-  } finally {
-    await app.done();
-  }
-  const brief = (w) => w && { cpu: +w.total.cpu.toFixed(2), mW: Math.round(w.total.milliwatts), wakeups: Math.round(w.total.wakeups), browserCpu: +(w.kinds.browser?.cpu ?? 0).toFixed(2), fps: Math.round(w.framesPerSec * 10) / 10 };
-  log(`${side.tag}energy ${i}:`, JSON.stringify({ idle: brief(r.idle), video: brief(r.video), videoPlaying: r.videoPlaying, display: r.display }));
-  side.results.energy.push(r);
 }
 
 async function quickRun(side, i) {
@@ -1876,7 +1814,7 @@ async function main() {
       endSoon(code);
     });
 
-  if (only.has("energy") && +opt["energy-video"] > 0) opt["video-file"] ??= ownVideo();
+  if (only.has("energy") && +(opt["energy-video"] ?? 1) > 0) opt["video-file"] ??= ownVideo();
   server = await startServer();
   stopping.signal.throwIfAborted();
   for (const side of sides) {
@@ -1917,7 +1855,13 @@ async function main() {
   const journeys = new Set(JOURNEY_PHASES.filter((p) => only.has(p)));
   if (journeys.size) await interleaved(+opt.runs, (side, i) => journeyRun(side, i, journeys));
   if (only.has("quick")) await interleaved(+opt.runs, quickRun);
-  if (only.has("energy")) await interleaved(+opt.runs, energyRun);
+  if (only.has("energy")) {
+    const energyCounter = await ownEnergyCounter({ acperf, sleep });
+    for (const side of sides) side.results.meta.energyCounter = energyCounter;
+    if (energyCounter === "absent") log("no hardware energy counter: both power rows are NOT MEASURED; CPU, wakeups and frames still are, without the background tabs' page waits" + (opt.quick ? " and over shorter windows" : ""));
+    const energyCtx = { Instance, freshDir, readyForGpui, acperf, sleep, log, base, opt, ops, usage, usageDelta, energyCounter };
+    await interleaved(+opt.runs, (side, i) => energyRun(energyCtx, side, i));
+  }
   if (only.has("windows")) await interleaved(+opt.runs, windowsRun);
   if (only.has("throttle")) await interleaved(1, throttleRun);
   if (only.has("churn")) await interleaved(1, churnRun);

@@ -1,9 +1,12 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, findEarlyReaders, findMaskedChecks, findSharedDownloads, findStdinModuleArguments, lintRepository } from "./lint-pipefail-readers.mjs";
+import "../../scripts/lib/scratch-git.mjs";
+import { testFolder } from "../../scripts/lib/test-folder.mjs";
+import { describe, filesUnderPipefail, findEarlyReaders, findMaskedChecks, findSharedDownloads, findStdinModuleArguments, lintRepository, sourcedFiles } from "./lint-pipefail-readers.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
@@ -94,6 +97,84 @@ test("only scripts that turn pipefail on are judged", () => {
   assert.equal(findEarlyReaders(".github/workflows/x.yml", "jobs:\n  a:\n    steps:\n      - run: 'ls | head -1'\n        shell: bash\n").length, 1);
   const blockStep = "defaults:\n  run:\n    shell: bash\nsteps:\n  - name: wait\n    run: |\n      grep -q ready status.txt\n      ls | head -1\n    env:\n      A: \"don't | head -1\"\n";
   assert.deepEqual(findEarlyReaders(".github/workflows/x.yml", blockStep).map((finding) => finding.line), [8]);
+});
+
+const EARLY = "first() {\n  ls | head -1\n}\n";
+
+function repository(files) {
+  const folder = testFolder("pipefail-readers-");
+  for (const [path, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(folder, path)), { recursive: true });
+    writeFileSync(join(folder, path), text);
+  }
+  for (const args of [["init", "-q"], ["add", "."]]) assert.equal(spawnSync("git", ["-C", folder, ...args]).status, 0);
+  return folder;
+}
+
+const flagged = (files) => lintRepository(repository(files)).map(({ path, line }) => `${path}:${line}`);
+
+test("a library is judged when a pipefail script sources it, however the path is written", () => {
+  const library = "scripts/release/lib.sh";
+  for (const [path, body] of [
+    ["scripts/release/a.sh", 'source "$DIR/lib.sh"\n'],
+    ["scripts/release/a.sh", '. "$SCRIPT_DIR/lib.sh"\n'],
+    ["scripts/release/a.sh", 'source "$(dirname "$0")/lib.sh"\n'],
+    ["scripts/release/a.sh", "source ./lib.sh\n"],
+    ["scripts/release/a.sh", '. "$(cd "$(dirname "${BASH_SOURCE[0]//\\\\//}")/../.." && pwd -P)/scripts/release/lib.sh"\n'],
+    ["scripts/build/a", '. "$here/../release/lib.sh"\n'],
+    ["scripts/build/a", "source scripts/release/lib.sh\n"],
+    ["scripts/build/a", '. "$ROOT/scripts/release/lib.sh" --quiet\n'],
+    ["scripts/build/a", '[ -f "$x" ] && . "${root}/scripts/release/lib.sh" && first\n'],
+    ["scripts/build/a", 'MODE=fast source "$root/scripts/release/lib.sh"\n'],
+    ["scripts/build/a", "cd scripts/release\nsource lib.sh\n"],
+    ["scripts/build/a", "bash -c '. scripts/release/lib.sh'\n"],
+    ["scripts/build/a", 'bash -c "source $root/scripts/release/lib.sh"\n'],
+    ["scripts/build/a", "x=`. scripts/release/lib.sh; first`\n"],
+    ["scripts/build/a", 'library="$here/../release/lib.sh"\n. "$library"\n'],
+    ["scripts/build/a", 'stages="$root/scripts/release"\n. "$stages/lib.sh"\n'],
+    ["scripts/build/a", '. "$FROM_ANOTHER_FILE/lib.sh"\n'],
+  ])
+    assert.deepEqual(flagged({ [path]: strict + body, [library]: EARLY }), [`${library}:2`], body);
+  const workflow = "defaults:\n  run:\n    shell: bash\nsteps:\n  - run: |\n      . scripts/release/lib.sh\n";
+  assert.deepEqual(flagged({ ".github/workflows/x.yml": workflow, [library]: EARLY }), [`${library}:2`]);
+});
+
+test("a library is judged through other libraries, and libraries that source each other end the search", () => {
+  const start = `${strict}. "$here/a.sh"\n`;
+  assert.deepEqual(flagged({ "s/run.sh": start, "s/a.sh": '. "$here/b.sh"\n', "s/b.sh": EARLY }), ["s/b.sh:2"]);
+  assert.deepEqual(flagged({ "s/run.sh": start, "s/a.sh": `. "$here/b.sh"\n${EARLY}`, "s/b.sh": `. "$here/a.sh"\n${EARLY}` }), ["s/a.sh:3", "s/b.sh:3"]);
+  assert.deepEqual(flagged({ "s/run.sh": `${strict}one="$two"\ntwo="$one"\n. "$one/a.sh"\n`, "s/a.sh": EARLY }), ["s/a.sh:2"]);
+});
+
+test("a library no pipefail script sources is left alone", () => {
+  const plain = "#!/bin/bash\n";
+  assert.deepEqual(flagged({ "s/run.sh": `${plain}. "$here/a.sh"\n`, "s/a.sh": EARLY }), []);
+  assert.deepEqual(flagged({ "s/run.sh": `${plain}. "$here/a.sh"\n`, "s/a.sh": '. "$here/b.sh"\n', "s/b.sh": EARLY, "s/other.sh": strict }), []);
+  for (const body of ["# . s/a.sh\n", 'echo "the source run ended"\n', '. "$1"\n', '. "$dir/$name.sh"\n', "cat s/a.sh\n", ". /etc/os-release\n"])
+    assert.deepEqual(flagged({ "s/run.sh": strict + body, "s/a.sh": EARLY, "s/run": plain + EARLY }), [], body);
+});
+
+test("the caller can say that a file runs under pipefail", () => {
+  assert.deepEqual(findEarlyReaders("s/a.sh", EARLY), []);
+  assert.deepEqual(findEarlyReaders("s/a.sh", EARLY, { underPipefail: true }).map((finding) => finding.line), [2]);
+  assert.deepEqual(findEarlyReaders("s/a.sh", strict + EARLY, { underPipefail: false }), []);
+  const files = new Map([["s/run.sh", `${strict}. "$here/a.sh"\n`], ["s/a.sh", EARLY], ["s/b.sh", EARLY]]);
+  assert.deepEqual(sourcedFiles("s/run.sh", files.get("s/run.sh"), files), ["s/a.sh"]);
+  assert.deepEqual([...filesUnderPipefail(files)], ["s/run.sh", "s/a.sh"]);
+});
+
+test("run directly, the check reads the whole repository it is in", () => {
+  const check = "tools/checks/lint-pipefail-readers.mjs";
+  const command = (folder) => spawnSync(process.execPath, [join(folder, check)], { encoding: "utf8", cwd: dirname(folder) });
+  const folder = repository({ "scripts/run.sh": `${strict}. "$here/lib.sh"\n`, "scripts/lib.sh": EARLY, [check]: "" });
+  copyFileSync(join(root, check), join(folder, check));
+  const found = command(folder);
+  assert.equal(found.status, 1, found.stderr);
+  assert.equal(found.stdout, "scripts/lib.sh:2: head under pipefail: head -1\n");
+  writeFileSync(join(folder, "scripts/lib.sh"), "first() {\n  ls | awk 'NR == 1'\n}\n");
+  assert.equal(command(folder).status, 0);
+  const here = command(root);
+  assert.deepEqual([here.status, here.stdout, here.stderr], [0, "", ""]);
 });
 
 test("an early reader turns a match into a failure under pipefail, and reading everything does not", () => {

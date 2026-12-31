@@ -1,19 +1,19 @@
 #!/usr/bin/env node
 import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const USAGE = `Usage: node tools/checks/lint-pipefail-readers.mjs [--help]
 
 Finds pipelines whose last reader can exit before it has read all of its input (grep -q, -m or -l, head,
-sed …q, awk … exit, read) in shell scripts and workflow steps that run under pipefail. It reads the text as it
-is, so a pipeline that only appears in a string, a heredoc or an example is flagged too: reword it rather than
-teach the check to parse shell. When the reader exits
-first, the writer's next write fails with SIGPIPE (141), pipefail makes the whole pipeline fail, and a match
-reads as a miss (or set -e stops the script). It happens only when the writer is slow or writes in pieces, so
-it shows up as a flake under load. Read all input instead: \`grep PAT >/dev/null\`, \`awk 'NR == 1'\`,
-\`grep -q PAT <<<"$output"\`, or capture the output first.
+sed …q, awk … exit, read) in shell scripts and workflow steps that run under pipefail, and in the libraries
+they source, directly or through another library. It reads the text as it is, so a pipeline that only appears
+in a string, a heredoc or an example is flagged too: reword it rather than teach the check to parse shell.
+When the reader exits first, the writer's next write fails with SIGPIPE (141), pipefail makes the whole
+pipeline fail, and a match reads as a miss (or set -e stops the script). It happens only when the writer is
+slow or writes in pieces, so it shows up as a flake under load. Read all input instead: \`grep PAT >/dev/null\`,
+\`awk 'NR == 1'\`, \`grep -q PAT <<<"$output"\`, or capture the output first.
 
 It also finds a program run on the left of a bare \`&&\` under set -e with more script after it. set -e ignores a
 failure there, so \`lint-a && lint-b\` skips lint-b and carries on as if both had passed (#13072). Write two
@@ -120,8 +120,78 @@ export function workflowShell(text) {
   return kept.join("\n");
 }
 
-export function findEarlyReaders(path, text) {
-  if (!isShellSource(path, text) || !runsUnderPipefail(path, text)) return [];
+const SOURCE_COMMAND = /(?<=^|[\s;&|({"'`])(?:source|\.)[ \t]+(?=[\w"'$./~`])/gm;
+
+function expansionEnd(text, start) {
+  if (text[start] === "`") return text.indexOf("`", start + 1);
+  const open = text[start + 1];
+  const close = { "(": ")", "{": "}" }[open];
+  if (!close) return start + 1;
+  let depth = 0;
+  for (let index = start + 1; index < text.length; index += 1) {
+    if (text[index] === open) depth += 1;
+    else if (text[index] === close && --depth === 0) return index;
+  }
+  return -1;
+}
+
+function readWord(text, start) {
+  let quote = "";
+  let variable = "";
+  let tail = "";
+  for (let index = start; index < text.length && text[index] !== "\n"; index += 1) {
+    const char = text[index];
+    if (char === quote) quote = "";
+    else if (quote === "'") tail += char;
+    else if (!quote && /["']/.test(char)) {
+      if (/^(?:[\s;&|)]|$)/.test(text.slice(index + 1, index + 2))) break;
+      quote = char;
+    } else if (!quote && /[\s;&|()<>]/.test(char)) break;
+    else if (char === "\\") index += 1;
+    else if (char === "$" || char === "`") {
+      const end = expansionEnd(text, index);
+      if (end === -1) break;
+      const name = text.slice(index).match(/^\$(?:(\w+)|\{(\w+)\})/);
+      variable = name?.[1] ?? name?.[2] ?? "";
+      index = name ? index + name[0].length - 1 : end;
+      tail = "";
+    } else tail += char;
+  }
+  return { variable, tail };
+}
+
+function pathTails(shell, start, seen = []) {
+  const { variable, tail } = readWord(shell, start);
+  if (!variable || seen.includes(variable)) return [tail];
+  const values = [...shell.matchAll(new RegExp(`(?<=^|[\\s;&|(])${variable}=`, "gm"))];
+  if (!values.length) return [tail];
+  return values.flatMap((value) => pathTails(shell, value.index + value[0].length, [...seen, variable])).map((head) => head + tail);
+}
+
+export function sourcedFiles(path, text, files) {
+  const shell = (WORKFLOW.test(path) ? workflowShell(text) : text).replace(/^[ \t]*#.*$/gm, "");
+  const found = new Set();
+  for (const match of shell.matchAll(SOURCE_COMMAND)) {
+    for (const tail of pathTails(shell, match.index + match[0].length)) {
+      if (!tail.includes("/") && !SHELL_EXTENSIONS.test(tail)) continue;
+      const near = [posix.join(posix.dirname(path), tail), posix.join(".", tail).replace(/^\//, "")];
+      const known = near.filter((file) => file !== path && files.has(file));
+      const suffix = posix.join("/", tail);
+      const matches = known.length ? known : [...files.keys()].filter((file) => file !== path && `/${file}`.endsWith(suffix));
+      for (const file of matches) found.add(file);
+    }
+  }
+  return [...found];
+}
+
+export function filesUnderPipefail(files) {
+  const reached = new Set([...files].filter(([path, text]) => runsUnderPipefail(path, text)).map(([path]) => path));
+  for (const path of reached) for (const file of sourcedFiles(path, files.get(path), files)) reached.add(file);
+  return reached;
+}
+
+export function findEarlyReaders(path, text, { underPipefail = runsUnderPipefail(path, text) } = {}) {
+  if (!isShellSource(path, text) || !underPipefail) return [];
   const shell = WORKFLOW.test(path) ? workflowShell(text) : text;
   const findings = [];
   const pipe = /(?<![|>])\|&?(?!\|)/g;
@@ -216,16 +286,20 @@ export function scansPath(path) {
 }
 
 export function lintRepository(root) {
-  const findings = [];
+  const files = new Map();
   for (const path of trackedShellFiles(root)) {
     if (!scansPath(path)) continue;
-    let text;
     try {
-      text = readFileSync(join(root, path), "utf8");
+      const text = readFileSync(join(root, path), "utf8");
+      if (isShellSource(path, text)) files.set(path, text);
     } catch {
       continue;
     }
-    findings.push(...findEarlyReaders(path, text), ...findMaskedChecks(path, text), ...findSharedDownloads(path, text), ...findStdinModuleArguments(path, text));
+  }
+  const pipefail = filesUnderPipefail(files);
+  const findings = [];
+  for (const [path, text] of files) {
+    findings.push(...findEarlyReaders(path, text, { underPipefail: pipefail.has(path) }), ...findMaskedChecks(path, text), ...findSharedDownloads(path, text), ...findStdinModuleArguments(path, text));
   }
   return findings;
 }
@@ -239,7 +313,7 @@ function main() {
     console.log(USAGE);
     return;
   }
-  const root = join(fileURLToPath(new URL(".", import.meta.url)), "..");
+  const root = join(fileURLToPath(new URL(".", import.meta.url)), "../..");
   const findings = lintRepository(root);
   for (const finding of findings) console.log(describe(finding));
   if (findings.length) {

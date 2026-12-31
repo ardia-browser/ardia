@@ -1,6 +1,7 @@
 import { spawn } from "node:child_process";
 import { codeOf } from "../paths.ts";
 import { WindowsJob } from "../windows.ts";
+import { windowsLaunch } from "./program.ts";
 
 export type StartReport = { started: true } | { failed: string };
 
@@ -20,8 +21,10 @@ function start(command: readonly string[], report: (message: StartReport) => voi
       report({ failed: codeOf(error) ?? "EIO" });
       resolve(NOT_STARTED);
     };
+    const launch = windowsLaunch(command[0] as string, command.slice(1));
+    if (launch === null) return failed({ code: "ENOENT" });
     try {
-      const child = spawn(command[0] as string, command.slice(1), { stdio: "inherit", windowsHide: true, env: commandEnv() });
+      const child = spawn(launch.file, launch.args, { stdio: "inherit", windowsHide: true, windowsVerbatimArguments: launch.verbatim, env: commandEnv() });
       child.once("error", failed);
       child.once("exit", (code) => resolve(code ?? 1));
       if (child.pid === undefined) return;

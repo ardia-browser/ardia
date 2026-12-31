@@ -5,7 +5,7 @@ import { win32 } from "node:path";
 import { Duplex } from "node:stream";
 import { ptr } from "bun:ffi";
 import { closeFd, readFdUpTo } from "./browse/paths.ts";
-import { INVALID_HANDLE, openWindows, ownerOnlyPipe, processSid, wide, win32Api, windowsSid } from "./windows.ts";
+import { INVALID_HANDLE, openWindows, ownerOnlyPipe, processSid, wide, win32Api, windowsFold, windowsSid } from "./windows.ts";
 
 const PIPE_PREFIX = "\\\\.\\pipe\\";
 const SLOT_LIMIT = 8;
@@ -65,7 +65,7 @@ export function isWindowsPipe(path: string): boolean {
 }
 
 export function browsePipeName(root: string, name: string): string {
-  const key = createHash("sha256").update(canonicalWindowsRoot(root).toLowerCase()).digest("hex").slice(0, 16);
+  const key = createHash("sha256").update(windowsFold(canonicalWindowsRoot(root))).digest("hex").slice(0, 16);
   return PIPE_PREFIX + "ardia-browse-" + windowsSid() + "-" + key + "-" + name;
 }
 

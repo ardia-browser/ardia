@@ -4,6 +4,7 @@ import { existsSync, constants as fsConstants, lstatSync, readFileSync, realpath
 import { readPrivateJson, writePrivateJson } from "./paths.ts";
 import { constants } from "node:os";
 import { codeOf, errnoOf, join, uid, WINDOWS } from "../paths.ts";
+import { type Launch, windowsLaunch } from "../proc/program.ts";
 import { close, type Dir, O_CREAT, O_RDONLY, O_RDWR, openPrivate, openPrivateFile, PathError, readPrivate } from "../privatefs.ts";
 import { BrowseError, PythonCrash } from "./errors.ts";
 import { osCrash } from "../crash.ts";
@@ -189,8 +190,10 @@ export function launcherOf(rows: ReadonlyMap<number, ProcessRow>, start: number)
 }
 
 export function worktreeRoot(cwd: string): string {
-  const done = spawnSync(process.platform === "darwin" ? "/usr/bin/git" : "git", ["rev-parse", "--show-toplevel"], { cwd, encoding: "utf8", timeout: 10_000, windowsHide: true });
-  const found = done.error === undefined && done.status === 0 && typeof done.stdout === "string" ? done.stdout.trim() : "";
+  const args = ["rev-parse", "--show-toplevel"];
+  const git: Launch | null = WINDOWS ? windowsLaunch("git", args) : { file: process.platform === "darwin" ? "/usr/bin/git" : "git", args, verbatim: false };
+  const done = git === null ? null : spawnSync(git.file, git.args, { cwd, encoding: "utf8", timeout: 10_000, windowsHide: true, windowsVerbatimArguments: git.verbatim });
+  const found = done !== null && done.error === undefined && done.status === 0 && typeof done.stdout === "string" ? done.stdout.trim() : "";
   const base = found || cwd;
   try {
     return realpathSync(base);

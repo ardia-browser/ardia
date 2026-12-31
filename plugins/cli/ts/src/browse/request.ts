@@ -5,6 +5,7 @@ import { createHash } from "node:crypto";
 import { fstatSync } from "node:fs";
 import { dataRoot, installedDataDir } from "../control.ts";
 import { LINUX, realpath, WINDOWS } from "../paths.ts";
+import { windowsFold } from "../windows.ts";
 import { isWindowsInstall } from "../socket-folder.ts";
 import { EndpointError, type EnvEndpoint, envEndpoint } from "./endpoint.ts";
 import type { JsonObject, Value } from "../json.ts";
@@ -209,7 +210,7 @@ export function endpointKey(endpoint: Endpoint, root: string, environment: NodeJ
     return `port:${environment["ARDIA_PORT"]}`;
   }
   if (found === null) {
-    const key = WINDOWS ? realpath(root).toLowerCase() : root;
+    const key = WINDOWS ? windowsFold(realpath(root)) : root;
     return namesInstalledFolder(endpoint, root, environment) ? `token-named:${key}` : `token:${key}`;
   }
   return found.kind === "ws" ? wsKey(found.url) : `port:${found.port}`;

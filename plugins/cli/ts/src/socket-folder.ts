@@ -2,6 +2,7 @@ import { lstatSync } from "node:fs";
 import { win32, dirname, isAbsolute } from "node:path";
 import { envSet, home, join, LINUX, purePath, realpath, WINDOWS } from "./paths.ts";
 import { SOCKET_FILE } from "./protocol.ts";
+import { windowsFold } from "./windows.ts";
 
 export function webuiDataDir(): string {
   const configHome = envSet("ARDIA_CONFIG_HOME");
@@ -22,7 +23,7 @@ export function windowsDataDir(local = envSet("LOCALAPPDATA"), userHome = home()
 export const CONTROL_FILE = "ArdiaControl.json";
 
 export function isWindowsInstall(root: string): boolean {
-  const resolved = (path: string) => win32.resolve(WINDOWS ? realpath(path) : path).toLowerCase();
+  const resolved = (path: string) => windowsFold(win32.resolve(WINDOWS ? realpath(path) : path));
   return resolved(root) === resolved(windowsDataDir());
 }
 

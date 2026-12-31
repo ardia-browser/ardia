@@ -262,7 +262,9 @@ export class StreamConnection {
       if (rest.length === 0) return;
     }
     this.socket.write(rest, (error) => {
-      if (error !== undefined && error !== null) failed(error);
+      if (error === undefined || error === null) return;
+      if (this.greeting && hungUp(error)) this.unheard = true;
+      else failed(error);
     });
   }
 

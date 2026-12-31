@@ -17,6 +17,7 @@ import { active, add, count, type DisplayImage, flag } from "../metrics.ts";
 import { closeSync, constants as fsConstants, fstatSync, lstatSync, openSync, readdirSync, readSync, unlinkSync, writeSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import nodePath from "node:path";
+import { windowsFold } from "../../windows.ts";
 import { defaultPath } from "../media/paths.ts";
 import { describeRedirect, frontFor, newTab, pageTitle, PROFILE_NEEDS_NAME, showInPlace } from "../commands/core.ts";
 import { openingTab } from "../commands/opening.ts";
@@ -86,7 +87,7 @@ function numberOf(value: unknown): number | null {
 }
 
 function shotKey(file: string): string {
-  return process.platform === "win32" ? nodePath.resolve(file).toLowerCase() : file;
+  return process.platform === "win32" ? windowsFold(nodePath.resolve(file)) : file;
 }
 
 export function rememberShot(state: State, file: string, data: unknown): DisplayImage | null {

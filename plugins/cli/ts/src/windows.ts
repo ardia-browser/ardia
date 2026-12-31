@@ -80,6 +80,7 @@ const PROCESS_TERMINATE = 0x0001;
 const PROCESS_SET_QUOTA = 0x0100;
 const EXECUTE_ONLY_ONCE = 8;
 const ADMINISTRATORS = "S-1-5-32-544";
+const WRITE_ACCESS = 0x500d0156;
 const UNIX_EPOCH = 116444736000000000n;
 
 export function canonicalDestination(folder: string, real: (path: string) => string = fs.realpathSync.native): string {
@@ -97,7 +98,7 @@ export function canonicalDestination(folder: string, real: (path: string) => str
 
 export function withWindowsMutex(folder: string, write: () => void): void {
   const api = win32Api();
-  const key = createHash("sha256").update(canonicalDestination(folder).toLowerCase()).digest("hex");
+  const key = createHash("sha256").update(windowsFold(canonicalDestination(folder))).digest("hex");
   const mutex = api.CreateMutexW(null, false, ptr(wide("ArdiaSkill-" + key)));
   if (!mutex) throw winError("EACCES", errno.EACCES, folder);
   try {
@@ -270,6 +271,22 @@ export function lockWindows(fd: number, exclusive: boolean, wait: boolean): bool
   throw winError("EIO", errno.EIO, target);
 }
 
+let upcase: ((unit: number) => number) | undefined;
+
+export function windowsFold(path: string): string {
+  if (process.platform !== "win32") return path.toLowerCase();
+  let folded = "";
+  for (let at = 0; at < path.length; at += 1) {
+    const unit = path.charCodeAt(at);
+    if (unit < 0x80) folded += path.charAt(at).toUpperCase();
+    else {
+      upcase ??= dlopen("ntdll.dll", { RtlUpcaseUnicodeChar: { args: ["u16"], returns: "u16" } }).symbols.RtlUpcaseUnicodeChar;
+      folded += String.fromCharCode(upcase(unit));
+    }
+  }
+  return folded;
+}
+
 let selfSid: string | undefined;
 
 export function processSid(pid: number): string | undefined {
@@ -345,6 +362,19 @@ export function mkdirPrivateWindows(path: string): void {
 }
 
 export function privateWindows(fd: number, administratorsMayOwn = false): boolean {
+  return guardedWindows(fd, administratorsMayOwn, false);
+}
+
+export function writableOnlyByUserWindows(path: string, folder: boolean): boolean {
+  const fd = openWindows(path, fs.constants.O_RDONLY | (folder ? directoryFlag : 0));
+  try {
+    return guardedWindows(fd, true, true);
+  } finally {
+    closeWindows(fd);
+  }
+}
+
+function guardedWindows(fd: number, administratorsMayOwn: boolean, othersMayRead: boolean): boolean {
   const file = windowsPathAt(fd);
   const api = win32Api();
   const advapi = security ??= loadSecurity();
@@ -373,6 +403,7 @@ export function privateWindows(fd: number, administratorsMayOwn = false): boolea
       const inheritOnly = (header.getUint8(1) & 8) !== 0;
       if (type === 1 || inheritOnly) continue;
       if (type !== 0) return false;
+      if (othersMayRead && (header.getUint32(4, true) & WRITE_ACCESS) === 0) continue;
       const trustee = sidString(address + 8n);
       if (trustee !== user && trustee !== "S-1-5-18" && trustee !== ADMINISTRATORS) return false;
     }

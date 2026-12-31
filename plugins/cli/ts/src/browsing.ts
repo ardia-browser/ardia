@@ -1,6 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, writeSync, copyFileSync, constants as fsConstants, fstatSync, lstatSync, mkdtempSync, readdirSync, readSync, rmSync, writeFileSync } from "node:fs";
 import { closePath, followed, O_DIRECTORY, openAt, openPath } from "./libc.ts";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import { now } from "./clock.ts";
 import { basename, dirname } from "node:path";
@@ -12,6 +13,7 @@ import { isCompiledPath } from "./install.ts";
 import { HISTORY_ARGUMENT } from "./flush-argument.ts";
 import { baseName, codeOf, errnoOf, join, LINUX, strerror, WINDOWS } from "./paths.ts";
 import { O_NOFOLLOW, O_NONBLOCK, O_RDONLY } from "./privatefs.ts";
+import { mkdirPrivateWindows, privateWindows } from "./windows.ts";
 import { reprText, strOf } from "./util/repr.ts";
 import { truthy } from "./util/values.ts";
 
@@ -365,11 +367,20 @@ function clear(work: string): void {
   for (const name of SNAPSHOT_FILES) rmSync(join(work, name), { force: true });
 }
 
+function privateFolder(path: string): boolean {
+  const fd = openPath(path, O_RDONLY | O_DIRECTORY);
+  try {
+    return privateWindows(fd);
+  } finally {
+    closePath(fd);
+  }
+}
+
 function ownWorkDir(work: unknown): work is string {
   if (typeof work !== "string" || dirname(work) !== dirname(join(tmpdir(), SNAPSHOT_PREFIX)) || !basename(work).startsWith(SNAPSHOT_PREFIX)) return false;
   try {
     const info = lstatSync(work);
-    return info.isDirectory() && (WINDOWS || (info.uid === process.getuid?.() && (info.mode & 0o777) === 0o700));
+    return info.isDirectory() && (WINDOWS ? privateFolder(work) : info.uid === process.getuid?.() && (info.mode & 0o777) === 0o700);
   } catch {
     return false;
   }
@@ -468,6 +479,11 @@ function storable(value: unknown): Value {
 }
 
 function newWorkDir(): string {
+  if (WINDOWS) {
+    const folder = join(tmpdir(), SNAPSHOT_PREFIX + randomUUID());
+    mkdirPrivateWindows(folder);
+    return folder;
+  }
   const work = mkdtempSync(join(tmpdir(), SNAPSHOT_PREFIX));
   chmodSync(work, 0o700);
   return work;

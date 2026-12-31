@@ -1,4 +1,4 @@
-import { withWindowsMutex } from "./windows.ts";
+import { windowsFold, withWindowsMutex } from "./windows.ts";
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, closeSync, constants as fsConstants, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, dirname, isAbsolute, win32 } from "node:path";
@@ -421,7 +421,7 @@ function normalized(path: string): string {
 }
 
 function folderKey(folder: string): string {
-  return WINDOWS ? folder.toLowerCase() : folder;
+  return WINDOWS ? windowsFold(folder) : folder;
 }
 
 function saveRecord(folders: string[]): void {

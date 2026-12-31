@@ -18,9 +18,13 @@ export function expandUser(value: string): string {
   return home.replace(WINDOWS ? /[\\/]+$/u : /\/+$/u, "") + value.slice(cut);
 }
 
+function driveOf(cwd: string): string | undefined {
+  return /^(?:\\\\[?.]\\)?([a-z]:)/iu.exec(cwd)?.[1]?.toLowerCase();
+}
+
 function pathStart(filename: string, cwd: string): [string, string[]] {
   const { root } = path.parse(filename);
-  const sameDrive = WINDOWS && /^[a-z]:$/iu.test(root) && cwd.slice(0, 2).toLowerCase() === root.toLowerCase();
+  const sameDrive = WINDOWS && /^[a-z]:$/iu.test(root) && driveOf(cwd) === root.toLowerCase();
   const current = !root || sameDrive ? cwd : WINDOWS ? path.resolve(cwd, root) : root;
   return [current, filename.slice(root.length).split(SEPARATORS).reverse()];
 }

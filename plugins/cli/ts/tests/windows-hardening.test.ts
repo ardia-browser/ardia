@@ -3,13 +3,14 @@ import "./libc-loaded.ts";
 import { spawn, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { EventEmitter, once } from "node:events";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { Duplex } from "node:stream";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { helpFor } from "../src/argparse-env.ts";
 import { type ArdiaProcess, isCommand, windowsSeen } from "../src/browser-process.ts";
 import { browseDir, closeFd, openPrivateFile } from "../src/browse/paths.ts";
-import { type AppTabState, appCall, connectFailure, resetControlPool, SocketFull } from "../src/browse/state/apptabs.ts";
+import { type AppTabState, appCall, connectFailure, NotConnected, resetControlPool, SocketFull } from "../src/browse/state/apptabs.ts";
 import { openLink } from "../src/browse/state/controllink.ts";
 import { call } from "../src/control.ts";
 import { noRoom, SOCKET_FULL } from "../src/full-socket.ts";
@@ -20,12 +21,20 @@ import { HookRunner } from "../src/hooks/runner.ts";
 import type { JsonObject } from "../src/json.ts";
 import { listing, openFolder, runRequest, siteOfStem, siteStem } from "../src/notes-files.ts";
 import { commandStarted, HelperUntracked, type Reporter, run, RunCancelled, RunTimedOut, spawnGroup, SpawnFailed } from "../src/proc/group.ts";
-import { firstAccepting } from "../src/socket-folder.ts";
-import { connectStream } from "../src/stream.ts";
+import { controlFilePath, firstAccepting } from "../src/socket-folder.ts";
+import { connectStream, StreamConnection } from "../src/stream.ts";
+import { pyResolve } from "../src/browse/commands/ctx.ts";
+import { ControlMissing, fromControl } from "../src/browse/endpoint.ts";
+import { encodePng, Image } from "../src/browse/media/png.ts";
+import { endpointKey } from "../src/browse/request.ts";
+import { HISTORY_ARGUMENT } from "../src/flush-argument.ts";
+import { readDisplayImage } from "../src/mcp/server.ts";
+import type { DisplayRef } from "../src/mcp/tools.ts";
+import { windowsLaunch, windowsProgram } from "../src/proc/program.ts";
 import { decodeJson } from "../src/util/json-decode.ts";
 import { defaultCliHome } from "../src/usage.ts";
-import { canonicalDestination, INVALID_HANDLE, type NamedProcess, ownerOnlyPipe, privateWindows, win32Api, WindowsJob, withWindowsMutex } from "../src/windows.ts";
-import { controlPipePaths, PipeSocket, WindowsPipeServer } from "../src/windows-pipe.ts";
+import { canonicalDestination, INVALID_HANDLE, type NamedProcess, ownerOnlyPipe, privateWindows, win32Api, windowsFold, WindowsJob, withWindowsMutex } from "../src/windows.ts";
+import { browsePipeName, controlPipePaths, PipeSocket, WindowsPipeServer } from "../src/windows-pipe.ts";
 
 const windows = test.skipIf(process.platform !== "win32");
 const SOURCE = join(import.meta.dir, "..", "src");
@@ -418,6 +427,174 @@ describe("commands started on Windows", () => {
     await Bun.sleep(1000);
     expect(existsSync(file)).toBe(false);
   }, 20_000);
+});
+
+describe("review findings", () => {
+  const NAMED = "C:\\Tools\\git.exe";
+
+  test("a bare program name is looked up only in absolute PATH folders", () => {
+    const files = new Set([NAMED, "C:\\Node\\npm.cmd", ".\\git.exe", "git.exe", "bin\\git.exe", "\\git.exe", "C:git.exe"]);
+    const find = (name: string, search: string) => windowsProgram(name, search, (file) => files.has(file));
+    expect(find("git", ";.;bin;C:;\\;\"C:\\Tools\";C:\\Node")).toBe(NAMED);
+    expect(find("npm", "C:\\Tools;C:\\Node")).toBe("C:\\Node\\npm.cmd");
+    expect(find("git.exe", "C:\\Tools")).toBe(NAMED);
+    expect(find("git", ";.;bin;C:;\\")).toBeNull();
+    expect(find("C:\\Other\\tool.exe", "")).toBe("C:\\Other\\tool.exe");
+    for (const unix of ["/usr/bin/git", "/usr/bin/security"]) expect(windowsProgram(unix, "C:\\Tools", () => true)).toBeNull();
+  });
+
+  test("a batch file is started through cmd.exe with every argument quoted", () => {
+    const launch = (args: string[]) => windowsLaunch("npm", args, () => "C:\\Node js\\npm.cmd");
+    expect(launch(["view", "a b", "x&y", 'say "hi"', "%PATH%", "", "end\\"])).toMatchObject({
+      args: ["/e:ON", "/v:OFF", "/d", "/c", '""C:\\Node js\\npm.cmd" view "a b" "x&y" "say ""hi""" "%%cd:~,%PATH%%cd:~,%" "" "end\\\\""'],
+      verbatim: true,
+    });
+    for (const argument of ["a\nb", "a\0b"]) expect(launch([argument])).toBeNull();
+    expect(windowsLaunch("git", ["a b"], () => "C:\\git.exe")).toEqual({ file: "C:\\git.exe", args: ["a b"], verbatim: false });
+  });
+
+  windows("a batch file gets its arguments unchanged and runs nothing hidden in them", async () => {
+    const root = scratch("batch file");
+    const echo = join(root, "echo.js");
+    writeFileSync(echo, "console.log(JSON.stringify(process.argv.slice(2)))");
+    const batch = join(root, "echo args.cmd");
+    writeFileSync(batch, `@"${BUN}" "${echo}" %*\r\n`);
+    const planted = join(root, "planted");
+    const args = ["a b", "%USERNAME%", 'say "hi"', "", "x&y|z", "^caret", "!bang!", "end\\", "caf\u00e9", `" & echo planted> "${planted}" & "`, "(1)"];
+    const ran = await run([batch, ...args], { timeout: 20 });
+    expect(JSON.parse(ran.stdout.toString())).toEqual(args);
+    expect(existsSync(planted)).toBe(false);
+  }, 30_000);
+
+  windows("a git.exe or npm.cmd planted in the working folder never runs", async () => {
+    const root = scratch("planted");
+    copyFileSync(BUN, join(root, "git.exe"));
+    copyFileSync(BUN, join(root, "npm.exe"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { "rev-parse": "echo planted" } }));
+    expect(spawnSync(join(root, "git.exe"), ["rev-parse", "--show-toplevel"], { cwd: root, encoding: "utf8", windowsHide: true, timeout: 20_000 }).stdout).toContain("planted");
+    writeFileSync(join(root, "npm.cmd"), "@echo planted\r\n");
+    const program = `
+      const { worktreeRoot } = await import(${JSON.stringify(join(SOURCE, "browse", "session.ts"))});
+      const { run } = await import(${JSON.stringify(join(SOURCE, "proc", "group.ts"))});
+      const failed = await run(["npm", "--version"], { timeout: 20 }).then((ran) => ran.stdout.toString(), (error) => error.code);
+      console.log(JSON.stringify([worktreeRoot(process.cwd()), failed]));
+    `;
+    for (const search of ["", ".", ";"]) {
+      const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.toUpperCase() !== "PATH"));
+      const ran = spawnSync(BUN, ["-e", program], { cwd: root, encoding: "utf8", windowsHide: true, timeout: 30_000, env: { ...env, PATH: search } });
+      expect(ran.stderr).toBe("");
+      expect(JSON.parse(ran.stdout)).toEqual([root, "ENOENT"]);
+    }
+  }, 60_000);
+
+  test("hooks help names both places the log can be", () => {
+    for (const spec of ["ardia hooks", "ardia hooks run"]) {
+      const help = helpFor(spec, { linux: false, windows: true, columns: 200 });
+      expect(help).toContain("%ARDIA_CLI_HOME%\\Logs\\hooks.log");
+      expect(help).toContain("%LOCALAPPDATA%\\Ardia\\CLI\\Logs\\hooks.log");
+    }
+  });
+
+  windows("a drive-relative path keeps a namespaced working folder", () => {
+    expect(pyResolve("C:output.har", "\\\\?\\C:\\workspace\\project")).toBe("\\\\?\\C:\\workspace\\project\\output.har");
+    expect(pyResolve("c:output.har", "C:\\workspace\\project")).toBe("C:\\workspace\\project\\output.har");
+  });
+
+  windows("names NTFS keeps apart get their own daemon, and case variants share one", () => {
+    const root = scratch("fold");
+    const dotted = join(root, "\u0130");
+    const combined = join(root, "i\u0307");
+    mkdirSync(dotted);
+    mkdirSync(combined);
+    const endpoint = { ws: undefined, port: undefined, dataDir: undefined };
+    expect(endpointKey(endpoint, dotted, {})).not.toBe(endpointKey(endpoint, combined, {}));
+    expect(browsePipeName(dotted, "s")).not.toBe(browsePipeName(combined, "s"));
+    expect(windowsFold("C:\\\u00e9\u0436\u{1f600}a")).toBe("C:\\\u00c9\u0416\u{1f600}A");
+    expect(browsePipeName(join(root, "Missing"), "s")).toBe(browsePipeName(join(root, "MISSING"), "s"));
+  });
+
+  windows("the grant's retry reports what the pipes say last and never repeats a request already sent", async () => {
+    const root = scratch("grant");
+    const file = controlFilePath(root, false, true);
+    mkdirSync(join(root, "Chromium"));
+    writeFileSync(file, JSON.stringify({ pid: process.pid, browser: "/devtools/browser/test", port: 9222, generation: 1 }));
+    let asked = 0;
+    const turned = await fromControl(file, null, async () => {
+      asked += 1;
+      if (asked === 1) throw new SocketFull();
+      throw new NotConnected("access denied");
+    }, undefined, root).catch((error: unknown) => error);
+    expect(asked).toBe(2);
+    expect(turned).not.toBeInstanceOf(ControlMissing);
+    writeFileSync(join(root, "ardia.pipes"), `${"f".repeat(32)}\n`);
+    asked = 0;
+    const stale = await fromControl(file, null, async () => {
+      asked += 1;
+      if (asked === 1) throw new NotConnected("gone", true);
+      if (asked === 2) throw new SocketFull();
+      throw new NotConnected(asked === 3 ? "access denied" : "gone", asked !== 3);
+    }, undefined, root).catch((error: unknown) => error);
+    expect(asked).toBe(4);
+    expect(stale).not.toBeInstanceOf(ControlMissing);
+    asked = 0;
+    await expect(fromControl(file, null, async () => {
+      asked += 1;
+      throw new SocketFull(true);
+    }, undefined, root)).rejects.toThrow(SOCKET_FULL);
+    expect(asked).toBe(1);
+  });
+
+  function share(path: string, rights: string): void {
+    expect(spawnSync("icacls.exe", [path, "/grant", `*S-1-1-0:${rights}`], { windowsHide: true, timeout: 5000 }).status).toBe(0);
+  }
+
+  windows("history is copied only into a folder no one else can open", () => {
+    const root = scratch("history");
+    const work = join(root, "ardia-history-shared");
+    mkdirSync(work);
+    const env = { ...process.env, TMPDIR: root, TEMP: root, TMP: root };
+    const input = JSON.stringify({ folder: join(root, "Default"), work, cutoff: 0, budget_ms: 5000 });
+    const read = () => spawnSync(BUN, [join(SOURCE, "main.ts"), HISTORY_ARGUMENT], { input, env, windowsHide: true, timeout: 30_000 }).status;
+    expect(read()).toBe(0);
+    share(work, "(OI)(CI)R");
+    expect(read()).toBe(2);
+  }, 60_000);
+
+  windows("a screenshot others could have replaced isn't shown", async () => {
+    const root = scratch("shots");
+    const file = join(root, "shot.png");
+    writeFileSync(file, encodePng(new Image(4, 4, new Uint8Array(64).fill(200))));
+    const info = statSync(file, { bigint: true });
+    const shot = { path: file, dev: String(info.dev), ino: String(info.ino), size: Number(info.size) } as unknown as DisplayRef;
+    expect(await readDisplayImage(shot, [root])).toMatchObject({ width: 4 });
+    share(root, "R");
+    expect(await readDisplayImage(shot, [root])).toMatchObject({ width: 4 });
+    share(file, "W");
+    expect(await readDisplayImage(shot, [root])).toBeNull();
+    const folder = scratch("shots-folder");
+    const other = join(folder, "shot.png");
+    writeFileSync(other, encodePng(new Image(4, 4, new Uint8Array(64).fill(200))));
+    const held = statSync(other, { bigint: true });
+    share(folder, "W");
+    expect(await readDisplayImage({ ...shot, path: other, dev: String(held.dev), ino: String(held.ino), size: Number(held.size) }, [folder])).toBeNull();
+  }, 30_000);
+
+  class BrokenPipe extends Duplex {
+    override _read(): void {}
+    override _write(_chunk: Buffer, _encoding: BufferEncoding, done: (error?: Error | null) => void): void {
+      done(Object.assign(new Error("the pipe closed"), { code: "EPIPE" }));
+    }
+  }
+
+  test("a pipe that closes on hello counts as full, and one that closes later doesn't", async () => {
+    const greeting = new StreamConnection(new BrokenPipe() as unknown as PipeSocket);
+    await expect(greeting.call("hello")).rejects.toThrow(SOCKET_FULL);
+    const greeted = new StreamConnection(new BrokenPipe() as unknown as PipeSocket);
+    greeted.greeted();
+    const failed = await greeted.call("tabs").catch((error: unknown) => error as Error);
+    expect((failed as Error).message).not.toContain(SOCKET_FULL);
+    expect(failed).toMatchObject({ sent: true });
+  });
 });
 
 describe("the shutdown watchdog", () => {

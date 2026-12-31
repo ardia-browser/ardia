@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, readlinkSync } from "node:fs";
 import { win32 } from "node:path";
 import { purePath, uid, WINDOWS } from "./paths.ts";
-import { type NamedProcess, windowsProcessesNamed } from "./windows.ts";
+import { type NamedProcess, windowsFold, windowsProcessesNamed } from "./windows.ts";
 
 export type BrowserSeen = { running: false } | { running: true; uptime: number | null };
 
@@ -64,7 +64,7 @@ export function windowsProcesses(listing: string, self: number = process.pid): A
 const NAMES_DATA_DIR = /(?:^|\s)(?:--data-dir(?:=|\s+)|ARDIA_DATA_DIR=)/gu;
 
 export function comparableDir(text: string): string {
-  if (WINDOWS) return win32.normalize(text).replace(/\\+$/u, "").toLowerCase();
+  if (WINDOWS) return windowsFold(win32.normalize(text).replace(/\\+$/u, ""));
   return purePath(text.replaceAll("\\", "/"));
 }
 

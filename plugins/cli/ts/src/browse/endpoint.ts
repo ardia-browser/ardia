@@ -351,8 +351,10 @@ export async function fromControl(
   const missing = new Set<string>();
   const used: { socket: string | null; unsafe: UnsafeSocket | null } = { socket: null, unsafe: null };
   const pipes = isWindowsPipe(candidates[0]);
-  const ask = () =>
-    firstAccepting(
+  const ask = () => {
+    others.clear();
+    missing.clear();
+    return firstAccepting(
       candidates,
       async (candidate) => {
         try {
@@ -371,9 +373,10 @@ export async function fromControl(
       passedOver,
       socketFull,
     );
+  };
   let answer: unknown;
   try {
-    answer = await (pipes ? onceThereIsRoom(ask, socketFull) : ask());
+    answer = await (pipes ? onceThereIsRoom(ask, (error) => socketFull(error) && neverConnected(error)) : ask());
   } catch (thrown) {
     const error = neverConnected(thrown) && used.unsafe !== null ? used.unsafe : thrown;
     if (error instanceof Cancelled) throw error;

@@ -19,6 +19,7 @@ use state::windows::{
 use state::{Action, DownloadId, NewTab, TabId};
 use theme::{ProfileColor, layout, tokens};
 
+use super::corner_plate_overlays::Drawn;
 use super::support::{Browser, OpenWindow, SteppedClock, handle_of, profile_of};
 use crate::UiHost;
 use crate::host_data::HostTopics;
@@ -1966,6 +1967,53 @@ fn the_native_page_corner_nests_in_the_window_corner_at_every_page_frame(cx: &mu
                 "{case} card should follow the window curve"
             );
         });
+    }
+}
+
+#[gpui::test]
+fn windows_pages_keep_rounded_corners_in_a_framed_window(cx: &mut TestAppContext) {
+    let _windows = Drawn::on(Platform::Windows, None);
+    let b = H::open(cx);
+    let tab = b.active();
+    b.host.enable_viewless_page_slots();
+    let windows_11 = crate::WindowCorner::same(8.0);
+    let windows_10 = crate::WindowCorner::same(0.0);
+    let maximized = crate::WindowCorner {
+        current: 0.0,
+        windowed: 8.0,
+    };
+    for (window_corner, page_frame, radius) in [
+        (windows_11, 9u8, 7.0),
+        (windows_11, 0, 0.0),
+        (windows_11, 1, 8.0),
+        (windows_11, 4, 8.0),
+        (windows_11, 8, 8.0),
+        (windows_11, 12, 4.0),
+        (windows_10, 9, 7.0),
+        (windows_10, 0, 0.0),
+        (windows_10, 1, 8.0),
+        (windows_10, 12, 4.0),
+        (maximized, 9, 7.0),
+    ] {
+        b.host.set_window_corner(Some(window_corner));
+        b.set(cx, "pageFrame", page_frame);
+        b.redraw(cx);
+        let (frame, card) = b.read(cx, |v, _| {
+            let layout = v.chrome_layout().expect("laid out");
+            (layout.frame, layout.card_corners())
+        });
+        let mut scale = 0.0;
+        b.update(cx, |_, window, _| scale = window.scale_factor());
+        let sent = b.host.measured_slot(&tab).expect("a page slot").radii;
+        let case = format!("window {window_corner:?} frame {page_frame}");
+        assert_eq!(frame.radius, radius, "{case}");
+        assert_eq!(card.bottom_right, radius, "{case}");
+        let bottom = f64::from(radius * scale);
+        assert_eq!([sent[2], sent[3]], [bottom; 2], "{case}");
+        let floating_sidebar = (window_corner.windowed - f32::from(page_frame)).max(0.0);
+        if page_frame > 0 {
+            assert_eq!(frame.card_radius, floating_sidebar, "{case}");
+        }
     }
 }
 

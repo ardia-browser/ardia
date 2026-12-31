@@ -1162,7 +1162,7 @@ impl LittleArdiaWindowView {
         let window_corner =
             crate::window::layout::window_corner_in(self.host.window_corner(window));
         let window_radius = window_corner.windowed;
-        let radius = theme::layout::PageFrame::concentric(inset, window_radius).radius;
+        let radius = crate::window::layout::page_frame(inset, window_radius).radius;
         let now = motion_clock::now();
         let zoom = self.zoom.value(now);
         let swipe_x = self.swipe.offset(now);

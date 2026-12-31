@@ -6,7 +6,7 @@ mod traffic_lights;
 pub use traffic_lights::STRIP_LANDING_FADE;
 
 pub use address::{AddressChrome, ToolbarPlace};
-pub use corners::window_corner_in;
+pub use corners::{page_frame, window_corner_in};
 pub use docked_sidebar::FloatMorph;
 pub use page_corners::RoundEach;
 
@@ -381,7 +381,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
     let height = input.height.max(1.0);
     let window_radius = input.window_radius.max(0.0);
     let window_edge_radius = input.window_edge_radius.max(0.0);
-    let frame = PageFrame::concentric(input.inset, window_radius);
+    let frame = page_frame(input.inset, window_radius);
     let inset = frame.inset;
     let row = toolbar::row(input.compact);
     let sidebar_width = input.sidebar_width.max(0.0);

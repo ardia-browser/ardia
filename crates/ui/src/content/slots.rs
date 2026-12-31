@@ -1,7 +1,7 @@
 use super::split_view::{Divider, DividerKind, HANDLE_LENGTH, HANDLE_THICKNESS};
 use super::web_slot::page_hole_cover;
 use crate::chrome_slots::{self, SlotId};
-use crate::primitives::plugin_surface::rounded_clip_frame;
+use crate::primitives::plugin_surface::pane_clip_frame;
 use crate::scale::px;
 use crate::window::chrome::Chrome;
 use crate::window::page_overlays::{
@@ -138,5 +138,5 @@ pub(crate) fn pane(
     } else {
         return body;
     };
-    rounded_clip_frame(c.layout.corners_under_toolbar(rect), content)
+    pane_clip_frame(c.layout.corners_under_toolbar(rect), content)
 }

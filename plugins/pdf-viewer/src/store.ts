@@ -159,6 +159,7 @@ export class DocumentStore {
   sizes: Size[] = [];
   docId: string | null = null;
   viewport: Viewport = { width: 0, height: 0, scale: 2 };
+  shownHeight = 0;
   inset = TOP_INSET;
   scroll: Point = { x: 0, y: 0 };
   scrollBase = 0;
@@ -534,6 +535,7 @@ export class DocumentStore {
     const resized = width !== this.viewport.width || height !== this.viewport.height || scale !== this.viewport.scale;
     const first = this.viewport.width === 0 && width > 0;
     this.viewport = { width, height, scale };
+    this.shownHeight = height;
     this.scroll = { x: Math.max(0, event.scrollLeft), y: Math.max(0, event.scrollTop) + this.scrollBase - this.inset };
     if (this.status !== "ready") return;
     if (first) {
@@ -550,6 +552,13 @@ export class DocumentStore {
     this.keepWindow();
     this.updatePage();
     this.schedulePlan();
+    this.changed();
+  }
+
+  noteShownHeight(height: number): void {
+    const shown = Math.max(0, height);
+    if (shown === this.shownHeight) return;
+    this.shownHeight = shown;
     this.changed();
   }
 

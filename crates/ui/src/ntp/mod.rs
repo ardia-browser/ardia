@@ -512,7 +512,7 @@ pub fn new_tab_page(
             if in_viewport {
                 element
             } else {
-                crate::primitives::plugin_surface::rounded_clip_frame(
+                crate::primitives::plugin_surface::pane_clip_frame(
                     c.layout.corners_under_toolbar(pane),
                     element,
                 )

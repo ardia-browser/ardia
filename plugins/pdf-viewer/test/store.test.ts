@@ -231,6 +231,20 @@ test("Theme follows the window around normal paper without changing Read Mode", 
   assert.equal(fake.named("renderTiles").length, count);
 });
 
+test("the menu follows the window in both modes without moving the page behind Read Mode", async () => {
+  const { doc } = await opened();
+  view(doc);
+  assert.equal(doc.shownHeight, 700);
+  const before = { viewport: doc.viewport, scroll: doc.scroll, zoom: doc.zoom };
+  for (const height of [300, 300, 900]) {
+    doc.noteShownHeight(height);
+    assert.equal(doc.shownHeight, height);
+  }
+  assert.deepEqual({ viewport: doc.viewport, scroll: doc.scroll, zoom: doc.zoom }, before);
+  view(doc);
+  assert.equal(doc.shownHeight, 700, "Page Mode measures again");
+});
+
 test("the first viewport fits the page and plans previews before sharp tiles", async () => {
   const { fake, env, doc } = await opened();
   view(doc);

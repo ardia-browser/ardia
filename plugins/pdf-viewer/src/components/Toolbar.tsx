@@ -213,11 +213,11 @@ function Menu(props: Props) {
   const rows: RowSetting[] = ["auto", 1, 2, 4, 8];
   const rowLabel = (row: RowSetting) => (row === "auto" ? "Auto" : row === 1 ? "Single page" : row === 2 ? "Two pages" : `${row} per row`);
   const papers: PageColor[] = ["theme", "light", "sepia", "dark"];
-  const menuHeight = Math.max(100, doc.viewport.height - 72);
+  const menuHeight = Math.max(100, doc.shownHeight - 72);
   return (
     <div class="relative w-[248px] rounded-xl overflow-hidden border border-border shadow-lg">
       <LiquidGlass radius={12} />
-      <div class={`relative overflow-y-scroll max-h-[${px(menuHeight)}]`}>
+      <div key="menu-scroll" class={`relative overflow-y-scroll max-h-[${px(menuHeight)}]`}>
         <div class="flex flex-col p-1.5 gap-0.5">
           <MenuRow id="menu-open" icon="folder" label="Open PDF…" onClick={close(props.onOpen)} />
           <MenuRow id="menu-save-as" icon="square.and.arrow.down.on.square" label="Save a copy…" onClick={close(() => void doc.save(true))} />

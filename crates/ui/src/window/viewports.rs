@@ -24,6 +24,7 @@ struct Mounts {
     private: bool,
     bounds: HashMap<TabId, Measure>,
     measured: HashMap<TabId, Measure>,
+    reached: HashMap<TabId, Corners<bool>>,
     duplicates: u64,
     foreign: u64,
     capped: u64,
@@ -41,6 +42,12 @@ pub fn shown_part(bounds: Bounds<Pixels>, mask: Bounds<Pixels>) -> Bounds<Pixels
 
 pub const MAX_VIEWPORTS_PER_WINDOW: usize = 16;
 pub const MIN_AWAKE_EDGE: f32 = 1.0;
+const EVERY_CORNER: Corners<bool> = Corners {
+    top_left: true,
+    top_right: true,
+    bottom_right: true,
+    bottom_left: true,
+};
 
 thread_local! {
     static MOUNTS: RefCell<HashMap<gpui::WindowId, Mounts>> = RefCell::new(HashMap::new());
@@ -115,6 +122,9 @@ pub(crate) fn begin_frame(
         }
         mounts
             .measured
+            .retain(|tab, _| declared.iter().any(|(kept, _)| kept == tab));
+        mounts
+            .reached
             .retain(|tab, _| declared.iter().any(|(kept, _)| kept == tab));
         let unmounted = mounts
             .previous
@@ -219,6 +229,33 @@ fn record_bounds(
         mounts.bounds.insert(tab.clone(), measure);
         moved
     })
+}
+
+fn record_reach(window: gpui::WindowId, tab: &TabId, reached: Option<Corners<bool>>) -> bool {
+    MOUNTS.with_borrow_mut(|all| {
+        let Some(mounts) = all.get_mut(&window) else {
+            return false;
+        };
+        let before = mounts.reached.get(tab).copied();
+        match reached {
+            Some(reached) => mounts.reached.insert(tab.clone(), reached),
+            None => mounts.reached.remove(tab),
+        };
+        before.unwrap_or(EVERY_CORNER) != reached.unwrap_or(EVERY_CORNER)
+    })
+}
+
+fn at_reached_corners(window: gpui::WindowId, tab: &TabId, host: Corners<f32>) -> Corners<f32> {
+    let reached = MOUNTS
+        .with_borrow(|all| all.get(&window)?.reached.get(tab).copied())
+        .unwrap_or(EVERY_CORNER);
+    let keep = |radius: f32, reached: bool| if reached { radius } else { 0.0 };
+    Corners {
+        top_left: keep(host.top_left, reached.top_left),
+        top_right: keep(host.top_right, reached.top_right),
+        bottom_right: keep(host.bottom_right, reached.bottom_right),
+        bottom_left: keep(host.bottom_left, reached.bottom_left),
+    }
 }
 
 fn redeclare(window: gpui::WindowId, tab: &TabId, corners: Corners<f32>) {
@@ -386,8 +423,9 @@ impl TabViewport {
         self
     }
 
-    fn effective_corners(&self) -> Corners<f32> {
-        let host = crate::primitives::plugin_surface::current_host_corners();
+    fn effective_corners(&self, window: gpui::WindowId) -> Corners<f32> {
+        let host = crate::primitives::plugin_surface::current_host_corners()
+            .map(|host| at_reached_corners(window, &self.tab, host));
         crate::primitives::plugin_surface::merge_corners(
             self.explicit_corners.then_some(self.corners),
             host,
@@ -405,7 +443,7 @@ impl TabViewport {
 
     fn build(&mut self, window: &mut Window) -> AnyElement {
         let id = window.window_handle().window_id();
-        let corners = self.effective_corners();
+        let corners = self.effective_corners(id);
         let placement = place(id, &self.tab, corners);
         self.live = matches!(placement, Placement::Live { .. });
         if self.live {
@@ -510,15 +548,13 @@ impl Element for TabViewport {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        if self.live
-            && record_bounds(
-                window.window_handle().window_id(),
-                &self.tab,
-                bounds,
-                window.content_mask().bounds,
-            )
-        {
-            window.defer(cx, |window, _| window.refresh());
+        if self.live {
+            let id = window.window_handle().window_id();
+            let moved = record_bounds(id, &self.tab, bounds, window.content_mask().bounds);
+            let reached = crate::primitives::plugin_surface::reached_pane_corners(bounds);
+            if record_reach(id, &self.tab, reached) || moved {
+                window.defer(cx, |window, _| window.refresh());
+            }
         }
         if let Some(child) = self.child.as_mut() {
             child.prepaint(window, cx);

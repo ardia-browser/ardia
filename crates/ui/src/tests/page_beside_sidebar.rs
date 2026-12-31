@@ -5,7 +5,7 @@ use state::settings::SettingsPatch;
 use state::{Action, TabId};
 use theme::RgbaColor;
 
-use super::support::{Browser, SteppedClock, handle_of, settle};
+use super::support::{Browser, FRAME, SteppedClock, handle_of, settle};
 use crate::host::UiHost;
 
 fn frameless(cx: &mut TestAppContext) -> Browser {
@@ -412,5 +412,75 @@ fn plugin_roots_clip_full_bleed_fills_to_the_exposed_page_corners(cx: &mut TestA
             });
         }
         cx.update(|cx| assert!(handle.dispose(cx)));
+    }
+}
+
+#[gpui::test]
+fn a_viewport_takes_the_pane_corners_only_where_it_reaches_them(cx: &mut TestAppContext) {
+    use crate::chrome_slots::{self, Composition, Contribution, SlotId};
+    use crate::window::viewports::tab_viewport;
+    use gpui::{div, prelude::*, px};
+
+    let _clock = SteppedClock::start();
+    let browser = frameless(cx);
+    browser.patch(
+        cx,
+        SettingsPatch::new()
+            .set("roundedCorners", true)
+            .set("sidebarSide", "left")
+            .set("addressBar", "sidebar"),
+    );
+    let docked = browser.new_tab(cx, "https://docked.example/");
+    let host = browser.new_tab(cx, "https://host.example/");
+    mount(&browser, cx, &[&docked, &host]);
+    settle(&browser, cx);
+    for (name, insets, radius, expected) in [
+        ("edge to edge", [0., 0.], None, [26., 0., 0., 26.]),
+        ("inset", [40., 40.], Some(0.), [0., 0., 0., 0.]),
+        (
+            "inset with its own corners",
+            [40., 40.],
+            Some(8.),
+            [8., 8., 8., 8.],
+        ),
+        ("below a header", [40., 0.], Some(0.), [0., 0., 0., 26.]),
+    ] {
+        let shown = docked.clone();
+        let handle = cx.update(|cx| {
+            chrome_slots::register(
+                Contribution::new(
+                    "reader",
+                    SlotId::ContentRoot,
+                    Composition::Replace,
+                    move |_, _| {
+                        let page = tab_viewport(shown.clone());
+                        let page = match radius {
+                            Some(radius) => page.radius(radius),
+                            None => page,
+                        };
+                        div()
+                            .size_full()
+                            .pt(px(insets[0]))
+                            .pb(px(insets[1]))
+                            .px(px(insets[1]))
+                            .child(page)
+                            .into_any_element()
+                    },
+                )
+                .for_key(host.to_string()),
+                cx,
+            )
+        });
+        browser.redraw(cx);
+        for _ in 0..8 {
+            crate::tests::ambient_frames::step(&browser, cx, FRAME);
+        }
+        let report = browser.update(cx, |_, window, _| {
+            crate::window::viewports::report(window.window_handle().window_id())
+        });
+        assert_eq!(report.live, std::slice::from_ref(&docked), "{name}");
+        assert_eq!(page(&browser, cx, &docked), expected, "{name}");
+        cx.update(|cx| assert!(handle.dispose(cx)));
+        settle(&browser, cx);
     }
 }

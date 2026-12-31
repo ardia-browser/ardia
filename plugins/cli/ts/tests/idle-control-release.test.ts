@@ -40,6 +40,7 @@ async function fakeApp(socketFile: string) {
   const control = net.createServer((socket) => {
     socket.on("error", () => {});
     if (open.size >= SLOTS_IN_RELEASED_APPS) {
+      socket.resume();
       socket.end(`${JSON.stringify({ id: null, error: { code: "policy_refused", message: SOCKET_FULL } })}\n`);
       return;
     }
@@ -128,7 +129,7 @@ test("record after an idle disconnect reconnects before it looks for the page", 
   await connectedSession(async ({ daemon, app, idle }) => {
     await idle();
     const record = recordInteractions(new Ctx(daemon.state, {}, process.cwd(), {}, null, "record"), ["--idle", "100ms", "--timeout", "300ms"]);
-    await expect(record).rejects.toMatchObject({ code: "nothing_recorded" });
+    expect(await record.catch((error: unknown) => error)).toMatchObject({ code: "nothing_recorded" });
     expect(app.granted()).toBe(2);
   });
 });

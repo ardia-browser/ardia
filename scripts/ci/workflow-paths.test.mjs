@@ -66,8 +66,26 @@ test("Windows engine checks run the shared launch and tab activation tests even 
   for (const name of ["test_launch_switches", "test_extension_tab_activation"]) assert.ok(modules.includes(name), name);
 });
 
+test("Land and the shepherd use the same documented UI approvers on the default branch", () => {
+  const file = ".github/UI_APPROVERS.td";
+  const logins = readFileSync(path(file), "utf8").trim().split(/\s+/);
+  assert.deepEqual(logins, ["mantrakp04", "shivamhwp", "araeyn"]);
+  for (const doc of ["AGENTS.md", ".agents/guides/landing.md", ".agents/guides/git-and-prs.md"]) {
+    const text = readFileSync(path(doc), "utf8");
+    assert.ok(text.includes(file), doc);
+    for (const login of logins) assert.ok(text.includes("@" + login), doc);
+  }
+  const land = workflows["pr-gate"].jobs;
+  const shepherd = workflows.maintenance.jobs.shepherd;
+  for (const job of [land.evaluate, land.sweep, land.labels, shepherd]) {
+    const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
+    assert.equal(checkout.ref, "${{ github.event.repository.default_branch }}");
+    assert.ok(checkout["sparse-checkout"].split("\n").some((line) => line === ".github" || line === "/" + file));
+  }
+});
+
 test("shared checks have the history needed to verify Windows engine pins", () => {
-  for (const job of [ci.jobs.checks, ci.jobs["root-tests"], release.jobs["generalized-tests"]]) {
+  for (const job of [ci.jobs.checks, ci.jobs["root-tests"]]) {
     const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
     assert.equal(checkout["fetch-depth"], 0);
     assert.equal(checkout.filter, undefined, "the filtered root suite checkout could stall (#19220)");
@@ -81,7 +99,7 @@ test("CI splits the root and Linux Rust tests over runners without leaving any o
   const step = (job, text) => job.steps.find(({ run }) => run?.includes(text));
   const inputs = checks.steps.find(({ uses }) => uses === "./.github/actions/checks").with;
   assert.deepEqual([inputs.root, inputs.rust], ["false", "false"]);
-  assert.deepEqual([action.inputs.root.default, action.inputs.rust.default], ["true", "true"], "a release still runs both");
+  assert.deepEqual([action.inputs.root.default, action.inputs.rust.default], ["true", "true"]);
   assert.equal(action.runs.steps.find(({ run }) => run === "pnpm run test:root").if, "inputs.root == 'true'");
 
   assert.equal(root.if, "needs.gate.outputs.run == 'true'");
@@ -176,6 +194,43 @@ test("mobile and Arch jobs reference checked-in release inputs", () => {
   assert.ok(existsSync(path(key)) && arch.run.includes('$PWD/' + key + ':/' + key + ':ro'));
 });
 
+test("main keeps one running push and the newest pending push while PRs cancel by ref", () => {
+  const evaluate = (value, github) => typeof value === "boolean" ? value :
+    new Function("github", "return " + (value.match(/\$\{\{(.+)\}\}/)?.[1] ?? value))(github);
+  const queue = (github) => [evaluate(ci.concurrency.group, github), evaluate(ci.concurrency["cancel-in-progress"], github)];
+  assert.equal(ci.concurrency.queue, undefined);
+  const main = "refs/heads/main";
+  for (const run_id of [1, 2, 3]) {
+    assert.deepEqual(queue({ event_name: "push", ref: main, event: {}, run_id }), [main, false]);
+    for (const draft of [false, true]) {
+      for (const action of ci.on.pull_request.types) {
+        for (const name of action === "labeled" ? ["full-ci", "land", "hold"] : [""]) {
+          const ref = "refs/pull/9/merge";
+          const event = { action, label: { name }, pull_request: { draft } };
+          const github = { event_name: "pull_request", ref, event, run_id };
+          assert.deepEqual(queue(github), [evaluate(ci.jobs.gate.if, github) ? ref : run_id, true], action + " " + name);
+        }
+      }
+    }
+  }
+});
+
+test("only pushes give the planner a token and all push selectors share its base", () => {
+  const { gate, checks, macos } = ci.jobs;
+  const step = (id) => gate.steps.find((step) => step.id === id);
+  assert.equal(gate.permissions.actions, "read");
+  assert.equal(ci.permissions.actions, undefined);
+  assert.equal(step("plan").env.GH_TOKEN, "${{ github.event_name == 'push' && github.token || '' }}");
+  assert.equal(gate.outputs.base_sha, "${{ steps.plan.outputs.base_sha }}");
+  for (const id of ["mac-keyboard", "mac-scripts"]) assert.equal(step(id).env.BASE_SHA, gate.outputs.base_sha);
+  assert.equal(checks.steps.find((step) => step.uses === "./.github/actions/checks").env.BASE_SHA, "${{ needs.gate.outputs.base_sha }}");
+  const pins = readFileSync(path("engine/windows/prebuilt_test.py"), "utf8");
+  assert.match(pins, /rollback_problem\(build.REPO, .*pushed_from\(\)/);
+  assert.equal(macos.with.base_sha, "${{ needs.gate.outputs.base_sha }}");
+  const { steps } = workflows["_os-macos"].jobs.scripts;
+  assert.equal(steps.find((step) => step.run?.includes("--run-mac")).env.BASE_SHA, "${{ inputs.base_sha }}");
+});
+
 test("one path classifier controls all CI lanes", () => {
   assert.deepEqual(Object.keys(ci.on), ["pull_request", "push"]);
   assert.deepEqual(ci.on.push.branches, ["main"]);
@@ -214,7 +269,7 @@ for (const os of platforms) {
     assert.match(jobs.sign.if, /inputs.mode == 'release' && github.event_name == 'workflow_dispatch' && github.ref == 'refs\/heads\/main'/);
     assert.deepEqual(jobs.test.needs, ["build", "sign"]);
     if (os === "macos") {
-      assert.ok(jobs.test.if.includes("(inputs.mode == 'release' && needs.sign.result == 'success') || (inputs.mode == 'ci' && (inputs.mac_keyboard || inputs.mac_scripts))"));
+      assert.ok(jobs.test.if.includes("(inputs.mode == 'release' && needs.sign.result == 'success') || (inputs.mode == 'ci' && inputs.mac_keyboard)"));
     } else {
       assert.ok(jobs.test.if.includes("inputs.mode == 'ci' || needs.sign.result == 'success'"));
     }
@@ -229,7 +284,7 @@ test("release gates only permit an explicit performance skip after all platform 
   assert.equal(inputs.dry_run.default, true);
   assert.equal(inputs.skip_perf.default, false);
   const { publish, "perf-gate": perf } = release.jobs;
-  assert.deepEqual(perf.needs, platforms);
+  assert.deepEqual(perf.needs, ["generalized-tests", "macos"]);
   assert.deepEqual(publish.needs, ["generalized-tests", ...platforms, "perf-gate"]);
   assert.equal(inputs.from_run.default, "");
   assert.ok(publish.if.includes("needs.generalized-tests.result == 'success'"));
@@ -237,7 +292,7 @@ test("release gates only permit an explicit performance skip after all platform 
   for (const os of platforms) assert.ok(publish.if.includes("needs." + os + ".result == 'success'"));
   assert.match(publish.if, /needs.perf-gate.result == 'success' \|\| \(inputs.skip_perf && needs.perf-gate.result == 'skipped'\)/);
   for (const step of publish.steps.filter((step) => step.run?.includes("git push origin"))) assert.match(step.if, /!inputs.dry_run/);
-  const assets = publish.steps.filter((step) => step.uses?.startsWith("actions/download-artifact@")).map((step) => step.with.name);
+  const assets = [...publish.steps.find((step) => step.name === "Download the platform artifacts").run.matchAll(/^start ([\w-]+) /gm)].map((match) => match[1]);
   assert.deepEqual(assets.sort(), ["linux-arm64", "linux-x64", "macos-arm64", "macos-x64", "windows"]);
 });
 
@@ -352,7 +407,7 @@ test("desktop CI lints first-party crates without vendored GPUI, Linux runs the 
   for (const [name, steps] of [
     ["linux", readYaml("../actions/checks/action.yml").runs.steps],
     ["linux CI", ci.jobs["rust-lint"].steps],
-    ["macos", workflows["_os-macos"].jobs.build.steps],
+    ["macos", ["clippy", "build"].flatMap((id) => workflows["_os-macos"].jobs[id].steps)],
     ["windows", ["clippy", "check"].flatMap((id) => workflows["_os-windows"].jobs[id].steps)],
   ]) {
     const commands = steps.flatMap((step) => step.run?.split("\n") ?? []);

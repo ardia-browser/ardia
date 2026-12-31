@@ -37,11 +37,15 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   compile Rust, so two PRs whose code clashes still need CI.
 - `ci.yml` starts on every pull request and every push to `main`, with no paths filter. Its `gate` job checks the author's vouch
   on `ubuntu-24.04` before any paid job starts, then `scripts/ci/plan.mjs` picks the lanes from the changed files: a push
-  compares with the previous tip, a pull request with its merge base. `checks` and `root-tests` run every time, whatever changed.
+  compares with the last green push, a pull request with its merge base. `checks` and `root-tests` run every time, whatever changed.
   A draft skips the `macos`, `linux`, `windows` and `mobile` lanes.
 - **Labels and `ci.yml`**: `full-ci` starts a new run with every lane. `land` starts one only on a draft, which then runs the
   lanes a ready pull request gets (#20092). On a ready pull request it starts nothing and leaves the current run alone;
-  `pr-gate.yml` evaluates the Land gate. A newer run of a pull request cancels its predecessor. Runs on `main` never cancel each other.
+  `pr-gate.yml` evaluates the Land gate. A newer run of a pull request cancels its predecessor.
+- **Pushes to `main` queue**: `ci.yml` lets the running push finish and keeps only the newest waiting one, so a replaced push shows as
+  cancelled. The gate compares HEAD with the last successful `ci.yml` push on `main`, so the next run covers the changes of failed and
+  replaced pushes. The Mac selectors and the Windows pin check use that same base (`base_sha`). If the gate can't find a green ancestor
+  to compare with, everything runs. A release still needs a successful run on its exact commit.
 - **`checks`** runs `.github/actions/checks` on `blacksmith-8vcpu-ubuntu-2404` (#20093). `boundaries.test.mjs`, the CI contracts, the
   Rust install and the update verifier tests run first, one by one, because they read or change files the other checks
   share. The rest run as parallel lanes, at most one per processor, and the Windows engine checks join them when the
@@ -80,7 +84,7 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   pin checks need it, and an engine key test and a `warm-main` test skip without it. Keep these checkouts unfiltered. The
   previous root suite's `blob:limit=300k` fetch could stall (#19220).
 - **Linux Rust tests in `ci.yml`** (#20067): `rust-build` compiles every crate `cargo metadata` lists and runs the doctests,
-  `rust-tests` runs the packed tests and harnesses on eight shards, and `rust-verify` fails unless each listed test passed
+  `rust-tests` runs the packed tests and harnesses on 12 shards (#20153), and `rust-verify` fails unless each listed test passed
   on exactly one. Don't take the crates from `plan.py`: its Linux list leaves out `mobile`, `mobile-store` and
   `uniffi-bindgen`. `rust-lint` runs formatting, Clippy and `core-smoke.sh` beside `rust-build` on pull requests and on pushes to
   `main`, so the shards never wait for lint (#20092). All four jobs run only when the planner's `rust` output is true, drafts
@@ -94,18 +98,29 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `blacksmith-8vcpu-ubuntu-2404` beside `build`, with one worker per core (#20078). It first fails if a tool is missing that a fixture would otherwise skip
   without, so add a new `skipUnless` tool to that list. `test` waits for `build` and runs the packaging script tests, plus the
   launch smoke test on x64. A release skips `fixtures`.
-- **Windows lane** (`_os-windows.yml`): `check` runs the x64 Clippy, the native tests, the Authenticode and update verifier tests and the
-  engine input test beside `build (x64)`, both on `blacksmith-16vcpu-windows-2025` (#20091). It exists only in CI. `test` waits for `build` alone and smoke tests the app.
+- **macOS lane** (`_os-macos.yml`): in CI, `build (arm64)` runs the native tests and `clippy` runs beside it, both on
+  `blacksmith-12vcpu-macos-27` (#20183). `clippy` runs `engine/tests/invisible-window-pin.test.mjs`, Clippy and
+  `cargo test -p gpui_platform --no-run`. When the change needs them, `scripts` runs the Mac-only root tests beside both, and
+  `test` waits for `build` and runs the keyboard tests on `macos-26`. `scripts/ci/macos-workflow-split.test.mjs` fails when a
+  `clippy` command moves to another job or `scripts` waits for one.
+- **Windows lane** (`_os-windows.yml`): `clippy` (#20147) lints for x64 and `check` (#20091) runs the native tests, the Authenticode and
+  update verifier tests and the engine input test, both beside `build (x64)` on `blacksmith-16vcpu-windows-2025` and only in CI. `test` waits for `build` alone and smoke tests the app.
   On a pull request from a fork it skips the smoke test and still passes, so its green check doesn't show that the app starts.
   `scripts/ci/windows-workflow-overlap.test.mjs` fails when a check moves back into `build`.
+- **Phone lane** (`_mobile.yml`): `ios` and `ios-ui` run side by side on `blacksmith-12vcpu-macos-27` (#20184). `ios` runs the
+  `ArdiaMobileCore` and `ArdiaRuntime` tests on a simulator and builds the app. `ios-ui` runs `apps/ios/scripts/*.test.mjs` and
+  `swift test` for `ArdiaUI`, which need neither Rust nor the core. `android` runs on `blacksmith-16vcpu-ubuntu-2404`.
 - **A rule `main` already fails**: when a rule in `scripts/ci/main-already-fails.json` fails on a pull request, `--run` runs
   it on the `main` it is merged into, too. The same findings there, in files the pull request doesn't touch, don't fail it
   (#18436). `main` stays strict, so fix it at once. List only a rule whose last assertion compares its whole list of
   findings: a rule that stops at its first one would hide a second.
-- **Mac-only root tests**: `_os-macos.yml` `test` runs them on a GitHub Mac when a pull request changes the test, its script, a
-  file the test names or a folder it names at least three levels deep. The `gate` job decides with `--plan-mac`. `select-root-tests.mjs` finds the tests by their
-  `process.platform` comparison with `"darwin"`, so there is no list to update. Files it reads any other way run only
-  before a release.
+- **Mac-only root tests**: `_os-macos.yml` `scripts` runs them on two `blacksmith-6vcpu-macos-26` shards, without waiting for
+  `build` (#20212). It starts when the macOS lane runs and the change touches a test, its script, a file the test names or
+  something in a folder it names at least three levels deep (four under `scripts/dev/` and `scripts/build/`). The `gate` job
+  decides with `--plan-mac`. `full-ci` and a change to `_os-macos.yml` run all of them. `select-root-tests.mjs` finds the tests
+  by their `process.platform` comparison with `"darwin"`, so there is no list of them to update. `--run-mac` splits the slow
+  files in `MAC_PARTS` and balances the shards by `MAC_SECONDS`, which holds times measured on a Mac: refresh it from Mac
+  runs, not from the Linux shards.
 - **Skipped root tests**: the root test job prints a `SKIP` line for every test that skips, and fails on one whose
   reason isn't about needing a Mac or listed in `scripts/ci/select-root-tests.mjs`. Always give a skip a reason. Get Chromium from
   `scripts/lib/test-chromium.mjs` and a built uBlock Origin from `patchedUblock` in `scripts/lib/ublock-pinned.mjs`.
@@ -146,10 +161,14 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   In a release, `_os-macos.yml` `sign` signs both Mac builds on `macos-26`. `test (arm64)` checks the signed ZIP there, and
   `test (x64)` stays on `blacksmith-6vcpu-macos-27` for Rosetta 2 (#10622). `engine.yml` `pr-mac` and `main-mac` run on
   `blacksmith-12vcpu-macos-27` (`main-mac` overlaps `publish.sh`, using `AC_LOCK_ROOT=$dest/.locks`, with `mac_tree.sh pack`).
-  Linux builds use 16 vCPUs for both CPUs, in CI and in releases. A release packages, signs and tests each CPU's deb, RPM, Flatpak
-  and AppImage on GitHub's runners.
+  Linux builds use 16 vCPUs for both CPUs, in CI and in releases. A release packages each CPU's deb, RPM, Flatpak, AppImage and
+  archive unsigned on `blacksmith-8vcpu-ubuntu-2404` or `blacksmith-8vcpu-ubuntu-2404-arm` (#20197), then signs and tests them on
+  GitHub's runners.
   To run `python3 -m unittest discover -s scripts/build/linux -p 'test_*.py'` on macOS, put Bash 5 and Python 3.12+
   on PATH for the container fixture's associative arrays and the tar extraction filter.
+- **`perf-gate` in `release.yml`** needs only the `macos` lane, so it can run while `linux` and `windows` are still going
+  (#20206). `publish` still needs all three platforms and `perf-gate`, unless `skip_perf` skips the gate. Promoting a dry run with
+  `from_run` runs none of the four again. `scripts/ci/release-perf-gate.test.mjs` checks what each job waits for.
 - `deploy.yml` starts on `main` only for paths one of its services deploys from. Its `docs` and `dashboard` jobs and the site's
   `build` run on `blacksmith-4vcpu-ubuntu-2404`.
 - `scripts/ci/desktop.sh keyboard-build` collects `question_keeps_keyboard` and `appkit_main_thread` on the Blacksmith Mac
@@ -384,11 +403,13 @@ toolchain, `scripts/check.sh --touched fmt lint clippy test` runs them for your 
 | Old name | Job in `ci.yml` | Runner |
 | --- | --- | --- |
 | `GPUI Linux (x64) build` | `rust-build` | `blacksmith-16vcpu-ubuntu-2404` |
-| `GPUI Linux (x64)` shards | `rust-tests`, always eight shards | `blacksmith-4vcpu-ubuntu-2404` |
+| `GPUI Linux (x64)` shards | `rust-tests`, always 12 shards | `blacksmith-4vcpu-ubuntu-2404` |
 | `GPUI Linux shards` | `rust-verify` | `ubuntu-24.04` |
 | `GPUI lint (Linux)` | `rust-lint` | `blacksmith-16vcpu-ubuntu-2404` |
-| `GPUI Windows (x64)` and `GPUI lint (Windows)` | `windows / check` | `blacksmith-16vcpu-windows-2025` |
-| `GPUI macOS (native)` and `GPUI lint (macOS)` | `macos / build (arm64)` | `blacksmith-12vcpu-macos-27` |
+| `GPUI Windows (x64)` | `windows / check` | `blacksmith-16vcpu-windows-2025` |
+| `GPUI lint (Windows)` | `windows / clippy` | `blacksmith-16vcpu-windows-2025` |
+| `GPUI macOS (native)` | `macos / build (arm64)` | `blacksmith-12vcpu-macos-27` |
+| `GPUI lint (macOS)` | `macos / clippy` | `blacksmith-12vcpu-macos-27` |
 
 The Rust jobs cover the whole workspace, not only the changed crates; Clippy leaves out the vendored `gpui*` crates. `scripts/ci/plan.mjs` decides which lanes start.
 
@@ -406,14 +427,14 @@ A draft skips all three lanes unless it has `land` or `full-ci`.
 
 **Files another system compiles only for its tests.** A module or item behind `#[cfg(any(windows, test))]`, or reached through a
 `#[path]` from one, also builds on the Mac, but only in the test build, where a function can lose its last caller while Linux
-still uses it (#17221). `rust-lint`, `windows / check` and `macos / build (arm64)` each run Clippy on the whole workspace with
+still uses it (#17221). `rust-lint`, `windows / clippy` and `macos / clippy` each run Clippy on the whole workspace with
 `--all-targets`, so every system lints the files it compiles, test builds included. CI no longer uses `plan.py` to narrow lint to
 the changed crates: only `windows / check` calls it, with `--full`. Name a folder `windows`, `linux` or `macos` only
 when no other system builds it: `plan.test.py` fails otherwise. `BROWSER_WINDOW_SOURCES` exempts only paths named after
 Windows. For a shared path named after Linux or macOS, change its rule in `platform_path` as well.
 
 **Tests that depend on the Mac's file system.** A Mac ignores upper and lower case in file names and reaches its temporary
-folder through a link, so a test can pass on Linux and fail there. The `macos` lane runs the native Mac tests after Clippy. In the crates of
+folder through a link, so a test can pass on Linux and fail there. The `macos` lane runs the native Mac tests in `build` and Clippy in `clippy`, side by side. In the crates of
 `MACOS_FILESYSTEM_CRATES` (`scripts/ci/plan.py`: `app`, `fs`, `import-readers`, `profile`,
 `sync`, `ui`) that includes each
 test whose own body makes a call in `FILESYSTEM_CALL` (`scripts/ci/test-runner.py`: links, `canonicalize`,
@@ -490,16 +511,18 @@ Job Object before creating children. Only Python owns its handle, so exiting als
 The Windows step has its own 26-minute timeout covering shell setup and interpreter stalls.
 nextest runs report slow tests by name and stop a test after five 60-second periods.
 `test-runner.test.py` checks that each GPUI test step keeps its deadline at least 5 minutes under the job limit.
-`windows / check` always runs in `focused` mode with every Windows crate (`plan.py --full`): Linux covers all portable crates, and
-Windows runs its native tests, including `gpui_windows`. `test-runner.py` still takes `mixed`, which adds the full suite of the
-crates in `--portable-crates`, and `all`, which runs every test of the selected crates.
+`windows / check` always runs in `focused` mode with every Windows crate (`plan.py --full`): Linux covers all portable crates when
+the Rust jobs run, and Windows runs its native tests, including `gpui_windows`. A pull request that changes only
+`_os-windows.yml` starts the Windows lane without the Rust jobs, so that run doesn't test the portable crates on Linux.
+`test-runner.py` still takes `mixed`, which adds the full suite of the crates in `--portable-crates`, and `all`, which runs
+every test of the selected crates.
 The same split applies to doctests. Keep Cargo's package and feature flags identical to the library test
 build, including packages added for cache compatibility. Narrowing the package list can change dependency
 features and force a second build. When only some packages need doctests, `rustdoc.rs` forwards
 just those packages to rustdoc. Cargo's explicit `--doc` can invoke rustdoc even for `doctest = false`.
 Long Windows command lines can put `--test` inside an `@file`. Filter those invocations too. Keep rustdoc for
 possible code blocks, included or generated docs, and sources outside the crate.
-`rust-build` builds once, packs the `rust-tests` artifact and runs doctests, and `rust-tests` always runs eight
+`rust-build` builds once, packs the `rust-tests` artifact and runs doctests, and `rust-tests` always runs 12
 `blacksmith-4vcpu-ubuntu-2404` shards. Tests that mostly sleep on a real
 timer (`LIBTEST_WAITING_TESTS`) are balanced apart from the rest and run in two extra lanes, so they never hold a CPU
 worker. List a test there only when its time barely changes between runs and it has
@@ -519,7 +542,8 @@ to check the state once (#18125). The lint rule `x11-sync-on-another-connection`
 test) come out near that. `LINUX_WEIGHT_PER_HARNESS_SECOND` is the same scale times the 4 workers, so change them
 together. Waiting tests are balanced only against each other and keep their own scale of about 34. Use the median of
 several runs. A test split into parts needs a prefix that covers every part: the rest fall back to an ordinary chunk
-(#19060). When tuning the table, put specific names before broader prefixes. The log reports
+(#19060). `LINUX_TEST_WEIGHTS` gives each `sync` test in an ordinary chunk a weight of 16, so the heavy `sync` chunks spread over
+the shards and start early (#20153). When tuning the table, put specific names before broader prefixes. The log reports
 elapsed time for the whole chunk. Split suspected outliers before attributing that time to one test.
 The eleven macOS app harnesses share one Cargo target. Run one with
 `cargo test --locked -p app --test macos_harnesses -- <name>`. Each invocation starts a separate
@@ -544,7 +568,7 @@ each `scale` part (`ARDIA_SCALE_PART` selects owner with 4x, auto-hiding sidebar
 in separate lanes alongside libtest and one sequential lane for the remaining foreground harnesses.
 Reserve one core per foreground lane including WebKit, with at least one libtest worker.
 Harness logs are buffered by lane, so their print order does not show when processes started.
-macOS Clippy runs before the native tests in `macos / build (arm64)`. Add a harness to a parallel lane only when it uses
+macOS Clippy has its own job, `macos / clippy`, beside the native tests. Add a harness to a parallel lane only when it uses
 its own scratch dir and port and never takes key focus. `rust-verify` and
 `windows / check` check their inventories against the passing reports. Tests already marked ignored are counted
 separately.

@@ -58,7 +58,7 @@ fn settings_content_scrolls_under_a_fixed_toolbar(cx: &mut TestAppContext) {
     scroll.set_offset(gpui::point(gpui::px(0.), -toolbar.size.height));
     visual.update(|window, cx| {
         window.refresh();
-        window.draw(cx).clear(cx);
+        window.draw(cx);
     });
     assert!(scroll.offset().y < gpui::px(0.));
     assert_eq!(visual.debug_bounds("settings-toolbar"), Some(toolbar));
@@ -80,7 +80,7 @@ fn linked_rows_paint_their_own_inner_corners_on_hover(cx: &mut TestAppContext) {
         crate::sidebar::motion_clock::advance(super::support::CLICK_REACH);
         visual.update(|window, cx| {
             window.refresh();
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             let scale = window.scale_factor();
             let inset = spacing(space::XS);
             let expected = row.inset(px(inset)).scale(scale);
@@ -176,7 +176,7 @@ fn settings_nested_preferences_share_history_and_search_destinations(cx: &mut Te
 #[gpui::test]
 fn settings_native_menu_toggles_checked_and_unchecked_confirmations(cx: &mut TestAppContext) {
     let (host, handle) = settings(cx);
-    let original = host.store().snapshot().settings.warn_before_quitting;
+    let original = host.store().snapshot().settings.warn_before_closing_window;
     host.set_menu_pick(Some(Some("0".into())));
     for checked in [original, !original] {
         click(cx, handle.into(), "checklist:general.askBefore");
@@ -191,7 +191,7 @@ fn settings_native_menu_toggles_checked_and_unchecked_confirmations(cx: &mut Tes
         assert_eq!(items.len(), crate::settings::rows::ASK_BEFORE.len());
         assert_eq!(items[0].checked, checked);
         assert_eq!(
-            host.store().snapshot().settings.warn_before_quitting,
+            host.store().snapshot().settings.warn_before_closing_window,
             !checked
         );
         assert!(!shown(cx, handle.into(), "select-panel"));
@@ -221,24 +221,27 @@ fn settings_confirmations_toggle_independently_without_closing_the_menu(cx: &mut
         let row = line_height::body() + spacing(space::M);
         let padding = spacing(space::XS) + THICK_HAIRLINE;
         assert!(
-            panel.size.height <= crate::scale::px(row * 5. + padding * 2.),
+            panel.size.height <= crate::scale::px(row * 4. + padding * 2.),
             "{panel:?}"
         );
     }
     cx.simulate_keystrokes(handle.into(), "home enter");
     cx.run_until_parked();
     let changed = host.store().snapshot().settings.clone();
-    assert_ne!(changed.warn_before_quitting, original.warn_before_quitting);
-    assert_eq!(
+    assert_ne!(
         changed.warn_before_closing_window,
         original.warn_before_closing_window
+    );
+    assert_eq!(
+        changed.warn_before_closing_last_tab,
+        original.warn_before_closing_last_tab
     );
     assert!(shown(cx, handle.into(), "select-panel"));
     cx.simulate_keystrokes(handle.into(), "home enter escape");
     cx.run_until_parked();
     assert_eq!(
-        host.store().snapshot().settings.warn_before_quitting,
-        original.warn_before_quitting
+        host.store().snapshot().settings.warn_before_closing_window,
+        original.warn_before_closing_window
     );
     assert!(!shown(cx, handle.into(), "select-panel"));
 }

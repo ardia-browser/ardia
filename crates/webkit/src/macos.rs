@@ -88,6 +88,7 @@ pub mod page {
     #[path = "macos/mod.rs"]
     mod platform;
     mod stopped_load;
+    mod store_exit;
 
     include!("page/mod.rs");
 }
@@ -95,6 +96,7 @@ pub mod page {
 pub mod site_data {
     mod cookies;
     mod drm_storage;
+    mod google_login;
     mod ledger;
     mod merge;
     pub mod native;

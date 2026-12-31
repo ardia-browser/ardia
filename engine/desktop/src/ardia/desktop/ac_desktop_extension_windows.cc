@@ -109,16 +109,15 @@ base::DictValue DesktopExtensionWindows::Describe(const base::DictValue& args,
   if (const std::string* active = args.FindString("active")) {
     report.active = *active;
   }
+  if (const std::string* profile = args.FindString("profile")) {
+    report.profile = *profile;
+  }
   report.pinned = static_cast<size_t>(
       std::max(0, args.FindInt("pinned").value_or(0)));
   report.size = gfx::Size(args.FindInt("widthDip").value_or(0),
                           args.FindInt("heightDip").value_or(0));
   if (report.focused) {
-    for (auto& [other, earlier] : reports_) {
-      if (other != app_window) {
-        earlier.focused = false;
-      }
-    }
+    ClearOtherFocus(app_window);
   }
   reports_[app_window] = std::move(report);
   std::vector<std::string> done;
@@ -170,6 +169,19 @@ void DesktopExtensionWindows::WindowDetached(uint64_t app_window) {
 
 void DesktopExtensionWindows::MembershipChanged() {
   app_windows::MembershipChanged();
+}
+
+void DesktopExtensionWindows::ClearOtherFocus(uint64_t app_window) {
+  for (auto& [other, earlier] : reports_) {
+    if (other != app_window) {
+      earlier.focused = false;
+    }
+  }
+}
+
+void DesktopExtensionWindows::WindowActivated(uint64_t app_window) {
+  ClearOtherFocus(app_window);
+  app_windows::RememberActivation(app_window);
 }
 
 void DesktopExtensionWindows::FocusMoved() {
@@ -418,9 +430,12 @@ void DesktopExtensionWindows::Push(uint64_t app_window,
   const bool focused = desktop_extension_windows::HasFocus(
       app_window, reports_.contains(holder) ? holder : 0,
       found->second.focused);
+  Profile* home = found->second.profile
+                      ? delegate_->LoadedProfileNamed(*found->second.profile)
+                      : nullptr;
   app_windows::SetAppWindow(app_window, std::move(ids), focused,
                             found->second.state, active, pinned,
-                            std::move(done));
+                            std::move(done), home);
 }
 
 }

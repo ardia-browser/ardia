@@ -563,6 +563,10 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         None
     }
 
+    fn toasts_shown(&self, window_id: &WindowId, toasts: &[u64]) {
+        let _ = (window_id, toasts);
+    }
+
     fn run_app_command(&self, window_id: WindowId, command: &str) {
         let _ = (window_id, command);
     }
@@ -1002,6 +1006,8 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
     fn tab_switch_ticket(&self, _window_id: &WindowId, _tab_id: &TabId) -> u64 {
         0
     }
+
+    fn finish_pin_switch(&self, _window_id: &WindowId) {}
 
     fn finish_tab_switch(&self, _window_id: &WindowId, _tab_id: &TabId, _ticket: u64) {}
 

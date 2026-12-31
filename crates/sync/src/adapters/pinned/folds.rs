@@ -73,30 +73,23 @@ pub(super) fn note_folds(
                 saved.insert(key, Value::String(keeper));
             }
             None => {
-                saved.shift_remove(&key);
+                if let Some(noted) = saved.get_mut(&key) {
+                    *noted = Value::Null;
+                }
             }
         }
     }
     save_folds(s, profile, saved)
 }
 
-fn folds_in(saved: &Map<String, Value>) -> IndexMap<String, String> {
-    saved
-        .iter()
-        .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
+fn all_folds(s: &BrowserState, profile: &ProfileId, state: &ScopeState) -> IndexMap<String, Value> {
+    let in_scope = state.other.get(FOLDED_GROUPS).and_then(Value::as_object);
+    in_scope
+        .into_iter()
+        .chain(session_folds(s, profile))
+        .flatten()
+        .map(|(key, keeper)| (key.clone(), keeper.clone()))
         .collect()
-}
-
-fn all_folds(
-    s: &BrowserState,
-    profile: &ProfileId,
-    state: &ScopeState,
-) -> IndexMap<String, String> {
-    let from_scope = || state.other.get(FOLDED_GROUPS).and_then(Value::as_object);
-    session_folds(s, profile)
-        .or_else(from_scope)
-        .map(folds_in)
-        .unwrap_or_default()
 }
 
 pub(super) fn recorded_folds(
@@ -107,7 +100,10 @@ pub(super) fn recorded_folds(
 ) -> HashMap<String, String> {
     all_folds(s, profile, state)
         .into_iter()
-        .filter_map(|(k, keeper)| k.strip_prefix(prefix).map(|g| (g.to_owned(), keeper)))
+        .filter_map(|(k, keeper)| {
+            let g = k.strip_prefix(prefix)?;
+            Some((g.to_owned(), keeper.as_str()?.to_owned()))
+        })
         .collect()
 }
 
@@ -166,7 +162,7 @@ fn add_missing_folds(
     s: &BrowserState,
     profile: &ProfileId,
     state: &ScopeState,
-    folds: &mut IndexMap<String, String>,
+    folds: &mut IndexMap<String, Value>,
 ) {
     for (prefix, pinned) in [(PIN_NEST_GROUP, true), (open_tabs::OPEN_GROUP, false)] {
         let mut keys = state.base_keys_with(prefix);
@@ -176,7 +172,8 @@ fn add_missing_folds(
         let local = local_group_depths(s, profile, pinned);
         let missing: Vec<String> = keys
             .iter()
-            .filter(|key| !local.contains_key(&key[prefix.len()..]) && !folds.contains_key(*key))
+            .filter(|key| !local.contains_key(&key[prefix.len()..]))
+            .filter(|key| folds.get(*key).is_none_or(Value::is_null))
             .cloned()
             .collect();
         if missing.is_empty() {
@@ -203,7 +200,7 @@ fn add_missing_folds(
                 continue;
             }
             if let Some(keeper) = [new, old].into_iter().find(|k| local.contains_key(*k)) {
-                folds.insert(key, keeper.clone());
+                folds.insert(key, Value::String(keeper.clone()));
             }
         }
     }
@@ -218,26 +215,27 @@ pub(super) fn keep_folds(cx: &CycleContext, profile: &ProfileId, state: &mut Sco
                 (PIN_NEST_GROUP, local_group_depths(s, profile, true)),
                 (open_tabs::OPEN_GROUP, local_group_depths(s, profile, false)),
             ];
-            folds.retain(|key, _| {
-                state.records.get(key).is_some_and(|r| !r.v.is_null())
-                    && !shown.iter().any(|(prefix, local)| {
-                        key.strip_prefix(prefix)
-                            .is_some_and(|g| local.contains_key(g))
-                    })
-            });
+            folds.retain(|key, _| state.records.get(key).is_some_and(|r| !r.v.is_null()));
+            for (key, keeper) in &mut folds {
+                let here = shown.iter().any(|(prefix, local)| {
+                    key.strip_prefix(prefix)
+                        .is_some_and(|g| local.contains_key(g))
+                });
+                if here {
+                    *keeper = Value::Null;
+                }
+            }
         }
-        let folds: Map<String, Value> = folds
-            .into_iter()
-            .map(|(k, keeper)| (k, Value::String(keeper)))
-            .collect();
+        let noted: Map<String, Value> = folds.clone().into_iter().collect();
         let mut next = s.clone();
-        let changed = save_folds(&mut next, profile, folds.clone());
+        let changed = save_folds(&mut next, profile, noted);
+        folds.retain(|_, keeper| keeper.is_string());
         (changed.then_some(next), folds)
     });
     let Some(folds) = kept else {
         return;
     };
-    let next = (!folds.is_empty()).then(|| Value::Object(folds));
+    let next = (!folds.is_empty()).then(|| Value::Object(folds.into_iter().collect()));
     if state.other.get(FOLDED_GROUPS) == next.as_ref() {
         return;
     }

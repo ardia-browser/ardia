@@ -52,7 +52,8 @@ What stays:
 
 `adapters/pinned/folds.rs` notes which synced folders a computer hides in a shallower one, so they aren't published as deleted.
 The note is kept in two places on purpose (#18977). The session holds the one that counts, saved with the folders it describes,
-so a quit can't split them. The sync state holds a copy for earlier builds.
+so a quit can't split them. The sync state holds a copy for earlier builds. A folder shown again stays in the session note
+as `null`, so an older copy can't hide it again, while folders only an earlier build noted still count.
 
 ## A pin moved before a computer joins again
 

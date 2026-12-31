@@ -1404,6 +1404,15 @@ mod folded_folders {
             self.quit_and_reopen();
         }
 
+        fn go_back_to_the_session_note_from_before_a_downgrade(&mut self) {
+            let mut next = (*self.mac.store.snapshot()).clone();
+            Arc::make_mut(&mut next.persisted)
+                .extra
+                .insert("foldedGroups".to_owned(), json!({"default": {}}));
+            self.mac.store.replace(next);
+            self.quit_and_reopen();
+        }
+
         fn quit_while_applying(&mut self, ops: Vec<(String, Value)>) {
             phone_writes_file(&self.mac, &self._folder, 2, ops);
             self.mac.engine.hooks.lock().launch = Some("before the quit".to_owned());
@@ -1508,6 +1517,18 @@ mod folded_folders {
             synced.mac.cycles(1);
             synced.run(Step::Upgrade);
             synced.run(Step::MoveSecondLevelToTop);
+            synced.mac.cycles(3);
+            synced.check(&format!("{tree:?}"));
+        }
+    }
+
+    #[test]
+    fn folds_only_an_earlier_build_noted_survive_an_older_session_note() {
+        for tree in TREES {
+            let mut synced = a_mac_that_just_synced_a_phones_deep_tree(tree);
+            synced.run(Step::MoveSecondLevelToTop);
+            synced.mac.cycles(3);
+            synced.go_back_to_the_session_note_from_before_a_downgrade();
             synced.mac.cycles(3);
             synced.check(&format!("{tree:?}"));
         }

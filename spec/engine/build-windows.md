@@ -459,6 +459,7 @@ a Windows build needs.
 | `chromium-apple-passwords-host-skipped.patch` | left out (`mac`) | Mac only | Gates Apple Passwords on an Apple entitlement in the POSIX launcher. Windows builds a separate launcher |
 | `chromium-extension-renderer-relaunch.patch` | left out (`mac`) | OS-neutral | Its only change is an `#elif BUILDFLAG(IS_MAC)` branch in `RendererStartupHelper::OnRenderProcessLaunched`, so on Windows it would do nothing but move the engine key; Windows keeps Chromium's CHECK there |
 | `chromium-extension-tab-move-closing-window.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-extension-session-restore-window.patch` | left out (`mac`) | Mac only | On Windows a window with only a New Tab has no Chromium window that `chrome.sessions.restore` could pick |
 | `chromium-extension-window-asked-bounds.patch` | left out (`mac`) | Mac only | Windows hands `chrome.windows.create` to the app through `chromium-extension-app-windows.patch` |
 | `chromium-extension-app-windows.patch` | applies (`linux,win`) | OS-neutral | Shared with Linux, not the Mac. `host.cc` tells the registry which `Browser` belongs to which app window through `ac_desktop_extension_windows.cc`, so an extension's tab and window moves go to the app (#17918). The same registry supplies `chrome.tabGroups` window IDs (#19366) |
 | `chromium-webstore-icon-optional.patch` | applies | OS-neutral | OS-neutral; applies as on the Mac |

@@ -38,7 +38,7 @@ test("Start Here follows the five-feature tour independently of grid order", () 
 test("every filmed card matches a capture scene and every Start Here card has a full guide", () => {
   const filmed = FEATURES.filter((item) => item.clip || item.poster || item.clipAlt);
   const scenes = new URL("../../../videos/scripts/features/scenes/", import.meta.url);
-  assert.ok(filmed.length >= 187);
+  assert.ok(filmed.length >= 186);
   for (const item of filmed) {
     assert.equal(item.clip, `/feature-clips/${item.slug}.mp4`, item.slug);
     assert.equal(item.poster, `/feature-clips/${item.slug}.webp`, item.slug);

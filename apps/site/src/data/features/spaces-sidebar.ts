@@ -131,9 +131,6 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.2.41",
     hiddenGem: true,
     docsHref: profiles,
-    clip: "/feature-clips/profile-window.mp4",
-    poster: "/feature-clips/profile-window.webp",
-    clipAlt: "Choosing Editorial from the Profiles menu with Option opens Editorial in a separate window while Kitchen stays open.",
   },
   {
     slug: "linked-profiles",

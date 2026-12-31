@@ -9996,7 +9996,6 @@ unused = { path = "unused", optional = true }
         deadline = time.monotonic() + 10
         while any(pid == child and "defunct" not in command for pid, _, command in gpui.process_table()):
             self.assertLess(time.monotonic(), deadline, f"process {child} is still running")
-            time.sleep(0.05)
 
     def test_a_stuck_tool_at_startup_is_stopped_with_its_children_and_named(self):
         script = self.root / "stuck.py"

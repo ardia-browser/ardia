@@ -453,18 +453,24 @@ Engine CI has published the engine and merged its `engine-tables/*` PR if `engin
 ### Feed recovery
 
 When `publish.sh` stops because the latest stable release has no usable `appcast.xml` (a nightly's `--clobber` re-upload
-that deleted the old file and then failed, or an asset removed by hand), put the last good feed back and re-run the
-publish (in CI, re-run the Release workflow's failed jobs).
+that deleted the old file and then failed, or an asset removed by hand), put the last good feed back with the steps below. What comes next
+depends on whether the stopped version has a GitHub release:
+
+- **No release yet:** its publish stopped on the missing feed before creating one. Re-run the publish (in CI, the Release workflow's failed jobs, within
+  the 3 days its artifacts last).
+- **It has a release:** this is the nightly whose own re-upload failed. Re-running its `publish` job can't finish it, because the job stops at
+  "Tag the tested commit" when the version already has a release (#20244). The restored feed offers it to Apple Silicon Macs, but the steps
+  after the upload, such as the Intel feed, the Homebrew cask and the Arch packages, didn't run. Publish a newer nightly, which does them all.
 
 1. **Download the best copy.** `publish.sh` attaches the merged feed to every Mac release, nightlies included, so start with the newest
    published one, stable or nightly:
 
    ```bash
-   gh release download v<version> -R ardia-browser/ardia -p appcast.xml -D /tmp/feed
+   gh release download v<version> -R ardia-browser/ardia -p appcast.xml -D /tmp/feed --clobber
    node scripts/release/feed-check.mjs /tmp/feed/appcast.xml <version>
    ```
 
-   If it is missing or fails the check, go back one release at a time. The last resort is the `appcast.xml` in a Release run's `macos-arm64`
+   If it is missing or fails the check, go back one release at a time; `--clobber` replaces the copy that failed. The last resort is the `appcast.xml` in a Release run's `macos-arm64`
    artifact (kept 3 days). A run that promoted a dry run has none, so it would be the dry run's. **That copy can be stale:** it is the live
    feed from when the job signed, plus its own release, so it lacks every release published after that.
 2. **Compare it with the published releases, whichever copy it is.** `feed-check.mjs` only shows that the file is a whole appcast with items, not that

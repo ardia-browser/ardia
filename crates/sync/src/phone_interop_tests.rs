@@ -1407,12 +1407,18 @@ mod folded_folders {
         fn quit_while_applying(&mut self, ops: Vec<(String, Value)>) {
             phone_writes_file(&self.mac, &self._folder, 2, ops);
             self.mac.engine.hooks.lock().launch = Some("before the quit".to_owned());
-            self.mac.engine.inner.lock().scope_out = Some(Box::new(|scope| {
-                if scope != crate::APP_SCOPE {
+            let sync_id = self.mac.engine.doc.lock().profiles["default"]
+                .sync_id
+                .clone();
+            let profile = profile_scope(&sync_id);
+            self.mac.engine.inner.lock().scope_out = Some(Box::new(move |scope| {
+                if scope == profile {
                     std::panic::resume_unwind(Box::new("quit before this cycle was saved"));
                 }
             }));
             self.mac.cycles(1);
+            let moved = self.local(1).unwrap();
+            assert_eq!(self.mac.store.snapshot().groups[&moved].parent_id, None);
             self.quit_and_reopen();
             self.mac.engine.hooks.lock().launch = Some("after the quit".to_owned());
         }

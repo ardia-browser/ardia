@@ -9,15 +9,6 @@
 )]
 #![deny(unsafe_code)]
 
-#[cfg(target_vendor = "apple")]
-#[allow(unsafe_code)]
-#[path = "platform/apple.rs"]
-mod platform;
-
-#[cfg(not(target_vendor = "apple"))]
-use self::zero as erase;
-#[cfg(target_vendor = "apple")]
-use platform::erase;
 use zeroize::Zeroizing;
 
 pub const KEY_BYTES: usize = 32;
@@ -33,11 +24,31 @@ pub enum CryptoError {
 }
 
 pub fn wipe(bytes: &mut [u8]) {
-    erase(bytes);
+    #[cfg(target_vendor = "apple")]
+    apple::erase(bytes);
+    #[cfg(not(target_vendor = "apple"))]
+    zeroize::Zeroize::zeroize(bytes);
 }
 
-fn zero(bytes: &mut [u8]) {
-    zeroize::Zeroize::zeroize(bytes);
+#[cfg(target_vendor = "apple")]
+#[allow(unsafe_code)]
+mod apple {
+    use core::ffi::{c_int, c_void};
+
+    extern "C" {
+        fn memset_s(destination: *mut c_void, capacity: usize, value: c_int, count: usize)
+            -> c_int;
+    }
+
+    pub fn erase(bytes: &mut [u8]) {
+        if bytes.is_empty() {
+            return;
+        }
+        let status = unsafe { memset_s(bytes.as_mut_ptr().cast(), bytes.len(), 0, bytes.len()) };
+        if status != 0 {
+            zeroize::Zeroize::zeroize(bytes);
+        }
+    }
 }
 
 pub struct Wiping(pub Vec<u8>);

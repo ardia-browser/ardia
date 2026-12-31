@@ -259,7 +259,7 @@ fn group_items(
     out
 }
 
-fn visible_with_active(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
+pub(crate) fn visible_with_active(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
     let Some(active) = window.active_tab() else {
         return false;
     };
@@ -275,11 +275,15 @@ fn top_app_unloads(state: &BrowserState, tab: &Tab) -> bool {
         && !state::pin_share::open_pages(state, &tab.id).is_empty()
 }
 
-fn can_sleep(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
+pub(crate) fn has_awake_page(state: &BrowserState, tab: &Tab) -> bool {
     state::engines::has_loaded_page(state, tab)
         && !tab.url.is_empty()
         && !tab.live.discarded
         && !matches!(tab.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
+}
+
+fn can_sleep(state: &BrowserState, window: &BrowserWindow, tab: &Tab) -> bool {
+    has_awake_page(state, tab)
         && !visible_with_active(state, window, tab)
         && !top_app_unloads(state, tab)
 }
@@ -397,6 +401,7 @@ pub const SIDEBAR_SYMBOLS: &[(&str, &str)] = &[
     ("newGroup", "folder.badge.plus"),
     ("addShared", "person.2"),
     ("closeDuplicates", "square.on.square"),
+    ("profile-sleep", "moon.zzz"),
     ("closeAll", "xmark"),
 ];
 
@@ -1918,6 +1923,7 @@ pub fn sidebar_menu_with(
                 }
                 item.entry()
             },
+            crate::profiles::menu::sleep_all_item(state, window, &window.profile_id),
             MenuItem::new("closeAll", "Close All Tabs")
                 .icon(Icon::XMark)
                 .shortcut(hint(state, "closeAllTabs"))

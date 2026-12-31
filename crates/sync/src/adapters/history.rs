@@ -25,6 +25,9 @@ mod before_18490;
 mod delete_calls_tests;
 mod extract;
 mod merge;
+mod removal;
+pub use removal::HistoryRemoval;
+pub(crate) use removal::REMOVALS;
 #[cfg(test)]
 mod remote_visit_tests;
 #[cfg(test)]
@@ -236,8 +239,7 @@ impl Adapter for HistoryAdapter {
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
         let history = self.ready_history()?;
         let now = self.now();
-        let extraction =
-            extract::extract_for_adapter(&self.cx.memory, &self.profile, history, now, cx);
+        let extraction = extract::extract_for_adapter(&self.cx, &self.profile, history, now, cx);
         #[cfg(test)]
         remote_visit_tests::note_extraction(cx, &extraction);
         Some(extraction)

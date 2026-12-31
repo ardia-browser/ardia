@@ -2853,8 +2853,10 @@ fn note_session_writes(doc: &mut SyncDoc, scopes: &mut Scopes, writer: &mut Writ
 }
 
 fn merge_back(doc: &mut SyncDoc, mut meta: SyncDoc) {
-    if let Some(closes) = doc.extra.get("tabCloses").cloned() {
-        meta.extra.insert("tabCloses".into(), closes);
+    for field in ["tabCloses", adapters::history::REMOVALS] {
+        if let Some(pending) = doc.extra.get(field).cloned() {
+            meta.extra.insert(field.into(), pending);
+        }
     }
     *doc = meta;
 }

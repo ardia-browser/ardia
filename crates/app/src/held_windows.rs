@@ -8,6 +8,7 @@ use state::{Action, BrowserState, ProfileId, WindowId};
 
 use crate::coordinator::{AppCoordinator, ShellEffect};
 use crate::launch_open::LaunchWindow;
+use crate::sync_engine::ui_bridge::{self, SyncChoice};
 
 pub(crate) type HeldWindows = parking_lot::Mutex<HashSet<WindowId>>;
 
@@ -134,6 +135,21 @@ impl AppCoordinator {
     }
 
     pub(crate) fn dispatch_to_store(&self, action: Action) -> Result<Outcome, ActionError> {
+        let removal = sync::adapters::history::HistoryRemoval::from_action(
+            &action,
+            || self.store().snapshot(),
+            state::store::now_ms,
+        );
+        let outcome = self.commit_to_store(action)?;
+        if let Some(removal) = removal
+            && (ui_bridge::running(self).is_some() || ui_bridge::can_build(self))
+        {
+            ui_bridge::choose_then(self, SyncChoice::HistoryRemoval(removal), None);
+        }
+        Ok(outcome)
+    }
+
+    fn commit_to_store(&self, action: Action) -> Result<Outcome, ActionError> {
         self.forget_pages_deleted_by(&action);
         self.forget_closed_pages_deleted_by(&action);
         if !self.holds_windows() {

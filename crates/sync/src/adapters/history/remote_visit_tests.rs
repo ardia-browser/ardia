@@ -420,8 +420,7 @@ fn a_second_history_write_since_the_last_look_takes_the_full_path() {
         let mut cx = ExtractContext::new(&device.state, now);
         cx.single_apply = Some(&applied);
         let profile = ProfileId::default_profile();
-        let memory = &device.cx.memory;
-        let found = extract::extract_for_adapter(memory, &profile, device.history(), now, &cx);
+        let found = extract::extract_for_adapter(&device.cx, &profile, device.history(), now, &cx);
         assert_eq!(found.only_remove.is_some(), !second);
     }
 }

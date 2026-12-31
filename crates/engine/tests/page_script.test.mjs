@@ -1330,6 +1330,29 @@ test("a playing video without Media Session artwork offers its poster as the art
   assert.equal(reports.at(-1).artwork, "https://site.example/thumbs/clip.jpg");
 });
 
+test("a playing frame withdraws its report when it goes away and reports again when it comes back", () => {
+  const nowPlaying = (env) => env.messages.filter((m) => m.kind === "nowPlaying").map((m) => m.data && m.data.playbackState);
+  const leave = (env, type, fields = {}) => {
+    env.sandbox.dispatchEvent({ type, isTrusted: true, ...fields });
+    env.flushTimers();
+  };
+  const embed = loadPageScript({ top: false, overrides: { MediaStream: class MediaStream {} } });
+  leave(embed, "pagehide", { isTrusted: false });
+  leave(embed, "pagehide");
+  assert.deepEqual(nowPlaying(embed), [], "a frame that never played has nothing to withdraw");
+  playingVideo(embed);
+  leave(embed, "pagehide", { isTrusted: false });
+  assert.equal(nowPlaying(embed).at(-1), "playing", "the page can't fake its own removal");
+  leave(embed, "pagehide");
+  assert.equal(nowPlaying(embed).at(-1), null);
+  leave(embed, "pageshow", { persisted: true });
+  assert.equal(nowPlaying(embed).at(-1), "playing");
+  const top = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });
+  playingVideo(top);
+  leave(top, "pagehide");
+  assert.equal(nowPlaying(top).at(-1), "playing", "the app clears a whole page's reports itself");
+});
+
 test("a data or oversized poster is never offered as artwork, so the report stays small", () => {
   for (const poster of [`data:image/png;base64,${"A".repeat(80 * 1024)}`, `https://site.example/${"p".repeat(4096)}.jpg`, "blob:https://site.example/1"]) {
     const env = loadPageScript({ overrides: { MediaStream: class MediaStream {} } });

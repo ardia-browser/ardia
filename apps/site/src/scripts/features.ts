@@ -37,8 +37,16 @@ function pausePreviews() {
   for (const video of previews) video.pause();
 }
 
+function loadPoster(video: HTMLVideoElement) {
+  const poster = video.dataset.poster;
+  if (!poster) return;
+  video.poster = poster;
+  delete video.dataset.poster;
+}
+
 function preview(video: HTMLVideoElement | null) {
   if (video && !reduced.matches && !dialog.open) {
+    loadPoster(video);
     video.muted = true;
     void video.play().catch(() => {});
   }
@@ -50,8 +58,18 @@ const visibility = new IntersectionObserver(entries => {
   }
 });
 
+const posters = new IntersectionObserver(entries => {
+  for (const entry of entries) {
+    if (!entry.isIntersecting) continue;
+    const video = entry.target as HTMLVideoElement;
+    loadPoster(video);
+    posters.unobserve(video);
+  }
+}, { rootMargin: "300px 0px" });
+
 for (const video of previews) {
   visibility.observe(video);
+  if (video.dataset.poster) posters.observe(video);
   const link = video.closest("a")!;
   link.addEventListener("pointerenter", e => {
     if (hover.matches && e.pointerType !== "touch") preview(video);
@@ -138,7 +156,7 @@ empty.querySelector("button")!.addEventListener("click", () => {
   search.focus();
 });
 
-function show(index: number, play = true) {
+function show(index: number, play = true, push = false) {
   pausePreviews();
   const n = results.length;
   current = (index + n) % n;
@@ -154,15 +172,23 @@ function show(index: number, play = true) {
   prev.querySelector("span")!.textContent = n === 1 ? "Previous" : results[(current + n - 1) % n].title;
   next.querySelector("span")!.textContent = n === 1 ? "Next" : results[(current + 1) % n].title;
   position.textContent = `${current + 1} / ${n}`;
-  history.replaceState(history.state, "", item.hash);
+  if (push) {
+    history.pushState({ guide: true }, "", item.hash);
+  } else if (location.hash !== item.hash) {
+    history.replaceState(history.state, "", item.hash);
+  }
   if (!dialog.open) dialog.showModal();
 }
 
-function openGuide(hash: string, play = false) {
+function openGuide(hash: string, play = false, push = false) {
   const item = cards.find(card => card.hash === hash);
-  if (!item) return dialog.close();
+  if (!item) {
+    if (dialog.open) dialog.close();
+    return;
+  }
+  if (dialog.open && results[current]?.hash === hash) return;
   if (item.tile.hidden) clearFilters();
-  show(results.indexOf(item), play);
+  show(results.indexOf(item), play, push && !dialog.open);
 }
 
 wall.addEventListener("click", e => {
@@ -170,7 +196,7 @@ wall.addEventListener("click", e => {
   const link = (e.target as Element).closest<HTMLAnchorElement>('a[aria-haspopup="dialog"]');
   if (!link) return;
   e.preventDefault();
-  openGuide(link.hash, true);
+  openGuide(link.hash, true, true);
 });
 prev.addEventListener("click", () => show(current - 1));
 next.addEventListener("click", () => show(current + 1));
@@ -186,8 +212,14 @@ dialog.addEventListener("click", e => {
 dialog.addEventListener("close", () => {
   if (dialog.open) return;
   content.replaceChildren();
-  if (location.hash === results[current]?.hash) history.replaceState(history.state, "", location.pathname + location.search);
+  if (location.hash !== results[current]?.hash) return;
+  if (history.state?.guide) {
+    history.back();
+  } else {
+    history.replaceState(history.state, "", location.pathname + location.search);
+  }
 });
+addEventListener("popstate", () => openGuide(location.hash));
 addEventListener("hashchange", () => openGuide(location.hash));
 if (search.value) filter();
 if (location.hash) openGuide(location.hash);

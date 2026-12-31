@@ -86,6 +86,7 @@
   width: 100%;
   aspect-ratio: 16 / 10;
   object-fit: cover;
+  background: var(--control-wash);
 }
 
 .feature-wall .btn {

@@ -103,9 +103,9 @@ test("the dark theme pool and chrome presets respect the capture constraints", (
   assert.equal(peek.spaces[0].pins.length, 3);
 });
 
-function readPage(port, host) {
+function readPage(port, host, path = "/") {
   return new Promise((resolve, reject) => {
-    get({ hostname: "127.0.0.1", port, headers: { host } }, response => {
+    get({ hostname: "127.0.0.1", port, path, headers: { host } }, response => {
       let html = "";
       response.setEncoding("utf8");
       response.on("data", data => { html += data; });
@@ -130,6 +130,10 @@ test("the loopback server delivers all workspace destinations with matching SVG 
     if (tab.id === "kyoto") assert.ok(html.includes('href="http://teahouse.example/"'));
   }
   assert.match((await readPage(port, "teahouse.example")).html, /<h1>Tea House Guide<\/h1>/);
+  const tracked = await readPage(port, "teahouse.example", "/?utm_source=demo");
+  assert.equal(tracked.status, 200);
+  assert.match(tracked.html, /<h1>Tea House Guide<\/h1>/);
+  assert.equal((await readPage(port, "teahouse.example", "/missing")).status, 404);
   assert.equal((await readPage(port, "missing.example")).status, 404);
 });
 

@@ -25,7 +25,8 @@ export async function servePages() {
     @font-face{font-family:"${system.faces.mono.family}";src:url(data:font/woff2;base64,${font("martian-mono")})}`;
   const server = createServer((req, res) => {
     const site = sites.get(req.headers.host?.split(".")[0]);
-    if (!site || req.url !== "/") return res.writeHead(404).end();
+    const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
+    if (!site || pathname !== "/") return res.writeHead(404).end();
     res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" }).end(page(site, fonts));
   });
   server.listen(0, "127.0.0.1");

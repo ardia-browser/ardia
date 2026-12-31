@@ -21,6 +21,7 @@ const pcLabel = (list: readonly PlatformId[]) => {
   return win && lin ? "Windows/Linux" : win ? "Windows" : "Linux";
 };
 const categories = new Map(FEATURE_CATEGORIES.map(({ id, label }) => [id, label]));
+const eagerPosters = new Set(FEATURES.filter(item => item.clip && item.poster).slice(0, 6).map(item => item.slug));
 const shortLabels: Record<string, string> = {
   "spaces-sidebar": "Spaces",
   "tabs-folders": "Tabs",
@@ -82,7 +83,7 @@ const filters = [
               <a class="wall-tile surface-card" href={`#${item.slug}`} aria-haspopup="dialog">
                 {item.clip && (
                   <div class="wall-clip">
-                    <video src={item.clip} poster={item.poster} aria-label={item.clipAlt ?? item.title} preload="none" muted loop playsinline />
+                    <video src={item.clip} poster={eagerPosters.has(item.slug) ? item.poster : undefined} data-poster={eagerPosters.has(item.slug) ? undefined : item.poster} aria-label={item.clipAlt ?? item.title} preload="none" muted loop playsinline />
                     <span aria-hidden="true">▶ Clip</span>
                   </div>
                 )}

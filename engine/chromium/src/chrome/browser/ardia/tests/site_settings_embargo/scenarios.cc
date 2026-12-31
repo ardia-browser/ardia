@@ -250,6 +250,29 @@ void ThirdPartyCookiesOnlyOnTheTopLevelOrigin() {
   Expect(ResetSite(profile, other).ok && rules.empty() && Origins(profile).empty(), scenario, "reset Chromium exception");
 }
 
+void ThirdPartyCookiesKeepEachPortApart() {
+  const std::string scenario = "third-party cookie ports";
+  const std::string plain = "https://teams.test";
+  const std::string custom = "https://teams.test:8443";
+  const char* kind = "thirdPartyCookies";
+  for (const bool on_custom : {false, true}) {
+    const std::string& chosen = on_custom ? custom : plain;
+    const std::string& other = on_custom ? plain : custom;
+    Fixture f;
+    const auto& rules = f.map->cookie_rules;
+    Expect(SetSetting(f.profile, chosen, kind, "allow").ok, scenario, "allow succeeds");
+    Expect(rules.size() == 1 && rules.back().secondary_pattern == ContentSettingsPattern(on_custom ? custom : plain + ":443"),
+           scenario, "saves the exact port");
+    Expect(Matches(f.profile, chosen, kind, "allow", false) && Matches(f.profile, other, kind, "default", true),
+           scenario, "the other port has no exception");
+    Expect(Origins(f.profile) == std::set{chosen}, scenario, "lists the origin with its port");
+    Expect(SetSetting(f.profile, other, kind, "allow").ok && Origins(f.profile) == std::set{chosen, other},
+           scenario, "both ports are listed");
+    Expect(ResetSite(f.profile, other).ok && Origins(f.profile) == std::set{chosen}, scenario, "a reset keeps the other port");
+    Expect(SetSetting(f.profile, chosen, kind, "default").ok && rules.empty(), scenario, "default removes the last exception");
+  }
+}
+
 void OnlyUserTopLevelAllowsCanBeReset() {
   const std::string scenario = "cookie rule scope";
   const std::string top = "https://teams.test";
@@ -294,6 +317,7 @@ void NullAutoBlockerDoesNotCrash() {
 
 int main() {
   ThirdPartyCookiesOnlyOnTheTopLevelOrigin();
+  ThirdPartyCookiesKeepEachPortApart();
   OnlyUserTopLevelAllowsCanBeReset();
   ResetClearsEmbargoAndCountsForAllRegisteredTypes();
   SetDefaultAskAllowClearOnlyTargetEmbargo();

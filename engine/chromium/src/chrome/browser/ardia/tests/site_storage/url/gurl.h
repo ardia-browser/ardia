@@ -21,16 +21,22 @@ class GURL {
       }
     }
     valid_ = scheme_ == "http" || scheme_ == "https";
+    if (end == std::string_view::npos || rest[end] != ':') return;
+    rest.remove_prefix(end + 1);
+    port_ = std::string(rest.substr(0, rest.find_first_of("/?#")));
+    if (port_ == (scheme_ == "https" ? "443" : "80")) port_.clear();
   }
   bool is_valid() const { return valid_; }
   bool SchemeIsHTTPOrHTTPS() const { return valid_; }
   const std::string& scheme() const { return scheme_; }
   const std::string& host() const { return host_; }
+  const std::string& port() const { return port_; }
   const std::string& spec() const { return spec_; }
 
  private:
   std::string spec_;
   std::string scheme_;
   std::string host_;
+  std::string port_;
   bool valid_ = false;
 };

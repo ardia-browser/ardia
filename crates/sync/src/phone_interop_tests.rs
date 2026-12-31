@@ -1547,7 +1547,7 @@ mod folded_folders {
 
     #[test]
     fn a_folder_shown_again_leaves_the_session_note_once_no_copy_lists_it() {
-        let mut synced = a_mac_that_just_synced_a_phones_deep_tree(Tree::OpenTabs);
+        let synced = a_mac_that_just_synced_a_phones_deep_tree(Tree::OpenTabs);
         synced.mac.cycles(1);
         let level = MAX_GROUP_DEPTH + 3;
         let to_the_top = json!({"n": "Shown", "i": null, "c": null, "p": null});

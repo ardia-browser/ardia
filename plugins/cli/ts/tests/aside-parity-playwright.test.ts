@@ -45,6 +45,20 @@ describe("script options", () => {
     expect(result["message"]).toContain("browse(");
   });
 
+  test("waitForFunction accepts a placeholder only when string expression options follow it", async () => {
+    const { result, requests } = await runMock(`
+      await page.waitForFunction("true", null, { timeout: 10 });
+      await page.waitForFunction("true", { timeout: 20 });
+      await page.waitForFunction("true", null);
+    `);
+    expect(calls(requests)).toEqual([
+      ["wait", "--fn", "true", "--timeout", "10"],
+      ["wait", "--fn", "true", "--timeout", "20"],
+    ]);
+    expect(result).toMatchObject({ kind: "error", name: "TypeError" });
+    expect(result["message"]).toContain("page.waitForFunction()");
+  });
+
   test("invalid options never reach the script bridge, including through wrappers", async () => {
     const { result, requests } = await runMock(`
       const loc = page.locator("#a");

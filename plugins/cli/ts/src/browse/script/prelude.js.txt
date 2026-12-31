@@ -1021,7 +1021,7 @@
           expr = arg === undefined ? `(${String(fn)})()` : `(${String(fn)})(${JSON.stringify(arg)})`;
         } else {
           expr = String(fn);
-          if (argOrOpts !== undefined) opts = optionsOf(argOrOpts, "page.waitForFunction()");
+          if (maybeOpts === undefined) opts = optionsOf(argOrOpts, "page.waitForFunction()");
         }
         return pBrowse("wait", "--fn", expr, ...flags(opts, { timeout: "--timeout" })).then(text);
       },

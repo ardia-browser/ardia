@@ -121,9 +121,9 @@ pub(crate) fn release_unlinked_snapshots(memory: &Mutex<AdapterMemory>, doc: &Mu
             HISTORY_EXTRACT,
             HISTORY_UNIONS,
         ]
-            .into_iter()
-            .find_map(|prefix| key.strip_prefix(prefix))
-            .is_none_or(|id| linked.contains(id))
+        .into_iter()
+        .find_map(|prefix| key.strip_prefix(prefix))
+        .is_none_or(|id| linked.contains(id))
     });
 }
 

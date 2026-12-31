@@ -228,6 +228,26 @@ fn a_live_connection_in_any_frame_keeps_a_webkit_page_awake_until_every_one_ends
 }
 
 #[test]
+fn every_connected_frame_counts_and_a_crash_ends_them_all() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = pages(1);
+    let tab = &world.hidden[0];
+    bind_webkit(&world, tab);
+    let frames = crate::webkit::services::FRAMES_PER_TAB + 1;
+    for frame in 0..frames {
+        live_connection(&world, tab, &frame.to_string(), true);
+    }
+    for frame in 0..frames - 1 {
+        live_connection(&world, tab, &frame.to_string(), false);
+    }
+    let kept = Err(SleepVeto::LiveConnection);
+    assert_eq!(world.app.sleep_hidden_webkit(tab), kept);
+    let state = world.app.store().snapshot();
+    world.app.apply_webkit_crash(&state.tabs[tab]);
+    assert_ne!(world.app.sleep_hidden_webkit(tab), kept);
+}
+
+#[test]
 fn a_tab_moving_to_the_other_engine_is_left_alone_until_the_move_ends() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let world = pages(1);

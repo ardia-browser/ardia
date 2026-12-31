@@ -7,7 +7,7 @@ use state::{Action, TabId};
 use crate::coordinator::AppCoordinator;
 use crate::tab_lifecycle::{KeptAwake, SleepVeto};
 use crate::webkit::page;
-use crate::webkit::services::{FRAMES_PER_TAB, PageMessage};
+use crate::webkit::services::PageMessage;
 
 fn kept_by_page(capturing: bool, typed_in: bool) -> Option<KeptAwake> {
     if capturing {
@@ -99,10 +99,9 @@ impl AppCoordinator {
             .and_then(serde_json::Value::as_bool);
         let live = &mut self.bridge.lock().webkit.live_frames;
         if open == Some(true) {
-            let frames = live.entry(tab.clone()).or_default();
-            if frames.len() < FRAMES_PER_TAB {
-                frames.insert(message.frame.clone());
-            }
+            live.entry(tab.clone())
+                .or_default()
+                .insert(message.frame.clone());
         } else if let Some(frames) = live.get_mut(tab) {
             frames.remove(&message.frame);
             if frames.is_empty() {

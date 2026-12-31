@@ -40,6 +40,24 @@ pub(crate) struct PipelineObjects {
     pub(crate) depth_stencil_state: ID3D11DepthStencilState,
 }
 
+impl PipelineObjects {
+    fn new(
+        device: &ID3D11Device,
+        module: ShaderModule,
+        blend_state: ID3D11BlendState,
+        depth_stencil_state: ID3D11DepthStencilState,
+    ) -> Result<Self> {
+        let vertex = RawShaderBytes::new(module, ShaderTarget::Vertex)?;
+        let fragment = RawShaderBytes::new(module, ShaderTarget::Fragment)?;
+        Ok(Self {
+            vertex: create_vertex_shader(device, vertex.as_bytes())?,
+            fragment: create_fragment_shader(device, fragment.as_bytes())?,
+            blend_state,
+            depth_stencil_state,
+        })
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct SharedPipelines {
     pub(crate) shadow: PipelineObjects,
@@ -59,15 +77,8 @@ impl SharedPipelines {
         let blend = create_blend_state(device)?;
         let no_depth = create_depth_stencil_state(device, D3D11_DEPTH_WRITE_MASK_ZERO)?;
         let made = |module, blend_state: &ID3D11BlendState, depth: &ID3D11DepthStencilState| {
-            let vertex = RawShaderBytes::new(module, ShaderTarget::Vertex)?;
-            let fragment = RawShaderBytes::new(module, ShaderTarget::Fragment)?;
-            anyhow::Ok(PipelineObjects {
-                vertex: create_vertex_shader(device, vertex.as_bytes())?,
-                fragment: create_fragment_shader(device, fragment.as_bytes())?,
-                blend_state: blend_state.clone(),
-                depth_stencil_state: depth.clone(),
-            })
-            .with_context(|| format!("Creating the {module:?} shaders"))
+            PipelineObjects::new(device, module, blend_state.clone(), depth.clone())
+                .with_context(|| format!("Creating the {module:?} shaders"))
         };
         let blended = |module| made(module, &blend, &no_depth);
         Ok(Self {

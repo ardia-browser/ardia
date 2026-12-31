@@ -12,8 +12,7 @@ use state::{BrowserState, ProfileId};
 
 use super::{
     PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, ROW, TILE_FOLDER,
-    TILE_FOLDER_PREFIX, choice_still_out, choices, marked_tile, place_choice_key,
-    synced_folder_id,
+    TILE_FOLDER_PREFIX, choice_still_out, choices, marked_tile, place_choice_key, synced_folder_id,
 };
 use crate::adapters::CycleContext;
 

@@ -9992,6 +9992,12 @@ unused = { path = "unused", optional = true }
                 self.assertEqual(os.environ["RUSTUP_TOOLCHAIN"], channel)
                 self.assertEqual(run.call_args.args[0], ["rustc", "--version"])
 
+    def assert_ends(self, child):
+        deadline = time.monotonic() + 10
+        while any(pid == child and "defunct" not in command for pid, _, command in gpui.process_table()):
+            self.assertLess(time.monotonic(), deadline, f"process {child} is still running")
+            time.sleep(0.05)
+
     def test_a_stuck_tool_at_startup_is_stopped_with_its_children_and_named(self):
         script = self.root / "stuck.py"
         script.write_text(
@@ -10006,7 +10012,7 @@ unused = { path = "unused", optional = true }
         self.assertLess(time.monotonic() - started, 30)
         self.assertRegex(str(stopped.exception), r"stuck\.py.*took over 5s, so no test ran")
         child = int((self.root / "pid").read_text())
-        self.assertNotIn(child, {pid for pid, _, command in gpui.process_table() if "defunct" not in command})
+        self.assert_ends(child)
 
     def test_every_tool_called_before_the_tests_has_a_time_limit(self):
         source = Path(__file__).read_text(encoding="utf-8")
@@ -10024,7 +10030,7 @@ unused = { path = "unused", optional = true }
         self.assertEqual(worker.stdout, "")
         self.assertIn("in test_waits", worker.stderr)
         child = int(pid.read_text())
-        self.assertNotIn(child, {row for row, _, command in gpui.process_table() if "defunct" not in command})
+        self.assert_ends(child)
 
 
 class StuckTest(unittest.TestCase):

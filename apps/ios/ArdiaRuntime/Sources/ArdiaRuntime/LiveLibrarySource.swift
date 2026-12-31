@@ -286,14 +286,14 @@ public nonisolated final class LiveLibrarySource: LibrarySource {
       return DownloadItem(
         id: item.id.uuidString.lowercased(),
         fileName: shownFileName(name: item.name),
-        mimeType: nil,
+        mimeType: item.walletPass?.rawValue,
         expectedBytes: item.expected,
         receivedBytes: item.received,
         state: state,
         failure: failure,
         startedAt: item.startedDate,
         finishedAt: item.finishedDate,
-        fileURL: downloads.finishedFile(for: item.id)
+        fileURL: downloads.finishedFile(for: item.id), isPrivate: true
       )
     }
   }

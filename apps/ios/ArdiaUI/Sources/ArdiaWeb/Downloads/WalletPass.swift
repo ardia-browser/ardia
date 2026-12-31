@@ -1,3 +1,4 @@
+import ArdiaShell
 import Darwin
 import Foundation
 #if os(iOS)
@@ -6,10 +7,6 @@ import PassKit
 
 nonisolated enum WalletPass {
   static let largestFile = 32 * 1024 * 1024
-
-  static func matches(name: String, mimeType: String?) -> Bool {
-    mimeType?.lowercased() == "application/vnd.apple.pkpass" || (name as NSString).pathExtension.lowercased() == "pkpass"
-  }
 
   static func read(_ file: URL) -> Data? {
     let descriptor = file.withUnsafeFileSystemRepresentation { path in
@@ -26,9 +23,26 @@ nonisolated enum WalletPass {
   }
 
   #if os(iOS)
-  @concurrent static func load(_ file: URL) async -> sending PKPass? {
+  enum Contents {
+    case single(PKPass)
+    case bundle(Data)
+
+    @MainActor func controller() -> PKAddPassesViewController? {
+      switch self {
+      case .single(let pass): return PKAddPassesViewController(pass: pass)
+      case .bundle(let data):
+        if #available(iOS 27, *) { return PKAddPassesViewController(passesArchiveData: data) }
+        return nil
+      }
+    }
+  }
+
+  @concurrent static func load(_ file: URL, kind: WalletPassKind) async -> sending Contents? {
     guard let data = read(file), !Task.isCancelled else { return nil }
-    return try? PKPass(data: data)
+    switch kind {
+    case .single: return try? .single(PKPass(data: data))
+    case .bundle: return .bundle(data)
+    }
   }
   #endif
 }

@@ -1,4 +1,5 @@
 #if canImport(WebKit)
+import ArdiaShell
 import Foundation
 import Testing
 #if os(iOS)
@@ -9,24 +10,33 @@ import WebKit
 
 @Suite struct WalletPassTests {
   @Test(arguments: [
-    ("card.pkpass", "application/vnd.apple.pkpass", false, true),
-    ("card.pkpass", "application/octet-stream", false, true),
-    ("ticket", "application/vnd.apple.pkpass", true, true),
-    ("CARD.PKPASS", "application/octet-stream", true, true),
-    ("bundle.pkpasses", "application/vnd.apple.pkpasses", false, false),
-    ("notes.txt", "text/plain", false, false),
+    ("card.pkpass", "application/vnd.apple.pkpass", false, WalletPassKind.single),
+    ("card.pkpass", "application/octet-stream", false, WalletPassKind.single),
+    ("ticket", "application/vnd.apple.pkpass", true, WalletPassKind.single),
+    ("CARD.PKPASS", "application/octet-stream", true, WalletPassKind.single),
+    ("bundle.pkpasses", "application/vnd.apple.pkpasses", false, WalletPassKind.bundle),
+    ("Order 4.PKPASSES", "application/octet-stream", true, WalletPassKind.bundle),
+    ("tickets", "application/vnd.apple.pkpasses", false, WalletPassKind.bundle),
+    ("tickets.pkpasses.zip", "application/zip", false, nil),
   ])
   func `a finished download is offered to Wallet only when it is a pass`(
-    name: String, mimeType: String, isPrivate: Bool, isPass: Bool
+    name: String, mimeType: String, isPrivate: Bool, kind: WalletPassKind?
   ) async throws {
     let folder = FileManager.default.temporaryDirectory.appending(path: "ardia-pass-\(UUID().uuidString)", directoryHint: .isDirectory)
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
     let source = folder.appending(path: name)
     try Data(count: 512).write(to: source)
-    let center = DownloadCenter(directory: folder.appending(path: "Downloads"), privateRoot: folder.appending(path: "Private"))
+    let alias = folder.appending(path: "alias", directoryHint: .isDirectory)
+    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: folder)
+    let center = DownloadCenter(directory: alias.appending(path: "Downloads"), privateRoot: alias.appending(path: "Private"))
     var offered: [WalletQueue.Offer] = []
-    center.onPass = { file, privacy in offered.append(.init(file: file, isPrivate: privacy)) }
+    var completions = 0
+    center.onPublicPassFinished = { completions += 1 }
+    center.onPass = {
+      offered.append($0)
+      return false
+    }
     let view = WKWebView()
     #if os(iOS)
     let window = try #require((UIWindow.self as NSObject.Type).init() as? UIWindow)
@@ -46,7 +56,20 @@ import WebKit
     #expect(offered.isEmpty)
     center.downloadDidFinish(download)
     center.downloadDidFinish(download)
-    #expect(offered == (isPass ? [.init(file: target, isPrivate: isPrivate)] : []))
+    #expect(center.items.first?.walletPass == kind)
+    let id = try #require(center.items.first?.id)
+    let reopened = try #require(center.finishedFile(for: id))
+    #expect(offered == (kind.map { [.init(file: reopened, isPrivate: isPrivate, kind: $0)] } ?? []))
+    #expect(completions == 0)
+    center.walletDidFinish()
+    center.walletDidFinish()
+    #expect(completions == (kind?.isSupported == true && !isPrivate ? 1 : 0))
+    if kind == .bundle {
+      let replacement = target.deletingLastPathComponent().appending(path: "another.pkpasses")
+      try FileManager.default.moveItem(at: target, to: replacement)
+      try FileManager.default.createSymbolicLink(at: target, withDestinationURL: replacement)
+      #expect(center.finishedFile(for: id) == nil)
+    }
   }
 
   private let regular = WalletQueue.Offer(file: URL(filePath: "/card.pkpass"), isPrivate: false)
@@ -80,6 +103,18 @@ import WebKit
     #expect(queue.next(isActive: true, showsPrivate: true) == .keep)
     queue.closed()
     #expect(queue.next(isActive: true, showsPrivate: true) == .show(hidden))
+  }
+
+  @Test func `opening a queued or visible pass does not stack a second sheet`() {
+    var queue = WalletQueue()
+    queue.add(regular)
+    queue.add(regular)
+    #expect(queue.next(isActive: true, showsPrivate: false) == .show(regular))
+    queue.add(regular)
+    queue.closed()
+    #expect(queue.next(isActive: true, showsPrivate: false) == .keep)
+    queue.add(regular)
+    #expect(queue.next(isActive: true, showsPrivate: false) == .show(regular))
   }
 
   @Test func `ending the private session drops private passes only`() {

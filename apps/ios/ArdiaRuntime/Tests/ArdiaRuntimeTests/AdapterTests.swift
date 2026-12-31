@@ -743,10 +743,21 @@ struct AdapterTests {
     #expect(LiveNotifications.enterPrivateContext(model))
     #expect(model.isShowingPrivate)
     #expect(model.selectedTab?.id == privateTabID)
+    _ = try runtime.apply(.open(url: "https://second.example/", isPrivate: true, fromAnotherApp: false), nowMs: 3)
+    model.refreshTabs()
+    let other = try #require(model.tabs.tabs.filter(\.isPrivate).last)
+    #expect(model.selectTab(id: other.id))
+    model.send(.openDeck)
+    model.isIncognito = false
+    #expect(model.isShowingPrivate && !model.showsPrivatePage)
+    #expect(LiveNotifications.enterPrivateContext(model))
+    #expect(model.showsPrivatePage)
+    #expect(model.selectedTab?.id == other.id)
 
     let listed = try await library.downloads()
     #expect(listed.count == 1)
     #expect(listed.first?.id == firstID.uuidString.lowercased())
+    #expect(listed.first?.isPrivate == true)
     #expect(listed.first?.state == .finished)
     #expect(listed.first?.startedAt == started)
     #expect(listed.first?.finishedAt == wallClock)
@@ -1056,6 +1067,61 @@ struct AdapterRuleTests {
     #expect(record(isPrivate: false, phase: .failed(.cancelled))?.state == .cancelled)
     uptime += 3
     #expect(record(isPrivate: false) == nil)
+  }
+
+  @Test("A pass waits for activation and an idle Wallet before requesting notifications", arguments: [false, true], [false, true])
+  func walletOffer(initiallyActive: Bool, canAddPasses: Bool) {
+    let presenter = WalletPresenter()
+    presenter.isActive = initiallyActive
+    var idle = false
+    presenter.onIdle = { idle = true }
+    let offer = WalletQueue.Offer(file: URL(filePath: "/ticket.pkpass"), isPrivate: false)
+    #expect(presenter.offer(offer, canAddPasses: canAddPasses) == canAddPasses)
+    #expect(idle == (initiallyActive && !canAddPasses))
+    presenter.isActive = true
+    #expect(idle == !canAddPasses)
+  }
+
+  @Test("A refused offer during dismissal waits for the Wallet animation to finish")
+  func walletDismissal() {
+    let presenter = WalletPresenter()
+    presenter.isActive = true
+    var idle = false
+    presenter.onIdle = { idle = true }
+    presenter.dismissSheet { finish in
+      let offer = WalletQueue.Offer(file: URL(filePath: "/ticket.pkpass"), isPrivate: false)
+      #expect(!presenter.offer(offer, canAddPasses: false))
+      #expect(!idle)
+      finish()
+    }
+    #expect(idle)
+  }
+
+  @Test("Wallet downloads keep their pass type across a restart even without a file extension")
+  func recordedWalletPass() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(await runtime.openedClient())
+    let directory = scratch.root.appending(path: "Downloads", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let file = directory.appending(path: "tickets")
+    try Data(count: 32).write(to: file)
+    let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
+    let item = DownloadCenter.Item(
+      id: UUID(), name: "tickets", isPrivate: false, startedAt: 1, received: 32, phase: .finished(file), walletPass: .bundle)
+    let record = try #require(recorder.record(for: item))
+    _ = try await client.downloads.put(record: record)
+    let library = LiveLibrarySource(runtime: runtime, downloadsDirectory: directory, actions: .none)
+    let downloads = DownloadCenter(directory: directory)
+    var offered: WalletQueue.Offer?
+    downloads.onPass = {
+      offered = $0
+      return true
+    }
+    #expect(await LiveNotifications.openSavedPass(item.id, library: library, downloads: downloads))
+    #expect(offered == .init(file: file.resolvingSymlinksInPath().standardizedFileURL, isPrivate: false, kind: .bundle))
+    await runtime.close()
   }
 
   @Test("A download is saved with its web address, and never with an address that only its page can open")

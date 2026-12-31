@@ -46,8 +46,10 @@ test("remote closes filter the batch before predicting or asking which pages wil
     assert.ok(targets.includes(`Action::${action} { tabs }`), `${action} must use the remote close guard`);
   }
   assert.match(dispatch, /self\.protect_remote_pages\(action\)[\s\S]*self\.pages_closed_by\(&action\)[\s\S]*self\.ask_before_closing\(&action,/);
-  assert.match(functionBody(closing, "protect_remote_pages") ?? "", /remote_close_tabs\(&mut action\) \{\s*\*tabs = self\.without_unsaved_work\(std::mem::take\(tabs\)\);/);
-  assert.match(functionBody(closing, "closing_after_asking"), /remote_close_tabs\(&mut action\)[\s\S]*tabs\.retain\([\s\S]*return [^;]*\.then_some\(action\)/,
+  assert.match(functionBody(closing, "protect_remote_pages") ?? "", /remote_close_tabs\(&mut action\) \{\s*\*tabs = self\.without_unsaved_work\(std::mem::take\(tabs\)\);[\s\S]*self\.pages_closed_by\(&action\)[\s\S]*safe\.extend\(self\.without_unsaved_work\(others\)\);\s*return self\.remote_close_within\(action, &safe\);/,
+    "a page that closes along with a listed tab, such as its peek, gets the same check");
+  assert.match(functionBody(closing, "remote_close_within") ?? "", /self\.pages_closed_by\(action\)[\s\S]*allowed\.contains\(tab\)[\s\S]*&& within\(&action\)\)\.then_some\(action\)/);
+  assert.match(functionBody(closing, "closing_after_asking"), /remote_close_tabs\(&mut action\)[\s\S]*tabs\.retain\([\s\S]*return self\.remote_close_within\(action, &allowed\);/,
     "after a leave prompt, replay the remote close so the remaining tabs get checked again");
 });
 

@@ -123,6 +123,90 @@ mod tests {
     }
 
     #[test]
+    fn a_remote_close_keeps_the_source_of_a_peek_that_stays_and_still_closes_its_siblings() {
+        let _scope = crate::control_scope::ControlScope::isolated();
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Peek {
+            Clean,
+            Typed,
+            Response,
+            Stays,
+            Leaves,
+        }
+        for folder in [false, true] {
+            for peek in [
+                Peek::Clean,
+                Peek::Typed,
+                Peek::Response,
+                Peek::Stays,
+                Peek::Leaves,
+            ] {
+                let world = World::new(2);
+                let app = &world.app;
+                let [source, sibling] = &world.hidden[..] else {
+                    unreachable!("two hidden tabs")
+                };
+                let window = app.store().snapshot().tabs[source].window_id.clone();
+                app.dispatch_action(Action::ActivateTab {
+                    tab: source.clone(),
+                })
+                .unwrap();
+                world.pump();
+                let opened = app
+                    .dispatch_action(Action::OpenPeek {
+                        window,
+                        url: "https://peek.example/".into(),
+                        source: Some(source.clone()),
+                    })
+                    .unwrap()
+                    .tab
+                    .unwrap();
+                world.pump();
+                app.reconcile();
+                world.pump();
+                let page = world.engine_tab(&opened);
+                app.dispatch_action(Action::ActivateTab {
+                    tab: world.front.clone(),
+                })
+                .unwrap();
+                world.pump();
+                match peek {
+                    Peek::Clean => {}
+                    Peek::Typed => world.engine.set_soft_keeps(page, vec![26]),
+                    Peek::Response => world.engine.set_soft_keeps(page, vec![27]),
+                    Peek::Stays | Peek::Leaves => {
+                        world.engine.set_asks_before_leaving(page, true).unwrap();
+                    }
+                }
+                let tabs = vec![source.clone(), sibling.clone()];
+                app.dispatch_action(if folder {
+                    Action::CloseSyncedTabs { tabs }
+                } else {
+                    Action::CloseTabsClosedElsewhere { tabs }
+                })
+                .unwrap();
+                let settle = || {
+                    for _ in 0..6 {
+                        app.poll_parked();
+                        world.pump();
+                    }
+                };
+                settle();
+                if matches!(peek, Peek::Stays | Peek::Leaves) {
+                    assert_eq!(world.engine.leave_prompts(), [page]);
+                    assert!(world.engine.answer_leave_prompt(page, peek == Peek::Leaves));
+                    settle();
+                }
+                let kept = !matches!(peek, Peek::Clean | Peek::Leaves);
+                let state = app.store().snapshot();
+                assert_eq!(state.tabs.contains_key(source), kept, "{folder} {peek:?}");
+                assert_eq!(state.tabs.contains_key(&opened), kept, "{folder} {peek:?}");
+                assert!(!state.tabs.contains_key(sibling), "{folder} {peek:?}");
+            }
+        }
+    }
+
+    #[test]
     fn a_page_the_engine_could_not_check_is_kept() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let world = World::new(2);

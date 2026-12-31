@@ -49,11 +49,31 @@ impl AppCoordinator {
     pub(super) fn protect_remote_pages(&self, mut action: Action) -> Option<Action> {
         if let Some(tabs) = remote_close_tabs(&mut action) {
             *tabs = self.without_unsaved_work(std::mem::take(tabs));
-            if tabs.is_empty() {
-                return None;
-            }
+            let mut safe: HashSet<TabId> = tabs.iter().cloned().collect();
+            let mut others = self.pages_closed_by(&action).all();
+            others.retain(|tab| !safe.contains(tab));
+            safe.extend(self.without_unsaved_work(others));
+            return self.remote_close_within(action, &safe);
         }
         Some(action)
+    }
+
+    fn remote_close_within(&self, mut action: Action, allowed: &HashSet<TabId>) -> Option<Action> {
+        let within = |action: &Action| {
+            let closing = self.pages_closed_by(action).all();
+            closing.iter().all(|tab| allowed.contains(tab))
+        };
+        if !within(&action) {
+            let mut one = action.clone();
+            remote_close_tabs(&mut action)?.retain(|tab| {
+                remote_close_tabs(&mut one).is_some_and(|tabs| {
+                    *tabs = vec![tab.clone()];
+                    true
+                }) && within(&one)
+            });
+        }
+        let closes_any = !remote_close_tabs(&mut action)?.is_empty();
+        (closes_any && within(&action)).then_some(action)
     }
 
     pub(crate) fn pages_closed_by(&self, action: &Action) -> ClosingPages {
@@ -481,13 +501,9 @@ impl AppCoordinator {
         staying: &[TabId],
     ) -> Option<Action> {
         if let Some(tabs) = remote_close_tabs(&mut action) {
-            let allowed: HashSet<_> = expected.iter().collect();
+            let allowed: HashSet<TabId> = expected.iter().cloned().collect();
             tabs.retain(|tab| allowed.contains(tab));
-            let closing = self.pages_closed_by(&action).all();
-            return closing
-                .iter()
-                .all(|tab| allowed.contains(tab))
-                .then_some(action);
+            return self.remote_close_within(action, &allowed);
         }
         let last_closes_window = matches!(
             action,

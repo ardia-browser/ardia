@@ -318,7 +318,7 @@ for (const [name, signal, code] of [
     const env = { ...process.env, AC_LOCK_ROOT: join(cwd, "lock") };
     const lock = heldElsewhere(env);
     const args = [ENERGY, "run", "--out", join(cwd, "out"), "--browsers", "ardia", "--rounds", "1", "--launches", "hidden",
-      "--port", String(await freePort()), "--page-port", String(await freePort())];
+      "--port", String(await freePort()), "--page-port", "0"];
     const child = spawn(process.execPath, args, { cwd, env, stdio: ["ignore", "ignore", "pipe"], detached: true });
     t.after(() => child.kill("SIGKILL"));
     let said = "";
@@ -450,7 +450,7 @@ ${open}
     chmodSync(join(cwd, "bin", name), 0o755);
   }
   const env = { ...process.env, HOME: cwd, AC_LOCK_ROOT: join(cwd, "lock"), PATH: `${join(cwd, "bin")}:${process.env.PATH}` };
-  const ports = ["--port", String(await freePort()), "--page-port", String(await freePort())];
+  const ports = ["--port", String(await freePort()), "--page-port", "0"];
   const start = (bench, args) => {
     const child = spawn(process.execPath, [bench, ...args, "--out", join(cwd, "out"), ...ports], { cwd, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });
     benchesIn.set(cwd, [...(benchesIn.get(cwd) ?? []), child]);

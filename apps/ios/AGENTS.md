@@ -264,6 +264,15 @@ UI
 - After Stop ends a Back or Forward to another site, WebKit's history stays on the page never reached. `WebTab` asks for
   that page again and refuses it, which puts history back without a reload; until then it shows the page's own address
   and holds the next Back, Forward, Reload or typed address (#15800).
+- WebKit can lose a Back or Forward that asks the server and is now redirected to another site: the address returns to
+  the history page's and the load never ends. `HistoryStep` spots that and `WebTab` opens the redirect itself, once. A
+  healthy load can show the same sign, so it counts only when the page on screen is from the history page's site, the
+  redirect isn't, and the page answers a script before WebKit asks for another request. The policy callback in `WebTab`
+  isn't `async` for that reason: an async one ran after the answer. The redirect opens with `WKWebView.load`, which drops
+  Forward. `location.replace` from the page on screen would keep it, but shows that page the redirect's address, lets it
+  cancel the load and can open another app. After Stop the redirect is still reopened, and stopped as it starts, because
+  `stopLoading()` leaves WebKit loading on the history page. `HistoryStep` keeps that Stop: a link that starts first would
+  use up the one in `LoadStart`. A redirect that isn't a GET is never asked for again, so its load only ends in Ardia (#15546).
 - On every screen, `PageSideInsets` keeps the web view's scroll view on `.always` so UIKit folds both side safe
   areas (#4640) and software keyboard overlap into `adjustedContentInset` alongside `obscuredContentInsets`.
   `contentInset.top` subtracts `safeAreaInsets.top` from the wanted top clearance so the top clears the status bar
@@ -438,6 +447,10 @@ always the replacement identity.
   `crates/app/resources/ubol-webkit.sh` (the Mac app's converter) and copies the `.rules` files of the lists it
   enables by default plus `annoyances-cookies`. A Release build fails without them, a Debug build warns, and without
   the folder Block Ads falls back to the few dozen hosts in `BuiltInBlockRules.swift`.
+- WebKit refuses a whole group for one bad rule, so `ContentBlocker` finds the bad ones, builds the group again without
+  them and Settings shows how many were left out (#15501). `manifest.json` keeps their hashes until the iOS version changes.
+  Blocking rules a search had no checks left for are left out of their own list until the next list edit. Exceptions it
+  didn't get to stay in, because every list needs them.
 - The `release` job in `release-mobile.yml` archives this app on GitHub's `xcode-27` runner. Keep its
   `DEVELOPER_DIR` identical to the `ios` job in `_mobile.yml` when updating Xcode (#19426).
 - Both apps ship under one App Store record, so their release inputs live here and both `release-ios` scripts read

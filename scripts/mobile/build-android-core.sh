@@ -126,15 +126,18 @@ case "$(uname -s)" in
   *) host_lib=libardia_mobile.so ;;
 esac
 side_pids=()
+stop_tree() {
+  local child
+  kill -STOP "$1" 2>/dev/null || return 0
+  for child in $(pgrep -P "$1" || true); do
+    stop_tree "$child"
+  done
+  kill -KILL "$1" 2>/dev/null || true
+}
 cleanup() {
-  local pid child children
+  local pid
   for pid in ${side_pids[@]+"${side_pids[@]}"}; do
-    kill -STOP "$pid" 2>/dev/null || continue
-    children="$(pgrep -P "$pid" || true)"
-    kill -KILL "$pid" 2>/dev/null || true
-    for child in $children; do
-      kill "$child" 2>/dev/null || true
-    done
+    stop_tree "$pid"
     wait "$pid" 2>/dev/null || true
   done
   rm -rf "$work"

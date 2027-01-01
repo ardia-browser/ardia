@@ -26,11 +26,20 @@ printf '%s %s\n' "$BUILD_LABEL" "$step" >>"$MARKERS/log"
 printf '%s|%s|%s|%s\n' "$step" "$RUSTFLAGS" "$SOURCE_DATE_EPOCH" "$(env | sed -n 's/^CFLAGS_[a-z0-9_]*=//p')" >>"$MARKERS/flags"
 printf '%s\n' "$$" >"$MARKERS/$BUILD_LABEL.$step.pid"
 if [[ "$HOLD_AT" == "$step" ]]; then
+  if [[ -n "$FAIL_AT" ]]; then
+    sleep 60 &
+    printf '%s\n' "$!" >"$MARKERS/$BUILD_LABEL.compiler.part"
+    mv "$MARKERS/$BUILD_LABEL.compiler.part" "$MARKERS/$BUILD_LABEL.compiler.pid"
+  fi
   while [[ ! -e "$MARKERS/$BUILD_LABEL.release" ]] && (( SECONDS < 60 )); do
     sleep 0.02
   done
 fi
-if [[ "$FAIL_AT" == "$step" ]]; then echo "fake $step failure" >&2; exit 101; fi
+if [[ "$FAIL_AT" == "$step" ]]; then
+  while [[ -n "$HOLD_AT" && ! -e "$MARKERS/$BUILD_LABEL.compiler.pid" ]] && (( SECONDS < 60 )); do sleep 0.02; done
+  echo "fake $step failure" >&2
+  exit 101
+fi
 case "$step" in
   abi)
     built="$CARGO_TARGET_DIR/$triple/mobile"
@@ -328,11 +337,14 @@ test("the ABIs, the host library and uniffi-bindgen build beside each other (#20
 test("a failed ABI build stops the host build beside it, and a failed host build fails the script (#20362)", onUnix, async (t) => {
   const box = sandbox(t);
   for (const holdAt of ["rustc", "build"]) {
-    const failed = await box.build(`abi-${holdAt}`, { args: EVERYTHING, holdAt, failAt: "abi" }).closed;
-    assert.notEqual(failed.code, 0);
-    assert.match(failed.stderr, /fake abi failure/);
-    const orphan = box.stepPid(`abi-${holdAt}`, holdAt);
-    if (orphan) await until(`cargo ${holdAt} to stop`, () => !alive(orphan), 5000);
+    const build = box.build(`abi-${holdAt}`, { args: EVERYTHING, holdAt, failAt: "abi" });
+    assert.notEqual((await build.exited).code, 0);
+    for (const step of [holdAt, "compiler"]) {
+      const pid = box.stepPid(`abi-${holdAt}`, step);
+      assert.ok(pid > 0, step);
+      await until(`the ${step} process of cargo ${holdAt} to stop`, () => !alive(pid), 5000);
+    }
+    assert.match((await build.closed).stderr, /fake abi failure/);
   }
   for (const failAt of ["rustc", "build"]) {
     const result = await box.build(`host-${failAt}`, { args: EVERYTHING, failAt }).closed;

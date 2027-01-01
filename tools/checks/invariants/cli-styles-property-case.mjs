@@ -383,8 +383,41 @@ test("styles command normalizes standard CSS property names to ASCII lowercase w
   assert.deepEqual(checkStylesPropertyCase(read(DEVTOOLS_FILE)), []);
 });
 
+const FIXTURE = `export function propertyName(name: string): string {
+  return name.startsWith("--") ? name : name.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());
+}
+
+function declarations(style: Record<string, unknown>, origin: string, order: number, agent = false) {
+  const byName = new Map<string, { name: string }>();
+  for (const property of [] as Record<string, string>[]) {
+    const important = false;
+    const declared = { name: propertyName(property["name"]), value: property["value"].replace(IMPORTANT, ""), important, origin, order, agent };
+    const earlier = byName.get(declared.name);
+    if (earlier !== undefined) continue;
+    byName.delete(declared.name);
+    byName.set(declared.name, declared);
+  }
+  return [...byName.values()];
+}
+
+async function computedStyles() {
+  const out = new Map<string, string>();
+  for (const item of [] as Record<string, string>[]) {
+    out.set(propertyName(item["name"]), item["value"]);
+  }
+  return out;
+}
+
+export function wantedProperties(given: unknown): Set<string> | null {
+  if (typeof given !== "string") return null;
+  const names = splitCsv(given).map(propertyName);
+  return names.length > 0 ? new Set(names) : null;
+}
+`;
+
 test("styles property-case invariant rejects regressions across propertyName, declarations, wantedProperties, and computedStyles", () => {
-  const source = read(DEVTOOLS_FILE);
+  assert.deepEqual(checkStylesPropertyCase(FIXTURE), []);
+
   const propertyNameLine = 'return name.startsWith("--") ? name : name.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());';
   const declarationLine = 'const declared = { name: propertyName(property["name"]), value: property["value"].replace(IMPORTANT, ""), important, origin, order, agent };';
   const wantedLine = "const names = splitCsv(given).map(propertyName);";
@@ -406,9 +439,9 @@ test("styles property-case invariant rejects regressions across propertyName, de
   ];
 
   for (const [target, replacement] of mutations) {
-    assert.ok(source.includes(target), `expected target in ${DEVTOOLS_FILE}: ${target}`);
-    const mutated = source.replace(target, replacement);
-    assert.notEqual(mutated, source);
+    assert.ok(FIXTURE.includes(target), `expected target in FIXTURE: ${target}`);
+    const mutated = FIXTURE.replace(target, replacement);
+    assert.notEqual(mutated, FIXTURE);
     assert.ok(checkStylesPropertyCase(mutated).length > 0, `expected invariant failure for mutation: ${replacement}`);
   }
 
@@ -418,8 +451,8 @@ test("styles property-case invariant rejects regressions across propertyName, de
   ];
 
   for (const [target, replacement] of validRefactors) {
-    assert.ok(source.includes(target), `expected target in ${DEVTOOLS_FILE}: ${target}`);
-    const refactored = source.replace(target, replacement);
+    assert.ok(FIXTURE.includes(target), `expected target in FIXTURE: ${target}`);
+    const refactored = FIXTURE.replace(target, replacement);
     assert.deepEqual(checkStylesPropertyCase(refactored), [], `expected valid refactor to pass: ${replacement}`);
   }
 });

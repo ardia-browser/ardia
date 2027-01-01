@@ -74,28 +74,66 @@ function collectFormatGAliases(sf) {
   return aliases;
 }
 
+function collectBoundNames(name, out = []) {
+  if (!name) return out;
+  if (ts.isIdentifier(name)) {
+    out.push(name.text);
+  } else if (ts.isObjectBindingPattern(name) || ts.isArrayBindingPattern(name)) {
+    for (const element of name.elements) {
+      if (ts.isBindingElement(element)) collectBoundNames(element.name, out);
+    }
+  }
+  return out;
+}
+
 function collectScopeMaps(sf) {
   const nodeScope = new WeakMap();
-  const visit = (node, parentScope) => {
+  const visit = (node, parentScope, fnScope) => {
+    if ((ts.isFunctionDeclaration(node) || ts.isClassDeclaration(node)) && node.name && ts.isIdentifier(node.name)) {
+      parentScope.delete(node.name.text);
+    }
     let scope = parentScope;
     if (
       ts.isSourceFile(node) ||
       ts.isBlock(node) ||
       ts.isModuleBlock(node) ||
       isFunctionNode(node) ||
+      ts.isCatchClause(node) ||
+      ts.isClassExpression(node) ||
       ts.isForStatement(node) ||
       ts.isForInStatement(node) ||
       ts.isForOfStatement(node)
     ) {
       scope = new Map(parentScope);
     }
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer && isConstDeclarationList(node.parent)) {
-      scope.set(node.name.text, node.initializer);
+    const nextFnScope = ts.isSourceFile(node) || isFunctionNode(node) ? scope : fnScope;
+    if (isFunctionNode(node)) {
+      if (node.name && ts.isIdentifier(node.name)) scope.delete(node.name.text);
+      for (const param of node.parameters) {
+        for (const name of collectBoundNames(param.name)) scope.delete(name);
+      }
+    }
+    if (ts.isClassExpression(node) && node.name && ts.isIdentifier(node.name)) {
+      scope.delete(node.name.text);
+    }
+    if (ts.isCatchClause(node) && node.variableDeclaration) {
+      for (const name of collectBoundNames(node.variableDeclaration.name)) scope.delete(name);
+    }
+    if (ts.isVariableDeclaration(node)) {
+      if (ts.isIdentifier(node.name) && node.initializer && isConstDeclarationList(node.parent)) {
+        scope.set(node.name.text, node.initializer);
+      } else {
+        const names = collectBoundNames(node.name);
+        for (const name of names) scope.delete(name);
+        if (ts.isVariableDeclarationList(node.parent) && (node.parent.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) === 0) {
+          for (const name of names) nextFnScope?.delete(name);
+        }
+      }
     }
     nodeScope.set(node, scope);
-    ts.forEachChild(node, (child) => visit(child, scope));
+    ts.forEachChild(node, (child) => visit(child, scope, nextFnScope));
   };
-  visit(sf, new Map());
+  visit(sf, new Map(), null);
   return nodeScope;
 }
 
@@ -411,6 +449,13 @@ test("CLI wait timeout invariant rejects default formatG, bad precisions, bypass
     "const msg = `Timed out after ${formatG(timeout * 1000, prec)}ms`;",
     "import { formatG as g } from \"../../util/numbers.ts\"; const msg = `Timed out after ${g(timeout * 1000)}ms`;",
     "const msg = `Timed out after ${numbers.formatG(timeout * 1000)}ms`;",
+    "const P = 12; function display(timeout: number, P: number) { return `Timed out after ${formatG(timeout * 1000, P)}ms`; }",
+    "const P = 12; function display(timeout: number, { P }: { P: number }) { return `Timed out after ${formatG(timeout * 1000, P)}ms`; }",
+    "const P = 12; function display(timeout: number) { let P = 12; P = 6; return `Timed out after ${formatG(timeout * 1000, P)}ms`; }",
+    "const P = 12; function display(timeout: number, o: { P: number }) { const { P } = o; return `Timed out after ${formatG(timeout * 1000, P)}ms`; }",
+    "const P = 12; function display(timeout: number, a: number[]) { const [, P] = a; return `Timed out after ${formatG(timeout * 1000, P)}ms`; }",
+    "const P = 12; function display(timeout: number) { try { throw 6; } catch (P) { return `Timed out after ${formatG(timeout * 1000, P as number)}ms`; } }",
+    "const P = 12; { function P() { return 6; } const msg = `Timed out after ${formatG(timeout * 1000, P as unknown as number)}ms`; }",
   ];
   for (const snippet of badSnippets) {
     assert.ok(checkWaitTimeouts("sample.ts", snippet).problems.length > 0, `expected failure for ${snippet}`);

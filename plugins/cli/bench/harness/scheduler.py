@@ -122,13 +122,19 @@ class Scheduler:
             busy_slots = self.slots_in_use()
             limit = self.min_round() + self.lead
             floor = self.pace_floor()
+            lane_by_group = {}
             chosen = None
             for it in self.pending:
                 if it["round"] > limit or self.not_before.get(it["run_id"], 0) > now:
                     continue
                 if not self.pace_ok(it, floor):
                     continue
-                lane, warm = self.lane_for(self.group_of(it))
+                group = self.group_of(it)
+                cached = lane_by_group.get(group)
+                if cached is None:
+                    cached = self.lane_for(group)
+                    lane_by_group[group] = cached
+                lane, warm = cached
                 if lane is None or (it["task"], self.port_offset(lane, it["task"])) in busy_slots:
                     continue
                 if warm and can_reuse:

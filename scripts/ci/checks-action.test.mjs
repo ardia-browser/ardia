@@ -125,6 +125,7 @@ test("security checks and what changes shared files finish before the lanes star
   assert.deepEqual(order, order.toSorted((a, b) => a - b));
   const [startRust, , boundaries, contracts, rust, verifiers] = order.map((index) => steps[index]);
   assert.equal(startRust.if, "inputs.rust != 'true'");
+  assert.match(startRust.run, /nohup env -u GITHUB_PATH bash -c '/);
   assert.match(startRust.run, /scripts\/ci\/rustup\.sh toolchain install --profile minimal && scripts\/ci\/rustup\.sh target add x86_64-unknown-linux-musl/);
   assert.match(startRust.run, /mv "\$2\.part" "\$2"/);
   assert.equal(boundaries.run, BOUNDARIES, "a lane could swap a file in the checkout while the boundary check reads it");
@@ -133,6 +134,7 @@ test("security checks and what changes shared files finish before the lanes star
   assert.match(rust.run, /checks-rustup\.status/);
   assert.match(rust.run, /The Rust toolchain install did not finish in 15 minutes/);
   assert.match(rust.run, /The Rust toolchain install failed with exit code \$rc/);
+  assert.match(rust.run, /echo "\$HOME\/\.cargo\/bin" >> "\$GITHUB_PATH"/);
   assert.match(rust.run, /else\n  scripts\/ci\/rustup\.sh toolchain install --profile minimal\n  scripts\/ci\/rustup\.sh target add x86_64-unknown-linux-musl\nfi$/);
   assert.equal(verifiers.run, UPDATE_VERIFIERS, "a lane could swap the verifier's sources while it is built and tested");
   assert.equal(verifiers.env, undefined);
@@ -277,4 +279,54 @@ test("the processor cap is never lifted: with no free slot the step fails and st
 test("every launcher waits for a slot before it starts a lane", () => {
   assert.equal(pool.run.match(/^ {2}take_slot \|\| give_up "\$name"\n {2}names\+=\("\$name"\)$/gm).length, 2);
   assert.match(pool.run, /^lane_timeout=\$\{CHECKS_LANE_TIMEOUT:-600\}$/m);
+});
+
+test("background Rust setup publishes cargo's bin directory in the join step and fails on installer errors", (t) => {
+  const start = steps[at("Start Rust toolchain install")];
+  const joinStep = steps[at("Install Rust before the repository checks build with it in parallel")];
+  for (const [exitCode, expectOk] of [[0, true], [7, false]]) {
+    const dir = mkdtempSync(join(tmpdir(), "checks-rust-bg-"));
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const home = join(dir, "home");
+    const runnerTemp = join(dir, "temp");
+    const ciDir = join(dir, "scripts", "ci");
+    mkdirSync(home, { recursive: true });
+    mkdirSync(runnerTemp, { recursive: true });
+    mkdirSync(ciDir, { recursive: true });
+    const log = join(dir, "calls.log");
+    const rustup = join(ciDir, "rustup.sh");
+    writeFileSync(rustup, `#!/bin/sh\necho "$*" >>"${log}"\nif [ -n "\${GITHUB_PATH:-}" ]; then echo "${home}/.cargo/bin" >>"$GITHUB_PATH"; fi\nexit ${exitCode}\n`);
+    chmodSync(rustup, 0o755);
+    const step1Path = join(dir, "step1-path");
+    const step2Path = join(dir, "step2-path");
+    writeFileSync(step1Path, "");
+    writeFileSync(step2Path, "");
+    const baseEnv = { PATH: process.env.PATH, HOME: home, RUNNER_TEMP: runnerTemp, RUNNER_OS: "Linux" };
+    const started = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", start.run], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: STUCK,
+      env: { ...baseEnv, GITHUB_PATH: step1Path },
+    });
+    assert.equal(started.status, 0, started.stderr);
+    const joined = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", joinStep.run], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: STUCK,
+      env: { ...baseEnv, RUST_BG: "true", GITHUB_PATH: step2Path },
+    });
+    assert.equal(readFileSync(step1Path, "utf8"), "", "background installer must not write to the detached step's GITHUB_PATH");
+    if (expectOk) {
+      assert.equal(joined.status, 0, joined.stdout + joined.stderr);
+      assert.equal(readFileSync(step2Path, "utf8").trim(), join(home, ".cargo", "bin"));
+      assert.deepEqual(readFileSync(log, "utf8").trim().split("\n"), [
+        "toolchain install --profile minimal",
+        "target add x86_64-unknown-linux-musl",
+      ]);
+    } else {
+      assert.equal(joined.status, 1);
+      assert.match(joined.stdout + joined.stderr, /failed with exit code 7/);
+      assert.equal(readFileSync(step2Path, "utf8"), "");
+    }
+  }
 });

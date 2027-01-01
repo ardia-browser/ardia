@@ -74,12 +74,8 @@ impl SettingsWindowView {
                 self.menu_return = window.focused(cx);
             }
             window.focus(&self.menu_focus, cx);
-        } else if self.menu_focus.is_focused(window) {
-            let back = self
-                .menu_return
-                .take()
-                .unwrap_or_else(|| self.focus.clone());
-            window.focus(&back, cx);
+        } else {
+            self.return_menu_focus(window, cx);
         }
         cx.notify();
     }
@@ -539,7 +535,8 @@ impl Popup {
         };
         if let Some(menu) = self.0.take() {
             if menu.focus.is_focused(window) {
-                if let Some(previous) = menu.previous {
+                let previous = menu.previous;
+                if let Some(previous) = previous.filter(|previous| previous.is_rendered(window)) {
                     window.focus(&previous, cx);
                 } else {
                     window.blur(cx);

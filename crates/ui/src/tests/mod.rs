@@ -89,6 +89,7 @@ mod main_window_corner;
 mod media;
 mod media_sessions;
 mod meeting_alert_view;
+mod menu_focus_return;
 mod menu_target_gone;
 mod menus;
 mod mini_player_controls;

@@ -141,9 +141,11 @@ export async function copyTarget(
         if (!quiet(error)) throw error;
       });
     }
-    const seen = await appTabMap(state, Math.min(WINDOWS_TIMEOUT * 2, left()), (rows) => {
-      const row = rows.find((one) => one.id === clone);
-      loading = !preserved && row !== undefined && typeof row["targetId"] !== "string" && !isErrorPageUrl(row["url"]);
+    const seen = await appTabMap(state, Math.min(WINDOWS_TIMEOUT * 2, left()), {
+      listed(rows) {
+        const row = rows.find((one) => one.id === clone);
+        loading = !preserved && row !== undefined && typeof row["targetId"] !== "string" && !isErrorPageUrl(row["url"]);
+      },
     }).catch((error: unknown) => {
       if (error instanceof Cancelled) throw error;
       return new Map<string, string>();
@@ -310,9 +312,18 @@ export async function cmdTab(ctx: Ctx, argv: string[]): Promise<Result> {
   await state.connect();
   if (action === "list") {
     await state.refreshTargets();
-    const all = state.describeTabs(await appTabMap(state));
+    let warning: string | null = null;
+    const apps = await appTabMap(state, undefined, {
+      onTimeout() {
+        warning = "Ardia's window list timed out. Tab details may be incomplete.";
+      },
+    });
+    const all = state.describeTabs(apps);
     const tabs = profile === null ? all : await tabsInProfile(state, all, profile);
-    return new Result({ tabs }, tabs.map((tab) => tabLine(tab, state.session)).join("\n") || "No tabs");
+    const empty = warning ? "No matching tabs in the partial results" : "No tabs";
+    const result = new Result(warning ? { tabs, warning } : { tabs }, tabs.map((tab) => tabLine(tab, state.session)).join("\n") || empty);
+    result.notice = warning;
+    return result;
   }
   if (action === "new") {
     const label = (options["label"] as string | undefined) ?? null;

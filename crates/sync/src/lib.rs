@@ -25,6 +25,7 @@ mod setting_edits;
 pub mod store;
 pub mod summary;
 mod sync_folder;
+mod sync_spaces;
 pub mod telemetry_events;
 pub mod vault;
 mod vault_cloud;
@@ -87,7 +88,7 @@ use telemetry::Consent;
 use adapters::{AdapterMemory, CycleContext, CycleView, DeviceDetails};
 use commits::{Live, Step, Writer};
 use host::SyncHost;
-pub use host::device_name;
+pub use host::{device_name, this_device_details};
 pub use keys::phrase_entropy;
 use keys::{KeyState, KeyStore};
 use outside::EngineOutside;
@@ -308,13 +309,6 @@ fn is_drive(path: &str) -> bool {
         (chars.next(), chars.next(), chars.next()),
         (Some(letter), Some(':'), None) if letter.is_ascii_alphabetic()
     )
-}
-
-pub fn this_device_details(version: String) -> DeviceDetails {
-    DeviceDetails {
-        version: Some(version),
-        os: host::os_label(),
-    }
 }
 
 impl SyncEngine {
@@ -752,7 +746,7 @@ impl SyncEngine {
             return;
         }
         if enabled && let Some(device) = device {
-            let unlocked = self.unlock(&device);
+            let unlocked = !self.copied_from_elsewhere() && self.unlock(&device);
             self.inner.lock().writer.run_launch_effects();
             if unlocked {
                 self.load_saved_state();
@@ -894,6 +888,7 @@ impl SyncEngine {
         let mut inner = self.inner.lock();
         if SyncEngine::go_back_to_head(&mut inner) {
             inner.writer.count("sync_reloads_after_stale_commits");
+            adapters::release_unlinked_snapshots(&self.memory, &inner.doc);
         }
     }
 
@@ -1180,6 +1175,7 @@ impl SyncEngine {
         if !retiring && self.stopping.load(Ordering::Acquire) {
             return;
         }
+        adapters::release_deleted_profile_snapshots(&self.memory, &self.host.state());
         let consent = telemetry::counts::consent_in_scope();
         self.inner.lock().writer.consent_from(consent.clone());
         if self.inner.lock().writer.take_broken() == Some(CommitError::Stale) {
@@ -1773,26 +1769,10 @@ impl SyncEngine {
         force_passwords: bool,
     ) -> Result<u64, TransportError> {
         let view = CycleView::captured(&self.host);
-        {
-            let Inner {
-                doc,
-                scopes,
-                writer,
-                ..
-            } = inner;
-            let mut meta = doc.lock();
-            let state = view.state();
-            let retired = session_marks::settle_retired(&mut meta, &state);
-            if !retired.superseded.is_empty() {
-                self.host
-                    .post_action(state::actions::Action::ForgetSyncRetired {
-                        profiles: retired.superseded,
-                    });
-            }
-            writer.owe_acks(retired.unlinked);
-            links::app_scope_of(&mut meta, scopes, writer.outside().clocks());
-            links::freeze_removals(&mut meta, scopes, &state);
-        }
+        session_marks::prepare_cycle(inner, &self.host, &view.state(), |meta, state| {
+            self.note_spaces(meta, state, vault.chain_tag());
+        });
+        adapters::release_deleted_profile_snapshots(&self.memory, &view.state());
         #[cfg(test)]
         let hook = self.hooks.lock().snapshot_taken.clone();
         #[cfg(test)]
@@ -1801,6 +1781,7 @@ impl SyncEngine {
         let mut app_list = adapters::app_adapters(&cx, retiring);
         self.sync_one(inner, APP_SCOPE, vault, device, &mut app_list, Some(&view))?;
         drop(app_list);
+        let spaces_pending = self.sync_spaces(inner, vault, device, &view)?;
         {
             let Inner {
                 doc,
@@ -1827,6 +1808,7 @@ impl SyncEngine {
             }
         }
         let mut pending = inner.scopes.get(APP_SCOPE).map_or(0, |s| s.pending);
+        pending += spaces_pending;
         let links_now: Vec<(String, state::sync::ProfileLink)> = inner
             .doc
             .lock()
@@ -1838,8 +1820,11 @@ impl SyncEngine {
             let profile = ProfileId::new(profile_id.as_str());
             let exists = view.member(&profile);
             let retire = retiring || link.extra.get("retire") == Some(&Value::Bool(true));
-            if !retire && (!exists || !link.enabled) {
-                continue;
+            if retire || !exists || !link.enabled {
+                self.memory.lock().release_profile_snapshots(&profile);
+                if !retire {
+                    continue;
+                }
             }
             let scope = profile_scope(&link.sync_id);
             inner
@@ -1983,6 +1968,7 @@ impl SyncEngine {
             }
             let recovering = self.ready_for_setup(writer)?;
             let here = self.host.state();
+            self.note_spaces(&mut fresh, &here, keys.chain_tag());
             session_marks::mark_new_sync(&mut fresh, writer, here.sync_mark());
             writer.outside().using(Some(device), Some(folder));
             let setup = store::new_setup();
@@ -2074,7 +2060,8 @@ impl SyncEngine {
         let locked = {
             let inner = self.inner.lock();
             let doc = inner.doc.lock();
-            (doc.enabled && inner.status.state == SyncState::Locked)
+            let copied = adapters::spaces::copied_from_elsewhere(&doc, &self.details.machine);
+            (doc.enabled && inner.status.state == SyncState::Locked && !copied)
                 .then(|| (doc.device_id.clone(), doc.folder.clone()))
         };
         let (device, folder, rejoin) = match locked {
@@ -2417,8 +2404,12 @@ impl SyncEngine {
             }),
             ack,
         );
-        if landed && data_type == "settings" && !on {
-            self.settle_settings_without_sync();
+        if landed && !on {
+            if data_type == "settings" {
+                self.settle_settings_without_sync();
+            } else {
+                self.memory.lock().release_type_snapshots(data_type);
+            }
         }
         landed
     }
@@ -2433,13 +2424,17 @@ impl SyncEngine {
         on: bool,
         ack: Option<choices::ChoiceAck>,
     ) -> bool {
-        let profile = profile.clone();
-        self.edit_setting(
+        let target = profile.clone();
+        let landed = self.edit_setting(
             Arc::new(move |doc: &mut SyncDoc| {
-                crate::profile_sync::mark_profile_synced(doc, &profile, on)
+                crate::profile_sync::mark_profile_synced(doc, &target, on)
             }),
             ack,
-        )
+        );
+        if landed && !on {
+            self.memory.lock().release_profile_snapshots(profile);
+        }
+        landed
     }
 
     pub fn set_open_tabs_synced(&self, profile: &ProfileId, on: bool) -> bool {
@@ -2578,6 +2573,7 @@ impl SyncEngine {
                 }
                 None
             } else {
+                adapters::release_unlinked_snapshots(&self.memory, doc);
                 added
             }
         };

@@ -5,6 +5,7 @@ mod suggestions;
 use crate::chrome_slots;
 use suggestions::suggestion_list;
 
+pub use layout::FIELD_ANCHOR;
 use layout::{Footer, fit_toolbar, snap};
 pub use layout::{field_height, list_room};
 use std::time::Duration;
@@ -154,18 +155,31 @@ pub fn url_anchor(c: &Chrome) -> UrlAnchor {
         c.layout,
         crate::window::caption_buttons::platform(),
     );
-    let mut plan = crate::content::toolbar::plan(
+    let width = (card.w - corner_room).max(0.0);
+    let card_radius = c.layout.card_corners().top_right;
+    let plan = crate::content::toolbar::plan_clear_of_resize_corner(
+        c.layout,
         row,
-        (card.w - corner_room).max(0.0),
-        c.layout.card_corners().top_right,
-        sidebar_toggle,
-        casting,
-        feed.actions_of(&c.window.profile_id).len(),
-        crate::content::toolbar::NewTabTrail::default(),
+        card.x + width,
+        card_radius,
+        |room| {
+            let mut plan = crate::content::toolbar::plan(
+                row,
+                width - room,
+                card_radius,
+                sidebar_toggle,
+                casting,
+                feed.actions_of(&c.window.profile_id).len(),
+                crate::content::toolbar::NewTabTrail::default(),
+            );
+            if chrome_slots::any()
+                && active.is_none_or(|id| c.state.split_of(id.as_str()).is_none())
+            {
+                plan.reserve_plugins(c, c.active.map(|tab| tab.as_ref()));
+            }
+            plan
+        },
     );
-    if chrome_slots::any() && active.is_none_or(|id| c.state.split_of(id.as_str()).is_none()) {
-        plan.reserve_plugins(c, c.active.map(|tab| tab.as_ref()));
-    }
     UrlAnchor {
         left: card.x + plan.field_left,
         top: card.y,
@@ -630,6 +644,7 @@ fn body(
         _ => (LIST_X, FIELD_RIGHT),
     };
     let field_row = div()
+        .relative()
         .flex_none()
         .flex()
         .items_center()
@@ -638,6 +653,7 @@ fn body(
         .pl(px(ROW_PAD_X))
         .pr(px(right))
         .gap(px(ROW_GAP))
+        .children(panel.map(|_| layout::field_mark(c)))
         .child(leading_icon(c, variant, panel))
         .when_some(scope, |this, scope| this.child(scope_chip(c, scope, hero)))
         .child(field)

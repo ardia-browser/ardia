@@ -8,7 +8,6 @@ use state::{Topics, Update, WindowId};
 use ui::primitives::favicon::readers::IconKey;
 
 use super::{AppCoordinator, Job, LocalTask, ShellEffect};
-use crate::links::Batch;
 
 #[cfg(any(windows, test))]
 mod first_visible;
@@ -26,8 +25,16 @@ pub struct PumpReport {
     pub jobs: usize,
     pub rounds: usize,
     pub refresh: Vec<WindowId>,
+    pub page: Vec<WindowId>,
     pub repaint: Vec<WindowId>,
     pub icon_changes: Vec<IconKey>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) enum Touch {
+    Store,
+    Page,
+    Repaint,
 }
 
 fn service_is_metadata(topic: engine::ServiceTopic) -> bool {
@@ -240,7 +247,19 @@ impl AppCoordinator {
     }
 
     pub(crate) fn touch(&self, window: WindowId) {
-        self.touched.lock().insert(window, true);
+        self.touch_at_least(window, Touch::Repaint);
+    }
+
+    pub(crate) fn touch_page(&self, window: WindowId) {
+        self.touch_at_least(window, Touch::Page);
+    }
+
+    fn touch_at_least(&self, window: WindowId, touch: Touch) {
+        self.touched
+            .lock()
+            .entry(window)
+            .and_modify(|noted| *noted = touch.max(*noted))
+            .or_insert(touch);
     }
 
     pub(crate) fn note_store_update(&self, update: &Update) {
@@ -270,7 +289,7 @@ impl AppCoordinator {
                 .filter_map(|tab| update.state.tab(tab.as_str()))
                 .map(|tab| &tab.window_id);
             for window in update.changes.windows.iter().chain(tab_windows) {
-                touched.entry(window.clone()).or_insert(false);
+                touched.entry(window.clone()).or_insert(Touch::Store);
             }
         }
         let structural = update.changes.topics.intersects(
@@ -393,7 +412,7 @@ impl AppCoordinator {
         for _ in 0..MAX_PUMP_ROUNDS {
             let jobs: Vec<Job> = self.jobs.lock().drain(..).collect();
             let events = self.feed.take_counted();
-            let urls: Vec<crate::counted::Counted<(String, Batch)>> = if self.is_started() {
+            let urls = if self.is_started() {
                 std::mem::take(&mut *self.pending_urls.lock())
             } else {
                 Vec::new()
@@ -420,12 +439,13 @@ impl AppCoordinator {
                 .flatten();
             for url in urls {
                 self.require_reconcile();
-                url.run(|(url, batch)| {
+                url.run(|pending| {
                     let arrival = crate::links::LinkArrival {
+                        source: Arc::unwrap_or_clone(pending.source),
                         front_incognito: front_incognito.clone(),
                         ..Default::default()
                     };
-                    self.open_url_seen(&url, batch, arrival)
+                    self.open_url_seen(&pending.url, pending.batch, arrival)
                 });
             }
             if self.take_dirty() && self.is_started() {
@@ -458,11 +478,15 @@ impl AppCoordinator {
         if self.is_started() && !showing_windows && (report.rounds > 0 || !touched.is_empty()) {
             self.offer_pages_to_other_devices();
         }
-        report.repaint = touched
-            .iter()
-            .filter(|(_, repaint)| **repaint)
-            .map(|(window, _)| window.clone())
-            .collect();
+        let touched_by = |wanted: Touch| {
+            touched
+                .iter()
+                .filter(|(_, touch)| **touch == wanted)
+                .map(|(window, _)| window.clone())
+                .collect()
+        };
+        report.page = touched_by(Touch::Page);
+        report.repaint = touched_by(Touch::Repaint);
         report.refresh = touched.into_keys().collect();
         report.icon_changes = std::mem::take(&mut *self.icon_changes.lock());
         report
@@ -497,6 +521,47 @@ mod tests {
         let report = world.app.pump();
         assert_eq!(report.refresh, vec![window.clone()]);
         assert_eq!(report.repaint, vec![window]);
+    }
+
+    #[test]
+    fn each_window_keeps_its_strongest_redraw_until_the_next_pump() {
+        use super::Touch::{Page, Repaint, Store};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = World::new(1);
+        let window = world.app.store().snapshot().window_order[0].clone();
+        world.app.pump();
+        let mut revision = 0;
+        let requests = [None, Some(Store), Some(Page), Some(Repaint)];
+        for first in requests {
+            for second in requests {
+                for request in [first, second].into_iter().flatten() {
+                    match request {
+                        Store => {
+                            revision += 1;
+                            world.app.dispatch_quietly(Action::RenameTab {
+                                tab: world.front.clone(),
+                                title: Some(format!("Title {revision}")),
+                            });
+                        }
+                        Page => world.app.touch_page(window.clone()),
+                        Repaint => world.app.touch(window.clone()),
+                    }
+                }
+                let report = world.app.pump();
+                let pair = [first, second];
+                let repaint = pair.contains(&Some(Repaint));
+                let page = !repaint && pair.contains(&Some(Page));
+                assert_eq!(
+                    report.refresh.contains(&window),
+                    pair != [None, None],
+                    "{pair:?}"
+                );
+                assert_eq!(report.page.contains(&window), page, "{pair:?}");
+                assert_eq!(report.repaint.contains(&window), repaint, "{pair:?}");
+                assert!(world.app.pump().refresh.is_empty(), "{pair:?}");
+            }
+        }
     }
 
     #[test]

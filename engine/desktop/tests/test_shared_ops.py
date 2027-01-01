@@ -1588,6 +1588,7 @@ namespace content { enum class Visibility { HIDDEN, VISIBLE }; }
 #include "content/public/browser/visibility.h"
 class Profile;
 namespace content {
+class RenderWidgetHostView;
 class WebContentsObserver;
 class WebContents {
  public:
@@ -1609,6 +1610,8 @@ class WebContents {
   NavigationController& GetController() { return controller_; }
   RenderFrameHost* GetPrimaryMainFrame() { return &main_frame_; }
   RenderFrameHost* GetFocusedFrame() { return focused_frame_; }
+  RenderWidgetHostView* GetRenderWidgetHostView() const { return view; }
+  RenderWidgetHostView* view = nullptr;
   Visibility GetVisibility() const { return visibility_; }
   bool WasDiscarded() const { return discarded_; }
   bool IsFullscreen() const { return false; }
@@ -2453,6 +2456,14 @@ WebContents::~WebContents() {
 }
 }
 
+namespace ardia::desktop {
+std::string answered_app_link;
+void ResolveDesktopExternalApp(const std::string& id, bool open, bool remember) {
+  answered_app_link = id + (open ? " open" : " closed") + (remember ? " always" : "");
+}
+base::ListValue DesktopExternalLaunchesForTest() { return {}; }
+}
+
 namespace {
 
 using namespace ardia::desktop;
@@ -2831,6 +2842,15 @@ void TestEngineOpsAndInstallPrompt() {
     assert(HostContentSettingsMapFactory::GetForProfile(&later_profile)->settings_[ContentSettingsType::AUTO_PICTURE_IN_PICTURE] == CONTENT_SETTING_ALLOW);
   }
 
+  {
+    base::DictValue answer;
+    answer.Set("requestId", "x7");
+    answer.Set("open", true);
+    answer.Set("remember", true);
+    auto taken = DispatchDesktopEngineOp("resolveExternalApp", answer, hooks);
+    assert(taken && taken->GetDict().FindBool("ok") == true);
+    assert(ardia::desktop::answered_app_link == "x7 open always");
+  }
   {
     base::DictValue args;
     args.Set("pauses", true);
@@ -3546,6 +3566,8 @@ class DesktopExtensionWindowsDelegate {
   int parent = 0;
   bool HostsBrowser(BrowserWindowInterface* browser) { return owned == browser; }
   int ParentOfBrowser(BrowserWindowInterface*) { return parent; }
+  std::string shown;
+  std::string KeyShownIn(const BrowserWindowInterface*) const { return shown; }
   std::vector<base::DictValue> events;
   void EmitToApp(std::string_view, base::DictValue event) { events.push_back(std::move(event)); }
 };
@@ -3556,6 +3578,8 @@ class DesktopExtensionWindowsDelegate {
 namespace content {
 class RenderWidgetHostView {
  public:
+  bool focused = false;
+  bool HasFocus() const { return focused; }
   bool popup = false;
   bool IsHTMLFormPopup() const { return popup; }
 };
@@ -4305,20 +4329,29 @@ void TestHostHooks() {
   });
   auto* tab = DesktopTabObserver::Attach(page, "tab", delegate);
   TestPrivateLinks(host, page, sent);
+  enum class View { Missing, Blurred, Focused };
   for (bool attached : {false, true}) {
     host.parent = attached;
     for (bool pip : {false, true}) {
       PictureInPictureWindowManager::GetInstance()->active_ = pip ? page : nullptr;
-      for (bool activate : {false, true}) {
-        assert(present(&browser, activate) == activate);
-        if (activate && attached) {
-          assert(host.events.size() == 1);
-          auto& event = host.events[0];
-          assert(*event.FindString("event") == "activation" && *event.FindString("key") == "tab");
-          assert(*event.FindString("reason") == (pip ? "pictureInPicture" : "page"));
-          host.events.clear();
+      for (const char* shown : {"", "other", "tab"}) {
+        host.shown = shown;
+        for (View focus : {View::Missing, View::Blurred, View::Focused}) {
+          page->view = focus == View::Missing ? nullptr : &view;
+          view.focused = focus == View::Focused;
+          for (bool activate : {false, true}) {
+            assert(present(&browser, activate) == activate);
+            const bool already_active = host.shown == "tab" && focus == View::Focused;
+            if (activate && attached && !already_active) {
+              assert(host.events.size() == 1);
+              auto& event = host.events[0];
+              assert(*event.FindString("event") == "activation" && *event.FindString("key") == "tab");
+              assert(*event.FindString("reason") == (pip ? "pictureInPicture" : "page"));
+              host.events.clear();
+            }
+            assert(host.events.empty());
+          }
         }
-        assert(host.events.empty());
       }
     }
   }
@@ -4600,6 +4633,9 @@ void TestDesktopTabObserverMediaSession() {
   assert(sent.size() == 12);
 
   obs->WasDiscarded();
+  assert(obs->media_session_active() && sent.size() == 12);
+  wc->discarded_ = true;
+  obs->WasDiscarded();
   assert(!obs->media_session_active());
   assert(sent.size() == 14);
   assert(sent[12].topic == "bridge" && *sent[12].payload.FindString("json") == "null");
@@ -4828,6 +4864,9 @@ void TestMainFrameStartWhileLoadingUpdatesVisibleUrl() {
   assert(sent[0].payload.FindDict("data")->FindBool("isLoading") == true);
 
   sent.clear();
+  observer->WasDiscarded();
+  assert(sent.empty());
+
   content::NavigationHandle second;
   second.url_ = GURL("https://second.ardia.test/");
   wc->main_frame_.url_ = second.url_;

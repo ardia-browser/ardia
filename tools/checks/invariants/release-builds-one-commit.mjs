@@ -24,6 +24,31 @@ function runsOnlyReleaseScripts(run) {
   return !rest.includes("scripts/") && [...run.matchAll(/\bnode\s+(\S+)/g)].every(([, script]) => names.some((name) => script === `"$${name}"`));
 }
 
+function worktreeDir(run) {
+  const match = run.match(/\bgit\b[^\n]*\bworktree\s+add\b([^\n]*)/);
+  if (!match) return null;
+  const tokens = [...match[1].matchAll(/"([^"]*)"|(\S+)/g)].map((m) => m[1] ?? m[2]);
+  let skip = false;
+  for (const token of tokens) {
+    if (skip) { skip = false; continue; }
+    if (token.startsWith("-")) {
+      if (/^(?:--reason|-b)$/.test(token)) skip = true;
+      continue;
+    }
+    const ref = token.match(/^\$(\w+)$/);
+    if (ref) {
+      const assign = run.match(new RegExp(`\\b${ref[1]}="([^"]*)"`, "m"));
+      if (assign) return assign[1];
+    }
+    return token;
+  }
+  return null;
+}
+
+function usesWorktreePath(text, dirs) {
+  return dirs.some((dir) => text.includes(dir));
+}
+
 function problems({ release, ...platforms }) {
   const found = [];
   const check = (ok, message) => ok || found.push(message);
@@ -45,10 +70,14 @@ function problems({ release, ...platforms }) {
     check(!repository || index === source || index > moved, `generalized-tests runs ${step.name ?? step.uses} on the picked commit`);
     check(!isCheckout(step) || index === checkout, "generalized-tests checks out once");
   });
+  const worktrees = [];
   for (const { name, run = "" } of jobs.publish.steps) {
     const text = run.replaceAll("\\\n", " ");
     check(!movesCheckout(text), `publish stays on the picked commit in ${name}`);
     check(runsOnlyReleaseScripts(text), `publish runs only the picked commit's scripts in ${name}`);
+    if (worktrees.length && text) check(!usesWorktreePath(text, worktrees), `publish uses a main worktree from an earlier step in ${name}`);
+    const dir = worktreeDir(text);
+    if (dir) worktrees.push(dir);
   }
   for (const [id, job] of Object.entries(jobs)) {
     const refs = job.uses ? [job.with?.ref] : job.steps.filter(isCheckout).map((step) => step.with?.ref);
@@ -120,4 +149,23 @@ test("the release commit check catches each way back to the dispatched commit", 
     assert.deepEqual(siteStep(from, to), [`publish runs only the picked commit's scripts in ${site}`], to);
   assert.ok(broken(({ release }) => release.jobs["generalized-tests"].steps.splice(3, 1)).length > 0, "no switch to the picked commit");
   assert.ok(broken(({ release }) => release.jobs["generalized-tests"].steps.splice(1, 0, { uses: "./.github/actions/checks" })).length > 0, "checks before the switch");
+});
+
+test("the release commit check catches a later step that uses a main worktree from an earlier step", () => {
+  const broken = (change) => {
+    const files = real();
+    change(files);
+    return problems(files);
+  };
+  const nix = "Update Nix pins and site downloads";
+  const after = (step) => ({ release }) => {
+    const steps = release.jobs.publish.steps;
+    steps.splice(steps.findIndex(({ name }) => name === nix) + 1, 0, step);
+  };
+  for (const [label, run] of [
+    ["cd", 'cd "$RUNNER_TEMP/site" && ls'],
+    ["node", 'node "$RUNNER_TEMP/site/scripts/release/extra.mjs"'],
+  ])
+    assert.deepEqual(broken(after({ name: `Cross-${label}`, run })), [`publish uses a main worktree from an earlier step in Cross-${label}`], label);
+  assert.deepEqual(broken(after({ name: "Notify", run: 'echo "done"' })), []);
 });

@@ -82,7 +82,7 @@ function clock() {
   };
 }
 
-function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs = 0, version = "1.77.4b53", lastVersion = version, texts, savedMagic = 1 } = {}) {
+function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs = 0, version = "1.77.4b53", lastVersion = version, texts, savedMagic = 1, losesRules = false } = {}) {
   const time = clock();
   const later = (ms, value) => new Promise((done) => time.set(() => done(value), ms));
   const engine = () => ({
@@ -102,6 +102,13 @@ function start(source, { disk = {}, chosen = CHOSEN, arrives = {}, catalogueMs =
     },
     toSelfie() {
       return { active: this.active.slice() };
+    },
+    usesTrie: true,
+    ardiaKeepsEveryRule() {
+      return !(losesRules && this.usesTrie);
+    },
+    ardiaStopUsingTrie() {
+      this.usesTrie = false;
     },
     fromSelfie(saved) {
       if (saved.damaged) throw new TypeError("Bad selfie");
@@ -226,6 +233,24 @@ test("uBlock Origin that ends before a list arrives has every list at its next s
   const next = await nextStart(source, first.disk);
   assert.deepEqual(next.network.active.toSorted(), lists.toSorted());
   assert.deepEqual(next.extended.active.toSorted(), lists.toSorted());
+});
+
+test("an engine that lost rules isn't saved: it's built again without the trie, and that one is saved", async (t) => {
+  const source = await sources(t);
+  if (!source) return;
+  const first = start(source, { losesRules: true });
+  void first.µb.start();
+  await first.time.runTo(2_999);
+  assert.equal(first.network.usesTrie, true);
+  first.network.fromCompiled("only in the engine that lost rules");
+  first.network.freeze();
+  await first.time.runTo(3_500);
+  assert.equal(first.network.usesTrie, false);
+  assert.deepEqual(Object.keys(first.disk), [], "the engine that lost rules isn't saved");
+  assert.deepEqual(first.network.active.toSorted(), lists.toSorted(), "the lists are loaded again");
+  await first.time.runTo(10_000);
+  assert.deepEqual(Object.keys(first.disk).toSorted(), KEYS.toSorted());
+  assert.deepEqual(first.disk[KEYS[2]].active.toSorted(), lists.toSorted());
 });
 
 test("uBlock Origin that ends while it loads its lists again has every list at its next start", async (t) => {

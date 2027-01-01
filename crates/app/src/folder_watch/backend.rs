@@ -1,9 +1,10 @@
-use super::OnChange;
 use super::paths::{
     ITEM_XATTR_MOD, ROOT_CHANGED, Root, hit_paths, hits, path_is_below, reported_paths,
+    root_matches,
 };
 use super::start_later::{Start, try_until_settled};
 use super::streams::WatchMode;
+use super::{OnChange, OnWrite};
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{EventKind, RecursiveMode, Watcher};
 use parking_lot::Mutex;
@@ -30,6 +31,14 @@ struct State {
 }
 
 impl Root {
+    fn as_watched(&self, path: &std::path::Path) -> Option<PathBuf> {
+        let below = path.strip_prefix(&self.real).ok()?;
+        if below.as_os_str().is_empty() {
+            return Some(self.watched.clone());
+        }
+        Some(self.watched.join(below))
+    }
+
     fn appeared_since(&self, previous: &Root) -> bool {
         previous.stream != previous.real
             && (self.stream == self.real
@@ -78,6 +87,7 @@ struct Shared {
     deliveries: Mutex<Option<Deliveries>>,
     delivery_alive: std::sync::atomic::AtomicBool,
     report_changed_paths: bool,
+    on_write: Option<OnWrite>,
     seen_content: Mutex<content::SeenContent>,
     clock: crate::clock::Clock,
     #[cfg(test)]
@@ -234,6 +244,16 @@ fn noticed(shared: &Shared, event: notify::Result<notify::Event>) {
         })
         .collect();
     let roots = shared.roots.lock();
+    if let (Some(on_write), EventKind::Modify(ModifyKind::Data(_))) = (&shared.on_write, event.kind)
+    {
+        for (path, flags) in &changed {
+            roots
+                .iter()
+                .filter(|root| root_matches(root, path, *flags))
+                .filter_map(|root| root.as_watched(path))
+                .for_each(on_write);
+        }
+    }
     let hit = if shared.report_changed_paths {
         hit_paths(&roots, &changed)
     } else {
@@ -346,6 +366,8 @@ fn recursive_mode(mode: WatchMode) -> RecursiveMode {
 
 impl FolderWatcher {
     pub(crate) const WATCHES_ONE_FOLDER_ALONE: bool = true;
+    #[cfg(all(test, unix))]
+    pub(crate) const NAMES_WRITES: bool = true;
 
     pub fn with_latency(_latency: std::time::Duration, on_change: OnChange) -> FolderWatcher {
         Self::build(false, on_change)
@@ -359,8 +381,19 @@ impl FolderWatcher {
         Self::build(false, on_change)
     }
 
+    pub fn with_writes(
+        _latency: std::time::Duration,
+        on_write: OnWrite,
+        on_change: OnChange,
+    ) -> FolderWatcher {
+        Self::started(Self::not_started(false, Some(on_write), on_change))
+    }
+
     fn build(report_changed_paths: bool, on_change: OnChange) -> FolderWatcher {
-        let watcher = Self::not_started(report_changed_paths, on_change);
+        Self::started(Self::not_started(report_changed_paths, None, on_change))
+    }
+
+    fn started(watcher: FolderWatcher) -> FolderWatcher {
         if let Err(problem) = start_delivering(&watcher.shared) {
             log::warn!("[watch] folder changes are delivered once a thread can start: {problem}");
             let shared = Arc::downgrade(&watcher.shared);
@@ -369,7 +402,11 @@ impl FolderWatcher {
         watcher
     }
 
-    fn not_started(report_changed_paths: bool, on_change: OnChange) -> FolderWatcher {
+    fn not_started(
+        report_changed_paths: bool,
+        on_write: Option<OnWrite>,
+        on_change: OnChange,
+    ) -> FolderWatcher {
         let shared = Arc::new(Shared {
             on_change: Mutex::new(Some(on_change)),
             #[cfg(test)]
@@ -378,6 +415,7 @@ impl FolderWatcher {
             deliveries: Mutex::new(None),
             delivery_alive: std::sync::atomic::AtomicBool::new(false),
             report_changed_paths,
+            on_write,
             seen_content: Mutex::new(content::SeenContent::default()),
             clock: crate::clock::Clock::default(),
             #[cfg(test)]

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::DirEntry;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -11,6 +11,17 @@ const MAX_TRIED_ENTRIES: usize = 4 * MAX_WATCHED_ENTRIES;
 
 type Stamp = (u64, Option<SystemTime>, Option<FileId>);
 type Entries = BTreeMap<PathBuf, Stamp>;
+
+#[derive(Default)]
+pub(super) struct Written(BTreeSet<PathBuf>);
+
+impl Written {
+    pub(super) fn note(&mut self, path: PathBuf) {
+        if self.0.len() < MAX_TRIED_ENTRIES {
+            self.0.insert(path);
+        }
+    }
+}
 
 pub(super) struct Seen {
     entries: Entries,
@@ -69,6 +80,7 @@ impl Seen {
 pub(super) struct Watched {
     entries: Entries,
     whole: bool,
+    pub(super) written: Written,
 }
 
 impl Watched {
@@ -76,6 +88,7 @@ impl Watched {
         Self {
             entries: seen.entries,
             whole: seen.whole,
+            written: Written::default(),
         }
     }
 
@@ -110,7 +123,13 @@ impl Watched {
         now.extend(seen.entries.into_iter().take(room));
         let changed = changes(&self.entries, &now);
         self.entries = now;
-        changed
+        let Written(mut written) = std::mem::take(&mut self.written);
+        for (path, _) in &changed {
+            written.remove(path);
+        }
+        written.retain(|path| self.entries.contains_key(path));
+        let rewritten = written.into_iter().map(|path| (path, "modified"));
+        rewritten.chain(changed).collect()
     }
 }
 
@@ -143,8 +162,6 @@ fn changes(before: &Entries, after: &Entries) -> Vec<(PathBuf, &'static str)> {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::BTreeSet;
-
     use super::*;
 
     fn whole(root: &Path) -> Seen {

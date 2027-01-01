@@ -352,6 +352,8 @@ impl FolderWatcher {
     }
 
     pub(crate) const WATCHES_ONE_FOLDER_ALONE: bool = false;
+    #[cfg(all(test, unix))]
+    pub(crate) const NAMES_WRITES: bool = false;
 
     pub fn with_latency(latency: std::time::Duration, on_change: OnChange) -> FolderWatcher {
         Self::build(latency, false, on_change)
@@ -359,6 +361,14 @@ impl FolderWatcher {
 
     pub fn with_changed_paths(latency: std::time::Duration, on_change: OnChange) -> FolderWatcher {
         Self::build(latency, true, on_change)
+    }
+
+    pub fn with_writes(
+        latency: std::time::Duration,
+        _on_write: super::OnWrite,
+        on_change: OnChange,
+    ) -> FolderWatcher {
+        Self::with_latency(latency, on_change)
     }
 
     fn build(

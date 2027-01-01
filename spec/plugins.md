@@ -131,6 +131,9 @@ subfolders. In a folder with more, entries it already follows keep their places:
 reported, but a new entry is reported only once a place is free. `watch` doesn't say when a folder is over the
 limit; `readDir` lists up to 10,000 entries. One scan tries at most 16,384 entries, so in a folder with that many
 unreadable ones the rest can be missed. Reading problems never count as removals, and Ardia scans again on its own.
+On Linux, Ardia sees writes to a file directly, so a rewrite that keeps the file's length, modification time and id is
+still reported as `modified`, and one write can be reported more than once. On macOS and Windows, Ardia compares only
+those three, so a rewrite that changes none of them is not reported.
 After `unwatch`, `changed` events still waiting for room are dropped; one that is already queued, or just being
 queued, can still arrive with the old id.
 

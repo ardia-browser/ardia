@@ -5,7 +5,8 @@ const WIN_PREFIX = /(?<![A-Za-z0-9_.+-])[a-z]:(?:\\+|\/(?!\/))users(?:\\+|\/)|(?
 const WIN_LEAD_PREFIX = /(?:file:\/\/[^/\s"'`<>]*\/+|(?:\\\\\\\\|\\\\|\/\/)[?.](?:\\\\|\\|\/))$/i;
 const WIN_SKIP_USER = /^\[user\](?:\.(?=\s|$)|[\\/"'`<>|*\s,;:!?)\]}]|$)/i;
 const WIN_SKIP_DOT = /^\.+(?:[\\/]|$)/;
-const WIN_STANDALONE_BEFORE = /^[ \t]*(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*)?$/;
+const WIN_ASSIGN_BEFORE = /^[ \t]*[A-Za-z0-9_.-]+[ \t]*=[ \t]*$/;
+const WIN_LINE_START = /^[ \t]*$/;
 const WIN_BARE_TOKEN = /[^\s\\/:*?"<>|"'`]+(?:'[^\s\\/:*?"<>|"'`]+)*/y;
 const WIN_BARE_TRIM = /[.,;:!?)\]}]+$/;
 const WIN_NAME_WORD = /^\p{Lu}[\p{L}\p{N}'._-]*$/u;
@@ -202,12 +203,17 @@ function windowsUserEnd(text, matchStart, afterPrefix) {
   if (!quote && closer && stop === closer && segment.length > 0) return end;
 
   const lineStart = text.lastIndexOf("\n", pathStart - 1) + 1;
-  const isStandalone = WIN_STANDALONE_BEFORE.test(text.slice(lineStart, pathStart));
-  if (isStandalone && nonEmptyNoTrailSpace && stop === ">" && words <= 4) return end;
-  if (isStandalone && (stop === "" || stop === "\r" || stop === "\n") && words > 0 && words <= 3 && !/[.,;:!?()[\]{}<>]/.test(segment)) {
-    let trimmedEnd = end;
-    while (trimmedEnd > 0 && (rest[trimmedEnd - 1] === " " || rest[trimmedEnd - 1] === "\t")) trimmedEnd--;
-    if (trimmedEnd > 0) return trimmedEnd;
+  const lineBefore = text.slice(lineStart, pathStart);
+  const isAssign = WIN_ASSIGN_BEFORE.test(lineBefore);
+  const isLineStart = WIN_LINE_START.test(lineBefore);
+  if ((isLineStart || isAssign) && nonEmptyNoTrailSpace && stop === ">" && words <= 4) return end;
+  if (stop === "" || stop === "\r" || stop === "\n") {
+    const acceptLine = isAssign || (isLineStart && words > 0 && words <= 3 && !/[.,;:!?()[\]{}<>]/.test(segment));
+    if (acceptLine) {
+      let trimmedEnd = end;
+      while (trimmedEnd > 0 && (rest[trimmedEnd - 1] === " " || rest[trimmedEnd - 1] === "\t")) trimmedEnd--;
+      if (trimmedEnd > 0) return trimmedEnd;
+    }
   }
 
   return bareWindowsUserLen(rest);

@@ -165,6 +165,9 @@ test("scrubText removes Windows home names and preserves the rest of the path", 
     ["C:\\Users\\Jane Doe\r\nnext line", "C:\\Users\\[user]\r\nnext line"],
     ["C:\\Users\\Jane Doe\nnext line", "C:\\Users\\[user]\nnext line"],
     ["USERPROFILE=C:\\Users\\Jane Doe\r\nPATH=C:\\Windows", "USERPROFILE=C:\\Users\\[user]\r\nPATH=C:\\Windows"],
+    ["USERPROFILE=C:\\Users\\Doe, Jane", "USERPROFILE=C:\\Users\\[user]"],
+    ["USERPROFILE=C:\\Users\\Jane (Doe)", "USERPROFILE=C:\\Users\\[user]"],
+    ["USERPROFILE=C:\\Users\\Maria del Carmen Fernandez\r\nPATH=C:\\Windows", "USERPROFILE=C:\\Users\\[user]\r\nPATH=C:\\Windows"],
     ['"C:\\Users\\Jane Doe"', '"C:\\Users\\[user]"'],
     ["'C:\\Users\\Jane Doe'", "'C:\\Users\\[user]'"],
     ["`C:\\Users\\Jane Doe`", "`C:\\Users\\[user]`"],
@@ -341,6 +344,8 @@ test("issueFor puts only public-safe fields in the issue", () => {
       "Opening C:\\Users\\jane fails: access denied",
       "C:\\Users\\jane. Next sentence.",
       "C:\\Users\\john smith> ardia --version",
+      "USERPROFILE=C:\\Users\\Doe, Jane",
+      "USERPROFILE=C:\\Users\\Jane (Doe)",
     ].join("\n"),
   }));
   assert.equal(validationError, undefined);
@@ -369,7 +374,8 @@ test("issueFor puts only public-safe fields in the issue", () => {
   }
   assert.equal((validatedIssue.body.match(/C:\/Users\/\[user\]\/Logs/g) ?? []).length, 2);
   assert.equal((validatedIssue.body.match(/C:\\Users\\\[user\]> ardia --version/g) ?? []).length, 2);
-  for (const leaked of ["Doe", "Smith", "Watson", "Maria", "Carmen", "Fernandez", "2026Smith", "jane", "john", "smith"]) {
+  assert.equal((validatedIssue.body.match(/USERPROFILE=C:\\Users\\\[user\]/g) ?? []).length, 2);
+  for (const leaked of ["Jane", "Doe", "Smith", "Watson", "Maria", "Carmen", "Fernandez", "2026Smith", "jane", "john", "smith"]) {
     assert.ok(!validatedIssue.title.includes(leaked), leaked);
     assert.ok(!validatedIssue.body.includes(leaked), leaked);
   }

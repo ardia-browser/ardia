@@ -78,3 +78,27 @@ test("a download that hangs is stopped, with and without the timeout command", (
     assert.ok(ran.status > 0, `it fails: ${ran.status} ${ran.stderr}`);
   }
 });
+
+test("artifact downloads and Linux dev packages run in the background and join before use", () => {
+  const downloads = named("Download artifacts of other runs");
+  assert.equal(downloads.id, "downloads");
+  assert.equal(downloads.background, true);
+  assert.equal(downloads["continue-on-error"], undefined);
+  const waitDownloads = steps.findIndex((step) => step.wait === downloads.id);
+  assert.ok(waitDownloads > steps.indexOf(downloads), "waits after starting downloads");
+  assert.equal(steps[waitDownloads]["continue-on-error"], undefined);
+  assert.ok(waitDownloads > steps.findLastIndex((step) => step.uses?.startsWith("actions/cache/restore@")), "overlaps checkouts and Cargo cache restores");
+  assert.ok(waitDownloads < steps.indexOf(named("Unpack artifacts of other agent checks")), "joins before unpacking artifacts");
+
+  const apt = named("Linux dev packages");
+  assert.equal(apt.id, "linux-dev-packages");
+  assert.equal(apt.if, "runner.os == 'Linux'");
+  assert.equal(apt.background, true);
+  assert.equal(apt["continue-on-error"], undefined);
+  const sticky = steps.indexOf(named("Isolate Linux sticky disk writes"));
+  const linuxRestore = steps.findIndex((step) => step.uses?.startsWith("actions/cache/restore@") && step.with?.key?.includes("steps.linux-cargo-cache."));
+  const waitApt = steps.findIndex((step) => step.wait === apt.id);
+  assert.ok(sticky >= 0 && steps.indexOf(apt) > sticky && steps.indexOf(apt) < linuxRestore, "starts after sticky disk isolation and before the Linux Cargo restore");
+  assert.equal(steps[waitApt]["continue-on-error"], undefined);
+  assert.ok(waitApt > linuxRestore && waitApt < steps.indexOf(named("Toolchain")), "joins after the Linux Cargo restore and before Toolchain");
+});

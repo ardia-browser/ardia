@@ -2576,6 +2576,33 @@ class RunnerTest(unittest.TestCase):
         loads = [sum(job.weight for job in shard) for shard in shards if all(job.names != [pinned] for job in shard)]
         self.assertLessEqual(max(loads) - min(loads), gpui.LIBTEST_CHUNK_TESTS)
 
+    def test_linux_splits_sync_idle_cycles_into_weighted_singletons_across_shards(self):
+        listings = {
+            Path("idle_cycles"): [f"case_{i:02}" for i in range(12)],
+            Path("app"): [f"fast_{i:03}" for i in range(120)],
+        }
+        standard = [
+            ("sync", "idle_cycles", ("test",), Path("idle_cycles"), self.scratch),
+            ("app", "app", ("lib",), Path("app"), self.scratch),
+        ]
+
+        def listed(exe, _manifest, *, ignored=False, **_options):
+            return [] if ignored else listings[exe]
+
+        with patch.object(gpui, "list_libtests", side_effect=listed), \
+                patch.object(gpui, "manifest_custom_harnesses", return_value=set()):
+            jobs, expected, _ = gpui.linux_libtest_jobs(standard, ["app", "sync"])
+            mac_jobs, mac_expected, _ = gpui.macos_libtest_jobs(standard, ["app", "sync"])
+        idle_jobs = [job for job in jobs if (job.package, job.target) == ("sync", "idle_cycles")]
+        self.assertEqual(len(idle_jobs), 12)
+        self.assertTrue(all(len(job.names) == 1 and job.weight == 250 for job in idle_jobs))
+        mac_idle = [job for job in mac_jobs if (job.package, job.target) == ("sync", "idle_cycles")]
+        self.assertLess(len(mac_idle), 12)
+        self.assertEqual(mac_expected, expected)
+        shards = [gpui.shard_linux_libtest_jobs(jobs, i, 6, []) for i in range(1, 7)]
+        counts = [sum(1 for job in shard if (job.package, job.target) == ("sync", "idle_cycles")) for shard in shards]
+        self.assertEqual(counts, [2] * 6)
+
     def test_a_harness_logs_how_long_it_ran(self):
         exe = self.scratch / "attached_linux-0123456789abcdef"
         clock = iter((100.0, 131.5))

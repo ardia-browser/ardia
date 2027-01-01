@@ -173,14 +173,16 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Start Linux packages
+        run: scripts/ci/linux-dev-packages.sh --start "$RUNNER_TEMP/apt-bg" --runtime "$RUNNER_TEMP/apt"
       - uses: ./.github/actions/rust-env
         id: rust
         with:
           cache_prefix: workspace-${{ runner.os }}-${{ runner.arch }}
           lock_hash: ${{ hashFiles('Cargo.lock') }}
           components: clippy rustfmt
-      - name: Linux packages
-        run: scripts/ci/linux-dev-packages.sh --runtime "$RUNNER_TEMP/apt"
+      - name: Wait for Linux packages
+        run: scripts/ci/linux-dev-packages.sh --wait "$RUNNER_TEMP/apt-bg"
       - name: List every workspace crate
         id: crates
         run: |
@@ -222,16 +224,18 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Start Linux packages
+        run: scripts/ci/linux-dev-packages.sh --start "$RUNNER_TEMP/apt-bg" --runtime "$RUNNER_TEMP/apt"
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
         with:
           node-version: 24
           package-manager-cache: false
-      - name: Linux packages
-        run: scripts/ci/linux-dev-packages.sh --runtime "$RUNNER_TEMP/apt"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: rust-tests
           path: ${{ runner.temp }}/rust-tests
+      - name: Wait for Linux packages
+        run: scripts/ci/linux-dev-packages.sh --wait "$RUNNER_TEMP/apt-bg"
       - name: Workspace tests and harnesses
         env:
           CRATES: ${{ needs.rust-build.outputs.crates }}
@@ -287,6 +291,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - name: Start Linux packages
+        run: scripts/ci/linux-dev-packages.sh --start "$RUNNER_TEMP/apt-bg" --runtime "$RUNNER_TEMP/apt"
       - uses: ./.github/actions/rust-env
         id: rust
         with:
@@ -294,8 +300,8 @@ jobs:
           fallback_cache_prefix: workspace-${{ runner.os }}-${{ runner.arch }}
           lock_hash: ${{ hashFiles('Cargo.lock') }}
           components: clippy rustfmt
-      - name: Linux packages
-        run: scripts/ci/linux-dev-packages.sh --runtime "$RUNNER_TEMP/apt"
+      - name: Wait for Linux packages
+        run: scripts/ci/linux-dev-packages.sh --wait "$RUNNER_TEMP/apt-bg"
       - name: Rust formatting, Clippy and library smoke tests
         run: |
           GPUI_CHECKS_HERE=1 scripts/check.sh fmt

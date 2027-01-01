@@ -392,3 +392,38 @@ test("the CLI jobs in CI split every check and test file over parallel jobs, eac
     assert.deepEqual(whole.filter((line) => line.startsWith("tests/")).sort(), every.filter((file) => !elsewhere.includes(file)).sort());
   }
 });
+
+test("Linux Rust jobs overlap package setup with rust-env or artifact download", () => {
+  const cases = [
+    ["ci.yml", "rust-build", "./.github/actions/rust-env", "--runtime"],
+    ["ci.yml", "rust-lint", "./.github/actions/rust-env", "--runtime"],
+    ["ci.yml", "rust-tests", "actions/download-artifact@", "--runtime"],
+    ["_os-linux.yml", "build", "./.github/actions/rust-env", ""],
+  ];
+  for (const [file, jobName, middle, flag] of cases) {
+    const { steps } = workflow(file).jobs[jobName];
+    const start = steps.findIndex(({ run = "" }) => run.includes("scripts/ci/linux-dev-packages.sh --start "));
+    const mid = steps.findIndex(({ uses = "" }) => uses.startsWith(middle));
+    const wait = steps.findIndex(({ run = "" }) => run.includes("scripts/ci/linux-dev-packages.sh --wait "));
+    assert.ok(start >= 0 && mid > start && wait > mid, `${file}/${jobName}`);
+    if (flag) assert.ok(steps[start].run.includes(flag), `${file}/${jobName} keeps ${flag}`);
+  }
+});
+
+test("Windows test job checks out only the folders CI smoke and release installer checks read", () => {
+  const { steps } = workflow("_os-windows.yml").jobs.test;
+  const checkout = steps.find(({ uses = "" }) => uses.startsWith("actions/checkout@"));
+  assert.equal(checkout.with.filter, "blob:none");
+  const paths = checkout.with["sparse-checkout"].trim().split("\n");
+  for (const required of [
+    ".github/actions/ubo",
+    "crates/app/resources",
+    "engine/windows",
+    "packaging/windows/installer",
+    "scripts/build/ubo",
+    "scripts/build/windows",
+    "scripts/ci",
+    "scripts/dev",
+    "scripts/lib",
+  ]) assert.ok(paths.includes(required), required);
+});

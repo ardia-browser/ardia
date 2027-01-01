@@ -362,6 +362,7 @@ LINUX_HARNESS_SECONDS = {
 }
 LINUX_WEIGHT_PER_HARNESS_SECOND = 80
 LINUX_TEST_WEIGHTS = {"sync": 16}
+LINUX_SINGLETON_TARGETS = {("sync", "idle_cycles"): 250}
 LIBTEST_SECRET_SERVICE_WEIGHT = 8
 LIBTEST_CHUNK_CHARS = 12000
 LIBTEST_SLOW_SECONDS = 5
@@ -3098,9 +3099,11 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None, cancelled=No
             names = [name for name in names if is_selected(selection, target, name)]
         serial = [name for name in names if any(pattern in name for pattern in serial_patterns)]
         serial_set = set(serial)
+        target_singleton_weight = None if macos else LINUX_SINGLETON_TARGETS.get((pkg, target))
         singletons = [
             name for name in names if name not in serial_set and (
-                is_singleton_libtest(name) or (macos and f"{pkg}/{target}/{name}".startswith(MACOS_ISOLATED_TESTS))
+                target_singleton_weight is not None
+                or is_singleton_libtest(name) or (macos and f"{pkg}/{target}/{name}".startswith(MACOS_ISOLATED_TESTS))
                 or (macos and (pkg, target) == ("app", "app") and name in MACOS_APP_SINGLETON_WEIGHTS)
             )
         ]
@@ -3110,7 +3113,13 @@ def unix_libtest_jobs(standard, packages, *, macos, selectors=None, cancelled=No
             LibtestJob(pkg, target, exe, manifest_dir, chunk, race=True)
             for chunk in libtest_chunks(serial, LIBTEST_RACE_CHUNK_TESTS)
         ]
-        jobs += [LibtestJob(pkg, target, exe, manifest_dir, [name]) for name in singletons]
+        jobs += [
+            LibtestJob(
+                pkg, target, exe, manifest_dir, [name],
+                weight=target_singleton_weight if (target_singleton_weight is not None and not is_singleton_libtest(name)) else None,
+            )
+            for name in singletons
+        ]
         size = MACOS_INTEGRATION_CHUNK_TESTS if macos and (pkg, target) == ("app", "integration") else chunk_size
         each = None if macos else LINUX_TEST_WEIGHTS.get(pkg)
         jobs += [

@@ -46,13 +46,16 @@ jobs:
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-      - run: scripts/ci/linux-dev-packages.sh "$RUNNER_TEMP/apt"
+      - name: Start Linux packages
+        run: scripts/ci/linux-dev-packages.sh --start "$RUNNER_TEMP/apt-bg" "$RUNNER_TEMP/apt"
       - uses: ./.github/actions/rust-env
         id: rust
         with:
           cache_prefix: workspace-${{ runner.os }}-${{ runner.arch }}-package
           lock_hash: ${{ hashFiles('Cargo.lock') }}
           components: clippy rustfmt
+      - name: Wait for Linux packages
+        run: scripts/ci/linux-dev-packages.sh --wait "$RUNNER_TEMP/apt-bg"
       - name: Build the app and static update verifier
         env:
           MODE: ${{ inputs.mode }}

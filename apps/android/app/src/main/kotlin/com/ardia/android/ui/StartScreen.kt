@@ -123,7 +123,7 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
     }
     val reduceMotion = LocalReduceMotion.current
     val searching = search != null
-    val hasTabs = if (incognito) snapshot.privates.isNotEmpty() else snapshot.open.any { !it.isPrivate }
+    val hasTabs = snapshot.privates.isNotEmpty() || (!incognito && snapshot.open.isNotEmpty())
     var spacesOpen by rememberSaveable { mutableStateOf(false) }
     var customizing by rememberSaveable { mutableStateOf(false) }
     var airTrafficOpen by rememberSaveable { mutableStateOf(false) }
@@ -142,7 +142,7 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
     }
     val lookOf = { space: ViewProfile? -> backdropLook ?: space?.let { spaceLook(colorChoice, it) } ?: appLook }
     val leading = when {
-        hasTabs -> StartLeading(StartGlyphs.tabs, "Tabs", browser::showDeck)
+        hasTabs -> StartLeading(StartGlyphs.tabs, "Tabs", browser::showTabs)
         syncState?.isEnabled == true -> StartLeading(StartGlyphs.laptop, "Spaces") { spacesOpen = true }
         else -> StartLeading(StartGlyphs.archive, "Archive", browser::openArchive)
     }

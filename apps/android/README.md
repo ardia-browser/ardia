@@ -130,6 +130,13 @@ after a call is over, because WebView doesn't report when a page stops capturing
 playing an audio or video element aloud, is also never unloaded for memory (#14406). Sound made only with Web Audio
 isn't heard (#13833).
 
+## The last tab
+
+With no tabs left, Start is the home screen, as on iPhone. Tabs gives way to it once it has nothing to show: no regular
+tab in any Space, and on the Incognito side no Incognito tab either. That holds for closing, archiving, turning Incognito
+off and leaving a search (#20109). Only Close All Tabs closes the Incognito tabs as well. When some are still open,
+Start's left button shows Tabs and leads to them.
+
 ## Pictures of tabs
 
 A tab's picture is a file in `files/pictures`. Pictures of Incognito tabs stay in memory (`PictureShelf`), and every

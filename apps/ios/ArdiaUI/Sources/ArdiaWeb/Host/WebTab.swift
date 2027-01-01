@@ -356,6 +356,7 @@ public final class WebTab: NSObject {
   func afterHistoryRepair(_ step: @escaping (WKWebView) -> Void) {
     guard let webView else { return }
     if stoppedHistoryRepair.isWaiting {
+      historyRepair?.next = nil
       pendingAfterStop = step
       state.isLoading = true
       return
@@ -959,7 +960,7 @@ public final class WebTab: NSObject {
     if loading, !state.isLoading { state.loadGeneration &+= 1 }
     state.isLoading = loading
     if !loading {
-      let action = stoppedHistoryRepair.loadingEnded(stillLoading: webView?.isLoading ?? true, isDropped: stoppedLoad.isDropped)
+      let action = isStopping ? .none : stoppedHistoryRepair.loadingEnded(stillLoading: webView?.isLoading ?? true, isDropped: stoppedLoad.isDropped)
       let next = action == .none ? nil : pendingAfterStop
       if action != .none { pendingAfterStop = nil }
       urlChanged(action == .repair && committedGeneration > 0 ? webView?.committedURL : pageURL)
@@ -1342,7 +1343,7 @@ extension WebTab: WKNavigationDelegate {
     state.failure = nil
     refusedSite = nil
     snapshotTask?.cancel()
-    let stopsNow = loadStart.startsStopped(navigation) || isReopenStopped || pendingAfterStop != nil
+    let stopsNow = loadStart.startsStopped(navigation) || isReopenStopped || stoppedHistoryRepair.isWaiting
     let wasDropped = stoppedLoad.started()
     endHistoryRepair()
     if stopsNow {

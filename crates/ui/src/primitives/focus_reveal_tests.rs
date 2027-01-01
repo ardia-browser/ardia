@@ -285,3 +285,20 @@ fn a_view_scrolled_by_hand_is_measured_where_it_is_now(cx: &mut TestAppContext) 
         assert_ring_inside(cx, &[&stops.inner, &stops.outer]);
     }
 }
+
+#[gpui::test]
+fn tab_that_wraps_to_the_same_control_brings_it_back(cx: &mut TestAppContext) {
+    let (stops, cx) = open(cx);
+    hold(cx, "tab", false);
+    for back in [false, true] {
+        stops.outer.set_offset(point(px(0.), px(0.)));
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        let ring = cx.debug_bounds("focus-ring").expect("a focus ring");
+        assert!(ring.top() > stops.outer.bounds().bottom());
+        cx.update(|window, cx| tab(Some(&stops.rows[0]), back, window, cx));
+        cx.run_until_parked();
+        cx.update(|window, _| assert!(stops.rows[0].is_focused(window)));
+        assert_ring_inside(cx, &[&stops.inner, &stops.outer]);
+    }
+}

@@ -33,11 +33,12 @@ pub(crate) fn tab(scope: Option<&FocusHandle>, back: bool, window: &mut Window, 
         (None, true) => window.focus_prev(cx),
         (None, false) => window.focus_next(cx),
     }
-    let moved = window
-        .focused(cx)
-        .filter(|focus| before.as_ref() != Some(focus))
-        .map(|focus| (window.window_handle().window_id(), focus.downgrade()));
-    SOUGHT.replace(moved);
+    let landed = window.focused(cx);
+    if landed == before {
+        window.refresh();
+    }
+    let here = window.window_handle().window_id();
+    SOUGHT.replace(landed.map(|focus| (here, focus.downgrade())));
 }
 
 pub(crate) fn probe() -> impl IntoElement {

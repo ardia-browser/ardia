@@ -1,6 +1,7 @@
 use gpui::{AnyWindowHandle, Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
 
 use super::support::{Browser, OpenWindow, click_selector, leak, open_settings};
+use crate::primitives::controls::FOCUS_RING_WIDTH;
 use crate::report::state::ReportView;
 use crate::settings::TITLEBAR;
 use crate::settings::panes::PANE_BOTTOM;
@@ -30,15 +31,15 @@ fn hidden_stops(
     view: &'static str,
     key: &str,
     presses: usize,
-) -> Vec<(usize, Bounds<Pixels>)> {
+) -> Vec<(usize, Bounds<Pixels>, Bounds<Pixels>)> {
     let mut hidden = Vec::new();
     for press in 0..presses {
         cx.simulate_keystrokes(window, key);
         let view = shown(cx, window, view).expect("the scrolling view is drawn");
-        if let Some(ring) = shown(cx, window, "focus-ring")
-            && (ring.top() < view.top() || ring.bottom() > view.bottom())
-        {
-            hidden.push((press, ring));
+        let ring = shown(cx, window, "focus-ring").expect("the focused control draws its ring");
+        let control = ring.dilate(px(-FOCUS_RING_WIDTH));
+        if control.top() < view.top() || control.bottom() > view.bottom() {
+            hidden.push((press, control, view));
         }
     }
     hidden
@@ -96,7 +97,7 @@ fn tab_keeps_every_control_of_a_tall_sheet_on_screen(cx: &mut TestAppContext) {
     assert!(shown(cx, window, "report-sheet").is_some());
     for key in ["tab", "shift-tab"] {
         assert_eq!(
-            hidden_stops(cx, window, "report-sheet", key, 24),
+            hidden_stops(cx, window, "report-sheet-scroll", key, 24),
             Vec::new(),
             "{key} left the keyboard on a control outside the sheet"
         );

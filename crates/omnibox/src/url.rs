@@ -700,6 +700,7 @@ pub fn host_of(url: &str) -> String {
     let authority = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
+    let authority = authority.split('\\').next().unwrap_or("");
     let host = if authority.starts_with('[') {
         authority.split_inclusive(']').next().unwrap_or(authority)
     } else {
@@ -1768,6 +1769,17 @@ mod tests {
             email_domain_url(&format!("a@{longest}.com")),
             Some(format!("https://{longest}.com"))
         );
+    }
+
+    #[test]
+    fn host_of_never_returns_backslash_for_non_special_schemes() {
+        assert_eq!(host_of("ardia://a\\..\\..\\evil/x"), "a");
+        assert_eq!(
+            host_of("sftp://DOMAIN\\alice:secret@server.example\\x"),
+            "server.example"
+        );
+        assert_eq!(host_of("ardia://[::1]\\..\\evil/x"), "[::1]");
+        assert_eq!(host_of("custom://alice\\name:pw@host\\evil/x"), "host");
     }
 
     proptest! {

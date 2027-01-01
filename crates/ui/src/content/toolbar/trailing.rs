@@ -457,12 +457,18 @@ fn extension_actions(
         })
         .on_drop({
             let emit = c.emit.clone();
+            let sidebar = c.layout.sidebar_shows_address();
             let pitch = row.extension_button + row.item_gap;
             let shown = items.actions.min(actions.len());
             move |_: &crate::content::toolbar_extensions::ExtensionDrag, window, cx| {
-                if let Some((id, from, dx)) = crate::content::toolbar_extensions::drag_ended()
-                    && let Some(to) =
-                        crate::content::toolbar_extensions::drop_target(from, dx, pitch, shown)
+                let Some((id, from, dx)) = crate::content::toolbar_extensions::drag_ended() else {
+                    return;
+                };
+                if sidebar {
+                    emit.send(Msg::UrlButtonsHover(true), window, cx);
+                }
+                if let Some(to) =
+                    crate::content::toolbar_extensions::drop_target(from, dx, pitch, shown)
                 {
                     telemetry::counts::count("toolbar_extension_moves");
                     emit.send(Msg::MoveExtension { extension: id, to }, window, cx);

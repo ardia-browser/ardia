@@ -849,6 +849,11 @@ fn an_extension_dragged_in_the_revealed_sidebar_field_drops_where_it_was_aimed(
     visual.simulate_mouse_up(to, gpui::MouseButton::Left, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(sharing.take_one("toolbar_extension_moves"), 1);
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "field-site-trailing").is_some(),
+        "the buttons stay visible while the pointer rests on the dropped extension"
+    );
 
     point_at(&browser, cx, "side-address-actions");
     let page = gpui::point(from.x + gpui::px(300.0), from.y + gpui::px(200.0));

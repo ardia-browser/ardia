@@ -3,7 +3,7 @@ import { mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { noPwsh, pwshEnv, pwshOutput, runPwsh } from "./pwsh.mjs";
+import { missingPwsh, noPwsh, pwshEnv, pwshOutput, runPwsh } from "./pwsh.mjs";
 
 test("pwsh keeps no startup profile, which starts at the same time tear and then crash on (#20370)", { skip: noPwsh || (process.platform === "win32" && "XDG_CACHE_HOME moves the cache only off Windows") }, (t) => {
   const cache = mkdtempSync(join(tmpdir(), "pwsh-cache-"));
@@ -28,6 +28,16 @@ test("a pwsh stopped at its timeout still says what it printed, and keeps the er
     () => runPwsh([], { env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, timeout: 3_000 }),
     ({ message, cause }) => cause?.code === "ETIMEDOUT" && message.includes(cause.message) && /SIGTERM/.test(message) && /half a result/.test(message) && /the reason/.test(message),
   );
+});
+
+test("only a pwsh that isn't there skips a test, and one that can't start fails it", { skip: process.platform === "win32" && "Windows has no executable bit" }, (t) => {
+  const bin = mkdtempSync(join(tmpdir(), "pwsh-broken-"));
+  t.after(() => rmSync(bin, { recursive: true, force: true }));
+  const env = { ...process.env, PATH: bin };
+  assert.equal(missingPwsh(env), "needs pwsh");
+  writeFileSync(join(bin, "pwsh"), "#!/bin/sh\n", { mode: 0o644 });
+  assert.equal(missingPwsh(env), false);
+  assert.throws(() => runPwsh([], { env }), ({ message, cause }) => cause?.code === "EACCES" && message.includes(cause.message) && /status null/.test(message));
 });
 
 test("the caller's environment reaches pwsh beside the switch", () => {

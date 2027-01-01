@@ -3,7 +3,9 @@ import { spawn, spawnSync } from "node:child_process";
 
 export const pwshEnv = (env = process.env) => ({ ...env, DOTNET_MultiCoreJitMinNumCpus: "FFFF" });
 
-export const noPwsh = spawnSync("pwsh", ["-v"], { env: pwshEnv() }).error && "needs pwsh";
+export const missingPwsh = (env) => spawnSync("pwsh", ["-v"], { env: pwshEnv(env) }).error?.code === "ENOENT" && "needs pwsh";
+
+export const noPwsh = missingPwsh();
 
 export const spawnPwsh = (args, { env, ...options } = {}) => spawn("pwsh", args, { ...options, env: pwshEnv(env) });
 

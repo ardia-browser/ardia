@@ -1529,6 +1529,10 @@ mod tests {
             keep_active_site_of("HTTPS://Mail.Google.com/a"),
             "https://mail.google.com/a"
         );
+        assert_eq!(
+            keep_active_site_of("HTTPS://Mail.Google.com\\a"),
+            "https://mail.google.com\\a"
+        );
         assert!(
             keep_active_site_valid("youtube.com")
                 && keep_active_site_valid("[*.]example.com")
@@ -1538,6 +1542,7 @@ mod tests {
             !keep_active_site_valid("not a site")
                 && !keep_active_site_valid("")
                 && !keep_active_site_valid("nodots")
+                && !keep_active_site_valid("https://\\")
         );
         assert_eq!(
             custom_new_tab_url("example.com").as_deref(),

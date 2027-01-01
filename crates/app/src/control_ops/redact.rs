@@ -39,8 +39,9 @@ static PRIVATE_KEY: LazyLock<Regex> = LazyLock::new(|| {
     rx(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)")
 });
 static OPAQUE: LazyLock<Regex> = LazyLock::new(|| rx(r"[A-Za-z0-9_+/=-]{24,}"));
-static USER_INFO: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^([a-z][a-z0-9+.-]*://)[^/?#\s]*@"));
-static ORIGIN: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^([a-z][a-z0-9+.-]*://)([^/]*)"));
+static USER_INFO: LazyLock<Regex> =
+    LazyLock::new(|| rx(r"(?i)^([a-z][a-z0-9+.-]*://)[^/?#\\\s]*@"));
+static ORIGIN: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^([a-z][a-z0-9+.-]*://)([^/\\]*)"));
 static HEX: LazyLock<Regex> = LazyLock::new(|| rx(r"(?i)^[0-9a-f]+$"));
 static SLUG: LazyLock<Regex> = LazyLock::new(|| rx(r"^[a-z]+(?:[-_][a-z0-9]+)+$"));
 static CREDENTIAL_SCHEME: LazyLock<Regex> =
@@ -123,7 +124,7 @@ fn user_info_end(text: &[char], from: usize) -> usize {
     let (mut round, mut square) = (0usize, 0usize);
     let mut at = None;
     for (i, &c) in text.iter().enumerate().skip(from) {
-        if stops_url(c) || matches!(c, '/' | '?' | '#') {
+        if stops_url(c) || matches!(c, '/' | '\\' | '?' | '#') {
             break;
         }
         match c {
@@ -449,5 +450,13 @@ mod tests {
             let _ = redact_text(text, false);
             let _ = redact_url(text, true);
         }
+    }
+
+    #[test]
+    fn backslash_ends_authority_before_userinfo_stripping() {
+        assert_eq!(
+            redact_url("https://evil.com\\@trusted.com/x", false),
+            "https://evil.com\\@trusted.com/x"
+        );
     }
 }

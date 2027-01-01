@@ -163,7 +163,7 @@ pub fn resolve_url(base: &str, path: &str) -> String {
     let origin_end = base
         .find("://")
         .map(|i| i + 3)
-        .and_then(|start| base[start..].find(['/', '?', '#']).map(|e| start + e))
+        .and_then(|start| base[start..].find(['/', '\\', '?', '#']).map(|e| start + e))
         .unwrap_or(base.len());
     let origin = &base[..origin_end];
     if path.starts_with('/') {

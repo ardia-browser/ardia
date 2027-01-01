@@ -52,17 +52,22 @@ test("both iOS jobs use the same Xcode", () => assert.equal(ui.env.DEVELOPER_DIR
 test("only a missing prebuilt core sets up Rust and builds it", () => {
   const missed = "steps.prebuilt.outputs.cache-hit != 'true'";
   assert.equal(stepWith(ios, CORE_BUILD).if, missed);
-  assert.equal(ios.steps.find(({ id }) => id === "rust").if, missed);
+  const rust = ios.steps.find(({ id }) => id === "rust");
+  assert.equal(rust.if, missed);
+  assert.equal(rust.with.cache_prefix, "workspace-${{ runner.os }}-${{ runner.arch }}-mobile-ios");
+  assert.equal(rust.with.fallback_cache_prefix, "workspace-${{ runner.os }}-${{ runner.arch }}");
   const { key, "restore-keys": near } = ios.steps.find(({ id }) => id === "prebuilt").with;
   assert.equal(near, undefined, "an older core is never used");
   for (const input of ["steps.xcode.outputs.build", "steps.mobile-lock.outputs.hash", "steps.core-sources.outputs.hash"]) assert.ok(key.includes(input), input);
   assert.match(ios.steps.find(({ id }) => id === "core-sources").run, /mobile-lock-hash\.py --ios-sources\)/);
+  const simulator = stepWith(ios, SIMULATOR[0]).run;
+  assert.ok(simulator.indexOf(SIMULATOR[2]) < simulator.indexOf(SIMULATOR[4]), "ArdiaRuntime build warms the CAS before iPhone app build launches");
   const { env } = stepWith(ios, SIMULATOR[0]);
   assert.equal(env.ARDIA_MOBILE_PREBUILT, "${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}");
   assert.equal(env.SPM_CACHE_HIT, "${{ steps.spm.outputs.cache-hit == 'true' && '1' || '0' }}");
 });
 
-test("only main saves the iOS caches, and only the core and the package checkouts", () => {
+test("only main saves the iOS caches, and only the core, package checkouts, and ArdiaUI build", () => {
   const saves = ios.steps.filter(({ uses }) => uses?.startsWith("actions/cache/save@"));
   assert.equal(saves.length, 2);
   for (const id of ["prebuilt", "spm"]) {
@@ -71,6 +76,13 @@ test("only main saves the iOS caches, and only the core and the package checkout
     assert.equal(save.if, `${MAIN_PUSH} && steps.${id}.outputs.cache-hit != 'true'`);
     assert.equal(save.with.path, restore.with.path);
   }
+  const uiRestore = ui.steps.find((step) => step.id === "ui-build");
+  const uiSaves = ui.steps.filter(({ uses }) => uses?.startsWith("actions/cache/save@"));
+  assert.equal(uiSaves.length, 1);
+  assert.equal(uiRestore.with.path, "apps/ios/ArdiaUI/.build");
+  assert.equal(uiSaves[0].with.path, uiRestore.with.path);
+  assert.equal(uiSaves[0].with.key, "${{ steps.ui-build.outputs.cache-primary-key }}");
+  assert.equal(uiSaves[0].if, `${MAIN_PUSH} && steps.ui-build.outputs.cache-hit != 'true'`);
   assert.deepEqual([...ios.steps, ...ui.steps].filter(({ uses }) => uses?.startsWith("actions/cache@")), []);
 });
 

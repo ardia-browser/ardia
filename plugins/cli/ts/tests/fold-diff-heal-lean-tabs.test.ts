@@ -23,14 +23,14 @@ import { Result } from "../src/browse/daemon/render.ts";
 import { begin } from "../src/browse/metrics.ts";
 import { dropSpare, resetSpares, stopSpares } from "../src/browse/script/host.ts";
 import { cmdScript } from "../src/browse/script/script.ts";
-import { resetControlPool } from "../src/browse/state/apptabs.ts";
+import { appTabMap, resetControlPool } from "../src/browse/state/apptabs.ts";
 import { COMMAND_FLAGS } from "../src/browse/tables.ts";
 import { COMMANDS } from "../src/browse/help-text.ts";
 import type { Page } from "../src/browse/state/page.ts";
-import { targetScope } from "../src/browse/state/state.ts";
+import { type State, targetScope } from "../src/browse/state/state.ts";
 import { SOCKET_FILE } from "../src/browse/daemon/announce.ts";
 import { cleanup, emit, rig } from "./m3/capture-helpers.ts";
-import { MAIN } from "./m3/core-helpers.ts";
+import { MAIN, type Script } from "./m3/core-helpers.ts";
 
 const socketDirs: { dir: string; server: net.Server; sockets: Set<net.Socket>; state: { disconnect?: () => Promise<void> } }[] = [];
 
@@ -71,10 +71,10 @@ async function withControlSocket(state: { endpoint: unknown; disconnect?: () => 
   state.endpoint = { ws: "ws://127.0.0.1:9222/devtools/browser/1", source: "--port 9222", explicit: true, active: null, instance: "127.0.0.1:9222/devtools/browser/1" };
 }
 
-function mockNavigations(stateOf: () => { onEvent: (method: string, params: unknown, session: unknown) => void }) {
+function mockNavigations(stateOf: () => Pick<State, "onEvent">): Script {
   let count = 0;
   const frames = new Map<string, { url: string; loaderId: string; origin: string }>();
-  return (method: string, params: Record<string, unknown>, session: string | null): Record<string, unknown> | undefined => {
+  return (method, params, session) => {
     if (method === "Page.getFrameTree" && session !== null) {
       const frame = frames.get(session);
       if (frame !== undefined) {
@@ -1342,5 +1342,95 @@ describe("edge-case regressions", () => {
     } finally {
       sleepSpy.mockRestore();
     }
+  });
+
+  test("forgetting a tab during an in-flight tabs.list request propagates Cancelled and preserves another live tab's metadata", async () => {
+    const dir = fs.mkdtempSync(path.join("/tmp", "acw20-meta-"));
+    const sockets = new Set<net.Socket>();
+    let markArrived: () => void = () => {};
+    let markClosed: () => void = () => {};
+    let tabsListArrived = new Promise<void>((resolve) => {
+      markArrived = resolve;
+    });
+    let tabsListSocketClosed = new Promise<void>((resolve) => {
+      markClosed = resolve;
+    });
+    const resetWaiters = () => {
+      tabsListArrived = new Promise<void>((resolve) => {
+        markArrived = resolve;
+      });
+      tabsListSocketClosed = new Promise<void>((resolve) => {
+        markClosed = resolve;
+      });
+    };
+    const server = net.createServer((socket) => {
+      sockets.add(socket);
+      let isTabsListSocket = false;
+      let buf = "";
+      socket.on("close", () => {
+        sockets.delete(socket);
+        if (isTabsListSocket) markClosed();
+      });
+      socket.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        for (let at = buf.indexOf("\n"); at >= 0; at = buf.indexOf("\n")) {
+          const line = buf.slice(0, at);
+          buf = buf.slice(at + 1);
+          const msg = JSON.parse(line) as { id: number; method: string };
+          if (msg.method === "hello") {
+            socket.write(`${JSON.stringify({ id: msg.id, result: { app: "Ardia" } })}\n`);
+          } else if (msg.method === "windows") {
+            socket.write(
+              `${JSON.stringify({
+                id: msg.id,
+                result: [
+                  {
+                    id: "win-1",
+                    focused: true,
+                    tabs: [
+                      { id: "tab-a", targetId: "T-A", url: "https://a.example/", title: "A" },
+                      { id: "tab-b", targetId: "T-B", url: "https://b.example/", title: "B" },
+                    ],
+                  },
+                ],
+              })}\n`,
+            );
+          } else if (msg.method === "tabs.list") {
+            isTabsListSocket = true;
+            markArrived();
+          }
+        }
+      });
+    });
+    const sockPath = path.join(dir, SOCKET_FILE);
+    await new Promise<void>((resolve) => server.listen(sockPath, () => resolve()));
+    server.unref();
+    fs.chmodSync(sockPath, 0o600);
+    const { ctx } = rig();
+    socketDirs.push({ dir, server, sockets, state: ctx.state });
+    Object.defineProperty(ctx.state, "dataDir", { value: dir, configurable: true });
+    ctx.state.endpoint = { ws: "ws://127.0.0.1:9222/devtools/browser/1", source: "--port 9222", explicit: true, active: null, instance: "127.0.0.1:9222/devtools/browser/1" };
+    ctx.state.targetInfos.set("T-A", { targetId: "T-A", type: "page", url: "https://a.example/", title: "A" });
+    ctx.state.targetInfos.set("T-B", { targetId: "T-B", type: "page", url: "https://b.example/", title: "B" });
+    ctx.state.appTabs.set("T-B", "tab-b");
+    ctx.state.appTabMeta.set("T-B", { profile: "p-work", container: "Banking" });
+
+    const ac = new AbortController();
+    const mapping = cancel.withSignal(ac.signal, () => appTabMap(ctx.state));
+    await tabsListArrived;
+    ac.abort();
+    await expect(mapping).rejects.toBeInstanceOf(cancel.Cancelled);
+    expect(ctx.state.appTabMeta.get("T-B")).toEqual({ profile: "p-work", container: "Banking" });
+    expect(ctx.state.appTabs.has("T-A")).toBe(false);
+
+    resetWaiters();
+    ctx.state.created.add("T-A");
+    ctx.state.pairOpenedLater("T-A");
+    await tabsListArrived;
+    ctx.state.forgetTarget("T-A");
+    await tabsListSocketClosed;
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(ctx.state.appTabMeta.get("T-B")).toEqual({ profile: "p-work", container: "Banking" });
+    expect(ctx.state.appTabs.has("T-A")).toBe(false);
   });
 });

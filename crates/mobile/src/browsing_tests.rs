@@ -648,6 +648,47 @@ fn air_traffic_rules_match_like_the_mac_and_skip_bad_rules() {
 }
 
 #[test]
+fn air_traffic_regex_rules_share_validation_and_precedence() {
+    let rule = |id: &str, pattern: &str| LinkRule {
+        id: id.into(),
+        enabled: true,
+        condition: LinkRuleCondition::Regex {
+            pattern: pattern.into(),
+        },
+    };
+    let rules = vec![
+        rule("invalid", r"(?=docs)"),
+        rule("docs", r"^https://(docs|api)\.example\.com/"),
+        LinkRule {
+            id: "fallback".into(),
+            enabled: true,
+            condition: LinkRuleCondition::Any,
+        },
+    ];
+    assert!(link_rule_problem(rules[0].condition.clone()).is_some());
+    assert_eq!(link_rule_problem(rules[1].condition.clone()), None);
+    for (href, expected) in [
+        ("https://api.example.com/guide", Some("docs")),
+        (
+            "https://evil.example/https://api.example.com/guide",
+            Some("fallback"),
+        ),
+        ("javascript:alert(1)", None),
+    ] {
+        assert_eq!(
+            match_air_traffic_rule(rules.clone(), href.into()).as_deref(),
+            expected
+        );
+    }
+    let mut disabled = rules.clone();
+    disabled[1].enabled = false;
+    assert_eq!(
+        match_air_traffic_rule(disabled, "https://api.example.com/guide".into()).as_deref(),
+        Some("fallback")
+    );
+}
+
+#[test]
 fn equivalent_ipv6_spellings_match_the_same_air_traffic_rule() {
     let rule = LinkRule {
         id: "docs".into(),

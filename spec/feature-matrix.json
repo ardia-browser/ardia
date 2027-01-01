@@ -29,7 +29,7 @@
       "android": "desktop-only:control-socket"
     },
     "air-traffic-control": {
-      "title": "Air Traffic Control link routing",
+      "title": "Air Traffic Control link routing, including regular-expression conditions",
       "core": "browsing",
       "macos": "shared",
       "windows": "shared",

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use browsing::adaptive_dark::SiteChoice;
-use browsing::air_traffic::LinkCondition;
+use browsing::air_traffic::{LinkCondition, LinkRegex};
 use mobile_store::hidden_elements::HiddenElement;
 use mobile_store::now_ms;
 use mobile_store::reading_list::ReadingItem;
@@ -43,17 +43,21 @@ pub enum LinkRuleCondition {
     Pattern { pattern: String },
     Contains { text: String },
     Equals { text: String },
+    Regex { pattern: String },
 }
 
-impl From<LinkRuleCondition> for LinkCondition {
-    fn from(condition: LinkRuleCondition) -> Self {
-        match condition {
+impl TryFrom<LinkRuleCondition> for LinkCondition {
+    type Error = &'static str;
+
+    fn try_from(condition: LinkRuleCondition) -> Result<Self, Self::Error> {
+        Ok(match condition {
             LinkRuleCondition::Any => Self::Any,
             LinkRuleCondition::Site { host } => Self::Site(host),
             LinkRuleCondition::Pattern { pattern } => Self::Pattern(pattern),
             LinkRuleCondition::Contains { text } => Self::Contains(text),
             LinkRuleCondition::Equals { text } => Self::Equals(text),
-        }
+            LinkRuleCondition::Regex { pattern } => Self::Regex(LinkRegex::parse(&pattern)?),
+        })
     }
 }
 
@@ -80,8 +84,8 @@ pub fn match_air_traffic_rule(rules: Vec<LinkRule>, href: String) -> Option<Stri
         .take(MOST_LINK_RULES)
         .filter(|rule| rule.enabled)
         .find(|rule| {
-            let condition = LinkCondition::from(rule.condition.clone());
-            condition.is_valid() && condition.matches(&href)
+            LinkCondition::try_from(rule.condition.clone())
+                .is_ok_and(|condition| condition.is_valid() && condition.matches(&href))
         })
         .map(|rule| rule.id)
 }
@@ -89,7 +93,10 @@ pub fn match_air_traffic_rule(rules: Vec<LinkRule>, href: String) -> Option<Stri
 #[uniffi::export]
 #[must_use]
 pub fn link_rule_problem(condition: LinkRuleCondition) -> Option<String> {
-    LinkCondition::from(condition).problem().map(str::to_owned)
+    match LinkCondition::try_from(condition) {
+        Ok(condition) => condition.problem().map(str::to_owned),
+        Err(problem) => Some(problem.to_owned()),
+    }
 }
 
 #[uniffi::export]

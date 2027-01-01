@@ -574,6 +574,15 @@ the data dir (`air-traffic.json`, version 2: an ordered `rules` list and a `fall
   blind, where `*` is any run of characters: with no `/` it matches the link's host (`*git*`, `*.github.com`), with one
   it matches host, path and query (`github.com/ardia/*`), and one with no `*` matches anywhere in that text (`github`
   is `*github*`). Spaces are refused.
+- **Regular expressions.** A separate `{"kind": "regex", "pattern": "^https://(docs|api)\\.example\\.com/"}`
+  condition searches the complete URL, including its scheme, query and fragment, with Rust's `regex` syntax.
+  Matching is case-sensitive unless the expression uses `(?i)`; `^` and `$` anchor a match. Whitespace is literal,
+  and percent escapes are not decoded for regex matching. Like the other conditions, it also tries the destination
+  of recognized wrapped links. Lookaround and backreferences are unsupported. Empty or whitespace-only expressions,
+  expressions over 2048 bytes, nesting over 64 levels and compiled expressions over 256 KiB are rejected before saving.
+  The DFA cache is capped at 256 KiB. Desktop rules retain a shared compiled expression; phone adapters use the same
+  bounded compiler and matcher. Existing wildcard and userscript patterns keep their meaning. This does not add regex
+  matching to hooks.json. The iPhone's core-free preview reports that regex requires the browsing core.
 - **A tab group.** A rule (or Everything Else) that opens a profile as a tab may name one of that profile's tab groups
   (`groupKey`: the group's pin key, or its id when it has none, so a pinned group keeps its key when its window closes
   and comes back). The link opens as a tab in the group's copy in the window shown last, or in a new window of that
@@ -606,7 +615,8 @@ the data dir (`air-traffic.json`, version 2: an ordered `rules` list and a `fall
   `crates/ui/src/settings/automations`.
 - Telemetry: `usage_counts.air_traffic_rule_links` and `air_traffic_fallback_links` (links from other apps) and
   `air_traffic_group_links` (those that joined a tab group), and `settings_snapshot`'s `air_traffic_rules` (enabled
-  rules), `air_traffic_wildcard_rules` (enabled rules with a wildcard pattern), `air_traffic_group_rules` (enabled rules
+  rules), `air_traffic_wildcard_rules` (enabled rules with a wildcard pattern), `air_traffic_regex_rules` (enabled regex
+  rules, never their expressions), `air_traffic_group_rules` (enabled rules
   that send into a group) and `air_traffic_fallback` (true or false).
 
 ## Approvals

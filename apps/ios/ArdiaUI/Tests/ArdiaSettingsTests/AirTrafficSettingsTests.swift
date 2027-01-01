@@ -44,6 +44,17 @@ struct AirTrafficSettingsTests {
     #expect(draft.rule == AirTrafficRule(id: "r", enabled: true, condition: .anyLink, target: .incognito))
   }
 
+  @Test func `regex drafts preserve syntax whitespace and survive encoding`() throws {
+    var draft = AirTrafficDraft(newRuleTargeting: .incognito, id: "regex")
+    draft.kind = .regex
+    draft.text = #" (?i)^https://(docs|api)\.example\.com/ "#
+    #expect(draft.condition == .regex(pattern: draft.text))
+    #expect(AirTrafficDraft(rule: draft.rule).rule == draft.rule)
+    let data = try JSONEncoder().encode(draft.rule)
+    #expect(try JSONDecoder().decode(AirTrafficRule.self, from: data) == draft.rule)
+    #expect(SimpleAirTrafficMatcher().problem(with: draft.condition) != nil)
+  }
+
   @Test func `site rules store internationalized hosts in their encoded form`() {
     var draft = AirTrafficDraft(newRuleTargeting: .incognito, id: "r")
     draft.text = " Bücher.de "

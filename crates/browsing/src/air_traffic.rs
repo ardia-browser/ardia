@@ -1,5 +1,6 @@
 use omnibox::engines::is_google_host;
 use omnibox::url::{display_host, is_ipv4};
+use std::sync::Arc;
 
 pub const MAX_LINK_TEXT: usize = 2048;
 const MAX_LINK_UNWRAPS: usize = 3;
@@ -12,7 +13,43 @@ pub enum LinkCondition {
     Pattern(String),
     Contains(String),
     Equals(String),
+    Regex(LinkRegex),
 }
+
+#[derive(Clone, Debug)]
+pub struct LinkRegex(Arc<regex::Regex>);
+
+impl LinkRegex {
+    pub fn parse(pattern: &str) -> Result<Self, &'static str> {
+        if pattern.trim().is_empty() {
+            return Err("enter a regular expression");
+        }
+        if pattern.len() > MAX_LINK_TEXT {
+            return Err("use at most 2048 bytes for the regular expression");
+        }
+
+        regex::RegexBuilder::new(pattern)
+            .size_limit(256 * 1024)
+            .dfa_size_limit(256 * 1024)
+            .nest_limit(64)
+            .build()
+            .map(|regex| Self(Arc::new(regex)))
+            .map_err(|_| "invalid or too complex Rust regex; lookaround and backreferences aren't supported")
+    }
+
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        self.0.as_str()
+    }
+}
+
+impl PartialEq for LinkRegex {
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for LinkRegex {}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MatchSpec {
@@ -536,6 +573,7 @@ impl LinkCondition {
     fn matches_one(&self, href: &str) -> bool {
         match self {
             LinkCondition::Any => true,
+            LinkCondition::Regex(regex) => regex.0.is_match(href),
             LinkCondition::Contains(text) => {
                 let needle = link_text(text);
                 let hay = link_text(href);
@@ -572,6 +610,7 @@ impl LinkCondition {
     pub fn problem(&self) -> Option<&'static str> {
         match self {
             LinkCondition::Any => None,
+            LinkCondition::Regex(_) => None,
             LinkCondition::Site(host) => (site_host(host).as_deref() != Some(host.as_str()))
                 .then_some("type a site like example.com"),
             LinkCondition::Pattern(pattern) => pattern_problem(pattern),
@@ -589,6 +628,56 @@ impl LinkCondition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn regex_conditions_search_the_full_url_without_changing_existing_patterns() {
+        let pattern = r"^https://(docs|api)\.example\.com/(guide|v[0-9]+)([/?#]|$)";
+        let condition = LinkCondition::Regex(LinkRegex::parse(pattern).unwrap());
+        for (href, expected) in [
+            ("https://docs.example.com/guide", true),
+            ("https://api.example.com/v12/a", true),
+            ("https://docs.example.com/guide?lang=en#intro", true),
+            ("https://docs.example.com/guides", false),
+            ("https://evil.example/https://docs.example.com/guide", false),
+            ("http://docs.example.com/guide", false),
+            ("https://docs.example.com/Guide", false),
+        ] {
+            assert_eq!(condition.matches(href), expected, "{href}");
+        }
+        assert!(
+            LinkCondition::Regex(LinkRegex::parse(r"(?i)/GUIDE").unwrap())
+                .matches("https://example.com/guide")
+        );
+        assert!(
+            LinkCondition::Regex(LinkRegex::parse(r"\?mode=work#end$").unwrap())
+                .matches("https://example.com/?mode=work#end")
+        );
+        assert!(
+            !LinkCondition::Regex(LinkRegex::parse(" guide ").unwrap())
+                .matches("https://example.com/guide")
+        );
+        assert!(!LinkCondition::Pattern("(docs|api)".into()).matches("https://docs.example.com/"));
+        assert_eq!(condition, condition.clone());
+    }
+
+    #[test]
+    fn regex_conditions_reject_invalid_unsupported_and_oversized_expressions() {
+        for pattern in [
+            "",
+            " ",
+            "[",
+            r"(?=docs)",
+            r"(docs)\1",
+            r"\w{100000}",
+            &"a".repeat(MAX_LINK_TEXT + 1),
+            &format!("{}a{}", "(".repeat(65), ")".repeat(65)),
+        ] {
+            assert!(LinkRegex::parse(pattern).is_err(), "{pattern}");
+        }
+        let regex = LinkRegex::parse("(a+)+$").unwrap();
+        assert!(!regex.0.is_match(&format!("{}!", "a".repeat(16_384))));
+        assert!(Arc::ptr_eq(&regex.0, &regex.clone().0));
+    }
 
     #[test]
     fn site_rules_take_subdomains_but_not_lookalikes() {

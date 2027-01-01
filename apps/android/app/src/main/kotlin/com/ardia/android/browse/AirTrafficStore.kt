@@ -19,6 +19,7 @@ enum class LinkConditionKind(val wire: String, val label: String) {
     Pattern("pattern", "Pattern"),
     Contains("contains", "Contains"),
     Equals("equals", "Equals"),
+    Regex("regex", "Regex"),
     ;
 
     val needsText: Boolean get() = this != Any
@@ -29,6 +30,7 @@ enum class LinkConditionKind(val wire: String, val label: String) {
         Pattern -> LinkRuleCondition.Pattern(text.trim())
         Contains -> LinkRuleCondition.Contains(text)
         Equals -> LinkRuleCondition.Equals(text.trim())
+        Regex -> LinkRuleCondition.Regex(text)
     }
 
     companion object {
@@ -39,6 +41,7 @@ enum class LinkConditionKind(val wire: String, val label: String) {
             is LinkRuleCondition.Pattern -> Pattern
             is LinkRuleCondition.Contains -> Contains
             is LinkRuleCondition.Equals -> Equals
+            is LinkRuleCondition.Regex -> Regex
             else -> Any
         }
 
@@ -47,6 +50,7 @@ enum class LinkConditionKind(val wire: String, val label: String) {
             is LinkRuleCondition.Pattern -> condition.pattern
             is LinkRuleCondition.Contains -> condition.text
             is LinkRuleCondition.Equals -> condition.text
+            is LinkRuleCondition.Regex -> condition.pattern
             else -> ""
         }
     }

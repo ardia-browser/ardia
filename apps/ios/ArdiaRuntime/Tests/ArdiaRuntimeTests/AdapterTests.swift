@@ -15,6 +15,17 @@ import WebKit
 
 @Suite("Adapters over the real core", .timeLimit(.minutes(1)))
 struct AdapterTests {
+  @Test func regexRoutingUsesTheSharedCoreAndPreservesTheExpression() {
+    let matcher = LiveAirTrafficMatcher()
+    let condition = AirTrafficCondition.regex(pattern: #"^https://(docs|api)\.example\.com/"#)
+    let rule = AirTrafficRule(id: "docs", condition: condition, target: .incognito)
+    #expect(matcher.problem(with: condition) == nil)
+    #expect(matcher.firstMatch(in: [rule], href: "https://api.example.com/guide") == "docs")
+    #expect(matcher.firstMatch(in: [rule], href: "https://evil.example/guide") == nil)
+    #expect(matcher.problem(with: .regex(pattern: "(?=docs)")) != nil)
+    #expect(LiveAirTrafficMatcher.condition(.regex(pattern: " docs ")) == .regex(pattern: " docs "))
+  }
+
   @Test func livePageFollowsTheCurrentLayout() {
     let web = WebSession(
       snapshots: TabSnapshotStore(directory: nil), downloads: DownloadCenter(directory: nil), sessions: SessionStateStore(directory: nil))

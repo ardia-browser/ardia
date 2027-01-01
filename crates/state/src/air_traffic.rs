@@ -4,8 +4,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 pub use browsing::air_traffic::{
-    LinkCondition, MatchSpec, decode_uri, glob_matches, is_wildcard_pattern, link_destination,
-    link_text_problem, matches_url, parse_match_pattern, pattern_problem, site_host,
+    LinkCondition, LinkRegex, MatchSpec, decode_uri, glob_matches, is_wildcard_pattern,
+    link_destination, link_text_problem, matches_url, parse_match_pattern, pattern_problem,
+    site_host,
 };
 
 pub const DOCUMENT: &str = "air-traffic.json";
@@ -148,6 +149,7 @@ fn condition_from_value(value: &Value) -> Option<LinkCondition> {
         "pattern" => LinkCondition::Pattern(text("pattern")?),
         "contains" => LinkCondition::Contains(text("text")?),
         "equals" => LinkCondition::Equals(text("text")?),
+        "regex" => LinkCondition::Regex(LinkRegex::parse(&text("pattern")?).ok()?),
         _ => return None,
     };
     condition.is_valid().then_some(condition)
@@ -160,6 +162,7 @@ fn condition_to_value(condition: &LinkCondition) -> Value {
         LinkCondition::Pattern(pattern) => json!({"kind": "pattern", "pattern": pattern}),
         LinkCondition::Contains(text) => json!({"kind": "contains", "text": text}),
         LinkCondition::Equals(text) => json!({"kind": "equals", "text": text}),
+        LinkCondition::Regex(regex) => json!({"kind": "regex", "pattern": regex.as_str()}),
     }
 }
 
@@ -361,6 +364,33 @@ mod tests {
             AirTrafficConfig::from_value(&json!(null)),
             AirTrafficConfig::default()
         );
+    }
+
+    #[test]
+    fn regex_rules_round_trip_and_keep_first_match_order() {
+        let mut document = doc();
+        let mut rule = document["rules"][0].clone();
+        rule["id"] = json!("regex");
+        rule["from"] = Value::Null;
+        rule["when"] = json!({"kind": "regex", "pattern": r"^https://(docs|api)\.example\.com/"});
+        document["rules"].as_array_mut().unwrap().insert(0, rule);
+        let mut config = AirTrafficConfig::from_value(&document);
+        assert_eq!(config.rules.len(), 6);
+        assert_eq!(AirTrafficConfig::from_value(&config.to_value()), config);
+        for enabled in [true, false] {
+            config.rules[0].enabled = enabled;
+            let route = config
+                .route("https://api.example.com/docs/v1", &slack(), usable)
+                .unwrap();
+            assert_eq!(
+                route.by,
+                RoutedBy::Rule(RuleId::new(if enabled { "regex" } else { "r4" }))
+            );
+        }
+        for pattern in ["[", r"(?=docs)", r"(docs)\1", ""] {
+            document["rules"][0]["when"]["pattern"] = json!(pattern);
+            assert_eq!(AirTrafficConfig::from_value(&document).rules.len(), 5);
+        }
     }
 
     #[test]

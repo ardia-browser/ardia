@@ -145,6 +145,10 @@ struct AirTrafficRuleEditor: View {
         } header: {
           Text("When a Link")
         } footer: {
+          if draft.kind == .regex {
+            Text("Rust regex, case-sensitive. Use (?i) to ignore case. No lookaround or backreferences.")
+              .textRole(.tiny)
+          }
           if let shown = draft.shownProblem(problem) {
             Text(shown)
               .textRole(.tiny)

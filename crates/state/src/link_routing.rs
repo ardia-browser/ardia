@@ -37,6 +37,7 @@ pub enum ConditionKind {
     Pattern,
     Contains,
     Equals,
+    Regex,
 }
 
 pub const CONDITION_CHOICES: &[(ConditionKind, &str)] = &[
@@ -45,6 +46,7 @@ pub const CONDITION_CHOICES: &[(ConditionKind, &str)] = &[
     (ConditionKind::Pattern, "Links matching a pattern"),
     (ConditionKind::Contains, "Links containing"),
     (ConditionKind::Equals, "Links to exactly"),
+    (ConditionKind::Regex, "Links matching a regex"),
 ];
 
 impl ConditionKind {
@@ -55,6 +57,7 @@ impl ConditionKind {
             LinkCondition::Pattern(_) => ConditionKind::Pattern,
             LinkCondition::Contains(_) => ConditionKind::Contains,
             LinkCondition::Equals(_) => ConditionKind::Equals,
+            LinkCondition::Regex(_) => ConditionKind::Regex,
         }
     }
 
@@ -65,6 +68,7 @@ impl ConditionKind {
             ConditionKind::Pattern => "pattern",
             ConditionKind::Contains => "contains",
             ConditionKind::Equals => "equals",
+            ConditionKind::Regex => "regex",
         }
     }
 
@@ -82,6 +86,7 @@ impl ConditionKind {
             ConditionKind::Pattern => "*github* or https://*.example.com/docs/*",
             ConditionKind::Contains => "meet.google.com",
             ConditionKind::Equals => "example.com/docs",
+            ConditionKind::Regex => r"^https://(docs|api)\.example\.com/",
         }
     }
 }
@@ -106,6 +111,7 @@ pub fn condition_text(when: &LinkCondition) -> &str {
         LinkCondition::Site(host) => host,
         LinkCondition::Pattern(pattern) => pattern,
         LinkCondition::Contains(text) | LinkCondition::Equals(text) => text,
+        LinkCondition::Regex(regex) => regex.as_str(),
     }
 }
 
@@ -116,6 +122,7 @@ pub fn condition_label(when: &LinkCondition) -> String {
         LinkCondition::Pattern(pattern) => pattern.clone(),
         LinkCondition::Contains(text) => format!("containing \u{201c}{text}\u{201d}"),
         LinkCondition::Equals(text) => format!("exactly {text}"),
+        LinkCondition::Regex(regex) => format!("matching regex {}", regex.as_str()),
     }
 }
 

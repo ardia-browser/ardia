@@ -6,6 +6,7 @@ nonisolated public enum AirTrafficCondition: Hashable, Sendable, Codable {
   case pattern(pattern: String)
   case contains(text: String)
   case equals(text: String)
+  case regex(pattern: String)
 
   nonisolated public enum Kind: String, Hashable, Sendable, CaseIterable, Identifiable {
     case anyLink
@@ -13,6 +14,7 @@ nonisolated public enum AirTrafficCondition: Hashable, Sendable, Codable {
     case pattern
     case contains
     case equals
+    case regex
 
     public var id: String { rawValue }
 
@@ -23,6 +25,7 @@ nonisolated public enum AirTrafficCondition: Hashable, Sendable, Codable {
       case .pattern: String(localized: "URL Matches Pattern")
       case .contains: String(localized: "URL Contains")
       case .equals: String(localized: "URL Is")
+      case .regex: String(localized: "URL Matches Regex")
       }
     }
 
@@ -33,6 +36,7 @@ nonisolated public enum AirTrafficCondition: Hashable, Sendable, Codable {
       case .pattern: "*://*.example.com/*"
       case .contains: "example"
       case .equals: "example.com/docs"
+      case .regex: #"^https://(docs|api)\.example\.com/"#
       }
     }
 
@@ -46,6 +50,7 @@ nonisolated public enum AirTrafficCondition: Hashable, Sendable, Codable {
     case .pattern: self = .pattern(pattern: text)
     case .contains: self = .contains(text: text)
     case .equals: self = .equals(text: text)
+    case .regex: self = .regex(pattern: text)
     }
   }
 
@@ -56,6 +61,7 @@ nonisolated public enum AirTrafficCondition: Hashable, Sendable, Codable {
     case .pattern: .pattern
     case .contains: .contains
     case .equals: .equals
+    case .regex: .regex
     }
   }
 
@@ -65,6 +71,7 @@ nonisolated public enum AirTrafficCondition: Hashable, Sendable, Codable {
     case .site(let host): host
     case .pattern(let pattern): pattern
     case .contains(let text), .equals(let text): text
+    case .regex(let pattern): pattern
     }
   }
 
@@ -75,6 +82,7 @@ nonisolated public enum AirTrafficCondition: Hashable, Sendable, Codable {
     case .pattern(let pattern): String(localized: "Matches \(pattern)")
     case .contains(let text): String(localized: "Contains “\(text)”")
     case .equals(let text): String(localized: "Is \(text)")
+    case .regex(let pattern): String(localized: "Matches regex \(pattern)")
     }
   }
 }
@@ -129,6 +137,8 @@ public nonisolated struct SimpleAirTrafficMatcher: AirTrafficMatching {
       return valid ? nil : String(localized: "type a site like example.com")
     case .pattern:
       return text.isEmpty ? String(localized: "type a pattern like *://*.example.com/*") : nil
+    case .regex:
+      return String(localized: "regex matching requires the browsing core")
     case .contains, .equals:
       if text.allSatisfy({ $0.isWhitespace || "/?#.:;,&=".contains($0) }) {
         return String(localized: "it matches every link; pick Any link for that")
@@ -167,6 +177,8 @@ public nonisolated struct SimpleAirTrafficMatcher: AirTrafficMatching {
       return page.host == host || page.host.hasSuffix("." + host)
     case .pattern(let pattern):
       return glob(pattern.lowercased(), matches: page.url)
+    case .regex:
+      return false
     case .contains(let text):
       return page.url.contains(text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
     case .equals(let text):

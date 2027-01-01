@@ -172,6 +172,45 @@ fn add_rule_checks_the_site_and_saves_it(cx: &mut TestAppContext) {
     assert!(air(&host).rules.is_empty());
 }
 
+#[gpui::test]
+fn regex_rule_editor_validates_saves_and_previews_the_same_rule(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    click(cx, handle, "add-rule");
+    run(cx, handle, "automations:ruleKind:regex");
+    assert!(shows(cx, handle, "rule-regex-help"));
+    type_into(cx, handle, Field::RuleText, "[");
+    click(cx, handle, "rule-save");
+    assert!(shows(cx, handle, "rule-error"));
+    assert!(air(&host).rules.is_empty());
+    type_into(
+        cx,
+        handle,
+        Field::RuleText,
+        r"^https://(docs|api)\.example\.com/",
+    );
+    click(cx, handle, "rule-save");
+    assert!(!shows(cx, handle, "rule-save"));
+    let config = air(&host);
+    assert_eq!(config.rules.len(), 1);
+    assert!(
+        config.rules[0]
+            .when
+            .matches("https://docs.example.com/guide")
+    );
+    assert!(!config.rules[0].when.matches("https://example.com/guide"));
+    let preview = super::landing::preview(
+        &host.store().snapshot(),
+        &[],
+        "https://docs.example.com/guide",
+        &LinkSource::default(),
+    )
+    .expect("a valid test link");
+    assert!(preview.title.contains("regex"));
+    let id = config.rules[0].id.as_str();
+    run(cx, handle, &format!("automations:editRule:{id}"));
+    assert!(shows(cx, handle, "rule-regex-help"));
+}
+
 fn selector_of(prefix: &str, id: &str) -> &'static str {
     Box::leak(format!("{prefix}:{id}").into_boxed_str())
 }

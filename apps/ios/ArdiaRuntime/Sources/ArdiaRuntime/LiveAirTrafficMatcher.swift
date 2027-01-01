@@ -24,6 +24,7 @@ public nonisolated struct LiveAirTrafficMatcher: AirTrafficMatching {
     case .pattern(let pattern): .pattern(pattern: pattern.trimmingCharacters(in: .whitespacesAndNewlines))
     case .contains(let text): .contains(text: text)
     case .equals(let text): .equals(text: text)
+    case .regex(let pattern): .regex(pattern: pattern)
     }
   }
 }

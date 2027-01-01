@@ -382,6 +382,16 @@ pub fn air_traffic_props(config: &AirTrafficConfig) -> Map<String, Value> {
             json!(wildcard.to_string()),
         ),
         (
+            "air_traffic_regex_rules".to_owned(),
+            json!(
+                enabled
+                    .iter()
+                    .filter(|r| matches!(&r.when, LinkCondition::Regex(_)))
+                    .count()
+                    .to_string()
+            ),
+        ),
+        (
             "air_traffic_fallback".to_owned(),
             flag(config.fallback.is_some()),
         ),
@@ -505,6 +515,7 @@ mod tests {
         let props = SettingsSnapshot::from_state(&BrowserState::default()).props();
         assert_eq!(props["narrow_windows"], "0");
         assert_eq!(props["air_traffic_rules"], "0");
+        assert_eq!(props["air_traffic_regex_rules"], "0");
         assert_eq!(props["air_traffic_fallback"], "false");
         assert_eq!(props["ctrl_tab_mode"], "switcher");
         assert!(props.contains_key("sync_open_tabs_profiles"));

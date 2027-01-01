@@ -3,8 +3,8 @@ use gpui::{
     div, prelude::*,
 };
 use state::air_traffic::{
-    AirTrafficConfig, LinkCondition, MAX_RULES, OpenAs, Rule, SourceApp, Target, link_text_problem,
-    pattern_problem, site_host,
+    AirTrafficConfig, LinkCondition, LinkRegex, MAX_RULES, OpenAs, Rule, SourceApp, Target,
+    link_text_problem, pattern_problem, site_host,
 };
 use state::link_routing::{
     CLOSED_GROUP, CONDITION_CHOICES, ConditionKind, OPEN_CHOICES, USED_LAST, condition_label,
@@ -242,6 +242,9 @@ pub fn condition_from(kind: ConditionKind, typed: &str) -> Result<LinkCondition,
             Some(problem) => Err(format!("That pattern doesn't work: {problem}.")),
             None => Ok(LinkCondition::Pattern(typed.trim().to_owned())),
         },
+        ConditionKind::Regex => LinkRegex::parse(typed)
+            .map(LinkCondition::Regex)
+            .map_err(|problem| format!("That regex doesn't work: {problem}.")),
         ConditionKind::Contains | ConditionKind::Equals => {
             let equals = kind == ConditionKind::Equals;
             match link_text_problem(equals, typed) {
@@ -652,6 +655,15 @@ pub fn sheet(view: &SettingsWindowView, sheet: &RuleSheet) -> AnyElement {
             &view.automations.fields.rule_text,
             "rule-text",
         )));
+    }
+    if sheet.kind == ConditionKind::Regex {
+        dialog = dialog.child(crate::primitives::sheets::sheet_message(
+            p.text_secondary,
+            "rule-regex-help",
+            crate::i18n::shared(
+                "Rust regex, case-sensitive. Use (?i) to ignore case. No lookaround or backreferences.".into(),
+            ),
+        ));
     }
     dialog = dialog
         .child(line(

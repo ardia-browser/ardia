@@ -48,6 +48,10 @@ nonisolated public struct AirTrafficDraft: Hashable, Sendable, Identifiable {
   }
 
   public var condition: AirTrafficCondition {
+    if kind == .regex {
+      return .regex(pattern: Self.capped(text))
+    }
+
     let trimmed = Self.capped(text).trimmingCharacters(in: .whitespacesAndNewlines)
     return AirTrafficCondition(kind: kind, text: kind == .site ? Self.canonicalHost(trimmed) : trimmed)
   }

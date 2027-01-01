@@ -48,6 +48,22 @@ class AirTrafficStoreTest {
     }
 
     @Test
+    fun regexRulesValidateRouteAndRoundTripThroughTheSharedCore() {
+        val store = store()
+        val pattern = """^https://(docs|api)\.example\.com/"""
+        val condition = LinkConditionKind.Regex.condition(pattern)
+        assertNotNull(store.add(condition, spaceId = "work", incognito = false))
+        assertEquals(AirTrafficRoute.Space("work"), store.route("https://api.example.com/guide"))
+        assertNull(store.route("https://evil.example/https://api.example.com/guide"))
+        assertNull(store.add(LinkRuleCondition.Regex("["), spaceId = "work", incognito = false))
+        assertNull(store.add(LinkRuleCondition.Regex("(?=docs)"), spaceId = "work", incognito = false))
+        assertEquals(store.rules.value, store().rules.value)
+        assertEquals(LinkConditionKind.Regex, LinkConditionKind.of(condition))
+        assertEquals(" $pattern ", LinkConditionKind.textOf(LinkConditionKind.Regex.condition(" $pattern ")))
+        assertEquals(store.rules.value.first(), RuleDraft.of(store.rules.value.first()).rule())
+    }
+
+    @Test
     fun nonWebLinksNeverRoute() {
         val store = store()
         store.add(LinkRuleCondition.Any, spaceId = null, incognito = true)

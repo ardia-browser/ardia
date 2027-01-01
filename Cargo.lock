@@ -897,6 +897,7 @@ version = "0.3.0"
 dependencies = [
  "icu_properties",
  "omnibox",
+ "regex",
  "serde_json",
  "theme",
  "url",

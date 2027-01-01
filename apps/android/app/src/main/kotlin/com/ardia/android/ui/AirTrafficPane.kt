@@ -67,6 +67,7 @@ object AirTrafficWords {
             LinkConditionKind.Pattern -> "Links matching $text"
             LinkConditionKind.Contains -> "Links containing “$text”"
             LinkConditionKind.Equals -> "Exactly $text"
+            LinkConditionKind.Regex -> "Links matching regex $text"
         }
     }
 
@@ -82,6 +83,7 @@ object AirTrafficWords {
         LinkConditionKind.Pattern -> "*://*.example.com/*"
         LinkConditionKind.Contains -> "docs"
         LinkConditionKind.Equals -> "https://example.com/page"
+        LinkConditionKind.Regex -> """^https://(docs|api)\.example\.com/"""
     }
 }
 
@@ -205,6 +207,8 @@ private fun RuleEditor(
     val scheme = MaterialTheme.colorScheme
     val problem = remember(draft) { draft.problem() }
     val textProblem = problem?.takeIf { it != AirTrafficRules.TARGET_MISSING && draft.text.isNotEmpty() }
+    val hint = if (draft.kind == LinkConditionKind.Regex) "Rust regex, case-sensitive. Use (?i) to ignore case. No lookaround or backreferences." else null
+
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = Corners.panel,
@@ -224,7 +228,7 @@ private fun RuleEditor(
                         shape = Corners.field,
                         placeholder = { Text(AirTrafficWords.placeholder(draft.kind)) },
                         isError = textProblem != null,
-                        supportingText = textProblem?.let { words -> { Text(words) } },
+                        supportingText = (textProblem ?: hint)?.let { words -> { Text(words) } },
                     )
                 }
                 Text("Open it in", style = MaterialType.titleSmall, color = scheme.primary)

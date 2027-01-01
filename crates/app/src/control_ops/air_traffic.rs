@@ -2,7 +2,8 @@ use serde_json::{Map, Value, json};
 use state::BrowserState;
 use state::actions::Action;
 use state::air_traffic::{
-    AirTrafficConfig, LinkSource, MAX_RULES, link_text_problem, pattern_problem, site_host,
+    AirTrafficConfig, LinkRegex, LinkSource, MAX_RULES, link_text_problem, pattern_problem,
+    site_host,
 };
 use state::link_routing::{route_group_name, route_groups};
 
@@ -13,6 +14,10 @@ use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
 const UNSAVED: &str = "air-traffic.json couldn't be saved.";
+
+#[cfg(test)]
+#[path = "air_traffic_tests.rs"]
+mod tests;
 
 fn config_value(s: &BrowserState) -> Value {
     s.air_traffic.to_value()
@@ -64,6 +69,11 @@ fn condition_of(value: &Value) -> Result<Value, ControlError> {
                 return Err(bad(format!("pattern: {problem}.")));
             }
             Ok(json!({ "kind": "pattern", "pattern": pattern }))
+        }
+        "regex" => {
+            let pattern = only("pattern")?;
+            LinkRegex::parse(&pattern).map_err(|problem| bad(format!("regex: {problem}.")))?;
+            Ok(json!({ "kind": "regex", "pattern": pattern }))
         }
         _ => {
             let text = only("text")?;
@@ -510,9 +520,9 @@ fn rule_properties() -> Value {
         "when": {
             "type": "object",
             "properties": {
-                "kind": schema::one_of(&["any", "site", "pattern", "contains", "equals"], "any link, a site, a match pattern, or text the link contains or equals"),
+                "kind": schema::one_of(&["any", "site", "pattern", "contains", "equals", "regex"], "any link, a site, a match pattern, text the link contains or equals, or a Rust regex"),
                 "host": schema::text("For site: example.com"),
-                "pattern": schema::text("For pattern: *github* or https://*.example.com/docs/*"),
+                "pattern": schema::text("For pattern: *github* or https://*.example.com/docs/*. For regex: a case-sensitive Rust regex; no lookaround or backreferences"),
                 "text": schema::text("For contains and equals")
             },
             "required": ["kind"],

@@ -93,6 +93,10 @@ class CoreStore internal constructor(
     private val readingState = MutableStateFlow(0L)
     val readingRevision: StateFlow<Long> = readingState.asStateFlow()
 
+    fun noteIconsUnlisted() {
+        unlistedIconsState.value += 1
+    }
+
     fun noteReadingListChanged() {
         readingState.value += 1
     }
@@ -116,7 +120,7 @@ class CoreStore internal constructor(
                     }
                     is CoreEvent.SettingsChanged -> {
                         settingState.value = readSettings()
-                        if (event.keys.contains(SettingKey.SEARCH_ENGINE)) configureSearch()
+                        if (event.keys.contains(SettingKey.SEARCH_ENGINE) || event.keys.contains(SettingKey.SWITCH_TO_OPEN_TAB)) configureSearch()
                     }
                     is CoreEvent.HistoryChanged -> historyState.value += 1
                     is CoreEvent.IconsUnlisted -> unlistedIconsState.value += 1
@@ -166,6 +170,7 @@ class CoreStore internal constructor(
         tabsCache.invalidate()
         refreshTabs()
         settingState.value = readSettings()
+        configureSearch()
         historyState.value += 1
         unlistedIconsState.value += 1
         bookmarkState.value += 1
@@ -220,6 +225,9 @@ class CoreStore internal constructor(
         if (SettingKey.AUTO_ARCHIVE_INTERVAL !in explicit) {
             mapped[SettingKey.AUTO_ARCHIVE_INTERVAL] = SettingValue.Text("never")
         }
+        if (SettingKey.PAGE_SUMMARIES !in explicit) {
+            mapped[SettingKey.PAGE_SUMMARIES] = SettingValue.Bool(false)
+        }
         return mapped
     }
 
@@ -236,12 +244,16 @@ class CoreStore internal constructor(
     fun number(key: SettingKey): Double? = (setting(key) as? SettingValue.Number)?.v1
 
     fun set(key: SettingKey, value: SettingValue) {
-        try {
-            settings.set(key, value)
-            settingState.value = readSettings()
-        } catch (error: CoreException) {
-            Log.w(TAG, "settings.set ${key.name} failed: $error")
-        }
+        trySet(key, value)
+    }
+
+    fun trySet(key: SettingKey, value: SettingValue): Boolean = try {
+        settings.set(key, value)
+        settingState.value = readSettings()
+        true
+    } catch (error: CoreException) {
+        Log.w(TAG, "settings.set ${key.name} failed: $error")
+        false
     }
 
     fun setFlag(key: SettingKey, on: Boolean) = set(key, SettingValue.Bool(on))
@@ -251,13 +263,8 @@ class CoreStore internal constructor(
     fun setNumber(key: SettingKey, value: Double) = set(key, SettingValue.Number(value))
 
     fun configureSearch() {
-        val engine = text(SettingKey.SEARCH_ENGINE) ?: "google"
-        val config = SearchConfig(engineId = engine, customEngines = emptyList(), websiteFirst = true, switchToOpenTab = true)
-        try {
-            omnibox.configure(config)
-        } catch (error: CoreException) {
-            runCatching { omnibox.configure(config.copy(engineId = "google")) }
-        }
+        val switchToOpenTab = optionalFlag(SettingKey.SWITCH_TO_OPEN_TAB) ?: true
+        runCatching { omnibox.configure(SearchConfig(websiteFirst = true, switchToOpenTab = switchToOpenTab)) }
     }
 
     suspend fun suggest(query: String, options: SuggestOptions, cancel: CancelToken? = null): SuggestResult {

@@ -7,6 +7,7 @@ import { PersonName } from "@/components/person";
 import { SectionError } from "@/components/section";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatFeedbackOs } from "@/lib/feedback-os";
 import { formatAgo, formatDate, formatDateTime } from "@/lib/format";
 import { getFeedbackReport } from "@/lib/people-api";
 
@@ -15,7 +16,7 @@ export const Route = createFileRoute("/_app/feedback/$id")({
   component: ReportPage,
 });
 
-type Report = NonNullable<Awaited<ReturnType<typeof getFeedbackReport>>>;
+type Detail = NonNullable<Awaited<ReturnType<typeof getFeedbackReport>>>;
 
 function ReportPage() {
   const { id } = Route.useParams();
@@ -40,12 +41,12 @@ function ReportPage() {
         </div>
       ) : null}
       {query.data === null ? <Card className="px-5 py-6 text-sm text-muted-foreground shadow-none">No report {id}.</Card> : null}
-      {query.data ? <ReportBody r={query.data} /> : null}
+      {query.data ? <ReportBody {...query.data} /> : null}
     </>
   );
 }
 
-function ReportBody({ r }: { r: Report }) {
+function ReportBody({ report: r, buildsProblem, githubProblem }: Detail) {
   const recording = r.attachments.find((a) => a.name === "recording.mp4");
   const trace = r.attachments.find((a) => a.name.startsWith("trace."));
   let diagnostics = r.diagnostics;
@@ -65,13 +66,15 @@ function ReportBody({ r }: { r: Report }) {
           {r.title}
         </h1>
       </div>
+      {buildsProblem ? <p className="text-xs text-muted-foreground">{buildsProblem}</p> : null}
+      {githubProblem ? <p className="text-xs text-muted-foreground">{githubProblem}</p> : null}
 
       <Card className="grid grid-cols-2 gap-x-6 gap-y-4 px-4 py-4 shadow-none sm:grid-cols-3 sm:px-5 lg:grid-cols-5">
         <Fact label="Person">
           <PersonName id={r.person} size={24} />
         </Fact>
         <Fact label="Version">{r.version ? <VersionTag version={r.version} channel={r.channel} /> : "–"}{r.build ? <span className="block font-mono text-xs text-muted-foreground">build {r.build}</span> : null}</Fact>
-        <Fact label="Mac">{r.os ? `macOS ${r.os}` : "–"}{r.arch ? <span className="block text-xs text-muted-foreground">{r.arch}</span> : null}</Fact>
+        <Fact label="OS">{formatFeedbackOs(r.os)}{r.arch ? <span className="block text-xs text-muted-foreground">{r.arch}</span> : null}</Fact>
         <Fact label="Issue">
           <span className="flex flex-wrap items-center gap-1.5">
             <IssueChip number={r.issueNumber} url={r.issueUrl} state={r.issue?.state ?? null} watchUntil={r.watchUntil} />

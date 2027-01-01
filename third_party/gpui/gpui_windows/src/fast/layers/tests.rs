@@ -50,6 +50,9 @@ use crate::fast::layers::tile_cache::create_globals;
 
 const TILE: u32 = 512;
 
+#[path = "frame_blur_tests.rs"]
+mod frame_blur_tests;
+
 #[cfg(feature = "test-support")]
 #[path = "../../../../gpui/src/fast/rounded_clip_fixtures.rs"]
 mod rounded_clip_tests;
@@ -1243,7 +1246,7 @@ fn composition_whole_scene_matches_replayed_surface_pixels(cx: &mut gpui::TestAp
     let mut harness = Harness::new().expect("composition regression requires Direct3D or WARP");
     window
         .update(cx, |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             let scene = window.painted_scene();
             assert!(
                 !scene.layers.frames.is_empty(),
@@ -2202,7 +2205,7 @@ fn opaque_quad_after_rounded_clip_hides_preceding_quads_in_same_batch(
     let mut harness = Harness::new().expect("depth regression requires Direct3D or WARP");
     window
         .update(cx, |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             let scene = window.painted_scene();
             assert!(
                 !scene.layers.frames.is_empty(),

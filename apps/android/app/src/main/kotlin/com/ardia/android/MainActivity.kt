@@ -20,6 +20,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.FileUploads
 import com.ardia.android.browse.PrivateScreen
 import com.ardia.android.browse.SearchOrigin
 import com.ardia.android.share.PhoneSpaces
@@ -30,14 +31,15 @@ import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.appmodel.SystemLink
 import com.ardia.android.ui.AppRoot
 import com.ardia.android.ui.ElementZapLayer
+import com.ardia.android.ui.KeyboardKeepsItsField
 import com.ardia.android.update.AppUpdates
 import com.ardia.browser.PageMediaFloat
-import com.ardia.browser.PageRequest
 import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.validateExternalUrl
 import com.ardia.phone.HostTrips
 import com.ardia.phone.InsetHold
 import com.ardia.phone.NativePictureInPicture
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterIsInstance
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -45,7 +47,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
     private val app get() = application as ArdiaRustApp
     private var browser: Browser? = null
-    private var choosing: PageRequest? = null
+    private val drawn = MutableStateFlow(false)
 
     @Volatile
     private var away = false
@@ -57,11 +59,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val chooseFiles = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        val request = choosing ?: return@registerForActivityResult
-        choosing = null
-        request.answer(if (uris.isNullOrEmpty()) PageRequest.Answer.Dismissed else PageRequest.Answer.Files(uris))
-    }
+    private val uploads = FileUploads(this)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -69,13 +67,16 @@ class MainActivity : ComponentActivity() {
         preferHighRefreshRate()
         if (savedInstanceState == null) app.pendingIntent.value = intent
         NativePictureInPicture.created(this)
-        AppUpdates.noteLaunchIntent(this, intent)
+        if (AppUpdates.noteLaunchIntent(this, intent)) app.launchSearchDecided = true
         setContent {
-            Box(Modifier.fillMaxSize()) {
-                AppRoot(app, ::chooseFor)
-                ElementZapLayer(app)
+            KeyboardKeepsItsField {
+                Box(Modifier.fillMaxSize()) {
+                    AppRoot(app, uploads::choose, onDrawn = { drawn.value = true })
+                    ElementZapLayer(app)
+                }
             }
         }
+        InsetHold.install(this)
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 val handled = browser?.back() ?: false
@@ -102,6 +103,7 @@ class MainActivity : ComponentActivity() {
                 launch { ready.externalLinks.collect(::openOutside) }
                 app.settled.first { it }
                 AppIcons.markTask(this@MainActivity)
+                if (app.opensSearchOnLaunch(ready, drawn)) ready.newTab()
                 app.pendingIntent.collect { next ->
                     if (next != null) {
                         app.pendingIntent.value = null
@@ -109,19 +111,6 @@ class MainActivity : ComponentActivity() {
                     }
                 }
             }
-        }
-    }
-
-    private fun chooseFor(request: PageRequest) {
-        val kind = request.kind as? PageRequest.Kind.FileChooser ?: return
-        choosing?.dismiss()
-        choosing = request
-        val types = kind.acceptTypes.filter { it.contains('/') }.ifEmpty { listOf("*/*") }
-        try {
-            chooseFiles.launch(types.toTypedArray())
-        } catch (error: ActivityNotFoundException) {
-            choosing = null
-            request.dismiss()
         }
     }
 
@@ -149,7 +138,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        AppUpdates.noteLaunchIntent(this, intent)
+        if (AppUpdates.noteLaunchIntent(this, intent)) app.launchSearchDecided = true
         app.pendingIntent.value = intent
     }
 

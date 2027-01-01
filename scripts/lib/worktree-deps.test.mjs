@@ -43,6 +43,20 @@ test.after(() => removeTree(root));
 const ENV_DOC = "---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    packageManagerDependencies:\n      pnpm:\n        version: 12.21.0\n\n";
 const MAIN_DOC = "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: false\n";
 const LOCKFILE = `${ENV_DOC}---\n${MAIN_DOC}`;
+const HOISTED_DOC = `${MAIN_DOC}
+importers:
+
+  .:
+    devDependencies:
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+
+packages:
+
+  yaml@2.9.1: {}
+`;
+const HOISTED_LOCKFILE = `${ENV_DOC}---\n${HOISTED_DOC.replace("packages:", "\npackages:")}`;
 const WORKSPACE = 'packages:\n  - apps/*\n  - packages/*\n  - "!apps/guide"\n\nnodeLinker: hoisted\n';
 const PROJECTS = ["apps/web", "apps/guide", "packages/base", "packages/kit"];
 const RUNTIME = "darwin-arm64-node24";
@@ -112,6 +126,54 @@ const snapshot = (dir) =>
 test("pnpm's installed lockfile reads as the worktree's once the package-manager document is set aside", () => {
   assert.equal(normalizeLockfile(LOCKFILE), MAIN_DOC);
   assert.equal(normalizeLockfile(MAIN_DOC), MAIN_DOC);
+});
+
+test("pnpm 12 normalizes extra space between workspace sections while preserving dependency data", () => {
+  assert.equal(normalizeLockfile(HOISTED_LOCKFILE), HOISTED_DOC);
+  assert.equal(normalizeLockfile(HOISTED_LOCKFILE.replaceAll("\n", "\r\n")), HOISTED_DOC);
+  assert.notEqual(normalizeLockfile(HOISTED_LOCKFILE.replace("version: 2.9.1", "version: 2.9.0")), HOISTED_DOC);
+});
+
+test("pnpm 12 hoisted root verifies the installed document before sharing a read-only cache", () => {
+  const { cacheRoot, setup } = harness();
+  const roots = [makeWorktree(), makeWorktree()];
+  for (const dir of roots) {
+    write(path.join(dir, "pnpm-workspace.yaml"), "packages: []\nnodeLinker: hoisted\n");
+    write(path.join(dir, "pnpm-lock.yaml"), HOISTED_LOCKFILE);
+    write(path.join(dir, "package.json"), '{"devDependencies":{"yaml":"2.9.1"}}');
+  }
+  addOwnWorkspace(roots[0]);
+  const buildWith = (lock) => (options) =>
+    buildCache({
+      ...options,
+      install(staging) {
+        write(path.join(staging, "node_modules", ".pnpm", "lock.yaml"), lock);
+        write(path.join(staging, "node_modules", "yaml", "package.json"), '{"version":"2.9.1"}');
+      },
+    });
+  assert.throws(() => setup(roots[0], { build: buildWith(HOISTED_DOC.replace("yaml@2.9.1", "yaml@2.9.0")) }), /lockfile doesn't match/);
+  assert.deepEqual(fs.readdirSync(cacheRoot).filter((name) => !name.startsWith(".")), []);
+  const first = setup(roots[0], { build: buildWith(HOISTED_DOC) });
+  assert.deepEqual(first.projects, [""]);
+  assert.equal(fs.existsSync(path.join(roots[0], "apps", "guide", "node_modules")), false);
+  const second = setup(roots[1], { build: () => assert.fail("rebuilt the cache") });
+  assert.equal(second.sourceRoot, first.sourceRoot);
+  const pkg = path.join(roots[1], "node_modules", "yaml");
+  assert.equal(fs.realpathSync(pkg), path.join(first.sourceRoot, "node_modules", "yaml"));
+  assert.equal(fs.statSync(pkg).mode & 0o222, 0);
+  assert.deepEqual(worktreeStatus(roots[1], { runtime: RUNTIME }).problems, []);
+});
+
+test("pnpm 12 main install matches a multi-document lockfile until the installed version changes", () => {
+  const { main, worktree } = mainWithWorktree();
+  for (const dir of [main, worktree]) write(path.join(dir, "pnpm-lock.yaml"), HOISTED_LOCKFILE);
+  const installed = path.join(main, "node_modules", ".pnpm", "lock.yaml");
+  write(installed, HOISTED_DOC);
+  const options = { cacheRoot: fresh("cache"), runtime: RUNTIME, log: quiet };
+  assert.equal(linkIfMissing(worktree, options).source, "main");
+  assert.deepEqual(worktreeStatus(worktree, options).problems, []);
+  write(installed, HOISTED_DOC.replace("version: 2.9.1", "version: 2.9.0"));
+  assert.match(worktreeStatus(worktree, options).problems.join("\n"), /no longer matches its lockfile/);
 });
 
 test("the key covers every install input: lockfile, .npmrc, workspace settings, each manifest, patches and runtime", () => {
@@ -370,6 +432,16 @@ test("the kernel lock admits one holder at a time and frees itself when its hold
   await new Promise((resolve) => crashed.on("close", resolve));
   await lockChildrenReach(lockFile, 0);
   assert.equal(withKernelLock(lockFile, () => 3, { waitSeconds: 0 }), 3, "a dead holder's lock is free at once");
+});
+
+test("the kernel lock is free the moment it returns", { skip: process.platform !== "darwin" && "needs macOS's O_EXLOCK" }, () => {
+  const [O_NONBLOCK, O_EXLOCK] = [0x4, 0x20];
+  const lockFile = path.join(fresh("lock"), "registry.lock");
+  const probe = () => fs.closeSync(fs.openSync(lockFile, O_NONBLOCK | O_EXLOCK));
+  for (let turn = 0; turn < 10; turn++) {
+    withKernelLock(lockFile, () => assert.throws(probe, { code: "EAGAIN" }));
+    probe();
+  }
 });
 
 test("a failed re-setup keeps its old cache claimed, so prune never deletes what the worktree still links", () => {
@@ -671,7 +743,7 @@ test("concurrent setups on one new key build it once under the pod lock, and exc
   });
   fs.mkdirSync(path.join(dir, "home"));
   const env = { ...process.env, HOME: path.join(dir, "home"), PATH: `${bin}${path.delimiter}${process.env.PATH}`, AC_LOCK_ROOT: path.join(dir, "locks") };
-  const cli = path.join(here, "..", "agent", "worktree-setup");
+  const cli = path.join(here, "..", "dev", "agent", "worktree-setup");
   const runs = worktrees.map(
     (worktree) =>
       new Promise((resolve) => {
@@ -698,7 +770,7 @@ test("worktree-setup gives a linked worktree same-name pushes and drops a main u
   fs.mkdirSync(path.join(dir, "locks"));
   fs.mkdirSync(path.join(dir, "home"));
   const env = { ...process.env, HOME: path.join(dir, "home"), PATH: `${bin}${path.delimiter}${process.env.PATH}`, AC_LOCK_ROOT: path.join(dir, "locks"), GIT_CONFIG_GLOBAL: SCRATCH_GIT_CONFIG, GIT_CONFIG_NOSYSTEM: "1" };
-  for (const name of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "ARDIA_AGENT_GUARDS"]) delete env[name];
+  delete env.ARDIA_AGENT_GUARDS;
   const git = (cwd, ...args) => {
     const result = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", ...args], { encoding: "utf8", env });
     assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
@@ -719,7 +791,7 @@ test("worktree-setup gives a linked worktree same-name pushes and drops a main u
   git(linked, "checkout", "-q", "-B", "feat/test", "origin/main");
   assert.equal(git(linked, "config", "--get", "branch.feat/test.merge"), "refs/heads/main");
 
-  const cli = path.join(here, "..", "agent", "worktree-setup");
+  const cli = path.join(here, "..", "dev", "agent", "worktree-setup");
   const run = spawnSync(cli, [linked, "--cache", path.join(dir, "cache")], { encoding: "utf8", env });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /feat\/test tracked origin\/main, so a bare git push would land on main; unset its upstream/);
@@ -1024,13 +1096,13 @@ test("CR22: the pnpm guard is in place before the first dependency link appears"
   assert.equal(guarded, true);
 });
 
-test("CR23: --build-cache refuses to run outside scripts/agent/locked pod", () => {
+test("CR23: --build-cache refuses to run outside scripts/dev/agent/locked pod", () => {
   const worktree = makeWorktree();
   const env = { ...process.env, HOME: fresh("home") };
   delete env.AC_LOCKED_HELD;
   const run = spawnSync(process.execPath, [path.join(here, "worktree-deps.mjs"), "--build-cache", worktree, "--cache", fresh("cache")], { encoding: "utf8", env });
   assert.equal(run.status, 1);
-  assert.match(run.stderr, /--build-cache runs only under scripts\/agent\/locked pod/);
+  assert.match(run.stderr, /--build-cache runs only under scripts\/dev\/agent\/locked pod/);
 });
 
 test("CR24/CR25: workspace forms setup can't read fail loudly instead of matching nothing", () => {
@@ -1227,7 +1299,7 @@ test("--if-missing --install builds the cached tree when nothing matches, only i
   const { main, worktree } = mainWithWorktree();
   const cacheRoot = fresh("installed-cache");
   const builds = [];
-  const options = { cacheRoot, runtime: RUNTIME, log: quiet, mainInstall: () => null, ownInstalls: [], home: fresh("home"), build: ({ worktree: from, cacheRoot: cache, runtime }) => builds.push(from) && buildCache({ worktree: from, cacheRoot: cache, runtime, install: fakeInstall }) };
+  const options = { env: {}, cacheRoot, runtime: RUNTIME, log: quiet, mainInstall: () => null, ownInstalls: [], home: fresh("home"), build: ({ worktree: from, cacheRoot: cache, runtime }) => builds.push(from) && buildCache({ worktree: from, cacheRoot: cache, runtime, install: fakeInstall }) };
   assert.match(linkIfMissing(worktree, options).reason, /no cached install/);
   fs.rmSync(path.join(main, "node_modules"), { recursive: true });
   assert.match(linkIfMissing(main, { ...options, install: true }).reason, /no cached install/);
@@ -1235,6 +1307,22 @@ test("--if-missing --install builds the cached tree when nothing matches, only i
   assert.equal(linkIfMissing(worktree, { ...options, install: true }).source, "install");
   assert.deepEqual(builds, [worktree]);
   assert.equal(fs.readFileSync(path.join(worktree, "node_modules", "react", "index.js"), "utf8"), "module.exports = 'react from the tree';\n");
+});
+
+test("--if-missing --install installs the root packages on an Agent check machine, and in no other main checkout", () => {
+  const { main } = mainWithWorktree();
+  fs.rmSync(path.join(main, "node_modules"), { recursive: true });
+  const installed = [];
+  const run = (env, install = true) => linkIfMissing(main, { cacheRoot: fresh("no-cache"), runtime: RUNTIME, log: quiet, install, env, installRoot: (at) => installed.push(at), build: () => assert.fail("built a cache") });
+  const machine = { GITHUB_ACTIONS: "true", AGENT_NONCE: "n" };
+  for (const env of [{}, { GITHUB_ACTIONS: "true" }, { AGENT_NONCE: "n" }, { ...machine, AGENT_NONCE: "" }]) assert.match(run(env).reason, /no cached install/, JSON.stringify(env));
+  assert.match(run(machine, false).reason, /no cached install/, "without --install");
+  assert.deepEqual(installed, []);
+  assert.equal(run(machine).source, "root install");
+  assert.deepEqual(installed, [fs.realpathSync(main)]);
+  fs.mkdirSync(path.join(main, "node_modules", "yaml"), { recursive: true });
+  assert.match(run(machine).reason, /already there/);
+  assert.equal(installed.length, 1);
 });
 
 test("--if-missing prefers the read-only cache, refuses a main install whose inputs differ, and plain setup moves a main-linked worktree onto the cache", () => {

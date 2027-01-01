@@ -1,6 +1,6 @@
 # Cloud Vault service
 
-The zero-knowledge sync server behind the [Cloud Vault plugin](../../extras/plugins/cloud-vault/README.md):
+The zero-knowledge sync server behind the [Cloud Vault plugin](../../plugins/cloud-vault/README.md):
 Elysia routes, Better Auth sessions and PostgreSQL. It stores only ciphertext; the design is in
 [`spec/cloud-vault.md`](../../spec/cloud-vault.md).
 
@@ -45,6 +45,10 @@ peer and every forwarded header is ignored, so a client can't spoof its way past
 `VAULT_CLIENT_IP_HEADER` to the header the proxy sets (`fly-client-ip` on Fly and Hexclave); only its last hop
 counts, and the socket peer covers a request without it. `/healthz` is never rate limited.
 
+One account also takes at most 10 sign-in attempts in 15 minutes across all addresses, counted in Postgres.
+Past that it answers `429` with `retry-after`, except to an address the account has signed in from, so behind a
+proxy the setting above matters here too. Letting those addresses past the account limit is deliberate (#19241).
+
 Email verification is off by default, which suits self-hosting and tests. `VAULT_REQUIRE_EMAIL_VERIFICATION=1`
 makes Better Auth email a 24-hour link at sign-up and refuses `PUT /api/v1/vault/key` with `403` until the
 address is verified, so nobody can claim a vault for an email they don't own. The link goes through the
@@ -53,7 +57,7 @@ address is verified, so nobody can claim a vault for an email they don't own. Th
 characters), so any SMTP relay or mail API with an HTTPS endpoint works. Verification on without a webhook
 refuses to start.
 
-Then install the plugin (copy `extras/plugins/cloud-vault` to `~/.config/ardia/plugins/cloud-vault`), turn it
+Then install the plugin (copy `plugins/cloud-vault` to `~/.config/ardia/plugins/cloud-vault`), turn it
 on, and enter `http://localhost:3000` as the server on its sign-in screen. Only loopback addresses may use http.
 
 ## Test

@@ -18,6 +18,7 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,8 +34,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
@@ -44,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -57,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.collapse
 import androidx.compose.ui.semantics.expand
 import androidx.compose.ui.semantics.semantics
@@ -80,11 +84,20 @@ import com.ardia.design.ArdiaSymbols
 import com.ardia.design.Corners
 import com.ardia.design.LocalReduceMotion
 import com.ardia.mobile.Tab
+import com.ardia.mobile.cleanLinkTitle
+import com.ardia.mobile.cleanUrl
+import com.ardia.mobile.markdownLink
 import kotlinx.coroutines.launch
 
-fun copyLink(context: Context, url: String, isPrivate: Boolean = false) {
+fun cleanLink(url: String, clean: (String) -> String = ::cleanUrl): String = runCatching { clean(url) }.getOrDefault(url)
+
+fun cleanSharedTitle(title: String, url: String = "", clean: (String, String) -> String = ::cleanLinkTitle): String = runCatching { clean(title, url) }.getOrDefault(title)
+
+fun cleanLinkAsMarkdown(url: String, title: String, format: (String, String) -> String = ::markdownLink): String = runCatching { format(title, url) }.getOrDefault(url)
+
+fun copyLink(context: Context, url: String, isPrivate: Boolean = false, markdownTitle: String? = null) {
     val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
-    val clip = ClipData.newPlainText("Link", url)
+    val clip = ClipData.newPlainText("Link", if (markdownTitle == null) cleanLink(url) else cleanLinkAsMarkdown(url, markdownTitle))
     if (isPrivate && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
         clip.description.extras = PersistableBundle().apply {
             putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
@@ -96,8 +109,8 @@ fun copyLink(context: Context, url: String, isPrivate: Boolean = false) {
 fun shareLink(context: Context, url: String, title: String?) {
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
-        putExtra(Intent.EXTRA_TEXT, url)
-        if (!title.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, title)
+        putExtra(Intent.EXTRA_TEXT, cleanLink(url))
+        if (!title.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, cleanSharedTitle(title, url))
     }
     context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
@@ -133,9 +146,10 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
         modifier = Modifier.statusBarsPadding(),
         containerColor = scheme.surfaceContainerLow,
         dragHandle = null,
+        contentWindowInsets = { sheetInsets() },
     ) {
         BackHandler(enabled = pane == PageMenuPane.Site) { pane = PageMenuPane.Main }
-        AnimatedContent(targetState = pane, transitionSpec = { paneTransition(targetState == PageMenuPane.Site, reduceMotion) }, label = "page-menu-pane") { shown ->
+        AnimatedContent(targetState = pane, modifier = Modifier.solidNavigationStrip(scheme.surfaceContainerLow), transitionSpec = { paneTransition(targetState == PageMenuPane.Site, reduceMotion) }, label = "page-menu-pane") { shown ->
             if (shown == PageMenuPane.Site) {
                 Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).navigationBarsPadding().padding(bottom = 12.dp)) {
                     PageSiteSettingsPane(browser, tab, page, state, back = { pane = PageMenuPane.Main }, dismiss = dismiss, note = feedback) { feedback = it }
@@ -208,7 +222,15 @@ fun PageMenuSheet(browser: Browser, tab: Tab, page: Page?) {
                     TonalAction(ArdiaSymbols.squareAndArrowUp, "Share", Modifier.weight(1f)) {
                         dismiss { shareLink(context, url, state.title) }
                     }
-                    TonalAction(ArdiaSymbols.docOnDoc, "Copy", Modifier.weight(1f)) {
+                    TonalAction(
+                        ArdiaSymbols.docOnDoc,
+                        "Copy",
+                        Modifier.weight(1f),
+                        alternate = TonalAlternate(PageMenuWords.COPY_MARKDOWN) {
+                            copyLink(context, url, tab.isPrivate, markdownTitle = state.title)
+                            feedback = "Link Copied"
+                        },
+                    ) {
                         copyLink(context, url, tab.isPrivate)
                         feedback = "Link Copied"
                     }
@@ -304,18 +326,42 @@ private fun paneTransition(forward: Boolean, reduceMotion: Boolean): ContentTran
         (slideOutHorizontally(BrowserMotion.snap.spec()) { -it * direction / 3 } + exit)
 }
 
+internal class TonalAlternate(val title: String, val onClick: () -> Unit)
+
 @Composable
-internal fun TonalAction(vector: ImageVector, label: String, modifier: Modifier, enabled: Boolean = true, onClick: () -> Unit) {
-    FilledTonalButton(
-        onClick = onClick,
-        enabled = enabled,
-        modifier = modifier.heightIn(min = 72.dp),
-        shape = Corners.field,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 4.dp, vertical = 10.dp),
-    ) {
-        Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            Symbol(vector, size = 22.dp)
-            Text(label, style = MaterialType.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+internal fun TonalAction(vector: ImageVector, label: String, modifier: Modifier, enabled: Boolean = true, alternate: TonalAlternate? = null, onClick: () -> Unit) {
+    val colors = ButtonDefaults.filledTonalButtonColors()
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier) {
+        CompositionLocalProvider(LocalContentColor provides if (enabled) colors.contentColor else colors.disabledContentColor) {
+            Column(
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 72.dp)
+                    .clip(Corners.field)
+                    .background(if (enabled) colors.containerColor else colors.disabledContainerColor)
+                    .combinedClickable(
+                        enabled = enabled,
+                        role = Role.Button,
+                        onLongClickLabel = alternate?.let { "More Options" },
+                        onLongClick = alternate?.let { { menu = true } },
+                        onClick = onClick,
+                    )
+                    .padding(horizontal = 4.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterVertically),
+            ) {
+                Symbol(vector, size = 22.dp)
+                Text(label, style = MaterialType.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (alternate != null) {
+            ExpressiveMenu(expanded = menu, onDismissRequest = { menu = false }) {
+                menuItem(text = { Text(alternate.title) }, leadingIcon = { Symbol(vector) }, onClick = {
+                    menu = false
+                    alternate.onClick()
+                })
+            }
         }
     }
 }
@@ -417,8 +463,8 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
     }
     val privately = menu.isPrivate
     val peekable = LinkPeek.peekableLink(target, menu.inPeek)
-    ModalBottomSheet(onDismissRequest = browser::dismissLinkMenu, containerColor = scheme.surfaceContainerLow) {
-        Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(bottom = 12.dp)) {
+    ModalBottomSheet(onDismissRequest = browser::dismissLinkMenu, containerColor = scheme.surfaceContainerLow, contentWindowInsets = { sheetInsets() }) {
+        Column(Modifier.fillMaxWidth().solidNavigationStrip(scheme.surfaceContainerLow).navigationBarsPadding().padding(bottom = 12.dp)) {
             Text(
                 (target as? PressTarget.Link)?.text?.takeIf { it.isNotBlank() } ?: link ?: target.url,
                 modifier = Modifier.padding(horizontal = 24.dp, vertical = 8.dp),
@@ -444,6 +490,12 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
                             shareLink(context, link, null)
                         }
                     }
+                    item {
+                        MenuRow(ArdiaSymbols.arrowDownCircleFill, "Download Linked File") {
+                            browser.dismissLinkMenu()
+                            browser.pageOf(menu.tabId)?.download(link)
+                        }
+                    }
                 }
                 if (target is PressTarget.Image) {
                     item { MenuRow(ArdiaSymbols.globe, "Open Image in New Tab") { browser.openLink(target.url, privately, background = true) } }
@@ -466,7 +518,7 @@ fun LinkMenuSheet(browser: Browser, menu: LinkMenu) {
 }
 
 @Composable
-fun PageRequestDialog(request: PageRequest, onChooseFiles: (PageRequest) -> Unit) {
+fun PageRequestDialog(request: PageRequest, onChooseFiles: (PageRequest) -> Unit, isPrivate: Boolean) {
     val context = LocalContext.current
     val title = remember(request.id) { runCatching { request.title(context) }.getOrDefault(request.host) }
     when (val kind = request.kind) {
@@ -491,7 +543,9 @@ fun PageRequestDialog(request: PageRequest, onChooseFiles: (PageRequest) -> Unit
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         if (kind.message.isNotBlank()) Text(kind.message)
-                        OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true)
+                        NoPersonalizedLearning(isPrivate) {
+                            OutlinedTextField(value = text, onValueChange = { text = it }, singleLine = true)
+                        }
                     }
                 },
                 confirmButton = { TextButton(onClick = { request.answer(PageRequest.Answer.Text(text)) }) { Text("OK") } },
@@ -505,10 +559,12 @@ fun PageRequestDialog(request: PageRequest, onChooseFiles: (PageRequest) -> Unit
                 onDismissRequest = request::dismiss,
                 title = { Text(title) },
                 text = {
-                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        runCatching { request.message(context) }.getOrNull()?.let { Text(it) }
-                        OutlinedTextField(value = user, onValueChange = { user = it }, singleLine = true, label = { Text("Username") })
-                        OutlinedTextField(value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation())
+                    NoPersonalizedLearning(isPrivate) {
+                        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                            runCatching { request.message(context) }.getOrNull()?.let { Text(it) }
+                            OutlinedTextField(value = user, onValueChange = { user = it }, singleLine = true, label = { Text("Username") })
+                            OutlinedTextField(value = password, onValueChange = { password = it }, singleLine = true, label = { Text("Password") }, visualTransformation = PasswordVisualTransformation())
+                        }
                     }
                 },
                 confirmButton = { TextButton(onClick = { request.answer(PageRequest.Answer.Credential(user, password)) }) { Text("Sign In") } },

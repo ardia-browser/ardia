@@ -1,13 +1,16 @@
 import { defineConfig } from "astro/config";
 import { createHash } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { createReadStream, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { constants, gunzipSync, gzipSync } from "node:zlib";
 
+const MAX_DEMO_WASM_BYTES = 64 * 1024 * 1024;
+
 function demoWasmProxy() {
   const releaseBase = "https://github.com/ardia-browser/ardia/releases/download/web-demo-v1/";
   const demoDir = fileURLToPath(new URL("./public/demo/", import.meta.url));
+  const localDir = fileURLToPath(new URL("../../target/ardia-web-demo/", import.meta.url));
   const indexHtml = readFileSync(join(demoDir, "index.html"), "utf8");
   const wasmName = indexHtml.match(/WASM_PATH\s*=\s*"\.\/(ardia_web_demo_bg\.[0-9a-f]{8}\.wasm)"/)?.[1];
   const expectedIntegrity = indexHtml.match(/WASM_INTEGRITY\s*=\s*"(sha256-[A-Za-z0-9+/=]+)"/)?.[1];
@@ -27,8 +30,18 @@ function demoWasmProxy() {
         return;
       }
       if (path === "/demo/") {
+        const params = new URLSearchParams(query);
+        const local = join(localDir, params.has("candidate") ? "candidate.html" : "active.html");
         res.setHeader("Content-Type", "text/html; charset=utf-8");
-        res.end(readFileSync(join(demoDir, "index.html")));
+        res.end(readFileSync(!params.has("release") && existsSync(local) ? local : join(demoDir, "index.html")));
+        return;
+      }
+      const asset = path.match(/^\/demo\/local\/(ardia_web_demo(?:_bg)?\.[0-9a-f]{8}\.(wasm|js))$/);
+      if (asset) {
+        const file = join(localDir, asset[1]);
+        if (!existsSync(file)) return next();
+        res.setHeader("Content-Type", asset[2] === "wasm" ? "application/wasm" : "text/javascript");
+        createReadStream(file).on("error", next).pipe(res);
         return;
       }
       if (path !== `/demo/${wasmName}`) return next();
@@ -42,7 +55,7 @@ function demoWasmProxy() {
             return;
           }
           const gz = Buffer.from(await upstream.arrayBuffer());
-          const raw = gunzipSync(gz);
+          const raw = gunzipSync(gz, { maxOutputLength: MAX_DEMO_WASM_BYTES });
           const actual = `sha256-${createHash("sha256").update(raw).digest("base64")}`;
           if (actual !== expectedIntegrity) {
             res.statusCode = 502;
@@ -70,7 +83,52 @@ function demoWasmProxy() {
   };
   return {
     name: "ardia:demo-wasm-proxy",
-    configureServer: (server) => attach(server.middlewares),
+    async configureServer(server) {
+      const renderer = new URL("./scripts/demo-renderer.mjs", import.meta.url);
+      renderer.searchParams.set("mtime", String(statSync(renderer).mtimeMs));
+      const { attachBrowser } = await import(renderer.href);
+      attachBrowser(server.httpServer);
+      attach(server.middlewares);
+    },
+  };
+}
+
+function featureClipsProxy() {
+  const releaseBase = "https://github.com/ardia-browser/ardia/releases/download/feature-clips-v1/";
+  const clipsDir = fileURLToPath(new URL("./public/feature-clips/", import.meta.url));
+  return {
+    name: "ardia:feature-clips-proxy",
+    configureServer(server) {
+      server.middlewares.use(async (req, res, next) => {
+        const rawUrl = req.url ?? "";
+        const path = rawUrl.split("?")[0];
+        const match = path.match(/^\/feature-clips\/([a-z0-9-]+\.(mp4|webp))$/);
+        if (!match) return next();
+        const [, file, ext] = match;
+        if (existsSync(join(clipsDir, file))) return next();
+        try {
+          const headers = req.headers.range ? { range: String(req.headers.range) } : undefined;
+          const upstream = await fetch(`${releaseBase}${file}`, { headers });
+          const contentRange = upstream.headers.get("content-range");
+          if (contentRange) res.setHeader("content-range", contentRange);
+          if (!upstream.ok && upstream.status !== 206) {
+            res.statusCode = upstream.status;
+            res.end();
+            return;
+          }
+          res.statusCode = upstream.status;
+          res.setHeader("Content-Type", ext === "mp4" ? "video/mp4" : "image/webp");
+          res.setHeader("Accept-Ranges", "bytes");
+          const contentLength = upstream.headers.get("content-length");
+          if (contentLength) res.setHeader("content-length", contentLength);
+          res.setHeader("Cache-Control", "public, max-age=86400");
+          res.end(Buffer.from(await upstream.arrayBuffer()));
+        } catch (err) {
+          res.statusCode = 502;
+          res.end(String(err));
+        }
+      });
+    },
   };
 }
 
@@ -106,6 +164,6 @@ export default defineConfig({
   build: { inlineStylesheets: "auto", assets: "_assets" },
   image: { responsiveStyles: false, domains: ["avatars.githubusercontent.com"] },
   devToolbar: { enabled: false },
-  vite: { plugins: [demoWasmProxy()] },
+  vite: { plugins: [demoWasmProxy(), featureClipsProxy()] },
   integrations: [dist()],
 });

@@ -89,6 +89,7 @@ pub struct AppCell {
     tasks_waiting_for_borrow: RefCell<SlotMap<WaitingTaskId, std::task::Waker>>,
     has_work_after_borrow: Cell<bool>,
     has_waiting_tasks: Cell<bool>,
+    quitting: Rc<Cell<bool>>,
 }
 
 slotmap::new_key_type! {
@@ -1147,6 +1148,7 @@ pub struct App {
     pub(crate) keystroke_observers: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) keystroke_interceptors: SingleSubscriberSet<KeystrokeObserver>,
     pub(crate) native_view_key_takers: SingleSubscriberSet<NativeViewKeyTaker>,
+    pub(crate) held_keys: crate::fast::held_keys::HeldKeys,
     pub(crate) keyboard_layout_observers: SingleSubscriberSet<Handler>,
     pub(crate) text_scale_factor_observers: SingleSubscriberSet<Handler>,
     missing_glyph_callback: Rc<MissingGlyphCallbackSlot>,
@@ -1232,7 +1234,7 @@ pub struct App {
     pub(crate) accessibility_force_disabled: bool,
     pending_updates: usize,
     quit_mode: QuitMode,
-    quitting: bool,
+    quitting: Rc<Cell<bool>>,
 
     // We need to ensure the leak detector drops last, after all tasks, callbacks and things have been dropped.
     // Otherwise it may report false positives.
@@ -1330,12 +1332,14 @@ impl App {
         #[cfg(any(test, gpui_leak_detection))]
         let _ref_counts = entities.ref_counts_drop_handle();
 
+        let quitting = Rc::new(Cell::new(false));
         let app = Rc::new_cyclic(|this| AppCell {
             borrow_origin: Cell::new(None),
             work_after_borrow: RefCell::new(VecDeque::new()),
             tasks_waiting_for_borrow: RefCell::new(SlotMap::with_key()),
             has_work_after_borrow: Cell::new(false),
             has_waiting_tasks: Cell::new(false),
+            quitting: quitting.clone(),
             app: RefCell::new(App {
                 this: this.clone(),
                 platform: platform.clone(),
@@ -1390,6 +1394,7 @@ impl App {
                 keystroke_observers: SingleSubscriberSet::new(),
                 keystroke_interceptors: SingleSubscriberSet::new(),
                 native_view_key_takers: SingleSubscriberSet::new(),
+                held_keys: Default::default(),
                 keyboard_layout_observers: SingleSubscriberSet::new(),
                 text_scale_factor_observers: SingleSubscriberSet::new(),
                 missing_glyph_callback: Rc::default(),
@@ -1415,7 +1420,7 @@ impl App {
                 #[cfg(any(feature = "inspector", debug_assertions))]
                 inspector_element_registry: InspectorElementRegistry::default(),
                 quit_mode: QuitMode::default(),
-                quitting: false,
+                quitting: quitting.clone(),
                 cursor_hide_mode: CursorHideMode::default(),
                 reduce_motion: false,
                 window_icon: None,
@@ -1438,6 +1443,7 @@ impl App {
 
         init_app_menus(platform.as_ref(), &app.borrow());
         SystemWindowTabController::init(&mut app.borrow_mut());
+        app.borrow().install_late_fonts();
         #[cfg(feature = "profiler")]
         crate::profiler::journal::observe_power(&app.borrow());
 
@@ -1641,7 +1647,7 @@ impl App {
         self.windows.clear();
         self.window_handles.clear();
         self.flush_effects();
-        self.quitting = true;
+        self.quitting.set(true);
 
         let futures = futures::future::join_all(futures);
         #[cfg(not(target_family = "wasm"))]
@@ -1655,7 +1661,7 @@ impl App {
         #[cfg(target_family = "wasm")]
         self.foreground_executor.spawn(futures).detach();
 
-        self.quitting = false;
+        self.quitting.set(false);
     }
 
     /// Get the id of the current keyboard layout
@@ -2048,8 +2054,7 @@ impl App {
                     // this didn't cause any issues on non windows platforms as it seems we always won the race to on_request_frame
                     // on windows we quite frequently lose the race and return a window that has never rendered, which leads to a crash
                     // where DispatchTree::root_node_id asserts on empty nodes
-                    let clear = window.draw(cx);
-                    clear.clear(cx);
+                    window.draw(cx);
                     if !deferred_appearance && !window.appearance_observers.is_empty() {
                         window.defer(cx, |window: &mut Window, cx| window.appearance_changed(cx));
                     }
@@ -2095,6 +2100,11 @@ impl App {
     /// Returns the primary display that will be used for new windows.
     pub fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
         self.platform.primary_display()
+    }
+
+    #[allow(missing_docs)]
+    pub fn pointer_position(&self) -> Option<(DisplayId, Point<Pixels>)> {
+        self.platform.pointer_position()
     }
 
     /// Returns whether `screen_capture_sources` may work.
@@ -2335,8 +2345,9 @@ impl App {
     }
 
     #[allow(missing_docs)]
-    pub fn isolate_clipboard(&mut self) {
-        self.private_clipboard.get_or_insert_default();
+    pub fn isolate_clipboard(&mut self, copied: impl Fn(&ClipboardItem) + 'static) {
+        self.private_clipboard
+            .get_or_insert_with(|| private_clipboard::PrivateClipboard::new(copied));
     }
 
     /// Reads data from the platform clipboard.
@@ -2384,11 +2395,36 @@ impl App {
         self.power_mode = power_mode;
     }
 
-    /// Writes data to the platform clipboard.
-    pub fn write_to_clipboard(&self, item: ClipboardItem) {
+    #[allow(missing_docs)]
+    pub fn write_to_clipboard(&self, item: ClipboardItem) -> bool {
         match &self.private_clipboard {
-            Some(private) => private.clipboard.write(item),
+            Some(private) => {
+                private.copy(item);
+                true
+            }
             None => self.platform.write_to_clipboard(item),
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+        match &self.private_clipboard {
+            Some(private) => {
+                private.copy(ClipboardItem::new_string(text));
+                copied(true)
+            }
+            None => self.platform.write_concealed_to_clipboard(text, copied),
+        }
+    }
+
+    #[allow(missing_docs)]
+    pub fn write_to_clipboard_with_result(&self, item: ClipboardItem, done: Box<dyn FnOnce(bool)>) {
+        match &self.private_clipboard {
+            Some(private) => {
+                private.copy(item);
+                done(true);
+            }
+            None => self.platform.write_to_clipboard_with_result(item, done),
         }
     }
 
@@ -2568,6 +2604,15 @@ impl App {
         self.platform.prompt_for_paths(options)
     }
 
+    #[allow(missing_docs)]
+    pub fn prompt_for_paths_in(
+        &self,
+        parent: Option<AnyWindowHandle>,
+        options: PathPromptOptions,
+    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
+        self.platform.prompt_for_paths_in(parent, options)
+    }
+
     /// Displays a platform modal for selecting a new path where a file can be saved.
     ///
     /// The provided directory will be used to set the initial location.
@@ -2674,7 +2719,14 @@ impl App {
 
     #[inline(never)]
     fn flush_effects(&mut self) {
-        let mut emitted_event = false;
+        self.event_arena.begin_scope();
+        DropGuard::new(&mut *self, |app| app.event_arena.end_scope()).run_effects();
+        if self.event_arena_dirty && self.event_arena.clear() {
+            self.event_arena_dirty = false;
+        }
+    }
+
+    fn run_effects(&mut self) {
         loop {
             if self.entities.has_dropped() {
                 self.release_dropped_entities();
@@ -2692,10 +2744,7 @@ impl App {
                         emitter,
                         event_type,
                         event,
-                    } => {
-                        emitted_event = true;
-                        self.apply_emit_effect(emitter, event_type, &*event);
-                    }
+                    } => self.apply_emit_effect(emitter, event_type, &*event),
 
                     Effect::RefreshWindows => {
                         self.apply_refresh_effect();
@@ -2734,7 +2783,7 @@ impl App {
                     if !dirty_windows.is_empty() {
                         for window in dirty_windows {
                             self.update_window_id_without_root(window.id, |window, cx| {
-                                window.draw(cx).clear(cx)
+                                window.draw(cx)
                             })
                             .unwrap();
                         }
@@ -2755,11 +2804,6 @@ impl App {
                         {
                             window.platform_window.schedule_frame();
                         }
-                    }
-
-                    if emitted_event || self.event_arena_dirty {
-                        self.event_arena.clear();
-                        self.event_arena_dirty = false;
                     }
                     break;
                 }
@@ -2976,7 +3020,7 @@ impl App {
 
     /// Obtains a reference to the executor, which can be used to spawn futures.
     pub fn foreground_executor(&self) -> &ForegroundExecutor {
-        if self.quitting {
+        if self.quitting.get() {
             panic!("Can't spawn on main thread after on_app_quit")
         };
         &self.foreground_executor
@@ -3057,7 +3101,7 @@ impl App {
         AsyncFn: AsyncFnOnce(&mut AsyncApp) -> R + 'static,
         R: 'static,
     {
-        if self.quitting {
+        if self.quitting.get() {
             debug_panic!("Can't spawn on main thread after on_app_quit")
         };
 
@@ -3088,6 +3132,22 @@ impl App {
         &self.text_system
     }
 
+    fn install_late_fonts(&self) {
+        let platform_text_system = self.text_system.platform_text_system.clone();
+        if let Some(installed) = platform_text_system.install_late_fonts() {
+            self.spawn(async move |cx| {
+                if installed.await {
+                    cx.try_update(|cx| {
+                        cx.text_system.fonts_changed();
+                        cx.refresh_windows();
+                    })
+                    .ok();
+                }
+            })
+            .detach();
+        }
+    }
+
     /// Invokes a callback with grapheme clusters that exhausted font fallback.
     ///
     /// Registering a callback replaces the previous callback and enables missing-glyph
@@ -3108,7 +3168,8 @@ impl App {
             let callback = self.missing_glyph_callback.clone();
             self.spawn(async move |cx| {
                 while let Ok(missing_glyphs) = receiver.recv().await {
-                    cx.update(|cx| callback.invoke(&missing_glyphs, cx));
+                    cx.try_update(|cx| callback.invoke(&missing_glyphs, cx))
+                        .ok();
                 }
             })
             .detach();
@@ -3468,8 +3529,18 @@ impl App {
     }
 
     #[expect(missing_docs)]
+    pub fn on_system_settings_changed(&self, callback: impl FnMut() + 'static) {
+        self.platform.on_system_settings_changed(Box::new(callback));
+    }
+
+    #[expect(missing_docs)]
     pub fn on_session_end(&self, callback: impl FnMut(crate::SessionEnd) + 'static) {
         self.platform.on_session_end(Box::new(callback));
+    }
+
+    #[expect(missing_docs)]
+    pub fn on_screen_lock(&self, callback: impl FnMut() + 'static) {
+        self.platform.on_screen_lock(Box::new(callback));
     }
 
     /// Register a callback to be invoked when the application is about to restart.
@@ -3697,6 +3768,13 @@ impl App {
         };
         self.active_drag = Some(drag);
         true
+    }
+
+    pub(crate) fn restored_platform_drag(&self, source_window: WindowId) -> bool {
+        self.platform_owned_drag.as_ref().is_some_and(|drag| {
+            drag.source_window == source_window
+                && matches!(&drag.state, PlatformOwnedDragState::RestoredInSourceWindow)
+        })
     }
 
     pub(crate) fn hand_restored_drag_to_platform(&mut self, source_window: WindowId) -> bool {
@@ -4240,7 +4318,7 @@ impl App {
     #[inline(never)]
     #[track_caller]
     fn prepare_spawn(&self) -> AsyncApp {
-        if self.quitting {
+        if self.quitting.get() {
             debug_panic!("Can't spawn on main thread after on_app_quit")
         };
         self.to_async()
@@ -4619,16 +4697,111 @@ mod test {
         Render, TestAppContext, Window,
     };
 
+    struct Emitter;
+    struct Payload {
+        text: String,
+        dropped: Rc<Cell<bool>>,
+    }
+    struct Overwrite([usize; 8]);
+
+    impl Drop for Payload {
+        fn drop(&mut self) {
+            self.dropped.set(true);
+        }
+    }
+
+    impl crate::EventEmitter<Payload> for Emitter {}
+    impl crate::EventEmitter<Overwrite> for Emitter {}
+
+    #[gpui::test]
+    fn shutdown_during_emit_keeps_event_alive(cx: &mut TestAppContext) {
+        let dropped = Rc::new(Cell::new(false));
+        let second_subscriber_ran = Rc::new(Cell::new(false));
+        let overwrite_received = Rc::new(Cell::new(false));
+        let emitter = cx.new(|_| Emitter);
+
+        cx.update(|cx| {
+            let first_emitter = emitter.clone();
+            let first_dropped = dropped.clone();
+            cx.subscribe(&emitter, move |_, payload: &Payload, cx| {
+                cx.shutdown();
+                assert!(
+                    !first_dropped.get(),
+                    "event was dropped while still borrowed by subscriber"
+                );
+                first_emitter.update(cx, |_, cx| cx.emit(Overwrite([0x41; 8])));
+                assert_eq!(payload.text, "hello world from heap allocation");
+            })
+            .detach();
+
+            let second_dropped = dropped.clone();
+            let ran = second_subscriber_ran.clone();
+            cx.subscribe(&emitter, move |_, payload: &Payload, _| {
+                assert!(!second_dropped.get());
+                assert_eq!(payload.text, "hello world from heap allocation");
+                ran.set(true);
+            })
+            .detach();
+
+            let received = overwrite_received.clone();
+            cx.subscribe(&emitter, move |_, event: &Overwrite, _| {
+                assert_eq!(event.0, [0x41; 8]);
+                received.set(true);
+            })
+            .detach();
+
+            emitter.update(cx, |_, cx| {
+                cx.emit(Payload {
+                    text: "hello world from heap allocation".into(),
+                    dropped: dropped.clone(),
+                });
+            });
+        });
+
+        assert!(second_subscriber_ran.get());
+        assert!(overwrite_received.get());
+        assert!(
+            dropped.get(),
+            "event should be dropped once the outermost flush_effects completes"
+        );
+    }
+
+    #[gpui::test]
+    fn events_of_a_nested_flush_are_dropped_by_the_outer_one(cx: &mut TestAppContext) {
+        let dropped = Rc::new(Cell::new(false));
+        let emitter = cx.new(|_| Emitter);
+        cx.update(|cx| {
+            cx.subscribe(&emitter, |_, _: &Payload, _| {}).detach();
+            let dropped = dropped.clone();
+            cx.defer(move |cx| {
+                emitter.update(cx, |_, cx| {
+                    cx.emit(Payload {
+                        text: String::new(),
+                        dropped: dropped.clone(),
+                    })
+                });
+                cx.shutdown();
+                assert!(!dropped.get());
+            });
+        });
+        assert!(dropped.get());
+        assert!(!cx.update(|cx| cx.event_arena_dirty));
+    }
+
     #[gpui::test]
     fn an_isolated_clipboard_never_reaches_the_platform(cx: &mut TestAppContext) {
         let item = |text: &str| ClipboardItem::new_string(text.into());
         cx.update(|cx| cx.write_to_clipboard(item("shared")));
         assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
 
-        cx.update(|cx| cx.isolate_clipboard());
+        let copies = Rc::new(RefCell::new(Vec::new()));
+        let record = copies.clone();
+        cx.update(|cx| cx.isolate_clipboard(move |item| record.borrow_mut().push(item.clone())));
         assert_eq!(cx.update(|cx| cx.read_from_clipboard()), None);
         cx.update(|cx| cx.write_to_clipboard(item("private")));
-        cx.update(|cx| cx.isolate_clipboard());
+        cx.update(|cx| cx.isolate_clipboard(|_| panic!("the first listener stays")));
+        assert!(cx.update(|cx| cx.write_to_clipboard(item("private"))));
+        assert_eq!(*copies.borrow(), [item("private"), item("private")]);
         assert_eq!(
             cx.update(|cx| cx.read_from_clipboard()),
             Some(item("private"))
@@ -4636,6 +4809,32 @@ mod test {
         let read = cx.update(|cx| cx.read_from_clipboard_async());
         assert_eq!(
             cx.foreground_executor().block_test(read).ok().flatten(),
+            Some(item("private"))
+        );
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+    }
+
+    #[gpui::test]
+    fn an_isolated_clipboard_keeps_a_concealed_copy_from_the_platform(cx: &mut TestAppContext) {
+        let item = |text: &str| ClipboardItem::new_string(text.into());
+        let conceal = |text: &str, cx: &crate::App| {
+            let (copied, answer) = std::sync::mpsc::channel();
+            cx.write_concealed_to_clipboard(
+                text.into(),
+                Box::new(move |succeeded| copied.send(succeeded).unwrap()),
+            );
+            answer.try_recv() == Ok(true)
+        };
+        assert!(cx.update(|cx| conceal("shared", cx)));
+        assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
+
+        let handed_over = Rc::new(RefCell::new(Vec::new()));
+        let record = handed_over.clone();
+        cx.update(|cx| cx.isolate_clipboard(move |item| record.borrow_mut().push(item.clone())));
+        assert!(cx.update(|cx| conceal("private", cx)));
+        assert_eq!(*handed_over.borrow(), [item("private")]);
+        assert_eq!(
+            cx.update(|cx| cx.read_from_clipboard()),
             Some(item("private"))
         );
         assert_eq!(cx.read_from_clipboard(), Some(item("shared")));
@@ -4649,7 +4848,7 @@ mod test {
         cx.update(|cx| cx.write_to_primary(item("shared")));
         assert_eq!(platform.read_from_primary(), Some(item("shared")));
 
-        cx.update(|cx| cx.isolate_clipboard());
+        cx.update(|cx| cx.isolate_clipboard(|_| panic!("a selection is not a copy")));
         assert_eq!(cx.update(|cx| cx.read_from_primary()), None);
         cx.update(|cx| cx.write_to_primary(item("private")));
         assert_eq!(
@@ -5212,6 +5411,22 @@ mod test {
         let (path, restart_arguments) = restart.await.expect("restart was not requested");
         assert_eq!(path, Some(restart_path));
         assert_eq!(restart_arguments, arguments);
+    }
+
+    #[gpui::test]
+    fn missing_glyphs_reported_as_the_app_is_released_are_skipped(cx: &mut TestAppContext) {
+        let released = TestAppContext::build(cx.dispatcher.clone(), None);
+        released.update(|cx| {
+            cx.on_missing_glyphs(|_, _| panic!("the app was released"))
+                .detach();
+        });
+        cx.run_until_parked();
+        let text_system = released.read(|cx| cx.text_system().clone());
+        text_system.report_missing_glyphs_in_test(vec![missing_glyph("late")]);
+        let app = Rc::downgrade(&released.app);
+        drop(released);
+        assert!(app.upgrade().is_none());
+        cx.run_until_parked();
     }
 
     fn missing_glyph(grapheme: &'static str) -> MissingGlyph {

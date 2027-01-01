@@ -180,6 +180,11 @@ impl TabsData {
         );
     }
 
+    pub fn arrange(&mut self, ids: Vec<String>, delta: &mut Delta) -> bool {
+        self.run_lifecycle(TabCommand::Arrange { ids }, delta)
+            .changed
+    }
+
     pub fn open_tab(
         &mut self,
         request: &OpenRequest,

@@ -179,6 +179,7 @@ impl Store {
             let mut delta = Delta::default();
             let mut opened = None;
             let mut reopened = Vec::new();
+            let mut arranged = false;
             match action {
                 TabAction::Open { request } => {
                     let request = clean_request(request)?;
@@ -244,12 +245,13 @@ impl Store {
                     data.move_tabs_to_space(&ids, space_id.as_ref(), now, &mut delta);
                 }
                 TabAction::Move { id, before } => data.move_tab(&id, before.as_deref(), &mut delta),
+                TabAction::Arrange { ids } => arranged = data.arrange(ids, &mut delta),
                 TabAction::RunAutoArchive { interval, in_use } => {
                     data.run_auto_archive(interval, in_use, now, &mut delta);
                 }
             }
             let spaces = (data.spaces.current != space_before).then(|| data.spaces.clone());
-            self.commit_delta(&data, delta, opened, reopened, false, spaces)?
+            self.commit_delta(&data, delta, opened, reopened, arranged, spaces)?
         };
         Ok(self.emit_if_changed(outcome, changed))
     }

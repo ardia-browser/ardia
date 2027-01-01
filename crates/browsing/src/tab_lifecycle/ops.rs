@@ -49,6 +49,7 @@ impl TabLifecycle {
             TabCommand::MoveBefore { id, before } => {
                 self.apply_move_before(&id, before.as_deref(), &mut transition);
             }
+            TabCommand::Arrange { ids } => self.apply_arrange(&ids, &mut transition),
             TabCommand::MoveToSpace { ids, space_id, now } => {
                 self.apply_move_to_space(&ids, space_id.as_ref(), now, &mut transition);
             }
@@ -590,7 +591,7 @@ fn record_touch(touched: &mut Vec<(String, i64)>, id: &str, now: i64) {
     }
 }
 
-fn by_position(a: &TabEntry, b: &TabEntry) -> Ordering {
+pub(super) fn by_position(a: &TabEntry, b: &TabEntry) -> Ordering {
     a.position.total_cmp(&b.position)
 }
 

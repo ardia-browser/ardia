@@ -578,6 +578,8 @@ public nonisolated final class CoreRuntime: CoreServices, CoreNavigationServices
       return true
     case .update(let id, _), .move(let id, _):
       return !privateIds.contains(id)
+    case .arrange(let ids):
+      return privateIds.isDisjoint(with: ids)
     case .reopenLastClosed, .restoreArchived:
       return !selectedWasPrivate
     case .close(let id):

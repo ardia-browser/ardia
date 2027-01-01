@@ -382,12 +382,55 @@ pub(super) fn lost_folder(scope: &ScopeState, was: &Value) -> bool {
         .is_some_and(|record| record.v.is_null())
 }
 
+fn reordered_pins(cx: &ExtractContext, values: &IndexMap<String, Value>) -> HashSet<String> {
+    let mut sections = [Vec::new(), Vec::new()];
+    for (key, value) in values {
+        let Some(id) = key.strip_prefix(PIN_TAB) else {
+            continue;
+        };
+        if !value["g"].is_null() {
+            continue;
+        }
+        let Some(base) = cx.base(key) else { continue };
+        if !base["g"].is_null() && !lost_folder(cx.state(), &base) {
+            continue;
+        }
+        let Some(pos) = base["pos"].as_str() else {
+            continue;
+        };
+        let row = cx.base(&format!("{PIN_ROW}{id}")).and_then(|v| v.as_i64()) == Some(super::ROW);
+        sections[usize::from(row)].push((pos.to_owned(), key));
+    }
+    let mut moved = HashSet::new();
+    for mut section in sections {
+        for crossing in [std::cmp::Ordering::Less, std::cmp::Ordering::Greater] {
+            let Some(mut bound) = section.first() else {
+                continue;
+            };
+            for pin in &section {
+                let order = pin
+                    .0
+                    .cmp(&bound.0)
+                    .then_with(|| state::sync_engine::canon::utf16_order(pin.1, bound.1));
+                if order == crossing {
+                    moved.insert(pin.1.clone());
+                } else {
+                    bound = pin;
+                }
+            }
+            section.reverse();
+        }
+    }
+    moved
+}
+
 fn defer_ungrouping(
     cx: &ExtractContext,
     values: &mut IndexMap<String, Value>,
     kept: &HashSet<String>,
 ) {
-    for (key, value) in values {
+    let mut pending = Vec::new();
+    for (key, value) in values.iter() {
         let Some(id) = key.strip_prefix(PIN_TAB) else {
             continue;
         };
@@ -402,7 +445,16 @@ fn defer_ungrouping(
         let address = home.as_deref().or_else(|| was["u"].as_str());
         let incoming = cx.remote(key).filter(|v| v["g"].is_null());
         if value["u"].as_str() == address || incoming.is_some_and(|v| v["u"] == value["u"]) {
-            *value = was;
+            pending.push((key.clone(), was));
+        }
+    }
+    if pending.is_empty() {
+        return;
+    }
+    let moved = reordered_pins(cx, values);
+    for (key, was) in pending {
+        if !moved.contains(&key) {
+            values.insert(key, was);
         }
     }
 }
@@ -540,6 +592,7 @@ pub fn extract_pinned(
 
 #[cfg(test)]
 mod tests {
+    use super::super::ROW;
     use super::*;
     use state::closed::ParkedPins;
     use state::persistence::session::{LoadOptions, SessionData};
@@ -584,6 +637,55 @@ mod tests {
             defer_ungrouping(&cx, &mut values, &kept);
             let expected = if edits == 0 { &was } else { &local };
             assert_eq!(&values[&key], expected, "edits={edits}");
+        }
+    }
+
+    #[test]
+    fn a_returning_pin_keeps_an_explicit_reorder_in_its_section() {
+        let key = format!("{PIN_TAB}mail");
+        let other = format!("{PIN_TAB}chat");
+        for old in ["U", "V", "W"] {
+            let mut scope = ScopeState::default();
+            let was = json!({"g": "gone", "pos": old, "u": HOME});
+            scope.put_base(&key, was.to_string());
+            scope.put_base(
+                &other,
+                json!({"g": null, "pos": "V", "u": HOME}).to_string(),
+            );
+            scope.put_record(
+                &format!("{PIN_GROUP}gone"),
+                SyncRecord {
+                    h: "0000000000002-0000-other".into(),
+                    v: Value::Null,
+                    o: ("other".into(), 2),
+                },
+            );
+            for separate in [false, true] {
+                if separate {
+                    scope.put_base(&format!("{PIN_ROW}chat"), ROW.to_string());
+                }
+                let cx = ExtractContext::new(&scope, 0);
+                for first in [true, false] {
+                    if separate && !first {
+                        continue;
+                    }
+                    let keys = if first {
+                        [&key, &other]
+                    } else {
+                        [&other, &key]
+                    };
+                    let existing = keys.map(|id| (id == &other).then_some("V"));
+                    let mut values = IndexMap::new();
+                    for (id, pos) in keys.into_iter().zip(assign_positions(&existing)) {
+                        values.insert(id.clone(), json!({"g": null, "pos": pos, "u": HOME}));
+                    }
+                    let local = values[&key].clone();
+                    defer_ungrouping(&cx, &mut values, &HashSet::new());
+                    let moved = !separate && first != (old < "V");
+                    let expected = if moved { &local } else { &was };
+                    assert_eq!(&values[&key], expected, "{old} {first} {separate}");
+                }
+            }
         }
     }
 

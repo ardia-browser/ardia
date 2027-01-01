@@ -48,7 +48,7 @@ export function parseSeed(input: string): TotpSeed {
   if (url.hostname.toLowerCase() !== "totp") throw new BrowseError("Only time-based (otpauth://totp/) codes are supported", null, "bad_totp");
   const secret = url.searchParams.get("secret");
   if (secret === null) throw new BrowseError("The otpauth:// link has no secret", null, "bad_totp");
-  const algorithm = (url.searchParams.get("algorithm") ?? "SHA1").toUpperCase();
+  const algorithm = (url.searchParams.get("algorithm") || "SHA1").toUpperCase();
   if (!Object.hasOwn(ALGORITHMS, algorithm)) throw new BrowseError(`The TOTP algorithm ${algorithm} isn't supported`, null, "bad_totp");
   return {
     secret: base32Decode(secret),

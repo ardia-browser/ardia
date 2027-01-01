@@ -279,6 +279,11 @@ fn hosts_and_dark_pages_past_the_limit_stay_stored() {
     let fewer = serde_json::to_string(&sites[1..10_000]).unwrap();
     let saved = settings.set(key, &SettingValue::Text(fewer)).unwrap();
     assert_eq!(saved, serde_json::to_string(&sites[1..]).ok());
+    for chosen in [&sites[1..], &sites[1..10_000]] {
+        let chosen = serde_json::to_string(chosen).unwrap();
+        let saved = settings.set(key, &SettingValue::Text(chosen.clone()));
+        assert_eq!(saved, Ok(Some(chosen)));
+    }
 
     let key = SettingKey::AdaptiveDarkSites;
     let choices = |sites: &[String]| {
@@ -296,6 +301,10 @@ fn hosts_and_dark_pages_past_the_limit_stay_stored() {
         settings.set(key, &fewer).unwrap(),
         Some(choices(&sites[1..=most]))
     );
+    for chosen in [&sites[1..=most], &sites[1..most]] {
+        let saved = settings.set(key, &SettingValue::Text(choices(chosen)));
+        assert_eq!(saved, Ok(Some(choices(chosen))));
+    }
 }
 
 #[test]

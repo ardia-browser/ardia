@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use serde_json::value::{RawValue, to_raw_value};
 
@@ -81,25 +81,34 @@ impl KeptEntries {
         }
     }
 
-    pub(super) fn joined_to(&self, saved: &str) -> Result<String, SettingError> {
+    pub(super) fn join_to(&mut self, saved: &str) -> Result<String, SettingError> {
         if self.is_empty() {
             return Ok(saved.to_owned());
         }
-        let joined = match self {
-            Self::Texts(kept) => {
-                serde_json::from_str::<Vec<&RawValue>>(saved).and_then(|mut entries| {
-                    entries.extend(kept.iter().map(AsRef::as_ref));
-                    serde_json::to_string(&entries)
-                })
-            }
-            Self::Sites(kept) => {
-                serde_json::from_str(saved).and_then(|saved: BTreeMap<String, Box<RawValue>>| {
-                    let mut entries = kept.clone();
-                    entries.extend(saved);
-                    serde_json::to_string(&entries)
-                })
-            }
-        };
-        joined.map_err(|_| SettingError::InvalidValue)
+        match self {
+            Self::Texts(kept) => join_texts(kept, saved),
+            Self::Sites(kept) => join_sites(kept, saved),
+        }
+        .map_err(|_| SettingError::InvalidValue)
     }
+}
+
+fn join_texts(kept: &mut Vec<Box<RawValue>>, saved: &str) -> serde_json::Result<String> {
+    let chosen: HashSet<String> = serde_json::from_str(saved)?;
+    kept.retain(|entry| {
+        serde_json::from_str::<String>(entry.get()).map_or(true, |text| !chosen.contains(&text))
+    });
+    let mut entries: Vec<&RawValue> = serde_json::from_str(saved)?;
+    entries.extend(kept.iter().map(AsRef::as_ref));
+    serde_json::to_string(&entries)
+}
+
+fn join_sites(
+    kept: &mut BTreeMap<String, Box<RawValue>>,
+    saved: &str,
+) -> serde_json::Result<String> {
+    let mut entries: BTreeMap<String, Box<RawValue>> = serde_json::from_str(saved)?;
+    kept.retain(|site, _| !entries.contains_key(site));
+    entries.extend(kept.clone());
+    serde_json::to_string(&entries)
 }

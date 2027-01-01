@@ -402,8 +402,8 @@ impl Settings {
             self.kept.remove(&key);
             return Ok(None);
         };
-        let stored = match self.kept.get(&key) {
-            Some(kept) => kept.joined_to(&raw)?,
+        let stored = match self.kept.get_mut(&key) {
+            Some(kept) => kept.join_to(&raw)?,
             None => raw.clone(),
         };
         if let Some(parsed) = key.parse(&raw) {

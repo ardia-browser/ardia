@@ -160,8 +160,13 @@ std::set<std::string> ExceptionOrigins(HostContentSettingsMap* map,
   return origins;
 }
 
-std::vector<GURL> AutoPipBlocks(HostContentSettingsMap* map, const GURL& site) {
-  std::vector<GURL> blocks;
+struct AutoPipBlocks {
+  std::vector<GURL> origins;
+  bool inherited_sibling = false;
+};
+
+AutoPipBlocks FindAutoPipBlocks(HostContentSettingsMap* map, const GURL& site) {
+  AutoPipBlocks blocks;
   if (!site.SchemeIsHTTPOrHTTPS()) {
     return blocks;
   }
@@ -174,19 +179,27 @@ std::vector<GURL> AutoPipBlocks(HostContentSettingsMap* map, const GURL& site) {
     }
     GURL origin = SiteOf(rule.primary_pattern.ToString());
     if (origin.is_valid() && RegistrableDomainOf(origin) == domain) {
-      blocks.push_back(std::move(origin));
+      if (map->IsOffTheRecord() && !rule.incognito &&
+          origin.spec() != site.spec()) {
+        blocks.inherited_sibling = true;
+      }
+      blocks.origins.push_back(std::move(origin));
     }
   }
   return blocks;
 }
 
-void SetSiteSetting(HostContentSettingsMap* map,
+bool SetSiteSetting(HostContentSettingsMap* map,
                     const GURL& site,
                     ContentSettingsType type,
                     ContentSetting value) {
   if (type == ContentSettingsType::AUTO_PICTURE_IN_PICTURE &&
       value != CONTENT_SETTING_BLOCK) {
-    for (const auto& blocked : AutoPipBlocks(map, site)) {
+    const auto blocks = FindAutoPipBlocks(map, site);
+    if (blocks.inherited_sibling && value != CONTENT_SETTING_DEFAULT) {
+      return false;
+    }
+    for (const auto& blocked : blocks.origins) {
       if (blocked.spec() != site.spec()) {
         map->SetContentSettingDefaultScope(blocked, blocked, type,
                                            CONTENT_SETTING_DEFAULT);
@@ -194,6 +207,7 @@ void SetSiteSetting(HostContentSettingsMap* map,
     }
   }
   map->SetContentSettingDefaultScope(site, site, type, value);
+  return true;
 }
 
 class SiteSettingsState : public ProfileState,
@@ -255,7 +269,7 @@ GURL SiteFor(Call& call) {
 }
 
 bool AutoPipBlockedForSite(HostContentSettingsMap* map, const GURL& site) {
-  for (const GURL& origin : AutoPipBlocks(map, site)) {
+  for (const GURL& origin : FindAutoPipBlocks(map, site).origins) {
     if (map->GetContentSetting(origin, origin,
                                ContentSettingsType::AUTO_PICTURE_IN_PICTURE) ==
         CONTENT_SETTING_BLOCK) {
@@ -345,7 +359,11 @@ AC_PROFILE_CALL(ac_site_settings_set, ardia::OffTheRecord::kAllow) {
   if (*value != CONTENT_SETTING_DEFAULT && !info->IsSettingValid(*value)) {
     return call.TakeReply().Error("value not valid for type");
   }
-  ardia::SetSiteSetting(ardia::MapFor(call.profile()), site, type->type, *value);
+  if (!ardia::SetSiteSetting(ardia::MapFor(call.profile()), site, type->type,
+                             *value)) {
+    return call.TakeReply().Error(
+        "the regular profile blocks automatic picture-in-picture for this site");
+  }
   if (*value == CONTENT_SETTING_DEFAULT || *value == CONTENT_SETTING_ASK ||
       *value == CONTENT_SETTING_ALLOW) {
     ardia::ClearEmbargo(call.profile(), site, type->type);

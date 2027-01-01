@@ -150,6 +150,44 @@ void AutoPipUsesTheTopLevelSite() {
   }
 }
 
+void PrivateAutoPipCannotClearAnInheritedSiblingBlock() {
+  const char* pip = "autoPictureInPicture";
+  const char* root = "https://youtube.com";
+  const char* video = "https://www.youtube.com/watch?v=one";
+  const char* mobile = "https://m.youtube.com";
+  Fixture regular;
+  Fixture incognito;
+  incognito.map->parent_ = regular.map;
+  SetSetting(regular.profile, root, pip, "block");
+  SetSetting(incognito.profile, mobile, pip, "block");
+  const auto entries = incognito.map->values_;
+  for (const char* value : {"allow", "ask"}) {
+    const auto result = SetSetting(incognito.profile, video, pip, value);
+    Expect(!result.ok && result.error.find("regular profile") != std::string::npos,
+           "private PiP", "report the inherited block");
+    Expect(incognito.map->values_ == entries, "private PiP", "no partial changes");
+  }
+  Expect(Blocked(incognito.profile, video, pip) && Blocked(regular.profile, video, pip),
+         "private PiP", "both profiles still blocked");
+  content::RenderFrameHost frame;
+  content::WebContents page{&incognito.profile, GURL(video), &frame, content::Visibility::HIDDEN};
+  Expect(ardia::BlockHiddenPictureInPicture(&page), "private PiP", "entry agrees with readback");
+  Expect(SetSetting(incognito.profile, "https://example.com", pip, "allow").ok,
+         "private PiP", "unrelated site unaffected");
+  ResetSite(regular.profile, root);
+  Expect(Blocked(incognito.profile, video, pip), "private PiP", "private block survived refusal");
+  Expect(SetSetting(incognito.profile, video, pip, "allow").ok &&
+             !Blocked(incognito.profile, video, pip) && !ardia::BlockHiddenPictureInPicture(&page),
+         "private PiP", "allow works after the inherited block is removed");
+  SetSetting(regular.profile, root, pip, "block");
+  Expect(ResetSite(incognito.profile, video).ok && Blocked(incognito.profile, video, pip) &&
+             Blocked(regular.profile, root, pip),
+         "private PiP", "reset inherits the regular block");
+  Expect(SetSetting(incognito.profile, root, pip, "allow").ok && !Blocked(incognito.profile, root, pip) &&
+             Blocked(regular.profile, root, pip),
+         "private PiP", "exact override stays private");
+}
+
 void HiddenPageRequestsRespectTheBlock() {
   using content::Visibility;
   Fixture f;
@@ -290,6 +328,7 @@ void NullAutoBlockerDoesNotCrash() {
 
 int main() {
   AutoPipUsesTheTopLevelSite();
+  PrivateAutoPipCannotClearAnInheritedSiblingBlock();
   HiddenPageRequestsRespectTheBlock();
   ResetClearsEmbargoAndCountsForAllRegisteredTypes();
   SetDefaultAskAllowClearOnlyTargetEmbargo();

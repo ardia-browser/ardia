@@ -183,7 +183,7 @@ struct HistoryRedirectTests {
         try await Task.sleep(for: .milliseconds(10))
       }
       recorder.recording = false
-      #expect(recorder.flashes.isEmpty, "flashes=\(recorder.flashes)")
+      #expect(recorder.flashes == [])
       #expect(site.asked("/other") <= 1)
       #expect(!view.isLoading)
       #expect(StepWhileWaitingTests.history(view) == [[site.page("/item")], [home], [site.page("/item2")]])

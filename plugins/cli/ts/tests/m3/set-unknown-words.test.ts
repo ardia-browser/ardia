@@ -26,6 +26,7 @@ test("set rejects unknown words and extra arguments before page lookup with zero
     [["media", "drak"], "set media takes dark, light, no-preference, reduced-motion, not drak"],
     [["media", "dark", "reduce-motion"], "set media takes dark, light, no-preference, reduced-motion, not reduce-motion"],
     [["media", ""], "set media takes dark, light, no-preference, reduced-motion, not "],
+    [["media", "dark", "light"], "set media takes one of dark, light, no-preference, not dark and light"],
     [["lean", "bogus"], "set lean on|off"],
     [["lean", "on", "extra"], "set lean on|off"],
     [["lean", ""], "set lean on|off"],

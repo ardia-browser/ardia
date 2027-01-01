@@ -370,6 +370,28 @@ function isSettingTernary(node, settingName, validatorName) {
   );
 }
 
+function isViewportTernary(node) {
+  const expr = unwrap(node);
+  if (!expr || !ts.isConditionalExpression(expr)) return false;
+  const parts = conjuncts(expr.condition);
+  const checksViewport = parts.some((part) => isEqString(part, (c) => isIdent(c, "setting"), "viewport", true));
+  const checksNotReset = parts.some((part) => {
+    const inner = unwrap(part);
+    return Boolean(inner && ts.isPrefixUnaryExpression(inner) && inner.operator === ts.SyntaxKind.ExclamationToken && isIdent(inner.operand, "reset"));
+  });
+  if (!checksViewport || !checksNotReset) return false;
+  const whenFalse = unwrap(expr.whenFalse);
+  if (!whenFalse || whenFalse.kind !== ts.SyntaxKind.NullKeyword) return false;
+  const whenTrue = unwrap(expr.whenTrue);
+  return Boolean(
+    whenTrue &&
+      ts.isCallExpression(whenTrue) &&
+      isIdent(whenTrue.expression, "viewport") &&
+      whenTrue.arguments.length === 1 &&
+      isIdent(whenTrue.arguments[0], "args"),
+  );
+}
+
 function isEmulationCallFor(node, cdpMethod) {
   if (!ts.isCallExpression(node)) return false;
   const callee = unwrap(node.expression);
@@ -396,6 +418,7 @@ function checkCmdSet(sf, problems) {
   const pageStart = pageCall.getStart(sf);
   const bindings = new Map();
   const expected = [
+    ["geo", "coordinates"],
     ["offline", "switchedOn"],
     ["media", "mediaFeatures"],
     ["lean", "switchedOn"],
@@ -406,6 +429,7 @@ function checkCmdSet(sf, problems) {
     if (stmt.getEnd() > pageStart || !ts.isVariableStatement(stmt)) continue;
     for (const decl of stmt.declarationList.declarations) {
       if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
+      if (isViewportTernary(decl.initializer)) bindings.set("viewport", decl.name.text);
       for (const [settingName, validatorName] of expected) {
         if (isSettingTernary(decl.initializer, settingName, validatorName)) {
           bindings.set(settingName, decl.name.text);
@@ -414,6 +438,9 @@ function checkCmdSet(sf, problems) {
     }
   }
 
+  if (!bindings.has("viewport")) {
+    problems.push('cmdSet must validate "viewport" via viewport(args) before ctx.state.page()');
+  }
   for (const [settingName, validatorName] of expected) {
     if (!bindings.has(settingName)) {
       problems.push(`cmdSet must validate "${settingName}" via ${validatorName}(args) before ctx.state.page()`);
@@ -491,6 +518,9 @@ test("cmdSet validates offline, media, lean, motion, viewport, geo, and credenti
 test("cmdSet input invariant catches removed, weakened, or post-page validation", () => {
   const source = read(SETTINGS_FILE);
   const pageLine = "  const page = await ctx.state.page();";
+  const sizeDecl = '  const size = setting === "viewport" && !reset ? viewport(args) : null;';
+  const locationDecl = '  const location = setting === "geo" ? coordinates(args) : null;';
+  const headersDecl = '  const headers = setting === "headers" ? headerValues(args) : null;';
   const offlineDecl = '  const offline = setting === "offline" ? switchedOn(args) : null;';
   const mediaDecl = '  const userFeatures = setting === "media" ? mediaFeatures(args) : null;';
   const leanDecl = '  const lean = setting === "lean" ? switchedOn(args) : null;';
@@ -501,6 +531,8 @@ test("cmdSet input invariant catches removed, weakened, or post-page validation"
       '    if (offline !== null) {',
       '    if (setting === "offline") {\n      const offline = ["on", "true", "1"].includes((args[1] ?? "on").toLowerCase());',
     ],
+    [`${sizeDecl}\n${locationDecl}\n${headersDecl}\n${offlineDecl}\n${mediaDecl}\n${leanDecl}\n${motionDecl}\n${pageLine}`, `${locationDecl}\n${headersDecl}\n${offlineDecl}\n${mediaDecl}\n${leanDecl}\n${motionDecl}\n${pageLine}\n${sizeDecl}`],
+    [`${locationDecl}\n${headersDecl}\n${offlineDecl}\n${mediaDecl}\n${leanDecl}\n${motionDecl}\n${pageLine}`, `${headersDecl}\n${offlineDecl}\n${mediaDecl}\n${leanDecl}\n${motionDecl}\n${pageLine}\n${locationDecl}`],
     [`${offlineDecl}\n${mediaDecl}\n${leanDecl}\n${motionDecl}\n${pageLine}`, `${mediaDecl}\n${leanDecl}\n${motionDecl}\n${pageLine}\n${offlineDecl}`],
     ["if (args.length > 2 || !SWITCH_WORDS.includes(raw))", "if (!SWITCH_WORDS.includes(raw))"],
     ["if (args.length > 2 || !SWITCH_WORDS.includes(raw))", "if (args.length > 2)"],

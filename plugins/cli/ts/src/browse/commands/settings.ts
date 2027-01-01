@@ -159,8 +159,10 @@ function mediaFeatures(args: string[]): Record<string, string>[] {
   const words = args.slice(1);
   const unknown = words.find((word) => !MEDIA_WORDS.includes(word));
   if (unknown !== undefined) throw new Usage(`set media takes ${MEDIA_WORDS.join(", ")}, not ${unknown}`);
+  const schemes = words.filter((value) => COLOR_SCHEMES.includes(value));
+  if (schemes.length > 1) throw new Usage(`set media takes one of ${COLOR_SCHEMES.join(", ")}, not ${schemes.join(" and ")}`);
   const features: Record<string, string>[] = [];
-  const scheme = words.find((value) => COLOR_SCHEMES.includes(value));
+  const scheme = schemes[0];
   if (scheme) features.push({ name: "prefers-color-scheme", value: scheme });
   if (words.includes("reduced-motion")) features.push({ name: "prefers-reduced-motion", value: "reduce" });
   return features;

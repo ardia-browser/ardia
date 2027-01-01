@@ -91,18 +91,24 @@ function arms(body) {
 
 const HANDLES_NONE = /^\.\s*(?:or|or_else|xor|unwrap_or\w*|map_or\w*|is_\w+)\b/;
 
-function fallsBackToNone(suffix, at) {
+const KEEPS_NONE = /^\.\s*(?:and|and_then)\b/;
+
+function givesNone(suffix, at, position = 0) {
   const open = suffix.indexOf("(", at);
-  const [fallback] = topLevelArgs(suffix.slice(open, findTopLevel(suffix, ")", open) + 1));
+  const fallback = topLevelArgs(suffix.slice(open, findTopLevel(suffix, ")", open) + 1))[position] ?? "";
   return outcomes(fallback.replace(/^(?:move\s+)?\|[^|]*\|\s*(?:->[^{]*)?/, "")).every((path) => path.refuses);
 }
 
 function withPostfix(paths, suffix) {
   for (const at of topLevel(suffix)) {
-    if (suffix[at] === "?") return paths.map((path) => path.refuses ? { ...path, exits: true } : path);
-    if (suffix[at] === "." && HANDLES_NONE.test(suffix.slice(at)) && !fallsBackToNone(suffix, at)) {
-      return paths.map((path) => path.exits ? path : { ...path, refuses: false });
-    }
+    if (suffix[at] === "?") paths = paths.map((path) => path.refuses ? { ...path, exits: true } : path);
+    if (suffix[at] !== ".") continue;
+    const call = suffix.slice(at);
+    const keeps = KEEPS_NONE.test(call);
+    if (!keeps && !HANDLES_NONE.test(call)) continue;
+    const none = givesNone(suffix, at);
+    const otherwise = keeps ? none : /^\.\s*map_or/.test(call) && givesNone(suffix, at, 1);
+    paths = paths.map((path) => path.exits ? path : { ...path, refuses: path.refuses ? keeps || none : otherwise });
   }
   return paths;
 }
@@ -265,6 +271,10 @@ test("a question is refused only when every match arm refuses, including braced 
     "{ None }.map_or(None, |held| Some(held))?",
     "match listening() { true => None, false => None }.map(|_: ()| false)?",
     "{ None }.and_then(|x| x.or(Some(false)))?",
+    "None.or(Some(false)).and(None)?",
+    "{ None }.or(Some(false)).and_then(|_| None)?",
+    "{ None }.or(Some(false)).map_or(Some(true), |_| None)?",
+    "match listening() { true => Some(true), false => None }.or(Some(false)).and(None)?",
     "{ if std::iter::once(()).any(|_| { return false; }) {} return None; }",
     "match kind { _ if items.any(|_| { return false; }) => return None, _ => return None }",
     "match () { _ => { None } }?",
@@ -279,6 +289,10 @@ test("a question is refused only when every match arm refuses, including braced 
     "match listening() { true => None, false => None }.or(Some(false))?",
     "match listening() { true => None, false => None }.or_else(|| { Some(false) })?",
     "{ None }.or(None).unwrap_or(false)",
+    "None.or(Some(false))?",
+    "None.or(Some(false)).and(Some(true))?",
+    "None.or(Some(false)).and(None).or(Some(true))?",
+    "{ None }.or(Some(false)).and_then(|held| Some(held))?",
     "{ None }.map_or(Some(false), |_| None)?",
     "if listening() { None } else { return None; }.unwrap_or(false)",
     "match kind { _ => None }.filter(ready).or_else(fallback)?",

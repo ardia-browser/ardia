@@ -18,6 +18,7 @@ pub enum Signer {
     Team(String),
     Apple,
     Other,
+    Unchecked,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -63,7 +64,7 @@ impl ControlPeer {
         match &self.signer {
             Signer::Team(team) => identifier.map(|id| format!("team:{team}:{id}")),
             Signer::Apple => identifier.map(|id| format!("apple:{id}")),
-            Signer::Other => match (&self.path, &self.cdhash) {
+            Signer::Other | Signer::Unchecked => match (&self.path, &self.cdhash) {
                 (Some(path), Some(cdhash)) => Some(format!("code:{cdhash}:{path}")),
                 _ => None,
             },
@@ -75,11 +76,7 @@ impl ControlPeer {
             return plain(bundle, NAME_LIMIT);
         }
         if let Some(path) = &self.path {
-            let last = path
-                .rsplit('/')
-                .find(|part| !part.is_empty())
-                .unwrap_or(path);
-            return plain(last, NAME_LIMIT);
+            return plain(file_name(path), NAME_LIMIT);
         }
         if let Some(identifier) = &self.identifier {
             return plain(identifier, NAME_LIMIT);
@@ -97,6 +94,7 @@ impl ControlPeer {
             },
             Signer::Apple => "Part of macOS, signed by Apple".to_owned(),
             Signer::Other => "Not signed by an identified developer".to_owned(),
+            Signer::Unchecked => "Ardia doesn't check who signed programs on Windows".to_owned(),
         }
     }
 
@@ -114,6 +112,21 @@ impl ControlPeer {
             until,
         }
     }
+}
+
+fn windows_path(path: &str) -> bool {
+    path.starts_with(r"\\")
+        || matches!(path.as_bytes(), [drive, b':', b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
+fn separator(path: &str) -> char {
+    if windows_path(path) { '\\' } else { '/' }
+}
+
+fn file_name(path: &str) -> &str {
+    path.rsplit(separator(path))
+        .find(|part| !part.is_empty())
+        .unwrap_or(path)
 }
 
 fn is_format(c: char) -> bool {
@@ -290,12 +303,13 @@ fn plain_segment(segment: &str) -> bool {
 }
 
 pub fn installed_program(path: &str) -> Option<InstalledProgram<'_>> {
-    let marker = format!("/{}/", crate::plugins::v3::programs::STORE);
+    let slash = separator(path);
+    let marker = format!("{slash}{}{slash}", crate::plugins::v3::programs::STORE);
     let start = path.rfind(&marker)? + marker.len();
-    let (plugin, rest) = path[start..].split_once('/')?;
-    let (version, inside) = rest.split_once('/')?;
+    let (plugin, rest) = path[start..].split_once(slash)?;
+    let (version, inside) = rest.split_once(slash)?;
     let walks_out = inside
-        .split('/')
+        .split(slash)
         .any(|part| part.is_empty() || part == "." || part == "..");
     (plain_segment(plugin) && plain_segment(version) && !walks_out).then(|| InstalledProgram {
         plugin_store: &path[..start + plugin.len()],
@@ -307,7 +321,7 @@ pub fn installed_program(path: &str) -> Option<InstalledProgram<'_>> {
 fn code_key(key: &str) -> Option<(&str, &str)> {
     key.strip_prefix("code:")?
         .split_once(':')
-        .filter(|(hash, path)| !hash.is_empty() && path.starts_with('/'))
+        .filter(|(hash, path)| !hash.is_empty() && (path.starts_with('/') || windows_path(path)))
 }
 
 pub fn carries_over(stored: &str, peer: &str, installed: &InstalledVersion) -> bool {
@@ -451,6 +465,42 @@ const RELAYS: &[&str] = &[
     "systemd-socket-proxyd",
 ];
 
+const WINDOWS_HOSTS: &[&str] = &[
+    "cmd",
+    "powershell",
+    "powershell_ise",
+    "wsl",
+    "conhost",
+    "openconsole",
+    "py",
+    "pyw",
+    "py_d",
+    "pyw_d",
+    "python_d",
+    "pythonw",
+    "pythonw_d",
+    "javaw",
+    "wscript",
+    "cscript",
+    "mshta",
+    "php-win",
+    "rubyw",
+    "wperl",
+    "rundll32",
+    "regsvr32",
+    "dllhost",
+    "msbuild",
+    "installutil",
+    "regasm",
+    "regsvcs",
+    "cdb",
+    "ntsd",
+    "windbg",
+    "plink",
+];
+
+const WINDOWS_HOST_PREFIX: &str = "autohotkey";
+
 const LOADER_AND_EMULATOR_PREFIXES: &[&str] = &["ld-", "ld.so", "qemu-"];
 
 const ABI_LETTERS: &[char] = &['t', 'd', 'm', 'u'];
@@ -471,7 +521,7 @@ fn is_version_suffix(rest: &str) -> bool {
 }
 
 pub fn acts_for_others(path: &str) -> bool {
-    let name = path.rsplit('/').next().unwrap_or(path).to_ascii_lowercase();
+    let name = file_name(path).to_ascii_lowercase();
     if LOADER_AND_EMULATOR_PREFIXES
         .iter()
         .any(|prefix| name.starts_with(prefix))
@@ -479,10 +529,127 @@ pub fn acts_for_others(path: &str) -> bool {
         return true;
     }
     let stem = name.split('.').next().unwrap_or(&name);
-    [SHELLS, INTERPRETERS, CODE_HOSTS, RELAYS]
+    let windows_hosts = if windows_path(path) {
+        if name.starts_with(WINDOWS_HOST_PREFIX) {
+            return true;
+        }
+        WINDOWS_HOSTS
+    } else {
+        &[]
+    };
+    [SHELLS, INTERPRETERS, CODE_HOSTS, RELAYS, windows_hosts]
         .iter()
         .flat_map(|names| names.iter())
         .any(|root| stem.strip_prefix(root).is_some_and(is_version_suffix))
+}
+
+pub const WINDOWS_ERROR_UNTRUSTED_MOUNT_POINT: i32 = 448;
+pub const WINDOWS_ERROR_SYMLINK_CLASS_DISABLED: i32 = 1463;
+pub const WINDOWS_ERROR_CANT_ACCESS_FILE: i32 = 1920;
+pub const WINDOWS_ERROR_CANT_RESOLVE_FILENAME: i32 = 1921;
+pub const WINDOWS_ERROR_INVALID_REPARSE_DATA: i32 = 4392;
+pub const WINDOWS_ERROR_REPARSE_TAG_INVALID: i32 = 4393;
+pub const WINDOWS_ERROR_REPARSE_TAG_MISMATCH: i32 = 4394;
+
+pub fn windows_folder_not_searchable(problem: &std::io::Error) -> bool {
+    matches!(
+        problem.kind(),
+        std::io::ErrorKind::NotFound
+            | std::io::ErrorKind::NotADirectory
+            | std::io::ErrorKind::PermissionDenied
+    ) || matches!(
+        problem.raw_os_error(),
+        Some(
+            WINDOWS_ERROR_UNTRUSTED_MOUNT_POINT
+                | WINDOWS_ERROR_SYMLINK_CLASS_DISABLED
+                | WINDOWS_ERROR_CANT_ACCESS_FILE
+                | WINDOWS_ERROR_CANT_RESOLVE_FILENAME
+                | WINDOWS_ERROR_INVALID_REPARSE_DATA
+                | WINDOWS_ERROR_REPARSE_TAG_INVALID
+                | WINDOWS_ERROR_REPARSE_TAG_MISMATCH
+        )
+    )
+}
+
+const WINDOWS_PATH_SEMI: u16 = b';' as u16;
+const WINDOWS_PATH_QUOTE: u16 = b'"' as u16;
+
+fn starts_windows_entry_after_quotes(slice: &[u16]) -> bool {
+    let slash = |u| u == b'\\' as u16 || u == b'/' as u16;
+    let drive = |a, b| b == b':' as u16 && u8::try_from(a).is_ok_and(|c| c.is_ascii_alphabetic());
+    let mut u = slice.iter().copied().filter(|&x| x != WINDOWS_PATH_QUOTE);
+    match [u.next(), u.next(), u.next(), u.next(), u.next(), u.next()] {
+        [Some(a), Some(b), ..] if drive(a, b) => true,
+        [Some(s1), Some(s2), Some(m), Some(s3), a, b] if slash(s1) && slash(s2) && slash(s3) => {
+            m == b'?' as u16 || (m == b'.' as u16 && a.zip(b).is_some_and(|(x, y)| drive(x, y)))
+        }
+        _ => false,
+    }
+}
+
+fn toggle_windows_path_chunk(chunk: &[u16], reverse: bool) -> Vec<Vec<u16>> {
+    let (mut folders, mut current, mut in_quotes) = (Vec::new(), Vec::new(), false);
+    for offset in 0..chunk.len() {
+        let unit = chunk[if reverse {
+            chunk.len() - 1 - offset
+        } else {
+            offset
+        }];
+        match unit {
+            WINDOWS_PATH_QUOTE => in_quotes = !in_quotes,
+            WINDOWS_PATH_SEMI if !in_quotes => {
+                if !current.is_empty() {
+                    folders.push(std::mem::take(&mut current));
+                }
+            }
+            unit => current.push(unit),
+        }
+    }
+    if !current.is_empty() {
+        folders.push(current);
+    }
+    if reverse {
+        folders.iter_mut().for_each(|folder| folder.reverse());
+        folders.reverse();
+    }
+    folders
+}
+
+pub fn split_windows_search_path_units(units: &[u16]) -> Vec<Vec<u16>> {
+    let (mut folders, mut start) = (Vec::new(), 0);
+    let strip = |s: &[u16]| {
+        s.iter()
+            .copied()
+            .filter(|&u| u != WINDOWS_PATH_QUOTE)
+            .collect()
+    };
+    for index in 0..=units.len() {
+        if index < units.len()
+            && (units[index] != WINDOWS_PATH_SEMI
+                || !starts_windows_entry_after_quotes(&units[index + 1..]))
+        {
+            continue;
+        }
+        let chunk = &units[start..index];
+        start = index + 1;
+        let quotes = chunk.iter().filter(|&&u| u == WINDOWS_PATH_QUOTE).count();
+        if quotes == 0 {
+            let raw = chunk.split(|&u| u == WINDOWS_PATH_SEMI);
+            folders.extend(raw.filter(|s| !s.is_empty()).map(<[u16]>::to_vec));
+        } else {
+            let mut cand = toggle_windows_path_chunk(chunk, false);
+            cand.extend(chunk.split(|&u| u == WINDOWS_PATH_SEMI).map(strip));
+            if !quotes.is_multiple_of(2) {
+                cand.extend(toggle_windows_path_chunk(chunk, true));
+            }
+            for folder in cand {
+                if !folder.is_empty() && !folders.contains(&folder) {
+                    folders.push(folder);
+                }
+            }
+        }
+    }
+    folders
 }
 
 #[cfg(test)]
@@ -629,6 +796,452 @@ pub(crate) mod tests {
         }
     }
 
+    #[test]
+    fn a_windows_program_is_named_by_its_file_and_a_host_for_other_code_is_never_remembered() {
+        let at = |path: &str| ControlPeer {
+            path: Some(path.into()),
+            cdhash: Some("c0ffee".into()),
+            signer: Signer::Unchecked,
+            ..ControlPeer::unknown(42)
+        };
+        for path in [
+            r"C:\Windows\System32\cmd.exe",
+            r"C:\Windows\System32\WindowsPowerShell\v1.0\PowerShell.EXE",
+            r"C:\Program Files\PowerShell\7\pwsh.exe",
+            r"C:\Program Files\nodejs\node.exe",
+            r"C:\Users\a\AppData\Local\Programs\Python\Python312\python.exe",
+            r"C:\Windows\py.exe",
+            r"C:\Python313\python_d.exe",
+            r"C:\Python313\pythonw.exe",
+            r"C:\Python313\pythonw_d.exe",
+            r"C:\Python313\python3.13t.exe",
+            r"C:\Windows\System32\rundll32.exe",
+            r"C:\Program Files\Git\usr\bin\bash.exe",
+            r"C:\tools\AutoHotkey.exe",
+            r"C:\tools\AutoHotkey32.exe",
+            r"C:\tools\AutoHotkey64.exe",
+            r"C:\tools\AutoHotkeyU64.exe",
+            r"C:\tools\AutoHotkeyU32.exe",
+            r"C:\tools\AutoHotkeyA32.exe",
+            r"C:\tools\AutoHotkey64_UIA.exe",
+            r"C:\tools\AutoHotkeyU64_UIA.exe",
+            r"C:\tools\AutoHotkeyU32_UIA.exe",
+            r"C:\tools\AutoHotkeyA32_UIA.exe",
+            r"C:\php\php-win.exe",
+            r"C:\Ruby33-x64\bin\rubyw.exe",
+            r"C:\Strawberry\perl\bin\wperl.exe",
+            r"\\server\share\wscript.exe",
+        ] {
+            assert_eq!(at(path).approval_key(), None, "{path}");
+        }
+        let agent = at(r"C:\Tools\node.exe\agent.exe");
+        assert_eq!(agent.name(), "agent.exe");
+        assert_eq!(
+            agent.approval_key().as_deref(),
+            Some(r"code:c0ffee:C:\Tools\node.exe\agent.exe")
+        );
+        assert!(!agent.signed_by().contains("Not signed"));
+        assert!(!acts_for_others("/usr/local/bin/cmd"));
+        assert!(!acts_for_others("/usr/local/bin/py"));
+    }
+
+    #[test]
+    fn a_windows_approval_carries_over_only_to_the_same_code_in_the_installed_version() {
+        let at = |hash: &str, version: &str| {
+            format!(r"code:{hash}:C:\Users\a\Ardia\ProgramsV3\cli\{version}\bin\ardia.exe")
+        };
+        let installed = |_: &std::path::Path| Some("0.11.0".to_owned());
+        let carries = |old: String, new: String| carries_over(&old, &new, &installed);
+        assert!(carries(at("c0ffee", "0.9.0"), at("c0ffee", "0.11.0")));
+        assert!(!carries(at("c0ffee", "0.9.0"), at("decade", "0.11.0")));
+        assert!(!carries(at("c0ffee", "0.9.0"), at("c0ffee", "0.12.0")));
+        assert!(!carries(at("c0ffee", "0.9.0"), at("c0ffee", r"0.11.0\..")));
+    }
+
+    #[test]
+    fn a_windows_runner_scan_skips_unsearchable_junctions_and_keeps_unexpected_errors_fail_closed()
+    {
+        for kind in [
+            std::io::ErrorKind::NotFound,
+            std::io::ErrorKind::NotADirectory,
+            std::io::ErrorKind::PermissionDenied,
+        ] {
+            let problem = std::io::Error::from(kind);
+            assert!(windows_folder_not_searchable(&problem), "{kind:?}");
+        }
+        for code in [
+            WINDOWS_ERROR_UNTRUSTED_MOUNT_POINT,
+            WINDOWS_ERROR_SYMLINK_CLASS_DISABLED,
+            WINDOWS_ERROR_CANT_ACCESS_FILE,
+            WINDOWS_ERROR_CANT_RESOLVE_FILENAME,
+            WINDOWS_ERROR_INVALID_REPARSE_DATA,
+            WINDOWS_ERROR_REPARSE_TAG_INVALID,
+            WINDOWS_ERROR_REPARSE_TAG_MISMATCH,
+        ] {
+            let problem = std::io::Error::from_raw_os_error(code);
+            assert!(windows_folder_not_searchable(&problem), "code {code}");
+        }
+        for code in [123, 1117] {
+            let problem = std::io::Error::from_raw_os_error(code);
+            assert!(!windows_folder_not_searchable(&problem), "code {code}");
+        }
+        for kind in [
+            std::io::ErrorKind::Interrupted,
+            std::io::ErrorKind::InvalidInput,
+        ] {
+            let problem = std::io::Error::from(kind);
+            assert!(!windows_folder_not_searchable(&problem), "{kind:?}");
+        }
+        assert!(!windows_folder_not_searchable(&std::io::Error::other(
+            "the program left"
+        )));
+        assert!(!windows_folder_not_searchable(&std::io::Error::other(
+            "unexpected"
+        )));
+    }
+
+    #[test]
+    fn a_windows_search_path_keeps_quoted_semicolons_and_recovers_folders_after_stray_quotes() {
+        let split = |input: &str| {
+            let units: Vec<u16> = input.encode_utf16().collect();
+            split_windows_search_path_units(&units)
+                .into_iter()
+                .map(|folder| String::from_utf16(&folder).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let exact_cases: &[(&str, &[&str])] = &[
+            (r"C:\Tools;D:\bin", &[r"C:\Tools", r"D:\bin"]),
+            (
+                r#"C:\Program" Files"\bin;D:\bin"#,
+                &[r"C:\Program Files\bin", r"D:\bin"],
+            ),
+            (
+                r#"C:\Bad";D:\Ok";E:\bin"#,
+                &[r"C:\Bad", r"D:\Ok", r"E:\bin"],
+            ),
+            (
+                r#"C:\Tools";D:\Programs;E:\bin"#,
+                &[r"C:\Tools", r"D:\Programs", r"E:\bin"],
+            ),
+            (r#"C:\A";D:\B";E:\C"#, &[r"C:\A", r"D:\B", r"E:\C"]),
+            (r#"C:\A;D:\B""#, &[r"C:\A", r"D:\B"]),
+            (r#""C:\Tools;D:\bin"#, &[r"C:\Tools", r"D:\bin"]),
+            (
+                r#""C:\Tools;C:\Windows\System32";D:\bin"#,
+                &[r"C:\Tools", r"C:\Windows\System32", r"D:\bin"],
+            ),
+            (r#""C:\Tools"#, &[r"C:\Tools"]),
+            (r#"C:\Bad";\\?\D:\bin"#, &[r"C:\Bad", r"\\?\D:\bin"]),
+            (r#""C:\Tools;\\?\D:\bin""#, &[r"C:\Tools", r"\\?\D:\bin"]),
+            (r#"C:\Bad";//?/D:/bin"#, &[r"C:\Bad", r"//?/D:/bin"]),
+            (r#"C:\Bad";\\?/D:\bin"#, &[r"C:\Bad", r"\\?/D:\bin"]),
+            (r#"C:\Bad";//?\D:\bin"#, &[r"C:\Bad", r"//?\D:\bin"]),
+            (
+                r#"C:\Bad";\\.\C:\Tools;D:\bin"#,
+                &[r"C:\Bad", r"\\.\C:\Tools", r"D:\bin"],
+            ),
+            (
+                r#"C:\Bad";//./C:/Tools;D:\bin"#,
+                &[r"C:\Bad", r"//./C:/Tools", r"D:\bin"],
+            ),
+            (
+                r#"C:\Bad";\\./C:\Tools;D:\bin"#,
+                &[r"C:\Bad", r"\\./C:\Tools", r"D:\bin"],
+            ),
+            (
+                r#"C:\Bad";//.\C:\Tools;D:\bin"#,
+                &[r"C:\Bad", r"//.\C:\Tools", r"D:\bin"],
+            ),
+            ("", &[]),
+            (";;", &[]),
+            ("\"", &[]),
+            ("\"\"", &[]),
+            ("\"\"\"", &[]),
+            (r#";C:\A;;"";D:\B;"#, &[r"C:\A", r"D:\B"]),
+        ];
+        for (input, expected) in exact_cases {
+            assert_eq!(split(input), *expected, "{input:?}");
+        }
+        let containing_cases: &[(&str, &[&str])] = &[
+            (r#""C:\Tools;\\nested\bin""#, &[r"C:\Tools;\\nested\bin"]),
+            (r#""C:\Tools;\\.\bin""#, &[r"C:\Tools;\\.\bin"]),
+            (r#""C:\Tools;//nested/bin""#, &[r"C:\Tools;//nested/bin"]),
+            (
+                r#"C:\Bad";C:\Windows\System32";relative";E:\bin"#,
+                &[r"C:\Bad", r"C:\Windows\System32", r"E:\bin"],
+            ),
+            (
+                r#"C:\Bad";\\server\share;D:\bin"#,
+                &[r"C:\Bad", r"\\server\share", r"D:\bin"],
+            ),
+            (
+                r#"C:\A";\\server\share;E:\bin"#,
+                &[r"C:\A", r"\\server\share", r"E:\bin"],
+            ),
+            (r#""C:\Tools;More";D:\bin"#, &[r"C:\Tools;More", r"D:\bin"]),
+            (r#""C:\A;1";"D:\B;2""#, &[r"C:\A;1", r"D:\B;2"]),
+            (
+                r#"C:\Tools\"v1;v2"\bin;D:\bin"#,
+                &[r"C:\Tools\v1;v2\bin", r"D:\bin"],
+            ),
+            (r#"C:\Tools";v2"\bin"#, &[r"C:\Tools;v2\bin"]),
+            (r#"C:\Tools\";v2"\bin"#, &[r"C:\Tools\;v2\bin"]),
+            (r#"C:\Tools\"v1;"\bin"#, &[r"C:\Tools\v1;\bin"]),
+            (
+                r#"C:\Tools";"D:\Program Files;v2\bin";E:\bin"#,
+                &[r"C:\Tools", r"D:\Program Files;v2\bin", r"E:\bin"],
+            ),
+            (
+                r#"C:\Bad";""D:\Tools;v2";E:\bin"#,
+                &[r"C:\Bad", r"D:\Tools;v2", r"E:\bin"],
+            ),
+            (
+                r#"C:\Bad";"D:\Tools;v2"";E:\bin"#,
+                &[r"C:\Bad", r"D:\Tools;v2", r"E:\bin"],
+            ),
+            (
+                r#"C:\A";relative\bin;E:\bin"#,
+                &[r"C:\A", r"relative\bin", r"E:\bin"],
+            ),
+            (
+                r#"C:\Program" Files;rel;"D:\Program Files;v2\bin";E:\bin"#,
+                &[
+                    r"C:\Program Files",
+                    "rel",
+                    r"D:\Program Files;v2\bin",
+                    r"E:\bin",
+                ],
+            ),
+            (
+                r#""C:\Windows\System32;relative"#,
+                &[
+                    r"C:\Windows\System32",
+                    "relative",
+                    r"C:\Windows\System32;relative",
+                ],
+            ),
+            (
+                r#""C:\Tools;"D:\Program Files;v2\bin";E:\bin"#,
+                &[r"C:\Tools", r"D:\Program Files;v2\bin", r"E:\bin"],
+            ),
+            (
+                r#""C:\Tools;\\server\share";E:\bin"#,
+                &[r"C:\Tools", r"\\server\share", r"E:\bin"],
+            ),
+            (
+                r#""C:\Tools;More"#,
+                &[r"C:\Tools", "More", r"C:\Tools;More"],
+            ),
+            (
+                r#""\\?\C:\Tools;More";\\?\D:\bin"#,
+                &[r"\\?\C:\Tools;More", r"\\?\D:\bin"],
+            ),
+            (
+                r#""C:\Tools;More"";D:\bin"#,
+                &[r"C:\Tools", "More", r"C:\Tools;More", r"D:\bin"],
+            ),
+        ];
+        for (input, expected) in containing_cases {
+            let parsed = split(input);
+            for wanted in *expected {
+                assert!(
+                    parsed.iter().any(|folder| folder == wanted),
+                    "missing {wanted} in {parsed:?} for {input:?}"
+                );
+            }
+        }
+        let mut expected_first: Vec<u16> = r"C:\Tools".encode_utf16().collect();
+        expected_first.push(0xD800);
+        let mut stray_with_quote = expected_first.clone();
+        stray_with_quote.extend(r#"";D:\bin"#.encode_utf16());
+        assert_eq!(
+            split_windows_search_path_units(&stray_with_quote),
+            vec![expected_first, r"D:\bin".encode_utf16().collect()]
+        );
+        let mut quoted_surrogate: Vec<u16> = r#""C:\Tools"#.encode_utf16().collect();
+        quoted_surrogate.push(0xD800);
+        quoted_surrogate.extend(r#";More";D:\"#.encode_utf16());
+        quoted_surrogate.push(0xDC00);
+        quoted_surrogate.extend("bin".encode_utf16());
+        let mut expected_quoted_first: Vec<u16> = r"C:\Tools".encode_utf16().collect();
+        expected_quoted_first.push(0xD800);
+        expected_quoted_first.extend(";More".encode_utf16());
+        let mut expected_quoted_second: Vec<u16> = r"D:\".encode_utf16().collect();
+        expected_quoted_second.push(0xDC00);
+        expected_quoted_second.extend("bin".encode_utf16());
+        let surrogate_folders = split_windows_search_path_units(&quoted_surrogate);
+        assert!(surrogate_folders.contains(&expected_quoted_first));
+        assert!(surrogate_folders.contains(&expected_quoted_second));
+    }
+
+    #[test]
+    fn a_windows_search_path_splitter_upholds_invariants_across_all_quote_and_root_combinations() {
+        let alphabet: [u16; 7] = [
+            u16::from(b'a'),
+            u16::from(b':'),
+            u16::from(b'\\'),
+            u16::from(b'?'),
+            WINDOWS_PATH_SEMI,
+            WINDOWS_PATH_QUOTE,
+            0xD800,
+        ];
+        let mut units = Vec::with_capacity(5);
+        for len in 0..=5 {
+            let total = alphabet.len().pow(len as u32);
+            for mut code in 0..total {
+                units.clear();
+                for _ in 0..len {
+                    units.push(alphabet[code % alphabet.len()]);
+                    code /= alphabet.len();
+                }
+                let folders = split_windows_search_path_units(&units);
+                for folder in &folders {
+                    assert!(!folder.is_empty(), "empty folder for {units:?}");
+                    assert!(
+                        !folder.contains(&WINDOWS_PATH_QUOTE),
+                        "quote leaked for {units:?}"
+                    );
+                    for (pos, &unit) in folder.iter().enumerate() {
+                        if unit == WINDOWS_PATH_SEMI {
+                            assert!(
+                                !starts_windows_entry_after_quotes(&folder[pos + 1..]),
+                                "root boundary inside folder {folder:?} for {units:?}"
+                            );
+                        }
+                    }
+                }
+                let quote_count = units.iter().filter(|&&u| u == WINDOWS_PATH_QUOTE).count();
+                let crosses_root = units.iter().enumerate().any(|(i, &u)| {
+                    u == WINDOWS_PATH_SEMI && starts_windows_entry_after_quotes(&units[i + 1..])
+                });
+                if quote_count.is_multiple_of(2) && !crosses_root {
+                    let toggled = toggle_windows_path_chunk(&units, false);
+                    for expected in &toggled {
+                        assert!(
+                            folders.contains(expected),
+                            "missing toggled folder {expected:?} in {folders:?} for {units:?}"
+                        );
+                    }
+                    if quote_count == 0 {
+                        assert_eq!(folders, toggled, "unquoted mismatch for {units:?}");
+                    } else if units.contains(&WINDOWS_PATH_SEMI) {
+                        for raw in units.split(|&u| u == WINDOWS_PATH_SEMI) {
+                            let cleaned: Vec<u16> = raw
+                                .iter()
+                                .copied()
+                                .filter(|&u| u != WINDOWS_PATH_QUOTE)
+                                .collect();
+                            if !cleaned.is_empty() {
+                                assert!(
+                                    folders.contains(&cleaned),
+                                    "missing raw folder {cleaned:?} in {folders:?} for {units:?}"
+                                );
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let utf16 = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let balanced: Vec<Vec<u16>> = [
+            r#"C:\Tools";v2"\bin"#,
+            r#"C:\Tools\";v2"\bin"#,
+            r#"C:\Tools\"v1;"\bin"#,
+            r#""C:\Tools;\\nested\bin""#,
+            r#""D:\App;v2""#,
+            r#"C:\Program" Files"\bin"#,
+            r"\\server\share",
+        ]
+        .into_iter()
+        .map(utf16)
+        .collect();
+        for first in &balanced {
+            for second in &balanced {
+                let mut combined = first.clone();
+                combined.push(WINDOWS_PATH_SEMI);
+                combined.extend_from_slice(second);
+                let folders = split_windows_search_path_units(&combined);
+                for expected in toggle_windows_path_chunk(&combined, false) {
+                    assert!(
+                        folders.contains(&expected),
+                        "balanced multi-entry missing {expected:?} in {folders:?} for {combined:?}"
+                    );
+                }
+            }
+        }
+        let mut surrogate_segment = utf16(r"C:\Sur");
+        surrogate_segment.push(0xD800);
+        surrogate_segment.push(WINDOWS_PATH_QUOTE);
+        let segments: Vec<Vec<u16>> = [
+            r"C:\A",
+            r#"C:\A""#,
+            r#""C:\A"#,
+            r#""C:\A;v1""#,
+            r#"C:\Program" Files"\bin"#,
+            r#"C:\Bad"Mid"#,
+            r"\\server\share",
+            "relative",
+            r#""""#,
+            "",
+        ]
+        .into_iter()
+        .map(utf16)
+        .chain([surrogate_segment])
+        .collect();
+        let targets = [
+            (utf16(r"C:\Windows\System32"), utf16(r"C:\Windows\System32")),
+            (utf16(r#""D:\Tools;v2""#), utf16(r"D:\Tools;v2")),
+            (utf16(r#"""D:\Tools;v2""#), utf16(r"D:\Tools;v2")),
+            (
+                utf16(r#""C:\Tools;\\nested\bin""#),
+                utf16(r"C:\Tools;\\nested\bin"),
+            ),
+            (
+                utf16(r#"C:\Windows\System32";relative""#),
+                utf16(r"C:\Windows\System32"),
+            ),
+            (utf16(r"\\?\D:\bin"), utf16(r"\\?\D:\bin")),
+            (utf16(r"\\.\a:\bin"), utf16(r"\\.\a:\bin")),
+            (utf16(r#""C:\Tools;\\.\bin""#), utf16(r"C:\Tools;\\.\bin")),
+        ];
+        for (raw_target, expected_target) in &targets {
+            for a in &segments {
+                for b in &segments {
+                    for order in [[raw_target, a, b], [a, raw_target, b], [a, b, raw_target]] {
+                        let mut combined = Vec::new();
+                        for (idx, part) in order.into_iter().enumerate() {
+                            if idx > 0 {
+                                combined.push(WINDOWS_PATH_SEMI);
+                            }
+                            combined.extend_from_slice(part);
+                        }
+                        let folders = split_windows_search_path_units(&combined);
+                        assert!(
+                            folders
+                                .iter()
+                                .all(|f| !f.is_empty() && !f.contains(&WINDOWS_PATH_QUOTE)),
+                            "invalid folder in {combined:?}: {folders:?}"
+                        );
+                        for folder in &folders {
+                            for (pos, &unit) in folder.iter().enumerate() {
+                                if unit == WINDOWS_PATH_SEMI {
+                                    assert!(
+                                        !starts_windows_entry_after_quotes(&folder[pos + 1..]),
+                                        "root boundary inside folder {folder:?} for {combined:?}"
+                                    );
+                                }
+                            }
+                        }
+                        assert!(
+                            folders.contains(expected_target),
+                            "missing target in {combined:?}: {folders:?}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     fn signed(signer: Signer, path: &str, identifier: &str) -> ControlPeer {
         ControlPeer {
             path: Some(path.into()),
@@ -697,7 +1310,9 @@ pub(crate) mod tests {
                     program.identifier.as_deref().unwrap_or("")
                 ),
                 Signer::Apple => format!("apple:{}", program.identifier.as_deref().unwrap_or("")),
-                Signer::Other => format!("code:c0ffee:{}", program.path.as_deref().unwrap_or("")),
+                Signer::Other | Signer::Unchecked => {
+                    format!("code:c0ffee:{}", program.path.as_deref().unwrap_or(""))
+                }
             };
             assert_eq!(
                 policy.verdict(&program, &[stored(&old_key, None)], 0.0),

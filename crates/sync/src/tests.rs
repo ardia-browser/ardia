@@ -6,19 +6,18 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use state::actions::Action;
-use state::ids::IdGen;
+use state::actions::{Action, NewTab};
 use state::model::TabPin;
-use state::persistence::session::{LoadOptions, SessionData};
 use state::settings::SettingsPatch;
 use state::sync_api::{FolderRecreateResult, PhraseProblem, RemoteTab, SyncState};
 use state::sync_engine::sync_core::{SyncKeys, vault as core_vault};
 use state::windows::WindowKind;
-use state::{BrowserState, BrowserStore, ProfileId, TabId, WindowId};
+use state::{BrowserStore, ProfileId, TabId, WindowId};
 use tempfile::{TempDir, tempdir};
 
 use super::adapters::DeviceDetails;
 use super::keys::{FileKeyStore, KeyStore};
+use super::rebase_tests::{cycles, fresh_state, store_of};
 use super::store::{Durable, RealFs};
 use super::vault::{PlainFolders, Ubiquity, Vault};
 use super::vault_parallel::NextStep;
@@ -41,11 +40,7 @@ pub(super) fn pstr(p: &Path) -> String {
 }
 
 pub(super) fn fresh_store(launch: &str) -> Arc<BrowserStore> {
-    let s = BrowserState::from_session(
-        SessionData::fresh(LoadOptions::default()),
-        1_795_000_000_000,
-    );
-    Arc::new(BrowserStore::in_memory(s, IdGen::with_launch(launch)))
+    store_of(fresh_state(), launch)
 }
 
 pub(super) fn engine_on(
@@ -58,6 +53,7 @@ pub(super) fn engine_on(
     let d = DeviceDetails {
         version: Some("0.3.0".into()),
         os: Some("macOS 26.1".into()),
+        machine: None,
     };
     let e = SyncEngine::with_fs(
         dir,
@@ -120,6 +116,28 @@ fn vault_at(folder: &Path, seed: u8) -> (Arc<SyncKeys>, Vault) {
         keys.clone(),
         Vault::new(folder, keys, Arc::new(PlainFolders)),
     )
+}
+
+pub(super) fn edit(m: &Mac, action: Action) {
+    let before = m.store.snapshot();
+    m.store.dispatch(action).unwrap();
+    m.engine.note_pin_choices(&before, &m.store.snapshot());
+}
+
+pub(super) fn open_page(m: &Mac, window: &WindowId, url: &str) -> TabId {
+    let tab = NewTab {
+        url: Some(url.into()),
+        ..NewTab::default()
+    };
+    let window = window.clone();
+    let made = m.store.dispatch(Action::NewTab { window, tab }).unwrap();
+    made.tab.unwrap()
+}
+
+pub(super) fn settle(macs: &[&Mac]) {
+    for _ in 0..6 {
+        cycle(macs);
+    }
 }
 
 fn add_tab(m: &Mac, url: &str) -> TabId {
@@ -237,9 +255,7 @@ impl Mac {
         path
     }
     pub(super) fn cycles(&self, n: usize) {
-        for _ in 0..n {
-            self.engine.run_cycle_now(false, false);
-        }
+        cycles(&self.engine, n);
     }
     fn state(&self) -> SyncState {
         self.engine.published().status.state
@@ -1416,6 +1432,118 @@ fn windows_folder_matching_folds_unicode_case_and_keeps_root_meaning() {
 }
 
 #[test]
+fn deleting_sync_data_requires_the_stored_key_even_while_unlocked() {
+    for reopen in [true, false] {
+        let folder = tmp();
+        let machine = mac("Missing Key");
+        machine.turn_on_dir(folder.path());
+        let dev = machine.dev_id();
+        if reopen {
+            machine.engine.shutdown();
+        }
+        fs::remove_file(machine.data.path().join(format!("sync-key-{dev}"))).unwrap();
+        let engine = if reopen {
+            open_engine(machine.data.path(), machine.store.clone(), &machine.name)
+        } else {
+            machine.engine
+        };
+        let status = engine.status();
+        assert_eq!(status.state == SyncState::Locked, reopen);
+        let snapshot = || {
+            let mut files = folder_files(folder.path());
+            files.sort();
+            files
+                .into_iter()
+                .map(|path| (fs::read(&path).unwrap(), path))
+                .collect::<Vec<_>>()
+        };
+        let before = snapshot();
+        assert!(!before.is_empty());
+        let error = engine.stop_checked(true).unwrap_err();
+        assert!(!engine.stopping());
+        assert_eq!(snapshot(), before);
+        assert!(error.contains("recovery phrase"));
+        assert!(engine.enabled());
+        assert_eq!(engine.published().status, status);
+        engine.stop_checked(false).unwrap();
+        assert!(!engine.enabled());
+        assert!(super::vault::has_sync_data(folder.path()).unwrap());
+    }
+}
+
+#[test]
+fn deleting_sync_data_when_locked_names_google_drive_in_the_recovery_steps() {
+    let dir = tmp();
+    let location = state::sync_api::google_drive_location("test");
+    let doc = serde_json::json!({"v": 1, "enabled": true, "deviceId": "dev", "folder": location});
+    fs::write(dir.path().join("sync.json"), doc.to_string()).unwrap();
+    let engine = open_engine(dir.path(), fresh_store("drive"), "Drive");
+    let error = engine.stop_checked(true).unwrap_err();
+    assert!(error.contains("Google Drive") && error.contains("recovery phrase"));
+    assert!(engine.enabled());
+}
+
+#[test]
+fn deleting_sync_data_uses_the_checked_key_through_retirement_and_commit() {
+    for after_commit in [false, true] {
+        let folder = tmp();
+        let machine = mac("Key removed");
+        machine.turn_on_dir(folder.path());
+        let key = machine
+            .data
+            .path()
+            .join(format!("sync-key-{}", machine.dev_id()));
+        let remove: super::TestHook = Arc::new(move || fs::remove_file(&key).unwrap());
+        if after_commit {
+            machine.engine.hooks.lock().stop_saved = Some(remove);
+        } else {
+            machine.engine.hooks.lock().retired = Some(remove);
+        }
+        machine.engine.stop_checked(true).unwrap();
+        assert!(!machine.engine.enabled());
+        assert!(!super::vault::has_sync_data(folder.path()).unwrap());
+    }
+}
+
+#[test]
+fn deleting_sync_data_checks_the_waiting_device_instead_of_the_old_head() {
+    let old = mac("Previous setup");
+    let previous = tmp();
+    old.turn_on_dir(previous.path());
+    let old_id = old.dev_id();
+    old.engine.shutdown();
+    let current = tmp();
+    let setup = mac("Current setup");
+    setup.turn_on_dir(current.path());
+    let doc = setup.engine.doc.lock().to_value();
+    let device = setup.dev_id();
+    let legacy = old.data.path().join(super::store::migrate::LEGACY_DOC);
+    fs::write(&legacy, doc.to_string()).unwrap();
+    let engine = open_engine(old.data.path(), old.store.clone(), &old.name);
+    assert!(engine.inner.lock().writer.deferred());
+    assert_eq!(
+        engine.inner.lock().writer.head().unwrap().device,
+        Some(old_id.clone())
+    );
+    assert!(
+        engine
+            .stop_checked(true)
+            .unwrap_err()
+            .contains("recovery phrase")
+    );
+    assert!(engine.enabled());
+    assert!(super::vault::has_sync_data(current.path()).unwrap());
+    let keys = FileKeyStore::new(old.data.path());
+    keys.delete(&old_id);
+    let restored = FileKeyStore::new(setup.data.path()).load(&device).unwrap();
+    assert!(keys.save(&restored, &device));
+    engine.stop_checked(true).unwrap();
+    assert!(!engine.enabled());
+    assert!(!super::vault::has_sync_data(current.path()).unwrap());
+    assert!(super::vault::has_sync_data(previous.path()).unwrap());
+}
+
+#[test]
 fn an_enabled_sync_reports_its_deleted_legacy_icloud_folder_as_missing() {
     let root = tmp();
     let folder = root
@@ -1708,4 +1836,120 @@ fn idle_cycles_and_reobserved_files_never_rewrite_the_sync_folder() {
             "round {round} rewrote the sync folder"
         );
     }
+}
+
+fn install_sync_snapshots(
+    m: &Mac,
+    profile: &ProfileId,
+    tag: &str,
+) -> (
+    std::sync::Weak<state::history::History>,
+    std::sync::Weak<state::bookmarks::BookmarkTree>,
+) {
+    use state::bookmarks::BookmarkTree;
+    use state::history::History;
+
+    let mut next = (*m.store.snapshot()).clone();
+    let engine = next.engine_profile(profile);
+    let url = format!("https://{tag}.example/");
+    let mut history = History::default();
+    history.record_visit(&url, tag, None, state::store::now_ms());
+    let mut tree = BookmarkTree::from_nodes(&engine, Vec::new(), 0);
+    tree.add_url(
+        &state::IdGen::with_launch(tag),
+        &tree.bar(),
+        None,
+        tag,
+        &url,
+        1,
+    )
+    .unwrap();
+    let history = Arc::new(history);
+    let bookmarks = Arc::new(tree);
+    let weak = (Arc::downgrade(&history), Arc::downgrade(&bookmarks));
+    Arc::make_mut(&mut next.bookmarks).insert(engine.clone(), bookmarks);
+    m.store.replace(next);
+    m.store.commit_histories(|map| map.load(engine, history));
+    weak
+}
+
+#[test]
+fn deleted_profiles_release_snapshots_even_when_retirement_has_to_wait() {
+    for offline in [false, true] {
+        let folder = tmp();
+        let m = mac("retire-snapshots");
+        let work = m
+            .store
+            .dispatch(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let (history, bookmarks) = install_sync_snapshots(&m, &work, "work");
+        assert!(m.engine.set_type_synced("history", true));
+        assert!(m.engine.set_type_synced("bookmarks", true));
+        m.turn_on_dir(folder.path());
+        let sync_id = m.engine.doc.lock().profiles[work.as_str()].sync_id.clone();
+        let scope = super::profile_scope(&sync_id);
+        assert!(m.engine.inner.lock().scopes.contains_key(&scope));
+        let chain = chain_of(&m, folder.path());
+        let aside = folder.path().join("aside");
+        if offline {
+            fs::rename(&chain, &aside).unwrap();
+        }
+        m.store
+            .dispatch(Action::DeleteProfile {
+                profile: work.clone(),
+            })
+            .unwrap();
+        assert!(m.store.snapshot().history_of(&work).is_none());
+        assert!(m.store.snapshot().bookmarks_of(&work).is_none());
+        assert!(history.upgrade().is_some());
+        assert!(bookmarks.upgrade().is_none());
+        m.cycles(1);
+        assert!(history.upgrade().is_none());
+        if offline {
+            assert_eq!(m.state(), SyncState::Stalled);
+            assert!(m.engine.doc.lock().profiles.contains_key(work.as_str()));
+            assert!(m.engine.inner.lock().scopes.contains_key(&scope));
+            assert!(
+                m.store
+                    .snapshot()
+                    .sync_retired()
+                    .iter()
+                    .any(|id| id == work.as_str())
+            );
+            fs::rename(&aside, &chain).unwrap();
+            m.cycles(1);
+        }
+        assert_eq!(m.state(), SyncState::Updated);
+        assert!(!m.engine.doc.lock().profiles.contains_key(work.as_str()));
+        assert!(!m.engine.inner.lock().scopes.contains_key(&scope));
+    }
+}
+
+#[test]
+fn disabling_bookmarks_or_history_sync_releases_only_that_types_snapshots() {
+    let folder = tmp();
+    let m = mac("type-opt-out");
+    let profile = ProfileId::default_profile();
+    let (history, bookmarks) = install_sync_snapshots(&m, &profile, "first");
+    assert!(m.engine.set_type_synced("history", true));
+    assert!(m.engine.set_type_synced("bookmarks", true));
+    m.turn_on_dir(folder.path());
+
+    let (next_history, next_bookmarks) = install_sync_snapshots(&m, &profile, "second");
+    assert!(bookmarks.upgrade().is_none());
+    assert!(m.engine.set_type_synced("bookmarks", false));
+    assert!(history.upgrade().is_some());
+    assert!(m.engine.set_type_synced("bookmarks", true));
+    m.cycles(2);
+    install_sync_snapshots(&m, &profile, "third");
+    assert!(next_bookmarks.upgrade().is_none());
+    assert!(next_history.upgrade().is_some());
+    assert!(m.engine.set_type_synced("history", false));
+    assert!(next_history.upgrade().is_none());
 }

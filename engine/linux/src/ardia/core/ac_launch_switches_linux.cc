@@ -3,6 +3,8 @@
 #include <sys/stat.h>
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <map>
 #include <string>
 #include <utility>
@@ -23,6 +25,7 @@
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "chrome/browser/ardia/ac_ipc_channel.h"  // nogncheck
@@ -42,11 +45,16 @@ constexpr char kV8HighPriorityFeatures[] =
     "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
     "V8ConcurrentMaglevHighPriorityThreads,"
     "V8ConcurrentMarkingHighPriorityThreads";
-constexpr char kCanvasDeferredFlushFeature[] = "Canvas2dDeferredFlush";
+constexpr char kRenderingFeatures[] =
+    "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange";
 constexpr char kRustParserFeatures[] =
     "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
 constexpr char kProfileDiskCacheBytes[] = "536870912";
+constexpr char kNvidiaVaapiFeature[] = "VaapiOnNvidiaGPUs";
 constexpr size_t kVersionLimit = 64;
+constexpr char kRestartLaunchArgumentSwitch[] = "ardia-restart-launch-argument-";
+constexpr const char* kDroppedLaunchSwitches[] = {"app", "app-id", "guest",
+                                                 "incognito"};
 
 LinuxPackageInfo& PackageStorage() {
   static base::NoDestructor<LinuxPackageInfo> package;
@@ -81,6 +89,50 @@ std::vector<std::string>& OriginalLaunchArgs() {
 std::vector<std::string>& AppLaunchArgs() {
   static base::NoDestructor<std::vector<std::string>> args;
   return *args;
+}
+
+bool& NvidiaVaapiProbeAdded() {
+  static bool added = false;
+  return added;
+}
+
+std::string RestartLaunchArgumentSwitch(size_t index) {
+  return kRestartLaunchArgumentSwitch + base::NumberToString(index);
+}
+
+void RestoreLaunchAfterRestart(base::CommandLine* command_line) {
+  if (!command_line->HasSwitch(kWaylandFellBackSwitch)) {
+    return;
+  }
+  std::vector<std::string> typed = {command_line->argv().front()};
+  for (std::string name = RestartLaunchArgumentSwitch(1);
+       command_line->HasSwitch(name);
+       name = RestartLaunchArgumentSwitch(typed.size())) {
+    typed.push_back(command_line->GetSwitchValueNative(name));
+    command_line->RemoveSwitch(name);
+  }
+  if (typed.size() == 1) {
+    return;
+  }
+  const base::CommandLine asked(typed);
+  for (const char* name : kDroppedLaunchSwitches) {
+    if (asked.HasSwitch(name)) {
+      command_line->AppendSwitchNative(name, asked.GetSwitchValueNative(name));
+    }
+  }
+  if (const auto arguments = asked.GetArgs(); !arguments.empty()) {
+    command_line->AppendArgNative("--");
+    for (const auto& argument : arguments) {
+      command_line->AppendArgNative(argument);
+    }
+  }
+  if (command_line->HasSwitch(switches::kUserDataDir) &&
+      !asked.HasSwitch(switches::kUserDataDir)) {
+    typed.insert(typed.begin() + 1,
+                 std::string("--") + switches::kUserDataDir + "=" +
+                     command_line->GetSwitchValueNative(switches::kUserDataDir));
+  }
+  AppLaunchArgs() = std::move(typed);
 }
 
 std::optional<std::string> NonEmptyVariable(base::Environment& environment, const std::string& name) {
@@ -439,6 +491,71 @@ void MergeLinuxFeaturesUnlessListed(base::CommandLine* command_line,
   }
 }
 
+bool ProbeNvidiaVaapi(const base::CommandLine& command,
+                      base::Environment& environment) {
+  if (command.GetSwitchValueASCII("ozone-platform") != "wayland" ||
+      command.HasSwitch("headless") || command.HasSwitch("disable-gpu") ||
+      command.HasSwitch("disable-accelerated-video-decode") ||
+      NonEmptyVariable(environment, "NVD_BACKEND").value_or("direct") !=
+          "direct") {
+    return false;
+  }
+  std::string version;
+  if (!base::ReadFileToStringWithMaxSize(
+          base::FilePath("/sys/module/nvidia/version"), &version, 64)) {
+    return false;
+  }
+  const auto parts =
+      base::SplitString(base::TrimWhitespaceASCII(version, base::TRIM_ALL), ".",
+                        base::KEEP_WHITESPACE, base::SPLIT_WANT_ALL);
+  std::array<unsigned, 3> driver = {};
+  if (parts.size() < 2 || parts.size() > driver.size()) {
+    return false;
+  }
+  for (size_t i = 0; i < parts.size(); ++i) {
+    const auto& part = parts[i];
+    const auto [end, error] =
+        std::from_chars(part.data(), part.data() + part.size(), driver[i]);
+    if (error != std::errc() || end != part.data() + part.size()) {
+      return false;
+    }
+  }
+  return driver >= std::array{565u, 57u, 1u};
+}
+
+bool ListsNvidiaVaapi(const base::CommandLine& command) {
+  const auto entries =
+      AllLinuxFeatureEntries(command, kEnableFeaturesSwitch, nullptr);
+  return std::any_of(
+      entries.begin(), entries.end(), [](const std::string& entry) {
+        return FeatureName(kEnableFeaturesSwitch, entry) == kNvidiaVaapiFeature;
+      });
+}
+
+void EnableNvidiaVaapiProbe(base::CommandLine* command) {
+  if (ListsNvidiaVaapi(*command)) {
+    return;
+  }
+  MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
+                                 kNvidiaVaapiFeature, kDisableFeaturesSwitch);
+  NvidiaVaapiProbeAdded() = ListsNvidiaVaapi(*command);
+}
+
+void DropAddedNvidiaVaapiProbe(base::CommandLine* command) {
+  if (!NvidiaVaapiProbeAdded()) {
+    return;
+  }
+  auto entries =
+      AllLinuxFeatureEntries(*command, kEnableFeaturesSwitch, nullptr);
+  std::erase(entries, kNvidiaVaapiFeature);
+  command->RemoveSwitch(kEnableFeaturesSwitch);
+  if (!entries.empty()) {
+    command->AppendSwitchASCII(kEnableFeaturesSwitch,
+                               base::JoinString(entries, ","));
+  }
+  NvidiaVaapiProbeAdded() = false;
+}
+
 bool AppHidesItself(const base::CommandLine& command,
                        std::string_view environment) {
   const std::string_view value =
@@ -447,6 +564,15 @@ bool AppHidesItself(const base::CommandLine& command,
          value == "yes";
 }
 
+}
+
+void CarryLinuxLaunchAcrossRestart(base::CommandLine* command_line) {
+  DropAddedNvidiaVaapiProbe(command_line);
+  const auto& args =
+      AppLaunchArgs().empty() ? OriginalLaunchArgs() : AppLaunchArgs();
+  for (size_t i = 1; i < args.size(); ++i) {
+    command_line->AppendSwitchNative(RestartLaunchArgumentSwitch(i), args[i]);
+  }
 }
 
 void MergeLinuxFeatures(base::CommandLine* command_line,
@@ -475,6 +601,10 @@ void InitializeLinuxLaunchConfig() {
   auto* command = base::CommandLine::ForCurrentProcess();
   AppLaunchArgs() =
       linux_app::LaunchArgsFromProgram(original_args, command->argv().front());
+  RestoreLaunchAfterRestart(command);
+  if (AppLaunchArgs().empty()) {
+    OriginalLaunchArgs() = command->argv();
+  }
   const std::vector<std::string> launch_argv =
       AppLaunchArgs().empty() ? command->argv() : AppLaunchArgs();
   const std::string cli_data_dir = linux_app::DataDirSwitchValue(
@@ -559,10 +689,12 @@ void InitializeLinuxLaunchConfig() {
   }
   MergeLinuxFeatures(command, kEnableFeaturesSwitch, kV8HighPriorityFeatures);
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
-                                 kCanvasDeferredFlushFeature,
-                                 kDisableFeaturesSwitch);
+                                 kRenderingFeatures, kDisableFeaturesSwitch);
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
                                  kRustParserFeatures, kDisableFeaturesSwitch);
+  if (ProbeNvidiaVaapi(*command, *environment)) {
+    EnableNvidiaVaapiProbe(command);
+  }
   MergeLinuxFeatures(command, kDisableFeaturesSwitch, kApprovalDebuggingFeature);
   MergeLinuxFeaturesUnlessListed(command, kDisableFeaturesSwitch,
                                  kFrozenTabMemoryPollFeature,

@@ -45,6 +45,7 @@ class DesktopExtensionWindowsDelegate {
   virtual content::WebContents* TabWithKey(const std::string& key) const = 0;
   virtual std::string KeyOfTab(int tab_id) const = 0;
   virtual std::optional<std::string> DesktopNameOf(Profile* profile) const = 0;
+  virtual Profile* LoadedProfileNamed(const std::string& name) const = 0;
   virtual gfx::Rect WindowBounds(uint64_t app_window,
                                  const gfx::Size& described) const = 0;
   virtual AppPlace PlaceInApp(const gfx::Rect& bounds) const {
@@ -76,6 +77,7 @@ class DesktopExtensionWindows : public extensions::ardia_app_windows::Host {
   void KeyBound(const std::string& key);
   void WindowDetached(uint64_t app_window);
   void MembershipChanged();
+  void WindowActivated(uint64_t app_window);
   void FocusMoved();
   void TakeActivations();
   void TabPlaced(const std::string& key);
@@ -114,11 +116,13 @@ class DesktopExtensionWindows : public extensions::ardia_app_windows::Host {
     bool focused = false;
     std::string state;
     std::string active;
+    std::optional<std::string> profile;
     size_t pinned = 0;
     gfx::Size size;
   };
 
   base::DictValue Describe(const base::DictValue& args, uint64_t app_window);
+  void ClearOtherFocus(uint64_t app_window);
   void Push(uint64_t app_window, std::vector<std::string> done = {});
   bool Activate(content::WebContents* contents, base::OnceClosure shown);
   void ExpireActivation(uint64_t id);

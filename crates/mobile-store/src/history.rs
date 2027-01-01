@@ -280,7 +280,10 @@ fn site_of(url: &str) -> String {
     if !keeps_url(url) {
         return String::new();
     }
-    let after_scheme = url.split_once("://").map_or("", |(_, rest)| rest);
+    let after_scheme = url
+        .split_once("://")
+        .map_or("", |(_, rest)| rest)
+        .trim_start_matches(['/', '\\']);
     let authority = after_scheme.split(['/', '?', '#', '\\']).next();
     let authority = authority.unwrap_or_default();
     let host = authority.rsplit('@').next().unwrap_or_default();
@@ -341,6 +344,12 @@ pub fn delete_range(
         params![from_ms, to_ms],
     )?;
     Ok((removed, deleted.without_visits_left(tx)?))
+}
+
+pub(crate) fn delete_space(tx: &Transaction<'_>, space: &str) -> StoreResult<GonePages> {
+    let mut deleted = Deleted::default();
+    deleted.delete(tx, "space_id = ?1", params![space])?;
+    deleted.without_visits_left(tx)
 }
 
 pub fn delete_all(tx: &Transaction<'_>) -> StoreResult<u64> {

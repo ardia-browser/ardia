@@ -5,10 +5,13 @@ use std::sync::OnceLock;
 
 use crate::primitives::a11y::{Accessible, Scale};
 use crate::scale::px;
-use gpui::{AnyElement, IntoElement, ParentElement, SharedString, Styled, div, prelude::*};
+use gpui::{
+    AnyElement, Div, IntoElement, ParentElement, SharedString, Stateful, Styled, div, prelude::*,
+};
 use serde_json::Value;
 use state::commands::Command;
 use state::model::TabLayout;
+use state::omnibox::bar_keywords::FilterWords;
 use state::platform::{Platform, PlatformProfile};
 use state::settings::{DEFAULT_PAGE_ZOOM_STOPS, OnLaunch, Settings, SettingsPatch};
 use state::{Action, ProfileId};
@@ -17,8 +20,8 @@ use theme::SidebarTextSize;
 use crate::look::Palette;
 use crate::msg::Msg;
 use crate::primitives::controls::{
-    ButtonKind, Checkbox, CloseButton, IconButton, PopUp, PushButton, Segmented, Select, Slider,
-    Toggle,
+    ButtonKind, Checkbox, CloseButton, IconButton, PopUp, PushButton, RovingRadios, Segmented,
+    Select, Slider, Toggle,
 };
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::list::{Row as FormRow, row_description, row_metrics};
@@ -1253,21 +1256,46 @@ struct Card {
     caption: SharedString,
     show_caption: bool,
     selected: bool,
-    height: f32,
     picture: AnyElement,
     msg: Msg,
 }
 
-fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
+fn picture_cards(
+    view: &SettingsWindowView,
+    row: &'static Row,
+    height: f32,
+    cards: impl IntoIterator<Item = Card>,
+) -> AnyElement {
+    let cards: Vec<Card> = cards.into_iter().collect();
+    let chosen = cards.iter().position(|card| card.selected);
+    cards
+        .into_iter()
+        .fold(
+            RovingRadios::new(
+                SharedString::from(format!("cards:{}", row.id)),
+                chosen,
+                &view.look.p,
+            )
+            .ring_height(height)
+            .flex()
+            .gap(px(space::XL)),
+            |group, card| {
+                let choose = view.emit.dismiss(card.msg.clone());
+                group.option(picture_card(view, height, card), choose)
+            },
+        )
+        .into_any_element()
+}
+
+fn picture_card(view: &SettingsWindowView, height: f32, card: Card) -> Stateful<Div> {
     let Card {
         id,
         title,
         caption,
         show_caption,
         selected,
-        height,
         picture,
-        msg,
+        msg: _,
     } = card;
     let title = crate::i18n::t(title);
     let caption = crate::i18n::shared(caption);
@@ -1287,7 +1315,6 @@ fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
         .flex_col()
         .items_center()
         .gap(px(space::M))
-        .on_click(view.emit.click(msg))
         .child(
             div()
                 .id("picture")
@@ -1328,7 +1355,6 @@ fn picture_card(view: &SettingsWindowView, card: Card) -> AnyElement {
                     )
                 }),
         )
-        .into_any_element()
 }
 
 fn card_picture(
@@ -1395,35 +1421,27 @@ fn cards(
     };
     let top = top_tabs(&view.state);
     let right = text_value(settings, "sidebarSide") == "right";
-    let body = div()
-        .id(SharedString::from(format!("cards:{}", row.id)))
-        .role(crate::primitives::a11y::Role::RadioGroup)
-        .flex()
-        .gap(px(space::XL))
-        .children(options.iter().map(|(value, title, caption)| {
-            let picture = card_picture(view, row.id, value, top, right);
-            picture_card(
-                view,
-                Card {
-                    id: SharedString::from(format!("card:{}:{value}", row.id)),
-                    title,
-                    caption: SharedString::new_static(caption),
-                    show_caption: !matches!(
-                        row.id,
-                        "tabs.afterClosingTab"
-                            | "tabs.ctrlTab"
-                            | "tabs.tabSwitcherView"
-                            | "appearance.addressBar"
-                            | "appearance.commandBarPlacement"
-                    ),
-                    selected: *value == current,
-                    height,
-                    picture,
-                    msg: pick(value),
-                },
-            )
-        }))
-        .into_any_element();
+    let body = picture_cards(
+        view,
+        row,
+        height,
+        options.iter().map(|(value, title, caption)| Card {
+            id: SharedString::from(format!("card:{}:{value}", row.id)),
+            title,
+            caption: SharedString::new_static(caption),
+            show_caption: !matches!(
+                row.id,
+                "tabs.afterClosingTab"
+                    | "tabs.ctrlTab"
+                    | "tabs.tabSwitcherView"
+                    | "appearance.addressBar"
+                    | "appearance.commandBarPlacement"
+            ),
+            selected: *value == current,
+            picture: card_picture(view, row.id, value, top, right),
+            msg: pick(value),
+        }),
+    );
     let body = match row.id {
         "tabs.ctrlTab" => match custom_ctrl_tab_note(view) {
             Some(note) => div().child(body).child(note).into_any_element(),
@@ -1584,32 +1602,26 @@ pub fn tab_strip_modes(
 fn tab_strip_mode(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
     let current = text_value(&view.state.settings, "tabStripMode");
     let keys = crate::keybindings::hint(&view.state, "searchTabs");
-    let body = div()
-        .flex()
-        .gap(px(space::XL))
-        .children(tab_strip_modes(&current, keys.as_deref()).into_iter().map(
-            |(value, title, caption)| {
-                let msg = if value == current {
+    let body = picture_cards(
+        view,
+        row,
+        PICTURE_LARGE,
+        tab_strip_modes(&current, keys.as_deref())
+            .into_iter()
+            .map(|(value, title, caption)| Card {
+                id: SharedString::from(format!("card:{}:{value}", row.id)),
+                title,
+                caption: caption.into(),
+                show_caption: true,
+                selected: value == current,
+                picture: crate::settings::strip_mode_previews::preview(&view.look.p, value),
+                msg: if value == current {
                     Msg::Noop
                 } else {
                     set("tabStripMode", value)
-                };
-                picture_card(
-                    view,
-                    Card {
-                        id: SharedString::from(format!("card:{}:{value}", row.id)),
-                        title,
-                        caption: caption.into(),
-                        show_caption: true,
-                        selected: value == current,
-                        height: PICTURE_LARGE,
-                        picture: crate::settings::strip_mode_previews::preview(&view.look.p, value),
-                        msg,
-                    },
-                )
-            },
-        ))
-        .into_any_element();
+                },
+            }),
+    );
     form_field(view, row, body)
 }
 
@@ -1625,38 +1637,29 @@ fn tab_indicator(view: &SettingsWindowView, row: &'static Row) -> AnyElement {
         "glossy" => "glossy",
         _ => "tint",
     };
-    let body = div()
-        .flex()
-        .gap(px(space::XL))
-        .children(
-            CONTAINER_INDICATORS
-                .into_iter()
-                .map(|(value, title, caption)| {
-                    let msg = if value == current {
-                        Msg::Noop
-                    } else {
-                        set("containerIndicator", value)
-                    };
-                    picture_card(
-                        view,
-                        Card {
-                            id: SharedString::from(format!("card:{}:{value}", row.id)),
-                            title,
-                            caption: caption.into(),
-                            show_caption: false,
-                            selected: value == current,
-                            height: PICTURE_MEDIUM,
-                            picture: crate::settings::indicator_previews::preview(
-                                &view.look.p,
-                                state::settings::ContainerIndicator::from_key(value)
-                                    .unwrap_or_default(),
-                            ),
-                            msg,
-                        },
-                    )
-                }),
-        )
-        .into_any_element();
+    let body = picture_cards(
+        view,
+        row,
+        PICTURE_MEDIUM,
+        CONTAINER_INDICATORS
+            .into_iter()
+            .map(|(value, title, caption)| Card {
+                id: SharedString::from(format!("card:{}:{value}", row.id)),
+                title,
+                caption: caption.into(),
+                show_caption: false,
+                selected: value == current,
+                picture: crate::settings::indicator_previews::preview(
+                    &view.look.p,
+                    state::settings::ContainerIndicator::from_key(value).unwrap_or_default(),
+                ),
+                msg: if value == current {
+                    Msg::Noop
+                } else {
+                    set("containerIndicator", value)
+                },
+            }),
+    );
     form_field(view, row, body)
 }
 
@@ -1949,15 +1952,20 @@ pub enum ShortcutHit {
     Keyword,
 }
 
-pub fn shortcut_hit(words: &[&str], named: &str, keywords: &str) -> Option<ShortcutHit> {
-    if words.iter().all(|word| named.contains(word)) {
-        return Some(ShortcutHit::Named);
-    }
-    (!keywords.is_empty()
-        && words
-            .iter()
-            .all(|word| named.contains(word) || keywords.contains(word)))
-    .then_some(ShortcutHit::Keyword)
+pub fn shortcut_hit(
+    words: &mut FilterWords<'_>,
+    named: &str,
+    keywords: &str,
+) -> Option<ShortcutHit> {
+    let mut hit = ShortcutHit::Named;
+    let matched = words.all(|word| {
+        if named.contains(word) {
+            return true;
+        }
+        hit = ShortcutHit::Keyword;
+        keywords.contains(word)
+    });
+    matched.then_some(hit)
 }
 
 pub(crate) enum ShortcutPiece {
@@ -2015,7 +2023,7 @@ fn shortcut_sections(
     layer: &state::shortcuts::ShiftLayer,
 ) -> ShortcutSections {
     let filter_query = query.trim().to_lowercase();
-    let words: Vec<&str> = filter_query.split_whitespace().collect();
+    let mut words = FilterWords::new(&filter_query);
     let combo = state::shortcuts::Shortcut::current_search(query);
     let combo_keys = combo.map(|combo| (combo, combo.current_format()));
     let mut found_by_keyword = false;
@@ -2036,8 +2044,8 @@ fn shortcut_sections(
                         .iter()
                         .any(|bound| layer.same_press(*bound, *combo))
             }
-            None if words.is_empty() => true,
-            None => match shortcut_hit(&words, &found.named_lower, &found.keywords_lower) {
+            None if filter_query.is_empty() => true,
+            None => match shortcut_hit(&mut words, &found.named_lower, &found.keywords_lower) {
                 Some(ShortcutHit::Keyword) => {
                     found_by_keyword = true;
                     true
@@ -2707,6 +2715,21 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
                     SettingsPatch::new()
                         .set("restoreSession", launch != OnLaunch::StartFresh)
                         .set("restoreTabsUnloaded", launch == OnLaunch::KeepTabsUnloaded),
+                )]
+            },
+        ),
+        Custom::QuitShortcut => static_choice_popup(
+            view,
+            row,
+            rows::quit_shortcut_value(settings.quit_shortcut()),
+            rows::QUIT_SHORTCUT,
+            160.,
+            false,
+            |value| {
+                vec![patch(
+                    SettingsPatch::new()
+                        .set("warnBeforeQuitting", value != "off")
+                        .set("pressTwiceToQuit", value == "twice"),
                 )]
             },
         ),
@@ -3488,6 +3511,7 @@ pub(super) fn page_plan(
             "general.language"
                 | "general.openAtLogin"
                 | "general.windowsAndTabs"
+                | "general.quitShortcut"
                 | "general.askBefore"
                 | "general.engineMode"
         );

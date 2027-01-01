@@ -45,6 +45,29 @@ test("auto PiP domain block and hidden-page guard stay wired across all desktop 
   assert.match(manager, /GetChildWebContents\(\) == parent_web_contents \|\|\n\+      ardia::BlockHiddenPictureInPicture\(parent_web_contents\)\)/);
   assert.match(manager, /GetChildWebContents\(\) == web_contents \|\|\n\+                       ardia::BlockHiddenPictureInPicture\(web_contents\)\)\)/);
 
+  const navigator = patchSection(patch, "chrome/browser/ui/navigator/browser_navigator.cc");
+  assert.match(navigator, /^\+#include "chrome\/browser\/ardia\/ac_auto_pip\.h"  \/\/ nogncheck$/m);
+  assert.match(
+    navigator,
+    /PictureInPictureWindowManager::IsChildWebContents\(\n-\s+params->source_contents\)\)\s*\{\n\+\s+params->source_contents\) \|\|\n\+\s+ardia::ShouldBlockHiddenPictureInPicture\(params->source_contents\)\) \{\n\s+params->browser = nullptr;\n\s+return nullptr;/,
+    "browser_navigator.cc must reject blocked hidden Document PiP with non-consuming ShouldBlockHiddenPictureInPicture before creating a Browser",
+  );
+  assert.doesNotMatch(
+    navigator,
+    /ardia::BlockHiddenPictureInPicture\(/,
+    "browser_navigator.cc must not consume the explicit-request marker before EnterDocumentPictureInPicture",
+  );
+
+  const autoPip = read("engine/chromium/src/chrome/browser/ardia/ac_auto_pip.cc");
+  assert.match(
+    cppFunction(autoPip, "bool ShouldBlockHiddenPictureInPicture("),
+    /return HiddenPictureInPictureBlocked\(contents, false\);/,
+  );
+  assert.match(
+    cppFunction(autoPip, "bool BlockHiddenPictureInPicture("),
+    /return HiddenPictureInPictureBlocked\(contents, true\);/,
+  );
+
   const siteSettings = read("engine/chromium/src/chrome/browser/ardia/ac_site_settings.cc");
   assert.match(siteSettings, /FindAutoPipBlocks\([\s\S]*?RegistrableDomainOf\(/);
   assert.match(cppFunction(siteSettings, "AC_PROFILE_CALL(ac_site_settings_get,"), /ardia::AutoPipBlockedForSite\(/);

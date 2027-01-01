@@ -236,15 +236,19 @@ void HiddenPageRequestsRespectTheBlock() {
       for (auto visibility : {Visibility::HIDDEN, Visibility::VISIBLE, Visibility::OCCLUDED}) {
         for (const bool requested : {false, true}) {
           for (const bool expired : {false, true}) {
-            for (const bool changed : {false, true}) {
+            for (const int changed : {0, 1, 2}) {
               content::WebContents tab{&f.profile, GURL(target), &original, visibility};
               if (requested) ardia::NotePictureInPictureRequest(&tab);
               if (expired) base::TimeTicks::Advance(blink::kActivationLifespan);
-              if (changed) tab.frame = &other;
+              if (changed == 1) tab.frame = &other;
+              if (changed == 2) original.CommitNewDocument();
               const bool deny = visibility == Visibility::HIDDEN &&
                                 (g_ardia_auto_picture_in_picture_off || (blocked && same_site));
-              const bool manual = requested && !expired && !changed;
+              const bool manual = requested && !expired && changed == 0;
+              Expect(ardia::ShouldBlockHiddenPictureInPicture(&tab) == (deny && !manual), "peek", target);
+              Expect(ardia::ShouldBlockHiddenPictureInPicture(&tab) == (deny && !manual), "peek keeps allowance", target);
               Expect(ardia::BlockHiddenPictureInPicture(&tab) == (deny && !manual), "entry", target);
+              Expect(ardia::ShouldBlockHiddenPictureInPicture(&tab) == deny, "peek after consume", target);
               Expect(ardia::BlockHiddenPictureInPicture(&tab) == deny, "one use", target);
               base::TimeTicks::Advance(blink::kActivationLifespan);
             }
@@ -257,9 +261,11 @@ void HiddenPageRequestsRespectTheBlock() {
 
   Expect(!ardia::AutoPipBlockedForSite(nullptr, GURL(url)), "null map", "auto pip");
   ardia::NotePictureInPictureRequest(nullptr);
+  Expect(!ardia::ShouldBlockHiddenPictureInPicture(nullptr), "null contents", "peek");
   Expect(!ardia::BlockHiddenPictureInPicture(nullptr), "null contents", "block");
   content::WebContents empty{nullptr, GURL(url), nullptr, Visibility::HIDDEN};
   ardia::NotePictureInPictureRequest(&empty);
+  Expect(!ardia::ShouldBlockHiddenPictureInPicture(&empty), "null context and frame", "peek");
   Expect(!ardia::BlockHiddenPictureInPicture(&empty), "null context and frame", "block");
 
   const GURL file_url("file:///tmp/video.html");
@@ -267,10 +273,12 @@ void HiddenPageRequestsRespectTheBlock() {
       CONTENT_SETTING_BLOCK;
   Expect(!ardia::AutoPipBlockedForSite(f.map, file_url), "direct block", "not a pref rule");
   content::WebContents file_hidden{&f.profile, file_url, &original, Visibility::HIDDEN};
+  Expect(ardia::ShouldBlockHiddenPictureInPicture(&file_hidden), "direct block", "hidden peek blocked");
   Expect(ardia::BlockHiddenPictureInPicture(&file_hidden), "direct block", "hidden blocked");
   content::WebContents file_visible{&f.profile, file_url, &original, Visibility::VISIBLE};
   Expect(!ardia::BlockHiddenPictureInPicture(&file_visible), "direct block", "visible allowed");
   ardia::NotePictureInPictureRequest(&file_hidden);
+  Expect(!ardia::ShouldBlockHiddenPictureInPicture(&file_hidden), "direct block", "manual peek");
   Expect(!ardia::BlockHiddenPictureInPicture(&file_hidden), "direct block", "manual once");
   Expect(ardia::BlockHiddenPictureInPicture(&file_hidden), "direct block", "manual consumed");
 

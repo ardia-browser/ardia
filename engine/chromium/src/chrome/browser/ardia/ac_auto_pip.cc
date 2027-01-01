@@ -31,27 +31,19 @@ class PictureInPictureRequest
 
 DOCUMENT_USER_DATA_KEY_IMPL(PictureInPictureRequest);
 
-}
-
-void NotePictureInPictureRequest(content::WebContents* contents) {
-  if (!contents) {
-    return;
-  }
-  if (content::RenderFrameHost* frame = contents->GetPrimaryMainFrame()) {
-    PictureInPictureRequest::GetOrCreateForCurrentDocument(frame)->expires =
-        base::TimeTicks::Now() + blink::kActivationLifespan;
-  }
-}
-
-bool BlockHiddenPictureInPicture(content::WebContents* contents) {
+bool HiddenPictureInPictureBlocked(content::WebContents* contents,
+                                   bool consume) {
   if (!contents) {
     return false;
   }
   if (content::RenderFrameHost* frame = contents->GetPrimaryMainFrame()) {
     auto* request = PictureInPictureRequest::GetForCurrentDocument(frame);
-    if (request &&
-        base::TimeTicks::Now() < std::exchange(request->expires, {})) {
-      return false;
+    if (request) {
+      const base::TimeTicks expires =
+          consume ? std::exchange(request->expires, {}) : request->expires;
+      if (base::TimeTicks::Now() < expires) {
+        return false;
+      }
     }
   }
   if (contents->GetVisibility() != content::Visibility::HIDDEN) {
@@ -71,6 +63,26 @@ bool BlockHiddenPictureInPicture(content::WebContents* contents) {
              url, url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE) ==
              CONTENT_SETTING_BLOCK ||
          AutoPipBlockedForSite(map, url);
+}
+
+}
+
+void NotePictureInPictureRequest(content::WebContents* contents) {
+  if (!contents) {
+    return;
+  }
+  if (content::RenderFrameHost* frame = contents->GetPrimaryMainFrame()) {
+    PictureInPictureRequest::GetOrCreateForCurrentDocument(frame)->expires =
+        base::TimeTicks::Now() + blink::kActivationLifespan;
+  }
+}
+
+bool ShouldBlockHiddenPictureInPicture(content::WebContents* contents) {
+  return HiddenPictureInPictureBlocked(contents, false);
+}
+
+bool BlockHiddenPictureInPicture(content::WebContents* contents) {
+  return HiddenPictureInPictureBlocked(contents, true);
 }
 
 }

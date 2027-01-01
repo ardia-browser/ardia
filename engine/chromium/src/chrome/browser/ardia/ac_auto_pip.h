@@ -14,6 +14,7 @@ namespace ardia {
 
 bool AutoPipBlockedForSite(HostContentSettingsMap* map, const GURL& site);
 void NotePictureInPictureRequest(content::WebContents* contents);
+bool ShouldBlockHiddenPictureInPicture(content::WebContents* contents);
 bool BlockHiddenPictureInPicture(content::WebContents* contents);
 
 }

@@ -251,28 +251,6 @@ pub fn tab_extras(
     }
 }
 
-pub fn tile_folder_menu(c: &Chrome, folder: &str) -> Vec<MenuEntry> {
-    let active = c.window.active_tab();
-    let mut entries: Vec<MenuEntry> = crate::sidebar::tab_strip::folder_members(c, folder)
-        .iter()
-        .map(|tab| {
-            MenuItem::new(
-                SharedString::from(format!("tile-folder-tab:{}", tab.id)),
-                crate::window::chrome::tab_title(tab),
-            )
-            .verbatim()
-            .checked(active == Some(&tab.id))
-            .msg(Msg::Store(state::Action::ActivateTab {
-                tab: tab.id.clone(),
-            }))
-            .entry()
-        })
-        .collect();
-    entries.push(MenuEntry::Separator);
-    entries.push(rename_folder_item(folder));
-    entries
-}
-
 pub fn strip_folder_menu(
     state: &state::BrowserState,
     window: &str,
@@ -351,53 +329,6 @@ fn group_label(g: &state::groups::TabGroup) -> String {
     } else {
         g.name.clone()
     }
-}
-
-fn rename_folder_item(folder: &str) -> MenuEntry {
-    MenuItem::new("tile-folder-rename", "Rename\u{2026}")
-        .symbol("pencil")
-        .msg(Msg::RenameTileFolder(folder.to_owned()))
-        .entry()
-}
-
-pub fn tile_folder_actions(c: &Chrome, folder: &str) -> Vec<MenuEntry> {
-    let members: Vec<state::TabId> = crate::sidebar::tab_strip::folder_members(c, folder)
-        .iter()
-        .map(|t| t.id.clone())
-        .collect();
-    let count = members.len();
-    let unpin = Msg::Stores(
-        members
-            .iter()
-            .map(|tab| state::Action::SetPin {
-                tab: tab.clone(),
-                pin: None,
-            })
-            .collect(),
-    );
-    vec![
-        rename_folder_item(folder),
-        MenuEntry::Separator,
-        MenuItem::new(
-            "tile-folder-unpin",
-            format!("Unpin {count} {}", if count == 1 { "Tab" } else { "Tabs" }),
-        )
-        .symbol("pin.slash")
-        .msg(unpin)
-        .entry(),
-        MenuItem::new("tile-folder-remove", "Remove Folder")
-            .symbol("folder.badge.minus")
-            .msg(Msg::Stores(
-                members
-                    .iter()
-                    .map(|tab| state::Action::SetPin {
-                        tab: tab.clone(),
-                        pin: Some(state::model::TabPin::TILE),
-                    })
-                    .collect(),
-            ))
-            .entry(),
-    ]
 }
 
 pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
@@ -772,9 +703,11 @@ pub fn entries_menu_with(
 }
 
 mod slots;
+mod tile_folder;
 mod width;
 pub(crate) use slots::customized;
 use slots::placed_menu;
+pub use tile_folder::{tile_folder_actions, tile_folder_menu};
 use width::{level_width, stacked_levels, submenu_lefts};
 
 pub fn takes_keyboard_focus(target: &MenuTarget) -> bool {

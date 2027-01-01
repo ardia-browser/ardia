@@ -725,7 +725,7 @@
     "productionLines": 662
   },
   "crates/ui/src/popovers/context_menu.rs": {
-    "productionLines": 2171,
+    "productionLines": 2070,
     "structBools": {
       "MenuItem": 4
     }

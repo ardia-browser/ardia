@@ -165,37 +165,28 @@ pub(super) fn click(shot: &mut Shot, at: Point<Pixels>, click_count: usize) {
 }
 
 pub(super) fn press(shot: &mut Shot, at: Point<Pixels>) {
-    for input in [
-        PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Left,
-            position: at,
-            modifiers: Modifiers::none(),
-            click_count: 1,
-            first_mouse: false,
-        }),
-        PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Left,
-            position: at,
-            modifiers: Modifiers::none(),
-            click_count: 1,
-        }),
-    ] {
-        mouse(shot, input);
-    }
-    shot.settle();
+    click_with(shot, at, MouseButton::Left);
 }
 
 pub(super) fn right_click(shot: &mut Shot, at: Point<Pixels>) {
+    click_with(shot, at, MouseButton::Right);
+}
+
+pub(super) fn middle_click(shot: &mut Shot, at: Point<Pixels>) {
+    click_with(shot, at, MouseButton::Middle);
+}
+
+fn click_with(shot: &mut Shot, at: Point<Pixels>, button: MouseButton) {
     for input in [
         PlatformInput::MouseDown(MouseDownEvent {
-            button: MouseButton::Right,
+            button,
             position: at,
             modifiers: Modifiers::none(),
             click_count: 1,
             first_mouse: false,
         }),
         PlatformInput::MouseUp(MouseUpEvent {
-            button: MouseButton::Right,
+            button,
             position: at,
             modifiers: Modifiers::none(),
             click_count: 1,

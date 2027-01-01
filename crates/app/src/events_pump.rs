@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use state::actions::{Action, NewTab, PageUpdate};
 use state::model::Frame;
 use state::new_tab_home::NewTabHome;
+use state::omnibox::safety::clean_title;
 use state::tabs::{FindState, SecurityState};
 use state::windows::{Popover, Toast, ToastKind, WindowKind};
 use state::{BrowserStore, ProfileId, TabId, WindowId};
@@ -667,12 +668,6 @@ impl AppCoordinator {
                 if state::tabs::is_blank_address(url) {
                     return None;
                 }
-                let tab = self.state_tab(event.tab()?)?;
-                let state = self.store.snapshot();
-                let listed = state.tab(tab.as_str())?;
-                if batch.waiting_title(&tab).unwrap_or(&listed.title) == title {
-                    return None;
-                }
                 PageUpdate {
                     title: Some(title.clone()),
                     ..PageUpdate::default()
@@ -739,6 +734,14 @@ impl AppCoordinator {
         if let Some(update) = self.kept_behind_new_tab(&tab, event, update.clone()) {
             return update;
         }
+        if let EngineEvent::ShownTitleChanged { title, .. } = event {
+            let listed = self.store.snapshot();
+            let listed = listed.tab(tab.as_str())?;
+            let waiting = batch.waiting_title(&tab).map(clean_title);
+            if waiting.as_deref().unwrap_or(&listed.title) == clean_title(title) {
+                return None;
+            }
+        }
         if let EngineEvent::UrlChanged { url, .. } = event {
             self.forget_icon_left_behind(&tab, url, &mut update);
             let moved = self
@@ -772,7 +775,7 @@ impl AppCoordinator {
                     .store
                     .snapshot()
                     .tab(tab.as_str())
-                    .is_some_and(|listed| listed.title == *title);
+                    .is_some_and(|listed| listed.title == clean_title(title));
             if unchanged {
                 return None;
             }
@@ -3567,6 +3570,42 @@ mod batch_tests {
             "updates from different periods merged, or a later one was applied before an earlier one"
         );
         assert_eq!(batch.waiting_url(&tab), None);
+    }
+
+    #[test]
+    fn a_page_kept_behind_the_new_tab_screen_keeps_its_latest_title() {
+        use ui::{HostCommand, UiHost};
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let tab = world.front.clone();
+        let page = world.engine_tab(&tab);
+        let shown = |title: &str| engine::EngineEvent::ShownTitleChanged {
+            tab: page,
+            url: "https://front.example/".into(),
+            title: title.into(),
+        };
+        let send = |title| {
+            app.apply_counted_events(vec![crate::counted::Counted::new(shown(title))]);
+        };
+        send("Inbox");
+        let titled = engine::EngineEvent::TitleChanged {
+            tab: page,
+            title: "In\u{202e}box".into(),
+        };
+        for repeated in [shown("In\u{202e}box"), titled] {
+            assert!(
+                app.page_update_for(&repeated, &PageBatch::default())
+                    .is_none()
+            );
+        }
+        app.bridge.lock().runtime_mut(&tab).back_to_new_tab = true;
+        UiHost::send(&**app, HostCommand::GoBack(tab.clone()));
+        assert!(UiHost::new_tab_shown(&**app, &tab));
+        send("\u{202e}");
+        UiHost::send(&**app, HostCommand::GoForward(tab.clone()));
+        assert_eq!(app.store().snapshot().tabs[&tab].title, "");
     }
 
     #[test]

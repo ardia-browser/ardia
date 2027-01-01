@@ -4604,11 +4604,25 @@
     {
       "id": "mobile-core:tabTitles",
       "source": "page",
-      "guard": "Every tab title that enters the phone store, from a page, another synced device or a share, and every tab group name goes through clean_label: control characters and line separators become one space, direction overrides, embeddings and isolates are dropped, ordinary Hebrew and Arabic direction marks and emoji joiners stay, and the length is capped",
+      "guard": "Every tab title that enters the phone store, from a page, another synced device, a share or the old app's database (tabs and history), and every tab group name goes through clean_label: control characters and line separators become one space, direction overrides, embeddings and isolates are dropped, ordinary Hebrew and Arabic direction marks and emoji joiners stay, and the length is capped",
       "checks": [
         "crates/omnibox/src/safety.rs#pub fn clean_label(",
         "crates/omnibox/src/safety/tests.rs#fn cleaned_labels_are_one_line_and_clean_again_to_themselves(",
-        "crates/mobile-store/tests/integration/store.rs#fn every_way_in_cleans_a_tab_title_and_group_name("
+        "crates/mobile-store/tests/integration/store.rs#fn every_way_in_cleans_a_tab_title_and_group_name(",
+        "crates/mobile-store/tests/integration/store.rs#fn the_expo_database_imports_once_and_is_never_deleted("
+      ],
+      "detected": false
+    },
+    {
+      "id": "desktop-state:pageTitle",
+      "source": "page",
+      "guard": "A title a page sends, or one a tab imported from another browser brings, goes through clean_title where desktop state applies it (the tab, history and typed redirects) and again when history loads from the engine's database. Control characters and line separators become one space, direction overrides, embeddings and isolates are dropped, ordinary Hebrew and Arabic direction marks stay, and the length is capped",
+      "checks": [
+        "crates/omnibox/src/safety.rs#pub fn clean_title",
+        "crates/state/tests/integration/page_update_scope.rs#fn a_page_title_is_cleaned_wherever_it_is_kept(",
+        "crates/state/tests/integration/page_update_scope.rs#fn a_page_title_keeps_the_marks_hebrew_needs(",
+        "crates/state/tests/integration/page_update_scope.rs#fn a_page_title_brought_from_another_browser_is_cleaned(",
+        "crates/app/src/history_sync.rs#fn a_title_kept_by_the_engine_is_cleaned_when_history_loads("
       ],
       "detected": false
     },

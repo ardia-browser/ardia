@@ -1,4 +1,5 @@
 use super::*;
+use crate::omnibox::safety::clean_title;
 use crate::tabs::pins::pin_address;
 
 impl NewTab {
@@ -64,6 +65,7 @@ impl Tx<'_> {
         match spec.snapshot {
             Some(snapshot) => {
                 tab.apply_snapshot(*snapshot, self.now);
+                tab.title = clean_title(&tab.title);
                 tab.profile_id = profile.clone();
                 tab.page = TabPage::IDLE;
             }
@@ -590,6 +592,7 @@ impl Tx<'_> {
         mut update: PageUpdate,
     ) -> Result<(), ActionError> {
         update.url = update.url.map(crate::tabs::app_new_tab_address);
+        update.title = update.title.map(|title| clean_title(&title));
         if update.new_tab_home.flatten().is_some() && !self.s.can_mark_new_tab_home(id) {
             update.new_tab_home = None;
         }

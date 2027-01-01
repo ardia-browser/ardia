@@ -1,0 +1,19 @@
+id: imported-title-only-clamped
+valid:
+  - |
+    fn title(raw: Option<String>) -> String {
+        clean_title(&raw.unwrap_or_default())
+    }
+  - |
+    fn url(raw: &str) -> String {
+        clamp_text(raw, LONGEST_URL)
+    }
+invalid:
+  - |
+    fn title(raw: Option<String>) -> String {
+        clamp_text(&raw.unwrap_or_default(), LONGEST_TITLE)
+    }
+  - |
+    fn title(raw: &str) -> String {
+        safety::clamp_text(raw, LONGEST_TITLE)
+    }

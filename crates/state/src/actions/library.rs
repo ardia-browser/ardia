@@ -2,6 +2,8 @@ use super::*;
 use crate::closed::Removed;
 use crate::history::HistoryMap;
 use crate::ids::DownloadId;
+use crate::omnibox::safety::clean_title;
+use crate::omnibox::typed_redirects::RedirectVisit;
 
 impl Tx<'_> {
     pub(super) fn upsert_download(
@@ -230,6 +232,7 @@ impl Tx<'_> {
             return Ok(());
         }
         let now = self.now;
+        let title = clean_title(&title);
         let (histories, engine) = self.history_mut(&profile);
         histories.edit(engine, |history| {
             history.record_visit(&url, &title, favicon.as_deref(), now)
@@ -248,6 +251,7 @@ impl Tx<'_> {
             return Ok(());
         }
         let engine = self.s.engine_profile(&profile);
+        let title = clean_title(&title);
         let differs = self
             .s
             .history
@@ -328,12 +332,21 @@ impl Tx<'_> {
     pub(super) fn record_typed_redirect(
         &mut self,
         profile: &ProfileId,
-        visit: crate::omnibox::typed_redirects::RedirectVisit<'_>,
+        visit: RedirectVisit<'_>,
     ) -> Result<(), ActionError> {
         if profile.is_incognito() || !self.s.settings.command_bar_history {
             return Ok(());
         }
-        self.edit_typed_redirects(profile, |list, engine| list.upsert(engine, visit));
+        let title = clean_title(visit.title);
+        self.edit_typed_redirects(profile, |list, engine| {
+            list.upsert(
+                engine,
+                RedirectVisit {
+                    title: &title,
+                    ..visit
+                },
+            )
+        });
         Ok(())
     }
 

@@ -226,13 +226,13 @@ fn expo_db(path: &Path) {
          CREATE TABLE tab_state (id TEXT PRIMARY KEY, data TEXT);
          CREATE TABLE visits (id INTEGER PRIMARY KEY, url TEXT, title TEXT, visitedAt INTEGER, profileSyncId TEXT, transition TEXT);
          CREATE TABLE preferences (key TEXT PRIMARY KEY, value TEXT);
-         INSERT INTO tabs VALUES ('A1', 'https://one.example/', 'One', 1, 50, NULL, 0, NULL, NULL, '#fff', NULL, 'typed', NULL, NULL, NULL);
-         INSERT INTO tabs VALUES ('A2', 'https://two.example/', 'Two', 2, 20, 30, 1024, NULL, NULL, NULL, NULL, 'link', NULL, NULL, NULL);
+         INSERT INTO tabs VALUES ('A1', 'https://one.example/', 'One\u{202e}\u{2028}tab', 1, 50, NULL, 0, NULL, NULL, '#fff', NULL, 'typed', NULL, NULL, NULL);
+         INSERT INTO tabs VALUES ('A2', 'https://two.example/', 'Two\u{202e}\u{2028}archived', 2, 20, 30, 1024, NULL, NULL, NULL, NULL, 'link', NULL, NULL, NULL);
          INSERT INTO tabs VALUES ('bad' || char(1) || 'id', 'https://x.example/', 'x', 1, 1, NULL, 0, NULL, NULL, NULL, NULL, 'typed', NULL, NULL, NULL);
          INSERT INTO tabs VALUES ('A3', NULL, 'missing url', 1, 1, NULL, 0, NULL, NULL, NULL, NULL, 'typed', NULL, NULL, NULL);
          INSERT INTO tab_state VALUES ('A1', 'aGVsbG8=');
          INSERT INTO tab_state VALUES ('A2', '!!!not base64');
-         INSERT INTO visits VALUES (1, 'https://one.example/', 'One', 40, NULL, 'typed');
+         INSERT INTO visits VALUES (1, 'https://one.example/', 'One\u{202e}\u{2028}visit', 40, NULL, 'typed');
          INSERT INTO visits VALUES (2, 'file:///etc/passwd', 'nope', 41, NULL, 'typed');
          INSERT INTO preferences VALUES ('browsing.swipeNavigation', 'edges');
          INSERT INTO preferences VALUES ('tabs.autoArchiveInterval', 'day');
@@ -275,6 +275,16 @@ fn the_expo_database_imports_once_and_is_never_deleted() {
     let snapshot = store.snapshot();
     assert_eq!(snapshot.open.len(), 1);
     assert_eq!(snapshot.archived_count, 1);
+    let archived = store.archive_page(None, "", None, 1).unwrap();
+    let history = visits(&store);
+    assert_eq!(
+        (
+            snapshot.open.first().unwrap().title.as_str(),
+            archived.first().unwrap().title.as_str(),
+            history.first().unwrap().1.as_str(),
+        ),
+        ("One tab", "Two archived", "One visit")
+    );
     assert_eq!(store.load_tab_state("A1").unwrap(), Some(b"hello".to_vec()));
     assert_eq!(
         store.setting(SettingKey::SwipeNavigation),

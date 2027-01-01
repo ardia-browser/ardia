@@ -4655,3 +4655,33 @@ fn a_pinned_tab_on_its_initial_blank_document_is_not_offered_to_other_devices() 
         "once the pinned tab commits its document, Handoff offers it"
     );
 }
+
+#[test]
+fn page_title_reordering_does_not_escape_into_the_tab_switcher() {
+    let h = Harness::new();
+    let url = "https://titles.example/";
+    let tab = h.open(&h.window(), url);
+    let live = h.live(&tab);
+    h.engine.emit(EngineEvent::TitleChanged {
+        tab: live,
+        title: "a\u{202e}b".into(),
+    });
+    h.pump();
+    assert_eq!(h.state().tab(tab.as_str()).unwrap().title, "ab");
+    h.engine.emit(EngineEvent::ShownTitleChanged {
+        tab: live,
+        url: url.into(),
+        title: "c\u{2067}d".into(),
+    });
+    h.pump();
+    assert_eq!(h.state().tab(tab.as_str()).unwrap().title, "cd");
+    for title in ["intermediate", "c\u{202e}d"] {
+        h.engine.emit(EngineEvent::ShownTitleChanged {
+            tab: live,
+            url: url.into(),
+            title: title.into(),
+        });
+    }
+    h.pump();
+    assert_eq!(h.state().tab(tab.as_str()).unwrap().title, "cd");
+}

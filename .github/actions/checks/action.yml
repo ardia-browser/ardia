@@ -185,7 +185,7 @@ runs:
         node --test tools/checks/conventions/conventions.test.mjs
         '
         launch plugins bash -ec '
-        node --test plugins/cloud-vault/test/*.test.ts plugins/opencode-sidechat/test/*.test.ts plugins/zen-tiling-shell/test/*.test.ts
+        node --test plugins/cloud-vault/test/*.test.ts plugins/opencode-sidechat/test/*.test.ts plugins/t3-code/test/*.test.ts plugins/zen-tiling-shell/test/*.test.ts
         node --test "plugins/pdf-viewer/test/*.test.ts" plugins/kitchen-sink/test/sink.test.ts engine/desktop/tests/media_command_script.test.mjs
         '
         launch plan bash -ec '

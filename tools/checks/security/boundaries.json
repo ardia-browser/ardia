@@ -29,6 +29,8 @@
     "phone-legacy": "the Expo iPhone app's browser.db (and its -wal), read once by the native core on first launch",
     "snapshot-files": "the tab snapshot files in Ardia's own data folder, read back at launch, which a crash, a full disk or another program could have cut short or changed",
     "search-engine": "the reply body of the chosen search engine's suggestion endpoint, fetched by the app's URLSession",
+    "t3-code-server": "a T3 Code server found on this computer, the local network or the tailnet, or saved earlier, with everything it answers: its descriptor, sign-in replies, thread list and proxied pages",
+    "t3-code-page": "any page or program on this computer that reaches the T3 Code plugin's page helper on its loopback port",
     "engine-process": "the separate Chromium engine process the shell starts, which a compromised or crashing engine could make send anything",
     "telemetry-upload": "any client on the internet posting to the telemetry endpoint with the app's public ingest key, which can name any event, field, value, version or system"
   },
@@ -4465,6 +4467,33 @@
         "plugins/cloud-vault/src/vault.ts#the server changed whether an item is deleted",
         "plugins/cloud-vault/src/pages.ts#export function checkedPage(",
         "plugins/cloud-vault/src/sync.ts#sent.has(remote.id)"
+      ],
+      "detected": false
+    },
+    {
+      "id": "t-code:server",
+      "source": "t3-code-server",
+      "guard": "The T3 Code plugin looks for servers only on loopback, at private addresses in the ARP table and at online tailnet peers, and drops saved machines whose address isn't a plain http or https origin. A descriptor over 64 KiB or without a plain environment id is refused. A server must answer with the environment id the person connected before the sign-in token or a typed code is sent to it, and the thread feed checks that id again on every reconnect. The id is public, so over plain HTTP on a local network it catches a changed address, not an attacker on the path; T3 Code's own pairing has the same limit. Thread ids must match a short plain alphabet before they go into a tab address, titles and labels lose control and bidi characters and are cut, a split frame over 64 MiB or an unreadable one ends the connection, and pairing codes must match a plain alphabet. Tokens stay in the system keychain",
+      "checks": [
+        "plugins/t3-code/src/machines.ts#export function privateAddress(",
+        "plugins/t3-code/src/machines.ts#body.length > 65536",
+        "plugins/t3-code/src/machines.ts#(await identify(http, origin))?.id === machine.id",
+        "plugins/t3-code/src/machines.ts#export function savedMachines(",
+        "plugins/t3-code/src/client.ts#found.environmentId !== this.id",
+        "plugins/t3-code/src/rpc.ts#this.held > MAX_FRAME",
+        "plugins/t3-code/src/threads.ts#export function threadOf("
+      ],
+      "detected": false
+    },
+    {
+      "id": "t-code:page-helper",
+      "source": "t3-code-page",
+      "guard": "The helper listens only on 127.0.0.1 and refuses any request or WebSocket whose Host isn't its own loopback address, so a rebound domain can't reach T3 Code through it. It adds no credentials to what it forwards: T3 Code checks each forwarded request itself. A pairing code is given only to a POST that the browser marks same-origin with the helper's own Origin; a program on this computer can forge those headers, which is outside what this stops. Asset paths can't leave the built web folder, and its own pages can't be framed",
+      "checks": [
+        "plugins/t3-code/serve.mjs#export function allowedHost(",
+        "plugins/t3-code/serve.mjs#export function fromOwnPage(",
+        "plugins/t3-code/serve.mjs#export function assetPath(",
+        "plugins/t3-code/serve.mjs#frame-ancestors 'none'"
       ],
       "detected": false
     },

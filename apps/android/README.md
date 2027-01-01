@@ -163,7 +163,7 @@ The system screenshot's Capture more asks `PageFrame`, which answers with `PageS
 capture: that one drops fixed elements and takes Incognito tabs. An Incognito page, a covered page and a pinch-zoomed page
 aren't offered. While anything Incognito is shown, `PrivateScreen` also leaves out the whole window, for Reader and
 summaries, and every sheet follows it through `solidNavigationStrip`, because a sheet is a window of its own. WebView opens a long
-`<select>` in its own window as well, so `MainActivity` passes the rule on whenever it loses focus. During a tab switch the frame can hold one tab's page and another's view, so it also refuses a view that
+`<select>` in its own window as well, so every window passes the rule on to the one that takes its focus. During a tab switch the frame can hold one tab's page and another's view, so it also refuses a view that
 isn't its page's own. Fixed and sticky elements show only in the part that was on screen, as in Chrome: that
 part is drawn once, before they are hidden, because Android also asks for pieces that are only half on screen. The bottom bar
 isn't measured again until the capture ends, because hiding a page's own bar would resize the page halfway (#20510).

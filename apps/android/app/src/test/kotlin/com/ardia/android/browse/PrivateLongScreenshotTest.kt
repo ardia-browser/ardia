@@ -74,9 +74,15 @@ class PrivateLongScreenshotTest {
         val earlier = open()
         PrivateScreen.leaveOutOfLongScreenshots(activity, true)
         assertEquals(excluded, earlier.scrollCaptureHint)
+        fun losesFocus(window: View) {
+            android.view.ViewTreeObserver::class.java.getDeclaredMethod("dispatchOnWindowFocusChange", Boolean::class.javaPrimitiveType).apply { isAccessible = true }.invoke(window.viewTreeObserver, false)
+        }
         val later = open()
-        PrivateScreen.matchOpenWindows(activity)
+        losesFocus(activity.window.decorView)
         assertEquals(excluded, later.scrollCaptureHint)
+        val onTop = open()
+        losesFocus(later)
+        assertEquals("a window opened over another one", excluded, onTop.scrollCaptureHint)
         PrivateScreen.leaveOutOfLongScreenshots(activity, false)
         assertEquals(View.SCROLL_CAPTURE_HINT_AUTO, later.scrollCaptureHint)
     }

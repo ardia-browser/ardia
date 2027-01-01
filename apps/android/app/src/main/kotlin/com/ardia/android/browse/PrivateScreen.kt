@@ -5,6 +5,9 @@ import android.os.Build
 import android.view.View
 import android.view.WindowManager
 import android.view.inspector.WindowInspector
+import androidx.annotation.RequiresApi
+import java.util.Collections
+import java.util.WeakHashMap
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -38,10 +41,15 @@ internal object PrivateScreen {
         matchOpenWindows(activity)
     }
 
-    fun matchOpenWindows(activity: Activity) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
-        val hint = activity.window.decorView.scrollCaptureHint
-        WindowInspector.getGlobalWindowViews().forEach { it.scrollCaptureHint = hint }
+    private val watchedWindows = Collections.newSetFromMap(WeakHashMap<View, Boolean>())
+
+    @RequiresApi(Build.VERSION_CODES.S)
+    private fun matchOpenWindows(activity: Activity) {
+        val window = activity.window.decorView
+        (WindowInspector.getGlobalWindowViews() + window).forEach { open ->
+            open.scrollCaptureHint = window.scrollCaptureHint
+            if (watchedWindows.add(open)) open.viewTreeObserver.addOnWindowFocusChangeListener { focused -> if (!focused) matchOpenWindows(activity) }
+        }
     }
 
     fun hideFromRecents(activity: Activity, hidden: Boolean) {

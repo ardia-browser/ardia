@@ -381,7 +381,7 @@ jobs:
                   npm run --if-present test
                   npm run --if-present build
                 else
-                  install_args=(--frozen-lockfile)
+                  install_args=(--frozen-lockfile --store-dir "$RUNNER_TEMP/pnpm/$app")
                   if [[ ! -f pnpm-workspace.yaml ]]; then
                     install_args+=(--ignore-workspace)
                   fi

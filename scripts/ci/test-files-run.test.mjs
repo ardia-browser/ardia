@@ -233,6 +233,19 @@ test("a Node or shell test runs only when a pull request reaches a command that 
   for (const args of [`"-n", "${shell}"`, `"-c", "${shell}"`, `"other.sh", "${shell}"`, `script, "${shell}"`, `join(root, "other.sh"), "${shell}"`]) assert.deepEqual(unrun(step(`node ${node}`), { [shell]: "", [node]: `spawnSync("bash", [${args}])` }), [shell], args);
 });
 
+test("removing an app from the consolidated web loop leaves its tests unrun", () => {
+  const vaultTests = [...repo.files].filter((path) => path.startsWith("apps/vault/test/") && path.endsWith(".test.ts")).sort();
+  assert.ok(vaultTests.length >= 10);
+  const removed = changed(".github/workflows/ci.yml", (text) => text.replace("apps=(site docs dashboard bot vault)", "apps=(site docs dashboard bot)"));
+  assert.deepEqual(newOrphans(removed).sort(), vaultTests);
+
+  const node = "apps/tool/test/thing.test.ts";
+  const manifest = JSON.stringify({ scripts: { test: "node --test 'test/*.test.ts'" } });
+  const loopRun = (header) => step(`|\n          ${header}\n          for app in "\${apps[@]}"; do\n            cd "apps/$app"\n            pnpm --if-present test\n          done`);
+  assert.deepEqual(testFilesNothingRuns(fixture({ [node]: "", "apps/tool/package.json": manifest, ".github/workflows/a.yml": loopRun("apps=(tool)") })), []);
+  assert.deepEqual(testFilesNothingRuns(fixture({ [node]: "", "apps/tool/package.json": manifest, ".github/workflows/a.yml": step('|\n          apps=(tool)\n          cd "apps/$app"\n          pnpm --if-present test') })), [node]);
+});
+
 test("a script's commands start in the folder it was called from", () => {
   const node = "apps/tool/test/thing.test.ts";
   const unrun = (run, script, dir = "apps/tool") =>

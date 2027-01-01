@@ -21,16 +21,21 @@ const readFromOutside = (app) => [...new Set(globSync(`apps/${app}/{*.{ts,mjs},{
     .filter(Boolean)))].sort();
 
 const web = workflows.ci.jobs.web;
-for (const app of web.strategy.matrix.app) {
+const webRun = web.steps.at(-1).run;
+const webApps = web.strategy?.matrix?.app
+  ?? webRun.match(/^\s*apps=\(([^)]+)\)/m)?.[1].trim().split(/\s+/).filter(Boolean)
+  ?? [];
+assert.ok(webApps.length > 0, "ci.yml web job must declare its apps");
+for (const app of webApps) {
   test(`apps/${app} receives its type checks and external inputs`, () => {
-    const run = web.steps.at(-1).run;
+    const run = webRun;
     assert.equal(plan([`apps/${app}/package.json`]).web, true);
     assert.equal(web.steps[0].with["sparse-checkout"], undefined);
     assert.match(run, /typecheck/);
     if (isFile(`apps/${app}/bloody.json`)) {
       assert.ok(isFile(`infra/${app}/deploy.sh`), `apps/${app} uses Bloody without infra/${app}/deploy.sh`);
       assert.match(run, /bloody\.json/);
-      assert.match(run, /"infra\/\$APP\/deploy\.sh" build/);
+      assert.match(run, /"infra\/\$(?:APP|app)\/deploy\.sh" build/);
     } else {
       assert.ok(isFile(`apps/${app}/package.json`), `apps/${app} is missing package.json`);
       assert.ok(

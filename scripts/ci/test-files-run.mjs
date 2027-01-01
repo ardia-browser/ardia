@@ -436,8 +436,14 @@ const reachedCommands = (repo) => {
     const yaml = read(path);
     const apps = yaml.match(/^[ ]+app:\n((?: +-[ ]+[\w-]+\n)+)/m)?.[1].trim().split(/\s*- /).filter(Boolean);
     return runBlocks(yaml).flatMap((block) => {
-      if (!apps || !block.includes('cd "apps/$APP"') || !yaml.includes('APP: ${{ matrix.app }}')) return commandsIn(block);
-      return apps.flatMap((app) => commandsIn(block.replaceAll("$APP", app)));
+      if (apps && block.includes('cd "apps/$APP"') && yaml.includes('APP: ${{ matrix.app }}')) {
+        return apps.flatMap((app) => commandsIn(block.replaceAll("$APP", app)));
+      }
+      const looped = block.match(/^\s*apps=\(([^)]+)\)\s*$/m)?.[1].trim().split(/\s+/).filter((app) => /^[\w-]+$/.test(app));
+      if (looped?.length && block.includes('for app in "${apps[@]}"; do') && block.includes('cd "apps/$app"')) {
+        return looped.flatMap((app) => commandsIn(block.replaceAll("$app", app)));
+      }
+      return commandsIn(block);
     });
   });
   const scripts = new Set();

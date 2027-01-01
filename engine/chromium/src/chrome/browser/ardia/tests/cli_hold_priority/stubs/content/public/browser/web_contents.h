@@ -18,11 +18,17 @@ struct UserDataHolder {
 class WebContents {
  public:
   Visibility visibility = Visibility::HIDDEN;
+  bool pip_document = false;
+  bool pip_video = false;
   bool destroyed = false;
   int capturers = 0;
   std::map<std::type_index, std::unique_ptr<UserDataHolder>> user_data;
   base::WeakPtrFactory<WebContents> weak_factory{this};
 
+  template <typename Frame>
+  static WebContents* FromRenderFrameHost(Frame* frame) { return frame->contents; }
+  bool HasPictureInPictureDocument() const { return pip_document; }
+  bool HasPictureInPictureVideo() const { return pip_video; }
   base::WeakPtr<WebContents> GetWeakPtr() { return weak_factory.GetWeakPtr(); }
   bool IsBeingDestroyed() const { return destroyed; }
   Visibility GetVisibility() const { return visibility; }

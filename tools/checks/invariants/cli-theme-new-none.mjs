@@ -88,26 +88,47 @@ export function checkExistingTheme(source) {
   };
   scanName(fn.body);
   if (problems.length) return problems;
-  const flat = (n, cs) => {
+  const flat = (n, cs, prune = true) => {
     const e = unwrap(n);
     if (!e) return "\0";
     if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return e.text;
     if (ts.isIdentifier(e)) return cs.get(e.text) ?? "\0";
-    if (ts.isTemplateExpression(e)) return e.head.text + e.templateSpans.map((s) => flat(s.expression, cs) + s.literal.text).join("");
-    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) return flat(e.left, cs) + flat(e.right, cs);
-    if (ts.isConditionalExpression(e)) return isNoneCmp(e.condition, nameId, null, false) ? flat(e.whenTrue, cs) : isNoneCmp(e.condition, nameId, null, true) ? flat(e.whenFalse, cs) : `${flat(e.whenTrue, cs)}\0${flat(e.whenFalse, cs)}`;
+    if (ts.isTemplateExpression(e)) return e.head.text + e.templateSpans.map((s) => flat(s.expression, cs, prune) + s.literal.text).join("");
+    if (ts.isBinaryExpression(e) && e.operatorToken.kind === ts.SyntaxKind.PlusToken) return flat(e.left, cs, prune) + flat(e.right, cs, prune);
+    if (ts.isConditionalExpression(e)) return prune && isNoneCmp(e.condition, nameId, null, false) ? flat(e.whenTrue, cs, prune) : prune && isNoneCmp(e.condition, nameId, null, true) ? flat(e.whenFalse, cs, prune) : `${flat(e.whenTrue, cs, prune)}\0${flat(e.whenFalse, cs, prune)}`;
     return "\0";
   };
   const modConsts = new Map();
-  for (const s of file.statements) if (ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.Const) !== 0) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) { const t = flat(d.initializer, modConsts); if (!t.includes("\0")) modConsts.set(d.name.text, t); }
-  const scanOutside = (n, inList) => {
+  for (const s of file.statements) if (ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.Const) !== 0) for (const d of s.declarationList.declarations) if (ts.isIdentifier(d.name) && d.initializer) { const t = flat(d.initializer, modConsts, false); if (!t.includes("\0")) modConsts.set(d.name.text, t); }
+  const drop = (b, m) => { if (!b) return; if (ts.isIdentifier(b)) m.delete(b.text); else for (const el of b.elements ?? []) drop(el.name, m); };
+  const scanOutside = (n, inList, cs) => {
+    if (ts.isBlock(n) || ts.isCaseClause(n) || ts.isDefaultClause(n)) {
+      const lcs = new Map(cs);
+      for (const s of n.statements) {
+        if (ts.isVariableStatement(s)) {
+          for (const d of s.declarationList.declarations) {
+            drop(d.name, lcs);
+            if (d.initializer) scanOutside(d.initializer, inList, lcs);
+            if ((s.declarationList.flags & ts.NodeFlags.Const) !== 0 && ts.isIdentifier(d.name) && d.initializer) { const t = flat(d.initializer, lcs, false); if (!t.includes("\0")) lcs.set(d.name.text, t); }
+          }
+          continue;
+        }
+        scanOutside(s, inList, lcs);
+      }
+      return;
+    }
+    if (ts.isFunctionLike(n) && n.body) {
+      const fcs = new Map(cs);
+      for (const p of n.parameters) { drop(p.name, fcs); if (p.initializer) scanOutside(p.initializer, inList, fcs); }
+      return scanOutside(n.body, inList, fcs);
+    }
     if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n) || (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken)) {
-      const t = flat(n, modConsts);
+      const t = flat(n, cs, false);
       if (NEW_HINT.test(t) && !(inList && LIST_HINT.test(t))) return void problems.push(inList ? "themeList has dynamic ardia theme new hint" : "helper contains ardia theme new hint");
     }
-    ts.forEachChild(n, (c) => scanOutside(c, inList));
+    ts.forEachChild(n, (c) => scanOutside(c, inList, cs));
   };
-  for (const s of file.statements) if (s !== fn && !(ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.initializer && unwrap(d.initializer) === fn))) scanOutside(s, ts.isFunctionDeclaration(s) && s.name?.text === "themeList");
+  for (const s of file.statements) if (s !== fn && !(ts.isVariableStatement(s) && s.declarationList.declarations.some((d) => d.initializer && unwrap(d.initializer) === fn))) scanOutside(s, ts.isFunctionDeclaration(s) && s.name?.text === "themeList", modConsts);
   const hasCall = (n) => { let f = false; const v = (c) => { if (f) return; if (ts.isCallExpression(c) || ts.isNewExpression(c)) return void (f = true); ts.forEachChild(c, v); }; v(n); return f; };
   const exprHint = (n, hs, cs) => {
     if (!n) return false;
@@ -176,6 +197,7 @@ test("the theme-named-none invariant catches all reviewed bypasses and accepts v
   for (const [label, src] of [
     ["arrow helper with hint", wrapOld('if (!where.found) throw Error(missingMessage(name));', 'const missingMessage = (name: string) => "ardia theme new " + name;')],
     ["module split const hint", wrapOld('if (!where.found) throw Error(missingMessage(name));', 'const A = "ardia theme "; const B = "new "; const missingMessage = (n: string) => A + B + n;')],
+    ["helper local split const hint", wrapOld('throw Error(missingMessage(name));', 'function missingMessage(n: string) { const a = "ardia theme "; const b = "new "; return a + b + n; }')],
     ["shadowed name const", wrapOld('{ const name = "other"; if (name !== "none") throw Error("ardia theme new other"); }')],
     ["reassigned name", wrapOld('name = "other"; if (!where.found) throw Error("missing");')],
     ["unguarded const hint", wrapOld('const hint = " (ardia theme new " + name + " makes one)"; if (!where.found) throw Error("missing " + name + hint);')],

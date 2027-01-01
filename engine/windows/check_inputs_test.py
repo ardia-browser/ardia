@@ -3,6 +3,7 @@
 
 Usage: python3 engine/windows/check_inputs_test.py
 """
+import concurrent.futures
 import gc
 import json
 import os
@@ -24,16 +25,24 @@ import scratch_git  # noqa: E402, F401
 ACCEPTED = ('accepted-patches.txt', 'accepted-layer-sources.txt')
 
 
+def _populate_template(root):
+    shutil.copytree(os.path.join(REPO, 'engine'), os.path.join(root, 'engine'), symlinks=True)
+    for game in ('offline-game', 'offline-game-pipeline'):
+        shutil.copytree(os.path.join(REPO, 'crates', 'app', 'assets', game),
+                        os.path.join(root, 'crates', 'app', 'assets', game))
+
+
 class AcceptTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
+        shared = os.environ.get('CHECK_INPUTS_TEMPLATE')
+        if shared:
+            cls._template_root = shared
+            return
         cls._template_scratch = tempfile.mkdtemp(prefix='check-inputs-template-')
         cls.addClassCleanup(shutil.rmtree, cls._template_scratch, True)
         cls._template_root = os.path.join(cls._template_scratch, 'repo')
-        shutil.copytree(os.path.join(REPO, 'engine'), os.path.join(cls._template_root, 'engine'), symlinks=True)
-        for game in ('offline-game', 'offline-game-pipeline'):
-            shutil.copytree(os.path.join(REPO, 'crates', 'app', 'assets', game),
-                            os.path.join(cls._template_root, 'crates', 'app', 'assets', game))
+        _populate_template(cls._template_root)
 
     def _copy_writable(self, rel):
         src = os.path.join(self._template_root, rel)
@@ -1052,5 +1061,53 @@ class GnDefinesTest(unittest.TestCase):
             self.assertIn('missing or unreadable build stamp', pack_after_step2.stderr)
 
 
+def _iter_test_names(suite):
+    for item in suite:
+        if isinstance(item, unittest.TestSuite):
+            yield from _iter_test_names(item)
+        else:
+            name = item.id()
+            yield name[len('__main__.'):] if name.startswith('__main__.') else name
+
+
+def _run_parallel():
+    names = list(_iter_test_names(unittest.defaultTestLoader.loadTestsFromModule(sys.modules[__name__])))
+    workers = min(4, os.cpu_count() or 1, len(names))
+    if workers <= 1:
+        unittest.main()
+        return
+    ordered = sorted(names, key=lambda name: (0 if name.startswith('AcceptTest.') else 1, name))
+    chunks = [ordered[i::workers] for i in range(workers)]
+    started = time.monotonic()
+    tpl = tempfile.mkdtemp(prefix='check-inputs-template-')
+    template_root = os.path.join(tpl, 'repo')
+    try:
+        _populate_template(template_root)
+        env = {**os.environ, 'CHECK_INPUTS_TEMPLATE': template_root}
+        script = os.path.abspath(__file__)
+
+        def run_chunk(chunk):
+            return subprocess.run([sys.executable, script, *chunk], capture_output=True, text=True, env=env)
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            results = list(pool.map(run_chunk, chunks))
+    finally:
+        shutil.rmtree(tpl, ignore_errors=True)
+    failed = False
+    for result in results:
+        if result.returncode != 0:
+            failed = True
+            if result.stdout:
+                sys.stdout.write(result.stdout)
+            if result.stderr:
+                sys.stderr.write(result.stderr)
+    if failed:
+        sys.exit(1)
+    sys.stderr.write(f'Ran {len(names)} tests in {time.monotonic() - started:.3f}s\n\nOK\n')
+
+
 if __name__ == '__main__':
-    unittest.main()
+    if len(sys.argv) == 1:
+        _run_parallel()
+    else:
+        unittest.main()

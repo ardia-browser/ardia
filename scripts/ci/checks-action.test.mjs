@@ -120,13 +120,20 @@ test("a dropped, serial or reordered check is reported", () => {
 });
 
 test("security checks and what changes shared files finish before the lanes start", () => {
-  const order = ["Install dependencies", "Security boundaries", "CI contracts", "Install Rust before the repository checks build with it in parallel", "Update verifiers", "Repository checks"].map(at);
+  const order = ["Start Rust toolchain install", "Install dependencies", "Security boundaries", "CI contracts", "Install Rust before the repository checks build with it in parallel", "Update verifiers", "Repository checks"].map(at);
   assert.ok(order.every((index) => index >= 0));
   assert.deepEqual(order, order.toSorted((a, b) => a - b));
-  const [, boundaries, contracts, rust, verifiers] = order.map((index) => steps[index]);
+  const [startRust, , boundaries, contracts, rust, verifiers] = order.map((index) => steps[index]);
+  assert.equal(startRust.if, "inputs.rust != 'true'");
+  assert.match(startRust.run, /scripts\/ci\/rustup\.sh toolchain install --profile minimal && scripts\/ci\/rustup\.sh target add x86_64-unknown-linux-musl/);
+  assert.match(startRust.run, /mv "\$2\.part" "\$2"/);
   assert.equal(boundaries.run, BOUNDARIES, "a lane could swap a file in the checkout while the boundary check reads it");
   assert.equal(contracts.run, CONTRACTS, "shepherd.test.cjs rewrites .github/land/flaky.json while it runs");
-  assert.deepEqual(rust.run.split("\n"), ["scripts/ci/rustup.sh toolchain install --profile minimal", "scripts/ci/rustup.sh target add x86_64-unknown-linux-musl"]);
+  assert.equal(rust.env.RUST_BG, "${{ inputs.rust != 'true' }}");
+  assert.match(rust.run, /checks-rustup\.status/);
+  assert.match(rust.run, /The Rust toolchain install did not finish in 15 minutes/);
+  assert.match(rust.run, /The Rust toolchain install failed with exit code \$rc/);
+  assert.match(rust.run, /else\n  scripts\/ci\/rustup\.sh toolchain install --profile minimal\n  scripts\/ci\/rustup\.sh target add x86_64-unknown-linux-musl\nfi$/);
   assert.equal(verifiers.run, UPDATE_VERIFIERS, "a lane could swap the verifier's sources while it is built and tested");
   assert.equal(verifiers.env, undefined);
   for (const step of [boundaries, contracts, rust, verifiers]) assert.equal(step.if, undefined, step.name);

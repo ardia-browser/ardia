@@ -142,8 +142,7 @@ impl RenderOnce for Select {
                     move |area, window, cx| {
                         let previous = bounds.bounds.replace(area);
                         if previous.bottom() != area.bottom() && bounds.active.get().is_some() {
-                            let moved = bounds.clone();
-                            window.defer(cx, move |window, cx| moved.close(window, cx));
+                            window.defer(cx, move |window, cx| bounds.close(window, cx));
                         }
                     },
                     |_, _, _, _| {},

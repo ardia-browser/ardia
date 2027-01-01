@@ -22,6 +22,8 @@ export const NEEDS_HIDDEN_TAB =
   "`set viewport` works on a tab this session opened that has never been shown: Ardia takes it off-screen first, so " +
   "an emulated page is never on screen";
 export const OPEN_ONE = "Open one with `ardia browse open <url>` (without --show) and set its viewport there";
+const COLOR_SCHEMES = ["dark", "light", "no-preference"];
+const MEDIA_WORDS = [...COLOR_SCHEMES, "reduced-motion"];
 export const SET_USAGE = "set viewport|device|geo|offline|headers|credentials|media ...";
 
 type Device = [number, number, number, boolean, string | null];
@@ -144,6 +146,12 @@ async function setCredentials(ctx: Ctx, argv: string[]): Promise<Result> {
   return new Result({ username });
 }
 
+function switchedOn(args: string[]): boolean {
+  const raw = (args[1] ?? "on").toLowerCase();
+  if (args.length > 2 || !["on", "off", "true", "false", "1", "0"].includes(raw)) throw new Usage(`set ${args[0]} on|off`);
+  return raw === "on" || raw === "true" || raw === "1";
+}
+
 export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
   if (argv[0] === "credentials" || argv[0] === "auth") return setCredentials(ctx, argv);
   const [, args] = parse(argv);
@@ -153,6 +161,9 @@ export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
   const size = setting === "viewport" && !reset ? viewport(args) : null;
   const location = setting === "geo" ? coordinates(args) : null;
   const headers = setting === "headers" ? headerValues(args) : null;
+  const offline = setting === "offline" ? switchedOn(args) : null;
+  const unknown = setting === "media" ? args.slice(1).find((word) => !MEDIA_WORDS.includes(word)) : undefined;
+  if (unknown !== undefined) throw new Usage(`set media takes ${MEDIA_WORDS.join(", ")}, not ${unknown}`);
   const page = await ctx.state.page();
   refuseOnBorrowed(ctx, page, `change the ${setting} of`);
   try {
@@ -198,8 +209,7 @@ export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
       ctx.state.leases.add("emulation");
       return new Result({ latitude, longitude });
     }
-    if (setting === "offline") {
-      const offline = ["on", "true", "1"].includes((args[1] ?? "on").toLowerCase());
+    if (offline !== null) {
       await page.enableNetwork();
       await overridden(page, "Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
       ctx.state.leases.add("emulation");
@@ -214,7 +224,7 @@ export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
     }
     if (setting === "media") {
       const userFeatures: Record<string, string>[] = [];
-      const scheme = args.slice(1).find((value) => ["dark", "light", "no-preference"].includes(value));
+      const scheme = args.slice(1).find((value) => COLOR_SCHEMES.includes(value));
       if (scheme) userFeatures.push({ name: "prefers-color-scheme", value: scheme });
       if (args.slice(1).includes("reduced-motion")) userFeatures.push({ name: "prefers-reduced-motion", value: "reduce" });
       const effective = page.overrides.has("Animation.setPlaybackRate")
@@ -226,10 +236,7 @@ export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
       return new Result({ features: effective });
     }
     if (setting === "lean") {
-      if (args.length > 2) throw new Usage("set lean on|off");
-      const raw = (args[1] ?? "on").toLowerCase();
-      if (!["on", "off", "true", "false", "1", "0"].includes(raw)) throw new Usage("set lean on|off");
-      const enabled = raw === "on" || raw === "true" || raw === "1";
+      const enabled = switchedOn(args);
       const { mode, active } = await setLeanMode(ctx.state, page, enabled, true);
       if (enabled && mode === "unsupported") throw new BrowseError(`Lean mode isn't on: ${LEAN_UNSUPPORTED}; update Ardia for its engine filter`, null, "lean_unsupported");
       const text = enabled ? "✓ Lean mode on (images, fonts and media blocked)" : active ? "✓ This session's lean lease released (another session still keeps lean mode on)" : "✓ Lean mode off";

@@ -1947,6 +1947,44 @@ class FetchTreeFallbackTest(ArtifactStoreTestBase):
                 artifact_store.download({"name": label, "size_in_bytes": len(payload)}, self.tmp / f"dl-{idx}")
             self.assertEqual(seen_sizes, [expected])
 
+    def test_fetch_part_with_pool_download_uses_six_streams_on_shared_pool(self):
+        raw_bytes = b"streamed-payload-" * 8192
+        payload = make_zip_bytes({"piece": raw_bytes})
+        url, _ = self.signed_url(["http://example.invalid/blob"])
+        seen = []
+        real_buffered = io.BufferedReader
+
+        def spy_buffered(raw, buffer_size=io.DEFAULT_BUFFER_SIZE):
+            seen.append((raw, buffer_size))
+            return real_buffered(raw, buffer_size=buffer_size)
+
+        def fake_range(_url, _fd, start, end, sleep=None, uniform=None):
+            return payload[start:end + 1]
+
+        dest = self.tmp / "shared-pool-dl"
+        with artifact_store.worker_pool(6) as shared_pool, \
+                mock.patch.object(artifact_store, "SignedUrl", return_value=url), \
+                mock.patch.object(artifact_store, "blob_size", return_value=len(payload)), \
+                mock.patch.object(artifact_store, "fetch_range", side_effect=fake_range), \
+                mock.patch.object(io, "BufferedReader", side_effect=spy_buffered):
+            artifact_store.fetch_part_with_pool(
+                lambda key, out, branch: artifact_store.download({"name": key, "size_in_bytes": len(payload)}, out),
+                "part",
+                dest,
+                "main",
+                shared_pool,
+                artifact_store.STREAMS_PER_FILE_STREAMING,
+            )
+            self.assertEqual(len(seen), 1)
+            raw, buffer_size = seen[0]
+            self.assertIsInstance(raw, artifact_store.RangeReader)
+            self.assertIs(raw.pool, shared_pool)
+            self.assertEqual(raw.streams, 6)
+            expected_buf = max(8192, min(len(payload), artifact_store.RangeReader.block_size, 4 << 20))
+            self.assertEqual(buffer_size, expected_buf)
+        self.assertIsNone(getattr(artifact_store._stream_ctx, "streams_per_file", None))
+        self.assertEqual((dest / "piece").read_bytes(), raw_bytes)
+
 
 class KeepAliveAndInlineDigestsTest(ArtifactStoreTestBase):
     def test_range_reader_block_size_and_concurrent_stream_cap(self):

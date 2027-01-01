@@ -26,7 +26,7 @@ const codeOnly = (code) => {
       } else if (code.startsWith(string.escape, at)) {
         at += string.escape.length;
         if (code[at++] !== "(") continue;
-        clean += "(";
+        clean += "\\(";
         string.depth++;
       } else if (code[at++] === "\n") clean += "\n";
       continue;
@@ -53,7 +53,7 @@ const made = /(?:\b((?:self\.)?\w+)(?:\s*:\s*[\w.?!]+)?\s*=\s*(?:try\s+)?)?(\bwi
 
 const inlineLoad = (code, start, end) =>
   /^[?!]?\s*\.(?:load\w*|startDownload)\(/.test(code.slice(endOf(code, end, "(", ")")))
-  || [...code.slice(0, start).matchAll(/\bload\w*\(/g)].some(({ index, 0: call }) => end <= endOf(code, index + call.length, "(", ")"));
+  || [...code.slice(0, start).matchAll(/\bload\w*\(|\\\(/g)].findLast(({ index, 0: call }) => end <= endOf(code, index + call.length, "(", ")"))?.[0].startsWith("load");
 
 const pageArgument = (arg) => {
   let value = arg.trim().replace(/^\w+\s*:\s*/, "");
@@ -97,7 +97,7 @@ const loopHeader = (code, at) => {
   };
 };
 
-const uses = (body, page, start = 0, callback) => {
+const uses = (body, page, start = 0, callback, remade = Infinity) => {
   const fields = new Map(), scopes = [new Map()];
   const scopeOf = (name) => name.startsWith("self.") ? fields : scopes.findLast((scope) => scope.has(name)) ?? fields;
   const key = (name) => name.replace(/^self\./, "");
@@ -110,6 +110,10 @@ const uses = (body, page, start = 0, callback) => {
     if (!active && index >= start) {
       scopeOf(page).set(key(page), true);
       active = true;
+    }
+    if (index >= remade) {
+      fields.set(key(page), false);
+      remade = Infinity;
     }
     if (index < patternEnd) continue;
     const end = index + token.length, rest = body.slice(end);
@@ -134,7 +138,7 @@ const uses = (body, page, start = 0, callback) => {
     } else if (token === "{") {
       if (!conditional) scopes.push(new Map());
       const forwarded = callback?.test(body.slice(0, index));
-      for (const name of closureParameters(rest)) scopes.at(-1).set(name, forwarded && name === page);
+      for (const name of closureParameters(rest)) scopes.at(-1).set(name, forwarded && name === key(page));
       for (const [name, tracked] of loops.get(index) ?? []) scopes.at(-1).set(name, tracked);
       conditional = false;
     } else if (token === "}") scopes.pop();
@@ -142,7 +146,8 @@ const uses = (body, page, start = 0, callback) => {
       if (declaration) scopes.at(-1).set(word, false);
     } else if (word === "await") waited = true;
     else if ((word === "window" || word === "self.window") && !waited) {
-      if (isPage(/^\.show\(\s*([\w.]+)\s*\)/.exec(rest)?.[1])) shown = true;
+      const open = /^\.show\(/.exec(rest)?.[0].length;
+      if (open && isPage(pageArgument(topLevelArgs(rest.slice(open - 1, endOf(rest, open, "(", ")")))[0] ?? ""))) shown = true;
     } else if (token.endsWith("(")) {
       const args = topLevelArgs(body.slice(end - 1, endOf(body, end, "(", ")")));
       if (args.some((arg) => isPage(pageArgument(arg)))) loaded = true;
@@ -193,7 +198,7 @@ const checkType = (type) => {
     const callback = name && new RegExp(`\\b${name}\\s*(?:\\([^{}]*\\)\\s*)?$`);
     const hosted = (code) => {
       const calls = name ? [...code.matchAll(new RegExp(`\\b${name}(?=\\s*[({])`, "g"))].map(({ 0: text, index }) => index + text.length) : [];
-      const loads = (calls.length ? calls : [0]).map((at) => uses(code, `self.${page.replace(/^self\./, "")}`, at)).filter((use) => use.loaded);
+      const loads = (calls.length ? calls : [0]).map((at, i) => uses(code, `self.${page.replace(/^self\./, "")}`, at, undefined, calls[i + 1])).filter((use) => use.loaded);
       return !local.waited && loads.length > 0 && loads.every((use) => use.shown);
     };
     const helper = !stored && !test && methods.some((method) => {
@@ -281,6 +286,11 @@ for (const [name, source, expected = 1] of [
   ["raw interpolation", untagged('log(#"\\#(load(html, into: WKWebView()))"#)')],
   ["nested interpolation", untagged('let view = WKWebView(); log("outer \\(view.load(request("inner \\(id)")))")')],
   ["multiline interpolation", untagged('log("""\n  \\(WKWebView().load(request))\n  """)')],
+  ["page made in a string passed to a load call", untagged('loadSettings("\\(WKWebView())")'), 0],
+  ["page in a string passed to a load call", untagged('let view = WKWebView(); loadSettings("\\(view)")'), 0],
+  ["page made in a nested string passed to a load call", untagged('loadSettings("\\(name("\\(WKWebView())"))")'), 0],
+  ["page loaded inside a string passed to a load call", untagged('loadSettings("\\(load(html, into: WKWebView()))")')],
+  ["page made after a string in a load call", untagged('load("\\(name)", into: WKWebView())')],
   ["await in interpolation", untagged('let view = WKWebView(); log("\\(await status())"); try window.show(view); view.load(request)')],
   ["fixture used by a later test", stored(layout, download)],
   ["fixture in an unindented suite", stored(layout, download).replace(/^ +/gm, "")],
@@ -329,6 +339,15 @@ for (const [name, source, expected = 1] of [
   ["setup fixture whose setup awaits", preparing("; await ready()", "await prepare(); try window.show(view); view.load(request)")],
   ["setup fixture beside a local page", preparing("", "let view = other; prepare(); view.load(request)"), 0],
   ["tab shown before a helper makes it again for a callback", "struct A { func browse(_ steps: (WebTab) -> Void) { tab.makeLive(); steps(tab) }\n@Test func check() throws { try window.show(tab); browse { tab in tab.load(page) } } }"],
+  ["first page loaded after a later setup's page is shown", preparing("", "prepare(); let old = view; prepare(); try window.show(view); old.load(request)")],
+  ["first page shown after a later setup", preparing("", "prepare(); let old = view; prepare(); try window.show(old); old.load(request)"), 0],
+  ["both setups' pages shown", preparing("", "prepare(); let old = view; try window.show(old); prepare(); try window.show(view); old.load(request); view.load(request)"), 0],
+  ...["self.tab", "tab"].flatMap((tab) => [["browse", 1], ["run", 0]].map(([call, expected]) =>
+    [`${tab} made live for a callback of ${call}`, `struct A { func browse(_ steps: (WebTab) -> Void) { ${tab}.makeLive(); steps(tab) }\n@Test func check() { ${call} { tab in tab.load(page) } } }`, expected])),
+  ...["(page)", "page!", "#require(page)", "try #require(page)", 'try #require(page, "missing page")'].map((shown) =>
+    [`hosting ${shown}`, untagged(`let view: WKWebView? = WKWebView(); let page = view; try window.show(${shown}); page?.load(request)`), 0]),
+  ["hosting another unwrapped page", untagged("let view: WKWebView? = WKWebView(); try window.show(try #require(other)); view?.load(request)")],
+  ["hosting an unwrapped page after an await", untagged("let view: WKWebView? = WKWebView(); await ready(); try window.show(try #require(view)); view?.load(request)")],
   ["initializer fixture that loads nothing", fixture("init() { self.view = WKWebView() }", layout).replace(/ {2}func browse.*\n/, ""), 0],
   ["initializer local beside a stored view", fixture("init() { let view = WKWebView(); view.layoutIfNeeded() }"), 0],
   ["initializer default argument beside a stored view", fixture("init(view: WKWebView = WKWebView()) { view.layoutIfNeeded() }"), 0],

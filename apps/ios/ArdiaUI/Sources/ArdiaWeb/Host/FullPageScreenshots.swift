@@ -43,7 +43,7 @@ final class FullPageScreenshots: NSObject, UIScreenshotServiceDelegate {
       window.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame),
       window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)?.isDescendant(of: webView) == true
     else { return nil }
-    return FrontPage(webView: webView, tab: tab.id, loads: tab.loads, url: tab.pageURL, width: webView.scrollView.contentSize.width)
+    return FrontPage(webView: webView, tab: tab.id, loads: tab.loads, url: tab.pageURL, size: webView.scrollView.contentSize)
   }
 }
 
@@ -52,6 +52,6 @@ private struct FrontPage: Equatable {
   let tab: String
   let loads: [Int]
   let url: URL?
-  let width: CGFloat
+  let size: CGSize
 }
 #endif

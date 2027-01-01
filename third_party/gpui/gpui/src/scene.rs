@@ -16,13 +16,15 @@ use std::{
 
 #[path = "fast/layer_primitives.rs"]
 mod fast_layer_primitives;
+pub(crate) mod glass_holes;
 mod group;
 mod paint_effects;
 mod underlay;
 mod visual_effect;
 
 pub use group::{
-    CompositedGroup, LiftedGlassBacking, NativeGlassSurface, PaintGroup, SceneBatch, ScrollBlur,
+    CompositedGroup, GlassClip, GlassHole, LayerSlide, LiftedGlassBacking, NativeGlassSurface,
+    PaintGroup, SceneBatch, ScrollBlur,
 };
 pub use paint_effects::{FadeEdge, FadeMask};
 pub(crate) use paint_effects::{FadeRamp, PaintTransform};
@@ -115,7 +117,10 @@ pub struct SceneSnapshot {
     group_frosts: Vec<(usize, Vec<Primitive>)>,
 }
 
-fn recorded_at(recorded: &[(usize, Vec<Primitive>)], index: usize) -> Option<Vec<Primitive>> {
+pub(crate) fn recorded_at(
+    recorded: &[(usize, Vec<Primitive>)],
+    index: usize,
+) -> Option<Vec<Primitive>> {
     recorded
         .binary_search_by_key(&index, |(at, _)| *at)
         .ok()
@@ -209,7 +214,7 @@ pub struct Scene {
     pub client_corner_radii: Corners<ScaledPixels>,
     pub(crate) paint_operations: Vec<PaintOperation>,
     pub(crate) primitive_bounds: BoundsTree<ScaledPixels>,
-    layer_stack: Vec<usize>,
+    pub(crate) layer_stack: Vec<usize>,
     pending_layers: VecDeque<Layer>,
     pub shadows: Vec<Shadow>,
     pub quads: Vec<Quad>,
@@ -224,20 +229,21 @@ pub struct Scene {
     pub visual_effect_regions: Vec<VisualEffectRegion>,
     pub groups: Vec<PaintGroup>,
     open_groups: Vec<group::OpenGroup>,
-    adopted_native_views: Vec<PaintNativeView>,
+    pub(crate) adopted_native_views: Vec<PaintNativeView>,
     pub native_holes: Vec<(DrawOrder, Bounds<ScaledPixels>)>,
+    pub(crate) pending_native_holes: Vec<(usize, Bounds<ScaledPixels>)>,
     pub lifted_glass_backings: Vec<LiftedGlassBacking>,
-    lifted_glass: Vec<u64>,
+    pub(crate) lifted_glass: Vec<u64>,
     attached_in_order: Vec<PaintNativeView>,
     pub(crate) animations: Vec<SpriteAnimation>,
     pub(crate) source_animations: Option<Vec<SpriteAnimation>>,
     pub(crate) last_animation_elapsed: Option<Duration>,
     paint_transform: Option<PaintTransform>,
     fade_ramps: SmallVec<[FadeRamp; 2]>,
-    fallbacks: Vec<(usize, Vec<Primitive>)>,
-    group_frosts: Vec<(usize, Vec<Primitive>)>,
-    liquid_glass_paints: usize,
-    glass_surface_paints: usize,
+    pub(crate) fallbacks: Vec<(usize, Vec<Primitive>)>,
+    pub(crate) group_frosts: Vec<(usize, Vec<Primitive>)>,
+    pub(crate) liquid_glass_paints: usize,
+    pub(crate) glass_surface_paints: usize,
     capture: Option<Vec<Primitive>>,
     pub(crate) fast_purpose: crate::fast::scene::ScenePurpose,
     pub(crate) sort_scratch: crate::fast::scene::SortScratch,
@@ -379,6 +385,7 @@ impl Scene {
         self.open_groups.clear();
         self.adopted_native_views.clear();
         self.native_holes.clear();
+        self.pending_native_holes.clear();
         self.lifted_glass_backings.clear();
         self.lifted_glass.clear();
         self.attached_in_order.clear();
@@ -889,13 +896,27 @@ impl Scene {
                     let region = *region;
                     let fallback = self.fallback_at(index);
                     self.insert_layer_part(std::mem::take(&mut part));
+                    let before = self.liquid_glass_regions.len();
                     self.place_liquid_glass(region, fallback);
+                    if self.liquid_glass_regions.len() > before
+                        && let Some(placed) = self.liquid_glass_regions.last()
+                    {
+                        let order = placed.order;
+                        self.flush_pending_native_holes(index, order);
+                    }
                 }
                 PaintOperation::VisualEffect(region) => {
                     let region = region.clone();
                     let fallback = self.fallback_at(index);
                     self.insert_layer_part(std::mem::take(&mut part));
+                    let before = self.visual_effect_regions.len();
                     self.place_visual_effect(region, fallback);
+                    if self.visual_effect_regions.len() > before
+                        && let Some(placed) = self.visual_effect_regions.last()
+                    {
+                        let order = placed.order;
+                        self.flush_pending_native_holes(index, order);
+                    }
                 }
                 PaintOperation::StartLayer(_)
                 | PaintOperation::EndLayer
@@ -905,6 +926,21 @@ impl Scene {
             }
         }
         self.insert_layer_part(part);
+    }
+
+    fn flush_pending_native_holes(&mut self, op_index: usize, order: DrawOrder) {
+        if self.pending_native_holes.is_empty() {
+            return;
+        }
+        let mut idx = 0;
+        while idx < self.pending_native_holes.len() {
+            if self.pending_native_holes[idx].0 == op_index {
+                let (_, hole) = self.pending_native_holes.swap_remove(idx);
+                self.native_holes.push((order, hole));
+            } else {
+                idx += 1;
+            }
+        }
     }
 
     fn insert_layer_part(&mut self, primitives: Vec<(usize, Primitive)>) {
@@ -1031,7 +1067,8 @@ impl Scene {
         if !self.open_groups.is_empty() {
             let visible = region.visible_bounds();
             let frost = group_frost.as_ref().or(fallback.as_ref());
-            let beneath = if self.backs_glass_in_open_group(&region) {
+            let slides = self.open_groups.iter().any(|open| open.slides());
+            let beneath = if slides || self.backs_glass_in_open_group(&region) {
                 None
             } else {
                 self.frost_over_group_paint(&underlay::GlassShape::of(&region), frost)
@@ -1192,6 +1229,19 @@ impl Scene {
             .chain(self.attached_in_order.iter())
     }
 
+    pub(crate) fn paints_native_view_only_in(&self, id: NativeViewId, background: Hsla) -> bool {
+        let mut painted = self
+            .paint_operations
+            .iter()
+            .filter_map(|operation| match operation {
+                PaintOperation::Primitive(Primitive::NativeView(native_view)) => Some(native_view),
+                _ => None,
+            })
+            .filter(|native_view| native_view.id == id)
+            .peekable();
+        painted.peek().is_some() && painted.all(|native_view| native_view.background == background)
+    }
+
     /// Returns whether the primitive was kept, rather than clipped away.
     fn try_insert_primitive(&mut self, primitive: Primitive) -> bool {
         let clipped_bounds = primitive.clipped_bounds();
@@ -1229,6 +1279,17 @@ impl Scene {
         self.liquid_glass_regions.is_empty()
             && self.visual_effect_regions.is_empty()
             && self.groups.is_empty()
+            && self.native_holes.is_empty()
+            && self.lifted_glass_backings.is_empty()
+            && self.adopted_native_views.is_empty()
+            && self.attached_in_order.is_empty()
+            && self.open_groups.is_empty()
+    }
+
+    pub(crate) fn composites_only_slides(&self) -> bool {
+        self.groups.iter().all(|group| group.slide.is_some())
+            && self.liquid_glass_regions.is_empty()
+            && self.visual_effect_regions.is_empty()
             && self.native_holes.is_empty()
             && self.lifted_glass_backings.is_empty()
             && self.adopted_native_views.is_empty()
@@ -1545,7 +1606,7 @@ impl Scene {
                     self.insert_visual_effect_or(region, fallback);
                 }
                 PaintOperation::FastRoundedClip(fast_clip) => {
-                    crate::fast::rounded_clip::record(self, *fast_clip)
+                    crate::fast::rounded_clip::record(self, fast_clip.transformed(&transform))
                 }
             }
         }
@@ -1564,6 +1625,7 @@ impl Scene {
         sort_small_by_order(&mut self.adopted_native_views, |native_view| {
             native_view.order
         });
+        self.choose_sliding_layers();
         self.lift_paint_over_glass();
         self.order_attached_native_views();
 
@@ -3407,6 +3469,48 @@ mod tests {
             scene.liquid_glass_regions[0].content_mask.size.width.0,
             300.
         );
+    }
+
+    #[test]
+    fn a_replayed_snapshot_moves_its_rounded_clips_with_its_paint() {
+        use crate::fast::rounded_clip::{ClipOperation, Shape, record};
+        let bounds = |left: f32| Bounds {
+            origin: point(ScaledPixels(left), ScaledPixels(10.)),
+            size: size(ScaledPixels(40.), ScaledPixels(20.)),
+        };
+        let radius = size(ScaledPixels(6.), ScaledPixels(6.));
+        let shape = Shape {
+            bounds: bounds(10.),
+            radii: Corners {
+                top_left: radius,
+                top_right: radius,
+                bottom_right: radius,
+                bottom_left: radius,
+            },
+            force_with_effects: false,
+        };
+        let mut source = Scene::default();
+        record(&mut source, ClipOperation::Begin(shape));
+        record(&mut source, ClipOperation::End);
+        let mut scene = Scene::default();
+        let everywhere = Bounds {
+            origin: point(ScaledPixels(-500.), ScaledPixels(-500.)),
+            size: size(ScaledPixels(1000.), ScaledPixels(1000.)),
+        };
+        scene.replay_snapshot_translated(
+            &source.into_snapshot(),
+            point(ScaledPixels(-25.5), ScaledPixels(0.)),
+            everywhere,
+        );
+        let clips = scene.paint_operations.iter().filter_map(|step| match step {
+            PaintOperation::FastRoundedClip(ClipOperation::Begin(shape)) => Some(*shape),
+            _ => None,
+        });
+        let moved = Shape {
+            bounds: bounds(-15.5),
+            ..shape
+        };
+        assert_eq!(clips.collect::<Vec<_>>(), [moved]);
     }
 
     #[test]

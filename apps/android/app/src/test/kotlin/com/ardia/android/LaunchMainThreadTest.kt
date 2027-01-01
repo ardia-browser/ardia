@@ -2,24 +2,36 @@ package com.ardia.android
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.os.Looper
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewOutcomeReceiver
+import androidx.webkit.WebViewStartUpConfig
+import androidx.webkit.WebViewStartUpResult
+import androidx.webkit.WebViewStartupException
 import com.ardia.android.browse.AirTrafficStore
 import com.ardia.android.browse.Browser
+import com.ardia.android.browse.LibrarySection
 import com.ardia.android.browse.SitePermissions
 import com.ardia.android.filtering.AndroidBlocking
 import com.ardia.android.telemetry.PreferencesTelemetryStore
 import com.ardia.android.testing.MainThreadWatch
 import com.ardia.android.testing.WatchedContext
 import com.ardia.browser.SitePermission
+import com.ardia.mobile.SettingKey
 import com.ardia.phone.SitePermissionStore
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -27,12 +39,64 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class LaunchMainThreadTest {
+    @Implements(WebViewCompat::class)
+    class WarmUpRequests {
+        companion object {
+            var attempts = 0
+            var rejectFirst = false
+            lateinit var receiver: WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException>
+
+            fun reset(reject: Boolean) {
+                attempts = 0
+                rejectFirst = reject
+            }
+
+            @JvmStatic
+            @Implementation
+            fun startUpWebView(
+                context: Context,
+                config: WebViewStartUpConfig,
+                callback: WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException>,
+            ) {
+                attempts++
+                if (rejectFirst && attempts == 1) error("First request rejected")
+                receiver = callback
+            }
+        }
+    }
+
+    @Test
+    @Config(shadows = [WarmUpRequests::class])
+    fun startupDoesNotRepeatAnAcceptedWebViewWarmUp() {
+        WarmUpRequests.reset(reject = false)
+        app.onCreate()
+        assertEquals(1, WarmUpRequests.attempts)
+        val engine = launched().engine
+        assertEquals(1, WarmUpRequests.attempts)
+        WarmUpRequests.receiver.onError(WebViewStartupException("Provider failed"))
+        engine.warmUp()
+        engine.warmUp()
+        assertEquals(2, WarmUpRequests.attempts)
+    }
+
+    @Test
+    @Config(shadows = [WarmUpRequests::class])
+    fun engineRetriesARejectedEarlyWebViewWarmUp() {
+        WarmUpRequests.reset(reject = true)
+        app.onCreate()
+        assertEquals(1, WarmUpRequests.attempts)
+        launched()
+        assertEquals(2, WarmUpRequests.attempts)
+    }
+
     private val host = RuntimeEnvironment.getApplication()
     private val context = WatchedContext(host.baseContext, Thread.currentThread())
     private val app = ArdiaRustApp().also {
@@ -116,6 +180,49 @@ class LaunchMainThreadTest {
         assertEquals(null, browser.blocking.lists.state.value.lastUpdated)
         assertTrue(browser.airTraffic.rules.value.isEmpty())
         assertTrue(browser.blocking.lists.state.value.lists.isNotEmpty())
+    }
+
+    @Test
+    fun launchSearchLeavesWhateverIsAlreadyOpenAlone() {
+        app.onCreate()
+        val browser = launched()
+        browser.store.setFlag(SettingKey.FINISHED_ONBOARDING, true)
+        browser.store.setFlag(SettingKey.AUTO_OPEN_KEYBOARD, true)
+        fun opensSearch(): Boolean {
+            app.launchSearchDecided = false
+            return runBlocking { app.opensSearchOnLaunch(browser, MutableStateFlow(true)) }
+        }
+        assertTrue("nothing open", opensSearch())
+        val openers = mapOf<String, () -> Unit>(
+            "Settings" to browser::openSettings,
+            "Library" to { browser.openLibrary(LibrarySection.entries.first()) },
+            "Archive" to browser::openArchive,
+            "the page menu" to browser::openPageMenu,
+            "Find" to browser::startFind,
+            "search" to browser::newTab,
+        )
+        for ((name, open) in openers) {
+            open()
+            assertFalse(name, opensSearch())
+            assertTrue(name, browser.back())
+            assertTrue("after closing $name", opensSearch())
+        }
+        browser.startShowsOwnScreen = true
+        assertFalse("a Start page screen", opensSearch())
+        browser.startShowsOwnScreen = false
+        fun opensSearchAfter(change: (drawn: MutableStateFlow<Boolean>) -> Unit): Boolean {
+            app.launchSearchDecided = false
+            val drawn = MutableStateFlow(false)
+            val opens = CoroutineScope(Dispatchers.Unconfined).async { app.opensSearchOnLaunch(browser, drawn) }
+            assertFalse("decided before drawing", opens.isCompleted || app.launchSearchDecided)
+            change(drawn)
+            assertTrue("still waiting", opens.isCompleted)
+            return runBlocking { opens.await() }
+        }
+        assertTrue("drawn with nothing open", opensSearchAfter { it.value = true })
+        assertFalse("a Start page screen restored before drawing", opensSearchAfter { browser.startShowsOwnScreen = true; it.value = true })
+        browser.startShowsOwnScreen = false
+        assertFalse("a link before drawing", opensSearchAfter { app.pendingIntent.value = Intent(Intent.ACTION_VIEW) })
     }
 
     @Test

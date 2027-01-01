@@ -16,32 +16,50 @@
 //! warmed off the UI thread. On the first `DragEnter`, the UI thread creates
 //! its own STA `IDropTargetHelper` in ~0.14 ms (matching eager baseline).
 
-use std::{cell::OnceCell, rc::Rc};
+use std::{
+    cell::{Cell, OnceCell},
+    rc::Rc,
+    thread::JoinHandle,
+};
 
 use gpui_util::ResultExt;
 use windows::Win32::{
     Foundation::{HWND, POINT},
     System::{
-        Com::{
-            CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
-            CoUninitialize, IDataObject,
-        },
+        Com::{CLSCTX_INPROC_SERVER, CoCreateInstance, IDataObject},
         Ole::DROPEFFECT,
     },
     UI::Shell::{CLSID_DragDropHelper, IDropTargetHelper},
 };
 
 #[derive(Clone, Default)]
-pub(crate) struct LazyDropTargetHelper(Rc<OnceCell<Option<IDropTargetHelper>>>);
+pub(crate) struct LazyDropTargetHelper {
+    helper: Rc<OnceCell<Option<IDropTargetHelper>>>,
+    prewarm: Rc<Cell<Option<JoinHandle<()>>>>,
+}
 
 impl LazyDropTargetHelper {
     pub(crate) fn new() -> Self {
-        spawn_com_server_prewarm();
-        Self(Rc::new(OnceCell::new()))
+        let helper = Self::default();
+        helper.prewarm.set(spawn_com_server_prewarm());
+        helper
+    }
+
+    pub(crate) fn finish_prewarm(&self) {
+        if let Some(prewarm) = self.prewarm.take()
+            && prewarm.join().is_err()
+        {
+            log::error!("the drag and drop prewarm thread panicked");
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn prewarm_on(&self, prewarm: JoinHandle<()>) {
+        self.prewarm.set(Some(prewarm));
     }
 
     fn get_or_init(&self) -> Option<&IDropTargetHelper> {
-        self.0
+        self.helper
             .get_or_init(|| {
                 match unsafe {
                     CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER)
@@ -59,7 +77,7 @@ impl LazyDropTargetHelper {
     }
 
     fn get_initialized(&self) -> Option<&IDropTargetHelper> {
-        self.0.get().and_then(Option::as_ref)
+        self.helper.get().and_then(Option::as_ref)
     }
 }
 
@@ -70,18 +88,14 @@ impl LazyDropTargetHelper {
 /// Using a dedicated thread rather than the shared `BackgroundExecutor` pool
 /// avoids apartment-mode conflicts (`RPC_E_CHANGED_MODE`) with worker threads
 /// that may already be initialized as MTA.
-fn spawn_com_server_prewarm() -> Option<std::thread::JoinHandle<()>> {
+fn spawn_com_server_prewarm() -> Option<JoinHandle<()>> {
     std::thread::Builder::new()
         .name("gpui-dragdrop-prewarm".into())
         .spawn(|| {
-            let initialized = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
-            if initialized.is_ok() {
+            if let Ok(_apartment) = crate::dialog::Apartment::new() {
                 let helper: windows::core::Result<IDropTargetHelper> =
                     unsafe { CoCreateInstance(&CLSID_DragDropHelper, None, CLSCTX_INPROC_SERVER) };
                 std::mem::drop(helper);
-                unsafe {
-                    CoUninitialize();
-                }
             }
         })
         .ok()
@@ -143,9 +157,8 @@ mod tests {
         spawn_com_server_prewarm,
     };
     use crate::platform::WindowsPlatform;
-    use std::cell::OnceCell;
+    use crate::util::OleApartment;
     use std::process::Command;
-    use std::rc::Rc;
     use std::time::{Duration, Instant};
     use windows::Win32::Foundation::{
         COLORREF, DV_E_FORMATETC, E_NOTIMPL, HWND, POINT, S_FALSE, S_OK, SIZE,
@@ -156,7 +169,7 @@ mod tests {
             CLSCTX_INPROC_SERVER, CoCreateInstance, FORMATETC, IAdviseSink, IDataObject,
             IDataObject_Impl, IEnumFORMATETC, IEnumSTATDATA, STGMEDIUM,
         },
-        Ole::{DROPEFFECT_COPY, OleInitialize, OleUninitialize},
+        Ole::DROPEFFECT_COPY,
     };
     use windows::Win32::UI::{
         Shell::{
@@ -171,7 +184,7 @@ mod tests {
     const BENCH_DRAG_CHILD_ENV: &str = "GPUI_BENCH_DRAG_ENTER_CHILD";
 
     fn new_cold_helper() -> LazyDropTargetHelper {
-        LazyDropTargetHelper(Rc::new(OnceCell::new()))
+        LazyDropTargetHelper::default()
     }
 
     /// Minimal COM `IDataObject` for timing `IDropTargetHelper::DragEnter`
@@ -276,7 +289,8 @@ mod tests {
 
     #[test]
     fn lazy_drop_target_helper_initializes_on_demand_and_shares_instance() {
-        unsafe { OleInitialize(None).unwrap() };
+        crate::fast::winrt_factory::keep_factories_loaded();
+        let _ole = OleApartment::new().unwrap();
         let helper = new_cold_helper();
         let cloned = helper.clone();
 
@@ -289,12 +303,12 @@ mod tests {
 
         drop(helper);
         drop(cloned);
-        unsafe { OleUninitialize() };
     }
 
     #[test]
     fn drag_lifecycle_across_two_windows_and_repeated_drags() {
-        unsafe { OleInitialize(None).unwrap() };
+        crate::fast::winrt_factory::keep_factories_loaded();
+        let _ole = OleApartment::new().unwrap();
         let prewarm = spawn_com_server_prewarm().unwrap();
         prewarm.join().unwrap();
 
@@ -378,7 +392,6 @@ mod tests {
         drop(win1);
         drop(helper_win2);
         drop(helper_win1);
-        unsafe { OleUninitialize() };
     }
 
     #[test]

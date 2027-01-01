@@ -15,22 +15,53 @@ when an absolute override is set. If the GPUI config omits `theme`, an installed
 the CLI theme choice and its sibling `themes/` folder. An explicit GPUI choice, including `null`, takes precedence.
 An explicit data directory keeps its own `config/` folder.
 
+[shared_table.json](../crates/app/src/plugins/folders/shared_table.json) is the one list of cases for this rule.
+The app's test beside it reads it. The `ardia` command tests against a copy of the file in `plugins/cli/ts/assets/config-folders.json`
+(#15845); released commands up to 0.12.1 still use the nested folder. Change the rule there first, then in both programs.
+
 `hooks.json` on Linux is the first one found in: `${XDG_CONFIG_HOME:-~/.config}/ardia/`, the nested `config/` folder
 above, `~/.config/ardia/`. The app logs when it leaves another one unused. No other file has this fallback: settings
-and plugins come only from the app's own folder.
+and plugins come only from the app's own folder. The app watches all three places.
+
+On Linux and Windows the app watches single files in these folders: `config.json`, `hooks.json` and the file of the
+chosen theme, with the links on the way to each. It never watches the folder with everything in it: on Linux
+`~/.config/ardia/` can also hold the browser profile of an earlier version, and a link can lead into a large folder
+tree (#19121).
+
+macOS can only watch whole folder trees (FSEvents), so there the app keeps watching the config folder. The browser
+profile isn't in it on macOS, but in `~/Library/Application Support/`. A link's target is watched as a single file there
+too, with one exception: `config.json`, the chosen theme or `hooks.json` can link to a file that doesn't exist yet, in a
+folder that also holds the config folder, such as `~` or `~/.config`. Creating or editing that file isn't noticed then.
+It is read at the next change in the config folder, such as saving `config.json` again, or at the next start.
+
+`hooks.json` can be a link on every system, as in a dotfiles setup. A change to the file behind it, or to a link on the
+way there, counts at once. The app watches that file and those links, not the folder they are in.
 
 ```
 ~/.config/ardia/
   config.json          settings and the theme choice
   hooks.json           automation hooks (spec/automation.md)
   themes/<name>.json   colour overrides
-  plugins/<name>/      plugins (spec/plugins-v3.md)
+  plugins/<name>/      plugins (spec/plugins.md)
   config.schema.json   written by the app
   theme.schema.json    written by the app
-  plugin.schema.json   written by the app
 ```
 
-Ardia never creates the folder. `ardia config init` does, or the user does.
+Ardia never creates the folder, except on Windows when it copies files from an earlier version. `ardia config init`
+does, or the user does.
+
+### Files from earlier Windows versions
+
+0.2.47 and earlier read these files from `%APPDATA%\Ardia`. Updating to the web-based versions (0.2.49 to 0.2.50-nightly.1)
+copied them to `%LOCALAPPDATA%\Ardia WebUI\config`. The very first start of today's app copies `config.json`, `hooks.json`
+and `themes/*.json` from there (`crates/app/src/earlier_config.rs`, #19043):
+
+- A file that is already in today's folder is never replaced. If both old folders have one, the one changed last is
+  copied. The old folders stay as they are.
+- `hooks.json` is copied only if none of its hooks would start a program or command without asking (`spec/automation.md`,
+  Approvals). Otherwise the whole file stays where it is and the log says why, because a hooks runner that is already
+  running would start them at once. Copy it yourself to use it.
+- Later starts copy nothing, so an old `config.json` can't change the settings of an Ardia that is already in use.
 
 ## config.json
 
@@ -86,13 +117,17 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   key shortcut (setting one never takes the other), runs only on the Mac for now, and is what Settings › Shortcuts
   records when you press the middle or a side button over a shortcut field.
 - `dragWindowFromAnySite` (`false`) lets a drag on a blank part of the top 54 pt of any http or https page move the
-  window on the Mac, whatever the page frame is. Off, that works only on borderless pages and plain layout elements.
+  window on the Mac and Windows, whatever the page frame is. Off, that works only on borderless pages and plain layout elements.
   Links, buttons, text, images and anything the page drags or listens to for the mouse keep the press.
+- `littleArdiaStaysOnTop` (`true`, not synced) is Settings › Tabs › Links › Keep Little Ardia on top of other
+  windows, shown on the Mac, Windows and Linux with X11. Set it to `false` to open new Little Ardia windows at the
+  normal level, so they go behind the app you click. Windows already open keep their level, and the pin in Little
+  Ardia's bar changes one window. Wayland has no way to keep a window on top, so there the key does nothing.
 - `appIconTintWithTheme` (`true`; this Mac only, not synced) is Settings › Appearance › Look › Tint the Default icon
-  with the profile color, shown on the Mac under App Icon. On, the Winter (default) Dock icon takes the active
-  profile's theme color and follows profile switches. Off, it stays the neutral icon that ships with Ardia across
-  every profile, and turning it back on re-tints it at once. Other icons, Tinted and Clear icon styles, and dev
-  builds never tint.
+  with the profile color, shown on the Mac under App Icon. On, the Winter (default) Dock icon takes the active profile's
+  theme color and follows profile switches, once the sidebar has stopped sliding or after about a second. Off, it stays
+  the neutral icon that ships with Ardia across every profile, and turning it back on re-tints it. Other icons, Tinted
+  and Clear icon styles, and dev builds never tint.
 - `slidingTabHighlight` (`true`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
   tabs across the top. Off, it appears there at once. Reduce Motion always turns it off.
 - `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
@@ -130,7 +165,9 @@ Ardia never creates the folder. `ardia config init` does, or the user does.
   `bookmark` falls back to Copy Link when `showBookmarks` is false; `share` and `findOnPage` fall back
   to Copy Link on pages with no site origin, and `share` also off the Mac, which has the only share sheet.
   Copy Link, Share and Find on Page act on an open Peek, as their commands do. Both layouts (toolbar and
-  sidebar address bar) follow it.
+  sidebar address bar) follow it. When the sidebar address bar shows its buttons on hover, this button and
+  Site Controls come last, after the pinned extensions. On a page that isn't secure, Site Controls is the lock at
+  the left instead.
 - `copyUrlHintsShown` counts how many times the Copy URL shortcut hint has shown after copying the address from the bar. The
   hint shows 3 times, then copying only says "Copied URL". This Mac only, not synced; set it to 3 or more to turn the hint
   off, or 0 to see it again.
@@ -240,16 +277,15 @@ Settings row: plugins (github.com/ardia-browser/plugins, `nightly6-feel`) and pe
   and `LiveFolderIcon`. Telemetry: `settings_snapshot` carries `setting_pressMotion`, `setting_folderStyle` and
   `setting_liveFolderIcon` with their defaults; watch how many installs pick `bounce`, `neutral` and `service`.
 
-### The file wins
+### When the file wins
 
-`config.json` is read-only to the app. Ardia never writes it, so there is nothing to race with.
+Ardia reads `config.json` and saves the resulting settings in the session. It never writes to `config.json`.
 
-- At launch, and every time `config.json` or the active theme changes on disk, Ardia applies every file setting
-  whose value is valid and differs from the current one, through `updateSettings` (so it syncs like a change made in
-  Settings).
-- A change made in the app, or one that arrives from device sync, stands until the next launch or the next change to
-  the file, which puts the file's value back. Sync arrivals don't trigger a re-apply, so two Macs with different
-  files can't ping-pong.
+- At launch and when the `settings` object changes, Ardia applies every valid file setting that differs from the
+  current value. These choices sync like changes made in Settings. A theme-only edit doesn't reapply settings.
+- A change made in the app or received from sync after a file read starts takes precedence for that setting,
+  even if the read is still waiting to be applied. The same applies to a resize while a theme width is loading.
+  The next edit to the file's settings can set the value again. Sync arrivals don't trigger a re-apply.
 - Taking a key out of the file stops the file from setting it; Ardia keeps the current value. To go back to the
   default, set the default value.
 - Applying is idempotent: a change event means "read the file again and reconcile", never "something changed once".
@@ -340,6 +376,8 @@ Sizes and corner radii, in points.
 | `rowHeight` | 24–56 | 34 | every sidebar row: tabs, folders, groups, live folders, New Tab, the sidebar address field. Drag targeting, list motion and scrolling to a tab follow it |
 | `rowGap` | 0–12 | 3 | the space between sidebar rows, with the same followers |
 | `pinnedHeight` | 28–72 | 41 | pinned tiles in the sidebar's top apps grid, and the grid's drop slots |
+| `pinnedGap` | 2–16 | 6 | the space between pinned tiles, across and down, with the grid's columns and drop slots |
+| `pinnedToList` | 0–48 | 6 | the space from the pinned tiles to the first row under them |
 | `sidebarWidth` | 160–400 | none: the width is yours | the sidebar takes this width when you switch to the theme or change the value, and a double-click on the sidebar edge returns to it |
 | `radius.row` | 0–24 | 10 | sidebar rows, the sidebar address field, top-strip tabs |
 | `radius.pinned` | 0–24 | 10 | pinned tiles |
@@ -356,6 +394,8 @@ Sizes and corner radii, in points.
 | `hide` | a list of parts (below) | `[]` | hides those parts of the sidebar |
 | `addressField` | `"top"` or `"bottom"` | `"top"` | where the sidebar address field sits, when the address bar is in the sidebar. At the bottom (or hidden), ⌘L and a click on the field open the command bar centred |
 | `newTab` | `"top"` or `"bottom"` | none: Settings › Tabs decides | the New Tab row at the top or bottom of the tab list; set, it wins over Settings › Tabs while the theme is active |
+| `spaceTint` | `"soft"` or `"full"` | `"soft"` | how strongly a Space's custom color covers the window. `"full"` lets the intensity slider reach the solid color. Text still adapts to the color as drawn, and Spaces with a preset color stay as they are |
+| `library` | `"off"` or `"swipe"` | `"off"` | `"swipe"` adds a Library page before the first Space in a sidebar with vertical tabs: swipe back past that Space, or turn a sideways wheel. It lists the window's recent downloads, and each finished file can be opened or dragged into a page or another app. Picking a tab or a Space leaves it. Private windows have none |
 
 The parts `hide` takes, all in the sidebar: `pinned` (the top apps grid, with its drop slots: tabs can't be dragged
 into a hidden grid), `newTab` (the New Tab row, inline or docked), `addressField` (the sidebar address field, when the
@@ -384,14 +424,19 @@ and in Ardia's context menus. A name macOS doesn't have draws nothing.
 
 ## Schemas
 
-The app writes `config.schema.json`, `theme.schema.json` and `plugin.schema.json` (JSON Schema 2020-12) to `<data dir>/config-schema/` at
+The app writes `config.schema.json` and `theme.schema.json` (JSON Schema 2020-12) to `<data dir>/config-schema/` at
 every launch, and into the config folder whenever it exists, rewriting only when the content changed (temp file and
-rename, replacing a symlinked schema rather than writing through it). They are generated from the allowlisted
-`SETTING_SPECS` entries (each spec carries its schema; a test checks schema and validator agree on samples and
-defaults), the command catalog (the property names of `shortcuts`), `colorRoles` (each role's `default` is
-Ardia's dark or light value) and the look spec in `apps/browser/src/lib/themeLook.ts` (ranges, parts and defaults
-of `type`, `metrics`, `layout` and `icons`), so they never drift. They help editors and the CLI; the app always validates with its
-own code.
+rename, replacing a symlinked schema rather than writing through it). A config folder that appears later gets the
+files it lacks. A launch reads `config.json` before it writes any of them, and a write that fails is only logged.
+On Linux an existing config folder, wherever `XDG_CONFIG_HOME` puts it, also gets copies in its
+`config-schema/` and in the `ardia` command's older folder when that exists: `$ARDIA_CONFIG_HOME/ardia/config/` for an
+absolute `ARDIA_CONFIG_HOME`, else its own `config/`.
+They are generated from the accepted setting keys (`CONFIG_SETTING_KEYS`, each with its row in
+`setting_schemas.json` and its value in `Settings::default()`; `shortcuts` and `launchActions` list the command ids
+this platform accepts), the theme roles (each role's `default` is Ardia's dark or light value) and the look
+ranges, parts and defaults in `theme`.
+They help editors and the CLI; the app always validates with its own code. `plugin.schema.json` isn't written yet:
+there is no schema for manifest 3.
 
 They use only this subset, which `ardia` checks itself without a JSON Schema library (other keywords are ignored):
 `type` (one or a list), `enum`, `const`, `default`, `description`, `minimum`, `maximum`, `exclusiveMinimum`,

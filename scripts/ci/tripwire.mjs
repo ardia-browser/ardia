@@ -13,9 +13,9 @@
 //   scripts/ci/tripwire.mjs check --baseline FILE FILE
 //   scripts/ci/tripwire.mjs check --baseline FILE --write FILE…
 //
-// build compiles scripts/tripwire for this OS. selftest proves it sees one call of each kind, with its stack and in order.
+// build compiles tools/checks/tripwire for this OS. selftest proves it sees one call of each kind, with its stack and in order.
 // unwatched names the C library calls a Linux library makes that may block and that the recorder doesn't watch.
-// symbols keeps the function names of the test binaries gpui-tests.py strips, by build ID, for report's --symbols.
+// symbols keeps the function names of the test binaries test-runner.py strips, by build ID, for report's --symbols.
 // run preloads it into the command and every program it starts; --program keeps one executable's recordings.
 // report --under keeps programs whose path contains TEXT. compare takes report's --json files of the same commit and
 // names every line that wasn't in all of them; it fails when there is one.
@@ -39,7 +39,7 @@ import { countByService, serviceOf } from "../lib/tripwire-services.mjs";
 import { agreedLines, checkBaseline, compareRuns, isIdle, lineOf, listOf, readBaseline, whyLeftOut } from "../lib/tripwire-list.mjs";
 import { Namer, RECORDER, kindOf, namedWaits, openTripwire, readTripwire, recordings } from "../lib/tripwire.mjs";
 
-const source = resolve(dirname(fileURLToPath(import.meta.url)), "../tripwire");
+const source = resolve(dirname(fileURLToPath(import.meta.url)), "../../tools/checks/tripwire");
 
 export class UsageError extends Error {}
 
@@ -353,6 +353,12 @@ function recorded(file, list) {
   return list;
 }
 
+export function verdict(baseline, { added, gone }) {
+  const title = `Main-thread waits (${baseline.split("/").pop().replace(/^baseline-|\.txt$/g, "")})`;
+  if (added.length || gone.length) return `::warning title=${title}::${added.length} new and ${gone.length} gone. This job's log names them`;
+  return `::notice title=${title}::clean, the same waits as the baseline`;
+}
+
 function check({ files, baseline, write }) {
   if (write) return writeBaseline({ files, baseline });
   const [file] = files;
@@ -365,6 +371,7 @@ function check({ files, baseline, write }) {
   }
   for (const line of gone) console.log(`GONE  take this line out of ${baseline}: ${line}`);
   console.log(`${list.size} kinds of wait, ${added.length} new, ${gone.length} gone, ${unseen.length} waits for our own threads not seen this time`);
+  console.log(verdict(baseline, { added, gone }));
   return added.length || gone.length ? 1 : 0;
 }
 

@@ -16,16 +16,18 @@ import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LINUX_SCRIPTS = ROOT / "scripts/linux"
-PIN = ROOT / "apps/browser/official-plugins.json"
-HISTORY = ROOT / "apps/browser/official-plugins-history.json"
+LINUX_SCRIPTS = ROOT / "scripts/build/linux"
+sys.path.insert(0, str(LINUX_SCRIPTS))
+PIN = ROOT / "spec/data/official-plugins.json"
+HISTORY = ROOT / "spec/data/official-plugins-history.json"
 FETCHED_ERA_MARKER = "packages/shell/ios/PluginCore/OfficialInstaller.swift"
-INSTALLER = ROOT / "apps/cli/install.sh"
+INSTALLER = ROOT / "packaging/cli/install.sh"
 NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 VERSION = re.compile(r"^[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}(-[a-z]{1,16}\.[0-9]{1,4})?$")
 SHA = re.compile(r"^[0-9a-f]{64}$")
 FILE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 RELEASE = re.compile(r"^https://github\.com/[A-Za-z0-9-]+/[A-Za-z0-9._-]+/releases/download/[A-Za-z0-9._-]+$")
+RELEASES = "https://github.com/ardia-browser/ardia/releases/download"
 ARTIFACTS = {
     "macos-arm64": "the plugin folder Ardia fetches on Install on macOS",
     "macos-arm64-standalone": "the macOS arm64 standalone command",
@@ -58,12 +60,12 @@ KNOWN_LEGACY_ROOTS = {"Library/Application Support/Ardia/CLI"}
 COMPONENT = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 ANCHOR = re.compile(r"^[A-Za-z][A-Za-z0-9]{0,39}$")
 REGISTRY_VERSION = 1
-DESCRIPTION = """Reads and verifies the official plugins pinned in apps/browser/official-plugins.json. Ardia doesn't bundle them:
+DESCRIPTION = """Reads and verifies the official plugins pinned in spec/data/official-plugins.json. Ardia doesn't bundle them:
 Install fetches the pinned plugin folder for the current platform and checks it against the pin the app is signed with.
 Every byte a script takes from a release goes through fetch(), which refuses an artifact whose SHA-256 isn't the pinned
 one, a plugin folder that isn't <name>/ with its plugin.json, and a standalone command that isn't ardia-cli-<version>/.
 
-  check                         the pin file is well formed, and apps/cli/install.sh is the pinned installer
+  check                         the pin file is well formed, and packaging/cli/install.sh is the pinned installer
   published <name> <artifact>   exits 0 when that artifact has a pinned SHA-256, 1 while it isn't published yet
   describe                      one provenance line per pinned plugin: name, version and the macOS folder's SHA-256
   fetch <name> <artifact> <out> one pinned plugin folder, standalone command or installer, verified (a
@@ -369,12 +371,10 @@ def layout_problem(plugin, key, path):
 
 
 def linux_runtime_files():
-    if str(LINUX_SCRIPTS) not in sys.path:
-        sys.path.insert(0, str(LINUX_SCRIPTS))
     try:
         import runtime_files
     except ImportError as error:
-        fail(f"checking a Linux artifact's ELF page sizes needs {LINUX_SCRIPTS}/runtime_files.py, which this checkout lacks ({error}): add scripts/linux to its sparse checkout")
+        fail(f"checking a Linux artifact's ELF page sizes needs {LINUX_SCRIPTS}/runtime_files.py, which this checkout lacks ({error}): add scripts/build/linux to its sparse checkout")
     return runtime_files
 
 
@@ -396,8 +396,10 @@ def page_size_problem(key, path):
 
 def windows_program_problem(top, declared, files):
     contributes = declared.get("contributes")
-    programs = contributes.get("programs") if isinstance(contributes, dict) else None
-    for program in programs if isinstance(programs, list) else []:
+    programs = contributes.get("programs", []) if isinstance(contributes, dict) else []
+    if not isinstance(programs, list):
+        return f"has a contributes.programs in {top}/plugin.json that isn't a list, which Ardia refuses"
+    for program in programs:
         path = program.get("path") if isinstance(program, dict) else None
         if not isinstance(path, str) or not path.lower().endswith(WINDOWS_RUNNABLE):
             return f"declares the program {path!r} in {top}/plugin.json, which Windows can't run: it must end in {', '.join(WINDOWS_RUNNABLE)}"
@@ -491,7 +493,9 @@ def history_check(pin, history_path, upcoming=None):
         fail("no v* tags here (a shallow clone?); fetch tags to check the history")
     problems = []
     for tag in tags:
-        shown = git("show", f"{tag}:apps/browser/official-plugins.json")
+        shown = git("show", f"{tag}:spec/data/official-plugins.json")
+        if shown.returncode:
+            shown = git("show", f"{tag}:apps/browser/official-plugins.json")
         if shown.returncode != 0:
             continue
         try:
@@ -501,7 +505,7 @@ def history_check(pin, history_path, upcoming=None):
             continue
         fetched_era = (
             git("cat-file", "-e", f"{tag}:{FETCHED_ERA_MARKER}").returncode == 0
-            or git("grep", "-q", "-F", '"$stages/gpui-archive.sh"', tag, "--", "scripts/release.sh").returncode == 0
+            or git("grep", "-q", "-E", r'"\$stages/(gpui-)?archive\.sh"', tag, "--", "scripts/release/release.sh", "scripts/release.sh").returncode == 0
         )
         problems.extend(history_problems(tag, pinned, known, current, fetched_era))
     if problems:
@@ -573,6 +577,7 @@ def check(pin):
 
 
 def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=DEFAULT_PIN_JOBS):
+    import interruptible
     import concurrent.futures
     import urllib.error
     import urllib.request
@@ -582,7 +587,7 @@ def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=D
     pin = load(path)
     plugin = plugin_of(pin, name)
     plugin["version"] = version
-    plugin["release"] = re.sub(r"/[^/]+$", f"/{name}-v{version}", plugin["release"])
+    plugin["release"] = f"{RELEASES}/{name}-v{version}"
     artifacts = plugin["artifacts"]
     candidates = {key: dict(artifact) for key, artifact in artifacts.items()}
     if name == "cli":
@@ -641,14 +646,14 @@ def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=D
         results = {}
         first_error = None
         worker_count = max(1, min(jobs, len(plan)))
-        with concurrent.futures.ThreadPoolExecutor(max_workers=worker_count) as pool:
+        with interruptible.Pool(worker_count) as pool:
             future_to_item = {pool.submit(pin_one, item): item for item in plan}
-            for future in concurrent.futures.as_completed(future_to_item):
+            for future in interruptible.completed(future_to_item):
                 key, filename, _source, _required = future_to_item[future]
                 if future.cancelled():
                     continue
                 try:
-                    digest = future.result()
+                    digest = future.result(timeout=0)
                 except concurrent.futures.CancelledError:
                     continue
                 except Exception as error:
@@ -707,6 +712,7 @@ def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=D
                     installer_target.unlink(missing_ok=True)
             raise
     finally:
+        cancel.set()
         page_checked.cleanup()
         if staged_installer is not None:
             staged_installer.unlink(missing_ok=True)
@@ -721,8 +727,8 @@ def write_pin(name, version, origin=None, path=PIN, write_installer=None, jobs=D
 
 def main():
     parser = argparse.ArgumentParser(description=DESCRIPTION, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--pin", default=str(PIN), help="the pin file (default: apps/browser/official-plugins.json)")
-    parser.add_argument("--history", default=str(HISTORY), help="the release history (default: apps/browser/official-plugins-history.json)")
+    parser.add_argument("--pin", default=str(PIN), help="the pin file (default: spec/data/official-plugins.json)")
+    parser.add_argument("--history", default=str(HISTORY), help="the release history (default: spec/data/official-plugins-history.json)")
     parser.add_argument("--from", dest="origin", help="read artifacts from this folder instead of the release")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("check")
@@ -754,7 +760,8 @@ def main():
     if args.command == "pin":
         if not VERSION.match(args.version):
             fail(f"bad version: {args.version}")
-        return write_pin(args.name, args.version, args.origin, args.pin, args.write_installer, args.jobs)
+        import interruptible
+        return interruptible.run(lambda: write_pin(args.name, args.version, args.origin, args.pin, args.write_installer, args.jobs))
     pin = load(args.pin)
     if args.command == "check":
         return check(pin)

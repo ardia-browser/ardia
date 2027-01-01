@@ -5,6 +5,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -56,6 +57,7 @@ import com.ardia.android.browse.closeDuplicateTabs
 import com.ardia.android.browse.duplicateTabIds
 import com.ardia.android.browse.recentlyClosedTabs
 import com.ardia.android.browse.reopenClosedTab
+import com.ardia.android.browse.Surface
 import com.ardia.android.browse.restoreClosedTabs
 import com.ardia.android.theme.MaterialType
 import com.ardia.design.ArdiaSymbols
@@ -76,7 +78,7 @@ object DeckMenuWords {
 }
 
 @Composable
-internal fun DeckTopBar(browser: Browser, incognito: Boolean, groups: List<TabGroup>, tabIds: List<String>, onRenameGroup: (TabGroup) -> Unit) {
+internal fun DeckTopBar(browser: Browser, incognito: Boolean, miniPlayer: MiniPlayerView, groups: List<TabGroup>, tabIds: List<String>, onRenameGroup: (TabGroup) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val undo = remember { SnackbarHostState() }
@@ -154,7 +156,7 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, groups: List<TabGr
         }
         SnackbarHost(
             hostState = undo,
-            modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = navigation + Bar.inset + Bar.height + 12.dp),
+            modifier = Modifier.align(Alignment.BottomCenter).padding(start = 16.dp, end = 16.dp, bottom = navigation + Bar.inset + Bar.height + 12.dp + miniPlayerRoom(miniPlayer, Surface.Deck, false)),
         ) { Snackbar(it) }
     }
     if (closedSheet) {
@@ -178,7 +180,8 @@ private fun RecentlyClosedSheet(browser: Browser, onDismiss: () -> Unit) {
             browser.reopenClosedTab(tab.id)
         }
     }
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, shape = Corners.top(Radius.panel), containerColor = scheme.surfaceContainerLow) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheet, shape = Corners.top(Radius.panel), containerColor = scheme.surfaceContainerLow, contentWindowInsets = { sheetInsets() }) {
+        val room = sheetRoom()
         Text(
             DeckMenuWords.recentlyClosed,
             modifier = Modifier.padding(start = 24.dp, end = 24.dp, bottom = 12.dp),
@@ -188,14 +191,15 @@ private fun RecentlyClosedSheet(browser: Browser, onDismiss: () -> Unit) {
         if (closed.isEmpty()) {
             Text(
                 DeckMenuWords.nothingClosed,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = room).padding(horizontal = 24.dp, vertical = 32.dp),
                 style = MaterialType.bodyMedium,
                 color = scheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
             )
         } else {
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(horizontal = 16.dp),
+                modifier = Modifier.fillMaxWidth().solidNavigationStrip(scheme.surfaceContainerLow).heightIn(max = 480.dp + room).padding(horizontal = 16.dp),
+                contentPadding = PaddingValues(bottom = room),
                 verticalArrangement = Arrangement.spacedBy(2.dp),
             ) {
                 items(closed.size, key = { closed[it].id }) { index ->
@@ -203,7 +207,6 @@ private fun RecentlyClosedSheet(browser: Browser, onDismiss: () -> Unit) {
                 }
             }
         }
-        Box(Modifier.height(24.dp))
     }
 }
 

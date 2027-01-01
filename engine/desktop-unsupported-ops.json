@@ -7,10 +7,6 @@
       "issue": 12460,
       "reason": "Desktop capture source approval is not wired in LinuxAppHost::DispatchEngineOp"
     },
-    "engine.askBeforeTerminating": {
-      "status": "macOS-only",
-      "reason": "macOS NSApplicationDelegate::applicationShouldTerminate hook; desktop hosts run quit confirmation via app.quit"
-    },
     "engine.closeCastDialog": {
       "status": "tracked",
       "issue": 13141,
@@ -56,11 +52,6 @@
       "status": "tracked",
       "issue": 6739,
       "reason": "Close-with-active-downloads confirmation op is not wired in LinuxAppHost::DispatchEngineOp"
-    },
-    "engine.resolveExternalApp": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "External app launch prompt resolution op is not wired in LinuxAppHost::DispatchEngineOp"
     },
     "engine.resolvePermission": {
       "status": "tracked",
@@ -117,11 +108,6 @@
       "issue": 13139,
       "reason": "Test chooser event log query is not wired in LinuxAppHost::DispatchEngineOp"
     },
-    "engine.testExternalLaunches": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Test external launch log query is not wired in LinuxAppHost::DispatchEngineOp"
-    },
     "engine.videoUpscalingState": {
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling state query"
@@ -144,12 +130,12 @@
     "service.ac_tab_diagnostics": {
       "status": "tracked",
       "issue": 13519,
-      "reason": "The service lives in the Mac's own layer (engine/ardiacore), so tabs.diagnostics falls back to DevTools"
+      "reason": "The service lives in the Mac's own layer (engine/core), so tabs.diagnostics falls back to DevTools"
     },
     "service.ac_tab_input": {
       "status": "tracked",
       "issue": 13519,
-      "reason": "The service lives in the Mac's own layer (engine/ardiacore), so tabs.input falls back to DevTools"
+      "reason": "The service lives in the Mac's own layer (engine/core), so tabs.input falls back to DevTools"
     },
     "tab.askBeforeLeaving": {
       "status": "tracked",
@@ -185,6 +171,11 @@
       "issue": 5077,
       "reason": "Docked DevTools split layout query op is not wired in DispatchDesktopTabOp"
     },
+    "tab.endSilentPage": {
+      "status": "tracked",
+      "issue": 6739,
+      "reason": "The host cannot verify a pending askBeforeLeaving question until it supports that operation"
+    },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",
       "issue": 13138,
@@ -217,11 +208,6 @@
       "status": "tracked",
       "issue": 13139,
       "reason": "Password prompt resolution op is not wired in DispatchDesktopTabOp"
-    },
-    "tab.resolveUnresponsive": {
-      "status": "tracked",
-      "issue": 5077,
-      "reason": "Unresponsive renderer wait/kill handler is not wired in LinuxAppHost::DispatchTabCall or DispatchDesktopTabCall"
     },
     "tab.setContentsBackgroundColor": {
       "status": "macOS-only",
@@ -265,6 +251,10 @@
       "issue": 12586,
       "reason": "The shared desktop discard answers unsupported for unload: it does not yet close a discarded tab while keeping its history the way macOS unloadKeepingHistory does, so the app keeps the tab instead of unbinding a live WebContents"
     },
+    "window.pageInFront": {
+      "status": "windows-only",
+      "reason": "The Windows host keeps every visible page in its own Browser and must be told which one is in front; Linux and Mac show a window's pages from one Browser. The app sends it only to a host whose host.info has pageInFront"
+    },
     "window.setActedFullScreen": {
       "status": "macOS-only",
       "reason": "macOS AppKit full-screen presentation state for ArdiaCoreWindow"
@@ -286,8 +276,9 @@
       "reason": "Quit confirmation answer op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.askBeforeTerminating": {
-      "status": "macOS-only",
-      "reason": "macOS NSApplicationDelegate::applicationShouldTerminate hook; desktop hosts run quit confirmation via app.quit"
+      "status": "tracked",
+      "issue": 18660,
+      "reason": "Asking the app before a quit that Chromium starts is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.closeCastDialog": {
       "status": "tracked",
@@ -338,11 +329,6 @@
       "status": "tracked",
       "issue": 6739,
       "reason": "Close-with-active-downloads confirmation op is not wired in Windows Host::DispatchEngineOp"
-    },
-    "engine.resolveExternalApp": {
-      "status": "tracked",
-      "issue": 13408,
-      "reason": "External app launch prompt resolution op is not wired in Windows Host::DispatchEngineOp"
     },
     "engine.resolvePermission": {
       "status": "tracked",
@@ -404,14 +390,13 @@
       "issue": 13139,
       "reason": "Test chooser event log query is not wired in Windows Host::DispatchEngineOp"
     },
-    "engine.testExternalLaunches": {
-      "status": "tracked",
-      "issue": 13408,
-      "reason": "Test external launch log query is not wired in Windows Host::DispatchEngineOp"
-    },
     "engine.videoUpscalingState": {
       "status": "macOS-only",
       "reason": "macOS MetalFX video upscaling state query"
+    },
+    "engine.writeClipboardText": {
+      "status": "linux-only",
+      "reason": "Hands a hidden Linux instance's own copies to its pages' private clipboard; Windows pages keep the system clipboard"
     },
     "profile.sleepIdleProfile": {
       "status": "tracked",
@@ -427,21 +412,6 @@
       "status": "tracked",
       "issue": 13141,
       "reason": "Media Router cast route observer op is not wired in DispatchDesktopProfileOp"
-    },
-    "service.ac_extension_grants_get": {
-      "status": "tracked",
-      "issue": 13518,
-      "reason": "Left out of the Windows build, so Settings finds the extension that keeps password saving off only in English"
-    },
-    "service.ac_external_apps_allowances": {
-      "status": "tracked",
-      "issue": 5039,
-      "reason": "Has a Mac and a Linux source and no Windows one, so the list of sites allowed to open apps stays empty"
-    },
-    "service.ac_external_apps_remove": {
-      "status": "tracked",
-      "issue": 5039,
-      "reason": "Has a Mac and a Linux source and no Windows one, so a site's permission to open an app can't be removed"
     },
     "service.ac_local_storage_read": {
       "status": "macOS-only",
@@ -478,12 +448,12 @@
     "service.ac_tab_diagnostics": {
       "status": "tracked",
       "issue": 13519,
-      "reason": "The service lives in the Mac's own layer (engine/ardiacore), so tabs.diagnostics falls back to DevTools"
+      "reason": "The service lives in the Mac's own layer (engine/core), so tabs.diagnostics falls back to DevTools"
     },
     "service.ac_tab_input": {
       "status": "tracked",
       "issue": 13519,
-      "reason": "The service lives in the Mac's own layer (engine/ardiacore), so tabs.input falls back to DevTools"
+      "reason": "The service lives in the Mac's own layer (engine/core), so tabs.input falls back to DevTools"
     },
     "service.ac_web_apps_launch": {
       "status": "tracked",
@@ -523,6 +493,11 @@
       "status": "tracked",
       "issue": 5077,
       "reason": "Docked DevTools split layout query op is not wired in DispatchDesktopTabOp"
+    },
+    "tab.endSilentPage": {
+      "status": "tracked",
+      "issue": 6739,
+      "reason": "The host cannot verify a pending askBeforeLeaving question until it supports that operation"
     },
     "tab.executeJavaScriptInFrame": {
       "status": "tracked",
@@ -603,18 +578,6 @@
       "status": "tracked",
       "issue": 12586,
       "reason": "The shared desktop discard answers unsupported for unload: it does not yet close a discarded tab while keeping its history the way macOS unloadKeepingHistory does, so the app keeps the tab instead of unbinding a live WebContents"
-    },
-    "window.extensionRequestFailed": {
-      "status": "linux-only",
-      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
-    },
-    "window.extensionWindow": {
-      "status": "linux-only",
-      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
-    },
-    "window.extensionWindowClosing": {
-      "status": "linux-only",
-      "reason": "Linux extension windows registry (chrome.windows per Ardia window); the app sends it only to a host listing ArdiaShell.extensionWindows, which the Mac and Windows hosts don't"
     },
     "window.setActedFullScreen": {
       "status": "macOS-only",

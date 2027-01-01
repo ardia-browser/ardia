@@ -1,0 +1,21 @@
+--- a/extensions/browser/api/web_request/web_request_api_helpers.cc
++++ b/extensions/browser/api/web_request/web_request_api_helpers.cc
+@@ -842,7 +842,7 @@
+   result.cancel = cancel;
+   result.new_url = new_url;
+
+-  if (!new_response_headers) {
++  if (!old_response_headers || !new_response_headers) {
+     return result;
+   }
+
+@@ -1602,6 +1602,9 @@
+     std::vector<const DNRRequestAction*>* matched_dnr_actions) {
+   DCHECK(response_headers_modified);
+   *response_headers_modified = false;
++  if (!original_response_headers) {
++    return;
++  }
+
+   DCHECK(request.dnr_actions);
+   DCHECK(matched_dnr_actions);

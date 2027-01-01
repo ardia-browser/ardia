@@ -560,6 +560,7 @@ a Windows build needs.
 | `chromium-restored-form-state-until-restored.patch` | applies | OS-neutral | Shared; a tab reopened and closed again keeps its form values, and a ticked checkbox or chosen radio button survives closing the tab, on Windows as on macOS and Linux |
 | `chromium-webrtc-audio-extension-renumber.patch` | applies | OS-neutral | Shared; a call that gives an audio header extension a new number no longer crashes the page |
 | `chromium-back-to-opener-deferred-activation.patch` | applies | OS-neutral | Shared; `back_to_opener::TabCloseObserver::WebContentsDestroyed` runs the same `TabStripModel` teardown path on Windows (`DesktopHostCore::DeleteClosedTab` -> `DetachAndDeleteWebContentsAt`), so opener activation is deferred there too (#20226) |
+| `chromium-web-request-auth-headers.patch` | applies | OS-neutral | Windows uses the same webRequest helpers for authentication challenges without response headers (#20229). |
 
 The plan (`series_win.py`) applies the shared patches marked "applies" in series order, followed by the
 [Windows-only patches](#windows-only-patches) in `series-win`. `test_patch_docs.py` fails when a

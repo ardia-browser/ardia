@@ -221,6 +221,7 @@
     "chromium-viz-keep-undrawn-frames.patch": {"class": "permanent-core", "area": "automation", "why": "Background tabs the command line works in keep drawing"},
     "chromium-web-app-clean-up-keeps-containers.patch": {"class": "permanent-core", "area": "containers", "why": "Storage clean-up keeps container data"},
     "chromium-web-app-tab-without-click-stays-behind.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A tab a web app opens without a click brings the browser forward"},
+    "chromium-web-request-auth-headers.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Extension header edits can crash an authentication challenge without response headers"},
     "chromium-webstore-direct.patch": {"class": "permanent-core", "area": "extensions", "why": "Web Store installs go straight to Google"},
     "chromium-webrtc-audio-extension-renumber.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A call that renumbers an audio header extension crashes the page"},
     "chromium-webstore-icon-optional.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A missing listing icon ends the install"},

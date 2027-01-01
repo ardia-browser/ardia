@@ -240,6 +240,7 @@ chromium chromium-restored-form-state-until-restored.patch
 chromium chromium-webrtc-audio-extension-renumber.patch
 chromium chromium-mac-sandbox-pipe-failure.patch mac
 chromium chromium-back-to-opener-deferred-activation.patch
+chromium chromium-web-request-auth-headers.patch
 
 layer engine/chromium
 layer engine/core mac

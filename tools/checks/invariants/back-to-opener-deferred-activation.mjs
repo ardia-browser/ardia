@@ -167,6 +167,22 @@ function skipLambdaHeader(text, openBracket) {
   return text[i] === "{" ? i : -1;
 }
 
+function isImmediatelyInvoked(args, lambdaStart, bodyClose) {
+  let after = skipWhitespaceAndComments(args, bodyClose + 1);
+  if (args[after] === "(") return true;
+  let before = lambdaStart - 1;
+  while (before >= 0 && args[after] === ")") {
+    while (before >= 0 && /\s/.test(args[before])) before -= 1;
+    if (before < 0 || args[before] !== "(") break;
+    const beforeOpen = before - 1;
+    if (beforeOpen >= 0 && /[A-Za-z0-9_$]/.test(args[beforeOpen])) break;
+    before -= 1;
+    after = skipWhitespaceAndComments(args, after + 1);
+    if (args[after] === "(") return true;
+  }
+  return false;
+}
+
 function stripDeferredLambdaBodies(args) {
   let out = "";
   let i = 0;
@@ -184,7 +200,9 @@ function stripDeferredLambdaBodies(args) {
         if (bodyOpen >= 0) {
           const bodyClose = matchingBrace(args, bodyOpen);
           if (bodyClose >= 0) {
-            out += args.slice(i, bodyOpen) + "{}";
+            out += isImmediatelyInvoked(args, i, bodyClose)
+              ? args.slice(i, bodyClose + 1)
+              : args.slice(i, bodyOpen) + "{}";
             i = bodyClose + 1;
             continue;
           }
@@ -290,6 +308,20 @@ test("stripPostTaskLambdas preserves synchronous arguments and only strips defer
       "sync-capture.cc",
     ),
     ["sync-capture.cc: calls DetachWebContentsAt synchronously in WebContentsDestroyed"],
+  );
+  assert.deepEqual(
+    findViolations(
+      "void Obs::WebContentsDestroyed() { runner->PostTask(FROM_HERE, [strip] { strip->ActivateTabAt(0); return base::DoNothing(); }()); }",
+      "sync-iife.cc",
+    ),
+    ["sync-iife.cc: calls ActivateTabAt synchronously in WebContentsDestroyed"],
+  );
+  assert.deepEqual(
+    findViolations(
+      "void Obs::WebContentsDestroyed() { runner->PostTask(FROM_HERE, ([strip] { strip->ActivateTabAt(0); return base::DoNothing(); })()); }",
+      "sync-paren-iife.cc",
+    ),
+    ["sync-paren-iife.cc: calls ActivateTabAt synchronously in WebContentsDestroyed"],
   );
   assert.deepEqual(
     findViolations(

@@ -18,12 +18,16 @@ pub fn keep_active_site_of(typed: &str) -> String {
         state::omnibox::url::trim_scheme_separators(scheme.trim_end_matches("://"), rest)
     };
     let (host, tail) = state::omnibox::url::split_authority(rest);
-    let tail = if tail == "/" { "" } else { tail };
+    let tail = if tail == "/" || tail == "\\" {
+        ""
+    } else {
+        tail
+    };
     format!("{scheme}{}{tail}", host.to_lowercase())
 }
 
 pub fn keep_active_site_valid(site: &str) -> bool {
-    if site.is_empty() || site.chars().any(char::is_whitespace) {
+    if site.is_empty() || site.chars().any(char::is_whitespace) || site.contains('\\') {
         return false;
     }
     let (authority, _) = match site.split_once("://") {

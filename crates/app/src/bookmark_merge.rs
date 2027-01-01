@@ -130,7 +130,7 @@ pub fn page_key(url: &str) -> String {
     let rest = if rest.starts_with('/') {
         rest.to_owned()
     } else {
-        format!("/{rest}")
+        format!("/{}", rest.strip_prefix('\\').unwrap_or(rest))
     };
     format!("{scheme}{host}{}", fragment::without_empty_fragment(&rest))
 }

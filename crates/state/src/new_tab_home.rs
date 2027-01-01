@@ -93,10 +93,7 @@ pub fn home_address(typed: &str) -> Option<String> {
 }
 
 fn extension_page(url: &str) -> bool {
-    url.strip_prefix("chrome-extension://").is_some_and(|rest| {
-        let id_len = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
-        id_len == 32 && rest[..id_len].bytes().all(|b| (b'a'..=b'p').contains(&b))
-    })
+    crate::new_tab_extensions::extension_address_id(url).is_some()
 }
 
 pub fn home_url(settings: &Settings) -> Option<String> {
@@ -172,13 +169,9 @@ mod tests {
             "ardia://\\",
             "chrome-extension://\\aeblfdkhhhdcdjpifhhbdiojplfjncoa",
             "chrome-extension://short\\app.html",
+            "chrome-extension://aeblfdkhhhdcdjpifhhbdiojplfjncoa\\app.html",
         ] {
             assert_eq!(home_address(bad), None, "{bad}");
         }
-        assert_eq!(
-            home_address("chrome-extension://aeblfdkhhhdcdjpifhhbdiojplfjncoa\\app.html")
-                .as_deref(),
-            Some("chrome-extension://aeblfdkhhhdcdjpifhhbdiojplfjncoa\\app.html")
-        );
     }
 }

@@ -49,12 +49,12 @@ impl BrowserWindowView {
     }
 }
 
-use super::{Chrome, MENU_MARGIN, MenuEntry, MenuList};
+use super::{Chrome, MENU_MARGIN, MENU_WIDTH, MenuEntry, MenuList};
 use crate::scale::px;
 use crate::window::caption_buttons::CornerRow;
 use gpui::{
-    AnyElement, Edges, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString,
-    Styled, anchored, deferred,
+    Anchor, AnyElement, InteractiveElement, IntoElement, ParentElement, Pixels, Point,
+    SharedString, Styled, anchored, deferred,
 };
 
 pub(super) fn placed_menu(
@@ -65,16 +65,23 @@ pub(super) fn placed_menu(
     takes_focus: bool,
     target: Option<&MenuTarget>,
 ) -> AnyElement {
-    let toolbar_bottom = target
-        .filter(|target| **target == MenuTarget::App)
-        .filter(|_| c.layout.caption_corner.is_some())
-        .and_then(|_| CornerRow::of(c.layout).toolbar_bottom());
-    let inset = toolbar_bottom.map_or([0.0; 2], |bottom| {
-        [c.layout.width - c.layout.card.right(), bottom]
-    });
-    let at = toolbar_bottom.map_or(at, |bottom| {
-        gpui::point(at.x, at.y.max(px(bottom + MENU_MARGIN)))
-    });
+    let layout = c.layout;
+    let cornered = target == Some(&MenuTarget::App) && CornerRow::holds_menu(layout);
+    let toolbar_bottom = CornerRow::of(layout).toolbar_bottom().filter(|_| cornered);
+    let top = toolbar_bottom.unwrap_or(0.0);
+    let inset = if cornered {
+        [layout.width - layout.card.right(), top]
+    } else {
+        [0.0; 2]
+    };
+    let right = px(layout.card.right() - MENU_MARGIN);
+    let below = toolbar_bottom.map_or(at.y, |bottom| at.y.max(px(bottom + MENU_MARGIN)));
+    let (at, corner) = if cornered && at.x + px(MENU_WIDTH) > right {
+        (gpui::point(right, below), Anchor::TopRight)
+    } else {
+        (gpui::point(at.x, below), Anchor::TopLeft)
+    };
+    let composed = target.is_some_and(|target| customized(c.window.id.as_str(), target));
     let body = MenuList {
         at,
         id,
@@ -95,12 +102,10 @@ pub(super) fn placed_menu(
     };
     let menu = anchored()
         .position(at)
-        .snap_to_window_with_margin(Edges {
-            right: px(MENU_MARGIN + inset[0]),
-            ..Edges::all(px(MENU_MARGIN))
-        })
+        .anchor(corner)
+        .snap_to_window_with_margin(px(MENU_MARGIN))
         .child(body);
-    let menu = match toolbar_bottom {
+    let menu = match toolbar_bottom.filter(|_| !composed) {
         Some(bottom) => gpui::div()
             .absolute()
             .left_0()

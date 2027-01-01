@@ -2,7 +2,10 @@ use gpui::{Styled as _, div};
 use state::shortcuts::Platform;
 use theme::layout::toolbar;
 
-use super::{CAPTION_COUNT, Control, Metrics, Spot, caption_metrics_of, platform};
+use super::{
+    CAPTION_COUNT, Control, MOST_CONTROLS, Metrics, Spot, caption_metrics_of, corner_controls_in,
+    platform,
+};
 use crate::window::chrome::{Chrome, OutsideDrop as _};
 use crate::window::layout::ChromeLayout;
 
@@ -71,14 +74,30 @@ impl CornerRow {
         }
     }
 
+    pub fn holds_menu(layout: &ChromeLayout) -> bool {
+        platform() == Platform::Windows
+            && layout.caption_corner.is_some()
+            && corner_controls_in(layout, Platform::Windows, false, layout.window_frame)
+                .contains(&Control::Menu)
+    }
+
     pub fn toolbar_bottom(&self) -> Option<f32> {
         self.fills_toolbar
             .then_some(self.center + self.metrics.height / 2.0)
     }
 
-    pub fn floor(&self) -> f32 {
-        let menu = platform() == Platform::Linux || self.fills_toolbar;
-        self.inset + self.width(CAPTION_COUNT + usize::from(menu))
+    pub fn floor(layout: &ChromeLayout) -> f32 {
+        let platform = platform();
+        let count = if platform == Platform::Linux {
+            MOST_CONTROLS
+        } else {
+            let frame = layout.window_frame.with_full_screen(false);
+            corner_controls_in(layout, platform, false, frame)
+                .len()
+                .max(CAPTION_COUNT)
+        };
+        let row = CornerRow::of(layout);
+        row.inset + row.width(count)
     }
 
     pub(super) fn close_radius(&self, layout: &ChromeLayout) -> f32 {
@@ -159,7 +178,7 @@ impl ChromeLayout {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{WindowFrame, corner_controls_in, corner_plate, draw_as, placement};
+    use super::super::{WindowFrame, corner_plate, draw_as, placement};
     use super::*;
     use crate::window::layout::{LayoutInput, chrome_layout};
     use state::model::EffectiveLayout;
@@ -362,6 +381,117 @@ mod tests {
             panel.bottom() <= gpui::px(400.0),
             "{panel:?} fits the window"
         );
+        browser.remove_window(cx);
+    }
+
+    #[test]
+    fn a_wide_side_panel_leaves_every_button_of_a_hidden_toolbar_in_the_window() {
+        let _windows = OnWindows::start();
+        for shown_toolbar in [true, false] {
+            let mut layout = toolbar_layout(false, 0.0);
+            if !shown_toolbar {
+                layout.toolbar = 0.0;
+                layout.toolbar_row = 0.0;
+            }
+            layout.reserve_side_panel_room(layout.card.w + 100.0);
+            let row = CornerRow::of(&layout);
+            let corner = layout.caption_corner.unwrap();
+            let first = row.first(corner[0], shown(&layout).len());
+            assert_eq!(shown(&layout).len(), 4);
+            assert!(
+                first[0] - row.metrics.button / 2.0 >= 0.0,
+                "toolbar {shown_toolbar}: {first:?}"
+            );
+        }
+    }
+
+    #[gpui::test]
+    fn beside_a_right_sidebar_the_menu_ends_at_the_page_edge(cx: &mut gpui::TestAppContext) {
+        let _windows = OnWindows::start();
+        let _clock = crate::tests::support::SteppedClock::start();
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Windows);
+        for (key, value) in [("addressBar", "toolbar"), ("sidebarSide", "right")] {
+            browser.patch(cx, state::settings::SettingsPatch::new().set(key, value));
+        }
+        browser.redraw(cx);
+        browser.click(cx, "app-menu");
+        let panel = browser.drawn(cx, "context-menu");
+        let layout = browser.view(cx, |view| view.layout).unwrap();
+        assert!(layout.card.right() + 100.0 < layout.width);
+        let edge = (layout.card.right() - CORNER_INSET) * crate::scale::current();
+        assert!(
+            (f32::from(panel.right()) - edge).abs() < 1.0,
+            "{panel:?} ends at {edge}"
+        );
+        for key in ["up", "up", "right"] {
+            browser.keys(cx, key);
+        }
+        let help = browser.drawn(cx, "context-submenu");
+        let overlap = f32::from(help.right() - panel.left());
+        assert!((0.0..24.0).contains(&overlap), "{help:?} beside {panel:?}");
+
+        browser.patch(
+            cx,
+            state::settings::SettingsPatch::new().set("hideToolbarWhileScrolling", true),
+        );
+        browser.host.scroll_toolbar_down(&browser.active());
+        browser.redraw(cx);
+        crate::sidebar::motion_clock::advance(crate::content::auto_hide::GLIDE);
+        browser.redraw(cx);
+        let hidden = browser.view(cx, |view| view.layout).unwrap();
+        assert_eq!(CornerRow::of(&hidden).toolbar_bottom(), None);
+        assert_eq!(
+            browser.drawn(cx, "context-menu").right(),
+            panel.right(),
+            "the open menu stays put when the toolbar hides"
+        );
+        browser.remove_window(cx);
+    }
+
+    #[gpui::test]
+    fn the_top_of_a_tall_replacement_menu_stays_in_reach(cx: &mut gpui::TestAppContext) {
+        use crate::chrome_slots::{Composition, Contribution, SlotId, register};
+        use gpui::{InteractiveElement as _, IntoElement as _, ParentElement as _};
+        let _windows = OnWindows::start();
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Windows);
+        browser.patch(
+            cx,
+            state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
+        );
+        browser
+            .visual(cx)
+            .simulate_resize(gpui::size(gpui::px(900.0), gpui::px(400.0)));
+        browser.redraw(cx);
+        let pressed = std::rc::Rc::new(std::cell::Cell::new(false));
+        let press = pressed.clone();
+        let _menu = cx.update(|cx| {
+            register(
+                Contribution::new(
+                    "menu",
+                    SlotId::MenusApp,
+                    Composition::Replace,
+                    move |_, _| {
+                        let press = press.clone();
+                        div()
+                            .w(gpui::px(240.0))
+                            .h(gpui::px(380.0))
+                            .child(
+                                div()
+                                    .debug_selector(|| "first-control".into())
+                                    .h(gpui::px(20.0))
+                                    .on_mouse_down(gpui::MouseButton::Left, move |_, _, _| {
+                                        press.set(true)
+                                    }),
+                            )
+                            .into_any_element()
+                    },
+                ),
+                cx,
+            )
+        });
+        browser.click(cx, "app-menu");
+        browser.click(cx, "first-control");
+        assert!(pressed.get(), "the first control is clipped away");
         browser.remove_window(cx);
     }
 

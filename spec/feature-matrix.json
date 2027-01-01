@@ -448,6 +448,13 @@
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
     },
+    "challengeSolver": {
+      "macos": "implemented",
+      "windows": "not-applicable:mlx-is-an-apple-framework",
+      "linux": "not-applicable:mlx-is-an-apple-framework",
+      "iphone": "desktop-only:desktop-cli-and-automation",
+      "android": "desktop-only:desktop-cli-and-automation"
+    },
     "cleanUpInactiveTabsAfterMinutes": {
       "macos": "shared",
       "windows": "shared",

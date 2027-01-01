@@ -4196,6 +4196,52 @@ fn a_private_tab_is_never_marked_for_the_agent() {
     assert!(!r.app.page_overlay(&private).agent);
 }
 
+#[test]
+fn the_local_challenge_reader_returns_the_helpers_json() {
+    use std::os::unix::fs::PermissionsExt;
+    let r = running();
+    let dir = tempfile::tempdir().expect("dir");
+    let helper = dir.path().join("helper.py");
+    let script = r#"#!/usr/bin/env python3
+import json, socket, sys
+path = sys.argv[sys.argv.index("--socket") + 1]
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind(path)
+s.listen(4)
+c, _ = s.accept()
+json.loads(c.makefile().readline())
+c.sendall((json.dumps({"ok": True, "version": 1}) + "\n").encode())
+c.close()
+c, _ = s.accept()
+request = json.loads(c.makefile().readline())
+c.sendall((json.dumps({"cells": [1, 4], "target": request.get("target")}) + "\n").encode())
+c.close()
+"#;
+    std::fs::write(&helper, script).expect("helper");
+    std::fs::set_permissions(&helper, std::fs::Permissions::from_mode(0o755)).expect("mode");
+    let image = dir.path().join("crop.jpg");
+    std::fs::write(&image, b"crop").expect("image");
+    unsafe { std::env::set_var("ARDIA_CHALLENGE_HELPER", &helper) };
+    let reply = r.talk(move |client| {
+        client.call(
+            "challenges.read",
+            json!({ "image": image.to_string_lossy(), "rows": 3, "cols": 3, "target": "crosswalks" }),
+        )
+    });
+    unsafe { std::env::remove_var("ARDIA_CHALLENGE_HELPER") };
+    assert_eq!(reply["result"]["answer"]["cells"], json!([1, 4]), "{reply}");
+    assert_eq!(reply["result"]["answer"]["target"], "crosswalks", "{reply}");
+}
+
+#[test]
+fn a_local_reader_without_a_helper_is_refused() {
+    let r = running();
+    unsafe { std::env::remove_var("ARDIA_CHALLENGE_HELPER") };
+    let reply =
+        r.talk(|client| client.call("challenges.read", json!({ "image": "/tmp/crop.jpg" })));
+    assert_eq!(reply["error"]["code"], "refused", "{reply}");
+}
+
 fn press(r: &Running, tab: TabId, id: String, done: bool) {
     ui::UiHost::answer_handoff(&*r.app, tab, id, done);
 }

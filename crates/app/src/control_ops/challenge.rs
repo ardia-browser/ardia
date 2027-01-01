@@ -898,7 +898,7 @@ async fn until_unwanted(wanted: &dyn Fn() -> bool) {
     }
 }
 
-async fn look_with(
+pub(super) async fn look_with(
     c: &AppCoordinator,
     tab: &TabId,
     deadline: Instant,

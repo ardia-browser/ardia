@@ -252,7 +252,7 @@ fn icon_button(
         .into_any_element()
 }
 
-fn tagged(id: impl Into<SharedString>, child: impl IntoElement) -> AnyElement {
+pub(super) fn tagged(id: impl Into<SharedString>, child: impl IntoElement) -> AnyElement {
     let id: SharedString = id.into();
     div()
         .debug_selector(move || id.to_string())
@@ -287,7 +287,7 @@ fn engine_popup(
     panes::popup_sized(view, (&id, name), label, min_width, false, items, false)
 }
 
-fn controls(children: Vec<AnyElement>) -> AnyElement {
+pub(super) fn controls(children: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .flex_row()

@@ -68,5 +68,7 @@ pub enum Custom {
     SearchControlled,
     EngineMode,
     PageEngine,
+    ChallengeSolver,
+    ChallengeModel,
     WebsiteEngines,
 }

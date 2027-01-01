@@ -52,6 +52,7 @@ export const NOT_APPLICABLE_REASONS = new Map([
   ["liquid-glass-is-an-apple-material", ["windows", "linux"]],
   ["macos-draws-its-own-window-buttons", ["macos"]],
   ["metalfx-is-an-apple-framework", ["windows", "linux"]],
+  ["mlx-is-an-apple-framework", ["windows", "linux"]],
   ["no-share-dialog-every-linux-desktop-supports", ["linux"]],
   ["webkit-engine-is-macos-only", ["windows", "linux"]],
 ]);

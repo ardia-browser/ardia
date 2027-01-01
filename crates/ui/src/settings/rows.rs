@@ -653,6 +653,7 @@ pub const ROWS: &[Row] = &[
     row("general.engineMode", General, "Web engine", "Engine", Control::Custom(C::EngineMode))
         .keys("engine mode only just chromium only webkit only safari automatic always webkit limitations limitations not supported unsupported passkeys security keys picture in picture client hints midi casting chromecast chrome.debugger webrequest removeparam about engines how automatic works")
         .when(When::WebKitOffered, ""),
+
     row("general.searchControlled", General, "Search", "An extension is controlling this setting", Control::Custom(C::SearchControlled))
         .says("To change your default search engine, disable the extension or manage its settings.")
         .when(When::ExtensionSearch, ""),
@@ -723,6 +724,11 @@ pub const ROWS: &[Row] = &[
     row("general.crashDetails", General, "Privacy", "What's sent", Link(Act::Command(crate::settings::general_subpages::OPEN_CRASH_DETAILS)))
         .says("What's sent and what's kept on this computer.")
         .keys("telemetry data collection analytics usage data what's sent"),
+    row("general.challengeSolver", General, "Challenge solving", "Challenges", Control::Custom(C::ChallengeSolver))
+        .keys("challenge solver captcha local model off helper auto on device"),
+    row("general.labsChallengeModel", General, "Labs", "Local challenge model", Control::Custom(C::ChallengeModel))
+        .says("Qwen3.5 0.8B abliterated · 1.7 GB · Apache-2.0. Images go only to this computer.")
+        .keys("labs local model download remove abliterated captcha on device size license"),
     row("general.importBrowser", General, "Import", "Import from another browser", Button("Import…", Act::Utility(UtilityWindowKind::Import)))
         .says("From Chrome, Arc, Safari, Firefox and more.")
         .keys("migrate switch transfer import from another browser setup code demo preset arc layout"),

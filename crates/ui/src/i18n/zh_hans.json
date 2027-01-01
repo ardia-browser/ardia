@@ -2576,5 +2576,10 @@
  "Windows couldn't check this update, so it blocked it (error {code}). Your current version still works. Check your connection and update again later.": "Windows 无法检查此更新，因此将其阻止（错误 {code}）。当前版本仍可使用。请检查网络连接，稍后再更新。",
  "Windows blocked this update because of its reputation (error {code}). Your current version still works. The details are in Windows Security > Protection history.": "Windows 因信誉问题阻止了此更新（错误 {code}）。当前版本仍可使用。详情请见“Windows 安全中心 > 保护历史记录”。",
  "Ardia couldn't unpack this update, so nothing was changed. Your current version still works. Free some disk space, then update again.": "Ardia 无法解压此更新，因此未做任何更改。当前版本仍可使用。请释放一些磁盘空间，然后重新更新。",
- "A policy on this PC blocked this update (error {code}). Your current version still works. On a work or school PC, ask your administrator.": "此电脑上的策略阻止了此更新（错误 {code}）。当前版本仍可使用。如果是工作或学校电脑，请联系管理员。"
+ "A policy on this PC blocked this update (error {code}). Your current version still works. On a work or school PC, ask your administrator.": "此电脑上的策略阻止了此更新（错误 {code}）。当前版本仍可使用。如果是工作或学校电脑，请联系管理员。",
+ "Challenge solving": "验证挑战处理",
+ "Challenges": "验证挑战",
+ "Labs": "实验室",
+ "Local challenge model": "本地验证挑战模型",
+ "Qwen3.5 0.8B abliterated · 1.7 GB · Apache-2.0. Images go only to this computer.": "Qwen3.5 0.8B abliterated · 1.7 GB · Apache-2.0。图片只会发送到这台电脑。"
 }

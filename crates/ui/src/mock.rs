@@ -1344,6 +1344,13 @@ impl UiHost for MockUiHost {
         self.record(HostCall::TakeOverHandoff { tab, id });
     }
 
+    fn challenge_model(&self, _action: &str) -> serde_json::Value {
+        serde_json::json!({
+            "card": { "name": "Qwen3.5 0.8B abliterated VLM", "params": "0.8B", "license": "Apache-2.0", "bytes": 1706030684u64 },
+            "status": { "state": "absent" }
+        })
+    }
+
     fn agent_holds(&self, tab_id: &TabId) -> bool {
         self.recorded.lock().agent_tabs.contains(tab_id)
     }

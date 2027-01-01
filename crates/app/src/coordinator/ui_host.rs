@@ -1379,6 +1379,10 @@ impl UiHost for AppCoordinator {
         self.take_over_handoff_now(&tab, &id);
     }
 
+    fn challenge_model(&self, action: &str) -> serde_json::Value {
+        crate::challenge_model::act(self, action)
+    }
+
     fn agent_holds_in(&self, state: &state::BrowserState, tab_id: &TabId) -> bool {
         crate::control_tabs::held_by_cli(tab_id)
             && crate::control_methods::eligible_tab(state, tab_id.as_str())

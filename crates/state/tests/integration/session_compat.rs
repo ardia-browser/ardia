@@ -67,6 +67,9 @@ fn launch_stamped(doc: &Value, state: &state::state::BrowserState) -> Value {
         settings
             .entry("tabStripMode")
             .or_insert_with(|| json!("classic"));
+        settings
+            .entry("challengeSolver")
+            .or_insert_with(|| json!("off"));
     }
     retire_unchosen_defaults(&mut out);
     let stamp = |row: &mut Value| {

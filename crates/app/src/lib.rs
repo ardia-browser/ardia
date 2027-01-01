@@ -24,6 +24,8 @@ pub mod busy_tabs;
 pub mod calendar;
 pub mod capture;
 pub mod cast;
+pub mod challenge_helper;
+pub mod challenge_model;
 pub mod child_cpu;
 mod chromium_groups;
 pub mod cli;

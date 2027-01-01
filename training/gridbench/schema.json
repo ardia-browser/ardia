@@ -1,0 +1,128 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gridbench.local/schema.json",
+  "title": "GridBench Schemas",
+  "description": "JSON Schemas for a GridBench dataset record and an evaluation score.",
+  "oneOf": [
+    { "$ref": "#/$defs/record" },
+    { "$ref": "#/$defs/score" }
+  ],
+  "$defs": {
+    "record": {
+      "title": "Record",
+      "description": "One web UI widget grid tile selection record.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "image_sha256",
+        "instruction",
+        "rows",
+        "cols",
+        "cells",
+        "worker",
+        "confidence"
+      ],
+      "properties": {
+        "image_sha256": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "Lowercase hex SHA-256 digest of the widget image file."
+        },
+        "instruction": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Short instruction line describing which tiles to select."
+        },
+        "rows": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of rows in the tile grid."
+        },
+        "cols": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of columns in the tile grid."
+        },
+        "cells": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "description": "Zero-based target cell indices ordered left to right, top to bottom."
+        },
+        "worker": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Identifier for who produced the label."
+        },
+        "confidence": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Label confidence between 0 and 1."
+        },
+        "image": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional image path relative to the dataset file."
+        }
+      }
+    },
+    "score": {
+      "title": "Score",
+      "description": "Aggregate evaluation score for one model on GridBench.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "model",
+        "size_gb",
+        "cells_accuracy",
+        "text_accuracy",
+        "drag_error",
+        "latency_ms",
+        "declined"
+      ],
+      "properties": {
+        "model": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Model identifier."
+        },
+        "size_gb": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Model footprint in gigabytes."
+        },
+        "cells_accuracy": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Exact-set cell selection accuracy between 0 and 1."
+        },
+        "text_accuracy": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Case-insensitive text accuracy between 0 and 1."
+        },
+        "drag_error": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Mean drag distance error in pixels."
+        },
+        "latency_ms": {
+          "type": "number",
+          "minimum": 0,
+          "description": "Mean response latency in milliseconds."
+        },
+        "declined": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Count of refused or unparseable responses."
+        }
+      }
+    }
+  }
+}

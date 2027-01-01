@@ -64,5 +64,8 @@ proptest-regressions/
 *.db-journal
 report.*.json
 apps/site/public/demo/*.wasm
+training/gpu/sft*/
+training/gpu/student-lora*/
+training/gpu/
 !/tools/lint-rules/ratchet/**/
 !/tools/lint-rules/ratchet/**/*.txt

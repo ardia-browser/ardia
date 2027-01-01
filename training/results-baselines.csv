@@ -1,0 +1,4 @@
+model,size_gb,cells_accuracy,text_accuracy,drag_error,latency_ms,refusals
+qwen3.5-0.8b,1.6,0.0,0.0,0.0,3073.88,0
+random,0.0,0.0,0.0,0.0,0.0,0
+center,0.0,0.0,0.0,0.0,0.0,0

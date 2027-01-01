@@ -9,6 +9,7 @@ import { testFolder } from "../lib/test-folder.mjs";
 const YAML = requirePackage("yaml");
 const ACTION_URL = new URL("../../.github/actions/rust-cache-save/action.yml", import.meta.url);
 const readAction = () => YAML.parse(readFileSync(ACTION_URL, "utf8"));
+const bash = { skip: process.platform === "win32" && "drives bash scripts" };
 
 const findGnuTar = () => {
   for (const bin of ["gtar", "tar"]) {
@@ -18,7 +19,7 @@ const findGnuTar = () => {
   return null;
 };
 
-test("macOS and Linux Cargo cache saves enable long-distance zstd and restore default compression afterwards", () => {
+test("macOS and Linux Cargo cache saves enable long-distance zstd and restore default compression afterwards", bash, () => {
   const action = readAction();
   const { steps } = action.runs;
   const wrapIndex = steps.findIndex((step) => step.name === "Compress Cargo cache with fast long-distance zstd");
@@ -39,13 +40,18 @@ test("macOS and Linux Cargo cache saves enable long-distance zstd and restore de
   assert.match(restore.run, /cargo-cache-zstd\/zstdmt/);
 
   const dir = testFolder("rust-cache-save-zstd-");
+  const stubZstdDir = join(dir, "stub-zstd");
   const runnerTemp = join(dir, "runner-temp");
   const ghPath = join(dir, "github-path");
+  mkdirSync(stubZstdDir, { recursive: true });
   mkdirSync(runnerTemp, { recursive: true });
+  const stubZstd = join(stubZstdDir, "zstd");
+  writeFileSync(stubZstd, "#!/bin/bash\nexit 0\n");
+  chmodSync(stubZstd, 0o755);
   writeFileSync(ghPath, "");
 
   const wrapRes = spawnSync("/bin/bash", ["--norc", "-ec", wrap.run], {
-    env: { ...process.env, RUNNER_TEMP: runnerTemp, GITHUB_PATH: ghPath },
+    env: { ...process.env, PATH: `${stubZstdDir}:${process.env.PATH}`, RUNNER_TEMP: runnerTemp, GITHUB_PATH: ghPath },
     encoding: "utf8",
   });
   assert.equal(wrapRes.status, 0, wrapRes.stdout + wrapRes.stderr);
@@ -100,7 +106,7 @@ test("macOS and Linux Cargo cache saves enable long-distance zstd and restore de
   assert.ok(!existsSync(zstdmt));
 });
 
-test("wrapper step skips creating zstdmt when zstd is not on PATH", () => {
+test("wrapper step skips creating zstdmt when zstd is not on PATH", bash, () => {
   const wrap = readAction().runs.steps.find((step) => step.name === "Compress Cargo cache with fast long-distance zstd");
   assert.ok(wrap);
   const dir = testFolder("rust-cache-save-no-zstd-");
@@ -118,7 +124,7 @@ test("wrapper step skips creating zstdmt when zstd is not on PATH", () => {
   assert.equal(readFileSync(ghPath, "utf8"), "");
 });
 
-test("macOS transient artifact pruning removes target-triple and release-macos build dSYMs while preserving symlinks and build outputs", () => {
+test("macOS transient artifact pruning removes target-triple and release-macos build dSYMs while preserving symlinks and build outputs", bash, () => {
   const prune = readAction().runs.steps.find((step) => step.name === "Prune transient Cargo artifacts");
   assert.ok(prune);
   const dir = testFolder("rust-cache-save-dsym-");

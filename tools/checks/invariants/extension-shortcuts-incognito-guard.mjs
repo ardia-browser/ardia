@@ -147,25 +147,31 @@ function isOtrIncognitoConjunction(expr) {
     }
     if (!isPresenceCheck(part)) return false;
   }
-  return (
-    otrReceivers.length > 0 &&
-    incognitoContexts.length > 0 &&
-    otrReceivers.every((receiver) => incognitoContexts.includes(receiver)) &&
-    incognitoContexts.every((ctx) => otrReceivers.includes(ctx))
-  );
+  if (otrReceivers.length === 0 || incognitoContexts.length === 0) return null;
+  const guardContext = otrReceivers[0];
+  if (
+    !otrReceivers.every((receiver) => receiver === guardContext) ||
+    !incognitoContexts.every((ctx) => ctx === guardContext)
+  ) {
+    return null;
+  }
+  return guardContext;
 }
 
-function isIncognitoGuardCondition(expr) {
+function extractIncognitoGuardContext(expr) {
   const disjuncts = flattenLogical(expr, "||");
+  let guardContext = null;
   let guardCount = 0;
   for (const raw of disjuncts) {
-    if (isOtrIncognitoConjunction(raw)) {
+    const matched = isOtrIncognitoConjunction(raw);
+    if (matched) {
+      guardContext = matched;
       guardCount++;
       continue;
     }
-    if (!isNullCheck(raw)) return false;
+    if (!isNullCheck(raw)) return null;
   }
-  return guardCount === 1;
+  return guardCount === 1 ? guardContext : null;
 }
 
 function skipWhitespace(src, start) {
@@ -215,16 +221,43 @@ function readConsequent(masked, afterClose) {
   const at = skipWhitespace(masked, afterClose + 1);
   if (masked[at] === "{") {
     const close = extractBalanced(masked, at, "{", "}");
-    return close >= 0 ? masked.slice(at, close + 1) : null;
+    return close >= 0 ? { text: masked.slice(at, close + 1), end: close + 1 } : null;
   }
   const semi = masked.indexOf(";", at);
-  return semi >= 0 ? masked.slice(at, semi + 1) : null;
+  return semi >= 0 ? { text: masked.slice(at, semi + 1), end: semi + 1 } : null;
 }
 
 function isUnconditionalReturnFalse(consequent) {
   return (
     consequent !== null &&
-    (/^\{\s*return\s+false\s*;\s*\}$/.test(consequent) || /^return\s+false\s*;$/.test(consequent))
+    (/^\{\s*return\s+false\s*;\s*\}$/.test(consequent.text) ||
+      /^return\s+false\s*;$/.test(consequent.text))
+  );
+}
+
+function findCommandServiceGetCalls(slice) {
+  const calls = [];
+  const pattern = /\bCommandService::Get\s*\(/g;
+  for (const match of slice.matchAll(pattern)) {
+    const open = match.index + match[0].length - 1;
+    const close = extractBalanced(slice, open, "(", ")");
+    if (close < 0) return null;
+    const args = splitTopLevel(slice.slice(open + 1, close), ",");
+    if (args.length !== 1 || !args[0]) return null;
+    calls.push({
+      index: match.index,
+      context: normalizeExpr(stripOuterParens(args[0])),
+    });
+  }
+  return calls;
+}
+
+function isReassignedBefore(slice, name) {
+  if (!/^[A-Za-z_]\w*$/.test(name)) return false;
+  return (
+    new RegExp(`(?<![A-Za-z0-9_.>:])${name}\\s*(?:[-+*/%&|^]|<<|>>)?=(?!=)`).test(slice) ||
+    new RegExp(`(?<![A-Za-z0-9_.>:])${name}\\s*(?:\\+\\+|--)`).test(slice) ||
+    new RegExp(`(?:(?<![A-Za-z0-9_&])&|\\+\\+|--)\\s*${name}\\b`).test(slice)
   );
 }
 
@@ -246,8 +279,19 @@ function hasTopLevelGuard(body) {
       if (close >= 0) {
         const cond = inner.slice(open + 1, close);
         const consequent = readConsequent(inner, close);
-        if (isIncognitoGuardCondition(cond) && isUnconditionalReturnFalse(consequent)) {
-          return true;
+        const guardContext = extractIncognitoGuardContext(cond);
+        if (guardContext && isUnconditionalReturnFalse(consequent)) {
+          const afterGuard = inner.slice(consequent.end);
+          const calls = findCommandServiceGetCalls(afterGuard);
+          return Boolean(
+            calls &&
+              calls.length > 0 &&
+              calls.every(
+                (call) =>
+                  call.context === guardContext &&
+                  !isReassignedBefore(afterGuard.slice(0, call.index), guardContext),
+              ),
+          );
         }
       }
     }
@@ -273,7 +317,7 @@ function checkPlatform(raw, spec) {
     found.push(`${spec.name}: missing PopulateCommands body`);
   } else if (!hasTopLevelGuard(body)) {
     found.push(
-      `${spec.name}: PopulateCommands must return false on IsOffTheRecord() && !IsIncognitoEnabled(...) before accessing CommandService or commands`,
+      `${spec.name}: PopulateCommands must return false on IsOffTheRecord() && !IsIncognitoEnabled(...) using the same unmodified context passed to CommandService::Get`,
     );
   }
   return found;
@@ -503,6 +547,36 @@ test("invalid or weakened incognito guards are rejected", () => {
       windows,
       "context->IsOffTheRecord()",
       "other->IsOffTheRecord()",
+    ],
+    [
+      "original BrowserContext checked while CommandService::Get uses private context",
+      GOOD_WINDOWS,
+      windows,
+      `  content::BrowserContext* context = browser_context();
+  if (context->IsOffTheRecord() &&
+      !extensions::util::IsIncognitoEnabled(extension->id(), context)) {
+    return false;
+  }`,
+      `  content::BrowserContext* context = browser_context();
+  content::BrowserContext* original = context->GetOriginalBrowserContext();
+  if (original->IsOffTheRecord() &&
+      !extensions::util::IsIncognitoEnabled(extension->id(), original)) {
+    return false;
+  }`,
+    ],
+    [
+      "guard context reassigned before CommandService::Get",
+      GOOD_MAC,
+      mac,
+      `${macGuard}  extensions::CommandService* service =`,
+      `${macGuard}  context = other;\n  extensions::CommandService* service =`,
+    ],
+    [
+      "CommandService::Get removed after guard",
+      GOOD_MAC,
+      mac,
+      "  extensions::CommandService* service =\n      extensions::CommandService::Get(context);\n",
+      "  extensions::CommandService* service = nullptr;\n",
     ],
     [
       "guard inside string literal",

@@ -464,7 +464,7 @@ pub fn url_filter_patterns(filter: &str) -> Vec<String> {
     }]
 }
 
-fn hosts_line(line: &str) -> Option<String> {
+fn hosts_line(line: &str) -> Option<&str> {
     let rest = line
         .strip_prefix("0.0.0.0")
         .or_else(|| line.strip_prefix("127.0.0.1"))?;
@@ -476,7 +476,7 @@ fn hosts_line(line: &str) -> Option<String> {
         && host
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '.' || c == '-'))
-    .then(|| format!("||{host}^"))
+    .then_some(host)
 }
 
 fn network(
@@ -484,12 +484,7 @@ fn network(
     strict: &mut BTreeSet<String>,
     strict_allow: &mut BTreeSet<String>,
 ) -> Option<Vec<SavedRule>> {
-    let converted = if line.starts_with('0') || line.starts_with('1') {
-        hosts_line(line)
-    } else {
-        None
-    };
-    let mut text: &str = converted.as_deref().unwrap_or(line);
+    let mut text = line;
     let exception = text.starts_with("@@");
     if exception {
         text = &text[2..];
@@ -693,6 +688,15 @@ pub fn parse(text: &str) -> UserFilters {
             }
             continue;
         }
+        let converted;
+        let line = match hosts_line(line) {
+            Some("localhost" | "localhost.localdomain" | "local" | "0.0.0.0") => continue,
+            Some(host) => {
+                converted = format!("||{host}^");
+                &converted
+            }
+            None => line,
+        };
         match network(line, &mut strict, &mut strict_allow) {
             Some(rules) => {
                 out.accepted += 1;
@@ -810,6 +814,18 @@ impl Bisect {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hosts_lists_skip_local_names_but_keep_site_rules() {
+        let filters = parse(
+            "127.0.0.1 localhost\n127.0.0.1 localhost.localdomain\n127.0.0.1 local\n0.0.0.0 0.0.0.0\n0.0.0.0 track.io",
+        );
+        assert_eq!(filters.strict_hosts, vec!["track.io"]);
+        assert_eq!(filters.network.len(), 1);
+        assert_eq!(filters.accepted, 1);
+        assert_eq!(filters.rejected, 0);
+        assert_eq!(parse("||localhost^").strict_hosts, vec!["localhost"]);
+    }
 
     #[test]
     fn network_rules_match_the_old_json() {

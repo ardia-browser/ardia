@@ -88,24 +88,28 @@ test("plugin shortcut separator invariant catches missing suffixes, trim_end_mat
             parts.push(tail);
             parts`;
 
-  assert.throws(() => checkStrokeParse(mutate(plugins, prefixBranch, oldBranch)), assert.AssertionError);
-  assert.throws(() => checkStrokeParse(mutate(plugins, prefixBranch, pr20594Branch)), assert.AssertionError);
-  assert.throws(
-    () => checkStrokeParse(mutate(plugins, fixedSuffixes, '[("++", "+"), ("+-", "-"), ("--", "-")]')),
-    assert.AssertionError,
-  );
-  assert.throws(
-    () => checkStrokeParse(mutate(plugins, fixedSuffixes, '[("++", "+"), ("+-", "-"), ("-+", "+")]')),
-    assert.AssertionError,
-  );
-  assert.throws(
-    () => checkStrokeParse(mutate(plugins, fixedTail, "head.trim_end_matches(['+', '-']).split(['+', '-']).chain([tail]).collect()")),
-    assert.AssertionError,
-  );
-  assert.throws(
-    () => checkStrokeParse(mutate(plugins, fixedTail, "text.split_at(text.len() - 1).0.split(['+', '-']).chain([tail]).collect()")),
-    assert.AssertionError,
-  );
+  for (const [mutated, expected] of [
+    [mutate(plugins, prefixBranch, oldBranch), /must handle trailing "-\+"/],
+    [mutate(plugins, prefixBranch, pr20594Branch), /must use strip_suffix/],
+    [
+      mutate(plugins, fixedSuffixes, '[("++", "+"), ("+-", "-"), ("--", "-")]'),
+      /must handle trailing "-\+"/,
+    ],
+    [
+      mutate(plugins, fixedSuffixes, '[("++", "+"), ("+-", "-"), ("-+", "+")]'),
+      /must handle trailing "--"/,
+    ],
+    [
+      mutate(plugins, fixedTail, "head.trim_end_matches(['+', '-']).split(['+', '-']).chain([tail]).collect()"),
+      /must not strip repeated \+ or - separators/,
+    ],
+    [
+      mutate(plugins, fixedTail, "text.split_at(text.len() - 1).0.split(['+', '-']).chain([tail]).collect()"),
+      /must not slice at len\(\) - 1/,
+    ],
+  ]) {
+    assert.throws(() => checkStrokeParse(mutated), expected);
+  }
 
   assert.equal(
     dualSeparatorViolations(

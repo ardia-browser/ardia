@@ -10,10 +10,11 @@ struct Rules {
     bearer: Regex,
     secret: Regex,
     text: Vec<(Regex, &'static str)>,
+    windows_path: Regex,
     long_token: Regex,
 }
 
-fn compile(pattern: &str) -> Regex {
+pub(crate) fn compile(pattern: &str) -> Regex {
     Regex::new(pattern).unwrap_or_else(|_| Regex::new("$^").expect("empty pattern"))
 }
 
@@ -97,7 +98,9 @@ fn build_rules(classes: &Classes) -> Rules {
                 "<email>",
             ),
             (
-                compile(r#"(^|[\s(\[{=:,"'])~?/?(?:[^\s/"'<>()\[\]{}]+/)+[^\s"'<>()\[\]{},;]*"#),
+                compile(
+                    r#"(^|[\s(\[{=:,"'])~?/?(?:(?:\[user\]|[^\s/"'<>()\[\]{}])+/)+(?:\[user\]|[^\s"'<>()\[\]{},;])*"#,
+                ),
                 "${1}<path>",
             ),
             (compile(r"(^|[\s(\[{=:,])~($|[\s)\]},;])"), "${1}<path>${2}"),
@@ -131,6 +134,9 @@ fn build_rules(classes: &Classes) -> Rules {
             (compile(&format!(r"\b[{d}]{{5,}}\b")), "<n>"),
             (compile(r"(?i)\b(?:0x)?[0-9a-f]{12,}\b"), "<hex>"),
         ],
+        windows_path: compile(
+            r#"(^|[\s(\[{=:,"'])(?:[A-Za-z]:\\|\\\\[?.]\\|\\\\\\\\[?.]\\\\|\\\\\\\\[^\s\\/"'<>()\[\]{}:*?|,;]+\\\\|\\\\[^\s\\/"'<>()\[\]{}:*?|,;]+\\|[^\s\\/"'<>()\[\]{}]+\\)(?:\[user\]|[^\s"'<>()\[\]{}|*?])*"#,
+        ),
         long_token: compile(r"[A-Za-z0-9+/_-]{32,}={0,2}"),
     }
 }
@@ -272,10 +278,47 @@ fn take_chars(text: &str, count: usize) -> String {
     text.chars().take(count).collect()
 }
 
+pub(crate) use crate::windows_home::redact_windows_home_paths;
+
+pub(crate) fn scrub_symbol(symbol: &str) -> String {
+    static PATH_LIKE: OnceLock<Regex> = OnceLock::new();
+    static QUOTED: OnceLock<Regex> = OnceLock::new();
+    let text = redact_windows_home_paths(symbol);
+    let cleaned = PATH_LIKE
+        .get_or_init(|| compile(r"\S*[/\\]\S*"))
+        .replace_all(&text, "<path>");
+    QUOTED
+        .get_or_init(|| compile(r#""[^"]*""#))
+        .replace_all(&cleaned, "<text>")
+        .into_owned()
+}
+
+fn replace_paths(pattern: &Regex, text: &str) -> String {
+    pattern
+        .replace_all(text, |caps: &Captures| {
+            let lead = &caps[1];
+            let body = &caps[0][lead.len()..];
+            let path = body.trim_end_matches(|c| ".,;:!?|*".contains(c));
+            if path.is_empty() {
+                caps[0].to_owned()
+            } else {
+                format!("{lead}<path>{}", &body[path.len()..])
+            }
+        })
+        .into_owned()
+}
+
 fn redact_with(rules: &Rules, text: &str) -> String {
-    let mut text = scrub_tokens_with(rules, text);
-    for (pattern, placeholder) in &rules.text {
-        text = pattern.replace_all(&text, *placeholder).into_owned();
+    let mut text = redact_windows_home_paths(&scrub_tokens_with(rules, text));
+    for (index, (pattern, placeholder)) in rules.text.iter().enumerate() {
+        text = if index == 3 {
+            replace_paths(pattern, &text)
+        } else {
+            pattern.replace_all(&text, *placeholder).into_owned()
+        };
+        if index == 3 {
+            text = replace_paths(&rules.windows_path, &text);
+        }
     }
     rules
         .long_token
@@ -479,6 +522,9 @@ mod tests {
             "password\x0B=\x0Chunter2!x and token:\x0Babcdefgh12",
             "Bearer\x0Cabcdefgh1234 Basic\x0Bzz",
             "open\x0Bconfig.json\x0C/Users/me/a/b now ~ (~)",
+            r"C:\Users\Jane Doe\Logs",
+            r"\\?\C:\Users\jane\AppData",
+            r"\\server\share\Users\jane\Logs",
             "id 0bfd5903-d13d-44db-aa99-127354f336d5 10.0.0.1:80 [::1]",
             "ghp_abcdefghijklmnopqrstuvwxyz sk-proj-abcdefghijklmnopq AKIAABCDEFGHIJKLMNOP",
             "eyJhbGciOi.eyJzdWIiOi.sig AIzaSyA-abcdefghijklmnopqrstuvwxyz1234 ya29.abcdefghijklmnopqrstu",
@@ -560,6 +606,131 @@ mod tests {
             long.as_str(),
         ] {
             assert_eq!(cleaned(place, place)["crash_posted_from"], place);
+        }
+    }
+
+    #[test]
+    fn windows_home_paths_are_redacted_and_prose_is_kept() {
+        for (input, expected) in [
+            (
+                r"crash in C:\Users\jane\AppData\Local\Ardia",
+                "crash in <path>",
+            ),
+            (r"d:\users\Jane Doe\Logs", "<path>"),
+            (r"C:\\Users\\jane\\Logs", "<path>"),
+            (r"\\?\C:\Users\jane\AppData", "<path>"),
+            (r"\\?\C:\Users\Jane (Doe)\Logs", "<path>"),
+            (r"\\.\C:\Users\jane\Logs", "<path>"),
+            (r"\\\\?\\C:\\Users\\jane\\Logs", "<path>"),
+            (r"\\server\Users\jane\Logs", "<path>"),
+            (r"\\server\share\Users\Jane Doe\AppData", "<path>"),
+            (r"\\server\C$\Users\Jane Doe\AppData", "<path>"),
+            (r"\\?\UNC\server\share\Users\jane\AppData", "<path>"),
+            (r"\\?\UNC\server\Users\Jane Doe\Logs", "<path>"),
+            (r"\\\\server\\Users\\jane\\Logs", "<path>"),
+            (r"\\\\?\\UNC\\server\\C$\\Users\\jane\\Logs", "<path>"),
+            ("C:/Users/Jane Doe/Logs", "<path>"),
+            (r"C:\Users\Jane Doe/Logs", "<path>"),
+            ("file:///C:/Users/jane/Logs", "<url>"),
+            ("file:///C:/Users/Jane%20Doe/Logs", "<url>"),
+            ("file:///C:/Users/Jane Doe/Logs", "<url>"),
+            ("file://localhost/C:/Users/jane/Logs", "<url>"),
+            (r"C:\Users\Doe, Jane\Logs", "<path>"),
+            (r"C:\Users\Jane;Doe\Logs", "<path>"),
+            (r"C:\Users\O'Brien\Logs", "<path>"),
+            (r"C:\Users\José García\AppData\Local", "<path>"),
+            (r"C:\Users\Zoë\Logs", "<path>"),
+            (r"C:\Users\Иван\AppData", "<path>"),
+            (r"C:\Users\jane.doe\AppData", "<path>"),
+            (r"C:\Users\李 and E:\Users\bob", "<path> and <path>"),
+            (
+                r"Opening C:\Users\jane crashes every time",
+                "Opening <path> crashes every time",
+            ),
+            (
+                r"Opening C:\Users\jane crashes every time: see log",
+                "Opening <path> crashes every time: see log",
+            ),
+            (
+                r"cannot open C:\Users\John Smith: access is denied",
+                "cannot open <path>: access is denied",
+            ),
+            (r"C:\Users\Mary Jane Watson: exception", "<path>: exception"),
+            (
+                r"C:\Users\John Smith> ardia --version",
+                "<path>> ardia --version",
+            ),
+            (r"C:\Users\Jane Doe|next", "<path>|next"),
+            (r"C:\Users\Jane Doe*", "<path>*"),
+            (r"C:\Users\Jane Doe?", "<path>?"),
+            (
+                r"See C:\Users\jane. Next sentence.",
+                "See <path>. Next sentence.",
+            ),
+            (r"(C:\Users\jane)", "(<path>)"),
+            (
+                r"crash in C:\Users\jane and /home/bob/x",
+                "crash in <path> and <path>",
+            ),
+            (
+                "read\u{00a0}C:\\Users\\jörg\\AppData failed",
+                "read <path> failed",
+            ),
+        ] {
+            let out = scrub_text(input, 200);
+            assert_eq!(out, expected, "{input:?}");
+            assert_eq!(scrub_text(&out, 200), out, "idempotent: {out:?}");
+        }
+        let props = json!({
+            "win": r"\\?\C:\Users\Mary Jane Watson\AppData\Local\Ardia",
+        });
+        let cleaned = clean_properties(props.as_object().expect("map"));
+        assert_eq!(cleaned["win"], "<path>");
+        for (input, expected) in [
+            (r#""C:\Users\Jane Doe""#, r#""C:\Users\[user]""#),
+            (r"'C:\Users\O'Brien'", r"'C:\Users\[user]'"),
+            (r"'C:\Users\O'Brien\Logs'", r"'C:\Users\[user]\Logs'"),
+            (
+                r#"{"path":"C:\\Users\\Jane Doe"}"#,
+                r#"{"path":"C:\\Users\\[user]"}"#,
+            ),
+            (
+                r"C:\Users\[user] when opening a tab",
+                r"C:\Users\[user] when opening a tab",
+            ),
+            (
+                r"C:\Users\<user> when opening a tab",
+                r"C:\Users\<user> when opening a tab",
+            ),
+            (r"C:\Users\[user]2\Logs", r"C:\Users\[user]\Logs"),
+            (r"C:\Users\<user>2\Logs", r"C:\Users\[user]\Logs"),
+            (
+                r"https://users/docs/index.html",
+                r"https://users/docs/index.html",
+            ),
+            (r"C:\Projects\Users\guide.md", r"C:\Projects\Users\guide.md"),
+            (
+                r"C:\\Projects\\Users\\guide.md",
+                r"C:\\Projects\\Users\\guide.md",
+            ),
+            (
+                r"\\?\C:\Projects\Users\guide.md",
+                r"\\?\C:\Projects\Users\guide.md",
+            ),
+            (
+                r#""\\Projects\\Users\\guide.md""#,
+                r#""\\Projects\\Users\\guide.md""#,
+            ),
+            (r"\\.\Users\guide.md", r"\\.\Users\guide.md"),
+            (r"\\?\UNC\Users\guide.md", r"\\?\UNC\Users\guide.md"),
+            (r"C:\Users", r"C:\Users"),
+            ("C:\\Users\\", "C:\\Users\\"),
+            (r"C:\Users\..\Windows", r"C:\Users\..\Windows"),
+            (r"C:\Users\.\Logs", r"C:\Users\.\Logs"),
+        ] {
+            let out = redact_windows_home_paths(input);
+            assert_eq!(out, expected, "{input:?}");
+            assert_eq!(redact_windows_home_paths(&out), out, "idempotent: {out:?}");
         }
     }
 }

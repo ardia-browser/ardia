@@ -14,3 +14,84 @@ test("scrub, free_text and only_placeholders match Python on a mixed corpus", ()
     limits.forEach((limit, at) => assert.deepEqual(freeText(text, limit), free[at], `free_text ${limit} ${JSON.stringify(text)}`));
   }
 });
+
+test("scrub redacts Windows home paths across shapes while keeping prose and idempotency", () => {
+  const cases: [string, string][] = [
+    [String.raw`crash in C:\Users\jane\AppData\Local\Ardia`, String.raw`crash in C:\Users\<user>\AppData\Local\Ardia`],
+    [String.raw`d:\users\Jane Doe\Logs`, String.raw`d:\users\<user>\Logs`],
+    [String.raw`C:\\Users\\jane\\Logs`, String.raw`C:\\Users\\<user>\\Logs`],
+    [String.raw`{"path":"C:\\Users\\Jane Doe\\AppData"}`, String.raw`{"path":"C:\\Users\\<user>\\AppData"}`],
+    [String.raw`{"path":"C:\\Users\\Jane Doe"}`, String.raw`{"path":"C:\\Users\\<user>"}`],
+    [String.raw`\\?\C:\Users\jane\AppData`, String.raw`\\?\C:\Users\<user>\AppData`],
+    [String.raw`\\?\C:\Users\Jane (Doe)\Logs`, String.raw`\\?\C:\Users\<user>\Logs`],
+    [String.raw`\\.\C:\Users\jane\Logs`, String.raw`\\.\C:\Users\<user>\Logs`],
+    [String.raw`\\\\?\\C:\\Users\\jane\\Logs`, String.raw`\\\\?\\C:\\Users\\<user>\\Logs`],
+    [String.raw`\\server\Users\jane\Logs`, String.raw`\\server\Users\<user>\Logs`],
+    [String.raw`\\server\share\Users\Jane Doe\AppData`, String.raw`\\server\share\Users\<user>\AppData`],
+    [String.raw`\\server\C$\Users\Jane Doe\AppData`, String.raw`\\server\C$\Users\<user>\AppData`],
+    [String.raw`\\?\UNC\server\share\Users\jane\AppData`, String.raw`\\?\UNC\server\share\Users\<user>\AppData`],
+    [String.raw`\\?\UNC\server\Users\Jane Doe\Logs`, String.raw`\\?\UNC\server\Users\<user>\Logs`],
+    [String.raw`\\\\server\\Users\\jane\\Logs`, String.raw`\\\\server\\Users\\<user>\\Logs`],
+    [String.raw`\\\\?\\UNC\\server\\C$\\Users\\jane\\Logs`, String.raw`\\\\?\\UNC\\server\\C$\\Users\\<user>\\Logs`],
+    ["C:/Users/Jane Doe/Logs", "C:/Users/<user>/Logs"],
+    [String.raw`C:\Users\Jane Doe/Logs`, String.raw`C:\Users\<user>/Logs`],
+    ["file:///C:/Users/jane/Logs", "file:///C:/Users/<user>/Logs"],
+    ["file:///C:/Users/jane/Logs?token=abc#frag", "file:///C:/Users/<user>/Logs?<redacted>"],
+    ["file:///C:/Users/Jane%20Doe/Logs", "file:///C:/Users/<user>/Logs"],
+    ["file:///C:/Users/Jane Doe/Logs", "file:///C:/Users/<user>/Logs"],
+    ["file://localhost/C:/Users/jane/Logs", "file://localhost/C:/Users/<user>/Logs"],
+    [String.raw`C:\Users\Doe, Jane\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\Jane;Doe\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\O'Brien\Logs`, String.raw`C:\Users\<user>\Logs`],
+    ["C:\\Users\\José García\\AppData\\Local", "C:\\Users\\<user>\\AppData\\Local"],
+    ["C:\\Users\\Zoë\\Logs", "C:\\Users\\<user>\\Logs"],
+    ["C:\\Users\\Иван\\AppData", "C:\\Users\\<user>\\AppData"],
+    [String.raw`C:\Users\jane.doe\AppData`, String.raw`C:\Users\<user>\AppData`],
+    ["C:\\Users\\李 and E:\\Users\\bob", "C:\\Users\\<user> and E:\\Users\\<user>"],
+    [String.raw`"C:\Users\Jane Doe"`, String.raw`"C:\Users\<user>"`],
+    [String.raw`'C:\Users\Jane Doe'`, String.raw`'C:\Users\<user>'`],
+    ["`C:\\Users\\Jane Doe`", "`C:\\Users\\<user>`"],
+    [String.raw`'C:\Users\O'Brien'`, String.raw`'C:\Users\<user>'`],
+    [String.raw`'C:\Users\O'Brien\Logs'`, String.raw`'C:\Users\<user>\Logs'`],
+    [String.raw`cannot open C:\Users\John Smith: access is denied`, String.raw`cannot open C:\Users\<user>: access is denied`],
+    [String.raw`C:\Users\Mary Jane Watson: exception`, String.raw`C:\Users\<user>: exception`],
+    [String.raw`C:\Users\John Smith> ardia --version`, String.raw`C:\Users\<user>> ardia --version`],
+    [String.raw`C:\Users\Jane Doe|next`, String.raw`C:\Users\<user>|next`],
+    [String.raw`C:\Users\Jane Doe*`, String.raw`C:\Users\<user>*`],
+    [String.raw`C:\Users\Jane Doe?`, String.raw`C:\Users\<user>?`],
+    [String.raw`Opening C:\Users\jane crashes every time`, String.raw`Opening C:\Users\<user> crashes every time`],
+    [String.raw`Opening C:\Users\jane crashes every time: see log`, String.raw`Opening C:\Users\<user> crashes every time: see log`],
+    [String.raw`See C:\Users\jane. Next sentence.`, String.raw`See C:\Users\<user>. Next sentence.`],
+    [String.raw`(C:\Users\jane)`, String.raw`(C:\Users\<user>)`],
+    [String.raw`crash in C:\Users\jane and /home/bob/x`, String.raw`crash in C:\Users\<user> and /home/<user>/x`],
+    [String.raw`C:\Users\[user] when opening a tab`, String.raw`C:\Users\[user] when opening a tab`],
+    [String.raw`C:\Users\<user> when opening a tab`, String.raw`C:\Users\<user> when opening a tab`],
+    [String.raw`C:\Users\[user]2\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\<user>2\Logs`, String.raw`C:\Users\<user>\Logs`],
+    ["/Users/[user]/Logs", "/Users/[user]/Logs"],
+    ["/Users/[user]2/Logs", "/Users/<user>/Logs"],
+    ["/Users/<user>2/Logs", "/Users/<user>/Logs"],
+    ["https://users/docs/index.html", "https://users/docs/index.html"],
+    ["https://example.com/users/123/profile", "https://example.com/users/123/profile"],
+    ["a://users/docs/index.html", "a://users/docs/index.html"],
+    ["http-s://users/docs/index.html", "http-s://users/docs/index.html"],
+    [String.raw`C:\Projects\Users\guide.md`, String.raw`C:\Projects\Users\guide.md`],
+    [String.raw`C:\\Projects\\Users\\guide.md`, String.raw`C:\\Projects\\Users\\guide.md`],
+    [String.raw`\\?\C:\Projects\Users\guide.md`, String.raw`\\?\C:\Projects\Users\guide.md`],
+    [String.raw`"\\Projects\\Users\\guide.md"`, String.raw`"\\Projects\\Users\\guide.md"`],
+    [String.raw`\\.\Users\guide.md`, String.raw`\\.\Users\guide.md`],
+    [String.raw`\\?\UNC\Users\guide.md`, String.raw`\\?\UNC\Users\guide.md`],
+    [String.raw`C:\Users`, String.raw`C:\Users`],
+    ["C:\\Users\\", "C:\\Users\\"],
+    [String.raw`C:\Users\..\Windows`, String.raw`C:\Users\..\Windows`],
+    [String.raw`C:\Users\.\Logs`, String.raw`C:\Users\.\Logs`],
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(scrub(input), expected, input);
+    assert.equal(scrub(expected), expected, expected);
+  }
+  const adversarial = `${"C:\\Users\\".repeat(400)}${"a ".repeat(2000)}\\Logs`;
+  const started = performance.now();
+  scrub(adversarial);
+  assert.ok(performance.now() - started < 500);
+});

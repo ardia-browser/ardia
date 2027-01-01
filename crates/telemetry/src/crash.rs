@@ -147,6 +147,14 @@ pub fn capture_exception(
     )
 }
 
+fn panic_module(file: &str) -> String {
+    file.rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches(".rs")
+        .to_owned()
+}
+
 pub fn install_panic_hook() {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
@@ -157,14 +165,7 @@ pub fn install_panic_hook() {
                 .map(|s| (*s).to_owned())
                 .or_else(|| info.payload().downcast_ref::<String>().cloned())
                 .unwrap_or_default();
-            let module = info.location().map(|l| {
-                l.file()
-                    .rsplit('/')
-                    .next()
-                    .unwrap_or_default()
-                    .trim_end_matches(".rs")
-                    .to_owned()
-            });
+            let module = info.location().map(|l| panic_module(l.file()));
             let entry = Exception {
                 kind: "panic".into(),
                 value: message,
@@ -187,4 +188,32 @@ pub fn install_panic_hook() {
         }
         previous(info);
     }));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exception_properties_scrub_windows_home_paths() {
+        let entries = [Exception {
+            kind: "panic".into(),
+            value: r"failed reading \\?\C:\Users\Jane (Doe)\AppData\Local\Ardia".into(),
+            frames: Vec::new(),
+        }];
+        let props = exception_properties(&entries, Mechanism::Panic, false);
+        assert_eq!(props["$exception_values"], json!(["failed reading <path>"]));
+        assert_eq!(
+            props["$exception_list"][0]["value"],
+            json!("failed reading <path>")
+        );
+        assert_eq!(
+            panic_module(r"C:\Users\Jane Doe\ardia\crates\app\src\main.rs"),
+            "main"
+        );
+        assert_eq!(
+            panic_module("/Users/jane/ardia/crates/app/src/lib.rs"),
+            "lib"
+        );
+    }
 }

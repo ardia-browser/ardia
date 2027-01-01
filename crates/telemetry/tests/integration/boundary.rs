@@ -60,6 +60,7 @@ fn hostile_keys_never_reach_the_payload_and_hostile_values_come_out_scrubbed() {
             );
         }
         assert!(!scrubbed.contains("../"), "{value:?} -> {scrubbed:?}");
+        assert!(!scrubbed.contains("..\\"), "{value:?} -> {scrubbed:?}");
         assert!(
             !perf::valid_metric(&value)
                 || value

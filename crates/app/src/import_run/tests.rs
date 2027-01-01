@@ -181,6 +181,7 @@ fn arc_spaces_become_profiles_with_their_pinned_and_open_tabs() {
     let home = fixture("home");
     let sidebar =
         crate::import_readers::arc_sidebar::load(&home.join("Library/Application Support/Arc"))
+            .unwrap()
             .expect("the fixture sidebar");
     let ids: Vec<String> = sidebar
         .spaces
@@ -260,6 +261,7 @@ fn arc_on_windows_reads_its_sidebar_and_extras_from_the_store_package() {
     let arc = windows.path().join(WINDOWS_ARC_FOLDER);
     copy_tree(&fixture("home/Library/Application Support/Arc"), &arc);
     let ids: Vec<String> = crate::import_readers::arc_sidebar::load(&arc)
+        .unwrap()
         .expect("the copied sidebar")
         .spaces
         .into_iter()
@@ -1581,8 +1583,9 @@ fn arc_rules_that_cant_be_inspected_fail_instead_of_being_skipped() {
     plan.kinds = vec!["linkRules".into()];
     let cancel = AtomicBool::new(false);
     let patience = Patience::unheard(&cancel);
-    let extras =
-        |read: &mut ReadProfile| read::read_arc_extras(&plan, None, &arc, None, read, &patience);
+    let extras = |read: &mut ReadProfile| {
+        read::read_arc_extras(&plan, None, &arc, &Ok(None), read, &patience)
+    };
     let mut found = ReadProfile::default();
     extras(&mut found);
     assert!(found.arc_routing.as_ref().is_some_and(Result::is_ok));

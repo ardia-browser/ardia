@@ -56,7 +56,8 @@ export function reader(command = []) {
   const [names, suites, tail] = [[], [], []];
   let [node, invalid, pending] = [false, false, null];
   let [rows, opened, testCount, suiteCount] = [0, 0, null, null];
-  let framework = command.includes("--test") && command.some((word) => /(^|[\\/])node(\.exe)?$/i.test(word));
+  const words = command.flatMap((word) => word.split(/[\s'"]+/));
+  let framework = words.includes("--test") && words.some((word) => /(^|[\\/])node(\.exe)?$/i.test(word));
   let [none, panicked, panic, error, last] = [false, false, "", "", ""];
   const record = (path, omitted, note = "") => {
     const key = JSON.stringify(path);
@@ -138,7 +139,7 @@ export function reader(command = []) {
       const name = rust ?? (unittest || pytest);
       if (name) record([name], ignored || (unittest && skipped) || outcome === "SKIPPED", node ? " (outside Node)" : "");
     }
-    framework ||= /^running \d+ tests?$|^Ran \d+ tests? in |^TAP version \d+$|^ℹ tests \d+$|^=+ .*\b(passed|failed|errors?|no tests ran)\b.* in [\d.]+s/.test(text);
+    framework ||= /^running \d+ tests?$|^Ran \d+ tests? in |^TAP version \d+$|^<testsuites\b|^ℹ tests \d+$|^=+ .*\b(passed|failed|errors?|no tests ran)\b.* in [\d.]+s/.test(text);
     none ||= /^running 0 tests$|^(ℹ|#) tests 0$|^Ran 0 tests in |^=+ (no tests ran|\d+ deselected) in /.test(text);
     if (panicked) panic ||= text.trim();
     panicked = /panicked at .*:$/.test(text);

@@ -307,7 +307,8 @@ test("the tests that ran are read from Rust, Node and Python output, and skipped
   assert.deepEqual(tests("running 1 test\ntest race ... ok\n", ["cargo", "test", "--test", "node"]), identities(["race"]));
   assert.deepEqual(tests("anything else\n"), ["the command itself"]);
   for (const output of ["running 1 test\n.\ntest result: ok. 1 passed\n", "F\nRan 1 test in 0.0s\n", "TAP version 13\nok 1 - race\n", "=== 1 passed in 0.01s ==="]) assert.equal(tests(output), null, output);
-  assert.equal(tests(".\n", ["node", "--test", "--test-reporter=dot", "a.mjs"]), null);
+  for (const command of [["node", "--test", "--test-reporter=dot", "a.mjs"], ["env", "-S", "node --test --test-reporter=dot a.mjs"], ["bash", "-c", "'/x/node' --test --test-reporter=dot a.mjs"]]) assert.equal(tests(".\n", command), null, command.join(" "));
+  assert.equal(tests('<?xml version="1.0" encoding="utf-8"?>\n<testsuites>\n\t<testcase name="race" time="0.001" classname="test"/>\n</testsuites>\n', ["npm", "test"]), null);
 });
 
 test("Swift Testing results compare as whole commands despite sharing Node's check mark", () => {
@@ -413,6 +414,18 @@ test("Node comparison accepts the same multiline suite on both sides", () => {
   assert.equal(status, 0, said);
   assert.match(said, /repeat after: PROVEN:/);
 });
+
+for (const [how, wrap, skip] of [
+  ["run directly", (words) => words],
+  ["behind env -S", (words) => ["env", "-S", words.join(" ")], process.platform === "win32" && "Windows has no env"],
+]) {
+  test(`a JUnit report of Node tests ${how} names no tests, so it proves nothing`, { skip }, () => {
+    const files = sides(BROKEN.replace("race", "removed failing test"), FIXED.replace("race", "different passing test"));
+    const { status, said } = check(checkout("old", "new", files), [6, 1, 0], wrap(["node", "--test", "--test-reporter=junit", "case.test.mjs"]));
+    assert.equal(status, 1, said);
+    assert.match(said, /repeat before: 6 of 6 runs failed[\s\S]*repeat after: NOT PROVEN: its output doesn't name the tests that ran/);
+  });
+}
 
 test("skipping an expected failure cannot prove a fix", () => {
   const control = 'test("control", () => {});';

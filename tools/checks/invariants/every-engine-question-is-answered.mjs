@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { functionBody, maskLiterals, matches, production, read, root, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
-import { closingBrace } from "../../../scripts/lib/rust-structure.mjs";
+import { closingBrace, topLevelArgs } from "../../../scripts/lib/rust-structure.mjs";
 
 const SHARED = ["engine/desktop/src", "engine/chromium/src"];
 const ENGINES = {
@@ -91,10 +91,16 @@ function arms(body) {
 
 const HANDLES_NONE = /^\.\s*(?:or|or_else|xor|unwrap_or\w*|map_or\w*|is_\w+)\b/;
 
+function fallsBackToNone(suffix, at) {
+  const open = suffix.indexOf("(", at);
+  const [fallback] = topLevelArgs(suffix.slice(open, findTopLevel(suffix, ")", open) + 1));
+  return outcomes(fallback.replace(/^(?:move\s+)?\|[^|]*\|\s*(?:->[^{]*)?/, "")).every((path) => path.refuses);
+}
+
 function withPostfix(paths, suffix) {
   for (const at of topLevel(suffix)) {
     if (suffix[at] === "?") return paths.map((path) => path.refuses ? { ...path, exits: true } : path);
-    if (suffix[at] === "." && HANDLES_NONE.test(suffix.slice(at))) {
+    if (suffix[at] === "." && HANDLES_NONE.test(suffix.slice(at)) && !fallsBackToNone(suffix, at)) {
       return paths.map((path) => path.exits ? path : { ...path, refuses: false });
     }
   }
@@ -253,6 +259,10 @@ test("a question is refused only when every match arm refuses, including braced 
     desktop: "",
   });
   for (const refusal of [
+    "match listening() { true => None, false => None }.or(None)?",
+    "match listening() { true => None, false => None }.or_else(|| { None })?",
+    "{ None }.xor(Option::None)?",
+    "{ None }.map_or(None, |held| Some(held))?",
     "match listening() { true => None, false => None }.map(|_: ()| false)?",
     "{ None }.and_then(|x| x.or(Some(false)))?",
     "{ if std::iter::once(()).any(|_| { return false; }) {} return None; }",
@@ -266,6 +276,10 @@ test("a question is refused only when every match arm refuses, including braced 
     "match Result::<(), ()>::Ok(()) { _ => { if busy { return None; } else { return None; } } }",
   ]) assert.deepEqual(check(refusal), ["handleKey"], refusal);
   for (const answer of [
+    "match listening() { true => None, false => None }.or(Some(false))?",
+    "match listening() { true => None, false => None }.or_else(|| { Some(false) })?",
+    "{ None }.or(None).unwrap_or(false)",
+    "{ None }.map_or(Some(false), |_| None)?",
     "if listening() { None } else { return None; }.unwrap_or(false)",
     "match kind { _ => None }.filter(ready).or_else(fallback)?",
     "match () { _ => { None } }.unwrap_or(false)",

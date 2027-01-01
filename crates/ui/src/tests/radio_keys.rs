@@ -284,6 +284,37 @@ fn import_sources_follow_the_arrow_keys(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn tab_goes_on_after_an_import_step_replaces_the_focused_button(cx: &mut TestAppContext) {
+    cx.update(bind_global_keybindings);
+    let host = host();
+    host.set_import_browsers(Some(vec![ImportBrowser {
+        id: "safari".into(),
+        name: "Safari".into(),
+        kinds: vec!["bookmarks".into()],
+        ..Default::default()
+    }]));
+    let shared: Arc<dyn UiHost> = host;
+    let window = cx
+        .update(|cx| open_import_window(shared, cx))
+        .expect("import opens");
+    let mut v = VisualTestContext::from_window(window, cx);
+    v.run_until_parked();
+    tab_to(&mut v, "tab", "import-start");
+    for (key, next) in [("enter", "import-back"), ("space", "import-start")] {
+        let keystroke = Keystroke::parse(key).expect("a key");
+        v.simulate_event(KeyDownEvent {
+            keystroke: keystroke.clone(),
+            is_held: false,
+            prefer_character_input: false,
+        });
+        v.simulate_event(KeyUpEvent { keystroke });
+        v.run_until_parked();
+        assert!(ring(&mut v).is_none(), "{key} leaves the old step");
+        tab_to(&mut v, "tab", next);
+    }
+}
+
+#[gpui::test]
 fn personalize_layouts_follow_the_arrow_keys(cx: &mut TestAppContext) {
     let _platform = DrawnPlatform::on(cx, Platform::Linux);
     let browser = Browser::open_with(cx, |host| {

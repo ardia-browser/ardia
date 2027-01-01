@@ -1,10 +1,12 @@
+use std::ffi::{OsStr, OsString};
 use std::io;
+use std::os::windows::ffi::OsStringExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 
 use super::{
     alive, copies_a_runner, copies_a_runner_reading, digest, is_really_at, launched_from_ardia,
-    on_a_local_drive, pinned_image, resolve, token_of,
+    on_a_local_drive, pinned_image, resolve, search_path_folders, token_of,
 };
 use crate::control_peer::{
     ControlPeer, PeerToken, Policy, Signer, Verdict, WINDOWS_ERROR_CANT_ACCESS_FILE,
@@ -278,4 +280,109 @@ fn hashing_stops_when_the_caller_leaves_and_never_reads_a_network_drive() {
     assert!(!on_a_local_drive(Path::new("agent.exe")));
     let me = token_of(std::process::id()).unwrap();
     assert!(launched_from_ardia(&me));
+}
+
+#[test]
+fn a_stray_closing_quote_does_not_hide_later_runner_folders() {
+    let folders = |path: &str| search_path_folders(OsStr::new(path));
+    assert_eq!(
+        folders(r#"C:\Tools";D:\Programs;E:\bin"#),
+        [r"C:\Tools", r"D:\Programs", r"E:\bin"].map(PathBuf::from)
+    );
+    assert_eq!(
+        folders(r#""C:\Tools;More";D:\bin"#),
+        [r"C:\Tools;More", r"D:\bin"].map(PathBuf::from)
+    );
+    assert_eq!(
+        folders(r#"C:\Tools";"D:\Program Files;v2\bin";E:\bin"#),
+        [r"C:\Tools", r"D:\Program Files;v2\bin", r"E:\bin"].map(PathBuf::from)
+    );
+    assert_eq!(
+        folders(r#"C:\A";D:\B";E:\C"#),
+        [r"C:\A", r"D:\B", r"E:\C"].map(PathBuf::from)
+    );
+    assert_eq!(
+        folders(r#"C:\A;D:\B""#),
+        [r"C:\A", r"D:\B"].map(PathBuf::from)
+    );
+    assert_eq!(
+        folders(r#"C:\A";\\server\share;E:\bin"#),
+        [r"C:\A", r"\\server\share", r"E:\bin"].map(PathBuf::from)
+    );
+    assert_eq!(
+        folders(r#""C:\Tools;D:\bin"#),
+        [r"C:\Tools", r"D:\bin"].map(PathBuf::from)
+    );
+    let mut expected_first: Vec<u16> = r"C:\Tools".encode_utf16().collect();
+    expected_first.push(0xD800);
+    let mut wide = expected_first.clone();
+    wide.extend(r#"";D:\bin"#.encode_utf16());
+    let path = OsString::from_wide(&wide);
+    assert_eq!(
+        search_path_folders(&path),
+        vec![
+            PathBuf::from(OsString::from_wide(&expected_first)),
+            PathBuf::from(r"D:\bin"),
+        ]
+    );
+}
+
+#[test]
+fn a_shell_after_a_stray_quote_still_blocks_a_remembered_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let tools = dir.path().join("tools");
+    let quoted_semi = dir.path().join("app;v2");
+    let later = dir.path().join("later");
+    std::fs::create_dir(&tools).unwrap();
+    std::fs::create_dir(&quoted_semi).unwrap();
+    std::fs::create_dir(&later).unwrap();
+
+    let shell = tools.join("cmd.exe");
+    std::fs::write(&shell, b"test runner").unwrap();
+    let path = OsString::from(format!(r#"{}";{}"#, dir.path().display(), tools.display()));
+    let folders = || {
+        search_path_folders(&path)
+            .into_iter()
+            .filter(|folder| on_a_local_drive(folder))
+    };
+    let size = std::fs::metadata(&shell).unwrap().len();
+    assert!(copies_a_runner(folders(), size, &hash_of(&shell), &|| false).unwrap());
+    assert!(!copies_a_runner(folders(), size, "c0ffee", &|| false).unwrap());
+
+    let semi_shell = quoted_semi.join("cmd.exe");
+    let later_shell = later.join("powershell.exe");
+    std::fs::write(&semi_shell, b"semi runner").unwrap();
+    std::fs::write(&later_shell, b"later runner").unwrap();
+    let combined = OsString::from(format!(
+        r#"{}";"{}";{}"#,
+        dir.path().display(),
+        quoted_semi.display(),
+        later.display()
+    ));
+    let combined_folders = || {
+        search_path_folders(&combined)
+            .into_iter()
+            .filter(|folder| on_a_local_drive(folder))
+    };
+    let semi_size = std::fs::metadata(&semi_shell).unwrap().len();
+    let later_size = std::fs::metadata(&later_shell).unwrap().len();
+    assert!(
+        copies_a_runner(
+            combined_folders(),
+            semi_size,
+            &hash_of(&semi_shell),
+            &|| false
+        )
+        .unwrap()
+    );
+    assert!(
+        copies_a_runner(
+            combined_folders(),
+            later_size,
+            &hash_of(&later_shell),
+            &|| false
+        )
+        .unwrap()
+    );
+    assert!(!copies_a_runner(combined_folders(), semi_size, "c0ffee", &|| false).unwrap());
 }

@@ -571,6 +571,88 @@ pub fn windows_folder_not_searchable(problem: &std::io::Error) -> bool {
     )
 }
 
+const WINDOWS_PATH_SEMI: u16 = b';' as u16;
+const WINDOWS_PATH_QUOTE: u16 = b'"' as u16;
+
+fn quoted_span_crosses_entry_boundary(inner: &[u16]) -> bool {
+    const COLON: u16 = b':' as u16;
+    const BACKSLASH: u16 = b'\\' as u16;
+    const SLASH: u16 = b'/' as u16;
+
+    let Some(first_semi) = inner.iter().position(|&unit| unit == WINDOWS_PATH_SEMI) else {
+        return false;
+    };
+    if inner[first_semi + 1..].contains(&COLON) {
+        return true;
+    }
+    let mut rest = &inner[first_semi..];
+    while let Some(semi) = rest.iter().position(|&unit| unit == WINDOWS_PATH_SEMI) {
+        let after = &rest[semi + 1..];
+        if matches!(after, [BACKSLASH, BACKSLASH, ..] | [SLASH, SLASH, ..]) {
+            return true;
+        }
+        rest = after;
+    }
+    false
+}
+
+fn closing_quote_for(units: &[u16], open: usize, at_entry_start: bool) -> Option<usize> {
+    let inner_start = open + 1;
+    let rel_close = units[inner_start..]
+        .iter()
+        .position(|&unit| unit == WINDOWS_PATH_QUOTE)?;
+    let close = inner_start + rel_close;
+    let inner = &units[inner_start..close];
+    if !inner.contains(&WINDOWS_PATH_SEMI) {
+        return Some(close);
+    }
+    let close_ends_entry = close + 1 == units.len() || units[close + 1] == WINDOWS_PATH_SEMI;
+    if (!at_entry_start && inner.first() == Some(&WINDOWS_PATH_SEMI))
+        || (!close_ends_entry && inner.last() == Some(&WINDOWS_PATH_SEMI))
+        || quoted_span_crosses_entry_boundary(inner)
+    {
+        return None;
+    }
+    Some(close)
+}
+
+pub fn split_windows_search_path_units(units: &[u16]) -> Vec<Vec<u16>> {
+    let mut folders = Vec::new();
+    let mut current = Vec::new();
+    let mut index = 0;
+
+    while index < units.len() {
+        match units[index] {
+            WINDOWS_PATH_SEMI => {
+                if !current.is_empty() {
+                    folders.push(std::mem::take(&mut current));
+                }
+                index += 1;
+            }
+            WINDOWS_PATH_QUOTE => {
+                let at_entry_start =
+                    current.is_empty() && (index == 0 || units[index - 1] == WINDOWS_PATH_SEMI);
+                if let Some(close) = closing_quote_for(units, index, at_entry_start) {
+                    current.extend_from_slice(&units[index + 1..close]);
+                    index = close + 1;
+                } else {
+                    index += 1;
+                }
+            }
+            unit => {
+                current.push(unit);
+                index += 1;
+            }
+        }
+    }
+
+    if !current.is_empty() {
+        folders.push(current);
+    }
+
+    folders
+}
+
 #[cfg(test)]
 #[path = "tests/carry_over.rs"]
 mod carry_over_tests;
@@ -817,6 +899,203 @@ pub(crate) mod tests {
         assert!(!windows_folder_not_searchable(&std::io::Error::other(
             "unexpected"
         )));
+    }
+
+    #[test]
+    fn a_windows_search_path_keeps_quoted_semicolons_and_recovers_folders_after_stray_quotes() {
+        let split = |input: &str| {
+            let units: Vec<u16> = input.encode_utf16().collect();
+            split_windows_search_path_units(&units)
+                .into_iter()
+                .map(|folder| String::from_utf16(&folder).unwrap())
+                .collect::<Vec<_>>()
+        };
+        let cases: &[(&str, &[&str])] = &[
+            (r"C:\Tools;D:\bin", &[r"C:\Tools", r"D:\bin"]),
+            (r#""C:\Tools;More";D:\bin"#, &[r"C:\Tools;More", r"D:\bin"]),
+            (r#""C:\A;1";"D:\B;2""#, &[r"C:\A;1", r"D:\B;2"]),
+            (
+                r#"C:\Program" Files"\bin;D:\bin"#,
+                &[r"C:\Program Files\bin", r"D:\bin"],
+            ),
+            (
+                r#"C:\Tools\"v1;v2"\bin;D:\bin"#,
+                &[r"C:\Tools\v1;v2\bin", r"D:\bin"],
+            ),
+            (
+                r#"C:\Tools";D:\Programs;E:\bin"#,
+                &[r"C:\Tools", r"D:\Programs", r"E:\bin"],
+            ),
+            (
+                r#"C:\Tools";"D:\Program Files;v2\bin";E:\bin"#,
+                &[r"C:\Tools", r"D:\Program Files;v2\bin", r"E:\bin"],
+            ),
+            (r#"C:\A";D:\B";E:\C"#, &[r"C:\A", r"D:\B", r"E:\C"]),
+            (r#"C:\A;D:\B""#, &[r"C:\A", r"D:\B"]),
+            (
+                r#"C:\A";\\server\share;E:\bin"#,
+                &[r"C:\A", r"\\server\share", r"E:\bin"],
+            ),
+            (
+                r#"C:\A";relative\bin;E:\bin"#,
+                &[r"C:\A", r"relative\bin", r"E:\bin"],
+            ),
+            (
+                r#"C:\Program" Files;rel;"D:\Program Files;v2\bin";E:\bin"#,
+                &[
+                    r"C:\Program Files",
+                    "rel",
+                    r"D:\Program Files;v2\bin",
+                    r"E:\bin",
+                ],
+            ),
+            (r#""C:\Tools;D:\bin"#, &[r"C:\Tools", r"D:\bin"]),
+            (
+                r#""C:\Windows\System32;relative"#,
+                &[r"C:\Windows\System32", "relative"],
+            ),
+            (
+                r#""C:\Tools;"D:\Program Files;v2\bin";E:\bin"#,
+                &[r"C:\Tools", r"D:\Program Files;v2\bin", r"E:\bin"],
+            ),
+            (
+                r#""C:\Tools;C:\Windows\System32";D:\bin"#,
+                &[r"C:\Tools", r"C:\Windows\System32", r"D:\bin"],
+            ),
+            (
+                r#""C:\Tools;\\server\share";E:\bin"#,
+                &[r"C:\Tools", r"\\server\share", r"E:\bin"],
+            ),
+            (r#""C:\Tools"#, &[r"C:\Tools"]),
+            (r#""C:\Tools;More"#, &[r"C:\Tools", "More"]),
+            (
+                r#""\\?\C:\Tools;More";\\?\D:\bin"#,
+                &[r"\\?\C:\Tools;More", r"\\?\D:\bin"],
+            ),
+            (r#""C:\Tools;\\?\D:\bin""#, &[r"C:\Tools", r"\\?\D:\bin"]),
+            (r#""C:\Tools;More"";D:\bin"#, &[r"C:\Tools;More", r"D:\bin"]),
+            ("", &[]),
+            (";;", &[]),
+            ("\"", &[]),
+            ("\"\"", &[]),
+            ("\"\"\"", &[]),
+            (r#";C:\A;;"";D:\B;"#, &[r"C:\A", r"D:\B"]),
+        ];
+        for (input, expected) in cases {
+            assert_eq!(split(input), *expected, "{input:?}");
+        }
+        let mut expected_first: Vec<u16> = r"C:\Tools".encode_utf16().collect();
+        expected_first.push(0xD800);
+        let mut stray_with_quote = expected_first.clone();
+        stray_with_quote.extend(r#"";D:\bin"#.encode_utf16());
+        assert_eq!(
+            split_windows_search_path_units(&stray_with_quote),
+            vec![expected_first, r"D:\bin".encode_utf16().collect()]
+        );
+        let mut quoted_surrogate: Vec<u16> = r#""C:\Tools"#.encode_utf16().collect();
+        quoted_surrogate.push(0xD800);
+        quoted_surrogate.extend(r#";More";D:\"#.encode_utf16());
+        quoted_surrogate.push(0xDC00);
+        quoted_surrogate.extend("bin".encode_utf16());
+        let mut expected_quoted_first: Vec<u16> = r"C:\Tools".encode_utf16().collect();
+        expected_quoted_first.push(0xD800);
+        expected_quoted_first.extend(";More".encode_utf16());
+        let mut expected_quoted_second: Vec<u16> = r"D:\".encode_utf16().collect();
+        expected_quoted_second.push(0xDC00);
+        expected_quoted_second.extend("bin".encode_utf16());
+        assert_eq!(
+            split_windows_search_path_units(&quoted_surrogate),
+            vec![expected_quoted_first, expected_quoted_second]
+        );
+    }
+
+    #[test]
+    fn a_windows_search_path_splitter_upholds_invariants_across_all_quote_and_root_combinations() {
+        let alphabet: [u16; 6] = [
+            u16::from(b'a'),
+            u16::from(b':'),
+            u16::from(b'\\'),
+            WINDOWS_PATH_SEMI,
+            WINDOWS_PATH_QUOTE,
+            0xD800,
+        ];
+        let mut units = Vec::with_capacity(5);
+        for len in 0..=5 {
+            let total = alphabet.len().pow(len as u32);
+            for mut code in 0..total {
+                units.clear();
+                for _ in 0..len {
+                    units.push(alphabet[code % alphabet.len()]);
+                    code /= alphabet.len();
+                }
+                let folders = split_windows_search_path_units(&units);
+                let expected: Vec<u16> = units
+                    .iter()
+                    .copied()
+                    .filter(|&u| u != WINDOWS_PATH_SEMI && u != WINDOWS_PATH_QUOTE)
+                    .collect();
+                let mut observed = Vec::new();
+                for folder in &folders {
+                    assert!(!folder.is_empty(), "empty folder for {units:?}");
+                    assert!(
+                        !folder.contains(&WINDOWS_PATH_QUOTE),
+                        "quote leaked for {units:?}"
+                    );
+                    observed.extend(folder.iter().copied().filter(|&u| u != WINDOWS_PATH_SEMI));
+                }
+                assert_eq!(observed, expected, "lost or reordered units for {units:?}");
+            }
+        }
+        let utf16 = |text: &str| text.encode_utf16().collect::<Vec<u16>>();
+        let mut surrogate_segment = utf16(r"C:\Sur");
+        surrogate_segment.push(0xD800);
+        surrogate_segment.push(WINDOWS_PATH_QUOTE);
+        let segments: Vec<Vec<u16>> = [
+            r"C:\A",
+            r#"C:\A""#,
+            r#""C:\A"#,
+            r#""C:\A;v1""#,
+            r#"C:\Program" Files"\bin"#,
+            r#"C:\Bad"Mid"#,
+            r"\\server\share",
+            "relative",
+            r#""""#,
+            "",
+        ]
+        .into_iter()
+        .map(utf16)
+        .chain([surrogate_segment])
+        .collect();
+        let targets = [
+            (utf16(r"C:\Windows\System32"), utf16(r"C:\Windows\System32")),
+            (utf16(r#""D:\Tools;v2""#), utf16(r"D:\Tools;v2")),
+        ];
+        for (raw_target, expected_target) in &targets {
+            for a in &segments {
+                for b in &segments {
+                    for order in [[raw_target, a, b], [a, raw_target, b], [a, b, raw_target]] {
+                        let mut combined = Vec::new();
+                        for (idx, part) in order.into_iter().enumerate() {
+                            if idx > 0 {
+                                combined.push(WINDOWS_PATH_SEMI);
+                            }
+                            combined.extend_from_slice(part);
+                        }
+                        let folders = split_windows_search_path_units(&combined);
+                        assert!(
+                            folders
+                                .iter()
+                                .all(|f| !f.is_empty() && !f.contains(&WINDOWS_PATH_QUOTE)),
+                            "invalid folder in {combined:?}: {folders:?}"
+                        );
+                        assert!(
+                            folders.contains(expected_target),
+                            "missing target in {combined:?}: {folders:?}"
+                        );
+                    }
+                }
+            }
+        }
     }
 
     fn signed(signer: Signer, path: &str, identifier: &str) -> ControlPeer {

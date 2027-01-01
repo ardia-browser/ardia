@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import { STATUS_CODES } from "node:http";
 import path from "node:path";
 import { dumps, Float, type Value } from "../../json.ts";
 import { Cancelled, shield, sleep } from "../cdp/cancel.ts";
@@ -515,6 +516,7 @@ export async function handlePaused(ctx: Ctx, page: Page, params: Json): Promise<
           await page.send("Fetch.fulfillRequest", {
             requestId,
             responseCode: route.status,
+            ...(route.status === 200 ? {} : { responsePhrase: STATUS_CODES[route.status] ?? "Status" }),
             responseHeaders: [
               { name: "Content-Type", value: contentTypeOf(route, body) },
               { name: "Access-Control-Allow-Origin", value: "*" },

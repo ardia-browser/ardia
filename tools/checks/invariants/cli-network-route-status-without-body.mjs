@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { STATUS_CODES } from "node:http";
 import { test } from "node:test";
 import { read } from "../../../scripts/lib/gpui-source.mjs";
 import { requirePackage } from "../../../scripts/lib/packages.cjs";
@@ -43,6 +44,7 @@ export async function handlePaused(ctx: Ctx, page: Page, params: Json): Promise<
           await page.send("Fetch.fulfillRequest", {
             requestId,
             responseCode: route.status,
+            ...(route.status === 200 ? {} : { responsePhrase: STATUS_CODES[route.status] ?? "Status" }),
             responseHeaders: [],
             body: Buffer.from(body, "utf8").toString("base64"),
           });
@@ -277,6 +279,44 @@ function isPageSend(node, methodName) {
   );
 }
 
+function findFulfillCall(rootNode) {
+  let found = null;
+  const visit = (current) => {
+    if (found !== null) return;
+    if (ts.isCallExpression(current) && isPageSend(current, "Fetch.fulfillRequest")) {
+      found = current;
+      return;
+    }
+    ts.forEachChild(current, visit);
+  };
+  visit(rootNode);
+  return found;
+}
+
+function evalFulfillResponsePhrase(node, env, locals) {
+  const expr = unwrap(node);
+  if (!expr) return UNRESOLVED;
+  if (ts.isConditionalExpression(expr)) {
+    const cond = evalExpr(expr.condition, env, locals);
+    if (cond === UNRESOLVED) return UNRESOLVED;
+    return evalFulfillResponsePhrase(cond ? expr.whenTrue : expr.whenFalse, env, locals);
+  }
+  if (!ts.isObjectLiteralExpression(expr)) return UNRESOLVED;
+  let found = undefined;
+  for (const prop of expr.properties) {
+    if (ts.isPropertyAssignment(prop) && propertyName(prop.name) === "responsePhrase") {
+      found = evalExpr(prop.initializer, env, locals);
+    } else if (ts.isShorthandPropertyAssignment(prop) && prop.name.text === "responsePhrase") {
+      found = evalExpr(prop.name, env, locals);
+    } else if (ts.isSpreadAssignment(prop)) {
+      const inner = evalFulfillResponsePhrase(prop.expression, env, locals);
+      if (inner === UNRESOLVED) return UNRESOLVED;
+      if (inner !== undefined) found = inner;
+    }
+  }
+  return found;
+}
+
 function hasFulfillTryFallback(rootNode) {
   let found = false;
   const visit = (current) => {
@@ -459,6 +499,22 @@ function checkHandlePaused(sf, fn) {
   if (!hasFulfillTryFallback(fulfillIf.thenStatement)) {
     problems.push('handlePaused: Fetch.fulfillRequest must be wrapped in try/catch falling back to Fetch.failRequest or Fetch.continueRequest');
   }
+  const fulfillCall = findFulfillCall(fulfillIf.thenStatement);
+  if (fulfillCall === null || fulfillCall.arguments.length < 2) {
+    problems.push("handlePaused: Fetch.fulfillRequest missing params object");
+  } else {
+    const paramsNode = fulfillCall.arguments[1];
+    const phrase200 = evalFulfillResponsePhrase(paramsNode, { route: { status: 200, body: "" }, STATUS_CODES, requestId: "R1" }, new Map());
+    if (phrase200 !== undefined && phrase200 !== "OK") {
+      problems.push(`handlePaused: responsePhrase for status 200 expected undefined or "OK", got ${formatValue(phrase200)}`);
+    }
+    for (const code of [100, 102, 299, 503, 509, 520, 599]) {
+      const phrase = evalFulfillResponsePhrase(paramsNode, { route: { status: code, body: "" }, STATUS_CODES, requestId: "R1" }, new Map());
+      if (typeof phrase !== "string" || phrase.length === 0) {
+        problems.push(`handlePaused: responsePhrase for status ${code} expected non-empty string, got ${formatValue(phrase)}`);
+      }
+    }
+  }
   return problems;
 }
 
@@ -484,10 +540,12 @@ test("networkRoute invariant rejects regressions and accepts equivalent refactor
   const rangeCheck = '  if (status < 100 || status > 599) throw new Usage("--status takes an HTTP status code from 100 to 599");';
   const interceptLine = '  await intercept(ctx, page, { patterns: ROUTE_PATTERNS }, (error) => error.during("network route"));';
   const pausedLine = "      if (route.body !== null) {";
+  const phraseLine = '            ...(route.status === 200 ? {} : { responsePhrase: STATUS_CODES[route.status] ?? "Status" }),';
   const fulfillTryBlock = `        try {
           await page.send("Fetch.fulfillRequest", {
             requestId,
             responseCode: route.status,
+            ...(route.status === 200 ? {} : { responsePhrase: STATUS_CODES[route.status] ?? "Status" }),
             responseHeaders: [],
             body: Buffer.from(body, "utf8").toString("base64"),
           });
@@ -505,6 +563,13 @@ test("networkRoute invariant rejects regressions and accepts equivalent refactor
   assert.notEqual(validRefactor, FIXTURE_SOURCE);
   assert.deepEqual(checkNetworkRouteStatusWithoutBody(validRefactor), []);
 
+  const unconditionalPhrase = FIXTURE_SOURCE.replace(
+    phraseLine,
+    '            responsePhrase: STATUS_CODES[route.status] ?? "Status",',
+  );
+  assert.notEqual(unconditionalPhrase, FIXTURE_SOURCE);
+  assert.deepEqual(checkNetworkRouteStatusWithoutBody(unconditionalPhrase), []);
+
   const mutations = [
     [bodyLine, '    body: (options["body"] as string | undefined) ?? null,'],
     [bodyLine, '    body: (options["body"] as string | undefined) ?? (options["status"] !== undefined ? "" : null),'],
@@ -520,9 +585,12 @@ test("networkRoute invariant rejects regressions and accepts equivalent refactor
     [rangeCheck, '  if (status < 99 || status > 599) throw new Usage("--status takes an HTTP status code from 100 to 599");'],
     [rangeCheck, '  if (status < 100 || status > 600) throw new Usage("--status takes an HTTP status code from 100 to 599");'],
     [pausedLine, "      if (route.body) {"],
+    [`${phraseLine}\n`, ""],
+    [phraseLine, "            ...(route.status === 200 ? {} : { responsePhrase: STATUS_CODES[route.status] }),"],
     [fulfillTryBlock, `        await page.send("Fetch.fulfillRequest", {
           requestId,
           responseCode: route.status,
+          ...(route.status === 200 ? {} : { responsePhrase: STATUS_CODES[route.status] ?? "Status" }),
           responseHeaders: [],
           body: Buffer.from(body, "utf8").toString("base64"),
         });`],

@@ -27,6 +27,7 @@ test("network route fulfills --status and --content-type without --body", async 
       params: {
         requestId: "R1",
         responseCode: 503,
+        responsePhrase: "Service Unavailable",
         responseHeaders: [
           { name: "Content-Type", value: "text/plain" },
           { name: "Access-Control-Allow-Origin", value: "*" },
@@ -53,6 +54,7 @@ test("network route fulfills --status and --content-type without --body", async 
       params: {
         requestId: "R3",
         responseCode: 204,
+        responsePhrase: "No Content",
         responseHeaders: [
           { name: "Content-Type", value: "application/json" },
           { name: "Access-Control-Allow-Origin", value: "*" },
@@ -63,16 +65,29 @@ test("network route fulfills --status and --content-type without --body", async 
   ]);
 });
 
-test("network route accepts boundary HTTP status codes 100 and 599", async () => {
+test("network route accepts boundary and unlisted HTTP status codes with responsePhrase", async () => {
   const { browser, ctx, state } = rig();
   const page = await state.page();
   await cmdNetwork(ctx, ["route", "**/low", "--status", "100"]);
+  await cmdNetwork(ctx, ["route", "**/unlisted-299", "--status", "299"]);
+  await cmdNetwork(ctx, ["route", "**/unlisted-520", "--status", "520"]);
   await cmdNetwork(ctx, ["route", "**/high", "--status", "599"]);
   await handlePaused(ctx, page, { requestId: "R1", resourceType: "Fetch", request: { url: "http://x/low" } });
-  await handlePaused(ctx, page, { requestId: "R2", resourceType: "Fetch", request: { url: "http://x/high" } });
-  expect(fetchAnswers(browser.sent).map((entry) => [entry.method, entry.params["responseCode"], entry.params["body"]])).toEqual([
-    ["Fetch.fulfillRequest", 100, ""],
-    ["Fetch.fulfillRequest", 599, ""],
+  await handlePaused(ctx, page, { requestId: "R2", resourceType: "Fetch", request: { url: "http://x/unlisted-299" } });
+  await handlePaused(ctx, page, { requestId: "R3", resourceType: "Fetch", request: { url: "http://x/unlisted-520" } });
+  await handlePaused(ctx, page, { requestId: "R4", resourceType: "Fetch", request: { url: "http://x/high" } });
+  expect(
+    fetchAnswers(browser.sent).map((entry) => [
+      entry.method,
+      entry.params["responseCode"],
+      entry.params["responsePhrase"],
+      entry.params["body"],
+    ]),
+  ).toEqual([
+    ["Fetch.fulfillRequest", 100, "Continue", ""],
+    ["Fetch.fulfillRequest", 299, "Status", ""],
+    ["Fetch.fulfillRequest", 520, "Status", ""],
+    ["Fetch.fulfillRequest", 599, "Status", ""],
   ]);
 });
 
@@ -113,6 +128,7 @@ test("network route keeps --abort and explicit --body unchanged", async () => {
       params: {
         requestId: "R3",
         responseCode: 201,
+        responsePhrase: "Created",
         responseHeaders: [
           { name: "Content-Type", value: "application/json" },
           { name: "Access-Control-Allow-Origin", value: "*" },
@@ -174,6 +190,7 @@ test("handlePaused fails the request when Fetch.fulfillRequest throws BrowseErro
     ["Fetch.fulfillRequest", {
       requestId: "R1",
       responseCode: 503,
+      responsePhrase: "Service Unavailable",
       responseHeaders: [
         { name: "Content-Type", value: "text/plain" },
         { name: "Access-Control-Allow-Origin", value: "*" },

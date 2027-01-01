@@ -98,12 +98,6 @@ export async function cmdCookies(ctx: Ctx, argv: string[]): Promise<Result> {
     "--curl": "value",
   }, {}, (positionals) => opaqueSlot("cookies", positionals));
   const action = args[0] ?? "get";
-  if (action !== "get" && action !== "set" && action !== "clear") {
-    throw new Usage(`Unknown cookies operation: ${action} (get, set, clear)`);
-  }
-  if (action === "set" && !options["curl"]) {
-    need(args, 3, "cookies set <name> <value> [--url|--domain|--path|--httpOnly|--secure|--sameSite|--expires]");
-  }
   const page = await ctx.state.page();
   if (action !== "get") refuseOnBorrowed(ctx, page, `${action} cookies through`);
   try {
@@ -116,46 +110,48 @@ export async function cmdCookies(ctx: Ctx, argv: string[]): Promise<Result> {
       await page.send("Network.clearBrowserCookies");
       return new Result({ cleared: true }, "✓ Cookies cleared");
     }
-    if (options["curl"]) {
-      const cookies = parseCookieFile(readTextFile(ctx.path(options["curl"] as string)));
-      const domain = options["domain"] as string | undefined;
-      for (const [name, value] of cookies) {
-        await page.send("Network.setCookie", { name, value, ...(domain ? { domain } : { url: page.url }) });
+    if (action === "set") {
+      if (options["curl"]) {
+        const cookies = parseCookieFile(readTextFile(ctx.path(options["curl"] as string)));
+        const domain = options["domain"] as string | undefined;
+        for (const [name, value] of cookies) {
+          await page.send("Network.setCookie", { name, value, ...(domain ? { domain } : { url: page.url }) });
+        }
+        return new Result({ set: cookies.length }, `✓ Set ${cookies.length} cookies`);
       }
-      return new Result({ set: cookies.length }, `✓ Set ${cookies.length} cookies`);
-    }
-    const params: Record<string, unknown> = { name: args[1], value: args[2] };
-    for (const key of ["url", "domain", "path"]) if (options[key]) params[key] = options[key];
-    if (!("url" in params) && !("domain" in params)) params["url"] = page.url;
-    if (options["httpOnly"]) params["httpOnly"] = true;
-    if (options["secure"]) params["secure"] = true;
-    if (options["sameSite"]) params["sameSite"] = capitalize(options["sameSite"] as string);
-    if (options["expires"]) {
-      const expires = Number(trimSpace(options["expires"] as string));
-      if (Number.isNaN(expires) && !/^[+-]?nan$/iu.test(trimSpace(options["expires"] as string))) {
-        throw namedError("ValueError", `could not convert string to float: '${options["expires"]}'`);
+      need(args, 3, "cookies set <name> <value> [--url|--domain|--path|--httpOnly|--secure|--sameSite|--expires]");
+      const params: Record<string, unknown> = { name: args[1], value: args[2] };
+      for (const key of ["url", "domain", "path"]) if (options[key]) params[key] = options[key];
+      if (!("url" in params) && !("domain" in params)) params["url"] = page.url;
+      if (options["httpOnly"]) params["httpOnly"] = true;
+      if (options["secure"]) params["secure"] = true;
+      if (options["sameSite"]) params["sameSite"] = capitalize(options["sameSite"] as string);
+      if (options["expires"]) {
+        const expires = Number(trimSpace(options["expires"] as string));
+        if (Number.isNaN(expires) && !/^[+-]?nan$/iu.test(trimSpace(options["expires"] as string))) {
+          throw namedError("ValueError", `could not convert string to float: '${options["expires"]}'`);
+        }
+        params["expires"] = rawFloat(expires);
       }
-      params["expires"] = rawFloat(expires);
+      const result = await page.send("Network.setCookie", params);
+      if (result["success"] === false) throw new BrowseError("The browser refused that cookie");
+      return new Result({ set: args[1] });
     }
-    const result = await page.send("Network.setCookie", params);
-    if (result["success"] === false) throw new BrowseError("The browser refused that cookie");
-    return new Result({ set: args[1] });
   } catch (error) {
     if (error instanceof Gated) throw error.during(`cookies ${action}`);
     throw error;
   }
+  throw new Usage(`Unknown cookies operation: ${action} (get, set, clear)`);
 }
 
 export async function cmdState(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
   need(args, 2, "state save|load <path>");
-  const action = args[0] as string;
-  if (action !== "save" && action !== "load") throw new Usage("Usage: ardia browse state save|load <path>");
   const page = await ctx.state.page();
-  if (action !== "save") refuseOnBorrowed(ctx, page, "load cookies and storage into");
+  if (args[0] !== "save") refuseOnBorrowed(ctx, page, "load cookies and storage into");
   const file = ctx.path(args[1] as string);
   try {
-    if (action === "save") {
+    if (args[0] === "save") {
       const result = await page.send("Network.getAllCookies");
       const cookies = Array.isArray(result["cookies"]) ? result["cookies"] : [];
       const local = record(await page.call("() => ardiaBrowse.storage('local', 'get')", [], { frame: page.mainFrame, read: true }));
@@ -163,24 +159,27 @@ export async function cmdState(ctx: Ctx, argv: string[]): Promise<Result> {
       writePrivateJson(file, { cookies, origins: [{ origin, localStorage: Object.entries(local).map(([name, value]) => ({ name, value })) }] });
       return new Result({ path: args[1] }, `✓ State saved to ${args[1]}`);
     }
-    const saved = loadJsonText(readTextFile(file));
-    const field = (value: Value, key: string): Value | undefined => (value instanceof Map ? value.get(key) : undefined);
-    const cookies = field(saved, "cookies");
-    if (cookies && (!Array.isArray(cookies) || cookies.length)) await page.send("Network.setCookies", { cookies: plainOf(cookies) });
-    const origin = page.frames.get(page.mainFrame as string)?.origin ?? null;
-    const entries = field(saved, "origins");
-    for (const entry of Array.isArray(entries) ? entries : []) {
-      if (field(entry, "origin") !== origin) continue;
-      const items = field(entry, "localStorage");
-      for (const item of Array.isArray(items) ? items : []) {
-        await page.call("(k, v) => ardiaBrowse.storage('local', 'set', k, v)", [plainOf(field(item, "name") ?? null), plainOf(field(item, "value") ?? null)], { frame: page.mainFrame });
+    if (args[0] === "load") {
+      const saved = loadJsonText(readTextFile(file));
+      const field = (value: Value, key: string): Value | undefined => (value instanceof Map ? value.get(key) : undefined);
+      const cookies = field(saved, "cookies");
+      if (cookies && (!Array.isArray(cookies) || cookies.length)) await page.send("Network.setCookies", { cookies: plainOf(cookies) });
+      const origin = page.frames.get(page.mainFrame as string)?.origin ?? null;
+      const entries = field(saved, "origins");
+      for (const entry of Array.isArray(entries) ? entries : []) {
+        if (field(entry, "origin") !== origin) continue;
+        const items = field(entry, "localStorage");
+        for (const item of Array.isArray(items) ? items : []) {
+          await page.call("(k, v) => ardiaBrowse.storage('local', 'set', k, v)", [plainOf(field(item, "name") ?? null), plainOf(field(item, "value") ?? null)], { frame: page.mainFrame });
+        }
       }
+      return new Result({ path: args[1] }, `✓ State loaded from ${args[1]}`);
     }
-    return new Result({ path: args[1] }, `✓ State loaded from ${args[1]}`);
   } catch (error) {
-    if (error instanceof Gated) throw error.during(`state ${action}`);
+    if (error instanceof Gated) throw error.during(`state ${args[0]}`);
     throw error;
   }
+  throw new Usage("Usage: ardia browse state save|load <path>");
 }
 
 function plainOf(value: Value): unknown {

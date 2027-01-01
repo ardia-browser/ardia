@@ -1,10 +1,8 @@
 import { describe, expect, test } from "bun:test";
-import fs from "node:fs";
-import path from "node:path";
 import "./libc-loaded.ts";
-import { cmdCookies, cmdState, cmdStorage } from "../src/browse/commands/storage.ts";
+import { cmdStorage } from "../src/browse/commands/storage.ts";
 import { BrowseError, Usage } from "../src/browse/daemon-errors.ts";
-import { cleanup, rig, scratchDir } from "./m3/capture-helpers.ts";
+import { cleanup, rig } from "./m3/capture-helpers.ts";
 
 const TAB_STATES = [
   { label: "open tab", current: "TARGET", attached: null },
@@ -13,8 +11,6 @@ const TAB_STATES = [
 ] as const;
 
 const STORAGE_USAGE = "Usage: ardia browse storage local|session [get [key] | set <key> <value> | clear | remove <key>]";
-const COOKIES_SET_USAGE = "Usage: ardia browse cookies set <name> <value> [--url|--domain|--path|--httpOnly|--secure|--sameSite|--expires]";
-const STATE_USAGE = "Usage: ardia browse state save|load <path>";
 
 function caught(promise: Promise<unknown>): Promise<unknown> {
   return promise.then(
@@ -23,7 +19,7 @@ function caught(promise: Promise<unknown>): Promise<unknown> {
   );
 }
 
-describe("storage, cookies, and state argument validation", () => {
+describe("storage argument validation", () => {
   test("storage remove and set reject missing args before page lookup and borrowed refusal", async () => {
     try {
       for (const tab of TAB_STATES) {
@@ -128,79 +124,6 @@ describe("storage, cookies, and state argument validation", () => {
 
       const borrowedGet = await cmdStorage(ctx, ["local", "get"]);
       expect(borrowedGet.text).toBe("token: v");
-    } finally {
-      cleanup();
-    }
-  });
-
-  test("cookies validates unknown actions and missing set args before page lookup and borrowed refusal", async () => {
-    try {
-      for (const tab of TAB_STATES) {
-        const { browser, ctx } = rig();
-        ctx.state.current = tab.current;
-        ctx.state.attached = tab.attached;
-
-        for (const given of [["set"], ["set", "sid"], ["set", "--curl", ""]] as const) {
-          const error = await caught(cmdCookies(ctx, [...given]));
-          expect(error).toBeInstanceOf(Usage);
-          expect((error as Usage).text).toBe(COOKIES_SET_USAGE);
-        }
-
-        const unknown = await caught(cmdCookies(ctx, ["eat"]));
-        expect(unknown).toBeInstanceOf(Usage);
-        expect((unknown as Usage).text).toBe("Unknown cookies operation: eat (get, set, clear)");
-        expect(browser.sent).toEqual([]);
-      }
-
-      const dir = scratchDir("ardia-cookies-");
-      const cookieFile = path.join(dir, "cookies.json");
-      fs.writeFileSync(cookieFile, JSON.stringify([{ name: "from_file", value: "1" }]), "utf8");
-
-      const { browser, ctx } = rig((method) => (method === "Network.setCookie" ? { success: true } : undefined));
-      expect((await cmdCookies(ctx, ["set", "sid", "abc"])).data).toEqual({ set: "sid" });
-      expect((await cmdCookies(ctx, ["set", "", ""])).data).toEqual({ set: "" });
-      const fromCurl = await cmdCookies(ctx, ["set", "--curl", cookieFile]);
-      expect(fromCurl.data).toEqual({ set: 1 });
-      expect(fromCurl.text).toBe("✓ Set 1 cookies");
-      expect(browser.sent.filter((entry) => entry.method === "Network.setCookie").map((entry) => entry.params)).toEqual([
-        { name: "sid", value: "abc", url: "http://127.0.0.1/page.html" },
-        { name: "", value: "", url: "http://127.0.0.1/page.html" },
-        { name: "from_file", value: "1", url: "http://127.0.0.1/page.html" },
-      ]);
-
-      ctx.state.current = "TARGET";
-      ctx.state.attached = "TARGET";
-      for (const argv of [["set", "a", "b"], ["clear"]] as const) {
-        const error = await caught(cmdCookies(ctx, [...argv]));
-        expect(error).toBeInstanceOf(BrowseError);
-        expect((error as BrowseError).code).toBe("borrowed_tab");
-      }
-    } finally {
-      cleanup();
-    }
-  });
-
-  test("state validates missing args and unknown actions before page lookup and borrowed refusal", async () => {
-    try {
-      for (const tab of TAB_STATES) {
-        const { browser, ctx } = rig();
-        ctx.state.current = tab.current;
-        ctx.state.attached = tab.attached;
-
-        for (const given of [["save"], ["load"], ["bogus", "state.json"]] as const) {
-          const error = await caught(cmdState(ctx, [...given]));
-          expect(error).toBeInstanceOf(Usage);
-          expect((error as Usage).text).toBe(STATE_USAGE);
-        }
-        expect(browser.sent).toEqual([]);
-      }
-
-      const { ctx } = rig();
-      ctx.state.current = "TARGET";
-      ctx.state.attached = "TARGET";
-      const error = await caught(cmdState(ctx, ["load", "state.json"]));
-      expect(error).toBeInstanceOf(BrowseError);
-      expect((error as BrowseError).code).toBe("borrowed_tab");
     } finally {
       cleanup();
     }

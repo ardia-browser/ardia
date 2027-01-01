@@ -528,7 +528,7 @@ pub fn primary_error(errors: &[String]) -> String {
 
 fn net_error_name(primary: &str) -> &'static str {
     match primary {
-        "nameMismatch" => "ERR_CERT_COMMON_NAME_INVALID",
+        "nameMismatch" => "NET::ERR_CERT_COMMON_NAME_INVALID",
         "dateInvalid" => "NET::ERR_CERT_DATE_INVALID",
         "authorityInvalid" => "NET::ERR_CERT_AUTHORITY_INVALID",
         "revoked" => "NET::ERR_CERT_REVOKED",
@@ -961,6 +961,25 @@ mod tests {
             "Monday, January 6, 1970",
         );
         assert!(expired.contains("expired 5 days ago"));
+    }
+
+    #[test]
+    fn every_certificate_error_code_has_its_net_prefix() {
+        for primary in [
+            "nameMismatch",
+            "dateInvalid",
+            "authorityInvalid",
+            "revoked",
+            "weakSignature",
+            "weakKey",
+            "nameConstraint",
+            "validityTooLong",
+            "certificateTransparency",
+            "invalid",
+        ] {
+            let code = net_error_name(primary);
+            assert!(code.starts_with("NET::ERR_"), "{primary}: {code}");
+        }
     }
 
     #[test]

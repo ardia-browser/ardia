@@ -1814,5 +1814,13 @@ mod tests {
             third_party: false,
         }]);
         assert_eq!(quoted[0]["function"], "app::open <text>");
+        let abbr = native_frames(&[NativeFrame {
+            image: "Ardia".into(),
+            symbol: Some(r"app::open C:\Users\Dr. Jane Doe\Logs".into()),
+            symbol_offset: Some(4),
+            offset: Some(16),
+            third_party: false,
+        }]);
+        assert_eq!(abbr[0]["function"], "app::open <path>");
     }
 }

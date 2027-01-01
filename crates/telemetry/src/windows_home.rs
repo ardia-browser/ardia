@@ -77,7 +77,7 @@ fn win_name_end(
     cfg: (bool, u8, Option<char>, bool),
 ) -> Option<usize> {
     let ((esc, sep, q, eq), tail, quoted) = (cfg, &t[from..], cfg.2.is_some());
-    let (mut sp, mut words, mut prev) = (false, 1usize, None::<char>);
+    let (mut sp, mut words, mut sent, mut prev) = (false, 1usize, false, None::<char>);
     for (rel, ch) in tail.char_indices().take_while(|(rel, _)| *rel < 256) {
         let (i, next) = (from + rel, tail[rel + ch.len_utf8()..].chars().next());
         if ch == '<' || ch.is_control() || (ch != ' ' && ch.is_whitespace()) {
@@ -86,9 +86,10 @@ fn win_name_end(
         let apos =
             prev.is_some_and(char::is_alphanumeric) && next.is_some_and(char::is_alphanumeric);
         if ch == ' ' {
-            if !quoted && (sp || matches!(prev, Some('.' | '!'))) {
+            if !quoted && sp {
                 break;
             }
+            sent |= matches!(prev, Some('.' | '!'));
             sp = true;
             continue;
         }
@@ -103,7 +104,8 @@ fn win_name_end(
             _ => None,
         };
         if let Some(cap) = cap {
-            if !sp && (rel > 0 || from > ns) && (quoted || words <= cap) {
+            let allow = quoted || (words <= cap && !(sent && ":>|*?".contains(ch)));
+            if !sp && (rel > 0 || from > ns) && allow {
                 return Some(i);
             }
             break;

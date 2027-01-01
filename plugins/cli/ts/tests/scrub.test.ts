@@ -61,6 +61,9 @@ test("scrub redacts Windows home paths across shapes while keeping prose and ide
     [String.raw`C:\Users\Jane Doe?`, String.raw`C:\Users\<user>?`],
     [String.raw`Opening C:\Users\jane crashes every time`, String.raw`Opening C:\Users\<user> crashes every time`],
     [String.raw`Opening C:\Users\jane crashes every time: see log`, String.raw`Opening C:\Users\<user> crashes every time: see log`],
+    [String.raw`C:\Users\Dr. Jane Doe\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\Jane Jr. Doe\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\jane smith. doe\Logs`, String.raw`C:\Users\<user>\Logs`],
     [String.raw`See C:\Users\jane. Next sentence.`, String.raw`See C:\Users\<user>. Next sentence.`],
     [String.raw`See C:\Users\jane. Next sentence: error`, String.raw`See C:\Users\<user>. Next sentence: error`],
     [String.raw`C:\Users\jane. Next sentence: error`, String.raw`C:\Users\<user>. Next sentence: error`],
@@ -117,6 +120,12 @@ test("scrub redacts Windows home paths across shapes while keeping prose and ide
   for (const [input, expected] of cases) {
     assert.equal(scrub(input), expected, input);
     assert.equal(scrub(expected), expected, expected);
+  }
+  for (const [input, expected] of [
+    [String.raw`failed in C:\Users\Dr. Jane Doe\Logs`, String.raw`failed in C:\Users\<user>\Logs`],
+    [String.raw`failed in C:\Users\Jane Jr. Doe\Logs`, String.raw`failed in C:\Users\<user>\Logs`],
+  ] as [string, string][]) {
+    assert.deepEqual(freeText(input, 200), [expected, false], input);
   }
   const adversarial = `${"C:\\Users\\".repeat(400)}${"a ".repeat(2000)}\\Logs`;
   const started = performance.now();

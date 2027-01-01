@@ -130,14 +130,15 @@ function bareWinEnd(t: string, ns: number, from: number): number | undefined {
 }
 function winNameEnd(t: string, ns: number, from: number, esc: boolean, sep: string, q: string | undefined, eq: boolean): number | undefined {
   const [lim, quoted] = [Math.min(t.length, from + 256), q !== undefined];
-  let [sp, words, prev] = [false, 1, undefined as string | undefined];
+  let [sp, words, sent, prev] = [false, 1, false, undefined as string | undefined];
   for (let i = from; i < lim; ) {
     const ch = cpAt(t, i) as string;
     const [code, next] = [ch.codePointAt(0) as number, cpAt(t, i + ch.length)];
     if (code === 13 || code === 10 || code === 9 || isCtrl(code) || code === 60 || (code > 32 && isSpaceCode(code))) break;
     const apos = prev !== undefined && next !== undefined && LETTER_OR_DIGIT.test(prev) && LETTER_OR_DIGIT.test(next);
     if (ch === " ") {
-      if (!quoted && (sp || prev === "." || prev === "!")) break;
+      if (!quoted && sp) break;
+      if (prev === "." || prev === "!") sent = true;
       sp = true;
       i += 1;
       continue;
@@ -149,7 +150,7 @@ function winNameEnd(t: string, ns: number, from: number, esc: boolean, sep: stri
       : ":>|*?".includes(ch) && !(ch === ":" && (next === "\\" || next === "/")) ? (ch === ":" ? 3 : 4)
       : undefined;
     if (cap !== undefined) {
-      if (!sp && i > ns && (quoted || words <= cap)) return i;
+      if (!sp && i > ns && (quoted || (words <= cap && !(sent && ":>|*?".includes(ch))))) return i;
       break;
     }
     if ((!quoted && (ch === '"' || ch === "`" || (ch === "'" && (sp || !apos)))) || ch === "\\" || ch === "/" || ch === ":") break;

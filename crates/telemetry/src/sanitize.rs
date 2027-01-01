@@ -663,6 +663,9 @@ mod tests {
             (r"C:\Users\Jane Doe|next", "<path>|next"),
             (r"C:\Users\Jane Doe*", "<path>*"),
             (r"C:\Users\Jane Doe?", "<path>?"),
+            (r"C:\Users\Dr. Jane Doe\Logs", "<path>"),
+            (r"C:\Users\Jane Jr. Doe\Logs", "<path>"),
+            (r"C:\Users\jane smith. doe\Logs", "<path>"),
             (
                 r"See C:\Users\jane. Next sentence.",
                 "See <path>. Next sentence.",
@@ -774,6 +777,9 @@ mod tests {
                 r"\\server\Users/[user]/Logs",
             ),
             (r"\\Users\jane\Logs", r"\\Users\jane\Logs"),
+            (r"C:\Users\Dr. Jane Doe\Logs", r"C:\Users\[user]\Logs"),
+            (r"C:\Users\Jane Jr. Doe\Logs", r"C:\Users\[user]\Logs"),
+            (r"C:\Users\jane smith. doe\Logs", r"C:\Users\[user]\Logs"),
             (
                 r"See C:\Users\jane. Next sentence: error",
                 r"See C:\Users\[user]. Next sentence: error",

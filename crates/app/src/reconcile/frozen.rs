@@ -63,8 +63,8 @@ mod tests {
     use std::sync::Arc;
 
     fn capturing_frozen_pages(world: &World) -> Arc<state::BrowserState> {
-        let mut state = world.app.store().snapshot();
-        let tabs = Arc::make_mut(&mut Arc::make_mut(&mut state).tabs);
+        let mut state = (*world.app.store().snapshot()).clone();
+        let tabs = Arc::make_mut(&mut state.tabs);
         for tab in &world.hidden {
             Arc::make_mut(tabs.get_mut(tab).unwrap()).page.kind = PageKind::Frozen {
                 holder: world.front.clone(),
@@ -74,7 +74,9 @@ mod tests {
                 .simulate_capture(world.engine_tab(tab), true)
                 .unwrap();
         }
-        state
+        state.refresh_frozen_count();
+        world.app.store().replace(state);
+        world.app.store().snapshot()
     }
 
     #[test]
@@ -84,10 +86,10 @@ mod tests {
         let engine = world.app.engine().unwrap();
         let state = capturing_frozen_pages(&world);
         world.engine.take_calls();
-        let reconcile = || world.app.apply_tab_settings(&state, &engine, false);
         for _ in 0..64 {
-            reconcile();
+            world.app.apply_tab_settings(&state, &engine, false);
         }
+        world.pump();
         let attempts = |tab: &TabId| {
             let call = MockCall::TabAction(world.engine_tab(tab), TabAction::Discard);
             world.engine.calls().iter().filter(|c| **c == call).count()
@@ -105,14 +107,15 @@ mod tests {
             .simulate_capture(world.engine_tab(released), false)
             .unwrap();
         world.app.feed.take();
-        let queued = world.app.queued_jobs();
+        let runs = world.app.reconcile_runs();
         clock.advance(RETRY_DELAY - Duration::from_millis(1));
         assert_eq!(clock.waiting(), 1);
+        assert!(!world.app.has_pending_work());
         clock.advance(Duration::from_millis(1));
-        assert!(world.app.queued_jobs() > queued);
+        assert_eq!(world.app.queued_jobs(), 1);
         world.pump();
+        assert!(world.app.reconcile_runs() > runs);
         assert!(!world.app.bridge.lock().frozen_retry_pending);
-        reconcile();
         assert_eq!(attempts(released), 3);
         assert!(
             engine

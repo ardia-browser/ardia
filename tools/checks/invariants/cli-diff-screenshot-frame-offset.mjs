@@ -245,6 +245,70 @@ function isLocateCall(node) {
   return Boolean(receiver && ts.isPropertyAccessExpression(receiver) && receiver.name.text === "state");
 }
 
+function isSessionForCall(node, pageVar, elementVar, frameLocals) {
+  const call = unwrap(node);
+  if (!call || !ts.isCallExpression(call) || call.arguments.length !== 1) return false;
+  if (!pageVar || !elementVar) return false;
+  if (!isMemberAccess(call.expression, pageVar, "sessionFor")) return false;
+  return isFrameExpr(call.arguments[0], elementVar, frameLocals);
+}
+
+function isSessionExpr(node, pageVar, elementVar, frameLocals, sessionLocals) {
+  const inner = unwrap(node);
+  if (!inner) return false;
+  if (isSessionForCall(inner, pageVar, elementVar, frameLocals)) return true;
+  return ts.isIdentifier(inner) && sessionLocals.has(inner.text);
+}
+
+function isScrollIntoViewSendCall(node, pageVar) {
+  const call = unwrap(node);
+  if (!call || !ts.isCallExpression(call) || call.arguments.length < 1) return false;
+  if (!pageVar || !isMemberAccess(call.expression, pageVar, "send")) return false;
+  return stringText(call.arguments[0]) === "DOM.scrollIntoViewIfNeeded";
+}
+
+function checkScrollIntoViewCall(call, awaited, state, problems) {
+  if (!awaited) {
+    problems.push("diffScreenshot must await DOM.scrollIntoViewIfNeeded");
+    return;
+  }
+  if (state.measured || state.frameOffsetBound || state.clipAssigned) {
+    problems.push("diffScreenshot must scroll element into view before measuring rect, frameOffset, or clip");
+  }
+  if (call.arguments.length < 2) {
+    problems.push("DOM.scrollIntoViewIfNeeded must pass { backendNodeId: element.backendId }");
+    return;
+  }
+  const paramsArg = unwrap(call.arguments[1]);
+  if (!paramsArg || !ts.isObjectLiteralExpression(paramsArg)) {
+    problems.push("DOM.scrollIntoViewIfNeeded must pass an object literal with backendNodeId");
+    return;
+  }
+  const paramsProps = objectProps(paramsArg);
+  const backendExpr = paramsProps.get("backendNodeId");
+  if (!backendExpr || !state.elementVar || !isMemberAccess(backendExpr, state.elementVar, "backendId")) {
+    problems.push("DOM.scrollIntoViewIfNeeded must pass element.backendId as backendNodeId");
+    return;
+  }
+  if (call.arguments.length < 3) {
+    problems.push("DOM.scrollIntoViewIfNeeded must pass { session: page.sessionFor(element.frame) }");
+    return;
+  }
+  const optionsArg = unwrap(call.arguments[2]);
+  if (!optionsArg || !ts.isObjectLiteralExpression(optionsArg)) {
+    problems.push("DOM.scrollIntoViewIfNeeded must pass an options object with session");
+    return;
+  }
+  const sessionExpr = objectProps(optionsArg).get("session");
+  if (!sessionExpr || !isSessionExpr(sessionExpr, state.pageVar, state.elementVar, state.frameLocals, state.sessionLocals)) {
+    problems.push("DOM.scrollIntoViewIfNeeded must use page.sessionFor(element.frame) as session");
+    return;
+  }
+  if (!state.measured && !state.frameOffsetBound && !state.clipAssigned) {
+    state.scrolledIntoView = true;
+  }
+}
+
 function pairNamesFromPattern(pattern) {
   if (ts.isArrayBindingPattern(pattern)) {
     if (pattern.elements.length < 2) return null;
@@ -477,13 +541,23 @@ function inspectBinding(pattern, init, fnBody, frameOffsetNames, state, problems
     }
     return;
   }
+  if (isScrollIntoViewSendCall(init, state.pageVar)) {
+    checkScrollIntoViewCall(unwrap(init), false, state, problems);
+    return;
+  }
   if (isFrameOffsetCall(init, frameOffsetNames, state.pageVar, state.elementVar, state.frameLocals)) {
+    state.measured = true;
     problems.push("frameOffset(page, element.frame) must be awaited");
     return;
   }
   if (isAwaitedCall(init)) {
     const awaited = unwrap(init.expression);
+    if (isScrollIntoViewSendCall(awaited, state.pageVar)) {
+      checkScrollIntoViewCall(awaited, true, state, problems);
+      return;
+    }
     if (isFrameOffsetCall(awaited, frameOffsetNames, state.pageVar, state.elementVar, state.frameLocals)) {
+      state.measured = true;
       recordOffsetBinding(pattern, fnBody, state, problems);
       return;
     }
@@ -494,8 +568,12 @@ function inspectBinding(pattern, init, fnBody, frameOffsetNames, state, problems
       for (let idx = 0; idx < arrayArg.elements.length; idx += 1) {
         const elem = unwrap(arrayArg.elements[idx]);
         if (isSpreadOrRest(arrayArg.elements[idx])) break;
-        if (isRectCall(elem, state.pageVar, state.elementVar)) state.rectCalled = true;
+        if (isRectCall(elem, state.pageVar, state.elementVar)) {
+          state.rectCalled = true;
+          state.measured = true;
+        }
         if (isFrameOffsetCall(elem, frameOffsetNames, state.pageVar, state.elementVar, state.frameLocals)) {
+          state.measured = true;
           if (!targets || idx >= targets.length) {
             problems.push("Promise.all result destructuring omits the frameOffset element");
             return;
@@ -540,6 +618,7 @@ function inspectBinding(pattern, init, fnBody, frameOffsetNames, state, problems
   }
   if (isRectCall(init, state.pageVar, state.elementVar) || (isAwaitedCall(init) && isRectCall(unwrap(init.expression), state.pageVar, state.elementVar))) {
     state.rectCalled = true;
+    state.measured = true;
   }
 }
 
@@ -609,10 +688,13 @@ function checkDiffScreenshotFrameOffset(source) {
     pageVar: null,
     elementVar: null,
     frameLocals: new Set(),
+    sessionLocals: new Set(),
     oxVars: new Set(),
     oyVars: new Set(),
     offsetTupleVars: new Set(),
     scalarLocals: new Map(),
+    scrolledIntoView: false,
+    measured: false,
     frameOffsetBound: false,
     rectCalled: false,
     clipAssigned: false,
@@ -624,6 +706,9 @@ function checkDiffScreenshotFrameOffset(source) {
         if (isConst && ts.isIdentifier(decl.name) && decl.initializer) {
           if (state.elementVar && isMemberAccess(decl.initializer, state.elementVar, "frame") && !isAssignedTo(fn.body, decl.name.text)) {
             state.frameLocals.add(decl.name.text);
+          }
+          if (isSessionForCall(decl.initializer, state.pageVar, state.elementVar, state.frameLocals) && !isAssignedTo(fn.body, decl.name.text)) {
+            state.sessionLocals.add(decl.name.text);
           }
           if (!isAssignedTo(fn.body, decl.name.text)) {
             state.scalarLocals.set(decl.name.text, decl.initializer);
@@ -638,7 +723,11 @@ function checkDiffScreenshotFrameOffset(source) {
     }
     if (ts.isExpressionStatement(stmt)) {
       const expr = unwrap(stmt.expression);
-      if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      if (isAwaitedCall(expr) && isScrollIntoViewSendCall(unwrap(expr.expression), state.pageVar)) {
+        checkScrollIntoViewCall(unwrap(expr.expression), true, state, problems);
+      } else if (isScrollIntoViewSendCall(expr, state.pageVar)) {
+        checkScrollIntoViewCall(expr, false, state, problems);
+      } else if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
         const left = unwrap(expr.left);
         const right = unwrap(expr.right);
         inspectBinding(left, right, fn.body, frameOffsetNames, state, problems);
@@ -647,11 +736,15 @@ function checkDiffScreenshotFrameOffset(source) {
         }
       } else if (isRectCall(expr, state.pageVar, state.elementVar)) {
         state.rectCalled = true;
+        state.measured = true;
       }
     }
   }
   if (!state.pageVar || !state.elementVar) {
     problems.push("diffScreenshot selector branch must locate [page, element] via state.locate");
+  }
+  if (!state.scrolledIntoView) {
+    problems.push("diffScreenshot selector branch must await DOM.scrollIntoViewIfNeeded before measuring");
   }
   if (!state.rectCalled) {
     problems.push("diffScreenshot selector branch must read rect(page, element)");
@@ -675,6 +768,7 @@ export async function diffScreenshot(ctx: Ctx, argv: string[]): Promise<Result> 
   if (options["selector"]) {
     let element: Element;
     [page, element] = await ctx.state.locate(options["selector"] as string);
+    await page.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: element.backendId }, { session: page.sessionFor(element.frame) });
     const [box, [ox, oy], vp] = await Promise.all([rect(page, element), frameOffset(page, element.frame), viewportOf(page)]);
     clip = { x: num(box["x"]) + ox + num(vp["scrollX"]), y: num(box["y"]) + oy + num(vp["scrollY"]), width: num(box["width"]), height: num(box["height"]), scale: 1 };
   }
@@ -687,6 +781,7 @@ test("diffScreenshot frameOffset invariant rejects regressions and accepts valid
   assert.deepEqual(checkDiffScreenshotFrameOffset(FIXTURE), []);
 
   const importLine = 'import { frameOffset } from "../state/offsets.ts";';
+  const scrollLine = 'await page.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: element.backendId }, { session: page.sessionFor(element.frame) });';
   const fetchLine = "const [box, [ox, oy], vp] = await Promise.all([rect(page, element), frameOffset(page, element.frame), viewportOf(page)]);";
   const clipLine = 'clip = { x: num(box["x"]) + ox + num(vp["scrollX"]), y: num(box["y"]) + oy + num(vp["scrollY"]), width: num(box["width"]), height: num(box["height"]), scale: 1 };';
 
@@ -704,6 +799,12 @@ test("diffScreenshot frameOffset invariant rejects regressions and accepts valid
     ["frameOffset called after clip", FIXTURE.replace(`${fetchLine}\n    ${clipLine}`, `const [box, vp] = await Promise.all([rect(page, element), viewportOf(page)]);\n    ${clipLine}\n    const [ox, oy] = await frameOffset(page, element.frame);`)],
     ["missing await on frameOffset", FIXTURE.replace(fetchLine, "const [box, vp] = await Promise.all([rect(page, element), viewportOf(page)]);\n    const [ox, oy] = frameOffset(page, element.frame);")],
     ["ox reassigned before clip", FIXTURE.replace(`${fetchLine}\n    ${clipLine}`, `${fetchLine}\n    ox = 0;\n    ${clipLine}`)],
+    ["missing scrollIntoViewIfNeeded", FIXTURE.replace(`${scrollLine}\n    `, "")],
+    ["scrollIntoViewIfNeeded after Promise.all", FIXTURE.replace(`${scrollLine}\n    ${fetchLine}`, `${fetchLine}\n    ${scrollLine}`)],
+    ["missing await on scrollIntoViewIfNeeded", FIXTURE.replace(scrollLine, 'page.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: element.backendId }, { session: page.sessionFor(element.frame) });')],
+    ["scrollIntoViewIfNeeded without session option", FIXTURE.replace(scrollLine, 'await page.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: element.backendId });')],
+    ["scrollIntoViewIfNeeded with mainFrame session", FIXTURE.replace(scrollLine, 'await page.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: element.backendId }, { session: page.sessionFor(page.mainFrame) });')],
+    ["scrollIntoViewIfNeeded with wrong backendNodeId", FIXTURE.replace(scrollLine, 'await page.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: 1 }, { session: page.sessionFor(element.frame) });')],
     ["missing frameOffset import", FIXTURE.replace(importLine, "")],
     ["missing diffScreenshot function", FIXTURE.replace("export async function diffScreenshot", "export async function otherFn")],
   ];
@@ -718,6 +819,7 @@ test("diffScreenshot frameOffset invariant rejects regressions and accepts valid
     ["tuple indexing", FIXTURE.replace(fetchLine, "const [box, offset, vp] = await Promise.all([rect(page, element), frameOffset(page, element.frame), viewportOf(page)]);").replace(clipLine, 'clip = { x: num(box["x"]) + offset[0] + num(vp["scrollX"]), y: num(box["y"]) + offset[1] + num(vp["scrollY"]), width: num(box["width"]), height: num(box["height"]), scale: 1 };')],
     ["reordered plus terms with rawFloat", FIXTURE.replace(clipLine, 'clip = { x: rawFloat(ox + num(vp["scrollX"]) + num(box["x"])), y: rawFloat(num(vp["scrollY"]) + oy + num(box["y"])), width: num(box["width"]), height: num(box["height"]), scale: 1 };')],
     ["frame local variable", FIXTURE.replace(fetchLine, "const frame = element.frame;\n    const [box, [ox, oy], vp] = await Promise.all([rect(page, element), frameOffset(page, frame), viewportOf(page)]);")],
+    ["session local variable", FIXTURE.replace(scrollLine, 'const session = page.sessionFor(element.frame);\n    await page.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: element.backendId }, { session });')],
     ["shorthand x and y locals", FIXTURE.replace(clipLine, 'const x = num(box["x"]) + ox + num(vp["scrollX"]);\n    const y = num(box["y"]) + oy + num(vp["scrollY"]);\n    clip = { x, y, width: num(box["width"]), height: num(box["height"]), scale: 1 };')],
     ["import from frames.ts", FIXTURE.replace(importLine, 'import { frameOffset } from "../state/frames.ts";')],
     ["aliased frameOffset import", FIXTURE.replace(importLine, 'import { frameOffset as getFrameOffset } from "../state/offsets.ts";').replace("frameOffset(page, element.frame)", "getFrameOffset(page, element.frame)")],

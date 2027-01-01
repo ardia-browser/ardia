@@ -658,6 +658,7 @@ export async function diffScreenshot(ctx: Ctx, argv: string[]): Promise<Result> 
   if (options["selector"]) {
     let element: Element;
     [page, element] = await ctx.state.locate(options["selector"] as string);
+    await page.send("DOM.scrollIntoViewIfNeeded", { backendNodeId: element.backendId }, { session: page.sessionFor(element.frame) });
     const [box, [ox, oy], vp] = await Promise.all([rect(page, element), frameOffset(page, element.frame), viewportOf(page)]);
     clip = { x: num(box["x"]) + ox + num(vp["scrollX"]), y: num(box["y"]) + oy + num(vp["scrollY"]), width: num(box["width"]), height: num(box["height"]), scale: 1 };
   }

@@ -6123,12 +6123,7 @@ impl Interactivity {
             let kept = element_state
                 .as_ref()
                 .and_then(|state| state.hover_state.clone());
-            crate::fast::pointer::follow_hover(
-                kept,
-                self.hover_style.as_deref(),
-                hitbox.id,
-                window,
-            );
+            crate::fast::pointer::follow_hover(kept, Some(self), hitbox.id, window);
         }
 
         if let Some(group_hover) = self.group_hover_style.as_ref() {
@@ -6139,7 +6134,7 @@ impl Interactivity {
                     .cloned();
                 crate::fast::pointer::note_painted_hover(
                     &hover_state,
-                    Some(&group_hover.style),
+                    Some(self),
                     true,
                     &group_hitbox_id,
                     window,
@@ -8521,6 +8516,80 @@ mod tests {
                 None => container,
             }
         }
+    }
+
+    #[gpui::test]
+    fn pinch_after_keyboard_input_reaches_the_element_under_it(cx: &mut TestAppContext) {
+        struct PinchView(Rc<RefCell<Vec<f32>>>);
+
+        impl Render for PinchView {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let deltas = self.0.clone();
+                let cover = div().absolute().left(px(50.)).size(px(50.));
+                div()
+                    .relative()
+                    .size(px(100.))
+                    .on_pinch(move |event, _, _| deltas.borrow_mut().push(event.delta))
+                    .child(cover.occlude())
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(50.))
+                            .top(px(50.))
+                            .size(px(50.))
+                            .block_mouse_except_scroll(),
+                    )
+            }
+        }
+
+        let deltas = Rc::new(RefCell::new(Vec::new()));
+        let window = AnyWindowHandle::from(cx.add_window(|_, _| PinchView(deltas.clone())));
+        cx.update_window(window, |_, window, cx| {
+            window.draw(cx);
+        })
+        .unwrap();
+        key_down(cx, window, "a");
+        cx.update_window(window, |_, window, cx| {
+            assert!(window.last_input_was_keyboard());
+            for (x, y, delta) in [(20., 20., 0.25), (75., 20., 0.5), (75., 75., 0.75)] {
+                let pinch = crate::PinchEvent {
+                    position: point(px(x), px(y)),
+                    delta,
+                    ..Default::default()
+                };
+                window.dispatch_event(pinch.to_platform_input(), cx);
+            }
+        })
+        .unwrap();
+        assert_eq!(*deltas.borrow(), [0.25]);
+    }
+
+    #[gpui::test]
+    fn children_hidden_in_prepaint_are_not_painted_by_a_group_style(cx: &mut TestAppContext) {
+        struct HiddenUntilGroupHover(Rc<Cell<bool>>);
+
+        impl Render for HiddenUntilGroupHover {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                let painted = self.0.clone();
+                div().group("row").size(px(100.)).child(
+                    div()
+                        .hidden()
+                        .group_hover("row", |style| style.flex())
+                        .child(canvas(|_, _, _| {}, move |_, _, _, _| painted.set(true))),
+                )
+            }
+        }
+
+        let painted = Rc::new(Cell::new(false));
+        let window = cx.add_window(|_, _| HiddenUntilGroupHover(painted.clone()));
+        cx.update_window(window.into(), |_, window, cx| {
+            window.draw(cx);
+            window.simulate_mouse_move(point(px(10.), px(10.)), cx);
+            window.refresh();
+            window.draw(cx);
+        })
+        .unwrap();
+        assert!(!painted.get());
     }
 
     #[gpui::test]

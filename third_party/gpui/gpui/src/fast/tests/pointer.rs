@@ -308,6 +308,7 @@ mod hover_style_after_window_exit {
         // notified, like a platform frame would.
         cx.update_window(window, |_, window, cx| {
             window.hovered.set(true);
+            window.simulate_mouse_move(point(px(90.), px(90.)), cx);
             window.draw(cx);
         })
         .unwrap();
@@ -554,5 +555,208 @@ mod hover_text_color_after_layout_moves {
             .unwrap();
             assert_eq!(settle(&mut cx, any).0, red(), "group: {group}");
         }
+    }
+}
+
+mod laid_out_by_last_hover {
+    use crate::{
+        AnyWindowHandle, AppContext as _, Bounds, Context, Entity, Hsla, InteractiveElement,
+        IntoElement, ParentElement, Pixels, Render, Styled, TestAppContext, Window, black, blue,
+        canvas, div, point, prelude::FluentBuilder as _, px, red,
+    };
+    use std::{cell::Cell, rc::Rc};
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Style {
+        Text,
+        Size,
+        ClippedBorder,
+        GroupSize,
+        PaintOnly,
+    }
+
+    #[derive(Clone, Copy, Debug, Default, PartialEq)]
+    struct Seen {
+        color: Hsla,
+        width: Pixels,
+        mask: Bounds<Pixels>,
+    }
+
+    struct Row {
+        style: Style,
+        seen: Rc<Cell<Seen>>,
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            self.renders.set(self.renders.get() + 1);
+            let (style, seen) = (self.style, self.seen.clone());
+            let row = div().id("row").size(px(20.)).text_color(black());
+            let row = match style {
+                Style::Text => row.hover(|style| style.text_color(red())),
+                Style::Size => row.hover(|style| style.size(px(30.))),
+                Style::ClippedBorder => row
+                    .overflow_hidden()
+                    .border_4()
+                    .hover(|style| style.border_color(red())),
+                Style::GroupSize => row.group_hover("row", |style| style.size(px(30.))),
+                Style::PaintOnly => row
+                    .border_4()
+                    .hover(|style| style.bg(blue()).border_color(red()).rounded_md()),
+            };
+            let probe = canvas(
+                move |bounds, window, _| {
+                    seen.set(Seen {
+                        color: window.text_style().color,
+                        width: bounds.size.width,
+                        mask: window.content_mask().bounds,
+                    })
+                },
+                |_, _, _, _| {},
+            );
+            div()
+                .group("row")
+                .size(px(50.))
+                .child(row.child(probe.size_full()))
+        }
+    }
+
+    struct Root {
+        row: Entity<Row>,
+        overlay: bool,
+    }
+
+    impl Render for Root {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .relative()
+                .size_full()
+                .child(self.row.clone())
+                .when(self.overlay, |root| {
+                    root.child(div().absolute().top_0().left_0().size_full().occlude())
+                })
+        }
+    }
+
+    struct Scene {
+        window: AnyWindowHandle,
+        root: Entity<Root>,
+        seen: Rc<Cell<Seen>>,
+        renders: Rc<Cell<usize>>,
+    }
+
+    impl Scene {
+        fn new(style: Style, cx: &mut TestAppContext) -> Self {
+            let seen = Rc::new(Cell::new(Seen::default()));
+            let renders = Rc::new(Cell::new(0));
+            let window = cx.add_window(|_, cx| Root {
+                row: cx.new(|_| Row {
+                    style,
+                    seen: seen.clone(),
+                    renders: renders.clone(),
+                }),
+                overlay: false,
+            });
+            let scene = Scene {
+                root: window.root(cx).unwrap(),
+                window: window.into(),
+                seen,
+                renders,
+            };
+            scene.move_to(90., cx);
+            scene
+        }
+
+        fn move_to(&self, position: f32, cx: &mut TestAppContext) {
+            cx.update_window(self.window, |_, window, cx| {
+                window.simulate_mouse_move(point(px(position), px(position)), cx);
+            })
+            .unwrap();
+            cx.run_until_parked();
+        }
+
+        fn cover(&self, overlay: bool, cx: &mut TestAppContext) {
+            self.root.update(cx, |root, cx| {
+                root.overlay = overlay;
+                cx.notify();
+            });
+            cx.run_until_parked();
+        }
+
+        fn draw(&self, cx: &mut TestAppContext) {
+            self.root.update(cx, |_, cx| cx.notify());
+            cx.run_until_parked();
+        }
+    }
+
+    #[crate::test]
+    fn a_hover_an_overlay_ends_leaves_no_trace_in_the_next_frame(cx: &mut TestAppContext) {
+        let mut stale = Vec::new();
+        for style in [
+            Style::Text,
+            Style::Size,
+            Style::ClippedBorder,
+            Style::GroupSize,
+        ] {
+            let scene = Scene::new(style, cx);
+            let unhovered = scene.seen.get();
+            scene.move_to(10., cx);
+            scene.draw(cx);
+            assert_ne!(scene.seen.get(), unhovered, "{style:?}");
+
+            scene.cover(true, cx);
+            scene.draw(cx);
+            scene.draw(cx);
+            if scene.seen.get() != unhovered {
+                stale.push(style);
+            }
+
+            let renders = scene.renders.get();
+            scene.draw(cx);
+            assert_eq!(scene.renders.get(), renders, "{style:?}");
+        }
+        assert_eq!(stale, []);
+    }
+
+    #[crate::test]
+    fn one_mouse_move_corrects_a_row_an_overlay_uncovered(cx: &mut TestAppContext) {
+        let mut stale = Vec::new();
+        for style in [Style::Size, Style::ClippedBorder, Style::GroupSize] {
+            let scene = Scene::new(style, cx);
+            scene.move_to(10., cx);
+            scene.draw(cx);
+            let hovered = scene.seen.get();
+            scene.move_to(90., cx);
+            scene.draw(cx);
+            let unhovered = scene.seen.get();
+            assert_ne!(unhovered, hovered, "{style:?}");
+
+            scene.cover(true, cx);
+            scene.move_to(10., cx);
+            scene.cover(false, cx);
+            assert_eq!(scene.seen.get(), unhovered, "{style:?}");
+            scene.move_to(11., cx);
+            if scene.seen.get() != hovered {
+                stale.push(style);
+            }
+
+            let renders = scene.renders.get();
+            scene.move_to(12., cx);
+            scene.move_to(13., cx);
+            assert_eq!(scene.renders.get(), renders, "{style:?}");
+        }
+        assert_eq!(stale, []);
+    }
+
+    #[crate::test]
+    fn a_hover_that_only_paints_builds_no_extra_frame(cx: &mut TestAppContext) {
+        let scene = Scene::new(Style::PaintOnly, cx);
+        scene.move_to(10., cx);
+        scene.cover(true, cx);
+        scene.draw(cx);
+        let renders = scene.renders.get();
+        scene.draw(cx);
+        assert_eq!(scene.renders.get(), renders);
     }
 }

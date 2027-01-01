@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import "../lib/scratch-git.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 import { STUCK } from "../lib/stuck.mjs";
 

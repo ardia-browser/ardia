@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { githubIssues, localEvents, localIssues, localStore, otlpEvents, seaweedStore } from "../lib/backends.mjs";
 import { APP_INGEST_KEY, CLI_INGEST_KEY, SITE_INGEST_KEY, anonymousIdentity } from "../lib/core.mjs";
 import { createService } from "../lib/service.mjs";
@@ -382,7 +387,41 @@ test("handle validates request target URLs and answers 400 invalid_url when pars
   assert.equal(afterInvalid.status, 200);
   assert.deepEqual(afterInvalid.body, { ok: true });
 
+  assert.equal((await invoke(undefined)).status, 404);
+
   const missing = await invoke("/api/nope");
   assert.equal(missing.status, 404);
   assert.deepEqual(missing.body, { error: "not_found", message: "no such route" });
+});
+
+test("a malformed request target over TCP answers 400 and the server process keeps serving", { timeout: 30_000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ardia-feedback-test-"));
+  dirs.push(dir);
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../server.mjs", import.meta.url)), "--local", dir, "--port", "0"], { stdio: ["ignore", "pipe", "inherit"] });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    child.kill("SIGKILL");
+    await exited;
+  });
+  const [line] = await Promise.race([
+    once(createInterface({ input: child.stdout }), "line"),
+    exited.then(([code]) => assert.fail(`the server exited with ${code} before listening`)),
+  ]);
+  const port = Number(/:(\d+)$/.exec(line)[1]);
+  const send = async (target) => {
+    const socket = connect(port, "127.0.0.1");
+    socket.setEncoding("utf8");
+    socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+    let answer = "";
+    for await (const chunk of socket) answer += chunk;
+    return answer;
+  };
+
+  for (const target of ["//[/../api/sponsors", "http://[invalid"]) {
+    const answer = await send(target);
+    assert.match(answer, /^HTTP\/1\.1 400 /, `${target} got ${JSON.stringify(answer)}`);
+    assert.ok(answer.endsWith(JSON.stringify({ error: "invalid_url", message: "invalid request target" })));
+    assert.match(await send("/healthz"), /^HTTP\/1\.1 200 /);
+  }
+  assert.equal(child.exitCode, null);
 });

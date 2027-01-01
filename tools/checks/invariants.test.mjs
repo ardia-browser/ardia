@@ -4763,9 +4763,11 @@ test("Wayland external links forward the launch token to the routed surface", ()
   assert.match(fn(`${app}/shell/mod.rs`, "open_browser_window"), /let background = !self\.coordinator\.should_focus_browser_window\(&window\)/);
   const request = fn(`${app}/shell/effects.rs`, "request_focus");
   assert.match(request, /if background \{[^]*?else if !Self::retarget_or_cancel_space_switch\(handle, cx\) \{\s*Self::focus_window\(handle, token.as_deref\(\), cx\)/);
-  assert.match(fn(`${app}/shell/utility.rs`, "retarget_or_cancel_space_switch"), /crate::little_space::retarget_or_cancel\(native\)/);
+  assert.match(fn(`${app}/shell/utility.rs`, "retarget_or_cancel_space_switch"), /crate::little_space::retarget_or_cancel\(Self::native_for_space_switch\(handle, cx\)\)/);
   assert.match(fn(`${app}/little_space/macos.rs`, "retarget_or_cancel"), /resolve_outcome\(SwitchOutcome::Cancel \{ survivors \}\)/);
   assert.match(request, /pending_focus\.take\(\)\.filter\(\|\(id, _\)\| id == &window\)[^]*?token\.or_else\(\|\| pending\.and_then\(\|\(_, token\)\| token\)\)[^]*?pending_focus = Some\(\(window, token\)\)/);
+  assert.match(fn(`${app}/shell/utility.rs`, "deferred_space_switch"), /foreground_link_pending\(front\)[^]*?DeferredSpaceSwitch::BeforeLink[^]*?DeferredSpaceSwitch::JoinWinner/);
+  assert.match(fn(`${app}/little_space/macos.rs`, "switch_to_space"), /defer_into_active\(little_key, expected\)[^]*?if enrolled \|\| expected.is_some\(\) \{\s*return enrolled;[^]*?start_space_switch/);
   const focus = fn(`${app}/shell/utility.rs`, "focus_window");
   assert.match(focus, /window\.activate_window_with_token\(token\)/);
   assert.doesNotMatch(focus, /window\.activate_window\(\)/);

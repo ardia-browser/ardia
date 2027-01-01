@@ -25,6 +25,12 @@ impl AppCoordinator {
     }
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum DeferredSpaceSwitch {
+    BeforeLink,
+    JoinWinner(engine::NativeWindowHandle),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum OpenPresentation {
     SwitchSpace,

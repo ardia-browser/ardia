@@ -98,8 +98,10 @@ impl<T: Copy + Eq> SpaceSwitchMachine<T> {
         self.generation
     }
 
-    pub fn defer_into_active(&mut self, little: T) -> bool {
-        if self.active.is_none() {
+    pub fn defer_into_active(&mut self, little: T, expected_winner: Option<T>) -> bool {
+        if self.active.is_none()
+            || expected_winner.is_some_and(|winner| self.windows.last() != Some(&winner))
+        {
             return false;
         }
         if !self.windows.contains(&little) {
@@ -319,10 +321,10 @@ mod tests {
     #[test]
     fn retarget_focus_promotes_deferred_window_to_winner_and_defers_into_active() {
         let mut machine = SpaceSwitchMachine::default();
-        assert!(!machine.defer_into_active(10));
+        assert!(!machine.defer_into_active(10, None));
         assert_eq!(machine.retarget_focus(Some(10)), Err(vec![]));
         let g1 = machine.begin(20, 100);
-        assert!(machine.defer_into_active(10));
+        assert!(machine.defer_into_active(10, None));
         assert!(machine.pending_for(10));
         assert_eq!(machine.retarget_focus(Some(10)), Ok(()));
         assert_eq!(machine.retarget_focus(Some(10)), Ok(()));
@@ -336,12 +338,28 @@ mod tests {
     }
 
     #[test]
+    fn deferred_open_only_joins_the_requested_winner() {
+        let mut machine = SpaceSwitchMachine::default();
+        assert!(!machine.defer_into_active(10, Some(99)));
+        let generation = machine.begin(20, 100);
+        assert!(!machine.defer_into_active(10, Some(99)));
+        assert!(machine.defer_into_active(30, Some(20)));
+        assert_eq!(
+            machine.on_space_changed(generation, true),
+            SwitchOutcome::Complete {
+                winner: 20,
+                deferred: vec![30],
+            }
+        );
+    }
+
+    #[test]
     fn explicit_focus_outside_a_switch_drains_windows_and_invalidates_callbacks() {
         for target in [Some(99), None] {
             for retry_started in [false, true] {
                 let mut machine = SpaceSwitchMachine::default();
                 let generation = machine.begin(10, 99);
-                assert!(machine.defer_into_active(20));
+                assert!(machine.defer_into_active(20, None));
                 if retry_started {
                     assert!(matches!(
                         machine.on_timeout(generation, true, false),
@@ -564,7 +582,7 @@ mod tests {
                     }
                     Step::Defer(w) => {
                         if !next_closed[w] {
-                            next.defer_into_active(w);
+                            next.defer_into_active(w, None);
                         }
                     }
                     Step::Focus(w) => {

@@ -341,10 +341,10 @@ pub fn retarget_or_cancel(window: Option<NativeWindowHandle>) -> bool {
     }
 }
 
-pub fn switch_to_space(
+pub(crate) fn switch_to_space(
     little_handle: NativeWindowHandle,
     destination_handle: Option<NativeWindowHandle>,
-    as_deferred: bool,
+    deferred: Option<crate::window_present::DeferredSpaceSwitch>,
 ) -> bool {
     if !on_main_thread() {
         return false;
@@ -352,23 +352,30 @@ pub fn switch_to_space(
     let Some(little) = retain_window(little_handle) else {
         return false;
     };
-    acted_full_screen::join_full_screen_spaces(little_handle, SpaceBehavior::AuxiliaryOnly);
     let little_key = Retained::as_ptr(&little) as usize;
-    if as_deferred {
+    if let Some(deferred) = deferred {
+        use crate::window_present::DeferredSpaceSwitch;
+        let expected = match deferred {
+            DeferredSpaceSwitch::BeforeLink => None,
+            DeferredSpaceSwitch::JoinWinner(handle) => Some(handle.0 as usize),
+        };
         let enrolled = with(|host| {
-            if host.machine.defer_into_active(little_key) {
-                host.windows
-                    .insert(little_key, Weak::from_retained(&little));
-                true
-            } else {
-                false
+            if !host.machine.defer_into_active(little_key, expected) {
+                return false;
             }
+            host.windows
+                .insert(little_key, Weak::from_retained(&little));
+            true
         })
         .unwrap_or(false);
         if enrolled {
-            return true;
+            acted_full_screen::join_full_screen_spaces(little_handle, SpaceBehavior::AuxiliaryOnly);
+        }
+        if enrolled || expected.is_some() {
+            return enrolled;
         }
     }
+    acted_full_screen::join_full_screen_spaces(little_handle, SpaceBehavior::AuxiliaryOnly);
     let destination = destination_handle
         .filter(|dest| dest.0 != little_handle.0)
         .and_then(retain_window);

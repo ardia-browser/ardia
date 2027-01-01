@@ -11,10 +11,10 @@ pub fn retarget_or_cancel(_window: Option<NativeWindowHandle>) -> bool {
     false
 }
 
-pub fn switch_to_space(
+pub(crate) fn switch_to_space(
     _little: NativeWindowHandle,
     _destination: Option<NativeWindowHandle>,
-    _as_deferred: bool,
+    _deferred: Option<crate::window_present::DeferredSpaceSwitch>,
 ) -> bool {
     false
 }

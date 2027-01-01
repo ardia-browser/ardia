@@ -14,33 +14,53 @@ pub(super) fn title(kind: UtilityWindowKind) -> &'static str {
 }
 
 impl Shell {
+    pub(super) fn deferred_space_switch(
+        &self,
+        front: &state::WindowId,
+        cx: &mut App,
+    ) -> Option<crate::window_present::DeferredSpaceSwitch> {
+        use crate::window_present::DeferredSpaceSwitch;
+        if crate::little_handoff::foreground_link_pending(front) {
+            return Some(DeferredSpaceSwitch::BeforeLink);
+        }
+        Self::native_for_space_switch(self.coordinator.gpui_window(front)?, cx)
+            .map(DeferredSpaceSwitch::JoinWinner)
+    }
+
     pub(super) fn switch_to_window_space(
         &self,
         window: &state::WindowId,
         target: Option<&crate::little_space::SpaceTarget<state::WindowId>>,
         handle: AnyWindowHandle,
-        as_deferred: bool,
+        deferred: Option<crate::window_present::DeferredSpaceSwitch>,
         cx: &mut App,
     ) -> bool {
-        let selected;
-        let target = match target {
-            Some(target) => target,
-            None => {
-                selected = crate::little_space::target_for(&self.coordinator, window);
-                &selected
-            }
+        let destination = if matches!(
+            deferred,
+            Some(crate::window_present::DeferredSpaceSwitch::JoinWinner(_))
+        ) {
+            None
+        } else {
+            let selected;
+            let target = match target {
+                Some(target) => target,
+                None => {
+                    selected = crate::little_space::target_for(&self.coordinator, window);
+                    &selected
+                }
+            };
+            target
+                .switch_destination()
+                .and_then(|id| crate::host_window::native_handle(&self.coordinator, id))
+                .map(|raw| engine::NativeWindowHandle(raw.raw() as *mut std::ffi::c_void))
         };
-        let destination = target
-            .switch_destination()
-            .and_then(|id| crate::host_window::native_handle(&self.coordinator, id))
-            .map(|raw| engine::NativeWindowHandle(raw.raw() as *mut std::ffi::c_void));
         handle
             .update(cx, |_, native_window, _| {
                 Self::restore_minimized(native_window);
                 let Some(native) = crate::window_frames::utility_native(native_window) else {
                     return false;
                 };
-                crate::little_space::switch_to_space(native, destination, as_deferred)
+                crate::little_space::switch_to_space(native, destination, deferred)
             })
             .unwrap_or(false)
     }
@@ -52,13 +72,19 @@ impl Shell {
         {
             return false;
         }
-        let native = handle
+        crate::little_space::retarget_or_cancel(Self::native_for_space_switch(handle, cx))
+    }
+
+    fn native_for_space_switch(
+        handle: AnyWindowHandle,
+        cx: &mut App,
+    ) -> Option<engine::NativeWindowHandle> {
+        handle
             .update(cx, |_, native_window, _| {
                 crate::window_frames::utility_native(native_window)
             })
             .ok()
-            .flatten();
-        crate::little_space::retarget_or_cancel(native)
+            .flatten()
     }
 
     pub(super) fn focus_window(handle: AnyWindowHandle, token: Option<&str>, cx: &mut App) {

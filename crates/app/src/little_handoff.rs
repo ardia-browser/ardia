@@ -200,14 +200,7 @@ pub(crate) fn placement_target(
     window: &WindowId,
     opens_in_ardia_space: bool,
 ) -> Option<engine::NativeWindowHandle> {
-    if !opens_in_ardia_space
-        || !PENDING.with(|p| {
-            p.borrow()
-                .link_opens
-                .get(window)
-                .is_some_and(|open| !open.background)
-        })
-    {
+    if !opens_in_ardia_space || !foreground_link_pending(window) {
         return None;
     }
     let target = crate::little_space::target_for(coordinator, window);
@@ -236,6 +229,15 @@ pub fn forget_opening(window: &WindowId) {
 
 pub fn opened_by_link(window: &WindowId) -> bool {
     PENDING.with(|p| p.borrow().link_opens.contains_key(window))
+}
+
+pub(crate) fn foreground_link_pending(window: &WindowId) -> bool {
+    PENDING.with(|p| {
+        p.borrow()
+            .link_opens
+            .get(window)
+            .is_some_and(|open| !open.background)
+    })
 }
 
 pub fn opens_link_over_other_spaces(

@@ -21,33 +21,31 @@ impl Shell {
         let state = self.coordinator.shown_state();
         let switches_space = opening
             .is_some_and(|o| o.switches_space(state.settings.little_ardia_opens_in_ardia_space));
-        let defer_space_switch = background
-            && !self.coordinator.config().background
-            && switches_space
-            && state.focus_order.first().is_some_and(|front| {
-                front != window
-                    && state
-                        .window(front.as_str())
-                        .is_some_and(|w| w.kind == state::windows::WindowKind::LittleArdia)
-                    && (crate::little_handoff::opened_by_link(front)
-                        || self.coordinator.gpui_window(front).is_some())
-            });
+        let deferred = if background && switches_space && !self.coordinator.config().background {
+            state
+                .focus_order
+                .first()
+                .filter(|front| *front != window)
+                .and_then(|front| self.deferred_space_switch(front, cx))
+        } else {
+            None
+        };
         let target = opening.and_then(|opening| opening.space_target.as_ref());
         match crate::window_present::open_presentation(
             background,
             switches_space,
-            defer_space_switch,
+            deferred.is_some(),
             pending.is_some(),
             present_if_unfocused,
         ) {
             crate::window_present::OpenPresentation::SwitchSpace => {
                 let token = pending.and_then(|(_, token)| token);
-                if !self.switch_to_window_space(window, target, handle, false, cx) {
+                if !self.switch_to_window_space(window, target, handle, None, cx) {
                     Self::focus_window(handle, token.as_deref(), cx);
                 }
             }
             crate::window_present::OpenPresentation::DeferSpaceSwitch => {
-                if !self.switch_to_window_space(window, target, handle, true, cx)
+                if !self.switch_to_window_space(window, target, handle, deferred, cx)
                     && present_if_unfocused
                 {
                     self.present(window, handle, opening, cx);

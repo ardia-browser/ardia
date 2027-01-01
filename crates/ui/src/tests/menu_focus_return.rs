@@ -85,9 +85,14 @@ fn close_after(
         cx.notify();
     });
     cx.run_until_parked();
-    cx.simulate_keystrokes("escape");
-    cx.run_until_parked();
-    assert!(cx.debug_bounds(menu).is_none(), "{menu} closes");
+    let trigger_moved = menu == "select-panel" && gone == Gone::Above;
+    let closed = cx.debug_bounds(menu).is_none();
+    assert_eq!(closed, trigger_moved, "{menu} with {gone:?} gone");
+    if !closed {
+        cx.simulate_keystrokes("escape");
+        cx.run_until_parked();
+        assert!(cx.debug_bounds(menu).is_none(), "{menu} closes");
+    }
     let now = cx.update(|window, cx| window.focused(cx));
     let expected = (gone == Gone::Nothing).then_some(&focused);
     assert!(now.as_ref() == expected, "{menu} with {gone:?} gone");

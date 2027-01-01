@@ -68,7 +68,10 @@ test("server.mjs registers an unhandledRejection guard and stays alive on unexpe
         if (match) done(resolve, match);
       };
       waiters.add(check);
-      closed.then(({ code, signal }) => done(reject, new Error(`server closed before ${label} (code=${code}, signal=${signal})\nstderr:\n${stderr}`)));
+      closed.then(
+        ({ code, signal }) => done(reject, new Error(`server closed before ${label} (code=${code}, signal=${signal})\nstderr:\n${stderr}`)),
+        (error) => done(reject, error),
+      );
       check();
     });
 

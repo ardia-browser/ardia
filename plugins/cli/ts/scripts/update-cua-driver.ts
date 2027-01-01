@@ -176,18 +176,20 @@ export function readCurrentPinnedState(repoRoot: string): { version: string; exp
 export async function downloadBounded(
   url: string,
   maxBytes: number,
-  options: { fetchImpl?: typeof fetch; token?: string | undefined } = {},
+  options: { fetchImpl?: typeof fetch; token?: string | undefined; signal?: AbortSignal | undefined } = {},
 ): Promise<Buffer> {
   const fetchImpl = options.fetchImpl ?? fetch;
   let current = url;
   const initialHost = new URL(url).host;
-  const deadline = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS);
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     const parsed = new URL(current);
     if (parsed.protocol !== "https:") throw new Error(`Refused non-HTTPS URL: ${current}`);
+    signal.throwIfAborted();
     const headers: Record<string, string> = { "User-Agent": "ardia-cua-updater/1" };
     if (options.token && parsed.host === initialHost) headers.Authorization = `Bearer ${options.token}`;
-    const response = await fetchImpl(current, { headers, redirect: "manual", signal: deadline });
+    const response = await fetchImpl(current, { headers, redirect: "manual", signal });
     const location = response.headers.get("location");
     if (response.status >= 300 && response.status < 400 && location) {
       await response.body?.cancel().catch(() => {});
@@ -203,18 +205,28 @@ export async function downloadBounded(
     const reader = response.body?.getReader();
     if (!reader) {
       const buf = Buffer.from(await response.arrayBuffer());
+      signal.throwIfAborted();
       if (buf.length > maxBytes) throw new Error(`Download exceeded ${maxBytes} bytes: ${current}`);
       return buf;
     }
-    while (true) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > maxBytes) {
-        await reader.cancel().catch(() => {});
-        throw new Error(`Download exceeded ${maxBytes} bytes: ${current}`);
+    const onAbort = () => {
+      void reader.cancel().catch(() => {});
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        total += value.byteLength;
+        if (total > maxBytes) {
+          await reader.cancel().catch(() => {});
+          throw new Error(`Download exceeded ${maxBytes} bytes: ${current}`);
+        }
+        chunks.push(Buffer.from(value));
       }
-      chunks.push(Buffer.from(value));
+      signal.throwIfAborted();
+    } finally {
+      signal.removeEventListener("abort", onAbort);
     }
     return Buffer.concat(chunks);
   }
@@ -748,11 +760,20 @@ async function main(): Promise<void> {
 
   const assets = expectedAssetNames(targetVersion);
   const baseUrl = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${targetVersion}`;
-  const [macArchive, linuxArchive, skillsArchive] = await Promise.all([
-    downloadBounded(`${baseUrl}/${assets.mac}`, MAX_DRIVER_DOWNLOAD_BYTES),
-    downloadBounded(`${baseUrl}/${assets.linux}`, MAX_DRIVER_DOWNLOAD_BYTES),
-    downloadBounded(`${baseUrl}/${assets.skills}`, MAX_SKILLS_DOWNLOAD_BYTES),
-  ]);
+  const downloadAbort = new AbortController();
+  let macArchive: Buffer;
+  let linuxArchive: Buffer;
+  let skillsArchive: Buffer;
+  try {
+    [macArchive, linuxArchive, skillsArchive] = await Promise.all([
+      downloadBounded(`${baseUrl}/${assets.mac}`, MAX_DRIVER_DOWNLOAD_BYTES, { signal: downloadAbort.signal }),
+      downloadBounded(`${baseUrl}/${assets.linux}`, MAX_DRIVER_DOWNLOAD_BYTES, { signal: downloadAbort.signal }),
+      downloadBounded(`${baseUrl}/${assets.skills}`, MAX_SKILLS_DOWNLOAD_BYTES, { signal: downloadAbort.signal }),
+    ]);
+  } catch (error) {
+    downloadAbort.abort(error);
+    throw error;
+  }
 
   const mac = verifyMacArchive(macArchive, targetVersion, { runCodesign: true });
   const linux = verifyLinuxArchive(linuxArchive, targetVersion);

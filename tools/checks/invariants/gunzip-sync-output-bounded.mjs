@@ -4,7 +4,9 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { read, root } from "../../../scripts/lib/gpui-source.mjs";
-import { closingBrace, topLevelArgs } from "../../../scripts/lib/rust-structure.mjs";
+import { requirePackage } from "../../../scripts/lib/packages.cjs";
+
+const ts = requirePackage("typescript");
 
 const SCOPES = ["apps", "plugins", "infra"];
 const EXPECTED_FILES = [
@@ -16,227 +18,121 @@ const EXPECTED_FILES = [
 ];
 const SOURCE_FILE = /\.[cm]?[jt]sx?$/;
 const TEST_FILE = /(?:^|\/)(?:tests?|__tests__|fixtures)\/|\.(?:test|spec)\.[cm]?[jt]sx?$/;
-const CALL = /\bgunzipSync\s*\(/g;
-const REGEX_AFTER_WORDS = new Set([
-  "return",
-  "typeof",
-  "case",
-  "do",
-  "else",
-  "in",
-  "of",
-  "new",
-  "delete",
-  "void",
-  "throw",
-  "instanceof",
-  "yield",
-  "await",
-]);
-const UNBOUNDED_VALUE = /^(?:Infinity|\+Infinity|Number\.POSITIVE_INFINITY|undefined|null|void\s+0)$/;
+const UNBOUNDED_IDS = new Set(["undefined", "Infinity", "NaN"]);
+const NUMBER_UNBOUNDED = new Set(["POSITIVE_INFINITY", "NEGATIVE_INFINITY", "NaN"]);
 
-function closesJsxTag(src, slash) {
-  let before = slash - 1;
-  while (before >= 0 && /\s/.test(src[before])) before -= 1;
-  return src[before] === "<";
+function scriptKind(path) {
+  if (/\.tsx$/.test(path)) return ts.ScriptKind.TSX;
+  if (/\.jsx$/.test(path)) return ts.ScriptKind.JSX;
+  if (/\.[cm]?js$/.test(path)) return ts.ScriptKind.JS;
+  return ts.ScriptKind.TS;
 }
 
-function maskJsNonCode(src) {
-  const n = src.length;
-  let out = "";
-  let i = 0;
-  let regexOk = true;
-  const blank = (text) => {
-    out += text.replace(/[^\n]/g, " ");
-  };
-  const lineComment = () => {
-    const start = i;
-    while (i < n && src[i] !== "\n") i += 1;
-    blank(src.slice(start, i));
-  };
-  const blockComment = () => {
-    const start = i;
-    const end = src.indexOf("*/", i + 2);
-    i = end < 0 ? n : end + 2;
-    const text = src.slice(start, i);
-    blank(text);
-    return /[\r\n\u2028\u2029]/.test(text);
-  };
-  const quoted = (quote) => {
-    const start = i;
-    i += 1;
-    while (i < n && src[i] !== quote && src[i] !== "\n") i += src[i] === "\\" ? Math.min(2, n - i) : 1;
-    if (i < n && src[i] === quote) i += 1;
-    blank(src.slice(start, i));
-  };
-  const regex = () => {
-    const start = i;
-    i += 1;
-    let inClass = false;
-    while (i < n && src[i] !== "\n") {
-      const c = src[i];
-      if (c === "\\") {
-        i += Math.min(2, n - i);
-        continue;
-      }
-      i += 1;
-      if (c === "[") inClass = true;
-      else if (c === "]") inClass = false;
-      else if (c === "/" && !inClass) break;
-    }
-    while (i < n && /[a-z]/.test(src[i])) i += 1;
-    blank(src.slice(start, i));
-  };
-  const template = () => {
-    blank("`");
-    i += 1;
-    while (i < n && src[i] !== "`") {
-      if (src[i] === "\\") {
-        const step = Math.min(2, n - i);
-        blank(src.slice(i, i + step));
-        i += step;
-      } else if (src[i] === "$" && src[i + 1] === "{") {
-        out += "${";
-        i += 2;
-        regexOk = true;
-        scan("}");
-        if (i < n && src[i] === "}") {
-          out += "}";
-          i += 1;
-        }
-      } else {
-        blank(src[i]);
-        i += 1;
-      }
-    }
-    if (i < n && src[i] === "`") {
-      blank("`");
-      i += 1;
-    }
-  };
-  const scan = (closer) => {
-    let depth = 0;
-    let lineBreak = false;
-    while (i < n) {
-      const ch = src[i];
-      const next = src[i + 1];
-      if (/\s/.test(ch)) {
-        if (/[\r\n\u2028\u2029]/.test(ch)) lineBreak = true;
-        out += ch;
-        i += 1;
-        continue;
-      }
-      if (ch === "/" && next === "/") {
-        lineComment();
-        continue;
-      }
-      if (ch === "/" && next === "*") {
-        const hadBreak = blockComment();
-        lineBreak ||= hadBreak;
-        continue;
-      }
-      if ((ch === "+" || ch === "-") && next === ch) {
-        regexOk ||= lineBreak;
-        lineBreak = false;
-        out += src.slice(i, i + 2);
-        i += 2;
-        continue;
-      }
-      lineBreak = false;
-      if (ch === "'" || ch === '"') {
-        quoted(ch);
-        regexOk = false;
-        continue;
-      }
-      if (ch === "`") {
-        template();
-        regexOk = false;
-        continue;
-      }
-      if (ch === "/") {
-        if (regexOk && !closesJsxTag(src, i)) {
-          regex();
-          regexOk = false;
-        } else {
-          out += "/";
-          i += 1;
-          regexOk = true;
-        }
-        continue;
-      }
-      if (/[\w$]/.test(ch)) {
-        const start = i;
-        while (i < n && /[\w$]/.test(src[i])) i += 1;
-        const word = src.slice(start, i);
-        out += word;
-        regexOk = REGEX_AFTER_WORDS.has(word);
-        continue;
-      }
-      if (closer && depth === 0 && ch === closer) return;
-      out += ch;
-      if (ch === "(" || ch === "[" || ch === "{") depth += 1;
-      else if (ch === ")" || ch === "]" || ch === "}") depth -= 1;
-      regexOk = !(ch === ")" || ch === "]" || ch === "}" || (ch === ">" && src[i - 1] !== "="));
-      i += 1;
-    }
-  };
-  scan(null);
-  return out;
-}
-
-function closingParen(text, open) {
-  let depth = 0;
-  for (let at = open; at < text.length; at += 1) {
-    if (text[at] === "(") depth += 1;
-    else if (text[at] === ")" && --depth === 0) return at;
-  }
-  return -1;
-}
-
-function stripOuterParens(value) {
-  let current = value;
-  while (current.startsWith("(") && closingParen(current, 0) === current.length - 1) {
-    current = current.slice(1, -1).trim();
+function unwrap(node) {
+  let current = node;
+  while (
+    current &&
+    (ts.isParenthesizedExpression(current) ||
+      ts.isNonNullExpression(current) ||
+      ts.isAsExpression(current) ||
+      ts.isSatisfiesExpression?.(current) ||
+      ts.isTypeAssertionExpression?.(current))
+  ) {
+    current = current.expression;
   }
   return current;
 }
 
-function hasBoundedMaxOutputLength(options) {
-  const trimmed = options.trim();
-  if (!trimmed.startsWith("{") || closingBrace(trimmed, 0) !== trimmed.length - 1) return false;
+function stringText(node) {
+  const inner = unwrap(node);
+  return inner && (ts.isStringLiteral(inner) || ts.isNoSubstitutionTemplateLiteral(inner)) ? inner.text : null;
+}
+
+function propertyNameText(name) {
+  if (!name) return null;
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) return stringText(name.expression);
+  return null;
+}
+
+function isGunzipSyncCallee(expression) {
+  const callee = unwrap(expression);
+  if (!callee) return false;
+  if (ts.isIdentifier(callee)) return callee.text === "gunzipSync";
+  if (ts.isPropertyAccessExpression(callee)) return callee.name.text === "gunzipSync";
+  if (ts.isElementAccessExpression(callee)) return stringText(callee.argumentExpression) === "gunzipSync";
+  return false;
+}
+
+function isUnboundedExpr(node) {
+  const expr = unwrap(node);
+  if (!expr) return true;
+  if (expr.kind === ts.SyntaxKind.NullKeyword || ts.isVoidExpression(expr)) return true;
+  if (ts.isIdentifier(expr)) return UNBOUNDED_IDS.has(expr.text);
+  if (ts.isPrefixUnaryExpression(expr) && (expr.operator === ts.SyntaxKind.PlusToken || expr.operator === ts.SyntaxKind.MinusToken)) {
+    const operand = unwrap(expr.operand);
+    if (operand && ts.isIdentifier(operand) && (operand.text === "Infinity" || operand.text === "NaN")) return true;
+    if (
+      operand &&
+      ts.isPropertyAccessExpression(operand) &&
+      ts.isIdentifier(unwrap(operand.expression)) &&
+      unwrap(operand.expression).text === "Number" &&
+      NUMBER_UNBOUNDED.has(operand.name.text)
+    ) {
+      return true;
+    }
+    return false;
+  }
+  if (ts.isPropertyAccessExpression(expr)) {
+    const target = unwrap(expr.expression);
+    if (target && ts.isIdentifier(target)) {
+      if (target.text === "Number" && NUMBER_UNBOUNDED.has(expr.name.text)) return true;
+      if (target.text === "globalThis" && UNBOUNDED_IDS.has(expr.name.text)) return true;
+    }
+  }
+  return false;
+}
+
+function hasBoundedMaxOutputLength(args) {
+  if (args.length < 2 || ts.isSpreadElement(args[0]) || ts.isSpreadElement(args[1])) return false;
+  const opts = unwrap(args[1]);
+  if (!opts || !ts.isObjectLiteralExpression(opts)) return false;
   let bounded = false;
-  for (const entry of topLevelArgs(trimmed)) {
-    if (entry === "") continue;
-    if (entry === "maxOutputLength") {
-      bounded = true;
+  for (const prop of opts.properties) {
+    if (ts.isSpreadAssignment(prop)) {
+      bounded = false;
       continue;
     }
-    const match = /^maxOutputLength\s*:\s*([\s\S]+)$/.exec(entry);
-    if (!match) continue;
-    const value = stripOuterParens(match[1].trim());
-    bounded = value.length > 0 && !UNBOUNDED_VALUE.test(value);
+    if (ts.isShorthandPropertyAssignment(prop)) {
+      if (prop.name.text === "maxOutputLength") bounded = true;
+      continue;
+    }
+    if (ts.isPropertyAssignment(prop)) {
+      if (propertyNameText(prop.name) === "maxOutputLength") bounded = !isUnboundedExpr(prop.initializer);
+      continue;
+    }
+    if (
+      (ts.isGetAccessorDeclaration(prop) || ts.isSetAccessorDeclaration(prop) || ts.isMethodDeclaration(prop)) &&
+      propertyNameText(prop.name) === "maxOutputLength"
+    ) {
+      bounded = false;
+    }
   }
   return bounded;
 }
 
 function unboundedGunzipSync(path, source) {
-  if (!/\bgunzipSync\s*\(/.test(source)) return [];
-  const code = maskJsNonCode(source);
+  if (!/\bgunzipSync\b/.test(source)) return [];
+  const sf = ts.createSourceFile(`/${path}`, source, ts.ScriptTarget.Latest, true, scriptKind(path));
   const hits = [];
-  for (const match of code.matchAll(CALL)) {
-    const before = code.slice(Math.max(0, match.index - 16), match.index);
-    if (/\bfunction\s*$/.test(before)) continue;
-    const open = match.index + match[0].length - 1;
-    const close = closingParen(code, open);
-    if (close < 0) {
-      hits.push(`${path}:${source.slice(0, match.index).split("\n").length}`);
-      continue;
+  const visit = (node) => {
+    if (ts.isCallExpression(node) && isGunzipSyncCallee(node.expression) && !hasBoundedMaxOutputLength(node.arguments)) {
+      const line = sf.getLineAndCharacterOfPosition(node.getStart(sf)).line + 1;
+      hits.push(`${path}:${line}`);
     }
-    const args = topLevelArgs(code.slice(open, close + 1));
-    if (!hasBoundedMaxOutputLength(args[1] ?? "")) {
-      hits.push(`${path}:${source.slice(0, match.index).split("\n").length}`);
-    }
-  }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
   return hits;
 }
 
@@ -244,6 +140,7 @@ test("every non-test gunzipSync call under apps, plugins and infra bounds maxOut
   for (const bad of [
     "gunzipSync(gz)",
     "zlib.gunzipSync(readFileSync(file))",
+    'zlib["gunzipSync"](gz)',
     "gunzipSync(buf, {})",
     "gunzipSync(slice(buf, maxOutputLength))",
     "gunzipSync(buf, { maxOutput: maxOutputLength })",
@@ -251,11 +148,17 @@ test("every non-test gunzipSync call under apps, plugins and infra bounds maxOut
     "gunzipSync(buf, { maxOutputLength: Infinity })",
     "gunzipSync(buf, { maxOutputLength: undefined })",
     "gunzipSync(buf, { maxOutputLength: null })",
+    "gunzipSync(buf, { maxOutputLength: NaN })",
+    "gunzipSync(buf, { maxOutputLength: void 0 })",
+    "gunzipSync(buf, { maxOutputLength: Number.POSITIVE_INFINITY })",
+    "gunzipSync(buf, { maxOutputLength: 64, ...{ maxOutputLength: undefined } })",
+    "gunzipSync(buf, { maxOutputLength: 64, ...extra })",
     "`x ${gunzipSync(buf)}`",
     "const quote = /'/; gunzipSync(buf);",
     'const quote = /"/; gunzipSync(buf);',
     "const slash = /\\/\\//; gunzipSync(buf);",
     "const x = a / b; gunzipSync(buf);",
+    "const of = 4; const x = of / 2; gunzipSync(buf);",
     "const chars = /['\"]/g; gunzipSync(buf);",
     "const a = 1;\n/* block */\ngunzipSync(buf);",
   ]) {
@@ -266,6 +169,8 @@ test("every non-test gunzipSync call under apps, plugins and infra bounds maxOut
     "gunzipSync(gz, { maxOutputLength: MAX_DEMO_WASM_BYTES })",
     "gunzipSync(Buffer.from(raw), {\n  maxOutputLength: 64 * 1024,\n})",
     "gunzipSync(buf, { finishFlush: 0, maxOutputLength: 64 * 1024 })",
+    "gunzipSync(buf, ({ maxOutputLength: 64 }))",
+    "gunzipSync(buf, { ...extra, maxOutputLength: 64 })",
     'const s = "gunzipSync(gz)";',
     "const re = /gunzipSync(buf)/;",
     'import { gunzipSync } from "node:zlib";',

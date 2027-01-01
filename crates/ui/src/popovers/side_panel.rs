@@ -5,6 +5,7 @@ use gpui::{
 use state::settings::SettingsPatch;
 use theme::tokens::{icon_button, space};
 
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -37,8 +38,12 @@ pub const DEFAULT_WIDTH: f32 = 360.0;
 pub const HEADER: f32 = 40.0;
 pub const HEADER_PAD_RIGHT: f32 = space::M;
 
-#[derive(Clone, Debug, PartialEq)]
-pub struct SidePanelResize;
+pub const RESIZE_REACH: f32 = 4.0;
+
+#[derive(Default)]
+pub struct SidePanelResize {
+    from_left: Cell<f32>,
+}
 
 pub fn panel_width(saved: f64) -> f32 {
     if saved.is_finite() {
@@ -272,28 +277,33 @@ pub fn side_panel(
         ))
         .child(crate::primitives::plugin_surface::host_border_overlay(
             radius, p,
-        ))
-        .child(
-            div()
-                .id("side-panel-resize")
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left(px(-3.))
-                .w(px(7.))
-                .cursor(gpui::CursorStyle::ResizeLeftRight)
-                .on_click(move |event, window, cx| {
-                    if crate::click_chain::click("side-panel-resize", event, window) == 2 {
-                        reset_emit.send(width_msg(DEFAULT_WIDTH), window, cx);
-                    }
-                })
-                .on_drag(SidePanelResize, |_, _, _, cx| cx.new(|_| EmptyDrag))
-                .on_drag_move(
-                    move |event: &gpui::DragMoveEvent<SidePanelResize>, window, cx| {
-                        let x = crate::scale::points(event.event.position.x);
-                        resize_emit.send(width_msg(right_edge - x), window, cx);
-                    },
-                ),
+        ));
+    let handle_width = gap + RESIZE_REACH;
+    let resize_handle = div()
+        .id("side-panel-resize")
+        .debug_selector(|| "side-panel-resize".into())
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .w(px(handle_width))
+        .cursor(gpui::CursorStyle::ResizeLeftRight)
+        .on_click(move |event, window, cx| {
+            if crate::click_chain::click("side-panel-resize", event, window) == 2 {
+                reset_emit.send(width_msg(DEFAULT_WIDTH), window, cx);
+            }
+        })
+        .on_drag(SidePanelResize::default(), move |drag, offset, _, cx| {
+            let from_left = crate::scale::points(offset.x).clamp(0.0, handle_width);
+            drag.from_left.set(from_left);
+            cx.new(|_| EmptyDrag)
+        })
+        .on_drag_move(
+            move |event: &gpui::DragMoveEvent<SidePanelResize>, window, cx| {
+                let x = crate::scale::points(event.event.position.x);
+                let left = x - event.drag(cx).from_left.get();
+                resize_emit.send(width_msg(right_edge - gap - left), window, cx);
+            },
         );
     div()
         .absolute()
@@ -303,6 +313,7 @@ pub fn side_panel(
         .h(px(card.h))
         .overflow_hidden()
         .child(panel_card)
+        .child(resize_handle)
         .into_any_element()
 }
 

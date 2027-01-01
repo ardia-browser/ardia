@@ -45,7 +45,7 @@ const directionViolations = (source) => {
   const found = [];
   if (!/\bCharacter\.isLetter\s*\(/.test(code)) found.push("ReadingDirection must skip non-letters with Character.isLetter(");
   for (const kind of ["DIRECTIONALITY_LEFT_TO_RIGHT", "DIRECTIONALITY_RIGHT_TO_LEFT", "DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC"]) {
-    if (!code.includes(`Character.${kind}`)) found.push(`ReadingDirection must handle Character.${kind}`);
+    if (!new RegExp(`\\bCharacter\\.${kind}\\b`).test(code)) found.push(`ReadingDirection must handle Character.${kind}`);
   }
   const overloads = [...code.matchAll(/\bfun\s+InReadingDirection\s*\(/g)];
   if (!overloads.length) {
@@ -116,5 +116,6 @@ test("the check rejects page text on the phone's side and broken classifiers", (
   assert.deepEqual(directionViolations(validDirectionFixture), []);
   assert.ok(directionViolations(validDirectionFixture.replace("if (!Character.isLetter(point)) return@forEach", "")).length > 0);
   assert.ok(directionViolations(validDirectionFixture.replace(", Character.DIRECTIONALITY_RIGHT_TO_LEFT_ARABIC", "")).length > 0);
+  assert.ok(directionViolations(validDirectionFixture.replace("Character.DIRECTIONALITY_RIGHT_TO_LEFT, ", "")).length > 0);
   assert.ok(directionViolations(validDirectionFixture.replace(" ?: LocalLayoutDirection.current", "")).length > 0);
 });

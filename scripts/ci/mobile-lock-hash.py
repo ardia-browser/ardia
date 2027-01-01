@@ -2,6 +2,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -340,7 +341,37 @@ def dep_entry_matches(dep_key, spec, closure_names):
     return isinstance(spec, dict) and spec.get("package") in closure_names
 
 
-def mobile_manifest_section(manifest_data, closure_names):
+def package_selector_matches(selector, packages):
+    if selector == "*":
+        return True
+    url, _, fragment = selector.partition("#")
+    if "://" in url:
+        folder = url.partition("?")[0].rstrip("/").rpartition("/")[2]
+        folder = folder[:-4] if folder.endswith(".git") else folder
+        selector = f"{folder}@{fragment}" if fragment[:1].isdigit() else fragment or folder
+    name, _, version = selector.replace(":", "@").partition("@")
+    return any(
+        pkg["name"] == name and (not version or re.match(re.escape(version) + r"(?![^.+-])", pkg["version"]))
+        for pkg in packages
+    )
+
+
+def inherited_profiles(profile):
+    names = []
+    pending = list(MOBILE_PROFILES)
+    while pending:
+        name = pending.pop()
+        section = profile.get(name)
+        if name in names or not isinstance(section, dict):
+            continue
+        names.append(name)
+        if "inherits" in section:
+            pending.append(section["inherits"])
+    return names
+
+
+def mobile_manifest_section(manifest_data, packages):
+    closure_names = {pkg["name"] for pkg in packages}
     out = {}
     workspace = manifest_data.get("workspace")
     if isinstance(workspace, dict):
@@ -377,17 +408,15 @@ def mobile_manifest_section(manifest_data, closure_names):
     profile = manifest_data.get("profile")
     if isinstance(profile, dict):
         profile_out = {}
-        for name in MOBILE_PROFILES:
-            section = profile.get(name)
-            if not isinstance(section, dict):
-                continue
+        for name in inherited_profiles(profile):
+            section = profile[name]
             cleaned = {key: value for key, value in section.items() if key != "package"}
             pkg_overrides = section.get("package")
             if isinstance(pkg_overrides, dict):
                 kept = {
                     pkg_name: cfg
                     for pkg_name, cfg in pkg_overrides.items()
-                    if pkg_name == "*" or pkg_name in closure_names
+                    if package_selector_matches(pkg_name, packages)
                 }
                 if kept:
                     cleaned["package"] = kept
@@ -399,10 +428,10 @@ def mobile_manifest_section(manifest_data, closure_names):
 
 
 def compute_mobile_lock_hash(lock_text, manifest_text=None, toolchain_text=None, roots=MOBILE_ROOT_CRATES, use_fallback=False):
-    packages, closure_names = closure_packages(parse_toml(lock_text, use_fallback=use_fallback), roots=roots)
+    packages, _ = closure_packages(parse_toml(lock_text, use_fallback=use_fallback), roots=roots)
     payload = {"packages": packages}
     if manifest_text is not None:
-        payload["manifest"] = mobile_manifest_section(parse_toml(manifest_text, use_fallback=use_fallback), closure_names)
+        payload["manifest"] = mobile_manifest_section(parse_toml(manifest_text, use_fallback=use_fallback), packages)
     if toolchain_text is not None:
         payload["toolchain"] = parse_toml(toolchain_text, use_fallback=use_fallback)
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")

@@ -392,6 +392,36 @@ console.log(JSON.stringify(dirs.filter(dir => plan(['crates/' + dir + '/src/lib.
             ),
         )
 
+    def manifest_hash(self, extra, manifest=SAMPLE_MANIFEST):
+        hashes = {
+            MODULE.compute_mobile_lock_hash(SAMPLE_LOCK, manifest + extra, SAMPLE_TOOLCHAIN, roots=("mobile",), use_fallback=use_fallback)
+            for use_fallback in (False, True)
+        }
+        self.assertEqual(len(hashes), 1, extra)
+        return hashes.pop()
+
+    def test_package_id_selectors_follow_the_mobile_closure(self):
+        override = lambda selector, level: self.manifest_hash(f'\n[profile.mobile-ci.package."{selector}"]\nopt-level = {level}\n')
+        registry = "https://github.com/rust-lang/crates.io-index"
+        for selector in (
+            "leaf-dep:0.5.0", "leaf-dep@0.5.0", "leaf-dep@0.5", "leaf-dep:0", "base64@0.22.1",
+            f"{registry}#leaf-dep", f"{registry}#leaf-dep@0.5.0", f"registry+{registry}#leaf-dep:0.5.0",
+            "https://github.com/example/leaf-dep", "https://github.com/example/leaf-dep.git#0.5.0",
+            "git+https://github.com/example/repo?branch=main#leaf-dep@0.5.0", "path+file:///work/crates/mobile#0.3.0",
+        ):
+            self.assertNotEqual(override(selector, 2), override(selector, 3), selector)
+        base = self.manifest_hash("")
+        for selector in ("desktop-only", "desktop-only@2.0.0", "base64:0.23.1", "leaf-dep@0.50", f"{registry}#desktop-only@2.0.0", "https://github.com/example/desktop-only#2.0.0"):
+            self.assertEqual(override(selector, 2), base, selector)
+
+    def test_custom_parent_profiles_change_hash(self):
+        manifest = SAMPLE_MANIFEST.replace('[profile.mobile-ci]\ninherits = "mobile"', '[profile.mobile-ci]\ninherits = "near"')
+        self.assertNotEqual(manifest, SAMPLE_MANIFEST)
+        parents = lambda near, far: self.manifest_hash(f'\n[profile.near]\ninherits = "far"\nlto = {near}\n\n[profile.far]\ninherits = "near"\noverflow-checks = {far}\n', manifest)
+        self.assertEqual(len({parents("false", "false"), parents("true", "false"), parents("false", "true")}), 3)
+        unused = lambda checks: self.manifest_hash(f'\n[profile.near]\ninherits = "release"\n\n[profile.release-fast]\ninherits = "release"\noverflow-checks = {checks}\n', manifest)
+        self.assertEqual(unused("false"), unused("true"))
+
     def test_cli_works_on_files_and_git_rev(self):
         file_out = subprocess.check_output(
             [sys.executable, "-IB", str(SCRIPT)], cwd=REPO, text=True

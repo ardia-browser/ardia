@@ -399,9 +399,9 @@ async function networkRoute(ctx: Ctx, argv: string[]): Promise<Result> {
   const route: Route = {
     pattern: args[0] as string,
     abort: Boolean(options["abort"]),
-    body: (options["body"] as string | undefined) ?? null,
+    body: (options["body"] as string | undefined) ?? (options["status"] !== undefined || options["content_type"] !== undefined ? "" : null),
     types: types.length > 0 ? new Set(types) : null,
-    status: options["status"] ? intArg(options["status"] as string) : 200,
+    status: options["status"] !== undefined ? intArg(options["status"] as string) : 200,
     contentType: (options["content_type"] as string | undefined) ?? null,
   };
   await intercept(ctx, page, { patterns: ROUTE_PATTERNS }, (error) => error.during("network route"));

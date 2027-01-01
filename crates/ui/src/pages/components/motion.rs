@@ -56,13 +56,18 @@ impl Gallery {
                 cx.notify();
             }));
         let percent = Scale::PERCENT.shown(progress);
-        let scrub = Slider::new("motion-scrub", progress, p)
-            .keyboard("Animation progress", Scale::PERCENT)
-            .on_change(cx.processor(|this, value, _, cx| {
-                this.playback.started = None;
-                this.playback.position = value;
-                cx.notify();
-            }));
+        let scrub = Slider::new(
+            "motion-scrub",
+            "Animation progress",
+            Scale::PERCENT,
+            progress,
+            p,
+        )
+        .on_change(cx.processor(|this, value, _, cx| {
+            this.playback.started = None;
+            this.playback.position = value;
+            cx.notify();
+        }));
         let tools = row()
             .child(button)
             .child(speed)

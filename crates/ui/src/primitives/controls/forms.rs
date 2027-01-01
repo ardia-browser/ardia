@@ -375,9 +375,10 @@ pub fn slider_well(key: &'static str) -> gpui::Div {
 pub struct Slider {
     id: ElementId,
     key: u64,
+    label: SharedString,
+    scale: Scale,
     value: f32,
     steps: Option<u32>,
-    keyboard: Option<(SharedString, Scale)>,
     contained: bool,
     p: Palette,
     on_change: Option<ValueHandler<f32>>,
@@ -387,7 +388,13 @@ pub const SLIDER_KNOB: f32 = 16.;
 const SLIDER_HEIGHT: f32 = SLIDER_KNOB + 2.0 * space::XXS;
 
 impl Slider {
-    pub fn new(id: impl Into<SharedString>, value: f32, p: &Palette) -> Self {
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        scale: Scale,
+        value: f32,
+        p: &Palette,
+    ) -> Self {
         let name: SharedString = id.into();
         let key = name.bytes().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
@@ -395,9 +402,10 @@ impl Slider {
         Slider {
             id: ElementId::Name(name),
             key,
+            label: label.into(),
+            scale,
             value: value.clamp(0.0, 1.0),
             steps: None,
-            keyboard: None,
             contained: false,
             p: *p,
             on_change: None,
@@ -411,11 +419,6 @@ impl Slider {
 
     pub fn steps(mut self, steps: u32) -> Self {
         self.steps = Some(steps);
-        self
-    }
-
-    pub fn keyboard(mut self, label: impl Into<SharedString>, scale: Scale) -> Self {
-        self.keyboard = Some((label.into(), scale));
         self
     }
 
@@ -438,51 +441,41 @@ impl RenderOnce for Slider {
         let pressed = self.on_change.clone();
         let dragged = self.on_change.clone();
         let keyed = self.on_change.clone();
-        let focus = self
-            .keyboard
-            .as_ref()
-            .map(|_| keyboard_focus(&self.id, true, window, cx));
-        let ring = focus.as_ref().is_some_and(|focus| focus.is_focused(window));
+        let set = self.on_change.map(|handler| {
+            move |asked: f64, window: &mut Window, cx: &mut App| {
+                handler(snapped(asked as f32, steps), window, cx);
+            }
+        });
+        let nudge = |by: i32| {
+            let handler = keyed.clone();
+            move |_: Option<&gpui::accesskit::ActionData>, window: &mut Window, cx: &mut App| {
+                if let Some(handler) = &handler {
+                    handler(slider_nudged(value, steps, by), window, cx);
+                }
+            }
+        };
+        let (increment, decrement) = (nudge(1), nudge(-1));
+        let scale = self.scale;
+        let show = move |fraction: f64| scale.shown(fraction as f32);
+        let read = move |text: &str| scale.fraction_in(text);
+        let focus = keyboard_focus(&self.id, true, window, cx);
+        let ring = focus.is_focused(window);
         let accent = self.p.form_accent;
-        let keyboard = focus.is_some();
         div()
             .id(self.id)
-            .when_some(self.keyboard, |this, (label, scale)| {
-                let nudge = |by: i32| {
-                    let handler = keyed.clone();
-                    move |_: Option<&gpui::accesskit::ActionData>,
-                          window: &mut Window,
-                          cx: &mut App| {
-                        if let Some(handler) = &handler {
-                            handler(slider_nudged(value, steps, by), window, cx);
-                        }
-                    }
+            .a11y(Role::Slider, self.label)
+            .a11y_amount(f64::from(value), 0.0..=1.0, show, read, set)
+            .on_a11y_action(gpui::accesskit::Action::Increment, increment)
+            .on_a11y_action(gpui::accesskit::Action::Decrement, decrement)
+            .track_focus(&focus)
+            .on_key_down(move |event: &gpui::KeyDownEvent, window, cx| {
+                let Some(next) = slider_key(&event.keystroke, value, steps) else {
+                    return;
                 };
-                let set = keyed.clone().map(|handler| {
-                    move |asked: f64, window: &mut Window, cx: &mut App| {
-                        handler(snapped(asked as f32, steps), window, cx);
-                    }
-                });
-                let show = move |fraction: f64| scale.shown(fraction as f32);
-                let read = move |text: &str| scale.fraction_in(text);
-                this.a11y(Role::Slider, label)
-                    .a11y_amount(f64::from(value), 0.0..=1.0, show, read, set)
-                    .on_a11y_action(gpui::accesskit::Action::Increment, nudge(1))
-                    .on_a11y_action(gpui::accesskit::Action::Decrement, nudge(-1))
-            })
-            .when_some(focus, |this, focus| {
-                let handler = keyed.clone();
-                this.track_focus(&focus).on_key_down(
-                    move |event: &gpui::KeyDownEvent, window, cx| {
-                        let Some(next) = slider_key(&event.keystroke, value, steps) else {
-                            return;
-                        };
-                        cx.stop_propagation();
-                        if let Some(handler) = &handler {
-                            handler(next, window, cx);
-                        }
-                    },
-                )
+                cx.stop_propagation();
+                if let Some(handler) = &keyed {
+                    handler(next, window, cx);
+                }
             })
             .relative()
             .h(px(SLIDER_HEIGHT))
@@ -539,9 +532,7 @@ impl RenderOnce for Slider {
                 MouseButton::Left,
                 move |event: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
-                    if keyboard {
-                        window.prevent_default();
-                    }
+                    window.prevent_default();
                     let bounds = track.get();
                     if let Some(handler) = &pressed {
                         let value = slider_value(

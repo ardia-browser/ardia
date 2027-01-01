@@ -100,7 +100,7 @@ struct Fixed(crate::look::Palette);
 
 impl Render for Fixed {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        Slider::new("fixed", 0.5, &self.0).keyboard("Fixed", Scale::PERCENT)
+        Slider::new("fixed", "Fixed", Scale::PERCENT, 0.5, &self.0)
     }
 }
 

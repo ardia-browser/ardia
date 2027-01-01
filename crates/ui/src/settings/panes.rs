@@ -1716,10 +1716,15 @@ fn amount_slider(
         }))
         .child(
             crate::primitives::controls::slider_well(id).child(
-                Slider::new(SharedString::from(format!("slider:{id}")), fraction, &p)
-                    .contained()
-                    .keyboard(title_of(view, row), scale)
-                    .on_change(move |fraction, window, cx| emit.send(change(fraction), window, cx)),
+                Slider::new(
+                    SharedString::from(format!("slider:{id}")),
+                    title_of(view, row),
+                    scale,
+                    fraction,
+                    &p,
+                )
+                .contained()
+                .on_change(move |fraction, window, cx| emit.send(change(fraction), window, cx)),
             ),
         )
         .child(
@@ -4046,16 +4051,21 @@ fn sidebar_text_size(view: &SettingsWindowView, row: &'static Row) -> AnyElement
                 .debug_selector(|| "slider:sidebarTextSize".into())
                 .child(
                     crate::primitives::controls::slider_well("sidebarTextSize").child(
-                        Slider::new("slider:sidebarTextSize", size.fraction(), &p)
-                            .contained()
-                            .steps(steps)
-                            .keyboard("Sidebar text size", points)
-                            .on_change(move |fraction, window, cx| {
-                                let next = SidebarTextSize::at_fraction(fraction);
-                                if next != size {
-                                    emit.send(set_sidebar_text_size(next), window, cx);
-                                }
-                            }),
+                        Slider::new(
+                            "slider:sidebarTextSize",
+                            "Sidebar text size",
+                            points,
+                            size.fraction(),
+                            &p,
+                        )
+                        .contained()
+                        .steps(steps)
+                        .on_change(move |fraction, window, cx| {
+                            let next = SidebarTextSize::at_fraction(fraction);
+                            if next != size {
+                                emit.send(set_sidebar_text_size(next), window, cx);
+                            }
+                        }),
                     ),
                 ),
         )

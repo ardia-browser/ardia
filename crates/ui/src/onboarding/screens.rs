@@ -16,7 +16,7 @@ use super::flow::{self, QuestionId, SetupMode, Source};
 use super::parts::{self, Ink, Segment};
 use super::plugins_step;
 use super::source::SourceTile;
-use crate::primitives::a11y::Accessible;
+use crate::primitives::a11y::{Accessible, Scale};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::site_icons::site_icon;
 use crate::scale::px;
@@ -350,7 +350,7 @@ impl OnboardingWindowView {
                         glass.push(self.slider(
                             "onboarding-tint-amount",
                             "Tint amount",
-                            amount as f32,
+                            (amount as f32, Scale::PERCENT),
                             None,
                             cx,
                             |fraction| {
@@ -546,7 +546,7 @@ impl OnboardingWindowView {
                         .child(self.slider(
                             "onboarding-frame-thickness",
                             "Thickness",
-                            (frame / copy::FRAME_MAX) as f32,
+                            ((frame / copy::FRAME_MAX) as f32, copy::FRAME_SCALE),
                             Some(format!("{frame} pt")),
                             cx,
                             |fraction| {
@@ -652,14 +652,13 @@ impl OnboardingWindowView {
     fn slider(
         &self,
         id: &'static str,
-        label: &str,
-        value: f32,
+        label: &'static str,
+        (value, scale): (f32, Scale),
         trailing: Option<String>,
         cx: &mut Context<Self>,
         to_patch: impl Fn(f32) -> Map<String, Value> + 'static,
     ) -> AnyElement {
         let ink = self.ink();
-        let p = ink.p;
         let weak = cx.weak_entity();
         div()
             .flex()
@@ -672,7 +671,7 @@ impl OnboardingWindowView {
                     .justify_between()
                     .text_size(px(crate::primitives::tokens::type_size::small()))
                     .text_color(ink.subtitle)
-                    .child(SharedString::from(label.to_owned()))
+                    .child(label)
                     .children(trailing.map(|text| {
                         div()
                             .w(px(40.))
@@ -680,14 +679,15 @@ impl OnboardingWindowView {
                             .child(SharedString::from(text))
                     })),
             )
-            .child(div().debug_selector(move || id.into()).child(
-                crate::primitives::controls::Slider::new(id, value.clamp(0.0, 1.0), &p).on_change(
-                    move |fraction, _, cx| {
-                        let patch = to_patch(fraction);
-                        let _ = weak.update(cx, |this, cx| this.change(patch, true, cx));
-                    },
+            .child(
+                div().debug_selector(move || id.into()).child(
+                    crate::primitives::controls::Slider::new(id, label, scale, value, &ink.p)
+                        .on_change(move |fraction, _, cx| {
+                            let patch = to_patch(fraction);
+                            let _ = weak.update(cx, |this, cx| this.change(patch, true, cx));
+                        }),
                 ),
-            ))
+            )
             .into_any_element()
     }
 

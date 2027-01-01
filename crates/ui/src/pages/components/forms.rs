@@ -304,12 +304,13 @@ impl Gallery {
             .map(|(i, label)| {
                 let fraction = self.form.levels[i];
                 let value = Scale::PERCENT.shown(fraction);
-                let slider = Slider::new(format!("gallery-slider-{i}"), fraction, p)
-                    .keyboard(label, Scale::PERCENT)
-                    .on_change(cx.processor(move |this, next, _, cx| {
+                let id = format!("gallery-slider-{i}");
+                let slider = Slider::new(id, label, Scale::PERCENT, fraction, p).on_change(
+                    cx.processor(move |this, next, _, cx| {
                         this.form.levels[i] = next;
                         cx.notify();
-                    }));
+                    }),
+                );
                 let slider = if i == 0 { slider } else { slider.steps(10) };
                 row()
                     .child(div().min_w(px(pop_up_metrics::MIN_WIDTH)).child(label))

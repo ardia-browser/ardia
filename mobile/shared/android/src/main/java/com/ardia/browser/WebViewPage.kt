@@ -62,7 +62,13 @@ internal class WebViewPage(
 ) : Page, DiscardablePage {
     override var id: String = id
         private set
-    private val mutableState = MutableStateFlow(PageState(url = setup.url, title = setup.title))
+    private var savedBundle: Bundle? = setup.savedState?.let(PageStateBundles::read)
+        set(value) {
+            field = value
+            val has = value != null
+            if (mutableState.value.hasSavedHistory != has) update { it.copy(hasSavedHistory = has) }
+        }
+    private val mutableState = MutableStateFlow(PageState(url = setup.url, title = setup.title, hasSavedHistory = savedBundle != null))
     private val mutableView = MutableStateFlow<View?>(null)
     private val mutableRequest = MutableStateFlow<PageRequest?>(null)
     private val mutableFind = MutableStateFlow<FindResult?>(null)
@@ -78,7 +84,6 @@ internal class WebViewPage(
 
     private var webView: WebView? = null
     internal val webViewOrNull: WebView? get() = webView
-    private var savedBundle: Bundle? = setup.savedState?.let(PageStateBundles::read)
     private var firstVisit: VisitKind? = setup.firstVisit
     private var pendingUrl: String? = null
     private var desktopSite = savedBundle?.getBoolean(DESKTOP_SITE_KEY, false) ?: false
@@ -275,7 +280,8 @@ internal class WebViewPage(
         viewMoved()
         val zoom = engine.sitePreferences.pageZoom(mutableState.value.host, isPrivate) ?: 1.0
         web.settings.textZoom = (zoom * 100).roundToInt()
-        update { it.copy(isLive = true, pageZoom = zoom, isDesktopSite = desktopSite) }
+        val pendingRestore = popup == null && savedBundle != null
+        update { it.copy(isLive = true, isRestoringHistory = pendingRestore, pageZoom = zoom, isDesktopSite = desktopSite) }
         processRecovery.reloadStarted()
         val popup = popup
         this.popup = null
@@ -326,6 +332,7 @@ internal class WebViewPage(
             }
             url != null && BrowserUrl.scheme(url) != BrowserUrl.BROWSE_SCHEME -> navigate(web, url, initialVisit ?: VisitKind.Restored)
         }
+        if (mutableState.value.isRestoringHistory) update { it.copy(isRestoringHistory = false) }
     }
 
     override fun discard() {
@@ -477,9 +484,11 @@ internal class WebViewPage(
     }
 
     private fun goBy(step: Int): Boolean {
+        val existing = webView
+        if (existing != null && !existing.canGoBackOrForward(step)) return false
         processRecovery.personReloaded()
-        val web = webView ?: revivedForNavigation() ?: return false
-        if (!web.canGoBackOrForward(step)) return false
+        val web = existing ?: revivedForNavigation() ?: return false
+        if (existing == null && !web.canGoBackOrForward(step)) return false
         failedUrl = null
         isNavigatingHistory = true
         scheduleClearHistoryNavigation(HISTORY_NAVIGATION_GUARD_MILLIS)
@@ -954,7 +963,10 @@ internal class WebViewPage(
         url?.let { prepareAppNavigation(web, it) }
         pendingVisit = VisitKind.Restored
         val restored = web.restoreState(saved)
-        if (restored != null && restored.currentItem != null) return true
+        if (restored != null && restored.currentItem != null) {
+            update { it.copy(canGoBack = web.canGoBack(), canGoForward = web.canGoForward(), isRestoringHistory = false) }
+            return true
+        }
         pendingVisit = null
         coverNavigation.restoreFailed()
         return false
@@ -1023,7 +1035,7 @@ internal class WebViewPage(
         progressThrottle.reset()
         scrollTracker.reset()
         scrollSource = ROOT_SCROLLER
-        update { it.nextNavigation().copy(isLive = false, isLoading = false, progress = 0f, hasBottomBar = false, bottomBarColor = null) }
+        update { it.nextNavigation().copy(isLive = false, isRestoringHistory = false, isLoading = false, progress = 0f, hasBottomBar = false, bottomBarColor = null) }
     }
 
     private fun pageLoadStarted(url: String) {
@@ -1377,8 +1389,8 @@ internal class WebViewPage(
         if (!wasWaiting) {
             savedBundle = history?.first
             scrollAtDiscard = null
+            update { it.copy(canGoBack = history?.second ?: false, canGoForward = history?.third ?: false) }
         }
-        update { it.copy(canGoBack = history?.second ?: false, canGoForward = history?.third ?: false) }
         Log.i(LOG_TAG, "renderer gone for $id, crashed $didCrash, shown $shown")
         mutableEvents.tryEmit(PageEvent.ProcessEnded(PageProcessOutcome.Gone))
         when (processRecovery.processEnded(shown, SystemClock.elapsedRealtime())) {

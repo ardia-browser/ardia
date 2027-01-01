@@ -748,16 +748,21 @@ class Browser(
             Surface.Browsing -> {
                 val page = shownPageState.value
                 val tab = selectedTab.value
-                when {
-                    page?.state?.value?.canGoBack == true -> page.goBack()
-                    tab != null && tab.id == openedFromApp -> {
+                val state = page?.state?.value
+                val wentBack = page != null && state != null && !state.isRestoringHistory &&
+                    (state.canGoBack || state.isLive) && page.goBack()
+                val after = page?.state?.value
+                val awaitingRestore = !wentBack && ((tab != null && page == null) || after?.isRestoringHistory == true)
+                val closeAppTab = tab != null && tab.id == openedFromApp && after?.hasSavedHistory != true
+                when (browsingBackAction(wentBack, awaitingRestore, closeAppTab)) {
+                    BrowsingBackAction.GoBack, BrowsingBackAction.WaitForRestore -> true
+                    BrowsingBackAction.CloseAndLeave -> {
                         openedFromApp = null
-                        closeTab(tab.id)
-                        return false
+                        tab?.let { closeTab(it.id) }
+                        false
                     }
-                    else -> showDeck()
+                    BrowsingBackAction.Leave -> false
                 }
-                true
             }
             Surface.Start -> false
         }
@@ -1171,6 +1176,15 @@ class Browser(
 }
 
 private const val LONGEST_PICTURE_WAIT_MS = 150L
+internal enum class BrowsingBackAction { GoBack, WaitForRestore, CloseAndLeave, Leave }
+
+internal fun browsingBackAction(wentBack: Boolean, awaitingRestore: Boolean, isOpenedFromApp: Boolean): BrowsingBackAction = when {
+    wentBack -> BrowsingBackAction.GoBack
+    awaitingRestore -> BrowsingBackAction.WaitForRestore
+    isOpenedFromApp -> BrowsingBackAction.CloseAndLeave
+    else -> BrowsingBackAction.Leave
+}
+
 private const val LONGEST_STORED_URL_BYTES = 32 * 1024
 
 internal fun storableFaviconUrl(url: String?): String? {

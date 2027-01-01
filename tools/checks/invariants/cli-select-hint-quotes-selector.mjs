@@ -23,6 +23,31 @@ function isQuotedExpr(expr) {
   return match !== null && balancedEnd(expr, match[0].length - 1, "(", ")") === expr.length - 1;
 }
 
+function skipLiteralArg(code, start) {
+  let i = start;
+  while (i < code.length) {
+    const ch = code[i];
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r" || ch === "`" || ch === ";" || ch === ")") break;
+    if (ch === "\\" && (code[i + 1] === "`" || code[i + 1] === "n" || code[i + 1] === "r")) break;
+    if (code.startsWith("${", i)) break;
+    if (ch === "'" || ch === '"') {
+      let j = i + 1;
+      while (j < code.length && code[j] !== ch) {
+        if (code[j] === "\n" || code[j] === "\r" || code[j] === "`" || code.startsWith("${", j)) return -1;
+        if (code[j] === "\\" && (code[j + 1] === "`" || code[j + 1] === "n" || code[j + 1] === "r")) return -1;
+        if (code[j] === "\\" && (ch === '"' || code[j + 1] === "\\")) j += 1;
+        j += 1;
+      }
+      if (j >= code.length || code[j] !== ch) return -1;
+      i = j + 1;
+    } else if (ch === "\\") {
+      if (i + 1 >= code.length) return -1;
+      i += 2;
+    } else i += 1;
+  }
+  return i > start ? i : -1;
+}
+
 function hintQuotingProblems(path, source) {
   const code = withoutComments(source, path);
   const problems = [];
@@ -30,7 +55,7 @@ function hintQuotingProblems(path, source) {
   for (const match of code.matchAll(HINT_CMD)) {
     let at = match.index + match[0].length;
     while (at < code.length) {
-      while (code[at] === " ") at += 1;
+      while (code[at] === " " || code[at] === "\t") at += 1;
       if (code.startsWith("${", at)) {
         const close = balancedEnd(code, at + 1, "{", "}");
         if (close < 0) {
@@ -43,12 +68,12 @@ function hintQuotingProblems(path, source) {
         at = close + 1;
       } else if (code[at] === "<") {
         const close = code.indexOf(">", at + 1);
-        if (close < 0) break;
+        if (close < 0 || /[\n\r`;)]/.test(code.slice(at + 1, close))) break;
         at = close + 1;
       } else {
-        const flag = /^--?[a-zA-Z0-9-]+(?=\s)/.exec(code.slice(at));
-        if (!flag) break;
-        at += flag[0].length;
+        const next = skipLiteralArg(code, at);
+        if (next < 0) break;
+        at = next;
       }
     }
   }
@@ -75,6 +100,13 @@ test("the select-hint quoting invariant catches unquoted selectors and options a
   ok('const s = `To pick one: ardia browse select ${quoteShellWord(selector)} ${quoteShellWord(best)}`;');
   ok('const s = `pick from it with \\`select ${quoteShellWord(element.label.trim())} <option>\\``;');
   ok('const s = `more: read -s ${quoteShellWord(where)}`;');
+  ok('const s = `pick from it with \\`select @e4 <option>\\`; then ${other}`;');
+  ok('const s = `(ardia browse select ${quoteShellWord(selector)}) ${other}`;');
+  ok('const s = `ardia browse select ${quoteShellWord(selector)}\\n${other}`;');
+  ok('const s = `ardia browse select \'unclosed ${other}`;');
+  bad(imp + 'const s = `To pick one: ardia browse select @e4 ${best}`;', ["a.ts: unquoted ardia browse select argument: best"]);
+  bad(imp + 'const s = `To pick one: ardia browse select ${quoteShellWord(selector)} Paris ${best}`;', ["a.ts: unquoted ardia browse select argument: best"]);
+  bad(imp + 'const s = `To pick one: ardia browse select \'#city input\' ${best}`;', ["a.ts: unquoted ardia browse select argument: best"]);
   bad(imp + 'const s = `To pick one: ardia browse select ${selector} ${quoteShellWord(best)}`;', ["a.ts: unquoted ardia browse select argument: selector"]);
   bad(imp + 'const s = `To pick one: ardia browse select ${quoteShellWord(selector)} ${best}`;', ["a.ts: unquoted ardia browse select argument: best"]);
   bad(imp + 'const s = `pick from it with \\`select ${element.label} <option>\\``;', ["a.ts: unquoted \\`select argument: element.label"]);

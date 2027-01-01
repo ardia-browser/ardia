@@ -305,6 +305,10 @@ fn a_stray_closing_quote_does_not_hide_later_runner_folders() {
         folders(r#"C:\Bad";\\?\D:\bin"#),
         [r"C:\Bad", r"\\?\D:\bin"].map(PathBuf::from)
     );
+    assert_eq!(
+        folders(r#"C:\Bad";\\.\C:\Tools;D:\bin"#),
+        [r"C:\Bad", r"\\.\C:\Tools", r"D:\bin"].map(PathBuf::from)
+    );
     for (input, expected) in [
         (
             r#""C:\Tools;More";D:\bin"#,
@@ -322,6 +326,7 @@ fn a_stray_closing_quote_does_not_hide_later_runner_folders() {
         (r#"C:\Tools\";v2"\bin"#, &[r"C:\Tools\;v2\bin"]),
         (r#"C:\Tools\"v1;"\bin"#, &[r"C:\Tools\v1;\bin"]),
         (r#""C:\Tools;\\nested\bin""#, &[r"C:\Tools;\\nested\bin"]),
+        (r#""C:\Tools;\\.\bin""#, &[r"C:\Tools;\\.\bin"]),
         (
             r#"C:\Bad";""D:\Tools;v2";E:\bin"#,
             &[r"C:\Bad", r"D:\Tools;v2", r"E:\bin"],

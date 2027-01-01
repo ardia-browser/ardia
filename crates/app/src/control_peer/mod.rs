@@ -576,12 +576,13 @@ const WINDOWS_PATH_QUOTE: u16 = b'"' as u16;
 
 fn starts_windows_entry_after_quotes(slice: &[u16]) -> bool {
     let slash = |u| u == b'\\' as u16 || u == b'/' as u16;
-    let mut units = slice.iter().copied().filter(|&u| u != WINDOWS_PATH_QUOTE);
-    match (units.next(), units.next(), units.next(), units.next()) {
-        (Some(d), Some(c), ..) if c == b':' as u16 => {
-            u8::try_from(d).is_ok_and(|b| b.is_ascii_alphabetic())
+    let drive = |a, b| b == b':' as u16 && u8::try_from(a).is_ok_and(|c| c.is_ascii_alphabetic());
+    let mut u = slice.iter().copied().filter(|&x| x != WINDOWS_PATH_QUOTE);
+    match [u.next(), u.next(), u.next(), u.next(), u.next(), u.next()] {
+        [Some(a), Some(b), ..] if drive(a, b) => true,
+        [Some(s1), Some(s2), Some(m), Some(s3), a, b] if slash(s1) && slash(s2) && slash(s3) => {
+            m == b'?' as u16 || (m == b'.' as u16 && a.zip(b).is_some_and(|(x, y)| drive(x, y)))
         }
-        (Some(a), Some(b), Some(q), Some(c)) => a == b && slash(a) && q == b'?' as u16 && slash(c),
         _ => false,
     }
 }
@@ -935,6 +936,22 @@ pub(crate) mod tests {
             (r#"C:\Bad";//?/D:/bin"#, &[r"C:\Bad", r"//?/D:/bin"]),
             (r#"C:\Bad";\\?/D:\bin"#, &[r"C:\Bad", r"\\?/D:\bin"]),
             (r#"C:\Bad";//?\D:\bin"#, &[r"C:\Bad", r"//?\D:\bin"]),
+            (
+                r#"C:\Bad";\\.\C:\Tools;D:\bin"#,
+                &[r"C:\Bad", r"\\.\C:\Tools", r"D:\bin"],
+            ),
+            (
+                r#"C:\Bad";//./C:/Tools;D:\bin"#,
+                &[r"C:\Bad", r"//./C:/Tools", r"D:\bin"],
+            ),
+            (
+                r#"C:\Bad";\\./C:\Tools;D:\bin"#,
+                &[r"C:\Bad", r"\\./C:\Tools", r"D:\bin"],
+            ),
+            (
+                r#"C:\Bad";//.\C:\Tools;D:\bin"#,
+                &[r"C:\Bad", r"//.\C:\Tools", r"D:\bin"],
+            ),
             ("", &[]),
             (";;", &[]),
             ("\"", &[]),
@@ -947,6 +964,7 @@ pub(crate) mod tests {
         }
         let containing_cases: &[(&str, &[&str])] = &[
             (r#""C:\Tools;\\nested\bin""#, &[r"C:\Tools;\\nested\bin"]),
+            (r#""C:\Tools;\\.\bin""#, &[r"C:\Tools;\\.\bin"]),
             (r#""C:\Tools;//nested/bin""#, &[r"C:\Tools;//nested/bin"]),
             (
                 r#"C:\Bad";C:\Windows\System32";relative";E:\bin"#,
@@ -1183,6 +1201,8 @@ pub(crate) mod tests {
                 utf16(r"C:\Windows\System32"),
             ),
             (utf16(r"\\?\D:\bin"), utf16(r"\\?\D:\bin")),
+            (utf16(r"\\.\a:\bin"), utf16(r"\\.\a:\bin")),
+            (utf16(r#""C:\Tools;\\.\bin""#), utf16(r"C:\Tools;\\.\bin")),
         ];
         for (raw_target, expected_target) in &targets {
             for a in &segments {
@@ -1202,6 +1222,16 @@ pub(crate) mod tests {
                                 .all(|f| !f.is_empty() && !f.contains(&WINDOWS_PATH_QUOTE)),
                             "invalid folder in {combined:?}: {folders:?}"
                         );
+                        for folder in &folders {
+                            for (pos, &unit) in folder.iter().enumerate() {
+                                if unit == WINDOWS_PATH_SEMI {
+                                    assert!(
+                                        !starts_windows_entry_after_quotes(&folder[pos + 1..]),
+                                        "root boundary inside folder {folder:?} for {combined:?}"
+                                    );
+                                }
+                            }
+                        }
                         assert!(
                             folders.contains(expected_target),
                             "missing target in {combined:?}: {folders:?}"

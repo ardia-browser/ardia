@@ -23,7 +23,12 @@ use crate::live::now_ms;
 use crate::net::{NetError, Reply, Transport};
 
 mod details;
+mod os;
 mod window;
+
+pub(crate) fn warm_os_label() {
+    let _ = os::read_os_label_blocking();
+}
 
 pub const ENDPOINT_ENV: &str = "ARDIA_FEEDBACK_URL";
 
@@ -420,14 +425,9 @@ fn write_saved_draft(data: &state::persistence::DataDir, json: Option<String>) {
 }
 
 pub fn system_line() -> String {
-    let arch = if cfg!(target_arch = "aarch64") {
-        "Apple silicon"
-    } else {
-        "Intel"
-    };
-    format!(
-        "Ardia {} · macOS · {arch}",
-        crate::cli::current_app_version()
+    state::platform_copy::current_report_system_line(
+        &crate::cli::current_app_version(),
+        std::env::consts::ARCH,
     )
 }
 
@@ -757,7 +757,7 @@ impl ReportHub {
             app_version: crate::cli::current_app_version(),
             app_build: crate::cli::current_app_version(),
             channel: None,
-            os_version: "macOS".to_owned(),
+            os_version: os::current_os_version(),
             arch: std::env::consts::ARCH.to_owned(),
             page_address: view.page_address.clone(),
             sharing: view.sharing,
@@ -1198,6 +1198,7 @@ impl ReportHub {
             .spawn(move || {
                 let _counting = carried.enter();
                 let is_cancelled = || cancelled.load(Ordering::Acquire);
+                let _ = os::read_os_label_blocking();
                 let files = hub.files_of(&view);
                 let (mut context, restart) = hub.context_to_send(&view, &failed, "", files.clone());
                 let resume = match (&failed, restart) {
@@ -2455,5 +2456,34 @@ mod tests {
         hub.command(ReportCommand::Close);
         assert!(hub.view().window.is_none());
         let _: ui::report::ReportDraft = hub.view().draft.clone();
+    }
+
+    #[test]
+    fn report_context_and_system_line_use_the_current_os() {
+        let hub = ReportHub::new(None, None, None, None);
+        hub.command(ReportCommand::Open {
+            window: WindowId::new("w"),
+            source: ReportSource::Menu,
+        });
+        assert_eq!(
+            hub.view().system_line,
+            state::platform_copy::current_report_system_line(
+                &crate::cli::current_app_version(),
+                std::env::consts::ARCH,
+            )
+        );
+        let payload: Value = serde_json::from_str(&hub.preview_payload()).expect("json");
+        let os_version = payload["os_version"].as_str().expect("os_version");
+        assert!(
+            os_version.starts_with(state::platform_copy::OS_NAME),
+            "expected {os_version:?} to start with {}",
+            state::platform_copy::OS_NAME
+        );
+        if let Some(live) = crate::telemetry::os_version() {
+            assert!(
+                os_version.contains(&live),
+                "expected {os_version:?} to include live version {live:?}"
+            );
+        }
     }
 }

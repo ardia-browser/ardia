@@ -45,6 +45,11 @@ function ReportPage() {
   );
 }
 
+function formatFeedbackOs(os: string) {
+  if (!os) return "–";
+  return /^\d/.test(os) ? `macOS ${os}` : os;
+}
+
 function ReportBody({ report: r, buildsProblem, githubProblem }: Detail) {
   const recording = r.attachments.find((a) => a.name === "recording.mp4");
   const trace = r.attachments.find((a) => a.name.startsWith("trace."));
@@ -73,7 +78,7 @@ function ReportBody({ report: r, buildsProblem, githubProblem }: Detail) {
           <PersonName id={r.person} size={24} />
         </Fact>
         <Fact label="Version">{r.version ? <VersionTag version={r.version} channel={r.channel} /> : "–"}{r.build ? <span className="block font-mono text-xs text-muted-foreground">build {r.build}</span> : null}</Fact>
-        <Fact label="Mac">{r.os ? `macOS ${r.os}` : "–"}{r.arch ? <span className="block text-xs text-muted-foreground">{r.arch}</span> : null}</Fact>
+        <Fact label="OS">{formatFeedbackOs(r.os)}{r.arch ? <span className="block text-xs text-muted-foreground">{r.arch}</span> : null}</Fact>
         <Fact label="Issue">
           <span className="flex flex-wrap items-center gap-1.5">
             <IssueChip number={r.issueNumber} url={r.issueUrl} state={r.issue?.state ?? null} watchUntil={r.watchUntil} />

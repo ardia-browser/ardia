@@ -1,5 +1,4 @@
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import tempfile
@@ -20,6 +19,7 @@ HARNESS_HEAD = r'''
 #include <deque>
 #include <functional>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -62,6 +62,31 @@ class WeakPtr {
   std::shared_ptr<bool> alive_;
 };
 
+class OnceClosure {
+ public:
+  OnceClosure() = default;
+  template <typename Fn>
+  explicit OnceClosure(Fn fn) : impl_(std::make_unique<Model<Fn>>(std::move(fn))) {}
+  OnceClosure(OnceClosure&&) noexcept = default;
+  OnceClosure& operator=(OnceClosure&&) noexcept = default;
+  OnceClosure(const OnceClosure&) = delete;
+  OnceClosure& operator=(const OnceClosure&) = delete;
+  void Run() && { impl_->Run(); }
+
+ private:
+  struct Concept {
+    virtual ~Concept() = default;
+    virtual void Run() = 0;
+  };
+  template <typename Fn>
+  struct Model : Concept {
+    explicit Model(Fn fn) : fn_(std::move(fn)) {}
+    void Run() override { fn_(); }
+    Fn fn_;
+  };
+  std::unique_ptr<Concept> impl_;
+};
+
 class SequencedTaskRunner {
  public:
   static bool g_has_default;
@@ -70,7 +95,7 @@ class SequencedTaskRunner {
   static bool HasCurrentDefault() { return g_has_default; }
   static SequencedTaskRunner* GetCurrentDefault() { return &g_instance; }
 
-  void PostTask(Location, std::function<void()> task) {
+  void PostTask(Location, OnceClosure task) {
     queue_.push_back(std::move(task));
   }
 
@@ -78,9 +103,9 @@ class SequencedTaskRunner {
 
   bool RunOne() {
     if (queue_.empty()) return false;
-    auto task = std::move(queue_.front());
+    OnceClosure task = std::move(queue_.front());
     queue_.pop_front();
-    task();
+    std::move(task).Run();
     return true;
   }
 
@@ -92,17 +117,17 @@ class SequencedTaskRunner {
   void Clear() { queue_.clear(); }
 
  private:
-  std::deque<std::function<void()>> queue_;
+  std::deque<OnceClosure> queue_;
 };
 
 bool SequencedTaskRunner::g_has_default = true;
 SequencedTaskRunner SequencedTaskRunner::g_instance;
 
-template <typename Fn, typename... Args>
-std::function<void()> BindOnce(Fn fn, Args... args) {
-  return [fn, tup = std::make_tuple(std::move(args)...)]() mutable {
-    std::apply(fn, std::move(tup));
-  };
+template <typename T>
+OnceClosure BindOnce(void (T::*method)(), std::unique_ptr<T> receiver) {
+  return OnceClosure([method, receiver = std::move(receiver)]() mutable {
+    (receiver.get()->*method)();
+  });
 }
 
 }
@@ -156,6 +181,32 @@ class TabInterface;
 
 class BrowserWindowInterface;
 class TabStripModel;
+
+struct TabStripModelChange {};
+
+struct TabStripSelectionChange {
+  content::WebContents* old_contents = nullptr;
+  content::WebContents* new_contents = nullptr;
+  bool active_tab_changed() const { return old_contents != new_contents; }
+};
+
+class TabStripModelObserver {
+ public:
+  virtual void OnTabStripModelChanged(TabStripModel*,
+                                      const TabStripModelChange&,
+                                      const TabStripSelectionChange&) {}
+  static void StopObservingAll(TabStripModelObserver* observer);
+  void StartedObserving(TabStripModel* model) { observed_models_.insert(model); }
+  void StoppedObserving(TabStripModel* model) { observed_models_.erase(model); }
+  void ModelDestroyed(TabStripModel* model);
+
+ protected:
+  TabStripModelObserver() = default;
+  virtual ~TabStripModelObserver() { StopObservingAll(this); }
+
+ private:
+  std::set<TabStripModel*> observed_models_;
+};
 
 namespace content {
 
@@ -248,7 +299,27 @@ class TabStripModel {
     std::shared_ptr<bool> alive_;
   };
 
-  ~TabStripModel() { *alive_ = false; }
+  ~TabStripModel() {
+    auto copy = observers_;
+    for (auto* observer : copy) {
+      if (std::find(observers_.begin(), observers_.end(), observer) !=
+          observers_.end()) {
+        observer->ModelDestroyed(this);
+      }
+    }
+    *alive_ = false;
+  }
+
+  void AddObserver(TabStripModelObserver* observer) {
+    observers_.push_back(observer);
+    observer->StartedObserving(this);
+  }
+
+  void RemoveObserver(TabStripModelObserver* observer) {
+    observer->StoppedObserving(this);
+    observers_.erase(std::remove(observers_.begin(), observers_.end(), observer),
+                     observers_.end());
+  }
 
   static int g_reentrancy_violations;
   static int g_activate_tab_calls;
@@ -276,16 +347,19 @@ class TabStripModel {
 
   tabs::TabInterface* AddTab(std::unique_ptr<tabs::TabInterface> tab,
                              bool activate) {
+    content::WebContents* old_active = GetActiveWebContents();
     tabs::TabInterface* raw = tab.get();
     tabs_.push_back(std::move(tab));
     if (activate || active_index_ == kNoTab) {
       active_index_ = count() - 1;
     }
+    NotifySelectionChanged(old_active, GetActiveWebContents());
     return raw;
   }
 
   std::unique_ptr<tabs::TabInterface> DetachTab(int index) {
     assert(ContainsIndex(index));
+    content::WebContents* old_active = GetActiveWebContents();
     auto detached = std::move(tabs_[index]);
     tabs_.erase(tabs_.begin() + index);
     if (tabs_.empty()) {
@@ -295,15 +369,18 @@ class TabStripModel {
     } else if (active_index_ > index) {
       --active_index_;
     }
+    NotifySelectionChanged(old_active, GetActiveWebContents());
     return detached;
   }
 
   void ActivateTab(tabs::TabInterface* tab) {
     ReentrancyCheck guard(&reentrancy_guard_, alive_);
     ++g_activate_tab_calls;
+    content::WebContents* old_active = GetActiveWebContents();
     const int index = GetIndexOfWebContents(tab->GetContents());
     assert(ContainsIndex(index));
     active_index_ = index;
+    NotifySelectionChanged(old_active, GetActiveWebContents());
     if (on_activate_) {
       auto hook = std::move(on_activate_);
       hook();
@@ -349,13 +426,38 @@ class TabStripModel {
   }
 
  private:
+  void NotifySelectionChanged(content::WebContents* old_contents,
+                              content::WebContents* new_contents) {
+    if (old_contents == new_contents) return;
+    TabStripModelChange change;
+    TabStripSelectionChange selection{old_contents, new_contents};
+    auto copy = observers_;
+    for (auto* observer : copy) {
+      if (std::find(observers_.begin(), observers_.end(), observer) !=
+          observers_.end()) {
+        observer->OnTabStripModelChanged(this, change, selection);
+      }
+    }
+  }
+
   std::shared_ptr<bool> alive_ = std::make_shared<bool>(true);
+  std::vector<TabStripModelObserver*> observers_;
   std::vector<std::unique_ptr<tabs::TabInterface>> tabs_;
   int active_index_ = kNoTab;
   bool closing_all_ = false;
   bool reentrancy_guard_ = false;
   std::function<void()> on_activate_;
 };
+
+void TabStripModelObserver::StopObservingAll(TabStripModelObserver* observer) {
+  while (!observer->observed_models_.empty()) {
+    (*observer->observed_models_.begin())->RemoveObserver(observer);
+  }
+}
+
+void TabStripModelObserver::ModelDestroyed(TabStripModel* model) {
+  model->RemoveObserver(this);
+}
 
 int TabStripModel::g_reentrancy_violations = 0;
 int TabStripModel::g_activate_tab_calls = 0;
@@ -607,6 +709,25 @@ static void RunTargetedTests(bool patched) {
     ResetGlobals();
     auto win = std::make_unique<BrowserWindowInterface>();
     auto* opener = AddNewTab(win.get(), "O", false);
+    auto* z = AddNewTab(win.get(), "Z", false);
+    auto* x = AddNewTab(win.get(), "X", false);
+    auto* dest = AddNewTab(win.get(), "D", true);
+    TabCloseObserver obs(dest, opener->GetWeakPtr());
+    win->GetTabStripModel()->DetachAndDeleteWebContentsAt(3);
+    assert(win->GetTabStripModel()->GetActiveWebContents() == x);
+    win->GetTabStripModel()->ActivateTabAt(1);
+    assert(win->GetTabStripModel()->GetActiveWebContents() == z);
+    win->GetTabStripModel()->ActivateTabAt(2);
+    assert(win->GetTabStripModel()->GetActiveWebContents() == x);
+    base::SequencedTaskRunner::g_instance.Drain();
+    assert(win->GetTabStripModel()->GetActiveWebContents() == x);
+    assert(win->GetWindow()->activate_calls == 0);
+  }
+
+  {
+    ResetGlobals();
+    auto win = std::make_unique<BrowserWindowInterface>();
+    auto* opener = AddNewTab(win.get(), "O", false);
     auto* dest = AddNewTab(win.get(), "D", true);
     auto* x = AddNewTab(win.get(), "X", false);
     auto* z = AddNewTab(win.get(), "Z", false);
@@ -711,6 +832,16 @@ struct WalkWorld {
     return {nullptr, TabStripModel::kNoTab};
   }
 
+  void CheckExplicitSelectionNotStolen() {
+    if (user_selected_other && explicit_choice) {
+      auto [win, idx] = Find(explicit_choice);
+      if (win &&
+          win->GetTabStripModel()->GetActiveWebContents() != explicit_choice) {
+        TabStripModel::g_explicit_selection_stolen = true;
+      }
+    }
+  }
+
   void Step(int action) {
     switch (action) {
       case 0:
@@ -801,13 +932,7 @@ struct WalkWorld {
         break;
       case 9:
         base::SequencedTaskRunner::g_instance.Drain();
-        if (user_selected_other && explicit_choice) {
-          auto [win, idx] = Find(explicit_choice);
-          if (win && win->GetTabStripModel()->GetActiveWebContents() !=
-                         explicit_choice) {
-            TabStripModel::g_explicit_selection_stolen = true;
-          }
-        }
+        CheckExplicitSelectionNotStolen();
         break;
     }
   }
@@ -833,6 +958,7 @@ int main(int, char** argv) {
       world.Step(rest % kActions);
     }
     base::SequencedTaskRunner::g_instance.Drain();
+    world.CheckExplicitSelectionNotStolen();
     ++walked;
     violations += TabStripModel::g_reentrancy_violations;
     uafs += ui::BaseWindow::uaf_count;
@@ -862,14 +988,22 @@ def side_lines(hunk, sign):
     return [line[1:] for line in hunk if line.startswith((' ', sign))]
 
 
+def find_hunk(hunks, marker):
+    for hunk in hunks:
+        if any(marker in line for line in hunk):
+            return hunk
+    raise AssertionError(f'missing hunk containing {marker!r}')
+
+
 def extract_code(patched):
     hunks = parse_hunks(PATCH.read_text(encoding='utf-8'))
     sign = '+' if patched else '-'
-    helper = '\n'.join(side_lines(hunks[1], sign)) if patched else ''
-    part3 = '\n'.join(side_lines(hunks[2], sign))
-    part4 = '\n'.join(side_lines(hunks[3], sign))
+    helper = ''
     if patched:
+        helper = '\n'.join(side_lines(find_hunk(hunks, 'class PendingOpenerActivation'), sign))
         helper = helper[helper.index('namespace {'):helper.index('void TabCloseObserver::WebContentsDestroyed() {')]
+    part3 = '\n'.join(side_lines(find_hunk(hunks, 'UmaHistogramLongTimes'), sign))
+    part4 = '\n'.join(side_lines(find_hunk(hunks, 'base::SequencedTaskRunner::HasCurrentDefault()'), sign))
     part4 = part4[:part4.index('\nvoid TabCloseObserver::MarkCloseCancelled() {')]
     gap_start = '''void TabCloseObserver::WebContentsDestroyed() {
   if (close_was_cancelled_) {

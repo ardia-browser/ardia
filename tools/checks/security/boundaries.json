@@ -4309,12 +4309,18 @@
     {
       "id": "programmable-plugin:bundled-extension-access",
       "source": "plugin",
-      "guard": "Discovery reads bundled unpacked or CRX3 extension manifests through confined paths, caps packages at 64 MiB and manifest.json at 256 KiB before ZIP extraction, and includes permissions, host permissions, optional permissions and content-script matches in the reviewed capability hash and disclosure. Staging checks the copied manifest against reviewed permissions before injecting the bridge. Independent extension and script grants remove their runtime contributions and bridge access while retaining importable modules and plugin UI grants; reconciliation removes owned extensions through the existing journal.",
+      "guard": "Discovery reads bundled unpacked or CRX3 extension manifests through confined paths, caps packages at 64 MiB and manifest.json at 256 KiB before ZIP extraction, opens CRX3 archives with Archive::open_unambiguous (validating the EOCD comment length against the archive tail and refusing any later EOCD signature, mismatched central-directory end, or ZIP64 locator 20 bytes before the EOCD so Chromium's minizip cannot read a different manifest), and includes permissions, host permissions, optional permissions and content-script matches in the reviewed capability hash and disclosure. Staging checks the copied manifest against reviewed permissions before injecting the bridge. Independent extension and script grants remove their runtime contributions and bridge access while retaining importable modules and plugin UI grants; reconciliation removes owned extensions through the existing journal.",
       "checks": [
         "crates/app/src/plugins/v3/extension_access.rs#pub fn permissions(",
         "crates/app/src/plugins/v3/extension_access.rs#pub fn load(",
+        "crates/app/src/plugins/v3/extension_access.rs#fn ambiguous_crx_packages_are_refused_by_permission_discovery(",
         "crates/app/src/plugins/v3/pillars.rs#pub fn new(",
-        "crates/app/src/plugins/v3/tests.rs#fn bundled_extension_permissions_are_reviewed_and_page_access_is_revocable("
+        "crates/app/src/plugins/v3/tests.rs#fn bundled_extension_permissions_are_reviewed_and_page_access_is_revocable(",
+        "crates/import-readers/src/zip.rs#pub fn open_unambiguous(",
+        "crates/import-readers/src/zip.rs#fn end_record(",
+        "crates/import-readers/src/zip.rs#fn eocd_comment_length_must_match_the_archive_tail(",
+        "crates/import-readers/src/zip.rs#fn an_archive_with_a_second_directory_is_refused_when_opened_unambiguously(",
+        "tools/checks/invariants/zip-eocd-comment-length.mjs"
       ],
       "detected": false
     },

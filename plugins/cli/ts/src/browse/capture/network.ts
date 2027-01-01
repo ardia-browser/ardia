@@ -399,7 +399,7 @@ async function networkRoute(ctx: Ctx, argv: string[]): Promise<Result> {
   const route: Route = {
     pattern: args[0] as string,
     abort: Boolean(options["abort"]),
-    body: (options["body"] as string | undefined) ?? null,
+    body: (options["body"] as string | undefined) ?? (options["status"] || options["content_type"] ? "" : null),
     types: types.length > 0 ? new Set(types) : null,
     status: options["status"] ? intArg(options["status"] as string) : 200,
     contentType: (options["content_type"] as string | undefined) ?? null,

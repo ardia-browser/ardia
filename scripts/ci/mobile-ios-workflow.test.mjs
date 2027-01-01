@@ -61,7 +61,9 @@ test("only a missing prebuilt core sets up Rust and builds it", () => {
   for (const input of ["steps.xcode.outputs.build", "steps.mobile-lock.outputs.hash", "steps.core-sources.outputs.hash"]) assert.ok(key.includes(input), input);
   assert.match(ios.steps.find(({ id }) => id === "core-sources").run, /mobile-lock-hash\.py --ios-sources\)/);
   const simulator = stepWith(ios, SIMULATOR[0]).run;
-  assert.ok(simulator.indexOf(SIMULATOR[2]) < simulator.indexOf(SIMULATOR[4]), "ArdiaRuntime build warms the CAS before iPhone app build launches");
+  const runtimeBuildAt = simulator.indexOf(SIMULATOR[2]);
+  const appBuildAt = simulator.indexOf(SIMULATOR[4]);
+  assert.ok(runtimeBuildAt >= 0 && appBuildAt >= 0 && runtimeBuildAt < appBuildAt, "ArdiaRuntime build warms the CAS before iPhone app build launches");
   const { env } = stepWith(ios, SIMULATOR[0]);
   assert.equal(env.ARDIA_MOBILE_PREBUILT, "${{ steps.prebuilt.outputs.cache-hit == 'true' && '1' || '0' }}");
   assert.equal(env.SPM_CACHE_HIT, "${{ steps.spm.outputs.cache-hit == 'true' && '1' || '0' }}");
@@ -83,6 +85,8 @@ test("only main saves the iOS caches, and only the core, package checkouts, and 
   assert.equal(uiSaves[0].with.path, uiRestore.with.path);
   assert.equal(uiSaves[0].with.key, "${{ steps.ui-build.outputs.cache-primary-key }}");
   assert.equal(uiSaves[0].if, `${MAIN_PUSH} && steps.ui-build.outputs.cache-hit != 'true'`);
+  const [firstRestoreKey] = uiRestore.with["restore-keys"].trim().split("\n");
+  assert.ok(uiRestore.with.key.startsWith(firstRestoreKey), "primary key matches the manifest restore-keys prefix");
   assert.deepEqual([...ios.steps, ...ui.steps].filter(({ uses }) => uses?.startsWith("actions/cache@")), []);
 });
 

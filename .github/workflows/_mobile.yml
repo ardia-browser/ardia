@@ -192,7 +192,6 @@ jobs:
         run: |
           set -euo pipefail
           ncpu="$(sysctl -n hw.ncpu)"
-          half=$(( (ncpu + 1) / 2 ))
           quarter=$(( (ncpu + 3) / 4 ))
           timings="$RUNNER_TEMP/phase-timings.log"
           : >"$timings"
@@ -236,7 +235,7 @@ jobs:
           (cd apps/ios/ArdiaRuntime && timed "ArdiaRuntime build" xcodebuild build-for-testing "${runtime[@]}") >>"$sim_log" 2>&1 || rc_runtime=$?
           (
             set -euo pipefail
-            ARDIA_SKIP_CONTENT_RULES=1 timed "iPhone app build" nice -n 10 xcodebuild build -project apps/ios/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" COMPILATION_CACHE_LIMIT_SIZE=3G -clonedSourcePackagesDirPath "$SCRATCH/spm" -derivedDataPath "$RUNNER_TEMP/iphone" -jobs "$half" -quiet
+            ARDIA_SKIP_CONTENT_RULES=1 timed "iPhone app build" nice -n 10 xcodebuild build -project apps/ios/Ardia.xcodeproj -scheme Ardia SWIFT_SUPPRESS_WARNINGS=NO -configuration Debug -destination 'generic/platform=iOS Simulator' ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO COMPILATION_CACHE_ENABLE_CACHING=YES COMPILATION_CACHE_CAS_PATH="$SCRATCH/cas" COMPILATION_CACHE_LIMIT_SIZE=3G -clonedSourcePackagesDirPath "$SCRATCH/spm" -derivedDataPath "$RUNNER_TEMP/iphone" -jobs "$quarter" -quiet
           ) >"$app_log" 2>&1 &
           pid_app=$!
           rc_core=0
@@ -317,7 +316,7 @@ jobs:
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: apps/ios/ArdiaUI/.build
-          key: mobile-ios-ui-build-v1-${{ steps.xcode.outputs.build }}-${{ hashFiles('apps/ios/ArdiaUI/Package.swift', 'apps/ios/ArdiaUI/Package.resolved', 'apps/ios/ArdiaUI/Sources/**', 'apps/ios/ArdiaUI/Tests/**') }}
+          key: mobile-ios-ui-build-v1-${{ steps.xcode.outputs.build }}-${{ hashFiles('apps/ios/ArdiaUI/Package.swift', 'apps/ios/ArdiaUI/Package.resolved') }}-${{ hashFiles('apps/ios/ArdiaUI/Sources/**', 'apps/ios/ArdiaUI/Tests/**') }}
           restore-keys: |
             mobile-ios-ui-build-v1-${{ steps.xcode.outputs.build }}-${{ hashFiles('apps/ios/ArdiaUI/Package.swift', 'apps/ios/ArdiaUI/Package.resolved') }}-
             mobile-ios-ui-build-v1-${{ steps.xcode.outputs.build }}-

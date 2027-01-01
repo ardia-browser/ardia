@@ -572,6 +572,7 @@ mod laid_out_by_last_hover {
         Size,
         ClippedBorder,
         GroupSize,
+        GroupClip,
         PaintOnly,
     }
 
@@ -584,6 +585,7 @@ mod laid_out_by_last_hover {
 
     struct Row {
         style: Style,
+        left: f32,
         seen: Rc<Cell<Seen>>,
         renders: Rc<Cell<usize>>,
     }
@@ -592,7 +594,12 @@ mod laid_out_by_last_hover {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             self.renders.set(self.renders.get() + 1);
             let (style, seen) = (self.style, self.seen.clone());
-            let row = div().id("row").size(px(20.)).text_color(black());
+            let row = div()
+                .id("row")
+                .relative()
+                .left(px(self.left))
+                .size(px(20.))
+                .text_color(black());
             let row = match style {
                 Style::Text => row.hover(|style| style.text_color(red())),
                 Style::Size => row.hover(|style| style.size(px(30.))),
@@ -601,6 +608,10 @@ mod laid_out_by_last_hover {
                     .border_4()
                     .hover(|style| style.border_color(red())),
                 Style::GroupSize => row.group_hover("row", |style| style.size(px(30.))),
+                Style::GroupClip => row
+                    .border_4()
+                    .group_hover("row", |style| style.overflow_hidden())
+                    .hover(|style| style.border_color(red())),
                 Style::PaintOnly => row
                     .border_4()
                     .hover(|style| style.bg(blue()).border_color(red()).rounded_md()),
@@ -653,6 +664,7 @@ mod laid_out_by_last_hover {
             let window = cx.add_window(|_, cx| Root {
                 row: cx.new(|_| Row {
                     style,
+                    left: 0.,
                     seen: seen.clone(),
                     renders: renders.clone(),
                 }),
@@ -752,6 +764,30 @@ mod laid_out_by_last_hover {
             assert_eq!(scene.renders.get(), renders, "{style:?}");
         }
         assert_eq!(stale, []);
+    }
+
+    #[crate::test]
+    fn a_border_a_group_hover_clips_to_is_corrected_when_the_row_moves_away(
+        cx: &mut TestAppContext,
+    ) {
+        let scene = Scene::new(Style::GroupClip, cx);
+        scene.move_to(10., cx);
+        scene.draw(cx);
+        let clip = |left: f32, top: f32, side: f32| {
+            Bounds::new(point(px(left), px(top)), crate::size(px(side), px(side)))
+        };
+        assert_eq!(scene.seen.get().mask, clip(4., 4., 12.));
+
+        scene.root.update(cx, |root, cx| {
+            root.row.update(cx, |row, cx| {
+                row.left = 25.;
+                cx.notify();
+            })
+        });
+        cx.run_until_parked();
+        scene.draw(cx);
+        scene.draw(cx);
+        assert_eq!(scene.seen.get().mask, clip(25., 0., 20.));
     }
 
     #[crate::test]

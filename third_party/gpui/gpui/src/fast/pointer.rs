@@ -63,6 +63,8 @@ fn only_paints(style: &StyleRefinement, interactivity: &Interactivity) -> bool {
             interactivity.in_focus_style.as_deref(),
             interactivity.focus_visible_style.as_deref(),
             interactivity.active_style.as_deref(),
+            hover_style(interactivity, false),
+            hover_style(interactivity, true),
             interactivity
                 .group_active_style
                 .as_ref()

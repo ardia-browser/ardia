@@ -4205,6 +4205,10 @@ mod rows {
         use crate::InteractiveElement as _;
         use std::cell::Cell;
 
+        if !crate::fast::layers::COMPILED {
+            return;
+        }
+
         struct SizeHoverPage {
             state: ListState,
             renders: Rc<Cell<usize>>,

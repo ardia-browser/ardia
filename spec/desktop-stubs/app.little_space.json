@@ -1,7 +1,7 @@
 {
   "source": "crates/app/src/little_space/platform.rs",
   "stubs": {
-    "retarget_if_pending": "desktop-only:mission-control-spaces",
+    "retarget_or_cancel": "desktop-only:mission-control-spaces",
     "switch_to_space": "desktop-only:mission-control-spaces",
     "target_for": "desktop-only:mission-control-spaces"
   }

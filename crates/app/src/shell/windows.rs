@@ -50,10 +50,10 @@ impl ShellBackend for Shell {
     ) -> bool {
         false
     }
-    fn retarget_pending_space_switch(_: AnyWindowHandle, _: &mut App) -> bool {
+    fn retarget_or_cancel_space_switch(_: AnyWindowHandle, _: &mut App) -> bool {
         false
     }
-    fn dismiss_quit_question(_: u64) {}
+    fn dismiss_quit_question(&mut self, _: u64) {}
 }
 
 fn reconsider_pop_outs_with<V: gpui::Render + 'static>(

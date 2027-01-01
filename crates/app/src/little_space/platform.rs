@@ -7,7 +7,7 @@ pub fn target_for(
     crate::little_space::SpaceTarget::None
 }
 
-pub fn retarget_if_pending(_little: NativeWindowHandle) -> bool {
+pub fn retarget_or_cancel(_window: Option<NativeWindowHandle>) -> bool {
     false
 }
 

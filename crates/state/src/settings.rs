@@ -67,23 +67,6 @@ impl SelectedTabGlowSetting {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum OnLaunch {
-    KeepWindowsAndTabs,
-    KeepTabsUnloaded,
-    StartFresh,
-}
-
-impl Settings {
-    pub const fn on_launch(&self) -> OnLaunch {
-        match (self.restore_session, self.restore_tabs_unloaded) {
-            (false, _) => OnLaunch::StartFresh,
-            (true, true) => OnLaunch::KeepTabsUnloaded,
-            (true, false) => OnLaunch::KeepWindowsAndTabs,
-        }
-    }
-}
-
 impl SleepUnusedTabsAfter {
     pub const fn hours(self) -> Option<u64> {
         match self {
@@ -362,6 +345,7 @@ macro_rules! settings {
 
 settings! {
     warn_before_quitting: "warnBeforeQuitting" => bool = false, any, true;
+    press_twice_to_quit: "pressTwiceToQuit" => bool = false, any, true;
     warn_before_closing_window: "warnBeforeClosingWindow" => bool = true, any, true;
     restore_session: "restoreSession" => bool = true, any, false;
     restore_tabs_unloaded: "restoreTabsUnloaded" => bool = false, any, false;
@@ -531,9 +515,12 @@ settings! {
 }
 
 mod edits;
+mod launch_and_quit;
+mod lookup;
 mod meta;
 mod patch;
 pub use edits::SettingsEdits;
+pub use launch_and_quit::{OnLaunch, QuitShortcut};
 pub use meta::SettingsMeta;
 pub use patch::SettingsPatch;
 
@@ -552,10 +539,6 @@ impl Settings {
         } else {
             SelectedTopApp::Fill
         }
-    }
-
-    pub fn info(key: &str) -> Option<&'static SettingInfo> {
-        SETTINGS.iter().find(|s| s.key == key)
     }
 
     pub fn from_value(raw: Option<&Value>) -> Settings {

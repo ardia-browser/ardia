@@ -189,7 +189,8 @@ The GPUI app's stable gate is one command, `scripts/perf/desktop/stable-gate.sh 
 downloads the newest published stable below the candidate as the control (or takes `--previous`/`--control`), prepares
 ad-hoc signed copies of both, runs `--rounds` (default 2) interleaved rounds of `native-bench --prepared --only
 launch,session,windows,energy --launch-runs 6 --runs 2` and reads them with `gate-verdict.mjs`. It refuses a nightly on either
-side and a candidate that isn't the GPUI app. A React Native control (0.2.50, the first GPUI stable's) still needs its
+side and a candidate that isn't the GPUI app. The Release workflow runs it for a stable, on `macos-26`, in `_os-macos.yml`
+`perf-gate-stable` (#20311). A React Native control (0.2.50, the first GPUI stable's) still needs its
 own bench bundle (step 2, `--control-bundle`); a GPUI control takes none. The steps below are how the React Native
 era's `gate.sh` ran the same gate; it, `smoke.sh` and `ratchet.mjs` now live on `release/legacy-desktop`, and steps 2,
 3 and the template cache still describe what native-bench does under `stable-gate.sh`.
@@ -378,14 +379,19 @@ Every nightly is timed against the previous published nightly before it publishe
 ```sh
 scripts/release/nightly-gate.sh <version> <dry-run id>          # from the release Mac: CI's candidate
 scripts/perf/desktop/quick-gate.sh <Ardia.app|.dmg|.zip> [--previous <v>]  # on the bench Mac itself
+scripts/perf/desktop/quick-gate.sh <Ardia.app|.dmg|.zip> --only-round <1|2> --out <dir>  # one round, no verdict
+scripts/perf/desktop/quick-gate.sh --verdict <round 1 dir> <round 2 dir> --out <dir>     # judge two such rounds
 ```
 
-`quick-gate.sh` downloads the previous nightly's DMG (`--previous` names one; `--control` takes any app instead),
+`quick-gate.sh` downloads the previous nightly's DMG (`--previous` names one; `--control` takes any app instead) while it unpacks the
+candidate. It guesses the control from the candidate's version or file name, and looks it up again if the unpacked app is another version. It
 makes ad-hoc signed bench copies of both (scratch launches use Chromium's mock keychain, so nothing reads the login
 keychain and it runs over ssh), seeds both templates with two profiles, then runs two rounds of
 `native-bench --quick` under the perflab lock and reads them with `gate-verdict.mjs --quick`. A quick round is, per
 side, interleaved: 4 launches, then one instance that settles 15 s, idles 20 s at 1 tab, opens 9 tabs, switches 8
 times, swipes between the two profiles 6 times on the sidebar, 4 more times for the page times, and opens 4 new windows.
+The launch that makes a template asks for Chromium's startup components after 10 s instead of 60
+(`--component-updater=fast-update`); no timed launch does.
 
 | Row | Measures |
 |---|---|
@@ -405,7 +411,8 @@ presented frames per second. A window only gets display-link frames on an awake,
 only runs where `acperf display` said so, and video power only when the video played. `acperf makevideo` makes that
 video, so no file has to be passed (`--video-file` takes another one). A row that wasn't measured prints **NOT
 MEASURED** with the reason and is named again beside the gate's result. It doesn't make a nightly's round invalid; the
-stable gate judges both rows and is invalid without them.
+stable gate judges both rows and is invalid without them. Where macOS counts no energy, as on GitHub's virtual Macs, a quick
+round settles 10 s instead of 20 and shortens both windows to 10 s. No quick row is judged from them.
 
 A quick row fails only when it's worse in both rounds and its pooled median moved by more than its limit (the larger
 of a share of the control's median and an absolute floor, `QUICK_GATE_ROWS` in `gate-verdict.mjs`). With one session
@@ -413,9 +420,43 @@ a side a round, the stable gate's separated-ranges rule fails a build against it
 pass, 1 a row fails, 2 a round is invalid; the publish waits for 0 unless the owner overrides.
 
 **A quiet Mac:** iCloud's `fileproviderd` can keep one core busy for minutes after a sync. Before each round, both gates
-wait up to 10 minutes until it has been still for a minute and say how long they waited (`quiet-mac.mjs`). A round it
+wait up to 10 minutes until it has been still for a minute and say how long they waited (`quiet-mac.mjs`). On a
+GitHub-hosted runner, which has no iCloud account to sync, `quick-gate.sh` asks for 10 s instead. A round it
 worked in for more than 5 s of processor time is marked **DISTURBED**, on screen and in `verdict.md`. The result doesn't
-change: repeat a disturbed round yourself if a row is close. `GATE_STILL_SECONDS=0` skips the wait and says so.
+change: repeat a disturbed round yourself if a row is close. `GATE_STILL_SECONDS` sets another time; `0` skips the wait and says so.
+
+**Hosted runners and the bench Mac** sample every judged row the same way, the 20 s idle window included, so the limits are the same.
+The hosted runner only waits less for a quiet Mac and measures shorter energy windows (#20257). Both rounds and the verdict
+on one hosted Mac take about 11 minutes.
+
+### In a release
+
+The Release workflow times a nightly in `_os-macos.yml`, once both unsigned Mac builds are done and beside signing (#20311):
+
+1. `perf-round` runs twice at once, on two `macos-26` runners. Each prepares both apps, times its round with
+   `quick-gate.sh <app> --only-round <1|2> --out <dir>`, and uploads the round as `perf-gate-round-<n>`. In #20311's trial runs the
+   rounds took 388 s and 420 s, plus about 95 s to download and prepare the app.
+2. `perf-verdict` runs `quick-gate.sh --verdict <round 1 dir> <round 2 dir> --out <dir>` on `ubuntu-24.04` and uploads everything as
+   `perf-gate-logs`.
+
+`--only-round` leaves `<out>/round<n>` and its notes (`round<n>.notes.txt`: the quiet wait and any DISTURBED mark), and exits 0
+without a verdict once the round is timed. `--verdict` needs no Mac and no perflab lock. It takes only the two different round folders and `--out`,
+repeats their notes, writes `verdict.md` and `verdict.json`, and exits like the whole gate: 0, 1 or 2. Rounds that timed different
+builds of either app are invalid. Without these options one Mac still runs both rounds and the verdict.
+
+A commit whose `quick-gate.sh` is older than #20311 has no `--only-round`. Then round 1's job times both rounds on one Mac, and
+`perf-verdict` judges them with that commit's `gate-verdict.mjs`.
+
+**Timing again:** the choice depends on which job failed.
+
+- A `perf-round` job failed: "Re-run failed jobs" times that round again and judges it with the other one.
+- Both `perf-round` jobs passed and `perf-verdict` failed: "Re-run failed jobs" only judges the same rounds again. Re-run the `perf-round` jobs
+  themselves to get new timings; `perf-verdict` follows.
+- The commit's `quick-gate.sh` is older than #20311: round 1's job judges its own rounds, so a FAIL verdict fails that job too. "Re-run failed
+  jobs" then times both rounds again on one Mac and judges the new ones.
+- A stable's `perf-gate-stable` failed: "Re-run failed jobs" times the whole comparison again.
+
+New timings need the run's `unsigned-macos-arm64` artifact, which expires after 3 days.
 
 ## The ratchet
 
@@ -848,7 +889,11 @@ What it measures:
   display, with how many came late against their target and how many fell under 17 ms, 17–33, 33–50, 50–100 and
   over 100 ms.
 - **Main thread**: every run-loop turn (CFRunLoop observers); a turn of 250 ms or more is a stall, named after the
-  slowest span, frame, command or keyboard action that ran in it (`unattributed` when nothing measured did).
+  slowest span, frame, command or keyboard action that ran in it. When nothing measured did, it is named from the
+  flight recorder's events just before it: `focus_change_burst` (8 or more focus changes, each within 50 ms of the one
+  before), or else the last frame or engine event in the final 50 ms (`frame_present`, `ipc_wait` for a request,
+  `engine_reply` for an answer), or `os_event_loop` when there was none. Those five say what came before the stall, not
+  what caused it.
 - **Spans**: `window.open.*` and `window.first_frame.*` (settings, main, onboarding, Little Ardia), `omnibox.query`,
   `session.restore`, `session.save`, `sync.cycle`, `sync.save`, `engine.reply` (every Chromium request to its reply),
   `webkit.reply`, `control.request` and `control.handler`, `favicon.decode`, `image.decode`, `settings.query`,
@@ -856,8 +901,8 @@ What it measures:
 
 Locally:
 - `ARDIA_PROFILE=1` logs a summary every 10 s (target `ardia::profile`): frames per window with p50/p90/p99 of each
-  phase, input to present per window and input kind, the 10 slowest spans by p99, stalls with what was running, and
-  the slowest actions.
+  phase, input to present per window and input kind, the 10 slowest spans by p99 with the thread each has
+  run on since launch, stalls with what was running, and the slowest actions.
 - `ARDIA_PROFILE=trace` also keeps the last 16,384 spans, frames (with their draw phases and hand-off), input-to-present
   samples and stalls in a ring (640 KB) and writes them every
   5 s and at quit to `<data>/profile-<unix seconds>.json`, a Chrome trace: open it in Perfetto (ui.perfetto.dev) or
@@ -867,9 +912,17 @@ Locally:
 
       printf '%s\n' '{"id":1,"method":"profile"}' | nc -U <data>/ArdiaControl.sock | jq '.result.spans["window.first_frame.settings"]'
 
+  A span's `count`, percentiles, `max_ms` and `total_ms` cover every thread, so a slow span is not a main-thread stall
+  by itself. `thread` says where its samples ran: `main`, `background`, `mixed`, `wait` (how long something took to
+  arrive, such as `engine.reply`; nothing was busy for that time) or `none` (no samples). `main_count`, `main_max_ms`
+  and `main_total_ms` cover only work on the main thread. Stalls are under `main_thread` and `hangs`.
+
 In the field (sharing on only): `perf_gpui` once an hour with each span's and frame phase's count and p50/p95/p99/max
 in ms for that hour, `input_<window>_<scroll|momentum|magnify>_count`, `_late` and the five band counts
-(`_under_17ms`, `_17_33ms`, `_33_50ms`, `_50_100ms`, `_over_100ms`; counts only), and the old app's `main_stall_*` fields; `perf_omnibox` with the old fields (`samples`, `p50_ms`,
+(`_under_17ms`, `_17_33ms`, `_33_50ms`, `_50_100ms`, `_over_100ms`; counts only), and the old app's `main_stall_*` fields, the same stalls by kind of work
+(`stall_culprit_<kind>`), `focus_change_burst`, `idle_presents_with_transaction_stuck` (a window idle for 5 seconds with
+transactional presents on; Mac only), `display_refresh` and `interface_style`
+(`scripts/dev/queries/frame-health.sql` reads them per build); `perf_omnibox` with the old fields (`samples`, `p50_ms`,
 `p95_ms`, `max_ms`); and `app_freeze` for a stall of 0.4 s or more (at most 5 a session) with `freeze_ms`,
 `wait`, `cause`, `uptime` and `activity`, the name of what was running. Nothing from before sharing was turned on is sent.
 

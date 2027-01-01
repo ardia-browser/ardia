@@ -3,7 +3,7 @@ import { LiquidGlass, TextInput } from "ardia/widgets";
 import { active, activeChanged } from "ardia/tabs";
 import { companionReady, controller, offerFill, startRuntime } from "./runtime.ts";
 import { hostLabel, masked, maskedEdit, syncLabel } from "./mask.ts";
-import { EMPTY_DRAFT, PanelState, draftOf, submitSignIn } from "./editor.ts";
+import { PanelState, draftOf, newDraft, submitSignIn } from "./editor.ts";
 import type { Draft } from "./editor.ts";
 import type { Login, Summary } from "./items.ts";
 import { VERIFY_EMAIL } from "./controller.ts";
@@ -245,7 +245,7 @@ function Vault(props: { state: PanelState; tab: Tab }) {
         <Detail id={selected} onEdit={(next) => state.open(next)} onClose={() => state.setSelected(null)} />
       ) : (
         <div class="flex flex-row gap-2 p-3 shrink-0">
-          <Button label="New Login" primary onClick={() => state.open({ ...EMPTY_DRAFT, url: tab?.url && /^https:/.test(tab.url) ? `https://${site}` : "" })} />
+          <Button label="New Login" primary onClick={() => state.open(newDraft(tab?.url))} />
         </div>
       )}
     </div>

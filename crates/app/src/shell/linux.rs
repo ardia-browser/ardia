@@ -57,10 +57,14 @@ impl ShellBackend for Shell {
     ) -> bool {
         false
     }
-    fn retarget_pending_space_switch(_: AnyWindowHandle, _: &mut App) -> bool {
+    fn retarget_or_cancel_space_switch(_: AnyWindowHandle, _: &mut App) -> bool {
         false
     }
-    fn dismiss_quit_question(_: u64) {}
+    fn dismiss_quit_question(&mut self, attempt: u64) {
+        self.quit_question = std::rc::Weak::new();
+        let ended = crate::close_warnings::quit_question_tag(attempt);
+        crate::platform::close_warnings::withdraw(|_, tag| tag == Some(ended.as_str()));
+    }
 }
 
 fn is_wayland_session(wayland_display: Option<&OsStr>, session_type: Option<&OsStr>) -> bool {

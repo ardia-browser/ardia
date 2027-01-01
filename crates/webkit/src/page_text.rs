@@ -528,7 +528,7 @@ pub fn primary_error(errors: &[String]) -> String {
 
 fn net_error_name(primary: &str) -> &'static str {
     match primary {
-        "nameMismatch" => "ERR_CERT_COMMON_NAME_INVALID",
+        "nameMismatch" => "NET::ERR_CERT_COMMON_NAME_INVALID",
         "dateInvalid" => "NET::ERR_CERT_DATE_INVALID",
         "authorityInvalid" => "NET::ERR_CERT_AUTHORITY_INVALID",
         "revoked" => "NET::ERR_CERT_REVOKED",
@@ -602,7 +602,9 @@ pub fn interstitial_explanation(
                 };
             }
             let days = ((now_ms - until) / day).floor() as i64;
-            let expired = if days <= 1 {
+            let expired = if until >= now_ms {
+                "its security certificate is not valid at this time.".to_owned()
+            } else if days <= 1 {
                 "its security certificate expired in the last day.".to_owned()
             } else {
                 format!("its security certificate expired {days} days ago.")
@@ -959,6 +961,45 @@ mod tests {
             "Monday, January 6, 1970",
         );
         assert!(expired.contains("expired 5 days ago"));
+    }
+
+    #[test]
+    fn every_certificate_error_code_has_its_net_prefix() {
+        for primary in PRIMARY_ORDER.into_iter().chain(["unknown"]) {
+            let code = net_error_name(primary);
+            assert!(code.starts_with("NET::ERR_"), "{primary}: {code}");
+            let blocked = Interstitial {
+                url: "https://a.com/".into(),
+                host: "a.com".into(),
+                errors: vec![primary.into()],
+                ..Interstitial::default()
+            };
+            let html = interstitial_page(&blocked, "tok", 0.0, "Monday");
+            assert!(
+                html.contains(&format!("<span class=\"code\">{code}</span>")),
+                "{primary}: missing {code}"
+            );
+        }
+        assert_eq!(
+            net_error_name("nameMismatch"),
+            "NET::ERR_CERT_COMMON_NAME_INVALID"
+        );
+    }
+
+    #[test]
+    fn an_expired_chain_does_not_blame_a_current_certificate() {
+        let day = 86_400_000.0;
+        for now in [30.0 * day, 90.0 * day] {
+            let text = interstitial_explanation(
+                "dateInvalid",
+                "a.com",
+                Some(&json!({"validFrom": 0.0, "validUntil": 90.0 * day})),
+                now,
+                "today",
+            );
+            assert!(text.contains("is not valid at this time"), "{text}");
+            assert!(!text.contains("expired"), "{text}");
+        }
     }
 
     #[test]

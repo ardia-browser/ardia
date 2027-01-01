@@ -15,6 +15,7 @@ import { need, parse } from "./parse.ts";
 import { noteManagedThrottle } from "../changes/throttle.ts";
 import { LEAN_UNSUPPORTED, setInstantMotion, setLeanMode } from "./setup.ts";
 import { parseFloatText, parseIntText } from "../../util/numbers.ts";
+import { splitCsv } from "../../util/space.ts";
 
 export const OFFSCREEN_TIMEOUT = 10.0;
 export const NEEDS_HIDDEN_TAB =
@@ -114,7 +115,8 @@ function originOf(page: Page): string | null {
 
 async function setPermission(ctx: Ctx, page: Page, args: string[]): Promise<Result> {
   need(args, 2, "set permission geolocation|notifications|camera|microphone|clipboard [more …]");
-  const names = args.slice(1).flatMap((part) => part.split(",")).filter((part) => part);
+  const names = args.slice(1).flatMap((part) => splitCsv(part));
+  need(names, 1, "set permission geolocation|notifications|camera|microphone|clipboard [more …]");
   const unknown = names.filter((name) => !Object.hasOwn(PERMISSIONS, name));
   if (unknown.length > 0) throw new Usage(`Unknown permission: ${unknown.join(", ")} (${Object.keys(PERMISSIONS).join(", ")})`);
   const origin = originOf(page);
@@ -186,7 +188,7 @@ export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
       const [width, height, scale, mobile, agent] = device;
       await overridden(page, "Emulation.setTouchEmulationEnabled", { enabled: mobile });
       await overridden(page, "Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile });
-      if (agent) await overridden(page, "Emulation.setUserAgentOverride", { userAgent: agent });
+      await overridden(page, "Emulation.setUserAgentOverride", { userAgent: agent ?? "" });
       ctx.state.leases.add("emulation");
       return new Result({ device: wanted, width, height });
     }

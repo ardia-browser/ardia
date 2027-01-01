@@ -6,6 +6,7 @@ import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { requirePackage } from "../lib/packages.cjs";
+import "../lib/scratch-git.mjs";
 
 const YAML = requirePackage("yaml");
 const REPO = fileURLToPath(new URL("../../", import.meta.url));
@@ -94,11 +95,11 @@ test("main's copy comes only from a push run of ci.yml", bash, (t) => {
   }
 });
 
-test("the release's key lists the same files as the shared one, and agent runs restore the core but never save it", () => {
-  const listed = (text) => [...text.match(/mobile-core-android-prebuilt-arm64-[^\n]*-\$\{\{ hashFiles\(([^)]*)\) \}\}/)[1].matchAll(/'([^']+)'/g)].map(([, file]) => file).sort();
-  const shared = listed(read(".github/actions/android-core/action.yml"));
-  assert.ok(shared.includes("crates/**") && shared.includes("scripts/mobile/build-android-core.sh"));
-  assert.deepEqual(listed(read(".github/workflows/release-mobile.yml")), shared, "the release spells the key out because it can build a commit from before the shared action");
+test("the release's key covers every file the shared one hashes, and agent runs restore the core but never save it", () => {
+  const listed = (job) => /git ls-tree HEAD -- (.*) \| git hash-object --stdin/.exec(steps("release-mobile.yml", job).find(({ id }) => id === "core-sources").run)[1].split(" ").sort();
+  const shared = [.../ANDROID_CORE_FILES = \(([\s\S]*?)\n\)/.exec(read("scripts/ci/mobile-lock-hash.py"))[1].matchAll(/"([^"]+)"/g)].map(([, file]) => file);
+  assert.ok(shared.includes("scripts/mobile/build-android-core.sh"));
+  assert.deepEqual(listed("android"), [...shared, "Cargo.toml", "crates"].sort(), "a commit from before --android-sources hashes the same files and all of crates/");
   const spelled = readdirSync(join(REPO, ".github/workflows")).filter((file) => read(`.github/workflows/${file}`).includes("mobile-core-android-prebuilt-arm64-"));
   assert.deepEqual(spelled, ["release-mobile.yml"], "the others take it from .github/actions/android-core");
   const main = steps("_mobile.yml", "android").find(({ id }) => id === "prebuilt");
@@ -109,6 +110,8 @@ test("the release's key lists the same files as the shared one, and agent runs r
   assert.match(build.run, /build-android-core\.sh --abi "\$CORE_ABIS" --host --profile mobile-ci$/, "one call builds everything: a second one marks the first one's parts as outdated");
   const copy = steps("_mobile.yml", "android").find(({ uses, with: given }) => uses?.startsWith("actions/upload-artifact@") && given.path === CORE);
   assert.equal(copy["continue-on-error"], true, "a copy that can't be uploaded never keeps the app and its bindings from being tested");
+  const save = steps("_mobile.yml", "android").find(({ uses }) => uses === "./.github/actions/rust-cache-save");
+  assert.match(save.if, /steps\.prebuilt\.outputs\.cache-hit != 'true'/, "a job that built no Rust never saves the Cargo cache the Linux tests share");
   const agent = steps("agent-check.yml", "run");
   const at = (found) => agent.findIndex(found);
   const restore = at(({ id }) => id === "android-core");

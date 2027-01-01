@@ -18,7 +18,7 @@ import { MAX_DIAGNOSTICS_LIMIT, readTabDiagnostics, watermarksOf } from "../stat
 import { monotonic } from "../state/wait.ts";
 import { defaultPath } from "../media/paths.ts";
 import { activate, captureOf, credentialsOf, type Route, releaseClaim, removeListener } from "./store.ts";
-import { trimSpace, trimSpaceEnd } from "../../util/space.ts";
+import { splitCsv, trimSpace, trimSpaceEnd } from "../../util/space.ts";
 import { codePoints } from "../../util/codepoints.ts";
 import { intArg } from "../errors.ts";
 
@@ -80,14 +80,18 @@ export async function cmdNetwork(ctx: Ctx, argv: string[]): Promise<Result> {
   throw new Usage(`Unknown network subcommand: ${action}`);
 }
 
+function typeList(value: unknown): string[] {
+  return typeof value === "string" ? splitCsv(value).map((item) => item.toLowerCase()) : [];
+}
+
 function filterRequestRows(rows: Json[], options: Record<string, unknown>): Json[] {
   let out = rows;
   const filter = options["filter"] as string | undefined;
   if (filter) out = out.filter((row) => text(row["url"] ?? "").includes(filter) || globMatch(filter, text(row["url"] ?? "")));
-  const type = options["type"] as string | undefined;
-  if (type) {
-    const types = new Set(type.split(",").map((value) => trimSpace(value).toLowerCase()));
-    out = out.filter((row) => types.has(text(row["resourceType"] ?? "").toLowerCase()));
+  const types = typeList(options["type"]);
+  if (types.length > 0) {
+    const wanted = new Set(types);
+    out = out.filter((row) => wanted.has(text(row["resourceType"] ?? "").toLowerCase()));
   }
   const method = options["method"] as string | undefined;
   if (method) out = out.filter((row) => text(row["method"] ?? "").toUpperCase() === method.toUpperCase());
@@ -101,7 +105,7 @@ const CDP_ONLY_TYPES = new Set(["xhr", "stylesheet", "websocket", "eventsource"]
 async function networkRequests(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options] = parse(argv, { "--clear": "bool", "--filter": "value", "--type": "value", "--method": "value", "--status": "value", "--reload": "bool" });
   const page = await ctx.state.page();
-  const requestedTypes = typeof options["type"] === "string" ? options["type"].split(",").map((value) => trimSpace(value).toLowerCase()) : [];
+  const requestedTypes = typeList(options["type"]);
   const needsCdpType = requestedTypes.some((type) => CDP_ONLY_TYPES.has(type));
   if (!page.networkOn && !options["reload"] && !needsCdpType) {
     const marks = watermarksOf(page);
@@ -270,6 +274,12 @@ function isoSeconds(milliseconds: number): string {
   return `${new Date(Math.floor(milliseconds / 1000) * 1000).toISOString().slice(0, 19)}.${String(Math.trunc(milliseconds) % 1000).padStart(3, "0")}Z`;
 }
 
+function headerValue(headers: Json, wanted: string): string {
+  const target = wanted.toLowerCase();
+  const found = Object.entries(headers).find(([name]) => name.toLowerCase() === target);
+  return found === undefined ? "" : text(found[1]);
+}
+
 function headerList(headers: unknown): { name: string; value: unknown }[] {
   return Object.entries(record(headers)).map(([name, value]) => ({ name, value }));
 }
@@ -286,7 +296,7 @@ async function harEntry(page: Page, requestId: string, entry: Json, mode: string
     ["size", pyValue(entry["encodedDataLength"] || 0)],
     ["mimeType", pyValue(entry["mimeType"] ?? "")],
   ]);
-  const textual = TEXT_TYPES.some((marker) => mimeType.includes(marker));
+  const textual = isTextualMime(mimeType);
   if (mode !== "none" && entry["finished"] && (textual || mode === "all") && total.used < HAR_TOTAL_LIMIT) {
     const [body, encoded] = await responseBody(page, requestId, HAR_BODY_LIMIT);
     if (body !== null) {
@@ -297,8 +307,9 @@ async function harEntry(page: Page, requestId: string, entry: Json, mode: string
   }
   const headers = clipHeaders(entry["headers"]);
   const responseHeaders = clipHeaders(entry["responseHeaders"]);
-  const redirectLocation = Object.entries(responseHeaders).find(([name]) => name.toLowerCase() === "location")?.[1] ?? "";
+  const redirectLocation = headerValue(responseHeaders, "location");
   const postData = entry["postData"];
+  const postType = headerValue(headers, "content-type");
   const request = new Map<string, Value>([
     ["method", pyValue(entry["method"])],
     ["url", pyValue(maskNetworkUrl(text(entry["url"] ?? "")))],
@@ -309,7 +320,7 @@ async function harEntry(page: Page, requestId: string, entry: Json, mode: string
     ["headersSize", -1n],
     ["bodySize", BigInt(codePoints(text(postData || "")).length)],
   ]);
-  if (postData) request.set("postData", new Map<string, Value>([["mimeType", pyValue(headers["Content-Type"] ?? "")], ["text", pyValue(postData)]]));
+  if (postData) request.set("postData", new Map<string, Value>([["mimeType", pyValue(postType)], ["text", pyValue(postData)]]));
   const response = new Map<string, Value>([
     ["status", pyValue(entry["status"] || 0)],
     ["statusText", pyValue(entry["statusText"] ?? "")],
@@ -384,12 +395,12 @@ async function networkRoute(ctx: Ctx, argv: string[]): Promise<Result> {
   const page = await ctx.state.page();
   refuseOnBorrowed(ctx, page, "reroute the requests of");
   const capture = captureOf(ctx.state);
-  const types = options["resource_type"] as string | undefined;
+  const types = typeList(options["resource_type"]);
   const route: Route = {
     pattern: args[0] as string,
     abort: Boolean(options["abort"]),
     body: (options["body"] as string | undefined) ?? null,
-    types: types ? new Set(types.split(",").map((value) => trimSpace(value).toLowerCase())) : null,
+    types: types.length > 0 ? new Set(types) : null,
     status: options["status"] ? intArg(options["status"] as string) : 200,
     contentType: (options["content_type"] as string | undefined) ?? null,
   };

@@ -6,9 +6,13 @@ pub mod history;
 pub mod passwords;
 pub mod pinned;
 pub mod settings;
+mod source_token;
+pub mod spaces;
 pub mod tabs;
 #[cfg(test)]
 pub(crate) mod tests_support;
+
+pub(crate) use source_token::{release_deleted_profile_snapshots, release_unlinked_snapshots};
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -181,6 +185,7 @@ pub struct CycleContext {
 pub struct DeviceDetails {
     pub version: Option<String>,
     pub os: Option<String>,
+    pub machine: Option<String>,
 }
 
 impl CycleContext {
@@ -641,9 +646,13 @@ fn profile_adapter_list(
     ));
     if cx.type_synced("bookmarks", profile) {
         list.push(bookmarks::adapter(cx, profile));
+    } else {
+        cx.memory.lock().release_bookmark_snapshots(profile);
     }
     if cx.type_synced("history", profile) {
         list.push(history::adapter(cx, profile));
+    } else {
+        cx.memory.lock().release_history_snapshots(profile);
     }
     list.push(Box::new(InTodaysNames(tabs::DeviceTabsAdapter::new(
         cx,

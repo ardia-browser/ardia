@@ -47,6 +47,7 @@ mod host_questions;
 #[path = "desktop_ops.rs"]
 mod ops;
 mod page_chrome;
+mod page_drag;
 #[path = "desktop_peek.rs"]
 mod peek;
 mod profile_folder;
@@ -975,17 +976,15 @@ fn origin_of(url: &str) -> Option<String> {
     if !scheme_ok {
         return None;
     }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
-    let host = authority
-        .rsplit_once('@')
-        .map_or(authority, |(_, host)| host);
-    (!host.is_empty()).then(|| {
-        format!(
-            "{}://{}",
-            scheme.to_ascii_lowercase(),
-            host.to_ascii_lowercase()
-        )
-    })
+    let scheme = scheme.to_ascii_lowercase();
+    let rest = if matches!(scheme.as_str(), "http" | "https" | "ws" | "wss" | "ftp") {
+        rest.trim_start_matches(['/', '\\'])
+    } else {
+        rest
+    };
+    let authority = rest.split(['/', '\\', '?', '#']).next().unwrap_or_default();
+    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
+    (!host.is_empty()).then(|| format!("{scheme}://{}", host.to_ascii_lowercase()))
 }
 
 struct DesktopShared {
@@ -3249,6 +3248,13 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
             other => match tab_method(&other) {
                 Some((method, args)) => {
                     let (args, native) = self.tab_call(tab, method, args)?;
+                    if let TabCommand::LoadUrl { url, .. } = &other
+                        && let Some(entry) = self.shared.state.lock().tabs.get_mut(&tab)
+                    {
+                        let shown = entry.info.url.trim_end_matches('/');
+                        entry.reannounce_url |=
+                            shown.eq_ignore_ascii_case(url.trim_end_matches('/'));
+                    }
                     self.fire("tab.call", args, native)
                 }
                 None => self.tab_op_command(tab, other),
@@ -3433,6 +3439,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
 
     fn app_window_closed(&self, native: u64) {
         self.app_window_closed_now(native)
+    }
+
+    fn page_window_drag_hit(&self, tab: EngineTabId, _press: f64, code: &str) -> Reply<bool> {
+        self.page_drag_hit(tab, code)
     }
 
     fn evaluate_js(&self, tab: EngineTabId, code: &str) -> Reply<Option<Value>> {
@@ -3668,7 +3678,10 @@ mod tests {
             done(Ok(match (verb, method) {
                 ("tab.create", _) => json!({ "tab": 77 }),
                 ("tab.call", "navigationEntries") => {
-                    json!({ "entries": [{ "url": "https://a.test/", "title": "A", "committed": true, "current": true }] })
+                    json!({ "entries": [
+                        { "id": 41, "url": "https://a.test/", "title": "A", "committed": true, "current": true },
+                        { "url": "https://b.test/", "title": "B", "committed": false, "current": false }
+                    ] })
                 }
                 ("tab.call", "getSecurityInfo") => {
                     json!({ "level": "secure", "url": "https://a.test/" })
@@ -4333,6 +4346,7 @@ mod tests {
                     active: Some(second),
                     pinned: 1,
                     size: Some((1504, 816)),
+                    profile: Some(profile),
                 },
             )
             .unwrap();
@@ -4347,6 +4361,7 @@ mod tests {
                     active: None,
                     pinned: 0,
                     size: None,
+                    profile: None,
                 },
             )
             .unwrap();
@@ -4362,11 +4377,12 @@ mod tests {
                 },
             )
             .unwrap();
+        let profile_name = engine.shared.state.lock().profiles[&profile].clone();
         assert_eq!(
             window_ops(&host),
             vec![
                 (
-                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1, "widthDip": 1504, "heightDip": 816 }),
+                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1, "widthDip": 1504, "heightDip": 816, "profile": profile_name }),
                     0x5000
                 ),
                 (
@@ -4564,6 +4580,7 @@ mod tests {
                     active: Some(tab),
                     pinned: 0,
                     size: None,
+                    profile: None,
                 },
             )
             .unwrap();
@@ -4649,6 +4666,15 @@ mod tests {
             origin_of("HTTPS://X.Test:8443/p"),
             Some("https://x.test:8443".into())
         );
+        assert_eq!(
+            origin_of("https://evil.example\\@good.example/x"),
+            Some("https://evil.example".into())
+        );
+        assert_eq!(
+            origin_of("https://\\user@Example.com:8443/p"),
+            Some("https://example.com:8443".into())
+        );
+        assert_eq!(origin_of("https://\\"), None);
         assert_eq!(origin_of("file:///etc/hosts"), None);
         assert_eq!(origin_of("1http://x/"), None);
         assert_eq!(origin_of("blob:https://x.test/1"), None);
@@ -4964,7 +4990,11 @@ mod tests {
         assert_eq!(methods, ["loadUrl", "forceReload", "find", "showDevTools"]);
         assert_eq!(calls[1].1["userInitiated"], json!(true));
         assert_eq!(calls[4].1["panel"], json!("console"));
-        assert_eq!(engine.navigation_entries(tab).unwrap()[0].title, "A");
+        let entries = engine.navigation_entries(tab).unwrap();
+        assert_eq!(entries[0].title, "A");
+        assert_eq!(entries[0].id, Some(41));
+        assert_eq!(entries[1].id, None);
+        assert!(json!(entries[1]).get("id").is_none());
         assert_eq!(
             engine.security_info(tab).unwrap().level,
             SecurityLevel::Secure
@@ -6489,6 +6519,42 @@ mod tests {
         devtools(false);
         report("navigation", page("b.example", 3));
         assert_eq!(shown(), (None, false, Some(false)));
+    }
+
+    #[test]
+    fn loading_the_address_a_tab_already_shows_reports_it_again() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        let events = engine.subscribe();
+        let addresses_after = |key: &str, url: &str| {
+            navigate(&host, key, json!({ "url": url }));
+            events
+                .drain()
+                .into_iter()
+                .filter_map(|event| match event {
+                    EngineEvent::UrlChanged { url, .. } => Some(url),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        for (shown, asked) in [
+            ("chrome://settings/", "chrome://settings/"),
+            ("https://a.example/", "https://a.example/"),
+            ("https://a.example/", "HTTPS://A.example"),
+        ] {
+            addresses_after(&key, shown);
+            assert_eq!(addresses_after(&key, shown), [""; 0], "nothing was asked");
+            engine.load_url(tab, asked, true).unwrap();
+            assert_eq!(addresses_after(&key, shown), [shown], "{asked}");
+            assert_eq!(addresses_after(&key, shown), [""; 0], "{asked}, once");
+        }
+        engine.load_url(tab, "https://b.example/", true).unwrap();
+        assert_eq!(
+            addresses_after(&key, "https://a.example/"),
+            [""; 0],
+            "a late report of the page being left doesn't answer the next load"
+        );
     }
 
     #[test]

@@ -393,11 +393,18 @@ pub fn target_for(
     crate::little_space::pick_browser_space_target(app_hidden, &candidates)
 }
 
-pub fn retarget_if_pending(little: NativeWindowHandle) -> bool {
-    if !on_main_thread() || !acted_full_screen::plausible_object(little) {
-        return false;
+pub fn retarget_or_cancel(window: Option<NativeWindowHandle>) -> bool {
+    let key = window
+        .filter(|handle| acted_full_screen::plausible_object(*handle))
+        .map(|handle| handle.0 as usize);
+    match with(|host| host.machine.retarget_focus(key)) {
+        Some(Ok(())) => true,
+        Some(Err(survivors)) if !survivors.is_empty() => {
+            resolve_outcome(SwitchOutcome::Cancel { survivors });
+            false
+        }
+        _ => false,
     }
-    with(|host| host.machine.retarget_focus(little.0 as usize)).unwrap_or(false)
 }
 
 pub fn switch_to_space(

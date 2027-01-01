@@ -29,8 +29,8 @@ pub(crate) trait ShellBackend {
         as_deferred: bool,
         cx: &mut App,
     ) -> bool;
-    fn retarget_pending_space_switch(handle: AnyWindowHandle, cx: &mut App) -> bool;
-    fn dismiss_quit_question(attempt: u64);
+    fn retarget_or_cancel_space_switch(handle: AnyWindowHandle, cx: &mut App) -> bool;
+    fn dismiss_quit_question(&mut self, attempt: u64);
     fn utility_placement(
         kind: UtilityWindowKind,
         data_dir: Option<&std::path::Path>,

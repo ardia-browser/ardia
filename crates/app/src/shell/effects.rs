@@ -68,7 +68,7 @@ impl Shell {
         if let Some(handle) = self.coordinator.gpui_window(&window) {
             if background {
                 let _ = handle.update(cx, |_, window, _| Self::restore_minimized(window));
-            } else if !Self::retarget_pending_space_switch(handle, cx) {
+            } else if !Self::retarget_or_cancel_space_switch(handle, cx) {
                 Self::focus_window(handle, token.as_deref(), cx);
             }
         } else if !background
@@ -241,7 +241,7 @@ impl Shell {
                 self.come_forward_to_ask(None, cx);
                 self.ask_about_quitting_with_downloads(count, attempt, cx);
             }
-            ShellEffect::DismissQuitQuestion { attempt } => Self::dismiss_quit_question(attempt),
+            ShellEffect::DismissQuitQuestion { attempt } => self.dismiss_quit_question(attempt),
             ShellEffect::WindowsRanOut => {
                 if self.quits_with_last_window && cx.windows().is_empty() {
                     self.coordinator.quit_if_no_window_is_left();

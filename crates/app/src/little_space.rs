@@ -159,22 +159,26 @@ impl<T: Copy + Eq> SpaceSwitchMachine<T> {
         true
     }
 
-    pub fn retarget_focus(&mut self, window: T) -> bool {
+    pub fn retarget_focus(&mut self, window: Option<T>) -> Result<(), Vec<T>> {
         let Some(active) = self.active.as_mut() else {
-            return false;
+            return Err(Vec::new());
         };
-        if active.little == window {
-            return true;
+        if Some(active.little) == window {
+            return Ok(());
         }
-        let Some(pos) = self.deferred.iter().position(|other| *other == window) else {
-            return false;
+        let Some(pos) = self
+            .deferred
+            .iter()
+            .position(|other| Some(*other) == window)
+        else {
+            return Err(self.on_user_departed(None).unwrap_or_default());
         };
         let previous = active.little;
         active.little = self.deferred.remove(pos);
         if !self.deferred.contains(&previous) {
             self.deferred.push(previous);
         }
-        true
+        Ok(())
     }
 
     pub fn active(&self) -> Option<ActiveSwitch<T>> {
@@ -402,13 +406,12 @@ mod tests {
     fn retarget_focus_promotes_deferred_window_to_winner_and_defers_into_active() {
         let mut machine = SpaceSwitchMachine::default();
         assert!(!machine.defer_into_active(10));
-        assert!(!machine.retarget_focus(10));
+        assert_eq!(machine.retarget_focus(Some(10)), Err(vec![]));
         let g1 = machine.begin(20, 100);
         assert!(machine.defer_into_active(10));
         assert!(machine.pending_for(10));
-        assert!(machine.retarget_focus(10));
-        assert!(machine.retarget_focus(10));
-        assert!(!machine.retarget_focus(99));
+        assert_eq!(machine.retarget_focus(Some(10)), Ok(()));
+        assert_eq!(machine.retarget_focus(Some(10)), Ok(()));
         assert_eq!(
             machine.on_space_changed(g1, true),
             SwitchOutcome::Complete {
@@ -416,6 +419,35 @@ mod tests {
                 deferred: vec![20],
             }
         );
+    }
+
+    #[test]
+    fn explicit_focus_outside_a_switch_drains_windows_and_invalidates_callbacks() {
+        for target in [Some(99), None] {
+            for retry_started in [false, true] {
+                let mut machine = SpaceSwitchMachine::default();
+                let generation = machine.begin(10, 99);
+                assert!(machine.defer_into_active(20));
+                if retry_started {
+                    assert!(matches!(
+                        machine.on_timeout(generation, true, false),
+                        SwitchOutcome::Retry { .. }
+                    ));
+                }
+
+                assert_eq!(machine.retarget_focus(target), Err(vec![20, 10]));
+                assert_eq!(
+                    machine.on_space_changed(generation, true),
+                    SwitchOutcome::Ignore
+                );
+                assert_eq!(
+                    machine.on_timeout(generation, true, true),
+                    SwitchOutcome::Ignore
+                );
+                assert!(!machine.pending_for(10));
+                assert!(!machine.pending_for(20));
+            }
+        }
     }
 
     #[test]

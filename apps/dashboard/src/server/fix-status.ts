@@ -6,7 +6,7 @@ export const APP_VERSION = /^\d+\.\d+\.\d+(-nightly\.\d+)?$/;
 
 export type Issue = { number: number; state: "open" | "closed"; reason: string; closedAt: number | null; title: string; url: string };
 
-export type FixState = "no-issue" | "unknown" | "open" | "not-planned" | "unreleased" | "fixed" | "not-seen" | "came-back";
+export type FixState = "no-issue" | "unknown" | "open" | "not-planned" | "duplicate" | "unreleased" | "fixed" | "not-seen" | "came-back";
 export type FixStatus = { state: FixState; version: string | null; label: string; errorTypes: string[] };
 
 export type InstallHistory = { versions: string[]; exceptions: { at: number; version: string; type: string }[] };
@@ -27,6 +27,7 @@ export function fixStatus(report: FixInput, found: Issue | null, releases: Relea
   if (!found) return unknown;
   if (found.state === "open") return { state: "open", version: null, label: "Open", errorTypes };
   if (found.reason === "not_planned") return { state: "not-planned", version: null, label: "Closed · not planned", errorTypes };
+  if (found.reason === "duplicate") return { state: "duplicate", version: null, label: "Closed · duplicate", errorTypes };
   if (!releases) return unknown;
   const release = found.closedAt ? fixRelease(found.closedAt, report.channel, releases) : null;
   if (!release) return { state: "unreleased", version: null, label: "Fixed · not released yet", errorTypes };

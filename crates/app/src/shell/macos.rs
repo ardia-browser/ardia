@@ -104,13 +104,14 @@ impl ShellBackend for Shell {
             .unwrap_or(false)
     }
 
-    fn retarget_pending_space_switch(handle: AnyWindowHandle, cx: &mut App) -> bool {
-        handle
+    fn retarget_or_cancel_space_switch(handle: AnyWindowHandle, cx: &mut App) -> bool {
+        let native = handle
             .update(cx, |_, native_window, _| {
                 crate::window_frames::utility_native(native_window)
-                    .is_some_and(crate::little_space::retarget_if_pending)
             })
-            .unwrap_or(false)
+            .ok()
+            .flatten();
+        crate::little_space::retarget_or_cancel(native)
     }
 
     fn restore_minimized(window: &mut gpui::Window) {
@@ -135,7 +136,7 @@ impl ShellBackend for Shell {
         ]))
     }
 
-    fn dismiss_quit_question(attempt: u64) {
+    fn dismiss_quit_question(&mut self, attempt: u64) {
         let tag = crate::close_warnings::quit_question_tag(attempt);
         if let Err(problem) = engine::macos::dialogs::Alert::dismiss(&tag) {
             log::warn!("the question for quit {attempt} couldn't close: {problem}");

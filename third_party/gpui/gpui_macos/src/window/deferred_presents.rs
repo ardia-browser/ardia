@@ -295,6 +295,7 @@ fn present_ready(window_state: &Rc<Mutex<MacWindowState>>) {
         native_views::apply_layout(window_state, layout);
         renewed
     });
+    super::chrome_return::after_frame(window_state);
     let (metal_frames, in_gesture, wake_non_gesture) = {
         let mut lock = window_state.lock();
         let metal_frames = match &lock.frame_source {

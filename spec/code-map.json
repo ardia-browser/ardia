@@ -23,6 +23,7 @@
       },
       "invariants": [
         "A deferred frame and the native view layout that belongs to it are applied together, with presents_with_transaction on.",
+        "After chrome motion the layer's drawable queue returns only once every one of its drawables holds the current picture.",
         "GPUI work stays deferred for the whole of a nested AppKit layout pass; bounds changes are delivered after the outermost callback.",
         "Never read visibleFrame or list the displays on every drawn frame."
       ],

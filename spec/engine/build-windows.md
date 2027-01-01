@@ -439,7 +439,7 @@ a Windows build needs.
 | `chromium-closed-tabs-file-forgets.patch` | applies | OS-neutral | Shared; the file of closed tabs keeps no older copy after history is removed or cleared |
 | `chromium-hosted-browsers-no-session-service.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-favicon-peek-without-recovery.patch` | applies | OS-neutral | Shared; the shared layer's `ac_favicons.cc` (compiled on Windows) calls the function it adds |
-| `chromium-auto-pip-global-switch.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-auto-pip-global-switch.patch` | applies | OS-neutral | The Windows app reads the same site block before requesting PiP. The shared window manager also checks hidden page requests. |
 | `chromium-linux-auto-pip.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_tab_shown`, `-auto_pip_requested`: null hooks in the auto picture-in-picture helpers; the feature switches it adds in `BasicStartupComplete` stay `IS_LINUX`, so Windows keeps Chrome's own |
 | `chromium-linux-pip-placement.patch` | applies (`linux,win`) | OS-neutral | `PrepareArdiaPictureInPicture` stays `IS_LINUX` (the Linux layer defines it), so Windows compiles stock |
 | `chromium-linux-page-status.patch` | applies (`linux,win`) | OS-neutral | Null hooks for the status URL, hang dialogs and drag end in `BrowserWebContentsDelegate`; inert until the desktop host sets them |

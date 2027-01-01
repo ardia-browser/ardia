@@ -5,6 +5,8 @@ assert(is_mac || is_linux)
 ardia_sources = [
   "ac_adaptive_dark.cc",
   "ac_adaptive_dark_policy.h",
+  "ac_auto_pip.cc",
+  "ac_auto_pip.h",
   "ac_autofill.cc",
   "ac_autofill_edit.cc",
   "ac_autofill_import.cc",

@@ -658,8 +658,8 @@ export async function diffScreenshot(ctx: Ctx, argv: string[]): Promise<Result> 
   if (options["selector"]) {
     let element: Element;
     [page, element] = await ctx.state.locate(options["selector"] as string);
-    const [box, vp] = await Promise.all([rect(page, element), viewportOf(page)]);
-    clip = { x: num(box["x"]) + num(vp["scrollX"]), y: num(box["y"]) + num(vp["scrollY"]), width: num(box["width"]), height: num(box["height"]), scale: 1 };
+    const [box, [ox, oy], vp] = await Promise.all([rect(page, element), frameOffset(page, element.frame), viewportOf(page)]);
+    clip = { x: num(box["x"]) + ox + num(vp["scrollX"]), y: num(box["y"]) + oy + num(vp["scrollY"]), width: num(box["width"]), height: num(box["height"]), scale: 1 };
   }
   const current = await capturePng(page, Boolean(options["full"]), clip, "png", null, 1, true, true);
   const output = options["output"] ? ctx.path(options["output"] as string) : defaultPath(ctx, "png").replaceAll("screenshot-", "diff-");

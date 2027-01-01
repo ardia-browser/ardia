@@ -407,7 +407,7 @@ describe.skipIf(!CHROME)("round-trip commands against headless Chrome (plugins#1
     const readValue = async (selector: string) => {
       const read = await browse(["eval", `document.querySelector(${JSON.stringify(selector)}).value`]);
       expect(read.status, read.err).toBe(0);
-      return read.out.trim();
+      return JSON.parse(read.out.trim()) as string;
     };
     const dtZero = await browse(["fill", "#dt", "2026-11-09T14:30:00"]);
     expect(dtZero.status, dtZero.out + dtZero.err).toBe(0);

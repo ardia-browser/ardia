@@ -105,6 +105,7 @@ enum Op {
     RemoveEmptySplitPane(u8),
     RestackSplit(u8, u8),
     ReverseSplit(u8),
+    CompactSplit(u8, bool),
     LeaveTileFolder(Vec<u8>),
     ArrangeTabs(u8, Vec<u8>),
     Rearrange(Box<Op>),
@@ -403,6 +404,7 @@ fn op() -> impl Strategy<Value = Op> {
         1 => n.prop_map(Op::RemoveEmptySplitPane),
         2 => (n, n).prop_map(|(s, r)| Op::RestackSplit(s, r)),
         1 => n.prop_map(Op::ReverseSplit),
+        1 => (n, any::<bool>()).prop_map(|(s, compact)| Op::CompactSplit(s, compact)),
         2 => some().prop_map(Op::LeaveTileFolder),
         1 => (n, proptest::collection::vec(n, 2..6)).prop_map(|(w, ts)| Op::ArrangeTabs(w, ts)),
         1 => sidebar_move().prop_map(|op| Op::Rearrange(Box::new(op))),
@@ -1015,6 +1017,10 @@ fn action(s: &BrowserState, op: &Op) -> Option<Action> {
             }
         }
         Op::ReverseSplit(sp) => Action::ReverseSplit { split: split(sp)? },
+        Op::CompactSplit(sp, compact) => Action::SetSplitCompact {
+            split: split(sp)?,
+            compact: *compact,
+        },
         Op::LeaveTileFolder(ts) => {
             let foldered: Vec<TabId> = s
                 .tabs
@@ -1754,7 +1760,7 @@ classify_actions! {
         Rearrange UndoClear CreateGroup GroupTabs UpdateGroup AddToGroup DropIntoGroup MoveIntoFolder
         RemoveFromGroups Ungroup CloseGroup DeleteGroup DuplicateGroup NewNestedGroup
         MoveGroupToWindow MoveGroupToProfile SplitTabs OpenSplitPane SplitBeside RemoveFromSplit
-        Unsplit SwapPanes ResizeSplit RestackSplit FlipSplit ReverseSplit FocusPane MovePane
+        Unsplit SwapPanes ResizeSplit RestackSplit FlipSplit ReverseSplit SetSplitCompact FocusPane MovePane
         DropIntoSplit SplitLinkTab MoveGroup AddToTileFolder LeaveTileFolder ReplaceSplitPane
         PutTabInPane RemoveEmptySplitPane CreateProfile DeleteProfile UpdateSettings PromotePeek
         PromotePeekBehind

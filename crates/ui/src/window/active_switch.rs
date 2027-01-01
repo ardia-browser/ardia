@@ -120,7 +120,8 @@ pub(crate) fn row_bits<'a>(c: &Chrome, tabs: impl IntoIterator<Item = &'a TabId>
 pub(crate) fn cell_bits(c: &Chrome, cell: &crate::sidebar::folders::TileCell) -> u64 {
     match cell {
         crate::sidebar::folders::TileCell::Tab(tab) => row_bits(c, [&tab.id]),
-        crate::sidebar::folders::TileCell::Folder { members, .. } => {
+        crate::sidebar::folders::TileCell::Folder { members, .. }
+        | crate::sidebar::folders::TileCell::Split { members, .. } => {
             row_bits(c, members.iter().map(|t| &t.id))
         }
     }

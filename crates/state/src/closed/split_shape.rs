@@ -10,7 +10,7 @@ pub struct SplitShape {
     pub orientation: Orientation,
     #[serde(
         deserialize_with = "slot_list",
-        serialize_with = "crate::splits::serialize_slots"
+        serialize_with = "crate::splits::slot_rows::serialize"
     )]
     pub slots: Vec<SplitSlot>,
     #[serde(
@@ -19,6 +19,8 @@ pub struct SplitShape {
         deserialize_with = "deserialize_origins"
     )]
     pub origins: PaneOrigins,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub compact: bool,
 }
 
 fn slot_list<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<SplitSlot>, D::Error> {
@@ -53,12 +55,14 @@ impl SplitShape {
             orientation: view.orientation,
             slots: view.slots.clone(),
             origins,
+            compact: view.compact,
         }
     }
 
     pub fn into_view(self, id: SplitId, window: WindowId) -> SplitView {
         SplitView {
             origins: self.origins,
+            compact: self.compact,
             ..SplitView::new(id, window, self.orientation, self.slots)
         }
     }

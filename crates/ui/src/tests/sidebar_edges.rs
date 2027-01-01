@@ -357,11 +357,22 @@ fn split_rows_over_top_apps_full_split_limit_and_scrolled_selected_pill(cx: &mut
     let mut v = b.start_drag(cx, from, point(px(0.), px(-12.)));
     drag_over(&mut v, at, 3);
     let d = b.drag_state();
-    assert_eq!((d.aim.spot, d.aim.gap), (None, None));
+    assert!(matches!(d.aim.spot, Some(DropSpot::Tile(_))) && d.aim.over_tiles);
     release(&mut v, at);
     let s = b.state();
-    assert!(s.tab(t1.as_str()).unwrap().pin.is_none() && s.tab(t2.as_str()).unwrap().pin.is_none());
-    assert!(b.order() == before && s.split_of(t1.as_str()).is_some());
+    let tiled = |t: &TabId| {
+        s.tab(t.as_str())
+            .unwrap()
+            .pin
+            .as_ref()
+            .is_some_and(TabPin::is_tile)
+    };
+    assert!(tiled(&t1) && tiled(&t2));
+    assert_eq!(
+        s.split_of(t1.as_str()).map(|v| v.id.as_str().to_owned()),
+        Some(id.clone())
+    );
+    assert_ne!(b.order(), before);
 
     let _clock = SteppedClock::start();
     let b = Side::open(cx);

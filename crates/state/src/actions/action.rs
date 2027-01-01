@@ -383,6 +383,10 @@ pub enum Action {
     FlipSplit {
         split: SplitId,
     },
+    SetSplitCompact {
+        split: SplitId,
+        compact: bool,
+    },
     ReverseSplit {
         split: SplitId,
     },

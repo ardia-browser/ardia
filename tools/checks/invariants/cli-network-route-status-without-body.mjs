@@ -8,6 +8,59 @@ const ts = requirePackage("typescript");
 const NETWORK_FILE = "plugins/cli/ts/src/browse/capture/network.ts";
 const UNRESOLVED = Symbol("UNRESOLVED");
 
+const FIXTURE_SOURCE = `async function networkRoute(ctx: Ctx, argv: string[]): Promise<Result> {
+  const [options, args] = parse(argv, { "--abort": "bool", "--body": "value", "--resource-type": "value", "--status": "value", "--content-type": "value" });
+  need(args, 1, "network route <url> [--abort | --body <json>] [--resource-type <csv>]");
+  const status = options["status"] !== undefined ? intArg(options["status"] as string) : 200;
+  if (status < 100 || status > 599) throw new Usage("--status takes an HTTP status code from 100 to 599");
+  const page = await ctx.state.page();
+  const capture = captureOf(ctx.state);
+  const types = typeList(options["resource_type"]);
+  const route: Route = {
+    pattern: args[0] as string,
+    abort: Boolean(options["abort"]),
+    body: (options["body"] as string | undefined) ?? (options["status"] !== undefined || options["content_type"] !== undefined ? "" : null),
+    types: types.length > 0 ? new Set(types) : null,
+    status,
+    contentType: (options["content_type"] as string | undefined) ?? null,
+  };
+  await intercept(ctx, page, { patterns: ROUTE_PATTERNS }, (error) => error.during("network route"));
+  capture.routes.push(route);
+  return new Result({ routed: route.pattern, abort: route.abort }, route.pattern);
+}
+
+export async function handlePaused(ctx: Ctx, page: Page, params: Json): Promise<void> {
+  const requestId = params["requestId"];
+  try {
+    for (const route of [...captureOf(ctx.state).routes].reverse()) {
+      if (route.abort) {
+        await page.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
+        return;
+      }
+      if (route.body !== null) {
+        const body = route.body;
+        try {
+          await page.send("Fetch.fulfillRequest", {
+            requestId,
+            responseCode: route.status,
+            responseHeaders: [],
+            body: Buffer.from(body, "utf8").toString("base64"),
+          });
+        } catch (error) {
+          if (!(error instanceof BrowseError)) throw error;
+          await page.send("Fetch.failRequest", { requestId, errorReason: "Failed" });
+        }
+        return;
+      }
+      break;
+    }
+    await page.send("Fetch.continueRequest", { requestId });
+  } catch (error) {
+    if (!(error instanceof BrowseError)) throw error;
+  }
+}
+`;
+
 function unwrap(node) {
   let current = node;
   while (
@@ -74,6 +127,19 @@ function formatValue(value) {
   if (value === UNRESOLVED) return "<unresolved>";
   if (value === undefined) return "undefined";
   return JSON.stringify(value);
+}
+
+function singleStatement(node) {
+  if (!node) return null;
+  if (ts.isBlock(node)) return node.statements.length === 1 ? node.statements[0] : null;
+  return node;
+}
+
+function isUsageThrow(stmt) {
+  const single = singleStatement(stmt);
+  if (!single || !ts.isThrowStatement(single)) return false;
+  const expr = unwrap(single.expression);
+  return Boolean(expr && ts.isNewExpression(expr) && ts.isIdentifier(unwrap(expr.expression)) && unwrap(expr.expression).text === "Usage");
 }
 
 function evalExpr(node, env, locals, visiting = new Set()) {
@@ -149,6 +215,10 @@ function evalExpr(node, env, locals, visiting = new Set()) {
     if (op === ts.SyntaxKind.ExclamationEqualsEqualsToken) return left !== right;
     if (op === ts.SyntaxKind.EqualsEqualsToken) return left == right;
     if (op === ts.SyntaxKind.ExclamationEqualsToken) return left != right;
+    if (op === ts.SyntaxKind.LessThanToken) return left < right;
+    if (op === ts.SyntaxKind.LessThanEqualsToken) return left <= right;
+    if (op === ts.SyntaxKind.GreaterThanToken) return left > right;
+    if (op === ts.SyntaxKind.GreaterThanEqualsToken) return left >= right;
     if (op === ts.SyntaxKind.InKeyword) {
       if (right !== null && typeof right === "object") return Object.hasOwn(right, String(left));
       return UNRESOLVED;
@@ -180,27 +250,49 @@ function evalExpr(node, env, locals, visiting = new Set()) {
   return UNRESOLVED;
 }
 
-function isFulfillSend(node) {
+function containsCall(rootNode, predicate) {
   let found = false;
   const visit = (current) => {
     if (found) return;
-    if (ts.isCallExpression(current) && current.arguments.length >= 1) {
-      const callee = unwrap(current.expression);
-      if (
-        callee &&
-        ts.isPropertyAccessExpression(callee) &&
-        callee.name.text === "send" &&
-        ts.isIdentifier(unwrap(callee.expression)) &&
-        unwrap(callee.expression).text === "page" &&
-        stringText(current.arguments[0]) === "Fetch.fulfillRequest"
-      ) {
-        found = true;
-        return;
-      }
+    if (ts.isCallExpression(current) && predicate(current)) {
+      found = true;
+      return;
     }
     ts.forEachChild(current, visit);
   };
-  visit(node);
+  visit(rootNode);
+  return found;
+}
+
+function isPageSend(node, methodName) {
+  if (node.arguments.length < 1) return false;
+  const callee = unwrap(node.expression);
+  return Boolean(
+    callee &&
+      ts.isPropertyAccessExpression(callee) &&
+      callee.name.text === "send" &&
+      ts.isIdentifier(unwrap(callee.expression)) &&
+      unwrap(callee.expression).text === "page" &&
+      stringText(node.arguments[0]) === methodName,
+  );
+}
+
+function hasFulfillTryFallback(rootNode) {
+  let found = false;
+  const visit = (current) => {
+    if (found) return;
+    if (
+      ts.isTryStatement(current) &&
+      containsCall(current.tryBlock, (call) => isPageSend(call, "Fetch.fulfillRequest")) &&
+      current.catchClause &&
+      containsCall(current.catchClause.block, (call) => isPageSend(call, "Fetch.failRequest") || isPageSend(call, "Fetch.continueRequest"))
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(current, visit);
+  };
+  visit(rootNode);
   return found;
 }
 
@@ -209,10 +301,14 @@ function checkNetworkRoute(fn) {
   let optionsName = null;
   let parseSpec = null;
   let routeStmtIndex = -1;
+  let interceptStmtIndex = -1;
   let routeObject = null;
 
   for (let index = 0; index < fn.body.statements.length; index += 1) {
     const stmt = fn.body.statements[index];
+    if (interceptStmtIndex < 0 && containsCall(stmt, (call) => ts.isIdentifier(unwrap(call.expression)) && unwrap(call.expression).text === "intercept")) {
+      interceptStmtIndex = index;
+    }
     if (!ts.isVariableStatement(stmt)) continue;
     for (const decl of stmt.declarationList.declarations) {
       const init = unwrap(decl.initializer);
@@ -307,19 +403,47 @@ function checkNetworkRoute(fn) {
     }
   }
 
+  if (interceptStmtIndex < 0) {
+    problems.push("networkRoute: missing intercept(...) call");
+  } else if (statusExpr) {
+    const statusInner = unwrap(statusExpr);
+    const statusName = statusInner && ts.isIdentifier(statusInner) ? statusInner.text : "status";
+    const rangeCases = [
+      [0, true],
+      [99, true],
+      [100, false],
+      [200, false],
+      [599, false],
+      [600, true],
+    ];
+    const hasRangeCheck = fn.body.statements.slice(0, interceptStmtIndex).some(
+      (stmt) =>
+        ts.isIfStatement(stmt) &&
+        !stmt.elseStatement &&
+        isUsageThrow(stmt.thenStatement) &&
+        rangeCases.every(([code, expected]) => {
+          const actual = evalExpr(stmt.expression, { [statusName]: code }, new Map());
+          return actual !== UNRESOLVED && Boolean(actual) === expected;
+        }),
+    );
+    if (!hasRangeCheck) {
+      problems.push("networkRoute: missing HTTP status range Usage check (100..599) before intercept(...)");
+    }
+  }
+
   return problems;
 }
 
 function checkHandlePaused(sf, fn) {
   let fulfillIf = null;
   const visit = (node) => {
-    if (ts.isIfStatement(node) && isFulfillSend(node.thenStatement)) {
+    if (ts.isIfStatement(node) && containsCall(node.thenStatement, (call) => isPageSend(call, "Fetch.fulfillRequest"))) {
       if (fulfillIf === null || node.getStart(sf) > fulfillIf.getStart(sf)) fulfillIf = node;
     }
     ts.forEachChild(node, visit);
   };
   visit(fn.body);
-  if (fulfillIf === null) return ["handlePaused: missing if branch calling page.send(\"Fetch.fulfillRequest\", ...)"];
+  if (fulfillIf === null) return ['handlePaused: missing if branch calling page.send("Fetch.fulfillRequest", ...)'];
 
   const problems = [];
   for (const [body, expected] of [
@@ -331,6 +455,9 @@ function checkHandlePaused(sf, fn) {
     if (actual === UNRESOLVED || Boolean(actual) !== expected) {
       problems.push(`handlePaused: fulfill condition for route.body=${formatValue(body)} expected ${expected}, got ${formatValue(actual)}`);
     }
+  }
+  if (!hasFulfillTryFallback(fulfillIf.thenStatement)) {
+    problems.push('handlePaused: Fetch.fulfillRequest must be wrapped in try/catch falling back to Fetch.failRequest or Fetch.continueRequest');
   }
   return problems;
 }
@@ -352,16 +479,30 @@ test("networkRoute defaults body to empty string for --status or --content-type 
 });
 
 test("networkRoute invariant rejects regressions and accepts equivalent refactors", () => {
-  const source = read(NETWORK_FILE);
   const bodyLine = '    body: (options["body"] as string | undefined) ?? (options["status"] !== undefined || options["content_type"] !== undefined ? "" : null),';
-  const statusLine = '    status: options["status"] !== undefined ? intArg(options["status"] as string) : 200,';
+  const statusDecl = '  const status = options["status"] !== undefined ? intArg(options["status"] as string) : 200;';
+  const rangeCheck = '  if (status < 100 || status > 599) throw new Usage("--status takes an HTTP status code from 100 to 599");';
+  const interceptLine = '  await intercept(ctx, page, { patterns: ROUTE_PATTERNS }, (error) => error.during("network route"));';
   const pausedLine = "      if (route.body !== null) {";
+  const fulfillTryBlock = `        try {
+          await page.send("Fetch.fulfillRequest", {
+            requestId,
+            responseCode: route.status,
+            responseHeaders: [],
+            body: Buffer.from(body, "utf8").toString("base64"),
+          });
+        } catch (error) {
+          if (!(error instanceof BrowseError)) throw error;
+          await page.send("Fetch.failRequest", { requestId, errorReason: "Failed" });
+        }`;
 
-  const validRefactor = source.replace(
+  assert.deepEqual(checkNetworkRouteStatusWithoutBody(FIXTURE_SOURCE), []);
+
+  const validRefactor = FIXTURE_SOURCE.replace(
     bodyLine,
     '    body: (options["body"] as string | undefined) ?? (options["content_type"] !== undefined || options["status"] !== undefined ? "" : null),',
   );
-  assert.notEqual(validRefactor, source);
+  assert.notEqual(validRefactor, FIXTURE_SOURCE);
   assert.deepEqual(checkNetworkRouteStatusWithoutBody(validRefactor), []);
 
   const mutations = [
@@ -374,17 +515,35 @@ test("networkRoute invariant rejects regressions and accepts equivalent refactor
     [bodyLine, '    body: (options["body"] as string | undefined) ?? (options["status"] !== undefined || options["content_type"] !== undefined ? null : ""),'],
     [bodyLine, '    body: (options["body"] as string | undefined) ?? (options["status"] !== undefined || options["content_type"] !== undefined || options["resource_type"] !== undefined ? "" : null),'],
     [bodyLine, '    body: (options["body"] as string | undefined) || (options["status"] !== undefined || options["content_type"] !== undefined ? "" : null),'],
-    [statusLine, '    status: options["status"] ? intArg(options["status"] as string) : 200,'],
+    [statusDecl, '  const status = options["status"] ? intArg(options["status"] as string) : 200;'],
+    [rangeCheck, ""],
+    [rangeCheck, '  if (status < 99 || status > 599) throw new Usage("--status takes an HTTP status code from 100 to 599");'],
+    [rangeCheck, '  if (status < 100 || status > 600) throw new Usage("--status takes an HTTP status code from 100 to 599");'],
     [pausedLine, "      if (route.body) {"],
+    [fulfillTryBlock, `        await page.send("Fetch.fulfillRequest", {
+          requestId,
+          responseCode: route.status,
+          responseHeaders: [],
+          body: Buffer.from(body, "utf8").toString("base64"),
+        });`],
   ];
 
   for (const [target, replacement] of mutations) {
-    assert.ok(source.includes(target), `expected target in ${NETWORK_FILE}: ${target}`);
-    const mutated = source.replace(target, replacement);
-    assert.notEqual(mutated, source);
+    assert.ok(FIXTURE_SOURCE.includes(target), `expected target in FIXTURE_SOURCE: ${target}`);
+    const mutated = FIXTURE_SOURCE.replace(target, replacement);
+    assert.notEqual(mutated, FIXTURE_SOURCE);
     assert.ok(
       checkNetworkRouteStatusWithoutBody(mutated).length > 0,
-      `expected invariant failure for mutation: ${replacement}`,
+      `expected invariant failure for mutation: ${replacement || "<removed>"}`,
     );
   }
+
+  const movedRangeCheck = FIXTURE_SOURCE
+    .replace(`${rangeCheck}\n`, "")
+    .replace(interceptLine, `${interceptLine}\n${rangeCheck}`);
+  assert.notEqual(movedRangeCheck, FIXTURE_SOURCE);
+  assert.ok(
+    checkNetworkRouteStatusWithoutBody(movedRangeCheck).length > 0,
+    "expected invariant failure when status range check is moved after intercept(...)",
+  );
 });

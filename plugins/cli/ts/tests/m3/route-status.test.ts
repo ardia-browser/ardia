@@ -1,6 +1,7 @@
 import { afterEach, expect, test } from "bun:test";
 import { cmdNetwork, handlePaused } from "../../src/browse/capture/network.ts";
 import { captureOf } from "../../src/browse/capture/store.ts";
+import { CdpError, Usage } from "../../src/browse/daemon-errors.ts";
 import { cleanup, rig } from "./capture-helpers.ts";
 import type { Sent } from "./core-helpers.ts";
 
@@ -59,6 +60,19 @@ test("network route fulfills --status and --content-type without --body", async 
         body: "",
       },
     },
+  ]);
+});
+
+test("network route accepts boundary HTTP status codes 100 and 599", async () => {
+  const { browser, ctx, state } = rig();
+  const page = await state.page();
+  await cmdNetwork(ctx, ["route", "**/low", "--status", "100"]);
+  await cmdNetwork(ctx, ["route", "**/high", "--status", "599"]);
+  await handlePaused(ctx, page, { requestId: "R1", resourceType: "Fetch", request: { url: "http://x/low" } });
+  await handlePaused(ctx, page, { requestId: "R2", resourceType: "Fetch", request: { url: "http://x/high" } });
+  expect(fetchAnswers(browser.sent).map((entry) => [entry.method, entry.params["responseCode"], entry.params["body"]])).toEqual([
+    ["Fetch.fulfillRequest", 100, ""],
+    ["Fetch.fulfillRequest", 599, ""],
   ]);
 });
 
@@ -130,4 +144,52 @@ test("network route rejects an empty --status before enabling interception", asy
   });
   expect(browser.methods()).not.toContain("Fetch.enable");
   expect(captureOf(state).routes).toEqual([]);
+});
+
+test("network route rejects out-of-range --status before enabling interception", async () => {
+  for (const status of ["0", "99", "600"]) {
+    const { browser, ctx, state } = rig();
+    let caught: unknown;
+    try {
+      await cmdNetwork(ctx, ["route", "**/api", "--status", status]);
+    } catch (error) {
+      caught = error;
+    }
+    expect(caught).toBeInstanceOf(Usage);
+    expect((caught as Usage).message).toBe("--status takes an HTTP status code from 100 to 599");
+    expect(browser.methods()).not.toContain("Fetch.enable");
+    expect(captureOf(state).routes).toEqual([]);
+  }
+});
+
+test("handlePaused fails the request when Fetch.fulfillRequest throws BrowseError", async () => {
+  const { browser, ctx, state } = rig((method) => {
+    if (method === "Fetch.fulfillRequest") return new CdpError("Fetch.fulfillRequest", "Invalid responseCode");
+    return undefined;
+  });
+  const page = await state.page();
+  await cmdNetwork(ctx, ["route", "**/api", "--status", "503"]);
+  await handlePaused(ctx, page, { requestId: "R1", resourceType: "Fetch", request: { url: "http://x/api" } });
+  expect(fetchAnswers(browser.sent).map((entry) => [entry.method, entry.params])).toEqual([
+    ["Fetch.fulfillRequest", {
+      requestId: "R1",
+      responseCode: 503,
+      responseHeaders: [
+        { name: "Content-Type", value: "text/plain" },
+        { name: "Access-Control-Allow-Origin", value: "*" },
+      ],
+      body: "",
+    }],
+    ["Fetch.failRequest", { requestId: "R1", errorReason: "Failed" }],
+  ]);
+
+  const failing = rig((method) => {
+    if (method === "Fetch.fulfillRequest") return new CdpError("Fetch.fulfillRequest", "Invalid responseCode");
+    if (method === "Fetch.failRequest") return new CdpError("Fetch.failRequest", "Request no longer paused");
+    return undefined;
+  });
+  const failingPage = await failing.state.page();
+  await cmdNetwork(failing.ctx, ["route", "**/api", "--status", "503"]);
+  await expect(handlePaused(failing.ctx, failingPage, { requestId: "R2", resourceType: "Fetch", request: { url: "http://x/api" } })).resolves.toBeUndefined();
+  expect(fetchAnswers(failing.browser.sent).map((entry) => entry.method)).toEqual(["Fetch.fulfillRequest", "Fetch.failRequest"]);
 });

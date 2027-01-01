@@ -313,6 +313,25 @@ fn a_stray_closing_quote_does_not_hide_later_runner_folders() {
         folders(r#""C:\Tools;D:\bin"#),
         [r"C:\Tools", r"D:\bin"].map(PathBuf::from)
     );
+    assert_eq!(
+        folders(r#"C:\Tools";v2"\bin"#),
+        [PathBuf::from(r"C:\Tools;v2\bin")]
+    );
+    assert_eq!(
+        folders(r#"C:\Tools\";v2"\bin"#),
+        [PathBuf::from(r"C:\Tools\;v2\bin")]
+    );
+    assert_eq!(
+        folders(r#"C:\Tools\"v1;"\bin"#),
+        [PathBuf::from(r"C:\Tools\v1;\bin")]
+    );
+    let ambiguous = folders(r#"C:\Bad";""D:\Tools;v2";E:\bin"#);
+    for expected in [r"C:\Bad", r"D:\Tools;v2", r"E:\bin"] {
+        assert!(
+            ambiguous.contains(&PathBuf::from(expected)),
+            "missing {expected} in {ambiguous:?}"
+        );
+    }
     let mut expected_first: Vec<u16> = r"C:\Tools".encode_utf16().collect();
     expected_first.push(0xD800);
     let mut wide = expected_first.clone();
@@ -385,4 +404,63 @@ fn a_shell_after_a_stray_quote_still_blocks_a_remembered_approval() {
         .unwrap()
     );
     assert!(!copies_a_runner(combined_folders(), semi_size, "c0ffee", &|| false).unwrap());
+
+    let double_open_dir = tempfile::tempdir().unwrap();
+    let double_open_semi = double_open_dir.path().join("app;v2");
+    let double_open_later = double_open_dir.path().join("later");
+    std::fs::create_dir(&double_open_semi).unwrap();
+    std::fs::create_dir(&double_open_later).unwrap();
+    let double_open_shell = double_open_semi.join("cmd.exe");
+    std::fs::write(&double_open_shell, b"double open runner").unwrap();
+    let double_open_path = OsString::from(format!(
+        r#"{}";""{}";{}"#,
+        double_open_dir.path().display(),
+        double_open_semi.display(),
+        double_open_later.display()
+    ));
+    let double_open_folders = || {
+        search_path_folders(&double_open_path)
+            .into_iter()
+            .filter(|folder| on_a_local_drive(folder))
+    };
+    let double_open_size = std::fs::metadata(&double_open_shell).unwrap().len();
+    assert!(
+        copies_a_runner(
+            double_open_folders(),
+            double_open_size,
+            &hash_of(&double_open_shell),
+            &|| false
+        )
+        .unwrap()
+    );
+    assert!(
+        !copies_a_runner(double_open_folders(), double_open_size, "c0ffee", &|| false).unwrap()
+    );
+
+    let partial_root = tempfile::tempdir().unwrap();
+    let partial_dir = partial_root.path().join("tools;v2").join("bin");
+    std::fs::create_dir_all(&partial_dir).unwrap();
+    let partial_shell = partial_dir.join("cmd.exe");
+    std::fs::write(&partial_shell, b"partial quoted runner").unwrap();
+    let partial_path = OsString::from(format!(
+        r#"{}\tools";v2"\bin"#,
+        partial_root.path().display()
+    ));
+    assert_eq!(search_path_folders(&partial_path), vec![partial_dir]);
+    let partial_folders = || {
+        search_path_folders(&partial_path)
+            .into_iter()
+            .filter(|folder| on_a_local_drive(folder))
+    };
+    let partial_size = std::fs::metadata(&partial_shell).unwrap().len();
+    assert!(
+        copies_a_runner(
+            partial_folders(),
+            partial_size,
+            &hash_of(&partial_shell),
+            &|| false
+        )
+        .unwrap()
+    );
+    assert!(!copies_a_runner(partial_folders(), partial_size, "c0ffee", &|| false).unwrap());
 }

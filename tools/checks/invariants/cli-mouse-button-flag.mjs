@@ -313,51 +313,56 @@ test("cmdMouse down and up honor --button before positional args and validate be
   assert.deepEqual(checkMouseDownUpButton(read(ACT_PATH)), []);
 });
 
+function mouseFixture({
+  flags = '{ "--no-humanize": "bool", "--button": "value", "--count": "value", "--delay": "value" }',
+  buttonLine = 'const button = mouseButton((options["button"] as string | undefined) ?? args[1]);',
+  runLine = 'const run = action === "down" ? () => mouse.down(button) : () => mouse.up(button);',
+  validateAfterOver = false,
+} = {}) {
+  const preamble = validateAfterOver
+    ? `${runLine}\n    const [x, y] = mouse.position;\n    const over = await overFrame(page, x, y);\n    ${buttonLine}`
+    : `${buttonLine}\n    ${runLine}\n    const [x, y] = mouse.position;\n    const over = await overFrame(page, x, y);`;
+  return `async function cmdMouse(ctx: Ctx, argv: string[]): Promise<Result> {
+  const [options, args] = parse(argv, ${flags});
+  const action = args[0];
+  if (action === "down" || action === "up") {
+    ${preamble}
+    await expectInput(page, page.mainFrame, () => input.gesture(\`mouse \${action}\`, run, { keepHeld: true }), over ? {} : { mousedown: 1 }, \`The mouse \${action}\`);
+    return new Result({ [action]: true });
+  }
+  throw new Usage(\`Unknown mouse action: \${action}\`);
+}`;
+}
+
 test("mouse down/up button invariant accepts equivalent form and rejects regressions", () => {
-  const source = read(ACT_PATH);
-  const currentLine = '    const button = mouseButton((options["button"] as string | undefined) ?? args[1]);';
-  const parseFlags = '{ "--no-humanize": "bool", "--button": "value", "--count": "value", "--delay": "value" }';
-  const overLine = "    const over = await overFrame(page, x, y);";
-  const runLine = '    const run = action === "down" ? () => mouse.down(button) : () => mouse.up(button);';
-  const posLine = "    const [x, y] = mouse.position;";
-
-  assert.ok(source.includes(currentLine));
-  assert.ok(source.includes(parseFlags));
-  assert.ok(source.includes(overLine));
-  assert.ok(source.includes(runLine));
-  assert.ok(source.includes(posLine));
-
-  const equivalent = source.replace(
-    currentLine,
-    "    const button = mouseButton(options.button ?? (args.length > 1 ? args[1] : null));",
+  assert.deepEqual(checkMouseDownUpButton(mouseFixture()), []);
+  assert.deepEqual(
+    checkMouseDownUpButton(
+      mouseFixture({
+        buttonLine: "const button = mouseButton(options.button ?? (args.length > 1 ? args[1] : null));",
+      }),
+    ),
+    [],
   );
-  assert.notEqual(equivalent, source);
-  assert.deepEqual(checkMouseDownUpButton(equivalent), []);
 
-  const mutations = [
-    [currentLine, "    const button = mouseButton(args.length > 1 ? args[1] : null);"],
-    [currentLine, "    const button = mouseButton(args[1]);"],
-    [currentLine, '    const button = mouseButton(args[1] ?? (options["button"] as string | undefined));'],
-    [currentLine, '    const button = mouseButton((options["button"] as string | undefined) ?? "left");'],
-    [currentLine, '    const button = mouseButton((options["btn"] as string | undefined) ?? args[1]);'],
-    [currentLine, '    const button = mouseButton((options["button"] as string | undefined) ?? args[2]);'],
-    [currentLine, '    const button = mouseButton((options["button"] as string | undefined) || args[1]);'],
-    [currentLine, '    const button = (options["button"] as string | undefined) ?? args[1] ?? "left";'],
-    [
-      `${currentLine}\n${runLine}\n${posLine}\n${overLine}`,
-      `${runLine}\n${posLine}\n${overLine}\n${currentLine}`,
-    ],
-    [runLine, '    const run = action === "down" ? () => mouse.down("left") : () => mouse.up(button);'],
-    [parseFlags, '{ "--no-humanize": "bool", "--count": "value", "--delay": "value" }'],
+  const cases = [
+    ["reverted positional ternary", { buttonLine: "const button = mouseButton(args.length > 1 ? args[1] : null);" }],
+    ["positional only", { buttonLine: "const button = mouseButton(args[1]);" }],
+    ["reversed precedence", { buttonLine: 'const button = mouseButton(args[1] ?? (options["button"] as string | undefined));' }],
+    ["dropped positional fallback", { buttonLine: 'const button = mouseButton((options["button"] as string | undefined) ?? "left");' }],
+    ["wrong option key", { buttonLine: 'const button = mouseButton((options["btn"] as string | undefined) ?? args[1]);' }],
+    ["wrong positional index", { buttonLine: 'const button = mouseButton((options["button"] as string | undefined) ?? args[2]);' }],
+    ["logical OR instead of nullish coalescing", { buttonLine: 'const button = mouseButton((options["button"] as string | undefined) || args[1]);' }],
+    ["missing mouseButton validation", { buttonLine: 'const button = (options["button"] as string | undefined) ?? args[1] ?? "left";' }],
+    ["validation after overFrame", { validateAfterOver: true }],
+    ["hardcoded mouse.down button", { runLine: 'const run = action === "down" ? () => mouse.down("left") : () => mouse.up(button);' }],
+    ["missing --button parse flag", { flags: '{ "--no-humanize": "bool", "--count": "value", "--delay": "value" }' }],
   ];
 
-  for (const [target, replacement] of mutations) {
-    assert.ok(source.includes(target), `expected target in ${ACT_PATH}: ${target}`);
-    const mutated = source.replace(target, replacement);
-    assert.notEqual(mutated, source);
+  for (const [label, overrides] of cases) {
     assert.ok(
-      checkMouseDownUpButton(mutated).length > 0,
-      `expected invariant failure for mutation: ${replacement}`,
+      checkMouseDownUpButton(mouseFixture(overrides)).length > 0,
+      `expected invariant failure for case: ${label}`,
     );
   }
 });

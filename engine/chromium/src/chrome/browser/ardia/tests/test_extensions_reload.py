@@ -20,11 +20,11 @@ def body(signature):
 
 class ExtensionsReloadTests(unittest.TestCase):
     def test_the_reload_parses_on_the_extension_file_runner_before_anything_registers(self):
-        call = body("AC_PROFILE_CALL(ac_extensions_reload)")
+        call = body("void ReloadExtension(")
         self.assertNotIn("UnpackedInstaller", SOURCE)
         self.assertIn("extensions::GetExtensionFileTaskRunner()->PostTaskAndReplyWithResult", call)
-        self.assertIn("scoped_refptr<const extensions::Extension> previous(extension)", call)
-        self.assertLess(call.index("&ardia::ParseForReload"), call.index("&ardia::ReloadParsed"))
+        self.assertIn("scoped_refptr<const Extension> previous(extension)", call)
+        self.assertLess(call.index("&ParseForReload"), call.index("&ReloadParsed"))
 
     def test_the_id_check_matches_how_chromium_derives_unpacked_ids(self):
         check = body("std::string ReloadIdProblem(")
@@ -100,9 +100,9 @@ class ExtensionsReloadTests(unittest.TestCase):
         )
 
     def test_an_expected_folder_is_checked_before_the_reload_starts_and_before_registration(self):
-        call = body("AC_PROFILE_CALL(ac_extensions_reload)")
-        self.assertIn('call.String("path")', call)
-        refused = call.index("Error(ardia::kMovedFolder)")
+        call = body("void ReloadExtension(")
+        self.assertIn('call.String("path")', body("AC_PROFILE_CALL(ac_extensions_reload)"))
+        refused = call.index("Error(kMovedFolder)")
         self.assertLess(call.index("requested_path.IsAbsolute()"), refused)
         self.assertLess(refused, call.index("ReloadExtensionWithQuietFailure"))
         self.assertLess(refused, call.index("PostTaskAndReplyWithResult"))

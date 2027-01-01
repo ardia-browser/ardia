@@ -185,6 +185,96 @@ function enclosingNamedOwner(node) {
   return null;
 }
 
+function collectAndTerms(expr) {
+  const inner = unwrap(expr);
+  if (inner && ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
+    return [...collectAndTerms(inner.left), ...collectAndTerms(inner.right)];
+  }
+  return inner ? [inner] : [];
+}
+
+function isParamId(expr, paramName) {
+  const inner = unwrap(expr);
+  return Boolean(inner && ts.isIdentifier(inner) && inner.text === paramName);
+}
+
+function isParamLength(expr, paramName) {
+  const inner = unwrap(expr);
+  return Boolean(
+    inner &&
+      ts.isPropertyAccessExpression(inner) &&
+      inner.name.text === "length" &&
+      isParamId(inner.expression, paramName),
+  );
+}
+
+function isZeroLiteral(expr) {
+  const inner = unwrap(expr);
+  return Boolean(inner && ts.isNumericLiteral(inner) && Number(inner.text) === 0);
+}
+
+function isParamNonEmptyTerm(term, paramName) {
+  const inner = unwrap(term);
+  if (!inner) return false;
+  if (isParamId(inner, paramName) || isParamLength(inner, paramName)) return true;
+  if (ts.isCallExpression(inner)) {
+    const callee = unwrap(inner.expression);
+    if (callee && ts.isIdentifier(callee) && callee.text === "Boolean" && inner.arguments.length === 1) {
+      return isParamId(inner.arguments[0], paramName) || isParamLength(inner.arguments[0], paramName);
+    }
+    return false;
+  }
+  if (ts.isPrefixUnaryExpression(inner) && inner.operator === ts.SyntaxKind.ExclamationToken) {
+    const next = unwrap(inner.operand);
+    if (next && ts.isPrefixUnaryExpression(next) && next.operator === ts.SyntaxKind.ExclamationToken) {
+      return isParamId(next.operand, paramName) || isParamLength(next.operand, paramName);
+    }
+    return false;
+  }
+  if (ts.isBinaryExpression(inner)) {
+    const op = inner.operatorToken.kind;
+    if (op === ts.SyntaxKind.GreaterThanToken) {
+      return isParamLength(inner.left, paramName) && isZeroLiteral(inner.right);
+    }
+    if (op === ts.SyntaxKind.LessThanToken) {
+      return isZeroLiteral(inner.left) && isParamLength(inner.right, paramName);
+    }
+    if (op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken) {
+      return (
+        (isParamLength(inner.left, paramName) && isZeroLiteral(inner.right)) ||
+        (isZeroLiteral(inner.left) && isParamLength(inner.right, paramName)) ||
+        (isParamId(inner.left, paramName) && stringText(inner.right) === "") ||
+        (stringText(inner.left) === "" && isParamId(inner.right, paramName))
+      );
+    }
+  }
+  return false;
+}
+
+function isNonEmptyFilterPredicate(arg) {
+  const inner = unwrap(arg);
+  if (!inner) return false;
+  if (ts.isIdentifier(inner) && inner.text === "Boolean") return true;
+  if (!ts.isArrowFunction(inner) && !ts.isFunctionExpression(inner)) return false;
+  if (inner.parameters.length < 1) return false;
+  const firstParam = inner.parameters[0];
+  if (firstParam.dotDotDotToken || !ts.isIdentifier(firstParam.name)) return false;
+  const paramName = firstParam.name.text;
+  let returned = null;
+  if (!ts.isBlock(inner.body)) {
+    returned = inner.body;
+  } else if (
+    inner.body.statements.length === 1 &&
+    ts.isReturnStatement(inner.body.statements[0]) &&
+    inner.body.statements[0].expression
+  ) {
+    returned = inner.body.statements[0].expression;
+  } else {
+    return false;
+  }
+  return collectAndTerms(returned).some((term) => isParamNonEmptyTerm(term, paramName));
+}
+
 function isArrayChainTrimAndFilter(splitCall) {
   let hasTrim = false;
   let hasFilter = false;
@@ -204,7 +294,7 @@ function isArrayChainTrimAndFilter(splitCall) {
         continue;
       }
       if (method === "filter") {
-        if (call.arguments.length >= 1) hasFilter = true;
+        if (hasTrim && call.arguments.length >= 1 && isNonEmptyFilterPredicate(call.arguments[0])) hasFilter = true;
         current = call;
         continue;
       }
@@ -314,16 +404,21 @@ function checkSplitCsv(source) {
     problems.push("missing exported splitCsv function");
     return problems;
   }
-  const callsSplit = containsNode(fn.body, isCommaSplitCall);
-  const callsTrim = containsNode(fn.body, isTrimCall);
-  const callsFilter = containsNode(fn.body, (node) => {
-    if (!ts.isCallExpression(node)) return false;
-    const callee = unwrap(node.expression);
-    return Boolean(callee && ts.isPropertyAccessExpression(callee) && callee.name.text === "filter");
-  });
-  if (!callsSplit) problems.push("splitCsv must split on ','");
-  if (!callsTrim) problems.push("splitCsv must trim items with trimSpace or .trim()");
-  if (!callsFilter) problems.push("splitCsv must filter empty items");
+  const splitCalls = [];
+  const collectSplits = (node) => {
+    if (isCommaSplitCall(node)) splitCalls.push(node);
+    ts.forEachChild(node, collectSplits);
+  };
+  collectSplits(fn.body);
+  if (splitCalls.length === 0) {
+    problems.push("splitCsv must split on ','");
+    return problems;
+  }
+  for (const splitCall of splitCalls) {
+    const { hasTrim, hasFilter } = isArrayChainTrimAndFilter(splitCall);
+    if (!hasTrim) problems.push("splitCsv must trim items with trimSpace or .trim()");
+    if (!hasFilter) problems.push("splitCsv must filter empty items after trimming");
+  }
   return problems;
 }
 
@@ -441,13 +536,6 @@ function checkTraceCategories(source) {
           (ts.isIdentifier(unwrap(inner.left)) && unwrap(inner.left).text === excludedName && stringText(inner.right) === "*") ||
           (ts.isIdentifier(unwrap(inner.right)) && unwrap(inner.right).text === excludedName && stringText(inner.left) === "*")
         );
-      };
-      const collectAndTerms = (expr) => {
-        const inner = unwrap(expr);
-        if (inner && ts.isBinaryExpression(inner) && inner.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken) {
-          return [...collectAndTerms(inner.left), ...collectAndTerms(inner.right)];
-        }
-        return inner ? [inner] : [];
       };
       const guardsExcluded = containsNode(body, (node) => {
         if (!ts.isIfStatement(node)) return false;
@@ -616,6 +704,9 @@ test("CLI comma-separated option invariant rejects regressions and allows valid 
   const spaceMutations = [
     ["return text.split(\",\").map((item) => trimSpace(item)).filter(Boolean);", "return text.split(\",\").filter(Boolean);"],
     ["return text.split(\",\").map((item) => trimSpace(item)).filter(Boolean);", "return text.split(\",\").map((item) => trimSpace(item));"],
+    ["return text.split(\",\").map((item) => trimSpace(item)).filter(Boolean);", "return text.split(\",\").map((item) => trimSpace(item)).filter(() => true);"],
+    ["return text.split(\",\").map((item) => trimSpace(item)).filter(Boolean);", "return text.split(\",\").filter(Boolean).map((item) => trimSpace(item));"],
+    ["return text.split(\",\").map((item) => trimSpace(item)).filter(Boolean);", "return text.split(\",\").map((item) => trimSpace(item)).filter((item) => item !== \"\" || true);"],
   ];
   for (const [target, replacement] of spaceMutations) {
     assert.ok(space.includes(target), `expected target in ${SPACE_FILE}: ${target}`);
@@ -658,6 +749,9 @@ test("CLI comma-separated option invariant rejects regressions and allows valid 
     "function f(raw: string) { return raw.split(\",\"); }",
     "function f(raw: string) { return raw.split(\",\").map((x) => trimSpace(x)); }",
     "function f(raw: string) { return raw.split(\",\").filter(Boolean); }",
+    "function f(raw: string) { return raw.split(\",\").map((x) => x.trim()).filter(() => true); }",
+    "function f(raw: string) { return raw.split(\",\").filter(Boolean).map((x) => x.trim()); }",
+    "function f(raw: string) { return raw.split(\",\").map((x) => x.trim()).filter((x) => x !== \"\" || true); }",
   ]) {
     assert.ok(checkCommaSplits("sample.ts", bad, new Set()).length > 0, bad);
   }
@@ -666,6 +760,9 @@ test("CLI comma-separated option invariant rejects regressions and allows valid 
     "function f(raw: string) { return splitCsv(raw); }",
     "function f(raw: string) { return raw.split(\",\").map((x) => trimSpace(x)).filter(Boolean); }",
     "function f(raw: string) { return raw.split(\",\").map((x) => x.trim()).filter((x) => x !== \"\"); }",
+    "function f(raw: string) { return raw.split(\",\").map((x) => x.trim()).filter((x) => x.length > 0); }",
+    "function f(raw: string) { return raw.split(\",\").map((x) => x.trim()).filter((x) => Boolean(x)); }",
+    "function f(raw: string) { return raw.split(\",\").map((x) => x.trim()).filter((x) => { return !!x && x !== \"-\"; }); }",
   ]) {
     assert.deepEqual(checkCommaSplits("sample.ts", good, new Set()), [], good);
   }

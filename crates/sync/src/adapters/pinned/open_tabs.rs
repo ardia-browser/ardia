@@ -20,6 +20,9 @@ use super::{home_window, keys_in_use, main_windows, new_group_id, new_tab_id, pi
 use crate::adapters::{CycleContext, PROFILE_OPEN_TABS};
 use crate::profile_scope;
 
+mod closing;
+use closing::{close_gone, newly_cleaned_up};
+
 pub const OPEN_TABS: &str = "otab:";
 pub const OPEN_TAB: &str = "otab:t:";
 pub const OPEN_GROUP: &str = "otab:g:";
@@ -483,6 +486,7 @@ pub struct OpenTabsAdapter {
     profile: ProfileId,
     mode: Mode,
     flag: Option<String>,
+    open_at_extract: Option<HashSet<String>>,
 }
 
 pub fn adapters(cx: &CycleContext, profile: &ProfileId) -> Vec<Box<dyn Adapter>> {
@@ -495,6 +499,7 @@ pub fn adapters(cx: &CycleContext, profile: &ProfileId) -> Vec<Box<dyn Adapter>>
         profile: profile.clone(),
         mode,
         flag: flag(cx, profile),
+        open_at_extract: None,
     })]
 }
 
@@ -827,6 +832,8 @@ impl Adapter for OpenTabsAdapter {
                     return None;
                 }
                 let s = self.cx.view.profile_view(&self.profile)?;
+                let open = local_open_tabs(&s, &self.profile).by_key;
+                self.open_at_extract = Some(open.into_keys().collect());
                 if !holds_open_tabs(&s, &self.profile) {
                     return self.closes_only(cx, s);
                 }
@@ -864,7 +871,8 @@ impl Adapter for OpenTabsAdapter {
                     visible,
                     changed,
                     &closed,
-                    records.now,
+                    records,
+                    self.open_at_extract.take().as_ref(),
                 )
             }
         }
@@ -990,8 +998,10 @@ pub(super) fn apply_open_tabs(
     visible: &IndexMap<String, Value>,
     changed: &IndexSet<String>,
     closed: &HashSet<String>,
-    now: i64,
+    records: &ApplyRecords,
+    open_at_extract: Option<&HashSet<String>>,
 ) -> bool {
+    let now = records.now;
     let seen = with_pages(cx, profile, |pages| pages.seen.clone());
     let settled = cx.host.update_state(|s| {
         let mut seen = seen.clone();
@@ -1017,12 +1027,7 @@ pub(super) fn apply_open_tabs(
     };
     super::told_pages::forget_pages_sync_wrote(cx, profile, OPEN_TAB, wrote);
     with_pages(cx, profile, |pages| pages.seen = seen);
-    if !gone.is_empty() {
-        let _ = cx
-            .host
-            .dispatch(Action::CloseTabsClosedElsewhere { tabs: gone });
-    }
-    true
+    close_gone(cx, gone, changed, records, open_at_extract)
 }
 
 fn arrange(
@@ -1256,24 +1261,6 @@ pub fn closed_open_tabs(
     }
     telemetry::counts::add("sync_open_tabs_clean_ups_kept_local", kept_local);
     out
-}
-
-fn newly_cleaned_up(prev: &BrowserState, next: &BrowserState) -> HashSet<(ProfileId, String)> {
-    if Arc::ptr_eq(&prev.closed, &next.closed) {
-        return HashSet::new();
-    }
-    let before: HashSet<&str> = prev
-        .closed
-        .cleaned_tabs
-        .iter()
-        .map(|c| c.id.as_str())
-        .collect();
-    next.closed
-        .cleaned_tabs
-        .iter()
-        .filter(|c| !before.contains(c.id.as_str()))
-        .filter_map(|c| Some((c.tab.profile_id.clone(), cleaned_key(c)?)))
-        .collect()
 }
 
 #[cfg(test)]

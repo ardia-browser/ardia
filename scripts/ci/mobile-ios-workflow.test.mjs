@@ -83,6 +83,8 @@ test("only main saves the iOS caches, and only the core, package checkouts, and 
   assert.equal(uiSaves[0].if, `${MAIN_PUSH} && steps.ui-build.outputs.cache-hit != 'true'`);
   const restoreKeys = String(uiRestore.with["restore-keys"] ?? "").split("\n").map((line) => line.trim()).filter(Boolean);
   assert.equal(restoreKeys.length, 2, "ui-build defines manifest and Xcode fallback restore keys");
+  assert.equal(restoreKeys[1], "mobile-ios-ui-build-v1-${{ steps.xcode.outputs.build }}-");
+  assert.ok(restoreKeys[0].startsWith(restoreKeys[1]) && restoreKeys[0].endsWith("-") && restoreKeys[0].length > restoreKeys[1].length, "manifest restore key extends the Xcode fallback prefix");
   assert.ok(uiRestore.with.key.startsWith(restoreKeys[0]) && uiRestore.with.key.length > restoreKeys[0].length, "primary key extends the nonempty manifest restore-keys prefix");
   assert.deepEqual([...ios.steps, ...ui.steps].filter(({ uses }) => uses?.startsWith("actions/cache@")), []);
 });

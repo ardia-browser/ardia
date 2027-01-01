@@ -1,0 +1,9 @@
+{
+  "source": "crates/app/src/window_frames/platform.rs",
+  "stubs": {
+    "place": "desktop-only:saved-frame-does-it-in-ardia-ui",
+    "place_utility": "desktop-only:appkit-window-handle",
+    "utility_native": "desktop-only:appkit-window-handle",
+    "watch": "tracked:#13548"
+  }
+}

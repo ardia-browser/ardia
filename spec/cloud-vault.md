@@ -1,6 +1,6 @@
 # Cloud Vault: a zero-knowledge password manager on Plugins v3
 
-Cloud Vault is an opt-in Plugins v3 plugin (`extras/plugins/cloud-vault/`) and its sync service
+Cloud Vault is an opt-in Plugins v3 plugin (`plugins/cloud-vault/`) and its sync service
 (`apps/vault/`, deployed from `infra/vault/` on Hexclave). It stores logins, verification codes, cards,
 addresses, secure notes and passkey records, encrypts them on the device with a key derived from the master
 password, and syncs only ciphertext. This spec records what came before, the threat model, the cryptography,
@@ -40,13 +40,13 @@ A manifest 1 plugin made only of `plugin.json` and a README: `"passwordManager":
 ["login","oneTimeCode"], "verificationCodeSetup": "system", "passkeys": "system"}`. Ardia drew the key in the
 field and opened macOS's Passwords panel, which authenticated and typed the login itself; no secret ever
 crossed the plugin. It was retired when Ardia was approved for Apple Passwords directly. The `passwordManager`
-contribution survives in the manifest 1/2 path (`crates/ardia-app/src/plugins/manifest.rs`,
+contribution survives in the manifest 1/2 path (`crates/app/src/plugins/manifest.rs`,
 `PasswordManagerSpec`, `tests/fixtures/plugins/password-manager/plugin.json`); Cloud Vault does **not** use it,
 because it is legacy wiring with only `fill: "system"`.
 
 ### Ardia's current vault code on `main`
 
-- **Ardia Sync** (`crates/ardia-sync/src/vault/mod.rs`, `crates/ardia-sync/src/keys.rs`, `crates/ardia-app/src/sync_engine/keys/mod.rs`, `packages/core-rs/crates/ardia-sync-core`)
+- **Ardia Sync** (`crates/sync/src/vault/mod.rs`, `crates/sync/src/keys.rs`, `crates/app/src/sync_engine/keys/mod.rs`, `crates/sync-core`)
   derives keys from 32 bytes of recovery-phrase entropy with HKDF-SHA256 and labelled infos (`file-key`,
   `password-key`, …), seals files with AES-256-GCM and associated data `MAGIC/chain/scope/file`, pads to 1 KiB,
   and keeps sealed files in an iCloud folder. The passwords adapter (`adapters/passwords.rs`) syncs Chromium's
@@ -93,7 +93,7 @@ fewer than 600,000 rounds).
   the wrapping key.
 - Every envelope has a fresh random 96-bit IV. The associated data binds user, item id, per-item version, kind
   and schema, so swapping envelopes between items or users, replaying an old version under a new one, or
-  relabelling a login as a note fails authentication (tests: `extras/plugins/cloud-vault/test/crypto.test.ts`).
+  relabelling a login as a note fails authentication (tests: `plugins/cloud-vault/test/crypto.test.ts`).
 - Plaintext is padded to 256-byte blocks (Ardia Sync pads to 1 KiB) to hide small size differences.
 - Lock wipes the vault key buffer and every decrypted item; derived keys are wiped right after use.
 - KDF settings are created at sign-up and stored on the user row, so a new device fetches them
@@ -163,7 +163,7 @@ Every item row on the server is `(user_id, item_id, kind, version, revision, del
   rebased edit and the acknowledged envelope it rests on always move together, and an equal-version conflict
   seen again on retry is rebased instead of skipped. Writes run one at a time.
 - **Storage budget**: Ardia caps each plugin's storage at 4 MiB (`MAX_STORE_BYTES` in
-  `crates/ardia-app/src/plugins/v3/host/storage.rs`), settings included. Cloud Vault keeps the serialized vault
+  `crates/app/src/plugins/v3/host/storage.rs`), settings included. Cloud Vault keeps the serialized vault
   at most 4 MiB minus 64 KiB and refuses (before writing) a change that would grow it past that, asking the user
   to delete items. A delete drops the item's ciphertext from the local copy, so it always shrinks the vault and
   goes through even when the vault is full. A change that leaves the state as it was (such as recording a fill
@@ -226,6 +226,11 @@ Every item row on the server is `(user_id, item_id, kind, version, revision, del
   Better Auth rate limits sign-in to 5 a minute and sign-up to 5 an hour per client address, stored in Postgres.
   The service rewrites `x-forwarded-for` to the one address its proxy vouches for before Better Auth reads it
   (see §7), so a client that writes its own forwarded hops can't dodge the limit or share a bucket with others.
+- One account also takes at most 10 sign-in attempts in 15 minutes, whatever addresses they come from. Each
+  attempt is counted in Postgres, under a keyed hash of the lowercased email, before the password is checked; a
+  successful sign-in clears the count. Past the limit the answer is `429` with `retry-after`, registered or not,
+  except from the account's last 20 addresses that signed in (`/64` for IPv6), so guessing elsewhere doesn't
+  lock the owner out there. Someone who knows an email can still pause its sign-ins from new addresses.
 
 ## 6. Plugin architecture (Plugins v3, manifest 3)
 
@@ -273,10 +278,11 @@ capture checks the idle deadline too, so a vault whose companion stops ticking s
 allowlist at `/api/auth/*`, served by `srvx` on Node 26 from a pinned, multi-stage Alpine image that runs as `node`.
 
 - Postgres schema: `migrations/0001_auth.sql` (Better Auth tables plus `kdf` and `rateLimit`, checked against
-  Better Auth's own schema diff in tests) and `0002_vault.sql` (`vault_keys`, `vault_cursors`, `vault_items`,
+  Better Auth's own schema diff in tests), `0002_vault.sql` (`vault_keys`, `vault_cursors`, `vault_items`,
   `vault_audit_events`, all `ON DELETE CASCADE` from `user`, with check constraints on kinds, ids, versions,
   envelope sizes and non-null ciphertext for every row, tombstones included, a unique `(user_id, revision)`
-  index, and the write-once `kdf` trigger). Migrations run under an
+  index, and the write-once `kdf` trigger) and `0003_sign_in_limits.sql` (`vault_sign_in_attempts` and
+  `vault_known_addresses`, the latter seeded from existing sessions). Migrations run under an
   advisory lock, so several instances can start at once.
 - Every vault query is scoped by `user_id = $1` (asserted in tests). Envelopes must be base64url, version 1 and
   at least 29 bytes; wrapped keys 40–512 characters. Bodies over 2 MB get `413`; 300 requests a minute per user

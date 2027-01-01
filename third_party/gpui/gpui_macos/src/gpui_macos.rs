@@ -59,7 +59,9 @@ pub use window::glass_controls::{GlassButton, GlassControls, GlassSwitch, Switch
 pub use window::layout_writes::{
     Writer as LayoutWriter, observe_layout_exceptions, observe_layout_write_bursts,
 };
-pub use window::native_views::{observe_native_view_hiding, observe_native_view_input};
+pub use window::native_views::{
+    fit_page_layers, observe_native_view_hiding, observe_native_view_input,
+};
 
 #[doc(hidden)]
 #[cfg(feature = "test-support")]
@@ -174,7 +176,7 @@ impl NSStringExt for *mut AnyObject {
 }
 
 #[repr(C)]
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 struct NSRange {
     pub location: NSUInteger,
     pub length: NSUInteger,
@@ -195,7 +197,7 @@ impl NSRange {
     fn to_range(self) -> Option<Range<usize>> {
         if self.is_valid() {
             let start = self.location;
-            let end = start + self.length;
+            let end = start.checked_add(self.length)?;
             Some(start..end)
         } else {
             None

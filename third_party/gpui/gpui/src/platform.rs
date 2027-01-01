@@ -575,6 +575,13 @@ pub trait Platform: 'static {
         &self,
         options: PathPromptOptions,
     ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>>;
+    fn prompt_for_paths_in(
+        &self,
+        _parent: Option<AnyWindowHandle>,
+        options: PathPromptOptions,
+    ) -> oneshot::Receiver<Result<Option<Vec<PathBuf>>>> {
+        self.prompt_for_paths(options)
+    }
     fn prompt_for_new_path(
         &self,
         directory: &Path,
@@ -725,6 +732,14 @@ pub trait Platform: 'static {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
     fn write_to_clipboard(&self, item: ClipboardItem) -> bool;
+    fn write_concealed_to_clipboard(&self, _text: String, copied: Box<dyn FnOnce(bool)>) {
+        copied(false)
+    }
+
+    #[allow(missing_docs)]
+    fn write_to_clipboard_with_result(&self, item: ClipboardItem, done: Box<dyn FnOnce(bool)>) {
+        done(self.write_to_clipboard(item));
+    }
 
     /// Reads the clipboard, resolving once its contents are available.
     ///
@@ -1457,6 +1472,9 @@ pub type PointerTarget = (AnyWindowHandle, Point<Pixels>);
 #[expect(missing_docs)]
 pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn bounds(&self) -> Bounds<Pixels>;
+    fn cross_window_bounds(&self) -> (Bounds<Pixels>, f32) {
+        (self.bounds(), 1.0)
+    }
     fn is_maximized(&self) -> bool;
     fn window_bounds(&self) -> WindowBounds;
     #[allow(missing_docs)]
@@ -1567,7 +1585,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// outside of any window update.
     fn on_display_changed(&self, callback: Box<dyn FnMut()>);
     fn on_should_close(&self, callback: Box<dyn FnMut() -> bool>);
-    fn on_hit_test_window_control(&self, _callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
+    fn on_hit_test_window_control(
+        &self,
+        _callback: Box<dyn FnMut(Point<Pixels>) -> Option<WindowControlArea>>,
+    ) {
     }
     fn on_close(&self, callback: Box<dyn FnOnce()>);
 
@@ -1641,6 +1662,8 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn liquid_glass_available(&self) -> bool {
         false
     }
+    #[doc(hidden)]
+    fn prepare_liquid_glass(&self, _size: Size<Pixels>, _corner_radius: Pixels) {}
     fn composites_liquid_glass(&self) -> bool {
         false
     }
@@ -1702,6 +1725,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     }
     #[allow(missing_docs)]
     fn set_native_view_warp(&self, _id: crate::NativeViewId, _warp: Option<crate::NativeViewWarp>) {
+    }
+    #[allow(missing_docs)]
+    fn supports_layer_motion(&self) -> bool {
+        false
+    }
+    #[allow(missing_docs)]
+    fn moves_layer(&self, _key: u64, _motion: Option<&crate::LayerMotion>) -> bool {
+        false
     }
     #[allow(missing_docs)]
     fn set_foreign_window_shades(&self, _shades: &[crate::ForeignWindowShade]) {}

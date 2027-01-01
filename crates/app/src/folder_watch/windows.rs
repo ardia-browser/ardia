@@ -280,6 +280,9 @@ pub(super) struct Folders {
     last_key: usize,
 }
 
+#[cfg(test)]
+pub(super) const NAMES_WRITES: bool = false;
+
 pub(super) fn live(folders: &Folders) -> bool {
     folders.port.live.load(Ordering::Acquire)
 }

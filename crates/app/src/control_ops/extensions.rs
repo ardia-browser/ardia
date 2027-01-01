@@ -31,6 +31,14 @@ fn name_of(row: &Value) -> String {
         .to_owned()
 }
 
+fn site_access(row: &Value) -> Value {
+    row.get("siteAccess")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .map(|s| Value::String(s.to_owned()))
+        .unwrap_or(Value::Null)
+}
+
 fn row(x: &Value) -> Value {
     let field = |k: &str, fallback: Value| x.get(k).cloned().unwrap_or(fallback);
     json!({
@@ -42,6 +50,7 @@ fn row(x: &Value) -> Value {
         "state": field("state", json!(if flag(x, "enabled") { "ENABLED" } else { "DISABLED" })),
         "pinned": flag(x, "pinned"),
         "permissions": field("permissions", json!([])),
+        "siteAccess": site_access(x),
         "sites": field("sites", json!([])),
         "incognito": flag(x, "incognito"),
         "fileAccess": flag(x, "fileAccess"),
@@ -333,10 +342,7 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             )));
         }
         let (what, options) = if let Some(access) = p.get("siteAccess").and_then(Value::as_str) {
-            if x.get("siteAccess")
-                .and_then(Value::as_str)
-                .is_none_or(str::is_empty)
-            {
+            if site_access(&x).is_null() {
                 return Err(refused(format!(
                     "{name} asks for no site access, so there's nothing to choose."
                 )));
@@ -447,7 +453,7 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             "name": name_of(&after),
             "incognito": flag(&after, "incognito"),
             "userScripts": flag(&after, "userScripts"),
-            "siteAccess": after.get("siteAccess").cloned().unwrap_or(Value::Null),
+            "siteAccess": site_access(&after),
             "sites": sites,
         }))
     });
@@ -590,5 +596,29 @@ mod tests {
             assert_eq!(question.confirm, "Remove");
             assert!(question.destructive);
         }
+    }
+
+    #[test]
+    fn row_exposes_site_access_modes_and_null_fallback() {
+        for mode in ["ON_ALL_SITES", "ON_SPECIFIC_SITES", "ON_CLICK"] {
+            let out = row(&json!({ "id": "ext-a", "siteAccess": mode }));
+            assert_eq!(out["siteAccess"], json!(mode));
+        }
+        assert_eq!(row(&json!({ "id": "ext-b" }))["siteAccess"], Value::Null);
+        assert_eq!(
+            row(&json!({ "id": "ext-c", "siteAccess": Value::Null }))["siteAccess"],
+            Value::Null
+        );
+        assert_eq!(
+            row(&json!({ "id": "ext-d", "siteAccess": "" }))["siteAccess"],
+            Value::Null
+        );
+        assert_eq!(
+            row(&json!({ "id": "ext-e", "siteAccess": 42 }))["siteAccess"],
+            Value::Null
+        );
+        assert_eq!(site_access_state("allSites"), "ON_ALL_SITES");
+        assert_eq!(site_access_state("specificSites"), "ON_SPECIFIC_SITES");
+        assert_eq!(site_access_state("onClick"), "ON_CLICK");
     }
 }

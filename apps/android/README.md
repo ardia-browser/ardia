@@ -77,6 +77,8 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Pair by scanning a Mac code or entering a recovery phrase. Select a sync folder or configure Drive with
   `ARDIA_RUST_GOOGLE_DRIVE_ANDROID_CLIENT_ID` for the development build. Register the exact package and
   signing certificate in the same Google project as the Mac client.
+- When choosing the parent of both sync folders, an unreadable `Ardia Sync` stops the search. A readable, empty
+  `Ardia Sync` still allows `Netnyahoo Sync` if it contains sync data (#19413).
 - A sync folder that belongs to another app, such as Nextcloud, is written under the final name, never renamed or
   replaced, and read back only after that app reports a size (#18486). Nextcloud uploads after the file is closed: a
   rename before that leaves an empty file on the server, and a read downloads the empty copy over the new one. Only the
@@ -115,6 +117,12 @@ The app never writes into the address field while someone types: text the keyboa
 which drops letters on their way. Only a tap or a key that uses the completion writes. A completion is drawn after the text, a keyword that opened its search stays in the
 field, hidden, and screen readers get only what was typed (#13688).
 
+## Uploads
+
+Ardia offers the camera for JPEG photos and MP4 videos, including image and video wildcards. Other uploads
+open the file list without asking for camera access. One extension the phone can't name opens the list to every file, because Android would
+otherwise hide files the site accepts (#16319).
+
 ## Tabs in use
 
 A page counts as using the camera or microphone from the moment it is allowed to until its document ends, even
@@ -135,6 +143,13 @@ Retry opens the address in a background tab. `DownloadRetries` remembers which f
 tab asks for the file it closes again and leaves the Archive, unless it showed a page before. The failed row goes when the
 retried download starts, not at the tap, so a declined retry can be tried again. iPhone does the same (`DownloadRetry.swift`),
 but keeps the last Incognito tab open: closing it ends Incognito, which deletes its downloads.
+
+## Sending a download once
+
+A download tries each of a site's addresses, but the site gets the request only once, since some links work a single time.
+`OneNetworkAttempt` stops a second send and sets `Retry-After: 1` on `408` and `503` replies so OkHttp never repeats them
+at once and loses the reply, while leaving other replies untouched. Once sending starts, `requestFailed` and
+`responseFailed` cancel the OkHttp call so a dropped request does not open a second connection (#20435).
 
 ## Finding a download's file
 

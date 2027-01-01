@@ -1371,6 +1371,7 @@ pub(crate) fn highlight_on_move(
             true
         });
         if changed {
+            motion::end_step_run(window_key.as_ref());
             window.refresh();
         }
     }
@@ -1993,7 +1994,7 @@ pub fn overlay_with_backdrop(
             telemetry::counts::count("tab_switcher_overflow_opens");
         }
     }
-    let panel = if c.p.glass { c.look } else { c.look.ink() };
+    let panel = c.look.panel_look();
     let panel_dark = panel.dark;
     let colors = colors_for(&panel.theme.roles);
     let reduced_motion = crate::sidebar::motion_clock::still();

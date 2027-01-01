@@ -101,7 +101,7 @@ pub(super) fn layout(
     position: f32,
     index: Option<usize>,
     page_height: f32,
-    arc: bool,
+    show_field: bool,
 ) -> AnyElement {
     use crate::chrome_slots::{Portal, native_slot};
     let window = c.window.id.as_str();
@@ -119,7 +119,7 @@ pub(super) fn layout(
             .flex()
             .flex_col()
             .child(fixed("sidebar.header"))
-            .when(arc, |this| this.child(fixed("sidebar.field")))
+            .when(show_field, |this| this.child(fixed("sidebar.field")))
             .child(native_slot(Some("sidebar.pages".into())).styled(region().flex_1().min_h_0()))
             .when(bottom.is_some(), |this| this.child(fixed("sidebar.footer")))
             .into_any_element()
@@ -130,7 +130,7 @@ pub(super) fn layout(
             "sidebar.pages",
             pages(c, gpui_window, position, index, page_height),
         );
-    if arc {
+    if show_field {
         portal = portal.named("sidebar.field", address_field(c));
     }
     if let Some(bottom) = bottom {
@@ -141,18 +141,20 @@ pub(super) fn layout(
 
 fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
     let now = crate::sidebar::motion_clock::now();
-    let arc = c.layout.sidebar_field;
+    let show_field = c.layout.sidebar_field;
     let index = paging_index(c);
     let window_key = c.window.id.as_str().to_owned();
     let (position, pager_moving) = super::library::sync(c, index, now);
-    let field = if arc {
-        ARC_FIELD_ROW + ARC_FIELD_GAP
+    let field = if show_field {
+        SIDEBAR_FIELD_ROW + SIDEBAR_FIELD_GAP
     } else {
         0.0
     };
     let page_height = (c.layout.height - c.layout.header - field - footer_height(c)).max(0.0);
+    let composited = pager_moving
+        && super::pager::layers::play_whole_settle(&window_key, &c.state.profile_order, window);
     let frames = Frames::for_motion(
-        pager_moving || tile_transition::in_motion(&window_key),
+        (pager_moving && !composited) || tile_transition::in_motion(&window_key),
         footer_moving(&window_key, now),
     );
     let swipe: SwipeHandler = std::rc::Rc::new(swipe_handler(c, c.layout.sidebar_width, index));
@@ -187,15 +189,23 @@ fn native_sidebar_body(c: &Chrome, window: &Window) -> AnyElement {
             if shown_in(SlotId::SidebarLayout, c.window.id.as_str())
                 || crate::chrome_slots::inspection::inspecting(SlotId::SidebarLayout)
             {
-                this.child(slots::layout(c, window, position, index, page_height, arc))
+                this.child(slots::layout(
+                    c,
+                    window,
+                    position,
+                    index,
+                    page_height,
+                    show_field,
+                ))
             } else {
                 this.child(header(c))
-                    .when(arc, |this| this.child(address_field(c)))
+                    .when(show_field, |this| this.child(address_field(c)))
                     .child(pages(c, window, position, index, page_height))
                     .children(footer(c, position))
             }
         })
         .child(frames)
+        .children(composited.then(|| super::pager::layers::until_landed(c)))
         .child(folders::folder_panel(
             surface,
             &surface.sections.tiles,

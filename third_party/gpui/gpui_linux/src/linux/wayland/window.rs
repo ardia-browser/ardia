@@ -36,7 +36,8 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 use crate::linux::open_pickers::OpenPickers;
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
 use crate::linux::{
-    Globals, Output, PendingActivation, WaylandClientStatePtr, WindowMoveStart, get_window,
+    Globals, ImeInput, Output, PendingActivation, WaylandClientStatePtr, WindowMoveStart,
+    get_window,
 };
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
@@ -105,12 +106,25 @@ struct InProgressConfigure {
     tiling: Tiling,
 }
 
+fn floating_opening_limit(
+    minimum: Size<Pixels>,
+    recommended: Option<Size<Pixels>>,
+    output: Option<(Size<DevicePixels>, f32)>,
+) -> Option<Size<Pixels>> {
+    let available = recommended.or_else(|| {
+        let (mode, scale) = output?;
+        Some(mode.to_pixels(scale).map(|side| side.floor()))
+    })?;
+    Some(available.max(&minimum))
+}
+
 impl InProgressConfigure {
     fn resolve_size(
         &mut self,
         was_maximized: bool,
         was_fullscreen_or_tiled: bool,
         inset: Pixels,
+        opening_limit: Option<Size<Pixels>>,
         normal: &mut Bounds<Pixels>,
     ) {
         if self.fullscreen || self.maximized {
@@ -119,6 +133,10 @@ impl InProgressConfigure {
         let restore_normal = was_maximized || (self.size.is_none() && was_fullscreen_or_tiled);
         self.size = if restore_normal && !self.tiling.is_tiled() {
             Some(normal.size)
+        } else if self.size.is_none() && !self.tiling.is_tiled() {
+            opening_limit
+                .map(|limit| normal.size.min(&limit))
+                .filter(|size| *size != normal.size)
         } else {
             compute_outer_size(inset, self.size, self.tiling)
         };
@@ -143,6 +161,7 @@ pub struct WaylandWindowState {
     kde_blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
     background_effects: Option<ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1>,
     viewport: Option<wp_viewport::WpViewport>,
+    fractional_scale: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
     outputs: HashMap<ObjectId, Output>,
     display: Option<(ObjectId, Output)>,
     pub(crate) globals: Globals,
@@ -161,6 +180,8 @@ pub struct WaylandWindowState {
     visibility: WindowVisibility,
     tiling: Tiling,
     window_bounds: Bounds<Pixels>,
+    window_min_size: Size<Pixels>,
+    configure_bounds: Option<Size<Pixels>>,
     pub(crate) client: WaylandClientStatePtr,
     handle: AnyWindowHandle,
     active: bool,
@@ -375,6 +396,63 @@ pub struct WaylandPopupSurfaceState {
     // Kept so the popup can be re-anchored via `xdg_popup.reposition` when resized.
     options: PopupOptions,
     next_reposition_token: Cell<u32>,
+}
+
+fn changed_size_and_scale(
+    current: (Size<Pixels>, f32),
+    size: Option<Size<Pixels>>,
+    scale: Option<f32>,
+) -> Option<(Size<Pixels>, f32)> {
+    let size = size
+        .unwrap_or(current.0)
+        .map(|dimension| px(f32::from(dimension).max(1.0)));
+    let next = (size, scale.unwrap_or(current.1));
+    (next != current).then_some(next)
+}
+
+#[cfg(test)]
+mod size_and_scale_tests {
+    use super::{changed_size_and_scale, px, size};
+
+    #[test]
+    fn a_window_is_never_smaller_than_one_pixel() {
+        let current = (size(px(800.), px(600.)), 1.);
+        for (asked, applied) in [
+            ((0., 0.), (1., 1.)),
+            ((-4., 32.), (1., 32.)),
+            ((32., 0.5), (32., 1.)),
+            ((480., 320.), (480., 320.)),
+        ] {
+            let asked = size(px(asked.0), px(asked.1));
+            let applied = size(px(applied.0), px(applied.1));
+            assert_eq!(
+                changed_size_and_scale(current, Some(asked), None),
+                Some((applied, 1.))
+            );
+        }
+    }
+
+    #[test]
+    fn a_window_created_empty_and_then_only_rescaled_gets_one_pixel() {
+        let bar = (size(px(0.), px(32.)), 1.);
+        assert_eq!(
+            changed_size_and_scale(bar, None, Some(1.5)),
+            Some((size(px(1.), px(32.)), 1.5))
+        );
+    }
+
+    #[test]
+    fn a_window_that_keeps_its_size_and_scale_is_not_resized() {
+        let current = (size(px(800.), px(600.)), 2.);
+        assert_eq!(changed_size_and_scale(current, None, None), None);
+        assert_eq!(
+            changed_size_and_scale(current, Some(current.0), Some(2.)),
+            None
+        );
+        let smallest = (size(px(1.), px(1.)), 1.);
+        let nothing = size(px(0.), px(0.));
+        assert_eq!(changed_size_and_scale(smallest, Some(nothing), None), None);
+    }
 }
 
 fn build_popup_positioner(
@@ -617,6 +695,7 @@ impl WaylandWindowState {
         mut surface_state: WaylandSurfaceState,
         appearance: WindowAppearance,
         viewport: Option<wp_viewport::WpViewport>,
+        fractional_scale: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
         client: WaylandClientStatePtr,
         globals: Globals,
         gpu_context: gpui_wgpu::GpuContext,
@@ -655,10 +734,7 @@ impl WaylandWindowState {
                     decoration.destroy();
                 }
                 surface_state.destroy();
-                if let Some(viewport) = &viewport {
-                    viewport.destroy();
-                }
-                surface.destroy();
+                destroy_surface(&surface, viewport.as_ref(), fractional_scale.as_ref());
                 return Err(error);
             }
         };
@@ -688,6 +764,7 @@ impl WaylandWindowState {
             kde_blur: None,
             background_effects: None,
             viewport,
+            fractional_scale,
             globals,
             outputs: HashMap::default(),
             display: None,
@@ -702,6 +779,8 @@ impl WaylandWindowState {
             visibility: WindowVisibility::Visible,
             tiling: Tiling::default(),
             window_bounds: options.bounds,
+            window_min_size: options.window_min_size.unwrap_or_default(),
+            configure_bounds: None,
             in_progress_configure: None,
             resize_throttle: false,
             interactive_resize: false,
@@ -724,6 +803,10 @@ impl WaylandWindowState {
             window_frame: WindowFrame::Committed,
             accesskit_adapter: None,
         })
+    }
+
+    fn page_takes_pointer(&self, position: Point<Pixels>) -> bool {
+        !self.page_input.taken && input_goes_to_page(self.native_view_input.as_deref(), position)
     }
 
     fn apply_page_input(&mut self, pointer_locked: bool) {
@@ -754,6 +837,22 @@ impl WaylandWindowState {
         if let Some(renderer) = &mut self.renderer {
             renderer.set_subpixel_layout(is_bgr);
         }
+    }
+
+    fn opening_output(&self) -> Option<(Size<DevicePixels>, f32)> {
+        if let Some(parent) = &self.parent {
+            let parent = parent.state.borrow();
+            if let Some((_, output)) = &parent.display {
+                return Some((output.bounds.size, parent.scale));
+            }
+        }
+        let (_, output) = self.client.sole_output()?;
+        let scale = if self.scale == 1.0 {
+            output.scale as f32
+        } else {
+            self.scale
+        };
+        Some((output.bounds.size, scale))
     }
 
     pub fn primary_output_scale(&mut self) -> i32 {
@@ -815,6 +914,56 @@ mod placement_tests {
     use super::*;
 
     #[test]
+    fn an_unsized_floating_window_fits_on_open_and_restores_that_size() {
+        let minimum = size(px(720.), px(480.));
+        for (requested, output, scale, expected) in [
+            ((900., 660.), (960, 540), 1., (900., 540.)),
+            ((900., 660.), (1920, 1080), 2., (900., 540.)),
+            ((900., 660.), (1368, 768), 1.5, (900., 512.)),
+            ((900., 660.), (1920, 1080), 1.5, (900., 660.)),
+            ((1200., 800.), (1920, 1080), 2., (960., 540.)),
+            ((800., 500.), (1920, 1080), 2., (800., 500.)),
+            ((900., 660.), (640, 450), 1., (720., 480.)),
+        ] {
+            let original = size(px(requested.0), px(requested.1));
+            let expected = size(px(expected.0), px(expected.1));
+            let mode = size(DevicePixels(output.0), DevicePixels(output.1));
+            let limit = floating_opening_limit(minimum, None, Some((mode, scale)));
+            let mut normal = Bounds::new(Point::default(), original);
+            let mut configure = InProgressConfigure {
+                size: None,
+                fullscreen: false,
+                maximized: false,
+                resizing: false,
+                visibility: WindowVisibility::Visible,
+                tiling: Tiling::default(),
+            };
+            configure.resolve_size(false, false, px(0.), limit, &mut normal);
+            assert_eq!(
+                configure.size.unwrap_or(original),
+                expected,
+                "{output:?} at {scale}"
+            );
+            assert_eq!(normal.size, expected);
+            configure.size = None;
+            configure.resolve_size(false, true, px(0.), None, &mut normal);
+            assert_eq!(configure.size, Some(expected));
+        }
+    }
+
+    #[test]
+    fn compositor_bounds_are_logical_and_include_reserved_space() {
+        let minimum = size(px(720.), px(480.));
+        let work_area = size(px(960.), px(504.));
+        let mode = size(DevicePixels(1920), DevicePixels(1080));
+        assert_eq!(
+            floating_opening_limit(minimum, Some(work_area), Some((mode, 2.))),
+            Some(work_area)
+        );
+        assert_eq!(floating_opening_limit(minimum, None, None), None);
+    }
+
+    #[test]
     fn leaving_fullscreen_or_tiling_without_a_size_restores_the_normal_frame() {
         let original = gpui::size(px(960.), px(630.));
         for constrained in [false, true] {
@@ -827,7 +976,7 @@ mod placement_tests {
                 visibility: WindowVisibility::Visible,
                 tiling: Tiling::default(),
             };
-            configure.resolve_size(false, constrained, px(8.), &mut normal);
+            configure.resolve_size(false, constrained, px(8.), None, &mut normal);
             assert_eq!(configure.size, constrained.then_some(original));
             assert_eq!(normal.size, original);
         }
@@ -855,7 +1004,13 @@ mod placement_tests {
                         visibility: WindowVisibility::Visible,
                         tiling,
                     };
-                    configure.resolve_size(unmaximized, false, px(inset), &mut normal);
+                    configure.resolve_size(
+                        unmaximized,
+                        false,
+                        px(inset),
+                        Some(size(px(800.), px(500.))),
+                        &mut normal,
+                    );
                     let horizontal = 2 - (edges & 12).count_ones();
                     let vertical = 2 - (edges & 3).count_ones();
                     let outer = gpui::size(
@@ -919,6 +1074,23 @@ enum FrameLoop {
     Scheduled,
     RetryScheduled,
     Parked,
+}
+
+impl FrameLoop {
+    fn finish_resize_before_configure(
+        self,
+        interactive_resize: bool,
+        redraw_requested: bool,
+        next_resizing: Option<bool>,
+    ) -> bool {
+        interactive_resize
+            && redraw_requested
+            && next_resizing == Some(false)
+            && matches!(
+                self,
+                Self::Scheduled | Self::AwaitingCallback | Self::RetryScheduled
+            )
+    }
 }
 
 #[derive(Default)]
@@ -1133,9 +1305,37 @@ impl<T: PartialEq> FrameCallbacks<T> {
 #[cfg(test)]
 mod frame_callback_tests {
     use super::{
-        FRAME_CALLBACK_TIMEOUT as TIMEOUT, FrameCallbacks, Instant, PresentationState,
+        FRAME_CALLBACK_TIMEOUT as TIMEOUT, FrameCallbacks, FrameLoop, Instant, PresentationState,
         WindowVisibility, frame_timeout, wgpu::PresentMode,
     };
+
+    #[test]
+    fn resize_end_preserves_the_last_unpresented_configure() {
+        for (phase, queued) in [
+            (FrameLoop::Unconfigured, false),
+            (FrameLoop::Ticking, false),
+            (FrameLoop::RescheduleRequested, false),
+            (FrameLoop::PresentationFailed, false),
+            (FrameLoop::AwaitingCallback, true),
+            (FrameLoop::Holding, false),
+            (FrameLoop::Scheduled, true),
+            (FrameLoop::RetryScheduled, true),
+            (FrameLoop::Parked, false),
+        ] {
+            for resizing in [false, true] {
+                for dirty in [false, true] {
+                    for next in [None, Some(true), Some(false)] {
+                        let finish = phase.finish_resize_before_configure(resizing, dirty, next);
+                        if queued && resizing && dirty && next == Some(false) {
+                            assert!(finish, "the resize serial was superseded in {phase:?}");
+                        } else {
+                            assert!(!finish, "unexpected extra draw in {phase:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fn pending() -> FrameCallbacks<u32> {
         FrameCallbacks {
@@ -1265,11 +1465,19 @@ mod frame_callback_tests {
 }
 
 pub(crate) struct WaylandWindow(pub WaylandWindowStatePtr);
-pub enum ImeInput {
-    InsertText(String),
-    SetMarkedText(String),
-    UnmarkText,
-    DeleteText,
+
+pub(super) fn destroy_surface(
+    surface: &wl_surface::WlSurface,
+    viewport: Option<&wp_viewport::WpViewport>,
+    fractional_scale: Option<&wp_fractional_scale_v1::WpFractionalScaleV1>,
+) {
+    if let Some(viewport) = viewport {
+        viewport.destroy();
+    }
+    if let Some(fractional_scale) = fractional_scale {
+        fractional_scale.destroy();
+    }
+    surface.destroy();
 }
 
 impl Drop for WaylandWindow {
@@ -1316,14 +1524,11 @@ impl Drop for WaylandWindow {
         // decorations are gone. layer_surface has no dependencies.
         state.surface_state.destroy();
 
-        // Viewport must be destroyed before the wl_surface.
-        // See https://wayland.app/protocols/viewporter#wp_viewport
-        if let Some(viewport) = &state.viewport {
-            viewport.destroy();
-        }
-
-        // The wl_surface itself should always be destroyed last.
-        state.surface.destroy();
+        destroy_surface(
+            &state.surface,
+            state.viewport.as_ref(),
+            state.fractional_scale.as_ref(),
+        );
 
         client.drop_window(&surface_id);
         let state_ptr = self.0.clone();
@@ -1370,9 +1575,10 @@ impl WaylandWindow {
         )
         .inspect_err(|_| surface.destroy())?;
 
-        if let Some(fractional_scale_manager) = globals.fractional_scale_manager.as_ref() {
-            fractional_scale_manager.get_fractional_scale(&surface, &globals.qh, surface.id());
-        }
+        let fractional_scale = globals
+            .fractional_scale_manager
+            .as_ref()
+            .map(|manager| manager.get_fractional_scale(&surface, &globals.qh, surface.id()));
 
         let viewport = globals
             .viewporter
@@ -1429,6 +1635,7 @@ impl WaylandWindow {
                 surface_state,
                 appearance,
                 viewport,
+                fractional_scale,
                 client,
                 globals,
                 gpu_context,
@@ -1444,6 +1651,16 @@ impl WaylandWindow {
             native_views,
             pickers: OpenPickers::default(),
         });
+        this.0.native_views.set_page_hit_test(Box::new({
+            let state = Rc::downgrade(&this.0.state);
+            move |position| {
+                state.upgrade().is_some_and(|state| {
+                    state
+                        .try_borrow()
+                        .is_ok_and(|state| state.page_takes_pointer(position))
+                })
+            }
+        }));
         this.0.native_views.set_page_committed(Box::new({
             let frame_loop = Rc::downgrade(&this.0.frame_loop);
             let frame_ping = this.0.frame_ping.clone();
@@ -1482,6 +1699,15 @@ impl WaylandWindow {
 }
 
 impl WaylandWindowStatePtr {
+    pub(crate) fn trim_memory(&self) {
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            let visibility = state.visibility;
+            if let Some(renderer) = state.renderer.as_mut() {
+                renderer.trim_memory(visibility);
+            }
+        }
+    }
+
     pub(crate) fn begin_window_move(&self, press: Option<u32>) {
         let state = self.state.borrow();
         let serial =
@@ -1975,6 +2201,20 @@ impl WaylandWindowStatePtr {
 
     pub fn handle_xdg_surface_event(&self, event: xdg_surface::Event) {
         if let xdg_surface::Event::Configure { serial } = event {
+            let finish_resize = {
+                let state = self.state.borrow();
+                self.frame_loop.get().finish_resize_before_configure(
+                    state.interactive_resize,
+                    state.redraw_requested,
+                    state
+                        .in_progress_configure
+                        .as_ref()
+                        .map(|next| next.resizing),
+                )
+            };
+            if finish_resize {
+                self.frame(None, FrameRequestSource::LocalSchedule);
+            }
             {
                 let mut state = self.state.borrow_mut();
                 if let Some(window_controls) = state.in_progress_window_controls.take() {
@@ -2011,10 +2251,23 @@ impl WaylandWindowStatePtr {
                         if configure.resizing {
                             state.resize_throttle = true;
                         }
+                        let opening_limit = if !self.is_configured()
+                            && state.role.parented
+                            && configure.size.is_none()
+                        {
+                            floating_opening_limit(
+                                state.window_min_size,
+                                state.configure_bounds,
+                                state.opening_output(),
+                            )
+                        } else {
+                            None
+                        };
                         configure.resolve_size(
                             was_maximized,
                             was_fullscreen_or_tiled,
                             state.inset(),
+                            opening_limit,
                             &mut state.window_bounds,
                         );
                     }
@@ -2175,6 +2428,11 @@ impl WaylandWindowStatePtr {
                     tiling,
                 });
 
+                false
+            }
+            xdg_toplevel::Event::ConfigureBounds { width, height } => {
+                self.state.borrow_mut().configure_bounds =
+                    (width > 0 && height > 0).then(|| size(px(width as f32), px(height as f32)));
                 false
             }
             xdg_toplevel::Event::Close => {
@@ -2366,29 +2624,14 @@ impl WaylandWindowStatePtr {
         }
     }
 
-    pub fn handle_ime(&self, ime: ImeInput) {
+    pub(crate) fn handle_ime(&self, input: ImeInput) {
         if self.is_blocked() {
             return;
         }
         let mut state = self.state.borrow_mut();
         if let Some(mut input_handler) = state.input_handler.take() {
             drop(state);
-            match ime {
-                ImeInput::InsertText(text) => {
-                    input_handler.replace_text_in_range(None, &text);
-                }
-                ImeInput::SetMarkedText(text) => {
-                    input_handler.replace_and_mark_text_in_range(None, &text, None);
-                }
-                ImeInput::UnmarkText => {
-                    input_handler.unmark_text();
-                }
-                ImeInput::DeleteText => {
-                    if let Some(marked) = input_handler.marked_text_range() {
-                        input_handler.replace_text_in_range(Some(marked), "");
-                    }
-                }
-            }
+            input.dispatch(&mut input_handler);
             self.state.borrow_mut().input_handler = Some(input_handler);
         }
     }
@@ -2407,18 +2650,13 @@ impl WaylandWindowStatePtr {
     pub fn set_size_and_scale(&self, size: Option<Size<Pixels>>, scale: Option<f32>) {
         let (size, scale) = {
             let mut state = self.state.borrow_mut();
-            if size.is_none_or(|size| size == state.bounds.size)
-                && scale.is_none_or(|scale| scale == state.scale)
-            {
+            let current = (state.bounds.size, state.scale);
+            let Some((size, scale)) = changed_size_and_scale(current, size, scale) else {
                 return;
-            }
+            };
             self.native_views.stage_parent_geometry();
-            if let Some(size) = size {
-                state.bounds.size = size;
-            }
-            if let Some(scale) = scale {
-                state.scale = scale;
-            }
+            state.bounds.size = size;
+            state.scale = scale;
             let device_bounds = state.bounds.to_device_pixels(state.scale);
             if let Some(renderer) = &mut state.renderer {
                 renderer.update_drawable_size(device_bounds.size);
@@ -3469,7 +3707,7 @@ impl PlatformWindow for WaylandWindow {
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
         let mut state = self.borrow_mut();
         if let Some(adapter) = state.accesskit_adapter.as_mut() {
-            adapter.update_if_active(|| tree_update);
+            adapter.update_if_active(|| crate::fast::a11y::for_at_spi(tree_update));
         }
     }
 
@@ -3484,7 +3722,7 @@ struct TrivialActivationHandler {
 
 impl accesskit::ActivationHandler for TrivialActivationHandler {
     fn request_initial_tree(&mut self) -> Option<accesskit::TreeUpdate> {
-        (self.callback)()
+        (self.callback)().map(crate::fast::a11y::for_at_spi)
     }
 }
 
@@ -3575,8 +3813,22 @@ fn double_click_zooms(is_resizable: bool, is_fullscreen: bool) -> bool {
 
 #[cfg(test)]
 mod input_region_tests {
-    use super::{covering_rect, rounded_rect};
-    use gpui::{Bounds, point, px, size};
+    use super::{covering_rect, input_goes_to_page, rounded_rect};
+    use gpui::{Bounds, NativeViewInputStep::*, point, px, size};
+
+    #[test]
+    fn stationary_pointer_respects_the_same_holes_and_occlusion_as_motion() {
+        let area = Bounds::new(point(px(4.25), px(3.75)), size(px(10.), px(10.)));
+        let at = point(px(7.), px(8.));
+        let mut steps = vec![ToView(area), ToWindow(area)];
+        assert!(!input_goes_to_page(Some(&steps), at));
+        steps.extend([ToView(area), ScrollThrough(area)]);
+        assert!(input_goes_to_page(Some(&steps), at));
+        assert!(!input_goes_to_page(Some(&steps), point(px(4.), px(3.75))));
+        steps.push(ToWindow(area));
+        assert!(!input_goes_to_page(Some(&steps), at));
+        assert!(!input_goes_to_page(None, at));
+    }
 
     #[test]
     fn a_page_gives_up_only_whole_pixels_and_an_overlay_takes_every_pixel_it_touches() {
@@ -3931,6 +4183,32 @@ pub(crate) fn catches_page_click(
     })
 }
 
+fn input_rect(step: &NativeViewInputStep) -> Option<(bool, [i32; 4])> {
+    match *step {
+        NativeViewInputStep::ToView(bounds) => Some((true, rounded_rect(bounds))),
+        NativeViewInputStep::ToWindow(bounds) => Some((false, covering_rect(bounds))),
+        NativeViewInputStep::ScrollThrough(_) => None,
+    }
+}
+
+pub(super) fn input_goes_to_page(
+    steps: Option<&[NativeViewInputStep]>,
+    position: Point<Pixels>,
+) -> bool {
+    let pixel = position.map(|v| f32::from(v).floor() as i32);
+    steps
+        .unwrap_or_default()
+        .iter()
+        .rev()
+        .filter_map(input_rect)
+        .find_map(|(page, [x, y, w, h])| {
+            Bounds::new(gpui::point(x, y), size(w, h))
+                .contains(&pixel)
+                .then_some(page)
+        })
+        .unwrap_or(false)
+}
+
 pub(crate) fn apply_input_region(
     surface: &wl_surface::WlSurface,
     compositor: &wl_compositor::WlCompositor,
@@ -3943,17 +4221,11 @@ pub(crate) fn apply_input_region(
     };
     let region = compositor.create_region(qh, ());
     region.add(0, 0, WHOLE_SURFACE, WHOLE_SURFACE);
-    for step in steps {
-        match *step {
-            NativeViewInputStep::ToView(bounds) => {
-                let [x, y, width, height] = rounded_rect(bounds);
-                region.subtract(x, y, width, height);
-            }
-            NativeViewInputStep::ToWindow(bounds) => {
-                let [x, y, width, height] = covering_rect(bounds);
-                region.add(x, y, width, height);
-            }
-            NativeViewInputStep::ScrollThrough(_) => {}
+    for (page, [x, y, width, height]) in steps.iter().filter_map(input_rect) {
+        if page {
+            region.subtract(x, y, width, height);
+        } else {
+            region.add(x, y, width, height);
         }
     }
     surface.set_input_region(Some(&region));

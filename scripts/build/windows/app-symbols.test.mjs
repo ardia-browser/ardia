@@ -1,7 +1,7 @@
-import { workflows } from "../../ci/workflows.mjs";
+import { readYaml, workflows } from "../../ci/workflows.mjs";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -320,6 +320,26 @@ test("every Windows app build links /DEBUG and keeps a matching PDB", () => {
   assert.match(packageStep.run, /foreach \(\$cpu in "x64","arm64"\) \{[\s\S]*release-files\.ps1 .* -AppDll "\$cpu\/ardia_app_host\.dll" -AppPdb "\$cpu\/ardia_app_host\.pdb" -VerifierExe "\$cpu\/ardia-update-verify\.exe" -VerifierPdb "\$cpu\/ardia_update_verify\.pdb"/);
 });
 
+test("Windows cache pruning keeps every PDB checked before packaging", (t) => {
+  const dir = scratch(t);
+  const prune = readYaml("../actions/rust-cache-save/action.yml").runs.steps.find((step) => step.name === "Prune transient Cargo artifacts");
+  const required = new Set(WINDOWS_WORKFLOW.match(/[\w.-]+\.pdb\b/g));
+  assert.ok(required.size >= 2);
+  const transient = ["deps/ardia_update_verify-abcdef.pdb", "other.pdb", "other.ilk", "other.exp"];
+  const releases = ["x86_64", "aarch64"].map((arch) => join(dir, "target", arch + "-pc-windows-msvc", "release"));
+  for (const release of releases) {
+    mkdirSync(join(release, "deps"), { recursive: true });
+    for (const name of [...required, ...transient]) writeFileSync(join(release, name), name);
+  }
+  execFileSync("bash", ["--norc", "-c", "python() { :; }\n" + prune.run], {
+    cwd: dir, env: { PATH: process.env.PATH, RUNNER_OS: "Windows", TIMES_FILE: "target/source-times.json" },
+  });
+  for (const release of releases) {
+    for (const name of required) assert.ok(existsSync(join(release, name)), `pruned ${name}`);
+    for (const name of transient) assert.ok(!existsSync(join(release, name)), `retained ${name}`);
+  }
+});
+
 test("the update verifier links /DEBUG and every build checks its PDB before shipping it", () => {
   const UPDATE_VERIFY = readFileSync(fileURLToPath(new URL("./update-verify.ps1", import.meta.url)), "utf8");
   assert.match(UPDATE_VERIFY, /\$env:CARGO_PROFILE_RELEASE_STRIP = "none"\n\s+try \{\n\s+& cargo build --locked --release --quiet -p update-verify/);
@@ -355,6 +375,6 @@ test("Windows releases name, check and publish the symbols archive", () => {
   assert.match(RELEASE_FILES, /"Ardia-\$\(\$stamped\.version\)-windows-\$Cpu-symbols\.zip"/);
   assert.match(RELEASE_FILES, /\[Parameter\(Mandatory = \$true\)\]\[string\]\$VerifierPdb/);
   assert.match(RELEASE_FILES, /app-symbols\.mjs"\) pack \$AppDll \$AppPdb \$VerifierExe \$VerifierPdb \$symbols\nif \(\$LASTEXITCODE -ne 0\)/);
-  assert.match(RELEASE_WORKFLOW, /name: windows\n\s+path: dist\/.*\/windows[\s\S]*for cpu in x64 arm64; do\n\s+file="Ardia-\$VERSION-windows-\$cpu-symbols\.zip"\n\s+test -s "\$file"\n\s+sha256sum -c "\$file\.sha256"[\s\S]*git tag/);
+  assert.match(RELEASE_WORKFLOW, /start windows "dist\/\$VERSION\/windows"[\s\S]*for cpu in x64 arm64; do\n\s+file="Ardia-\$VERSION-windows-\$cpu-symbols\.zip"\n\s+test -s "\$file"\n\s+sha256sum -c "\$file\.sha256"[\s\S]*git tag/);
   assert.match(PUBLISH, /windows_symbols="Ardia-\$version-windows-\$cpu-symbols\.zip"\n\s+if \[ -f "\$windows\/\$windows_symbols" \] && \[ -f "\$windows\/\$windows_symbols\.sha256" \]; then\n\s+windows_assets\+=\("\$windows_symbols"\)/);
 });

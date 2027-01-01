@@ -11,13 +11,16 @@ pub(crate) mod child_cpu;
 pub(crate) mod chromium_secrets;
 #[path = "../cli/platform.rs"]
 pub(crate) mod cli;
+#[cfg(test)]
+#[path = "../shell/concealed_copy_tests.rs"]
+mod concealed_copy_tests;
 #[path = "../system_contrast/linux.rs"]
 pub(crate) mod contrast_portal;
 #[path = "../control_peer/linux.rs"]
 pub(crate) mod control_peer;
 #[path = "../system_contrast/desktop.rs"]
 pub(crate) mod desktop_contrast;
-#[path = "../control_doorbell/unix/linux.rs"]
+#[path = "../control_doorbell/admission/linux.rs"]
 pub(crate) mod doorbell_admission;
 #[cfg(test)]
 #[path = "../control_doorbell/tests/linux.rs"]

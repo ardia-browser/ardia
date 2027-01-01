@@ -12,6 +12,8 @@ use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::{HostCall, MockUiHost};
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
 
+mod delayed_selection;
+
 struct Little {
     host: Arc<MockUiHost>,
     id: WindowId,
@@ -93,7 +95,10 @@ impl Little {
 fn count_quit(calls: &[HostCall]) -> usize {
     calls
         .iter()
-        .filter(|c| matches!(c, HostCall::AppCommand { command, .. } if command == "std:quit:"))
+        .filter(|c| {
+            matches!(c, HostCall::AppCommand { command, .. }
+                if command == "std:quit:" || command == "quit:shortcut")
+        })
         .count()
 }
 

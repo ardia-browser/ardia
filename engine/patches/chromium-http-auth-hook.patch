@@ -1,0 +1,37 @@
+--- a/chrome/browser/ui/login/login_handler.cc
++++ b/chrome/browser/ui/login/login_handler.cc
+@@ -3,6 +3,7 @@
+ // found in the LICENSE file.
+ 
+ #include "chrome/browser/ui/login/login_handler.h"
++#include "ardia/core/ac_hooks.h"  // nogncheck
+ 
+ #include <string>
+ #include <string_view>
+@@ -73,7 +74,15 @@
+   CHECK(model, base::NotFatalUntil::M162);
+ }
+ 
++bool (*g_ardia_http_auth)(LoginHandler* handler,
++                         const std::u16string& authority,
++                         const std::u16string& explanation) = nullptr;
++void (*g_ardia_http_auth_gone)(LoginHandler* handler) = nullptr;
++
+ LoginHandler::~LoginHandler() {
++  if (g_ardia_http_auth_gone) {
++    g_ardia_http_auth_gone(this);
++  }
+   PrepareForDestruction();
+ 
+   password_manager::HttpAuthManager* http_auth_manager =
+@@ -467,7 +476,9 @@
+     password_form_ = *login_model_data->form;
+   }
+   base::WeakPtr<LoginHandler> weak_this = weak_factory_.GetWeakPtr();
+-  bool success = BuildViewImpl(authority, explanation, login_model_data);
++  bool success =
++      (g_ardia_http_auth && g_ardia_http_auth(this, authority, explanation)) ||
++      BuildViewImpl(authority, explanation, login_model_data);
+   if (!weak_this) {
+     return;
+   }

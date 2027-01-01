@@ -226,24 +226,17 @@ jobs:
           ref: ${{ inputs.ref }}
           persist-credentials: false
           fetch-depth: 2
-      - id: bins
-        if: inputs.mode == 'ci'
-        background: true
+      - uses: ./.github/actions/linux-setup
+      - if: inputs.mode == 'ci'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: unsigned-linux-${{ matrix.cpu }}
           path: bins
       - id: ubo
         if: inputs.mode == 'ci' && matrix.cpu == 'x64'
-        background: true
         uses: ./.github/actions/ubo
         with:
           out_dir: ${{ runner.temp }}/ubo
-      - uses: ./.github/actions/linux-setup
-      - if: inputs.mode == 'ci'
-        wait: bins
-      - if: inputs.mode == 'ci' && matrix.cpu == 'x64'
-        wait: ubo
       - name: Linux scripts
         if: inputs.mode == 'ci' && matrix.cpu != 'x64'
         run: |-

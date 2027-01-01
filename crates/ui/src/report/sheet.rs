@@ -213,6 +213,7 @@ impl ReportSheetView {
             return;
         }
         self.synced = true;
+        self.scroll = gpui::ScrollHandle::new();
         let draft = view.draft.clone();
         self.title
             .update(cx, |i, cx| i.set_text(draft.title.clone(), false, cx));

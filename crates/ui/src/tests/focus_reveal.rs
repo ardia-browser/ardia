@@ -5,6 +5,7 @@ use crate::report::state::ReportView;
 use crate::settings::TITLEBAR;
 use crate::settings::panes::PANE_BOTTOM;
 use crate::settings::rows::Pane;
+use crate::sidebar::motion_clock;
 
 const SHORT: f32 = 420.0;
 
@@ -78,15 +79,19 @@ fn tab_keeps_every_settings_control_between_the_title_bar_and_the_bottom_fade(
     assert!(scrolled > 0, "no page was long enough to scroll");
 }
 
+fn open_report(browser: &Browser) {
+    browser.host.set_report(Some(ReportView {
+        window: Some(browser.window.clone()),
+        ..ReportView::default()
+    }));
+}
+
 #[gpui::test]
 fn tab_keeps_every_control_of_a_tall_sheet_on_screen(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let window: AnyWindowHandle = browser.handle.into();
     resize(cx, window, 900.0, SHORT);
-    browser.host.set_report(Some(ReportView {
-        window: Some(browser.window.clone()),
-        ..ReportView::default()
-    }));
+    open_report(&browser);
     browser.redraw(cx);
     assert!(shown(cx, window, "report-sheet").is_some());
     for key in ["tab", "shift-tab"] {
@@ -96,4 +101,39 @@ fn tab_keeps_every_control_of_a_tall_sheet_on_screen(cx: &mut TestAppContext) {
             "{key} left the keyboard on a control outside the sheet"
         );
     }
+}
+
+#[gpui::test]
+fn a_reopened_sheet_starts_at_its_top_with_the_focused_field_in_view(cx: &mut TestAppContext) {
+    motion_clock::step_by_hand();
+    let browser = Browser::open(cx);
+    let window: AnyWindowHandle = browser.handle.into();
+    resize(cx, window, 900.0, SHORT);
+    open_report(&browser);
+    browser.redraw(cx);
+    let first = shown(cx, window, "focus-ring").expect("the title has the keyboard");
+    let title = browser
+        .update(cx, |_, window, cx| window.focused(cx))
+        .expect("a focused title");
+    cx.simulate_keystrokes(window, "tab tab tab tab");
+    browser.redraw(cx);
+    browser.update(cx, |_, window, cx| window.focus(&title, cx));
+    browser.redraw(cx);
+    assert_ne!(
+        shown(cx, window, "focus-ring"),
+        Some(first),
+        "Tab scrolled the sheet before it closed"
+    );
+    browser.host.set_report(None);
+    browser.redraw(cx);
+    motion_clock::advance(std::time::Duration::from_secs(2));
+    browser.redraw(cx);
+    assert!(
+        shown(cx, window, "report-sheet").is_none(),
+        "the sheet closed"
+    );
+    open_report(&browser);
+    browser.redraw(cx);
+    assert_eq!(shown(cx, window, "focus-ring"), Some(first));
+    motion_clock::run_freely();
 }

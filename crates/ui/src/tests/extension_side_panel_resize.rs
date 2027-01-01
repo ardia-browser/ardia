@@ -110,9 +110,12 @@ fn the_gap_beside_a_side_panel_resizes_it_all_the_way_down(cx: &mut TestAppConte
 fn grabbing_a_side_panels_edge_does_not_make_it_jump(cx: &mut TestAppContext) {
     let (_clock, browser, card, gap) = open_panel(cx);
     for x in [card.left() - gap + px(1.0), card.left() + px(2.0)] {
-        drag(&browser, cx, point(x, card.center().y), &[-3.0]);
-        let moved = (saved_width(&browser) - f64::from(DEFAULT_WIDTH)).abs();
-        assert!(moved <= 4.0, "a 3 point drag moved the edge by {moved}");
+        drag(&browser, cx, point(x, card.center().y), &[-3.0, -6.0]);
+        let grown = saved_width(&browser) - f64::from(DEFAULT_WIDTH);
+        assert!(
+            (2.0..=6.0).contains(&grown),
+            "dragging 6 points from {x:?} widened the panel by {grown}"
+        );
         reset_width(&browser, cx, card.center().y);
     }
 }

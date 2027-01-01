@@ -226,6 +226,20 @@ describe("trace", () => {
     expect(traceConfig(["-*", "a", "-b"])).toEqual({ includedCategories: ["a"], excludedCategories: ["b"] });
   });
 
+  test("--categories names are trimmed, and empty ones are left out", async () => {
+    const started = async (...flags: string[]) => {
+      const { browser, ctx } = rig();
+      await tracing(ctx, ["start", ...flags], "trace");
+      return browser.sent.find((entry) => entry.method === "Tracing.start")?.params["traceConfig"];
+    };
+    const plain = { includedCategories: ["v8.execute", "devtools.timeline"], excludedCategories: ["toplevel"] };
+    for (const given of ["v8.execute,devtools.timeline,-toplevel", "v8.execute, devtools.timeline, -toplevel", " v8.execute ,\tdevtools.timeline,,-toplevel, "]) {
+      expect(await started("--categories", given)).toEqual(plain);
+    }
+    expect(await started("--categories", "-*, blink.console")).toEqual({ includedCategories: ["blink.console"], excludedCategories: [] });
+    for (const given of ["", " ", ",", " , "]) expect(await started("--categories", given)).toEqual(await started());
+  });
+
   test("stop waits for tracingComplete and writes ASCII-escaped spaced JSON", async () => {
     const { ctx, state } = rig();
     expect((await tracing(ctx, ["start", "--categories", "-*,x"], "profiler")).text).toBe("✓ Profiling started");

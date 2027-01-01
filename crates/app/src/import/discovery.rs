@@ -89,6 +89,13 @@ pub fn firefox_has(dir: &Path, kind: &str) -> bool {
 }
 
 pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<ImportBrowserProfile> {
+    chromium_profiles_with_listing_status(definition, root).0
+}
+
+pub(crate) fn chromium_profiles_with_listing_status(
+    definition: &BrowserDefinition,
+    root: &Path,
+) -> (Vec<ImportBrowserProfile>, bool) {
     let local_state = crate::import_readers::read_regular(
         &root.join("Local State"),
         crate::import_readers::PROFILE_FILE_BYTES,
@@ -124,10 +131,12 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
             dirs.push(dir.clone());
         }
     }
+    let mut complete = true;
     let mut listed: Vec<String> = std::fs::read_dir(root)
+        .inspect_err(|_| complete = false)
         .into_iter()
         .flatten()
-        .flatten()
+        .filter_map(|entry| entry.inspect_err(|_| complete = false).ok())
         .map(|e| e.file_name().to_string_lossy().into_owned())
         .filter(|n| n == "Default" || n.starts_with("Profile "))
         .collect();
@@ -188,7 +197,7 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
             ..ImportBrowserProfile::default()
         });
     }
-    out
+    (out, complete)
 }
 
 const ARC_SIDEBAR_KINDS: [&str; 4] = ["spaces", "pinnedTabs", "tabs", "favorites"];

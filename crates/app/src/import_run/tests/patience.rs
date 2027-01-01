@@ -366,6 +366,89 @@ fn read_with_one_stuck(family: &str, stuck: &'static str) -> Vec<ReadProfile> {
 }
 
 #[test]
+fn unreadable_arc_sidebar_keeps_work_out_of_a_personal_import() {
+    use crate::import_readers::{arc_sidebar::SIDEBAR_FILE, copy_tree};
+    let root = tempfile::tempdir().unwrap();
+    let arc = root.path().join("Arc");
+    copy_tree(&fixture("home/Library/Application Support/Arc"), &arc);
+    let mut plan = arc_plan(&["S-PERSONAL"]);
+    plan.profiles[0].path = arc.join("User Data/Default").display().to_string();
+    plan.kinds
+        .extend(["archive", "linkRules"].map(str::to_owned));
+    let sidebar = arc.join(SIDEBAR_FILE);
+    std::fs::remove_file(&sidebar).unwrap();
+    let read = || read_plan(&plan, None, &AtomicBool::new(false)).unwrap();
+    let missing = read();
+    assert!(matches!(missing[0].arc_archive, Some(Ok(_))));
+    assert!(matches!(missing[0].arc_routing, Some(Ok(_))));
+
+    std::fs::write(sidebar, "{").unwrap();
+    let broken = read();
+    let app = coordinator(|_| {});
+    apply(&app, plan, broken);
+    let state = app.store().snapshot();
+    let cleaned: Vec<_> = state
+        .closed
+        .cleaned_tabs
+        .iter()
+        .map(|entry| entry.tab.url.as_str())
+        .collect();
+    assert!(cleaned.is_empty(), "unexpected archived tabs: {cleaned:?}");
+    let progress = app.import_progress().unwrap();
+    for kind in ["spaces", "archive", "linkRules"] {
+        assert!(
+            matches!(progress.stage(kind).unwrap().state, StageState::Failed(_)),
+            "{kind}"
+        );
+    }
+}
+
+#[test]
+fn unreadable_dia_profile_list_does_not_make_work_a_folderless_profile() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("User Data");
+    let plan = case(
+        "dia",
+        root.path(),
+        "User Data",
+        "Default",
+        &["tabs", "pinnedTabs"],
+        &[],
+    )
+    .plan;
+    let read = || {
+        read_plan_reading(
+            &plan,
+            None,
+            &AtomicBool::new(false),
+            None,
+            true,
+            &dia_answer,
+        )
+        .unwrap()
+    };
+    std::fs::create_dir(&folder).unwrap();
+    assert_eq!(read()[1].name, "Work");
+
+    for profile in ["Default", "Profile 1"] {
+        std::fs::create_dir(folder.join(profile)).unwrap();
+        std::fs::write(folder.join(profile).join("Preferences"), "{}").unwrap();
+    }
+    std::fs::write(
+        folder.join("Local State"),
+        r#"{"profile":{"info_cache":{"Default":{"name":"Personal"},"Profile 1":{"name":"Work"}}}}"#,
+    )
+    .unwrap();
+    assert_eq!(read().len(), 1);
+    std::fs::rename(&folder, root.path().join("moved")).unwrap();
+    std::fs::write(folder, "").unwrap();
+    let broken = read();
+    let names: Vec<_> = broken.iter().map(|profile| profile.name.as_str()).collect();
+    assert_eq!(names, ["Personal"]);
+    assert!(matches!(broken[0].tabs, Some(Err(_))));
+}
+
+#[test]
 fn a_stuck_arc_sidebar_brings_nothing_whose_space_it_would_name() {
     let read = read_with_one_stuck("arc", "Sidebar");
     assert!(

@@ -326,16 +326,16 @@ fn read_profiles(
         })
         .flatten()
         .flatten();
-    let arc = arc_folder.clone().map(|folder| {
+    let arc = arc_folder.clone().and_then(|folder| {
         patience.part(&patience::ARC_SIDEBAR, move |_| {
-            crate::import_readers::arc_sidebar::load(&folder)
+            crate::import_readers::arc_sidebar::load_if_present(&folder)
         })
     });
-    let arc_spaces_known = !matches!(arc, Some(None));
-    let arc = arc.flatten().flatten();
+    let sidebar_answered = arc.is_some();
+    let sidebar_unreadable = matches!(arc, Some(Err(_)));
+    let arc = arc.and_then(Result::ok).flatten();
     let app_kinds = from_app(plan, asks);
-    let mut dia: Option<Option<Result<DiaTabsResult, String>>> = None;
-    let mut disk: Option<Option<Vec<(String, String)>>> = None;
+    let mut dia = None;
     let mut out = Vec::new();
     for (index, profile) in plan.profiles.iter().enumerate() {
         if patience.cancelled() {
@@ -403,18 +403,26 @@ fn read_profiles(
         }
         if let Some(folder) = arc_folder
             .as_deref()
-            .filter(|_| index == 0 && arc_spaces_known)
+            .filter(|_| index == 0 && sidebar_answered)
         {
-            read_arc_extras(plan, home, folder, arc.as_ref(), &mut read, patience);
+            if sidebar_unreadable {
+                let problem = "Arc's sidebar file couldn't be read.";
+                read.arc_routing = wants(plan, "linkRules").then(|| Err(problem.to_owned()));
+                read.arc_archive = wants(plan, "archive").then(|| Err(problem.to_owned()));
+            } else {
+                read_arc_extras(plan, home, folder, arc.as_ref(), &mut read, patience);
+            }
         }
-        if read.dia.apple_script
-            && let Some(disk) = disk.get_or_insert_with(|| {
+        if read.dia.apple_script {
+            let answer = dia.get_or_insert_with(|| {
                 let own = plan.clone();
-                patience.part(&patience::DIA_PROFILES, move |_| dia_disk_profiles(&own))
-            })
-        {
-            match dia.get_or_insert_with(dia_tabs) {
-                Some(Ok(result)) => {
+                match patience.part(&patience::DIA_PROFILES, move |_| dia_disk_profiles(&own))? {
+                    Ok(disk) => dia_tabs().map(|tabs| tabs.map(|result| (result, disk))),
+                    Err(problem) => Some(Err(problem)),
+                }
+            });
+            match answer {
+                Some(Ok((result, disk))) => {
                     let brought = crate::import_readers::dia_tabs::profiles_for(result, disk)
                         .get(&profile.id)
                         .map(|found| dia_profile_tabs(plan, found))
@@ -444,7 +452,7 @@ fn read_profiles(
         read.unanswered = patience.take_unanswered(plan);
         out.push(read);
     }
-    if let (Some(Some(Ok(result))), Some(Some(disk))) = (&dia, &disk) {
+    if let Some(Some(Ok((result, disk)))) = &dia {
         if result.window_count == 0
             && let Some(first) = out.iter_mut().find(|r| r.dia.apple_script)
         {
@@ -484,25 +492,28 @@ fn listed_profiles(plan: &ImportPlan) -> Vec<(String, String)> {
         .collect()
 }
 
-fn dia_disk_profiles(plan: &ImportPlan) -> Vec<(String, String)> {
+fn dia_disk_profiles(plan: &ImportPlan) -> Result<Vec<(String, String)>, String> {
     let (Some(found), Some(root)) = (
         definition(&plan.source_id),
         plan.profiles
             .first()
             .and_then(|p| Path::new(&p.path).parent()),
     ) else {
-        return listed_profiles(plan);
+        return Ok(listed_profiles(plan));
     };
-    let mut all: Vec<(String, String)> = crate::import::chromium_profiles(found, root)
-        .into_iter()
-        .map(|p| (p.id, p.name))
-        .collect();
+    let (profiles, complete) = crate::import::chromium_profiles_with_listing_status(found, root);
+    if !complete {
+        return Err(format!(
+            "{DIA_NOT_BROUGHT} Ardia couldn't list Dia's profiles."
+        ));
+    }
+    let mut all: Vec<(String, String)> = profiles.into_iter().map(|p| (p.id, p.name)).collect();
     for (id, name) in listed_profiles(plan) {
         if !all.iter().any(|(known, _)| *known == id) {
             all.push((id, name));
         }
     }
-    all
+    Ok(all)
 }
 
 fn dia_profile_tabs(

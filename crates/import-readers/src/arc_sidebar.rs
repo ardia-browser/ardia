@@ -16,25 +16,44 @@ pub struct ArcSidebar {
 }
 
 pub fn bounded_read(file: &Path, within: &Path, limit: u64) -> Option<Vec<u8>> {
-    let root = within.canonicalize().ok()?;
+    bounded_read_if_present(file, within, limit).ok().flatten()
+}
+
+fn bounded_read_if_present(
+    file: &Path,
+    within: &Path,
+    limit: u64,
+) -> std::io::Result<Option<Vec<u8>>> {
+    use crate::opened_file::{Links, Opened, open, opened_path};
+    use std::io::ErrorKind;
+    let root = match within.canonicalize() {
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        result => result?,
+    };
     crate::pulse::beat();
-    let crate::opened_file::Opened::File(opened, meta) =
-        crate::opened_file::open(file, crate::opened_file::Links::Refuse)
-    else {
-        return None;
+    let (opened, meta) = match open(file, Links::Refuse) {
+        Opened::Missing => return Ok(None),
+        Opened::Failed(error) => return Err(error),
+        Opened::File(opened, meta) => (opened, meta),
     };
     if !meta.is_file() || meta.len() > limit {
-        return None;
+        return Err(ErrorKind::InvalidData.into());
     }
-    if !crate::opened_file::opened_path(&opened)?.starts_with(&root) {
-        return None;
+    if !opened_path(&opened).is_some_and(|path| path.starts_with(&root)) {
+        return Err(ErrorKind::PermissionDenied.into());
     }
-    crate::read_opened(opened, limit).ok()
+    crate::read_opened(opened, limit).map(Some)
 }
 
 pub fn load(arc_folder: &Path) -> Option<ArcSidebar> {
-    bounded_read(&arc_folder.join(SIDEBAR_FILE), arc_folder, SIDEBAR_BYTES)
-        .and_then(|data| parse(&data).ok())
+    load_if_present(arc_folder).ok().flatten()
+}
+
+pub fn load_if_present(arc_folder: &Path) -> Result<Option<ArcSidebar>, String> {
+    bounded_read_if_present(&arc_folder.join(SIDEBAR_FILE), arc_folder, SIDEBAR_BYTES)
+        .map_err(|error| error.to_string())?
+        .map(|data| parse(&data))
+        .transpose()
 }
 
 fn objects(value: Option<&Value>) -> Vec<&Map<String, Value>> {

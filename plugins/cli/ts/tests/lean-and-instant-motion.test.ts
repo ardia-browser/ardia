@@ -222,6 +222,20 @@ describe("lean mode and instant motion", () => {
     }
   });
 
+  test("set device desktop puts back the browser's own user agent after a phone", async () => {
+    try {
+      const { browser, ctx } = rig((method) => (method.startsWith("Emulation.") ? {} : undefined));
+      const agents = () => browser.sent.filter((entry) => entry.method === "Emulation.setUserAgentOverride").map((entry) => entry.params["userAgent"]);
+      await cmdSet(ctx, ["device", "iphone", "14"]);
+      expect(agents()).toEqual([expect.stringContaining("iPhone")]);
+      await cmdSet(ctx, ["device", "desktop"]);
+      expect(agents()).toEqual([expect.stringContaining("iPhone"), ""]);
+      expect((await ctx.state.page()).overrides.get("Emulation.setUserAgentOverride")).toEqual({ userAgent: "" });
+    } finally {
+      cleanup();
+    }
+  });
+
   test("instant motion keeps its shared claim in step with the override when a rollback or a reconnect replay fails", async () => {
     try {
       const { a, b, faults, ratesOf } = motionSessions();

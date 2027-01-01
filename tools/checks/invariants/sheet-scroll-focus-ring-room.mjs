@@ -26,9 +26,23 @@ function sheetChains(code) {
   return chains;
 }
 
+const MIN_FOCUS_PAD = 3;
+
+function enoughPad(raw) {
+  const expr = raw.trim();
+  if (/^(?:border::FOCUS|PAD|space::(?:XS|S|SM|M|MD|ML|L|LG|XL|XXL|XXXL|HUGE))$/.test(expr)) return true;
+  return /^\d+(?:\.\d*)?$/.test(expr) && Number(expr) >= MIN_FOCUS_PAD;
+}
+
+function padArg(segment, pattern) {
+  const match = pattern.exec(segment);
+  return match ? enoughPad(match[1]) : false;
+}
+
 function hasVerticalPad(segment) {
-  return /\.(?:py|p)\(\s*px\(/.test(segment)
-    || (/\.pt\(\s*px\(/.test(segment) && /\.pb\(\s*px\(/.test(segment));
+  return padArg(segment, /\.(?:py|p)\(\s*px\(\s*([^)]+?)\s*\)\s*\)/)
+    || (padArg(segment, /\.pt\(\s*px\(\s*([^)]+?)\s*\)\s*\)/)
+      && padArg(segment, /\.pb\(\s*px\(\s*([^)]+?)\s*\)\s*\)/));
 }
 
 function clippedSheetScrolls(source) {
@@ -60,7 +74,7 @@ function clippedSheetScrolls(source) {
     }
     if (outerExpr) {
       const bound = new RegExp(`\\blet\\s+${outerExpr.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*=\\s*([^;]+);`).exec(code.slice(0, chain.start));
-      if (!/border::FOCUS/.test(bound ? bound[1] : outerExpr)) {
+      if (!/-\s*border::FOCUS\b/.test(bound ? bound[1] : outerExpr)) {
         violations.push(`outer vertical gutter ${outerExpr} does not reserve border::FOCUS inside the scroll viewport`);
       }
     }
@@ -112,9 +126,45 @@ test("the zero-padded scrolling sheet rule rejects clipped viewports and accepts
       Dialog::sheet("s", size, &p)
         .child(div().overflow_y_scroll().child(body));
     }`;
+  const zeroPad = `
+    fn view() {
+      let max_height = sheet_max_height(800.0);
+      let gutter = PAD - border::FOCUS;
+      Dialog::sheet("s", size, &p)
+        .pad(0.)
+        .child(div().py(px(gutter)).child(
+          div().id("s-scroll").max_h(px(max_height - gutter * 2.0)).overflow_y_scroll()
+            .child(div().px(px(PAD)).py(px(0.0)).child(body))
+        ));
+    }`;
+  const thinPad = `
+    fn view() {
+      let max_height = sheet_max_height(800.0);
+      let gutter = PAD - border::FOCUS;
+      Dialog::sheet("s", size, &p)
+        .pad(0.)
+        .child(div().py(px(gutter)).child(
+          div().id("s-scroll").max_h(px(max_height - gutter * 2.0)).overflow_y_scroll()
+            .child(div().px(px(PAD)).py(px(1.0)).child(body))
+        ));
+    }`;
+  const addedGutter = `
+    fn view() {
+      let max_height = sheet_max_height(800.0);
+      let gutter = PAD + border::FOCUS;
+      Dialog::sheet("s", size, &p)
+        .pad(0.)
+        .child(div().py(px(gutter)).child(
+          div().id("s-scroll").max_h(px(max_height - gutter * 2.0)).overflow_y_scroll()
+            .child(div().px(px(PAD)).py(px(border::FOCUS)).child(body))
+        ));
+    }`;
   assert.equal(clippedSheetScrolls(buggy).matched, 1);
   assert.ok(clippedSheetScrolls(buggy).violations.length > 0);
   assert.ok(clippedSheetScrolls(mismatched).violations.length > 0);
+  assert.ok(clippedSheetScrolls(zeroPad).violations.length > 0);
+  assert.ok(clippedSheetScrolls(thinPad).violations.length > 0);
+  assert.ok(clippedSheetScrolls(addedGutter).violations.length > 0);
   assert.deepEqual(clippedSheetScrolls(fixed), { matched: 1, violations: [] });
   assert.deepEqual(clippedSheetScrolls(innerAll), { matched: 1, violations: [] });
   assert.deepEqual(clippedSheetScrolls(padded), { matched: 0, violations: [] });

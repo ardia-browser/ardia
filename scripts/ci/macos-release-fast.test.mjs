@@ -21,7 +21,7 @@ test("the UI invariants run beside signing, on the app the build made", () => {
   for (const id of ["sign", "test"]) assert.ok(![jobs[id].needs].flat().includes("ux"), id + " waits for the invariants");
   const { steps } = jobs.ux;
   const download = steps.findIndex((step) => step.with?.name === "unsigned-macos-arm64");
-  const unpack = steps.findIndex((step) => step.run?.startsWith('python3 -I scripts/release/unpack-build.py unsigned/archive.tar "$DIST" "$VERSION"\n'));
+  const unpack = steps.findIndex((step) => step.run?.includes('python3 -I scripts/release/unpack-build.py unsigned/archive.tar.zst "$DIST" "$VERSION"\n'));
   const check = steps.findIndex((step) => step.run?.startsWith(UX + '"$DIST/Ardia.xcarchive/Products/Applications/Ardia.app" '));
   assert.ok(download > 0 && download < unpack && unpack < check);
   assert.equal(jobs.ux.env.DIST, "dist/${{ inputs.version }}");

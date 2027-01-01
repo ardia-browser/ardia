@@ -488,11 +488,11 @@ test("the macOS archive carries both dSYMs through signing and the release check
   const { build, sign } = workflows["_os-macos"].jobs;
   const { publish } = workflows.release.jobs;
   const upload = (job) => job.steps.find((step) => step.uses?.startsWith("actions/upload-artifact@") && !step.if?.includes("inputs.mode == 'ci'"));
-  assert.match(build.steps.find((step) => step.run?.includes("--phase build")).run, /--phase build\s+COPYFILE_DISABLE=1 tar --no-mac-metadata -cf "\$RUNNER_TEMP\/archive\.tar" -C "\$DIST" Ardia\.xcarchive provenance\.txt/);
-  assert.equal(upload(build).with.path, "\x24{{ runner.temp }}/archive.tar");
+  assert.match(build.steps.find((step) => step.run?.includes("--phase build")).run, /--phase build\s+COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - -C "\$DIST" Ardia\.xcarchive provenance\.txt \| zstd -T0 -1 -q -o "\$RUNNER_TEMP\/archive\.tar\.zst"/);
+  assert.equal(upload(build).with.path, "\x24{{ runner.temp }}/archive.tar.zst");
   assert.equal(sign.steps.find((step) => step.uses?.startsWith("actions/download-artifact@")).with.name, upload(build).with.name);
   const step = (job, pattern) => job.steps.findIndex((step) => pattern.test(step.run));
-  const unpack = step(sign, /python3 -I scripts\/release\/unpack-build\.py unsigned\/archive\.tar "\$DIST" "\$VERSION"/);
+  const unpack = step(sign, /python3 -I scripts\/release\/unpack-build\.py unsigned\/archive\.tar\.zst "\$DIST" "\$VERSION"/);
   const signing = step(sign, /--phase sign/);
   const checked = step(sign, /test -s .*app_symbols_name/);
   assert.ok(unpack >= 0 && unpack < signing && signing < checked && checked < sign.steps.indexOf(upload(sign)));

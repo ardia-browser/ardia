@@ -188,6 +188,38 @@ void PrivateAutoPipCannotClearAnInheritedSiblingBlock() {
          "private PiP", "exact override stays private");
 }
 
+void PrivateAutoPipEditsPreserveSiblingOverrides() {
+  const char* pip = "autoPictureInPicture";
+  const GURL root("https://youtube.com");
+  const char* mobile = "https://m.youtube.com";
+  const char* video = "https://www.youtube.com";
+  const auto type = ContentSettingsType::AUTO_PICTURE_IN_PICTURE;
+  for (const std::string override_value : {"allow", "ask"}) {
+    const auto expected = override_value == "allow" ? CONTENT_SETTING_ALLOW : CONTENT_SETTING_ASK;
+    for (const std::string action : {"reset", "default", "allow", "ask"}) {
+      for (bool sibling_block : {false, true}) {
+        Fixture regular;
+        Fixture incognito;
+        incognito.map->parent_ = regular.map;
+        const std::string scenario = "private PiP " + action + " preserves " + override_value +
+                                     (sibling_block ? " with sibling block" : " without sibling block");
+        SetSetting(regular.profile, root.spec(), pip, "block");
+        Expect(SetSetting(incognito.profile, root.spec(), pip, override_value).ok, scenario, "override");
+        if (sibling_block) SetSetting(incognito.profile, video, pip, "block");
+        Expect(Blocked(incognito.profile, video, pip) == sibling_block, scenario, "initial block state");
+        const auto result = action == "reset" ? ResetSite(incognito.profile, mobile)
+                                              : SetSetting(incognito.profile, mobile, pip, action);
+        Expect(result.ok, scenario, "sibling edit succeeds");
+        Expect(incognito.map->GetContentSetting(root, root, type) == expected, scenario, "override retained");
+        Expect(!Blocked(incognito.profile, video, pip), scenario, "no remaining effective block");
+        Expect(Blocked(regular.profile, root.spec(), pip), scenario, "regular block unchanged");
+        ResetSite(incognito.profile, root.spec());
+        Expect(Blocked(incognito.profile, video, pip), scenario, "reset of the override restores inheritance");
+      }
+    }
+  }
+}
+
 void HiddenPageRequestsRespectTheBlock() {
   using content::Visibility;
   Fixture f;
@@ -329,6 +361,7 @@ void NullAutoBlockerDoesNotCrash() {
 int main() {
   AutoPipUsesTheTopLevelSite();
   PrivateAutoPipCannotClearAnInheritedSiblingBlock();
+  PrivateAutoPipEditsPreserveSiblingOverrides();
   HiddenPageRequestsRespectTheBlock();
   ResetClearsEmbargoAndCountsForAllRegisteredTypes();
   SetDefaultAskAllowClearOnlyTargetEmbargo();

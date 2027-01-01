@@ -51,6 +51,7 @@ const THRESHOLDS: Readonly<Record<string, [number, number]>> = {
   CLS: [0.1, 0.25],
   TBT: [200, 600],
   INP: [200, 500],
+  TTFB: [800, 1800],
 };
 
 export function rate(name: string, value: number): Metric["rating"] {

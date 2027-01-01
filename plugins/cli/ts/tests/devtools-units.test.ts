@@ -114,6 +114,7 @@ test("a trace turns into load metrics, long tasks, main-thread time and render-b
   ]);
   expect(rate("LCP", 4100)).toBe("poor");
   expect(rate("CLS", 0.2)).toBe("needs improvement");
+  expect([800, 801, 1800, 1801].map((ms) => rate("TTFB", ms))).toEqual(["good", "needs improvement", "needs improvement", "poor"]);
 });
 
 test("field data reads the 75th percentiles", () => {

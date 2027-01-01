@@ -364,12 +364,13 @@ UI
   scene-phase change races iOS (cancelled and paused, or a stuck mode with no window; #4845, #9637). Don't retry
   that. With Keep Playing off, leaving spares full-screen videos and pauses whatever hasn't floated 1.5 s later
   (`MediaDeparture`).
-- Full-screen video keeps Apple's player. `VideoGestures` lays brightness, volume and seek swipes and a rotate button over
-  it. The swipe zones and distances are those of `FullscreenGestures` on Android, but Android's double-tap to skip and
-  screen lock are left out, because Apple's player has its own skip buttons. It attaches to the controller presented over the player, once that has
-  finished appearing: the window behind it already holds an `AVPlayerViewController`, and a view added there is thrown
-  away. Leaving the window is what ends it, so brightness and rotation go back however full screen ends. A downward swipe
-  closes the player only from the middle, because the sides belong to brightness and volume (#20512).
+- Full-screen video keeps Apple's player. `VideoGestures` lays brightness, volume and seek swipes and a rotate button
+  over it. The swipe zones and distances are those of `FullscreenGestures` on Android. Android's double-tap to skip
+  and screen lock are not here; Apple's player has its own skip buttons. It attaches to the controller presented over
+  the player, once that has finished appearing: the window behind it already holds an `AVPlayerViewController`, and a
+  view added there is thrown away. Leaving the window is what ends it, so brightness and rotation go back however full
+  screen ends. A downward swipe closes the player only from the middle, because the sides belong to brightness and
+  volume (#20512).
 - `brightness` must stay the last step of Night Shade's page filter: WebKit otherwise turns some pages black (#15135).
 - Hide Distracting Items (#8667) runs `ElementZapScript` in its own content world. The page reports the tapped
   element's selector chain up to the child of `body`; Swift owns the Wider/Narrower ladder, the undo stack and

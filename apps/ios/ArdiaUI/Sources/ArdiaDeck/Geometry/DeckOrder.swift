@@ -36,6 +36,14 @@ nonisolated public enum DeckOrder {
     return next
   }
 
+  public static func arranging(_ ids: [String], in order: [String]) -> [String] {
+    let held = Set(order)
+    let asked = ids.filter(held.contains)
+    let places = Set(asked)
+    var next = asked.makeIterator()
+    return order.map { places.contains($0) ? next.next() ?? $0 : $0 }
+  }
+
   public static func moving(_ id: String, before: String?, in order: [String]) -> [String] {
     guard order.contains(id), before != id else { return order }
     var next = order.filter { $0 != id }

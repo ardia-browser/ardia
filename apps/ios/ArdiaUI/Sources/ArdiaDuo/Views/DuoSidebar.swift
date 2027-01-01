@@ -216,6 +216,7 @@ struct DuoSidebar: View {
       Button("Archive", systemImage: "archivebox") { present(.archive) }
       if let tabGrouping, listedTabs.count > 1 {
         Divider()
+        SortTabsMenu { tabGrouping.sortTabs(listedTabs.map(\.id), by: $0) }
         Button(TabGroupCopy.tidyTabs, systemImage: "sparkles") { tabGrouping.tidyTabs(listedTabs.map(\.id)) }
       }
       let duplicates = incognito ? 0 : tabCleanup?.duplicateTabCount ?? 0

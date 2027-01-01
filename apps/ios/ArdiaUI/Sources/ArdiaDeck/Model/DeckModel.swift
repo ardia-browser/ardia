@@ -1009,6 +1009,37 @@ extension DeckModel: TabGrouping {
   }
 }
 
+extension DeckModel {
+  public func sort(by key: TabSortKey) {
+    sortTabs(snapshot.tabs(on: side).map(\.id), by: key)
+  }
+
+  public func sortTabs(_ tabIDs: [String], by key: TabSortKey) {
+    guard let plan = source.sortPlan(tabIDs, by: key) else {
+      app.toasts.show(Toast(key: "deckSort", title: TabSortCopy.alreadySorted, systemImage: TabSortCopy.symbol))
+      return
+    }
+    arrange(stored: plan.stored, shown: plan.order)
+    app.haptics.play(.commit)
+    app.toasts.show(Toast(
+      key: "deckSort",
+      title: TabSortCopy.sorted(plan.count),
+      systemImage: TabSortCopy.symbol,
+      action: Toast.Action(title: DeckCopy.undo) { [weak self] in self?.undoSort(plan) }
+    ))
+  }
+
+  private func undoSort(_ plan: TabSortPlan) {
+    arrange(stored: source.sortUndo(plan), shown: plan.shown)
+  }
+
+  private func arrange(stored: [String]?, shown: [String]) {
+    if let stored { _ = source.perform(.arrange(ids: stored)) }
+    stackOrder = DeckOrder.arranging(shown, in: stackOrder)
+    refresh()
+  }
+}
+
 extension DeckModel: TabCleanup {
   public var duplicateTabCount: Int { source.duplicateTabIDs().count }
 

@@ -169,19 +169,7 @@ struct DeckPlusButton: View {
       Button("Reopen Last Closed Tab", systemImage: "arrow.uturn.backward") { deck.undoClose(refocus: nil) }
     }
     if !incognito, !deck.recentlyClosed.isEmpty {
-      Menu {
-        ForEach(deck.recentlyClosed) { tab in
-          Button {
-            withAnimation(animation) { deck.reopenClosed(tab) }
-          } label: {
-            Text(tab.displayTitle)
-            if !tab.host.isEmpty, tab.host != tab.displayTitle { Text(tab.host) }
-          }
-          .accessibilityHint("Reopens this tab.")
-        }
-      } label: {
-        Label("Recently Closed Tabs", systemImage: "clock.arrow.circlepath")
-      }
+      DeckClosedTabsMenu(deck: deck, symbol: "clock.arrow.circlepath")
     }
     Divider()
     if deck.sideTabCount > 1 {
@@ -190,14 +178,7 @@ struct DeckPlusButton: View {
       }
       .accessibilityHint(TabGroupCopy.tidyHint)
     }
-    ForEach(deck.groups) { group in
-      DeckGroupMenuRow(
-        group: group,
-        onToggle: { withAnimation(animation) { deck.toggleCollapsed(group) } },
-        onRename: { deck.requestRename(group) },
-        onUngroup: { withAnimation(animation) { deck.ungroupTabGroup(id: group.id) } }
-      )
-    }
+    DeckGroupMenuRows(deck: deck)
     if !incognito, deck.duplicateCount > 0 {
       Button(TabCleanupCopy.closeDuplicates(deck.duplicateCount), systemImage: "square.on.square") {
         withAnimation(animation) { deck.closeDuplicates() }

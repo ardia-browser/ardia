@@ -95,10 +95,12 @@ public protocol TabGrouping: AnyObject, Observable {
   func removeTabsFromGroups(_ tabIDs: [String])
   func ungroupTabGroup(id: String)
   func tidyTabs(_ tabIDs: [String])
+  func sortTabs(_ tabIDs: [String], by key: TabSortKey)
 }
 
 nonisolated public enum TabGroupCopy {
   public static let tidyTabs = String(localized: "Tidy Tabs")
+  public static let tabGroups = String(localized: "Tab Groups")
   public static let newGroup = String(localized: "New Group…")
   public static let newGroupTitle = String(localized: "New Group")
   public static let addToGroup = String(localized: "Add to Group")

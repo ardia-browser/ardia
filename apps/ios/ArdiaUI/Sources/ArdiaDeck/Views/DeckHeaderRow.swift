@@ -21,7 +21,7 @@ struct DeckHeaderRow: View {
         if deck.snapshot.syncOn {
           DeckIncognitoSwitch(deck: deck, size: HitTarget.minimum, action: onIncognito)
         }
-        DeckMoreMenu(incognito: incognito)
+        DeckMoreMenu(deck: deck)
       }
     }
     .incognitoGlassScheme(incognito)
@@ -29,15 +29,22 @@ struct DeckHeaderRow: View {
 }
 
 struct DeckMoreMenu: View {
-  let incognito: Bool
+  let deck: DeckModel
 
   @Environment(AppModel.self) private var app
+  @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+  private var incognito: Bool { deck.side.isIncognito }
 
   var body: some View {
     Menu {
+      tabActions
+      Divider()
+      Button("Archive", systemImage: "archivebox") { app.send(.present(.archive)) }
       Button("History", systemImage: "clock.arrow.circlepath") { app.send(.present(.library(.history))) }
       Button("Bookmarks", systemImage: "star") { app.send(.present(.library(.bookmarks))) }
       Button("Downloads", systemImage: "arrow.down.circle") { app.send(.present(.library(.downloads))) }
+      Divider()
       Button("Settings", systemImage: "gearshape") { app.send(.present(.settings(page: nil))) }
     } label: {
       DeckGlassCircle(size: HitTarget.minimum, incognito: incognito, tint: nil) {
@@ -53,6 +60,27 @@ struct DeckMoreMenu: View {
     .tint(SemanticColor.text.color)
     .roundMenuPreview()
     .accessibilityLabel("More")
+  }
+
+  @ViewBuilder
+  private var tabActions: some View {
+    let animation = Motion.layout.animation(reduceMotion: reduceMotion)
+    if deck.sideTabCount > 1 {
+      SortTabsMenu { key in withAnimation(animation) { deck.sort(by: key) } }
+      Button(TabGroupCopy.tidyTabs, systemImage: "sparkles") { withAnimation(animation) { deck.tidy() } }
+        .accessibilityHint(TabGroupCopy.tidyHint)
+    }
+    if !deck.groups.isEmpty {
+      Menu(TabGroupCopy.tabGroups, systemImage: "square.stack") { DeckGroupMenuRows(deck: deck) }
+    }
+    if !incognito {
+      if deck.duplicateCount > 0 {
+        Button(TabCleanupCopy.closeDuplicates(deck.duplicateCount), systemImage: "square.on.square") {
+          withAnimation(animation) { deck.closeDuplicates() }
+        }
+      }
+      DeckClosedTabsMenu(deck: deck, symbol: "arrow.uturn.backward")
+    }
   }
 }
 

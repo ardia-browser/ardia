@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { MAX_TIMEOUT } from "../src/call-cli.ts";
 import { commandHelp } from "../src/browse/help.ts";
 import { FIND_ACTIONS } from "../src/browse/commands/find.ts";
+import { CALL_TIMEOUT } from "../src/control.ts";
 import { SKILL_FILES } from "../src/skill-files.ts";
 
 const SKILL_DIR = path.resolve(import.meta.dir, "..", "assets", "skill");
@@ -59,4 +61,34 @@ test("SKILL.md, embedded skill assets, and find help warn that bare find clicks 
   expect(findHelp).toContain("find role button --name Save text");
   expect(findHelp).toContain("find role button --name Save is visible");
   expect(allHelp).toContain("omitting [action] clicks the match (triggers side effects)");
+});
+
+test("the skill sends steps only the user can do to tabs.handoff, with a call timeout that outlasts the wait", () => {
+  const embedded = new Map(SKILL_FILES);
+  const skill = embedded.get("SKILL.md") ?? "";
+  const automation = embedded.get("references/automation.md") ?? "";
+
+  expect(skill).toContain("ardia call tabs.handoff");
+  expect(automation).toContain("## Hand a tab to the user");
+  expect(automation).toContain("ardia browse tab list --json");
+  expect(automation).toContain("ardia call tabs.challenge -p tab=<appTabId>");
+  expect(automation).toContain(`${CALL_TIMEOUT} s`);
+  for (const outcome of ["done", "cancelled", "timeout", "closed"]) {
+    expect(automation).toContain(`\`${outcome}\``);
+  }
+
+  const handoffs = automation.split("\n").filter((line) => line.startsWith("ardia call tabs.handoff"));
+  expect(handoffs.length).toBeGreaterThan(0);
+  for (const line of handoffs) {
+    const secondsMatch = /-p seconds:=(\d+)/u.exec(line);
+    const timeoutMatch = /--timeout (\d+)/u.exec(line);
+    const seconds = secondsMatch ? Number(secondsMatch[1]) : 300;
+    const timeout = timeoutMatch ? Number(timeoutMatch[1]) : Number.NaN;
+    expect(line).toContain("-p tab=<appTabId>");
+    expect(seconds).toBeGreaterThanOrEqual(1);
+    expect(seconds).toBeLessThanOrEqual(600);
+    expect(Number.isFinite(timeout)).toBe(true);
+    expect(timeout).toBeGreaterThan(seconds);
+    expect(timeout).toBeLessThanOrEqual(MAX_TIMEOUT);
+  }
 });

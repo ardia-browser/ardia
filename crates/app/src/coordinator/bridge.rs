@@ -310,6 +310,7 @@ pub struct Bridge {
     pub tabs: crate::maps::MirroredBiMap<TabId, EngineTabId>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
     pub(crate) tab_runtime: HashMap<TabId, TabRuntime>,
+    pub(crate) unshown_profile_tabs: HashSet<TabId>,
     pub(crate) pending_openings: HashMap<TabId, Option<state::new_tab_extensions::NewTabChoice>>,
     pub(crate) link_peek_count: usize,
     pub(super) may_have_reloads: bool,

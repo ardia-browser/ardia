@@ -15,7 +15,7 @@ impl AppCoordinator {
         opener: Option<EngineTabId>,
         disposition: &str,
     ) -> bool {
-        if !super::is_blank_link(&info.url) || info.tab_id <= 0 || !self.program_control_on() {
+        if !super::is_blank_link(&info.url) || !self.program_control_on() {
             return false;
         }
         let inferred = match disposition {
@@ -29,9 +29,27 @@ impl AppCoordinator {
         if !inferred {
             return false;
         }
+        Self::cli_owns_unshown_page(engine, info)
+    }
+
+    fn cli_owns_unshown_page(engine: &dyn BrowserEngine, info: &TabInfo) -> bool {
+        if info.tab_id <= 0 {
+            return false;
+        }
         let args = serde_json::json!({ "tab": info.tab_id });
         let mut reply = engine.call_service("ac_cli_owns_tab", "", &args.to_string());
         matches!(reply.try_take(), Some(Ok(owner)) if owner["owned"] == true && owner["shown"] == false)
+    }
+
+    pub(super) fn background_cli_tab(&self, tab: &TabId, page: EngineTabId) -> bool {
+        if self.bridge.lock().unshown_profile_tabs.contains(tab) {
+            return true;
+        }
+        self.engine().is_some_and(|engine| {
+            engine
+                .tab_info(page)
+                .is_ok_and(|info| Self::cli_owns_unshown_page(&*engine, &info))
+        })
     }
 
     pub(super) fn on_tab_activated(&self, engine_window: EngineWindowId, tab: EngineTabId) {
@@ -97,6 +115,11 @@ impl AppCoordinator {
             }
             return;
         };
+        if self.background_cli_tab(&chosen, tab) {
+            self.touch(window);
+            self.mark_dirty();
+            return;
+        }
         if let Some(from) = shown {
             let (judged, keep_click) = {
                 let mut bridge = self.bridge.lock();
@@ -137,21 +160,30 @@ impl AppCoordinator {
         self.mark_dirty();
     }
 
-    pub(super) fn on_activation_requested(&self, engine_tab: EngineTabId, reason: &str) {
-        if reason != EXTENSION_ACTIVATION {
-            let mut bridge = self.bridge.lock();
-            if bridge.leave_states.get(&engine_tab) == Some(&LeaveState::Asking) {
-                bridge
-                    .leave_states
-                    .insert(engine_tab, LeaveState::Prompting);
-            }
-            if let Some(question) = bridge.open_questions.get_mut(&engine_tab) {
-                question.shown = true;
-            }
+    fn presenting_leave_question(&self, page: EngineTabId) -> bool {
+        let mut bridge = self.bridge.lock();
+        if bridge.leave_states.get(&page) == Some(&LeaveState::Asking) {
+            bridge.leave_states.insert(page, LeaveState::Prompting);
         }
+        if let Some(question) = bridge.open_questions.get_mut(&page) {
+            question.shown = true;
+            return true;
+        }
+        bridge.leave_states.get(&page) == Some(&LeaveState::Prompting)
+    }
+
+    pub(super) fn on_activation_requested(&self, engine_tab: EngineTabId, reason: &str) {
+        let leave = reason != EXTENSION_ACTIVATION && self.presenting_leave_question(engine_tab);
         let Some(tab) = self.state_tab(engine_tab) else {
             return;
         };
+        if !leave
+            && !matches!(reason, EXTENSION_ACTIVATION | "cli" | "pictureInPicture")
+            && self.background_cli_tab(&tab, engine_tab)
+        {
+            telemetry::counts::count("engine_background_cli_activations_suppressed");
+            return;
+        }
         let window = self.window_of(&tab);
         let switches = window.as_ref().is_some_and(|window| {
             self.store.read(|state| {

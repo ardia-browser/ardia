@@ -22,6 +22,8 @@ function lint(t, brokenRule, ...args) {
   mkdirSync(join(tree, "crates"));
   cpSync(join(root, "tools/checks/lint-patterns.sh"), join(tree, "tools/checks/lint-patterns.sh"));
   for (const file of ["design-system.cjs", "split-baselines.cjs"]) cpSync(join(root, "tools/lint-rules", file), join(tree, "tools/lint-rules", file));
+  writeFileSync(join(tree, "tools/lint-rules/allow.txt"), "test-rule crates/app/view.rs::SIZE fixture\n");
+  const windowsFinding = { file: "crates\\app\\view.rs", ruleId: "test-rule", lines: "const SIZE: usize = 1;", severity: "error", range: { start: { line: 0 } } };
   execFileSync("git", ["init", "-q", tree]);
   execFileSync("git", ["-C", tree, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "init"]);
   writeFileSync(
@@ -32,6 +34,8 @@ echo "$1" >> "${join(tree, "calls")}"
 if [ "$1" = test ]; then
   echo "PASS a-good-rule  ..."
   [ -z "${brokenRule}" ] || { echo "FAIL ${brokenRule}  .M"; exit 4; }
+else
+  echo '${JSON.stringify(windowsFinding)}'
 fi
 `,
   );
@@ -57,6 +61,7 @@ test("with every rule test passing the lint goes on to scan, with or without --t
     const { status, stdout, stderr, calls } = lint(t, "", ...args);
     assert.equal(status, 0, stderr);
     assert.match(stdout, /lint-patterns: 0 error\(s\)/);
+    assert.match(stdout, /1 allowed/, "Windows findings match repository paths");
     assert.deepEqual(calls, ["test", "scan"]);
   }
 });

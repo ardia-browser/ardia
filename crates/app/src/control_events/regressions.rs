@@ -354,6 +354,43 @@ fn cli_blank_fixture() -> Fixture {
 }
 
 #[test]
+fn background_cli_activation_in_a_named_profile_waits_for_show() {
+    let _scope = ControlScope::isolated();
+    let f = cli_blank_fixture();
+    let front = f.active_tab();
+    let profile = f.app.store().snapshot().tabs[&front].profile_id.clone();
+    let apply = |op: Value| {
+        let answer = f.app.control_apply(&json!({"ops":[op]})).unwrap();
+        assert_eq!(answer["ok"], true, "{answer}");
+        f.pump();
+        answer
+    };
+    let opened =
+        apply(json!({"op":"open", "urls":["about:blank"], "profile":profile, "activate":false}));
+    let tab = TabId::new(opened["results"][0]["tabs"][0].as_str().unwrap());
+    apply(json!({"op":"tab.wake","tabs":[tab]}));
+    let page = f.app.engine_tab(&tab).unwrap();
+    f.engine
+        .set_page(page, "https://agent.example/", false)
+        .unwrap();
+    let request = || {
+        f.engine.emit(EngineEvent::ActivationRequested {
+            tab: page,
+            reason: "page".into(),
+            from_other_app: false,
+        });
+        f.pump();
+    };
+    request();
+    assert_eq!(f.active_tab(), front);
+    apply(json!({"op":"tab.activate","tab":tab}));
+    assert_eq!(f.active_tab(), tab);
+    apply(json!({"op":"tab.activate","tab":front}));
+    request();
+    assert_eq!(f.active_tab(), tab);
+}
+
+#[test]
 fn cli_blank_tabs_are_listed_before_the_link_deadline_only_with_engine_confirmation() {
     let _scope = ControlScope::isolated();
     for owned in [false, true] {

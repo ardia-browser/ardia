@@ -158,7 +158,7 @@ extern bool (*g_ardia_devtools_active_target)(
 class ArdiaDevToolsTokenClient {
  public:
   virtual ~ArdiaDevToolsTokenClient() = default;
-  virtual bool FilterCommand(std::string& message, std::string* reply) = 0;
+  virtual bool DispatchCommand(std::string& message, std::string* reply) = 0;
   virtual bool FilterEvent(std::string& message) = 0;
   virtual bool ShouldClose() const = 0;
   virtual bool MayAttachToURL(const GURL& url, bool is_webui) = 0;

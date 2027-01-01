@@ -25,6 +25,8 @@ use ui::UiHost;
 use ui::host_data::HostTopics;
 
 mod activation;
+#[cfg(test)]
+mod activation_tests;
 mod app_links;
 mod downloads;
 mod new_tab_home;
@@ -574,22 +576,27 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_page_press(&self, payload: &serde_json::Value) {
-        let Some(tab) = payload
+        let Some(page) = payload
             .get("tab")
             .and_then(serde_json::Value::as_u64)
             .and_then(EngineTabId::from_raw)
-            .and_then(|tab| self.state_tab(tab))
         else {
             return;
         };
-        let Some(window) = self
-            .store
-            .snapshot()
-            .tab(tab.as_str())
-            .map(|tab| tab.window_id.clone())
-        else {
+        let Some(tab) = self.state_tab(page) else {
             return;
         };
+        let state = self.store.snapshot();
+        let Some(window) = state.tab(tab.as_str()).map(|tab| tab.window_id.clone()) else {
+            return;
+        };
+        if state
+            .active_tab(window.as_str())
+            .is_none_or(|active| active.id != tab)
+            && self.background_cli_tab(&tab, page)
+        {
+            return;
+        }
         self.person_pressed_page(&tab);
         if payload
             .pointer("/data/key")

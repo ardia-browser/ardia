@@ -16,6 +16,7 @@
 
 #include "ardia/core/ac_content_hooks.h"
 #include "ardia/core/ac_host_visibility.h"
+#include "base/auto_reset.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -39,6 +40,16 @@
 #include "chrome/browser/ardia/ac_cli_lean_mode.h"
 
 namespace ardia {
+namespace {
+
+content::WebContents* g_activating = nullptr;
+
+}
+
+bool IsCliActivation(content::WebContents* contents) {
+  return contents && contents == g_activating;
+}
+
 namespace cli_token_policy_internal {
 
 namespace {
@@ -251,7 +262,7 @@ TokenClient::~TokenClient() {
   Registry().erase(client_);
 }
 
-bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
+bool TokenClient::DispatchCommand(std::string& message, std::string* reply) {
   if (!CheckLive()) {
     *reply = ErrorReply(0, std::string(), kRefused,
                         "ardia: this connection's approval ended");
@@ -329,6 +340,18 @@ bool TokenClient::FilterCommand(std::string& message, std::string* reply) {
     }
     ++tracing_starts_pending_;
   }
+  content::DevToolsAgentHost* host = nullptr;
+  if (*method == "Target.activateTarget") {
+    const auto* params = command.FindDict("params");
+    const auto* target = params ? params->FindString("targetId") : nullptr;
+    host = target ? content::ArdiaDevToolsAgentHostForId(*target) : nullptr;
+  } else if (*method == "Page.bringToFront") {
+    host = session_id ? content::ArdiaDevToolsAgentHostForId(targets_.at(session))
+                      : host_.get();
+  }
+  base::AutoReset<content::WebContents*> activating(
+      &g_activating, host ? host->GetWebContents() : nullptr);
+  host_->DispatchProtocolMessage(client_, base::as_byte_span(message));
   return true;
 }
 

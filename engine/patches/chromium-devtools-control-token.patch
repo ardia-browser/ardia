@@ -240,7 +240,9 @@ index 6d8a6dd6dee65961d6f6c1233ceeec347dcf3bd0..7c4c7b57c63ffd0839d99458b89085f6
 +    if (ardia_token_client_) {
 +      std::string command(message.begin(), message.end());
 +      std::string reply;
-+      if (!ardia_token_client_->FilterCommand(command, &reply)) {
++      const bool sent =
++          ardia_token_client_->DispatchCommand(command, &reply);
++      if (!sent) {
 +        if (!reply.empty()) {
 +          SendToSocket(std::move(reply));
 +        }
@@ -250,9 +252,7 @@ index 6d8a6dd6dee65961d6f6c1233ceeec347dcf3bd0..7c4c7b57c63ffd0839d99458b89085f6
 +                                        base::Unretained(server_wrapper_),
 +                                        connection_id_));
 +        }
-+        return;
 +      }
-+      agent_host_->DispatchProtocolMessage(this, base::as_byte_span(command));
 +      return;
 +    }
 +    agent_host_->DispatchProtocolMessage(this, message);

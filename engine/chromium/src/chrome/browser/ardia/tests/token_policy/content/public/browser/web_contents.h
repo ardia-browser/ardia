@@ -27,8 +27,11 @@ class WebContents {
   GURL url;
 };
 
+class DevToolsAgentHostClient;
+
 class DevToolsAgentHost {
  public:
+  void DispatchProtocolMessage(DevToolsAgentHostClient*, base::span<const uint8_t>);
   static inline constexpr char kTypeBrowser[] = "browser";
   static inline constexpr char kTypePage[] = "page";
   static inline constexpr char kTypeTab[] = "tab";

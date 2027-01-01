@@ -1502,6 +1502,13 @@ impl<'a> Runner<'a> {
             && let Some(first) = ids.first()
         {
             self.act(Action::ActivateTab { tab: first.clone() });
+        } else if op.get("profile").is_some() && op.flag("activate") == Some(false) {
+            let mut bridge = self.c.bridge.lock();
+            for (tab, url) in ids.iter().zip(op.list("urls")) {
+                if url == "about:blank" {
+                    bridge.unshown_profile_tabs.insert(tab.clone());
+                }
+            }
         }
         Ok(OpResult::tabs(&ids))
     }

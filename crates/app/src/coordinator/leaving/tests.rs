@@ -487,6 +487,33 @@ fn a_page_nobody_asked_is_never_closed_as_agreed() {
 }
 
 #[test]
+fn background_cli_activation_can_present_a_late_leave_question() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let world = World::new(1);
+    let tab = &world.hidden[0];
+    let page = world.engine_tab(tab);
+    let (_answer, reply) = Reply::channel();
+    world.app.keep_open_questions(vec![SilentPage {
+        tab: tab.clone(),
+        page,
+        document: None,
+        reply,
+    }]);
+    world.engine.set_service_handler("ac_cli_owns_tab", |_, _| {
+        Ok(serde_json::json!({"owned":true, "shown":false}))
+    });
+    assert_eq!(world.app.active_tab().as_ref(), Some(&world.front));
+    world.engine.emit(EngineEvent::ActivationRequested {
+        tab: page,
+        reason: "page".into(),
+        from_other_app: false,
+    });
+    world.pump();
+    assert_eq!(world.app.active_tab().as_ref(), Some(tab));
+    assert!(world.app.bridge.lock().open_questions[&page].shown);
+}
+
+#[test]
 fn a_silent_page_that_was_kept_closes_later_unless_its_question_shows() {
     for shows in [
         None,

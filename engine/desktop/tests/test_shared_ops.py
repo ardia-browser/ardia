@@ -3532,6 +3532,13 @@ int main() {
 
 
 OBSERVER_EXTRA_STUBS = {
+    'chrome/browser/ardia/ac_cli_token_policy.h': r'''
+#pragma once
+namespace ardia {
+inline content::WebContents* activating = nullptr;
+inline bool IsCliActivation(content::WebContents* contents) { return contents == activating; }
+}
+''',
     'ardia/desktop/ac_desktop_host_core.h': r'''
 #pragma once
 namespace ardia::desktop {
@@ -3636,6 +3643,8 @@ struct AppModalDialogObserver {
 namespace content { class WebContents; }
 namespace ardiacore {
 inline std::optional<bool> ShownByHost(content::WebContents*) { return std::nullopt; }
+inline content::WebContents* shown = nullptr;
+inline bool TabWasInShownSlot(content::WebContents* contents) { return contents == shown; }
 }
 #endif
 ''',
@@ -4219,6 +4228,8 @@ OBSERVER_TEST_MAIN = r'''
 
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_extension_windows.h"
+#include "ardia/core/ac_host_visibility.h"
+#include "chrome/browser/ardia/ac_cli_token_policy.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -4226,6 +4237,7 @@ OBSERVER_TEST_MAIN = r'''
 
 bool (*g_ardia_linux_off_the_record_navigation)(content::WebContents*, const GURL&) = nullptr;
 bool (*g_ardia_linux_present_companion)(BrowserWindowInterface*, bool) = nullptr;
+bool (*g_ardia_linux_activate_contents)(BrowserWindowInterface*, content::WebContents*) = nullptr;
 bool (*g_ardia_linux_target_url)(content::WebContents*, const GURL&) = nullptr;
 bool (*g_ardia_linux_renderer_unresponsive)(content::WebContents*, content::RenderWidgetHost*,
                                            const base::RepeatingClosure&) = nullptr;
@@ -4328,6 +4340,20 @@ void TestHostHooks() {
     sent.push_back(std::move(data));
   });
   auto* tab = DesktopTabObserver::Attach(page, "tab", delegate);
+  host.parent = true;
+  auto& request = g_ardia_linux_activate_contents;
+  ardiacore::shown = page;
+  assert(request && !request(&browser, page));
+  ardiacore::shown = nullptr;
+  assert(!request(&other, page) && request(&browser, page));
+  assert(host.events.size() == 1 && *host.events[0].FindString("reason") == "page");
+  host.events.clear();
+  ardia::activating = page;
+  assert(request(&browser, page) && host.events.size() == 1 && *host.events[0].FindString("reason") == "cli");
+  host.events.clear();
+  assert(present(&browser, true) && host.events.size() == 1 && *host.events[0].FindString("reason") == "cli");
+  host.events.clear();
+  ardia::activating = nullptr;
   TestPrivateLinks(host, page, sent);
   enum class View { Missing, Blurred, Focused };
   for (bool attached : {false, true}) {
@@ -4400,9 +4426,10 @@ void TestHostHooks() {
   tab->ReleaseKey();
   assert(restarts == 3 && !recover(page, &second));
   assert(!hover(page, link) && !hang(page, &first, restart));
+  assert(!request(&browser, page));
   assert(present(&browser, true) && host.events.empty());
   UninstallDesktopHostHooks();
-  assert(!hover && !present && !hang && !recover && !g_ardia_linux_off_the_record_navigation);
+  assert(!hover && !present && !request && !hang && !recover && !g_ardia_linux_off_the_record_navigation);
   browser.model.tabs_.clear();
   assert(!first.observer && !second.observer);
 }

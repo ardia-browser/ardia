@@ -15,12 +15,26 @@ const execFile = promisify(execFileCallback);
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const skip = process.platform === "win32";
 
-function isRunning(pid) {
-  if (process.platform !== "linux") return isAlive(Number(pid));
+function runningState(stat) {
+  const end = stat.lastIndexOf(") ");
+  const state = end === -1 ? undefined : stat[end + 2];
+  return state === "Z" || state === "X" || state === "x" ? null : state ?? "unknown";
+}
+
+test("Linux child state ignores dead processes and reports live ones", () => {
+  assert.equal(runningState(""), "unknown");
+  for (const state of ["Z", "X", "x"])
+    assert.equal(runningState(`42 (builder) ${state} 1 42 42`), null);
+  for (const state of ["R", "S", "T"])
+    assert.equal(runningState(`42 (worker) Z name) ${state} 1 42 42`), state);
+});
+
+function childState(pid) {
+  if (process.platform !== "linux") return isAlive(Number(pid)) ? "alive" : null;
   try {
-    return !/\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
+    return runningState(readFileSync(`/proc/${pid}/stat`, "utf8"));
   } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ESRCH") return false;
+    if (error.code === "ENOENT" || error.code === "ESRCH") return null;
     throw error;
   }
 }
@@ -103,11 +117,12 @@ async function interrupted(t, body, { jobs = 1, wakes = false, stop = "SIGINT", 
   const closed = once(run, "close");
   const [, signal] = await once(run, "exit");
   clearTimeout(late);
-  const alive = readdirSync(join(tmp, "busy")).filter((name) => /^\d+$/.test(name) && isRunning(name));
+  const pids = readdirSync(join(tmp, "busy")).filter((name) => /^\d+$/.test(name));
+  const survivors = pids.map((pid) => ({ pid, state: childState(pid) })).filter(({ state }) => state !== null);
   await endGroup(run);
   await closed;
   assert.equal(signal, stop, output);
-  assert.deepEqual(alive, [], `children left running: ${output}`);
+  assert.deepEqual(survivors, [], `children left running: ${output}`);
   assert.deepEqual(readdirSync(join(tmp, "scratch")), [], `left behind: ${output}`);
   return { tmp, output };
 }
@@ -361,7 +376,7 @@ for (const stop of ["SIGINT", "SIGTERM"])
     clearTimeout(late);
     assert.match(child ?? "", /^\d+$/);
     assert.equal(signal, stop);
-    assert.equal(isRunning(child), false, `${child} was left running`);
+    assert.equal(childState(child), null, `${child} was left running`);
   });
 
 test("a build that can't find what to stop says so once and still ends", { skip: process.platform !== "linux" }, async (t) => {

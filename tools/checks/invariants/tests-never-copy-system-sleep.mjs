@@ -1,6 +1,20 @@
 import assert from "node:assert/strict";
+import { readdirSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
-import { read, rust, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
+import { read, root, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
+
+const SKIP_DIRS = new Set(["node_modules", "target"]);
+
+function allRustFiles(dir) {
+  return readdirSync(join(root, dir), { withFileTypes: true })
+    .flatMap((entry) => {
+      const path = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) return SKIP_DIRS.has(entry.name) ? [] : allRustFiles(path);
+      return entry.isFile() && entry.name.endsWith(".rs") ? [path] : [];
+    })
+    .sort();
+}
 
 const SLEEP_LITERAL = /"\/(?:usr\/)?bin\/sleep"/;
 const DIRECT_SLEEP_COPY = /\b(?:std::fs::copy|fs::copy|copy_as)\s*\([^;]*?"\/(?:usr\/)?bin\/sleep"|\bCommand::new\(\s*"cp"\s*\)[^;]*?"\/(?:usr\/)?bin\/sleep"|\b(?:shell\s*\(|Command::new\(\s*"sh"\s*\))[^;]*?\bcp\b[^;]*?"\/(?:usr\/)?bin\/sleep"/gs;
@@ -69,7 +83,10 @@ test("system sleep copy detector catches direct and helper-routed copies without
 });
 
 test("no Rust crate copies system sleep and control_peer treats coreutils as a runner", () => {
-  const found = rust("crates").flatMap((path) => copiesSystemSleep(read(path)).map((line) => `${path}:${line}`));
+  const scanned = allRustFiles("crates");
+  assert.ok(scanned.includes("crates/app/src/control_peer/tests/linux.rs"));
+  assert.ok(scanned.includes("crates/app/src/adopt/tests.rs"));
+  const found = scanned.flatMap((path) => copiesSystemSleep(read(path)).map((line) => `${path}:${line}`));
   assert.deepEqual(found, [], "use crate::test_programs::install_as instead of copying system sleep");
   assert.equal(coreutilsInShells(read("crates/app/src/control_peer/runners.rs")), true);
   assert.match(read("crates/app/src/control_peer/tests/linux.rs"), /test_programs::install_as/);

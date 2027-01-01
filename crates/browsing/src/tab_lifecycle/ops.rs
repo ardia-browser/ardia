@@ -19,7 +19,11 @@ impl TabLifecycle {
             TabCommand::Open(open) => {
                 self.apply_open(open, &mut transition);
             }
+            TabCommand::OpenLink(open) => {
+                self.apply_open_link(open, &mut transition);
+            }
             TabCommand::Select { id, now } => {
+                self.leave_links(id.as_deref());
                 self.apply_select(id.as_deref(), now, &mut transition);
             }
             TabCommand::Close {
@@ -91,7 +95,7 @@ impl TabLifecycle {
         transition
     }
 
-    fn apply_open(&mut self, open: OpenTab, transition: &mut TabTransition) {
+    pub(super) fn apply_open(&mut self, open: OpenTab, transition: &mut TabTransition) {
         let after = open.after.as_deref();
         let after_private = after.is_some_and(|after_id| self.is_private(after_id));
         let effective_scope = if open.scope == TabScope::Private || after_private {
@@ -242,6 +246,7 @@ impl TabLifecycle {
                 self.touch(&neighbour, now, transition);
             }
         }
+        self.forget_gone_links();
         transition.changed = true;
     }
 
@@ -272,6 +277,7 @@ impl TabLifecycle {
             self.reselect_for_space(now, transition);
         }
         transition.ended_pages.extend(ended);
+        self.forget_gone_links();
         transition.changed = true;
     }
 
@@ -462,6 +468,7 @@ impl TabLifecycle {
                 transition
                     .reassigned_space
                     .push((tab.id.clone(), space_id.cloned()));
+                self.openers.remove(&tab.id);
                 moved = true;
             }
         }
@@ -487,6 +494,7 @@ impl TabLifecycle {
         self.privates.clear();
         self.selected_id = None;
         self.undo.clear();
+        self.openers.clear();
     }
 
     fn reselect_for_space(&mut self, now: i64, transition: &mut TabTransition) {

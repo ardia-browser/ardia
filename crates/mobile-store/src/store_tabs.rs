@@ -274,6 +274,12 @@ impl Store {
                 .is_some_and(|tab| same_page(&tab.url, &commit.url));
             if !stays {
                 data.forget_page_look(&commit.tab_id);
+                if commit.transition == history::Transition::Typed
+                    && data.selected_id.as_ref() == Some(&commit.tab_id)
+                    && self.navigation_of(&commit.tab_id).is_some()
+                {
+                    data.openers.clear();
+                }
             }
             let patch = TabPatch {
                 url: Some(commit.url.clone()),

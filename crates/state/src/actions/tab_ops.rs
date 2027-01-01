@@ -1,5 +1,6 @@
 use super::*;
 use crate::tabs::pins::pin_address;
+use browsing::tab_lifecycle::switch_keeps_links;
 
 impl NewTab {
     pub const PROFILE_MOVED: &'static str = "the window shows another profile now";
@@ -531,8 +532,7 @@ impl Tx<'_> {
 
     pub(super) fn switch_keeps_openers(&self, from: &TabId, to: &TabId) -> bool {
         let opener = |id: &TabId| self.s.tabs.get(id).and_then(|t| t.opener_id.as_ref());
-        let (a, b) = (opener(from), opener(to));
-        a == b || b == Some(from) || a == Some(to)
+        switch_keeps_links((from, opener(from)), (to, opener(to)))
     }
 
     fn leaves_lost_family(&self, from: &TabId, to: &TabId) -> bool {

@@ -539,6 +539,45 @@ fn a_commit_updates_the_tab_and_records_one_visit_however_often_it_repeats() {
 }
 
 #[test]
+fn typing_another_address_ends_a_run_of_links_and_following_a_link_does_not() {
+    for (shown_before, transition, expected) in [
+        (true, Transition::Link, ["page", "first", "second"]),
+        (true, Transition::Typed, ["page", "second", "first"]),
+        (false, Transition::Typed, ["page", "first", "second"]),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let store = open_store(dir.path());
+        let page = open_tab(&store, "https://start.example/", false);
+        let open_link = |url: &str| {
+            let request = OpenRequest {
+                after: Some(page.clone()),
+                selecting: false,
+                ..OpenRequest::new(url, TabOrigin::Link)
+            };
+            store.apply(TabAction::Open { request }, 2).unwrap();
+        };
+        if shown_before {
+            store
+                .commit_navigation(commit(&page, 1, "https://start.example/", ""))
+                .unwrap();
+        }
+        open_link("https://first.example/");
+        store
+            .commit_navigation(NavigationCommit {
+                transition,
+                ..commit(&page, 2, "https://page.example/", "")
+            })
+            .unwrap();
+        open_link("https://second.example/");
+        let order: Vec<String> = store.deck_order().into_iter().map(|t| t.url).collect();
+        assert_eq!(
+            order,
+            expected.map(|name| format!("https://{name}.example/"))
+        );
+    }
+}
+
+#[test]
 fn a_tab_keeps_its_title_only_while_it_stays_on_the_same_page() {
     let dir = tempfile::tempdir().unwrap();
     let store = open_store(dir.path());

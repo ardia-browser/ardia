@@ -2,9 +2,9 @@
 
 #include <utility>
 
+#include "ardia/core/ac_host_visibility.h"
 #include "ardia/desktop/ac_desktop_extension_windows.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
-#include "chrome/browser/ardia/ac_cli_owned_tabs.h"
 #include "chrome/browser/ardia/ac_cli_token_policy.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/profiles/profile.h"
@@ -102,7 +102,8 @@ void InstallDesktopHostHooks(DesktopExtensionWindowsDelegate& host) {
   };
   g_ardia_linux_activate_contents = [](BrowserWindowInterface* browser,
                                        content::WebContents* contents) {
-    return IsUnshownCliTab(contents) && RequestActivation(browser, contents);
+    return BoundTab(contents) && !ardiacore::TabWasInShownSlot(contents) &&
+           RequestActivation(browser, contents);
   };
   g_ardia_linux_target_url = [](content::WebContents* contents,
                                 const GURL& url) {

@@ -15,7 +15,6 @@
 #include "base/no_destructor.h"
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/ardia/ac_cli_tab_interceptors.h"
-#include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/web_contents.h"
@@ -97,11 +96,6 @@ void ForgetCliOwnedTarget(const std::string& target_id) {
 
 bool IsCliOwnedTab(content::WebContents* contents) {
   return contents && OwnedContents().contains(contents);
-}
-
-bool IsUnshownCliTab(content::WebContents* contents) {
-  return contents && !ardiacore::TabWasInShownSlot(contents) &&
-         (IsCliOwnedTab(contents) || HasOwnVisibleCapture(contents));
 }
 
 }

@@ -168,6 +168,7 @@ fn background_cli_activation_cannot_follow_the_strip_or_count_a_switch() {
 
 #[test]
 fn background_cli_activation_from_a_press_leaves_split_and_overlays_alone() {
+    let _scope = crate::control_scope::ControlScope::isolated();
     let world = World::new(1);
     let app = &world.app;
     let window = app.focused_window().unwrap();

@@ -488,6 +488,7 @@ fn a_page_nobody_asked_is_never_closed_as_agreed() {
 
 #[test]
 fn background_cli_activation_can_present_a_late_leave_question() {
+    let _scope = crate::control_scope::ControlScope::isolated();
     let world = World::new(1);
     let tab = &world.hidden[0];
     let page = world.engine_tab(tab);

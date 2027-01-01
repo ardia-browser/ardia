@@ -126,6 +126,20 @@
       "detected": false
     },
     {
+      "id": "native:profile-exit-marker",
+      "source": "native",
+      "guard": "<data_dir>/profile-exit is bounded to 1,024 bytes (MAX_EXIT_MARKER_BYTES) on read and write. Reads open with Links::Refuse, require a regular file and a bounded .take(limit + 1) stream read, preserve the marker on transient open or read errors, unlink rejected symlinks, oversized files, non-UTF-8 bytes and malformed entries, and carry signals only after a successful unlink. Writes reject oversized payloads before staging, create a private staged file (0o600 on Unix) via new_private_file, and publish via durable::rename so symlinks are replaced rather than followed and partial writes never appear at the live path; cleanup failures after write or publish errors are preserved in the error. The parser requires a u64 timestamp, an exact \"0\" or \"1\" stuck flag, and a single epoch token with no trailing tokens or Unicode whitespace.",
+      "checks": [
+        "crates/profile/src/expect/marker.rs#fn read_opened",
+        "crates/profile/src/expect/marker.rs#fn write_with",
+        "crates/profile/src/expect/frustration.rs#pub fn read_exit_marker",
+        "crates/profile/src/expect/tests.rs#fn exit_marker_parser_rejects_bad_flags_trailing_tokens_and_oversized_input",
+        "crates/profile/src/expect/tests.rs#fn exit_marker_file_refuses_symlinks_caps_reads_and_restricts_mode",
+        "tools/checks/invariants/profile-exit-marker-safe-io.mjs#profile-exit marker uses bounded symlink-refusing I/O and strict parsing"
+      ],
+      "detected": false
+    },
+    {
       "id": "feedback-report:public-home-paths",
       "source": "feedback-report",
       "guard": "The feedback service replaces POSIX and Windows home directory names (drive-qualified, escaped, verbatim, UNC, and file://) in report titles and descriptions before filing a public issue.",

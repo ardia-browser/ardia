@@ -3,6 +3,7 @@ pub mod gate;
 mod gates;
 mod health;
 mod kinds;
+mod marker;
 #[cfg(kani)]
 mod proofs;
 mod registry;
@@ -417,10 +418,8 @@ pub(crate) fn before_stall(at_ns: u64) -> Tail {
 
 pub(crate) fn launched(data_dir: &Path, now_ms: u64) {
     let path = data_dir.join(EXIT_MARKER);
-    if let Ok(marker) = std::fs::read_to_string(&path) {
-        let _ = std::fs::remove_file(&path);
-        let carried = frustration::read_exit_marker(&marker, now_ms);
-        with_watchdog(|watchdog, now| watchdog.carry(carried, now));
+    if let Some(carried) = marker::read_file(&path, now_ms) {
+        with_watchdog(|watchdog, now| watchdog.carry(Some(carried), now));
     }
     let _ = MARKER_PATH.set(path);
 }
@@ -432,8 +431,12 @@ pub(crate) fn quitting(now_ms: u64, epoch: Option<&str>) {
     let Some(marker) = WATCHDOG.lock().exit_marker(now_ns(), now_ms, epoch) else {
         return;
     };
-    if let Err(problem) = std::fs::write(path, marker) {
-        log::debug!("the exit marker wasn't written: {problem}");
+    if let Err(problem) = marker::write_file(path, &marker) {
+        if problem.leftover.is_some() {
+            log::warn!("the exit marker wasn't written: {problem}");
+        } else {
+            log::debug!("the exit marker wasn't written: {problem}");
+        }
     }
 }
 

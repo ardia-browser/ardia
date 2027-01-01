@@ -347,6 +347,7 @@ PY
         harnesses=()
         {
           read -r targets
+          targets=${targets%$'\r'}
           if [ "$macos_app" = 1 ]; then
             read -r dispatcher
             read -ra cases

@@ -221,6 +221,15 @@ test("the test step compares ui's reference images in CI, where the shots harnes
   assert.ok(pictures(run(["--crates", "ui", "test"], { os: "Linux", env: { ...env, ARDIA_GOLDENS: "update" } })).every((line) => line.startsWith("pictures update ")), "a chosen mode is kept");
 });
 
+test("a Windows target list passes its last name to Cargo without the carriage return", () => {
+  const build = join(root, "windows-build.json");
+  const name = "refusal_dialog_attached";
+  writeFileSync(build, JSON.stringify({ target: { name: name + "\r", kind: ["test"] }, executable: join(bin, name) }));
+  const result = run(["--crates", "app", "test"], { os: "MINGW64_NT", env: { FAKE_BUILD: build } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.cargo.some((line) => line.endsWith(`--bins --test ${name}`)));
+});
+
 test("the macOS app test group runs the built dispatcher once per case and keeps the other targets", () => {
   tool("macos_harnesses", 'test "$PWD" = "$CARGO_MANIFEST_DIR" || exit 1\necho "dispatch $*" >> "$FAKE_LOG"');
   const build = join(root, "build.json");

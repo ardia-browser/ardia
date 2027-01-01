@@ -1502,6 +1502,12 @@ impl<'a> Runner<'a> {
             && let Some(first) = ids.first()
         {
             self.act(Action::ActivateTab { tab: first.clone() });
+        } else if op.get("profile").is_some() && op.flag("activate") == Some(false) {
+            for (tab, url) in ids.iter().zip(op.list("urls")) {
+                if url == "about:blank" {
+                    self.c.bridge.lock().runtime_mut(tab).cli_background = true;
+                }
+            }
         }
         Ok(OpResult::tabs(&ids))
     }

@@ -1408,6 +1408,7 @@ impl AppCoordinator {
         }
         for (tab, engine_tab) in &live {
             if !before.contains(tab) {
+                self.bridge.lock().runtime_mut(tab).cli_background = false;
                 let _ = engine.note_shown(*engine_tab, true);
                 self.read_picture_theme_when_shown(tab);
                 let _ = engine.tab_command(*engine_tab, engine::TabCommand::NoteInShownSlot);

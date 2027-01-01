@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { requirePackage } from "../lib/packages.cjs";
 import { cfgHolds, declaredHarnesses, linuxCfg, reachableHarnesses } from "./kani-harnesses.mjs";
-import { PR_BLOCKING_SUITES, REGISTRY, REPO, affectedSuites, checkCoverage, ciJobs, judge, kaniCommand, parseResults, readRegistry, runSuites, slowProofs, suiteHarnesses, trackedFiles, verusNeeded, verusPackages } from "./kani.mjs";
+import { PR_BLOCKING_SUITES, REGISTRY, REPO, affectedSuites, checkCoverage, ciJobs, judge, kaniCommand, parseResults, readRegistry, runSuites, slowProofs, suiteHarnesses, trackedFiles, verusNeeded, verusNeededSince, verusPackages } from "./kani.mjs";
 
 const YAML = requirePackage("yaml");
 
@@ -500,6 +501,27 @@ test("verusNeeded scopes Verus trust gate to its transitive workspace closure an
     "crates/plain/Cargo.toml": '[package]\nname = "plain"\n',
   });
   assert.equal(verusNeeded(["crates/plain/src/lib.rs"], emptyRoot, { files: ["crates/plain/Cargo.toml"] }), true);
+
+  const movedRoot = tree(t, {
+    "crates/v/Cargo.toml": '[package]\nname = "v"\n[package.metadata.verus]\nverify = true\n',
+    "crates/v/src/verus_specs.rs": "pub fn invariant() -> bool {\n  true\n}\n",
+    "crates/other/Cargo.toml": '[package]\nname = "other"\n',
+  });
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@t",
+  };
+  const runGit = (...args) => execFileSync("git", args, { cwd: movedRoot, env: gitEnv, encoding: "utf8" });
+  runGit("init", "-q");
+  runGit("add", ".");
+  runGit("-c", "commit.gpgsign=false", "commit", "-qm", "initial");
+  runGit("mv", "crates/v/src/verus_specs.rs", "crates/other/verus_specs.rs");
+  runGit("-c", "commit.gpgsign=false", "commit", "-qm", "move verus specs out");
+  assert.equal(verusNeededSince("HEAD^1", movedRoot), true);
+  assert.equal(verusNeededSince("HEAD", movedRoot), false);
 });
 
 test("small jobs:2 Kani suites are paired and verify-formal caches restore in parallel and save on trusted main events", () => {

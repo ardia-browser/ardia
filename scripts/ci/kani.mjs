@@ -390,6 +390,17 @@ function option(args, name) {
   return at < 0 ? undefined : args[at + 1];
 }
 
+export function verusNeededSince(base, root = REPO) {
+  const changed = git(root, "diff", "--name-only", "--no-renames", `${base}...HEAD`);
+  const baseManifests = [];
+  for (const file of changed) {
+    if (file !== "Cargo.toml" && !file.endsWith("/Cargo.toml")) continue;
+    const shown = spawnSync("git", ["show", `${base}:${file}`], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
+    if (shown.status === 0) baseManifests.push(shown.stdout);
+  }
+  return verusNeeded(changed, root, { baseManifests });
+}
+
 export async function main([mode, ...args], root = REPO) {
   if (mode === "check") {
     const { declared, suites, problems } = checkCoverage(root);
@@ -400,24 +411,13 @@ export async function main([mode, ...args], root = REPO) {
   } else if (mode === "plan") {
     const base = option(args, "--base");
     if (!base && !args.includes("--all")) throw new Error("plan needs --all or --base <ref>");
-    let suites = base ? affectedSuites(git(root, "diff", "--name-only", `${base}...HEAD`), root) : readRegistry(root).suites;
+    let suites = base ? affectedSuites(git(root, "diff", "--name-only", "--no-renames", `${base}...HEAD`), root) : readRegistry(root).suites;
     if (args.includes("--pr-blocking")) suites = suites.filter((suite) => PR_BLOCKING_SUITES.has(suite.name));
     console.log(JSON.stringify(ciJobs(suites)));
   } else if (mode === "verus-needed") {
     const base = option(args, "--base");
     if (!base && !args.includes("--all")) throw new Error("verus-needed needs --all or --base <ref>");
-    if (!base) {
-      console.log("true");
-    } else {
-      const changed = git(root, "diff", "--name-only", `${base}...HEAD`);
-      const baseManifests = [];
-      for (const file of changed) {
-        if (file !== "Cargo.toml" && !file.endsWith("/Cargo.toml")) continue;
-        const shown = spawnSync("git", ["show", `${base}:${file}`], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
-        if (shown.status === 0) baseManifests.push(shown.stdout);
-      }
-      console.log(verusNeeded(changed, root, { baseManifests }) ? "true" : "false");
-    }
+    console.log(!base || verusNeededSince(base, root) ? "true" : "false");
   } else if (mode === "run" && args[0]) {
     const named = args.slice(0, args.findIndex((arg) => arg.startsWith("--")) >>> 0);
     await runSuites(named, { harness: option(args, "--harness"), summary: option(args, "--summary") }, root);

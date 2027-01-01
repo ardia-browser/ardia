@@ -4,12 +4,14 @@ import Foundation
 nonisolated public struct VideoClock: Equatable, Sendable {
   public var position: Double
   public var duration: Double
+  public var load: Double
 
   public init?(_ value: Any?) {
-    guard let fields = value as? [Any], fields.count == 2, let position = MediaReport.number(fields[0]), let duration = MediaReport.number(fields[1]),
-      duration > 0, duration <= MediaReport.longestDuration else { return nil }
+    guard let fields = value as? [Any], fields.count == 3, let position = MediaReport.number(fields[0]), let duration = MediaReport.number(fields[1]),
+      let load = MediaReport.number(fields[2]), duration > 0, duration <= MediaReport.longestDuration else { return nil }
     self.position = min(max(position, 0), duration)
     self.duration = duration
+    self.load = load
   }
 
   public func target(travelled: CGFloat, width: CGFloat) -> Double {

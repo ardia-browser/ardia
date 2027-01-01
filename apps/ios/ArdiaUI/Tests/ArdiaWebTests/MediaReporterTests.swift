@@ -158,15 +158,19 @@ import Testing
       other.currentTime = video.currentTime = 4;
       elements = [other, video];
       var clock = () => { \(PageScripts.fullScreenClock) };
-      var seek = (target) => { \(PageScripts.fullScreenSeek) };
+      var seek = (target, expected) => { \(PageScripts.fullScreenSeek) };
       var before = clock();
-      seek(9);
+      video.currentSrc = other.currentSrc = 'first.mp4';
+      seek(9, 1);
       var early = video.currentTime;
       video.webkitDisplayingFullscreen = true;
-      seek(99);
+      var load = clock()[2];
+      seek(99, load);
       """)
     #expect(context.exception == nil)
-    #expect(context.evaluateScript("[before === null, early, clock(), other.currentTime].join()").toString() == "true,4,10,10,4")
+    #expect(context.evaluateScript("[before === null, early, clock().slice(0, 2), other.currentTime].join()").toString() == "true,4,10,10,4")
+    #expect(context.evaluateScript("video.currentSrc = 'next.mp4'; video.currentTime = 0; seek(7, load); video.currentTime").toInt32() == 0)
+    #expect(context.evaluateScript("seek(7, clock()[2]); video.currentTime").toInt32() == 7)
     #expect(context.evaluateScript("video.duration = Infinity; clock() === null").toBool())
   }
 

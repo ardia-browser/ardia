@@ -24,6 +24,7 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
   private var gesture: VideoGesture?
   private var startLevel: CGFloat = 0
   private var touches = 0
+  private var seeks = 0
   private var canSeek = true
   private var clock: VideoClock?
   private var seekTravel: CGFloat?
@@ -176,7 +177,7 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
     if recognizer === pan {
       touches += 1
       canSeek = true
-      readClock { $0.canSeek = $1 != nil }
+      readClock { [touches] in if $0.touches == touches { $0.canSeek = $1 != nil } }
     }
     return true
   }
@@ -221,7 +222,9 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
     case .seek:
       hud.isShown = false
       (clock, seekTravel) = (nil, nil)
-      readClock {
+      seeks += 1
+      readClock { [seeks] in
+        guard $0.seeks == seeks else { return }
         $0.clock = $1
         if let travel = $0.seekTravel { $0.seek(by: travel) }
       }
@@ -229,8 +232,8 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
   }
 
   private func readClock(_ then: @escaping (VideoGestures, VideoClock?) -> Void) {
-    webView?.callAsyncJavaScript(PageScripts.fullScreenClock, arguments: [:], in: page, in: .world(name: PageScripts.mediaWorldName)) { [weak self, touches] result in
-      if let self, self.touches == touches { then(self, VideoClock(try? result.get())) }
+    webView?.callAsyncJavaScript(PageScripts.fullScreenClock, arguments: [:], in: page, in: .world(name: PageScripts.mediaWorldName)) { [weak self] result in
+      if let self { then(self, VideoClock(try? result.get())) }
     }
   }
 
@@ -238,7 +241,7 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
     seekTravel = travel
     guard let clock else { return }
     let target = clock.target(travelled: travel, width: bounds.width)
-    webView?.callAsyncJavaScript(PageScripts.fullScreenSeek, arguments: ["target": target], in: page, in: .world(name: PageScripts.mediaWorldName)) { _ in }
+    webView?.callAsyncJavaScript(PageScripts.fullScreenSeek, arguments: ["target": target, "expected": clock.load], in: page, in: .world(name: PageScripts.mediaWorldName)) { _ in }
   }
 
   private func move(_ gesture: VideoGesture, by travelled: CGPoint, in size: CGSize) {

@@ -30,20 +30,20 @@ import Testing
   }
 
   @Test func `a full-width swipe seeks at most three minutes and stays inside the video`() throws {
-    let film = try #require(VideoClock([600, 7200]))
+    let film = try #require(VideoClock([600, 7200, 1]))
     #expect(film.target(travelled: 400, width: 400) == 780)
     #expect(film.target(travelled: -200, width: 400) == 510)
-    let clip = try #require(VideoClock([5, 10]))
+    let clip = try #require(VideoClock([5, 10, 1]))
     #expect(clip.target(travelled: 400, width: 400) == 10)
     #expect(clip.target(travelled: -400, width: 400) == 0)
     #expect(clip.target(travelled: 100, width: 0) == 5)
   }
 
   @Test func `a page cannot hand over a clock that makes no sense`() {
-    let refused: [Any?] = [nil, "1,2", [1], [1, 2, 3], ["1", 2], [true, 2], [1, 0], [1, -2], [1, Double.infinity], [Double.nan, 2], [1, 1e12]]
+    let refused: [Any?] = [nil, "1,2,3", [1, 2], [1, 2, 3, 4], ["1", 2, 1], [true, 2, 1], [1, 0, 1], [1, -2, 1], [1, Double.infinity, 1], [Double.nan, 2, 1], [1, 1e12, 1], [1, 2, "1"]]
     for value in refused { #expect(VideoClock(value) == nil) }
-    #expect(VideoClock([-4, 10])?.position == 0)
-    #expect(VideoClock([40, 10])?.position == 10)
+    #expect(VideoClock([-4, 10, 1])?.position == 0)
+    #expect(VideoClock([40, 10, 1])?.position == 10)
   }
 
   @Test func `times read like a player's`() {

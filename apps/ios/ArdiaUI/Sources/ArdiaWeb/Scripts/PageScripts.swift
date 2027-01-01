@@ -187,10 +187,13 @@ nonisolated public enum PageScripts {
   const fullScreen = \(isFullScreen);
   const video = Array.from(document.querySelectorAll('video')).find(fullScreen);
   if (!video || !Number.isFinite(video.duration)) { return null; }
+  const loads = window.__ardiaVideoLoads ??= { seen: new WeakMap(), count: 0 };
+  if (loads.seen.get(video)?.source !== video.currentSrc) { loads.seen.set(video, { source: video.currentSrc, id: ++loads.count }); }
+  const load = loads.seen.get(video).id;
   """
 
-  static let fullScreenClock = fullScreenVideo + "\nreturn [video.currentTime, video.duration];"
-  static let fullScreenSeek = fullScreenVideo + "\nvideo.currentTime = Math.min(Math.max(0, target), video.duration);"
+  static let fullScreenClock = fullScreenVideo + "\nreturn [video.currentTime, video.duration, load];"
+  static let fullScreenSeek = fullScreenVideo + "\nif (load === expected) { video.currentTime = Math.min(Math.max(0, target), video.duration); }"
 
   public static func mediaCommand(_ command: MediaCommand, skipSeconds: Double) -> String {
     let skip = skipSeconds.isFinite ? min(max(skipSeconds, 1), 120) : 15

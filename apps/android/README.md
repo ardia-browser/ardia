@@ -102,6 +102,13 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Usage sharing is optional. Only a release build with the store package can send reports. General
   settings lists the fields under What's Sent.
 
+## Right-to-left text
+
+Reader, page summaries and Browse for Me put text on the side its own letters start from, not the side of the phone's
+language: wrap it in `InReadingDirection` with that same text (#20055). The side with more letters wins, not the first
+letter, so a Hebrew line that starts with "iPhone" stays on the right. Non-letters such as digits and directional marks
+are skipped, and a tie goes right.
+
 ## Interface styles
 
 Classic is laid out like the iPhone app and drawn with solid fills. Its bars are separate floating shapes with the page

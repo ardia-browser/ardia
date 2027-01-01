@@ -79,7 +79,7 @@ fun BrowseForMeScreen(session: BrowseForMe, reading: Reading) {
                     .padding(bottom = 24.dp + barRoom),
                 verticalArrangement = Arrangement.spacedBy(16.dp),
             ) {
-                Text(session.query, modifier = Modifier.semantics { heading() }, style = MaterialType.headlineSmall, color = scheme.onSurface)
+                Question(session.query)
                 if (session.sources.isNotEmpty() || session.links.isNotEmpty()) Sources(session, reading)
                 Column(Modifier.semantics { liveRegion = LiveRegionMode.Polite }, verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     when (phase) {
@@ -117,6 +117,13 @@ fun BrowseForMeScreen(session: BrowseForMe, reading: Reading) {
                 Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars).padding(horizontal = 16.dp).padding(bottom = 8.dp),
             )
         }
+    }
+}
+
+@Composable
+internal fun Question(query: String) {
+    InReadingDirection(query) {
+        Text(query, modifier = Modifier.fillMaxWidth().semantics { heading() }, style = MaterialType.headlineSmall, color = MaterialTheme.colorScheme.onSurface)
     }
 }
 

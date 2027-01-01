@@ -70,10 +70,13 @@ public final class WebTab: NSObject {
   private var reopenedLoad: WKNavigation?
   private var historyStep: (navigation: WKNavigation, item: WKBackForwardListItem)?
   private(set) var lastCommittedURL: URL?
+  private var showsCommittedURL: Bool {
+    stoppedLoad.showsCommitted || (stoppedHistoryRepair.isWaiting && committedGeneration > 0)
+  }
   public var pageURL: URL? {
     if historyRepair != nil { return state.url }
     if restoringDroppedState != nil { return webView?.backForwardList.currentItem?.url }
-    return stoppedLoad.showsCommitted || (stoppedHistoryRepair.isWaiting && committedGeneration > 0) ? webView?.committedURL : webView?.url
+    return showsCommittedURL ? webView?.committedURL : webView?.url
   }
   var lastNavigationCommit: Task<Void, Never>?
   private var restoring: Task<Void, Never>?
@@ -301,14 +304,15 @@ public final class WebTab: NSObject {
     if isDropped {
       let next = pendingAfterStop
       pendingAfterStop = nil
+      stoppedHistoryRepair.cleared()
       showDroppedLoad()
-      next?(webView)
+      runAfterStop(next, in: webView, repairs: false)
+      return
     }
     if stoppedHistoryRepair.stopSent(wasLoading: wasLoading, stillLoading: webView.isLoading, isDropped: isDropped) {
       let next = pendingAfterStop
       pendingAfterStop = nil
-      repairHistory(in: webView, next: next)
-      if historyRepair == nil { next?(webView) }
+      runAfterStop(next, in: webView, repairs: true)
     }
   }
 
@@ -345,6 +349,11 @@ public final class WebTab: NSObject {
 
   func afterHistoryRepair(_ step: @escaping (WKWebView) -> Void) {
     guard let webView else { return }
+    if stoppedHistoryRepair.isWaiting {
+      pendingAfterStop = step
+      state.isLoading = true
+      return
+    }
     lostStep.replaced()
     movedStep.ended()
     stoppedLoad.loadAsked()
@@ -353,12 +362,23 @@ public final class WebTab: NSObject {
       state.isLoading = true
       return
     }
-    if stoppedHistoryRepair.isWaiting {
-      pendingAfterStop = step
-      state.isLoading = true
+    step(webView)
+  }
+
+  private func runAfterStop(_ next: ((WKWebView) -> Void)?, in webView: WKWebView, repairs: Bool) {
+    guard let next else {
+      if repairs { repairHistory(in: webView) }
       return
     }
-    step(webView)
+    lostStep.replaced()
+    movedStep.ended()
+    stoppedLoad.loadAsked()
+    if repairs { repairHistory(in: webView, next: next) }
+    if historyRepair == nil {
+      next(webView)
+    } else {
+      state.isLoading = true
+    }
   }
 
   private func endHistoryRepairOnceListIsBack() {
@@ -939,8 +959,7 @@ public final class WebTab: NSObject {
       state.isRetrying = false
       endRefreshIfDue()
       if repairsHistory, let webView {
-        repairHistory(in: webView, next: next)
-        if historyRepair == nil { next?(webView) }
+        runAfterStop(next, in: webView, repairs: true)
       }
     }
   }
@@ -958,7 +977,7 @@ public final class WebTab: NSObject {
   private func askIfLost(in view: WKWebView) {
     let redirect = movedStep.redirect
     view.evaluateJavaScript("1", in: nil, in: .defaultClient) { [weak self, weak view] answer in
-      guard case .success = answer, let self, let view, self.webView === view,
+      guard case .success = answer, let self, let view, self.webView === view, self.pendingAfterStop == nil,
         let lost = self.movedStep.redirect, lost == redirect else { return }
       let isStopped = self.movedStep.isStopped
       guard lost.httpMethod == "GET", let url = lost.url else {
@@ -1012,7 +1031,7 @@ public final class WebTab: NSObject {
 
   private func securityChanged() {
     guard historyRepair == nil, let webView else { return }
-    updateSecurity(url: stoppedLoad.showsCommitted ? state.url : webView.url, hasOnlySecureContent: webView.hasOnlySecureContent)
+    updateSecurity(url: pageURL, hasOnlySecureContent: webView.hasOnlySecureContent)
   }
 
   func refreshPendingSecurity() {
@@ -1250,6 +1269,10 @@ extension WebTab: WKNavigationDelegate {
         preferences.preferredContentMode = desktopSite(for: request.url) ? .desktop : .mobile
         let staysOnPage = navigationAction.navigationType != .reload && navigationAction.request.httpMethod == "GET"
         let isJump = staysOnPage && isMoveInPage(to: request.url, in: webView)
+        if !isJump, request.isUserInitiated || !isProvisional {
+          stoppedHistoryRepair.cleared()
+          pendingAfterStop = nil
+        }
         if !isJump, !request.isRedirect || loadStart.isWaiting {
           loadStart.asked(traversalTarget: navigationAction.navigationType == .backForward && !request.isRedirect ? request.url : nil)
         }

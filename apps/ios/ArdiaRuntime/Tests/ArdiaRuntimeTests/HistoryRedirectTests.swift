@@ -106,43 +106,45 @@ struct HistoryRedirectTests {
     }
   }
 
+  private final class FlashRecorder {
+    let tab: WebTab
+    let home: URL
+    let other: URL
+    var stopped = false
+    var sawStop = false
+    var sawHome = false
+    var sawEnded = false
+    var recording = true
+    var flashes: [String] = []
+
+    init(tab: WebTab, home: URL, other: URL) {
+      self.tab = tab
+      self.home = home
+      self.other = other
+    }
+
+    func record(_ source: String) {
+      guard recording, sawStop else { return }
+      if tab.state.url == home { sawHome = true }
+      if sawHome, !tab.state.isLoading, tab.state.url == home { sawEnded = true }
+      if sawHome, tab.state.url == other {
+        flashes.append("\(source): url=\(String(describing: tab.state.url)) loading=\(tab.state.isLoading)")
+      } else if sawEnded, tab.lastCommittedURL != home || tab.state.url != home || tab.state.isLoading {
+        flashes.append("\(source): url=\(String(describing: tab.state.url)) loading=\(tab.state.isLoading) committed=\(String(describing: tab.lastCommittedURL))")
+      }
+    }
+  }
+
   @Test("Stop right as the redirect arrives repairs history and never flashes the stopped address", arguments: [false, true])
   func stopsAtRedirect(defersOneTurn: Bool) async throws {
     let site = try await MovedSite()
     try await Self.restored(site, movedTo: site.other) { tab in
       let view = try #require(tab.webView)
-      final class FlashRecorder {
-        let tab: WebTab
-        let home: URL
-        let other: URL
-        var stopped = false
-        var sawStop = false
-        var sawHome = false
-        var sawEnded = false
-        var recording = true
-        var flashes: [String] = []
-
-        init(tab: WebTab, home: URL, other: URL) {
-          self.tab = tab
-          self.home = home
-          self.other = other
-        }
-
-        func record(_ source: String) {
-          guard recording, sawStop else { return }
-          if tab.state.url == home { sawHome = true }
-          if sawHome, !tab.state.isLoading, tab.state.url == home { sawEnded = true }
-          if sawHome, tab.state.url == other {
-            flashes.append("\(source): url=\(String(describing: tab.state.url)) loading=\(tab.state.isLoading)")
-          } else if sawEnded, tab.lastCommittedURL != home || tab.state.url != home || tab.state.isLoading {
-            flashes.append("\(source): url=\(String(describing: tab.state.url)) loading=\(tab.state.isLoading) committed=\(String(describing: tab.lastCommittedURL))")
-          }
-        }
-      }
       let home = site.page("/home")
       let recorder = FlashRecorder(tab: tab, home: home, other: site.other)
-      let watchURL = view.observe(\.url, options: [.new]) { view, _ in
+      let watchURL = view.observe(\.url, options: [.new]) { [weak recorder] view, _ in
         MainActor.assumeIsolated {
+          guard let recorder else { return }
           recorder.record("url")
           guard !recorder.stopped, view.url == site.other else { return }
           recorder.stopped = true
@@ -159,11 +161,11 @@ struct HistoryRedirectTests {
           }
         }
       }
-      let watchLoading = view.observe(\.isLoading, options: [.new]) { _, _ in
-        MainActor.assumeIsolated { recorder.record("loading") }
+      let watchLoading = view.observe(\.isLoading, options: [.new]) { [weak recorder] _, _ in
+        MainActor.assumeIsolated { recorder?.record("loading") }
       }
-      let watchProgress = view.observe(\.estimatedProgress, options: [.new]) { _, _ in
-        MainActor.assumeIsolated { recorder.record("progress") }
+      let watchProgress = view.observe(\.estimatedProgress, options: [.new]) { [weak recorder] _, _ in
+        MainActor.assumeIsolated { recorder?.record("progress") }
       }
       defer {
         watchURL.invalidate()

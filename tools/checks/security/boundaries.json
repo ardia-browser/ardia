@@ -1179,6 +1179,18 @@
       ]
     },
     {
+      "id": "import:firefox-cookie-partitions",
+      "source": "import",
+      "guard": "The Firefox cookie reader decodes only complete hex escapes and skips cookies with malformed partition hosts or ports.",
+      "checks": [
+        "crates/import-readers/src/firefox.rs#fn origin_attributes",
+        "crates/import-readers/src/firefox.rs#fn percent_escapes_require_two_hex_digits",
+        "crates/import-readers/src/firefox.rs#fn partition_ports_require_unsigned_decimal_digits",
+        "crates/import-readers/src/firefox.rs#fn partition_hosts_require_nonempty_labels"
+      ],
+      "detected": false
+    },
+    {
       "id": "import:chromium-bookmarks-rust",
       "source": "import",
       "guard": "Rust Chromium bookmarks parser behind import-core and libardia_import: a Bookmarks file over 64 MiB is refused before it is read, RFC JSON only with at most 200 nested containers, 64 folder levels and 250,000 nodes; titles and URLs reach the tree verbatim and scheme policy stays with import:bookmarks; the shared hostile list runs through the Rust crate",

@@ -352,7 +352,7 @@ export async function cmdLogpoint(ctx: Ctx, argv: string[]): Promise<Result> {
   const points = pointsOf(page);
   if (action === "list") return new Result({ logpoints: points }, listText(points));
   if (action === "rm" || action === "clear") {
-    const ids = action === "clear" || args[1] === "--all" ? points.map((point) => point.id) : args.slice(1);
+    const ids = action === "clear" || args[1] === "--all" ? points.map((point) => point.id) : [...new Set(args.slice(1))];
     if (action === "rm" && ids.length === 0) throw new Usage("Usage: ardia browse logpoint rm <id>... | logpoint clear");
     return removePoints(ctx, page, ids);
   }

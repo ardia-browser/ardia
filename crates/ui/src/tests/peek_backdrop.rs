@@ -215,3 +215,72 @@ fn pages_drawn_under_the_app_keep_the_scrim_drawn_over_them(cx: &mut TestAppCont
     assert!(browser.bounds(cx, "peek-scrim").is_some());
     assert!(shades(&browser, cx).is_empty());
 }
+
+#[gpui::test]
+fn a_menu_casts_its_shadow_on_the_page_until_it_closes(cx: &mut TestAppContext) {
+    let browser = slotted(cx, true);
+    let page = page_of(&browser, &browser.active());
+    assert!(shades(&browser, cx).is_empty());
+    let open = |at: Option<gpui::Point<gpui::Pixels>>, cx: &mut TestAppContext| {
+        browser.update(cx, |view, window, cx| {
+            let menu = at.map(|at| (crate::msg::MenuTarget::App, at));
+            view.handle(Msg::Menu(menu), window, cx)
+        })
+    };
+    let at = gpui::point(
+        gpui::px(page.x as f32 + 200.0),
+        gpui::px(page.y as f32 + 40.0),
+    );
+    open(Some(at), cx);
+    let shaded = shades(&browser, cx);
+    let [shade] = shaded.as_slice() else {
+        panic!("one shade for the one page: {shaded:?}");
+    };
+    assert!(shades_page(shade, page));
+    assert_eq!(shade.opacity, 0.0, "the page itself isn't dimmed");
+    let menu = browser.drawn(cx, "context-menu");
+    assert!(!shade.shadows.is_empty(), "the menu's shadow: {shade:?}");
+    for shadow in &shade.shadows {
+        assert_eq!(shadow.caster.origin.x.0, f32::from(menu.left()) as i32);
+        assert_eq!(shadow.caster.origin.y.0, f32::from(menu.top()) as i32);
+        assert!(shadow.bounds.origin.y.0 > shadow.caster.origin.y.0);
+        assert!(shadow.blur > 0.0 && shadow.color.a > 0.0);
+    }
+    open(None, cx);
+    assert!(
+        shades(&browser, cx).is_empty(),
+        "the shadow outlived the menu"
+    );
+}
+
+#[gpui::test]
+fn only_windows_menus_use_the_two_softer_shadows(cx: &mut TestAppContext) {
+    use state::platform::Platform;
+    for (platform, blurs) in [
+        (Platform::Windows, vec![3.5, 13.0]),
+        (Platform::Mac, vec![theme::tokens::shadow::POPOVER.radius]),
+        (Platform::Linux, vec![theme::tokens::shadow::POPOVER.radius]),
+    ] {
+        let _drawn = super::support::DrawnPlatform::on(cx, platform);
+        let browser = slotted(cx, true);
+        let page = page_of(&browser, &browser.active());
+        let at = gpui::point(
+            gpui::px(page.x as f32 + 200.0),
+            gpui::px(page.y as f32 + 40.0),
+        );
+        browser.update(cx, |view, window, cx| {
+            view.handle(
+                Msg::Menu(Some((crate::msg::MenuTarget::App, at))),
+                window,
+                cx,
+            )
+        });
+        let shaded = shades(&browser, cx);
+        let drawn: Vec<f32> = shaded[0].shadows.iter().map(|shadow| shadow.blur).collect();
+        assert_eq!(drawn, blurs, "{platform:?}");
+        for shadow in &shaded[0].shadows {
+            assert!(shadow.radius <= shadow.caster_radius, "{platform:?}");
+        }
+        browser.remove_window(cx);
+    }
+}

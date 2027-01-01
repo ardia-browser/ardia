@@ -1793,6 +1793,12 @@ fn level(
         width,
         p,
     )
+    .cast_shadow_on_page()
+    .when(
+        !p.glass
+            && crate::window::caption_buttons::platform() == state::shortcuts::Platform::Windows,
+        |panel| panel.shadow(crate::primitives::controls::menu_shadows(p)),
+    )
     .debug_selector(move || selector.into())
     .when(back, |panel| panel.child(back_row(ctx, depth, columns)))
     .child(

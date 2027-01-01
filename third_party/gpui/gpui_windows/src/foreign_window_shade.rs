@@ -4,7 +4,10 @@ use std::{
     sync::Once,
 };
 
-use gpui::ForeignWindowShade;
+mod soft_shadow;
+
+use gpui::{ForeignWindowShade, ForeignWindowShadow};
+use soft_shadow::Area;
 use windows::{
     Win32::{
         Foundation::*,
@@ -25,6 +28,7 @@ use windows::{
 
 const SHADE_CLASS_NAME: PCWSTR = w!("Zed::ForeignWindowShade");
 const FOLLOW_SUBCLASS: usize = 0x5AD3;
+const SHADOW_AREA: WINDOW_LONG_PTR_INDEX = WINDOW_LONG_PTR_INDEX(0);
 const PLACEMENT_SLACK: i32 = 1;
 
 #[derive(Default)]
@@ -44,6 +48,7 @@ struct Shaded {
     page: HWND,
     shade: HWND,
     alpha: u8,
+    cast: Option<(Area, Vec<ForeignWindowShadow>)>,
 }
 
 thread_local! {
@@ -56,7 +61,11 @@ impl ForeignShades {
         {
             let mut state = self.state.borrow_mut();
             state.owner = Some(owner);
-            state.wanted = wanted.to_vec();
+            state.wanted = wanted
+                .iter()
+                .filter(|shade| shade.shadows.is_empty() || cast_of(shade).is_some())
+                .cloned()
+                .collect();
         }
         resolve(&self.state);
     }
@@ -99,19 +108,25 @@ fn resolve(state: &Rc<RefCell<State>>) {
     };
     let wanted = current.wanted.clone();
     current.bound.retain(|entry| {
-        wanted.iter().any(|shade| shade.id == entry.id) && entry.still_bound(owner)
+        wanted
+            .iter()
+            .any(|shade| shade.id == entry.id && shade.shadows.is_empty() == entry.cast.is_none())
+            && entry.still_bound(owner)
     });
     let mut waiting = false;
     for shade in &wanted {
         let alpha = shade_alpha(shade.opacity);
         if let Some(entry) = current.bound.iter_mut().find(|entry| entry.id == shade.id) {
-            entry.set_alpha(alpha);
+            match cast_of(shade) {
+                Some(cast) => entry.set_cast(shade.bounds, cast),
+                None => entry.set_alpha(alpha),
+            }
             continue;
         }
         let taken: Vec<HWND> = current.bound.iter().map(|entry| entry.page).collect();
         match owned_window_at(owner, shade.bounds, &taken) {
             Some(page) => {
-                if let Some(entry) = Shaded::new(shade.id, owner, page, alpha) {
+                if let Some(entry) = Shaded::new(shade, owner, page) {
                     current.bound.push(entry);
                 }
             }
@@ -182,13 +197,24 @@ unsafe extern "system" fn placement_changed(
     }
 }
 
+fn cast_of(shade: &ForeignWindowShade) -> Option<(Area, Vec<ForeignWindowShadow>)> {
+    let area = soft_shadow::area_on(shade.bounds, &shade.shadows)?;
+    Some((area, shade.shadows.clone()))
+}
+
 impl Shaded {
-    fn new(id: u64, owner: HWND, page: HWND, alpha: u8) -> Option<Self> {
+    fn new(wanted: &ForeignWindowShade, owner: HWND, page: HWND) -> Option<Self> {
+        let cast = cast_of(wanted);
+        let through = if cast.is_some() {
+            WS_EX_TRANSPARENT
+        } else {
+            WINDOW_EX_STYLE(0)
+        };
         let instance = module_instance();
         register_shade_class(instance);
         let shade = unsafe {
             CreateWindowExW(
-                WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW,
+                WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW | through,
                 SHADE_CLASS_NAME,
                 None,
                 WS_POPUP,
@@ -211,12 +237,21 @@ impl Shaded {
         };
         unsafe { SetWindowLongPtrW(shade, GWLP_USERDATA, owner.0 as isize) };
         let mut entry = Self {
-            id,
+            id: wanted.id,
             page,
             shade,
             alpha: 0,
+            cast: None,
         };
-        if !entry.apply_alpha(alpha) {
+        let alpha = shade_alpha(wanted.opacity);
+        let shown = match cast {
+            Some(cast) => {
+                entry.set_cast(wanted.bounds, cast);
+                entry.cast.is_some()
+            }
+            None => entry.apply_alpha(alpha),
+        };
+        if !shown {
             return None;
         }
         let followed = unsafe {
@@ -245,6 +280,25 @@ impl Shaded {
         if alpha != self.alpha && self.apply_alpha(alpha) {
             self.alpha = alpha;
         }
+    }
+
+    fn set_cast(
+        &mut self,
+        page: gpui::Bounds<gpui::DevicePixels>,
+        cast: (Area, Vec<ForeignWindowShadow>),
+    ) {
+        if self.cast.as_ref() == Some(&cast) {
+            return;
+        }
+        let (area, shadows) = &cast;
+        let pixels = soft_shadow::pixels(page, *area, shadows);
+        if let Err(error) = soft_shadow::paint(self.page, self.shade, *area, &pixels) {
+            log::error!("drawing a shadow over a foreign window: {error}");
+            return;
+        }
+        unsafe { SetWindowLongPtrW(self.shade, SHADOW_AREA, area.pack()) };
+        self.cast = Some(cast);
+        follow(self.page, self.shade);
     }
 
     fn still_bound(&self, owner: HWND) -> bool {
@@ -358,12 +412,24 @@ fn follow(page: HWND, shade: HWND) {
             ShowWindow(shade, SW_HIDE).ok().ok();
             return;
         }
+        let area = Area::unpack(GetWindowLongPtrW(shade, SHADOW_AREA));
         let copied = CreateRectRgn(0, 0, 0, 0);
         if GetWindowRgn(page, copied) == GDI_REGION_TYPE(0) {
             DeleteObject(copied.into()).ok().ok();
             SetWindowRgn(shade, None, true);
-        } else if SetWindowRgn(shade, Some(copied), true) == 0 {
-            DeleteObject(copied.into()).ok().ok();
+        } else {
+            if let Some(area) = area {
+                OffsetRgn(copied, -area.left, -area.top);
+            }
+            if SetWindowRgn(shade, Some(copied), true) == 0 {
+                DeleteObject(copied.into()).ok().ok();
+            }
+        }
+        if let Some(area) = area {
+            place.left += area.left;
+            place.top += area.top;
+            place.right = place.left + area.width;
+            place.bottom = place.top + area.height;
         }
         let above_page = GetWindow(page, GW_HWNDPREV).ok();
         let order = match above_page {
@@ -431,6 +497,7 @@ fn register_shade_class(instance: HINSTANCE) {
         let class = WNDCLASSW {
             lpfnWndProc: Some(shade_procedure),
             lpszClassName: SHADE_CLASS_NAME,
+            cbWndExtra: size_of::<isize>() as i32,
             hInstance: instance,
             hCursor: unsafe { LoadCursorW(None, IDC_ARROW) }.unwrap_or_default(),
             hbrBackground: HBRUSH(unsafe { GetStockObject(BLACK_BRUSH) }.0),
@@ -636,6 +703,7 @@ mod tests {
                 size: size(DevicePixels(rect[2]), DevicePixels(rect[3])),
             },
             opacity,
+            shadows: Vec::new(),
         }
     }
 
@@ -984,5 +1052,56 @@ mod tests {
             assert_eq!(GetWindow(peek, GW_HWNDNEXT).ok(), Some(shade));
             DestroyWindow(peek).ok();
         }
+    }
+
+    #[test]
+    fn a_menu_shadow_darkens_the_page_around_its_cutout_and_moves_with_the_page() {
+        let scene = scene();
+        cut(scene.page, 0);
+        let wanted = ForeignWindowShade {
+            shadows: vec![ForeignWindowShadow {
+                bounds: Bounds {
+                    origin: point(DevicePixels(PAGE[0] + 60), DevicePixels(PAGE[1] + 48)),
+                    size: size(DevicePixels(160), DevicePixels(120)),
+                },
+                caster: Bounds::default(),
+                radius: 0.0,
+                caster_radius: 0.0,
+                blur: 10.0,
+                color: gpui::black().opacity(0.5),
+            }],
+            ..page_shade(0.0)
+        };
+        let shades = ForeignShades::default();
+        shades.set(scene.owner, std::slice::from_ref(&wanted));
+        pump();
+        let shade = shades.shade_of(scene.page).expect("the page is under it");
+        let at = |x: i32, y: i32| unsafe {
+            let rect = rect_of(scene.page);
+            let screen = GetDC(None);
+            let pixel = GetPixel(screen, rect.left + x, rect.top + y);
+            ReleaseDC(None, screen);
+            (pixel.0 & 0xFF) as u8
+        };
+        let (below, beside, far) = (at(140, 163), at(56, 100), at(350, 250));
+        assert!((120..=175).contains(&below), "under the menu: {below}");
+        assert!((180..=225).contains(&beside), "beside the menu: {beside}");
+        assert!(far >= 250, "the rest of the page stays bright: {far}");
+        assert!((120..=135).contains(&at(140, 100)), "the menu itself");
+        let extended = unsafe { GetWindowLongPtrW(shade, GWL_EXSTYLE) } as u32;
+        assert_ne!(extended & WS_EX_TRANSPARENT.0, 0, "clicks go to the page");
+        let offset = |window: HWND| {
+            let (inner, outer) = (rect_of(window), rect_of(scene.page));
+            [inner.left - outer.left, inner.top - outer.top]
+        };
+        assert_eq!(offset(shade), [30, 18]);
+        let moved = [40, 60, PAGE[2], PAGE[3]];
+        move_page(&scene, moved);
+        assert_eq!(offset(shade), [30, 18], "it moves with the page");
+        shades.set(scene.owner, &[shade_at(moved, 0.45)]);
+        let dimmed = shades.shade_of(scene.page).expect("a Peek dims the page");
+        assert_eq!(rect_of(dimmed), rect_of(scene.page));
+        shades.set(scene.owner, &[]);
+        assert!(!unsafe { IsWindow(Some(dimmed)) }.as_bool());
     }
 }

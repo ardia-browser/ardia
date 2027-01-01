@@ -103,11 +103,23 @@ pub(crate) fn padded_crop(
 }
 
 #[allow(missing_docs)]
-#[derive(Copy, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct ForeignWindowShade {
     pub id: u64,
     pub bounds: crate::Bounds<crate::DevicePixels>,
     pub opacity: f32,
+    pub shadows: Vec<ForeignWindowShadow>,
+}
+
+#[allow(missing_docs)]
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct ForeignWindowShadow {
+    pub bounds: crate::Bounds<crate::DevicePixels>,
+    pub caster: crate::Bounds<crate::DevicePixels>,
+    pub radius: f32,
+    pub caster_radius: f32,
+    pub blur: f32,
+    pub color: crate::Hsla,
 }
 
 #[allow(missing_docs)]

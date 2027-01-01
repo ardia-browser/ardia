@@ -80,9 +80,13 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `scripts/ci/select-root-tests.test.mjs` fails when a root test names or scans a file that doesn't select it. List a root file a
   test only writes into a temporary repo in its `FIXTURE_NAMES`, and build a folder you
   only use as a fixture with a template (`${top}/${folder}/`) so it does not route.
-- `checks` and `root-tests` in `ci.yml` fetch full history: the Windows engine
-  pin checks need it, and an engine key test and a `warm-main` test skip without it. Keep these checkouts unfiltered. The
-  previous root suite's `blob:limit=300k` fetch could stall (#19220).
+- **History in `ci.yml`** (#20412): never use `fetch-depth: 0` there. `actions/checkout` then fetches every branch in the repository,
+  which took 23 to 76 s per job. `checks` and `root-tests` use 2147483647, git's infinite depth, which fetches the whole history of the
+  one ref they test. `gate` takes two commits without blobs. Then `scripts/ci/fetch-history.sh` adds `main`, a stacked PR's base branch
+  and, with `--tags`, the tags: the Windows engine pin checks need history and tags, and an engine key test, a `warm-main` test and
+  the official plugin history tests skip without them. Keep the two test checkouts unfiltered: tests that read old files fetch them one by
+  one from a partial clone, and the previous root suite's `blob:limit=300k` fetch could stall (#19220). The gate's checkout is sparse,
+  so add a path there when one of its scripts reads a new file; `scripts/ci/fetch-history.test.mjs` checks the known ones.
 - **`generalized-tests` in `release.yml`** runs no tests, despite its name (#20244). On `ubuntu-24.04` it picks the release commit, runs
   the release preflight and requires a finished, successful `ci.yml` push run on `main` for exactly that commit. If `verify-formal.yml` or `engine.yml`
   ran for it, that run must have finished without failing too. It fetches one commit, or full history when `commit` or `from_run` is set, because

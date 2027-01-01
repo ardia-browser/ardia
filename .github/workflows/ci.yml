@@ -63,10 +63,28 @@ jobs:
             await vouch.gate({ github, context, core });
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: 2
+          fetch-tags: false
           filter: blob:none
           persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /.github/
+            /scripts/
+            /tools/checks/
+            /spec/feature-matrix.json
+            /spec/desktop-stubs/
+            /engine/desktop-unsupported-ops.json
+            /package.json
+            *.test.mjs
+            *.test.ts
         if: steps.vouch.outputs.run == 'true'
+      - name: Fetch the base branch's history
+        if: steps.vouch.outputs.run == 'true'
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: scripts/ci/fetch-history.sh "$PR_BASE" "$PR_HEAD"
       - name: Classify changed paths
         if: steps.vouch.outputs.run == 'true'
         id: plan
@@ -112,8 +130,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: 2147483647
+          fetch-tags: false
           persist-credentials: false
+      - name: Fetch the base branch's history and the release tags
+        run: scripts/ci/fetch-history.sh --tags
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"
@@ -137,8 +158,11 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          fetch-depth: 0
+          fetch-depth: 2147483647
+          fetch-tags: false
           persist-credentials: false
+      - name: Fetch the base branch's history and the release tags
+        run: scripts/ci/fetch-history.sh --tags
       - uses: ./.github/actions/tune-runner
         with:
           eatmydata: "true"

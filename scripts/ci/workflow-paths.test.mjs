@@ -100,8 +100,9 @@ test("Land and the shepherd use the same documented UI approvers on the default 
 test("shared checks have the history needed to verify Windows engine pins", () => {
   for (const job of [ci.jobs.checks, ci.jobs["root-tests"]]) {
     const checkout = job.steps.find((step) => step.uses?.startsWith("actions/checkout@")).with;
-    assert.equal(checkout["fetch-depth"], 0);
+    assert.equal(checkout["fetch-depth"], 2147483647, "git's infinite depth: the whole history of one ref, where 0 fetches every branch");
     assert.equal(checkout.filter, undefined, "the filtered root suite checkout could stall (#19220)");
+    assert.equal(job.steps[1].run, "scripts/ci/fetch-history.sh --tags");
     assert.equal(checkout["sparse-checkout"], undefined);
   }
 });

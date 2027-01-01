@@ -3,6 +3,7 @@ package com.ardia.browser
 internal class PageAppLinks(
     private val clock: () -> Long,
     private val clientRedirectWindowMillis: Long = DEFAULT_CLIENT_REDIRECT_WINDOW_MILLIS,
+    private val pendingRedirectWindowMillis: Long = DEFAULT_PENDING_REDIRECT_WINDOW_MILLIS,
 ) {
     private enum class Phase {
         Idle,
@@ -13,12 +14,14 @@ internal class PageAppLinks(
     private var phase = Phase.Idle
     private var originHost: String? = null
     private var fromNewTab = false
+    private var startedAt = 0L
     private var committedAt = 0L
 
     fun startedFromPopup(openerHost: String?) {
         phase = Phase.Pending
         originHost = openerHost
         fromNewTab = true
+        startedAt = clock()
         committedAt = 0L
     }
 
@@ -26,7 +29,7 @@ internal class PageAppLinks(
         if (hasGesture && !isRedirect) {
             return ExternalLinks.triesAppFirst(url, currentHost)
         }
-        if (!isActiveChain()) return false
+        if (!isActiveChain(isRedirect)) return false
         if (fromNewTab && ExternalLinks.isSameSite(url, originHost)) return false
         return ExternalLinks.triesAppFirst(url, originHost) && ExternalLinks.triesAppFirst(url, currentHost)
     }
@@ -36,11 +39,13 @@ internal class PageAppLinks(
             phase = Phase.Pending
             originHost = currentHost
             fromNewTab = false
+            startedAt = clock()
             committedAt = 0L
             return
         }
-        if (isActiveChain()) {
+        if (isActiveChain(isRedirect)) {
             phase = Phase.Pending
+            startedAt = clock()
             committedAt = 0L
         } else {
             reset()
@@ -56,8 +61,12 @@ internal class PageAppLinks(
         when (phase) {
             Phase.Idle -> Unit
             Phase.Pending -> {
-                phase = Phase.Committed
-                committedAt = clock()
+                if (clock() - startedAt in 0 until pendingRedirectWindowMillis) {
+                    phase = Phase.Committed
+                    committedAt = clock()
+                } else {
+                    reset()
+                }
             }
             Phase.Committed -> {
                 if (clock() - committedAt !in 0 until clientRedirectWindowMillis) reset()
@@ -71,16 +80,21 @@ internal class PageAppLinks(
         phase = Phase.Idle
         originHost = null
         fromNewTab = false
+        startedAt = 0L
         committedAt = 0L
     }
 
-    private fun isActiveChain(): Boolean = when (phase) {
+    private fun isActiveChain(isRedirect: Boolean): Boolean = when (phase) {
         Phase.Idle -> false
-        Phase.Pending -> true
+        Phase.Pending -> {
+            val window = if (isRedirect) pendingRedirectWindowMillis else clientRedirectWindowMillis
+            clock() - startedAt in 0 until window
+        }
         Phase.Committed -> clock() - committedAt in 0 until clientRedirectWindowMillis
     }
 
     companion object {
         const val DEFAULT_CLIENT_REDIRECT_WINDOW_MILLIS = 1500L
+        const val DEFAULT_PENDING_REDIRECT_WINDOW_MILLIS = 10_000L
     }
 }

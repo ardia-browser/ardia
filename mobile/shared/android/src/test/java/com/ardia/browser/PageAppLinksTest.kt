@@ -20,7 +20,7 @@ class PageAppLinksTest {
     fun stateSpacePreservesOriginHostExpiryAndResetInvariants() {
         for (fromPopup in listOf(false, true)) {
             for (commitUrl in listOf(null, "about:blank", "https://hop.example/1")) {
-                for (delay in listOf(0L, 1499L, 1500L, 5000L)) {
+                for (delay in listOf(0L, 1499L, 1500L, 9999L, 10_000L)) {
                     for (isRedirect in listOf(false, true)) {
                         var now = 100L
                         val links = PageAppLinks({ now })
@@ -33,7 +33,12 @@ class PageAppLinksTest {
                         now += delay
 
                         val committedWeb = commitUrl != null && BrowserUrl.isWeb(commitUrl)
-                        val active = !committedWeb || delay < PageAppLinks.DEFAULT_CLIENT_REDIRECT_WINDOW_MILLIS
+                        val limit = if (!committedWeb && isRedirect) {
+                            PageAppLinks.DEFAULT_PENDING_REDIRECT_WINDOW_MILLIS
+                        } else {
+                            PageAppLinks.DEFAULT_CLIENT_REDIRECT_WINDOW_MILLIS
+                        }
+                        val active = delay < limit
 
                         assertTrue(
                             "external target should match active=$active",

@@ -181,6 +181,7 @@ internal class WebViewPage(
 
             override fun onNavigationCompleted(navigation: Navigation) {
                 if (web !== webView) return
+                if (!navigation.isSameDocument && !navigation.didCommit()) appLinks.reset()
                 coverNavigation.navigationCompleted(navigation, navigation.didCommit(), navigation.didCommitErrorPage(), navigation.page)
                 if (engine.supportsDocumentStartScripts) {
                     scriptlets.navigationCompleted(navigation, navigation.url, navigation.didCommit(), navigation.isSameDocument)

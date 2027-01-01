@@ -208,6 +208,14 @@ class WebViewPageAppLinksTest {
     }
 
     @Test
+    fun anUncommittedTapExpiresBeforeALaterAutomaticNavigation() {
+        assertFalse(tapped("https://news.example/no-content"))
+        now += PageAppLinks.DEFAULT_CLIENT_REDIRECT_WINDOW_MILLIS
+        assertFalse(tapped(VIDEO, redirect = false, gesture = false))
+        assertNull(opened())
+    }
+
+    @Test
     fun anAutomaticOrTypedRedirectStaysInArdia() {
         assertFalse(tapped(VIDEO, redirect = true, gesture = false))
         assertFalse(tapped(VIDEO, redirect = false, gesture = false))

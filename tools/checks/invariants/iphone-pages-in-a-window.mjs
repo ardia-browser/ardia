@@ -157,7 +157,7 @@ const uses = (body, page, start = 0, callback) => {
       scope.set(key(word), isPage(source));
     }
   }
-  return { loaded, shown };
+  return { loaded, shown, waited };
 };
 
 const checkType = (type) => {
@@ -191,9 +191,14 @@ const checkType = (type) => {
       if (users.some((use) => use.shown)) return [];
     }
     const callback = name && new RegExp(`\\b${name}\\s*(?:\\([^{}]*\\)\\s*)?$`);
+    const hosted = (code) => {
+      const calls = name ? [...code.matchAll(new RegExp(`\\b${name}(?=\\s*[({])`, "g"))].map(({ 0: text, index }) => index + text.length) : [];
+      const loads = (calls.length ? calls : [0]).map((at) => uses(code, `self.${page.replace(/^self\./, "")}`, at)).filter((use) => use.loaded);
+      return !local.waited && loads.length > 0 && loads.every((use) => use.shown);
+    };
     const helper = !stored && !test && methods.some((method) => {
       const use = uses(method.body, page, 0, method.test ? callback : undefined);
-      return use.loaded && (method.test || field && !use.shown);
+      return use.loaded && (method.test ? !(field && hosted(method.body)) : field && !use.shown);
     });
     return tagged || inline || local.loaded || helper ? [call.trim()] : [];
   });
@@ -266,6 +271,7 @@ test("the window check tells a page in a window from one outside it", () => {
 const untagged = (body) => `struct A {\n  @Test func check() async throws {\n    ${body}\n  }\n}\n`;
 const stored = (...methods) => `struct A {\n  let view = WKWebView()\n${methods.map((body, i) => `  @Test func check${i}() async throws {\n    ${body}\n  }`).join("\n")}\n}\n`;
 const fixture = (setup, test = "browse()") => `struct A {\n  var view: WKWebView\n  ${setup}\n  func browse() { view.load(request) }\n  @Test func check() async throws { ${test} }\n}\n`;
+const preparing = (rest, test) => fixture(`func prepare() { self.view = WKWebView()${rest} }`, test).replace(/ {2}func browse.*\n/, "");
 const layout = "view.layoutIfNeeded()";
 const download = "let download = await view.startDownload(using: request)";
 const hosted = `try window.show(view); ${download}`;
@@ -315,6 +321,14 @@ for (const [name, source, expected = 1] of [
   ["initializer fixture hosted in the initializer", fixture("init() throws { self.view = WKWebView(); try window.show(self.view) }"), 0],
   ["initializer fixture hosted by the test", fixture("init() { self.view = WKWebView() }", "try window.show(view); view.load(request)").replace(/ {2}func browse.*\n/, ""), 0],
   ["setup fixture hosted by its loader", fixture("func prepare() { self.view = WKWebView() }", "prepare(); try browse()").replace("{ view.load", "throws { try window.show(view); view.load"), 0],
+  ...[["show(view); view.load(request)", 0], ["show(self.view); view.load(request)", 0], ["show(other); view.load(request)"], ["layout(); view.load(request)"]].map(([rest, expected]) =>
+    [`setup fixture after ${rest}`, preparing("", `prepare(); try window.${rest}`), expected]),
+  ["setup fixture shown before its setup", preparing("", "try window.show(view); prepare(); view.load(request)")],
+  ["setup fixture made again after it was shown", preparing("", "prepare(); try window.show(view); view.load(request); prepare(); view.load(request)")],
+  ["setup fixture shown after an await", preparing("", "prepare(); await ready(); try window.show(view); view.load(request)")],
+  ["setup fixture whose setup awaits", preparing("; await ready()", "await prepare(); try window.show(view); view.load(request)")],
+  ["setup fixture beside a local page", preparing("", "let view = other; prepare(); view.load(request)"), 0],
+  ["tab shown before a helper makes it again for a callback", "struct A { func browse(_ steps: (WebTab) -> Void) { tab.makeLive(); steps(tab) }\n@Test func check() throws { try window.show(tab); browse { tab in tab.load(page) } } }"],
   ["initializer fixture that loads nothing", fixture("init() { self.view = WKWebView() }", layout).replace(/ {2}func browse.*\n/, ""), 0],
   ["initializer local beside a stored view", fixture("init() { let view = WKWebView(); view.layoutIfNeeded() }"), 0],
   ["initializer default argument beside a stored view", fixture("init(view: WKWebView = WKWebView()) { view.layoutIfNeeded() }"), 0],

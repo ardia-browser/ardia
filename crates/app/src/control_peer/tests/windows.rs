@@ -173,3 +173,37 @@ fn hashing_stops_when_the_caller_leaves_and_never_reads_a_network_drive() {
     let me = token_of(std::process::id()).unwrap();
     assert!(launched_from_ardia(&me));
 }
+
+#[test]
+fn a_stray_closing_quote_does_not_hide_later_runner_folders() {
+    let folders = |path: &str| {
+        let searched = super::runner_search_path(path.into());
+        std::env::split_paths(&searched).collect::<Vec<_>>()
+    };
+    assert_eq!(
+        folders(r#"C:\Tools";D:\Programs;E:\bin"#),
+        [r"C:\Tools", r"D:\Programs", r"E:\bin"].map(PathBuf::from)
+    );
+    assert_eq!(
+        folders(r#""C:\Tools;More";D:\bin"#),
+        [r"C:\Tools;More", r"D:\bin"].map(PathBuf::from)
+    );
+    assert_eq!(
+        folders(r#""C:\Tools;More"#),
+        [PathBuf::from(r"C:\Tools;More")]
+    );
+}
+
+#[test]
+fn a_shell_after_a_stray_quote_still_blocks_a_remembered_approval() {
+    let dir = tempfile::tempdir().unwrap();
+    let tools = dir.path().join("tools");
+    std::fs::create_dir(&tools).unwrap();
+    let shell = tools.join("cmd.exe");
+    std::fs::write(&shell, b"test runner").unwrap();
+    let path = format!(r#"{}";{}"#, dir.path().display(), tools.display());
+    let searched = super::runner_search_path(path.into());
+    let folders = std::env::split_paths(&searched);
+    let size = std::fs::metadata(&shell).unwrap().len();
+    assert!(copies_a_runner(folders, size, &hash_of(&shell), &|| false).unwrap());
+}

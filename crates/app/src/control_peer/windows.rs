@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::fs::File;
 use std::io::{self, Read};
 use std::os::windows::ffi::OsStrExt;
@@ -161,6 +162,20 @@ pub(super) fn copies_a_runner(
     Ok(false)
 }
 
+fn runner_search_path(path: OsString) -> OsString {
+    if let Some(text) = path.to_str()
+        && let Some((before, after)) = text.split_once('"')
+        && !before.ends_with(';')
+        && !before.is_empty()
+        && !after.contains('"')
+        && let Some(next) = after.strip_prefix(';')
+        && matches!(next.as_bytes(), [drive, b':', b'\\' | b'/', ..] if drive.is_ascii_alphabetic())
+    {
+        return format!("{before}{after}").into();
+    }
+    path
+}
+
 fn fingerprint(path: &Path, file: &mut File, left: &dyn Fn() -> bool) -> Option<String> {
     if runs_other_code(path) {
         return None;
@@ -174,7 +189,7 @@ fn fingerprint(path: &Path, file: &mut File, left: &dyn Fn() -> bool) -> Option<
         scan::DEADLINE,
         left,
         move |given_up| {
-            let searched = std::env::var_os("PATH").unwrap_or_default();
+            let searched = runner_search_path(std::env::var_os("PATH").unwrap_or_default());
             let folders = std::env::split_paths(&searched).filter(|path| on_a_local_drive(path));
             copies_a_runner(folders, size, &sought, &|| given_up.load(Ordering::Acquire))
         },

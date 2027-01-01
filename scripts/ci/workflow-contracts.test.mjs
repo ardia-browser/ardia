@@ -269,13 +269,19 @@ test("Linux CI runs every engine fixture beside the build, and its test job keep
 
   const kept = commands(checks);
   assert.ok(!kept.some((line) => line.includes("linux-fixtures.sh")));
-  const trimmed = kept.map((line) => line.trim());
-  for (const snippet of [
-    "readelf -h bins/libardia_app_host.so",
-    'node --test "scripts/build/linux/*.test.mjs"',
-    'python3 -m unittest discover -s scripts/build/linux -p "test_*.py"',
-    'scripts/ci/desktop.sh linux-smoke --app "$RUNNER_TEMP/ardia" --out "$RUNNER_TEMP/smoke" --require-ubo',
-  ]) assert.ok(trimmed.some((line) => line === snippet || line.startsWith(`${snippet} `)), snippet);
+  const stepLines = (name) => checks.steps.find((step) => step.name === name).run.split("\n").map((line) => line.trim());
+  const backgrounded = (lines, command, log) => lines.includes(`${command} >"$logs/${log}" 2>&1 &`);
+  const arm64 = stepLines("Linux scripts");
+  const x64 = stepLines("Verify Linux launch work");
+  for (const [label, lines] of [["arm64", arm64], ["x64", x64]]) {
+    assert.ok(lines.includes("readelf -h bins/libardia_app_host.so"), label);
+    assert.ok(backgrounded(lines, 'node --test "scripts/build/linux/*.test.mjs"', "node.log"), label);
+    assert.ok(backgrounded(lines, 'python3 -m unittest discover -s scripts/build/linux -p "test_*.py"', "python.log"), label);
+    assert.ok(lines.includes('wait "$pid_node" || rc=1') && lines.includes('wait "$pid_py" || rc=1'), label);
+  }
+  assert.ok(arm64.includes('exit "$rc"'));
+  assert.ok(x64.includes('wait "$pid_stage" || rc=1') && x64.includes('[ "$rc" = 0 ] || exit "$rc"'));
+  assert.ok(x64.includes('scripts/ci/desktop.sh linux-smoke --app "$RUNNER_TEMP/ardia" --out "$RUNNER_TEMP/smoke" --require-ubo'));
 });
 
 test("macOS CI gives the native test runner every workspace crate, with goldens checked and their diffs kept", (t) => {

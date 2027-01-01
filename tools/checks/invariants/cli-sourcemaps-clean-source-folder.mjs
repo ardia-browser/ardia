@@ -406,6 +406,71 @@ function singleReturnExpr(body) {
   return null;
 }
 
+function numericLiteralValue(node) {
+  const inner = unwrap(node);
+  if (!inner) return null;
+  if (ts.isNumericLiteral(inner)) return Number(inner.text);
+  if (
+    ts.isPrefixUnaryExpression(inner) &&
+    inner.operator === ts.SyntaxKind.MinusToken &&
+    ts.isNumericLiteral(unwrap(inner.operand))
+  ) {
+    return -Number(unwrap(inner.operand).text);
+  }
+  return null;
+}
+
+function isFoundIndexCondition(node, varName) {
+  const expr = unwrap(node);
+  if (!expr) return false;
+  if (ts.isPrefixUnaryExpression(expr) && expr.operator === ts.SyntaxKind.ExclamationToken) {
+    return isMissingIndexCondition(expr.operand, varName);
+  }
+  if (!ts.isBinaryExpression(expr)) return false;
+  const op = expr.operatorToken.kind;
+  const leftIsVar = isIdent(expr.left, varName);
+  const rightIsVar = isIdent(expr.right, varName);
+  const leftNum = numericLiteralValue(expr.left);
+  const rightNum = numericLiteralValue(expr.right);
+  return (
+    (leftIsVar && op === ts.SyntaxKind.GreaterThanEqualsToken && rightNum === 0) ||
+    (leftNum === 0 && op === ts.SyntaxKind.LessThanEqualsToken && rightIsVar) ||
+    (leftIsVar && op === ts.SyntaxKind.GreaterThanToken && rightNum === -1) ||
+    (leftNum === -1 && op === ts.SyntaxKind.LessThanToken && rightIsVar) ||
+    (op === ts.SyntaxKind.ExclamationEqualsEqualsToken &&
+      ((leftIsVar && rightNum === -1) || (leftNum === -1 && rightIsVar)))
+  );
+}
+
+function isMissingIndexCondition(node, varName) {
+  const expr = unwrap(node);
+  if (!expr) return false;
+  if (ts.isPrefixUnaryExpression(expr) && expr.operator === ts.SyntaxKind.ExclamationToken) {
+    return isFoundIndexCondition(expr.operand, varName);
+  }
+  if (!ts.isBinaryExpression(expr)) return false;
+  const op = expr.operatorToken.kind;
+  const leftIsVar = isIdent(expr.left, varName);
+  const rightIsVar = isIdent(expr.right, varName);
+  const leftNum = numericLiteralValue(expr.left);
+  const rightNum = numericLiteralValue(expr.right);
+  return (
+    (leftIsVar && op === ts.SyntaxKind.LessThanToken && rightNum === 0) ||
+    (leftNum === 0 && op === ts.SyntaxKind.GreaterThanToken && rightIsVar) ||
+    (leftIsVar && op === ts.SyntaxKind.LessThanEqualsToken && rightNum === -1) ||
+    (leftNum === -1 && op === ts.SyntaxKind.GreaterThanEqualsToken && rightIsVar) ||
+    (op === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+      ((leftIsVar && rightNum === -1) || (leftNum === -1 && rightIsVar)))
+  );
+}
+
+function statementReturnExpr(stmt) {
+  if (!stmt) return null;
+  if (ts.isReturnStatement(stmt)) return stmt.expression ? unwrap(stmt.expression) : null;
+  if (ts.isBlock(stmt) && stmt.statements.length === 1) return statementReturnExpr(stmt.statements[0]);
+  return null;
+}
+
 function checkMatchingSourceFn(sf) {
   const fn = findTopLevelFn(sf, "matchingSource");
   if (!fn || fn.params.length !== 2 || !ts.isIdentifier(fn.params[0].name) || !ts.isIdentifier(fn.params[1].name)) {
@@ -419,46 +484,107 @@ function checkMatchingSourceFn(sf) {
     problems.push(`matchingSource must delegate to cleanSource/sourceMatches instead of using its own ${kind}`);
   }
 
+  if (!ts.isBlock(fn.body)) {
+    problems.push("matchingSource must return the exact cleanSource match index whenever exact >= 0 and fall back to sourceMatches(source, wanted) otherwise");
+    return problems;
+  }
+
   const wantVars = collectConstLocals(fn.body, (init) => isCleanSourceCall(init, (arg) => isIdent(arg, wantedParam)));
   const isCleanedWanted = (node) => {
     const inner = unwrap(node);
     return isCleanSourceCall(inner, (arg) => isIdent(arg, wantedParam)) || Boolean(inner && ts.isIdentifier(inner) && wantVars.has(inner.text));
   };
 
-  let hasExact = false;
-  let hasFallback = false;
-
-  walk(fn.body, (node) => {
-    if (!ts.isCallExpression(node) || node.arguments.length !== 1) return;
-    const callee = unwrap(node.expression);
-    if (!callee || !ts.isPropertyAccessExpression(callee) || callee.name.text !== "findIndex") return;
-    if (!isIdent(callee.expression, sourcesParam)) return;
-    const cb = unwrap(node.arguments[0]);
-    if (!cb || (!ts.isArrowFunction(cb) && !ts.isFunctionExpression(cb))) return;
-    if (cb.parameters.length !== 1 || !ts.isIdentifier(cb.parameters[0].name)) return;
-    const itemParam = cb.parameters[0].name.text;
+  const findIndexCallback = (node) => {
+    const call = unwrap(node);
+    if (!call || !ts.isCallExpression(call) || call.arguments.length !== 1) return null;
+    const callee = unwrap(call.expression);
+    if (!callee || !ts.isPropertyAccessExpression(callee) || callee.name.text !== "findIndex") return null;
+    if (!isIdent(callee.expression, sourcesParam)) return null;
+    const cb = unwrap(call.arguments[0]);
+    if (!cb || (!ts.isArrowFunction(cb) && !ts.isFunctionExpression(cb))) return null;
+    if (cb.parameters.length !== 1 || !ts.isIdentifier(cb.parameters[0].name)) return null;
     const expr = singleReturnExpr(cb.body);
-    if (!expr) return;
-    if (
-      ts.isBinaryExpression(expr) &&
-      expr.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
-      ((isCleanSourceCall(expr.left, (arg) => isIdent(arg, itemParam)) && isCleanedWanted(expr.right)) ||
-        (isCleanedWanted(expr.left) && isCleanSourceCall(expr.right, (arg) => isIdent(arg, itemParam))))
-    ) {
-      hasExact = true;
-    } else if (
-      ts.isCallExpression(expr) &&
-      isIdent(expr.expression, "sourceMatches") &&
-      expr.arguments.length === 2 &&
-      isIdent(expr.arguments[0], itemParam) &&
-      isIdent(expr.arguments[1], wantedParam)
-    ) {
-      hasFallback = true;
-    }
-  });
+    return expr ? { itemParam: cb.parameters[0].name.text, expr } : null;
+  };
 
-  if (!hasExact) problems.push("matchingSource must prefer an exact cleanSource(source) === cleanSource(wanted) match");
-  if (!hasFallback) problems.push("matchingSource must fall back to sourceMatches(source, wanted)");
+  const isExactFindIndex = (node) => {
+    const cb = findIndexCallback(node);
+    if (!cb || !ts.isBinaryExpression(cb.expr)) return false;
+    return (
+      cb.expr.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+      ((isCleanSourceCall(cb.expr.left, (arg) => isIdent(arg, cb.itemParam)) && isCleanedWanted(cb.expr.right)) ||
+        (isCleanedWanted(cb.expr.left) && isCleanSourceCall(cb.expr.right, (arg) => isIdent(arg, cb.itemParam))))
+    );
+  };
+
+  const isFallbackFindIndex = (node) => {
+    const cb = findIndexCallback(node);
+    if (!cb || !ts.isCallExpression(cb.expr)) return false;
+    return (
+      isIdent(cb.expr.expression, "sourceMatches") &&
+      cb.expr.arguments.length === 2 &&
+      isIdent(cb.expr.arguments[0], cb.itemParam) &&
+      isIdent(cb.expr.arguments[1], wantedParam)
+    );
+  };
+
+  const exactVars = collectConstLocals(fn.body, isExactFindIndex);
+  const fallbackVars = collectConstLocals(fn.body, isFallbackFindIndex);
+  const isFallbackResult = (node) => {
+    const inner = unwrap(node);
+    return isFallbackFindIndex(inner) || Boolean(inner && ts.isIdentifier(inner) && fallbackVars.has(inner.text));
+  };
+
+  const matchesExactFirstBranch = (cond, whenTrue, whenFalse) => {
+    for (const exactName of exactVars) {
+      if (isFoundIndexCondition(cond, exactName) && isIdent(whenTrue, exactName) && isFallbackResult(whenFalse)) {
+        return true;
+      }
+      if (isMissingIndexCondition(cond, exactName) && isFallbackResult(whenTrue) && isIdent(whenFalse, exactName)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  if (exactVars.size === 0) {
+    problems.push("matchingSource must prefer an exact cleanSource(source) === cleanSource(wanted) match");
+  }
+
+  let split = 0;
+  while (
+    split < fn.body.statements.length &&
+    ts.isVariableStatement(fn.body.statements[split]) &&
+    (fn.body.statements[split].declarationList.flags & ts.NodeFlags.Const) !== 0
+  ) {
+    split += 1;
+  }
+  const tail = fn.body.statements.slice(split);
+
+  let validBranch = false;
+  if (tail.length === 1 && ts.isReturnStatement(tail[0]) && tail[0].expression) {
+    const expr = unwrap(tail[0].expression);
+    if (expr && ts.isConditionalExpression(expr)) {
+      validBranch = matchesExactFirstBranch(expr.condition, expr.whenTrue, expr.whenFalse);
+    }
+  } else if (tail.length === 2 && ts.isIfStatement(tail[0]) && !tail[0].elseStatement && ts.isReturnStatement(tail[1])) {
+    const thenExpr = statementReturnExpr(tail[0].thenStatement);
+    const afterExpr = statementReturnExpr(tail[1]);
+    if (thenExpr && afterExpr) {
+      validBranch = matchesExactFirstBranch(tail[0].expression, thenExpr, afterExpr);
+    }
+  } else if (tail.length === 1 && ts.isIfStatement(tail[0]) && tail[0].elseStatement) {
+    const thenExpr = statementReturnExpr(tail[0].thenStatement);
+    const elseExpr = statementReturnExpr(tail[0].elseStatement);
+    if (thenExpr && elseExpr) {
+      validBranch = matchesExactFirstBranch(tail[0].expression, thenExpr, elseExpr);
+    }
+  }
+
+  if (!validBranch) {
+    problems.push("matchingSource must return the exact cleanSource match index whenever exact >= 0 and fall back to sourceMatches(source, wanted) otherwise");
+  }
 
   return problems;
 }
@@ -503,6 +629,7 @@ test("sourcemaps cleanSource invariant rejects regressions and accepts valid ref
   const dotSlashStep = '.replace(/^\\.?\\//u, "")';
   const queryStep = '.replace(/\\?.*$/u, "")';
   const exactMatchLine = "const exact = sources.findIndex((source) => cleanSource(source) === want);";
+  const matchingReturnLine = "return exact >= 0 ? exact : sources.findIndex((source) => sourceMatches(source, wanted));";
   const cleanSourceFn =
     'function cleanSource(text: string): string {\n  return text.replace(/^(webpack|vite|file):\\/\\/[^/]*\\/?/u, "").replace(/^\\.?\\//u, "").replace(/\\?.*$/u, "");\n}';
   const returnLine = "return have === want || have.endsWith(`/${want}`) || want.endsWith(`/${have}`);";
@@ -531,6 +658,11 @@ test("sourcemaps cleanSource invariant rejects regressions and accepts valid ref
       "  cleanSource(source);\n  const want = cleanSource(wanted);\n  return source === want || source.endsWith(`/${want}`) || want.endsWith(`/${source}`);",
     ],
     [exactMatchLine, "const exact = sources.findIndex((source) => source === want);"],
+    [matchingReturnLine, "return sources.findIndex((source) => sourceMatches(source, wanted));"],
+    [matchingReturnLine, "return exact >= 0 ? sources.findIndex((source) => sourceMatches(source, wanted)) : exact;"],
+    [matchingReturnLine, "return exact < 0 ? exact : sources.findIndex((source) => sourceMatches(source, wanted));"],
+    [matchingReturnLine, "return exact > 0 ? exact : sources.findIndex((source) => sourceMatches(source, wanted));"],
+    [matchingReturnLine, "return exact >= 0 ? exact : -1;"],
   ];
 
   for (const [target, replacement] of mutations) {
@@ -555,6 +687,12 @@ test("sourcemaps cleanSource invariant rejects regressions and accepts valid ref
       '  return cleanSource(source) === cleanSource(wanted) || cleanSource(source).endsWith("/" + cleanSource(wanted)) || cleanSource(wanted).endsWith("/" + cleanSource(source));',
     ],
     ["function cleanSource(text: string): string {", "export function cleanSource(text: string): string {"],
+    [matchingReturnLine, "if (exact >= 0) return exact;\n  return sources.findIndex((source) => sourceMatches(source, wanted));"],
+    [
+      matchingReturnLine,
+      "if (exact === -1) {\n    return sources.findIndex((source) => sourceMatches(source, wanted));\n  } else {\n    return exact;\n  }",
+    ],
+    [matchingReturnLine, "return exact !== -1 ? exact : sources.findIndex((source) => sourceMatches(source, wanted));"],
   ];
 
   for (const [target, replacement] of validRefactors) {

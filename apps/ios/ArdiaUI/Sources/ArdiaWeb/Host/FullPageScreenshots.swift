@@ -4,8 +4,6 @@ import UIKit
 import WebKit
 
 final class FullPageScreenshots: NSObject, UIScreenshotServiceDelegate {
-  private static let uncoveredShare: CGFloat = 0.5
-
   private weak var session: WebSession?
 
   init(session: WebSession) {
@@ -41,10 +39,9 @@ final class FullPageScreenshots: NSObject, UIScreenshotServiceDelegate {
       let window = scene?.keyWindow, webView.window === window, window.rootViewController?.presentedViewController == nil
     else { return nil }
     let frame = webView.convert(webView.bounds, to: window)
-    let shown = frame.intersection(window.bounds)
     guard abs(frame.width - webView.bounds.width) < 0.5, abs(frame.height - webView.bounds.height) < 0.5,
-      shown.width >= window.bounds.width * Self.uncoveredShare, shown.height >= window.bounds.height * Self.uncoveredShare,
-      window.hitTest(CGPoint(x: shown.midX, y: shown.midY), with: nil)?.isDescendant(of: webView) == true
+      window.bounds.insetBy(dx: -0.5, dy: -0.5).contains(frame),
+      window.hitTest(CGPoint(x: frame.midX, y: frame.midY), with: nil)?.isDescendant(of: webView) == true
     else { return nil }
     return FrontPage(webView: webView, tab: tab.id, loads: tab.loads, url: tab.pageURL, width: webView.scrollView.contentSize.width)
   }

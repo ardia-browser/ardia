@@ -2,8 +2,6 @@ import CoreGraphics
 import Foundation
 
 nonisolated struct FullPageSpot: Equatable {
-  static let smallestShownShare: CGFloat = 0.25
-
   let page: Int
   let rect: CGRect
 
@@ -17,14 +15,19 @@ nonisolated struct FullPageSpot: Equatable {
       top -= pages[index].height
       index += 1
     }
+    var wanted = seen.height * scale
+    let left = pages[index].height - top
+    if left < wanted / 2, index < pages.count - 1 {
+      wanted -= left
+      top = 0
+      index += 1
+    }
     let sheet = pages[index]
-    let wanted = seen.height * scale
     let height = min(wanted, sheet.height - top)
-    let left = seen.minX * scale
-    let width = min(seen.width * scale, sheet.width - left)
-    guard height >= wanted * Self.smallestShownShare, width > 0 else { return nil }
+    let width = min(seen.width * scale, sheet.width - seen.minX * scale)
+    guard height >= wanted / 4, width > 0 else { return nil }
     page = index
-    rect = CGRect(x: sheet.minX + left, y: sheet.maxY - top - height, width: width, height: height)
+    rect = CGRect(x: sheet.minX + seen.minX * scale, y: sheet.maxY - top - height, width: width, height: height)
   }
 
   static func pages(of pdf: Data) -> [CGRect] {

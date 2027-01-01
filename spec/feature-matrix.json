@@ -118,6 +118,15 @@
       "iphone": "implemented",
       "android": "implemented"
     },
+    "full-page-capture": {
+      "title": "Capture a whole page (Full Page in the iPhone screenshot editor, Capture more on Android)",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "implemented",
+      "android": "tracked:#20510"
+    },
     "history": {
       "title": "Browsing history",
       "core": "browsing, mobile-store",

@@ -34,6 +34,12 @@ import Testing
     #expect(spot(at: 2600, in: sheets)?.rect == CGRect(x: 0, y: 0, width: 400, height: 400))
   }
 
+  @Test func `just before a sheet ends, the next one holds the part`() {
+    let sheets = [CGRect(x: 0, y: 0, width: 400, height: 3000), CGRect(x: 0, y: 0, width: 400, height: 2000)]
+    #expect(spot(at: 2900, in: sheets)?.page == 1)
+    #expect(spot(at: 2900, in: sheets)?.rect == CGRect(x: 0, y: 1300, width: 400, height: 700))
+  }
+
   @Test func `a page that grew past its PDF has no answer`() {
     #expect(spot(at: 7000, of: CGSize(width: 400, height: 8000), in: [sheet]) == nil)
     #expect(spot(at: 0, in: []) == nil)

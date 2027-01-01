@@ -1,4 +1,4 @@
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use futures::StreamExt;
@@ -92,31 +92,56 @@ fn set(c: &AppCoordinator, status: Status) {
     c.signal.emit(ui::host_data::HostTopics::SYNC);
 }
 
+async fn run_off_main<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    crate::counted::prepare_in_background(None, "ardia-challenge-model", work)
+        .await
+        .unwrap_or_else(|_| Err("the model folder could not be reached".to_owned()))
+}
+
 pub fn remove(c: &AppCoordinator) {
     let dir = model_dir(c);
-    let _ = std::fs::remove_dir_all(dir);
-    set(c, Status::Absent);
-    telemetry::counts::count("challenge_model_removed");
+    let weak = c.weak();
+    c.spawn(async move {
+        let removed = run_off_main(move || match std::fs::remove_dir_all(dir) {
+            Err(problem) if problem.kind() != std::io::ErrorKind::NotFound => {
+                Err(problem.to_string())
+            }
+            _ => Ok(()),
+        })
+        .await;
+        let Some(c) = weak.upgrade() else {
+            return;
+        };
+        match removed {
+            Ok(()) => {
+                set(&c, Status::Absent);
+                telemetry::counts::count("challenge_model_removed");
+            }
+            Err(problem) => set(&c, Status::Failed(problem)),
+        }
+    });
 }
 
 pub fn download(c: &AppCoordinator) {
     if matches!(status(c), Status::Downloading { .. }) {
         return;
     }
-    if card_path(c).is_file() {
-        set(c, Status::Ready);
-        return;
-    }
     set(c, Status::Downloading { done: 0 });
-    telemetry::counts::count("challenge_model_downloads");
+    let card = card_path(c);
     let weak = c.weak();
     c.spawn(async move {
+        let present = run_off_main(move || Ok(card.is_file())).await;
         let Some(c) = weak.upgrade() else {
             return;
         };
-        let dir = model_dir(&c);
-        let result = fetch_all(&dir, &c).await;
-        match result {
+        if present == Ok(true) {
+            set(&c, Status::Ready);
+            return;
+        }
+        telemetry::counts::count("challenge_model_downloads");
+        match fetch_all(model_dir(&c), &c).await {
             Ok(()) => set(&c, Status::Ready),
             Err(problem) => {
                 telemetry::counts::count("challenge_model_download_failures");
@@ -126,8 +151,20 @@ pub fn download(c: &AppCoordinator) {
     });
 }
 
-async fn fetch_all(dir: &Path, c: &AppCoordinator) -> Result<(), String> {
-    std::fs::create_dir_all(dir).map_err(|problem| problem.to_string())?;
+const WRITE_AT: usize = 4 * 1024 * 1024;
+
+async fn written(mut handle: std::fs::File, bytes: Vec<u8>) -> Result<std::fs::File, String> {
+    run_off_main(move || {
+        use std::io::Write;
+        handle
+            .write_all(&bytes)
+            .map_err(|problem| problem.to_string())?;
+        Ok(handle)
+    })
+    .await
+}
+
+async fn fetch_all(dir: PathBuf, c: &AppCoordinator) -> Result<(), String> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(600))
         .redirect_policy(crate::net::redirects::policy())
@@ -136,13 +173,22 @@ async fn fetch_all(dir: &Path, c: &AppCoordinator) -> Result<(), String> {
     let token = std::env::var("ARDIA_CHALLENGE_MODEL_TOKEN")
         .ok()
         .filter(|value| !value.is_empty());
+    let folder = dir.clone();
+    run_off_main(move || std::fs::create_dir_all(folder).map_err(|problem| problem.to_string()))
+        .await?;
     let mut done = 0u64;
     for file in FILES {
         let target = dir.join(file);
-        if target.is_file() {
-            done += std::fs::metadata(&target)
-                .map(|meta| meta.len())
-                .unwrap_or(0);
+        let there = target.clone();
+        let size = run_off_main(move || {
+            Ok(std::fs::metadata(there)
+                .ok()
+                .filter(|meta| meta.is_file())
+                .map(|meta| meta.len()))
+        })
+        .await?;
+        if let Some(size) = size {
+            done += size;
             set(c, Status::Downloading { done });
             continue;
         }
@@ -160,19 +206,28 @@ async fn fetch_all(dir: &Path, c: &AppCoordinator) -> Result<(), String> {
         }
         let mut stream = reply.bytes_stream();
         let part = dir.join(format!("{file}.part"));
-        {
-            let mut handle = std::fs::File::create(&part).map_err(|problem| problem.to_string())?;
-            use std::io::Write;
-            while let Some(chunk) = stream.next().await {
-                let chunk = chunk.map_err(|problem| format!("{file}: {problem}"))?;
-                handle
-                    .write_all(&chunk)
-                    .map_err(|problem| problem.to_string())?;
-                done += chunk.len() as u64;
+        let staged = part.clone();
+        let mut handle = run_off_main(move || {
+            std::fs::File::create(staged).map_err(|problem| problem.to_string())
+        })
+        .await?;
+        let mut waiting = Vec::new();
+        while let Some(chunk) = stream.next().await {
+            let chunk = chunk.map_err(|problem| format!("{file}: {problem}"))?;
+            waiting.extend_from_slice(&chunk);
+            done += chunk.len() as u64;
+            if waiting.len() >= WRITE_AT {
+                handle = written(handle, std::mem::take(&mut waiting)).await?;
                 set(c, Status::Downloading { done });
             }
         }
-        std::fs::rename(&part, &target).map_err(|problem| problem.to_string())?;
+        let handle = written(handle, waiting).await?;
+        run_off_main(move || {
+            drop(handle);
+            std::fs::rename(part, target).map_err(|problem| problem.to_string())
+        })
+        .await?;
+        set(c, Status::Downloading { done });
     }
     Ok(())
 }
@@ -193,10 +248,32 @@ mod tests {
     }
 
     #[test]
+    fn work_off_the_main_thread_runs_elsewhere_and_hands_back_its_answer() {
+        let here = std::thread::current().id();
+        let there = futures::executor::block_on(run_off_main(|| Ok(std::thread::current().id())));
+        assert_ne!(there.unwrap(), here);
+        let refused: Result<(), String> =
+            futures::executor::block_on(run_off_main(|| Err("refused".to_owned())));
+        assert_eq!(refused, Err("refused".to_owned()));
+    }
+
+    #[test]
+    fn a_download_is_written_in_order_across_several_writes() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("model.part");
+        let handle = std::fs::File::create(&path).unwrap();
+        futures::executor::block_on(async {
+            let handle = written(handle, b"first ".to_vec()).await.unwrap();
+            written(handle, b"second".to_vec()).await.unwrap();
+        });
+        assert_eq!(std::fs::read(&path).unwrap(), b"first second");
+    }
+
+    #[test]
     fn status_starts_absent_and_the_path_lives_under_models() {
         let _scope = crate::control_scope::ControlScope::isolated();
         BOOK.with(|book| *book = Status::Absent);
         assert_eq!(BOOK.with(|book| book.clone()), Status::Absent);
-        assert!(Path::new(ID).is_relative());
+        assert!(std::path::Path::new(ID).is_relative());
     }
 }

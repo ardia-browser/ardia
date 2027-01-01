@@ -93,14 +93,13 @@ export function originalPosition(loaded: LoadedMap, line: number, column: number
 }
 
 export function sourceMatches(source: string, wanted: string): boolean {
-  const clean = (text: string) => text.replace(/^(webpack|vite|file):\/\/\/?[^/]*\/?/u, "").replace(/^\.?\//u, "").replace(/\?.*$/u, "");
-  const have = clean(source);
-  const want = clean(wanted);
+  const have = cleanSource(source);
+  const want = cleanSource(wanted);
   return have === want || have.endsWith(`/${want}`) || want.endsWith(`/${have}`);
 }
 
 function cleanSource(text: string): string {
-  return text.replace(/^(webpack|vite|file):\/\/\/?[^/]*\/?/u, "").replace(/^\.?\//u, "").replace(/\?.*$/u, "");
+  return text.replace(/^(webpack|vite|file):\/\/[^/]*\/?/u, "").replace(/^\.?\//u, "").replace(/\?.*$/u, "");
 }
 
 export function matchingSource(sources: readonly string[], wanted: string): number {

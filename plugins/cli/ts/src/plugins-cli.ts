@@ -170,7 +170,7 @@ async function cmdList(args: Args, io: Io): Promise<number> {
   if (!isList(rows)) throw new CliError("Ardia returned a plugins reply that isn't a list", 1, "invalid_value");
   const lines = rows.map(pluginLine);
   const problemLines = lines.map(([, problems]) => problems.map((problem) => text(problem)));
-  if (!truthy(plugins)) io.say(`No plugins in ${pluginsFolder(args)}`);
+  if (!truthy(plugins)) io.say(shown(`No plugins in ${pluginsFolder(args)}`));
   lines.forEach(([line], index) => {
     io.say(shown(line));
     for (const problem of problemLines[index] as string[]) io.say(shown(`  problem: ${problem}`));
@@ -490,6 +490,7 @@ function cmdCheck(args: Args, io: Io): number {
       ),
     );
   } else {
+    if (report.length === 0) io.say(shown(`No plugins in ${pluginsFolder(args)}`));
     for (const entry of report) {
       const problems = entry.get("problems") as string[];
       io.say(shown(`${entry.get("file") as string}: ${problems.length === 0 ? "ok" : ""}`));

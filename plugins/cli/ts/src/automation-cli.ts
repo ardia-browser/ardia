@@ -1,6 +1,7 @@
 import type { Option, Parsed, Spec } from "./argv.ts";
 import { BROKE, CLOSED } from "./connection.ts";
 import { NOT_REACHABLE, withSession } from "./control.ts";
+import { isIdleEvent } from "./events.ts";
 import { dumps, type JsonObject, object, type Value } from "./json.ts";
 import { shown } from "./printable.ts";
 import { HookValueError, parseDurationExact } from "./hooks/model.ts";
@@ -246,6 +247,8 @@ export async function runEvents(context: Context, parsed: Parsed): Promise<numbe
     const given = checkEvents(parsed.lists.get("events") ?? []);
     names = given.length > 0 ? given : ["*"];
     idle = idleSeconds(parsed.values.get("idle"));
+    const waits = names.find(isIdleEvent);
+    if (waits !== undefined && idle === undefined) throw new EventsRefused(`${waits} needs an idle threshold, like --idle 30m`);
   } catch (error) {
     if (!(error instanceof EventsRefused)) throw error;
     context.complain(`ardia events: ${error.message}`);

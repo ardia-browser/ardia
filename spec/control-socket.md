@@ -247,7 +247,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | Settings | the 109 keys of `SETTING_SPECS` (every switch and choice in Settings) | `session.json` (`settings`, `settingsMeta`), sync for the synced ones, `config.json` (read only) | ✅ `settings.*`; 🔍 `extensionSearchEngines` |
 | Search engines | default, custom engines, extension engines | `settings` | ✅ `search.*` |
 | Site settings and permissions | per-origin content settings (camera, location, notifications, popups, JavaScript, sound, …), zoom per host, preload | Chrome prefs per profile | ✅ `sites.*` |
-| Extensions | installed, enabled, pinned, toolbar order, options | Chrome's extension prefs, `sync-extensions.json` | ✅ `extensions.list`, `extensions.install` (the user confirms), `extensions.configure`, `extensions.setEnabled`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` |
+| Extensions | installed, enabled, pinned, toolbar order, site access, options | Chrome's extension prefs, `sync-extensions.json` | ✅ `extensions.list`, `extensions.install` (the user confirms), `extensions.configure`, `extensions.setEnabled`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` |
 | Plugins | installed, enabled, consent, tools | `plugins.json`, `Plugins/` | not on the socket yet; `run` runs a plugin's own commands |
 | Media sessions | now playing per tab, PiP, shares | memory (`media.rs`) | ✅ `media.list`, `media.control` |
 | Sync | folder, devices, synced types and profiles, remote tabs | `sync.json`, sealed `sync-*.nns` | ✅ `sync.status`, `sync.now`, `sync.setType`, `sync.setProfile`, `sync.setOpenTabs`, `sync.addRemoteProfile`, `sync.removeRemoteProfile`, `sync.devices`, `sync.sendTab`; ⛔ turning sync on or off, the recovery phrase |
@@ -308,7 +308,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | settings | `settings.get {keys?}`, `settings.schema` | `settings.set {values}`, `settings.reset {keys}` |
 | search | `search.engines` (the engines of the profile last in use; `default` is the engine its searches use, an extension's when one controls it, with `controlledBy`) | `search.setDefault {id}` (`refused` while an extension controls it in that profile, as Settings disables the picker; so is `settings.set {searchEngine}`; both take only engines that `search.engines` lists), `search.add`, `search.update`, `search.remove` |
 | sites | `sites.origins {profile?}`, `sites.get {origin, profile?}` → `{type: {value, isDefault, autoBlocked?}}` (`value` is the saved setting; `autoBlocked` is true while Chromium refuses an `ask` by itself, after several unanswered or dismissed questions, and `sites.set` to `ask`, `allow` or `default` ends that; `popups`, `sound`, `autoplay`, `javascript`, `images` and `cookies` can't be `ask`, so `sites.set` refuses it), `sites.zoomLevels {profile?}`, `sites.adBlocker` → `{enabled, allowedSites}` | `sites.set {origin, type, value}`, `sites.reset {origin}`, `sites.setZoom {host, zoom}`, `sites.clearData {site}`, `sites.allowAds {site}` → `{site, trusted, covers, enabled, allowedSites}` and `sites.blockAds {site}` → `{site, removed, trusted, coveredBy?, enabled, allowedSites}`: the built-in uBlock Origin's trusted sites, the list Site Controls' Block Ads & Trackers switch edits (shared by every profile, from the next load). `allowAds` trusts the site and its subdomains, as the switch does (`covers` says so); the site can't be a public suffix (Chromium's list, private section included) or an IP address, so `co.uk`, `github.io` and `s3.amazonaws.com` are refused, while a name under a top-level domain the list doesn't know, like `wiki.intranet.corp`, counts as one site, as Chromium counts it. `blockAds` takes out exactly that entry (`contentBlocker.removeAllowed`): never a broader entry or one uBlock ships with; it answers `removed`, and `trusted` with `coveredBy` when a broader entry still lets the site through, and is refused naming the broader entry when the site itself isn't listed. An Ardia whose host lacks these calls refuses both with `refused` |
-| extensions | `extensions.list {profile?}` | `extensions.install {profile?, webStore}` (the user adds it on the store page; `folder` is refused), `extensions.configure {id, siteAccess \| incognito \| userScripts}` (exactly one; `specificSites` is refused), `extensions.setEnabled {id, enabled}`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` (Ardia asks the user first) |
+| extensions | `extensions.list {profile?}` (each row includes `siteAccess`: `ON_ALL_SITES`, `ON_SPECIFIC_SITES`, `ON_CLICK`, or `null` when it asks for no host permissions) | `extensions.install {profile?, webStore}` (the user adds it on the store page; `folder` is refused), `extensions.configure {id, siteAccess \| incognito \| userScripts}` (exactly one; `specificSites` is refused), `extensions.setEnabled {id, enabled}`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` (Ardia asks the user first) |
 | media | `media.list` | `media.control {tab, action, seconds?}` |
 | sync | `sync.status`, `sync.devices {profile?}` | `sync.now`, `sync.setType {type, on}`, `sync.setProfile {profile, on}`, `sync.setOpenTabs {profile, on}`, `sync.addRemoteProfile {syncId}`, `sync.removeRemoteProfile {syncId}`, `sync.sendTab {tab, device}` |
 | passwords, autofill | `passwords.list {profile?}`, `autofill.list {profile?}` | `passwords.remove {origin, username}` |
@@ -440,6 +440,10 @@ folder and show or ask for the phrase, which is the user's to see.
 
 ### Extensions
 
+`extensions.list` returns each extension row (the same shape returned by `extensions.setEnabled` and
+`extensions.setPinned`), including `siteAccess` as Chromium reports it (`ON_ALL_SITES`, `ON_SPECIFIC_SITES`, or
+`ON_CLICK`), or `null` when the extension requests no host permissions, alongside `sites` (the granted host patterns).
+
 `extensions.install` takes a Chrome Web Store link or id (`webStore`, checked as Add from a Link checks it) and
 opens the extension's store page in a window of that profile, where the user adds it; it answers `{waiting: true, id}`,
 or `{installed: true, extensions}` when the profile already has it. Each step after an await re-checks that control
@@ -472,7 +476,8 @@ read from Chromium for the call, never the cached row, makes its one write, and 
 from it, or the setting isn't exactly what was asked, the call answers `failed` and nothing else was touched. There is no rollback, so a refused or
 silently declined change can't take a user's site grants or later changes with it.
 
-`siteAccess` takes `allSites` or `onClick`. `specificSites` is `refused` ("changing to specific sites needs engine
+`siteAccess` takes `allSites` or `onClick` and returns Chromium's `siteAccess` state (`ON_ALL_SITES`, `ON_CLICK`, or
+`null` when absent), matching `extensions.list`. `specificSites` is `refused` ("changing to specific sites needs engine
 support") before anything is written: turning site access to specific sites makes Chromium withhold host
 permissions, and withholding removes every revocable host grant, so even a request naming exactly the sites already
 granted would lose them, and the engine's configure call can't grant sites back. The follow-up is an `engine/`

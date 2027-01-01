@@ -20,6 +20,9 @@ impl Root {
     }
 }
 
+#[cfg(test)]
+pub(super) const NAMES_WRITES: bool = true;
+
 pub(super) fn live(_: &Folders) -> bool {
     true
 }

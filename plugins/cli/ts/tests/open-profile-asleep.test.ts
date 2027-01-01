@@ -10,23 +10,36 @@ import { OVERVIEW } from "../src/browse/help-text.ts";
 import { dispatch } from "../src/browse/commands/all.ts";
 import { Ctx } from "../src/browse/commands/ctx.ts";
 import { Cancelled, withSignal } from "../src/browse/cdp/cancel.ts";
-import { appTabTarget, type AppTabState, closeAppTab, openProfileTab } from "../src/browse/state/apptabs.ts";
+import { renderPlain } from "../src/browse/daemon/render.ts";
+import { appTabMap, appTabTarget, type AppTabState, closeAppTab, openProfileTab, resetControlPool } from "../src/browse/state/apptabs.ts";
 import { State } from "../src/browse/state/state.ts";
-import { FakeBrowser } from "./m3/core-helpers.ts";
+import { controlPipePaths } from "../src/windows-pipe.ts";
+import { until } from "./fake-ardia.ts";
+import { FakeBrowser, stateWith } from "./m3/core-helpers.ts";
 
 const servers: net.Server[] = [];
+const sockets = new Set<net.Socket>();
 const dirs: string[] = [];
 
 afterAll(() => {
+  resetControlPool();
+  for (const socket of sockets) socket.destroy();
   for (const server of servers) server.close();
   for (const dir of dirs) fs.rmSync(dir, { recursive: true, force: true });
 });
 
+function controlPath(dir: string): string {
+  return process.platform === "win32" ? controlPipePaths(dir)[0] : path.join(dir, "ArdiaControl.sock");
+}
+
 async function startControlServer(handler: (method: string, params: Record<string, unknown> | undefined) => unknown): Promise<{ dir: string; socketPath: string }> {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ardia-ctrl-")));
   dirs.push(dir);
-  const socketPath = path.join(dir, "ArdiaControl.sock");
+  const socketPath = controlPath(dir);
   const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
+    socket.on("error", () => {});
     let buf = "";
     socket.on("data", (chunk) => {
       buf += chunk.toString("utf8");
@@ -38,6 +51,7 @@ async function startControlServer(handler: (method: string, params: Record<strin
           socket.write(`${JSON.stringify({ id: msg.id, result: { app: "Ardia", version: "0.2.50", protocol: 4 } })}\n`);
         } else {
           const result = handler(msg.method, msg.params);
+          if (result === undefined) continue;
           if (result && typeof result === "object" && "error" in result && !("ok" in result)) {
             socket.write(`${JSON.stringify({ id: msg.id, error: (result as { error: unknown }).error })}\n`);
           } else {
@@ -150,6 +164,55 @@ describe("browse open --profile and tab new --profile", () => {
     expect((tabNew.data as Record<string, unknown>)["profile"]).toBe("work");
     await expect(dispatch(new Ctx(state, {}, "/", {}, null, "tab"), "tab", ["active", "--profile", "work"])).rejects.toThrow("tab --profile only applies to `tab new`");
   });
+});
+
+test("tab list distinguishes a window lookup timeout from an empty list and keeps DevTools tabs", async () => {
+  let failure: string | null = "timeout";
+  const { dir } = await startControlServer(() => (failure ? { error: { code: failure, message: failure } } : []));
+  const targetInfos: Record<string, string>[] = [];
+  const state = stateWith(new FakeBrowser((method) => (method === "Target.getTargets" ? { targetInfos } : undefined)), []);
+  state.config.dataDir = dir;
+  const list = (...argv: string[]) => dispatch(new Ctx(state, {}, "/", {}, null, "tab"), "tab", argv);
+  const empty = await list("list");
+  const [code, text, notice] = renderPlain({}, empty, null);
+  expect(code).toBe(0);
+  expect(text.trim()).toBe("No matching tabs in the partial results");
+  expect(notice).toBe("Ardia's window list timed out. Tab details may be incomplete.\n");
+  const [, json, stderr] = renderPlain({ json: true }, empty, null);
+  expect(stderr).toBe("");
+  expect(JSON.parse(json).data).toEqual({ tabs: [], warning: notice.trim() });
+  const shorthand = await list();
+  expect(renderPlain({}, shorthand, null)).toEqual([0, "No matching tabs in the partial results\n", notice]);
+  expect(JSON.parse(renderPlain({ json: true }, shorthand, null)[1]).data).toEqual({ tabs: [], warning: notice.trim() });
+  failure = null;
+  const confirmed = await list("list");
+  expect(renderPlain({}, confirmed, null)).toEqual([0, "No tabs\n", ""]);
+  expect(confirmed.data).toEqual({ tabs: [] });
+  for (const silent of ["unknown_method", "refused"]) {
+    failure = silent;
+    const silentResult = await list("list");
+    expect(silentResult.notice).toBeNull();
+    expect(silentResult.data).toEqual({ tabs: [] });
+    expect(renderPlain({}, silentResult, null)).toEqual([0, "No tabs\n", ""]);
+  }
+  failure = "timeout";
+  targetInfos.push({ targetId: "T-1", type: "page", url: "https://example.test/", title: "Page" });
+  const partial = await list("list");
+  expect(partial.notice).toBe(notice.trim());
+  expect(partial.text).toContain("Page");
+  expect(partial.data).toMatchObject({ tabs: [{ targetId: "T-1" }], warning: notice.trim() });
+});
+
+test("appTabMap invokes onTimeout when the control socket times out waiting for windows", async () => {
+  const { dir } = await startControlServer((method) => (method === "windows" ? undefined : {}));
+  let timedOut = 0;
+  const mapped = await appTabMap(fakeAppState(dir, new Map()), 0.05, {
+    onTimeout() {
+      timedOut += 1;
+    },
+  });
+  expect(mapped.size).toBe(0);
+  expect(timedOut).toBe(1);
 });
 
 describe("tab list --profile", () => {
@@ -321,11 +384,11 @@ describe("cancelling a profile tab never orphans it", () => {
     const slow = await startSlowOpen(opened, calls);
     const controller = new AbortController();
     const pending = withSignal(controller.signal, () => openProfileTab(fakeAppState(slow, new Map()), "work"));
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await until(() => calls.some((call) => call.method === "apply"));
     controller.abort();
     await expect(pending).rejects.toBeInstanceOf(Cancelled);
     (answerOpen as unknown as () => void)();
-    for (let tries = 0; tries < 50 && closesOf(calls).length === 0; tries += 1) await new Promise((resolve) => setTimeout(resolve, 10));
+    await until(() => closesOf(calls).length > 0);
     expect(closesOf(calls)).toEqual([["tab-late"]]);
   });
 });
@@ -333,8 +396,10 @@ describe("cancelling a profile tab never orphans it", () => {
 async function startSlowOpen(opened: Promise<void>, calls: { method: string; params: Record<string, unknown> | undefined }[]): Promise<string> {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "ardia-ctrl-")));
   dirs.push(dir);
-  const socketPath = path.join(dir, "ArdiaControl.sock");
+  const socketPath = controlPath(dir);
   const server = net.createServer((socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
     let buf = "";
     socket.on("error", () => {});
     socket.on("data", (chunk) => {

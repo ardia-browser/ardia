@@ -868,8 +868,12 @@ function showText(flow: Json): string {
 export function runLocal(root: string, args: string[], pageUrl: string | null = null): Result {
   const action = args[0] ?? "list";
   if (action === "list") {
-    const [, positional] = parse(args.slice(1), SITE_FLAGS);
-    const site = positional.length > 0 ? checkSite(siteOf(positional[0] as string) || (positional[0] as string)) : null;
+    const [options, positional] = parse(args.slice(1), SITE_FLAGS);
+    if (positional.length > 1 || (positional.length > 0 && options["site"] !== undefined)) {
+      throw new Usage("Usage: ardia browse flow list [site] | --site <site>");
+    }
+    const given = positional[0] ?? (options["site"] as string | undefined);
+    const site = given === undefined ? null : checkSite(siteOf(given) || given);
     const rows = listing(root, site);
     return new Result({ flows: rows }, listingText(rows), true);
   }

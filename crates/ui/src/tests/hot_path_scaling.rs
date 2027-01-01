@@ -3,10 +3,11 @@ use std::time::{Duration, Instant};
 use gpui::{Modifiers, MouseButton, TestAppContext, point, px};
 use state::{Action, TabId};
 
-use super::support::{Browser, hover, tab_selector};
+use super::support::{Browser, hover};
 use crate::UiHost;
-use crate::sidebar::drag::{DropSpot, drop_context_builds, selection_copies};
+use crate::sidebar::drag::{DropSpot, drop_context_builds, live_drag, selection_copies};
 use crate::sidebar::drag_motion::{Lane, Metrics, RowFrame, aim_rows, split_hit};
+use crate::sidebar::list_motion::row_rect;
 
 const ROW_ROOM: f32 = 40.0;
 
@@ -47,16 +48,16 @@ fn tab_order(browser: &Browser) -> Vec<TabId> {
         .unwrap_or_default()
 }
 
-fn drawn_rows(cx: &mut TestAppContext, browser: &Browser) -> usize {
+fn drawn_rows(browser: &Browser) -> usize {
     tab_order(browser)
         .iter()
-        .filter(|tab| browser.bounds(cx, tab_selector("tab-row", tab)).is_some())
+        .filter(|tab| row_rect(browser.window.as_str(), tab).is_some())
         .count()
 }
 
 fn builds_per_draw(cx: &mut TestAppContext, tabs: usize) -> u64 {
     let browser = browser_with(cx, tabs);
-    assert_eq!(drawn_rows(cx, &browser), tabs, "every row is drawn");
+    assert_eq!(drawn_rows(&browser), tabs, "every row is drawn");
     counted_per_draw(cx, &browser, drop_context_builds)
 }
 
@@ -103,7 +104,9 @@ fn report(name: &str, n: usize, cost: Duration) {
 fn drag_move_cost(cx: &mut TestAppContext, tabs: usize) -> Duration {
     let browser = browser_with(cx, tabs);
     let lead = tab_order(&browser).first().expect("a tab").clone();
-    let from = browser.drawn(cx, tab_selector("tab-row", &lead)).center();
+    let (top, left, width) = row_rect(browser.window.as_str(), &lead).expect("the row is drawn");
+    let height = crate::scale::px(theme::layout::sidebar::row_height());
+    let from = point(px(left + width / 2.), px(top) + height / 2.);
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_down(from, MouseButton::Left, Modifiers::none());
     hover(&mut visual, from + point(px(0.), px(14.)));
@@ -114,6 +117,7 @@ fn drag_move_cost(cx: &mut TestAppContext, tabs: usize) -> Duration {
         hover(&mut visual, at);
         samples.push(started.elapsed());
     }
+    assert_eq!(live_drag(browser.window.as_str()), Some(lead));
     let last = from + point(px(0.), px(20. + MOVES as f32 * 3.));
     visual.simulate_mouse_up(last, MouseButton::Left, Modifiers::none());
     visual.run_until_parked();

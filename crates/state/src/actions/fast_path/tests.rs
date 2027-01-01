@@ -247,3 +247,30 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn page_titles_drop_reordering_controls_before_comparing_or_storing() {
+    let ids = IdGen::with_launch("title");
+    for flags in [0, 15] {
+        let mut state = fixture(flags);
+        let tab = state.tabs.keys().next().unwrap().clone();
+        let update = |title: &str, progress: Option<f32>| Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                title: Some(title.into()),
+                progress,
+                ..Default::default()
+            },
+        };
+        let clean = "עברית\u{200e} العربية\u{200f}\u{61c} می\u{200c}روم 👩‍💻";
+        let rlo = format!("\u{202e}{clean}\u{2066}");
+        let rli = format!("\u{2067}{clean}\u{202e}");
+        state.apply(update(&rlo, None), 120, &ids).unwrap();
+        assert_eq!(state.tabs[&tab].title, clean);
+        let repeated = state.apply(update(&rli, None), 121, &ids).unwrap();
+        assert!(!repeated.changes.topics.intersects(Topics::TABS));
+        let with_progress = state.apply(update(&rlo, Some(0.5)), 122, &ids).unwrap();
+        assert!(!with_progress.changes.topics.intersects(Topics::TABS));
+        assert_eq!(state.tabs[&tab].title, clean);
+    }
+}

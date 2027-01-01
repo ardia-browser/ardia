@@ -48,6 +48,7 @@ mod extension_corners;
 mod extension_popup_focus;
 mod extension_shortcut_keys;
 mod extension_side_panel_focus;
+mod extension_side_panel_resize;
 mod favicon_contrast;
 mod file_drop;
 mod folder_member_fade;

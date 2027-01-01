@@ -103,6 +103,7 @@ fn state_after(steps: &[Step], folders: &[String; 2]) -> State {
     let (tx, rx) = mpsc::channel();
     let watcher = FolderWatcher::not_started(
         false,
+        None,
         Box::new(move |hits| {
             let _ = tx.send(hits);
         }),
@@ -430,6 +431,7 @@ fn no_change_reports_a_folder_that_is_not_watched_inside_yet() {
             let teller = Arc::clone(&told_by);
             let watcher = FolderWatcher::not_started(
                 by_path,
+                None,
                 Box::new(move |hits| {
                     let Some(shared) = teller.get().and_then(Weak::upgrade) else {
                         return;

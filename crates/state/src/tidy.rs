@@ -3,10 +3,11 @@ use std::collections::{HashMap, HashSet};
 use browsing::tab_groups::TIDY_GROUP_AT;
 use indexmap::IndexMap;
 
+use crate::actions::{AddressForm, address_form, same_address};
 use crate::group_names::{Member, site_key, site_name};
 use crate::groups::{depth, innermost_group_of};
 use crate::state::BrowserState;
-use crate::tabs::{PageForm, Tab, page_form, same_page_key};
+use crate::tabs::Tab;
 use crate::windows::WindowKind;
 use crate::{GroupId, ProfileId, TabId, WindowId};
 
@@ -194,10 +195,10 @@ pub fn tidy_plan(
     tidy_plan_in(state, window, profile, TidyScope::Tabs)
 }
 
-fn note_home<'a>(homes: &mut HashMap<PageForm<'a>, &'a TabId>, tab: &'a Tab) {
+fn note_home<'a>(homes: &mut HashMap<AddressForm<'a>, &'a TabId>, tab: &'a Tab) {
     let home = tab.pin_home();
     if !home.is_empty() {
-        homes.entry(page_form(home)).or_insert(&tab.id);
+        homes.entry(address_form(home)).or_insert(&tab.id);
     }
 }
 
@@ -217,7 +218,7 @@ pub fn tidy_plan_in(
         return None;
     }
     let folders = folders_of(state, &order, &window, &profile, scope);
-    let mut homes: HashMap<PageForm<'_>, &TabId> = HashMap::new();
+    let mut homes: HashMap<AddressForm<'_>, &TabId> = HashMap::new();
     if scope == TidyScope::Pins {
         let mut seen: HashSet<&TabId> = HashSet::new();
         for g in folders
@@ -242,7 +243,7 @@ pub fn tidy_plan_in(
         let home = tab.pin_home();
         let in_split_row = split_row_panes(state, id).contains(id);
         let twin = (scope == TidyScope::Pins && !home.is_empty() && !in_split_row)
-            .then(|| homes.get(&page_form(home)))
+            .then(|| homes.get(&address_form(home)))
             .flatten();
         match twin {
             Some(&keeper) => closes.push((id.clone(), keeper.clone())),
@@ -390,7 +391,7 @@ pub fn can_undo_tidy(state: &BrowserState, tidied: &Tidied) -> bool {
         state.in_pinned_container(id.as_str())
             && state
                 .tab(id.as_str())
-                .is_some_and(|t| same_page_key(t.pin_home(), home))
+                .is_some_and(|t| same_address(t.pin_home(), home))
     };
     tidied.moved.iter().all(as_tidied) && tidied.keepers.iter().all(still_kept)
 }
@@ -739,7 +740,7 @@ mod tests {
             "https://github.com/a",
             "https://example.com/",
             "https://github.com/b",
-            "https://github.com/a#top",
+            "https://github.com/a/",
         ]);
         pin_rows(&store, &ids);
         let state = store.snapshot();
@@ -789,8 +790,53 @@ mod tests {
         }
         assert_eq!(
             undone.tab(restored[3].as_str()).map(|t| t.url.clone()),
-            Some("https://github.com/a#top".to_owned())
+            Some("https://github.com/a/".to_owned())
         );
+    }
+
+    #[test]
+    fn tidy_pins_keeps_two_pins_of_one_app_on_different_screens() {
+        let (store, window, ids) = store_with(&[
+            "https://mail.google.com/mail/u/0/#inbox",
+            "https://mail.google.com/mail/u/0/#sent",
+            "https://app.test/#/a",
+            "https://app.test/#/b",
+        ]);
+        pin_rows(&store, &ids);
+        let state = store.snapshot();
+        let plan = tidy_plan_in(&state, window.as_str(), None, TidyScope::Pins).expect("a plan");
+        assert!(plan.closes.is_empty(), "{:?}", plan.closes);
+        let grouped: Vec<&Vec<TabId>> = plan.new_groups.iter().map(|(tabs, _)| tabs).collect();
+        assert_eq!(
+            grouped,
+            vec![
+                &vec![ids[0].clone(), ids[1].clone()],
+                &vec![ids[2].clone(), ids[3].clone()]
+            ]
+        );
+    }
+
+    #[test]
+    fn undo_tidy_pins_is_refused_when_a_keeper_moves_to_another_hash_route() {
+        let (store, window, ids) = store_with(&[
+            "https://mail.google.com/mail/u/0/#inbox",
+            "https://mail.google.com/mail/u/0/#inbox",
+        ]);
+        pin_rows(&store, &ids);
+        let state = store.snapshot();
+        let plan = tidy_plan_in(&state, window.as_str(), None, TidyScope::Pins).expect("a plan");
+        assert_eq!(plan.closes, vec![(ids[1].clone(), ids[0].clone())]);
+        let tidied = tidied_in(&state, window.as_str(), &plan, TidyScope::Pins).expect("a record");
+        store.dispatch(Action::TidyPins { window }).expect("tidied");
+        assert!(can_undo_tidy(&store.snapshot(), &tidied));
+        store
+            .dispatch(Action::SetPinnedUrl {
+                tab: ids[0].clone(),
+                url: Some("https://mail.google.com/mail/u/0/#sent".into()),
+            })
+            .expect("rehomed");
+        assert!(!can_undo_tidy(&store.snapshot(), &tidied));
+        assert!(store.dispatch(Action::UntidyTabs { tidied }).is_err());
     }
 
     #[test]

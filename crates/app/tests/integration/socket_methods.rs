@@ -3121,6 +3121,106 @@ fn an_extension_uninstall_question_closes_with_the_program_that_asked_it() {
 }
 
 #[test]
+fn extensions_list_reports_site_access_modes_and_null_fallback() {
+    let rows = Arc::new(std::sync::Mutex::new(vec![
+        json!({ "id": "ext-all", "name": "All", "enabled": true, "mayModify": true, "siteAccess": "ON_ALL_SITES", "sites": ["<all_urls>"] }),
+        json!({ "id": "ext-specific", "name": "Specific", "enabled": true, "mayModify": true, "siteAccess": "ON_SPECIFIC_SITES", "sites": ["https://example.com/*"] }),
+        json!({ "id": "ext-click", "name": "Click", "enabled": true, "mayModify": true, "siteAccess": "ON_CLICK", "sites": [] }),
+        json!({ "id": "ext-omitted", "name": "Omitted", "enabled": true, "mayModify": true }),
+        json!({ "id": "ext-null", "name": "Null", "enabled": true, "mayModify": true, "siteAccess": Value::Null }),
+        json!({ "id": "ext-empty", "name": "Empty", "enabled": true, "mayModify": true, "siteAccess": "" }),
+    ]));
+    let engine = MockBrowserEngine::started();
+    let listed = Arc::clone(&rows);
+    engine.set_service_handler("ac_extensions_list", move |_, _| {
+        Ok(json!({ "extensions": listed.lock().unwrap().clone() }))
+    });
+    let toggled = Arc::clone(&rows);
+    engine.set_service_handler("ac_extensions_set_enabled", move |_, args| {
+        let id = args["id"].as_str().unwrap_or_default();
+        let enabled = args["enabled"].as_bool().unwrap_or(false);
+        for item in toggled.lock().unwrap().iter_mut() {
+            if item["id"] == id {
+                item["enabled"] = json!(enabled);
+                item["state"] = json!(if enabled { "ENABLED" } else { "DISABLED" });
+            }
+        }
+        Ok(json!({ "ok": true }))
+    });
+    let configured = Arc::clone(&rows);
+    engine.set_service_handler("ac_extensions_configure", move |_, args| {
+        let id = args["id"].as_str().unwrap_or_default();
+        let options = &args["options"];
+        for item in configured.lock().unwrap().iter_mut() {
+            if item["id"] == id {
+                if let Some(pinned) = options.get("pinned").and_then(Value::as_bool) {
+                    item["pinned"] = json!(pinned);
+                }
+                if let Some(access) = options.get("siteAccess").and_then(Value::as_str) {
+                    let state = match access {
+                        "allSites" => "ON_ALL_SITES",
+                        "specificSites" => "ON_SPECIFIC_SITES",
+                        _ => "ON_CLICK",
+                    };
+                    item["siteAccess"] = json!(state);
+                    item["sites"] = json!([]);
+                }
+            }
+        }
+        Ok(json!({ "ok": true }))
+    });
+    let r = running_on(engine);
+    r.main_window();
+    let replies = r.talk(|c| {
+        vec![
+            c.call("extensions.list", json!({})),
+            c.call(
+                "extensions.setEnabled",
+                json!({ "id": "ext-specific", "enabled": false }),
+            ),
+            c.call(
+                "extensions.setPinned",
+                json!({ "id": "ext-click", "pinned": true }),
+            ),
+            c.call(
+                "extensions.configure",
+                json!({ "id": "ext-all", "siteAccess": "onClick" }),
+            ),
+            c.call("extensions.list", json!({})),
+        ]
+    });
+    let initial = replies[0]["result"].as_array().unwrap();
+    let by_id = |list: &[Value], id: &str| {
+        list.iter()
+            .find(|item| item["id"] == id)
+            .cloned()
+            .unwrap_or(Value::Null)
+    };
+    assert_eq!(by_id(initial, "ext-all")["siteAccess"], "ON_ALL_SITES");
+    assert_eq!(by_id(initial, "ext-all")["sites"], json!(["<all_urls>"]));
+    assert_eq!(
+        by_id(initial, "ext-specific")["siteAccess"],
+        "ON_SPECIFIC_SITES"
+    );
+    assert_eq!(
+        by_id(initial, "ext-specific")["sites"],
+        json!(["https://example.com/*"])
+    );
+    assert_eq!(by_id(initial, "ext-click")["siteAccess"], "ON_CLICK");
+    assert_eq!(by_id(initial, "ext-click")["sites"], json!([]));
+    assert_eq!(by_id(initial, "ext-omitted")["siteAccess"], Value::Null);
+    assert_eq!(by_id(initial, "ext-null")["siteAccess"], Value::Null);
+    assert_eq!(by_id(initial, "ext-empty")["siteAccess"], Value::Null);
+    assert_eq!(replies[1]["result"]["enabled"], false, "{}", replies[1]);
+    assert_eq!(replies[1]["result"]["siteAccess"], "ON_SPECIFIC_SITES");
+    assert_eq!(replies[2]["result"]["pinned"], true, "{}", replies[2]);
+    assert_eq!(replies[2]["result"]["siteAccess"], "ON_CLICK");
+    assert_eq!(replies[3]["result"]["siteAccess"], "ON_CLICK");
+    let after = replies[4]["result"].as_array().unwrap();
+    assert_eq!(by_id(after, "ext-all")["siteAccess"], "ON_CLICK");
+}
+
+#[test]
 fn an_extension_uninstall_confirmed_after_its_deadline_removes_nothing() {
     let r = with_a_removable_extension();
     r.main_window();

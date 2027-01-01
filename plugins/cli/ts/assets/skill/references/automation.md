@@ -107,8 +107,8 @@ ardia call tabs.challenge -p tab=<appTabId> --json   # optional: is a known CAPT
 ardia call tabs.handoff -p tab=<appTabId> -p reason="Sign in to Example, then press Done" -p seconds:=300 --timeout 320 --json
 ```
 
-- Keep `--timeout` (at most 600) above `seconds` (default 300), so ask for 580 at most. `ardia call` waits only 30 s
-  by default, and the card goes away when the call ends. Give the shell call that long too.
+- Keep `--timeout` above `seconds`: `ardia call` waits only 30 s by default, and the card goes away when the call
+  ends. Give the shell call that long too.
 - `outcome` is `done`, `cancelled`, `timeout` or `closed`. After `done`, take a new snapshot and check that the step
   worked: Done only means the user pressed it. After `cancelled`, don't ask again unless the user says so.
 - Say what to do in `reason`, in one line of up to 200 characters. Never ask the user to send you a password or code.

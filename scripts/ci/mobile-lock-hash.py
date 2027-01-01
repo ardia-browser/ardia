@@ -40,6 +40,14 @@ ANDROID_CORE_FILES = (
     "spec/data/bangList.json",
 )
 
+IOS_CORE_FILES = (
+    "rust-toolchain.toml",
+    "scripts/mobile/build-core.sh",
+    "scripts/lib/cargo-path.sh",
+    "spec/data/tlds.ts",
+    "spec/data/bangList.json",
+)
+
 MOBILE_PROFILES = ("mobile", "mobile-ci", "release", "dev", "test")
 
 
@@ -420,9 +428,9 @@ def closure_crate_dirs(root, roots=MOBILE_ROOT_CRATES, use_fallback=False):
     return [dirs[name] for name in sorted(local)]
 
 
-def compute_android_sources_hash(root, roots=MOBILE_ROOT_CRATES, use_fallback=False):
+def compute_sources_hash(root, core_files, roots=MOBILE_ROOT_CRATES, use_fallback=False):
     root = Path(root)
-    files = {name: root / name for name in ANDROID_CORE_FILES}
+    files = {name: root / name for name in core_files}
     for crate in closure_crate_dirs(root, roots=roots, use_fallback=use_fallback):
         for path in crate.rglob("*"):
             if path.is_file() and path.name != ".DS_Store" and "target" not in path.relative_to(crate).parts[:-1]:
@@ -450,13 +458,15 @@ def main(argv=None):
     parser.add_argument("--toolchain", default="rust-toolchain.toml")
     parser.add_argument("--rev", default="")
     parser.add_argument("--roots", default="")
-    parser.add_argument("--android-sources", action="store_true")
+    sources = parser.add_mutually_exclusive_group()
+    sources.add_argument("--android-sources", action="store_const", dest="core_files", const=ANDROID_CORE_FILES)
+    sources.add_argument("--ios-sources", action="store_const", dest="core_files", const=IOS_CORE_FILES)
     args = parser.parse_args(argv)
     roots = tuple(name.strip() for name in args.roots.split(",") if name.strip()) if args.roots else MOBILE_ROOT_CRATES
-    if args.android_sources:
+    if args.core_files:
         if args.rev:
-            parser.error("--android-sources hashes the working tree, so it can't take --rev")
-        print(compute_android_sources_hash(Path.cwd(), roots=roots))
+            parser.error("--android-sources and --ios-sources hash the working tree, so they can't take --rev")
+        print(compute_sources_hash(Path.cwd(), args.core_files, roots=roots))
         return 0
     lock_text = read_text_source(args.lock, args.rev)
     manifest_text = read_text_source(args.manifest, args.rev) if args.manifest else None

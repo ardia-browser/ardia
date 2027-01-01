@@ -32,14 +32,26 @@ const pointersKeptForLater = (code) =>
     ),
   );
 
+const enclosingHeaders = (body, at) => {
+  const headers = [];
+  for (let depth = 0; at-- > 0;) {
+    if (body[at] === "}") depth++;
+    else if (body[at] === "{" && depth-- === 0) {
+      headers.push(/[^;{}]*$/.exec(body.slice(0, at))[0]);
+      depth = 0;
+    }
+  }
+  return headers;
+};
+
 const uncheckedOutPointers = (code) =>
   rustFns(code).flatMap(({ name, body }) =>
-    [...body.slice(0, body.indexOf("{")).matchAll(/\b(\w+):\s*\*mut\s+NSRange\b/g)]
-      .filter(([, out]) => {
-        const write = body.search(new RegExp(`\\b${out}\\s*\\.write(?:_\\w+)?\\(|\\*${out}\\s*=[^=]|\\bptr::write(?:_\\w+)?\\(\\s*${out}\\b`));
-        return write >= 0 && !new RegExp(`!\\s*${out}\\s*\\.is_null\\(\\)`).test(body.slice(0, write));
-      })
-      .map(([, out]) => `${name} writes ${out}`),
+    [...body.slice(0, body.indexOf("{")).matchAll(/\b(\w+):\s*\*mut\s+NSRange\b/g)].flatMap(([, out]) => {
+      const guard = new RegExp(`!\\s*${out}\\s*\\.is_null\\(\\)`);
+      return [...body.matchAll(new RegExp(`\\b${out}\\s*\\.write(?:_\\w+)?\\(|\\*${out}\\s*=[^=]|\\bptr::write(?:_\\w+)?\\(\\s*${out}\\b`, "g"))]
+        .filter(({ index }) => !enclosingHeaders(body, index).some((header) => guard.test(header) && !header.includes("||")))
+        .map(() => `${name} writes ${out}`);
+    }),
   );
 
 const uncheckedRangeEnds = (code) =>
@@ -75,6 +87,9 @@ test("the check for AppKit pointers sees each pattern it rejects", () => {
     assert.deepEqual(uncheckedOutPointers(out("", write)), ["report writes out"], write);
     assert.deepEqual(uncheckedOutPointers(out(" && !out.is_null()", write)), [], write);
   }
+  const fallback = "fn report(out: *mut NSRange) {\n    if !out.is_null() {\n        unsafe { out.write(range) };\n    } else {\n        unsafe { out.write(NSRange::invalid()) };\n    }\n}";
+  assert.deepEqual(uncheckedOutPointers(fallback), ["report writes out"]);
+  assert.deepEqual(uncheckedOutPointers(out(" || !out.is_null()", "out.write(range)")), ["report writes out"]);
   for (const code of ["start + self.length", "range.location + range.length", "self.length + self.location"]) {
     assert.deepEqual(uncheckedRangeEnds(code), [code]);
   }

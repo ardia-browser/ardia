@@ -105,13 +105,12 @@ const WIN_BARE_TOKEN = /'?[^\s\x00-\x1f\x7f\\/:*?"<>|"'`]+(?:'[^\s\x00-\x1f\x7f\
 const WIN_BARE_NEXT = / +(?:(?:de|del|della|da|do|dos|das|la|las|los|le|du|di|van|von|der|den|ten|ter|al|bin|ibn) +){0,3}(\p{Lu}[\p{L}\p{N}._-]*(?:'[\p{L}\p{N}._-]+)*)/yu;
 const WIN_INIT = /^\p{Lu}\.$/u;
 const WIN_SKIP = /^(?:(\[user\]|<user>)(?:[.,;:!?)\]}]+(?:[\s"'`<>]|$)|[\s"'`<>\\/|*?]|$)|(\.+)(?:[\s\\/]|$))/;
+const WIN_GEN_PH = /(?:<secret>|<token>|<redacted>)/y;
+const genPh = (t: string, i: number) => ((WIN_GEN_PH.lastIndex = i), WIN_GEN_PH.exec(t)?.[0].length ?? 0);
 const isCtrl = (c: number) => c <= 0x1f || c === 0x7f;
 const isPh = (s: string) => s === "[user]" || s === "<user>";
 const cpAt = (t: string, i: number) => (i >= 0 && i < t.length ? String.fromCodePoint(t.codePointAt(i) as number) : undefined);
-const trimTail = (t: string, s: number, e: number) => {
-  while (e > s && !isPh(t.slice(s, e)) && WIN_TAIL.includes(t[e - 1] as string)) e -= 1;
-  return e;
-};
+const trimTail = (t: string, s: number, e: number) => { while (e > s && !isPh(t.slice(s, e)) && WIN_TAIL.includes(t[e - 1] as string)) e -= 1; return e; };
 function bareWinEnd(t: string, ns: number, from: number): number | undefined {
   WIN_BARE_TOKEN.lastIndex = from;
   let cur = from + (WIN_BARE_TOKEN.exec(t)?.[0].length ?? 0);
@@ -128,10 +127,12 @@ function bareWinEnd(t: string, ns: number, from: number): number | undefined {
   }
   return end;
 }
-function winNameEnd(t: string, ns: number, from: number, esc: boolean, q: string | undefined, eq: boolean): number | undefined {
-  const [lim, quoted] = [Math.min(t.length, from + 256), q !== undefined];
+function winNameEnd(t: string, ns: number, from: number, esc: boolean, sep: string, q: string | undefined, eq: boolean): number | undefined {
+  const quoted = q !== undefined;
   let [sp, words, sent, prev] = [false, 1, false, undefined as string | undefined];
-  for (let i = from; i < lim; ) {
+  for (let i = from, seen = 0; i < t.length && seen < 256; seen += 1) {
+    const ph = genPh(t, i);
+    if (ph) { if (sp) { words += 1; sp = false; } prev = ">"; i += ph; continue; }
     const ch = cpAt(t, i) as string;
     const [code, next] = [ch.codePointAt(0) as number, cpAt(t, i + ch.length)];
     if (isCtrl(code) || code === 60 || code === 0x85 || code === 0x2028 || code === 0x2029) break;
@@ -145,11 +146,11 @@ function winNameEnd(t: string, ns: number, from: number, esc: boolean, q: string
     const cap = quoted && ch === q && !(ch === "'" && apos) ? Infinity
       : esc && t.startsWith("\\\\", i) ? Infinity
       : esc && eq && ch === "\\" && next === '"' ? Infinity
-      : !esc && (ch === "\\" || (ch === "/" && next !== "/")) ? Infinity
+      : !esc && (ch === "\\" || (ch === "/" && next !== "/")) ? (ch === sep ? Infinity : 3)
       : ":>|*?".includes(ch) && !(ch === ":" && (next === "\\" || next === "/")) ? (ch === ":" ? 3 : 4)
       : undefined;
     if (cap !== undefined) {
-      if (!sp && i > ns && (quoted || (words <= cap && !(sent && ":>|*?".includes(ch))))) return i;
+      if (!sp && i > ns && (quoted || (words <= cap && !(sent && Number.isFinite(cap))))) return i;
       break;
     }
     if (ch === '"' || ch === "\\" || ch === "/" || ch === ":" || (!quoted && ch === "`")) break;
@@ -171,9 +172,9 @@ export function redactWindowsHomePaths(text: string): string {
     const prev = ps > 0 ? text[ps - 1] : undefined;
     const q = prev === '"' || prev === "'" || prev === "`" ? prev : undefined;
     const [hasPh, first] = [text.startsWith("<user>", ns), text[ns] as string];
-    if (!hasPh && (isSpaceCode(first.charCodeAt(0)) || isCtrl(first.charCodeAt(0)) || "\\/\"`:<>|*?".includes(first) || (first === "'" && q === "'"))) { WIN_HOME_PREFIX.lastIndex = ns; continue; }
+    if (!hasPh && !genPh(text, ns) && (isSpaceCode(first.charCodeAt(0)) || isCtrl(first.charCodeAt(0)) || "\\/\"`:<>|*?".includes(first) || (first === "'" && q === "'"))) { WIN_HOME_PREFIX.lastIndex = ns; continue; }
     const eq = q === '"' && ps >= 2 && text[ps - 2] === "\\" && (ps < 3 || text[ps - 3] !== "\\");
-    const end = winNameEnd(text, ns, hasPh ? ns + 6 : ns, esc, q, eq);
+    const end = winNameEnd(text, ns, hasPh ? ns + 6 : ns, esc, hit.endsWith("/") ? "/" : "\\", q, eq);
     if (end !== undefined && !isPh(text.slice(ns, end)) && /[^.]/.test(text.slice(ns, end))) {
       out += `${text.slice(copied, ns)}<user>`;
       copied = end;

@@ -679,6 +679,16 @@ mod tests {
             (r"C:\Users\'t Hooft\Logs", "<path>"),
             (r"C:\Users\jane@example.com Doe\Logs", "<path>"),
             (
+                r"Opening C:\Users\jane crashes when visiting example.com/foo",
+                "Opening <path> crashes when visiting <path>",
+            ),
+            (
+                r"See C:\Users\jane. Next sentence mentions config/settings.json",
+                "See <path>. Next sentence mentions <path>",
+            ),
+            (r"C:\Users\password=abcdef123 Mary Jane\Logs", "<path>"),
+            (r"C:\Users\sk-abcdefghijklmnop Alice Smith\Logs", "<path>"),
+            (
                 r"See C:\Users\jane. Next sentence.",
                 "See <path>. Next sentence.",
             ),
@@ -827,6 +837,23 @@ mod tests {
                 r"C:\Users\[user]\Logs",
             ),
             (
+                r"Opening C:\Users\jane crashes when visiting example.com/foo",
+                r"Opening C:\Users\[user] crashes when visiting example.com/foo",
+            ),
+            (
+                r"See C:\Users\jane. Next sentence mentions config/settings.json",
+                r"See C:\Users\[user]. Next sentence mentions config/settings.json",
+            ),
+            (r"C:\Users\<token>\Logs", r"C:\Users\[user]\Logs"),
+            (
+                r"C:\Users\<token> Alice Smith\Logs",
+                r"C:\Users\[user]\Logs",
+            ),
+            (
+                r"C:\Users\password=<secret> Mary Jane\Logs",
+                r"C:\Users\[user]\Logs",
+            ),
+            (
                 r"See C:\Users\jane. Next sentence: error",
                 r"See C:\Users\[user]. Next sentence: error",
             ),
@@ -902,5 +929,13 @@ mod tests {
             scrub_symbol("app::open /Users/me/secret.txt"),
             "app::open <path>"
         );
+        let long_unicode = format!(
+            "app::open C:\\Users\\Jane {} Alice Smith\\Logs",
+            "é".repeat(125)
+        );
+        let out = scrub_symbol(&long_unicode);
+        assert_eq!(out, "app::open <path>");
+        assert!(!out.contains('é') && !out.contains("Alice"), "{out}");
+        assert_eq!(scrub_symbol(&out), out);
     }
 }

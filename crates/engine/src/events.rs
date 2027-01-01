@@ -13,7 +13,6 @@ use smallvec::SmallVec;
 
 use crate::LinkActivation;
 use crate::event_weight::{serialized_weight, value_weight};
-use crate::recent::Recent;
 use crate::types::*;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -259,6 +258,12 @@ pub enum EngineEvent {
         text: String,
         modifiers: Value,
     },
+    HideElementFromContextMenu {
+        tab: EngineTabId,
+        url: String,
+        document_count: i32,
+        point: Option<[f64; 2]>,
+    },
     ShareFromContextMenu {
         tab: EngineTabId,
         share: Value,
@@ -320,6 +325,10 @@ pub enum EngineEvent {
         pointer: Option<[f64; 2]>,
     },
     DockReopen,
+    PrivateLinkRequested {
+        profile: EngineProfileId,
+        url: String,
+    },
     WindowRequested {
         private: bool,
         urls: Vec<String>,
@@ -335,6 +344,7 @@ mod bus_loss;
 mod coalesce;
 mod loss;
 mod quit_requests;
+mod scroll_acks;
 
 impl EngineEvent {
     pub fn tab(&self) -> Option<EngineTabId> {
@@ -386,6 +396,7 @@ impl EngineEvent {
             | AutofillSuggestionsShown { tab, .. }
             | RequestsBlocked { tab, .. }
             | ContextMenuCommand { tab, .. }
+            | HideElementFromContextMenu { tab, .. }
             | ShareFromContextMenu { tab, .. }
             | NotificationRefused { tab, .. }
             | ContextMenuShown { tab, .. }
@@ -496,7 +507,9 @@ impl EngineEvent {
                 .iter()
                 .map(|path| std::mem::size_of::<String>() + path.len())
                 .sum(),
-            ContinuedActivity { url, .. } => url.len(),
+            ContinuedActivity { url, .. }
+            | HideElementFromContextMenu { url, .. }
+            | PrivateLinkRequested { url, .. } => url.len(),
             NotificationRefused { frame_id, id, .. } => frame_id.len() + id.len(),
             PermissionRequested { request, .. } => serialized_weight(request),
             ExtensionInstallPrompt { prompt, .. } => serialized_weight(prompt),
@@ -710,16 +723,13 @@ struct Limits {
     bytes: usize,
 }
 
-const SCROLL_HISTORY: usize = 256;
-
 struct QueueState {
     slots: VecDeque<Option<(EngineEvent, Option<coalesce::CoalesceKey>, EventStamp)>>,
     head_seq: u64,
     live: usize,
     bytes: usize,
     latest: HashMap<coalesce::CoalesceKey, u64>,
-    lost_scrolls: Recent<ViewToken, bool, SCROLL_HISTORY>,
-    require_scroll_begin: bool,
+    scroll_acks: scroll_acks::ScrollAcks,
     refused: VecDeque<(EngineEvent, EventStamp)>,
     loss: loss::Loss,
     dropped_stamp: EventStamp,
@@ -736,8 +746,7 @@ impl QueueState {
             live: 0,
             bytes: 0,
             latest: HashMap::new(),
-            lost_scrolls: Recent::default(),
-            require_scroll_begin: false,
+            scroll_acks: scroll_acks::ScrollAcks::default(),
             refused: VecDeque::new(),
             loss: loss::Loss::default(),
             dropped_stamp: None,
@@ -765,19 +774,10 @@ impl QueueState {
                 event = event.merge_into(older);
             }
         }
-        if let EngineEvent::PageScroll { view, ack, .. } = &event {
-            if *ack == PageScrollAck::Begin {
-                if self.require_scroll_begin {
-                    self.lost_scrolls.insert(*view, false);
-                } else {
-                    self.lost_scrolls.remove(view);
-                }
-            } else if self
-                .lost_scrolls
-                .get(view)
-                .copied()
-                .unwrap_or(self.require_scroll_begin)
-            {
+        match self.scroll_acks.arrives(&event) {
+            scroll_acks::Arrival::Wanted => {}
+            scroll_acks::Arrival::Repeat => return,
+            scroll_acks::Arrival::AfterALoss => {
                 self.loss.record(1, false);
                 self.dropped_stamp = stamp;
                 return;
@@ -800,9 +800,7 @@ impl QueueState {
         if over_bytes || (self.live >= self.capacity && droppable) {
             self.loss.record(1, event.needs_service_snapshot());
             self.dropped_stamp = stamp.clone();
-            if let EngineEvent::PageScroll { view, .. } = &event {
-                self.require_scroll_begin |= self.lost_scrolls.insert(*view, true).is_some();
-            }
+            self.scroll_acks.lost(&event);
             self.refuse(&event, &stamp);
             return;
         }
@@ -819,9 +817,7 @@ impl QueueState {
                 .collect();
             self.loss.record(lost.len() as u64, true);
             for (lost, stamp) in &lost {
-                if let EngineEvent::PageScroll { view, .. } = lost {
-                    self.require_scroll_begin |= self.lost_scrolls.insert(*view, true).is_some();
-                }
+                self.scroll_acks.lost(lost);
                 self.refuse(lost, stamp);
             }
             self.latest.clear();
@@ -829,6 +825,7 @@ impl QueueState {
             self.bytes = 0;
             return;
         }
+        self.scroll_acks.queued(&event);
         let seq = self.head_seq + self.slots.len() as u64;
         if let Some(key) = key {
             self.latest.insert(key, seq);
@@ -921,7 +918,7 @@ impl Queue {
     fn mark_finished(&self) {
         let mut state = self.state.lock();
         state.finished = true;
-        state.lost_scrolls = Recent::default();
+        state.scroll_acks = scroll_acks::ScrollAcks::default();
     }
 
     fn wake(&self) {
@@ -1821,14 +1818,29 @@ mod tests {
         bus.publish(E::Started);
         assert_eq!(block_on(late.next()), None);
         assert_eq!((bus.subscriber_count(), bus.is_closed()), (0, true));
+    }
+
+    #[test]
+    fn publishing_on_another_thread_wakes_a_pending_subscription() {
+        struct Woken(std::sync::atomic::AtomicBool);
+
+        impl std::task::Wake for Woken {
+            fn wake(self: Arc<Self>) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
 
         let (bus, mut ev) = sub(EventBus::new());
-        let thread = std::thread::spawn(move || {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-            bus.publish(close(9));
-        });
-        assert_eq!(block_on(ev.next()), Some(close(9)));
-        thread.join().unwrap();
+        let woken = Arc::new(Woken(false.into()));
+        let waker = woken.clone().into();
+        let mut cx = Context::from_waker(&waker);
+        assert!(ev.poll_next_unpin(&mut cx).is_pending());
+        assert!(!woken.0.load(Ordering::SeqCst));
+        std::thread::spawn(move || bus.publish(close(9)))
+            .join()
+            .unwrap();
+        assert!(woken.0.load(Ordering::SeqCst));
+        assert_eq!(ev.poll_next_unpin(&mut cx), Poll::Ready(Some(close(9))));
     }
 
     #[test]
@@ -1900,13 +1912,58 @@ mod tests {
         let _ = ev.drain();
         bus.publish(ack(Ack::Update, false));
         assert_eq!(ev.drain(), [drop_ev(1)]);
-        assert_eq!(ev.queue.state.lock().lost_scrolls.len(), SCROLL_HISTORY);
+        assert_eq!(
+            ev.queue.state.lock().scroll_acks.lost.len(),
+            scroll_acks::HISTORY
+        );
         bus.publish(ack(Ack::Begin, true));
         assert_eq!(ev.drain(), [ack(Ack::Begin, true)]);
         bus.publish(ack(Ack::Update, false));
         assert_eq!(ev.drain(), [ack(Ack::Update, false)]);
+        assert_eq!(ev.queue.state.lock().scroll_acks.answered.len(), 1);
         bus.close();
-        assert!(ev.queue.state.lock().lost_scrolls.is_empty());
+        assert!(ev.queue.state.lock().scroll_acks.lost.is_empty());
+        assert!(ev.queue.state.lock().scroll_acks.answered.is_empty());
+
+        let (bus, ev) = sub(EventBus::new());
+        for view in 1..=10_000 {
+            bus.publish(E::PageScroll {
+                view: ViewToken::from_raw(view).unwrap(),
+                ack: Ack::Update,
+                consumed: false,
+            });
+            let _ = ev.drain();
+        }
+        assert_eq!(
+            ev.queue.state.lock().scroll_acks.answered.len(),
+            scroll_acks::HISTORY
+        );
+    }
+
+    #[test]
+    fn a_long_scroll_wakes_its_subscriber_for_the_begin_and_the_first_update_only() {
+        let (bus, ev) = sub(EventBus::new());
+        let wakes = count_wakes(&ev);
+        for gesture in 1..=3 {
+            let first = [ack(Ack::Begin, true), ack(Ack::Update, gesture == 2)];
+            for event in first {
+                bus.publish(event.clone());
+                assert_eq!(ev.drain(), [event]);
+            }
+            for _ in 0..600 {
+                bus.publish(ack(Ack::Update, true));
+                assert_eq!(ev.pending(), 0);
+            }
+            assert_eq!(wakes.load(Ordering::SeqCst), gesture * 2);
+        }
+        let other = E::PageScroll {
+            view: ViewToken::from_raw(9).unwrap(),
+            ack: Ack::Update,
+            consumed: true,
+        };
+        bus.publish(other.clone());
+        assert_eq!(ev.drain(), [other]);
+        assert_eq!(wakes.load(Ordering::SeqCst), 7);
     }
 
     #[test]
@@ -1920,7 +1977,8 @@ mod tests {
             ack(Ack::Update, false),
         ];
         send(&bus, sent.clone());
-        assert_eq!(ev.drain(), sent);
+        let [begin, first, _, next_begin, next_first] = sent;
+        assert_eq!(ev.drain(), [begin, first, next_begin, next_first]);
 
         let (bus, ev) = sub(EventBus::with_capacity(1));
         send(&bus, [ack(Ack::Begin, true), ack(Ack::Update, true)]);

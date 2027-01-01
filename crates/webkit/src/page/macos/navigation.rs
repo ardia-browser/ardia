@@ -1,5 +1,10 @@
+use super::super::is_middle_button;
 use super::*;
 use crate::permissions::{PERMISSION_DENY, PERMISSION_GRANT, PERMISSION_PROMPT};
+
+pub(super) fn middle_pressed(action: &WKNavigationAction) -> bool {
+    is_middle_button(unsafe { action.buttonNumber() })
+}
 
 impl PageDelegate {
     pub(super) fn finish_site_data_navigation(&self, navigation: Option<&WKNavigation>) -> bool {
@@ -22,7 +27,7 @@ impl PageDelegate {
     ) -> Disposition {
         let flags = unsafe { action.modifierFlags() };
         let command = flags.contains(NSEventModifierFlags::Command);
-        let middle = unsafe { action.buttonNumber() } == 2;
+        let middle = middle_pressed(action);
         let shift = flags.contains(NSEventModifierFlags::Shift);
         let modified = if middle { !shift && !command } else { command };
         let reverse = modified

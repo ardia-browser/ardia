@@ -21,7 +21,7 @@ use crate::sidebar::header::{
     reserve_downloads_space, window_drag,
 };
 use crate::sidebar::pager::with_pager;
-use crate::sidebar::update_button;
+use crate::sidebar::{motion_clock, update_button};
 use crate::window::chrome::Chrome;
 
 mod row_fit;
@@ -355,6 +355,17 @@ fn in_footer_update(c: &Chrome) -> bool {
     downloads_in_footer(c) && update_button::pending(c).is_some()
 }
 
+fn following_dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
+    crate::window::parts::sidebar_part(c, "profile-dots", 0, true, move |c| {
+        let shown = crate::sidebar::pager::shown_position(c.window.id.as_str());
+        let moving = crate::sidebar::Frames::for_motion(shown.is_some(), false);
+        div()
+            .child(dots(c, side_room, shown.unwrap_or(position)))
+            .child(moving)
+            .into_any_element()
+    })
+}
+
 fn dots(c: &Chrome, side_room: f32, position: f32) -> AnyElement {
     let p = *c.p;
     let window_id = c.window.id.clone();
@@ -647,7 +658,7 @@ pub fn page_to_profile(
     crate::sidebar::strip_hover::interrupt(window_id.as_str(), window);
     crate::sidebar::row_look::clear_hovered(window_id.as_str());
     with_pager(window_id.as_str(), |pager| {
-        pager.page_to(profile, index, crate::sidebar::motion_clock::now(), true)
+        pager.page_to(profile, index, motion_clock::now(), !cx.reduce_motion())
     });
     emit.send(
         Msg::Store(Action::SwitchProfile {
@@ -771,7 +782,7 @@ fn stock_footer(c: &Chrome, position: f32) -> Option<AnyElement> {
                         .left_0()
                         .right_0()
                         .bottom_0()
-                        .child(dots(c, side_room, position)),
+                        .child(following_dots(c, side_room, position)),
                 )
             })
             .when(footer_downloads || footer_update, |this| {

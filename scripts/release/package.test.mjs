@@ -5,10 +5,35 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import test from "node:test";
+import { testFolder } from "../lib/test-folder.mjs";
 
 const root = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const hdiutilLib = join(root, "scripts", "lib", "hdiutil.sh");
 const packageScript = join(root, "scripts", "release", "package.sh");
+const dmg = join(root, "packaging", "macos", "dmg");
+
+test("the DMG renderer uses the same landscape as the website installer", () => {
+  const site = join(root, "apps", "site", "src");
+  const installer = readFileSync(join(site, "components", "Installer.astro"), "utf8");
+  const html = readFileSync(join(dmg, "background.html"), "utf8");
+  const landscape = "ink-dawn.webp";
+  assert.ok(installer.includes(`../assets/winter/${landscape}`));
+  assert.ok(html.includes(`src="${landscape}"`));
+  assert.ok(readFileSync(join(dmg, landscape)).equals(readFileSync(join(site, "assets", "winter", landscape))));
+});
+
+test("both DMG background layers fit the 660 by 384 point Finder window", { skip: process.platform !== "darwin" && "needs macOS tiffutil" }, () => {
+  const info = spawnSync("tiffutil", ["-info", join(dmg, "background.tiff")], { encoding: "utf8" });
+  assert.equal(info.status, 0, info.stderr);
+  const layers = info.stdout.split("Directory at ").slice(1);
+  assert.equal(layers.length, 2);
+  for (const scale of [1, 2]) {
+    const layer = layers[scale - 1];
+    assert.ok(layer.includes(`Image Width: ${660 * scale} Image Length: ${384 * scale}\n`), layer);
+    assert.ok(layer.includes(`Resolution: ${72 * scale}, ${72 * scale}\n`), layer);
+    assert.ok(layer.includes("Resolution Unit: pixels/inch"), layer);
+  }
+});
 
 const FAKE_HDIUTIL = `#!/usr/bin/env bash
 verb="$1"
@@ -241,3 +266,40 @@ test("export-developer-id.sh uses APFS clone staging with ditto fallback and ver
     /wait "\$deep_pid" \|\| deep_rc=\$\?[\s\S]*if \[ "\$deep_rc" != 0 \]; then[\s\S]*cat "\$verify_work\/deep\.log" >&2[\s\S]*exit "\$deep_rc"[\s\S]*wait "\$plugins_pid" \|\| plugins_rc=\$\?[\s\S]*if \[ "\$plugins_rc" != 0 \]; then[\s\S]*cat "\$verify_work\/plugins\.log" >&2[\s\S]*exit "\$plugins_rc"/,
   );
 });
+
+for (const swiftshader of [false, true]) {
+  test(`GPU helpers are signed to make code at run time only with SwiftShader in the bundle, and verify.sh agrees (${swiftshader ? "kept" : "pruned"})`, () => {
+    const release = (name) => readFileSync(join(root, "scripts", "release", name), "utf8");
+    const box = testFolder("ardia-helper-signing-");
+    const kinds = ["Renderer", "GPU", "Aperitif Renderer", "Aperitif GPU"];
+    for (const kind of kinds) mkdirSync(join(box, "Helpers", `Chromium Helper (${kind}).app`), { recursive: true });
+    mkdirSync(join(box, "Libraries"));
+    if (swiftshader) writeFileSync(join(box, "Libraries", "libvk_swiftshader.dylib"), "");
+    const signing = release("prepare-export.sh").match(/for helper in "\$fwv"\/Helpers\/\*\.app; do\n[\s\S]*?\ndone\n/)[0];
+    const signed = spawnSync("bash", ["-c", `set -eu
+sign_as() { printf '%s\\n' "$*"; }
+identity=id; entitlements_dir="$2"; fwv="$1"; sign_pids=()
+${signing}wait`, "bash", box, join(root, "engine", "scripts", "signing")], { encoding: "utf8" });
+    assert.equal(signed.status, 0, signed.stderr);
+    const lines = signed.stdout.trim().split("\n");
+    assert.equal(lines.length, kinds.length);
+    for (const kind of kinds) {
+      const line = lines.find((text) => text.endsWith(`(${kind}).app`));
+      assert.match(line, /--options \S*\bruntime\b/, `${kind} runs under the hardened runtime`);
+      const file = line.match(/--entitlements (.*?\.entitlements)/)?.[1];
+      assert.equal(Boolean(file && /allow-jit/.test(readFileSync(file, "utf8"))), swiftshader || kind.endsWith("Renderer"), `${kind}: ${line}`);
+    }
+    const checks = release("verify.sh").match(/for helper in "\$fwv"\/Helpers\/\*"Renderer\)\.app"; do\n[\s\S]*?\ndone\nfor helper in "\$fwv"\/Helpers\/\*"GPU\)\.app"; do\n[\s\S]*?\ndone\n/)[0];
+    const verify = (jit) => spawnSync("bash", ["-c", `set -eu
+die() { echo "$*" >&2; exit 1; }
+entitlements() { case "$1" in ${jit}) echo com.apple.security.cs.allow-jit ;; esac; }
+fwv="$1"
+${checks}`, "bash", box], { encoding: "utf8" });
+    const renderersOnly = verify('*"Renderer).app"');
+    const every = verify("*");
+    assert.equal((swiftshader ? every : renderersOnly).status, 0);
+    if (swiftshader) assert.match(renderersOnly.stderr, /GPU\)\.app lost allow-jit/);
+    else assert.match(every.stderr, /GPU\)\.app has allow-jit/);
+    assert.match(verify("nothing").stderr, /Renderer\)\.app lost allow-jit/);
+  });
+}

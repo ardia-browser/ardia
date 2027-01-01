@@ -123,11 +123,25 @@ export function parse(
   return [options, positionals];
 }
 
+export function readsWithoutClearing(words: readonly string[]): boolean {
+  try {
+    const [options] = parse(words, { "--clear": "bool" });
+    return options["clear"] !== true;
+  } catch {
+    return false;
+  }
+}
+
+export class UnknownFlag extends Usage {
+  constructor(readonly flagName: string, guess?: string) {
+    super(`Unknown flag: ${flagName}${guess === undefined ? "" : `. Did you mean ${guess}?`}`);
+  }
+}
+
 export function unknownFlag(name: string, known: readonly string[]): Usage {
   const guess = closest(name, known.filter((flagName) => flagName.startsWith("-")));
-  if (guess === undefined) return new Usage(`Unknown flag: ${name}`);
-  flag("did_you_mean", true);
-  return new Usage(`Unknown flag: ${name}. Did you mean ${guess}?`);
+  if (guess !== undefined) flag("did_you_mean", true);
+  return new UnknownFlag(name, guess);
 }
 
 export function need(positionals: readonly string[], count: number, usage: string): void {

@@ -28,7 +28,7 @@ use crate::bookmarks_bar::{BarCtx, popup};
 use crate::host::{UiHost, UtilityWindowKind};
 use crate::look::Palette;
 use crate::msg::Emit;
-use crate::primitives::a11y::{Accessible, Role};
+use crate::primitives::a11y::{Accessible, InSet, Role};
 use crate::primitives::controls::{IconButton, PushButton};
 use crate::primitives::cover_probe::CoverProbe;
 use crate::primitives::favicon::render_favicon;
@@ -656,6 +656,7 @@ impl BookmarksPage {
 
 impl RenderOnce for BookmarksPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let _icons = crate::primitives::favicon::readers::resume(window.current_view());
         let p = self.p;
         let search = search_field(
             format!("bookmarks-search:{}", self.tab),
@@ -1149,7 +1150,7 @@ fn list_card(
         let opener = ctx.clone();
         PushButton::new("bookmarks-open-all", "Open All", &p)
             .disabled(empty)
-            .on_click(move |_, window, cx| {
+            .on_click(move |_, _, cx| {
                 let links: Vec<String> = opener
                     .tree()
                     .map(|tree| {
@@ -1159,7 +1160,6 @@ fn list_card(
                             .collect()
                     })
                     .unwrap_or_default();
-                let _ = window;
                 opener.open_links(links, OpenAll::Tabs, model::FOLDER_MANY, cx);
             })
     });
@@ -1232,6 +1232,7 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
         .id("bookmarks-list")
         .debug_selector(|| "bookmarks-list".into())
         .a11y(Role::ListBox, "Bookmarks")
+        .a11y_set_size(count)
         .size_full()
         .track_focus(&state.focus)
         .child(measure_width(&keys.ui))
@@ -1359,6 +1360,7 @@ fn bookmark_row(
     list::ListRow::new(("bookmark-row", row.index), &p)
         .label(row.title.clone())
         .selected(selected)
+        .a11y_set_item(row.index)
         .when(current, |this| this.aria_active_descendant())
         .drop_target(row.highlighted)
         .density(list::ListRowDensity::Option)

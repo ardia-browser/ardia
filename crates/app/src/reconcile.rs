@@ -1,3 +1,4 @@
+mod launch_order;
 mod placement;
 mod reload;
 mod service_profile;
@@ -18,6 +19,7 @@ use state::windows::{BrowserWindow, WindowKind};
 use state::{BrowserState, ProfileId, TabId, WindowId};
 use ui::UtilityWindowKind;
 use ui::host::Opening;
+use ui::primitives::favicon::readers::IconKey;
 
 use crate::coordinator::{AppCoordinator, Applied, HostedWindow, ShellEffect};
 use placement::{Placement, Refusal, Refused, Slot};
@@ -300,12 +302,11 @@ impl AppCoordinator {
                 .shows_windows_before_tabs
                 .load(std::sync::atomic::Ordering::Acquire);
         let shows_before_tabs = show_windows_first && holding_for_primary;
-        let primary = primary_browser_window(&state);
-        let only_window = primary.as_ref().filter(|_| holding_for_primary);
-        self.open_new_windows(&state, &engine, only_window);
+        let order = self.launch_order(&state, holding_for_primary);
+        self.open_new_windows(&state, &engine, order.only_window(), order.opens_last());
         self.hold_wanted_pages();
         if shows_before_tabs && self.bridge.lock().gpui_requested.len() > requested {
-            *self.launch_spare_after_present.lock() = primary.clone();
+            *self.launch_spare_after_present.lock() = order.front;
             self.windows_waiting_to_show
                 .store(true, std::sync::atomic::Ordering::Release);
             self.mark_dirty();
@@ -344,9 +345,9 @@ impl AppCoordinator {
             .iter()
             .filter_map(|id| state.window(id.as_str()))
         {
-            if window.kind.has_tabs() {
+            if window.kind.has_tabs() && !order.holds_tabs_of(&window.id) {
                 let shown = self.show_window_tabs(&state, window, &engine);
-                if primary.as_ref() == Some(&window.id) {
+                if order.front.as_ref() == Some(&window.id) {
                     primary_tabs = Some(shown);
                 }
             }
@@ -354,17 +355,18 @@ impl AppCoordinator {
         self.bridge.lock().lifecycle.end_pass();
         self.note_shown_tabs(&state, crate::tab_lifecycle::lifecycle_now());
         self.release_closed_hidden_pages();
-        if !primary_tabs_shown && self.primary_tabs_released(primary.is_some(), primary_tabs) {
+        if !primary_tabs_shown && self.primary_tabs_released(order.front.is_some(), primary_tabs) {
             self.first_window_tabs_shown
                 .store(true, std::sync::atomic::Ordering::Release);
             let state = self.shown_state();
             let before = self.bridge.lock().gpui_requested.len();
-            self.open_new_windows(&state, &engine, None);
-            if self.bridge.lock().gpui_requested.len() > before {
-                if shows_before_tabs {
-                    self.windows_waiting_to_show
-                        .store(true, std::sync::atomic::Ordering::Release);
-                }
+            self.open_new_windows(&state, &engine, None, None);
+            let opened_more = self.bridge.lock().gpui_requested.len() > before;
+            if opened_more && shows_before_tabs {
+                self.windows_waiting_to_show
+                    .store(true, std::sync::atomic::Ordering::Release);
+            }
+            if opened_more || order.front_opens_last {
                 self.mark_dirty();
             }
         }
@@ -377,6 +379,7 @@ impl AppCoordinator {
         let state = self.shown_state();
         self.sync_extension_windows(&state, &engine);
         self.apply_auto_pip_for(&state, &engine);
+        self.reconsider_pop_outs();
         if !swiping {
             self.apply_unhurried_settings(&engine);
         }
@@ -434,12 +437,9 @@ impl AppCoordinator {
         state: &BrowserState,
         engine: &Arc<dyn BrowserEngine>,
         only_window: Option<&WindowId>,
+        opens_last: Option<&WindowId>,
     ) {
-        for window in state
-            .window_order
-            .iter()
-            .filter_map(|id| state.window(id.as_str()))
-        {
+        for window in launch_order::opening_order(state, opens_last) {
             if let Some(only) = only_window
                 && &window.id != only
             {
@@ -727,7 +727,19 @@ impl AppCoordinator {
             };
             match (adoption, placeholder) {
                 (Ok(Adoption::Adopted), Some(placeholder)) => {
-                    self.bind_tab(&placeholder, stray, &window);
+                    let seen = engine.tab_info(stray).unwrap_or_default();
+                    let moved_on = !self.has_stray_rewrite(stray)
+                        && state
+                            .window(window.as_str())
+                            .is_some_and(|window| window.kind != WindowKind::Incognito);
+                    let outdated = state
+                        .tab(placeholder.as_str())
+                        .is_some_and(|tab| tab.url.is_empty() || (moved_on && tab.url != seen.url));
+                    if outdated && !seen.url.is_empty() {
+                        self.bind_listed_tab(&placeholder, stray, &window, seen);
+                    } else {
+                        self.bind_tab(&placeholder, stray, &window);
+                    }
                     self.apply_stray_rewrite(stray, Some(&placeholder));
                 }
                 (Ok(Adoption::Adopted), None) => self.apply_stray_rewrite(stray, None),
@@ -742,9 +754,7 @@ impl AppCoordinator {
                             },
                         });
                     }
-                    log::info!(
-                        "a private page couldn't move to its private window, so it reloads there"
-                    );
+                    log::info!("a page couldn't move to its own window, so it reloads there");
                     self.bridge.lock().closing_tabs.insert(stray);
                     let _ = engine.close_now(stray);
                     self.mark_dirty();
@@ -1037,7 +1047,7 @@ impl AppCoordinator {
             }) {
                 Some(Ok(())) => {
                     if !was_visible {
-                        self.touch(window.clone());
+                        self.touch_page(window.clone());
                     }
                 }
                 Some(Err(problem)) if problem.is_gone() => {
@@ -1679,9 +1689,7 @@ impl AppCoordinator {
         for profile in &forgotten {
             bridge.bump_profile_generation(profile);
             bridge.profile_keys.remove(profile);
-            if let Some(path) = bridge.profile_paths.remove(profile) {
-                bridge.downloads_watched.remove(&path);
-            }
+            bridge.profile_paths.remove(profile);
             bridge.history_loaded.remove(profile);
             bridge.forget_extension_load(profile);
             bridge.settings_services.forget_profile(profile);
@@ -1702,16 +1710,19 @@ impl AppCoordinator {
                 bridge.bookmark_sync.forget_engine(&canonical);
             }
         }
+        bridge.forget_unused_download_folders();
         forgotten
     }
 
     pub(crate) fn forget_profile_binding(&self, profile: &ProfileId) {
+        self.close_profile_extension_views(profile);
         let state = self.store().snapshot();
         let mut bridge = self.bridge.lock();
         bridge.bump_profile_generation(profile);
         bridge.profiles.forget(profile);
         bridge.profile_keys.remove(profile);
         bridge.profile_paths.remove(profile);
+        bridge.forget_unused_download_folders();
         bridge.profile_waits.remove(profile);
         bridge.profile_failures.remove(profile);
         bridge.stale_profile_recoveries.remove(profile);
@@ -1984,7 +1995,7 @@ impl AppCoordinator {
                 self.watch_chromium_groups(profile);
                 self.note_profile_loaded(profile);
                 self.note_profile_reloaded(profile);
-                self.page_icons_profile_opened();
+                self.icons_changed([IconKey::Profile(profile.clone())]);
                 self.sync_profile_scripts(profile);
                 self.push_memory_saver();
                 self.wake_lifecycle();
@@ -2210,7 +2221,7 @@ impl AppCoordinator {
                 self.watch_chromium_groups(profile);
                 self.note_profile_loaded(profile);
                 self.note_profile_reloaded(profile);
-                self.page_icons_profile_opened();
+                self.icons_changed([IconKey::Profile(profile.clone())]);
             }
             Err(problem) => {
                 if let ExpectedProfile::Private {
@@ -2599,25 +2610,20 @@ impl AppCoordinator {
         window: &WindowId,
         known_profile: Option<EngineProfileId>,
         seen: Option<&engine::TabInfo>,
-        page: PageUpdate,
+        page_update: PageUpdate,
     ) {
         let state = self.store().snapshot();
         let engine = self.engine();
         let listed = state.tab(tab.as_str());
-        let resuming = listed.is_some_and(|tab| crate::media::can_resume_discarded_page(tab));
-        let native = if known_profile.is_none() || resuming {
-            seen.cloned().or_else(|| {
-                engine
-                    .as_ref()
-                    .and_then(|engine| engine.tab_info(engine_tab).ok())
-            })
-        } else {
-            None
-        };
+        let native = seen.cloned().or_else(|| {
+            engine
+                .as_ref()
+                .and_then(|engine| engine.tab_info(engine_tab).ok())
+        });
         let profile = known_profile
             .or_else(|| native.as_ref().and_then(|info| info.profile))
             .or_else(|| self.bridge.lock().profiles.engine_of(&listed?.profile_id));
-        let (replaced, woke) = {
+        let (replaced, fresh_discard) = {
             let mut bridge = self.bridge.lock();
             let prev = bridge.tabs.by_left(tab).copied();
             let fresh = prev != Some(engine_tab);
@@ -2637,6 +2643,11 @@ impl AppCoordinator {
                 listed.and_then(|listed| listed.container_id.clone())
             };
             let bound_profile = profile.map(|profile| (profile, bridge.profiles.epoch(profile)));
+            if let Some(profile) = profile
+                && (engine.as_ref()).is_some_and(|engine| engine.reopens_profiles_unasked())
+            {
+                bridge.relist_downloads_for_first_page(profile);
+            }
             bridge.tab_bindings.insert(
                 tab.clone(),
                 crate::coordinator::TabBinding {
@@ -2651,21 +2662,14 @@ impl AppCoordinator {
                 page.new_tab = false;
             }
             let replaced = prev.is_some() && fresh;
-            let woke = fresh
-                && resuming
-                && native
-                    .as_ref()
-                    .is_some_and(|info| !info.closed && !info.discarded);
+            let open = native.as_ref().filter(|info| !info.closed);
+            let discarded = open.map(|info| info.discarded).or(page_update.discarded);
             let applied = page.applied.get_or_insert_default();
             if fresh {
-                *applied = Applied::for_fresh_page(state.settings.page_zoom(), *applied);
+                let asleep = discarded.unwrap_or(!replaced && applied.asleep);
+                *applied = Applied::for_fresh_page(state.settings.page_zoom(), asleep);
             }
-            if woke {
-                applied.asleep = false;
-            }
-            let confirmed_open = native
-                .as_ref()
-                .is_some_and(|info| info.tab_id > 0 && !info.closed);
+            let confirmed_open = open.is_some_and(|info| info.tab_id > 0);
             if confirmed_open
                 && let Some(listed) = listed
                 && profile.is_some()
@@ -2676,20 +2680,17 @@ impl AppCoordinator {
             {
                 bridge.stale_profile_recoveries.remove(&listed.profile_id);
             }
-            if replaced || woke {
-                bridge.media.waiting_for_wake.remove(tab);
+            if fresh {
+                if discarded == Some(true) {
+                    bridge.media.waiting_for_wake.insert(tab.clone());
+                } else if discarded == Some(false) || replaced {
+                    bridge.media.waiting_for_wake.remove(tab);
+                }
             }
-            if fresh
-                && resuming
-                && native
-                    .as_ref()
-                    .is_some_and(|info| info.discarded && !info.closed)
-            {
-                bridge.media.waiting_for_wake.insert(tab.clone());
-            }
-            (replaced, woke)
+            (replaced, discarded.filter(|_| fresh))
         };
         if replaced {
+            self.forget_page_overlay(tab);
             self.end_upload_arms_for_unbound_tab(tab);
             self.clear_page_media(tab);
             self.drop_page_requests(tab, false);
@@ -2718,10 +2719,21 @@ impl AppCoordinator {
             tab: tab.clone(),
             update: PageUpdate {
                 engine_tab_id: Some(Some(engine_tab.to_string())),
-                discarded: woke.then_some(false).or(page.discarded),
-                ..page
+                discarded: fresh_discard.or(page_update.discarded),
+                ..page_update
             },
         });
+        match fresh_discard {
+            Some(true) if listed.is_some_and(|tab| tab.page.has_page()) => {
+                self.dispatch_quietly(Action::SleepTabs {
+                    tabs: vec![tab.clone()],
+                });
+            }
+            Some(false) if listed.is_some_and(|tab| tab.page.is_asleep()) => {
+                self.mark_woken_page(tab);
+            }
+            _ => {}
+        }
         if let Some(engine) = engine.as_ref() {
             let _ = engine.tab_command(engine_tab, TabCommand::DeliverHeldPageMessages);
         }
@@ -2810,6 +2822,9 @@ impl AppCoordinator {
             }
             (engine_tab, share_idle, left_profile)
         };
+        if engine_tab.is_some() {
+            self.forget_page_overlay(tab);
+        }
         if let Some(left_profile) = left_profile {
             self.note_profile_without_pages(left_profile);
         }
@@ -2975,15 +2990,29 @@ impl AppCoordinator {
             }
             let asleep = matches!(listed.page.kind, PageKind::Asleep | PageKind::Frozen { .. })
                 && !shown.contains(&tab);
-            let mut stays_asleep = asleep;
             if asleep && !applied.asleep {
                 if listed.page.kind == PageKind::Asleep {
-                    stays_asleep = self.sleep_when_asked(listed, engine_tab, engine);
-                } else if engine.discard(engine_tab).unwrap_or(false) {
-                    self.suspend_media_for_discard(&tab);
+                    next.asleep = self.sleep_when_asked(listed, engine_tab, engine);
+                } else {
+                    next.asleep = match engine.discard(engine_tab) {
+                        Ok(true) => true,
+                        Ok(false) => engine
+                            .tab_info(engine_tab)
+                            .is_ok_and(|info| !info.closed && info.discarded),
+                        Err(_) => false,
+                    };
+                    if next.asleep {
+                        self.suspend_media_for_discard(&tab);
+                    }
                 }
+            } else if !asleep
+                && applied.asleep
+                && engine
+                    .tab_info(engine_tab)
+                    .is_ok_and(|info| !info.closed && !info.discarded)
+            {
+                next.asleep = false;
             }
-            next.asleep = stays_asleep;
             if next != applied {
                 self.bridge.lock().runtime_mut(&tab).engine.applied = Some(next);
             }
@@ -5599,6 +5628,68 @@ mod tests {
 
         fn fail_next_show(&self, msg: &str) {
             self.transport.fail_shows.lock().push_back(msg.into());
+        }
+    }
+
+    #[test]
+    fn return_on_the_address_already_shown_leaves_no_navigation_pending() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let _scope = ControlScope::isolated();
+            let h = SlotApp::build(backend, false);
+            h.slots(Vec::new());
+            let key = h.show_calls()[0]["key"].clone();
+            for (shown, typed) in [
+                ("chrome://settings/", "chrome://settings/"),
+                ("https://a.example/", "https://a.example/"),
+                ("https://a.example/", "a.example/"),
+                ("https://a.example/", "https://a.example"),
+            ] {
+                let arrives = || {
+                    h.engine_sends(
+                        "tab",
+                        json!({"key": key, "name": "navigation", "data": {"url": shown}}),
+                    );
+                    let state = h.app.store().snapshot();
+                    let tab = &state.tabs[&h.tab];
+                    (tab.url.clone(), tab.live.navigation.clone())
+                };
+                arrives();
+                h.app.send(HostCommand::Navigate(
+                    h.window.clone(),
+                    h.tab.clone(),
+                    typed.into(),
+                ));
+                h.pump_all();
+                assert_eq!(arrives(), (shown.to_owned(), None), "{backend:?} {typed}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_page_placed_in_its_slot_redraws_the_page_and_not_the_whole_window() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            let _scope = ControlScope::isolated();
+            let h = SlotApp::build(backend, false);
+            h.pump_all();
+            h.app.page_slots(
+                h.window.clone(),
+                vec![(h.tab.clone(), h.frame.into())],
+                Vec::new(),
+            );
+            let mut page = false;
+            for _ in 0..8 {
+                let report = h.app.pump();
+                assert!(
+                    report.repaint.is_empty(),
+                    "{backend:?}: placing a page drops no cached row"
+                );
+                page |= report.page.contains(&h.window);
+                if report.rounds == 0 {
+                    break;
+                }
+            }
+            assert_eq!(h.show_calls().len(), 1, "{backend:?}: the page is placed");
+            assert!(page, "{backend:?}: the window redraws its page");
         }
     }
 
@@ -10124,6 +10215,109 @@ mod tests {
         assert!(bridge.tab_icons.contains_key(&tab));
         bridge.clear_tab_icon(&tab);
         assert!(!bridge.tab_icons.contains_key(&tab));
+    }
+
+    #[test]
+    fn a_frozen_tab_retries_discard_after_capture_ends() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let page = world.engine_tab(tab);
+        let mut state = world.app.store().snapshot();
+        let tabs = Arc::make_mut(&mut Arc::make_mut(&mut state).tabs);
+        Arc::make_mut(tabs.get_mut(tab).unwrap()).page.kind = PageKind::Frozen {
+            holder: world.front.clone(),
+        };
+        let engine = world.app.engine().unwrap();
+        for capturing in [true, false] {
+            world.engine.simulate_capture(page, capturing).unwrap();
+            world.app.apply_tab_settings(&state, &engine, false);
+            assert_eq!(engine.tab_info(page).unwrap().discarded, !capturing);
+            let bridge = world.app.bridge.lock();
+            assert_eq!(bridge.runtime(tab).asleep(), !capturing);
+            assert_eq!(bridge.media.waiting_for_wake.contains(tab), !capturing);
+        }
+    }
+
+    #[test]
+    fn a_discarded_frozen_page_stays_asleep_during_a_preview() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let page = world.engine_tab(tab);
+        let mut state = world.app.store().snapshot();
+        let window = state.tabs[tab].window_id.clone();
+        let tabs = Arc::make_mut(&mut Arc::make_mut(&mut state).tabs);
+        Arc::make_mut(tabs.get_mut(tab).unwrap()).page.kind = PageKind::Frozen {
+            holder: world.front.clone(),
+        };
+        let engine = world.app.engine().unwrap();
+        assert!(engine.discard(page).unwrap());
+        world.app.apply_tab_settings(&state, &engine, false);
+        assert!(world.app.bridge.lock().runtime(tab).asleep());
+        assert!(world.app.bridge.lock().media.waiting_for_wake.contains(tab));
+        world
+            .app
+            .bridge
+            .lock()
+            .shown
+            .get_mut(&window)
+            .unwrap()
+            .push(tab.clone());
+        world.app.apply_tab_settings(&state, &engine, false);
+        assert!(world.app.bridge.lock().runtime(tab).asleep());
+        world
+            .app
+            .apply_tab_settings(&world.app.store().snapshot(), &engine, false);
+        assert!(world.app.bridge.lock().runtime(tab).asleep());
+    }
+
+    #[test]
+    fn a_replacement_page_uses_its_own_discard_state() {
+        let world = World::new(2);
+        let tab = &world.hidden[0];
+        let other = &world.hidden[1];
+        let window = world.app.store().snapshot().tabs[tab].window_id.clone();
+        let old = world.engine_tab(tab);
+        let fresh = world.engine_tab(other);
+        assert!(world.engine.discard(old).unwrap());
+        world.pump();
+        assert!(world.app.bridge.lock().runtime(tab).asleep());
+        world.app.unbind_tab(other);
+        for (page, discarded) in [(fresh, false), (old, true)] {
+            let profile = world.engine.tab_info(page).unwrap().profile.unwrap();
+            world.app.bind_tab_in(tab, page, &window, Some(profile));
+            world.app.reconcile();
+            world.pump();
+            assert_eq!(world.engine_tab(tab), page);
+            assert_eq!(world.engine.tab_info(page).unwrap().discarded, discarded);
+            let state = world.app.store().snapshot();
+            assert_eq!(state.tabs[tab].page.is_asleep(), discarded);
+            assert_eq!(state.tabs[tab].live.discarded, discarded);
+            let bridge = world.app.bridge.lock();
+            assert_eq!(bridge.runtime(tab).asleep(), discarded);
+            assert_eq!(bridge.media.waiting_for_wake.contains(tab), discarded);
+        }
+    }
+
+    #[test]
+    fn a_fresh_bind_without_native_info_keeps_existing_sleep_state() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let window = world.app.store().snapshot().tabs[tab].window_id.clone();
+        let page = world.engine_tab(tab);
+        assert!(world.engine.discard(page).unwrap());
+        world.pump();
+        assert!(world.app.bridge.lock().runtime(tab).asleep());
+        assert!(world.app.bridge.lock().media.waiting_for_wake.contains(tab));
+        {
+            let mut bridge = world.app.bridge.lock();
+            bridge.tabs.remove_left(tab);
+            bridge.tab_bindings.remove(tab);
+        }
+        let missing = engine::EngineTabId::from_raw(999_999).unwrap();
+        world.app.bind_tab_in(tab, missing, &window, None);
+        let bridge = world.app.bridge.lock();
+        assert!(bridge.runtime(tab).asleep());
+        assert!(bridge.media.waiting_for_wake.contains(tab));
     }
 
     #[test]

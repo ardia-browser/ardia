@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use crate::primitives::a11y::Accessible;
+use crate::primitives::a11y::{Accessible, InSet, Role};
 use crate::scale::px;
 use engine::DownloadCommand;
 use gpui::{
@@ -383,8 +383,14 @@ impl Ctx {
             DownloadMenuItem::CopyLink => {
                 let state = self.host.store().snapshot();
                 if let Some(row) = state.downloads.get(id).filter(|d| !d.address_cleared()) {
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(row.url.clone()));
-                    telemetry::counts::count("url_copies_uncleaned");
+                    cx.write_to_clipboard_with_result(
+                        gpui::ClipboardItem::new_string(row.url.clone()),
+                        Box::new(|ok| {
+                            if ok {
+                                telemetry::counts::count("url_copies_uncleaned");
+                            }
+                        }),
+                    );
                 }
             }
             DownloadMenuItem::Remove => self.remove(id),
@@ -496,10 +502,12 @@ impl RenderOnce for DownloadsPage {
             let rows = virtual_list(key, &handle)
                 .items_with(revision, items.len(), |ix| items[ix].clone())
                 .gap(LIST_GAP)
-                .render(|ix, _| download_card(&ctx, &all[indices[ix]]));
+                .render(|ix, _| download_card(&ctx, &all[indices[ix]], ix));
             div()
                 .id("downloads-list")
                 .debug_selector(|| "downloads-list".into())
+                .a11y(Role::List, "Downloads")
+                .a11y_set_size(indices.len())
                 .size_full()
                 .overflow_y_scroll()
                 .track_scroll(&handle)
@@ -528,7 +536,7 @@ impl RenderOnce for DownloadsPage {
     }
 }
 
-fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
+fn download_card(ctx: &Ctx, download: &Download, index: usize) -> AnyElement {
     let p = ctx.p;
     let exists = file_exists(download);
     let done = download.state == DownloadState::Finished && exists;
@@ -676,7 +684,8 @@ fn download_card(ctx: &Ctx, download: &Download) -> AnyElement {
         .interactive(false)
         .padding(CARD_PAD, CARD_PAD)
         .corner(theme::tokens::radius::card())
-        .a11y(crate::primitives::a11y::Role::Group, name)
+        .a11y(Role::Group, name)
+        .a11y_set_item(index)
         .debug_selector(|| "download-card".into())
         .when(done, |this| {
             let drag_icon = ctx

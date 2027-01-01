@@ -17,7 +17,7 @@ export function maskedEdit(secret: string, shown: string): string {
 }
 
 export function hostLabel(url: string | null | undefined): string {
-  const match = /^https?:\/\/(?:[^@/?#]*@)?([^/:?#]+)/i.exec(url ?? "");
+  const match = /^https?:\/\/(?:[^@/?#]*@)?(\[[0-9a-f:.]+\]|[^/:?#]+)/i.exec(url ?? "");
   return match ? match[1].toLowerCase() : "";
 }
 

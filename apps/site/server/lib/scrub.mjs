@@ -3,11 +3,14 @@ const EMAIL_PATTERN = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{
 const HOME_PATTERN = /(\/(?:Users|home)\/)(?!\[user\])[^/\s"'`<>]+/g;
 const WIN_PREFIX = /(?<![A-Za-z0-9_.+-])[a-z]:(?:\\+|\/(?!\/))users(?:\\+|\/)|(?<![A-Za-z0-9_.:\\])\\\\(?:[?.]\\unc\\)?(?!\.+\\)[^\\/:*?"<>|\s]+\\(?:[a-z]\$\\)?users\\(?!\\)|(?<![A-Za-z0-9_.:\\])\\\\\\\\(?:[?.]\\\\unc\\\\)?(?!\.+\\\\)[^\\/:*?"<>|\s]+\\\\(?:[a-z]\$\\\\)?users\\\\/gi;
 const WIN_LEAD_PREFIX = /(?:file:\/\/[^/\s"'`<>]*\/+|(?:\\\\\\\\|\\\\|\/\/)[?.](?:\\\\|\\|\/))$/i;
-const WIN_SKIP_USER = /^\[user\](?:\.(?=\s|$)|[\\/"'`<>\s,;:!?)\]}]|$)/i;
+const WIN_SKIP_USER = /^\[user\](?:\.(?=\s|$)|[\\/"'`<>|*\s,;:!?)\]}]|$)/i;
 const WIN_SKIP_DOT = /^\.+(?:[\\/]|$)/;
 const WIN_STANDALONE_BEFORE = /^[ \t]*(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*)?$/;
-const WIN_BARE_TOKEN = /^[^\s\\/:*?"<>|"'`]+(?:'[^\s\\/:*?"<>|"'`]+)*/;
+const WIN_BARE_TOKEN = /[^\s\\/:*?"<>|"'`]+(?:'[^\s\\/:*?"<>|"'`]+)*/y;
 const WIN_BARE_TRIM = /[.,;:!?)\]}]+$/;
+const WIN_NAME_WORD = /^\p{Lu}[\p{L}\p{N}'._-]*$/u;
+const WIN_INITIAL = /^\p{Lu}\.$/u;
+const WIN_PARTICLES = new Set(["de", "del", "della", "da", "do", "dos", "das", "la", "las", "los", "le", "du", "di", "van", "von", "der", "den", "ten", "ter", "al", "bin", "ibn"]);
 const WIN_CLOSERS = { '"': '"', "'": "'", "`": "`", "(": ")", "[": "]", "<": ">" };
 
 const SECRET_PATTERNS = [
@@ -113,10 +116,56 @@ function redactCredentialLines(text) {
 }
 
 function isApostrophe(text, index) {
-  return text[index] === "'" && /\p{L}/u.test(text[index - 1] ?? "") && /\p{L}/u.test(text[index + 1] ?? "");
+  return text[index] === "'" && /[\p{L}\p{N}]/u.test(text[index - 1] ?? "") && /[\p{L}\p{N}]/u.test(text[index + 1] ?? "");
 }
 
-function windowsUserEnd(text, matchStart, afterPrefix, sep) {
+function bareTokenAt(text, index) {
+  WIN_BARE_TOKEN.lastIndex = index;
+  return WIN_BARE_TOKEN.exec(text)?.[0] ?? "";
+}
+
+function bareWindowsUserLen(rest) {
+  const firstRaw = bareTokenAt(rest, 0);
+  if (!firstRaw) return 0;
+  const firstTrimmed = firstRaw.replace(WIN_BARE_TRIM, "");
+  if (!firstTrimmed) return 0;
+
+  let end = firstTrimmed.length;
+  if ((firstTrimmed.length < firstRaw.length && !WIN_INITIAL.test(firstRaw)) || !/^\p{Lu}/u.test(firstTrimmed)) return end;
+
+  let cursor = firstRaw.length;
+  while (rest[cursor] === " ") {
+    let nextPos = cursor;
+    while (rest[nextPos] === " ") nextPos++;
+    let raw = "";
+    let trimmed = "";
+    while (true) {
+      raw = bareTokenAt(rest, nextPos);
+      if (!raw) break;
+      trimmed = raw.replace(WIN_BARE_TRIM, "");
+      if (trimmed.length === raw.length && WIN_PARTICLES.has(trimmed)) {
+        let afterParticle = nextPos + raw.length;
+        if (rest[afterParticle] !== " ") {
+          raw = "";
+          break;
+        }
+        while (rest[afterParticle] === " ") afterParticle++;
+        nextPos = afterParticle;
+        continue;
+      }
+      break;
+    }
+    if (!raw || !trimmed || !WIN_NAME_WORD.test(trimmed)) break;
+    const afterRaw = nextPos + raw.length;
+    if (rest[afterRaw] === ":" && (rest[afterRaw + 1] === "\\" || rest[afterRaw + 1] === "/")) break;
+    end = nextPos + trimmed.length;
+    cursor = afterRaw;
+    if (trimmed.length < raw.length && !WIN_INITIAL.test(raw)) break;
+  }
+  return end;
+}
+
+function windowsUserEnd(text, matchStart, afterPrefix) {
   const rest = text.slice(afterPrefix);
   if (!rest || /^\s/.test(rest) || WIN_SKIP_USER.test(rest) || WIN_SKIP_DOT.test(rest)) return 0;
 
@@ -148,27 +197,20 @@ function windowsUserEnd(text, matchStart, afterPrefix, sep) {
   const nonEmptyNoTrailSpace = segment.length > 0 && !/\s/.test(segment[segment.length - 1]);
   const words = segment.trim() ? segment.trim().split(/\s+/).length : 0;
 
-  if (nonEmptyNoTrailSpace && stop === sep) return end;
-  if (nonEmptyNoTrailSpace && (stop === "/" || stop === "\\") && words <= 3) return end;
+  if (nonEmptyNoTrailSpace && (stop === "/" || stop === "\\")) return end;
   if (quote && stop === quote && segment.length > 0) return end;
   if (!quote && closer && stop === closer && segment.length > 0) return end;
-  if (nonEmptyNoTrailSpace && (stop === ":" || stop === ">" || stop === "|" || stop === "*" || stop === "?")) {
-    const next = rest[end + 1] ?? "";
-    const driveOrScheme = stop === ":" && (next === "\\" || next === "/");
-    if (!driveOrScheme && words <= 3) return end;
-  }
-  if ((stop === "" || stop === "\r" || stop === "\n") && words > 0 && words <= 3 && !/[()[\]{}]/.test(segment)) {
-    const lineStart = text.lastIndexOf("\n", pathStart - 1) + 1;
-    const lineBefore = text.slice(lineStart, pathStart);
-    if (WIN_STANDALONE_BEFORE.test(lineBefore)) {
-      let trimmedEnd = end;
-      while (trimmedEnd > 0 && (rest[trimmedEnd - 1] === " " || rest[trimmedEnd - 1] === "\t")) trimmedEnd--;
-      if (trimmedEnd > 0) return trimmedEnd;
-    }
+
+  const lineStart = text.lastIndexOf("\n", pathStart - 1) + 1;
+  const isStandalone = WIN_STANDALONE_BEFORE.test(text.slice(lineStart, pathStart));
+  if (isStandalone && nonEmptyNoTrailSpace && stop === ">" && words <= 4) return end;
+  if (isStandalone && (stop === "" || stop === "\r" || stop === "\n") && words > 0 && words <= 3 && !/[.,;:!?()[\]{}<>]/.test(segment)) {
+    let trimmedEnd = end;
+    while (trimmedEnd > 0 && (rest[trimmedEnd - 1] === " " || rest[trimmedEnd - 1] === "\t")) trimmedEnd--;
+    if (trimmedEnd > 0) return trimmedEnd;
   }
 
-  const bare = rest.match(WIN_BARE_TOKEN)?.[0] ?? "";
-  return bare.replace(WIN_BARE_TRIM, "").length;
+  return bareWindowsUserLen(rest);
 }
 
 function redactWindowsHomePaths(text) {
@@ -179,8 +221,7 @@ function redactWindowsHomePaths(text) {
   while ((match = WIN_PREFIX.exec(text)) !== null) {
     const prefix = match[0];
     const afterPrefix = match.index + prefix.length;
-    const sep = prefix.endsWith("/") ? "/" : "\\";
-    const len = windowsUserEnd(text, match.index, afterPrefix, sep);
+    const len = windowsUserEnd(text, match.index, afterPrefix);
     out += text.slice(pos, afterPrefix);
     if (len > 0) {
       out += "[user]";

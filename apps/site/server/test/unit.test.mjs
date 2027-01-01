@@ -169,8 +169,21 @@ test("scrubText removes Windows home names and preserves the rest of the path", 
     ["'C:\\Users\\Jane Doe'", "'C:\\Users\\[user]'"],
     ["`C:\\Users\\Jane Doe`", "`C:\\Users\\[user]`"],
     ["(C:\\Users\\Jane Doe)", "(C:\\Users\\[user])"],
+    ["C:\\Users\\Jane Doe (Windows 11)", "C:\\Users\\[user] (Windows 11)"],
+    ["See C:\\Users\\Jane Doe. Next sentence.", "See C:\\Users\\[user]. Next sentence."],
     ["C:\\Users\\jane (Windows 11)", "C:\\Users\\[user] (Windows 11)"],
     ["See C:\\Users\\jane. Next sentence.", "See C:\\Users\\[user]. Next sentence."],
+    ["C:\\Users\\jane. Next sentence.", "C:\\Users\\[user]. Next sentence."],
+    ["'C:\\Users\\D'2026Smith'", "'C:\\Users\\[user]'"],
+    ["C:\\Users\\Mary Jane Alice Smith/Logs", "C:\\Users\\[user]/Logs"],
+    ["C:\\Users\\Jane Doe, the app crashed", "C:\\Users\\[user], the app crashed"],
+    ["C:\\Users\\Maria del Carmen Fernandez", "C:\\Users\\[user]"],
+    ["C:\\Users\\Maria de la Cruz crashed", "C:\\Users\\[user] crashed"],
+    ["C:\\Users\\J. Doe crashed", "C:\\Users\\[user] crashed"],
+    ["crash at C:\\Users\\Jane Doe when opening a tab", "crash at C:\\Users\\[user] when opening a tab"],
+    ["Opening C:\\Users\\jane fails: access denied", "Opening C:\\Users\\[user] fails: access denied"],
+    ["C:\\Users\\john smith> ardia --version", "C:\\Users\\[user]> ardia --version"],
+    ["C:\\Users\\Jane\nNext line", "C:\\Users\\[user]\nNext line"],
     ["Opening C:/Users/jane crashes every time", "Opening C:/Users/[user] crashes every time"],
     ["Opening C:/Users/jane crashes every time. Please fix.", "Opening C:/Users/[user] crashes every time. Please fix."],
     ["C:\\Users\\Jane (Doe)\\Logs", "C:\\Users\\[user]\\Logs"],
@@ -282,6 +295,10 @@ test("quietMentions keeps GitHub from pinging anyone", () => {
   assert.equal(quietMentions("ping @mantrakp04 and @org/team"), "ping @\u200bmantrakp04 and @\u200borg/team");
   assert.equal(quietMentions("`@types/node`"), "`@types/node`");
   assert.equal(scrubForIssue("me@example.com @bob"), "[email] @\u200bbob");
+  assert.equal(scrubForIssue("'C:\\Users\\D'2026Smith'"), "'C:\\Users\\[user]'");
+  assert.equal(scrubForIssue("C:\\Users\\Mary Jane Alice Smith/Logs"), "C:\\Users\\[user]/Logs");
+  assert.equal(scrubForIssue("Opening C:\\Users\\jane fails: access denied"), "Opening C:\\Users\\[user] fails: access denied");
+  assert.equal(scrubForIssue("C:\\Users\\jane. Next sentence."), "C:\\Users\\[user]. Next sentence.");
 });
 
 test("issueFor puts only public-safe fields in the issue", () => {
@@ -314,6 +331,16 @@ test("issueFor puts only public-safe fields in the issue", () => {
       "C:\\Users\\Mary Jane Watson: exception",
       "C:/Users/jane when opening /settings",
       '"C:\\Users\\Jane (Doe)"',
+      "'C:\\Users\\D'2026Smith'",
+      "C:\\Users\\Mary Jane Alice Smith/Logs",
+      "C:\\Users\\Jane Doe (Windows 11)",
+      "See C:\\Users\\Jane Doe. Next sentence.",
+      "C:\\Users\\Jane Doe, the app crashed",
+      "C:\\Users\\Maria del Carmen Fernandez",
+      "crash at C:\\Users\\Jane Doe when opening a tab",
+      "Opening C:\\Users\\jane fails: access denied",
+      "C:\\Users\\jane. Next sentence.",
+      "C:\\Users\\john smith> ardia --version",
     ].join("\n"),
   }));
   assert.equal(validationError, undefined);
@@ -329,11 +356,20 @@ test("issueFor puts only public-safe fields in the issue", () => {
     "C:\\Users\\[user]: exception",
     "C:/Users/[user] when opening /settings",
     '"C:\\Users\\[user]"',
+    "'C:\\Users\\[user]'",
+    "C:\\Users\\[user]/Logs",
+    "C:\\Users\\[user] (Windows 11)",
+    "See C:\\Users\\[user]. Next sentence.",
+    "C:\\Users\\[user], the app crashed",
+    "crash at C:\\Users\\[user] when opening a tab",
+    "Opening C:\\Users\\[user] fails: access denied",
+    "C:\\Users\\[user]. Next sentence.",
   ]) {
     assert.ok(validatedIssue.body.includes(line), line);
   }
   assert.equal((validatedIssue.body.match(/C:\/Users\/\[user\]\/Logs/g) ?? []).length, 2);
-  for (const leaked of ["Doe", "Smith", "Watson", "jane"]) {
+  assert.equal((validatedIssue.body.match(/C:\\Users\\\[user\]> ardia --version/g) ?? []).length, 2);
+  for (const leaked of ["Doe", "Smith", "Watson", "Maria", "Carmen", "Fernandez", "2026Smith", "jane", "john", "smith"]) {
     assert.ok(!validatedIssue.title.includes(leaked), leaked);
     assert.ok(!validatedIssue.body.includes(leaked), leaked);
   }

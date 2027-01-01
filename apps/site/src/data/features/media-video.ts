@@ -22,7 +22,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     settingsPath: "Site Controls › Picture in Picture",
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
-    docsHref: floatingVideo
+    docsHref: floatingVideo,
+    clip: "/feature-clips/picture-in-picture.mp4",
+    poster: "/feature-clips/picture-in-picture.webp",
+    clipAlt: "After switching to Motion Archive, the viewer turns Picture in Picture on and back off from the sidebar player."
   },
   {
     slug: "automatic-pip",
@@ -40,7 +43,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     shortcuts: [openSettings],
     platforms: ["mac", "linux", "iphone", "android"],
     since: "0.1.0",
-    docsHref: floatingVideo
+    docsHref: floatingVideo,
+    clip: "/feature-clips/automatic-pip.mp4",
+    poster: "/feature-clips/automatic-pip.webp",
+    clipAlt: "The Media pane opens in Tabs settings and Automatic Picture in Picture switches on."
   },
   {
     slug: "pip-sites",
@@ -58,7 +64,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     platforms: ["mac", "linux"],
     since: "0.2.51",
     hiddenGem: true,
-    docsHref: docsUrl("site-controls#the-site-controls-panel")
+    docsHref: docsUrl("site-controls#the-site-controls-panel"),
+    clip: "/feature-clips/pip-sites.mp4",
+    poster: "/feature-clips/pip-sites.webp",
+    clipAlt: "Site Controls shows Automatic Picture in Picture turned off for the Form Studio video while the browser-wide setting stays on."
   },
   {
     slug: "pip-captions",
@@ -76,7 +85,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     shortcuts: [{ label: openSettings.label, mac: openSettings.mac }],
     platforms: ["mac"],
     since: "0.2.52",
-    docsHref: floatingVideo
+    docsHref: floatingVideo,
+    clip: "/feature-clips/pip-captions.mp4",
+    poster: "/feature-clips/pip-captions.webp",
+    clipAlt: "The live caption preview grows larger and bolder, then moves the subtitles from the bottom to the top of the picture."
   },
   {
     slug: "resize-pip",
@@ -145,7 +157,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     shortcuts: [showSidebar],
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
-    docsHref: sidebarPlayer
+    docsHref: sidebarPlayer,
+    clip: "/feature-clips/mini-player.mp4",
+    poster: "/feature-clips/mini-player.webp",
+    clipAlt: "A listener switches from Liner Notes to Vinyl Index, then pauses and resumes the track in the sidebar."
   },
   {
     slug: "player-volume",
@@ -164,7 +179,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.51",
     hiddenGem: true,
-    docsHref: sidebarPlayer
+    docsHref: sidebarPlayer,
+    clip: "/feature-clips/player-volume.mp4",
+    poster: "/feature-clips/player-volume.webp",
+    clipAlt: "The sidebar speaker expands into a slider. Dragging it left lowers the volume while the Madeira guide stays open."
   },
   {
     slug: "playing-across-profiles",
@@ -182,7 +200,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     shortcuts: [{ label: "Next profile", mac: ["⌥", "⌘", "→"], pc: ["Ctrl", "Alt", "Right"] }],
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.47",
-    docsHref: sidebarPlayer
+    docsHref: sidebarPlayer,
+    clip: "/feature-clips/playing-across-profiles.mp4",
+    poster: "/feature-clips/playing-across-profiles.webp",
+    clipAlt: "The Playing now card stays in place as Studio switches to Research. The listener pauses the Studio recording from the fern atlas."
   },
   {
     slug: "mute",
@@ -199,7 +220,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     settingsPath: "Tab menu › Mute Tab or Mute Site",
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.43",
-    docsHref: docsUrl("site-controls#permissions")
+    docsHref: docsUrl("site-controls#permissions"),
+    clip: "/feature-clips/mute.mp4",
+    poster: "/feature-clips/mute.webp",
+    clipAlt: "The speaker in Playing now mutes the Print Archive tab, then restores its sound without interrupting playback."
   },
   {
     slug: "upscaling",
@@ -216,7 +240,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     shortcuts: [{ label: openSettings.label, mac: openSettings.mac }],
     platforms: ["mac"],
     since: "0.2.38",
-    docsHref: docsUrl("settings#tabs")
+    docsHref: docsUrl("settings#tabs"),
+    clip: "/feature-clips/upscaling.mp4",
+    poster: "/feature-clips/upscaling.webp",
+    clipAlt: "Tabs settings opens to Media, where Video upscaling turns on for low-resolution video on Apple silicon."
   },
   {
     slug: "protected-video",
@@ -234,7 +261,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     shortcuts: [{ label: openSettings.label, mac: openSettings.mac }],
     platforms: ["mac"],
     since: "0.2.41",
-    docsHref: docsUrl("site-controls#video-that-wont-play-mac")
+    docsHref: docsUrl("site-controls#video-that-wont-play-mac"),
+    clip: "/feature-clips/protected-video.mp4",
+    poster: "/feature-clips/protected-video.webp",
+    clipAlt: "The Web engine pane opens in Advanced settings. Adding streaming sites creates a WebKit rule for protected video."
   },
   {
     slug: "cast",
@@ -307,7 +337,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     ],
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.51",
-    docsHref: docsUrl("command-bar")
+    docsHref: docsUrl("command-bar"),
+    clip: "/feature-clips/capture-page.mp4",
+    poster: "/feature-clips/capture-page.webp",
+    clipAlt: "A selection rectangle frames the fern illustration in the page capture tool, with its dimensions visible before dismissal."
   },
   {
     slug: "downloads",
@@ -325,7 +358,10 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     shortcuts: [downloads],
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
-    docsHref: docsUrl("settings#general")
+    docsHref: docsUrl("settings#general"),
+    clip: "/feature-clips/downloads.mp4",
+    poster: "/feature-clips/downloads.webp",
+    clipAlt: "Downloading sourdough notes opens the Downloads panel with the finished file beside the recipe."
   },
   {
     slug: "drag-download",
@@ -343,6 +379,9 @@ export const mediaVideoFeatures: readonly FeatureItem[] = [
     platforms: ["mac"],
     since: "0.2.51",
     hiddenGem: true,
-    docsHref: docsUrl("settings#general")
+    docsHref: docsUrl("settings#general"),
+    clip: "/feature-clips/drag-download.mp4",
+    poster: "/feature-clips/drag-download.webp",
+    clipAlt: "Dragging the Downloads circle lifts the latest release checklist as a file icon and carries it across the sidebar."
   }
 ];

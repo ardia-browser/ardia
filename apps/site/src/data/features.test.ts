@@ -35,17 +35,20 @@ test("Start Here follows the five-feature tour independently of grid order", () 
   assert.equal(FEATURES.filter((item) => item.startHereOrder !== undefined).length, 5);
 });
 
-test("only the three pilot cards have media and each has a complete guide", () => {
-  const pilots = FEATURES.filter((item) => item.clip || item.poster || item.clipAlt);
-  assert.deepEqual(pilots.map(({ slug }) => slug), ["spaces", "split-view", "peek"]);
-  for (const item of pilots) {
-    assert.equal(item.clip, `/feature-clips/${item.slug}.mp4`);
-    assert.equal(item.poster, `/feature-clips/${item.slug}.webp`);
-    assert.ok(item.clipAlt?.trim());
+test("every filmed card has complete media and every Start Here card has a full guide", () => {
+  const filmed = FEATURES.filter((item) => item.clip || item.poster || item.clipAlt);
+  assert.ok(filmed.length >= 3);
+  for (const item of filmed) {
+    assert.equal(item.clip, `/feature-clips/${item.slug}.mp4`, item.slug);
+    assert.equal(item.poster, `/feature-clips/${item.slug}.webp`, item.slug);
+    assert.ok(item.clipAlt?.trim(), item.slug);
     assert.ok(existsSync(new URL("../../public" + item.clip, import.meta.url)), item.slug);
     assert.ok(existsSync(new URL("../../public" + item.poster, import.meta.url)), item.slug);
-    assert.ok(item.settingsPath && item.shortcuts?.length && item.since && item.docsHref);
-    assert.ok(item.howTo.length >= 3 && item.howTo.length <= 4);
+  }
+  for (const item of START_HERE_FEATURES) {
+    assert.ok(item.clip && item.poster && item.clipAlt?.trim(), item.slug);
+    assert.ok(item.settingsPath && item.shortcuts?.length && item.since && item.docsHref, item.slug);
+    assert.ok(item.howTo.length >= 3 && item.howTo.length <= 4, item.slug);
   }
 });
 

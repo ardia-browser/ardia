@@ -27,7 +27,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openSettings],
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
-    docsHref: docsUrl("site-controls#ad-and-tracker-blocking")
+    docsHref: docsUrl("site-controls#ad-and-tracker-blocking"),
+    clip: "/feature-clips/content-blocking.mp4",
+    poster: "/feature-clips/content-blocking.webp",
+    clipAlt: "Searching for Block cookie banners brings the ad, tracker and banner switches into view together."
   },
   {
     slug: "site-exceptions",
@@ -45,7 +48,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openSettings],
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
-    docsHref: docsUrl("site-controls#turn-blocking-off-for-one-site")
+    docsHref: docsUrl("site-controls#turn-blocking-off-for-one-site"),
+    clip: "/feature-clips/site-exceptions.mp4",
+    poster: "/feature-clips/site-exceptions.webp",
+    clipAlt: "Site Controls shows Block Ads & Trackers on for Liner Notes, then off for that site while blocking stays on elsewhere."
   },
   {
     slug: "filter-lists",
@@ -64,7 +70,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
     hiddenGem: true,
-    docsHref: docsUrl("site-controls#choose-filter-lists")
+    docsHref: docsUrl("site-controls#choose-filter-lists"),
+    clip: "/feature-clips/filter-lists.mp4",
+    poster: "/feature-clips/filter-lists.webp",
+    clipAlt: "Filters and exceptions opens from General settings and scrolls from custom lists to the built-in filters."
   },
   {
     slug: "element-zap",
@@ -86,7 +95,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     platforms: ALL_PLATFORMS,
     since: "0.2.47",
     hiddenGem: true,
-    docsHref: docsUrl("site-controls#hide-an-element-on-a-page")
+    docsHref: docsUrl("site-controls#hide-an-element-on-a-page"),
+    clip: "/feature-clips/element-zap.mp4",
+    poster: "/feature-clips/element-zap.webp",
+    clipAlt: "Hide Element outlines the Form Studio introduction. Pressing Return hides the paragraph and moves the artwork up."
   },
   {
     slug: "site-controls",
@@ -103,7 +115,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     settingsPath: controls,
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
-    docsHref: docsUrl("site-controls#the-site-controls-panel")
+    docsHref: docsUrl("site-controls#the-site-controls-panel"),
+    clip: "/feature-clips/site-controls.mp4",
+    poster: "/feature-clips/site-controls.webp",
+    clipAlt: "The sliders beside the Fern Atlas address open Site Controls, including the site’s muted sound setting."
   },
   {
     slug: "clear-site",
@@ -121,7 +136,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
     hiddenGem: true,
-    docsHref: docsUrl("site-controls#clear-a-sites-cookies-and-data")
+    docsHref: docsUrl("site-controls#clear-a-sites-cookies-and-data"),
+    clip: "/feature-clips/clear-site.mp4",
+    poster: "/feature-clips/clear-site.webp",
+    clipAlt: "The Madeira entry opens in Site settings. Scrolling past permissions reveals Clear Site Data for that site alone."
   },
   {
     slug: "block-autoplay",
@@ -139,7 +157,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openMacSettings],
     platforms: ["mac"],
     since: "0.2.47",
-    docsHref: docsUrl("site-controls#permissions")
+    docsHref: docsUrl("site-controls#permissions"),
+    clip: "/feature-clips/block-autoplay.mp4",
+    poster: "/feature-clips/block-autoplay.webp",
+    clipAlt: "Site settings opens for Product and Block autoplay on every site turns on under All sites."
   },
   {
     slug: "notification-requests",
@@ -157,7 +178,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openMacSettings],
     platforms: ["mac"],
     since: "0.2.47",
-    docsHref: docsUrl("site-controls#permissions")
+    docsHref: docsUrl("site-controls#permissions"),
+    clip: "/feature-clips/notification-requests.mp4",
+    poster: "/feature-clips/notification-requests.webp",
+    clipAlt: "The notification request switch turns on below the autoplay control in Site settings."
   },
   {
     slug: "zoom",
@@ -179,7 +203,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     ],
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
-    docsHref: docsUrl("site-controls#zoom")
+    docsHref: docsUrl("site-controls#zoom"),
+    clip: "/feature-clips/zoom.mp4",
+    poster: "/feature-clips/zoom.webp",
+    clipAlt: "The Madeira guide grows two steps, then shrinks one step before Reset returns the page to 100% and hides the magnifier."
   },
   {
     slug: "secure-dns",
@@ -197,7 +224,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openSettings],
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.54-nightly.1",
-    docsHref: docsUrl("settings#secure-dns")
+    docsHref: docsUrl("settings#secure-dns"),
+    clip: "/feature-clips/secure-dns.mp4",
+    poster: "/feature-clips/secure-dns.webp",
+    clipAlt: "A search for secure DNS reveals the Chromium DNS controls under Privacy in General settings."
   },
   {
     slug: "private-browsing",
@@ -214,7 +244,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [{ label: "New incognito window", mac: ["⇧", "⌘", "N"], pc: ["Ctrl", "Shift", "N"] }],
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
-    docsHref: docsUrl("spaces-and-profiles#private-windows")
+    docsHref: docsUrl("spaces-and-profiles#private-windows"),
+    clip: "/feature-clips/private-browsing.mp4",
+    poster: "/feature-clips/private-browsing.webp",
+    clipAlt: "A new Incognito window opens the Madeira travel guide in its own private tab."
   },
   {
     slug: "clear-data",
@@ -232,7 +265,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [{ label: "Clear browsing data", mac: ["⇧", "⌘", "⌫"], pc: ["Ctrl", "Shift", "Del"] }],
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
-    docsHref: docsUrl("settings#profiles")
+    docsHref: docsUrl("settings#profiles"),
+    clip: "/feature-clips/clear-data.mp4",
+    poster: "/feature-clips/clear-data.webp",
+    clipAlt: "Clear Browsing Data opens over History to review the time range and data types. Escape closes it and leaves Market Notes in history."
   },
   {
     slug: "clean-link",
@@ -254,7 +290,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
     hiddenGem: true,
-    docsHref: docsUrl("shortcuts#address-bar-and-pages")
+    docsHref: docsUrl("shortcuts#address-bar-and-pages"),
+    clip: "/feature-clips/clean-link.mp4",
+    poster: "/feature-clips/clean-link.webp",
+    clipAlt: "A toast confirms that Copy Clean Link removed the tracker. Pasting into the Command Bar shows the Kyoto Journal address without utm_source."
   },
   {
     slug: "passwords",
@@ -272,7 +311,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openMacSettings],
     platforms: ["mac", "iphone", "android"],
     since: "0.1.0",
-    docsHref: docsUrl("settings#profiles")
+    docsHref: docsUrl("settings#profiles"),
+    clip: "/feature-clips/passwords.mp4",
+    poster: "/feature-clips/passwords.webp",
+    clipAlt: "A search for saved passwords opens the profile’s password list with the CSV import and export controls."
   },
   {
     slug: "passkeys",
@@ -290,7 +332,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openMacSettings],
     platforms: ["mac"],
     since: "0.2.48",
-    docsHref: docsUrl("settings#advanced")
+    docsHref: docsUrl("settings#advanced"),
+    clip: "/feature-clips/passkeys.mp4",
+    poster: "/feature-clips/passkeys.webp",
+    clipAlt: "How engines differ opens in Advanced settings, showing the Mac’s passkey access status."
   },
   {
     slug: "memory-saver",
@@ -308,7 +353,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openSettings],
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.43",
-    docsHref: docsUrl("settings#advanced")
+    docsHref: docsUrl("settings#advanced"),
+    clip: "/feature-clips/memory-saver.mp4",
+    poster: "/feature-clips/memory-saver.webp",
+    clipAlt: "Settings finds Memory Saver and switches from Off to Balanced, making the sleep interval available."
   },
   {
     slug: "sleep-tab",
@@ -327,7 +375,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.47",
     hiddenGem: true,
-    docsHref: docsUrl("sidebar-and-tabs#keep-the-tab-list-tidy")
+    docsHref: docsUrl("sidebar-and-tabs#keep-the-tab-list-tidy"),
+    clip: "/feature-clips/sleep-tab.mp4",
+    poster: "/feature-clips/sleep-tab.webp",
+    clipAlt: "The Systems tab fades as it goes to sleep. Selecting it brings the page back and restores its title."
   },
   {
     slug: "busy-tabs",
@@ -345,7 +396,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openSettings],
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.49",
-    docsHref: docsUrl("settings#advanced")
+    docsHref: docsUrl("settings#advanced"),
+    clip: "/feature-clips/busy-tabs.mp4",
+    poster: "/feature-clips/busy-tabs.webp",
+    clipAlt: "The busy background tab warning turns on in the Performance section of Advanced settings."
   },
   {
     slug: "battery-saver",
@@ -363,7 +417,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openSettings],
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
-    docsHref: docsUrl("settings#advanced")
+    docsHref: docsUrl("settings#advanced"),
+    clip: "/feature-clips/battery-saver.mp4",
+    poster: "/feature-clips/battery-saver.webp",
+    clipAlt: "A search reveals Battery Saver, then the choice changes from low battery to When unplugged."
   },
   {
     slug: "restore-session",
@@ -382,7 +439,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.51",
     hiddenGem: true,
-    docsHref: docsUrl("settings#general")
+    docsHref: docsUrl("settings#general"),
+    clip: "/feature-clips/restore-session.mp4",
+    poster: "/feature-clips/restore-session.webp",
+    clipAlt: "Searching for restore brings up When Ardia quits, which changes to Keep tabs unloaded."
   },
   {
     slug: "preload",
@@ -400,7 +460,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openSettings],
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.47",
-    docsHref: docsUrl("settings#profiles")
+    docsHref: docsUrl("settings#profiles"),
+    clip: "/feature-clips/preload.mp4",
+    poster: "/feature-clips/preload.webp",
+    clipAlt: "Settings highlights Preload pages for the Kitchen profile and explains which links may load early."
   },
   {
     slug: "usage-reports",
@@ -418,7 +481,10 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openSettings],
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.8",
-    docsHref: docsUrl("privacy#crash-reports-and-usage-stats")
+    docsHref: docsUrl("privacy#crash-reports-and-usage-stats"),
+    clip: "/feature-clips/usage-reports.mp4",
+    poster: "/feature-clips/usage-reports.webp",
+    clipAlt: "What’s sent opens from Privacy and scrolls through the diagnostic categories with sharing off."
   },
   {
     slug: "updates",
@@ -436,6 +502,9 @@ export const privacySpeedFeatures: readonly FeatureItem[] = [
     shortcuts: [openSettings],
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.37",
-    docsHref: docsUrl("settings#general")
+    docsHref: docsUrl("settings#general"),
+    clip: "/feature-clips/updates.mp4",
+    poster: "/feature-clips/updates.webp",
+    clipAlt: "A search for Version scrolls General settings to Updates and the current Ardia build."
   }
 ];

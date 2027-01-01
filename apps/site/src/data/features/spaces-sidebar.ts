@@ -50,6 +50,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
     docsHref: sidebar,
+    clip: "/feature-clips/top-apps.mp4",
+    poster: "/feature-clips/top-apps.webp",
+    clipAlt: "Form Studio moves from the tab list into Top Apps and opens again from its new tile.",
   },
   {
     slug: "profile-swipe",
@@ -67,6 +70,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.1",
     docsHref: profiles,
+    clip: "/feature-clips/profile-swipe.mp4",
+    poster: "/feature-clips/profile-swipe.webp",
+    clipAlt: "A sideways swipe slides the Studio sidebar into Editorial, then a reverse swipe brings Studio back.",
   },
   {
     slug: "profile-mouse",
@@ -84,6 +90,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.2.50-nightly.2",
     hiddenGem: true,
     docsHref: profiles,
+    clip: "/feature-clips/profile-mouse.mp4",
+    poster: "/feature-clips/profile-mouse.webp",
+    clipAlt: "Profiles settings scroll to the switch that lets the mouse’s Back and Forward buttons change Spaces over the sidebar.",
   },
   {
     slug: "profile-switcher",
@@ -102,6 +111,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.1",
     docsHref: profiles,
+    clip: "/feature-clips/profile-switcher.mp4",
+    poster: "/feature-clips/profile-switcher.webp",
+    clipAlt: "The leaf and sailboat icons switch from Music to Research and then Travel, each with its own page and sidebar.",
   },
   {
     slug: "profile-window",
@@ -119,6 +131,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.2.41",
     hiddenGem: true,
     docsHref: profiles,
+    clip: "/feature-clips/profile-window.mp4",
+    poster: "/feature-clips/profile-window.webp",
+    clipAlt: "Command Bar finds the New Window command and Editorial opens in a separate window while Kitchen stays open.",
   },
   {
     slug: "linked-profiles",
@@ -136,6 +151,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
     docsHref: profiles,
+    clip: "/feature-clips/linked-profiles.mp4",
+    poster: "/feature-clips/linked-profiles.webp",
+    clipAlt: "Form Studio opens in two linked Spaces. Product has its own project tabs while Studio keeps its design tools.",
   },
   {
     slug: "shared-top-apps",
@@ -154,6 +172,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.2.44",
     hiddenGem: true,
     docsHref: profiles,
+    clip: "/feature-clips/shared-top-apps.mp4",
+    poster: "/feature-clips/shared-top-apps.webp",
+    clipAlt: "Launch Notes stays in the same spot among the Top Apps as the project tabs change from Product to Studio and back.",
   },
   {
     slug: "containers",
@@ -171,6 +192,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.51",
     docsHref: docsUrl("settings"),
+    clip: "/feature-clips/containers.mp4",
+    poster: "/feature-clips/containers.webp",
+    clipAlt: "Two copies of Inbox open in the Work and Personal containers, each with its own colored tab indicator.",
   },
   {
     slug: "move-to-profile",
@@ -187,6 +211,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
     docsHref: profiles,
+    clip: "/feature-clips/move-to-profile.mp4",
+    poster: "/feature-clips/move-to-profile.webp",
+    clipAlt: "Coastal Walks moves from Research to the Travel sidebar while the Madeira guide stays selected in Travel.",
   },
   {
     slug: "browser-import",
@@ -204,6 +231,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
     docsHref: docsUrl("import"),
+    clip: "/feature-clips/browser-import.mp4",
+    poster: "/feature-clips/browser-import.webp",
+    clipAlt: "Ardia finds Chrome and imports four travel bookmarks into Research.",
   },
   {
     slug: "arc-import",
@@ -221,6 +251,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
     docsHref: docsUrl("import"),
+    clip: "/feature-clips/arc-import.mp4",
+    poster: "/feature-clips/arc-import.webp",
+    clipAlt: "The Arc importer lists Studio and Research together and brings over the pinned tabs from both Spaces.",
   },
   {
     slug: "tile-folders",
@@ -239,6 +272,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.2.40",
     hiddenGem: true,
     docsHref: sidebar,
+    clip: "/feature-clips/tile-folders.mp4",
+    poster: "/feature-clips/tile-folders.webp",
+    clipAlt: "Timer hovers over Kettle until the two Kitchen tools fold into one Top Apps folder.",
   },
   {
     slug: "split-tile",
@@ -255,6 +291,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.2.51",
     hiddenGem: true,
     docsHref: docsUrl("split-view"),
+    clip: "/feature-clips/split-tile.mp4",
+    poster: "/feature-clips/split-tile.webp",
+    clipAlt: "The Core API and System Architecture tiles join into one divided card as their pages open side by side.",
   },
   {
     slug: "detach-top-app",
@@ -272,6 +311,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.2.51",
     hiddenGem: true,
     docsHref: sidebar,
+    clip: "/feature-clips/detach-top-app.mp4",
+    poster: "/feature-clips/detach-top-app.webp",
+    clipAlt: "Command-clicking the journal tile keeps the tea house guide in a regular tab and restores Kyoto Journal to the tile.",
   },
   {
     slug: "reset-tile",
@@ -289,6 +331,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.2.39",
     hiddenGem: true,
     docsHref: sidebar,
+    clip: "/feature-clips/reset-tile.mp4",
+    poster: "/feature-clips/reset-tile.webp",
+    clipAlt: "A double-click on the Madeira tile returns from Coastal Walks to the island guide.",
   },
   {
     slug: "top-app-grid",
@@ -305,6 +350,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.40",
     docsHref: sidebar,
+    clip: "/feature-clips/top-app-grid.mp4",
+    poster: "/feature-clips/top-app-grid.webp",
+    clipAlt: "Six Editorial tiles expand in two rows as the sidebar widens, then shrink back beside Kyoto Journal.",
   },
   {
     slug: "unread-badges",
@@ -321,6 +369,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.45",
     docsHref: sidebar,
+    clip: "/feature-clips/unread-badges.mp4",
+    poster: "/feature-clips/unread-badges.webp",
+    clipAlt: "Unread counts arrive on the Inbox tile and Feedback inbox row while the Q4 roadmap stays open.",
   },
   {
     slug: "sidebar-position",
@@ -337,6 +388,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.44",
     docsHref: sidebar,
+    clip: "/feature-clips/sidebar-position.mp4",
+    poster: "/feature-clips/sidebar-position.webp",
+    clipAlt: "The fern atlas stays open as the Research sidebar moves to the right edge and back to the left.",
   },
   {
     slug: "horizontal-tabs",
@@ -355,6 +409,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
     docsHref: sidebar,
+    clip: "/feature-clips/horizontal-tabs.mp4",
+    poster: "/feature-clips/horizontal-tabs.webp",
+    clipAlt: "The Travel sidebar becomes a horizontal row, Coastal Walks opens, then the tabs return to the sidebar.",
   },
   {
     slug: "auto-hide-tabs",
@@ -373,6 +430,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
     docsHref: sidebar,
+    clip: "/feature-clips/auto-hide-tabs.mp4",
+    poster: "/feature-clips/auto-hide-tabs.webp",
+    clipAlt: "The Kitchen sidebar slides off the right edge, floats back over the recipe on hover and docks again.",
   },
   {
     slug: "sidebar-width",
@@ -389,6 +449,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.1.0",
     hiddenGem: true,
     docsHref: sidebar,
+    clip: "/feature-clips/sidebar-width.mp4",
+    poster: "/feature-clips/sidebar-width.webp",
+    clipAlt: "Dragging the sidebar edge widens the Engineering tab list. A double-click resets it to the theme’s width.",
   },
   {
     slug: "sidebar-library",
@@ -405,6 +468,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     hiddenGem: true,
     docsHref: docsUrl("config"),
+    clip: "/feature-clips/sidebar-library.mp4",
+    poster: "/feature-clips/sidebar-library.webp",
+    clipAlt: "Swiping right from Travel reveals a map and tickets in Recent Downloads. Two left swipes return to Travel and continue to Studio.",
   },
   {
     slug: "reveal-active-tab",
@@ -421,6 +487,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.2.47",
     hiddenGem: true,
     docsHref: sidebar,
+    clip: "/feature-clips/reveal-active-tab.mp4",
+    poster: "/feature-clips/reveal-active-tab.webp",
+    clipAlt: "After Madeira scrolls out of sight, its arrow brings the selected tab back just above Coastal Walks.",
   },
   {
     slug: "move-window",
@@ -455,6 +524,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
     docsHref: docsUrl("shortcuts"),
+    clip: "/feature-clips/tab-switcher.mp4",
+    poster: "/feature-clips/tab-switcher.webp",
+    clipAlt: "Control-Tab steps through Engineering previews, then switches from the Core API docs to System Architecture.",
   },
   {
     slug: "all-profile-tabs",
@@ -474,6 +546,9 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     since: "0.2.52",
     hiddenGem: true,
     docsHref: profiles,
+    clip: "/feature-clips/all-profile-tabs.mp4",
+    poster: "/feature-clips/all-profile-tabs.webp",
+    clipAlt: "The compact switcher lists tabs from three Spaces and jumps from Liner Notes to Travel’s Madeira guide.",
   },
   {
     slug: "shared-window-tabs",
@@ -492,5 +567,8 @@ export const spacesSidebarFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.40",
     docsHref: docsUrl("settings"),
+    clip: "/feature-clips/shared-window-tabs.mp4",
+    poster: "/feature-clips/shared-window-tabs.webp",
+    clipAlt: "Kyoto Journal opens in another Music window and appears in this sidebar, ready to read.",
   },
 ];

@@ -26,6 +26,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [focusBar],
     since: "0.1.0",
     docsHref: docsUrl("command-bar"),
+    clip: "/feature-clips/command-bar.mp4",
+    poster: "/feature-clips/command-bar.webp",
+    clipAlt: "Over Madeira, the Command Bar finds History, calculates 12 × 7 and switches to the open Coastal Walks map.",
   },
   {
     slug: "search-tabs",
@@ -42,6 +45,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [{ mac: ["⇧", "⌘", "A"], pc: ["Ctrl", "Shift", "A"] }],
     since: "0.1.0",
     docsHref: docsUrl("command-bar#open-the-command-bar"),
+    clip: "/feature-clips/search-tabs.mp4",
+    poster: "/feature-clips/search-tabs.webp",
+    clipAlt: "Search Tabs narrows the Engineering list to System Architecture and opens its diagram.",
   },
   {
     slug: "center-command-bar",
@@ -60,6 +66,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [focusBar],
     since: "0.2.40",
     docsHref: docsUrl("command-bar#choose-where-it-appears"),
+    clip: "/feature-clips/center-command-bar.mp4",
+    poster: "/feature-clips/center-command-bar.webp",
+    clipAlt: "The address opens over the center of Form Studio and offers Motion Archive as you type.",
   },
   {
     slug: "new-tab-command",
@@ -77,6 +86,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [newTab],
     since: "0.2.39",
     docsHref: docsUrl("command-bar#choose-where-it-appears"),
+    clip: "/feature-clips/new-tab-command.mp4",
+    poster: "/feature-clips/new-tab-command.webp",
+    clipAlt: "A new-tab search for laurel forests floats over Fern Atlas, then Escape returns to the same page.",
   },
   {
     slug: "compact-command-bar",
@@ -95,6 +107,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [newTab],
     since: "0.2.53",
     docsHref: docsUrl("command-bar#choose-where-it-appears"),
+    clip: "/feature-clips/compact-command-bar.mp4",
+    poster: "/feature-clips/compact-command-bar.webp",
+    clipAlt: "A single search field appears over Liner Notes and grows to show Vinyl Index after the first keystrokes.",
   },
   {
     slug: "quick-return",
@@ -113,6 +128,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     hiddenGem: true,
     since: "0.2.47",
     docsHref: docsUrl("command-bar#choose-where-it-appears"),
+    clip: "/feature-clips/quick-return.mp4",
+    poster: "/feature-clips/quick-return.webp",
+    clipAlt: "Enter on the empty new-tab bar switches from Madeira to Coastal Walks, then back again.",
   },
   {
     slug: "prefer-open-tabs",
@@ -131,6 +149,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [newTab],
     since: "0.2.53",
     docsHref: docsUrl("command-bar#search-engine-and-suggestions"),
+    clip: "/feature-clips/prefer-open-tabs.mp4",
+    poster: "/feature-clips/prefer-open-tabs.webp",
+    clipAlt: "Typing the address of Metrics Board puts Switch to Tab first and returns to the existing tab.",
   },
   {
     slug: "run-commands",
@@ -147,6 +168,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [focusBar],
     since: "0.1.0",
     docsHref: docsUrl("command-bar#what-you-can-type"),
+    clip: "/feature-clips/run-commands.mp4",
+    poster: "/feature-clips/run-commands.webp",
+    clipAlt: "Typing History in the Command Bar opens a list of recently visited recipes and market notes.",
   },
   {
     slug: "find-folder",
@@ -165,6 +189,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     hiddenGem: true,
     since: "0.2.51",
     docsHref: docsUrl("command-bar#what-you-can-type"),
+    clip: "/feature-clips/find-folder.mp4",
+    poster: "/feature-clips/find-folder.webp",
+    clipAlt: "The Command Bar finds Infrastructure, expands its folder and selects a tab inside it.",
   },
   {
     slug: "launch-extension",
@@ -183,6 +210,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     hiddenGem: true,
     since: "0.2.41",
     docsHref: docsUrl("site-controls#the-site-controls-panel"),
+    clip: "/feature-clips/launch-extension.mp4",
+    poster: "/feature-clips/launch-extension.webp",
+    clipAlt: "Typing the installed ArdiaCore extension’s name in the Command Bar brings up Open Extension and opens its popup.",
   },
   {
     slug: "quick-create",
@@ -200,6 +230,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     hiddenGem: true,
     since: "0.1.0",
     docsHref: docsUrl("command-bar#what-you-can-type"),
+    clip: "/feature-clips/quick-create.mp4",
+    poster: "/feature-clips/quick-create.webp",
+    clipAlt: "A search for New doc finds a saved docs.new shortcut over Kyoto Journal.",
   },
   {
     slug: "calculator",
@@ -217,6 +250,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     hiddenGem: true,
     since: "0.1.0",
     docsHref: docsUrl("command-bar#what-you-can-type"),
+    clip: "/feature-clips/calculator.mp4",
+    poster: "/feature-clips/calculator.webp",
+    clipAlt: "The Command Bar calculates 12 × 7 above Sourdough Timing and copies 84 without leaving the recipe.",
   },
   {
     slug: "copy-suggestion",
@@ -235,6 +271,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     hiddenGem: true,
     since: "0.2.51",
     docsHref: docsUrl("shortcuts#address-bar-and-pages"),
+    clip: "/feature-clips/copy-suggestion.mp4",
+    poster: "/feature-clips/copy-suggestion.webp",
+    clipAlt: "Copy URL copies the Vinyl Index result, then pasting reveals its address above Liner Notes.",
   },
   {
     slug: "bangs",
@@ -252,6 +291,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     hiddenGem: true,
     since: "0.2.40",
     docsHref: docsUrl("command-bar#bangs"),
+    clip: "/feature-clips/bangs.mp4",
+    poster: "/feature-clips/bangs.webp",
+    clipAlt: "The same React query previews GitHub with !gh at the start and Wikipedia with !w at the end.",
   },
   {
     slug: "site-search",
@@ -270,6 +312,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [focusBar],
     since: "0.2.51",
     docsHref: docsUrl("command-bar#search-a-site-directly"),
+    clip: "/feature-clips/site-search.mp4",
+    poster: "/feature-clips/site-search.webp",
+    clipAlt: "Typing fern and pressing Tab scopes the Command Bar to Fern Atlas for a search for laurel.",
   },
   {
     slug: "address-providers",
@@ -288,6 +333,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [focusBar],
     since: "0.2.44",
     docsHref: docsUrl("config#address-bar-providers"),
+    clip: "/feature-clips/address-providers.mp4",
+    poster: "/feature-clips/address-providers.webp",
+    clipAlt: "The team keyword lists three project links and filtering for API opens the reference.",
   },
   {
     slug: "search-engine",
@@ -306,6 +354,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [focusBar],
     since: "0.1.0",
     docsHref: docsUrl("settings#general"),
+    clip: "/feature-clips/search-engine.mp4",
+    poster: "/feature-clips/search-engine.webp",
+    clipAlt: "DuckDuckGo appears as the default destination for a search about Madeira ferry times.",
   },
   {
     slug: "suggestions",
@@ -323,6 +374,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [focusBar],
     since: "0.1.0",
     docsHref: docsUrl("settings#general"),
+    clip: "/feature-clips/suggestions.mp4",
+    poster: "/feature-clips/suggestions.webp",
+    clipAlt: "Typing tea brings Tea House Guide back from browsing history with search predictions turned off.",
   },
   {
     slug: "remove-suggestion",
@@ -341,6 +395,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     hiddenGem: true,
     since: "0.2.31",
     docsHref: docsUrl("command-bar#keys-in-the-command-bar"),
+    clip: "/feature-clips/remove-suggestion.mp4",
+    poster: "/feature-clips/remove-suggestion.webp",
+    clipAlt: "Shift and forward Delete remove the Tea House Guide history suggestion while Form Studio stays open.",
   },
   {
     slug: "enter-destination",
@@ -362,6 +419,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     ],
     since: "0.1.0",
     docsHref: docsUrl("command-bar#keys-in-the-command-bar"),
+    clip: "/feature-clips/enter-destination.mp4",
+    poster: "/feature-clips/enter-destination.webp",
+    clipAlt: "Command and Return open Tea House Guide in a new tab and keep Kyoto Journal in the sidebar.",
   },
   {
     slug: "complete-domain",
@@ -379,6 +439,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     hiddenGem: true,
     since: "0.1.0",
     docsHref: docsUrl("command-bar#keys-in-the-command-bar"),
+    clip: "/feature-clips/complete-domain.mp4",
+    poster: "/feature-clips/complete-domain.webp",
+    clipAlt: "Control and Return expand the single word example into www.example.com and load the local Coastal Walks guide.",
   },
   {
     slug: "literal-search",
@@ -396,6 +459,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     hiddenGem: true,
     since: "0.1.0",
     docsHref: docsUrl("command-bar#keys-in-the-command-bar"),
+    clip: "/feature-clips/literal-search.mp4",
+    poster: "/feature-clips/literal-search.webp",
+    clipAlt: "Shift, Command and Return search the local API reference for api.core.example instead of opening the host.",
   },
   {
     slug: "paste-and-go",
@@ -411,6 +477,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
     docsHref: docsUrl("command-bar#paste-and-go"),
+    clip: "/feature-clips/paste-and-go.mp4",
+    poster: "/feature-clips/paste-and-go.webp",
+    clipAlt: "The Tea House Guide address appears in the Command Bar and opens in the current Kyoto Journal tab.",
   },
   {
     slug: "selection-search",
@@ -427,6 +496,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     settingsPath: search + " › Search button on selected text",
     since: "0.1.0",
     docsHref: docsUrl("command-bar#search-engine-and-suggestions"),
+    clip: "/feature-clips/selection-search.mp4",
+    poster: "/feature-clips/selection-search.webp",
+    clipAlt: "Selecting Madeira in Fern Atlas reveals a Search button that opens the local island guide.",
   },
   {
     slug: "custom-new-tab",
@@ -445,6 +517,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [newTab],
     since: "0.2.47",
     docsHref: docsUrl("command-bar#choose-where-it-appears"),
+    clip: "/feature-clips/custom-new-tab.mp4",
+    poster: "/feature-clips/custom-new-tab.webp",
+    clipAlt: "The new-tab shortcut opens a Q4 Roadmap dashboard, and closing it returns to Form Studio.",
   },
   {
     slug: "history",
@@ -461,6 +536,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     shortcuts: [{ mac: ["⌘", "Y"], pc: ["Ctrl", "H"] }],
     since: "0.1.0",
     docsHref: docsUrl("shortcuts#bookmarks-history-and-downloads"),
+    clip: "/feature-clips/history.mp4",
+    poster: "/feature-clips/history.webp",
+    clipAlt: "History opens from the Madeira guide and filters recent visits to the Tea House Guide.",
   },
   {
     slug: "bookmarks",
@@ -483,6 +561,9 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     ],
     since: "0.1.0",
     docsHref: docsUrl("shortcuts#bookmarks-history-and-downloads"),
+    clip: "/feature-clips/bookmarks.mp4",
+    poster: "/feature-clips/bookmarks.webp",
+    clipAlt: "The bookmarks bar appears with saved music links, then Liner Notes is bookmarked alongside them.",
   },
   {
     slug: "find-in-page",
@@ -504,5 +585,8 @@ export const commandBarFeatures: readonly FeatureItem[] = [
     ],
     since: "0.1.0",
     docsHref: docsUrl("shortcuts#address-bar-and-pages"),
+    clip: "/feature-clips/find-in-page.mp4",
+    poster: "/feature-clips/find-in-page.webp",
+    clipAlt: "Find on Page highlights events in the API reference and moves forward and backward through the matches.",
   },
 ];

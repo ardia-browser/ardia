@@ -36,7 +36,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       }
     ],
     "since": "0.2.7",
-    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Reopen closed pinned tabs at their pinned URL"
+    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Reopen closed pinned tabs at their pinned URL",
+    "clip": "/feature-clips/pinned-tabs.mp4",
+    "poster": "/feature-clips/pinned-tabs.webp",
+    "clipAlt": "Form Studio moves above the divider as a pin, then returns to the regular tab list."
   },
   {
     "slug": "return-to-pin",
@@ -69,7 +72,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       }
     ],
     "since": "0.1.0",
-    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Reopen closed pinned tabs at their pinned URL"
+    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Reopen closed pinned tabs at their pinned URL",
+    "clip": "/feature-clips/return-to-pin.mp4",
+    "poster": "/feature-clips/return-to-pin.webp",
+    "clipAlt": "The Madeira pin returns from Coastal Walks to its saved island guide."
   },
   {
     "slug": "edit-pin",
@@ -90,7 +96,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "hiddenGem": true,
     "since": "0.1.0",
-    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Reopen closed pinned tabs at their pinned URL"
+    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Reopen closed pinned tabs at their pinned URL",
+    "clip": "/feature-clips/edit-pin.mp4",
+    "poster": "/feature-clips/edit-pin.webp",
+    "clipAlt": "The Kyoto Journal pin adopts Tea House Guide as its saved address."
   },
   {
     "slug": "unload-pin",
@@ -124,7 +133,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
           "W"
         ]
       }
-    ]
+    ],
+    "clip": "/feature-clips/unload-pin.mp4",
+    "poster": "/feature-clips/unload-pin.webp",
+    "clipAlt": "Set lists unloads, keeps its pinned row, then opens again in the same spot."
   },
   {
     "slug": "collapse-pins",
@@ -145,7 +157,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "hiddenGem": true,
     "since": "0.2.43",
-    "settingsPath": "Settings › Shortcuts › Keyboard"
+    "settingsPath": "Settings › Shortcuts › Keyboard",
+    "clip": "/feature-clips/collapse-pins.mp4",
+    "poster": "/feature-clips/collapse-pins.webp",
+    "clipAlt": "The Research pins fold above the tab list, then expand again."
   },
   {
     "slug": "tab-groups",
@@ -183,7 +198,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       }
     ],
     "since": "0.1.0",
-    "settingsPath": "Settings › Shortcuts › Keyboard"
+    "settingsPath": "Settings › Shortcuts › Keyboard",
+    "clip": "/feature-clips/tab-groups.mp4",
+    "poster": "/feature-clips/tab-groups.webp",
+    "clipAlt": "Launch Notes and Metrics Board form a blue Launch group that folds to one row."
   },
   {
     "slug": "nested-groups",
@@ -203,7 +221,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       "linux"
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
-    "since": "0.2.40"
+    "since": "0.2.40",
+    "clip": "/feature-clips/nested-groups.mp4",
+    "poster": "/feature-clips/nested-groups.webp",
+    "clipAlt": "A Diagnostics folder with Perf Traces and Schema Diff appears inside Release prep."
   },
   {
     "slug": "group-drop",
@@ -225,7 +246,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     "docsHref": "https://ardia.dev/docs/settings#tabs",
     "hiddenGem": true,
     "since": "0.2.34",
-    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Holding a tab over another tab"
+    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Holding a tab over another tab",
+    "clip": "/feature-clips/group-drop.mp4",
+    "poster": "/feature-clips/group-drop.webp",
+    "clipAlt": "Market Notes drops onto Pantry Index and the two pages form a group."
   },
   {
     "slug": "group-search",
@@ -246,7 +270,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "hiddenGem": true,
-    "since": "0.2.41"
+    "since": "0.2.41",
+    "clip": "/feature-clips/group-search.mp4",
+    "poster": "/feature-clips/group-search.webp",
+    "clipAlt": "The collapsed Infrastructure folder reveals its preview, filters to Service logs and opens the result."
   },
   {
     "slug": "group-new-tab",
@@ -280,7 +307,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       }
     ],
     "since": "0.1.0",
-    "settingsPath": "Settings › Shortcuts › Keyboard"
+    "settingsPath": "Settings › Shortcuts › Keyboard",
+    "clip": "/feature-clips/group-new-tab.mp4",
+    "poster": "/feature-clips/group-new-tab.webp",
+    "clipAlt": "A new Tide Table tab joins Madeira and Coastal Walks in the Weekend group."
   },
   {
     "slug": "pinned-folders",
@@ -301,7 +331,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "since": "0.1.0",
-    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Reopen closed pinned tabs at their pinned URL"
+    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Reopen closed pinned tabs at their pinned URL",
+    "clip": "/feature-clips/pinned-folders.mp4",
+    "poster": "/feature-clips/pinned-folders.webp",
+    "clipAlt": "The References folder moves above the divider with Type Foundry and Motion Archive inside."
   },
   {
     "slug": "shared-folders",
@@ -339,7 +372,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       "linux"
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
-    "since": "0.1.0"
+    "since": "0.1.0",
+    "clip": "/feature-clips/multi-select.mp4",
+    "poster": "/feature-clips/multi-select.webp",
+    "clipAlt": "A Shift-click selects three Music tabs and one shortcut groups all three."
   },
   {
     "slug": "tab-labels",
@@ -360,7 +396,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "since": "0.1.0",
-    "settingsPath": "Settings › Shortcuts › Keyboard"
+    "settingsPath": "Settings › Shortcuts › Keyboard",
+    "clip": "/feature-clips/tab-labels.mp4",
+    "poster": "/feature-clips/tab-labels.webp",
+    "clipAlt": "The Sourdough Timing tab gets the shorter name Weekend loaf."
   },
   {
     "slug": "clear-tabs",
@@ -396,7 +435,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       }
     ],
     "since": "0.2.6",
-    "settingsPath": "Settings › Tabs › Layout › Show buttons"
+    "settingsPath": "Settings › Tabs › Layout › Show buttons",
+    "clip": "/feature-clips/clear-tabs.mp4",
+    "poster": "/feature-clips/clear-tabs.webp",
+    "clipAlt": "Clear removes the Product tabs below the divider and leaves Feedback inbox and Team goals in place."
   },
   {
     "slug": "clean-up",
@@ -431,7 +473,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       }
     ],
     "since": "0.1.0",
-    "settingsPath": "Settings › Tabs › Clean up › Close unused tabs after"
+    "settingsPath": "Settings › Tabs › Clean up › Close unused tabs after",
+    "clip": "/feature-clips/clean-up.mp4",
+    "poster": "/feature-clips/clean-up.webp",
+    "clipAlt": "Clean Up Tabs removes two old field notes while the recent survey pages stay open."
   },
   {
     "slug": "auto-archive",
@@ -454,7 +499,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/settings#tabs",
     "since": "0.1.0",
-    "settingsPath": "Settings › Tabs › Clean up › Close unused tabs after"
+    "settingsPath": "Settings › Tabs › Clean up › Close unused tabs after",
+    "clip": "/feature-clips/auto-archive.mp4",
+    "poster": "/feature-clips/auto-archive.webp",
+    "clipAlt": "Two inactive story tabs disappear automatically while Kyoto Journal stays open."
   },
   {
     "slug": "restore-groups",
@@ -476,7 +524,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "hiddenGem": true,
     "since": "0.2.3",
-    "settingsPath": "Settings › Tabs › New tabs › Show tab menu button"
+    "settingsPath": "Settings › Tabs › New tabs › Show tab menu button",
+    "clip": "/feature-clips/restore-groups.mp4",
+    "poster": "/feature-clips/restore-groups.webp",
+    "clipAlt": "Recently Closed restores the Type studies folder with Type Foundry and Brand Kit together."
   },
   {
     "slug": "tidy-tabs",
@@ -499,7 +550,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "since": "0.2.47",
-    "settingsPath": "Settings › Tabs › Clean up › Tidy Tabs"
+    "settingsPath": "Settings › Tabs › Clean up › Tidy Tabs",
+    "clip": "/feature-clips/tidy-tabs.mp4",
+    "poster": "/feature-clips/tidy-tabs.webp",
+    "clipAlt": "Tidy gathers three Type Foundry pages and two Motion Archive pages into separate site groups."
   },
   {
     "slug": "tidy-pins",
@@ -520,7 +574,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "hiddenGem": true,
     "since": "0.2.40",
-    "settingsPath": "Settings › Shortcuts › Keyboard"
+    "settingsPath": "Settings › Shortcuts › Keyboard",
+    "clip": "/feature-clips/tidy-pins.mp4",
+    "poster": "/feature-clips/tidy-pins.webp",
+    "clipAlt": "Tidy Pins gathers three recipe pins into a single folder in the Kitchen sidebar."
   },
   {
     "slug": "duplicate-tabs",
@@ -542,7 +599,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "since": "0.2.49",
-    "settingsPath": "Settings › Shortcuts › Keyboard"
+    "settingsPath": "Settings › Shortcuts › Keyboard",
+    "clip": "/feature-clips/duplicate-tabs.mp4",
+    "poster": "/feature-clips/duplicate-tabs.webp",
+    "clipAlt": "Close Duplicate Tabs removes extra copies of Launch Notes and Metrics Board."
   },
   {
     "slug": "sort-tabs",
@@ -562,7 +622,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "since": "0.2.49",
-    "settingsPath": "Settings › Shortcuts › Keyboard"
+    "settingsPath": "Settings › Shortcuts › Keyboard",
+    "clip": "/feature-clips/sort-tabs.mp4",
+    "poster": "/feature-clips/sort-tabs.webp",
+    "clipAlt": "Sort Tabs by Title moves Live Sessions above Synth Patchbook and Vinyl Index while the pins stay put."
   },
   {
     "slug": "reopen-tabs",
@@ -598,7 +661,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       }
     ],
     "since": "0.1.0",
-    "settingsPath": "Settings › Tabs › New tabs › Show tab menu button"
+    "settingsPath": "Settings › Tabs › New tabs › Show tab menu button",
+    "clip": "/feature-clips/reopen-tabs.mp4",
+    "poster": "/feature-clips/reopen-tabs.webp",
+    "clipAlt": "System Architecture closes, then reopens beside Core API Docs in its original position."
   },
   {
     "slug": "undo-tab-moves",
@@ -646,7 +712,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       }
     ],
     "since": "0.2.51",
-    "settingsPath": "Settings › Shortcuts › Keyboard › ⌘Z undoes closing and moving tabs"
+    "settingsPath": "Settings › Shortcuts › Keyboard › ⌘Z undoes closing and moving tabs",
+    "clip": "/feature-clips/undo-tab-moves.mp4",
+    "poster": "/feature-clips/undo-tab-moves.webp",
+    "clipAlt": "Fern Atlas moves into the pins and Undo restores the original sidebar order."
   },
   {
     "slug": "reuse-open-tabs",
@@ -667,7 +736,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "since": "0.2.53",
-    "settingsPath": "Settings › Tabs › Links › Switch to existing tabs"
+    "settingsPath": "Settings › Tabs › Links › Switch to existing tabs",
+    "clip": "/feature-clips/reuse-open-tabs.mp4",
+    "poster": "/feature-clips/reuse-open-tabs.webp",
+    "clipAlt": "The island guide opens the existing Coastal Walks tab without adding another copy."
   },
   {
     "slug": "after-close",
@@ -700,7 +772,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
           "W"
         ]
       }
-    ]
+    ],
+    "clip": "/feature-clips/after-close.mp4",
+    "poster": "/feature-clips/after-close.webp",
+    "clipAlt": "Closing Coastal Walks selects Tide Table directly below it, skipping the previously active Madeira guide."
   },
   {
     "slug": "new-tab-position",
@@ -734,7 +809,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
           "T"
         ]
       }
-    ]
+    ],
+    "clip": "/feature-clips/new-tab-position.mp4",
+    "poster": "/feature-clips/new-tab-position.webp",
+    "clipAlt": "Tea House Guide opens directly below Kyoto Journal, ahead of Print Archive."
   },
   {
     "slug": "group-links",
@@ -756,7 +834,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     "docsHref": "https://ardia.dev/docs/settings",
     "hiddenGem": true,
     "since": "0.1.0",
-    "settingsPath": "Settings › Shortcuts › Clicks › ⌘-clicking links creates tab groups"
+    "settingsPath": "Settings › Shortcuts › Clicks › ⌘-clicking links creates tab groups",
+    "clip": "/feature-clips/group-links.mp4",
+    "poster": "/feature-clips/group-links.webp",
+    "clipAlt": "Command-clicking Tea House Guide groups the new background page with Kyoto Journal."
   },
   {
     "slug": "jump-to-new-tab",
@@ -776,7 +857,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "hiddenGem": true,
-    "since": "0.2.46"
+    "since": "0.2.46",
+    "clip": "/feature-clips/jump-to-new-tab.mp4",
+    "poster": "/feature-clips/jump-to-new-tab.webp",
+    "clipAlt": "A background link opens Coastal Walks, and clicking New Tab Created switches to the trail map."
   },
   {
     "slug": "toolbar-swipe",
@@ -798,7 +882,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     "docsHref": "https://ardia.dev/docs/settings#tabs",
     "hiddenGem": true,
     "since": "0.2.49",
-    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Swipe between tabs"
+    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Swipe between tabs",
+    "clip": "/feature-clips/toolbar-swipe.mp4",
+    "poster": "/feature-clips/toolbar-swipe.webp",
+    "clipAlt": "A two-finger swipe over the toolbar switches from Core API Docs to System Architecture and back."
   },
   {
     "slug": "tab-hover",
@@ -819,7 +906,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/settings#tabs",
     "since": "0.1.0",
-    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Show tab hover menu"
+    "settingsPath": "Settings › Tabs › Tabs and Top Apps › Show tab hover menu",
+    "clip": "/feature-clips/tab-hover.mp4",
+    "poster": "/feature-clips/tab-hover.webp",
+    "clipAlt": "The Form Studio hover card shows its domain and the Pin action adds a Top Apps tile."
   },
   {
     "slug": "drop-links",
@@ -839,7 +929,10 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
       "linux"
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
-    "since": "0.2.51"
+    "since": "0.2.51",
+    "clip": "/feature-clips/drop-links.mp4",
+    "poster": "/feature-clips/drop-links.webp",
+    "clipAlt": "The Tea House Guide link appears below the last sidebar row as a background tab while Kyoto Journal stays open."
   },
   {
     "slug": "move-between-windows",
@@ -860,6 +953,9 @@ export const tabsFoldersFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/sidebar-and-tabs",
     "since": "0.1.0",
-    "settingsPath": "Settings › Tabs › New tabs › Share tabs across windows"
+    "settingsPath": "Settings › Tabs › New tabs › Share tabs across windows",
+    "clip": "/feature-clips/move-between-windows.mp4",
+    "poster": "/feature-clips/move-between-windows.webp",
+    "clipAlt": "Coastal Walks arrives from another window below Madeira and opens to the trail map."
   }
 ];

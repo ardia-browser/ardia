@@ -24,6 +24,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
     docsHref: docsUrl("appearance#light-dark-or-automatic"),
+    clip: "/feature-clips/appearance.mp4",
+    poster: "/feature-clips/appearance.webp",
+    clipAlt: "The Travel window turns apricot in light mode and returns to dark plum around the same Madeira guide.",
   },
   {
     slug: "profile-colors",
@@ -41,6 +44,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.53",
     docsHref: docsUrl("appearance#profile-colors"),
+    clip: "/feature-clips/profile-colors.mp4",
+    poster: "/feature-clips/profile-colors.webp",
+    clipAlt: "The Studio sidebar shifts from teal denim to indigo sand and a three-color ochre gradient, then back to teal.",
   },
   {
     slug: "import-theme",
@@ -59,6 +65,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     since: "0.2.39",
     hiddenGem: true,
     docsHref: docsUrl("appearance#profile-colors"),
+    clip: "/feature-clips/import-theme.mp4",
+    poster: "/feature-clips/import-theme.webp",
+    clipAlt: "Preview and import opens in the Kitchen profile, then Import from Arc applies the Indigo Space’s blue gradient.",
   },
   {
     slug: "glass",
@@ -75,6 +84,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: ["mac"],
     since: "0.2.43",
     docsHref: windowGuide,
+    clip: "/feature-clips/glass.mp4",
+    poster: "/feature-clips/glass.webp",
+    clipAlt: "The address field and pinned tiles in Music switch from Classic to tinted Liquid Glass and back.",
   },
   {
     slug: "website-color",
@@ -91,6 +103,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
     docsHref: windowGuide,
+    clip: "/feature-clips/website-color.mp4",
+    poster: "/feature-clips/website-color.webp",
+    clipAlt: "The toolbar picks up the fern atlas header’s green, then returns to its original color.",
   },
   {
     slug: "address-layout",
@@ -109,6 +124,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.5",
     docsHref: toolbarGuide,
+    clip: "/feature-clips/address-layout.mp4",
+    poster: "/feature-clips/address-layout.webp",
+    clipAlt: "The roadmap expands upward as the address field moves above the sidebar tabs, then returns to the toolbar.",
   },
   {
     slug: "compact-toolbar",
@@ -125,6 +143,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.43",
     docsHref: toolbarGuide,
+    clip: "/feature-clips/compact-toolbar.mp4",
+    poster: "/feature-clips/compact-toolbar.webp",
+    clipAlt: "The toolbar gets shorter above a baking schedule, revealing more of the recipe while the controls stay put.",
   },
   {
     slug: "shrink-toolbar",
@@ -141,6 +162,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: ["mac", "iphone", "android"],
     since: "0.2.22",
     docsHref: toolbarGuide,
+    clip: "/feature-clips/shrink-toolbar.mp4",
+    poster: "/feature-clips/shrink-toolbar.webp",
+    clipAlt: "Scrolling down a sourdough recipe shrinks the toolbar to a strip. Scrolling back up restores the address and buttons.",
   },
   {
     slug: "address-actions",
@@ -164,6 +188,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.52",
     docsHref: toolbarGuide,
+    clip: "/feature-clips/address-actions.mp4",
+    poster: "/feature-clips/address-actions.webp",
+    clipAlt: "Hovering over the address reveals Copy Link, which changes to Bookmark and then Find on Page.",
   },
   {
     slug: "full-url",
@@ -180,6 +207,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.1.0",
     docsHref: toolbarGuide,
+    clip: "/feature-clips/full-url.mp4",
+    poster: "/feature-clips/full-url.webp",
+    clipAlt: "The API address expands from the host name to include the events path and query while the pointer stays off the field.",
   },
   {
     slug: "minimalism",
@@ -198,6 +228,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.47",
     docsHref: toolbarGuide,
+    clip: "/feature-clips/minimalism.mp4",
+    poster: "/feature-clips/minimalism.webp",
+    clipAlt: "Minimalism hides the toolbar above Kyoto Journal. Six Top Apps change from letters to site logos before the toolbar returns.",
   },
   {
     slug: "page-frame",
@@ -215,6 +248,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.45",
     docsHref: docsUrl("appearance#page-frame"),
+    clip: "/feature-clips/page-frame.mp4",
+    poster: "/feature-clips/page-frame.webp",
+    clipAlt: "The frame around the Madeira guide narrows until the page reaches the window edge, then returns to its original width.",
   },
   {
     slug: "tab-highlight",
@@ -232,6 +268,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.41",
     docsHref: windowGuide,
+    clip: "/feature-clips/tab-highlight.mp4",
+    poster: "/feature-clips/tab-highlight.webp",
+    clipAlt: "The roadmap tab gains a glow, then the selected Inbox tile changes from a ring to a fill and an outline.",
   },
   {
     slug: "sidebar-type",
@@ -249,6 +288,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.47",
     docsHref: docsUrl("appearance#size-and-text"),
+    clip: "/feature-clips/sidebar-type.mp4",
+    poster: "/feature-clips/sidebar-type.webp",
+    clipAlt: "In the right sidebar, the Infrastructure folder, tab titles and icons grow larger and gain contrast.",
   },
   {
     slug: "drag-site",
@@ -282,6 +324,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: ALL_PLATFORMS,
     since: "0.1.0",
     docsHref: windowGuide,
+    clip: "/feature-clips/app-icon.mp4",
+    poster: "/feature-clips/app-icon.webp",
+    clipAlt: "A search for App Icon reveals the designs in Appearance, and the Default preview takes on Studio’s tint.",
   },
   {
     slug: "linux-window-buttons",
@@ -332,6 +377,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: ALL_PLATFORMS,
     since: "0.2.47",
     docsHref: docsUrl("shortcuts#address-bar-and-pages"),
+    clip: "/feature-clips/reader.mp4",
+    poster: "/feature-clips/reader.webp",
+    clipAlt: "Reader turns an illustrated Kyoto Journal story into a single column of serif text, then brings back the original page.",
   },
   {
     slug: "adaptive-dark-mode",
@@ -348,6 +396,9 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     platforms: ALL_PLATFORMS,
     since: "0.2.51",
     docsHref: docsUrl("appearance#the-look-of-the-window"),
+    clip: "/feature-clips/adaptive-dark-mode.mp4",
+    poster: "/feature-clips/adaptive-dark-mode.webp",
+    clipAlt: "Night Shade darkens the cream Kyoto Journal page and toolbar, keeping the sunset illustration in view.",
   },
   {
     slug: "custom-themes",
@@ -366,5 +417,8 @@ export const lookFeelFeatures: readonly FeatureItem[] = [
     since: "0.2.44",
     hiddenGem: true,
     docsHref: docsUrl("config#themes"),
+    clip: "/feature-clips/custom-themes.mp4",
+    poster: "/feature-clips/custom-themes.webp",
+    clipAlt: "Switching JSON themes widens the right sidebar, spaces out the research tabs and moves New Tab below them.",
   },
 ];

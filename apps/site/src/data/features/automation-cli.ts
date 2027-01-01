@@ -35,7 +35,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.47"
+    "since": "0.2.47",
+    "clip": "/feature-clips/link-routing.mp4",
+    "poster": "/feature-clips/link-routing.webp",
+    "clipAlt": "A broad link rule moves below a site rule so the field atlas opens in Research."
   },
   {
     "slug": "test-link",
@@ -70,7 +73,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.47"
+    "since": "0.2.47",
+    "clip": "/feature-clips/test-link.mp4",
+    "poster": "/feature-clips/test-link.webp",
+    "clipAlt": "Typing https://core.example into Test a link previews a tab in Engineering without opening the site."
   },
   {
     "slug": "calendar",
@@ -98,7 +104,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.1.0"
+    "since": "0.1.0",
+    "clip": "/feature-clips/calendar.mp4",
+    "poster": "/feature-clips/calendar.webp",
+    "clipAlt": "Searching Settings for countdown reveals the lead times for the next meeting badge."
   },
   {
     "slug": "meeting-groups",
@@ -132,7 +141,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.1.0"
+    "since": "0.1.0",
+    "clip": "/feature-clips/meeting-groups.mp4",
+    "poster": "/feature-clips/meeting-groups.webp",
+    "clipAlt": "Group tabs for meetings turns on in Automations while Calendar remains disconnected."
   },
   {
     "slug": "live-folders",
@@ -166,7 +178,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.1.0"
+    "since": "0.1.0",
+    "clip": "/feature-clips/live-folders.mp4",
+    "poster": "/feature-clips/live-folders.webp",
+    "clipAlt": "An Editorial desk Live Folder expands in the sidebar and opens the Print Archive document."
   },
   {
     "slug": "pull-request-filters",
@@ -187,7 +202,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/settings#automations",
     "since": "0.2.52",
-    "settingsPath": "Sidebar › Pull Requests › Filters › Custom Filter…"
+    "settingsPath": "Sidebar › Pull Requests › Filters › Custom Filter…",
+    "clip": "/feature-clips/pull-request-filters.mp4",
+    "poster": "/feature-clips/pull-request-filters.webp",
+    "clipAlt": "The Pull Requests folder narrows to ready reviews, then to changes in the core repository."
   },
   {
     "slug": "install-page",
@@ -221,7 +239,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
           "L"
         ]
       }
-    ]
+    ],
+    "clip": "/feature-clips/install-page.mp4",
+    "poster": "/feature-clips/install-page.webp",
+    "clipAlt": "The Command Bar finds Install Page as App over the Liner Notes website."
   },
   {
     "slug": "developer-tools",
@@ -292,7 +313,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
       }
     ],
     "settingsPath": "Command Bar › Developer Tools",
-    "since": "0.2.1"
+    "since": "0.2.1",
+    "clip": "/feature-clips/developer-tools.mp4",
+    "poster": "/feature-clips/developer-tools.webp",
+    "clipAlt": "Option–Command–I opens docked Developer Tools beside Form Studio, then F12 restores the full page."
   },
   {
     "slug": "chrome-extensions",
@@ -326,7 +350,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.1.0"
+    "since": "0.1.0",
+    "clip": "/feature-clips/chrome-extensions.mp4",
+    "poster": "/feature-clips/chrome-extensions.webp",
+    "clipAlt": "A search for Get extensions brings the profile’s extension list and Open Web Store button into view."
   },
   {
     "slug": "plugins",
@@ -375,7 +402,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.47"
+    "since": "0.2.47",
+    "clip": "/feature-clips/plugins.mp4",
+    "poster": "/feature-clips/plugins.webp",
+    "clipAlt": "Settings opens the Plugins pane with official plugins and a local Field Notes plugin."
   },
   {
     "slug": "keyboard-shortcuts",
@@ -409,7 +439,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.1.0"
+    "since": "0.1.0",
+    "clip": "/feature-clips/keyboard-shortcuts.mp4",
+    "poster": "/feature-clips/keyboard-shortcuts.webp",
+    "clipAlt": "A search for Command–Shift–T reveals Reopen Closed Tab and its shortcut editor."
   },
   {
     "slug": "mouse-gestures",
@@ -445,7 +478,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.51"
+    "since": "0.2.51",
+    "clip": "/feature-clips/mouse-gestures.mp4",
+    "poster": "/feature-clips/mouse-gestures.webp",
+    "clipAlt": "A right-button drag left returns from Coastal Walks to Madeira. Drawing right brings the map back."
   },
   {
     "slug": "applescript",
@@ -517,7 +553,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.44"
+    "since": "0.2.44",
+    "clip": "/feature-clips/launch-actions.mp4",
+    "poster": "/feature-clips/launch-actions.webp",
+    "clipAlt": "A launch action to duplicate the restored tab waits for approval under Automation rules."
   },
   {
     "slug": "userscripts",
@@ -551,7 +590,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.39"
+    "since": "0.2.39",
+    "clip": "/feature-clips/userscripts.mp4",
+    "poster": "/feature-clips/userscripts.webp",
+    "clipAlt": "A userscript adds a button to the roadmap that hides completed work and brings it back."
   },
   {
     "slug": "hooks",
@@ -585,7 +627,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.44"
+    "since": "0.2.44",
+    "clip": "/feature-clips/hooks.mp4",
+    "poster": "/feature-clips/hooks.webp",
+    "clipAlt": "Automation rules shows a pending hook for routing proof links to Editorial."
   },
   {
     "slug": "command-line",
@@ -619,7 +664,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.44"
+    "since": "0.2.44",
+    "clip": "/feature-clips/command-line.mp4",
+    "poster": "/feature-clips/command-line.webp",
+    "clipAlt": "Searching Settings for Command Line highlights the official plugin in the Plugins pane."
   },
   {
     "slug": "cli-tabs",
@@ -640,7 +688,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/cli/tabs#organize-tabs",
     "settingsPath": "Terminal › ardia tabs",
-    "since": "0.2.45"
+    "since": "0.2.45",
+    "clip": "/feature-clips/cli-tabs.mp4",
+    "poster": "/feature-clips/cli-tabs.webp",
+    "clipAlt": "Terminal commands group the Field Journal and Specimen Index, move Moss Survey into the group and pin it as a row."
   },
   {
     "slug": "cli-layout",
@@ -661,7 +712,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/cli/tabs#apply-a-whole-layout",
     "settingsPath": "Terminal › ardia apply",
-    "since": "0.2.45"
+    "since": "0.2.45",
+    "clip": "/feature-clips/cli-layout.mp4",
+    "poster": "/feature-clips/cli-layout.webp",
+    "clipAlt": "A batch builds nested Release and Checks groups, then the API guide and architecture diagram open side by side."
   },
   {
     "slug": "cli-browse",
@@ -682,7 +736,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
     ],
     "docsHref": "https://ardia.dev/docs/cli/browse#how-a-session-works",
     "settingsPath": "Terminal › ardia browse",
-    "since": "0.2.44"
+    "since": "0.2.44",
+    "clip": "/feature-clips/cli-browse.mp4",
+    "poster": "/feature-clips/cli-browse.webp",
+    "clipAlt": "A temporary Tea House Guide tab appears in the sidebar and closes after a background read. Kyoto Journal stays selected."
   },
   {
     "slug": "cli-events",
@@ -716,7 +773,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.44"
+    "since": "0.2.44",
+    "clip": "/feature-clips/cli-events.mp4",
+    "poster": "/feature-clips/cli-events.webp",
+    "clipAlt": "Switching to Pantry Index triggers a tab activation event. A listener pins the selected recipe reference to the sidebar."
   },
   {
     "slug": "control-indicator",
@@ -749,7 +809,10 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.41"
+    "since": "0.2.41",
+    "clip": "/feature-clips/control-indicator.mp4",
+    "poster": "/feature-clips/control-indicator.webp",
+    "clipAlt": "Searching Settings for “control pill” leads to the Command Line controls."
   },
   {
     "slug": "tab-usage",
@@ -783,6 +846,9 @@ export const automationCliFeatures: readonly FeatureItem[] = [
         ]
       }
     ],
-    "since": "0.2.46"
+    "since": "0.2.46",
+    "clip": "/feature-clips/tab-usage.mp4",
+    "poster": "/feature-clips/tab-usage.webp",
+    "clipAlt": "The Command Bar finds Task Manager over the roadmap, showing where to check tab activity."
   }
 ];

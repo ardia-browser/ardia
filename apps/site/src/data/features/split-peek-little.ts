@@ -78,7 +78,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     startHereOrder: 4,
     settingsPath: keyboard + " › New Little Ardia Window",
     shortcuts: [newLittle, keepLittle, dismiss],
-    since: "0.2.15"
+    since: "0.2.15",
+    clip: "/feature-clips/little-ardia.mp4",
+    poster: "/feature-clips/little-ardia.webp",
+    clipAlt: "A single Little Ardia window switches from Core API Docs to System Architecture as a new address is entered in its bar."
   },
   {
     slug: "split-link",
@@ -95,7 +98,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     docsHref: splitGuide,
     settingsPath: splitClick,
     shortcuts: [{ label: "Open link in split", mac: ["⌥", "⇧", "Click"], pc: ["Alt", "Shift", "Click"] }],
-    since: "0.1.0"
+    since: "0.1.0",
+    clip: "/feature-clips/split-link.mp4",
+    poster: "/feature-clips/split-link.webp",
+    clipAlt: "Option-Shift-clicking Explore coastal walks opens a trail map to the right of the Madeira guide."
   },
   {
     slug: "split-command",
@@ -115,7 +121,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
       { label: "Open in split", mac: ["⌥", "↩"], pc: ["Alt", "Shift", "Enter"] },
       { label: "Command Bar", mac: ["⌘", "L"], pc: ["Ctrl", "L"] }
     ],
-    since: "0.2.46"
+    since: "0.2.46",
+    clip: "/feature-clips/split-command.mp4",
+    poster: "/feature-clips/split-command.webp",
+    clipAlt: "The Command Bar opens Type Foundry beside a Form Studio project with Option-Return."
   },
   {
     slug: "split-sidebar",
@@ -132,7 +141,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     docsHref: splitGuide,
     settingsPath: "Settings › Tabs › Tabs and Top Apps › Holding a tab over another tab",
     hiddenGem: true,
-    since: "0.2.47"
+    since: "0.2.47",
+    clip: "/feature-clips/split-sidebar.mp4",
+    poster: "/feature-clips/split-sidebar.webp",
+    clipAlt: "Dragging System Architecture onto the right half of the Core API Docs row pairs the pages in the sidebar."
   },
   {
     slug: "focus-pane",
@@ -152,7 +164,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
       { label: "Next pane", mac: ["⌃", "⇧", "]"], pc: ["Win", "Shift", "]"] },
       { label: "Previous pane", mac: ["⌃", "⇧", "["], pc: ["Win", "Shift", "["] }
     ],
-    since: "0.1.0"
+    since: "0.1.0",
+    clip: "/feature-clips/focus-pane.mp4",
+    poster: "/feature-clips/focus-pane.webp",
+    clipAlt: "The focus ring moves from Liner Notes to Vinyl Index and back as the active pane changes."
   },
   {
     slug: "balance-panes",
@@ -168,7 +183,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     docsHref: splitGuide,
     hiddenGem: true,
-    since: "0.2.47"
+    since: "0.2.47",
+    clip: "/feature-clips/balance-panes.mp4",
+    poster: "/feature-clips/balance-panes.webp",
+    clipAlt: "The Madeira guide grows wider as the divider moves right. A double-click restores equal widths for the guide and trail map."
   },
   {
     slug: "move-pane",
@@ -190,7 +208,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
       { label: "Move up", mac: ["⌃", "⌥", "↑"], pc: ["Alt", "Shift", "Up"] },
       { label: "Move down", mac: ["⌃", "⌥", "↓"], pc: ["Alt", "Shift", "Down"] }
     ],
-    since: "0.2.49"
+    since: "0.2.49",
+    clip: "/feature-clips/move-pane.mp4",
+    poster: "/feature-clips/move-pane.webp",
+    clipAlt: "The sourdough schedule moves to the right of the pantry index, then returns to the left."
   },
   {
     slug: "separate-panes",
@@ -205,7 +226,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     ],
     platforms: DESKTOP_PLATFORMS,
     docsHref: splitGuide,
-    since: "0.1.0"
+    since: "0.1.0",
+    clip: "/feature-clips/separate-panes.mp4",
+    poster: "/feature-clips/separate-panes.webp",
+    clipAlt: "Moss Survey leaves a three-page split, then Field Journal and Specimen Index return to individual sidebar rows."
   },
   {
     slug: "pin-split",
@@ -221,7 +245,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     docsHref: splitGuide,
     hiddenGem: true,
-    since: "0.2.40"
+    since: "0.2.40",
+    clip: "/feature-clips/pin-split.mp4",
+    poster: "/feature-clips/pin-split.webp",
+    clipAlt: "Q4 Roadmap and Launch Notes move together into the pinned rows. After a visit to Metrics Board, the pair returns in one split."
   },
   {
     slug: "peek-links",
@@ -238,7 +265,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     docsHref: peekGuide,
     settingsPath: links + " › Links to other sites open in",
-    since: "0.2.43"
+    since: "0.2.43",
+    clip: "/feature-clips/peek-links.mp4",
+    poster: "/feature-clips/peek-links.webp",
+    clipAlt: "A regular click in the pinned Kyoto Journal opens the Tea House Guide in Peek. Dismissing the card leaves the pin on its original page."
   },
   {
     slug: "peek-placement",
@@ -254,7 +284,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     docsHref: peekGuide,
     settingsPath: links + " › Show Peek buttons",
-    since: "0.2.47"
+    since: "0.2.47",
+    clip: "/feature-clips/peek-placement.mp4",
+    poster: "/feature-clips/peek-placement.webp",
+    clipAlt: "The controls on a Coastal Walks preview move from the title bar to the left side of the card, then to the right."
   },
   {
     slug: "persistent-peek",
@@ -272,7 +305,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     docsHref: peekGuide,
     shortcuts: [preview, dismiss],
     hiddenGem: true,
-    since: "0.2.47"
+    since: "0.2.47",
+    clip: "/feature-clips/persistent-peek.mp4",
+    poster: "/feature-clips/persistent-peek.webp",
+    clipAlt: "The Tea House Guide stays attached to Kyoto Journal during a visit to Print Archive and reappears when the journal is selected."
   },
   {
     slug: "little-links",
@@ -290,7 +326,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     docsHref: littleGuide,
     settingsPath: links + " › Open links from other apps in Little Ardia",
     shortcuts: [keepLittle, dismiss],
-    since: "0.2.15"
+    since: "0.2.15",
+    clip: "/feature-clips/little-links.mp4",
+    poster: "/feature-clips/little-links.webp",
+    clipAlt: "A Madeira link from outside Ardia opens in a small window. Its coastal walks link leads to a trail map in the same window."
   },
   {
     slug: "little-global",
@@ -308,7 +347,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     docsHref: littleGuide,
     settingsPath: links + " › Shortcut opens Little Ardia from other apps",
     shortcuts: [newLittle, dismiss],
-    since: "0.2.47"
+    since: "0.2.47",
+    clip: "/feature-clips/little-global.mp4",
+    poster: "/feature-clips/little-global.webp",
+    clipAlt: "Searching Settings for global shortcut reveals Shortcut opens Little Ardia from other apps, then the switch turns on."
   },
   {
     slug: "little-search",
@@ -326,7 +368,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     docsHref: littleGuide,
     settingsPath: keyboard + " › Search with Little Ardia",
     hiddenGem: true,
-    since: "0.2.52"
+    since: "0.2.52",
+    clip: "/feature-clips/little-search.mp4",
+    poster: "/feature-clips/little-search.webp",
+    clipAlt: "Searching Settings for a custom Control-Option-Command-S shortcut reveals Search with Little Ardia in Keyboard shortcuts."
   },
   {
     slug: "little-on-top",
@@ -343,7 +388,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     platforms: DESKTOP_PLATFORMS,
     docsHref: littleGuide,
     settingsPath: links + " › Keep Little Ardia on top of other windows",
-    since: "0.2.52"
+    since: "0.2.52",
+    clip: "/feature-clips/little-on-top.mp4",
+    poster: "/feature-clips/little-on-top.webp",
+    clipAlt: "A Settings search locates Keep Little Ardia on top of other windows and the default switches on for new windows."
   },
   {
     slug: "little-pinch",
@@ -359,7 +407,10 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     platforms: ["mac"],
     docsHref: littleGuide,
     hiddenGem: true,
-    since: "0.2.46"
+    since: "0.2.46",
+    clip: "/feature-clips/little-pinch.mp4",
+    poster: "/feature-clips/little-pinch.webp",
+    clipAlt: "Liner Notes shrinks under a pinch, expands under a spread, and settles back into the same Little Ardia window."
   },
   {
     slug: "little-profile",
@@ -377,6 +428,9 @@ export const splitPeekLittleFeatures: readonly FeatureItem[] = [
     docsHref: littleGuide,
     settingsPath: showProfiles,
     shortcuts: [{ label: "Next profile", mac: ["⌥", "⌘", "→"], pc: ["Ctrl", "Alt", "Right"] }, keepLittle],
-    since: "0.2.40"
+    since: "0.2.40",
+    clip: "/feature-clips/little-profile.mp4",
+    poster: "/feature-clips/little-profile.webp",
+    clipAlt: "The profile shortcut switches Form Studio from Product to Studio in the same Little Ardia window."
   }
 ];

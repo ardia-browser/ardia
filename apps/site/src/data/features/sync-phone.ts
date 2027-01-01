@@ -24,7 +24,10 @@ export const syncPhoneFeatures: readonly FeatureItem[] = [
     shortcuts: openSettings,
     platforms: ALL_PLATFORMS,
     since: "0.2.4",
-    docsHref: syncDocs
+    docsHref: syncDocs,
+    clip: "/feature-clips/encrypted-sync.mp4",
+    poster: "/feature-clips/encrypted-sync.webp",
+    clipAlt: "Searching General settings for Sync reveals the end-to-end encryption message and the Turn On button."
   },
   {
     slug: "recovery-kit",
@@ -42,7 +45,10 @@ export const syncPhoneFeatures: readonly FeatureItem[] = [
     shortcuts: openSettings,
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.4",
-    docsHref: syncDocs
+    docsHref: syncDocs,
+    clip: "/feature-clips/recovery-kit.mp4",
+    poster: "/feature-clips/recovery-kit.webp",
+    clipAlt: "Turning on Sync opens Save Your Recovery Kit with a masked preview and a reminder to store it separately."
   },
   {
     slug: "sync-selection",
@@ -60,7 +66,10 @@ export const syncPhoneFeatures: readonly FeatureItem[] = [
     shortcuts: openSettings,
     platforms: DESKTOP_PLATFORMS,
     since: "0.2.4",
-    docsHref: syncDocs
+    docsHref: syncDocs,
+    clip: "/feature-clips/sync-selection.mp4",
+    poster: "/feature-clips/sync-selection.webp",
+    clipAlt: "The What syncs checklist keeps Bookmarks selected while History and Extensions are turned off."
   },
   {
     slug: "synced-tabs",
@@ -78,7 +87,10 @@ export const syncPhoneFeatures: readonly FeatureItem[] = [
     shortcuts: openSettings,
     platforms: ALL_PLATFORMS,
     since: "0.2.4",
-    docsHref: syncDocs
+    docsHref: syncDocs,
+    clip: "/feature-clips/synced-tabs.mp4",
+    poster: "/feature-clips/synced-tabs.webp",
+    clipAlt: "In the Travel profile, Sync All Open Tabs turns on so unpinned pages can follow the profile across computers."
   },
   {
     slug: "iphone-sync",

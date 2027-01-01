@@ -207,21 +207,26 @@
 .wall-gems[aria-pressed="true"] .gem-mark { color: inherit; }
 
 .wall-categories {
-  display: grid;
-  grid-template-columns: repeat(10, minmax(0, 1fr));
+  display: flex;
   align-items: center;
   gap: 3px;
   padding: 3px;
   border-radius: calc(var(--radius-tray) - 6px);
   background: var(--control-wash);
+  overflow-x: auto;
+  overscroll-behavior-x: contain;
+  scrollbar-width: none;
 }
 
+.wall-categories::-webkit-scrollbar { display: none; }
+
 .wall-categories button {
+  flex: 1 0 auto;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-height: 32px;
-  padding: 4px 8px;
+  padding: 4px 12px;
   border-radius: calc(var(--radius-tray) - 9px);
   font-size: 0.84rem;
   font-weight: 540;
@@ -444,19 +449,8 @@ html:has(.wall-guide[open]) { overflow: hidden; }
 
 @media (max-width: 780px) {
   .wall-categories {
-    display: flex;
-    flex-wrap: nowrap;
-    justify-content: flex-start;
-    overflow-x: auto;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
     padding: 3px 24px 3px 3px;
     mask-image: linear-gradient(to right, black calc(100% - 28px), transparent);
-  }
-  .wall-categories::-webkit-scrollbar { display: none; }
-  .wall-categories button {
-    flex: none;
-    padding: 4px 12px;
   }
 }
 

@@ -137,6 +137,11 @@ after a call is over, because WebView doesn't report when a page stops capturing
 playing an audio or video element aloud, is also never unloaded for memory (#14406). Sound made only with Web Audio
 isn't heard (#13833).
 
+## Sorting tabs
+
+Sort Tabs saves the new order, which the grid keeps. The stacked view orders tabs by last use, so there a sort shows only
+until Tabs opens again (#20528).
+
 ## Pictures of tabs
 
 A tab's picture is a file in `files/pictures`. Pictures of Incognito tabs stay in memory (`PictureShelf`), and every

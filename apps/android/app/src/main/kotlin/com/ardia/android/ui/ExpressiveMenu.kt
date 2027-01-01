@@ -30,6 +30,7 @@ internal class MenuItems {
     fun menuItem(
         text: @Composable () -> Unit,
         onClick: () -> Unit,
+        modifier: Modifier = Modifier,
         leadingIcon: @Composable (() -> Unit)? = null,
         trailingIcon: @Composable (() -> Unit)? = null,
         enabled: Boolean = true,
@@ -38,13 +39,14 @@ internal class MenuItems {
         if (groups.isEmpty()) nextGroup()
         groups.last().add { shapes ->
             if (selected == null) {
-                DropdownMenuItem(onClick = onClick, text = text, shape = shapes.shape, leadingIcon = leadingIcon, trailingContent = trailingIcon, enabled = enabled)
+                DropdownMenuItem(onClick = onClick, text = text, shape = shapes.shape, modifier = modifier, leadingIcon = leadingIcon, trailingContent = trailingIcon, enabled = enabled)
             } else {
                 SelectableDropdownMenuItem(
                     selected = selected,
                     onClick = onClick,
                     text = text,
                     shapes = shapes,
+                    modifier = modifier,
                     leadingIcon = leadingIcon,
                     selectedLeadingIcon = { Symbol(ArdiaSymbols.checkmark, size = 18.dp) },
                     enabled = enabled,

@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -52,6 +53,7 @@ import com.ardia.android.browse.Browser
 import com.ardia.android.browse.LibrarySection
 import com.ardia.android.browse.TabGroupWords
 import com.ardia.android.browse.TabSortWords
+import com.ardia.android.browse.sortPlan
 import com.ardia.android.browse.sortTabs
 import com.ardia.android.browse.tidyTabs
 import com.ardia.android.browse.undoSort
@@ -82,7 +84,7 @@ object DeckMenuWords {
 }
 
 @Composable
-internal fun DeckTopBar(browser: Browser, incognito: Boolean, miniPlayer: MiniPlayerView, groups: List<TabGroup>, tabIds: List<String>, onSorted: (List<String>) -> Unit, onRenameGroup: (TabGroup) -> Unit) {
+internal fun DeckTopBar(browser: Browser, incognito: Boolean, miniPlayer: MiniPlayerView, groups: List<TabGroup>, tabIds: List<String>, onSorted: (Boolean, List<String>) -> Unit, onRenameGroup: (TabGroup) -> Unit) {
     val scheme = MaterialTheme.colorScheme
     val scope = rememberCoroutineScope()
     val undo = remember { SnackbarHostState() }
@@ -96,15 +98,16 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, miniPlayer: MiniPl
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val sort: (TabSortKey) -> Unit = { by ->
         menu = false
-        val sorted = browser.sortTabs(tabIds, by)
-        sorted?.let { onSorted(it.order) }
+        val plan = browser.sortPlan(tabIds, by)
+        val sorted = plan?.takeIf(browser::sortTabs)
+        sorted?.let { onSorted(incognito, it.order) }
         scope.launch {
             undo.currentSnackbarData?.dismiss()
             if (sorted == null) {
-                undo.showSnackbar(TabSortWords.alreadySorted)
+                undo.showSnackbar(if (plan == null) TabSortWords.alreadySorted else TabSortWords.sortFailed)
             } else if (undo.showSnackbar(TabSortWords.sorted(sorted.tabs.toInt()), DeckMenuWords.undo, duration = SnackbarDuration.Long) == SnackbarResult.ActionPerformed) {
                 browser.undoSort(sorted)
-                onSorted(sorted.shown)
+                onSorted(incognito, sorted.shown)
             }
         }
     }
@@ -128,7 +131,7 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, miniPlayer: MiniPl
                 BarIconButton(ArdiaSymbols.ellipsis, "More", { sorting = false; menu = true }, modifier = Modifier.graphicsLayer { rotationZ = 90f })
                 ExpressiveMenu(expanded = menu, onDismissRequest = { menu = false }) {
                     if (sorting) {
-                        menuItem(text = { Text(TabSortWords.sortTabs) }, leadingIcon = { Symbol(ArdiaSymbols.chevronLeft) }, onClick = { sorting = false })
+                        menuItem(text = { Text(TabSortWords.sortTabs) }, modifier = Modifier.semantics { contentDescription = TabSortWords.back }, leadingIcon = { Symbol(ArdiaSymbols.chevronLeft) }, onClick = { sorting = false })
                         nextGroup()
                         menuItem(text = { Text(TabSortWords.bySite) }, leadingIcon = { Symbol(ArdiaSymbols.globe) }, onClick = { sort(TabSortKey.SITE) })
                         menuItem(text = { Text(TabSortWords.byTitle) }, leadingIcon = { Symbol(ArdiaSymbols.textformatSize) }, onClick = { sort(TabSortKey.TITLE) })
@@ -137,6 +140,7 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, miniPlayer: MiniPl
                     if (tabIds.size > 1) {
                         menuItem(
                             text = { Text(TabSortWords.sortTabs) },
+                            modifier = Modifier.semantics { stateDescription = TabSortWords.submenu },
                             leadingIcon = { Symbol(ArdiaSymbols.arrowUpArrowDown) },
                             trailingIcon = { Symbol(ArdiaSymbols.chevronRight, size = 18.dp) },
                             onClick = { sorting = true },

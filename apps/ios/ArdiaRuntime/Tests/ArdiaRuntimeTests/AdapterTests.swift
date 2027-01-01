@@ -405,6 +405,16 @@ struct AdapterTests {
     toast.action?.perform()
     #expect(shown() == before.0)
     #expect(stored() == before.1)
+    deck.sort(by: .site)
+    let late = try #require(model.toasts.current)
+    let zulu = try #require(deck.tabs.last?.id)
+    _ = try runtime.applyMobile(.select(id: zulu), nowMs: 10)
+    model.refreshTabs()
+    deck.enter(focusing: zulu)
+    deck.refresh()
+    late.action?.perform()
+    #expect(shown() == (layout == .stack ? ["alpha.example", "mike.example", "zulu.example"] : before.0))
+    #expect(stored() == before.1)
     await runtime.close()
   }
 

@@ -9,12 +9,16 @@ object TabSortWords {
     const val bySite = "By Site"
     const val byTitle = "By Title"
     const val alreadySorted = "Already sorted"
+    const val sortFailed = "Couldn’t sort tabs"
+    const val back = "Back, Sort Tabs"
+    const val submenu = "Submenu"
 
     fun sorted(count: Int): String = if (count == 1) "Sorted 1 tab" else "Sorted $count tabs"
 }
 
-fun Browser.sortTabs(tabIds: List<String>, by: TabSortKey): TabSort? =
-    store.tabs.sortPlan(tabIds, by)?.takeIf { store.apply(TabAction.Arrange(it.stored)) != null }
+fun Browser.sortPlan(tabIds: List<String>, by: TabSortKey): TabSort? = store.tabs.sortPlan(tabIds, by)
+
+fun Browser.sortTabs(sort: TabSort): Boolean = store.apply(TabAction.Arrange(sort.stored)) != null
 
 fun Browser.undoSort(sort: TabSort) {
     store.tabs.sortUndo(sort)?.let { store.apply(TabAction.Arrange(it)) }

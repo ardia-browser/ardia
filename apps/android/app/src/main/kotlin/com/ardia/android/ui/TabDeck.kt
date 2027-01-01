@@ -292,8 +292,8 @@ fun TabDeck(
     val stackOrders = remember { mapOf(false to StackOrder(), true to StackOrder()) }
     val allGroups by browser.store.groups.collectAsState()
     var sorts by remember { mutableStateOf(0) }
-    val onSorted: (List<String>) -> Unit = { ids ->
-        stackOrders.getValue(incognito).show(ids)
+    val onSorted: (Boolean, List<String>) -> Unit = { privately, ids ->
+        stackOrders.getValue(privately).show(ids)
         sorts += 1
     }
     val (all, selectedId) = if (exiting && lastDeck != null) {

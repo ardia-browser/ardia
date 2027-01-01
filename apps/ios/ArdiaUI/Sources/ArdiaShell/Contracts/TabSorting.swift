@@ -26,6 +26,7 @@ nonisolated public enum TabSortCopy {
   public static let bySite = String(localized: "By Site")
   public static let byTitle = String(localized: "By Title")
   public static let alreadySorted = String(localized: "Already Sorted")
+  public static let sortFailed = String(localized: "Couldn’t Sort Tabs")
   public static let symbol = "arrow.up.arrow.down"
 
   public static func sorted(_ count: Int) -> String {

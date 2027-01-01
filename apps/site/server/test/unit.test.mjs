@@ -169,8 +169,36 @@ test("scrubText removes Windows home names and preserves the rest of the path", 
     ["'C:\\Users\\Jane Doe'", "'C:\\Users\\[user]'"],
     ["`C:\\Users\\Jane Doe`", "`C:\\Users\\[user]`"],
     ["(C:\\Users\\Jane Doe)", "(C:\\Users\\[user])"],
-    ["C:\\Users\\Jane Doe (Windows 11)", "C:\\Users\\[user] (Windows 11)"],
-    ["See C:\\Users\\Jane Doe. Next sentence.", "See C:\\Users\\[user]. Next sentence."],
+    ["C:\\Users\\jane (Windows 11)", "C:\\Users\\[user] (Windows 11)"],
+    ["See C:\\Users\\jane. Next sentence.", "See C:\\Users\\[user]. Next sentence."],
+    ["Opening C:/Users/jane crashes every time", "Opening C:/Users/[user] crashes every time"],
+    ["Opening C:/Users/jane crashes every time. Please fix.", "Opening C:/Users/[user] crashes every time. Please fix."],
+    ["C:\\Users\\Jane (Doe)\\Logs", "C:\\Users\\[user]\\Logs"],
+    ["Crash in C:\\Users\\jane when opening a tab", "Crash in C:\\Users\\[user] when opening a tab"],
+    ["cannot open C:\\Users\\John Smith: access is denied", "cannot open C:\\Users\\[user]: access is denied"],
+    ["C:\\Users\\John Smith> ardia --version", "C:\\Users\\[user]> ardia --version"],
+    ["C:\\Users\\Mary Jane Watson: exception", "C:\\Users\\[user]: exception"],
+    ["C:/Users/Jane,Doe/Logs", "C:/Users/[user]/Logs"],
+    ["C:/Users/Jane;Doe/Logs", "C:/Users/[user]/Logs"],
+    ["C:\\Users\\Doe, Jane\\Logs", "C:\\Users\\[user]\\Logs"],
+    ["Opening C:\\Users\\jane always crashes with EACCES", "Opening C:\\Users\\[user] always crashes with EACCES"],
+    ["C:/Users/jane when opening /settings", "C:/Users/[user] when opening /settings"],
+    ['"C:\\Users\\Jane (Doe)"', '"C:\\Users\\[user]"'],
+    ['"file:///C:/Users/Jane (Doe)"', '"file:///C:/Users/[user]"'],
+    ['"\\\\?\\C:\\Users\\Jane (Doe)"', '"\\\\?\\C:\\Users\\[user]"'],
+    ['"C:\\Users\\Jane (Doe)\\Logs"', '"C:\\Users\\[user]\\Logs"'],
+    ["'C:\\Users\\O'Brien\\Logs'", "'C:\\Users\\[user]\\Logs'"],
+    ['{"C:\\\\Users\\\\jane": 1}', '{"C:\\\\Users\\\\[user]": 1}'],
+    ['{"C:\\\\Users\\\\Jane Doe": 1}', '{"C:\\\\Users\\\\[user]": 1}'],
+    ["C:\\Users\\John Smith?access=1", "C:\\Users\\[user]?access=1"],
+    ["C:\\Users\\John Smith|error", "C:\\Users\\[user]|error"],
+    ["C:\\Users\\John Smith*log", "C:\\Users\\[user]*log"],
+    ["C:\\Users\\jane crashed while opening settings panel: error 5", "C:\\Users\\[user] crashed while opening settings panel: error 5"],
+    ["Why does C:\\Users\\jane always crash on startup?", "Why does C:\\Users\\[user] always crash on startup?"],
+    ["(C:\\Users\\Jane (Doe))", "(C:\\Users\\[user])"],
+    ["(Opening C:\\Users\\jane crashes every time)", "(Opening C:\\Users\\[user] crashes every time)"],
+    ["C:\\Users\\[user].doe\\Logs", "C:\\Users\\[user]\\Logs"],
+    ["Look in C:\\Users\\ or foo\\bar", "Look in C:\\Users\\ or foo\\bar"],
     ["crash in C:\\Users\\jane and /home/bob/x", "crash in C:\\Users\\[user] and /home/[user]/x"],
     ["C:\\Users\\[user] when opening a tab", "C:\\Users\\[user] when opening a tab"],
     ["C:\\Users\\[user]2\\Logs", "C:\\Users\\[user]\\Logs"],
@@ -273,6 +301,42 @@ test("issueFor puts only public-safe fields in the issue", () => {
   assert.ok(windows.body.includes("Failed at \\\\?\\C:\\Users\\[user]\\Logs and C:\\\\Users\\\\[user]\\\\config.json"));
   assert.ok(!windows.title.includes("Jane Doe"));
   assert.ok(!windows.body.includes("Jane Doe"));
+  const { report: validatedReport, error: validationError } = validateReport(valid({
+    title: "Opening C:\\Users\\jane always crashes with EACCES",
+    description: [
+      "Opening C:/Users/jane crashes every time",
+      "Crash in C:\\Users\\jane when opening a tab",
+      "C:\\Users\\Jane (Doe)\\Logs",
+      "C:/Users/Jane,Doe/Logs",
+      "C:/Users/Jane;Doe/Logs",
+      "cannot open C:\\Users\\John Smith: access is denied",
+      "C:\\Users\\John Smith> ardia --version",
+      "C:\\Users\\Mary Jane Watson: exception",
+      "C:/Users/jane when opening /settings",
+      '"C:\\Users\\Jane (Doe)"',
+    ].join("\n"),
+  }));
+  assert.equal(validationError, undefined);
+  const validatedIssue = issueFor(validatedReport, "https://d");
+  assert.equal(validatedIssue.title, "Opening C:\\Users\\[user] always crashes with EACCES");
+  for (const line of [
+    "Opening C:/Users/[user] crashes every time",
+    "Crash in C:\\Users\\[user] when opening a tab",
+    "C:\\Users\\[user]\\Logs",
+    "C:/Users/[user]/Logs",
+    "cannot open C:\\Users\\[user]: access is denied",
+    "C:\\Users\\[user]> ardia --version",
+    "C:\\Users\\[user]: exception",
+    "C:/Users/[user] when opening /settings",
+    '"C:\\Users\\[user]"',
+  ]) {
+    assert.ok(validatedIssue.body.includes(line), line);
+  }
+  assert.equal((validatedIssue.body.match(/C:\/Users\/\[user\]\/Logs/g) ?? []).length, 2);
+  for (const leaked of ["Doe", "Smith", "Watson", "jane"]) {
+    assert.ok(!validatedIssue.title.includes(leaked), leaked);
+    assert.ok(!validatedIssue.body.includes(leaked), leaked);
+  }
   assert.deepEqual(issue.labels, ["feedback", "bug"]);
   assert.deepEqual(issueFor({ ...report, kind: "bug" }, "https://d").labels, ["feedback", "bug"]);
   assert.deepEqual(issueFor({ ...report, kind: "idea" }, "https://d").labels, ["feedback", "enhancement"]);

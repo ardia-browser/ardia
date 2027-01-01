@@ -120,7 +120,7 @@
       "checks": [
         "apps/site/server/lib/service.mjs#scrubForIssue(report.description)",
         "apps/site/server/lib/service.mjs#scrubForIssue(report.title)",
-        "apps/site/server/lib/scrub.mjs#WINDOWS_HOME_PATTERN",
+        "apps/site/server/lib/scrub.mjs#redactWindowsHomePaths",
         "apps/site/server/test/unit.test.mjs#scrubText removes Windows home names"
       ],
       "detected": false

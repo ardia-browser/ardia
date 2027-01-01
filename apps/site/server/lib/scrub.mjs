@@ -1,19 +1,14 @@
 const URL_PATTERN = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s<>"'`]+/gi;
 const EMAIL_PATTERN = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g;
-const BT = "`";
 const HOME_PATTERN = /(\/(?:Users|home)\/)(?!\[user\])[^/\s"'`<>]+/g;
-const WIN_INNER = String.raw`[^\s\\/:*?"<>|'${BT}(){}\[\],;.]`;
-const WIN_WORD = String.raw`\.?${WIN_INNER}+(?:[.']+${WIN_INNER}+)*`;
-const WIN_SEG = String.raw`[^\s\\/:*?"<>|'${BT},;]+`;
-const WIN_PREFIX = [
-  String.raw`(?<![A-Za-z0-9_.+-])[a-z]:(?:\\+|/(?!\/))users(?:\\+|/)`,
-  String.raw`(?<![A-Za-z0-9_.:\\])\\\\(?:[?.]\\unc\\)?(?!\.+\\)[^\\/:*?"<>|\s]+\\(?:[a-z]\$\\)?users\\(?!\\)`,
-  String.raw`(?<![A-Za-z0-9_.:\\])\\\\\\\\(?:[?.]\\\\unc\\\\)?(?!\.+\\\\)[^\\/:*?"<>|\s]+\\\\(?:[a-z]\$\\\\)?users\\\\`,
-].join("|");
-const WINDOWS_HOME_PATTERN = new RegExp(
-  String.raw`(${WIN_PREFIX})(?!\[user\](?:[\\/"'${BT}<>\s,;:!?)\]}]|$))(?!\.+(?:[\\/]|$))(?:${WIN_SEG}(?=[\\/])|${WIN_WORD}(?: +${WIN_WORD})*(?=[\\/"'${BT})\]},;]|\.(?:\s|$)|[ \t]+[\(\[{<]|[ \t]*(?:\r|\n|$))|${WIN_WORD})`,
-  "gi",
-);
+const WIN_PREFIX = /(?<![A-Za-z0-9_.+-])[a-z]:(?:\\+|\/(?!\/))users(?:\\+|\/)|(?<![A-Za-z0-9_.:\\])\\\\(?:[?.]\\unc\\)?(?!\.+\\)[^\\/:*?"<>|\s]+\\(?:[a-z]\$\\)?users\\(?!\\)|(?<![A-Za-z0-9_.:\\])\\\\\\\\(?:[?.]\\\\unc\\\\)?(?!\.+\\\\)[^\\/:*?"<>|\s]+\\\\(?:[a-z]\$\\\\)?users\\\\/gi;
+const WIN_LEAD_PREFIX = /(?:file:\/\/[^/\s"'`<>]*\/+|(?:\\\\\\\\|\\\\|\/\/)[?.](?:\\\\|\\|\/))$/i;
+const WIN_SKIP_USER = /^\[user\](?:\.(?=\s|$)|[\\/"'`<>\s,;:!?)\]}]|$)/i;
+const WIN_SKIP_DOT = /^\.+(?:[\\/]|$)/;
+const WIN_STANDALONE_BEFORE = /^[ \t]*(?:[A-Za-z0-9_.-]+[ \t]*=[ \t]*)?$/;
+const WIN_BARE_TOKEN = /^[^\s\\/:*?"<>|"'`]+(?:'[^\s\\/:*?"<>|"'`]+)*/;
+const WIN_BARE_TRIM = /[.,;:!?)\]}]+$/;
+const WIN_CLOSERS = { '"': '"', "'": "'", "`": "`", "(": ")", "[": "]", "<": ">" };
 
 const SECRET_PATTERNS = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
@@ -30,6 +25,7 @@ const SECRET_PATTERNS = [
   /\bFB-[2-9A-HJ-NP-Z]{4,5}\.[0-9]{1,12}\.[A-Za-z0-9_-]{43}/g,
 ];
 const AUTH_HEADER_PATTERN = /\b(Bearer|Basic|Token)([ \t]+)(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-]|[A-Za-z]{20})[A-Za-z0-9._~+/=-]+/gi;
+const BT = "`";
 const QUOTED = String.raw`"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|${BT}[^${BT}\r\n]*${BT}`;
 const DIGEST_PATTERN = new RegExp(String.raw`\bdigest(\s+)(?:[a-z][a-z0-9-]*\s*=\s*(?:${QUOTED}|[^,\s]+)(?:\s*,\s*)?)+`, "gi");
 const HEADER_PATTERN = new RegExp(String.raw`(?<![A-Za-z0-9-])((?:proxy-)?authorization|(?:set-)?cookie|x-[a-z0-9-]*(?:token|key|secret|auth|session|password)[a-z0-9-]*|api-key|private-token)(["'${BT}]?[ \t]*:[ \t]*)(?![ \t]*(?:Digest\s+)?\[secret\])((?:[^\r\n'"${BT}\\]|\\.|"(?:[^"\\\r\n]|\\.)*")+)`, "gi");
@@ -116,6 +112,87 @@ function redactCredentialLines(text) {
   return kept.join("\n");
 }
 
+function isApostrophe(text, index) {
+  return text[index] === "'" && /\p{L}/u.test(text[index - 1] ?? "") && /\p{L}/u.test(text[index + 1] ?? "");
+}
+
+function windowsUserEnd(text, matchStart, afterPrefix, sep) {
+  const rest = text.slice(afterPrefix);
+  if (!rest || /^\s/.test(rest) || WIN_SKIP_USER.test(rest) || WIN_SKIP_DOT.test(rest)) return 0;
+
+  const before = text.slice(0, matchStart);
+  const lead = before.match(WIN_LEAD_PREFIX)?.[0].length ?? 0;
+  const pathStart = matchStart - lead;
+  const opener = text[pathStart - 1] ?? "";
+  const closer = Object.hasOwn(WIN_CLOSERS, opener) ? WIN_CLOSERS[opener] : "";
+  const quote = opener === '"' || opener === "'" || opener === "`" ? opener : "";
+
+  let end = 0;
+  let depth = 0;
+  while (end < rest.length) {
+    const ch = rest[end];
+    if (quote && ch === quote && !isApostrophe(rest, end)) break;
+    if (!quote && closer) {
+      if (ch === opener) depth++;
+      else if (ch === closer) {
+        if (depth === 0) break;
+        depth--;
+      }
+    }
+    if (ch === "\\" || ch === "/" || ch === ":" || ch === "*" || ch === "?" || ch === '"' || ch === "<" || ch === ">" || ch === "|" || ch === "\r" || ch === "\n") break;
+    end++;
+  }
+
+  const segment = rest.slice(0, end);
+  const stop = rest[end] ?? "";
+  const nonEmptyNoTrailSpace = segment.length > 0 && !/\s/.test(segment[segment.length - 1]);
+  const words = segment.trim() ? segment.trim().split(/\s+/).length : 0;
+
+  if (nonEmptyNoTrailSpace && stop === sep) return end;
+  if (nonEmptyNoTrailSpace && (stop === "/" || stop === "\\") && words <= 3) return end;
+  if (quote && stop === quote && segment.length > 0) return end;
+  if (!quote && closer && stop === closer && segment.length > 0) return end;
+  if (nonEmptyNoTrailSpace && (stop === ":" || stop === ">" || stop === "|" || stop === "*" || stop === "?")) {
+    const next = rest[end + 1] ?? "";
+    const driveOrScheme = stop === ":" && (next === "\\" || next === "/");
+    if (!driveOrScheme && words <= 3) return end;
+  }
+  if ((stop === "" || stop === "\r" || stop === "\n") && words > 0 && words <= 3 && !/[()[\]{}]/.test(segment)) {
+    const lineStart = text.lastIndexOf("\n", pathStart - 1) + 1;
+    const lineBefore = text.slice(lineStart, pathStart);
+    if (WIN_STANDALONE_BEFORE.test(lineBefore)) {
+      let trimmedEnd = end;
+      while (trimmedEnd > 0 && (rest[trimmedEnd - 1] === " " || rest[trimmedEnd - 1] === "\t")) trimmedEnd--;
+      if (trimmedEnd > 0) return trimmedEnd;
+    }
+  }
+
+  const bare = rest.match(WIN_BARE_TOKEN)?.[0] ?? "";
+  return bare.replace(WIN_BARE_TRIM, "").length;
+}
+
+function redactWindowsHomePaths(text) {
+  let out = "";
+  let pos = 0;
+  WIN_PREFIX.lastIndex = 0;
+  let match;
+  while ((match = WIN_PREFIX.exec(text)) !== null) {
+    const prefix = match[0];
+    const afterPrefix = match.index + prefix.length;
+    const sep = prefix.endsWith("/") ? "/" : "\\";
+    const len = windowsUserEnd(text, match.index, afterPrefix, sep);
+    out += text.slice(pos, afterPrefix);
+    if (len > 0) {
+      out += "[user]";
+      pos = afterPrefix + len;
+      WIN_PREFIX.lastIndex = pos;
+    } else {
+      pos = afterPrefix;
+    }
+  }
+  return out + text.slice(pos);
+}
+
 export function scrubText(text) {
   let out = String(text ?? "");
   for (const pattern of SECRET_PATTERNS) out = out.replace(pattern, "[secret]");
@@ -129,7 +206,7 @@ export function scrubText(text) {
   out = out.replace(COOKIE_PAIR_PATTERN, "$1$2[secret]");
   out = out.replace(AUTH_HEADER_PATTERN, (match, scheme, gap) => (match.endsWith("[secret]") ? match : `${scheme}${gap}[secret]`));
   out = out.replace(EMAIL_PATTERN, "[email]");
-  out = out.replace(WINDOWS_HOME_PATTERN, "$1[user]");
+  out = redactWindowsHomePaths(out);
   out = out.replace(HOME_PATTERN, "$1[user]");
   return out;
 }

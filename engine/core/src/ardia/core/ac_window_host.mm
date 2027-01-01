@@ -10,6 +10,8 @@
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/ardia/ac_cli_owned_tabs.h"
+#include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
@@ -28,6 +30,7 @@
 #include "ardia/core/ac_browser_internal.h"
 #include "ardia/core/ac_browser_window.h"
 #include "ardia/core/ac_extension_shortcuts.h"
+#include "ardia/core/ac_host_visibility.h"
 #include "ardia/core/ac_modal_dialog_host.h"
 #include "ardia/core/ac_picture_in_picture.h"
 #include "ardia/core/ac_video_upscaling.h"
@@ -216,7 +219,10 @@ void WindowHost::RequestActivation(Browser* browser) {
   if (!NSApp.isActive) {
     return;
   }
-  if (IsActiveBrowser(browser)) {
+  content::WebContents* contents = browser->GetTabStripModel()->GetActiveWebContents();
+  const bool background_cli = contents && !TabWasInShownSlot(contents) &&
+      (ardia::IsCliOwnedTab(contents) || ardia::HasOwnVisibleCapture(contents));
+  if (IsActiveBrowser(browser) && !background_cli) {
     NSWindow* question = NSApp.modalWindow;
     [ns_window() makeKeyAndOrderFront:nil];
     if (question != ns_window()) {
@@ -224,7 +230,6 @@ void WindowHost::RequestActivation(Browser* browser) {
     }
     return;
   }
-  content::WebContents* contents = browser->GetTabStripModel()->GetActiveWebContents();
   ArdiaCoreTab* tab = contents ? TabBridge::GetOrCreate(contents)->tab() : nil;
   id<ArdiaCoreTabDelegate> delegate = tab.delegate;
   if ([delegate respondsToSelector:@selector(tab:requestsActivation:)]) {

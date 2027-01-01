@@ -4,6 +4,7 @@
 
 #include "ardia/desktop/ac_desktop_extension_windows.h"
 #include "ardia/desktop/ac_desktop_tab_observer.h"
+#include "chrome/browser/ardia/ac_cli_token_policy.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -78,7 +79,8 @@ bool PresentHostedPage(BrowserWindowInterface* browser, bool activate) {
     base::DictValue event;
     event.Set("event", "activation");
     event.Set("key", tab->key());
-    event.Set("reason", pip ? "pictureInPicture" : "page");
+    event.Set("reason", IsCliActivation(active) ? "cli"
+                                                : pip ? "pictureInPicture" : "page");
     g_host->EmitToApp("bridge", std::move(event));
   }
   return true;

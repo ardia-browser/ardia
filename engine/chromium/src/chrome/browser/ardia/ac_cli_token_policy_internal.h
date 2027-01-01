@@ -75,7 +75,7 @@ class TokenClient : public ArdiaDevToolsTokenClient {
   }
   void Close();
 
-  bool FilterCommand(std::string& message, std::string* reply) override;
+  bool DispatchCommand(std::string& message, std::string* reply) override;
   bool FilterEvent(std::string& message) override;
   bool ShouldClose() const override;
   bool MayAttachToURL(const GURL& url, bool is_webui) override;

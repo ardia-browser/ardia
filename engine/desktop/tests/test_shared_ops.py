@@ -3529,6 +3529,13 @@ int main() {
 
 
 OBSERVER_EXTRA_STUBS = {
+    'chrome/browser/ardia/ac_cli_token_policy.h': r'''
+#pragma once
+namespace ardia {
+inline content::WebContents* activating = nullptr;
+inline bool IsCliActivation(content::WebContents* contents) { return contents == activating; }
+}
+''',
     'ardia/desktop/ac_desktop_host_core.h': r'''
 #pragma once
 namespace ardia::desktop {
@@ -4212,6 +4219,7 @@ OBSERVER_TEST_MAIN = r'''
 
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_extension_windows.h"
+#include "chrome/browser/ardia/ac_cli_token_policy.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -4340,6 +4348,10 @@ void TestHostHooks() {
     }
   }
   PictureInPictureWindowManager::GetInstance()->active_ = nullptr;
+  ardia::activating = page;
+  assert(present(&browser, true) && *host.events.at(0).FindString("reason") == "cli");
+  host.events.clear();
+  ardia::activating = nullptr;
   assert(hover(page, link) && hover(page, GURL()));
   assert(sent.size() == 2 && *sent[0].FindString("name") == "status");
   assert(*sent[0].FindDict("data")->FindString("text") == link.spec());

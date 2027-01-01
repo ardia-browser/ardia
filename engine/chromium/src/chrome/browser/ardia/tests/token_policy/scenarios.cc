@@ -33,11 +33,20 @@ std::map<std::string, content::DevToolsAgentHost*>& Hosts() {
 }
 
 int g_signals_cancelled = 0;
+int g_dispatched = 0;
+bool g_explicit = false;
 int g_leases_released = 0;
 
 }
 
 namespace content {
+void DevToolsAgentHost::DispatchProtocolMessage(DevToolsAgentHostClient*,
+                                               base::span<const uint8_t>) {
+  CHECK(ardia::IsCliActivation(Hosts().at("page")->contents) == g_explicit);
+  CHECK(!ardia::IsCliActivation(Hosts().at("hidden")->contents));
+  ++g_dispatched;
+}
+
 DevToolsAgentHost* ArdiaDevToolsAgentHostForId(const std::string& id) {
   auto found = Hosts().find(id);
   return found == Hosts().end() ? nullptr : found->second;
@@ -114,7 +123,7 @@ class Connection {
     if (!session.empty()) message += ",\"sessionId\":\"" + session + "\"";
     message += "}";
     refusal_.clear();
-    return policy_->FilterCommand(message, &refusal_);
+    return policy_->DispatchCommand(message, &refusal_);
   }
 
   bool Event(const std::string& method,
@@ -254,6 +263,22 @@ void TestDetachForgetsTheTargetsItWithheld() {
   CHECK(connection.Event("Target.targetDestroyed", destroyed, "s2"));
 }
 
+void TestExplicitActivationOnlyDuringDispatch() {
+  Connection connection;
+  connection.Attach("s1", "");
+  const int before = g_dispatched;
+  g_explicit = true;
+  CHECK(connection.Send(1, "", "Target.activateTarget", R"({"targetId":"page"})"));
+  CHECK(!ardia::IsCliActivation(Hosts().at("page")->contents));
+  CHECK(connection.Send(2, "s1", "Page.bringToFront"));
+  CHECK(!ardia::IsCliActivation(Hosts().at("page")->contents));
+  g_explicit = false;
+  CHECK(connection.Send(3, "s1", "Input.dispatchMouseEvent"));
+  CHECK(connection.Send(4, "s1", "Runtime.evaluate", R"({"expression":"window.focus()"})"));
+  CHECK(!connection.Send(5, "invalid", "Page.bringToFront"));
+  CHECK(g_dispatched == before + 4);
+}
+
 void TestDetachEndsWhenASessionNamesItselfAsItsParent() {
   Connection connection;
   connection.Attach("s1", "s1");
@@ -265,6 +290,7 @@ void TestDetachEndsWhenASessionNamesItselfAsItsParent() {
 }
 
 int main() {
+  TestExplicitActivationOnlyDuringDispatch();
   TestDetachEndsExactlyTheSessionAndEverySessionUnderIt();
   TestInspectorDetachedKeepsLiveSessions();
   TestDetachStopsWhatTheSessionsWereRunning();

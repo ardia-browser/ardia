@@ -10,6 +10,7 @@
 #include "content/public/browser/render_frame_host.h"
 #include "third_party/blink/public/mojom/choosers/file_chooser.mojom.h"
 #include "url/origin.h"
+#include "chrome/browser/ardia/ac_cli_token_policy.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
@@ -244,7 +245,10 @@ void ACWebContentsDelegate::ActivateContents(content::WebContents* contents) {
   }
   const bool pip =
       PictureInPictureWindowManager::GetInstance()->GetWebContents() == contents;
-  [delegate tab:tab requestsActivation:pip ? @"pictureInPicture" : @"page"];
+  NSString* reason = ardia::IsCliActivation(contents)
+                         ? @"cli"
+                         : pip ? @"pictureInPicture" : @"page";
+  [delegate tab:tab requestsActivation:reason];
 }
 
 void ACWebContentsDelegate::RendererUnresponsive(

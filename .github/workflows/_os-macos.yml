@@ -254,10 +254,6 @@ jobs:
 
   scripts:
     if: inputs.mode == 'ci' && inputs.mac_scripts
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2]
     runs-on: blacksmith-6vcpu-macos-26
     timeout-minutes: 15
     steps:
@@ -278,8 +274,8 @@ jobs:
         env:
           BASE_SHA: ${{ inputs.base_sha }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
-          SHARD: ${{ matrix.shard }}
-          SHARDS: ${{ strategy.job-total }}
+          SHARD: "1"
+          SHARDS: "1"
         run: node scripts/ci/select-root-tests.mjs --run-mac
 
   sign:

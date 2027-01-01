@@ -48,12 +48,12 @@ test("the macOS build job keeps the native tests, the goldens and the AppKit han
   assert.equal(appkit.if, "inputs.mode == 'ci' && inputs.mac_keyboard");
 });
 
-test("the macOS script tests start with the build, on their own shards, and nothing waits for them", () => {
+test("the macOS script tests start with the build on a single runner, and nothing waits for them", () => {
   assert.equal(scripts.if, "inputs.mode == 'ci' && inputs.mac_scripts");
   assert.equal(scripts.needs, undefined);
   assert.equal(scripts["runs-on"], "blacksmith-6vcpu-macos-26");
   assert.equal(scripts["continue-on-error"], undefined);
-  assert.deepEqual(scripts.strategy, { "fail-fast": false, matrix: { shard: [1, 2] } });
+  assert.equal(scripts.strategy, undefined);
   for (const [id, job] of Object.entries(jobs)) assert.ok(![job.needs].flat().includes("scripts"), id + " waits for the script tests");
   for (const step of scripts.steps) {
     assert.equal(step.if, undefined);
@@ -69,8 +69,8 @@ test("the macOS script tests start with the build, on their own shards, and noth
   assert.deepEqual(scripts.steps.find(({ run }) => run === RUN_MAC).env, {
     BASE_SHA: "${{ inputs.base_sha }}",
     FULL_CI: "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}",
-    SHARD: "${{ matrix.shard }}",
-    SHARDS: "${{ strategy.job-total }}",
+    SHARD: "1",
+    SHARDS: "1",
   });
   assert.deepEqual(Object.keys(jobs).filter((id) => commands(jobs[id]).includes(RUN_MAC)), ["scripts"]);
 });

@@ -49,6 +49,7 @@ function showName(id) {
 const MAX_NAME_BYTES = 64 * 1024;
 const SWIFT_PASS = /^✔ (?:Test|Suite) .+ passed after [\d.]+ seconds\.$/;
 const NODE_ROW = /^((?: {2})*)(?:\u001b\[[\d;]*m)*([▶✔✖﹣⚠]) (.*)$/s;
+const FAILURES = "✖ failing tests:";
 const NODE_END = /^(.*?) (?:\u001b\[[\d;]*m)*\([\d.]+ms\)(?:\u001b\[[\d;]*m)*( # .*)?\r?$/s;
 
 export function reader(command = []) {
@@ -56,6 +57,8 @@ export function reader(command = []) {
   const [names, suites, tail] = [[], [], []];
   let [node, invalid, pending] = [false, false, null];
   let [rows, opened, testCount, suiteCount] = [0, 0, null, null];
+  let [nodeNames, failures, ambiguous] = [0, false, false];
+  const reports = [];
   const words = command.flatMap((word) => word.split(/[\s'"]+/));
   let framework = words.includes("--test") && words.some((word) => /(^|[\\/])node(\.exe)?$/i.test(word));
   let [none, panicked, panic, error, last] = [false, false, "", "", ""];
@@ -66,11 +69,23 @@ export function reader(command = []) {
     if (omitted) none = true;
     else names.push(JSON.stringify([path, occurrence, note]));
   };
+  const endReport = () => {
+    invalid ||= testCount === null || suiteCount === null || rows !== testCount + suiteCount;
+    ambiguous ||= suiteCount > opened;
+    reports.push({ testCount, suiteCount });
+    [rows, opened, testCount, suiteCount, failures] = [0, 0, null, null, false];
+  };
+  const startsReport = (raw) => {
+    const [, indent, mark] = raw.match(NODE_ROW) ?? [];
+    const repeated = failures && (last === FAILURES || last.startsWith("test at "));
+    return indent === "" && !repeated && (mark === "▶" || NODE_END.test(raw));
+  };
   const spec = (raw, text) => {
     if (invalid) return;
     const total = text.match(/^ℹ tests (\d+)$/);
     if (total) {
-      invalid = testCount !== null || pending !== null || suites.length > 0 || (!node && seen.size > 0);
+      if (testCount !== null) endReport();
+      invalid ||= pending !== null || suites.length > 0;
       testCount = Number(total[1]);
       node = true;
       return;
@@ -78,7 +93,10 @@ export function reader(command = []) {
     if (testCount !== null) {
       const count = text.match(/^ℹ suites (\d+)$/);
       if (count) suiteCount = Number(count[1]);
-      return;
+      failures ||= text === FAILURES;
+      if (!startsReport(raw)) return;
+      endReport();
+      if (invalid) return;
     }
     if (!node && (seen.size || SWIFT_PASS.test(text))) return;
     const row = raw.match(NODE_ROW);
@@ -122,6 +140,7 @@ export function reader(command = []) {
     const parts = [...suites, header];
     const path = crlf ? parts.map((part) => part.replace(/\r(?=\n|$)/g, "")) : parts;
     record(path, mark === "﹣", stripVTControlCharacters(note ?? "").trimEnd());
+    if (mark !== "﹣") nodeNames++;
     rows++;
     pending = null;
   };
@@ -148,11 +167,13 @@ export function reader(command = []) {
   };
   const result = (failed) => {
     names.sort();
+    if (node) endReport();
+    const ran = names.length > nodeNames || reports.some((report) => report.testCount);
     const unmatched = !failed && command.some((word) => word.startsWith("--test-name-pattern")) && names.every(isFile);
-    const empty = testCount === 0 || (names.length ? unmatched : none);
-    const incomplete = node && (invalid || !testCount || suiteCount === null || rows !== testCount + suiteCount);
+    const empty = (!ran && reports.some((report) => report.testCount === 0)) || (names.length ? unmatched : none);
+    const incomplete = node && (invalid || !ran);
     const inventory = names.length ? names : framework ? null : [WHOLE_COMMAND];
-    return { why: panic || error || last, tail, none: empty, tests: incomplete ? null : inventory, suiteCount, ambiguous: suiteCount > opened };
+    return { why: panic || error || last, tail, none: empty, tests: incomplete ? null : inventory, suiteCount: reports.map((report) => report.suiteCount).join(), ambiguous };
   };
   return { line, result };
 }

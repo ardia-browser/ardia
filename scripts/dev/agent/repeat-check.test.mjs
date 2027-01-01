@@ -368,6 +368,42 @@ test("wrapped Node runs require complete names, matching suites and totals", () 
   assert.deepEqual(tests("running 1 test\n✔ race (1ms)\nℹ tests 1\nℹ suites 0\nℹ start of coverage report\nℹ end of coverage report"), identities(["race"]));
 });
 
+test("each Node report of one wrapper is checked by itself, and their tests are compared together", () => {
+  const report = (name, mark = "✔") => `${mark} ${name} (1ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\n`;
+  const broken = `${report("race", "✖")}\n✖ failing tests:\n\ntest at a.test.mjs:1:1\n✖ race (1ms)\n  Error: lost\n  ✔ fake (1ms)\n\ntest at a.test.mjs:2:1\n✖ again (1ms)\n  Error: lost\n`;
+  const inSuite = "▶ a\n  ✔ race (1ms)\n✔ a (2ms)\nℹ tests 1\nℹ suites 1\n";
+  const tests = (output) => read(output, { command: ["npm", "test"] }).tests;
+  assert.deepEqual(tests(report("control") + report("race")), identities(["control", "race"]));
+  assert.deepEqual(tests(report("race") + report("race")), [id(["race"]), id(["race"], 2)]);
+  assert.deepEqual(tests(report("control") + inSuite), [id(["a", "race"]), id(["a"]), id(["control"])].sort());
+  assert.deepEqual(tests(report("control") + broken), identities(["control", "race"]));
+  assert.deepEqual(tests(broken + report("control")), identities(["control", "race"]), "a repeated failure is no new report");
+  assert.deepEqual(tests(`${report("control")}✔ built\n`), identities(["control"]));
+  for (const output of [
+    `${report("control")}✔ race (1ms)\n`,
+    `${report("control")}ℹ tests 1\nℹ suites 0\n`,
+    `${report("control")}✔ race (1ms)\nℹ tests 2\nℹ suites 0\n`,
+    `✔ control (1ms)\nℹ tests 2\nℹ suites 0\n✔ race (1ms)\n✔ calm (1ms)\nℹ tests 1\nℹ suites 0\n`,
+    `✔ control (1ms)\nℹ tests 1\n${report("race")}`,
+    `${report("control")}▶ a\n  ✔ race (1ms)\nℹ tests 1\nℹ suites 0\n`,
+  ]) assert.equal(tests(output), null, output);
+  const run = (output) => ({ ended: true, program: "bash", ...read(output) });
+  const parent = "▶ b\n  ✔ c (1ms)\n✔ b (2ms)\nℹ tests 2\nℹ suites 0\n";
+  const empty = "✔ b (1ms)\n✔ c (1ms)\nℹ tests 1\nℹ suites 1\n";
+  assert.match(notTheSame([run(parent + empty)], [run(parent + empty)]), /empty suites/, "one report can't hide another's empty suite");
+});
+
+test("an empty Node report hides no test of another framework, and alone it ran nothing", () => {
+  const none = "ℹ tests 0\nℹ suites 0\n";
+  const python = "test_race (m.C.test_race) ... FAIL\nRan 1 test in 0.1s\n";
+  const name = "test_race (m.C.test_race)";
+  for (const [output, expected] of [[none + python, [id([name], 1, " (outside Node)")]], [python + none, identities([name])], [`${none}✔ race (1ms)\nℹ tests 1\nℹ suites 0\n`, identities(["race"])]]) {
+    const { none: empty, tests } = read(output);
+    assert.deepEqual([empty, tests], [false, expected], output);
+  }
+  for (const output of [none, none + none, `${none}test_race (m.C.test_race) ... skipped 'no'\nRan 1 test in 0.1s\n`, `${none}Ran 0 tests in 0.0s\n`]) assert.equal(read(output).none, true, output);
+});
+
 test("tests another framework names after Node's stay in the comparison", () => {
   const run = (output) => ({ ended: true, program: "bash", ...read(`✔ control (1ms)\nℹ tests 1\nℹ suites 0\n${output}`, { command: ["npm", "test"] }) });
   for (const [name, ran, skipped] of [
@@ -488,6 +524,25 @@ test("skipping a Python test cannot prove a fix behind a passing Node test", () 
   const fixed = check(checkout("old", "new", files), [6, 1, 0], ["node", "both.mjs"]);
   assert.equal(fixed.status, 0, fixed.said);
   assert.match(fixed.said, /repeat after: PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+});
+
+test("a wrapper's second command is proven after a passing or an empty Node run", () => {
+  const python = process.platform === "win32" ? "python" : "python3";
+  const node = [process.execPath, "--test", "--test-reporter=spec"];
+  const wrapper = (...commands) => `import { spawnSync } from "node:child_process";\nfor (const [program, ...words] of ${JSON.stringify(commands)}) process.exitCode ||= spawnSync(program, words, { stdio: "inherit" }).status;\n`;
+  const files = {
+    ...sides(BROKEN, FIXED),
+    "control.test.mjs": 'import test from "node:test"; test("control", () => {});',
+    "none.mjs": "",
+    "case_test.py": 'import unittest\nclass T(unittest.TestCase):\n    def test_race(self):\n        self.assertNotIn("old", open("state.mjs").read())\n',
+    "twice.mjs": wrapper([...node, "control.test.mjs"], [...node, "case.test.mjs"]),
+    "empty.mjs": wrapper([...node, "--test-isolation=none", "none.mjs"], [python, "-m", "unittest", "-v", "case_test"]),
+  };
+  for (const file of ["twice.mjs", "empty.mjs"]) {
+    const { status, said } = check(checkout("old", "new", files), [6, 1, 0], ["node", file]);
+    assert.equal(status, 0, said);
+    assert.match(said, /repeat after: PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+  }
 });
 
 test("output of many megabytes is read to its end", () => {

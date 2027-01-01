@@ -252,7 +252,10 @@ test("one path classifier controls all CI lanes", () => {
     assert.ok(ci.jobs[lane].if.includes("needs.gate.outputs." + lane + " == 'true'"));
     assert.ok(ci.jobs.gate.outputs[lane].includes("steps.plan.outputs." + lane));
   }
-  assert.deepEqual(ci.jobs.web.strategy.matrix.app, ["site", "docs", "dashboard", "bot", "vault"]);
+  assert.equal(ci.jobs.web["runs-on"], "blacksmith-8vcpu-ubuntu-2404");
+  assert.equal(ci.jobs.web.strategy, undefined);
+  const webStep = ci.jobs.web.steps.find((step) => step.name === "Build and verify web apps");
+  assert.match(webStep.run, /\bapps=\(site docs dashboard bot vault\)/);
 });
 
 for (const os of platforms) {

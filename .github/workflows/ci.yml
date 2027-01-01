@@ -349,17 +349,8 @@ jobs:
 
   web:
     needs: gate
-    strategy:
-      fail-fast: false
-      matrix:
-        app:
-          - site
-          - docs
-          - dashboard
-          - bot
-          - vault
     if: needs.gate.outputs.run == 'true' && needs.gate.outputs.web == 'true'
-    runs-on: blacksmith-4vcpu-ubuntu-2404
+    runs-on: blacksmith-8vcpu-ubuntu-2404
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -370,31 +361,49 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - env:
-          APP: ${{ matrix.app }}
+      - name: Build and verify web apps
         run: |-
-          if [[ -f "apps/$APP/bloody.json" ]]; then
-            "infra/$APP/deploy.sh" build
-          else
-            cd "apps/$APP"
-            if [[ -f package-lock.json ]]; then
-              npm ci
-              npm run --if-present check
-              npm run --if-present typecheck
-              npm run --if-present test
-              npm run --if-present build
-            else
-              install_args=(--frozen-lockfile)
-              if [[ ! -f pnpm-workspace.yaml ]]; then
-                install_args+=(--ignore-workspace)
+          logs="$RUNNER_TEMP/web"
+          mkdir -p "$logs"
+          apps=(site docs dashboard bot vault)
+          pids=()
+          for app in "${apps[@]}"; do
+            (
+              set -euo pipefail
+              if [[ -f "apps/$app/bloody.json" ]]; then
+                "infra/$app/deploy.sh" build
+              else
+                cd "apps/$app"
+                if [[ -f package-lock.json ]]; then
+                  npm ci
+                  npm run --if-present check
+                  npm run --if-present typecheck
+                  npm run --if-present test
+                  npm run --if-present build
+                else
+                  install_args=(--frozen-lockfile)
+                  if [[ ! -f pnpm-workspace.yaml ]]; then
+                    install_args+=(--ignore-workspace)
+                  fi
+                  pnpm install "${install_args[@]}"
+                  pnpm --if-present check
+                  pnpm --if-present typecheck
+                  pnpm --if-present test
+                  pnpm --if-present build
+                fi
               fi
-              pnpm install "${install_args[@]}"
-              pnpm --if-present check
-              pnpm --if-present typecheck
-              pnpm --if-present test
-              pnpm --if-present build
-            fi
-          fi
+            ) >"$logs/$app.log" 2>&1 &
+            pids+=("$!")
+          done
+          rc=0
+          for i in "${!apps[@]}"; do
+            app="${apps[$i]}"
+            wait "${pids[$i]}" || rc=1
+            echo "::group::$app"
+            cat "$logs/$app.log"
+            echo "::endgroup::"
+          done
+          exit "$rc"
 
   cli:
     needs: gate
@@ -407,12 +416,8 @@ jobs:
             suite: unit
           - runner: macos-26
             suite: live
-          - runner: macos-26
-            suite: parity
           - runner: ubuntu-24.04
-            suite: unit
-          - runner: ubuntu-24.04
-            suite: live
+            suite: all
           - runner: ubuntu-24.04-arm
             suite: all
     runs-on: ${{ matrix.runner == 'macos-26' && 'blacksmith-6vcpu-macos-26' || matrix.runner == 'ubuntu-24.04-arm' && 'blacksmith-8vcpu-ubuntu-2404-arm' || 'blacksmith-8vcpu-ubuntu-2404' }}

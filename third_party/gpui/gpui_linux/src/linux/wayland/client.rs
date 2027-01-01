@@ -86,14 +86,14 @@ use xkbcommon::xkb::{self, KEYMAP_COMPILE_NO_FLAGS, Keycode};
 
 use super::{
     display::{WaylandDisplay, refresh_interval_from_millihertz},
-    window::{ImeInput, WaylandWindowStatePtr},
+    window::WaylandWindowStatePtr,
 };
 
 use crate::fast::click_count::ClickCount;
 use crate::fast::held_pointer::{Enter, Entered, HeldPointer};
 use crate::linux::external_drop::{DroppedPayload, TEXT_MIME_TYPES, URI_LIST};
 use crate::linux::{
-    LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES, capslock_from_xkb,
+    ImeInput, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES, capslock_from_xkb,
     compose::Compose,
     cursor_style_to_icon_names, keystroke_from_xkb, keystroke_underlying_dead_key,
     modifiers_from_xkb, new_xkb_context, open_uri_internal, read_fd_up_to, reveal_path_internal,
@@ -343,6 +343,7 @@ pub struct InProgressOutput {
     scale: Option<i32>,
     position: Option<Point<DevicePixels>>,
     size: Option<Size<DevicePixels>>,
+    transform: Option<wl_output::Transform>,
     subpixel: Option<wl_output::Subpixel>,
     refresh_interval: Option<Duration>,
 }
@@ -350,6 +351,13 @@ pub struct InProgressOutput {
 impl InProgressOutput {
     fn complete(&self) -> Option<Output> {
         if let Some((position, size)) = self.position.zip(self.size) {
+            use wl_output::Transform;
+            let size = match self.transform {
+                Some(
+                    Transform::_90 | Transform::_270 | Transform::Flipped90 | Transform::Flipped270,
+                ) => gpui::size(size.height, size.width),
+                _ => size,
+            };
             let scale = self.scale.unwrap_or(1);
             Some(Output {
                 name: self.name.clone(),
@@ -927,6 +935,16 @@ impl KeyRepeat {
     }
 }
 
+fn forget_closed_focus<W>(
+    focused: &mut Option<W>,
+    repeat: &mut KeyRepeat,
+    is_closed: impl FnOnce(&W) -> bool,
+) {
+    if focused.take_if(|window| is_closed(window)).is_some() {
+        repeat.end();
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct EffectiveKeyboard {
     mods: xkb::ModMask,
@@ -1215,13 +1233,23 @@ impl WaylandClientState {
     }
 
     fn consume_startup_activation_token(&mut self, surface: &wl_surface::WlSurface, focus: bool) {
-        if let Some(token) = self.startup_activation_token.take() {
-            activate_surface(
-                self.globals.activation.as_ref().filter(|_| focus),
-                token,
-                surface,
-            );
-        }
+        activate_launch_surface(
+            &mut self.startup_activation_token,
+            focus,
+            self.globals.activation.as_ref(),
+            surface,
+        );
+    }
+}
+
+fn activate_launch_surface(
+    launch_token: &mut Option<String>,
+    focus: bool,
+    activation: Option<&xdg_activation_v1::XdgActivationV1>,
+    surface: &wl_surface::WlSurface,
+) {
+    if let Some(token) = launch_token.take_if(|_| focus) {
+        activate_surface(activation, token, surface);
     }
 }
 
@@ -2072,10 +2100,13 @@ impl WaylandClientStatePtr {
         {
             state.mouse_focused_window = Some(window);
         }
-        if let Some(window) = state.keyboard_focused_window.take()
-            && !window.ptr_eq(&closed_window)
         {
-            state.keyboard_focused_window = Some(window);
+            let state = &mut *state;
+            forget_closed_focus(
+                &mut state.keyboard_focused_window,
+                &mut state.repeat,
+                |window| window.ptr_eq(&closed_window),
+            );
         }
         if let Some(window) = state.cursor_hidden_window.take()
             && !window.ptr_eq(&closed_window)
@@ -2284,14 +2315,27 @@ fn seat_selection_devices(
 }
 
 fn write_clipboard_through_host(
-    host: Option<Rc<dyn crate::linux::HostLoop>>,
+    host: &dyn crate::linux::HostLoop,
     item: &gpui::ClipboardItem,
-) -> Option<bool> {
-    let host = host?;
-    Some(
-        item.text()
-            .is_some_and(|text| host.write_clipboard_text(text)),
-    )
+    done: Box<dyn FnOnce(bool)>,
+) -> bool {
+    for entry in item.entries() {
+        if let gpui::ClipboardEntry::Image(image) = entry
+            && image.format == gpui::ImageFormat::Png
+        {
+            return host.write_clipboard_image(
+                image.format.mime_type(),
+                &image.bytes,
+                item.text(),
+                done,
+            );
+        }
+    }
+    let Some(text) = item.text() else {
+        done(false);
+        return false;
+    };
+    host.write_clipboard_text(text, done)
 }
 
 impl WaylandConnection {
@@ -2680,6 +2724,14 @@ impl WaylandConnection {
         flush_host(&host, &connection, &flush_retry);
     }
 
+    pub(crate) fn trim_memory(&self) {
+        if let Ok(state) = self.0.try_borrow() {
+            for window in state.windows.values() {
+                window.trim_memory();
+            }
+        }
+    }
+
     pub(crate) fn has_windows(&self) -> bool {
         !self.0.borrow().windows.is_empty()
     }
@@ -2929,10 +2981,24 @@ impl WaylandConnection {
     }
 
     pub(crate) fn write_to_clipboard(&self, item: gpui::ClipboardItem) -> bool {
+        self.write_to_clipboard_with_result(item, Box::new(|_| {}))
+    }
+
+    pub(crate) fn write_to_clipboard_with_result(
+        &self,
+        item: gpui::ClipboardItem,
+        done: Box<dyn FnOnce(bool)>,
+    ) -> bool {
         let host = self.0.borrow().host.as_ref().map(|host| host.host.clone());
-        if let Some(written) = write_clipboard_through_host(host, &item) {
-            return written;
+        if let Some(host) = host {
+            return write_clipboard_through_host(host.as_ref(), &item, done);
         }
+        let written = self.write_to_data_device(item);
+        done(written);
+        written
+    }
+
+    fn write_to_data_device(&self, item: gpui::ClipboardItem) -> bool {
         let mut state = self.0.borrow_mut();
         let (Some(data_device_manager), Some(data_device)) = (
             state.globals.data_device_manager.clone(),
@@ -2994,31 +3060,22 @@ impl WaylandConnection {
         "Wayland"
     }
 
-    pub(crate) fn window_identifier(
-        &self,
-    ) -> impl Future<Output = Option<WindowIdentifier>> + Send + 'static {
-        async fn inner(surface: Option<wl_surface::WlSurface>) -> Option<WindowIdentifier> {
-            if let Some(surface) = surface {
-                ashpd::WindowIdentifier::from_wayland(&surface).await
-            } else {
-                None
-            }
-        }
-
-        let client_state = self.0.borrow();
-        let active_window = client_state.keyboard_focused_window.as_ref();
-        inner(active_window.map(|aw| aw.surface()))
-    }
-
     pub(crate) fn open_picker(
         &self,
-    ) -> Result<
-        Option<crate::linux::open_pickers::OpenPicker>,
-        crate::linux::open_pickers::PickerIsOpen,
-    > {
+        parent: Option<AnyWindowHandle>,
+    ) -> Result<crate::linux::open_pickers::Picker, crate::linux::open_pickers::PickerIsOpen> {
         let state = self.0.borrow();
-        let window = state.keyboard_focused_window.as_ref();
-        window.map(|window| window.pickers.open()).transpose()
+        let window = match parent {
+            Some(parent) => state
+                .windows
+                .values()
+                .find(|window| window.handle() == parent),
+            None => state.keyboard_focused_window.as_ref(),
+        };
+        let picker = window.map(|window| window.pickers.open()).transpose()?;
+        let surface = window.map(|window| window.surface());
+        let identifier = async move { WindowIdentifier::from_wayland(&surface?).await };
+        Ok((Box::pin(identifier), picker))
     }
 }
 
@@ -3331,7 +3388,14 @@ impl Dispatch<wl_output::WlOutput, ()> for WaylandClientStatePtr {
             wl_output::Event::Scale { factor } => {
                 in_progress_output.scale = Some(factor);
             }
-            wl_output::Event::Geometry { x, y, subpixel, .. } => {
+            wl_output::Event::Geometry {
+                x,
+                y,
+                subpixel,
+                transform,
+                ..
+            } => {
+                in_progress_output.transform = transform.into_result().ok();
                 in_progress_output.position = Some(point(DevicePixels(x), DevicePixels(y)));
                 if let WEnum::Value(subpixel) = subpixel {
                     in_progress_output.subpixel = Some(subpixel);
@@ -3760,7 +3824,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                                     let pre_edit =
                                         state.pre_edit_text.clone().unwrap_or(String::default());
                                     drop(state);
-                                    focused_window.handle_ime(ImeInput::SetMarkedText(pre_edit));
+                                    focused_window.handle_ime(ImeInput::Preedit(pre_edit));
                                     state = client.borrow_mut();
                                 }
 
@@ -3780,8 +3844,7 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                                         focused_window.handle_ime(ImeInput::InsertText(pre_edit));
                                     }
                                     if let Some(current_key) = new_pre_edit {
-                                        focused_window
-                                            .handle_ime(ImeInput::SetMarkedText(current_key));
+                                        focused_window.handle_ime(ImeInput::Preedit(current_key));
                                     }
                                     compose.feed(keysym);
                                     state = client.borrow_mut();
@@ -3904,7 +3967,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
                 }
             }
             zwp_text_input_v3::Event::PreeditString { text, .. } => {
-                state.composing = true;
+                state.composing = text.as_deref().is_some_and(|text| !text.is_empty());
                 state.ime_pre_edit = text;
             }
             zwp_text_input_v3::Event::Done { serial } => {
@@ -3921,7 +3984,7 @@ impl Dispatch<zwp_text_input_v3::ZwpTextInputV3, ()> for WaylandClientStatePtr {
 
                 if let Some(text) = state.ime_pre_edit.take() {
                     drop(state);
-                    window.handle_ime(ImeInput::SetMarkedText(text));
+                    window.handle_ime(ImeInput::Preedit(text));
                     if let Some(area) = window.get_ime_area() {
                         let mut state = client.borrow_mut();
                         set_ime_cursor_rectangle_after_done(
@@ -4176,18 +4239,22 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     state.fast_move_press = None;
                 }
                 if state.mouse_focused_window.is_none() {
-                    if button_state == wl_pointer::ButtonState::Pressed
-                        && let Some(page) = state.page_pointer.clone()
+                    if let Some(page) = &mut state.page_pointer
+                        && page
+                            .starts_grab(button, button_state == wl_pointer::ButtonState::Pressed)
                     {
+                        let page = page.clone();
+                        let target = page.target();
                         let caught = page.window_position().and_then(|position| {
                             let window = get_window(&mut state, &page.views.parent_surface())?;
-                            window
-                                .catches_page_click(position)
+                            (target.is_none() || window.catches_page_click(position))
                                 .then_some((window, position))
                         });
                         let modifiers = state.modifiers;
                         drop(state);
-                        page.views.notify_focused(page.id);
+                        if let Some((id, _, _)) = target {
+                            page.views.notify_focused(id);
+                        }
                         if let Some((window, position)) = caught {
                             window.handle_input(PlatformInput::MouseDown(MouseDownEvent {
                                 button,
@@ -5017,6 +5084,33 @@ mod tests {
     delegate_noop!(SeatProbe: ignore wl_compositor::WlCompositor);
     delegate_noop!(SeatProbe: ignore wl_surface::WlSurface);
     delegate_noop!(SeatProbe: ignore xdg_activation_v1::XdgActivationV1);
+    delegate_noop!(SeatProbe: ignore wp_viewporter::WpViewporter);
+    delegate_noop!(SeatProbe: ignore wp_viewport::WpViewport);
+    delegate_noop!(SeatProbe: ignore wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1);
+    delegate_noop!(SeatProbe: ignore wp_fractional_scale_v1::WpFractionalScaleV1);
+
+    #[test]
+    fn closing_a_window_destroys_its_fractional_scale_before_its_surface() {
+        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let queue = connection.new_event_queue::<SeatProbe>();
+        let qh = queue.handle();
+        let registry = connection.display().get_registry(&qh, ());
+        let compositor: wl_compositor::WlCompositor = registry.bind(1, 1, &qh, ());
+        let viewporter: wp_viewporter::WpViewporter = registry.bind(2, 1, &qh, ());
+        let scales: wp_fractional_scale_manager_v1::WpFractionalScaleManagerV1 =
+            registry.bind(3, 1, &qh, ());
+        let surface = compositor.create_surface(&qh, ());
+        let viewport = viewporter.get_viewport(&surface, &qh, ());
+        let scale = scales.get_fractional_scale(&surface, &qh, ());
+        let destroyed = [viewport.id(), scale.id(), surface.id()].map(|id| (id.protocol_id(), 0));
+        connection.flush().unwrap();
+        requests_sent(&mut server);
+        super::super::window::destroy_surface(&surface, Some(&viewport), Some(&scale));
+        connection.flush().unwrap();
+        assert!(!scale.is_alive());
+        assert_eq!(requests_sent(&mut server), destroyed);
+    }
 
     #[test]
     fn a_forwarded_token_activates_the_target_surface_without_minting_another() {
@@ -5033,13 +5127,48 @@ mod tests {
         activate_surface(None, "ignored".into(), &surface);
         activate_surface(Some(&activation), "outside".into(), &surface);
         connection.flush().unwrap();
+        assert_eq!(
+            request_bytes(&mut server),
+            activate_request(&activation, b"outside\0", &surface)
+        );
+    }
+
+    #[test]
+    fn the_launch_token_waits_for_the_first_window_that_asks_for_focus() {
+        let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let queue = connection.new_event_queue::<SeatProbe>();
+        let qh = queue.handle();
+        let registry = connection.display().get_registry(&qh, ());
+        let compositor: wl_compositor::WlCompositor = registry.bind(1, 1, &qh, ());
+        let activation: xdg_activation_v1::XdgActivationV1 = registry.bind(2, 1, &qh, ());
+        let behind = compositor.create_surface(&qh, ());
+        let front = compositor.create_surface(&qh, ());
+        connection.flush().unwrap();
+        requests_sent(&mut server);
+        let mut launch = Some(String::from("started"));
+        activate_launch_surface(&mut launch, false, Some(&activation), &behind);
+        activate_launch_surface(&mut launch, true, Some(&activation), &front);
+        activate_launch_surface(&mut launch, true, Some(&activation), &behind);
+        connection.flush().unwrap();
+        assert_eq!(
+            request_bytes(&mut server),
+            activate_request(&activation, b"started\0", &front)
+        );
+    }
+
+    fn activate_request(
+        activation: &xdg_activation_v1::XdgActivationV1,
+        token: &[u8; 8],
+        surface: &wl_surface::WlSurface,
+    ) -> Vec<u8> {
         let mut expected = Vec::new();
         for word in [activation.id().protocol_id(), (24 << 16) | 2, 8] {
             expected.extend_from_slice(&word.to_ne_bytes());
         }
-        expected.extend_from_slice(b"outside\0");
+        expected.extend_from_slice(token);
         expected.extend_from_slice(&surface.id().protocol_id().to_ne_bytes());
-        assert_eq!(request_bytes(&mut server), expected);
+        expected
     }
 
     fn request_bytes(server: &mut std::os::unix::net::UnixStream) -> Vec<u8> {
@@ -5154,6 +5283,7 @@ mod tests {
 
     #[derive(Default)]
     struct ClipboardHost {
+        images: RefCell<Vec<(String, Vec<u8>, Option<String>)>>,
         written: RefCell<Vec<String>>,
     }
 
@@ -5173,7 +5303,22 @@ mod tests {
 
         fn request_quit(&self) {}
 
-        fn write_clipboard_text(&self, text: String) -> bool {
+        fn write_clipboard_image(
+            &self,
+            mime: &str,
+            bytes: &[u8],
+            text: Option<String>,
+            done: Box<dyn FnOnce(bool)>,
+        ) -> bool {
+            self.images
+                .borrow_mut()
+                .push((mime.to_owned(), bytes.to_vec(), text));
+            done(true);
+            true
+        }
+
+        fn write_clipboard_text(&self, text: String, done: Box<dyn FnOnce(bool)>) -> bool {
+            done(true);
             self.written.borrow_mut().push(text);
             true
         }
@@ -5181,18 +5326,27 @@ mod tests {
 
     #[test]
     fn a_shared_host_display_copies_through_the_host_that_owns_the_data_device() {
-        let host = Rc::new(ClipboardHost::default());
-        let text = |text: &str| gpui::ClipboardItem::new_string(text.to_owned());
-        assert_eq!(
-            write_clipboard_through_host(None, &text("kept by GPUI")),
-            None
-        );
-        let through_host =
-            write_clipboard_through_host(Some(host.clone()), &text("https://ardia.dev/"));
-        assert_eq!(through_host, Some(true));
+        let host = ClipboardHost::default();
+        let write = |item: &gpui::ClipboardItem| {
+            write_clipboard_through_host(&host, item, Box::new(|written| assert!(written)))
+        };
+        let text = gpui::ClipboardItem::new_string("https://ardia.dev/".to_owned());
+        assert!(write(&text));
+        let png = gpui::Image::from_bytes(gpui::ImageFormat::Png, vec![0, 255, 1]);
+        let mut item = gpui::ClipboardItem::new_image(&png);
+        assert!(write(&item));
+        item.entries.insert(0, text.entries[0].clone());
+        assert!(write(&item));
         assert_eq!(
             *host.written.borrow(),
             vec!["https://ardia.dev/".to_owned()]
+        );
+        assert_eq!(
+            *host.images.borrow(),
+            vec![
+                ("image/png".to_owned(), png.bytes.clone(), None),
+                ("image/png".to_owned(), png.bytes.clone(), text.text()),
+            ]
         );
     }
 
@@ -5227,6 +5381,87 @@ mod tests {
         assert!(repeat.start(id, keycode, target));
         assert!(repeat.is_current(id, keycode, target));
         (repeat, id, keycode)
+    }
+
+    #[test]
+    fn closing_the_focused_window_ends_its_repeat_and_closing_another_does_not() {
+        for target in BOTH_TARGETS {
+            let (mut repeat, id, keycode) = repeat_of(38, target);
+            let mut focused = Some(1);
+            forget_closed_focus(&mut focused, &mut repeat, |window| *window == 2);
+            assert_eq!(focused, Some(1));
+            assert!(repeat.is_current(id, keycode, target));
+            forget_closed_focus(&mut focused, &mut repeat, |window| *window == 1);
+            assert_eq!(focused, None);
+            assert!(!repeat.is_current(id, keycode, target));
+        }
+    }
+
+    #[test]
+    fn a_key_never_repeats_into_another_window_in_any_order_of_presses_and_closings() {
+        #[derive(Clone, Copy, Debug)]
+        enum Step {
+            Press,
+            Start,
+            CloseFocused,
+            CloseOther,
+            FocusNext,
+        }
+        const STEPS: [Step; 5] = [
+            Step::Press,
+            Step::Start,
+            Step::CloseFocused,
+            Step::CloseOther,
+            Step::FocusNext,
+        ];
+        const DEPTH: u32 = 6;
+        let keycode = xkb::Keycode::from(38u32);
+        let target = RepeatTarget::Window;
+        let mut carried_over = 0;
+        for order in 0..STEPS.len().pow(DEPTH) {
+            let steps = (0..DEPTH)
+                .map(|at| STEPS[order / STEPS.len().pow(at) % STEPS.len()])
+                .collect::<Vec<_>>();
+            let mut repeat = repeat_of(38, target).0;
+            repeat.end();
+            let mut focused = Some(0);
+            let mut newest = 0;
+            let mut press = None;
+            for step in &steps {
+                match step {
+                    Step::Press => {
+                        press = focused.map(|window| (repeat.key_event(true, keycode), window));
+                    }
+                    Step::Start => {
+                        if let Some((id, _)) = press {
+                            repeat.start(id, keycode, target);
+                        }
+                    }
+                    Step::CloseFocused => {
+                        let closed = focused;
+                        forget_closed_focus(&mut focused, &mut repeat, |window| {
+                            Some(*window) == closed
+                        });
+                    }
+                    Step::CloseOther => {
+                        forget_closed_focus(&mut focused, &mut repeat, |_| false);
+                    }
+                    Step::FocusNext => {
+                        if focused.is_none() {
+                            newest += 1;
+                            focused = Some(newest);
+                        }
+                    }
+                }
+                if let (Some((id, pressed_in)), Some(window)) = (press, focused)
+                    && repeat.is_current(id, keycode, target)
+                {
+                    assert_eq!(window, pressed_in, "{steps:?}");
+                    carried_over += 1;
+                }
+            }
+        }
+        assert!(carried_over > 0, "no order kept a key repeating");
     }
 
     const BOTH_TARGETS: [RepeatTarget; 2] = [RepeatTarget::Window, RepeatTarget::Page];
@@ -5729,6 +5964,31 @@ mod tests {
             ]
         );
         assert!(mapped_wayland_clients("garbage\n\n").is_empty());
+    }
+
+    #[test]
+    fn output_size_follows_rotation_even_when_only_geometry_changes() {
+        use wl_output::Transform;
+        let mode = size(DevicePixels(1920), DevicePixels(1080));
+        let rotated = size(mode.height, mode.width);
+        let mut output = InProgressOutput {
+            position: Some(Point::default()),
+            size: Some(mode),
+            ..Default::default()
+        };
+        for (transform, expected) in [
+            (Transform::Normal, mode),
+            (Transform::_90, rotated),
+            (Transform::_180, mode),
+            (Transform::_270, rotated),
+            (Transform::Flipped, mode),
+            (Transform::Flipped90, rotated),
+            (Transform::Flipped180, mode),
+            (Transform::Flipped270, rotated),
+        ] {
+            output.transform = Some(transform);
+            assert_eq!(output.complete().unwrap().bounds.size, expected);
+        }
     }
 
     #[test]

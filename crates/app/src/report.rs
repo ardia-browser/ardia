@@ -11,8 +11,8 @@ use ui::report::identity::anonymous_identity;
 use ui::report::state::{
     APP_INGEST_KEY, AttachmentKey, Created, FEEDBACK_URL, FailedStage, INGEST_KEY_HEADER,
     RECORD_FAILED, RECORDING_SAVE_FAILED, RETRY_DELAYS_MS, Recorded, RecordingState, ReportCommand,
-    ReportView, Sent, SentReport, TraceState, UploadState, failure_class, failure_message,
-    issue_number_of, report_path, restart_reason, upload_urls_from,
+    ReportView, Sent, SentReport, TraceState, UploadState, asked_by, failure_class,
+    failure_message, issue_number_of, report_path, upload_urls_from,
 };
 use ui::report::{
     PayloadContext, ReportFile, ReportKind, TRACE_MAX_SECONDS, build_payload, clamp_contact,
@@ -22,7 +22,13 @@ use ui::report::{
 use crate::live::now_ms;
 use crate::net::{NetError, Reply, Transport};
 
+mod details;
+mod os;
 mod window;
+
+pub(crate) fn warm_os_label() {
+    let _ = os::read_os_label_blocking();
+}
 
 pub const ENDPOINT_ENV: &str = "ARDIA_FEEDBACK_URL";
 
@@ -187,6 +193,7 @@ impl Uploader<'_> {
                         .iter()
                         .map(|f| (f.name.clone(), f.bytes))
                         .collect::<BTreeMap<_, _>>(),
+                    asked: asked_by(payload),
                     id,
                 }
             }
@@ -384,6 +391,7 @@ pub struct ReportHub {
     draft_restored: AtomicBool,
     draft_saver: Mutex<DraftSaver>,
     workers: Mutex<Vec<std::thread::JoinHandle<()>>>,
+    details: details::Details,
 }
 
 #[derive(Default)]
@@ -417,14 +425,9 @@ fn write_saved_draft(data: &state::persistence::DataDir, json: Option<String>) {
 }
 
 pub fn system_line() -> String {
-    let arch = if cfg!(target_arch = "aarch64") {
-        "Apple silicon"
-    } else {
-        "Intel"
-    };
-    format!(
-        "Ardia {} · macOS · {arch}",
-        crate::cli::current_app_version()
+    state::platform_copy::current_report_system_line(
+        &crate::cli::current_app_version(),
+        std::env::consts::ARCH,
     )
 }
 
@@ -453,6 +456,7 @@ impl ReportHub {
             draft_restored: AtomicBool::new(false),
             draft_saver: Mutex::new(DraftSaver::default()),
             workers: Mutex::new(Vec::new()),
+            details: Default::default(),
         })
     }
 
@@ -740,18 +744,20 @@ impl ReportHub {
     fn context(
         &self,
         view: &ReportView,
+        upload: &UploadState,
         install_id: &str,
         files: Vec<ReportFile>,
     ) -> PayloadContext {
         let mut diagnostics = Map::new();
         diagnostics.insert("kind".into(), Value::from(view.draft.kind.value()));
+        self.add_details(view, upload, &mut diagnostics);
         PayloadContext {
             install_id: install_id.to_owned(),
             session_id: None,
             app_version: crate::cli::current_app_version(),
             app_build: crate::cli::current_app_version(),
             channel: None,
-            os_version: "macOS".to_owned(),
+            os_version: os::current_os_version(),
             arch: std::env::consts::ARCH.to_owned(),
             page_address: view.page_address.clone(),
             sharing: view.sharing,
@@ -766,26 +772,13 @@ impl ReportHub {
         value.get("installId")?.as_str().map(str::to_owned)
     }
 
-    pub fn preview_payload(&self) -> String {
-        let view = self.view();
-        let id = self
-            .identity
-            .lock()
-            .clone()
-            .unwrap_or_else(|| "<anonymous id, made when you send>".into());
-        serde_json::to_string_pretty(&build_payload(
-            &view.draft,
-            &self.context(&view, &id, self.files()),
-        ))
-        .unwrap_or_default()
-    }
-
     pub fn command(self: &Arc<Self>, command: ReportCommand) {
         match command {
             ReportCommand::Open { window, source } => {
                 if matches!(self.view().recording, RecordingState::Recording { .. }) {
                     return;
                 }
+                self.read_details();
                 let restored = self.restore_draft_once();
                 if self.view().sent.is_some() {
                     self.reset();
@@ -1189,6 +1182,7 @@ impl ReportHub {
         self.set(|v| {
             if let Some(failed) = v.claim_send() {
                 *self.send_cancelled.lock() = Arc::clone(&cancelled);
+                self.details.keep_sending(None);
                 claimed = Some((failed, v.clone()));
             }
         });
@@ -1204,8 +1198,9 @@ impl ReportHub {
             .spawn(move || {
                 let _counting = carried.enter();
                 let is_cancelled = || cancelled.load(Ordering::Acquire);
+                let _ = os::read_os_label_blocking();
                 let files = hub.files_of(&view);
-                let restart = restart_reason(&failed, &files);
+                let (mut context, restart) = hub.context_to_send(&view, &failed, "", files.clone());
                 let resume = match (&failed, restart) {
                     (UploadState::Failed { created, .. }, None) => created.clone(),
                     _ => None,
@@ -1224,7 +1219,13 @@ impl ReportHub {
                     }
                     identity.clone().unwrap_or_default()
                 };
-                let payload = build_payload(&view.draft, &hub.context(&view, &id, files.clone()));
+                context.install_id.clone_from(&id);
+                let payload = build_payload(&view.draft, &context);
+                hub.set(|_| {
+                    if !is_cancelled() {
+                        hub.details.keep_sending(Some(payload.clone()));
+                    }
+                });
                 let uploader = Uploader {
                     transport: transport.as_ref(),
                     endpoint: endpoint(),
@@ -1366,6 +1367,10 @@ impl crate::coordinator::AppCoordinator {
                     coordinator: self.weak(),
                 })),
             );
+            let engine = self.weak();
+            hub.details.read_engine_with(Arc::new(move || {
+                engine.upgrade()?.engine()?.chromium_version().ok()
+            }));
             let asking = self.weak();
             hub.ask_before_stopping_with(Arc::new(move |window, answer| {
                 let Some(coordinator) = asking.upgrade() else {
@@ -2382,6 +2387,54 @@ mod tests {
     }
 
     #[test]
+    fn send_posts_the_diagnostics_that_preview_shows() {
+        let store = Arc::new(crate::test_fixtures::fresh_store(
+            state::ids::IdGen::with_launch("report-details"),
+        ));
+        let window = store
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: None,
+                frame: None,
+            })
+            .expect("window")
+            .window
+            .expect("id");
+        let stub = StubTransport::new(Box::new(|method, url, _| {
+            if method == "POST" && url.ends_with("/feedback") {
+                reply(201, json!({"id": "FB-32", "upload_token": "tok"}))
+            } else {
+                reply(200, json!({"id": "FB-32"}))
+            }
+        }));
+        let hub = ReportHub::new(
+            Some(stub.clone() as Arc<dyn Transport>),
+            Some(store),
+            None,
+            None,
+        );
+        hub.command(ReportCommand::Open {
+            window,
+            source: ReportSource::Menu,
+        });
+        hub.command(ReportCommand::SetPreview(true));
+        let text = hub.view().payload_preview.clone().expect("preview");
+        let shown = serde_json::from_str::<Value>(&text).expect("json")["diagnostics"].clone();
+        assert!(shown["system"].is_object(), "no system info in {shown}");
+        hub.command(ReportCommand::SetTitle("Black video".into()));
+        hub.command(ReportCommand::SetDescription(
+            "Sound plays over a black picture.".into(),
+        ));
+        hub.command(ReportCommand::Send);
+        hub.settle();
+        assert!(hub.view().sent.is_some());
+        let body = stub.calls.lock()[0].3.clone().expect("body");
+        let sent: Value = serde_json::from_slice(&body).expect("json");
+        assert_eq!(sent["diagnostics"], shown);
+    }
+
+    #[test]
     fn hub_validates_before_sending() {
         let hub = ReportHub::new(None, None, None, None);
         hub.command(ReportCommand::Open {
@@ -2403,5 +2456,57 @@ mod tests {
         hub.command(ReportCommand::Close);
         assert!(hub.view().window.is_none());
         let _: ui::report::ReportDraft = hub.view().draft.clone();
+    }
+
+    #[test]
+    fn report_context_and_system_line_use_the_current_os() {
+        let warmed = os::read_os_label_blocking();
+        let hub = ReportHub::new(None, None, None, None);
+        hub.command(ReportCommand::Open {
+            window: WindowId::new("w"),
+            source: ReportSource::Menu,
+        });
+        assert_eq!(
+            hub.view().system_line,
+            state::platform_copy::current_report_system_line(
+                &crate::cli::current_app_version(),
+                std::env::consts::ARCH,
+            )
+        );
+        let payload: Value = serde_json::from_str(&hub.preview_payload()).expect("json");
+        let os_version = payload["os_version"].as_str().expect("os_version");
+        let telemetry_os = crate::telemetry::os_version();
+        let expected = os::format_os_version(
+            state::platform_copy::OS_NAME,
+            warmed.or(telemetry_os.as_deref()),
+        );
+        assert_eq!(os_version, expected);
+        if warmed.is_some_and(|label| label != state::platform_copy::OS_NAME) {
+            assert_ne!(os_version, state::platform_copy::OS_NAME);
+        }
+    }
+
+    #[test]
+    fn report_payload_serializes_linux_and_windows_host_labels() {
+        let hub = ReportHub::new(None, None, None, None);
+        hub.command(ReportCommand::Open {
+            window: WindowId::new("w"),
+            source: ReportSource::Menu,
+        });
+        let view = hub.view();
+        for (os_name, host_label, expected) in [
+            (
+                "Linux",
+                "Linux (Ubuntu 24.04.1 LTS)",
+                "Linux (Ubuntu 24.04.1 LTS)",
+            ),
+            ("Windows", "Windows 11 24H2", "Windows 11 24H2"),
+        ] {
+            let mut ctx = hub.context(&view, &UploadState::Idle, "install-1", Vec::new());
+            ctx.os_version = os::format_os_version(os_name, Some(host_label));
+            let text = serde_json::to_string(&build_payload(&view.draft, &ctx)).expect("json");
+            let parsed: Value = serde_json::from_str(&text).expect("parsed");
+            assert_eq!(parsed["os_version"], expected);
+        }
     }
 }

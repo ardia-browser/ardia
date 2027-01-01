@@ -198,7 +198,7 @@ ZYPAK = {'type': 'git', 'url': 'https://github.com/refi64/zypak', 'tag': 'v2025.
 ZYPAK_PATCH = PACKAGING / 'flathub/zypak-bus-wait.patch'
 FLATPAK_SUMMARY = 'Browse with tabs in a sidebar'
 FLATPAK_DESCRIPTION = (
-    "Ardia is a web browser with sidebar tabs, built on Chromium with Helium's privacy patches and uBlock "
+    "Ardia is a Chromium browser with Helium's privacy patches and built-in uBlock "
     'Origin. It needs no account.',
     'Tabs live in a sidebar with spaces, pinned tabs and folders. Split View puts pages side by side, Little Ardia opens '
     'links from other apps in a small window, and the command bar finds tabs, history and bookmarks.',
@@ -516,7 +516,7 @@ def build_deb(root, destination, version, fast=False, cpu='x64'):
             'Priority: optional',
             'Homepage: https://ardia.dev',
             'Description: The Ardia web browser',
-            ' Sidebar tabs and split view on Chromium with Helium\'s patches.',
+            ' A Chromium browser with a collapsible sidebar, split views and built-in ad blocking.',
             '',
         ]))
         (control / 'md5sums').write_text(deb_md5sums(tree))
@@ -590,7 +590,7 @@ AutoReqProv: yes
 Provides: webclient
 
 %description
-Sidebar tabs and split view on Chromium with Helium's patches.
+A Chromium browser with a collapsible sidebar, split views and built-in ad blocking.
 
 %install
 cp -a '{tree}/.' %{{buildroot}}/
@@ -856,7 +856,12 @@ def write_flatpak_manifest(folder, version, source, screenshots_ref=None, bundle
 @contextlib.contextmanager
 def flatpak_state_lock(state_dir):
     with open(state_dir / '.manifest.lock', 'w') as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
+        while True:
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                threading.Event().wait(interruptible.CHECK_SECONDS)
         try:
             yield
         finally:
@@ -974,16 +979,13 @@ def build_flatpak_from_source(source, destination, version, work=None, screensho
             manifest_folder = state_dir / 'manifest'
             shutil.rmtree(manifest_folder, ignore_errors=True)
             manifest = write_flatpak_manifest(manifest_folder, version, source, screenshots_ref, cpu=cpu, fast_repo=fast_repo)
-            if fast_repo:
+            if fast_repo or (bundle and shutil.which('ostree')):
                 subprocess.run(['ostree', f'--repo={repo}', 'init', '--mode=bare-user-only'], check=True)
             subprocess.run(['flatpak', 'remote-add', '--user', '--if-not-exists', 'flathub', FLATHUB], check=True)
             run_flatpak_builder([*bus, 'flatpak-builder', f'--arch={arch}', '--user', '--install-deps-from=flathub', '--disable-rofiles-fuse', '--force-clean', '--default-branch=stable',
                                  '--rebuild-on-sdk-change', f'--state-dir={state_dir}', f'--repo={repo}', str(folder / 'build'), str(manifest)])
         if bundle:
-            started = time.monotonic()
-            subprocess.run(['flatpak', 'build-bundle', f'--arch={arch}', f'--runtime-repo={FLATHUB}', str(repo), str(destination), FLATPAK_ID, 'stable'],
-                           check=True, stdout=subprocess.DEVNULL)
-            print(f'flatpak build-bundle: done in {time.monotonic() - started:.1f}s', file=sys.stderr)
+            bundle_flatpak_repo(repo, destination, cpu=cpu)
         else:
             os.rename(repo, destination)
     return destination
@@ -1028,7 +1030,7 @@ def bundle_flatpak_repo(repo, destination, cpu='x64'):
     arch = RPM_ARCH[check_cpu(cpu)]
     if shutil.which('flatpak') is None:
         raise ValueError('flatpak is required to bundle the Flatpak (apt install flatpak)')
-    repo = pathlib.Path(repo).resolve()
+    repo = pathlib.Path(repo).absolute()
     destination = pathlib.Path(destination).absolute()
     destination.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()

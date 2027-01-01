@@ -2177,10 +2177,15 @@ scrollTest("the toolbar tint is sampled at once when the page returns to the top
 
 scrollTest("a translucent fixed header keeps sampling at most every 100 ms while scrolling mid-page", (scriptPath) => {
   const page = scrollingPage(scriptPath);
+  let rectReads = 0;
+  const bandRect = (height) => () => {
+    rectReads++;
+    return { left: 0, right: 1280, top: 0, bottom: height, width: 1280, height };
+  };
   const glass = new page.env.sandbox.HTMLElement({ localName: "header" });
-  glass.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 60, width: 1280, height: 60 });
+  glass.getBoundingClientRect = bandRect(60);
   const section = new page.env.sandbox.HTMLElement({ localName: "section" });
-  section.getBoundingClientRect = () => ({ left: 0, right: 1280, top: 0, bottom: 800, width: 1280, height: 800 });
+  section.getBoundingClientRect = bandRect(800);
   page.env.sandbox.getComputedStyle = (el) => {
     page.reads.style++;
     if (el === glass) return { backgroundColor: "rgba(255, 255, 255, 0.6)", backgroundImage: "none", position: "fixed", opacity: "1", visibility: "visible" };
@@ -2195,6 +2200,7 @@ scrollTest("a translucent fixed header keeps sampling at most every 100 ms while
   page.gesture(60, 40);
   assert.equal(page.framesAsked, 5, "translucent pinned header samples at most every 100 ms during a 480 ms gesture");
   assert.equal(page.reads.hits, 20);
+  assert.deepEqual({ style: page.reads.style, rect: rectReads }, { style: 15, rect: 10 }, "each of five samples reads three styles and two boxes once across all four probes");
   page.settle(400);
   assert.equal(page.reads.hits, 24);
   page.reads.hits = 0;
@@ -2439,7 +2445,7 @@ function bandPage({ scrollY = 0, page = "rgb(255, 255, 255)", scriptPath } = {})
   return { env, band, themes, resample, scrollTo, fresh, settle, scroll };
 }
 
-test("the toolbar takes the header painted under it and ignores the page's theme-color, as Dia 1.60 does", () => {
+test("the toolbar takes the header painted under it and ignores the page's theme-color", () => {
   const page = bandPage({ page: "rgb(13, 17, 23)" });
   const meta = new page.env.sandbox.HTMLElement({ localName: "meta", attrs: { name: "theme-color", content: "#1e2327" } });
   page.env.document.querySelectorAll = (selector) => (String(selector).includes("theme-color") ? [meta] : []);
@@ -2447,6 +2453,41 @@ test("the toolbar takes the header painted under it and ignores the page's theme
   assert.deepEqual(page.resample(), { color: "#010409", source: "header" });
   assert.deepEqual(page.scrollTo(300), { color: "#0D1117", source: "background" }, "scrolled past a header that doesn't stick, the page's own background shows");
   assert.deepEqual(page.scrollTo(0), { color: "#010409", source: "header" });
+});
+
+scrollTest("each sample rechecks the same header's size, pinning ancestor and underlying paint", (scriptPath) => {
+  const page = bandPage({ scriptPath });
+  const parent = page.band({ position: "fixed" });
+  const glass = page.band({ background: "rgba(255, 255, 255, 0.5)", parent, front: true });
+  const section = page.band({ background: "rgb(0, 0, 0)" });
+  assert.equal(page.scroll(100).color, "#808080");
+  section._style = { ...section._style, backgroundColor: "rgb(255, 0, 0)" };
+  assert.equal(page.scroll(200).color, "#FF8080");
+  const fullSize = glass.getBoundingClientRect;
+  glass.getBoundingClientRect = () => ({ ...fullSize(), height: 2, bottom: 2 });
+  assert.equal(page.resample().color, "#FFFFFF");
+  glass.getBoundingClientRect = fullSize;
+  parent._style = { ...parent._style, position: "static" };
+  assert.equal(page.resample().color, "#FFFFFF");
+  parent._style = { ...parent._style, position: "sticky" };
+  assert.equal(page.resample().color, "#FF8080");
+  glass._parentElement = page.env.document.body;
+  assert.equal(page.scroll(300).color, "#FFFFFF");
+});
+
+scrollTest("a picture covered at the first probe still wins the other three with one box read", (scriptPath) => {
+  const page = bandPage({ scriptPath });
+  const cover = page.band({ background: "rgba(0, 0, 0, 0.5)" });
+  const hero = page.band({ tag: "img" });
+  const bounds = hero.getBoundingClientRect;
+  let reads = 0;
+  hero.getBoundingClientRect = () => {
+    reads++;
+    return bounds();
+  };
+  page.env.document.elementsFromPoint = (x) => (x === 0 ? [cover, hero] : [hero]);
+  assert.equal(page.fresh().picture, true);
+  assert.equal(reads, 1);
 });
 
 test("once the page is scrolled only a fixed or sticky band colours the toolbar, never the sections passing under it", () => {
@@ -2764,6 +2805,53 @@ test("a picture whose crop moves in a transition is reported again once the tran
   page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target: hero, propertyName: "object-position" }));
   assert.deepEqual(page.settle(), { color: "#1A2081", source: "background", picture: true });
   assert.equal(page.themes().length, sent + 1);
+});
+
+test("a picture is reported again when it or an ancestor fades", () => {
+  for (const platform of ["Mac", "Linux"]) {
+    for (const tag of ["img", "div"]) {
+      const page = bandPage({ scriptPath: scriptOf(platform) });
+      const wrap = page.band({ height: 500 });
+      const hero = page.band({ height: 500, tag, parent: wrap, front: true, image: tag === "img" ? "none" : "url(hero.webp)" });
+      if (tag === "img") hero.currentSrc = "https://cdn.example/hero.webp";
+      assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background", picture: true });
+      page.settle();
+      const sent = page.themes().length;
+      const endFade = (target, opacity, reports) => {
+        target._style.opacity = opacity;
+        page.env.sandbox.dispatchEvent(new page.env.sandbox.Event("transitionend", { target, propertyName: "opacity" }));
+        assert.deepEqual(page.settle(), { color: "#FFFFFF", source: "background", picture: true });
+        assert.equal(page.themes().length, sent + reports, `${platform} ${tag}: ${target === hero ? "picture" : "ancestor"} at ${opacity}`);
+      };
+
+      endFade(hero, "0.5", 1);
+      endFade(wrap, "0.5", 2);
+      endFade(wrap, "0.5", 2);
+      hero._style.opacity = "0.25";
+      endFade(wrap, "1", 2);
+    }
+  }
+});
+
+scrollTest("a transparent picture or ancestor stops the opacity walk", (scriptPath) => {
+  const page = bandPage({ scriptPath });
+  const outer = page.band({});
+  const wrap = page.band({ parent: outer });
+  const hero = page.band({ tag: "img", parent: wrap, opacity: "0" });
+  page.env.document.elementsFromPoint = () => [hero];
+  const styleOf = page.env.sandbox.getComputedStyle;
+  const reads = [];
+  page.env.sandbox.getComputedStyle = (el) => {
+    if (el === wrap || el === outer) reads.push(el);
+    return styleOf(el);
+  };
+  assert.deepEqual(page.fresh(), { color: "#FFFFFF", source: "background" });
+  assert.equal(reads.length, 0);
+  hero._style.opacity = "1";
+  wrap._style.opacity = "0";
+  assert.deepEqual(page.resample(), { color: "#FFFFFF", source: "background" });
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0], wrap);
 });
 
 test("a band that grows to full width in a transition colours the toolbar once the transition ends", () => {
@@ -3889,6 +3977,7 @@ test("the Linux page script keeps password-eye listeners lazy, defers theme chec
 
 const displayMediaPage = ({ active, everActive }) => {
   const state = { active, everActive };
+  const captures = [];
   class UserActivation {
     get isActive() {
       return state.active;
@@ -3901,14 +3990,15 @@ const displayMediaPage = ({ active, everActive }) => {
     getDisplayMedia() {
       return Promise.reject(new Error("the native picker must not open"));
     }
-    getUserMedia() {
+    getUserMedia({ video }) {
+      captures.push(video.mandatory);
       return Promise.resolve({ native: true });
     }
   }
   const mediaDevices = new MediaDevices();
   const env = loadPageScript({ overrides: { navigator: { userActivation: new UserActivation(), mediaDevices } } });
   const asks = () => env.messages.filter((m) => m.kind === "displayMedia").map((m) => m.data);
-  return { env, mediaDevices, asks };
+  return { env, mediaDevices, asks, captures };
 };
 
 test("a page clicked before still reaches Ardia's picker after its click's activation lapsed", async () => {
@@ -3931,6 +4021,39 @@ test("a click's live activation still asks for the screen", () => {
   mediaDevices.getDisplayMedia({ video: true });
   assert.equal(asks().length, 1);
   assert.equal(asks()[0].clicked, true);
+});
+
+test("a share is captured no larger than the page's maximum size, and never above 4K", async () => {
+  const { env, mediaDevices, asks, captures } = displayMediaPage({ active: true, everActive: true });
+  const throwing = {
+    get max() {
+      throw new Error("page trick");
+    },
+  };
+  const bad = [0, 1, -1280, NaN, Infinity, "1280", { valueOf: () => 1280 }];
+  for (const [video, width, height] of [
+    [true, 3840, 2160],
+    [{ width: 1280, height: { ideal: 720 } }, 3840, 2160],
+    [{ width: { max: 1280 }, height: { max: 720 } }, 1280, 720],
+    [{ width: { max: 1280 } }, 1280, 2160],
+    [{ height: { max: 720 } }, 3840, 720],
+    [{ width: { max: 7680 }, height: { max: 4320 } }, 3840, 2160],
+    [{ width: throwing, height: { max: 720 } }, 3840, 720],
+    ...bad.map((max) => [{ width: { max }, height: { max } }, 3840, 2160]),
+  ]) {
+    let reads = 0;
+    const share = mediaDevices.getDisplayMedia({
+      get video() {
+        if (reads++) throw new Error("read twice");
+        return video;
+      },
+    });
+    Object.assign(video, { width: { max: 640 }, height: { max: 360 } });
+    env.receive("displayMedia", JSON.stringify({ id: asks().at(-1).id, sourceId: "screen:1:0", audio: false }));
+    const { maxWidth, maxHeight } = captures.pop();
+    assert.deepEqual([maxWidth, maxHeight], [width, height]);
+    assert.deepEqual(await share, { native: true });
+  }
 });
 
 test("the Linux password eye keeps the document input listener off on plain text fields and tracks type flips", async () => {
@@ -4018,26 +4141,36 @@ test("a scripted click cancels a pending Linux site peek at window capture ahead
   assert.deepEqual(peeks, []);
 });
 
-test("iCloud Passwords manual popovers disable page CSS transitions and animations before opening", () => {
-  const env = loadPageScript({ top: true });
-  const { Node, HTMLElement, ToggleEvent } = env.sandbox;
-  for (const id of ["pejdijmoenmkgeppbflobdenhhabjlaj", "mfbcdcnpokpoajjciilocoachedjkima"]) {
-    const iframe = new HTMLElement({
-      localName: "iframe",
-      attrs: { src: `chrome-extension://${id}/completion_list.html?username=&isDark=true` },
-    });
-    const shadowRoot = new Node({ nodeType: 11, children: [iframe] });
-    const host = new HTMLElement({
-      localName: "div",
-      attrs: { popover: "manual" },
-      shadowRoot,
-    });
-    const event = new ToggleEvent("beforetoggle", { target: host, newState: "open", isTrusted: true });
-    env.dispatchAlong([env.sandbox, env.document, host], event);
-    assert.equal(host.style.getPropertyValue("transition"), "none");
-    assert.equal(host.style.getPropertyPriority("transition"), "important");
-    assert.equal(host.style.getPropertyValue("animation"), "none");
-    assert.equal(host.style.getPropertyPriority("animation"), "important");
+test("iCloud Passwords keeps its size and opens without page animations in regular and compact windows", () => {
+  for (const options of [{}, { viewport: { width: 420, height: 480 }, overrides: { opener: {} } }]) {
+    const env = loadPageScript(options);
+    const { Node, HTMLElement, ToggleEvent } = env.sandbox;
+    for (const id of ["pejdijmoenmkgeppbflobdenhhabjlaj", "mfbcdcnpokpoajjciilocoachedjkima"]) {
+      const iframe = new HTMLElement({
+        localName: "iframe",
+        attrs: { src: `chrome-extension://${id}/completion_list.html?username=&isDark=true` },
+      });
+      const shadowRoot = new Node({ nodeType: 11, children: [iframe] });
+      const host = new HTMLElement({
+        localName: "div",
+        attrs: { popover: "manual" },
+        shadowRoot,
+      });
+      host.style.setProperty("width", "320px", "important");
+      host.style.setProperty("height", "112px", "important");
+      const event = new ToggleEvent("beforetoggle", { target: host, newState: "open", isTrusted: true });
+      env.dispatchAlong([env.sandbox, env.document, host], event);
+      for (const property of ["transition", "animation", "max-width", "max-height"]) {
+        assert.equal(host.style.getPropertyValue(property), "none", property);
+        assert.equal(host.style.getPropertyPriority(property), "important", property);
+      }
+      for (const property of ["min-width", "min-height"]) {
+        assert.equal(host.style.getPropertyValue(property), "0", property);
+        assert.equal(host.style.getPropertyPriority(property), "important", property);
+      }
+      assert.equal(host.style.getPropertyValue("width"), "320px");
+      assert.equal(host.style.getPropertyValue("height"), "112px");
+    }
   }
 });
 
@@ -4075,6 +4208,9 @@ test("site popovers, spoofed iframes, closed toggles, and synthetic beforetoggle
     if (host.style) {
       assert.equal(host.style.getPropertyValue("transition"), "");
       assert.equal(host.style.getPropertyValue("animation"), "");
+      for (const property of ["min-width", "max-width", "min-height", "max-height"]) {
+        assert.equal(host.style.getPropertyValue(property), "");
+      }
     }
   }
   const subframe = loadPageScript({ top: false });

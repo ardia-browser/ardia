@@ -317,6 +317,14 @@ pub fn key_window_occlusion() -> Option<KeyWindowOcclusion> {
     }
 }
 
+fn effective_window_radius(corners: [f64; 4]) -> Option<f64> {
+    corners
+        .into_iter()
+        .filter(|radius| radius.is_finite() && *radius > 0.0)
+        .reduce(f64::min)
+        .or_else(|| corners.contains(&0.0).then_some(0.0))
+}
+
 fn effective_radius(view: &AnyObject) -> Option<f64> {
     unsafe {
         let answers: Bool = msg_send![view, respondsToSelector: sel!(effectiveCornerRadii)];
@@ -325,9 +333,11 @@ fn effective_radius(view: &AnyObject) -> Option<f64> {
         }
         let radii: Option<Retained<AnyObject>> = msg_send![view, effectiveCornerRadii];
         let radii = radii?;
-        let left: f64 = msg_send![&*radii, bottomLeft];
-        let right: f64 = msg_send![&*radii, bottomRight];
-        Some(left.max(right))
+        let top_left: f64 = msg_send![&*radii, topLeft];
+        let top_right: f64 = msg_send![&*radii, topRight];
+        let bottom_left: f64 = msg_send![&*radii, bottomLeft];
+        let bottom_right: f64 = msg_send![&*radii, bottomRight];
+        effective_window_radius([top_left, top_right, bottom_left, bottom_right])
     }
 }
 
@@ -343,9 +353,9 @@ pub fn corner_sample(window: &gpui::Window) -> Option<CornerSample> {
             let frame: *mut AnyObject = msg_send![content, superview];
             frame.as_ref()
         });
-        let radius = content
+        let radius = frame
             .and_then(effective_radius)
-            .or_else(|| frame.and_then(effective_radius));
+            .or_else(|| content.and_then(effective_radius));
         Some(CornerSample {
             window: HostWindowHandle::from_raw(std::ptr::from_ref(ns_window) as usize),
             square_now: style & FULL_SCREEN_MASK != 0,
@@ -359,11 +369,20 @@ pub fn request_hidden_frame(window: &mut gpui::Window) {
     window.serve_frame_this_turn();
 }
 
+unsafe fn ns_set_level(window: &AnyObject, level: isize) {
+    unsafe {
+        let _: () = msg_send![window, setLevel: level];
+        let behavior: usize = msg_send![window, collectionBehavior];
+        let managed = crate::acted_full_screen::managed_behavior(behavior);
+        let _: () = msg_send![window, setCollectionBehavior: managed];
+    }
+}
+
 pub fn keep_above_other_apps(window: &mut gpui::Window) -> bool {
     if let Some(ns) = ns_window_of(window) {
         unsafe {
             let _: () = msg_send![&*ns, setHidesOnDeactivate: false];
-            let _: () = msg_send![&*ns, setLevel: FLOATING_LEVEL];
+            ns_set_level(&ns, FLOATING_LEVEL);
         }
         return true;
     }
@@ -375,7 +394,7 @@ pub fn toggle_keep_on_top(window: &mut gpui::Window) -> Option<bool> {
         let level: isize = unsafe { msg_send![&*ns, level] };
         let on = level != FLOATING_LEVEL;
         let next = if on { FLOATING_LEVEL } else { NORMAL_LEVEL };
-        let _: () = unsafe { msg_send![&*ns, setLevel: next] };
+        unsafe { ns_set_level(&ns, next) };
         return Some(on);
     }
     let on = !window.is_kept_on_top();
@@ -397,9 +416,7 @@ pub fn settle_utility_level(window: &mut gpui::Window, kind: UtilityWindowKind, 
     if let Some(ns) = ns_window_of(window) {
         let current: isize = unsafe { msg_send![&*ns, level] };
         if let Some(level) = utility_level(kind, current, floating) {
-            unsafe {
-                let _: () = msg_send![&*ns, setLevel: level];
-            }
+            unsafe { ns_set_level(&ns, level) };
         }
         return;
     }
@@ -456,4 +473,42 @@ pub fn handoff_disarm(window: &WindowId) {
 
 pub fn handoff_app_link_opened_from(tab: Option<state::TabId>) {
     crate::platform::little_handoff::app_link_opened_from(tab);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::effective_window_radius;
+
+    #[test]
+    fn screen_bezel_bottom_corners_do_not_inflate_the_window_radius() {
+        for base in [16.0, 26.0] {
+            for left in [base, 37.0] {
+                for right in [base, 37.0] {
+                    assert_eq!(
+                        effective_window_radius([base, base, left, right]),
+                        Some(base),
+                        "bottom corners {left}, {right}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn effective_window_radius_handles_partial_square_and_invalid_corners() {
+        assert_eq!(effective_window_radius([0.0, 0.0, 16.0, 16.0]), Some(16.0));
+        assert_eq!(effective_window_radius([0.0, 0.0, 0.0, 0.0]), Some(0.0));
+        assert_eq!(
+            effective_window_radius([f64::NAN, -1.0, 0.0, f64::INFINITY]),
+            Some(0.0)
+        );
+        assert_eq!(
+            effective_window_radius([f64::NAN, 16.0, 37.0, -2.0]),
+            Some(16.0)
+        );
+        assert_eq!(
+            effective_window_radius([f64::NAN, -1.0, f64::INFINITY, f64::NEG_INFINITY]),
+            None
+        );
+    }
 }

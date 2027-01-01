@@ -1,4 +1,5 @@
 mod landing;
+pub(crate) mod layers;
 use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
@@ -60,6 +61,7 @@ pub struct Pager {
     index: usize,
     wheel: WheelBurst,
     own_switch: Option<ProfileId>,
+    last_slide_frame: Option<Instant>,
     tab: Option<TabId>,
     library_allowed: bool,
     library: bool,
@@ -75,6 +77,7 @@ impl Default for Pager {
             index: 0,
             wheel: profile_wheel(),
             own_switch: None,
+            last_slide_frame: None,
             tab: None,
             library_allowed: false,
             library: false,
@@ -91,6 +94,7 @@ impl Pager {
             self.profile = Some(profile.clone());
             self.pages = None;
             self.swipe.reset(0.0);
+            self.last_slide_frame = None;
             return 0.0;
         };
         self.index = index;
@@ -102,13 +106,18 @@ impl Pager {
             if !ours {
                 self.pages = None;
                 self.swipe.reset(index as f32);
+                self.last_slide_frame = None;
             }
         }
         let rest = self.rest();
         if self.swipe.idle() && (self.swipe.last_position() - rest).abs() > REST {
             self.swipe.place(rest);
         }
-        self.position(now)
+        let position = self.position(now);
+        if self.animating() {
+            self.last_slide_frame = Some(now);
+        }
+        position
     }
 
     fn rest(&self) -> f32 {
@@ -197,6 +206,27 @@ impl Pager {
         )
     }
 
+    fn settles_beside_library(&self) -> bool {
+        let target = self.swipe.settling_to();
+        self.library_allowed && (self.swipe.last_position() < 0.0 || target < Some(0.0))
+    }
+
+    fn layer_motion(&self, slot: usize, width: f32) -> gpui::LayerMotion {
+        let offset = |position: f32| (slot as f32 - position) * width;
+        let Some((start, target, curve)) = self.swipe.settle_curve() else {
+            return gpui::LayerMotion::Tracking(offset(self.swipe.last_position()));
+        };
+        let mut layer = gpui::SlidingLayer {
+            key: 0,
+            motion: gpui::LayerMotion::Idle(offset(curve(Duration::ZERO))),
+        };
+        let span = Duration::from_secs_f32(2.0 * SETTLE_RESPONSE);
+        layer.settle(gpui::px(offset(target)), span, start, |elapsed| {
+            gpui::px(offset(curve(elapsed)))
+        });
+        layer.motion
+    }
+
     pub fn swallows_momentum(&self) -> bool {
         self.swipe.swallows_momentum()
     }
@@ -229,6 +259,7 @@ impl Pager {
         self.position(now);
         self.swipe.drop_gesture();
         self.pages = None;
+        self.last_slide_frame = None;
         self.library = false;
         self.own_switch = Some(profile.clone());
         if animate {
@@ -403,6 +434,15 @@ pub fn paging(window: &str) -> bool {
     PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::moving))
 }
 
+pub fn slide_frame_age(window: &str) -> Option<Duration> {
+    PAGERS.with_borrow(|pagers| {
+        pagers
+            .get(window)?
+            .last_slide_frame
+            .map(super::motion_clock::since)
+    })
+}
+
 pub fn settling(window: &str) -> bool {
     PAGERS.with(|pagers| pagers.borrow().get(window).is_some_and(Pager::animating))
 }
@@ -413,6 +453,17 @@ pub fn active(window: &str) -> bool {
             .borrow()
             .get(window)
             .is_some_and(|pager| pager.moving() || pager.engaged())
+    })
+}
+
+pub(crate) fn shown_position(window: &str) -> Option<f32> {
+    let now = super::motion_clock::now();
+    PAGERS.with_borrow(|pagers| {
+        let mut seen = pagers
+            .get(window)
+            .filter(|pager| pager.animating())?
+            .clone();
+        Some(seen.position(now))
     })
 }
 
@@ -439,6 +490,22 @@ pub fn pager_position(window: &str, now: Instant) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_settle_from_or_to_an_open_library_is_beside_it() {
+        let now = Instant::now();
+        let settling = |library: bool, from: f32, to: f32| {
+            let mut pager = Pager::default();
+            pager.allow_library(library);
+            pager.swipe.place(from);
+            pager.swipe.settle_to(to, 0.0, now);
+            pager.settles_beside_library()
+        };
+        assert!(settling(true, -0.4, 0.0), "leaving the library");
+        assert!(settling(true, 0.2, LIBRARY_POSITION), "opening the library");
+        assert!(!settling(true, 0.4, 1.0), "between two profiles");
+        assert!(!settling(false, -0.4, 0.0), "a pull past the first profile");
+    }
 
     #[test]
     fn a_slide_nobody_draws_still_stops_counting_as_a_swipe_once_its_time_is_up() {

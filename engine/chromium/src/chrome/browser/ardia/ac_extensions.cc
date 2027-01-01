@@ -20,6 +20,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/ardia/ac_extension_sites_internal.h"
 #include "chrome/browser/ardia/ac_extension_summary.h"
+#include "chrome/browser/ardia/ac_extensions_reload.h"
 #include "chrome/browser/ardia/ac_scripts_policy.h"
 #include "chrome/browser/extensions/api/developer_private/extension_info_generator.h"
 #include "chrome/browser/extensions/extension_install_prompt.h"
@@ -398,9 +399,9 @@ AC_PROFILE_CALL(ac_extensions_set_enabled) {
   }
   extensions::ExtensionRegistry* registry =
       extensions::ExtensionRegistry::Get(profile);
-  const bool enabled = registry->enabled_extensions().Contains(id) ||
-                       registry->terminated_extensions().Contains(id);
-  if (enable == enabled) {
+  const bool stopped = registry->terminated_extensions().Contains(id);
+  const bool enabled = registry->enabled_extensions().Contains(id) || stopped;
+  if (enable == enabled && !stopped) {
     return call.TakeReply().Ok();
   }
   if (!enable) {
@@ -413,6 +414,10 @@ AC_PROFILE_CALL(ac_extensions_set_enabled) {
           ->management_policy()
           ->MustRemainDisabled(extension, nullptr)) {
     return call.TakeReply().Error("The extension can't be changed");
+  }
+  if (stopped) {
+    return ardia::ReloadExtension(profile, extension, base::FilePath(),
+                                  call.TakeReply());
   }
   ardia::StateFor<ardia::ExtensionsState>(profile).Enable(
       extension, call.TakeReply());

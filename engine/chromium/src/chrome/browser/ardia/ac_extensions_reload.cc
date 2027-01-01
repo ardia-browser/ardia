@@ -1,4 +1,4 @@
-#include "chrome/browser/ardia/ac_engine.h"
+#include "chrome/browser/ardia/ac_extensions_reload.h"
 
 #include <memory>
 #include <optional>
@@ -18,6 +18,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
 #include "base/version.h"
+#include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_scripts_policy.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/crx_file/id_util.h"
@@ -343,34 +344,40 @@ void ReloadParsed(base::WeakPtr<Profile> profile,
 }
 
 }
-}
 
-using ardia::Reply;
-
-AC_PROFILE_CALL(ac_extensions_reload) {
-  Profile* profile = call.profile();
-  const std::string id = call.String("id");
-  const base::FilePath requested_path =
-      ardia::PathFromUTF8(call.String("path"));
-  const extensions::Extension* extension = ardia::Find(profile, id);
-  if (!extension) {
-    return call.TakeReply().Error("No such extension");
-  }
+void ReloadExtension(Profile* profile,
+                     const Extension* extension,
+                     const base::FilePath& requested_path,
+                     Reply reply) {
+  const std::string id = extension->id();
   const bool unpacked =
       extensions::Manifest::IsUnpackedLocation(extension->location());
   if (!requested_path.empty() && (!unpacked || !requested_path.IsAbsolute())) {
-    return call.TakeReply().Error(ardia::kMovedFolder);
+    return reply.Error(kMovedFolder);
   }
   if (!unpacked) {
     extensions::ExtensionRegistrar::Get(profile)
         ->ReloadExtensionWithQuietFailure(id);
-    return call.TakeReply().Ok();
+    return reply.Ok();
   }
-  scoped_refptr<const extensions::Extension> previous(extension);
+  scoped_refptr<const Extension> previous(extension);
   extensions::GetExtensionFileTaskRunner()->PostTaskAndReplyWithResult(
       FROM_HERE,
-      base::BindOnce(&ardia::ParseForReload, extension->path(),
-                     requested_path, id, ardia::ReloadFlags(profile, id)),
-      base::BindOnce(&ardia::ReloadParsed, profile->GetWeakPtr(),
-                     std::move(previous), call.TakeReply()));
+      base::BindOnce(&ParseForReload, extension->path(), requested_path, id,
+                     ReloadFlags(profile, id)),
+      base::BindOnce(&ReloadParsed, profile->GetWeakPtr(), std::move(previous),
+                     std::move(reply)));
+}
+
+}
+
+AC_PROFILE_CALL(ac_extensions_reload) {
+  const extensions::Extension* extension =
+      ardia::Find(call.profile(), call.String("id"));
+  if (!extension) {
+    return call.TakeReply().Error("No such extension");
+  }
+  ardia::ReloadExtension(call.profile(), extension,
+                         ardia::PathFromUTF8(call.String("path")),
+                         call.TakeReply());
 }

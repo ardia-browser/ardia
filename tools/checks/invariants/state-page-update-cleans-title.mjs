@@ -85,15 +85,20 @@ test("PageUpdate title invariant catches missing, late, wrong-helper, unimported
   assert.doesNotThrow(() => checkPageUpdateCleansTitle(FIXTURE_TAB_OPS));
   assert.doesNotThrow(() => checkPageUpdateCleansTitle(QUALIFIED_FIXTURE_TAB_OPS));
   const cleanLine = "        update.title = update.title.as_deref().map(clean_title);\n";
+  const cosmeticLine =
+    "        let cosmetic = update.title.as_ref().is_some_and(|t| *t != tab.title);\n";
+  const cleanAfterCosmetic = FIXTURE_TAB_OPS.replace(cleanLine, "").replace(
+    cosmeticLine,
+    `${cosmeticLine}${cleanLine}`,
+  );
+  assert.notEqual(cleanAfterCosmetic, FIXTURE_TAB_OPS);
+  assert.throws(
+    () => checkPageUpdateCleansTitle(cleanAfterCosmetic),
+    /before comparing cosmetic/,
+    "clean after cosmetic check",
+  );
   const mutations = [
     ["remove clean line", FIXTURE_TAB_OPS.replace(cleanLine, "")],
-    [
-      "clean after cosmetic check",
-      FIXTURE_TAB_OPS.replace(cleanLine, "").replace(
-        "t.title = title;",
-        "t.title = clean_title(&title);",
-      ),
-    ],
     [
       "wrong helper single_line",
       FIXTURE_TAB_OPS.replace("map(clean_title)", "map(single_line)"),

@@ -30,6 +30,7 @@ pub struct Folding {
     pub effects: Vec<Listed>,
     pub locked: bool,
     pub foreign: u64,
+    pub lasting_changes: bool,
     assembly: apply_batches::Assembly,
 }
 
@@ -66,6 +67,7 @@ impl Folding {
             effects: header.effects.clone(),
             locked,
             foreign,
+            lasting_changes: false,
             assembly: apply_batches::Assembly::default(),
         }
     }
@@ -102,6 +104,7 @@ impl Folding {
             effects: header.effects.clone(),
             locked: false,
             foreign: 0,
+            lasting_changes: false,
             assembly: apply_batches::Assembly::default(),
         }
     }
@@ -120,6 +123,7 @@ impl Folding {
             effects: Arc::unwrap_or_clone(head.effects),
             locked: head.locked,
             foreign: 0,
+            lasting_changes: false,
             assembly: apply_batches::Assembly::default(),
         }
     }
@@ -130,8 +134,14 @@ impl Folding {
 
     pub fn apply_header(&mut self, header: &FrameHeader) {
         self.n = header.n;
+        self.lasting_changes |= !header.acks.is_empty() || !header.effects.is_empty();
         if let Some(doc) = &header.doc {
-            self.doc = doc_of(doc);
+            let next = doc_of(doc);
+            if !self.lasting_changes {
+                self.lasting_changes =
+                    crate::commits::lasting(&self.doc) != crate::commits::lasting(&next);
+            }
+            self.doc = next;
         }
         if !header.acks.is_empty() {
             let acked: HashSet<&str> = header.acks.iter().map(String::as_str).collect();
@@ -145,6 +155,7 @@ impl Folding {
         if let Some(clock) = &body.clock {
             self.clock.observe(clock);
         }
+        self.lasting_changes |= !body.entries.is_empty();
         for entry in &body.entries {
             self.apply_entry(entry);
         }

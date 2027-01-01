@@ -1610,3 +1610,68 @@ fn a_bloated_pointer_to_the_state_is_damage_and_replaces_nothing() {
     }
     assert!(gen_path(at.path(), old).join(SNAPSHOT).exists());
 }
+
+fn idle_frame(store: &mut SyncStore, at: i64) {
+    let mut doc = (*store.head().doc).clone();
+    doc.last_synced_at = Some(at);
+    doc.clock = Some(state::sync_engine::format_hlc(at, 0, "DEV1"));
+    commit_doc(store, doc).unwrap();
+}
+
+#[test]
+fn idle_frames_do_not_trigger_hourly_compaction() {
+    let (fs, mut store) = new_store();
+    let now = state::store::now_ms();
+    idle_frame(&mut store, now);
+    let later = now + 2 * super::writer::COMPACT_EVERY_MS;
+    assert!(!store.compaction_due(later));
+    assert!(!reopened(&fs).compaction_due(later));
+}
+
+#[test]
+fn idle_frames_still_compact_at_the_frame_limit() {
+    use super::writer::{COMPACT_EVERY_MS, FRAMES_LIMIT};
+    let (fs, mut store) = new_store();
+    let now = state::store::now_ms();
+    let later = now + 2 * COMPACT_EVERY_MS;
+    for i in 1..FRAMES_LIMIT {
+        idle_frame(&mut store, now + i as i64);
+    }
+    drop(store);
+    let mut store = reopened(&fs);
+    assert_eq!(store.head().id.n, FRAMES_LIMIT - 1);
+    assert!(!store.compaction_due(later));
+    idle_frame(&mut store, later);
+    assert!(store.compaction_due(later));
+}
+
+#[test]
+fn hourly_compaction_remembers_data_even_if_removed_between_idle_frames() {
+    let now = state::store::now_ms();
+    let later = now + 2 * super::writer::COMPACT_EVERY_MS;
+    for change in ["sends", "tabCloses", "records", "effects"] {
+        let (fs, mut store) = new_store();
+        idle_frame(&mut store, now);
+        match change {
+            "records" => commit_scope(&mut store, "app", &pins_scope()).unwrap(),
+            "effects" => {
+                commit_fx(&mut store, vec![mark("test")]).unwrap();
+            }
+            field => {
+                let mut doc = (*store.head().doc).clone();
+                doc.extra
+                    .insert(field.into(), json!([{"url":"https://removed.example"}]));
+                commit_doc(&mut store, doc).unwrap();
+                commit_doc(&mut store, on_doc()).unwrap();
+            }
+        }
+        idle_frame(&mut store, now + 1);
+        assert!(store.compaction_due(later), "{change}");
+        drop(store);
+        let mut store = reopened(&fs);
+        assert!(store.compaction_due(later), "{change} after reopen");
+        store.compact(store.head().id).unwrap();
+        idle_frame(&mut store, later);
+        assert!(!store.compaction_due(later), "{change} after snapshot");
+    }
+}

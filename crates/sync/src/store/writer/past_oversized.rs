@@ -40,6 +40,7 @@ impl SyncStore {
             snapshot_bytes: 0,
             bytes: 0,
             compacted_at: now_ms(),
+            lasting_changes: false,
             dirty: HashMap::new(),
             owe_seq: 0,
             acks_queued: Vec::new(),

@@ -257,6 +257,11 @@ class MainActivity : ComponentActivity() {
         super.onConfigurationChanged(newConfig)
     }
 
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) PrivateScreen.matchOpenWindows(this)
+    }
+
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         NativePictureInPicture.userLeaving()

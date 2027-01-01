@@ -66,6 +66,21 @@ class PrivateLongScreenshotTest {
         assertEquals(listOf(scroller), targets())
     }
 
+    @Test
+    fun aListThePageOpensInItsOwnWindowIsLeftOutTooWhicheverCameFirst() {
+        val activity = Robolectric.buildActivity(Activity::class.java).setup().get()
+        fun open() = android.app.AlertDialog.Builder(activity).setItems(Array(60) { "Option $it" }, null).show().window!!.decorView
+        val excluded = View.SCROLL_CAPTURE_HINT_EXCLUDE or View.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS
+        val earlier = open()
+        PrivateScreen.leaveOutOfLongScreenshots(activity, true)
+        assertEquals(excluded, earlier.scrollCaptureHint)
+        val later = open()
+        PrivateScreen.matchOpenWindows(activity)
+        assertEquals(excluded, later.scrollCaptureHint)
+        PrivateScreen.leaveOutOfLongScreenshots(activity, false)
+        assertEquals(View.SCROLL_CAPTURE_HINT_AUTO, later.scrollCaptureHint)
+    }
+
     @OptIn(ExperimentalMaterial3Api::class)
     @Test
     fun aSheetOverAnythingIncognitoIsLeftOutTooAlthoughItIsItsOwnWindow() {

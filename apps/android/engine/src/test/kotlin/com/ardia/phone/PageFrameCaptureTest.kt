@@ -24,6 +24,7 @@ import com.ardia.browser.WebViewPage
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -48,7 +49,11 @@ class PageFrameCaptureTest {
         override fun evaluateJavascript(script: String, resultCallback: ValueCallback<String>?) {
             evaluated += script
             whenAsked()
-            resultCallback?.onReceiveValue(if (script == PageScrollScripts.ZOOMED) "0" else "1")
+            resultCallback?.onReceiveValue(when {
+                script == PageScrollScripts.ZOOMED -> "0"
+                script.contains("__ardiaDockViewport") -> "\"{}\""
+                else -> "1"
+            })
         }
     }
 
@@ -169,8 +174,10 @@ class PageFrameCaptureTest {
         regular.pageFinished(web(regular), "https://example.com/")
         settle()
         assertEquals(before, looks())
+        assertNull(regular.state.value.faviconUrl)
         capture.onScrollCaptureEnd {}
         settle()
         assertEquals(before + 1, looks())
+        assertEquals("the look of a page that finished meanwhile is read in full", "https://example.com/favicon.ico", regular.state.value.faviconUrl)
     }
 }

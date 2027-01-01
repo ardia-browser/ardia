@@ -37,6 +37,8 @@ class PageScrollCaptureTest {
         var draws = 0
         var lookHeld = false
         var onPaint: (() -> Unit)? = null
+        var onMark: (() -> Unit)? = null
+        var onDraw: (() -> Unit)? = null
         var onOwns: (() -> Unit)? = null
 
         fun reload() {
@@ -53,7 +55,7 @@ class PageScrollCaptureTest {
 
         override suspend fun evaluate(script: String, waitMillis: Long): Int? = when {
             script == PageScrollScripts.ZOOMED -> 0
-            script.startsWith(body(PageScrollScripts.MARK)) -> if (marked) 0 else 1.also { marked = true }
+            script.startsWith(body(PageScrollScripts.MARK)) -> if (marked) 0 else 1.also { marked = true; onMark?.invoke() }
             script.startsWith(body(PageScrollScripts.OWNS)) -> (if (marked) 1 else 0).also { onOwns?.invoke(); onOwns = null }
             script.startsWith(body(PageScrollScripts.HIDE_FIXED)) -> if (marked) 1.also { fixedShown = false } else -1
             script.startsWith(body(PageScrollScripts.SCROLL)) -> if (!marked) -1 else y(script)!!.toInt().also { scrollY = it }
@@ -69,6 +71,7 @@ class PageScrollCaptureTest {
 
         override suspend fun draw(region: Rect): Bitmap {
             draws += 1
+            onDraw?.invoke()
             return Bitmap.createBitmap(region.width(), region.height(), Bitmap.Config.ARGB_8888).apply { eraseColor(if (fixedShown) Color.RED else Color.BLUE) }
         }
     }
@@ -136,6 +139,18 @@ class PageScrollCaptureTest {
         assertFalse("the session's token is dropped", page.marked)
         assertFalse(page.lookHeld)
         assertTrue(page.scrollBarShown)
+    }
+
+    @Test
+    fun aPageStillScrollingAsTheCaptureStartsIsTakenFromWhereItWasDrawnOrNotAtAll() = runBlocking {
+        val moving = FakePage().apply { onMark = { scrollY = 3500 } }
+        val (capture) = opened(moving)
+        assertFalse(capture.tile(1080, belowTile, FakeSurface()).isEmpty)
+        assertEquals(5500, moving.scrollY)
+        capture.close()
+        assertEquals(3500, moving.restoredTo)
+        val (late) = opened(FakePage().apply { onDraw = { scrollY += 40 } })
+        assertTrue(late.tile(1080, startTile, FakeSurface()).isEmpty)
     }
 
     @Test

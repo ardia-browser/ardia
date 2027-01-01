@@ -199,7 +199,7 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
         turns.withLock {
             finish()
             session = host.capturablePage()?.let { begin(it) }
-            session?.let { it.screen = it.page.draw(Rect(0, 0, it.page.width, it.viewport)) }
+            session?.let { it.screen = it.page.draw(Rect(0, 0, it.page.width, it.viewport))?.takeIf { _ -> it.page.scrollY == it.start } }
         }
         watch()
     }

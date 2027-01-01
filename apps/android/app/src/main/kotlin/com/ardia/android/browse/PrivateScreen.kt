@@ -4,6 +4,7 @@ import android.app.Activity
 import android.os.Build
 import android.view.View
 import android.view.WindowManager
+import android.view.inspector.WindowInspector
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +35,13 @@ internal object PrivateScreen {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         activity.window.decorView.scrollCaptureHint =
             if (hidden) View.SCROLL_CAPTURE_HINT_EXCLUDE or View.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS else View.SCROLL_CAPTURE_HINT_AUTO
+        matchOpenWindows(activity)
+    }
+
+    fun matchOpenWindows(activity: Activity) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val hint = activity.window.decorView.scrollCaptureHint
+        WindowInspector.getGlobalWindowViews().forEach { it.scrollCaptureHint = hint }
     }
 
     fun hideFromRecents(activity: Activity, hidden: Boolean) {

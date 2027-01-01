@@ -299,6 +299,7 @@ async function harEntry(page: Page, requestId: string, entry: Json, mode: string
   const responseHeaders = clipHeaders(entry["responseHeaders"]);
   const redirectLocation = Object.entries(responseHeaders).find(([name]) => name.toLowerCase() === "location")?.[1] ?? "";
   const postData = entry["postData"];
+  const postType = Object.entries(headers).find(([name]) => name.toLowerCase() === "content-type")?.[1] ?? "";
   const request = new Map<string, Value>([
     ["method", pyValue(entry["method"])],
     ["url", pyValue(maskNetworkUrl(text(entry["url"] ?? "")))],
@@ -309,7 +310,7 @@ async function harEntry(page: Page, requestId: string, entry: Json, mode: string
     ["headersSize", -1n],
     ["bodySize", BigInt(codePoints(text(postData || "")).length)],
   ]);
-  if (postData) request.set("postData", new Map<string, Value>([["mimeType", pyValue(headers["Content-Type"] ?? "")], ["text", pyValue(postData)]]));
+  if (postData) request.set("postData", new Map<string, Value>([["mimeType", pyValue(postType)], ["text", pyValue(postData)]]));
   const response = new Map<string, Value>([
     ["status", pyValue(entry["status"] || 0)],
     ["statusText", pyValue(entry["statusText"] ?? "")],

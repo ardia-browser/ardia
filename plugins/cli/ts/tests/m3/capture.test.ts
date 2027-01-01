@@ -219,6 +219,21 @@ describe("network", () => {
     expect(text.endsWith('"cache": {}, "timings": {"send": 0, "wait": 0, "receive": 0}, "_resourceType": "Fetch"}]}}')).toBe(true);
     await expect(cmdNetwork(ctx, ["har", "stop"])).rejects.toThrow("No HAR recording is running");
   });
+
+  test("HAR names the posted type whatever case the page wrote the header in", async () => {
+    const { ctx, state } = rig((method) => (method === "Network.getResponseBody" ? { body: "", base64Encoded: false } : undefined));
+    const page = await state.page();
+    page.networkOn = true;
+    await cmdNetwork(ctx, ["har", "start"]);
+    emit(state, page, "Network.requestWillBeSent", {
+      requestId: "R",
+      type: "Fetch",
+      request: { url: "http://x/d.json", method: "POST", headers: { "content-type": "application/json" }, postData: "{}" },
+      wallTime: 1,
+    });
+    await cmdNetwork(ctx, ["har", "stop", "x.har"]);
+    expect(fs.readFileSync(path.join(ctx.cwd, "x.har"), "utf8")).toContain('"postData": {"mimeType": "application/json", "text": "{}"}');
+  });
 });
 
 describe("trace", () => {

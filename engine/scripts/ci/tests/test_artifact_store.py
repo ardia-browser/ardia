@@ -1825,6 +1825,128 @@ class FetchTreeFallbackTest(ArtifactStoreTestBase):
         for folder in ("out", "overlay", "listing"):
             self.assertTrue((parts / folder / "part").is_file())
 
+    def test_streaming_fetch_downloads_six_parts_concurrently_and_widens_per_file_streams(self):
+        self.assertEqual(artifact_store.PARALLEL_PARTS_STREAMING, 6)
+        self.assertEqual(artifact_store.STREAMS_PER_FILE_STREAMING, 6)
+        idx = self.signed_index("200-1", base_count=6)
+        barrier = threading.Barrier(6)
+        lock = threading.Lock()
+        state = {"entered": 0, "in_flight": 0, "peak": 0, "streams": set()}
+
+        class FakeUnpacker:
+            def __init__(self):
+                self.ready = []
+
+            def on_part_ready(self, folder, dest, part_digests):
+                with lock:
+                    self.ready.append(folder)
+
+        def fake_fetch_streaming(name, dest, branch):
+            dest = pathlib.Path(dest)
+            dest.mkdir(parents=True, exist_ok=True)
+            streams = getattr(artifact_store._stream_ctx, "streams_per_file", None)
+            with lock:
+                state["streams"].add(streams)
+                state["entered"] += 1
+                join_barrier = state["entered"] <= 6
+                state["in_flight"] += 1
+                state["peak"] = max(state["peak"], state["in_flight"])
+            if join_barrier:
+                barrier.wait(timeout=5)
+            try:
+                (dest / "part").write_bytes(name.encode())
+            finally:
+                with lock:
+                    state["in_flight"] -= 1
+
+        unpacker = FakeUnpacker()
+        expected_streaming = min(artifact_store.STREAMS_PER_FILE_STREAMING, max(1, artifact_store.MAX_CONCURRENT_STREAMS))
+        with mock.patch.object(artifact_store, "fetch_artifact", side_effect=fake_fetch_streaming):
+            artifact_store.fetch_snapshot_parts(idx, self.tmp / "stream-parts", "main", unpacker=unpacker)
+        self.assertGreaterEqual(state["peak"], 6)
+        self.assertEqual(state["streams"], {expected_streaming})
+        self.assertEqual(len(unpacker.ready), 9)
+
+        non_streaming_streams = set()
+
+        def fake_fetch_non_streaming(name, dest, branch):
+            dest = pathlib.Path(dest)
+            dest.mkdir(parents=True, exist_ok=True)
+            with lock:
+                non_streaming_streams.add(getattr(artifact_store._stream_ctx, "streams_per_file", None))
+            (dest / "part").write_bytes(name.encode())
+
+        with mock.patch.object(artifact_store, "fetch_artifact", side_effect=fake_fetch_non_streaming):
+            artifact_store.fetch_snapshot_parts(idx, self.tmp / "plain-parts", "main", unpacker=None)
+        self.assertEqual(non_streaming_streams, {artifact_store.STREAMS_PER_FILE})
+
+    def test_range_reader_widened_streams_and_close_cancels_pending_blocks(self):
+        block = 64
+        total = block * 10
+        started = []
+        gate = threading.Event()
+        lock = threading.Lock()
+
+        def fake_fetch_range(url, fd, start, end, sleep=None, uniform=None):
+            with lock:
+                started.append((start, end))
+            if start != 0:
+                gate.wait(timeout=5)
+            return bytes([start // block]) * (end - start + 1)
+
+        with mock.patch.object(artifact_store.RangeReader, "block_size", block), \
+                mock.patch.object(artifact_store, "fetch_range", side_effect=fake_fetch_range), \
+                artifact_store.worker_pool(6) as pool:
+            reader = artifact_store.RangeReader("url", total, pool, streams=6)
+            buf = bytearray(block)
+            self.assertEqual(reader.readinto(buf), block)
+            self.assertEqual(len(reader.blocks), 6)
+            self.assertEqual(sorted(reader.blocks.keys()), [i * block for i in range(6)])
+            reader.close()
+            self.assertEqual(reader.blocks, {})
+            reader.close()
+            gate.set()
+
+        fake_futures = [mock.Mock() for _ in range(3)]
+        reader_cancel = artifact_store.RangeReader("url", total, mock.Mock(), streams=6)
+        reader_cancel.blocks = {0: fake_futures[0], block: fake_futures[1], 2 * block: fake_futures[2]}
+        reader_cancel.close()
+        for future in fake_futures:
+            future.cancel.assert_called_once_with()
+        self.assertEqual(reader_cancel.blocks, {})
+        reader_cancel.close()
+
+    def test_download_uses_large_buffered_reader_for_large_blobs_and_caps_small_blobs(self):
+        small_zip = make_zip_bytes({"a.bin": b"small"})
+        large_zip = make_zip_bytes({"b.bin": b"x" * (6 << 20)})
+        seen_sizes = []
+        real_buffered = io.BufferedReader
+
+        def spy_buffered(raw, buffer_size=io.DEFAULT_BUFFER_SIZE):
+            seen_sizes.append(buffer_size)
+            return real_buffered(raw, buffer_size=buffer_size)
+
+        def serve_blob(data):
+            url, _ = self.signed_url(["http://example.invalid/blob"])
+
+            def fake_range(_url, _fd, start, end, sleep=None, uniform=None):
+                return data[start:end + 1]
+
+            return url, fake_range
+
+        for idx, (label, payload, expected) in enumerate([
+            ("small", small_zip, 8192),
+            ("large", large_zip, min(len(large_zip), artifact_store.RangeReader.block_size, 4 << 20)),
+        ]):
+            seen_sizes.clear()
+            url, fake_range = serve_blob(payload)
+            with mock.patch.object(artifact_store, "SignedUrl", return_value=url), \
+                    mock.patch.object(artifact_store, "blob_size", return_value=len(payload)), \
+                    mock.patch.object(artifact_store, "fetch_range", side_effect=fake_range), \
+                    mock.patch.object(io, "BufferedReader", side_effect=spy_buffered):
+                artifact_store.download({"name": label, "size_in_bytes": len(payload)}, self.tmp / f"dl-{idx}")
+            self.assertEqual(seen_sizes, [expected])
+
 
 class KeepAliveAndInlineDigestsTest(ArtifactStoreTestBase):
     def test_range_reader_block_size_and_concurrent_stream_cap(self):

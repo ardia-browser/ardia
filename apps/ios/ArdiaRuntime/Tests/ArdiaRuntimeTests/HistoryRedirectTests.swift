@@ -127,7 +127,7 @@ struct HistoryRedirectTests {
       guard recording, sawStop else { return }
       if tab.state.url == home { sawHome = true }
       if sawHome, !tab.state.isLoading, tab.state.url == home { sawEnded = true }
-      if sawHome, tab.state.url == other {
+      if tab.state.url == other {
         flashes.append("\(source): url=\(String(describing: tab.state.url)) loading=\(tab.state.isLoading)")
       } else if sawEnded, tab.lastCommittedURL != home || tab.state.url != home || tab.state.isLoading {
         flashes.append("\(source): url=\(String(describing: tab.state.url)) loading=\(tab.state.isLoading) committed=\(String(describing: tab.lastCommittedURL))")
@@ -150,13 +150,13 @@ struct HistoryRedirectTests {
           recorder.stopped = true
           if defersOneTurn {
             Task {
-              recorder.sawStop = true
               tab.stopLoading()
+              recorder.sawStop = true
               recorder.record("afterStop")
             }
           } else {
-            recorder.sawStop = true
             tab.stopLoading()
+            recorder.sawStop = true
             recorder.record("afterStop")
           }
         }

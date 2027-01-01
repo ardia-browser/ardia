@@ -300,8 +300,8 @@ public final class WebTab: NSObject {
     guard let webView else { return }
     let wasLoading = webView.isLoading
     webView.stopLoading()
-    let isDropped = stoppedLoad.stopSent(stillLoading: webView.isLoading)
-    if isDropped {
+    let newlyDropped = stoppedLoad.stopSent(stillLoading: webView.isLoading)
+    if newlyDropped {
       let next = pendingAfterStop
       pendingAfterStop = nil
       stoppedHistoryRepair.cleared()
@@ -309,10 +309,12 @@ public final class WebTab: NSObject {
       runAfterStop(next, in: webView, repairs: false)
       return
     }
-    if stoppedHistoryRepair.stopSent(wasLoading: wasLoading, stillLoading: webView.isLoading, isDropped: isDropped) {
+    if stoppedHistoryRepair.stopSent(wasLoading: wasLoading, stillLoading: webView.isLoading, isDropped: stoppedLoad.isDropped) {
       let next = pendingAfterStop
       pendingAfterStop = nil
       runAfterStop(next, in: webView, repairs: true)
+    } else if stoppedHistoryRepair.isWaiting {
+      urlChanged(pageURL)
     }
   }
 

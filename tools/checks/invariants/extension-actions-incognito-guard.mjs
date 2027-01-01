@@ -2,6 +2,22 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import { read, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
 
+const SINK_RUN_ACTION = /->RunAction\s*\(/;
+const SINK_GET_EXTENSION_ACTION = /->GetExtensionAction\s*\(/;
+const SINK_SIDE_PANEL_GET = /\bSidePanelService::Get\s*\(/;
+const SINK_GET_OPTIONS = /->GetOptions\s*\(/;
+const ALL_SINK_PATTERNS = [
+  SINK_RUN_ACTION,
+  SINK_GET_EXTENSION_ACTION,
+  SINK_SIDE_PANEL_GET,
+  SINK_GET_OPTIONS,
+];
+const EXTENSION_ARG_SINKS = new Set([
+  SINK_RUN_ACTION,
+  SINK_GET_EXTENSION_ACTION,
+  SINK_GET_OPTIONS,
+]);
+
 const ADAPTERS = [
   {
     name: "mac",
@@ -12,17 +28,17 @@ const ADAPTERS = [
       {
         name: "executeExtensionAction:",
         sig: /- \(NSString\*\)executeExtensionAction:\(NSString\*\)extensionId\s*\{/,
-        sinks: [/->RunAction\s*\(/],
+        sinks: [SINK_RUN_ACTION],
       },
       {
         name: "actionStatesForExtensions:",
         sig: /- \(NSDictionary<NSString\*, NSDictionary\*>\*\)actionStatesForExtensions:\s*\(NSArray<NSString\*>\*\)extensionIds\s*\{/,
-        sinks: [/->GetExtensionAction\s*\(/],
+        sinks: [SINK_GET_EXTENSION_ACTION],
       },
       {
         name: "sidePanelURLForExtension:",
         sig: /- \(NSString\*\)sidePanelURLForExtension:\(NSString\*\)extensionId\s*\{/,
-        sinks: [/\bSidePanelService::Get\s*\(/, /->GetOptions\s*\(/],
+        sinks: [SINK_SIDE_PANEL_GET, SINK_GET_OPTIONS],
       },
     ],
   },
@@ -35,17 +51,17 @@ const ADAPTERS = [
       {
         name: "LinuxExecuteExtensionAction",
         sig: /\bstd::string\s+LinuxExecuteExtensionAction\s*\([^)]*\)\s*\{/,
-        sinks: [/->RunAction\s*\(/],
+        sinks: [SINK_RUN_ACTION],
       },
       {
         name: "ActionStatesOf",
         sig: /\bbase::DictValue\s+ActionStatesOf\s*\([^)]*\)\s*\{/,
-        sinks: [/->GetExtensionAction\s*\(/],
+        sinks: [SINK_GET_EXTENSION_ACTION],
       },
       {
         name: "SidePanelUrlOf",
         sig: /\bbase::Value\s+SidePanelUrlOf\s*\([^)]*\)\s*\{/,
-        sinks: [/\bSidePanelService::Get\s*\(/, /->GetOptions\s*\(/],
+        sinks: [SINK_SIDE_PANEL_GET, SINK_GET_OPTIONS],
       },
     ],
   },
@@ -58,17 +74,17 @@ const ADAPTERS = [
       {
         name: "ExecuteExtensionAction",
         sig: /\bstd::string\s+ExecuteExtensionAction\s*\([^)]*\)\s*\{/,
-        sinks: [/->GetExtensionAction\s*\(/, /->RunAction\s*\(/],
+        sinks: [SINK_GET_EXTENSION_ACTION, SINK_RUN_ACTION],
       },
       {
         name: "ExtensionActionStatesOf",
         sig: /\bstd::optional<base::DictValue>\s+ExtensionActionStatesOf\s*\([^)]*\)\s*\{/,
-        sinks: [/->GetExtensionAction\s*\(/],
+        sinks: [SINK_GET_EXTENSION_ACTION],
       },
       {
         name: "ExtensionSidePanelUrl",
         sig: /\bstd::string\s+ExtensionSidePanelUrl\s*\([^)]*\)\s*\{/,
-        sinks: [/\bSidePanelService::Get\s*\(/, /->GetOptions\s*\(/],
+        sinks: [SINK_SIDE_PANEL_GET, SINK_GET_OPTIONS],
       },
     ],
   },
@@ -358,212 +374,205 @@ function enclosingBlock(masked, targetIndex) {
   return null;
 }
 
+function firstTopLevelArg(argList) {
+  let parenDepth = 0;
+  let braceDepth = 0;
+  let bracketDepth = 0;
+  for (let at = 0; at < argList.length; at++) {
+    const ch = argList[at];
+    if (ch === "(") parenDepth++;
+    else if (ch === ")") parenDepth--;
+    else if (ch === "{") braceDepth++;
+    else if (ch === "}") braceDepth--;
+    else if (ch === "[") bracketDepth++;
+    else if (ch === "]") bracketDepth--;
+    else if (ch === "," && parenDepth === 0 && braceDepth === 0 && bracketDepth === 0) {
+      return argList.slice(0, at).trim();
+    }
+  }
+  return argList.trim();
+}
+
 function checkMethodSinks(body, spec, method) {
-  const callRe = new RegExp(`\\b${spec.helper}\\s*\\(`, "g");
-  const allCalls = [...body.masked.matchAll(callRe)].map((m) => ({
-    index: m.index,
-    end: m.index + m[0].length,
-  }));
-  if (allCalls.length === 0) {
+  const calls = [...body.masked.matchAll(new RegExp(`\\b${spec.helper}\\s*\\(`, "g"))];
+  if (calls.length === 0) {
     return [`${spec.name}: ${method.name} must call ${spec.helper}(...)`];
   }
-  const bindRe = new RegExp(
+  if (calls.length > 1) {
+    return [`${spec.name}: ${method.name} must call ${spec.helper}(...) exactly once`];
+  }
+
+  const bindMatch = new RegExp(
     `\\b([A-Za-z_]\\w*)\\s*(?<![=!<>])=(?!=)\\s*${spec.helper}\\s*\\(`,
-    "g",
-  );
-  const allBindings = [...body.masked.matchAll(bindRe)].map((m) => ({
-    varName: m[1],
-    index: m.index,
-    end: m.index + m[0].length,
-  }));
-  const boundEnds = new Set(allBindings.map((b) => b.end));
-  if (allCalls.some((c) => !boundEnds.has(c.end))) {
+  ).exec(body.masked);
+  if (!bindMatch || bindMatch.index + bindMatch[0].length !== calls[0].index + calls[0][0].length) {
     return [`${spec.name}: ${method.name} must bind ${spec.helper}(...) to a variable`];
   }
 
-  const allSinks = [];
-  for (const sink of method.sinks) {
-    const flags = sink.flags.includes("g") ? sink.flags : `${sink.flags}g`;
-    const matches = [...body.masked.matchAll(new RegExp(sink.source, flags))];
+  const varName = bindMatch[1];
+  const writes = [
+    ...body.masked.matchAll(new RegExp(`\\b${varName}\\s*(?<![=!<>])=(?!=)`, "g")),
+  ];
+  if (writes.length !== 1) {
+    return [`${spec.name}: ${method.name} must not reassign ${varName}`];
+  }
+
+  const expectedSinks = [];
+  for (const pattern of ALL_SINK_PATTERNS) {
+    const flags = pattern.flags.includes("g") ? pattern.flags : `${pattern.flags}g`;
+    const matches = [...body.masked.matchAll(new RegExp(pattern.source, flags))];
+    if (!method.sinks.includes(pattern)) {
+      if (matches.length > 0) {
+        return [`${spec.name}: ${method.name} contains unexpected extension action sink`];
+      }
+      continue;
+    }
     if (matches.length === 0) {
       return [`${spec.name}: ${method.name} is missing its expected extension action sink`];
     }
-    for (const m of matches) {
-      allSinks.push({ sink, start: m.index, end: m.index + m[0].length });
+    if (matches.length > 1) {
+      return [`${spec.name}: ${method.name} must contain each expected extension action sink exactly once`];
     }
+    expectedSinks.push({
+      sink: pattern,
+      start: matches[0].index,
+      end: matches[0].index + matches[0][0].length,
+    });
   }
-  if (allSinks.some((occ) => occ.start < allBindings[0].index)) {
+
+  if (expectedSinks.some((occ) => occ.start < bindMatch.index)) {
     return [`${spec.name}: ${method.name} must call ${spec.helper}(...) before its action sink`];
   }
 
-  const msgFor = (name) =>
-    `${spec.name}: ${method.name} must null-guard ${name} from ${spec.helper}(...) before its action sink`;
-  const blockMap = new Map();
-  for (const binding of allBindings) {
-    const block = enclosingBlock(body.masked, binding.index);
-    if (!block) {
-      return [msgFor(binding.varName)];
-    }
-    if (!blockMap.has(block.open)) {
-      blockMap.set(block.open, {
-        open: block.open,
-        close: block.close,
-        firstBindIndex: binding.index,
-        firstVarName: binding.varName,
-      });
+  const derefRe = new RegExp(`^\\*\\s*${varName}$`);
+  for (const occ of expectedSinks) {
+    if (!EXTENSION_ARG_SINKS.has(occ.sink)) continue;
+    const parsedArgs = extractParenExpr(body.masked, occ.end - 1);
+    const firstArg = parsedArgs ? firstTopLevelArg(parsedArgs.expr) : "";
+    if (firstArg !== varName && !derefRe.test(firstArg)) {
+      return [`${spec.name}: ${method.name} must pass ${varName} from ${spec.helper}(...) to its action sink`];
     }
   }
-  const blocks = [...blockMap.values()];
-  const tightestBindingBlock = (pos) => {
-    let best = null;
-    for (const block of blocks) {
-      if (block.open < pos && pos < block.close && (!best || block.open > best.open)) {
-        best = block;
+
+  const unguardedMessage = `${spec.name}: ${method.name} must null-guard ${varName} from ${spec.helper}(...) before its action sink`;
+  const block = enclosingBlock(body.masked, bindMatch.index);
+  if (!block) {
+    return [unguardedMessage];
+  }
+
+  const base = block.open + 1;
+  const blockInner = body.masked.slice(base, block.close);
+  let at = skipStatement(blockInner, bindMatch.index - base);
+  const bindStmtEnd = base + at;
+  if (expectedSinks.some((occ) => occ.start < bindStmtEnd || occ.end > block.close)) {
+    return [unguardedMessage];
+  }
+
+  const sinksInSpan = (absStart, absEnd) => {
+    const idxs = [];
+    for (let i = 0; i < expectedSinks.length; i++) {
+      const occ = expectedSinks[i];
+      if (occ.start >= absStart && occ.end <= absEnd) {
+        idxs.push(i);
       }
     }
-    return best;
+    return idxs;
   };
-
   const covered = new Set();
-  const freshBindRe = new RegExp(
-    `^[^;?]*?\\b([A-Za-z_]\\w*)\\s*(?<![=!<>])=(?!=)\\s*${spec.helper}\\s*\\(`,
-  );
+  const markCovered = (absStart, absEnd) => {
+    for (const idx of sinksInSpan(absStart, absEnd)) covered.add(idx);
+  };
+  const hasSink = (absStart, absEnd) => sinksInSpan(absStart, absEnd).length > 0;
 
-  for (const block of blocks) {
-    const base = block.open + 1;
-    const blockInner = body.masked.slice(base, block.close);
-    const sinksInSpan = (absStart, absEnd) => {
-      const idxs = [];
-      for (let i = 0; i < allSinks.length; i++) {
-        const occ = allSinks[i];
+  const gatedVars = new Set([varName]);
+  let guarded = false;
+
+  while (at < blockInner.length) {
+    at = skipWhitespace(blockInner, at);
+    if (at >= blockInner.length) break;
+    if (blockInner[at] === ";") {
+      at++;
+      continue;
+    }
+    const nextRaw = skipStatement(blockInner, at);
+    const next = nextRaw > at ? nextRaw : at + 1;
+    const stmt = blockInner.slice(at, next);
+    const absStart = base + at;
+    const absEnd = base + next;
+
+    if (guarded) {
+      markCovered(absStart, absEnd);
+      at = next;
+      continue;
+    }
+    const ifMatch = /^if\s*\(/.exec(stmt);
+    if (ifMatch) {
+      const open = at + ifMatch[0].length - 1;
+      const parsed = extractParenExpr(blockInner, open);
+      const consequent = parsed ? readConsequent(blockInner, parsed.close) : null;
+      if (parsed && consequent) {
+        const condStart = base + open + 1;
+        const condEnd = base + parsed.close;
+        const consStart = base + skipWhitespace(blockInner, parsed.close + 1);
+        const consEnd = base + consequent.end;
+        const elseAt = skipWhitespace(blockInner, consequent.end);
+        const hasElse = /^else\b/.test(blockInner.slice(elseAt));
+        const elseStart = base + elseAt;
         if (
-          occ.start >= absStart &&
-          occ.end <= absEnd &&
-          tightestBindingBlock(occ.start)?.open === block.open
+          !hasElse &&
+          conditionTriggersOnNull(parsed.expr, gatedVars) &&
+          isUnconditionalExit(consequent.text)
         ) {
-          idxs.push(i);
-        }
-      }
-      return idxs;
-    };
-    const markCovered = (absStart, absEnd) => {
-      for (const idx of sinksInSpan(absStart, absEnd)) covered.add(idx);
-    };
-    const hasBlockSink = (absStart, absEnd) => sinksInSpan(absStart, absEnd).length > 0;
-
-    let at = skipStatement(blockInner, block.firstBindIndex - base);
-    let activeVar = block.firstVarName;
-    let gatedVars = new Set([activeVar]);
-    let guarded = false;
-
-    while (at < blockInner.length) {
-      at = skipWhitespace(blockInner, at);
-      if (at >= blockInner.length) break;
-      if (blockInner[at] === ";") {
-        at++;
-        continue;
-      }
-      const nextRaw = skipStatement(blockInner, at);
-      const next = nextRaw > at ? nextRaw : at + 1;
-      const stmt = blockInner.slice(at, next);
-      const absStart = base + at;
-      const absEnd = base + next;
-
-      const hasFreshCall = allCalls.some(
-        (c) =>
-          c.index >= absStart &&
-          c.index < absEnd &&
-          tightestBindingBlock(c.index)?.open === block.open,
-      );
-      if (hasFreshCall) {
-        if (hasBlockSink(absStart, absEnd)) {
-          return [msgFor(activeVar)];
-        }
-        const freshBind = freshBindRe.exec(stmt);
-        guarded = false;
-        if (freshBind) {
-          activeVar = freshBind[1];
-          gatedVars = new Set([activeVar]);
-        } else {
-          gatedVars = new Set();
-        }
-        at = next;
-        continue;
-      }
-      if (guarded) {
-        markCovered(absStart, absEnd);
-        at = next;
-        continue;
-      }
-      const ifMatch = /^if\s*\(/.exec(stmt);
-      if (ifMatch) {
-        const open = at + ifMatch[0].length - 1;
-        const parsed = extractParenExpr(blockInner, open);
-        const consequent = parsed ? readConsequent(blockInner, parsed.close) : null;
-        if (parsed && consequent) {
-          const condStart = base + open + 1;
-          const condEnd = base + parsed.close;
-          const consStart = base + skipWhitespace(blockInner, parsed.close + 1);
-          const consEnd = base + consequent.end;
-          const elseAt = skipWhitespace(blockInner, consequent.end);
-          const hasElse = /^else\b/.test(blockInner.slice(elseAt));
-          const elseStart = base + elseAt;
-          if (
-            !hasElse &&
-            conditionTriggersOnNull(parsed.expr, gatedVars) &&
-            isUnconditionalExit(consequent.text)
-          ) {
-            if (hasBlockSink(condStart, condEnd) || hasBlockSink(consStart, consEnd)) {
-              return [msgFor(activeVar)];
-            }
-            guarded = true;
-          } else if (conditionRequiresNonNull(parsed.expr, gatedVars)) {
-            if (hasBlockSink(condStart, condEnd) || (hasElse && hasBlockSink(elseStart, absEnd))) {
-              return [msgFor(activeVar)];
-            }
-            markCovered(consStart, consEnd);
-          } else if (hasBlockSink(absStart, absEnd)) {
-            return [msgFor(activeVar)];
+          if (hasSink(condStart, condEnd) || hasSink(consStart, consEnd)) {
+            return [unguardedMessage];
           }
-        } else if (hasBlockSink(absStart, absEnd)) {
-          return [msgFor(activeVar)];
-        }
-        at = next;
-        continue;
-      }
-      const assign = /^([^;?]*?\b([A-Za-z_]\w*)\s*(?<![=!<>])=(?!=))([\s\S]*);$/.exec(stmt);
-      if (assign) {
-        const rhsAbsStart = absStart + assign[1].length;
-        const ternary = splitTopLevelTernary(assign[3]);
-        if (
-          ternary &&
-          conditionRequiresNonNull(ternary.cond, gatedVars) &&
-          /^(?:nullptr|nil)$/.test(ternary.falseExpr.trim())
-        ) {
-          const trueStart = rhsAbsStart + ternary.qMark + 1;
-          const trueEnd = rhsAbsStart + ternary.colon;
-          if (
-            hasBlockSink(rhsAbsStart, rhsAbsStart + ternary.qMark) ||
-            hasBlockSink(trueEnd + 1, absEnd)
-          ) {
-            return [msgFor(activeVar)];
+          guarded = true;
+        } else if (conditionRequiresNonNull(parsed.expr, gatedVars)) {
+          if (hasSink(condStart, condEnd) || (hasElse && hasSink(elseStart, absEnd))) {
+            return [unguardedMessage];
           }
-          markCovered(trueStart, trueEnd);
-          gatedVars.add(assign[2]);
-          at = next;
-          continue;
+          markCovered(consStart, consEnd);
+        } else if (hasSink(absStart, absEnd)) {
+          return [unguardedMessage];
         }
-        gatedVars.delete(assign[2]);
-      }
-      if (hasBlockSink(absStart, absEnd)) {
-        return [msgFor(activeVar)];
+      } else if (hasSink(absStart, absEnd)) {
+        return [unguardedMessage];
       }
       at = next;
+      continue;
     }
+    const assign = /^([^;?]*?\b([A-Za-z_]\w*)\s*(?<![=!<>])=(?!=))([\s\S]*);$/.exec(stmt);
+    if (assign) {
+      const rhsAbsStart = absStart + assign[1].length;
+      const ternary = splitTopLevelTernary(assign[3]);
+      if (
+        ternary &&
+        conditionRequiresNonNull(ternary.cond, gatedVars) &&
+        /^(?:nullptr|nil)$/.test(ternary.falseExpr.trim())
+      ) {
+        const trueStart = rhsAbsStart + ternary.qMark + 1;
+        const trueEnd = rhsAbsStart + ternary.colon;
+        if (
+          hasSink(rhsAbsStart, rhsAbsStart + ternary.qMark) ||
+          hasSink(trueEnd + 1, absEnd)
+        ) {
+          return [unguardedMessage];
+        }
+        markCovered(trueStart, trueEnd);
+        gatedVars.add(assign[2]);
+        at = next;
+        continue;
+      }
+      gatedVars.delete(assign[2]);
+    }
+    if (hasSink(absStart, absEnd)) {
+      return [unguardedMessage];
+    }
+    at = next;
   }
 
-  if (allSinks.some((_, idx) => !covered.has(idx))) {
-    return [msgFor(allBindings[0].varName)];
+  if (expectedSinks.some((_, idx) => !covered.has(idx))) {
+    return [unguardedMessage];
   }
   return [];
 }
@@ -772,18 +781,6 @@ test("the incognito extension action invariant rejects missing, inverted, weaken
   );
   assert.notEqual(macEnclosingIf, GOOD_MAC);
   assert.deepEqual(checkAdapter(macEnclosingIf, macSample), []);
-  const macSecondGuarded = GOOD_MAC.replace(
-    `  return runner->RunAction(extension, true) ? @"popup" : @"none";`,
-    `  bool first = runner->RunAction(extension, true);
-  const extensions::Extension* second = EnabledExtension(
-      _contents->GetBrowserContext(), base::SysNSStringToUTF8(extensionId));
-  if (!second) {
-    return @"none";
-  }
-  return first && runner->RunAction(second, true) ? @"popup" : @"none";`,
-  );
-  assert.notEqual(macSecondGuarded, GOOD_MAC);
-  assert.deepEqual(checkAdapter(macSecondGuarded, macSample), []);
 
   const mutations = [
     [
@@ -1098,7 +1095,7 @@ test("the incognito extension action invariant rejects missing, inverted, weaken
       macSample,
       "  return @{};\n}",
       "  (void)extensions::ExtensionActionManager::Get(context)->GetExtensionAction(*extension);\n  return @{};\n}",
-      "mac: actionStatesForExtensions: must null-guard extension from EnabledExtension(...) before its action sink",
+      "mac: actionStatesForExtensions: must contain each expected extension action sink exactly once",
     ],
     [
       "linux ActionStatesOf unguarded GetExtensionAction after loop with second lookup",
@@ -1106,7 +1103,7 @@ test("the incognito extension action invariant rejects missing, inverted, weaken
       linuxSample,
       "  return {};\n}",
       "  const extensions::Extension* second = Enabled(context, id);\n  (void)extensions::ExtensionActionManager::Get(context)->GetExtensionAction(*second);\n  return {};\n}",
-      "linux: ActionStatesOf must null-guard second from Enabled(...) before its action sink",
+      "linux: ActionStatesOf must call Enabled(...) exactly once",
     ],
     [
       "mac executeExtensionAction second lookup followed by unguarded RunAction",
@@ -1117,16 +1114,81 @@ test("the incognito extension action invariant rejects missing, inverted, weaken
   const extensions::Extension* second = EnabledExtension(
       _contents->GetBrowserContext(), base::SysNSStringToUTF8(extensionId));
   return first && runner->RunAction(second, true) ? @"popup" : @"none";`,
-      "mac: executeExtensionAction: must null-guard second from EnabledExtension(...) before its action sink",
+      "mac: executeExtensionAction: must call EnabledExtension(...) exactly once",
     ],
     [
-      "mac executeExtensionAction discarded second helper lookup",
+      "mac executeExtensionAction wrong-variable guard via second lookup",
+      GOOD_MAC,
+      macSample,
+      `  if (!extension || !runner) {
+    return @"none";
+  }`,
+      `  const extensions::Extension* second = EnabledExtension(
+      _contents->GetBrowserContext(), base::SysNSStringToUTF8(extensionId));
+  if (!second || !runner) {
+    return @"none";
+  }`,
+      "mac: executeExtensionAction: must call EnabledExtension(...) exactly once",
+    ],
+    [
+      "mac executeExtensionAction nested-block second lookup",
       GOOD_MAC,
       macSample,
       `  return runner->RunAction(extension, true) ? @"popup" : @"none";`,
-      `  EnabledExtension(_contents->GetBrowserContext(), base::SysNSStringToUTF8(extensionId));
+      `  if (extension) {
+    bool first = runner->RunAction(extension, true);
+    const extensions::Extension* second = EnabledExtension(
+        _contents->GetBrowserContext(), base::SysNSStringToUTF8(extensionId));
+    if (!second) {
+      return @"none";
+    }
+    return first && runner->RunAction(second, true) ? @"popup" : @"none";
+  }
+  return @"none";`,
+      "mac: executeExtensionAction: must call EnabledExtension(...) exactly once",
+    ],
+    [
+      "wrong extension variable passed to RunAction",
+      GOOD_MAC,
+      macSample,
+      "runner->RunAction(extension, true)",
+      "runner->RunAction(other, true)",
+      "mac: executeExtensionAction: must pass extension from EnabledExtension(...) to its action sink",
+    ],
+    [
+      "wrong extension variable passed to GetExtensionAction",
+      GOOD_WINDOWS,
+      windowsSample,
+      `    extensions::ExtensionAction* action =
+        extension ? extensions::ExtensionActionManager::Get(context)->GetExtensionAction(*extension) : nullptr;`,
+      `    extensions::ExtensionAction* action =
+        extension ? extensions::ExtensionActionManager::Get(context)->GetExtensionAction(*other) : nullptr;`,
+      "windows: ExtensionActionStatesOf must pass extension from EnabledExtension(...) to its action sink",
+    ],
+    [
+      "wrong extension variable passed to GetOptions",
+      GOOD_LINUX,
+      linuxSample,
+      "service->GetOptions(*extension, tab_id)",
+      "service->GetOptions(*other, tab_id)",
+      "linux: SidePanelUrlOf must pass extension from Enabled(...) to its action sink",
+    ],
+    [
+      "reassigned extension after null guard",
+      GOOD_MAC,
+      macSample,
+      `  return runner->RunAction(extension, true) ? @"popup" : @"none";`,
+      `  extension = other;
   return runner->RunAction(extension, true) ? @"popup" : @"none";`,
-      "mac: executeExtensionAction: must bind EnabledExtension(...) to a variable",
+      "mac: executeExtensionAction: must not reassign extension",
+    ],
+    [
+      "unexpected sink added to sidePanelURLForExtension",
+      GOOD_MAC,
+      macSample,
+      "  auto options = service->GetOptions(*extension, self.tabId);",
+      "  (void)runner->RunAction(extension, true);\n  auto options = service->GetOptions(*extension, self.tabId);",
+      "mac: sidePanelURLForExtension: contains unexpected extension action sink",
     ],
   ];
 

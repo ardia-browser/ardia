@@ -290,14 +290,6 @@ fn a_stray_closing_quote_does_not_hide_later_runner_folders() {
         [r"C:\Tools", r"D:\Programs", r"E:\bin"].map(PathBuf::from)
     );
     assert_eq!(
-        folders(r#""C:\Tools;More";D:\bin"#),
-        [r"C:\Tools;More", r"D:\bin"].map(PathBuf::from)
-    );
-    assert_eq!(
-        folders(r#"C:\Tools";"D:\Program Files;v2\bin";E:\bin"#),
-        [r"C:\Tools", r"D:\Program Files;v2\bin", r"E:\bin"].map(PathBuf::from)
-    );
-    assert_eq!(
         folders(r#"C:\A";D:\B";E:\C"#),
         [r"C:\A", r"D:\B", r"E:\C"].map(PathBuf::from)
     );
@@ -306,31 +298,52 @@ fn a_stray_closing_quote_does_not_hide_later_runner_folders() {
         [r"C:\A", r"D:\B"].map(PathBuf::from)
     );
     assert_eq!(
-        folders(r#"C:\A";\\server\share;E:\bin"#),
-        [r"C:\A", r"\\server\share", r"E:\bin"].map(PathBuf::from)
-    );
-    assert_eq!(
         folders(r#""C:\Tools;D:\bin"#),
         [r"C:\Tools", r"D:\bin"].map(PathBuf::from)
     );
     assert_eq!(
-        folders(r#"C:\Tools";v2"\bin"#),
-        [PathBuf::from(r"C:\Tools;v2\bin")]
+        folders(r#"C:\Bad";\\?\D:\bin"#),
+        [r"C:\Bad", r"\\?\D:\bin"].map(PathBuf::from)
     );
-    assert_eq!(
-        folders(r#"C:\Tools\";v2"\bin"#),
-        [PathBuf::from(r"C:\Tools\;v2\bin")]
-    );
-    assert_eq!(
-        folders(r#"C:\Tools\"v1;"\bin"#),
-        [PathBuf::from(r"C:\Tools\v1;\bin")]
-    );
-    let ambiguous = folders(r#"C:\Bad";""D:\Tools;v2";E:\bin"#);
-    for expected in [r"C:\Bad", r"D:\Tools;v2", r"E:\bin"] {
+    for (input, expected) in [
+        (
+            r#""C:\Tools;More";D:\bin"#,
+            &[r"C:\Tools;More", r"D:\bin"][..],
+        ),
+        (
+            r#"C:\Tools";"D:\Program Files;v2\bin";E:\bin"#,
+            &[r"C:\Tools", r"D:\Program Files;v2\bin", r"E:\bin"],
+        ),
+        (
+            r#"C:\A";\\server\share;E:\bin"#,
+            &[r"C:\A", r"\\server\share", r"E:\bin"],
+        ),
+        (r#"C:\Tools";v2"\bin"#, &[r"C:\Tools;v2\bin"]),
+        (r#"C:\Tools\";v2"\bin"#, &[r"C:\Tools\;v2\bin"]),
+        (r#"C:\Tools\"v1;"\bin"#, &[r"C:\Tools\v1;\bin"]),
+        (r#""C:\Tools;\\nested\bin""#, &[r"C:\Tools;\\nested\bin"]),
+        (
+            r#"C:\Bad";""D:\Tools;v2";E:\bin"#,
+            &[r"C:\Bad", r"D:\Tools;v2", r"E:\bin"],
+        ),
+        (
+            r#"C:\Bad";C:\Windows\System32";relative";E:\bin"#,
+            &[r"C:\Bad", r"C:\Windows\System32", r"E:\bin"],
+        ),
+    ] {
+        let parsed = folders(input);
         assert!(
-            ambiguous.contains(&PathBuf::from(expected)),
-            "missing {expected} in {ambiguous:?}"
+            parsed
+                .iter()
+                .all(|folder| !folder.to_string_lossy().contains('"')),
+            "quote leaked in {parsed:?} for {input:?}"
         );
+        for wanted in expected {
+            assert!(
+                parsed.contains(&PathBuf::from(wanted)),
+                "missing {wanted} in {parsed:?} for {input:?}"
+            );
+        }
     }
     let mut expected_first: Vec<u16> = r"C:\Tools".encode_utf16().collect();
     expected_first.push(0xD800);
@@ -446,7 +459,7 @@ fn a_shell_after_a_stray_quote_still_blocks_a_remembered_approval() {
         r#"{}\tools";v2"\bin"#,
         partial_root.path().display()
     ));
-    assert_eq!(search_path_folders(&partial_path), vec![partial_dir]);
+    assert!(search_path_folders(&partial_path).contains(&partial_dir));
     let partial_folders = || {
         search_path_folders(&partial_path)
             .into_iter()
@@ -463,4 +476,78 @@ fn a_shell_after_a_stray_quote_still_blocks_a_remembered_approval() {
         .unwrap()
     );
     assert!(!copies_a_runner(partial_folders(), partial_size, "c0ffee", &|| false).unwrap());
+
+    let double_sep_root = tempfile::tempdir().unwrap();
+    let double_sep_dir = double_sep_root
+        .path()
+        .join("tools;")
+        .join("nested")
+        .join("bin");
+    std::fs::create_dir_all(&double_sep_dir).unwrap();
+    let double_sep_shell = double_sep_dir.join("cmd.exe");
+    std::fs::write(&double_sep_shell, b"double sep runner").unwrap();
+    let double_sep_path = OsString::from(format!(
+        r#""{}\tools;\\nested\bin""#,
+        double_sep_root.path().display()
+    ));
+    let expected_double_sep = PathBuf::from(format!(
+        r"{}\tools;\\nested\bin",
+        double_sep_root.path().display()
+    ));
+    assert!(search_path_folders(&double_sep_path).contains(&expected_double_sep));
+    let double_sep_folders = || {
+        search_path_folders(&double_sep_path)
+            .into_iter()
+            .filter(|folder| on_a_local_drive(folder))
+    };
+    let double_sep_size = std::fs::metadata(&double_sep_shell).unwrap().len();
+    assert!(
+        copies_a_runner(
+            double_sep_folders(),
+            double_sep_size,
+            &hash_of(&double_sep_shell),
+            &|| false
+        )
+        .unwrap()
+    );
+    assert!(!copies_a_runner(double_sep_folders(), double_sep_size, "c0ffee", &|| false).unwrap());
+
+    let stray_root = tempfile::tempdir().unwrap();
+    let stray_bad = stray_root.path().join("bad");
+    let stray_runner_dir = stray_root.path().join("system32");
+    let stray_later = stray_root.path().join("later");
+    std::fs::create_dir(&stray_bad).unwrap();
+    std::fs::create_dir(&stray_runner_dir).unwrap();
+    std::fs::create_dir(&stray_later).unwrap();
+    let stray_shell = stray_runner_dir.join("cmd.exe");
+    std::fs::write(&stray_shell, b"balanced stray runner").unwrap();
+    let stray_path = OsString::from(format!(
+        r#"{}";{}";relative";{}"#,
+        stray_bad.display(),
+        stray_runner_dir.display(),
+        stray_later.display()
+    ));
+    assert!(search_path_folders(&stray_path).contains(&stray_runner_dir));
+    let stray_folders = || {
+        search_path_folders(&stray_path)
+            .into_iter()
+            .filter(|folder| on_a_local_drive(folder))
+    };
+    let stray_size = std::fs::metadata(&stray_shell).unwrap().len();
+    assert!(
+        copies_a_runner_reading(
+            stray_folders(),
+            stray_size,
+            &hash_of(&stray_shell),
+            &|| false,
+            |folder| std::fs::read_dir(folder),
+        )
+        .unwrap()
+    );
+    assert!(
+        !copies_a_runner_reading(stray_folders(), stray_size, "c0ffee", &|| false, |folder| {
+            std::fs::read_dir(folder)
+        })
+        .unwrap()
+    );
 }

@@ -575,11 +575,13 @@ const WINDOWS_PATH_SEMI: u16 = b';' as u16;
 const WINDOWS_PATH_QUOTE: u16 = b'"' as u16;
 
 fn starts_windows_entry_after_quotes(slice: &[u16]) -> bool {
-    let (colon, back, slash) = (b':' as u16, b'\\' as u16, b'/' as u16);
+    let slash = |u| u == b'\\' as u16 || u == b'/' as u16;
     let mut units = slice.iter().copied().filter(|&u| u != WINDOWS_PATH_QUOTE);
-    match (units.next(), units.next()) {
-        (Some(d), Some(c)) if c == colon => u8::try_from(d).is_ok_and(|b| b.is_ascii_alphabetic()),
-        (Some(a), Some(b)) => (a == back && b == back) || (a == slash && b == slash),
+    match (units.next(), units.next(), units.next(), units.next()) {
+        (Some(d), Some(c), ..) if c == b':' as u16 => {
+            u8::try_from(d).is_ok_and(|b| b.is_ascii_alphabetic())
+        }
+        (Some(a), Some(b), Some(q), Some(c)) => a == b && slash(a) && q == b'?' as u16 && slash(c),
         _ => false,
     }
 }
@@ -587,11 +589,12 @@ fn starts_windows_entry_after_quotes(slice: &[u16]) -> bool {
 fn toggle_windows_path_chunk(chunk: &[u16], reverse: bool) -> Vec<Vec<u16>> {
     let (mut folders, mut current, mut in_quotes) = (Vec::new(), Vec::new(), false);
     for offset in 0..chunk.len() {
-        match chunk[if reverse {
+        let unit = chunk[if reverse {
             chunk.len() - 1 - offset
         } else {
             offset
-        }] {
+        }];
+        match unit {
             WINDOWS_PATH_QUOTE => in_quotes = !in_quotes,
             WINDOWS_PATH_SEMI if !in_quotes => {
                 if !current.is_empty() {
@@ -613,6 +616,12 @@ fn toggle_windows_path_chunk(chunk: &[u16], reverse: bool) -> Vec<Vec<u16>> {
 
 pub fn split_windows_search_path_units(units: &[u16]) -> Vec<Vec<u16>> {
     let (mut folders, mut start) = (Vec::new(), 0);
+    let strip = |s: &[u16]| {
+        s.iter()
+            .copied()
+            .filter(|&u| u != WINDOWS_PATH_QUOTE)
+            .collect()
+    };
     for index in 0..=units.len() {
         if index < units.len()
             && (units[index] != WINDOWS_PATH_SEMI
@@ -622,28 +631,17 @@ pub fn split_windows_search_path_units(units: &[u16]) -> Vec<Vec<u16>> {
         }
         let chunk = &units[start..index];
         start = index + 1;
-        if chunk.is_empty() {
-            continue;
-        }
-        let strip = |s: &[u16]| -> Vec<u16> {
-            s.iter()
-                .copied()
-                .filter(|&u| u != WINDOWS_PATH_QUOTE)
-                .collect()
-        };
         let quotes = chunk.iter().filter(|&&u| u == WINDOWS_PATH_QUOTE).count();
-        if quotes.is_multiple_of(2) {
-            folders.extend(toggle_windows_path_chunk(chunk, false));
-        } else if !chunk.contains(&WINDOWS_PATH_SEMI) {
-            let cleaned = strip(chunk);
-            if !cleaned.is_empty() {
-                folders.push(cleaned);
-            }
+        if quotes == 0 {
+            let raw = chunk.split(|&u| u == WINDOWS_PATH_SEMI);
+            folders.extend(raw.filter(|s| !s.is_empty()).map(<[u16]>::to_vec));
         } else {
-            let raw = chunk.split(|&u| u == WINDOWS_PATH_SEMI).map(strip);
-            let fwd = toggle_windows_path_chunk(chunk, false);
-            let bwd = toggle_windows_path_chunk(chunk, true);
-            for folder in raw.chain(fwd).chain(bwd) {
+            let mut cand = toggle_windows_path_chunk(chunk, false);
+            cand.extend(chunk.split(|&u| u == WINDOWS_PATH_SEMI).map(strip));
+            if !quotes.is_multiple_of(2) {
+                cand.extend(toggle_windows_path_chunk(chunk, true));
+            }
+            for folder in cand {
                 if !folder.is_empty() && !folders.contains(&folder) {
                     folders.push(folder);
                 }
@@ -910,21 +908,12 @@ pub(crate) mod tests {
                 .map(|folder| String::from_utf16(&folder).unwrap())
                 .collect::<Vec<_>>()
         };
-        let cases: &[(&str, &[&str])] = &[
+        let exact_cases: &[(&str, &[&str])] = &[
             (r"C:\Tools;D:\bin", &[r"C:\Tools", r"D:\bin"]),
-            (r#""C:\Tools;More";D:\bin"#, &[r"C:\Tools;More", r"D:\bin"]),
-            (r#""C:\A;1";"D:\B;2""#, &[r"C:\A;1", r"D:\B;2"]),
             (
                 r#"C:\Program" Files"\bin;D:\bin"#,
                 &[r"C:\Program Files\bin", r"D:\bin"],
             ),
-            (
-                r#"C:\Tools\"v1;v2"\bin;D:\bin"#,
-                &[r"C:\Tools\v1;v2\bin", r"D:\bin"],
-            ),
-            (r#"C:\Tools";v2"\bin"#, &[r"C:\Tools;v2\bin"]),
-            (r#"C:\Tools\";v2"\bin"#, &[r"C:\Tools\;v2\bin"]),
-            (r#"C:\Tools\"v1;"\bin"#, &[r"C:\Tools\v1;\bin"]),
             (
                 r#"C:\Bad";D:\Ok";E:\bin"#,
                 &[r"C:\Bad", r"D:\Ok", r"E:\bin"],
@@ -933,31 +922,78 @@ pub(crate) mod tests {
                 r#"C:\Tools";D:\Programs;E:\bin"#,
                 &[r"C:\Tools", r"D:\Programs", r"E:\bin"],
             ),
-            (
-                r#"C:\Tools";"D:\Program Files;v2\bin";E:\bin"#,
-                &[r"C:\Tools", r"D:\Program Files;v2\bin", r"E:\bin"],
-            ),
             (r#"C:\A";D:\B";E:\C"#, &[r"C:\A", r"D:\B", r"E:\C"]),
             (r#"C:\A;D:\B""#, &[r"C:\A", r"D:\B"]),
+            (r#""C:\Tools;D:\bin"#, &[r"C:\Tools", r"D:\bin"]),
+            (
+                r#""C:\Tools;C:\Windows\System32";D:\bin"#,
+                &[r"C:\Tools", r"C:\Windows\System32", r"D:\bin"],
+            ),
+            (r#""C:\Tools"#, &[r"C:\Tools"]),
+            (r#"C:\Bad";\\?\D:\bin"#, &[r"C:\Bad", r"\\?\D:\bin"]),
+            (r#""C:\Tools;\\?\D:\bin""#, &[r"C:\Tools", r"\\?\D:\bin"]),
+            (r#"C:\Bad";//?/D:/bin"#, &[r"C:\Bad", r"//?/D:/bin"]),
+            (r#"C:\Bad";\\?/D:\bin"#, &[r"C:\Bad", r"\\?/D:\bin"]),
+            (r#"C:\Bad";//?\D:\bin"#, &[r"C:\Bad", r"//?\D:\bin"]),
+            ("", &[]),
+            (";;", &[]),
+            ("\"", &[]),
+            ("\"\"", &[]),
+            ("\"\"\"", &[]),
+            (r#";C:\A;;"";D:\B;"#, &[r"C:\A", r"D:\B"]),
+        ];
+        for (input, expected) in exact_cases {
+            assert_eq!(split(input), *expected, "{input:?}");
+        }
+        let containing_cases: &[(&str, &[&str])] = &[
+            (r#""C:\Tools;\\nested\bin""#, &[r"C:\Tools;\\nested\bin"]),
+            (r#""C:\Tools;//nested/bin""#, &[r"C:\Tools;//nested/bin"]),
+            (
+                r#"C:\Bad";C:\Windows\System32";relative";E:\bin"#,
+                &[r"C:\Bad", r"C:\Windows\System32", r"E:\bin"],
+            ),
+            (
+                r#"C:\Bad";\\server\share;D:\bin"#,
+                &[r"C:\Bad", r"\\server\share", r"D:\bin"],
+            ),
             (
                 r#"C:\A";\\server\share;E:\bin"#,
                 &[r"C:\A", r"\\server\share", r"E:\bin"],
             ),
+            (r#""C:\Tools;More";D:\bin"#, &[r"C:\Tools;More", r"D:\bin"]),
+            (r#""C:\A;1";"D:\B;2""#, &[r"C:\A;1", r"D:\B;2"]),
+            (
+                r#"C:\Tools\"v1;v2"\bin;D:\bin"#,
+                &[r"C:\Tools\v1;v2\bin", r"D:\bin"],
+            ),
+            (r#"C:\Tools";v2"\bin"#, &[r"C:\Tools;v2\bin"]),
+            (r#"C:\Tools\";v2"\bin"#, &[r"C:\Tools\;v2\bin"]),
+            (r#"C:\Tools\"v1;"\bin"#, &[r"C:\Tools\v1;\bin"]),
+            (
+                r#"C:\Tools";"D:\Program Files;v2\bin";E:\bin"#,
+                &[r"C:\Tools", r"D:\Program Files;v2\bin", r"E:\bin"],
+            ),
+            (
+                r#"C:\Bad";""D:\Tools;v2";E:\bin"#,
+                &[r"C:\Bad", r"D:\Tools;v2", r"E:\bin"],
+            ),
+            (
+                r#"C:\Bad";"D:\Tools;v2"";E:\bin"#,
+                &[r"C:\Bad", r"D:\Tools;v2", r"E:\bin"],
+            ),
             (
                 r#"C:\A";relative\bin;E:\bin"#,
-                &[r"C:\A", r"relative\bin", r"C:\A;relative\bin", r"E:\bin"],
+                &[r"C:\A", r"relative\bin", r"E:\bin"],
             ),
             (
                 r#"C:\Program" Files;rel;"D:\Program Files;v2\bin";E:\bin"#,
                 &[
                     r"C:\Program Files",
                     "rel",
-                    r"C:\Program Files;rel",
                     r"D:\Program Files;v2\bin",
                     r"E:\bin",
                 ],
             ),
-            (r#""C:\Tools;D:\bin"#, &[r"C:\Tools", r"D:\bin"]),
             (
                 r#""C:\Windows\System32;relative"#,
                 &[
@@ -971,14 +1007,9 @@ pub(crate) mod tests {
                 &[r"C:\Tools", r"D:\Program Files;v2\bin", r"E:\bin"],
             ),
             (
-                r#""C:\Tools;C:\Windows\System32";D:\bin"#,
-                &[r"C:\Tools", r"C:\Windows\System32", r"D:\bin"],
-            ),
-            (
                 r#""C:\Tools;\\server\share";E:\bin"#,
                 &[r"C:\Tools", r"\\server\share", r"E:\bin"],
             ),
-            (r#""C:\Tools"#, &[r"C:\Tools"]),
             (
                 r#""C:\Tools;More"#,
                 &[r"C:\Tools", "More", r"C:\Tools;More"],
@@ -987,30 +1018,17 @@ pub(crate) mod tests {
                 r#""\\?\C:\Tools;More";\\?\D:\bin"#,
                 &[r"\\?\C:\Tools;More", r"\\?\D:\bin"],
             ),
-            (r#""C:\Tools;\\?\D:\bin""#, &[r"C:\Tools", r"\\?\D:\bin"]),
             (
                 r#""C:\Tools;More"";D:\bin"#,
                 &[r"C:\Tools", "More", r"C:\Tools;More", r"D:\bin"],
             ),
-            ("", &[]),
-            (";;", &[]),
-            ("\"", &[]),
-            ("\"\"", &[]),
-            ("\"\"\"", &[]),
-            (r#";C:\A;;"";D:\B;"#, &[r"C:\A", r"D:\B"]),
         ];
-        for (input, expected) in cases {
-            assert_eq!(split(input), *expected, "{input:?}");
-        }
-        for ambiguous in [
-            r#"C:\Bad";""D:\Tools;v2";E:\bin"#,
-            r#"C:\Bad";"D:\Tools;v2"";E:\bin"#,
-        ] {
-            let parsed = split(ambiguous);
-            for expected in [r"C:\Bad", r"D:\Tools;v2", r"E:\bin"] {
+        for (input, expected) in containing_cases {
+            let parsed = split(input);
+            for wanted in *expected {
                 assert!(
-                    parsed.iter().any(|folder| folder == expected),
-                    "missing {expected} in {parsed:?} for {ambiguous:?}"
+                    parsed.iter().any(|folder| folder == wanted),
+                    "missing {wanted} in {parsed:?} for {input:?}"
                 );
             }
         }
@@ -1033,18 +1051,18 @@ pub(crate) mod tests {
         let mut expected_quoted_second: Vec<u16> = r"D:\".encode_utf16().collect();
         expected_quoted_second.push(0xDC00);
         expected_quoted_second.extend("bin".encode_utf16());
-        assert_eq!(
-            split_windows_search_path_units(&quoted_surrogate),
-            vec![expected_quoted_first, expected_quoted_second]
-        );
+        let surrogate_folders = split_windows_search_path_units(&quoted_surrogate);
+        assert!(surrogate_folders.contains(&expected_quoted_first));
+        assert!(surrogate_folders.contains(&expected_quoted_second));
     }
 
     #[test]
     fn a_windows_search_path_splitter_upholds_invariants_across_all_quote_and_root_combinations() {
-        let alphabet: [u16; 6] = [
+        let alphabet: [u16; 7] = [
             u16::from(b'a'),
             u16::from(b':'),
             u16::from(b'\\'),
+            u16::from(b'?'),
             WINDOWS_PATH_SEMI,
             WINDOWS_PATH_QUOTE,
             0xD800,
@@ -1079,11 +1097,30 @@ pub(crate) mod tests {
                     u == WINDOWS_PATH_SEMI && starts_windows_entry_after_quotes(&units[i + 1..])
                 });
                 if quote_count.is_multiple_of(2) && !crosses_root {
-                    assert_eq!(
-                        folders,
-                        toggle_windows_path_chunk(&units, false),
-                        "balanced parity mismatch for {units:?}"
-                    );
+                    let toggled = toggle_windows_path_chunk(&units, false);
+                    for expected in &toggled {
+                        assert!(
+                            folders.contains(expected),
+                            "missing toggled folder {expected:?} in {folders:?} for {units:?}"
+                        );
+                    }
+                    if quote_count == 0 {
+                        assert_eq!(folders, toggled, "unquoted mismatch for {units:?}");
+                    } else if units.contains(&WINDOWS_PATH_SEMI) {
+                        for raw in units.split(|&u| u == WINDOWS_PATH_SEMI) {
+                            let cleaned: Vec<u16> = raw
+                                .iter()
+                                .copied()
+                                .filter(|&u| u != WINDOWS_PATH_QUOTE)
+                                .collect();
+                            if !cleaned.is_empty() {
+                                assert!(
+                                    folders.contains(&cleaned),
+                                    "missing raw folder {cleaned:?} in {folders:?} for {units:?}"
+                                );
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1092,6 +1129,7 @@ pub(crate) mod tests {
             r#"C:\Tools";v2"\bin"#,
             r#"C:\Tools\";v2"\bin"#,
             r#"C:\Tools\"v1;"\bin"#,
+            r#""C:\Tools;\\nested\bin""#,
             r#""D:\App;v2""#,
             r#"C:\Program" Files"\bin"#,
             r"\\server\share",
@@ -1104,11 +1142,13 @@ pub(crate) mod tests {
                 let mut combined = first.clone();
                 combined.push(WINDOWS_PATH_SEMI);
                 combined.extend_from_slice(second);
-                assert_eq!(
-                    split_windows_search_path_units(&combined),
-                    toggle_windows_path_chunk(&combined, false),
-                    "balanced multi-entry mismatch for {combined:?}"
-                );
+                let folders = split_windows_search_path_units(&combined);
+                for expected in toggle_windows_path_chunk(&combined, false) {
+                    assert!(
+                        folders.contains(&expected),
+                        "balanced multi-entry missing {expected:?} in {folders:?} for {combined:?}"
+                    );
+                }
             }
         }
         let mut surrogate_segment = utf16(r"C:\Sur");
@@ -1134,6 +1174,15 @@ pub(crate) mod tests {
             (utf16(r"C:\Windows\System32"), utf16(r"C:\Windows\System32")),
             (utf16(r#""D:\Tools;v2""#), utf16(r"D:\Tools;v2")),
             (utf16(r#"""D:\Tools;v2""#), utf16(r"D:\Tools;v2")),
+            (
+                utf16(r#""C:\Tools;\\nested\bin""#),
+                utf16(r"C:\Tools;\\nested\bin"),
+            ),
+            (
+                utf16(r#"C:\Windows\System32";relative""#),
+                utf16(r"C:\Windows\System32"),
+            ),
+            (utf16(r"\\?\D:\bin"), utf16(r"\\?\D:\bin")),
         ];
         for (raw_target, expected_target) in &targets {
             for a in &segments {

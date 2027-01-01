@@ -60,9 +60,14 @@ test("the macOS script tests start with the build, on their own shards, and noth
     assert.equal(step["continue-on-error"], undefined);
   }
   assert.doesNotMatch(JSON.stringify(scripts.steps), /download-artifact|cargo|rust-env/);
-  assert.equal(scripts.steps.find(({ uses }) => uses?.startsWith("actions/checkout@")).with["fetch-depth"], 2, "the changed files are read from HEAD^1");
+  const { "fetch-depth": depth, filter } = scripts.steps.find(({ uses }) => uses?.startsWith("actions/checkout@")).with;
+  const evaluate = (text, base_sha) => new Function("inputs", `return ${text.replace(/^\$\{\{|\}\}$/g, "")}`)({ base_sha });
+  assert.deepEqual([evaluate(depth, ""), evaluate(filter, "")], ["2", ""], "a pull request reads its changed files from HEAD^1");
+  assert.deepEqual([evaluate(depth, "a".repeat(40)), evaluate(filter, "a".repeat(40))], ["0", "blob:none"], "a push needs the last green commit");
+  assert.equal(jobs.test.steps.find(({ uses }) => uses?.startsWith("actions/checkout@")).with["fetch-depth"], 2);
   assert.deepEqual(commands(scripts), ["pnpm install --frozen-lockfile", RUN_MAC]);
   assert.deepEqual(scripts.steps.find(({ run }) => run === RUN_MAC).env, {
+    BASE_SHA: "${{ inputs.base_sha }}",
     FULL_CI: "${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}",
     SHARD: "${{ matrix.shard }}",
     SHARDS: "${{ strategy.job-total }}",
@@ -75,14 +80,13 @@ test("the unlocked Mac keeps the keyboard tests and the release smoke tests", ()
   assert.deepEqual(steps, {
     "AppKit keyboard and activation regressions": "inputs.mode == 'ci' && inputs.mac_keyboard",
     "Smoke and verify the Sparkle signatures": "inputs.mode == 'release'",
-    "Navigation and UI invariants": "inputs.mode == 'release' && matrix.cpu == 'arm64'",
   });
   assert.equal(jobs.test.if, "!cancelled() && needs.build.result == 'success' && ((inputs.mode == 'release' && needs.sign.result == 'success') || (inputs.mode == 'ci' && inputs.mac_keyboard))");
   assert.equal(jobs.test["runs-on"], "${{ matrix.cpu == 'x64' && 'blacksmith-6vcpu-macos-27' || 'macos-26' }}");
 });
 
 test("a macOS release never starts or waits for the Clippy job", () => {
-  assert.deepEqual(Object.keys(jobs).sort(), ["build", "clippy", "scripts", "sign", "test", "ubo-seed"]);
+  assert.deepEqual(Object.keys(jobs).sort(), ["build", "clippy", "perf-gate-stable", "perf-round", "perf-verdict", "scripts", "sign", "test", "ubo-seed", "ux"]);
   assert.equal(jobs["ubo-seed"].if, "inputs.mode == 'release'");
   assert.equal(build.needs, "ubo-seed");
   assert.equal(build.if, "!cancelled() && (inputs.mode == 'ci' || needs.ubo-seed.result == 'success')");

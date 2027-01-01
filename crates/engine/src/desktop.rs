@@ -47,6 +47,7 @@ mod host_questions;
 #[path = "desktop_ops.rs"]
 mod ops;
 mod page_chrome;
+mod page_drag;
 #[path = "desktop_peek.rs"]
 mod peek;
 mod profile_folder;
@@ -3442,6 +3443,10 @@ impl<T: DesktopTransport> BrowserEngine for DesktopEngine<T> {
         self.app_window_closed_now(native)
     }
 
+    fn page_window_drag_hit(&self, tab: EngineTabId, _press: f64, code: &str) -> Reply<bool> {
+        self.page_drag_hit(tab, code)
+    }
+
     fn evaluate_js(&self, tab: EngineTabId, code: &str) -> Reply<Option<Value>> {
         let prepared = self
             .on_owner()
@@ -4340,6 +4345,7 @@ mod tests {
                     active: Some(second),
                     pinned: 1,
                     size: Some((1504, 816)),
+                    profile: Some(profile),
                 },
             )
             .unwrap();
@@ -4354,6 +4360,7 @@ mod tests {
                     active: None,
                     pinned: 0,
                     size: None,
+                    profile: None,
                 },
             )
             .unwrap();
@@ -4369,11 +4376,12 @@ mod tests {
                 },
             )
             .unwrap();
+        let profile_name = engine.shared.state.lock().profiles[&profile].clone();
         assert_eq!(
             window_ops(&host),
             vec![
                 (
-                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1, "widthDip": 1504, "heightDip": 816 }),
+                    json!({ "op": "extensionWindow", "tabs": [key_of(&engine, second), key_of(&engine, first)], "focused": true, "state": "maximized", "active": key_of(&engine, second), "pinned": 1, "widthDip": 1504, "heightDip": 816, "profile": profile_name }),
                     0x5000
                 ),
                 (
@@ -4571,6 +4579,7 @@ mod tests {
                     active: Some(tab),
                     pinned: 0,
                     size: None,
+                    profile: None,
                 },
             )
             .unwrap();

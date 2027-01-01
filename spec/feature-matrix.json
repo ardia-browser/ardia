@@ -598,7 +598,7 @@
     },
     "dragWindowFromAnySite": {
       "macos": "implemented",
-      "windows": "tracked:#13144",
+      "windows": "implemented",
       "linux": "tracked:#13144",
       "iphone": "desktop-only:desktop-windowing",
       "android": "desktop-only:desktop-windowing",
@@ -1100,6 +1100,13 @@
       "linux": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "pressTwiceToQuit": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
     },
     "protectedVideoInWebKit": {
       "macos": "implemented",

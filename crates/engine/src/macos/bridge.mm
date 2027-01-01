@@ -4033,6 +4033,35 @@ extern "C" bool ardia_bridge_close_foreign_window(void *window) {
   return false;
 }
 
+namespace {
+
+NSEvent *gPerformingKeyEquivalent = nil;
+
+id MenuCommandArg(NSDictionary *command) {
+  NSEvent *key = gPerformingKeyEquivalent;
+  if (key.type != NSEventTypeKeyDown || ![command[@"command"] isEqual:@"quit"]) return command[@"arg"] ?: NSNull.null;
+  return key.isARepeat ? @"heldShortcut" : @"shortcut";
+}
+
+}
+
+@interface ABMainMenu : ABMenuBar
+@end
+
+@implementation ABMainMenu
+
+- (BOOL)performKeyEquivalent:(NSEvent *)event {
+  NSEvent *outer = gPerformingKeyEquivalent;
+  gPerformingKeyEquivalent = event;
+  @try {
+    return [super performKeyEquivalent:event];
+  } @finally {
+    gPerformingKeyEquivalent = outer;
+  }
+}
+
+@end
+
 @interface ABMenuTarget : NSObject <NSMenuItemValidation>
 - (void)perform:(NSMenuItem *)item;
 @end
@@ -4046,7 +4075,7 @@ extern "C" bool ardia_bridge_close_foreign_window(void *window) {
     Emit(@{@"event" : @"menuCommand", @"command" : @"closedForeignWindow", @"arg" : command[@"command"]});
     return;
   }
-  Emit(@{@"event" : @"menuCommand", @"command" : command[@"command"] ?: @"", @"arg" : command[@"arg"] ?: NSNull.null});
+  Emit(@{@"event" : @"menuCommand", @"command" : command[@"command"] ?: @"", @"arg" : MenuCommandArg(command)});
 }
 
 - (void)pasteAndMatchStyle:(id)sender {
@@ -4209,7 +4238,7 @@ NSMenu *BuildMenuBar(NSDictionary *spec, MenuRoles &roles, NSMenu *existing = ni
     [specs addObject:menuSpec];
   }
   for (const auto &[item, menu] : roles.holders) AttachSubmenu(item, menu);
-  NSMenu *bar = source && !roles.edit ? source : [[ABMenuBar alloc] initWithTitle:@"Main Menu"];
+  NSMenu *bar = source && !roles.edit ? source : [[ABMainMenu alloc] initWithTitle:@"Main Menu"];
   for (NSUInteger index = 0; index < menus.count; ++index) {
     NSMenuItem *root = index < (NSUInteger)bar.numberOfItems ? [bar itemAtIndex:index] : nil;
     NSMenu *menu = menus[index];
@@ -4714,14 +4743,14 @@ extern "C" ArdiaBridgeStatus ardia_bridge_share(const char *json, void *view, do
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(width) || !std::isfinite(height)) return ARDIA_BRIDGE_BAD_ARGUMENT;
     NSView *anchor = (__bridge NSView *)view;
     NSRect rect = NSMakeRect(x, y, width, height);
-    NSRectEdge edge = NSRectEdgeMinY;
+    NSRectEdge edge = anchor.isFlipped ? NSRectEdgeMaxY : NSRectEdgeMinY;
     if (Flag(spec, @"inWindow") && anchor.window) {
       rect = [anchor convertRect:rect fromView:nil];
       edge = NSMidX(rect) < NSMidX(anchor.bounds) ? NSRectEdgeMaxX : NSRectEdgeMinX;
     }
     if (Background()) {
       NSLog(@"[ardia-engine] background: share picker not shown (%lu items, edge %@)", (unsigned long)items.count,
-            edge == NSRectEdgeMaxX ? @"maxX" : edge == NSRectEdgeMinX ? @"minX" : @"minY");
+            edge == NSRectEdgeMaxX ? @"maxX" : edge == NSRectEdgeMinX ? @"minX" : edge == NSRectEdgeMaxY ? @"maxY" : @"minY");
       RemoveSharedFile(cleanup);
       return ARDIA_BRIDGE_OK;
     }

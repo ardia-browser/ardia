@@ -11,7 +11,7 @@ use crate::window::place_at::PlaceAt;
 
 impl ChromeLayout {
     pub(crate) fn sidebar_alignment_height(&self, navigation: f32) -> f32 {
-        (self.toolbar - self.caption_row).max(navigation)
+        (self.toolbar_row - self.caption_row).max(navigation)
     }
 
     pub(super) fn reserve_caption_row(&mut self, compact: bool, sidebar_toggle: bool) {
@@ -28,6 +28,7 @@ impl ChromeLayout {
             self.caption_row = CAPTION_ROW_HEIGHT;
             corner[1] = self.card.y + self.toolbar + self.caption_row / 2.0;
             self.toolbar += self.caption_row;
+            self.toolbar_row = self.toolbar;
         }
     }
 }
@@ -180,6 +181,43 @@ mod tests {
             }
         }
         draw_as(None);
+    }
+
+    #[test]
+    fn bookmarks_bar_does_not_shift_sidebar_alignment_or_lift() {
+        use crate::sidebar::scroll_edge::list_edge_lift;
+        use crate::window::layout::{AddressChrome, LayoutInput, chrome_layout};
+        use state::model::EffectiveLayout;
+
+        let row = theme::layout::toolbar::row(false).height;
+        let base = chrome_layout(LayoutInput {
+            width: 1200.0,
+            height: 800.0,
+            ..LayoutInput::for_tests(EffectiveLayout::Sidebar)
+        });
+        let mut with_bookmarks = base;
+        with_bookmarks.toolbar += crate::bookmarks_bar::fit::HEIGHT;
+
+        assert_eq!(
+            with_bookmarks.sidebar_alignment_height(row),
+            base.sidebar_alignment_height(row)
+        );
+        assert_eq!(
+            list_edge_lift(&with_bookmarks, row),
+            list_edge_lift(&base, row)
+        );
+
+        let toolbarless = chrome_layout(LayoutInput {
+            width: 1200.0,
+            height: 800.0,
+            address: AddressChrome::Bare,
+            ..LayoutInput::for_tests(EffectiveLayout::Sidebar)
+        });
+        let mut toolbarless_with_bookmarks = toolbarless;
+        toolbarless_with_bookmarks.toolbar += crate::bookmarks_bar::fit::HEIGHT;
+
+        assert_eq!(list_edge_lift(&toolbarless, row), 0.0);
+        assert_eq!(list_edge_lift(&toolbarless_with_bookmarks, row), 0.0);
     }
 
     #[test]

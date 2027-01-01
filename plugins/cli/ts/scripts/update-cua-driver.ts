@@ -6,7 +6,7 @@ import { join, resolve } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { BUNDLE_ID } from "../src/computer/driver.ts";
 import { loadPlist } from "../src/plist.ts";
-import { extractMembers, isDir, isFile, type Member, readTarMembers } from "../src/tar.ts";
+import { DEFAULT_MAX_EXPANDED_BYTES, extractMembers, isDir, isFile, type Member, readTarMembers } from "../src/tar.ts";
 
 export type GitHubAsset = { name?: string };
 export type GitHubRelease = { tag_name?: string; draft?: boolean; prerelease?: boolean; assets?: GitHubAsset[] };
@@ -55,7 +55,7 @@ const MAX_DRIVER_DOWNLOAD_BYTES = 256 * 1024 * 1024;
 const MAX_SKILLS_DOWNLOAD_BYTES = 4 * 1024 * 1024;
 const MAX_SKILLS_EXPANDED_BYTES = 16 * 1024 * 1024;
 const MAX_SKILLS_ENTRIES = 256;
-const MAX_DRIVER_EXPANDED_BYTES = 512 * 1024 * 1024;
+const MAX_DRIVER_EXPANDED_BYTES = DEFAULT_MAX_EXPANDED_BYTES;
 const MAX_DRIVER_ENTRIES = 4096;
 const PARITY_INLINE_LIMIT = 16 * 1024;
 const MAX_REDIRECTS = 10;
@@ -788,6 +788,6 @@ async function main(): Promise<void> {
 if (import.meta.main) {
   main().catch((error: unknown) => {
     process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
-    process.exit(1);
+    process.exitCode = 1;
   });
 }

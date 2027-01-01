@@ -55,7 +55,7 @@ function paxRecords(data: Buffer): Map<string, string> {
   return records;
 }
 
-const DEFAULT_MAX_EXPANDED_BYTES = 256 * 1024 * 1024;
+export const DEFAULT_MAX_EXPANDED_BYTES = 512 * 1024 * 1024;
 
 export type TarEntry = { name: string; type: "file" | "dir" | "other"; data: Buffer; mode: number };
 

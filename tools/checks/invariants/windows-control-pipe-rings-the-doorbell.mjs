@@ -41,7 +41,7 @@ test("Windows runner scan skips untrusted mount points without swallowing unexpe
   const shared = production(read(`${app}/control_peer/mod.rs`));
   assert.match(
     functionBody(peer, "copies_a_runner"),
-    /copies_a_runner_reading\(folders,\s*size,\s*hash,\s*left,\s*std::fs::read_dir\)/,
+    /copies_a_runner_reading\(folders,\s*size,\s*hash,\s*left,\s*\|folder\|\s*(?:\{\s*)?std::fs::read_dir\(folder\)(?:\s*\})?\)/,
   );
   const scan = functionBody(peer, "copies_a_runner_reading");
   assert.match(scan, /Err\(problem\)\s+if\s+windows_folder_not_searchable\(&problem\)\s*=>\s*continue,/);

@@ -126,7 +126,9 @@ pub(super) fn copies_a_runner(
     hash: &str,
     left: &dyn Fn() -> bool,
 ) -> io::Result<bool> {
-    copies_a_runner_reading(folders, size, hash, left, std::fs::read_dir)
+    copies_a_runner_reading(folders, size, hash, left, |folder| {
+        std::fs::read_dir(folder)
+    })
 }
 
 pub(super) fn copies_a_runner_reading<E>(

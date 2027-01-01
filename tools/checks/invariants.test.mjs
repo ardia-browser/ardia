@@ -3981,7 +3981,7 @@ const markOutlivesNoCrash = {
 const handlesCrash = /\bIfItCrashes\(|\bcatch_unwind\(|\blet _\w+ = \w*Guard\b/;
 
 function marksKeptByACrash(text) {
-  if (!text.includes(".swap(") && !text.includes("compare_exchange") && !text.includes("mem::replace")) return [];
+  if (!text.includes("swap") && !text.includes("compare_exchange") && !text.includes("replace")) return [];
   const code = blankLiterals(production(text));
   return [...code.matchAll(/\bfn (\w+)/g)].flatMap((match) => {
     const open = code.indexOf("{", match.index);
@@ -4193,7 +4193,7 @@ function checkClippySuppressions(paths, ceilings, source = read) {
     if (/\/(?:tests|race_lab|fixtures)\/|[/_]tests?\.rs$/.test(path)) continue;
     const text = source(path);
     if (/^\s*#!\[cfg\(test\)\]/.test(text)) continue;
-    if (/\bmod\s/.test(text)) {
+    if (/\bmod\b/.test(text)) {
       const uncommented = withoutComments(text);
       testRoots.push(...outOfLineTestRoots(path, uncommented, maskLiterals(uncommented)));
     }
@@ -4241,7 +4241,7 @@ test("the Clippy suppression ratchet rejects new allows, expects and cfg_attr su
   checkClippySuppressions(
     [path, "crates/demo/src/suite.rs"],
     empty,
-    (file) => file === path ? "#[cfg(test)]\nmod suite;\n" : "#[allow(clippy::too_many_arguments)]\nfn t() {}\n",
+    (file) => file === path ? "#[cfg(test)]\nmod/* helpers */suite;\n" : "#[allow(clippy::too_many_arguments)]\nfn t() {}\n",
   );
   checkClippySuppressions(
     ["crates/mobile/src/lib.rs"],
@@ -4332,7 +4332,7 @@ const shippedCode = (text) => production(text).replace(testGatedItem, "");
 
 function testOnlyItems(sources, corpus) {
   const roots = sources.flatMap(([path, text]) => {
-    if (!/\bmod\s/.test(text)) return [];
+    if (!/\bmod\b/.test(text)) return [];
     const uncommented = withoutComments(text);
     return outOfLineTestRoots(path, uncommented, maskLiterals(uncommented));
   });
@@ -4366,6 +4366,7 @@ test("the dead code rules reject the leftovers they target", () => {
   assert.deepEqual(unnamedPublicItems([["a.rs", source]], [source, "used();"]), ["a.rs Unused"]);
   const lib = "mod suite_tests;\npub fn shipped() {}\npub fn probed() {}\npub fn leftover() {}\n#[cfg(test)]\npub fn helper() {}\nfn main() { shipped(); }\n#[cfg(test)]\nmod tests {\n    fn t() { leftover(); helper(); }\n}\n";
   assert.deepEqual(testOnlyItems([["crates/a/src/lib.rs", lib], ["crates/a/src/suite_tests.rs", "fn t() { super::probed(); }"]], []), ["crates/a/src/lib.rs probed", "crates/a/src/lib.rs leftover"]);
+  assert.deepEqual(testOnlyItems([["crates/a/src/lib.rs", `#[cfg(test)]\nmod/* helpers */helper;\n${lib}`], ["crates/a/src/helper.rs", "fn t() { super::probed(); }"]], []), ["crates/a/src/lib.rs probed", "crates/a/src/lib.rs leftover"]);
   assert.deepEqual(testOnlyItems([["crates/a/src/lib.rs", lib]], ["probed(); leftover();"]), []);
 });
 

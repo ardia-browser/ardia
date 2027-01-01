@@ -1,7 +1,7 @@
 import { after, test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -396,4 +396,23 @@ test("a scan that stops early fails instead of passing", async () => {
   writeFileSync(join(folder, "ast-grep"), `#!/bin/sh\necho '{"range":{"byteOffset":{"start":0,"end":1},"start":{"line":0}},"file":"${app}/lib.rs","ruleId":"reach-item"}'\nexit 1\n`);
   chmodSync(join(folder, "ast-grep"), 0o755);
   assert.equal((await check({}, { path: `${folder}${delimiter}${process.env.PATH}` })).status, 2);
+});
+
+test("running the CLI directly reports findings as JSON with exit code 1 and clean trees with 0", () => {
+  const folder = tree(listed);
+  mkdirSync(join(folder, "tools", "checks"), { recursive: true });
+  cpSync(join(root, "tools/checks/lint-render-reach.mjs"), join(folder, "tools/checks/lint-render-reach.mjs"));
+  cpSync(join(root, "tools/lint-rules/reach-sgconfig.yml"), join(folder, "tools/lint-rules/reach-sgconfig.yml"));
+  cpSync(join(root, "tools/lint-rules/reach"), join(folder, "tools/lint-rules/reach"), { recursive: true });
+  cpSync(join(root, "tools/lint-rules/utils"), join(folder, "tools/lint-rules/utils"), { recursive: true });
+  const script = join(folder, "tools/checks/lint-render-reach.mjs");
+  const env = { ...process.env, PATH: searchPath };
+  const failing = spawnSync(process.execPath, [script, "--json"], { encoding: "utf8", env });
+  assert.equal(failing.status, 1, failing.stderr);
+  const report = JSON.parse(failing.stdout);
+  assert.deepEqual([...new Set(report.findings.map((finding) => finding.function))], ["on_click"]);
+  writeFileSync(join(folder, "tools/lint-rules/reach-allow.txt"), entry("metadata+read*2"));
+  const passing = spawnSync(process.execPath, [script, "--json"], { encoding: "utf8", env });
+  assert.equal(passing.status, 0, passing.stderr);
+  assert.deepEqual(JSON.parse(passing.stdout).findings, []);
 });

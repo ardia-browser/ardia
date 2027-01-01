@@ -6,6 +6,7 @@ import { allFiles, maskLiterals, read, root, withoutComments } from "../../../sc
 
 const runner = "scripts/ci/test-runner.py";
 const readsBack = /\bcurrent_headless_renderer\b|\bMetalRenderer::new_headless\b|\b(?:capture_screenshot|render_scene_to_image)\s*\(/;
+const readsBackHint = /\b(?:current_headless_renderer|new_headless|capture_screenshot|render_scene_to_image)\b/;
 let cachedRustFiles;
 const getRustFiles = () => (cachedRustFiles ??= ["crates", "third_party/gpui/gpui_apple", "third_party/gpui/gpui_macos"].flatMap((folder) => allFiles(folder, (path) => path.endsWith(".rs"))).sort());
 
@@ -86,13 +87,13 @@ const fileReadsBack = (path, source) => {
     let hit = readsBackCache.get(path);
     if (hit === undefined) {
       const raw = read(path);
-      hit = readsBack.test(raw) && readsBack.test(withoutComments(raw));
+      hit = readsBackHint.test(raw) && readsBack.test(withoutComments(raw));
       readsBackCache.set(path, hit);
     }
     return hit;
   }
   const raw = source(path);
-  return readsBack.test(raw) && readsBack.test(withoutComments(raw));
+  return readsBackHint.test(raw) && readsBack.test(withoutComments(raw));
 };
 
 const outside = (paths, source, runnerSource, modules = getNamed()) => {
@@ -132,7 +133,7 @@ test("the check knows the names the test runner sees", () => {
 
 test("a pixel test outside its list is noticed", () => {
   const source = (text) => () => text;
-  for (const text of ["gpui_platform::current_headless_renderer,", "stage.cx.capture_screenshot(handle)"]) {
+  for (const text of ["gpui_platform::current_headless_renderer,", "stage.cx.capture_screenshot(handle)", "stage.cx.capture_screenshot /* note */ (handle)"]) {
     assert.deepEqual(outside(["new.rs"], source(text), read(runner), new Map([["new.rs", ["app/integration/new::"]]])), ["app/integration/new:: isn't in MACOS_READS_GPU_PIXELS"]);
     assert.deepEqual(outside(["unreached.rs"], source(text), read(runner), new Map()), ["unreached.rs isn't in MACOS_READS_GPU_PIXELS"]);
   }

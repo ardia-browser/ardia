@@ -123,9 +123,9 @@ fn split_url_scheme(url: &str) -> Option<(&str, &str)> {
     (first.is_ascii_alphabetic() && scheme.chars().all(scheme_char)).then_some((scheme, rest))
 }
 
-fn user_info_end(text: &[char], from: usize, web: bool) -> usize {
+fn user_info_end(text: &[char], from: usize, trim_leading: bool, slash_stops: bool) -> usize {
     let mut start = from;
-    if web {
+    if trim_leading {
         while start < text.len() && matches!(text[start], '/' | '\\') {
             start += 1;
         }
@@ -133,7 +133,7 @@ fn user_info_end(text: &[char], from: usize, web: bool) -> usize {
     let (mut round, mut square) = (0usize, 0usize);
     let mut at = None;
     for (i, &c) in text.iter().enumerate().skip(start) {
-        if stops_url(c) || matches!(c, '/' | '?' | '#') || (web && c == '\\') {
+        if stops_url(c) || matches!(c, '/' | '?' | '#') || (slash_stops && c == '\\') {
             break;
         }
         match c {
@@ -150,9 +150,9 @@ fn user_info_end(text: &[char], from: usize, web: bool) -> usize {
     at.map_or(from, |at| at + 1)
 }
 
-fn url_end(text: &[char], from: usize, web: bool) -> usize {
+fn url_end(text: &[char], from: usize, trim_leading: bool, slash_stops: bool) -> usize {
     let (mut round, mut square) = (0usize, 0usize);
-    let mut i = user_info_end(text, from, web);
+    let mut i = user_info_end(text, from, trim_leading, slash_stops);
     while i < text.len() {
         let c = text[i];
         if stops_url(c) {
@@ -211,7 +211,8 @@ fn redact_urls_in(text: &str, clipped: bool) -> String {
         };
         let scheme: String = chars[start..sep].iter().collect();
         let web = state::omnibox::url::is_web_authority_scheme(&scheme);
-        let end = url_end(&chars, after, web);
+        let slash_stops = web || scheme.eq_ignore_ascii_case("file");
+        let end = url_end(&chars, after, web, slash_stops);
         if end <= after {
             continue;
         }
@@ -271,6 +272,39 @@ fn valid_port(port: &str) -> bool {
         && port.parse::<u32>().is_ok_and(|p| p <= 65535)
 }
 
+fn strip_userinfo(authority: &str) -> &str {
+    let prefix = authority
+        .find(char::is_whitespace)
+        .map_or(authority, |ws| &authority[..ws]);
+    prefix
+        .rfind('@')
+        .map_or(authority, |at| &authority[at + 1..])
+}
+
+fn redact_path(path: &str) -> String {
+    let mut out = String::with_capacity(path.len());
+    let mut start = 0;
+    for (i, c) in path.char_indices() {
+        if matches!(c, '/' | '\\') {
+            let segment = &path[start..i];
+            out.push_str(if !segment.is_empty() && secret_segment(segment) {
+                REDACTED
+            } else {
+                segment
+            });
+            out.push(c);
+            start = i + c.len_utf8();
+        }
+    }
+    let tail = &path[start..];
+    out.push_str(if !tail.is_empty() && secret_segment(tail) {
+        REDACTED
+    } else {
+        tail
+    });
+    out
+}
+
 pub fn redact_url(url: &str, clipped: bool) -> String {
     if url.is_empty() {
         return String::new();
@@ -278,17 +312,21 @@ pub fn redact_url(url: &str, clipped: bool) -> String {
     let minimized = crate::control_decide::minimized_url(url);
     let (origin, path) = match split_url_scheme(minimized) {
         Some((scheme, rest)) => {
-            let (authority, path) = if state::omnibox::url::is_web_authority_scheme(scheme) {
-                state::omnibox::url::split_scheme_authority(scheme, rest)
+            let (host_and_port, path) = if state::omnibox::url::is_web_authority_scheme(scheme) {
+                let (authority, path) = state::omnibox::url::split_scheme_authority(scheme, rest);
+                (strip_userinfo(authority), path)
+            } else if scheme.eq_ignore_ascii_case("file") {
+                let (authority, path) = state::omnibox::url::split_authority(rest);
+                (strip_userinfo(authority), path)
             } else {
-                rest.find('/').map_or((rest, ""), |at| rest.split_at(at))
-            };
-            let user_prefix = authority
-                .find(char::is_whitespace)
-                .map_or(authority, |ws| &authority[..ws]);
-            let host_and_port = match user_prefix.rfind('@') {
-                Some(at) => &authority[at + 1..],
-                None => authority,
+                let (raw_authority, slash_path) =
+                    rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
+                let host_and_port = strip_userinfo(raw_authority);
+                let host_offset = raw_authority.len() - host_and_port.len();
+                match host_and_port.find('\\') {
+                    Some(at) => (&host_and_port[..at], &rest[host_offset + at..]),
+                    None => (host_and_port, slash_path),
+                }
             };
             if !host_and_port.starts_with('[')
                 && let Some(colon) = host_and_port.find(':')
@@ -302,17 +340,7 @@ pub fn redact_url(url: &str, clipped: bool) -> String {
         }
         None => (String::new(), minimized),
     };
-    let shown: Vec<&str> = path
-        .split('/')
-        .map(|segment| {
-            if !segment.is_empty() && secret_segment(segment) {
-                REDACTED
-            } else {
-                segment
-            }
-        })
-        .collect();
-    format!("{origin}{}", shown.join("/"))
+    format!("{origin}{}", redact_path(path))
 }
 
 fn group<'a>(caps: &'a Captures, index: usize) -> Option<&'a str> {
@@ -490,6 +518,30 @@ mod tests {
             ),
             ("custom://alice\\name:pw@host/x", "custom://host/x"),
             ("https://\\host:abc/x", "https://[redacted]"),
+            (
+                "file://server\\AbCdEf0123456789AbCdEf0123/x",
+                "file://server\\[redacted]/x",
+            ),
+            (
+                "file://server\\dir\\AbCdEf0123456789AbCdEf0123\\x",
+                "file://server\\dir\\[redacted]\\x",
+            ),
+            (
+                "file:///C:/dir/AbCdEf0123456789AbCdEf0123/x",
+                "file:///C:/dir/[redacted]/x",
+            ),
+            (
+                "app://store\\9a8f7e6d5c4b3a2918z0y7x6w5v/u",
+                "app://store\\[redacted]/u",
+            ),
+            (
+                "custom://alice\\name:pw@host\\AbCdEf0123456789AbCdEf0123/x",
+                "custom://host\\[redacted]/x",
+            ),
+            (
+                "https://example.com\\AbCdEf0123456789AbCdEf0123/x",
+                "https://example.com\\[redacted]/x",
+            ),
         ] {
             assert_eq!(redact_url(input, false), expected, "url {input}");
             assert_eq!(redact_text(input, false), expected, "text {input}");

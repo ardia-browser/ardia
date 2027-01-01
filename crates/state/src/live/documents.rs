@@ -2,8 +2,8 @@ use serde_json::{Value, json};
 
 use super::github::parse_time;
 use super::{
-    CheckState, DocumentInfo, LiveItem, LiveSourceId, Mergeable, PullRequestCheck, PullRequestInfo,
-    PullRequestSection, ReviewState,
+    CheckState, DocumentInfo, IssueInfo, IssueSection, LiveFilters, LiveItem, LiveSourceId,
+    Mergeable, PullRequestCheck, PullRequestInfo, PullRequestSection, ReviewState,
 };
 
 pub fn order_items(items: &mut [LiveItem]) {
@@ -14,14 +14,33 @@ pub fn order_items(items: &mut [LiveItem]) {
             .unwrap_or(item.updated_at)
     };
     items.sort_by(|a, b| {
-        a.section_or_authored()
-            .order()
-            .cmp(&b.section_or_authored().order())
+        a.section_order()
+            .cmp(&b.section_order())
             .then(sort_time(b).cmp(&sort_time(a)))
     });
 }
 
 pub const CONFLUENCE_CQL: &str = "type=page AND (contributor=currentUser() OR creator=currentUser() OR watcher=currentUser()) ORDER BY lastmodified DESC";
+
+pub fn jira_jql(filters: LiveFilters) -> Option<String> {
+    let roles: Vec<&str> = [
+        (IssueSection::Assigned, "assignee = currentUser()"),
+        (IssueSection::Created, "creator = currentUser()"),
+        (IssueSection::Watching, "watcher = currentUser()"),
+    ]
+    .into_iter()
+    .filter(|(section, _)| filters.shows_issues(*section))
+    .map(|(_, clause)| clause)
+    .collect();
+    (!roles.is_empty()).then(|| {
+        format!(
+            "({}) AND statusCategory != Done ORDER BY updated DESC",
+            roles.join(" OR ")
+        )
+    })
+}
+
+pub const JIRA_FIELDS: &str = "summary,status,issuetype,project,assignee,creator,updated";
 
 pub const DRIVE_QUERY: [(&str, &str); 7] = [
     (
@@ -143,6 +162,7 @@ pub fn map_notion(search: &Value, users: Option<&Value>, workspace: Option<&str>
                     place: workspace.map(str::to_owned),
                     recency_at: None,
                 }),
+                issue: None,
             })
         })
         .collect()
@@ -194,6 +214,68 @@ pub fn map_confluence(search: &Value, site: &str) -> Vec<LiveItem> {
                         .map(str::to_owned),
                     place: space,
                     recency_at: None,
+                }),
+                issue: None,
+            })
+        })
+        .collect()
+}
+
+fn jira_section(fields: &Value, me: &str, filters: LiveFilters) -> Option<IssueSection> {
+    let mine = |role: &str| fields.get(role).and_then(|u| text(u, "accountId")) == Some(me);
+    [
+        (IssueSection::Assigned, mine("assignee")),
+        (IssueSection::Created, mine("creator")),
+        (IssueSection::Watching, true),
+    ]
+    .into_iter()
+    .find(|(section, matches)| *matches && filters.shows_issues(*section))
+    .map(|(section, _)| section)
+}
+
+pub fn map_jira(search: &Value, site: &str, me: &str, filters: LiveFilters) -> Vec<LiveItem> {
+    let base = site.trim_end_matches('/');
+    search
+        .get("issues")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|issue| {
+            let key = text(issue, "key")?;
+            let fields = issue.get("fields")?;
+            let section = jira_section(fields, me, filters)?;
+            let title = text(fields, "summary")
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or(key);
+            Some(LiveItem {
+                id: format!("jira:{}", text(issue, "id")?),
+                source: LiveSourceId::Jira,
+                url: format!("{base}/browse/{key}"),
+                title: title.to_owned(),
+                subtitle: key.to_owned(),
+                icon: None,
+                updated_at: parse_time(text(fields, "updated").unwrap_or_default()),
+                section: None,
+                pr: None,
+                doc: None,
+                issue: Some(IssueInfo {
+                    key: key.to_owned(),
+                    section,
+                    status: fields
+                        .pointer("/status/name")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_owned(),
+                    issue_type: fields
+                        .pointer("/issuetype/name")
+                        .and_then(Value::as_str)
+                        .unwrap_or("Issue")
+                        .to_owned(),
+                    project: fields
+                        .pointer("/project/name")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
                 }),
             })
         })
@@ -266,6 +348,7 @@ pub fn map_drive(files: &Value) -> Vec<LiveItem> {
                     place: None,
                     recency_at: Some(drive_recency(f)).filter(|&t| t > 0),
                 }),
+                issue: None,
             })
         })
         .collect()
@@ -369,5 +452,6 @@ pub fn map_bitbucket(pr: &Value, statuses: Option<&Value>) -> Option<LiveItem> {
             stack: None,
         }),
         doc: None,
+        issue: None,
     })
 }

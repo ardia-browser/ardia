@@ -115,6 +115,7 @@ pub(super) fn stacked_pr(
             stack: None,
         }),
         doc: None,
+        issue: None,
     }
 }
 

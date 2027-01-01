@@ -1,0 +1,89 @@
+{
+ "issues": [
+  {
+   "id": "10042",
+   "key": "ARD-12",
+   "fields": {
+    "summary": "Fix sidebar flicker",
+    "status": {
+     "name": "In Progress",
+     "statusCategory": {
+      "key": "indeterminate"
+     }
+    },
+    "issuetype": {
+     "name": "Bug"
+    },
+    "project": {
+     "key": "ARD",
+     "name": "Ardia"
+    },
+    "assignee": {
+     "accountId": "acc-1",
+     "displayName": "Octo Dev"
+    },
+    "creator": {
+     "accountId": "acc-2",
+     "displayName": "Mira Chen"
+    },
+    "updated": "2026-09-25T11:00:00.000+0200"
+   }
+  },
+  {
+   "id": "10043",
+   "key": "ARD-13",
+   "fields": {
+    "summary": "Add Jira live folder",
+    "status": {
+     "name": "To Do",
+     "statusCategory": {
+      "key": "new"
+     }
+    },
+    "issuetype": {
+     "name": "Story"
+    },
+    "project": {
+     "key": "ARD",
+     "name": "Ardia"
+    },
+    "assignee": {
+     "accountId": "acc-2",
+     "displayName": "Mira Chen"
+    },
+    "creator": {
+     "accountId": "acc-1",
+     "displayName": "Octo Dev"
+    },
+    "updated": "2026-09-24T08:30:00.000+0000"
+   }
+  },
+  {
+   "id": "10044",
+   "key": "OPS-7",
+   "fields": {
+    "summary": "  ",
+    "status": {
+     "name": "In Review",
+     "statusCategory": {
+      "key": "indeterminate"
+     }
+    },
+    "issuetype": {
+     "name": "Task"
+    },
+    "project": {
+     "key": "OPS",
+     "name": "Operations"
+    },
+    "assignee": null,
+    "creator": {
+     "accountId": "acc-3",
+     "displayName": "Ana Ruiz"
+    },
+    "updated": "2026-09-23T07:00:00.000-0500"
+   }
+  }
+ ],
+ "isLast": true
+}

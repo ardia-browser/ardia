@@ -1,6 +1,7 @@
 package com.ardia.phone
 
 import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.graphics.HardwareRenderer
 import android.graphics.Rect
 import android.graphics.RenderNode
@@ -35,6 +36,8 @@ internal interface CapturePage {
     val documentHeight: Double
     var scrollBarShown: Boolean
 
+    fun holdLook(held: Boolean)
+
     suspend fun evaluate(script: String, waitMillis: Long): Int?
 
     suspend fun awaitPaint()
@@ -54,7 +57,7 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
         fun scrollBounds(): Rect
     }
 
-    enum class Outcome(val wire: String) { Started("started"), Complete("complete"), Cancelled("cancelled"), Failed("failed") }
+    enum class Outcome(val wire: String) { Complete("complete"), Cancelled("cancelled"), Failed("failed") }
 
     private class Rendered {
         val node = RenderNode("ardiaScrollCapture")
@@ -100,6 +103,7 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
     }
 
     private class Session(val page: CapturePage, val key: String, val start: Int, val viewport: Int, val scrollBar: Boolean, val startedAt: Long) {
+        var screen: Bitmap? = null
         val rendered by lazy { Rendered() }
         private var renders = false
         var fixedHidden = false
@@ -124,6 +128,7 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
 
         fun release() {
             forget()
+            screen?.recycle()
             if (renders) rendered.release()
         }
     }
@@ -194,6 +199,7 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
         turns.withLock {
             finish()
             session = host.capturablePage()?.let { begin(it) }
+            session?.let { it.screen = it.page.draw(Rect(0, 0, it.page.width, it.viewport)) }
         }
         watch()
     }
@@ -240,7 +246,7 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
             }
         }
         page.scrollBarShown = false
-        report(Outcome.Started)
+        page.holdLook(true)
         lab { "started at ${begun.start} in a ${page.width}x${begun.viewport} viewport" }
         return begun
     }
@@ -259,33 +265,21 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
             return Rect(repeatedAnswer)
         }
         current.forget()
-        val key = current.key
         val pageHeight = ScrollCapturePlan.pageHeight(page.documentHeight, current.viewport)
-        val wantsFixed = ScrollCapturePlan.withinStart(area.top, area.bottom, current.viewport)
-        val restyled = wantsFixed == current.fixedHidden
-        if (restyled) {
-            val source = if (wantsFixed) PageScrollScripts.SHOW_FIXED else PageScrollScripts.HIDE_FIXED
-            val changed = page.evaluate(PageScrollScripts.script(source, key), SCRIPT_WAIT_MILLIS) ?: return abandon(current, "the page didn't answer")
-            if (changed < 0) return abandon(current, "the page changed")
-            current.fixedHidden = !wantsFixed
-        }
-        val target = ScrollCapturePlan.scrollFor(current.start, area.top, area.bottom, current.viewport, pageHeight)
-        val scale = page.scale
-        val moves = page.scrollY != target
-        val scriptLanded = page.evaluate(PageScrollScripts.script(PageScrollScripts.SCROLL, key, ScrollCapturePlan.cssPixels(target, scale)), SCRIPT_WAIT_MILLIS) ?: return abandon(current, "the page didn't answer")
-        if (scriptLanded < 0) return abandon(current, "the page changed")
-        if (moves || restyled) page.awaitPaint()
-        if (!ScrollCapturePlan.landedWhereAsked(scriptLanded, scale, page.scrollY)) {
-            page.awaitPaint()
-            lab { "scroll settled late: the page said ${scriptLanded}css, the view ${page.scrollY}px" }
-        }
-        val landed = page.scrollY
+        val screen = current.screen ?: return abandon(current, "the page didn't draw")
+        val onScreen = ScrollCapturePlan.withinStart(area.top, area.bottom, current.viewport)
+        val landed = if (onScreen) current.start else scrollTo(current, area, pageHeight) ?: return Rect()
         val planned = ScrollCapturePlan.tile(current.start, area.top, area.bottom, landed, current.viewport, pageHeight)
         if (planned == null) {
             lab { "tile ${area.top}..${area.bottom}: outside the page (height $pageHeight)" }
             return Rect()
         }
-        val shot = page.draw(Rect(0, planned.sourceTop, page.width, planned.sourceTop + planned.rows)) ?: return abandon(current, "the page didn't draw")
+        val shot = if (onScreen) {
+            Bitmap.createBitmap(page.width, planned.rows, Bitmap.Config.ARGB_8888)
+        } else {
+            page.draw(Rect(0, planned.sourceTop, page.width, planned.sourceTop + planned.rows)) ?: return abandon(current, "the page didn't draw")
+        }
+        Canvas(shot).drawBitmap(screen, 0f, -planned.top.toFloat(), null)
         try {
             currentCoroutineContext().ensureActive()
             if (!publishable(current)) {
@@ -305,8 +299,34 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
         current.lastShot = shot
         current.lastAnswer = answer
         current.tiles += 1
-        lab { "tile ${area.top}..${area.bottom}: drew ${planned.top}..${planned.bottom} from scroll $landed${if (wantsFixed) " with fixed elements" else ""}" }
+        lab { "tile ${area.top}..${area.bottom}: drew ${planned.top}..${planned.bottom} from scroll $landed" }
         return Rect(answer)
+    }
+
+    private suspend fun scrollTo(current: Session, area: Rect, pageHeight: Int): Int? {
+        val page = current.page
+        val restyled = !current.fixedHidden
+        if (restyled) {
+            val changed = page.evaluate(PageScrollScripts.script(PageScrollScripts.HIDE_FIXED, current.key), SCRIPT_WAIT_MILLIS) ?: return quit(current, "the page didn't answer")
+            if (changed < 0) return quit(current, "the page changed")
+            current.fixedHidden = true
+        }
+        val target = ScrollCapturePlan.scrollFor(current.start, area.top, area.bottom, current.viewport, pageHeight)
+        val scale = page.scale
+        val moves = page.scrollY != target
+        val scriptLanded = page.evaluate(PageScrollScripts.script(PageScrollScripts.SCROLL, current.key, ScrollCapturePlan.cssPixels(target, scale)), SCRIPT_WAIT_MILLIS) ?: return quit(current, "the page didn't answer")
+        if (scriptLanded < 0) return quit(current, "the page changed")
+        if (moves || restyled) page.awaitPaint()
+        if (!ScrollCapturePlan.landedWhereAsked(scriptLanded, scale, page.scrollY)) {
+            page.awaitPaint()
+            lab { "scroll settled late: the page said ${scriptLanded}css, the view ${page.scrollY}px" }
+        }
+        return page.scrollY
+    }
+
+    private suspend fun quit(current: Session, reason: String): Int? {
+        abandon(current, reason)
+        return null
     }
 
     private suspend fun publishable(current: Session): Boolean =
@@ -340,17 +360,13 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
         page.scrollBarShown = ended.scrollBar
         val restored = page.evaluate(PageScrollScripts.script(PageScrollScripts.SHOW_FIXED, ended.key, ScrollCapturePlan.cssPixels(ended.start, page.scale)), SCRIPT_WAIT_MILLIS)
         page.evaluate(PageScrollScripts.script(PageScrollScripts.DROP, ended.key), SCRIPT_WAIT_MILLIS)
+        page.holdLook(false)
         val outcome = when {
             ended.failed || restored == null || restored < 0 -> Outcome.Failed
             ended.cut -> Outcome.Cancelled
             else -> Outcome.Complete
         }
-        report(outcome)
         lab { "ended ${outcome.wire} after ${ended.tiles} tile(s) in ${SystemClock.uptimeMillis() - ended.startedAt} ms; ${if (restored != null && restored >= 0) "restored the styles and the scroll to ${ended.start}" else "the page changed, so its scroll is left alone"}" }
-    }
-
-    private fun report(outcome: Outcome) {
-        PhonePages.pageSink?.invoke(mapOf("name" to EVENT, "outcome" to outcome.wire))
     }
 
     private inline fun lab(line: () -> String) {
@@ -358,7 +374,6 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
     }
 
     companion object {
-        const val EVENT = "pages.scrollCapture"
         const val SCRIPT_WAIT_MILLIS = 2_000L
         private const val SEARCH_WAIT_MILLIS = 400L
         const val IDLE_LIMIT_MILLIS = 3_000L

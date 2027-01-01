@@ -96,7 +96,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?, cover: RestoreCover) {
+internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?, cover: RestoreCover, covered: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val snapshot by browser.snapshot.collectAsState()
@@ -180,8 +180,8 @@ internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlay
                     scaleY = pose.scale
                 },
         ) {
-            PageLayer(browser, page)
             val preview = deckTransition.active
+            PageLayer(browser, page, uncovered = !covered && preview == null && cover == RestoreCover.Hidden && settling == null && !activeDrag)
             if (preview?.phase == DeckTransitionPhase.SettlingTab) {
                 TabSwipeCard(
                     browser, preview.tab, pictureRevision,
@@ -344,7 +344,7 @@ internal fun Modifier.blockPreviewTouches() = pointerInput(Unit) {
 }
 
 @Composable
-fun PageLayer(browser: Browser, page: Page?) {
+fun PageLayer(browser: Browser, page: Page?, uncovered: Boolean) {
     val selectedTheme by remember(browser) {
         browser.selectedTab.map { parseTone(it?.themeColor) }.distinctUntilChanged()
     }.collectAsState(initial = parseTone(browser.selectedTab.value?.themeColor))
@@ -363,7 +363,7 @@ fun PageLayer(browser: Browser, page: Page?) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(tone?.let { Color(it) } ?: scheme.surface))
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showTabs)
+                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showTabs, uncovered)
             }
         }
     }

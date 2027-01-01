@@ -157,6 +157,16 @@ start deletes picture files that no open or archived tab owns.
 The tab switcher never shows an Incognito tab's picture: its card draws the Incognito eyes, as on iPhone (#19265). The
 picture is for opening the switcher and swiping between tabs.
 
+## Long screenshots
+
+The system screenshot's Capture more asks `PageFrame`, which answers with `PageScrollCapture` instead of WebView's own
+capture: that one drops fixed elements and takes Incognito tabs. An Incognito page, a covered page and a pinch-zoomed page
+aren't offered. While anything Incognito is shown, `PrivateScreen` also leaves out the whole window, for Reader and
+summaries. During a tab switch the frame can hold one tab's page and another's view, so it also refuses a view that
+isn't its page's own. Fixed and sticky elements show only in the part that was on screen, as in Chrome: that
+part is drawn once, before they are hidden, because Android also asks for pieces that are only half on screen. The bottom bar
+isn't measured again until the capture ends, because hiding a page's own bar would resize the page halfway (#20510).
+
 ## Retrying a download
 
 Retry opens the address in a background tab. `DownloadRetries` remembers which failed download the tab is for. Once the

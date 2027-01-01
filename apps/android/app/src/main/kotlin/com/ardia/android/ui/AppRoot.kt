@@ -348,7 +348,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit, on
             }
             Box(Modifier.fillMaxSize().then(if (browsing && peek != null) Modifier.clearAndSetSemantics {} else Modifier)) {
                 if (surface == Surface.Browsing) {
-                    BrowsingSurface(browser, page, miniPlayer, deckTransition, trayColor, cover)
+                    BrowsingSurface(browser, page, miniPlayer, deckTransition, trayColor, cover, overlayVisible)
                 }
                 if (surface == Surface.Deck || deckTransition.keepDeckVisible) {
                     TabDeck(
@@ -369,7 +369,7 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit, on
                 }
             }
             MiniPlayerHost(browser, miniPlayer, surface)
-            PeekLayer(browser, browsing)
+            PeekLayer(browser, browsing, uncovered = !covered && search == null && linkMenu == null && peekRequest == null)
             LeavesWithItsKeyboard(search?.let { OpenSearch(it, incognito) }) { open, leaving -> SearchSheet(browser, open, searchProgress, startVoiceSearch, leaving) }
             val tab = selected
             if (pageMenu && tab != null && surface == Surface.Browsing) PageMenuSheet(browser, tab, page)

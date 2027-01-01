@@ -1,3 +1,5 @@
+mod sites;
+
 use std::sync::Arc;
 
 use engine::{BrowserEngine, Services};
@@ -16,7 +18,6 @@ use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 
 const NO_FOLDER_INSTALLS: &str = "installing an unpacked folder from the socket isn't supported; use Settings › Extensions › Load Unpacked";
-const SPECIFIC_SITES_REFUSED: &str = "changing to specific sites needs engine support";
 
 fn flag(row: &Value, key: &str) -> bool {
     row.get(key).and_then(Value::as_bool).unwrap_or(false)
@@ -331,6 +332,36 @@ fn site_access_state(choice: &str) -> &'static str {
 }
 
 fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
+    let grant_site = or_done!(
+        p.get("grantSite")
+            .and_then(Value::as_str)
+            .map(|site| sites::extension_site_arg(site, "grantSite"))
+            .transpose(),
+        done
+    );
+    let revoke_site = or_done!(
+        p.get("revokeSite")
+            .and_then(Value::as_str)
+            .map(|site| sites::extension_site_arg(site, "revokeSite"))
+            .transpose(),
+        done
+    );
+    let requested_access = p.get("siteAccess").and_then(Value::as_str);
+    if grant_site.is_some() && revoke_site.is_some() {
+        return done(Err(bad("Grant or revoke one site at a time.")));
+    }
+    if requested_access == Some("specificSites") && grant_site.is_none() {
+        return done(Err(bad("siteAccess specificSites requires grantSite.")));
+    }
+    if grant_site.is_some() && matches!(requested_access, Some(other) if other != "specificSites") {
+        return done(Err(bad(
+            "grantSite only pairs with siteAccess specificSites.",
+        )));
+    }
+    if revoke_site.is_some() && requested_access.is_some() {
+        return done(Err(bad("revokeSite cannot be combined with siteAccess.")));
+    }
+    let requested_access = requested_access.map(str::to_owned);
     let t = or_done!(engine_target(c, &p), done);
     let weak = c.weak();
     later(c, done, async move {
@@ -341,14 +372,33 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
                 "{name} is installed by policy, so it can't be changed."
             )));
         }
-        let (what, options) = if let Some(access) = p.get("siteAccess").and_then(Value::as_str) {
+        let (what, options) = if let Some(site) = grant_site {
             if site_access(&x).is_null() {
                 return Err(refused(format!(
                     "{name} asks for no site access, so there's nothing to choose."
                 )));
             }
-            if access == "specificSites" {
-                return Err(refused(SPECIFIC_SITES_REFUSED));
+            (
+                "grantSite",
+                json!({ "siteAccess": "specificSites", "grantSite": site }),
+            )
+        } else if let Some(site) = revoke_site {
+            if site_access(&x).is_null() {
+                return Err(refused(format!(
+                    "{name} asks for no site access, so there's nothing to choose."
+                )));
+            }
+            if site_access(&x).as_str() != Some(site_access_state("specificSites")) {
+                return Err(refused(format!(
+                    "{name} isn't set to specific sites, so there's no site grant to revoke."
+                )));
+            }
+            ("revokeSite", json!({ "revokeSite": site }))
+        } else if let Some(access) = requested_access {
+            if site_access(&x).is_null() {
+                return Err(refused(format!(
+                    "{name} asks for no site access, so there's nothing to choose."
+                )));
             }
             ("siteAccess", json!({ "siteAccess": access }))
         } else if let Some(on) = p.get("incognito").and_then(Value::as_bool) {
@@ -389,14 +439,14 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             )));
         }
         let id = x["id"].as_str().unwrap_or_default().to_owned();
-        if Services::new(t.engine.as_ref(), &t.dir)
+        if let Err(err) = Services::new(t.engine.as_ref(), &t.dir)
             .extensions()
             .configure(&id, options.clone())
             .await
-            .is_err()
         {
+            let detail = sites::refusal_detail(&err);
             return Err(failed(format!(
-                "Ardia didn't do that: Chromium refused {name}'s {what} change, so nothing changed."
+                "Ardia didn't do that: Chromium refused {name}'s {what} change{detail}, so nothing changed."
             )));
         }
         c.refresh_extension_settings(Some(&t.dir));
@@ -411,28 +461,20 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
                 "Ardia didn't do that: {name} wasn't in the profile's extensions when Ardia read them back after the change."
             )));
         };
+        let sites = sites::site_list(&after);
         let took = match what {
             "incognito" => after["incognito"] == options["incognito"],
             "userScripts" => {
                 flag(&after, "userScripts") == options["userScripts"].as_bool().unwrap_or(false)
             }
-            _ => {
-                after.get("siteAccess").and_then(Value::as_str)
-                    == Some(site_access_state(
-                        options["siteAccess"].as_str().unwrap_or_default(),
-                    ))
-            }
+            _ => sites::site_change_took(
+                what,
+                &options,
+                site_access(&after).as_str(),
+                &sites,
+                site_access_state,
+            ),
         };
-        let sites: Vec<String> = after
-            .get("sites")
-            .and_then(Value::as_array)
-            .map(|s| {
-                s.iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            })
-            .unwrap_or_default();
         if !took {
             let shown_sites = if sites.is_empty() {
                 "no sites".to_owned()
@@ -464,23 +506,55 @@ fn configure_params() -> Value {
         json!({
             "profile": schema::profile(),
             "id": schema::id("An extension id from extensions.list"),
-            "siteAccess": schema::one_of(&["allSites", "specificSites", "onClick"], "Which sites it can read and change: allSites or onClick; specificSites is refused until the engine can grant sites"),
+            "siteAccess": schema::one_of(
+                &["allSites", "specificSites", "onClick"],
+                "Which sites it can read and change: allSites, onClick, or specificSites paired with grantSite",
+            ),
+            "grantSite": schema::text("A site or host pattern to grant; sets siteAccess to specificSites"),
+            "revokeSite": schema::text("A site or host pattern to revoke when set to specificSites"),
             "incognito": schema::bool("Allow in Incognito"),
             "userScripts": schema::bool("Allow User Scripts")
         }),
         &["id"],
     );
-    params["anyOf"] = Value::Array(
-        ["siteAccess", "incognito", "userScripts"]
-            .into_iter()
-            .map(|key| {
-                let mut variant = extension_params();
-                variant["properties"][key] = params["properties"][key].clone();
-                variant["required"] = json!(["id", key]);
-                variant
-            })
-            .collect(),
-    );
+    let variant = |extra: &[(&str, Value)], required: &[&str]| {
+        let mut form = extension_params();
+        for (key, value) in extra {
+            form["properties"][*key] = value.clone();
+        }
+        form["required"] = json!(required);
+        form
+    };
+    let grant = ("grantSite", params["properties"]["grantSite"].clone());
+    let revoke = ("revokeSite", params["properties"]["revokeSite"].clone());
+    let incognito = ("incognito", params["properties"]["incognito"].clone());
+    let user_scripts = ("userScripts", params["properties"]["userScripts"].clone());
+    params["anyOf"] = json!([
+        variant(
+            &[(
+                "siteAccess",
+                schema::one_of(
+                    &["allSites", "onClick"],
+                    "Which sites it can read and change: allSites or onClick",
+                ),
+            )],
+            &["id", "siteAccess"],
+        ),
+        variant(
+            &[
+                (
+                    "siteAccess",
+                    schema::one_of(&["specificSites"], "Grant a specific site with grantSite"),
+                ),
+                grant.clone(),
+            ],
+            &["id", "siteAccess", "grantSite"],
+        ),
+        variant(&[grant], &["id", "grantSite"]),
+        variant(&[revoke], &["id", "revokeSite"]),
+        variant(&[incognito], &["id", "incognito"]),
+        variant(&[user_scripts], &["id", "userScripts"]),
+    ]);
     params
 }
 
@@ -539,7 +613,7 @@ pub const METHODS: &[SocketMethod] = &[
     },
     method! {
         "extensions.configure", true, Later(configure), "{id, name, incognito, userScripts, siteAccess, sites}",
-        "Change exactly one of an extension's settings per call, as its page in Settings does: site access (allSites or onClick; specificSites is refused), Allow in Incognito or Allow User Scripts; a request with none or more than one fails validation",
+        "Change exactly one of an extension's settings per call, as its page in Settings does: site access (allSites, onClick, or specificSites with grantSite), grantSite, revokeSite, Allow in Incognito or Allow User Scripts; a request with none or an invalid combination fails validation",
         configure_params()
     },
 ];
@@ -620,5 +694,127 @@ mod tests {
         assert_eq!(site_access_state("allSites"), "ON_ALL_SITES");
         assert_eq!(site_access_state("specificSites"), "ON_SPECIFIC_SITES");
         assert_eq!(site_access_state("onClick"), "ON_CLICK");
+    }
+
+    #[test]
+    fn configure_params_accepts_specific_sites_with_grant_and_site_ops_and_rejects_invalid_combos()
+    {
+        let params = configure_params();
+        let valid = [
+            json!({ "id": "ext-a", "siteAccess": "allSites" }),
+            json!({ "id": "ext-a", "siteAccess": "onClick" }),
+            json!({ "id": "ext-a", "siteAccess": "specificSites", "grantSite": "https://example.com/*" }),
+            json!({ "id": "ext-a", "grantSite": "example.com" }),
+            json!({ "id": "ext-a", "revokeSite": "example.com" }),
+            json!({ "id": "ext-a", "incognito": true }),
+            json!({ "id": "ext-a", "userScripts": false }),
+        ];
+        for body in valid {
+            assert_eq!(
+                schema::schema_problem(&params, &body, "params"),
+                None,
+                "{body}"
+            );
+        }
+        let invalid = [
+            json!({ "id": "ext-a" }),
+            json!({ "id": "ext-a", "siteAccess": "specificSites" }),
+            json!({ "id": "ext-a", "siteAccess": "allSites", "grantSite": "example.com" }),
+            json!({ "id": "ext-a", "siteAccess": "onClick", "grantSite": "example.com" }),
+            json!({ "id": "ext-a", "siteAccess": "specificSites", "revokeSite": "example.com" }),
+            json!({ "id": "ext-a", "grantSite": "a.com", "revokeSite": "b.com" }),
+            json!({ "id": "ext-a", "grantSite": "a.com", "incognito": true }),
+            json!({ "id": "ext-a", "revokeSite": "a.com", "userScripts": true }),
+        ];
+        for body in invalid {
+            assert!(
+                schema::schema_problem(&params, &body, "params").is_some(),
+                "expected invalid: {body}"
+            );
+        }
+    }
+
+    #[test]
+    fn extension_site_arg_normalizes_valid_patterns_and_rejects_untrusted_inputs() {
+        let valid = [
+            ("example.com", "*://example.com/*"),
+            ("  Example.COM/ ", "*://example.com/*"),
+            ("https://example.com/*", "https://example.com/*"),
+            ("*://*.example.com/*", "*://*.example.com/*"),
+            ("http://example.com:8080/", "http://example.com:8080/*"),
+            ("https://[::1]:8443/*", "https://[::1]:8443/*"),
+        ];
+        for (input, expected) in valid {
+            assert_eq!(
+                sites::extension_site_arg(input, "grantSite").unwrap(),
+                expected,
+                "{input}"
+            );
+        }
+        let invalid = [
+            "",
+            "   ",
+            "<all_urls>",
+            "*://*/*",
+            "*://*.com/*",
+            "*://example.com:8080/*",
+            "file:///etc/passwd",
+            "ftp://example.com/*",
+            "https://example.com/admin",
+            "https://example.com/?q=1",
+            "https://example.com/#hash",
+            "https://example.com\\admin",
+            "https://user@example.com/*",
+            "https://example.com\n",
+            "*://https://example.com/*",
+            "https://example.com/https://evil.com",
+            "https://..example.com/*",
+        ];
+        for input in invalid {
+            assert!(
+                sites::extension_site_arg(input, "grantSite").is_err(),
+                "expected invalid: {input:?}"
+            );
+        }
+        let oversized = format!("https://{}.com/*", "a".repeat(2049));
+        assert!(sites::extension_site_arg(&oversized, "grantSite").is_err());
+    }
+
+    #[test]
+    fn site_matches_handles_exact_scheme_and_wildcard_coverage() {
+        assert!(sites::site_matches(
+            "*://example.com/*",
+            "https://example.com/*"
+        ));
+        assert!(sites::site_matches(
+            "https://example.com/*",
+            "*://example.com/*"
+        ));
+        assert!(sites::site_matches(
+            "*://*.example.com/*",
+            "https://sub.example.com/*"
+        ));
+        assert!(sites::site_covers(
+            "*://*.example.com/*",
+            "https://a.b.example.com/*"
+        ));
+        assert!(!sites::site_covers(
+            "https://sub.example.com/*",
+            "*://*.example.com/*"
+        ));
+        assert!(!sites::site_matches(
+            "https://example.com/*",
+            "http://example.com/*"
+        ));
+        assert!(!sites::site_matches(
+            "https://example.com/*",
+            "https://example.com:8443/*"
+        ));
+        assert!(!sites::site_matches(
+            "https://badexample.com/*",
+            "*://*.example.com/*"
+        ));
+        assert!(!sites::site_matches("<all_urls>", "<all_urls>"));
+        assert!(!sites::site_matches("not-a-pattern", "not-a-pattern"));
     }
 }

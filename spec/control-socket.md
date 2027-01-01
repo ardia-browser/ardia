@@ -308,7 +308,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | settings | `settings.get {keys?}`, `settings.schema` | `settings.set {values}`, `settings.reset {keys}` |
 | search | `search.engines` (the engines of the profile last in use; `default` is the engine its searches use, an extension's when one controls it, with `controlledBy`) | `search.setDefault {id}` (`refused` while an extension controls it in that profile, as Settings disables the picker; so is `settings.set {searchEngine}`; both take only engines that `search.engines` lists), `search.add`, `search.update`, `search.remove` |
 | sites | `sites.origins {profile?}`, `sites.get {origin, profile?}` → `{type: {value, isDefault, autoBlocked?}}` (`value` is the saved setting; `autoBlocked` is true while Chromium refuses an `ask` by itself, after several unanswered or dismissed questions, and `sites.set` to `ask`, `allow` or `default` ends that; `popups`, `sound`, `autoplay`, `javascript`, `images` and `cookies` can't be `ask`, so `sites.set` refuses it), `sites.zoomLevels {profile?}`, `sites.adBlocker` → `{enabled, allowedSites}` | `sites.set {origin, type, value}`, `sites.reset {origin}`, `sites.setZoom {host, zoom}`, `sites.clearData {site}`, `sites.allowAds {site}` → `{site, trusted, covers, enabled, allowedSites}` and `sites.blockAds {site}` → `{site, removed, trusted, coveredBy?, enabled, allowedSites}`: the built-in uBlock Origin's trusted sites, the list Site Controls' Block Ads & Trackers switch edits (shared by every profile, from the next load). `allowAds` trusts the site and its subdomains, as the switch does (`covers` says so); the site can't be a public suffix (Chromium's list, private section included) or an IP address, so `co.uk`, `github.io` and `s3.amazonaws.com` are refused, while a name under a top-level domain the list doesn't know, like `wiki.intranet.corp`, counts as one site, as Chromium counts it. `blockAds` takes out exactly that entry (`contentBlocker.removeAllowed`): never a broader entry or one uBlock ships with; it answers `removed`, and `trusted` with `coveredBy` when a broader entry still lets the site through, and is refused naming the broader entry when the site itself isn't listed. An Ardia whose host lacks these calls refuses both with `refused` |
-| extensions | `extensions.list {profile?}` (each row includes `siteAccess`: `ON_ALL_SITES`, `ON_SPECIFIC_SITES`, `ON_CLICK`, or `null` when it asks for no host permissions) | `extensions.install {profile?, webStore}` (the user adds it on the store page; `folder` is refused), `extensions.configure {id, siteAccess \| incognito \| userScripts}` (exactly one; `specificSites` is refused), `extensions.setEnabled {id, enabled}`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` (Ardia asks the user first) |
+| extensions | `extensions.list {profile?}` (each row includes `siteAccess`: `ON_ALL_SITES`, `ON_SPECIFIC_SITES`, `ON_CLICK`, or `null` when it asks for no host permissions) | `extensions.install {profile?, webStore}` (the user adds it on the store page; `folder` is refused), `extensions.configure {id, siteAccess \| grantSite \| revokeSite \| incognito \| userScripts}` (one setting per call; `siteAccess: "specificSites"` requires `grantSite`), `extensions.setEnabled {id, enabled}`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` (Ardia asks the user first) |
 | media | `media.list` | `media.control {tab, action, seconds?}` |
 | sync | `sync.status`, `sync.devices {profile?}` | `sync.now`, `sync.setType {type, on}`, `sync.setProfile {profile, on}`, `sync.setOpenTabs {profile, on}`, `sync.addRemoteProfile {syncId}`, `sync.removeRemoteProfile {syncId}`, `sync.sendTab {tab, device}` |
 | passwords, autofill | `passwords.list {profile?}`, `autofill.list {profile?}` | `passwords.remove {origin, username}` |
@@ -476,12 +476,17 @@ read from Chromium for the call, never the cached row, makes its one write, and 
 from it, or the setting isn't exactly what was asked, the call answers `failed` and nothing else was touched. There is no rollback, so a refused or
 silently declined change can't take a user's site grants or later changes with it.
 
-`siteAccess` takes `allSites` or `onClick` and returns Chromium's `siteAccess` state (`ON_ALL_SITES`, `ON_CLICK`, or
-`null` when absent), matching `extensions.list`. `specificSites` is `refused` ("changing to specific sites needs engine
-support") before anything is written: turning site access to specific sites makes Chromium withhold host
-permissions, and withholding removes every revocable host grant, so even a request naming exactly the sites already
-granted would lose them, and the engine's configure call can't grant sites back. The follow-up is an `engine/`
-change: `ac_extensions_configure` taking the hosts to grant.
+`siteAccess` takes `allSites`, `onClick`, or `specificSites` paired with `grantSite`, and returns Chromium's
+`siteAccess` state (`ON_ALL_SITES`, `ON_SPECIFIC_SITES`, `ON_CLICK`, or `null` when absent) alongside `sites`,
+matching `extensions.list`. Passing `grantSite` on its own also switches to `specificSites` and grants that site,
+matching Settings. Passing `siteAccess: "specificSites"` without `grantSite` is `bad_request` because withholding
+without a grant drops existing revocable host grants and leaves Chromium on `ON_CLICK`. `revokeSite` removes a
+granted site while `siteAccess` is `ON_SPECIFIC_SITES` (and is `refused` in other modes); revoking the last site
+transitions Chromium back to `ON_CLICK` with `sites: []`. Both `grantSite` and `revokeSite` validate and normalize
+the site before calling the engine (`extension_site_arg` and `extension_site_pattern`: http, https or `*` scheme,
+no path beyond `/` or `/*`, no query or fragment, no wildcards over all sites or public TLDs, max 2,048 bytes).
+The engine's `SiteProblem` checks run before any change, so refused requests (`refused` or `failed` with the
+engine's reason) leave site access unchanged; readback matches normalized scheme and wildcard coverage.
 
 Allow in Incognito is checked first for eligibility: when `incognitoAllowed` is missing (Linux and Windows rows don't
 carry it) or `null` (macOS couldn't read the manifest), any Incognito change is `refused` ("can't confirm incognito

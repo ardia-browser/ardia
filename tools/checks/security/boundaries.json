@@ -3104,13 +3104,15 @@
     {
       "id": "rust-socket-area:extensions",
       "source": "socket",
-      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url",
+      "guard": "parse_request caps and parses each line, control_admits refuses a program control isn't on for or that isn't approved, and control_ops::table checks each method's params against its SocketMethod schema (schema::schema_problem) before it runs, refusing wrong types, out-of-range numbers and unknown fields; ids resolve only to tabs, windows and profiles the ardia command may use (kit::tab_of, window_of, profile_arg) and URLs pass openable_url. extensions.configure validates grantSite and revokeSite through extension_site_arg and extension_site_pattern before calling the engine (http, https or * scheme, no path beyond / or /*, no query or fragment, no control characters or wildcards over all sites, max 2,048 bytes), and the engine re-checks every request with SiteProblem before changing permissions",
       "checks": [
         "crates/app/src/control_protocol.rs#pub fn parse_request",
         "crates/app/src/ipc.rs#pub(crate) fn control_admits",
         "crates/app/src/control_ops/table.rs#pub fn checked",
         "crates/app/src/control_ops/schema.rs#hostile_inputs_never_panic_the_schema_check",
-        "crates/app/src/control_ops.rs#pub fn openable_url"
+        "crates/app/src/control_ops.rs#pub fn openable_url",
+        "crates/app/src/control_ops/extensions/sites.rs#pub(super) fn extension_site_arg",
+        "crates/state/src/extension_rules.rs#pub fn extension_site_pattern"
       ],
       "count": 7
     },

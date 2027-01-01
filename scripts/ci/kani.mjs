@@ -5,6 +5,7 @@
 //   scripts/ci/kani.mjs list                         suites and their harness counts
 //   scripts/ci/kani.mjs plan --all | --base <ref>    the CI matrix as JSON: all suites, or those a diff can affect
 //   scripts/ci/kani.mjs run <suite>... [--harness <name>] [--summary <file>]
+//   scripts/ci/kani.mjs verus-needed --all | --base <ref>  whether Verus trust gate can be affected
 //
 // Suites live in scripts/ci/kani-suites.json. `run` fails unless Kani verified exactly the harnesses the sources
 // declare for that suite, so a proof hidden behind a cfg, or in a module nothing includes, can't go unnoticed.
@@ -19,6 +20,18 @@ export const REPO = fileURLToPath(new URL("../../", import.meta.url));
 export const REGISTRY = "scripts/ci/kani-suites.json";
 export const PR_BLOCKING_SUITES = new Set(["desktop-transitions", "desktop-transitions-glass", "state"]);
 const EVERY_SUITE = [REGISTRY, "scripts/ci/kani.mjs", "scripts/ci/kani-harnesses.mjs", ".github/workflows/verify-formal.yml"];
+const VERUS_ALWAYS = new Set([
+  "Cargo.toml",
+  "Cargo.lock",
+  "rust-toolchain.toml",
+  REGISTRY,
+  "scripts/ci/kani.mjs",
+  "scripts/ci/kani-harnesses.mjs",
+  "scripts/ci/rustup.sh",
+  "scripts/ci/linux-node24.sh",
+  ".github/workflows/verify-formal.yml",
+]);
+const VERUS_ALWAYS_PREFIXES = [".cargo/", ".github/pdd-kit/"];
 const SLOW_PROOF_SECONDS = 180;
 const STANDALONE_FLAGS = "--edition=2024 -Copt-level=1";
 
@@ -49,6 +62,55 @@ export function workspacePackages(root, workspace) {
     packages.set(name, { name, directory: posix.dirname(manifest), dependencies });
   }
   return packages;
+}
+
+export function verusPackages(root = REPO, files = trackedFiles(root)) {
+  const packages = new Map();
+  for (const manifest of files) {
+    if (manifest !== "Cargo.toml" && !manifest.endsWith("/Cargo.toml")) continue;
+    const absolute = join(root, manifest);
+    if (!existsSync(absolute)) continue;
+    const text = readFileSync(absolute, "utf8");
+    const name = text.match(/^\[package\][^[]*?^name\s*=\s*"([^"]+)"/ms)?.[1];
+    if (!name) continue;
+    const verus = /^\[package\.metadata\.verus\]/m.test(text);
+    const deps = new Set();
+    for (const section of text.split(/(?=^\[)/m)) {
+      const header = section.match(/^\[(?:target\.[^\n]*\.)?(?:dev-|build-)?dependencies(?:\.([\w-]+))?\]/);
+      if (!header) continue;
+      const newline = section.indexOf("\n");
+      const body = newline < 0 ? "" : section.slice(newline + 1);
+      if (header[1]) {
+        deps.add(header[1]);
+        const renamed = body.match(/^\s*package\s*=\s*"([^"]+)"/m)?.[1];
+        if (renamed) deps.add(renamed);
+      } else {
+        for (const line of body.split("\n")) {
+          const entry = line.match(/^\s*([\w-]+)(?:\.workspace)?\s*=\s*(.+)$/);
+          if (!entry) continue;
+          deps.add(entry[1]);
+          const renamed = entry[2].match(/\bpackage\s*=\s*"([^"]+)"/)?.[1];
+          if (renamed) deps.add(renamed);
+        }
+      }
+    }
+    packages.set(name, { name, directory: posix.dirname(manifest), dependencies: [...deps], verus });
+  }
+  return packages;
+}
+
+export function verusNeeded(changed, root = REPO, { files = trackedFiles(root), baseManifests = [] } = {}) {
+  if (changed.some((path) => VERUS_ALWAYS.has(path) || VERUS_ALWAYS_PREFIXES.some((prefix) => path.startsWith(prefix)))) {
+    return true;
+  }
+  if (baseManifests.some((text) => /^\[package\.metadata\.verus\]/m.test(text))) {
+    return true;
+  }
+  const packages = verusPackages(root, files);
+  const roots = [...packages.values()].filter((pkg) => pkg.verus).map((pkg) => pkg.name);
+  if (!roots.length) return true;
+  const dirs = closure(roots, packages).map((pkg) => (pkg.directory === "." ? "" : `${pkg.directory}/`));
+  return changed.some((path) => dirs.some((dir) => dir === "" || path.startsWith(dir)));
 }
 
 function suitePackages(suite, root) {
@@ -341,6 +403,21 @@ export async function main([mode, ...args], root = REPO) {
     let suites = base ? affectedSuites(git(root, "diff", "--name-only", `${base}...HEAD`), root) : readRegistry(root).suites;
     if (args.includes("--pr-blocking")) suites = suites.filter((suite) => PR_BLOCKING_SUITES.has(suite.name));
     console.log(JSON.stringify(ciJobs(suites)));
+  } else if (mode === "verus-needed") {
+    const base = option(args, "--base");
+    if (!base && !args.includes("--all")) throw new Error("verus-needed needs --all or --base <ref>");
+    if (!base) {
+      console.log("true");
+    } else {
+      const changed = git(root, "diff", "--name-only", `${base}...HEAD`);
+      const baseManifests = [];
+      for (const file of changed) {
+        if (file !== "Cargo.toml" && !file.endsWith("/Cargo.toml")) continue;
+        const shown = spawnSync("git", ["show", `${base}:${file}`], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 });
+        if (shown.status === 0) baseManifests.push(shown.stdout);
+      }
+      console.log(verusNeeded(changed, root, { baseManifests }) ? "true" : "false");
+    }
   } else if (mode === "run" && args[0]) {
     const named = args.slice(0, args.findIndex((arg) => arg.startsWith("--")) >>> 0);
     await runSuites(named, { harness: option(args, "--harness"), summary: option(args, "--summary") }, root);

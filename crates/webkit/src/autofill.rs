@@ -403,11 +403,12 @@ pub fn same_value(key: &str, a: &str, b: &str) -> bool {
                     .filter(|c| c.is_alphanumeric())
                     .collect::<String>()
                     .to_lowercase()
-                    .chars()
-                    .take(5)
-                    .collect()
             };
-            clean(a) == clean(b)
+            let (a, b) = (clean(a), clean(b));
+            let zip = [&a, &b].iter().all(|code| {
+                matches!(code.len(), 5 | 9) && code.bytes().all(|c| c.is_ascii_digit())
+            });
+            a == b || (zip && a.len() != b.len() && a[..5] == b[..5])
         }
         _ => folded(a) == folded(b),
     }
@@ -738,6 +739,21 @@ mod tests {
         assert!(same_state("NY", "New York"));
         assert!(same_value("phone", "+1 555 123 4567", "5551234567"));
         assert_eq!(display_phone("5551234567", None), "+1 555-123-4567");
+    }
+
+    #[test]
+    fn postal_codes_differ_by_any_character_but_zip_plus_four_matches_its_zip() {
+        for (a, b) in [
+            ("K1A 0B1", "K1A 0B2"),
+            ("SW1A 1AA", "SW1A 1AB"),
+            ("100-0001", "100-0005"),
+            ("78701-1234", "78701-5678"),
+        ] {
+            assert!(!same_value("postalCode", a, b), "{a} {b}");
+        }
+        for (a, b) in [("K1A 0B1", "k1a0b1"), ("78701", "78701-1234")] {
+            assert!(same_value("postalCode", a, b), "{a} {b}");
+        }
     }
 
     #[test]

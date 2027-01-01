@@ -4403,6 +4403,7 @@
         "crates/app/src/plugins/v3/crx.rs#pub fn id_for_path(",
         "crates/app/src/plugins/v3/journal.rs#pub fn swap_pending(",
         "engine/chromium/src/chrome/browser/ardia/ac_extensions_reload.cc#AC_PROFILE_CALL(ac_extensions_reload)",
+        "engine/chromium/src/chrome/browser/ardia/ac_extensions_reload.cc#void ReloadExtension(",
         "engine/chromium/src/chrome/browser/ardia/ac_extensions_reload.cc#ParsedReload ParseForReload(",
         "crates/app/src/plugins/v3/bridge_shim.rs#pub fn worker_inside(",
         "crates/app/src/plugins/v3/bridge_shim.rs#pub fn write_new(",

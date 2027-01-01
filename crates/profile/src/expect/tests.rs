@@ -7,11 +7,11 @@ use super::gates::Gates;
 use super::registry::{Began, COOLDOWN_NS, Registry, SESSION_CAP, SLOTS};
 use super::*;
 
+mod focus;
 #[allow(dead_code, clippy::duplicate_mod)]
 #[cfg_attr(not(windows), path = "../stuck_note/tests/links.rs")]
 #[cfg_attr(windows, path = "../stuck_note/tests/windows.rs")]
 mod links;
-mod focus;
 mod walk;
 
 const MS: u64 = 1_000_000;

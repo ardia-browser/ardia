@@ -584,7 +584,9 @@ void ArdiaVideoOverlayWindow::SavePendingBounds() {
   }
 }
 
+#if !BUILDFLAG(IS_LINUX)
 std::unique_ptr<VideoOverlayWindowViews> NewArdiaVideoOverlayWindow(
     content::VideoPictureInPictureWindowController* controller) {
   return std::make_unique<ArdiaVideoOverlayWindow>(controller);
 }
+#endif

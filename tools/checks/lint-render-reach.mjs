@@ -16,7 +16,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { dirname, join, posix, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
@@ -63,7 +63,10 @@ const matchFields = /"range":\{"byteOffset":\{"start":(\d+),"end":(\d+)\},"start
 const ruleField = /"ruleId":"reach-([^"]*)"/;
 
 async function scan(paths) {
-  const child = spawn("ast-grep", ["scan", "-c", reachConfig, "--json=stream", ...paths], { cwd: root });
+  const args = ["scan", "-c", reachConfig, "--json=stream", ...paths];
+  const child = process.platform === "win32"
+    ? spawn("bash", ["-c", 'exec ast-grep "$@"', "ast-grep", ...args], { cwd: root })
+    : spawn("ast-grep", args, { cwd: root });
   const problems = [];
   child.stderr.on("data", (chunk) => problems.push(chunk));
   const closed = new Promise((done) => {
@@ -73,7 +76,8 @@ async function scan(paths) {
   const files = new Map();
   let total = 0;
   for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
-    const [, start, end, row, file] = matchFields.exec(line) ?? [];
+    const [, start, end, row, encoded] = matchFields.exec(line) ?? [];
+    const file = encoded?.replaceAll("\\\\", "/");
     const rule = ruleField.exec(line)?.[1];
     if (file === undefined || rule === undefined) continue;
     total += 1;
@@ -325,7 +329,7 @@ class Workspace {
     const folder = /\/(mod|lib|main)\.rs$/.test(entry.file) ? dirname(entry.file) : entry.file.replace(/\.rs$/, "");
     const around = (index, indented) => (indented ? [[...entry.text.slice(0, index).matchAll(/^(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*\{/gm)].at(-1)?.[1]].filter(Boolean) : []);
     for (const { 0: line, 1: path, index } of entry.text.matchAll(/^[ \t]*include!\(\s*"([^"]+\.rs)"\s*\)/gm)) {
-      const target = files.get(join(dirname(entry.file), path));
+      const target = files.get(posix.join(dirname(entry.file), path));
       if (target) entry.children.push({ target, inside: around(index, /^\s/.test(line)), name: null });
     }
     for (const { 0: declaration, 1: attributes, 2: name, index } of entry.text.matchAll(/((?:#\[[^\]]*\]\s*)+)(?:pub(?:\([^)]*\))?\s+)?mod\s+(\w+)\s*;/g)) {
@@ -333,7 +337,7 @@ class Workspace {
       if (paths.length === 0) continue;
       const inside = around(index, /^ /m.test(declaration) || /\n +$/.test(entry.text.slice(Math.max(0, index - 80), index)));
       for (const [, path] of paths) {
-        const target = [dirname(entry.file), folder].flatMap((base) => [join(base, ...inside, path), join(base, path)]).map((file) => files.get(file)).find(Boolean);
+        const target = [dirname(entry.file), folder].flatMap((base) => [posix.join(base, ...inside, path), posix.join(base, path)]).map((file) => files.get(file)).find(Boolean);
         if (target) entry.children.push({ target, inside, name });
       }
     }

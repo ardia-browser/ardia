@@ -103,6 +103,7 @@ const counts = {};
 let errors = 0, warnings = 0, held = 0, allowedCount = 0;
 for (const line of lines) {
   const m = JSON.parse(line);
+  m.file = m.file.replaceAll("\\", "/");
   const where = `${m.file}:${m.range.start.line + 1}`;
   const first = m.lines.split("\n")[0].trim().slice(0, 120);
   const key = `${m.ruleId} ${m.file}`;

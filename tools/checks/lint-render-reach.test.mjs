@@ -392,3 +392,17 @@ test("a scan that stops early fails instead of passing", () => {
   chmodSync(join(folder, "ast-grep"), 0o755);
   assert.equal(check({}, { path: `${folder}${delimiter}${process.env.PATH}` }).status, 2);
 });
+
+test("a Windows scan opens the same repository paths as a Unix scan", () => {
+  const folder = mkdtempSync(join(scratch, "windows-"));
+  const source = "fn quiet() {}";
+  const item = {
+    range: { byteOffset: { start: 0, end: source.length }, start: { line: 0 } },
+    file: `${app}/lib.rs`.replaceAll("/", "\\"),
+    ruleId: "reach-item",
+  };
+  writeFileSync(join(folder, "ast-grep"), `#!/bin/sh\nprintf '%s\\n' '${JSON.stringify(item)}'\n`);
+  chmodSync(join(folder, "ast-grep"), 0o755);
+  const result = check({ [`${app}/lib.rs`]: source }, { path: `${folder}${delimiter}${process.env.PATH}` });
+  assert.equal(result.status, 0, result.stderr);
+});

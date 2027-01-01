@@ -14,6 +14,7 @@ internal class PageAppLinks(
     private var phase = Phase.Idle
     private var originHost: String? = null
     private var fromNewTab = false
+    private var awaitingInitialPopupRequest = false
     private var startedAt = 0L
     private var committedAt = 0L
 
@@ -21,13 +22,14 @@ internal class PageAppLinks(
         phase = Phase.Pending
         originHost = openerHost
         fromNewTab = true
+        awaitingInitialPopupRequest = true
         startedAt = clock()
         committedAt = 0L
     }
 
     fun canTryApp(url: String, currentHost: String?, isRedirect: Boolean, hasGesture: Boolean): Boolean {
         if (hasGesture && !isRedirect) {
-            if (isInitialPopupRequest(currentHost)) {
+            if (isInitialPopupRequest()) {
                 return !ExternalLinks.isSameSite(url, originHost) && ExternalLinks.triesAppFirst(url, originHost)
             }
             return ExternalLinks.triesAppFirst(url, currentHost)
@@ -39,12 +41,14 @@ internal class PageAppLinks(
 
     fun navigationAllowed(currentHost: String?, isRedirect: Boolean, hasGesture: Boolean) {
         if (hasGesture && !isRedirect) {
-            if (isInitialPopupRequest(currentHost)) {
+            if (isInitialPopupRequest()) {
+                awaitingInitialPopupRequest = false
                 phase = Phase.Pending
                 startedAt = clock()
                 committedAt = 0L
                 return
             }
+            awaitingInitialPopupRequest = false
             phase = Phase.Pending
             originHost = currentHost
             fromNewTab = false
@@ -52,6 +56,7 @@ internal class PageAppLinks(
             committedAt = 0L
             return
         }
+        awaitingInitialPopupRequest = false
         if (isActiveChain(isRedirect)) {
             phase = Phase.Pending
             startedAt = clock()
@@ -67,6 +72,7 @@ internal class PageAppLinks(
             return
         }
         if (!BrowserUrl.isWeb(url)) return
+        awaitingInitialPopupRequest = false
         when (phase) {
             Phase.Idle -> Unit
             Phase.Pending -> {
@@ -89,12 +95,13 @@ internal class PageAppLinks(
         phase = Phase.Idle
         originHost = null
         fromNewTab = false
+        awaitingInitialPopupRequest = false
         startedAt = 0L
         committedAt = 0L
     }
 
-    private fun isInitialPopupRequest(currentHost: String?): Boolean =
-        currentHost == null && fromNewTab && phase == Phase.Pending && isActiveChain(isRedirect = false)
+    private fun isInitialPopupRequest(): Boolean =
+        awaitingInitialPopupRequest && fromNewTab && phase == Phase.Pending && isActiveChain(isRedirect = false)
 
     private fun isActiveChain(isRedirect: Boolean): Boolean = when (phase) {
         Phase.Idle -> false

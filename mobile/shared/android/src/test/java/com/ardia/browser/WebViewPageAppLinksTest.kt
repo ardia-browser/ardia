@@ -85,7 +85,7 @@ class WebViewPageAppLinksTest {
             "popup-1",
             false,
             engine,
-            PageSetup(),
+            PageSetup(url = url),
             PopupRequest(url, gesture, false, "tab-1", Message.obtain(), openerHost),
         ).also {
             it.appLinksClock = { now }

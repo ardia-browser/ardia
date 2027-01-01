@@ -162,6 +162,20 @@
       "detected": false
     },
     {
+      "id": "telemetry-upload:replay-chunks",
+      "source": "telemetry-upload",
+      "guard": "Recorded site sessions are read by scripts/perf/replay.mjs and the dashboard under one set of limits (REPLAY_READ_LIMITS): 4 MiB stored per chunk, plain or gzipped, 32 MiB unpacked per chunk, 150 MiB and 400,000 events per session. Loading stops at the first chunk over a limit. replayEvents accepts only a list of objects with a finite timestamp and type; anything else is refused without repeating its text. The report holds the events as escaped JSON in a data block that its script parses, and the dashboard passes them to the player as data.",
+      "checks": [
+        "apps/site/src/data/telemetry.ts#export function replayEvents",
+        "scripts/perf/replay.test.mjs#recorded text stays data in the report, whatever markup it holds",
+        "scripts/perf/replay.test.mjs#a chunk that unpacks to too much never reaches the report",
+        "scripts/perf/replay.test.mjs#loading stops at each limit and keeps what came before it",
+        "scripts/perf/replay.test.mjs#only a list of recorded events is accepted, and a refusal never repeats the recorded text",
+        "apps/dashboard/src/server/replays.ts#function recordedEvents"
+      ],
+      "detected": false
+    },
+    {
       "id": "native-crash:layout-exception",
       "source": "native",
       "guard": "Mac browser crash reports and the saved layout note yield bounded integer counts and fixed writer, view and exception categories. The saved note requires a matching consent period, process ID and crash time within five seconds. Neither the note nor raw exception text is uploaded.",

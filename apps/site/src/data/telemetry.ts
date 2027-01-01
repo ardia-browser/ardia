@@ -79,6 +79,19 @@ export const REPLAY_MAX_CHUNK_BYTES = 1_900_000;
 export const REPLAY_SEQ_DIGITS = 6;
 export const REPLAY_SESSION = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 export const REPLAY_OBJECT = /^(\d+)\.json(\.gz)?$/;
+export const REPLAY_READ_LIMITS = { stored: 4 * 1024 * 1024, chunk: 32 * 1024 * 1024, session: 150 * 1024 * 1024, events: 400_000 };
+
+export type ReplayEvent = { timestamp: number; type: number };
+
+const isReplayEvent = (event: unknown): event is ReplayEvent =>
+  typeof event === "object" && event !== null && !Array.isArray(event) && "timestamp" in event && Number.isFinite(event.timestamp) && "type" in event && Number.isFinite(event.type);
+
+export function replayEvents(text: string): ReplayEvent[] {
+  const events = (JSON.parse(text) as { events?: unknown } | null)?.events;
+  if (!Array.isArray(events) || !events.every(isReplayEvent)) throw new Error("not a list of recorded events");
+  return events;
+}
+
 export const replayObjectName = (seq: number, gzipped: boolean) => `${seq}.json${gzipped ? ".gz" : ""}`;
 export const replayUploadPath = (sessionId: string, seq: number, gzipped: boolean) =>
   `${REPLAY_PATH}/${sessionId}/${replayObjectName(seq, gzipped)}`;

@@ -38,7 +38,7 @@ async function storage(t: TestContext, chunks: Map<string, Buffer>) {
   return load;
 }
 
-const chunk = (seq: number) => gzipSync(JSON.stringify({ events: [{ timestamp: seq * 10, seq }] }));
+const chunk = (seq: number) => gzipSync(JSON.stringify({ events: [{ timestamp: seq * 10, type: 3, seq }] }));
 
 test("a long replay loads several chunks at once and keeps their order", async (t) => {
   const chunks = new Map(Array.from({ length: 60 }, (_, seq) => [`2026-12-0${seq < 30 ? 1 : 2}/${seq}.json.gz`, chunk(seq)]));
@@ -51,10 +51,27 @@ test("a long replay loads several chunks at once and keeps their order", async (
 });
 
 test("loading stops at the first chunk that is too large", async (t) => {
-  const chunks = new Map(Array.from({ length: 30 }, (_, seq) => [`2026-12-01/${seq}.json`, Buffer.from(JSON.stringify({ events: [{ timestamp: seq }] }))]));
+  const chunks = new Map(Array.from({ length: 30 }, (_, seq) => [`2026-12-01/${seq}.json`, Buffer.from(JSON.stringify({ events: [{ timestamp: seq, type: 3 }] }))]));
   chunks.set("2026-12-01/4.json", Buffer.alloc(5 * 1024 * 1024, 32));
   const load = await storage(t, chunks);
   const found = await loadChunks(SESSION, ["2026-12-01"], AbortSignal.timeout(20_000));
   assert.deepEqual([found.events.length, found.loadedChunks, found.truncated], [4, 4, true]);
   assert.ok(load.fetched < 30);
+});
+
+test("loading stops at a small chunk that unpacks to too much", async (t) => {
+  const bomb = gzipSync(Buffer.alloc(33 * 1024 * 1024, 32));
+  assert.ok(bomb.length < 64 * 1024);
+  await storage(t, new Map([["2026-12-01/0.json.gz", chunk(0)], ["2026-12-01/1.json.gz", bomb]]));
+  const found = await loadChunks(SESSION, ["2026-12-01"], AbortSignal.timeout(20_000));
+  assert.deepEqual([found.events.length, found.loadedChunks, found.truncated], [1, 1, true]);
+});
+
+test("a chunk that isn't a list of recorded events never reaches the player", async (t) => {
+  for (const body of ["null", "{}", '{"events":"text"}', '{"events":[null]}', '{"events":[{"timestamp":"1","type":3}]}', '{"events":[{"timestamp":1e999,"type":3}]}', "not json"]) {
+    await t.test(body, async (t) => {
+      await storage(t, new Map([["2026-12-01/0.json", Buffer.from(body)]]));
+      await assert.rejects(loadChunks(SESSION, ["2026-12-01"], AbortSignal.timeout(20_000)), /chunk 0 is not a valid recording/);
+    });
+  }
 });

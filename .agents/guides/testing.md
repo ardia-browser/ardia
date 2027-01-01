@@ -94,10 +94,8 @@ For plugin restore measurements, add `--control <baseline app> --only launch --s
   `main`, so the shards never wait for lint (#20092). All four jobs run only when the planner's `rust` output is true, drafts
   included: a change to `README.md` alone starts none of them. On `main` `rust-build` and `rust-lint` each save
   their own Cargo cache, and `rust-lint` falls back to `rust-build`'s.
-- **`cli` in `ci.yml`** splits `.github/actions/cli` by its `suite` input (#20092). macOS runs `unit`, `live` and `parity` in three jobs, Linux
-  x64 runs `unit` and `live` in two, and Linux arm64 runs `all` in one. `unit` covers packaging, the manifest, type checks
-  and the tests outside `tests/m3` and `tests/shipping`; `live` covers those two folders, plus the replay on macOS and the
-  old calls on Linux x64. `workflow-contracts.test.mjs` fails unless each platform's jobs together run exactly what `all` runs, once.
+- **`cli` in `ci.yml`** splits `.github/actions/cli` by its `suite` input (#20092). macOS runs `unit` (including `test:replay`) and `live` (including `test:parity`) in two jobs, and Linux x64 and arm64 each run `all` in one job. `unit` covers packaging, the manifest, type checks
+  and the tests outside `tests/m3` and `tests/shipping`; `live` covers those two folders, plus the old calls on Linux x64. `workflow-contracts.test.mjs` fails unless each platform's jobs together run exactly what `all` runs, once.
 - **Linux lane** (`_os-linux.yml`): `fixtures` runs the whole engine fixture suite (`engine/scripts/linux-fixtures.sh`) on
   `blacksmith-8vcpu-ubuntu-2404` beside `build`, with one worker per core (#20078). It first fails if a tool is missing that a fixture would otherwise skip
   without, so add a new `skipUnless` tool to that list. `test` waits for `build` and runs the packaging script tests, plus the

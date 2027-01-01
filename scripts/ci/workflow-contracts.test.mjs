@@ -269,12 +269,13 @@ test("Linux CI runs every engine fixture beside the build, and its test job keep
 
   const kept = commands(checks);
   assert.ok(!kept.some((line) => line.includes("linux-fixtures.sh")));
+  const trimmed = kept.map((line) => line.trim());
   for (const snippet of [
     "readelf -h bins/libardia_app_host.so",
     'node --test "scripts/build/linux/*.test.mjs"',
     'python3 -m unittest discover -s scripts/build/linux -p "test_*.py"',
     'scripts/ci/desktop.sh linux-smoke --app "$RUNNER_TEMP/ardia" --out "$RUNNER_TEMP/smoke" --require-ubo',
-  ]) assert.ok(kept.some((line) => line.includes(snippet)), snippet);
+  ]) assert.ok(trimmed.some((line) => line === snippet || line.startsWith(`${snippet} `)), snippet);
 });
 
 test("macOS CI gives the native test runner every workspace crate, with goldens checked and their diffs kept", (t) => {

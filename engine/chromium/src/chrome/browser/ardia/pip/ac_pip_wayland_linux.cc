@@ -23,7 +23,7 @@ class WaylandPipWindow final : public ArdiaVideoOverlayWindow {
       return HTCLIENT;
     }
     const int hit = ArdiaVideoOverlayWindow::GetNonClientComponent(point);
-    if (ui::IsResizingComponent(hit) && AspectLimits()) {
+    if (IsTopLeftAnchoredEdge(hit) && AspectLimits()) {
       return HTCLIENT;
     }
     return hit;
@@ -77,7 +77,7 @@ class WaylandPipWindow final : public ArdiaVideoOverlayWindow {
                    type == ui::EventType::kMouseEntered)) {
       const int hit =
           ArdiaVideoOverlayWindow::GetNonClientComponent(event->location());
-      const bool resizing = ui::IsResizingComponent(hit) && AspectLimits();
+      const bool resizing = IsTopLeftAnchoredEdge(hit) && AspectLimits();
       auto alive = GetWeakPtr();
       ArdiaVideoOverlayWindow::OnMouseEvent(event);
       if (alive && resizing) {
@@ -130,6 +130,10 @@ class WaylandPipWindow final : public ArdiaVideoOverlayWindow {
     double upper;
   };
 
+  static bool IsTopLeftAnchoredEdge(int edge) {
+    return edge == HTRIGHT || edge == HTBOTTOM || edge == HTBOTTOMRIGHT;
+  }
+
   static int ClampDim(double value, int low, int high) {
     return static_cast<int>(std::round(
         std::clamp(value, static_cast<double>(low), static_cast<double>(high))));
@@ -138,17 +142,12 @@ class WaylandPipWindow final : public ArdiaVideoOverlayWindow {
   static ui::mojom::CursorType CursorForEdge(int edge) {
     using Cursor = ui::mojom::CursorType;
     switch (edge) {
-      case HTLEFT:
       case HTRIGHT:
         return Cursor::kEastWestResize;
-      case HTTOP:
       case HTBOTTOM:
         return Cursor::kNorthSouthResize;
-      case HTTOPLEFT:
-      case HTBOTTOMRIGHT:
-        return Cursor::kNorthWestSouthEastResize;
       default:
-        return Cursor::kNorthEastSouthWestResize;
+        return Cursor::kNorthWestSouthEastResize;
     }
   }
 
@@ -178,7 +177,7 @@ class WaylandPipWindow final : public ArdiaVideoOverlayWindow {
       return false;
     }
     const int hit = ArdiaVideoOverlayWindow::GetNonClientComponent(point);
-    if (!ui::IsResizingComponent(hit)) {
+    if (!IsTopLeftAnchoredEdge(hit)) {
       return false;
     }
     drag_ = Drag{hit, point, GetWindowBoundsInScreen().size(), touch};
@@ -187,21 +186,18 @@ class WaylandPipWindow final : public ArdiaVideoOverlayWindow {
 
   void Resize(const gfx::Point& point) {
     const int edge = drag_->edge;
-    const bool left =
-        edge == HTLEFT || edge == HTTOPLEFT || edge == HTBOTTOMLEFT;
-    const bool top = edge == HTTOP || edge == HTTOPLEFT || edge == HTTOPRIGHT;
     const double dx = static_cast<double>(point.x()) - drag_->origin.x();
     const double dy = static_cast<double>(point.y()) - drag_->origin.y();
-    const double target_width = drag_->size.width() + (left ? -dx : dx);
-    const double target_height = drag_->size.height() + (top ? -dy : dy);
+    const double target_width = drag_->size.width() + dx;
+    const double target_height = drag_->size.height() + dy;
     gfx::Size size;
     if (const auto limits = AspectLimits()) {
       const double width = limits->video.width();
       const double height = limits->video.height();
       double scale;
-      if (edge == HTLEFT || edge == HTRIGHT) {
+      if (edge == HTRIGHT) {
         scale = target_width / width;
-      } else if (edge == HTTOP || edge == HTBOTTOM) {
+      } else if (edge == HTBOTTOM) {
         scale = target_height / height;
       } else {
         scale = (target_width * width + target_height * height) /
@@ -224,8 +220,8 @@ class WaylandPipWindow final : public ArdiaVideoOverlayWindow {
           minimum.height() > maximum.height()) {
         return;
       }
-      const bool horizontal = edge != HTTOP && edge != HTBOTTOM;
-      const bool vertical = edge != HTLEFT && edge != HTRIGHT;
+      const bool horizontal = edge != HTBOTTOM;
+      const bool vertical = edge != HTRIGHT;
       size = gfx::Size(
           horizontal
               ? ClampDim(target_width, minimum.width(), maximum.width())

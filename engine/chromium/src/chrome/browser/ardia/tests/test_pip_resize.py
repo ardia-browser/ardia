@@ -25,6 +25,8 @@ class PipResizeTests(unittest.TestCase):
             subprocess.run([str(binary)], check=True, timeout=5)
         self.assertIn('std::make_unique<WaylandPipWindow>(controller)', source)
         self.assertIn('supports_global_screen_coordinates', source)
+        self.assertIn('IsTopLeftAnchoredEdge', source)
+        self.assertNotIn('IsResizingComponent', source)
         self.assertIn('#if !BUILDFLAG(IS_LINUX)\nstd::unique_ptr<VideoOverlayWindowViews> NewArdiaVideoOverlayWindow(', window_cc)
 
 

@@ -108,6 +108,14 @@ components = ["rustfmt", "clippy"]
 """
 
 
+def for_each_core(test):
+    def run(self):
+        for core_files in (MODULE.ANDROID_CORE_FILES, MODULE.IOS_CORE_FILES):
+            with self.subTest(core_files=core_files), tempfile.TemporaryDirectory() as tmp:
+                test(self, self.core_repo(tmp), core_files)
+    return run
+
+
 class MobileLockHashTest(unittest.TestCase):
     def test_desktop_lock_churn_does_not_change_hash(self):
         base = MODULE.compute_mobile_lock_hash(
@@ -306,51 +314,46 @@ console.log(JSON.stringify(dirs.filter(dir => plan(['crates/' + dir + '/src/lib.
         )
         self.write(root, "Cargo.lock", f"version = 4\n{packages}")
 
-    def each_core(self):
-        for core_files in (MODULE.ANDROID_CORE_FILES, MODULE.IOS_CORE_FILES):
-            with self.subTest(core_files=core_files), tempfile.TemporaryDirectory() as tmp:
-                yield self.core_repo(tmp), core_files
-
     def sources_hash(self, root, core_files):
         result = MODULE.compute_sources_hash(root, core_files, roots=("mobile",))
         self.assertEqual(result, MODULE.compute_sources_hash(root, core_files, roots=("mobile",), use_fallback=True))
         return result
 
-    def test_sources_ignore_desktop_crates_and_build_leftovers(self):
-        for root, core_files in self.each_core():
-            base = self.sources_hash(root, core_files)
-            for name in ("crates/app/src/lib.rs", "crates/test-features/Cargo.toml", "crates/app/new.rs", "crates/mobile/target/debug/out.rs", "crates/mobile/src/.DS_Store", "README.md"):
-                text = '[package]\nname = "test-features"\nversion = "2"\n' if name.endswith(".toml") else "changed"
-                self.write(root, name, text)
-                self.assertEqual(self.sources_hash(root, core_files), base, name)
+    @for_each_core
+    def test_sources_ignore_desktop_crates_and_build_leftovers(self, root, core_files):
+        base = self.sources_hash(root, core_files)
+        for name in ("crates/app/src/lib.rs", "crates/test-features/Cargo.toml", "crates/app/new.rs", "crates/mobile/target/debug/out.rs", "crates/mobile/target/foo", "crates/mobile/src/.DS_Store", "README.md"):
+            text = '[package]\nname = "test-features"\nversion = "2"\n' if name.endswith(".toml") else "changed"
+            self.write(root, name, text)
+            self.assertEqual(self.sources_hash(root, core_files), base, name)
 
-    def test_sources_change_with_every_mobile_input(self):
-        for root, core_files in self.each_core():
-            seen = {self.sources_hash(root, core_files)}
-            edits = (*core_files, "crates/mobile/src/lib.rs", "vendor/shared/src/lib.rs", "vendor/shared/data.json", "crates/mobile/src/target.rs")
-            for count, name in enumerate(edits, 2):
-                self.write(root, name, f"changed {name}")
-                seen.add(self.sources_hash(root, core_files))
-                self.assertEqual(len(seen), count, name)
-            (root / "vendor/shared/data.json").rename(root / "vendor/shared/moved.json")
-            self.assertNotIn(self.sources_hash(root, core_files), seen)
+    @for_each_core
+    def test_sources_change_with_every_mobile_input(self, root, core_files):
+        seen = {self.sources_hash(root, core_files)}
+        edits = (*core_files, "crates/mobile/src/lib.rs", "vendor/shared/src/lib.rs", "vendor/shared/data.json", "crates/mobile/src/target.rs", "crates/mobile/src/target/mod.rs")
+        for count, name in enumerate(edits, 2):
+            self.write(root, name, f"changed {name}")
+            seen.add(self.sources_hash(root, core_files))
+            self.assertEqual(len(seen), count, name)
+        (root / "vendor/shared/data.json").rename(root / "vendor/shared/moved.json")
+        self.assertNotIn(self.sources_hash(root, core_files), seen)
 
-    def test_each_core_ignores_the_other_cores_build_script(self):
-        for root, core_files in self.each_core():
-            base = self.sources_hash(root, core_files)
-            for name in {*MODULE.ANDROID_CORE_FILES, *MODULE.IOS_CORE_FILES} - set(core_files):
-                self.write(root, name, "changed")
-                self.assertEqual(self.sources_hash(root, core_files), base, name)
+    @for_each_core
+    def test_each_core_ignores_the_other_cores_build_script(self, root, core_files):
+        base = self.sources_hash(root, core_files)
+        for name in {*MODULE.ANDROID_CORE_FILES, *MODULE.IOS_CORE_FILES} - set(core_files):
+            self.write(root, name, "changed")
+            self.assertEqual(self.sources_hash(root, core_files), base, name)
 
-    def test_sources_follow_a_new_workspace_dependency_of_mobile(self):
-        for root, core_files in self.each_core():
-            self.write_lock(root, '"shared-dep", "test-features"')
-            added = self.sources_hash(root, core_files)
-            self.write(root, "crates/test-features/src/lib.rs", "changed")
-            self.assertNotEqual(self.sources_hash(root, core_files), added)
-            self.write(root, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n')
-            with self.assertRaisesRegex(ValueError, "outside the workspace members: shared-dep"):
-                self.sources_hash(root, core_files)
+    @for_each_core
+    def test_sources_follow_a_new_workspace_dependency_of_mobile(self, root, core_files):
+        self.write_lock(root, '"shared-dep", "test-features"')
+        added = self.sources_hash(root, core_files)
+        self.write(root, "crates/test-features/src/lib.rs", "changed")
+        self.assertNotEqual(self.sources_hash(root, core_files), added)
+        self.write(root, "Cargo.toml", '[workspace]\nmembers = ["crates/*"]\n')
+        with self.assertRaisesRegex(ValueError, "outside the workspace members: shared-dep"):
+            self.sources_hash(root, core_files)
 
     def test_sources_cover_every_file_mobile_crates_include(self):
         crates = [crate.resolve() for crate in MODULE.closure_crate_dirs(REPO)]

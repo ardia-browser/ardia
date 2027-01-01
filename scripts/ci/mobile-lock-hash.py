@@ -462,7 +462,7 @@ def compute_sources_hash(root, core_files, roots=MOBILE_ROOT_CRATES, use_fallbac
     files = {name: root / name for name in core_files}
     for crate in closure_crate_dirs(root, roots=roots, use_fallback=use_fallback):
         for path in crate.rglob("*"):
-            if path.is_file() and path.name != ".DS_Store" and "target" not in path.relative_to(crate).parts[:-1]:
+            if path.is_file() and path.name != ".DS_Store" and path.relative_to(crate).parts[0] != "target":
                 files[path.relative_to(root).as_posix()] = path
     digests = {
         name: hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else ""

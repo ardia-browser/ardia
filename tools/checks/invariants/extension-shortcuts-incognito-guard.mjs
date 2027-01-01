@@ -1,0 +1,522 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { read, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
+
+const PLATFORMS = [
+  {
+    name: "mac",
+    path: "engine/core/src/ardia/core/ac_extension_shortcuts.mm",
+    sig: /\bbool\s+ExtensionShortcuts::PopulateCommands\s*\([^)]*\)\s*\{/,
+  },
+  {
+    name: "linux",
+    path: "engine/linux/src/ardia/linux/ac_linux_extension_keybindings.cc",
+    sig: /\bbool\s+LinuxExtensionKeybindings::PopulateCommands\s*\([^)]*\)\s*\{/,
+  },
+  {
+    name: "windows",
+    path: "engine/windows/src/ardia/win/extension_action_shortcuts.cc",
+    sig: /\bbool\s+ExtensionActionShortcuts::PopulateCommands\s*\([^)]*\)\s*\{/,
+  },
+];
+
+const FORBIDDEN_BEFORE_GUARD =
+  /\bCommandService::Get\s*\(|\bGetNamedCommands\s*\(|\bGetExtensionActionCommand\s*\(|\*\s*commands\b|\bcommands\s*(?:->|\[)|\bgoto\b/;
+
+function maskStrings(code) {
+  return code.replace(/"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'/g, (literal) =>
+    literal.replace(/[^\n]/g, " "),
+  );
+}
+
+function extractBalanced(code, openIndex, openChar, closeChar) {
+  let depth = 0;
+  for (let at = openIndex; at < code.length; at++) {
+    if (code[at] === openChar) depth++;
+    else if (code[at] === closeChar && --depth === 0) return at;
+  }
+  return -1;
+}
+
+function extractBracedBody(masked, pattern) {
+  const match = pattern.exec(masked);
+  if (!match) return null;
+  const open = masked.indexOf("{", match.index + match[0].length - 1);
+  if (open < 0) return null;
+  const close = extractBalanced(masked, open, "{", "}");
+  return close >= 0 ? masked.slice(open, close + 1) : null;
+}
+
+function stripOuterParens(expr) {
+  let current = expr.trim();
+  while (current.startsWith("(")) {
+    const close = extractBalanced(current, 0, "(", ")");
+    if (close !== current.length - 1) break;
+    current = current.slice(1, close).trim();
+  }
+  return current;
+}
+
+function splitTopLevel(expr, delimiter) {
+  const parts = [];
+  let depth = 0;
+  let start = 0;
+  for (let at = 0; at < expr.length; at++) {
+    const ch = expr[at];
+    if (ch === "(") depth++;
+    else if (ch === ")") depth--;
+    else if (depth === 0 && expr.startsWith(delimiter, at)) {
+      parts.push(expr.slice(start, at).trim());
+      at += delimiter.length - 1;
+      start = at + 1;
+    }
+  }
+  parts.push(expr.slice(start).trim());
+  return parts;
+}
+
+function normalizeExpr(expr) {
+  return expr.replace(/\s+/g, "");
+}
+
+function flattenLogical(expr, operator) {
+  const stripped = stripOuterParens(expr);
+  const parts = splitTopLevel(stripped, operator);
+  if (parts.length === 1) return [stripped];
+  const out = [];
+  for (const part of parts) {
+    out.push(...flattenLogical(part, operator));
+  }
+  return out;
+}
+
+function isNullCheck(part) {
+  const clean = stripOuterParens(part);
+  const target = "(?:extension|context|browser_context\\s*\\(\\s*\\)|commands)";
+  return (
+    new RegExp(`^!\\s*${target}$`).test(clean) ||
+    new RegExp(`^${target}\\s*==\\s*nullptr$`).test(clean) ||
+    new RegExp(`^nullptr\\s*==\\s*${target}$`).test(clean)
+  );
+}
+
+function isPresenceCheck(part) {
+  const clean = stripOuterParens(part);
+  const target = "(?:extension|context|browser_context\\s*\\(\\s*\\))";
+  return (
+    new RegExp(`^${target}(?:\\s*!=\\s*nullptr)?$`).test(clean) ||
+    new RegExp(`^nullptr\\s*!=\\s*${target}$`).test(clean)
+  );
+}
+
+function matchOtrReceiver(part) {
+  const match = /^([A-Za-z_]\w*|browser_context\s*\(\s*\))\s*->\s*IsOffTheRecord\s*\(\s*\)$/.exec(part);
+  return match ? normalizeExpr(match[1]) : null;
+}
+
+function matchNotIncognitoContext(part) {
+  const prefix = /^!\s*(?:extensions::)?util::IsIncognitoEnabled\s*\(/.exec(part);
+  if (!prefix) return null;
+  const open = prefix[0].length - 1;
+  const close = extractBalanced(part, open, "(", ")");
+  if (close !== part.length - 1) return null;
+  const args = splitTopLevel(part.slice(open + 1, close), ",");
+  if (args.length !== 2 || !args[0] || !args[1]) return null;
+  return normalizeExpr(args[1]);
+}
+
+function isOtrIncognitoConjunction(expr) {
+  const stripped = stripOuterParens(expr);
+  if (stripped.startsWith("!(")) return false;
+  if (splitTopLevel(stripped, "||").length > 1) return false;
+  const conjuncts = flattenLogical(stripped, "&&");
+  const otrReceivers = [];
+  const incognitoContexts = [];
+  for (const raw of conjuncts) {
+    const part = stripOuterParens(raw);
+    if (part.startsWith("!(") || splitTopLevel(part, "||").length > 1) return false;
+    const otr = matchOtrReceiver(part);
+    if (otr) {
+      otrReceivers.push(otr);
+      continue;
+    }
+    const ctx = matchNotIncognitoContext(part);
+    if (ctx) {
+      incognitoContexts.push(ctx);
+      continue;
+    }
+    if (!isPresenceCheck(part)) return false;
+  }
+  return (
+    otrReceivers.length > 0 &&
+    incognitoContexts.length > 0 &&
+    otrReceivers.every((receiver) => incognitoContexts.includes(receiver)) &&
+    incognitoContexts.every((ctx) => otrReceivers.includes(ctx))
+  );
+}
+
+function isIncognitoGuardCondition(expr) {
+  const disjuncts = flattenLogical(expr, "||");
+  let guardCount = 0;
+  for (const raw of disjuncts) {
+    if (isOtrIncognitoConjunction(raw)) {
+      guardCount++;
+      continue;
+    }
+    if (!isNullCheck(raw)) return false;
+  }
+  return guardCount === 1;
+}
+
+function skipWhitespace(src, start) {
+  let at = start;
+  while (at < src.length && /\s/.test(src[at])) at++;
+  return at;
+}
+
+function skipStatement(src, start) {
+  const at = skipWhitespace(src, start);
+  if (at >= src.length) return src.length;
+  if (src[at] === ";") return at + 1;
+  if (src[at] === "{") {
+    const close = extractBalanced(src, at, "{", "}");
+    return close >= 0 ? close + 1 : src.length;
+  }
+  const control = /^(if|for|while|switch)\s*\(/.exec(src.slice(at));
+  if (control) {
+    const open = at + control[0].length - 1;
+    const close = extractBalanced(src, open, "(", ")");
+    if (close < 0) return src.length;
+    const after = skipStatement(src, close + 1);
+    if (control[1] === "if") {
+      const elseAt = skipWhitespace(src, after);
+      if (/^else\b/.test(src.slice(elseAt))) return skipStatement(src, elseAt + 4);
+    }
+    return after;
+  }
+  for (let cursor = at; cursor < src.length; cursor++) {
+    const ch = src[cursor];
+    if (ch === "(") {
+      const close = extractBalanced(src, cursor, "(", ")");
+      if (close < 0) return src.length;
+      cursor = close;
+    } else if (ch === "{") {
+      const close = extractBalanced(src, cursor, "{", "}");
+      if (close < 0) return src.length;
+      cursor = close;
+    } else if (ch === ";") {
+      return cursor + 1;
+    }
+  }
+  return src.length;
+}
+
+function readConsequent(masked, afterClose) {
+  const at = skipWhitespace(masked, afterClose + 1);
+  if (masked[at] === "{") {
+    const close = extractBalanced(masked, at, "{", "}");
+    return close >= 0 ? masked.slice(at, close + 1) : null;
+  }
+  const semi = masked.indexOf(";", at);
+  return semi >= 0 ? masked.slice(at, semi + 1) : null;
+}
+
+function isUnconditionalReturnFalse(consequent) {
+  return (
+    consequent !== null &&
+    (/^\{\s*return\s+false\s*;\s*\}$/.test(consequent) || /^return\s+false\s*;$/.test(consequent))
+  );
+}
+
+function hasTopLevelGuard(body) {
+  const inner = body.slice(1, -1);
+  let at = 0;
+  while (at < inner.length) {
+    at = skipWhitespace(inner, at);
+    if (at >= inner.length) break;
+    if (inner[at] === ";") {
+      at++;
+      continue;
+    }
+    if (/^return\b/.test(inner.slice(at))) return false;
+    const ifMatch = /^if\s*\(/.exec(inner.slice(at));
+    if (ifMatch) {
+      const open = at + ifMatch[0].length - 1;
+      const close = extractBalanced(inner, open, "(", ")");
+      if (close >= 0) {
+        const cond = inner.slice(open + 1, close);
+        const consequent = readConsequent(inner, close);
+        if (isIncognitoGuardCondition(cond) && isUnconditionalReturnFalse(consequent)) {
+          return true;
+        }
+      }
+    }
+    const nextRaw = skipStatement(inner, at);
+    const next = nextRaw > at ? nextRaw : at + 1;
+    const stmt = inner.slice(at, next);
+    if (FORBIDDEN_BEFORE_GUARD.test(stmt)) return false;
+    if (/\breturn\b(?!\s+false\s*;)/.test(stmt)) return false;
+    at = next;
+  }
+  return false;
+}
+
+function checkPlatform(raw, spec) {
+  const code = withoutComments(raw, spec.path);
+  const masked = maskStrings(code);
+  const found = [];
+  if (!/^[ \t]*#include\s+"extensions\/browser\/extension_util\.h"/m.test(code)) {
+    found.push(`${spec.name}: missing #include "extensions/browser/extension_util.h"`);
+  }
+  const body = extractBracedBody(masked, spec.sig);
+  if (!body) {
+    found.push(`${spec.name}: missing PopulateCommands body`);
+  } else if (!hasTopLevelGuard(body)) {
+    found.push(
+      `${spec.name}: PopulateCommands must return false on IsOffTheRecord() && !IsIncognitoEnabled(...) before accessing CommandService or commands`,
+    );
+  }
+  return found;
+}
+
+const GOOD_MAC = `
+#include "extensions/browser/extension_util.h"
+bool ExtensionShortcuts::PopulateCommands(const extensions::Extension* extension,
+                                          ui::CommandMap* commands) {
+  content::BrowserContext* context = browser_context();
+  if (!extension || !context ||
+      (context->IsOffTheRecord() &&
+       !extensions::util::IsIncognitoEnabled(extension->id(), context))) {
+    return false;
+  }
+  extensions::CommandService* service =
+      extensions::CommandService::Get(context);
+  bool named = service->GetNamedCommands(
+      extension->id(), extensions::CommandService::ACTIVE,
+      extensions::CommandService::REGULAR, commands);
+  extensions::Command action;
+  bool has_action = service->GetExtensionActionCommand(
+      extension->id(), extensions::ActionInfo::Type::kAction,
+      extensions::CommandService::ACTIVE, &action, nullptr);
+  if (has_action) {
+    (*commands)[action.command_name()] = action;
+  }
+  return named || has_action;
+}
+`;
+
+const GOOD_LINUX = `
+#include "extensions/browser/extension_util.h"
+bool LinuxExtensionKeybindings::PopulateCommands(const extensions::Extension* extension, ui::CommandMap* commands) {
+  if (browser_context()->IsOffTheRecord() &&
+      !extensions::util::IsIncognitoEnabled(extension->id(), browser_context())) {
+    return false;
+  }
+  extensions::CommandService* service = extensions::CommandService::Get(browser_context());
+  const bool named = service->GetNamedCommands(extension->id(), extensions::CommandService::ACTIVE,
+                                               extensions::CommandService::REGULAR, commands);
+  return named;
+}
+`;
+
+const GOOD_WINDOWS = `
+#include "extensions/browser/extension_util.h"
+bool ExtensionActionShortcuts::PopulateCommands(
+    const extensions::Extension* extension,
+    ui::CommandMap* commands) {
+  content::BrowserContext* context = browser_context();
+  if (context->IsOffTheRecord() &&
+      !extensions::util::IsIncognitoEnabled(extension->id(), context)) {
+    return false;
+  }
+  extensions::CommandService* service = extensions::CommandService::Get(context);
+  extensions::Command action;
+  if (service->GetExtensionActionCommand(extension->id(), type,
+                                         extensions::CommandService::ACTIVE,
+                                         &action, nullptr)) {
+    (*commands)[action.command_name()] = action;
+    return true;
+  }
+  return false;
+}
+`;
+
+test("all desktop PopulateCommands implementations guard incognito extensions", () => {
+  const problems = PLATFORMS.flatMap((spec) => checkPlatform(read(spec.path), spec));
+  assert.deepEqual(problems, []);
+});
+
+test("valid incognito guard forms pass across mac, linux, and windows", () => {
+  const [mac, linux, windows] = PLATFORMS;
+  assert.deepEqual(checkPlatform(GOOD_MAC, mac), []);
+  assert.deepEqual(checkPlatform(GOOD_LINUX, linux), []);
+  assert.deepEqual(checkPlatform(GOOD_WINDOWS, windows), []);
+  const separateNullCheck = GOOD_MAC.replace(
+    `  if (!extension || !context ||
+      (context->IsOffTheRecord() &&
+       !extensions::util::IsIncognitoEnabled(extension->id(), context))) {
+    return false;
+  }`,
+    `  if (!extension || !context) return false;
+  if (context == nullptr ||
+      (context->IsOffTheRecord() &&
+       !extensions::util::IsIncognitoEnabled(extension->id(), context))) {
+    return false;
+  }`,
+  );
+  assert.deepEqual(checkPlatform(separateNullCheck, mac), []);
+});
+
+test("invalid or weakened incognito guards are rejected", () => {
+  const [mac, linux, windows] = PLATFORMS;
+  const macGuard = `  if (!extension || !context ||
+      (context->IsOffTheRecord() &&
+       !extensions::util::IsIncognitoEnabled(extension->id(), context))) {
+    return false;
+  }\n`;
+  const linuxGuard = `  if (browser_context()->IsOffTheRecord() &&
+      !extensions::util::IsIncognitoEnabled(extension->id(), browser_context())) {
+    return false;
+  }\n`;
+  const windowsGuard = `  if (context->IsOffTheRecord() &&
+      !extensions::util::IsIncognitoEnabled(extension->id(), context)) {
+    return false;
+  }\n`;
+  const lineComment = "/" + "/ ";
+  const mutations = [
+    ["missing include", GOOD_MAC, mac, '#include "extensions/browser/extension_util.h"\n', ""],
+    [
+      "commented-out include",
+      GOOD_MAC,
+      mac,
+      '#include "extensions/browser/extension_util.h"',
+      `${lineComment}#include "extensions/browser/extension_util.h"`,
+    ],
+    ["missing PopulateCommands", GOOD_MAC, mac, "ExtensionShortcuts::PopulateCommands", "ExtensionShortcuts::Other"],
+    ["missing guard mac", GOOD_MAC, mac, macGuard, ""],
+    ["missing guard linux", GOOD_LINUX, linux, linuxGuard, ""],
+    ["missing guard windows", GOOD_WINDOWS, windows, windowsGuard, ""],
+    ["inverted IsOffTheRecord", GOOD_MAC, mac, "context->IsOffTheRecord()", "!context->IsOffTheRecord()"],
+    [
+      "inverted IsIncognitoEnabled missing bang",
+      GOOD_MAC,
+      mac,
+      "!extensions::util::IsIncognitoEnabled",
+      "extensions::util::IsIncognitoEnabled",
+    ],
+    [
+      "inverted IsIncognitoEnabled double bang",
+      GOOD_MAC,
+      mac,
+      "!extensions::util::IsIncognitoEnabled",
+      "!!extensions::util::IsIncognitoEnabled",
+    ],
+    [
+      "or instead of and in guard",
+      GOOD_LINUX,
+      linux,
+      "browser_context()->IsOffTheRecord() &&\n      !extensions::util::IsIncognitoEnabled",
+      "browser_context()->IsOffTheRecord() ||\n      !extensions::util::IsIncognitoEnabled",
+    ],
+    [
+      "weakening && false",
+      GOOD_LINUX,
+      linux,
+      "!extensions::util::IsIncognitoEnabled(extension->id(), browser_context())",
+      "!extensions::util::IsIncognitoEnabled(extension->id(), browser_context()) && false",
+    ],
+    [
+      "weakening && flag plain",
+      GOOD_WINDOWS,
+      windows,
+      "!extensions::util::IsIncognitoEnabled(extension->id(), context)",
+      "!extensions::util::IsIncognitoEnabled(extension->id(), context) && flag",
+    ],
+    [
+      "weakening && flag inside parens",
+      GOOD_MAC,
+      mac,
+      "!extensions::util::IsIncognitoEnabled(extension->id(), context)))",
+      "!extensions::util::IsIncognitoEnabled(extension->id(), context) && flag))",
+    ],
+    [
+      "weakening && flag outside parens",
+      GOOD_MAC,
+      mac,
+      "if (!extension || !context ||\n      (context->IsOffTheRecord() &&\n       !extensions::util::IsIncognitoEnabled(extension->id(), context)))",
+      "if ((!extension || !context ||\n      (context->IsOffTheRecord() &&\n       !extensions::util::IsIncognitoEnabled(extension->id(), context))) && flag)",
+    ],
+    ["guard returns true", GOOD_MAC, mac, "return false;", "return true;"],
+    [
+      "guard after CommandService::Get",
+      GOOD_MAC,
+      mac,
+      `${macGuard}  extensions::CommandService* service =\n      extensions::CommandService::Get(context);\n`,
+      `  extensions::CommandService* service =\n      extensions::CommandService::Get(context);\n${macGuard}`,
+    ],
+    [
+      "commands bracket mutation before guard",
+      GOOD_MAC,
+      mac,
+      macGuard,
+      `  (*commands)["x"] = {};\n${macGuard}`,
+    ],
+    [
+      "commands arrow mutation before guard",
+      GOOD_MAC,
+      mac,
+      macGuard,
+      `  commands->clear();\n${macGuard}`,
+    ],
+    ["early unconditional return true", GOOD_MAC, mac, macGuard, `  return true;\n${macGuard}`],
+    [
+      "early conditional return true",
+      GOOD_MAC,
+      mac,
+      macGuard,
+      `  if (flag) return true;\n${macGuard}`,
+    ],
+    [
+      "early conditional braced non-false return",
+      GOOD_MAC,
+      mac,
+      macGuard,
+      `  if (flag) { return named; }\n${macGuard}`,
+    ],
+    [
+      "guard inside nested if",
+      GOOD_MAC,
+      mac,
+      macGuard,
+      `  if (flag) {\n${macGuard}  }\n`,
+    ],
+    [
+      "guard inside else if",
+      GOOD_WINDOWS,
+      windows,
+      windowsGuard,
+      `  if (flag) { (void)extension; } else if (context->IsOffTheRecord() &&\n      !extensions::util::IsIncognitoEnabled(extension->id(), context)) { return false; }\n`,
+    ],
+    [
+      "mismatched BrowserContext",
+      GOOD_WINDOWS,
+      windows,
+      "context->IsOffTheRecord()",
+      "other->IsOffTheRecord()",
+    ],
+    [
+      "guard inside string literal",
+      GOOD_MAC,
+      mac,
+      macGuard,
+      `  const char* decoy = "if (context->IsOffTheRecord() && !extensions::util::IsIncognitoEnabled(extension->id(), context)) { return false; }";\n  (void)decoy;\n`,
+    ],
+  ];
+
+  for (const [label, source, spec, from, to] of mutations) {
+    const mutated = source.replace(from, to);
+    assert.notEqual(mutated, source, label);
+    const found = checkPlatform(mutated, spec);
+    assert.ok(found.length > 0, `${label} should fail`);
+  }
+});

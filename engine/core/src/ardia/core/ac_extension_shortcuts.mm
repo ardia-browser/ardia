@@ -21,7 +21,9 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "components/remote_cocoa/app_shim/native_widget_ns_window_bridge.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/web_contents.h"
+#include "extensions/browser/extension_util.h"
 #include "extensions/common/api/extension_action/action_info.h"
 #include "extensions/common/command.h"
 #include "extensions/common/extension.h"
@@ -225,8 +227,14 @@ bool ExtensionShortcuts::Run(const ui::Accelerator& accelerator) {
 
 bool ExtensionShortcuts::PopulateCommands(const extensions::Extension* extension,
                                           ui::CommandMap* commands) {
+  content::BrowserContext* context = browser_context();
+  if (!extension || !context ||
+      (context->IsOffTheRecord() &&
+       !extensions::util::IsIncognitoEnabled(extension->id(), context))) {
+    return false;
+  }
   extensions::CommandService* service =
-      extensions::CommandService::Get(browser_context());
+      extensions::CommandService::Get(context);
   bool named = service->GetNamedCommands(
       extension->id(), extensions::CommandService::ACTIVE,
       extensions::CommandService::REGULAR, commands);

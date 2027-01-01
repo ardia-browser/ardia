@@ -312,27 +312,30 @@ pub fn redact_url(url: &str, clipped: bool) -> String {
     let minimized = crate::control_decide::minimized_url(url);
     let (origin, path) = match split_url_scheme(minimized) {
         Some((scheme, rest)) => {
-            let (host_and_port, path) = if state::omnibox::url::is_web_authority_scheme(scheme) {
-                let (authority, path) = state::omnibox::url::split_scheme_authority(scheme, rest);
-                (strip_userinfo(authority), path)
-            } else if scheme.eq_ignore_ascii_case("file") {
-                let (authority, path) = state::omnibox::url::split_authority(rest);
-                (strip_userinfo(authority), path)
-            } else {
-                let (raw_authority, slash_path) =
-                    rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
-                let host_and_port = strip_userinfo(raw_authority);
-                let host_offset = raw_authority.len() - host_and_port.len();
-                match host_and_port.find('\\') {
-                    Some(at) => (&host_and_port[..at], &rest[host_offset + at..]),
-                    None => (host_and_port, slash_path),
-                }
-            };
+            let (host_and_port, path, empty_path) =
+                if state::omnibox::url::is_web_authority_scheme(scheme) {
+                    let (authority, path) =
+                        state::omnibox::url::split_scheme_authority(scheme, rest);
+                    (strip_userinfo(authority), path, path.is_empty())
+                } else if scheme.eq_ignore_ascii_case("file") {
+                    let (authority, path) = state::omnibox::url::split_authority(rest);
+                    (strip_userinfo(authority), path, path.is_empty())
+                } else {
+                    let (raw_authority, slash_path) =
+                        rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
+                    let host_and_port = strip_userinfo(raw_authority);
+                    let host_offset = raw_authority.len() - host_and_port.len();
+                    let empty = slash_path.is_empty();
+                    match host_and_port.find('\\') {
+                        Some(at) => (&host_and_port[..at], &rest[host_offset + at..], empty),
+                        None => (host_and_port, slash_path, empty),
+                    }
+                };
             if !host_and_port.starts_with('[')
                 && let Some(colon) = host_and_port.find(':')
             {
                 let after = &host_and_port[colon + 1..];
-                if !valid_port(after) || (clipped && path.is_empty()) {
+                if !valid_port(after) || (clipped && empty_path) {
                     return format!("{scheme}://{REDACTED}");
                 }
             }
@@ -553,6 +556,30 @@ mod tests {
         assert_eq!(
             redact_text("https://\\alice:(pw)@example.com/x", false),
             "https://example.com/x"
+        );
+        assert_eq!(
+            redact_url("custom://alice:123\\456", true),
+            "custom://[redacted]"
+        );
+        assert_eq!(
+            redact_text("custom://alice:123\\456", true),
+            "custom://[redacted]"
+        );
+        for clipped in [false, true] {
+            assert_eq!(
+                redact_url("custom://alice:123\\AbCdEf0123456789AbCdEf0123/x", clipped),
+                "custom://alice:123\\[redacted]/x",
+                "url clipped={clipped}"
+            );
+            assert_eq!(
+                redact_text("custom://alice:123\\AbCdEf0123456789AbCdEf0123/x", clipped),
+                "custom://alice:123\\[redacted]/x",
+                "text clipped={clipped}"
+            );
+        }
+        assert_eq!(
+            redact_url("app://store\\9a8f7e6d5c4b3a2918z0y7x6w5v/u", true),
+            "app://store\\[redacted]/u"
         );
     }
 }

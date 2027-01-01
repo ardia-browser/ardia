@@ -18,7 +18,7 @@ test("both Mac architectures build, sign and smoke-test their own release files"
   assert.equal(macos.with.mode, "release");
   assert.equal(macos.with.version, "${{ inputs.version }}");
   for (const job of [jobs.build, jobs.sign, jobs.test]) {
-    assert.ok(job.strategy.matrix.cpu.includes('["arm64", "x64"]'));
+    assert.equal(job.strategy.matrix.cpu, "${{ fromJSON((inputs.mode == 'release') && '[\"arm64\", \"x64\"]' || '[\"arm64\"]') }}");
     assert.equal(job.env.ARDIA_ARCH, "${{ matrix.cpu == 'x64' && 'x86_64' || 'arm64' }}");
     assert.equal(job.env.DIST, "dist/${{ inputs.version }}${{ matrix.cpu == 'x64' && '-x86_64' || '' }}");
     assert.ok(job.steps.some((step) => step.uses?.startsWith("actions/setup-node@") && step.with["node-version"] === 24));

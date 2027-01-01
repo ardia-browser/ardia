@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import shlex
 import shutil
 import subprocess
 import sys
@@ -22,6 +23,48 @@ BINARIES = ('app-host',)
 def step_command(name):
     step = WORKFLOW.split(f'      - name: {name}\n', 1)[1].split('\n      - ', 1)[0]
     return textwrap.dedent(step.split('run: |-\n', 1)[1])
+
+
+def shell_commands(script):
+    chars = iter(script)
+    command = []
+    quote = None
+    for char in chars:
+        if char == '\\' and quote != "'":
+            escaped = next(chars, '')
+            if escaped != '\n':
+                command.append(char + escaped)
+            continue
+        if quote:
+            if char == quote:
+                quote = None
+        elif char in ("'", '"'):
+            quote = char
+        elif char == '#' and (not command or command[-1].isspace()):
+            for char in chars:
+                if char == '\n':
+                    break
+            yield ''.join(command)
+            command.clear()
+            continue
+        elif char in ';&|\n':
+            yield ''.join(command)
+            command.clear()
+            continue
+        command.append(char)
+    if not quote:
+        yield ''.join(command)
+
+
+def installed_packages(command):
+    packages = set()
+    for part in shell_commands(command):
+        words = shlex.split(part)
+        if len(words) < 2 or words[0] != 'scripts/platform/linux/apt-install.sh':
+            continue
+        if words[1] != '--installed':
+            packages.update(words[1:])
+    return packages
 
 
 def in_tree_crates(names):
@@ -121,19 +164,41 @@ class LinuxWorkflowPathTests(unittest.TestCase):
             self.assertIn(package, install.split())
         self.assertLess(command.index(install), command.index('scripts/platform/linux/release.sh'))
 
+    def test_check_only_commands_do_not_install_smoke_packages(self):
+        apt = 'scripts/platform/linux/apt-install.sh'
+        self.assertEqual(installed_packages(f'{apt} --installed xvfb || {apt} xauth'), {'xauth'})
+        for flag in ('--installed', '"--installed"'):
+            self.assertEqual(installed_packages(f'{apt} {flag} xvfb || true'), set())
+
+    def test_smoke_install_line_continuations(self):
+        apt = 'scripts/platform/linux/apt-install.sh'
+        self.assertEqual(installed_packages(f'{apt} \\\n  --installed xvfb || true'), set())
+        self.assertEqual(installed_packages(f'{apt} "--inst\\\nalled" xvfb'), set())
+        self.assertEqual(installed_packages(f'{apt} xvfb \\\n  xauth'), {'xvfb', 'xauth'})
+        self.assertEqual(list(shell_commands("echo 'a\\\nb'")), ["echo 'a\\\nb'"])
+
+    def test_only_unquoted_separators_start_install_commands(self):
+        apt = 'scripts/platform/linux/apt-install.sh'
+        for literal in ('";"', "';'", r'\;', '"&&"', "'||'"):
+            with self.subTest(literal=literal):
+                self.assertEqual(installed_packages(f'echo {literal} {apt} xvfb'), set())
+        self.assertEqual(installed_packages(f'echo ";"; {apt} xvfb'), {'xvfb'})
+        self.assertEqual(installed_packages(f'echo "x; {apt} xvfb ;"'), set())
+        self.assertEqual(installed_packages(f'# ; {apt} xvfb\n{apt} xauth'), {'xauth'})
+
     def test_release_installs_the_smoke_runtime_packages_before_testing(self):
         test_job = WORKFLOW.split('\n  test:\n', 1)[1]
         step = test_job.split('      - name: Install Linux smoke runtime packages\n', 1)[1].split('\n      - ', 1)[0]
         self.assertIn("if: inputs.mode == 'release'", step)
         self.assertNotIn('matrix.cpu', step)
         command = step_command('Install Linux smoke runtime packages')
-        install, = (line.strip() for line in command.splitlines() if line.strip().startswith('scripts/platform/linux/apt-install.sh '))
+        installed = installed_packages(command)
         for package in (
             'xvfb', 'xauth', 'x11-utils', 'libxtst6', 'libgbm1', 'libvulkan1', 'mesa-vulkan-drivers',
             'libegl1', 'libgl1', 'libgl1-mesa-dri', 'libxcb-xinput0', 'libxcb-xkb1', 'libxkbcommon-x11-0',
             'libgtk-3-0t64', 'libsecret-1-0', 'libasound2t64', 'bubblewrap', 'gdb',
         ):
-            self.assertIn(package, install.split())
+            self.assertIn(package, installed)
         self.assertLess(
             test_job.index('name: Install Linux smoke runtime packages'),
             test_job.index('name: Verify packages, install and smoke test'),

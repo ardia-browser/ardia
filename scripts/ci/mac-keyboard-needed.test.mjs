@@ -121,7 +121,7 @@ test("macos / test in CI mode is decided on Ubuntu before taking a macos-26 runn
 
   const macTest = macWorkflow.jobs.test;
   assert.equal(macTest["runs-on"], "${{ matrix.cpu == 'x64' && 'blacksmith-6vcpu-macos-27' || 'macos-26' }}");
-  assert.match(macTest.strategy.matrix.cpu, /\["arm64", "x64"\].*\|\| '\["arm64"\]'/);
+  assert.equal(macTest.strategy.matrix.cpu, "${{ fromJSON((inputs.mode == 'release') && '[\"arm64\", \"x64\"]' || '[\"arm64\"]') }}");
   assert.match(macTest.if, /inputs\.mode == 'ci' && inputs\.mac_keyboard\)/);
   assert.doesNotMatch(macTest.if, /mac_scripts/);
   assert.match(macTest.if, /inputs\.mode == 'release' && needs\.sign\.result == 'success'/);

@@ -190,6 +190,12 @@ class WebViewPageAppLinksTest {
             assertFalse(
                 WebViewPageClient(sameSitePopup).shouldOverrideUrlLoading(
                     sameSiteView,
+                    Tap("https://short.example/local", redirect = false, gesture = true),
+                ),
+            )
+            assertFalse(
+                WebViewPageClient(sameSitePopup).shouldOverrideUrlLoading(
+                    sameSiteView,
                     Tap("https://video.news.example/1", redirect = true, gesture = false),
                 ),
             )

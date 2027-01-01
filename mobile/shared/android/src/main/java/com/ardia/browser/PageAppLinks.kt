@@ -27,6 +27,9 @@ internal class PageAppLinks(
 
     fun canTryApp(url: String, currentHost: String?, isRedirect: Boolean, hasGesture: Boolean): Boolean {
         if (hasGesture && !isRedirect) {
+            if (isInitialPopupRequest(currentHost)) {
+                return !ExternalLinks.isSameSite(url, originHost) && ExternalLinks.triesAppFirst(url, originHost)
+            }
             return ExternalLinks.triesAppFirst(url, currentHost)
         }
         if (!isActiveChain(isRedirect)) return false
@@ -36,6 +39,12 @@ internal class PageAppLinks(
 
     fun navigationAllowed(currentHost: String?, isRedirect: Boolean, hasGesture: Boolean) {
         if (hasGesture && !isRedirect) {
+            if (isInitialPopupRequest(currentHost)) {
+                phase = Phase.Pending
+                startedAt = clock()
+                committedAt = 0L
+                return
+            }
             phase = Phase.Pending
             originHost = currentHost
             fromNewTab = false
@@ -83,6 +92,9 @@ internal class PageAppLinks(
         startedAt = 0L
         committedAt = 0L
     }
+
+    private fun isInitialPopupRequest(currentHost: String?): Boolean =
+        currentHost == null && fromNewTab && phase == Phase.Pending && isActiveChain(isRedirect = false)
 
     private fun isActiveChain(isRedirect: Boolean): Boolean = when (phase) {
         Phase.Idle -> false

@@ -62,6 +62,20 @@ class PageAppLinksTest {
     }
 
     @Test
+    fun popupInitialTappedRequestKeepsOpenerSameSiteRuleUntilPageLoads() {
+        var now = 100L
+        val links = PageAppLinks({ now })
+        links.startedFromPopup(ORIGIN)
+        assertFalse(links.canTryApp(SUBDOMAIN, null, isRedirect = false, hasGesture = true))
+        links.navigationAllowed(null, isRedirect = false, hasGesture = true)
+        assertFalse(links.canTryApp(SUBDOMAIN, "short.example", isRedirect = true, hasGesture = false))
+        assertTrue(links.canTryApp(VIDEO, "short.example", isRedirect = true, hasGesture = false))
+
+        links.navigationAllowed(ORIGIN, isRedirect = false, hasGesture = true)
+        assertTrue(links.canTryApp(SUBDOMAIN, "short.example", isRedirect = true, hasGesture = false))
+    }
+
+    @Test
     fun reloadOrOpeningClearsTheActiveChain() {
         var now = 100L
         val links = PageAppLinks({ now })

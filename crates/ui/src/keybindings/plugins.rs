@@ -48,12 +48,9 @@ impl Stroke {
         if text.is_empty() {
             return Err(KeymapError::Invalid(clip_invalid(text)));
         }
-        let parts: Vec<&str> = if text.len() > 1 && (text.ends_with("++") || text.ends_with("+-")) {
+        let parts: Vec<&str> = if ["++", "+-", "-+", "--"].iter().any(|e| text.ends_with(e)) {
             let (head, tail) = text.split_at(text.len() - 1);
-            let mut parts: Vec<&str> = head
-                .trim_end_matches(['+', '-'])
-                .split(['+', '-'])
-                .collect();
+            let mut parts: Vec<&str> = head[..head.len() - 1].split(['+', '-']).collect();
             parts.push(tail);
             parts
         } else if text == "+" || text == "-" {
@@ -1033,6 +1030,25 @@ mod tests {
         assert!(parse_sequence("a b c d e").is_err());
         assert!(Stroke::parse("hyper+a").is_err());
         assert!(When::parse("Editor && !").is_err());
+    }
+
+    #[test]
+    fn plus_and_minus_keys_parse_after_either_separator() {
+        for (keys, shown) in [
+            ("cmd++", "cmd++"),
+            ("cmd+-", "cmd+-"),
+            ("cmd-+", "cmd++"),
+            ("cmd--", "cmd+-"),
+            ("ctrl-alt--", "ctrl+alt+-"),
+        ] {
+            assert_eq!(Stroke::parse(keys).unwrap().to_string(), shown, "{keys}");
+        }
+        assert_eq!(parse_sequence("ctrl-k ctrl--").unwrap().len(), 2);
+        for keys in [
+            "cmd-", "cmd+", "--", "++", "a--", "cmd---", "cmd+--", "cmd+++",
+        ] {
+            assert!(Stroke::parse(keys).is_err(), "{keys}");
+        }
     }
 
     #[test]

@@ -6,17 +6,17 @@ const PLATFORMS = [
   {
     name: "mac",
     path: "engine/core/src/ardia/core/ac_extension_shortcuts.mm",
-    sig: /\bbool\s+ExtensionShortcuts::PopulateCommands\s*\([^)]*\)\s*\{/,
+    sig: /\bbool\s+ExtensionShortcuts::PopulateCommands\s*\(([^)]*)\)\s*\{/,
   },
   {
     name: "linux",
     path: "engine/linux/src/ardia/linux/ac_linux_extension_keybindings.cc",
-    sig: /\bbool\s+LinuxExtensionKeybindings::PopulateCommands\s*\([^)]*\)\s*\{/,
+    sig: /\bbool\s+LinuxExtensionKeybindings::PopulateCommands\s*\(([^)]*)\)\s*\{/,
   },
   {
     name: "windows",
     path: "engine/windows/src/ardia/win/extension_action_shortcuts.cc",
-    sig: /\bbool\s+ExtensionActionShortcuts::PopulateCommands\s*\([^)]*\)\s*\{/,
+    sig: /\bbool\s+ExtensionActionShortcuts::PopulateCommands\s*\(([^)]*)\)\s*\{/,
   },
 ];
 
@@ -38,13 +38,18 @@ function extractBalanced(code, openIndex, openChar, closeChar) {
   return -1;
 }
 
-function extractBracedBody(masked, pattern) {
+function extractPopulateCommands(masked, pattern) {
   const match = pattern.exec(masked);
   if (!match) return null;
+  const firstParam = splitTopLevel(match[1], ",")[0] ?? "";
+  const paramMatch = /\bconst\s+(?:extensions::)?Extension\s*\*\s*([A-Za-z_]\w*)$/.exec(
+    firstParam.trim(),
+  );
+  if (!paramMatch) return null;
   const open = masked.indexOf("{", match.index + match[0].length - 1);
   if (open < 0) return null;
   const close = extractBalanced(masked, open, "{", "}");
-  return close >= 0 ? masked.slice(open, close + 1) : null;
+  return close >= 0 ? { body: masked.slice(open, close + 1), extParam: paramMatch[1] } : null;
 }
 
 function stripOuterParens(expr) {
@@ -90,9 +95,9 @@ function flattenLogical(expr, operator) {
   return out;
 }
 
-function isNullCheck(part) {
+function isNullCheck(part, extParam) {
   const clean = stripOuterParens(part);
-  const target = "(?:extension|context|browser_context\\s*\\(\\s*\\)|commands)";
+  const target = `(?:${extParam}|context|browser_context\\s*\\(\\s*\\)|commands)`;
   return (
     new RegExp(`^!\\s*${target}$`).test(clean) ||
     new RegExp(`^${target}\\s*==\\s*nullptr$`).test(clean) ||
@@ -100,9 +105,9 @@ function isNullCheck(part) {
   );
 }
 
-function isPresenceCheck(part) {
+function isPresenceCheck(part, extParam) {
   const clean = stripOuterParens(part);
-  const target = "(?:extension|context|browser_context\\s*\\(\\s*\\))";
+  const target = `(?:${extParam}|context|browser_context\\s*\\(\\s*\\))`;
   return (
     new RegExp(`^${target}(?:\\s*!=\\s*nullptr)?$`).test(clean) ||
     new RegExp(`^nullptr\\s*!=\\s*${target}$`).test(clean)
@@ -114,7 +119,7 @@ function matchOtrReceiver(part) {
   return match ? normalizeExpr(match[1]) : null;
 }
 
-function matchNotIncognitoContext(part) {
+function matchNotIncognitoContext(part, extParam) {
   const prefix = /^!\s*(?:extensions::)?util::IsIncognitoEnabled\s*\(/.exec(part);
   if (!prefix) return null;
   const open = prefix[0].length - 1;
@@ -122,30 +127,32 @@ function matchNotIncognitoContext(part) {
   if (close !== part.length - 1) return null;
   const args = splitTopLevel(part.slice(open + 1, close), ",");
   if (args.length !== 2 || !args[0] || !args[1]) return null;
-  return normalizeExpr(args[1]);
+  if (normalizeExpr(stripOuterParens(args[0])) !== `${extParam}->id()`) return null;
+  const contextArg = normalizeExpr(stripOuterParens(args[1]));
+  return contextArg || null;
 }
 
-function isOtrIncognitoConjunction(expr) {
+function isOtrIncognitoConjunction(expr, extParam) {
   const stripped = stripOuterParens(expr);
-  if (stripped.startsWith("!(")) return false;
-  if (splitTopLevel(stripped, "||").length > 1) return false;
+  if (stripped.startsWith("!(")) return null;
+  if (splitTopLevel(stripped, "||").length > 1) return null;
   const conjuncts = flattenLogical(stripped, "&&");
   const otrReceivers = [];
   const incognitoContexts = [];
   for (const raw of conjuncts) {
     const part = stripOuterParens(raw);
-    if (part.startsWith("!(") || splitTopLevel(part, "||").length > 1) return false;
+    if (part.startsWith("!(") || splitTopLevel(part, "||").length > 1) return null;
     const otr = matchOtrReceiver(part);
     if (otr) {
       otrReceivers.push(otr);
       continue;
     }
-    const ctx = matchNotIncognitoContext(part);
+    const ctx = matchNotIncognitoContext(part, extParam);
     if (ctx) {
       incognitoContexts.push(ctx);
       continue;
     }
-    if (!isPresenceCheck(part)) return false;
+    if (!isPresenceCheck(part, extParam)) return null;
   }
   if (otrReceivers.length === 0 || incognitoContexts.length === 0) return null;
   const guardContext = otrReceivers[0];
@@ -158,18 +165,18 @@ function isOtrIncognitoConjunction(expr) {
   return guardContext;
 }
 
-function extractIncognitoGuardContext(expr) {
+function extractIncognitoGuardContext(expr, extParam) {
   const disjuncts = flattenLogical(expr, "||");
   let guardContext = null;
   let guardCount = 0;
   for (const raw of disjuncts) {
-    const matched = isOtrIncognitoConjunction(raw);
+    const matched = isOtrIncognitoConjunction(raw, extParam);
     if (matched) {
       guardContext = matched;
       guardCount++;
       continue;
     }
-    if (!isNullCheck(raw)) return null;
+    if (!isNullCheck(raw, extParam)) return null;
   }
   return guardCount === 1 ? guardContext : null;
 }
@@ -261,7 +268,7 @@ function isReassignedBefore(slice, name) {
   );
 }
 
-function hasTopLevelGuard(body) {
+function hasTopLevelGuard(body, extParam) {
   const inner = body.slice(1, -1);
   let at = 0;
   while (at < inner.length) {
@@ -279,9 +286,11 @@ function hasTopLevelGuard(body) {
       if (close >= 0) {
         const cond = inner.slice(open + 1, close);
         const consequent = readConsequent(inner, close);
-        const guardContext = extractIncognitoGuardContext(cond);
+        const guardContext = extractIncognitoGuardContext(cond, extParam);
         if (guardContext && isUnconditionalReturnFalse(consequent)) {
+          if (isReassignedBefore(inner.slice(0, at), extParam)) return false;
           const afterGuard = inner.slice(consequent.end);
+          if (isReassignedBefore(afterGuard, extParam)) return false;
           const calls = findCommandServiceGetCalls(afterGuard);
           return Boolean(
             calls &&
@@ -312,12 +321,12 @@ function checkPlatform(raw, spec) {
   if (!/^[ \t]*#include\s+"extensions\/browser\/extension_util\.h"/m.test(code)) {
     found.push(`${spec.name}: missing #include "extensions/browser/extension_util.h"`);
   }
-  const body = extractBracedBody(masked, spec.sig);
-  if (!body) {
+  const method = extractPopulateCommands(masked, spec.sig);
+  if (!method) {
     found.push(`${spec.name}: missing PopulateCommands body`);
-  } else if (!hasTopLevelGuard(body)) {
+  } else if (!hasTopLevelGuard(method.body, method.extParam)) {
     found.push(
-      `${spec.name}: PopulateCommands must return false on IsOffTheRecord() && !IsIncognitoEnabled(...) using the same unmodified context passed to CommandService::Get`,
+      `${spec.name}: PopulateCommands must return false on IsOffTheRecord() && !IsIncognitoEnabled(${method.extParam}->id(), ...) using the same unmodified context passed to CommandService::Get`,
     );
   }
   return found;
@@ -577,6 +586,27 @@ test("invalid or weakened incognito guards are rejected", () => {
       mac,
       "  extensions::CommandService* service =\n      extensions::CommandService::Get(context);\n",
       "  extensions::CommandService* service = nullptr;\n",
+    ],
+    [
+      "IsIncognitoEnabled checks extension->name()",
+      GOOD_MAC,
+      mac,
+      "!extensions::util::IsIncognitoEnabled(extension->id(), context)",
+      "!extensions::util::IsIncognitoEnabled(extension->name(), context)",
+    ],
+    [
+      "IsIncognitoEnabled checks literal string id",
+      GOOD_WINDOWS,
+      windows,
+      "!extensions::util::IsIncognitoEnabled(extension->id(), context)",
+      '!extensions::util::IsIncognitoEnabled("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", context)',
+    ],
+    [
+      "extension reassigned before guard",
+      GOOD_MAC,
+      mac,
+      macGuard,
+      `  extension = other;\n${macGuard}`,
     ],
     [
       "guard inside string literal",

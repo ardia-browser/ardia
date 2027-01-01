@@ -130,11 +130,7 @@ fn sheet_keys(
         if let Some(back) = sheet_tab_back(&event.keystroke) {
             cx.stop_propagation();
             telemetry::counts::count("sheet_tab_moves");
-            if back {
-                window.focus_prev_in(&scope, cx);
-            } else {
-                window.focus_next_in(&scope, cx);
-            }
+            super::focus_reveal::tab(Some(&scope), back, window, cx);
         } else if event.keystroke.key == "escape" && !event.keystroke.modifiers.modified() {
             let handler = match &*dismiss.borrow() {
                 Some(SheetEscape::FromSheet(handler)) => Some(handler.clone()),

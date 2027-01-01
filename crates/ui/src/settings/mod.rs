@@ -2173,11 +2173,7 @@ impl SettingsWindowView {
         }
         cx.stop_propagation();
         telemetry::counts::count("settings_tab_moves");
-        if back {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
+        crate::primitives::focus_reveal::tab(None, back, window, cx);
     }
 
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {

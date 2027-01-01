@@ -62,6 +62,7 @@ public final class WebTab: NSObject {
   private var loadStart = LoadStart<WKNavigation>()
   private var approvedTraversal: URL?
   private var historyRepair: HistoryRepair?
+  private var stoppedHistoryRepair = StoppedHistoryRepair()
   let lostStep = LostStepWatch()
   var lastSwipe: ContinuousClock.Instant?
   private var movedStep = HistoryStep()
@@ -71,7 +72,7 @@ public final class WebTab: NSObject {
   public var pageURL: URL? {
     if historyRepair != nil { return state.url }
     if restoringDroppedState != nil { return webView?.backForwardList.currentItem?.url }
-    return stoppedLoad.showsCommitted ? webView?.committedURL : webView?.url
+    return stoppedLoad.showsCommitted || (stoppedHistoryRepair.isWaiting && committedGeneration > 0) ? webView?.committedURL : webView?.url
   }
   var lastNavigationCommit: Task<Void, Never>?
   private var restoring: Task<Void, Never>?
@@ -269,6 +270,7 @@ public final class WebTab: NSObject {
   }
 
   private func pressStop() {
+    movedStep.stop()
     stoppedLoad.stopPressed()
     sendStop()
   }
@@ -289,9 +291,9 @@ public final class WebTab: NSObject {
     guard let webView else { return }
     let wasLoading = webView.isLoading
     webView.stopLoading()
-    if stoppedLoad.stopSent(stillLoading: webView.isLoading) {
-      showDroppedLoad()
-    } else if wasLoading {
+    let isDropped = stoppedLoad.stopSent(stillLoading: webView.isLoading)
+    if isDropped { showDroppedLoad() }
+    if stoppedHistoryRepair.stopSent(wasLoading: wasLoading, stillLoading: webView.isLoading, isDropped: isDropped) {
       repairHistory(in: webView)
     }
   }
@@ -329,6 +331,7 @@ public final class WebTab: NSObject {
 
   func afterHistoryRepair(_ step: @escaping (WKWebView) -> Void) {
     guard let webView else { return }
+    stoppedHistoryRepair.cleared()
     lostStep.replaced()
     movedStep.ended()
     stoppedLoad.loadAsked()
@@ -759,6 +762,7 @@ public final class WebTab: NSObject {
     blockerWait?.cancel()
     blockerWait = nil
     historyRepair = nil
+    stoppedHistoryRepair.cleared()
     restoringDroppedState = nil
     movedStep.ended()
     stopFloatingVideo()
@@ -906,9 +910,11 @@ public final class WebTab: NSObject {
     if loading, !state.isLoading { state.loadGeneration &+= 1 }
     state.isLoading = loading
     if !loading {
+      let repairsHistory = stoppedHistoryRepair.loadingEnded(stillLoading: webView?.isLoading ?? true)
       urlChanged(pageURL)
       state.isRetrying = false
       endRefreshIfDue()
+      if repairsHistory, let webView { repairHistory(in: webView) }
     }
   }
 
@@ -1270,6 +1276,7 @@ extension WebTab: WKNavigationDelegate {
   public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     guard webView === self.webView else { return }
     startedGeneration &+= 1
+    stoppedHistoryRepair.cleared()
     lostStep.started()
     hasAllowedPage = false
     isProvisional = true
@@ -1279,18 +1286,22 @@ extension WebTab: WKNavigationDelegate {
     state.failure = nil
     refusedSite = nil
     snapshotTask?.cancel()
-    if stoppedLoad.started() { followWebView(webView) }
+    let stopsNow = loadStart.startsStopped(navigation) || isReopenStopped
+    let wasDropped = stoppedLoad.started()
     endHistoryRepair()
-    if loadStart.startsStopped(navigation) || isReopenStopped {
+    if stopsNow {
       pressStop()
-    } else if !loadStart.holdsStop {
-      showLoading()
+      if wasDropped, !webView.isLoading, historyRepair == nil { followWebView(webView) }
+    } else {
+      if wasDropped { followWebView(webView) }
+      if !loadStart.holdsStop { showLoading() }
     }
   }
 
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     guard webView === self.webView else { return }
     committedGeneration = startedGeneration
+    stoppedHistoryRepair.cleared()
     lostStep.ended()
     isProvisional = false
     movedStep.left()
@@ -1352,6 +1363,7 @@ extension WebTab: WKNavigationDelegate {
   }
 
   func showFailure(_ failure: PageFailure, certificate: Data?) {
+    stoppedHistoryRepair.cleared()
     refusedSite = failure.canVisitAnyway ? UntrustedSite(url: failure.failingURL, certificate: certificate) : nil
     state.failure = refusedSite == nil && failure.kind == .notPrivate ? PageFailure(
       kind: failure.kind, title: failure.title, message: failure.message, failingURL: failure.failingURL, canVisitAnyway: false
@@ -1364,6 +1376,7 @@ extension WebTab: WKNavigationDelegate {
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
     guard webView === self.webView else { return }
     processEnds += 1
+    stoppedHistoryRepair.cleared()
     lostStep.replaced()
     historyRepair?.next = nil
     endHistoryRepair()

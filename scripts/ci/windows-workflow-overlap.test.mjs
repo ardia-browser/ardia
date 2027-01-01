@@ -73,15 +73,38 @@ test("the Windows checks, Clippy and the app build never save the same Cargo cac
   assert.equal(checks.cache_prefix, app + "-check");
   assert.equal(checks.fallback_cache_prefix, app, "a missing check cache starts from the app build's");
   assert.equal(checks.cache_window_hours, "1", "at most one main run an hour pays for the save");
+  assert.equal(checks.fallback_artifact, "workspace-windows-cargo-cache-x64-check.tar.zst");
+  assert.equal(checks.fallback_workflow, ".github/workflows/ci.yml");
   const lint = rustEnv(clippy).with;
   assert.equal(lint.cache_prefix, app + "-clippy");
   assert.equal(lint.fallback_cache_prefix, checks.cache_prefix, "a missing Clippy cache starts from the check job's");
   assert.equal(lint.cache_window_hours, "1");
+  assert.equal(lint.fallback_artifact, "workspace-windows-cargo-cache-x64-clippy.tar.zst");
+  assert.equal(lint.fallback_workflow, ".github/workflows/ci.yml");
   assert.equal(lint.components, checks.components, "both jobs share one cached toolchain");
   for (const job of [build, check, clippy]) {
     const save = job.steps[saveIndex(job)];
     assert.equal(save.if, SAVE);
     for (const key of ["key_prefix", "lock", "save", "main_scope"]) assert.equal(save.with[key], "${{ steps.rust.outputs." + key + " }}");
+  }
+  for (const [job, artifact] of [
+    [check, "workspace-windows-cargo-cache-x64-check.tar.zst"],
+    [clippy, "workspace-windows-cargo-cache-x64-clippy.tar.zst"],
+  ]) {
+    assert.deepEqual(job.permissions, { actions: "read", contents: "read" });
+    const copy = job.steps.find((step) => step.id === "cache-copy");
+    const upload = job.steps[job.steps.indexOf(copy) + 1];
+    assert.ok(copy && job.steps.indexOf(copy) > saveIndex(job));
+    assert.equal(copy.if, "${{ success() && steps.rust.outputs.save == 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}");
+    assert.equal(copy["continue-on-error"], true);
+    assert.equal(copy.run, `mv target/cargo-cache.tar.zst "$RUNNER_TEMP/${artifact}"`);
+    assert.equal(upload.if, "steps.cache-copy.outcome == 'success'");
+    assert.equal(upload["continue-on-error"], true);
+    assert.equal(upload.with.name, artifact);
+    assert.equal(upload.with.path, `\${{ runner.temp }}/${artifact}`);
+    assert.equal(upload.with.archive, false);
+    assert.equal(upload.with.overwrite, true);
+    assert.equal(upload.with["retention-days"], 2);
   }
 });
 
@@ -91,9 +114,11 @@ test("each Windows Cargo cache holds only what its own job reuses", () => {
   assert.equal(build.steps[drop].if, `inputs.mode == 'ci' && ${SAVE} && steps.rust.outputs.save == 'true'`, "a release keeps its restored target folder");
   const pack = check.steps[saveIndex(check) - 1];
   assert.equal(pack.if, SAVE + " && steps.rust.outputs.save == 'true'");
+  assert.deepEqual(pack.env, { LOCK: "${{ steps.rust.outputs.lock }}" });
   const lines = pack.run.split("\n");
   assert.equal(lines[0], "rm -rf target/release target/x86_64-pc-windows-msvc");
   assert.equal(lines[1], "if [[ -d target/debug/incremental ]]; then python -I scripts/ci/test-runner.py stage-windows-incremental debug; fi");
+  assert.equal(lines[2], 'printf \'%s\\n\' "$LOCK" > target/desktop-lock-hash');
   assert.ok(pack.run.includes('echo "$GITHUB_WORKSPACE/.github/actions/rust-cache-save/windows" >> "$GITHUB_PATH"'));
   const trim = clippy.steps[saveIndex(clippy) - 1];
   assert.equal(trim.if, pack.if);

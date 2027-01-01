@@ -33,6 +33,28 @@ test("no untrusted run in this repository can write a cache a trusted run restor
   assert.deepEqual(checkRepo(ROOT), []);
 });
 
+test("only main pushes and dispatches share copies of the Windows check and clippy caches", () => {
+  const { jobs } = parse(readFileSync(new URL("../../.github/workflows/_os-windows.yml", import.meta.url), "utf8"));
+  for (const name of ["check", "clippy"]) {
+    const copy = jobs[name].steps.find((step) => step.id === "cache-copy");
+    const condition = copy.if.replace("success()", "true");
+    const on = (ref, event, save = "true") => evaluate(
+      condition.replace("github.ref", `'${ref}'`).replace("steps.rust.outputs.save", `'${save}'`),
+      event,
+    );
+    for (const ref of ["refs/heads/main", "refs/pull/1/merge", "refs/heads/topic"]) {
+      assert.equal(on(ref, "pull_request"), false, `${name} ${ref}`);
+    }
+    for (const event of ["push", "workflow_dispatch"]) {
+      for (const ref of ["refs/heads/topic", "refs/tags/v1.0.0"]) {
+        assert.equal(on(ref, event), false, `${name} ${event} ${ref}`);
+      }
+      assert.equal(on("refs/heads/main", event), true, `${name} ${event}`);
+      assert.equal(on("refs/heads/main", event, "false"), false, `${name} ${event} unsaved`);
+    }
+  }
+});
+
 test("a matching main lock skips the immutable PR key and only a miss enables the PR restore", () => {
   const action = (name) => parse(readFileSync(new URL(`../../.github/actions/${name}/action.yml`, import.meta.url), "utf8"));
   const rust = action("rust-env");

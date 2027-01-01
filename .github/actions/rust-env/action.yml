@@ -289,7 +289,7 @@ runs:
           ${{ steps.key.outputs.fallback_base && steps.key.outputs.xcode_prefix && format('{0}-main-{1}-', steps.key.outputs.fallback_base, inputs.lock_hash) || '' }}
           ${{ steps.key.outputs.fallback_base && format('{0}-main-', steps.key.outputs.fallback_base) || '' }}
     - name: Restore main's copy of a missing Windows Cargo cache
-      if: runner.os == 'Windows' && inputs.restore_cargo_cache == 'true' && inputs.fallback_artifact != '' && steps.main-cache.outputs.cache-matched-key == '' && steps.cache.outputs.cache-matched-key == ''
+      if: runner.os == 'Windows' && inputs.restore_cargo_cache == 'true' && inputs.fallback_artifact != '' && steps.main-cache.outputs.cache-matched-key == '' && (steps.cache.outputs.cache-matched-key == '' || (steps.key.outputs.fallback_base != '' && startsWith(steps.cache.outputs.cache-matched-key, format('{0}-', steps.key.outputs.fallback_base))))
       shell: bash
       env:
         ARTIFACT: ${{ inputs.fallback_artifact }}

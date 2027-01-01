@@ -19,7 +19,7 @@ COMPILER = shutil.which('clang++') or shutil.which('g++')
 OWNER = 'PictureInPictureWindowManager'
 FUNCTIONS = ['EnterPictureInPictureWithController', 'EnterDocumentPictureInPicture', 'EnterVideoPictureInPicture',
              'ExitPictureInPictureViaWindowUi', 'ExitPictureInPicture', 'CreateWindowInternal', 'CloseWindowInternal',
-             'DocumentWebContentsDestroyed']
+             'DocumentWebContentsDestroyed', 'GetChildWebContents']
 
 HARNESS = r'''#include <algorithm>
 #include <cstdio>
@@ -87,7 +87,8 @@ class PictureInPictureWindowController {
     if (!contents->document) contents->document = std::make_unique<PictureInPictureWindowController>(contents);
     return contents->document.get();
   }
-  void SetChildWebContents(WebContents*) {}
+  void SetChildWebContents(WebContents* child) { child_ = child; }
+  WebContents* GetChildWebContents() const { return child_; }
   void SetOnWindowCreatedNotifyObserversCallback(base::Bound) { shown = true; }
   void Show() { shown = true; }
   void Close(bool) { shown = false; }
@@ -97,6 +98,7 @@ class PictureInPictureWindowController {
 
  private:
   WebContents* contents_;
+  WebContents* child_ = nullptr;
 };
 bool WebContents::HasPictureInPictureVideo() { return video && video->shown; }
 enum class PictureInPictureResult { kSuccess, kNotSupported };
@@ -127,7 +129,7 @@ class PictureInPictureWindowManager {
   void CreateWindowInternal(content::WebContents*);
   void CloseWindowInternal();
   void DocumentWebContentsDestroyed();
-  content::WebContents* GetChildWebContents() { return nullptr; }
+  content::WebContents* GetChildWebContents() const;
   void NotifyObserversOnEnterPictureInPicture() {}
   void NotifyObserversOnExitPictureInPicture() {}
   void MaybeRecordPictureInPictureChanged(bool) {}
@@ -204,10 +206,13 @@ int main() {
   const bool refused = test.manager.EnterVideoPictureInPicture(ardia::blocked) ==
                        content::PictureInPictureResult::kNotSupported;
   test.Take(0);
+  const bool accepted = test.manager.GetChildWebContents() == &test.child;
   const bool kept = test.tabs[1]->HasPictureInPictureVideo() &&
                     !test.tabs[0]->video && !test.tabs[0]->document;
-  std::printf("refused=%d kept=%d ", refused, kept);
   ardia::blocked = nullptr;
+  test.Take(0);
+  const bool allowed = test.manager.GetChildWebContents() == &test.child;
+  std::printf("refused=%d kept=%d accepted=%d allowed=%d ", refused, kept, accepted, allowed);
   int walked = 0;
   int stuck = 0;
   std::string first;
@@ -251,7 +256,7 @@ def closing(text, start):
 
 
 def function(text, name):
-    found = re.search(rf'^(?:[\w:]+ )?(?:[\w:]+\n)?{OWNER}::{name}\(', text, re.M)
+    found = re.search(rf'^(?:[\w:]+\*? )?(?:[\w:]+\n)?{OWNER}::{name}\(', text, re.M)
     return text[found.start():closing(text, found.start())]
 
 
@@ -307,6 +312,8 @@ class Walk(unittest.TestCase):
             upstream = outcome(Path(scratch), False)
         self.assertEqual((upstream['refused'], upstream['kept']), ('0', '0'))
         self.assertEqual((patched['refused'], patched['kept']), ('1', '1'))
+        self.assertEqual((upstream['accepted'], patched['accepted']), ('1', '0'))
+        self.assertEqual((upstream['allowed'], patched['allowed']), ('1', '1'))
         self.assertGreater(int(patched['walked']), 1000)
         self.assertEqual((patched['stuck'], patched['first']), ('0', ''))
         self.assertGreater(int(upstream['stuck']), 0)

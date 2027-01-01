@@ -624,7 +624,7 @@ releases (`v<version>`, nightlies included) as well as the `engine-*` ones, newe
 straight to one. `release.sh` packs `Ardia.app.dSYM` from the archive's `dSYMs` through `scripts/lib/pack-symbols.sh
 --app` after `verify.sh`, and refuses an app whose executable's UUID no dSYM in the archive carries. `publish.sh`
 uploads the two files and refuses a `dist` that lacks either one, dry runs included. A local release always has them. In
-CI the build job's `archive.tar` carries the whole `Ardia.xcarchive`, dSYMs included, `unpack-build.py` keeps them, the
+CI the build job's `archive.tar.zst` carries the whole `Ardia.xcarchive`, dSYMs included, `unpack-build.py` keeps them, the
 signing job packs the pair, checks both exist and uploads them in `macos-arm64` or `macos-x64`, and the publish job checks them again
 after the download, before it tags; `scripts/dev/symbolicate-crash.test.mjs` fails if that chain loses them. Releases from
 before the app's symbols were uploaded have none: the build artifact that held their archive has expired. Their

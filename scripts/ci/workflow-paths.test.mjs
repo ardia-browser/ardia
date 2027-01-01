@@ -269,6 +269,7 @@ for (const os of platforms) {
       assert.equal(jobs.sign.needs, "build");
       const pack = jobs.build.steps.find((step) => step.name === "Unsigned application");
       assert.ok(pack.run.includes('COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - -C "$DIST" Ardia.xcarchive provenance.txt | zstd -T0 -1 -q -o "$RUNNER_TEMP/archive.tar.zst"'));
+      assert.match(pack.run, /^set -eu?o pipefail$/m);
       const unpackIndex = jobs.sign.steps.findIndex((step) => step.run?.includes("scripts/release/unpack-build.py"));
       const setupIndex = jobs.sign.steps.findIndex((step) => step.run?.includes("scripts/release/signing.sh setup"));
       assert.ok(unpackIndex >= 0 && setupIndex > unpackIndex);

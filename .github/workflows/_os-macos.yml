@@ -191,6 +191,7 @@ jobs:
           GPUI_TARGET_DIR: ${{ github.workspace }}/target/release-macos
         if: inputs.mode == 'release'
         run: |-
+          set -euo pipefail
           scripts/ci/desktop.sh stage-ubo
           scripts/release/release.sh "$VERSION" --phase build
           COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - -C "$DIST" Ardia.xcarchive provenance.txt | zstd -T0 -1 -q -o "$RUNNER_TEMP/archive.tar.zst"

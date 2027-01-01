@@ -390,7 +390,7 @@ test("both signing jobs restore the target bundle for Developer ID and keep its 
     const restored = join(work, "restored");
     const env = { ...process.env, ARDIA_HOST_ARCH: "arm64", RUNNER_TEMP: work, GITHUB_WORKSPACE: root, GITHUB_ENV: join(work, "env") };
     const pack = build.steps.find((step) => step.name === "Unsigned application");
-    runTool("bash", ["-ec", pack.run.split("\n").find((line) => line.includes("tar ") && line.includes("archive.tar.zst"))], { cwd: root, env: { ...env, DIST: dist } });
+    runTool("bash", ["-eo", "pipefail", "-c", pack.run.split("\n").find((line) => line.includes("tar ") && line.includes("archive.tar.zst"))], { cwd: root, env: { ...env, DIST: dist } });
     mkdirSync(join(work, "unsigned"));
     copyFileSync(join(work, "archive.tar.zst"), join(work, "unsigned/archive.tar.zst"));
     const restore = sign.steps.find((step) => step.run?.includes("scripts/release/unpack-build.py"));

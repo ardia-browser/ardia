@@ -21,7 +21,7 @@ test("UI release benchmarks avoid GPUI debug selectors that are omitted in relea
   assert.deepEqual(
     hits,
     [],
-    "use production layout state (list_motion::row_rect, virtual_list::scroll_handle/visible_items) instead of debug selectors",
+    "use production layout state (list_motion::row_rect, virtual_list::scroll_handle) instead of debug selectors",
   );
 });
 

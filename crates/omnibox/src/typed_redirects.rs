@@ -308,9 +308,23 @@ impl TypedRedirects {
     }
 
     pub fn clear_between(&mut self, engine: &str, since: Option<Millis>, until: Millis) -> bool {
-        let from = since.unwrap_or(Millis::MIN);
+        self.clear_range(engine, since.unwrap_or(Millis::MIN), until, None)
+    }
+
+    pub fn clear_range(
+        &mut self,
+        engine: &str,
+        from: Millis,
+        until: Millis,
+        url: Option<&str>,
+    ) -> bool {
+        let key = url.map(|url| page_key(&normalized_url(url)));
         self.retain(engine, |row| {
-            row.last_visit < from || row.last_visit > until
+            row.last_visit < from
+                || row.last_visit > until
+                || key.as_ref().is_some_and(|key| {
+                    *key != page_key(&row.url) && *key != page_key(&normalized_url(&row.target_url))
+                })
         })
     }
 

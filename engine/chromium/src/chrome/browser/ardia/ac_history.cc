@@ -141,12 +141,8 @@ class Watcher : public ProfileState, public history::HistoryServiceObserver {
   void OnHistoryDeletions(history::HistoryService*,
                           const history::DeletionInfo& info) override {
     const auto& range = info.time_range();
-    if (!range.IsValid() || info.restrict_urls()) {
+    if (!range.IsValid()) {
       AddRows(info.deleted_rows(), ChangeKind::kDeleted);
-      return;
-    }
-    if (info.IsAllHistory()) {
-      Add(base::DictValue().Set("kind", "deleted").Set("all", true));
       return;
     }
     base::DictValue change;
@@ -154,6 +150,16 @@ class Watcher : public ProfileState, public history::HistoryServiceObserver {
     change.Set("since", Ms(range.begin()));
     if (!range.end().is_null() && !range.end().is_max()) {
       change.Set("before", std::ceil(range.end().InMillisecondsFSinceUnixEpoch()));
+    }
+    if (const auto& urls = info.restrict_urls()) {
+      for (const auto& url : *urls) {
+        Add(change.Clone().Set("url", url.spec()));
+      }
+      return;
+    }
+    if (info.IsAllHistory()) {
+      Add(base::DictValue().Set("kind", "deleted").Set("all", true));
+      return;
     }
     Add(std::move(change));
   }

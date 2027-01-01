@@ -1,6 +1,6 @@
 use super::*;
 use crate::closed::Removed;
-use crate::history::HistoryMap;
+use crate::history::{HistoryMap, HistoryRange};
 use crate::ids::DownloadId;
 
 impl Tx<'_> {
@@ -365,7 +365,7 @@ impl Tx<'_> {
         self.forget_closed(&profile, removed);
         self.drop_history_ranges(
             profile,
-            Some(vec![(since.unwrap_or(Millis::MIN), until)]),
+            Some(vec![(since.unwrap_or(Millis::MIN), until).into()]),
             false,
         )
     }
@@ -373,7 +373,7 @@ impl Tx<'_> {
     pub(super) fn drop_history_ranges(
         &mut self,
         profile: ProfileId,
-        ranges: Option<Vec<(Millis, Millis)>>,
+        ranges: Option<Vec<HistoryRange>>,
         wipe_cache: bool,
     ) -> Result<(), ActionError> {
         let (histories, engine) = self.history_mut(&profile);
@@ -383,8 +383,8 @@ impl Tx<'_> {
         histories.forget(engine, |history| match &ranges {
             None => history.clear(),
             Some(ranges) => {
-                for &(since, until) in ranges {
-                    history.remove_between(since, until.saturating_add(1));
+                for range in ranges {
+                    range.remove_from(history);
                 }
             }
         });
@@ -394,8 +394,8 @@ impl Tx<'_> {
                 return list.forget(engine);
             };
             let mut changed = false;
-            for (since, until) in ranges {
-                changed |= list.clear_between(engine, Some(since), until);
+            for range in ranges {
+                changed |= list.clear_range(engine, range.since, range.until, range.url.as_deref());
             }
             changed
         });

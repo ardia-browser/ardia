@@ -6387,7 +6387,9 @@ test("history changes coalesce before publication and queries decode on workers"
   assert.match(watcher, /pending_rows_ \+ count > kBatchMax/);
   assert.match(watcher, /batch\.size\(\) < kBatchMax/);
   const deletions = block(watcher, /void OnHistoryDeletions\([^{]+\{([\s\S]*?)\n  \}/, "history deletion scope");
-  assert.match(deletions, /info\.restrict_urls\(\)[\s\S]*AddRows\(info\.deleted_rows\(\),/);
+  assert.match(deletions, /if \(!range\.IsValid\(\)\) \{\s*AddRows\(info\.deleted_rows\(\),/);
+  assert.match(deletions, /info\.restrict_urls\(\)[\s\S]*Set\("url", url\.spec\(\)\)[\s\S]*return;[\s\S]*info\.IsAllHistory\(\)/);
+  assert.match(changes, /get\("url"\)/);
   assert.match(deletions, /if \(info\.IsAllHistory\(\)\) \{\s*Add\([^;]+Set\("all", true\)/);
   for (const bound of ["since", "before"]) {
     assert.ok(deletions.includes(`Set("${bound}",`), bound);

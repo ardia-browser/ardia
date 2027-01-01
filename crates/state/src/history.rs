@@ -178,6 +178,41 @@ impl HistoryEntry {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HistoryRange {
+    pub since: Millis,
+    pub until: Millis,
+    pub url: Option<String>,
+}
+
+impl From<(Millis, Millis)> for HistoryRange {
+    fn from((since, until): (Millis, Millis)) -> Self {
+        Self {
+            since,
+            until,
+            url: None,
+        }
+    }
+}
+
+impl HistoryRange {
+    pub fn remove_from(&self, history: &mut History) {
+        let gone = self.since..self.until.saturating_add(1);
+        let Some(url) = &self.url else {
+            history.remove_between(gone.start, gone.end);
+            return;
+        };
+        let Some(entry) = history.get(url).filter(|entry| entry.visited_in(&gone)) else {
+            return;
+        };
+        if let Some(left) = entry.without_visits(&gone) {
+            history.entries.insert(left);
+        } else {
+            history.remove(url);
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct History {
     entries: Rows,
@@ -639,6 +674,18 @@ mod tests {
                     assert_eq!(history.get(&other.url), Some(&other), "{case}");
                     let expected = (gone == 0).then(|| page(&before.url, left, unlisted));
                     assert_eq!(history.get(&before.url), expected.as_ref(), "{case}");
+                    let peer = page(&other.url, times.clone(), unlisted);
+                    let scoped = HistoryRange {
+                        since: from,
+                        until: to - 1,
+                        url: Some(before.url.clone()),
+                    };
+                    let mut copy = History::from_entries([before, peer.clone()]);
+                    for _ in 0..2 {
+                        scoped.remove_from(&mut copy);
+                        assert_eq!(copy.get(&peer.url), Some(&peer), "{case}");
+                        assert_eq!(copy.get("https://a.example/"), expected.as_ref(), "{case}");
+                    }
                 }
             }
         }

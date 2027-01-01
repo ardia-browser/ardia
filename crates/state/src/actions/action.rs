@@ -610,7 +610,7 @@ pub enum Action {
     },
     DropHistoryRanges {
         profile: ProfileId,
-        ranges: Option<Vec<(Millis, Millis)>>,
+        ranges: Option<Vec<crate::history::HistoryRange>>,
         wipe_cache: bool,
     },
     ClearHistory {

@@ -14,7 +14,7 @@ use crate::acted_full_screen::{self, SpaceBehavior};
 use crate::counted::main_queue::later_on_main;
 use crate::counted::token;
 use crate::little_space::{
-    SPACE_SWITCH_RETRY_MS, SPACE_SWITCH_TIMEOUT_MS, SpaceSwitchMachine, SwitchOutcome,
+    SPACE_SWITCH_RETRY_MS, SPACE_SWITCH_TIMEOUT_MS, SpaceSwitchMachine, SwitchEvent, SwitchOutcome,
 };
 use crate::main_thread::mac::{app, app_active, on_main_thread};
 use crate::note_center::{self, Center, Queue};
@@ -49,9 +49,7 @@ fn clear_observers(observers: Vec<(Center, Retained<AnyObject>)>) {
 
 fn take_observers_and_prune() -> Vec<(Center, Retained<AnyObject>)> {
     with(|host| {
-        if host.machine.active().is_none() {
-            host.windows.clear();
-        }
+        host.windows.clear();
         std::mem::take(&mut host.observers)
     })
     .unwrap_or_default()
@@ -120,59 +118,48 @@ fn focus_little(little: &AnyObject) {
     engine::macos::platform::show_in_front_with_keyboard(handle);
 }
 
-fn order_deferred(winner: &AnyObject, deferred: &[Retained<AnyObject>]) {
-    let winner_number: isize = unsafe { msg_send![winner, windowNumber] };
-    if winner_number <= 0 {
+fn order_survivors(winner: Option<&AnyObject>, survivors: &[Retained<AnyObject>]) {
+    let winner_number = winner.map(|window| unsafe { msg_send![window, windowNumber] });
+    if winner_number.is_some_and(|number: isize| number <= 0) {
         return;
     }
-    for other in deferred {
-        if Retained::as_ptr(other) == std::ptr::from_ref(winner) {
+    for window in survivors {
+        let object = &**window;
+        let visible: bool = unsafe { msg_send![object, isVisible] };
+        if visible || winner.is_some_and(|winner| std::ptr::eq(winner, object)) {
             continue;
         }
-        let visible: bool = unsafe { msg_send![&**other, isVisible] };
-        if visible {
-            continue;
-        }
-        let handle = NativeWindowHandle(Retained::as_ptr(other).cast_mut().cast());
-        acted_full_screen::join_full_screen_spaces(handle, SpaceBehavior::AuxiliaryOnly);
+        let handle = NativeWindowHandle(std::ptr::from_ref(object).cast_mut().cast());
+        let behavior = if winner.is_some() {
+            SpaceBehavior::AuxiliaryOnly
+        } else {
+            SpaceBehavior::StayOnDesktop
+        };
+        acted_full_screen::join_full_screen_spaces(handle, behavior);
         unsafe {
-            let _: () = msg_send![&**other, orderWindow: -1isize, relativeTo: winner_number];
+            if let Some(number) = winner_number {
+                let _: () = msg_send![object, orderWindow: -1isize, relativeTo: number];
+            } else {
+                let _: () = msg_send![object, orderBack: std::ptr::null_mut::<AnyObject>()];
+            }
         }
     }
 }
 
-fn order_inactive_survivors(survivors: &[Retained<AnyObject>]) {
-    for window in survivors {
-        let visible: bool = unsafe { msg_send![&**window, isVisible] };
-        if visible {
-            continue;
-        }
-        let handle = NativeWindowHandle(Retained::as_ptr(window).cast_mut().cast());
-        acted_full_screen::join_full_screen_spaces(handle, SpaceBehavior::StayOnDesktop);
-        unsafe {
-            let _: () = msg_send![&**window, orderBack: std::ptr::null_mut::<AnyObject>()];
-        }
+fn finish_switch(winner: Option<&AnyObject>, survivors: &[Retained<AnyObject>]) {
+    clear_observers(take_observers_and_prune());
+    if let Some(winner) = winner {
+        focus_little(winner);
     }
+    order_survivors(winner, survivors);
 }
 
 fn resolve_outcome(outcome: SwitchOutcome<usize>) {
     match outcome {
         SwitchOutcome::Ignore => {}
-        SwitchOutcome::Cancel { survivors } => {
-            let survivors = load_windows(survivors);
-            clear_observers(take_observers_and_prune());
-            order_inactive_survivors(&survivors);
-        }
+        SwitchOutcome::Cancel { survivors } => finish_switch(None, &load_windows(survivors)),
         SwitchOutcome::Complete { winner, deferred } => {
-            let winner = load_window(winner);
-            let deferred = load_windows(deferred);
-            clear_observers(take_observers_and_prune());
-            if let Some(winner) = winner {
-                focus_little(&winner);
-                order_deferred(&winner, &deferred);
-            } else {
-                order_inactive_survivors(&deferred);
-            }
+            finish_switch(load_window(winner).as_deref(), &load_windows(deferred));
         }
         SwitchOutcome::Retry {
             destination,
@@ -182,14 +169,9 @@ fn resolve_outcome(outcome: SwitchOutcome<usize>) {
                 handle_window_closed(destination);
                 return;
             };
-            if start_space_switch(&dest) {
-                let on_active: bool = unsafe { msg_send![&*dest, isOnActiveSpace] };
-                if on_active {
-                    let outcome = with(|host| host.machine.on_space_changed(generation, true))
-                        .unwrap_or(SwitchOutcome::Ignore);
-                    resolve_outcome(outcome);
-                    return;
-                }
+            if start_space_switch(&dest) && unsafe { msg_send![&*dest, isOnActiveSpace] } {
+                advance_switch(generation, false);
+                return;
             }
             later_on_main(
                 token(),
@@ -213,20 +195,14 @@ fn handle_window_closed(key: usize) {
     }
 }
 
-fn handle_user_departed(generation: Option<u64>) {
-    if let Some(survivors) = with(|host| host.machine.on_user_departed(generation)).flatten() {
-        resolve_outcome(SwitchOutcome::Cancel { survivors });
+fn handle_user_departed(generation: u64) {
+    if let Some(outcome) = with(|host| host.machine.on_user_departed(generation)) {
+        resolve_outcome(outcome);
     }
 }
 
 fn advance_switch(generation: u64, timed_out: bool) {
-    let Some(key) = with(|host| {
-        host.machine
-            .active()
-            .filter(|active| active.generation == generation)
-            .map(|active| active.destination)
-    })
-    .flatten() else {
+    let Some(key) = with(|host| host.machine.destination(generation)).flatten() else {
         return;
     };
     let Some(destination) = load_window(key) else {
@@ -234,89 +210,77 @@ fn advance_switch(generation: u64, timed_out: bool) {
         return;
     };
     let on_active = unsafe { msg_send![&*destination, isOnActiveSpace] };
-    let outcome = with(|host| {
-        if timed_out {
-            host.machine.on_timeout(generation, app_active(), on_active)
-        } else {
-            host.machine.on_space_changed(generation, on_active)
+    let event = if timed_out {
+        SwitchEvent::Timeout {
+            app_active: app_active(),
         }
-    })
-    .unwrap_or(SwitchOutcome::Ignore);
-    resolve_outcome(outcome);
+    } else {
+        SwitchEvent::SpaceChanged
+    };
+    if let Some(outcome) = with(|host| host.machine.advance(generation, on_active, event)) {
+        resolve_outcome(outcome);
+    }
 }
 
 fn install_observers(generation: u64) {
     let mut tokens = Vec::new();
-    if let Some(app_center) = note_center::center(Center::App) {
-        let close_any = RcBlock::new(move |note: NonNull<AnyObject>| {
-            let object: *mut AnyObject = unsafe { msg_send![note.as_ref(), object] };
-            if !object.is_null() {
-                handle_window_closed(object as usize);
-            }
-        });
-        if let Some(tok) = note_center::observe_on(
-            &app_center,
-            "NSWindowWillCloseNotification",
-            None,
-            Queue::Posting,
-            &close_any,
-        ) {
-            tokens.push((Center::App, tok));
+    let mut observe = |which, name, object, queue, block| {
+        if let Some(center) = note_center::center(which)
+            && let Some(token) = note_center::observe_on(&center, name, object, queue, block)
+        {
+            tokens.push((which, token));
         }
-        let app_obj = unsafe { app().as_ref() };
-        let resign = RcBlock::new(move |_: NonNull<AnyObject>| {
-            handle_user_departed(Some(generation));
-        });
-        if let Some(tok) = note_center::observe_on(
-            &app_center,
-            "NSApplicationDidResignActiveNotification",
-            app_obj,
-            Queue::Posting,
-            &resign,
-        ) {
-            tokens.push((Center::App, tok));
-        }
-    }
-    if let Some(ws_center) = note_center::center(Center::Workspace) {
-        let current_app: Option<Retained<AnyObject>> =
-            unsafe { msg_send![class!(NSRunningApplication), currentApplication] };
-        let activated = RcBlock::new(move |note: NonNull<AnyObject>| {
-            let user_info: *mut AnyObject = unsafe { msg_send![note.as_ref(), userInfo] };
-            if user_info.is_null() {
-                return;
-            }
+    };
+    let close = RcBlock::new(move |note: NonNull<AnyObject>| {
+        let window: *mut AnyObject = unsafe { msg_send![note.as_ref(), object] };
+        handle_window_closed(window as usize);
+    });
+    let resign = RcBlock::new(move |_| handle_user_departed(generation));
+    let current_app: Option<Retained<AnyObject>> =
+        unsafe { msg_send![class!(NSRunningApplication), currentApplication] };
+    let activated = RcBlock::new(move |note: NonNull<AnyObject>| {
+        let user_info: *mut AnyObject = unsafe { msg_send![note.as_ref(), userInfo] };
+        if !user_info.is_null() {
             let key = NSString::from_str("NSWorkspaceApplicationKey");
             let other: *mut AnyObject = unsafe { msg_send![user_info, objectForKey: &*key] };
-            if other.is_null() {
-                return;
+            if !other.is_null()
+                && !current_app
+                    .as_ref()
+                    .is_some_and(|current| unsafe { msg_send![other, isEqual: &**current] })
+            {
+                handle_user_departed(generation);
             }
-            let same = current_app
-                .as_ref()
-                .is_some_and(|current| unsafe { msg_send![other, isEqual: &**current] });
-            if !same {
-                handle_user_departed(Some(generation));
-            }
-        });
-        if let Some(tok) = note_center::observe_on(
-            &ws_center,
-            "NSWorkspaceDidActivateApplicationNotification",
-            None,
-            Queue::Main,
-            &activated,
-        ) {
-            tokens.push((Center::Workspace, tok));
         }
-        let space = RcBlock::new(move |_: NonNull<AnyObject>| advance_switch(generation, false));
-        if let Some(tok) = note_center::observe_on(
-            &ws_center,
-            "NSWorkspaceActiveSpaceDidChangeNotification",
-            None,
-            Queue::Main,
-            &space,
-        ) {
-            tokens.push((Center::Workspace, tok));
-        }
-    }
+    });
+    let space = RcBlock::new(move |_| advance_switch(generation, false));
+    observe(
+        Center::App,
+        "NSWindowWillCloseNotification",
+        None,
+        Queue::Posting,
+        &*close,
+    );
+    observe(
+        Center::App,
+        "NSApplicationDidResignActiveNotification",
+        unsafe { app().as_ref() },
+        Queue::Posting,
+        &*resign,
+    );
+    observe(
+        Center::Workspace,
+        "NSWorkspaceDidActivateApplicationNotification",
+        None,
+        Queue::Main,
+        &*activated,
+    );
+    observe(
+        Center::Workspace,
+        "NSWorkspaceActiveSpaceDidChangeNotification",
+        None,
+        Queue::Main,
+        &*space,
+    );
     let old = with(|host| std::mem::replace(&mut host.observers, tokens)).unwrap_or_default();
     clear_observers(old);
 }
@@ -413,14 +377,12 @@ pub fn switch_to_space(
         let survivors = with(|host| host.machine.finish_without_destination(little_key))
             .map(load_windows)
             .unwrap_or_default();
-        clear_observers(take_observers_and_prune());
         if !needs_switch || app_active() {
             unhide_if_needed();
-            focus_little(&little);
-            order_deferred(&little, &survivors);
+            finish_switch(Some(&little), &survivors);
         } else {
-            order_inactive_survivors(std::slice::from_ref(&little));
-            order_inactive_survivors(&survivors);
+            finish_switch(None, std::slice::from_ref(&little));
+            order_survivors(None, &survivors);
         }
         return true;
     };
@@ -437,9 +399,7 @@ pub fn switch_to_space(
     };
     let on_active: bool = unsafe { msg_send![&*destination, isOnActiveSpace] };
     if on_active {
-        let outcome = with(|host| host.machine.on_space_changed(generation, true))
-            .unwrap_or(SwitchOutcome::Ignore);
-        resolve_outcome(outcome);
+        advance_switch(generation, false);
         return true;
     }
     install_observers(generation);

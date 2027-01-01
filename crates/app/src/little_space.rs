@@ -59,12 +59,16 @@ pub fn pick_browser_space_target<T>(
     off_space.map_or(SpaceTarget::None, SpaceTarget::SwitchTo)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ActiveSwitch<T> {
-    pub generation: u64,
-    pub little: T,
-    pub destination: T,
-    pub retried: bool,
+#[derive(Clone, Copy)]
+struct ActiveSwitch<T> {
+    destination: T,
+    retried: bool,
+}
+
+#[derive(Clone, Copy)]
+pub enum SwitchEvent {
+    SpaceChanged,
+    Timeout { app_active: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -75,207 +79,142 @@ pub enum SwitchOutcome<T> {
     Cancel { survivors: Vec<T> },
 }
 
+#[derive(Clone, Default)]
 pub struct SpaceSwitchMachine<T> {
-    next_generation: u64,
+    generation: u64,
     active: Option<ActiveSwitch<T>>,
-    deferred: Vec<T>,
-}
-
-impl<T> Default for SpaceSwitchMachine<T> {
-    fn default() -> Self {
-        Self {
-            next_generation: 0,
-            active: None,
-            deferred: Vec::new(),
-        }
-    }
+    windows: Vec<T>,
 }
 
 impl<T: Copy + Eq> SpaceSwitchMachine<T> {
-    fn drain_survivors(&mut self) -> Vec<T> {
-        let mut survivors = std::mem::take(&mut self.deferred);
-        if let Some(active) = self.active.take()
-            && !survivors.contains(&active.little)
-        {
-            survivors.push(active.little);
-        }
-        survivors
-    }
-
     pub fn begin(&mut self, little: T, destination: T) -> u64 {
-        self.next_generation += 1;
-        let generation = self.next_generation;
-        if let Some(previous) = self.active.take()
-            && previous.little != little
-            && !self.deferred.contains(&previous.little)
-        {
-            self.deferred.push(previous.little);
-        }
-        self.deferred.retain(|other| *other != little);
+        self.generation += 1;
         self.active = Some(ActiveSwitch {
-            generation,
-            little,
             destination,
             retried: false,
         });
-        generation
-    }
-
-    pub fn pending_for(&self, little: T) -> bool {
-        self.active.is_some_and(|active| active.little == little) || self.deferred.contains(&little)
+        self.windows.retain(|window| *window != little);
+        self.windows.push(little);
+        self.generation
     }
 
     pub fn defer_into_active(&mut self, little: T) -> bool {
-        let Some(active) = self.active else {
+        if self.active.is_none() {
             return false;
-        };
-        if active.little != little && !self.deferred.contains(&little) {
-            self.deferred.push(little);
+        }
+        if !self.windows.contains(&little) {
+            self.windows.insert(self.windows.len() - 1, little);
         }
         true
     }
 
     pub fn retarget_focus(&mut self, window: Option<T>) -> Result<(), Vec<T>> {
-        let Some(active) = self.active.as_mut() else {
-            return Err(Vec::new());
+        let Some(pos) = self.windows.iter().position(|other| Some(*other) == window) else {
+            return Err(self.drain());
         };
-        if Some(active.little) == window {
-            return Ok(());
-        }
-        let Some(pos) = self
-            .deferred
-            .iter()
-            .position(|other| Some(*other) == window)
-        else {
-            return Err(self.on_user_departed(None).unwrap_or_default());
-        };
-        let previous = active.little;
-        active.little = self.deferred.remove(pos);
-        if !self.deferred.contains(&previous) {
-            self.deferred.push(previous);
-        }
+        let window = self.windows.remove(pos);
+        self.windows.push(window);
         Ok(())
     }
 
-    pub fn active(&self) -> Option<ActiveSwitch<T>> {
+    pub fn destination(&self, generation: u64) -> Option<T> {
         self.active
+            .filter(|_| self.generation == generation)
+            .map(|active| active.destination)
+    }
+
+    fn drain(&mut self) -> Vec<T> {
+        self.active = None;
+        std::mem::take(&mut self.windows)
     }
 
     pub fn finish_without_destination(&mut self, winner: T) -> Vec<T> {
-        self.next_generation += 1;
-        let mut survivors = self.drain_survivors();
+        let mut survivors = self.drain();
         survivors.retain(|other| *other != winner);
         survivors
     }
 
-    pub fn on_space_changed(
+    pub fn advance(
         &mut self,
         generation: u64,
-        destination_on_active_space: bool,
+        on_active_space: bool,
+        event: SwitchEvent,
     ) -> SwitchOutcome<T> {
-        let Some(active) = self.active else {
+        let Some(active) = self
+            .active
+            .as_mut()
+            .filter(|_| self.generation == generation)
+        else {
             return SwitchOutcome::Ignore;
         };
-        if active.generation != generation || !destination_on_active_space {
-            return SwitchOutcome::Ignore;
-        }
-        self.active = None;
-        let deferred = std::mem::take(&mut self.deferred);
-        SwitchOutcome::Complete {
-            winner: active.little,
-            deferred,
-        }
-    }
-
-    pub fn on_timeout(
-        &mut self,
-        generation: u64,
-        app_active: bool,
-        destination_on_active_space: bool,
-    ) -> SwitchOutcome<T> {
-        let Some(active) = self.active else {
-            return SwitchOutcome::Ignore;
-        };
-        if active.generation != generation {
-            return SwitchOutcome::Ignore;
-        }
-        if !app_active {
-            self.next_generation += 1;
-            return SwitchOutcome::Cancel {
-                survivors: self.drain_survivors(),
-            };
-        }
-        if destination_on_active_space {
-            self.active = None;
-            let deferred = std::mem::take(&mut self.deferred);
-            return SwitchOutcome::Complete {
-                winner: active.little,
-                deferred,
-            };
-        }
-        if !active.retried {
-            if let Some(current) = self.active.as_mut() {
-                current.retried = true;
+        match event {
+            SwitchEvent::Timeout { app_active: false } => return self.cancel(),
+            SwitchEvent::SpaceChanged if !on_active_space => return SwitchOutcome::Ignore,
+            SwitchEvent::Timeout { app_active: true } if !on_active_space && !active.retried => {
+                active.retried = true;
+                return SwitchOutcome::Retry {
+                    destination: active.destination,
+                    generation,
+                };
             }
-            return SwitchOutcome::Retry {
-                destination: active.destination,
-                generation,
-            };
+            _ => {}
         }
-        self.active = None;
-        let deferred = std::mem::take(&mut self.deferred);
-        SwitchOutcome::Complete {
-            winner: active.little,
-            deferred,
-        }
+        let mut deferred = self.drain();
+        deferred
+            .pop()
+            .map_or(SwitchOutcome::Ignore, |winner| SwitchOutcome::Complete {
+                winner,
+                deferred,
+            })
     }
 
     pub fn on_window_closed(&mut self, closed: T) -> SwitchOutcome<T> {
-        self.deferred.retain(|other| *other != closed);
-        let Some(active) = self.active else {
-            return SwitchOutcome::Ignore;
-        };
-        if active.little == closed {
-            if let Some(next) = self.deferred.pop() {
-                if let Some(current) = self.active.as_mut() {
-                    current.little = next;
-                }
-                return SwitchOutcome::Ignore;
+        self.windows.retain(|window| *window != closed);
+        match self.active {
+            Some(active) if active.destination == closed || self.windows.is_empty() => {
+                self.cancel()
             }
-            self.active = None;
-            self.next_generation += 1;
-            return SwitchOutcome::Cancel {
-                survivors: Vec::new(),
-            };
+            _ => SwitchOutcome::Ignore,
         }
-        if active.destination == closed {
-            self.next_generation += 1;
-            return SwitchOutcome::Cancel {
-                survivors: self.drain_survivors(),
-            };
-        }
-        SwitchOutcome::Ignore
     }
 
-    pub fn on_user_departed(&mut self, generation: Option<u64>) -> Option<Vec<T>> {
-        if let Some(expected) = generation
-            && self
-                .active
-                .is_none_or(|active| active.generation != expected)
-        {
-            return None;
+    pub fn on_user_departed(&mut self, generation: u64) -> SwitchOutcome<T> {
+        if self.destination(generation).is_some() {
+            self.cancel()
+        } else {
+            SwitchOutcome::Ignore
         }
-        if self.active.is_none() && self.deferred.is_empty() {
-            return None;
+    }
+
+    fn cancel(&mut self) -> SwitchOutcome<T> {
+        SwitchOutcome::Cancel {
+            survivors: self.drain(),
         }
-        self.next_generation += 1;
-        Some(self.drain_survivors())
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl<T: Copy + Eq> SpaceSwitchMachine<T> {
+        fn pending_for(&self, window: T) -> bool {
+            self.windows.contains(&window)
+        }
+
+        fn on_space_changed(&mut self, generation: u64, on_active: bool) -> SwitchOutcome<T> {
+            self.advance(generation, on_active, SwitchEvent::SpaceChanged)
+        }
+
+        fn on_timeout(
+            &mut self,
+            generation: u64,
+            app_active: bool,
+            on_active: bool,
+        ) -> SwitchOutcome<T> {
+            self.advance(generation, on_active, SwitchEvent::Timeout { app_active })
+        }
+    }
 
     fn cand(
         handle: usize,
@@ -469,8 +408,13 @@ mod tests {
 
         let g3 = machine.begin(30, 100);
         let g4 = machine.begin(40, 100);
-        assert_eq!(machine.on_user_departed(Some(g3)), None);
-        assert_eq!(machine.on_user_departed(Some(g4)), Some(vec![30, 40]));
+        assert_eq!(machine.on_user_departed(g3), SwitchOutcome::Ignore);
+        assert_eq!(
+            machine.on_user_departed(g4),
+            SwitchOutcome::Cancel {
+                survivors: vec![30, 40]
+            }
+        );
         assert_eq!(machine.on_timeout(g4, true, true), SwitchOutcome::Ignore);
 
         let _g5 = machine.begin(50, 100);
@@ -533,6 +477,8 @@ mod tests {
             SpaceChanged(bool),
             Close(usize),
             Depart,
+            Defer(usize),
+            Focus(usize),
             Timeout(bool, bool),
         }
 
@@ -546,6 +492,9 @@ mod tests {
             Step::Close(2),
             Step::Close(99),
             Step::Depart,
+            Step::Defer(2),
+            Step::Focus(1),
+            Step::Focus(99),
             Step::Timeout(false, false),
             Step::Timeout(true, false),
             Step::Timeout(true, true),
@@ -562,14 +511,10 @@ mod tests {
                 return;
             }
             for &step in steps {
-                let mut next = SpaceSwitchMachine {
-                    next_generation: machine.next_generation,
-                    active: machine.active,
-                    deferred: machine.deferred.clone(),
-                };
+                let mut next = machine.clone();
                 let mut next_closed = closed;
                 let mut next_departed = departed_since_begin;
-                let current_gen = next.active.map_or(0, |a| a.generation);
+                let current_gen = next.generation;
                 match step {
                     Step::Begin(w) => {
                         if !next_closed[w] {
@@ -608,12 +553,28 @@ mod tests {
                         }
                     }
                     Step::Depart => {
-                        if let Some(survivors) = next.on_user_departed(Some(current_gen)) {
+                        if let SwitchOutcome::Cancel { survivors } =
+                            next.on_user_departed(current_gen)
+                        {
                             for other in survivors {
                                 assert!(!next_closed[other], "departed with closed survivor");
                             }
                         }
                         next_departed = true;
+                    }
+                    Step::Defer(w) => {
+                        if !next_closed[w] {
+                            next.defer_into_active(w);
+                        }
+                    }
+                    Step::Focus(w) => {
+                        if let Err(survivors) = next.retarget_focus(Some(w)) {
+                            for other in survivors {
+                                assert!(!next_closed[other], "drained closed survivor on focus");
+                            }
+                        } else {
+                            assert_eq!(next.windows.last(), Some(&w));
+                        }
                     }
                     Step::Timeout(active, on_active) => {
                         let out = next.on_timeout(current_gen, active, on_active);
@@ -635,6 +596,8 @@ mod tests {
                         }
                     }
                 }
+                assert_eq!(next.active.is_none(), next.windows.is_empty());
+                assert!(next.windows.iter().all(|&w| !next_closed[w]));
                 explore(depth - 1, &next, next_closed, next_departed, steps);
             }
         }

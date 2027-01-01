@@ -50,18 +50,40 @@ function stringText(node) {
 
 function propertyNameText(name) {
   if (!name) return null;
-  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name)) return name.text;
+  if (ts.isIdentifier(name) || ts.isStringLiteral(name) || ts.isNoSubstitutionTemplateLiteral(name) || ts.isNumericLiteral(name)) return name.text;
   if (ts.isComputedPropertyName(name)) return stringText(name.expression);
   return null;
+}
+
+function memberAccess(node) {
+  const expr = unwrap(node);
+  if (!expr) return null;
+  if (ts.isPropertyAccessExpression(expr)) return { object: expr.expression, name: expr.name.text };
+  if (ts.isElementAccessExpression(expr)) {
+    const name = stringText(expr.argumentExpression);
+    return name === null ? null : { object: expr.expression, name };
+  }
+  return null;
+}
+
+function isGlobalThis(node) {
+  const expr = unwrap(node);
+  return Boolean(expr && ts.isIdentifier(expr) && expr.text === "globalThis");
+}
+
+function isNumberRef(node) {
+  const expr = unwrap(node);
+  if (!expr) return false;
+  if (ts.isIdentifier(expr)) return expr.text === "Number";
+  const member = memberAccess(expr);
+  return Boolean(member && member.name === "Number" && isGlobalThis(member.object));
 }
 
 function isGunzipSyncCallee(expression) {
   const callee = unwrap(expression);
   if (!callee) return false;
   if (ts.isIdentifier(callee)) return callee.text === "gunzipSync";
-  if (ts.isPropertyAccessExpression(callee)) return callee.name.text === "gunzipSync";
-  if (ts.isElementAccessExpression(callee)) return stringText(callee.argumentExpression) === "gunzipSync";
-  return false;
+  return memberAccess(callee)?.name === "gunzipSync";
 }
 
 function isUnboundedExpr(node) {
@@ -70,26 +92,12 @@ function isUnboundedExpr(node) {
   if (expr.kind === ts.SyntaxKind.NullKeyword || ts.isVoidExpression(expr)) return true;
   if (ts.isIdentifier(expr)) return UNBOUNDED_IDS.has(expr.text);
   if (ts.isPrefixUnaryExpression(expr) && (expr.operator === ts.SyntaxKind.PlusToken || expr.operator === ts.SyntaxKind.MinusToken)) {
-    const operand = unwrap(expr.operand);
-    if (operand && ts.isIdentifier(operand) && (operand.text === "Infinity" || operand.text === "NaN")) return true;
-    if (
-      operand &&
-      ts.isPropertyAccessExpression(operand) &&
-      ts.isIdentifier(unwrap(operand.expression)) &&
-      unwrap(operand.expression).text === "Number" &&
-      NUMBER_UNBOUNDED.has(operand.name.text)
-    ) {
-      return true;
-    }
-    return false;
+    return isUnboundedExpr(expr.operand);
   }
-  if (ts.isPropertyAccessExpression(expr)) {
-    const target = unwrap(expr.expression);
-    if (target && ts.isIdentifier(target)) {
-      if (target.text === "Number" && NUMBER_UNBOUNDED.has(expr.name.text)) return true;
-      if (target.text === "globalThis" && UNBOUNDED_IDS.has(expr.name.text)) return true;
-    }
-  }
+  const member = memberAccess(expr);
+  if (!member) return false;
+  if (isNumberRef(member.object) && NUMBER_UNBOUNDED.has(member.name)) return true;
+  if (isGlobalThis(member.object) && UNBOUNDED_IDS.has(member.name)) return true;
   return false;
 }
 
@@ -108,14 +116,14 @@ function hasBoundedMaxOutputLength(args) {
       continue;
     }
     if (ts.isPropertyAssignment(prop)) {
-      if (propertyNameText(prop.name) === "maxOutputLength") bounded = !isUnboundedExpr(prop.initializer);
+      const name = propertyNameText(prop.name);
+      if (name === null) bounded = false;
+      else if (name === "maxOutputLength") bounded = !isUnboundedExpr(prop.initializer);
       continue;
     }
-    if (
-      (ts.isGetAccessorDeclaration(prop) || ts.isSetAccessorDeclaration(prop) || ts.isMethodDeclaration(prop)) &&
-      propertyNameText(prop.name) === "maxOutputLength"
-    ) {
-      bounded = false;
+    if (ts.isGetAccessorDeclaration(prop) || ts.isSetAccessorDeclaration(prop) || ts.isMethodDeclaration(prop)) {
+      const name = propertyNameText(prop.name);
+      if (name === null || name === "maxOutputLength") bounded = false;
     }
   }
   return bounded;
@@ -151,8 +159,14 @@ test("every non-test gunzipSync call under apps, plugins and infra bounds maxOut
     "gunzipSync(buf, { maxOutputLength: NaN })",
     "gunzipSync(buf, { maxOutputLength: void 0 })",
     "gunzipSync(buf, { maxOutputLength: Number.POSITIVE_INFINITY })",
+    'gunzipSync(buf, { maxOutputLength: Number["NaN"] })',
+    'gunzipSync(buf, { maxOutputLength: +Number["POSITIVE_INFINITY"] })',
+    'gunzipSync(buf, { maxOutputLength: globalThis["undefined"] })',
+    'gunzipSync(buf, { maxOutputLength: globalThis["Number"]["NaN"] })',
     "gunzipSync(buf, { maxOutputLength: 64, ...{ maxOutputLength: undefined } })",
     "gunzipSync(buf, { maxOutputLength: 64, ...extra })",
+    "gunzipSync(buf, { maxOutputLength: 64, [key]: undefined })",
+    "gunzipSync(buf, { maxOutputLength: 64, get [key]() { return undefined; } })",
     "`x ${gunzipSync(buf)}`",
     "const quote = /'/; gunzipSync(buf);",
     'const quote = /"/; gunzipSync(buf);',
@@ -171,6 +185,7 @@ test("every non-test gunzipSync call under apps, plugins and infra bounds maxOut
     "gunzipSync(buf, { finishFlush: 0, maxOutputLength: 64 * 1024 })",
     "gunzipSync(buf, ({ maxOutputLength: 64 }))",
     "gunzipSync(buf, { ...extra, maxOutputLength: 64 })",
+    "gunzipSync(buf, { [key]: undefined, maxOutputLength: 64 })",
     'const s = "gunzipSync(gz)";',
     "const re = /gunzipSync(buf)/;",
     'import { gunzipSync } from "node:zlib";',

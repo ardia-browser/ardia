@@ -254,6 +254,10 @@ UI
   its data arrived and it isn't shown a second later. A step within the page never starts either: its new address ends
   the watch. A swipe or the page's own Back doesn't name its entry, so a second try needs an address that is in the
   history once. A lost page always has `isLoading` true.
+- `FullPageScreenshots` answers the system screenshot with the front page as a PDF and the part on screen, so the
+  editor offers Full Page. It answers nothing for an Incognito tab, or when the page is covered, scaled, or changed while
+  WebKit drew the PDF. A new layer over the page must make `frontPage` refuse. The editor itself opens only on a real
+  iPhone.
 - After a Stop during a redirect to another site, WebKit can drop the load without a callback and keep `isLoading` and
   `url` on it. `StoppedLoad` ends it on our side; read `WebTab.pageURL`, not `webView.url`, for the page on screen. The
   dropped load is also in WebKit's saved state, so the tab keeps its last save while that still holds the page on screen.

@@ -1,12 +1,13 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Cancelled, withSignal } from "../src/browse/cdp/cancel.ts";
 import { NetworkWatch } from "../src/browse/changes/observe.ts";
 import { cmdReload } from "../src/browse/commands/nav.ts";
+import { cmdWait } from "../src/browse/commands/wait.ts";
 import type { Ctx } from "../src/browse/commands/ctx.ts";
 import { settle, SETTLE_MIN_PROBE_GAP, SETTLE_QUIET } from "../src/browse/read/settle.ts";
 import type { Page } from "../src/browse/state/page.ts";
 import { State } from "../src/browse/state/state.ts";
-import { monotonic, waitPageEvents, waitWake } from "../src/browse/state/wait.ts";
+import { monotonic, waitPageEvents, waitUntil, waitWake } from "../src/browse/state/wait.ts";
 
 function makeState(session: string): State {
   return new State({ session, key: session, browseFd: null, noAutoDialog: false, pinTab: false }, async () => {
@@ -15,6 +16,26 @@ function makeState(session: string): State {
 }
 
 describe("Wave 13: shared waitWake and waitPageEvents", () => {
+  test("a timeout of a thousand seconds or more is shown in plain milliseconds", async () => {
+    const state = makeState("long-timeout");
+    let now = 0;
+    const clock = spyOn(performance, "now").mockImplementation(() => now);
+    const never = async () => {
+      now += 1_200_000;
+      return false;
+    };
+    const page = { state, targetId: "t1", call: never } as unknown as Page;
+    state.page = async () => page;
+    try {
+      await expect(waitUntil(never, 1200, 0.1, "it")).rejects.toThrow("Timed out after 1200000ms waiting for it");
+      await expect(waitPageEvents(page, new Set(), never, 1200, 0.05, "it")).rejects.toThrow("Timed out after 1200000ms waiting for it");
+      await expect(cmdWait({ state, timeout: 30 } as never, ["#done", "--timeout", "20m"])).rejects.toThrow("Timed out after 1200000ms waiting for #done");
+      await expect(waitUntil(never, 1.1, 0.1, "it")).rejects.toThrow("Timed out after 1100ms waiting for it");
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   test("waitWake rejects with Cancelled when a bare AbortController aborts", async () => {
     const controller = new AbortController();
     setTimeout(() => controller.abort(), 10);

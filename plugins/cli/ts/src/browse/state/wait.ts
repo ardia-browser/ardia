@@ -8,12 +8,16 @@ export function monotonic(): number {
   return performance.now() / 1000;
 }
 
+export function timedOut(timeout: number, what: string): BrowseError {
+  return new BrowseError(`Timed out after ${formatG(timeout * 1000, 12)}ms waiting for ${what}`, null, "timeout");
+}
+
 export async function waitUntil<T>(check: () => Promise<T>, timeout: number, interval = 0.1, what = "condition"): Promise<T> {
   const deadline = monotonic() + timeout;
   for (;;) {
     const value = await check();
     if (value) return value;
-    if (monotonic() >= deadline) throw new BrowseError(`Timed out after ${formatG(timeout * 1000)}ms waiting for ${what}`, null, "timeout");
+    if (monotonic() >= deadline) throw timedOut(timeout, what);
     await sleep(interval);
   }
 }
@@ -82,7 +86,7 @@ export async function waitPageEvents(
       checkCancelled(currentSignal());
       if (ready) return;
       const left = deadline - monotonic();
-      if (left <= 0) throw new BrowseError(`Timed out after ${formatG(timeout * 1000)}ms waiting for ${what}`, null, "timeout");
+      if (left <= 0) throw timedOut(timeout, what);
       if (woken) continue;
       await waitWake(Math.min(interval, left), (notify) => {
         wake = notify;

@@ -4,876 +4,298 @@ import { read } from "../../../scripts/lib/gpui-source.mjs";
 import { requirePackage } from "../../../scripts/lib/packages.cjs";
 
 const ts = requirePackage("typescript");
-
 const THEME_CLI = "plugins/cli/ts/src/theme-cli.ts";
 const WRITE_SINKS = new Set(["mkdirs", "mkdirSync", "mkdir", "writeJson", "writeText", "writeFileSync", "writeFile", "openSync", "linkSync", "renameSync"]);
-const EMIT_SINKS = new Set(["complain", "say", "error"]);
-const NEW_THEME_HINT = /\bardia\s+theme\s+new\b/i;
+const NEW_HINT = /\bardia\s+theme\s+new\b/i;
 
-function parseSource(path, source) {
-  return ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
-}
+const parseSource = (src) => ts.createSourceFile(THEME_CLI, src, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 
-function unwrap(node) {
-  let current = node;
-  while (
-    current &&
-    (ts.isParenthesizedExpression(current) ||
-      ts.isNonNullExpression(current) ||
-      ts.isAsExpression(current) ||
-      ts.isSatisfiesExpression?.(current) ||
-      ts.isTypeAssertionExpression?.(current))
-  ) {
-    current = current.expression;
-  }
-  return current;
-}
+const unwrap = (node) => {
+  while (node && (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node) || ts.isAsExpression(node) || ts.isSatisfiesExpression?.(node) || ts.isTypeAssertionExpression?.(node))) node = node.expression;
+  return node;
+};
 
-function findFunctions(sourceFile) {
-  const found = new Map();
-  for (const statement of sourceFile.statements) {
-    if (ts.isFunctionDeclaration(statement) && statement.name && statement.body) {
-      found.set(statement.name.text, statement);
-    } else if (ts.isVariableStatement(statement)) {
-      for (const declaration of statement.declarationList.declarations) {
-        if (!ts.isIdentifier(declaration.name) || !declaration.initializer) continue;
-        const init = unwrap(declaration.initializer);
-        if (init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init))) {
-          found.set(declaration.name.text, init);
-        }
-      }
+function findFunctions(file) {
+  const fns = new Map();
+  for (const s of file.statements) {
+    if (ts.isFunctionDeclaration(s) && s.name && s.body) fns.set(s.name.text, s);
+    if (ts.isVariableStatement(s)) for (const d of s.declarationList.declarations) {
+      const init = d.initializer && unwrap(d.initializer);
+      if (ts.isIdentifier(d.name) && init && (ts.isArrowFunction(init) || ts.isFunctionExpression(init)) && ts.isBlock(init.body)) fns.set(d.name.text, init);
     }
   }
-  return found;
+  return fns;
 }
 
-function staticString(node, constStrings) {
-  const expr = unwrap(node);
-  if (!expr) return null;
-  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text;
-  if (ts.isIdentifier(expr) && constStrings.has(expr.text)) return constStrings.get(expr.text);
-  if (ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.PlusToken) {
-    const left = staticString(expr.left, constStrings);
-    const right = staticString(expr.right, constStrings);
-    return left !== null && right !== null ? left + right : null;
+function exprText(node, consts, cond) {
+  const e = unwrap(node);
+  if (!e) return "\0";
+  if (ts.isStringLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e)) return e.text;
+  if (ts.isIdentifier(e)) return consts.get(e.text) ?? "\0";
+  if (ts.isTemplateExpression(e)) return e.head.text + e.templateSpans.map((s) => exprText(s.expression, consts, cond) + s.literal.text).join("");
+  if (ts.isBinaryExpression(e)) {
+    const op = e.operatorToken.kind;
+    if (op === ts.SyntaxKind.PlusToken) return exprText(e.left, consts, cond) + exprText(e.right, consts, cond);
+    if (cond && op === ts.SyntaxKind.AmpersandAmpersandToken) return cond(e.left, false) ? "" : cond(e.left, true) ? exprText(e.right, consts, cond) : `${exprText(e.left, consts, cond)}\0${exprText(e.right, consts, cond)}`;
+    if (cond && op === ts.SyntaxKind.BarBarToken) return cond(e.left, true) ? exprText(e.left, consts, cond) : cond(e.left, false) ? exprText(e.right, consts, cond) : `${exprText(e.left, consts, cond)}\0${exprText(e.right, consts, cond)}`;
   }
-  if (ts.isTemplateExpression(expr)) {
-    let text = expr.head.text;
-    for (const span of expr.templateSpans) {
-      const part = staticString(span.expression, constStrings);
-      if (part === null) return null;
-      text += part + span.literal.text;
-    }
-    return text;
-  }
-  return null;
+  if (cond && ts.isConditionalExpression(e)) return cond(e.condition, true) ? exprText(e.whenTrue, consts, cond) : cond(e.condition, false) ? exprText(e.whenFalse, consts, cond) : `${exprText(e.whenTrue, consts, cond)}\0${exprText(e.whenFalse, consts, cond)}`;
+  return "\0";
 }
 
-function staticStringSet(node, constStrings, constSets) {
-  const expr = unwrap(node);
-  if (!expr) return null;
-  if (ts.isIdentifier(expr) && constSets.has(expr.text)) return constSets.get(expr.text);
-  const fromArray = (array) => {
-    const values = new Set();
-    for (const element of array.elements) {
-      const text = staticString(element, constStrings);
-      if (text === null) return null;
-      values.add(text);
-    }
-    return values;
+const staticString = (node, consts) => {
+  const t = exprText(node, consts);
+  return t.includes("\0") ? null : t;
+};
+
+function staticSet(node, consts, sets) {
+  const e = unwrap(node);
+  if (!e) return null;
+  if (ts.isIdentifier(e)) return sets.get(e.text) ?? null;
+  const arr = ts.isArrayLiteralExpression(e) ? e : ts.isNewExpression(e) && ts.isIdentifier(unwrap(e.expression)) && unwrap(e.expression).text === "Set" && e.arguments?.[0] ? unwrap(e.arguments[0]) : null;
+  if (!arr || !ts.isArrayLiteralExpression(arr)) return null;
+  const items = arr.elements.map((el) => staticString(el, consts));
+  return items.includes(null) ? null : new Set(items);
+}
+
+function recordConst(decl, consts, sets, reassigned) {
+  if (!ts.isIdentifier(decl.name) || !decl.initializer || reassigned?.has(decl.name.text)) return;
+  const text = staticString(decl.initializer, consts);
+  if (text !== null) consts.set(decl.name.text, text);
+  else {
+    const set = staticSet(decl.initializer, consts, sets);
+    if (set !== null) sets.set(decl.name.text, set);
+  }
+}
+
+function moduleConsts(file) {
+  const [consts, sets] = [new Map(), new Map()];
+  for (const s of file.statements) if (ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.Const) !== 0) for (const d of s.declarationList.declarations) recordConst(d, consts, sets);
+  return { consts, sets };
+}
+
+function collectReassigned(root) {
+  const out = new Set();
+  const mark = (node) => {
+    const t = unwrap(node);
+    if (!t) return;
+    if (ts.isIdentifier(t)) out.add(t.text);
+    else if (ts.isPropertyAccessExpression(t) || ts.isElementAccessExpression(t)) { const b = unwrap(t.expression); if (b && ts.isIdentifier(b)) out.add(b.text); }
+    else if (ts.isObjectLiteralExpression(t)) for (const p of t.properties) mark(ts.isShorthandPropertyAssignment(p) ? p.name : ts.isPropertyAssignment(p) ? p.initializer : ts.isSpreadAssignment(p) ? p.expression : null);
+    else if (ts.isArrayLiteralExpression(t)) for (const el of t.elements) mark(ts.isSpreadElement(el) ? el.expression : el);
+    else if (ts.isBinaryExpression(t) && t.operatorToken.kind === ts.SyntaxKind.EqualsToken) mark(t.left);
   };
-  if (ts.isArrayLiteralExpression(expr)) return fromArray(expr);
-  if (ts.isNewExpression(expr) && ts.isIdentifier(unwrap(expr.expression)) && unwrap(expr.expression).text === "Set") {
-    const first = expr.arguments?.[0] ? unwrap(expr.arguments[0]) : undefined;
-    if (first && ts.isArrayLiteralExpression(first)) return fromArray(first);
-  }
-  return null;
+  const visit = (n) => {
+    if (ts.isBinaryExpression(n) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) mark(n.left);
+    else if ((ts.isPrefixUnaryExpression(n) || ts.isPostfixUnaryExpression(n)) && (n.operator === ts.SyntaxKind.PlusPlusToken || n.operator === ts.SyntaxKind.MinusMinusToken)) mark(n.operand);
+    else if ((ts.isForInStatement(n) || ts.isForOfStatement(n)) && !ts.isVariableDeclarationList(n.initializer)) mark(n.initializer);
+    ts.forEachChild(n, visit);
+  };
+  visit(root);
+  return out;
 }
 
-function recordConstBinding(declaration, constStrings, constSets) {
-  if (!ts.isIdentifier(declaration.name) || !declaration.initializer) return;
-  const text = staticString(declaration.initializer, constStrings);
-  if (text !== null) {
-    constStrings.set(declaration.name.text, text);
-    return;
-  }
-  const values = staticStringSet(declaration.initializer, constStrings, constSets);
-  if (values !== null) constSets.set(declaration.name.text, values);
+function isNameRef(node, names, args, consts) {
+  const e = unwrap(node);
+  if (!e) return false;
+  if (ts.isIdentifier(e)) return names.has(e.text);
+  const obj = (ts.isPropertyAccessExpression(e) && e.name.text === "name") || (ts.isElementAccessExpression(e) && staticString(e.argumentExpression, consts) === "name") ? unwrap(e.expression) : null;
+  return Boolean(obj && ts.isIdentifier(obj) && args.has(obj.text));
 }
 
-function collectModuleConsts(sourceFile) {
-  const constStrings = new Map();
-  const constSets = new Map();
-  for (const statement of sourceFile.statements) {
-    if (!ts.isVariableStatement(statement)) continue;
-    if ((statement.declarationList.flags & ts.NodeFlags.Const) === 0) continue;
-    for (const declaration of statement.declarationList.declarations) {
-      recordConstBinding(declaration, constStrings, constSets);
+function addAliases(decl, names, args, consts, reassigned) {
+  if (ts.isIdentifier(decl.name) && decl.initializer && !reassigned.has(decl.name.text) && isNameRef(decl.initializer, names, args, consts)) names.add(decl.name.text);
+  if (!ts.isObjectBindingPattern(decl.name) || !decl.initializer) return;
+  const init = unwrap(decl.initializer);
+  if (!init || !ts.isIdentifier(init) || !args.has(init.text)) return;
+  for (const el of decl.name.elements) {
+    const key = el.propertyName ? (ts.isIdentifier(el.propertyName) ? el.propertyName.text : staticString(el.propertyName, consts)) : ts.isIdentifier(el.name) ? el.name.text : null;
+    if (key === "name" && ts.isIdentifier(el.name) && !reassigned.has(el.name.text)) names.add(el.name.text);
+  }
+}
+
+function evalNone(node, want, names, args, consts, sets) {
+  const e = unwrap(node);
+  if (!e) return false;
+  if (ts.isPrefixUnaryExpression(e) && e.operator === ts.SyntaxKind.ExclamationToken) return evalNone(e.operand, !want, names, args, consts, sets);
+  if (ts.isBinaryExpression(e)) {
+    const op = e.operatorToken.kind;
+    if (op === ts.SyntaxKind.AmpersandAmpersandToken) return want ? evalNone(e.left, true, names, args, consts, sets) && evalNone(e.right, true, names, args, consts, sets) : evalNone(e.left, false, names, args, consts, sets) || evalNone(e.right, false, names, args, consts, sets);
+    if (op === ts.SyntaxKind.BarBarToken) return want ? evalNone(e.left, true, names, args, consts, sets) || evalNone(e.right, true, names, args, consts, sets) : evalNone(e.left, false, names, args, consts, sets) && evalNone(e.right, false, names, args, consts, sets);
+    const eq = op === ts.SyntaxKind.EqualsEqualsEqualsToken || op === ts.SyntaxKind.EqualsEqualsToken;
+    const ne = op === ts.SyntaxKind.ExclamationEqualsEqualsToken || op === ts.SyntaxKind.ExclamationEqualsToken;
+    if (eq || ne) {
+      const [ln, rn] = [isNameRef(e.left, names, args, consts), isNameRef(e.right, names, args, consts)];
+      const [ls, rs] = [ln ? "none" : staticString(e.left, consts), rn ? "none" : staticString(e.right, consts)];
+      if (ln !== rn && ls !== null && rs !== null) return (eq ? ls === rs : ls !== rs) === want;
     }
   }
-  return { constStrings, constSets };
-}
-
-function isArgsNameAccess(node, argsIds, constStrings) {
-  const expr = unwrap(node);
-  if (!expr) return false;
-  if (ts.isPropertyAccessExpression(expr)) {
-    const object = unwrap(expr.expression);
-    return ts.isIdentifier(object) && argsIds.has(object.text) && expr.name.text === "name";
-  }
-  if (ts.isElementAccessExpression(expr)) {
-    const object = unwrap(expr.expression);
-    return ts.isIdentifier(object) && argsIds.has(object.text) && staticString(expr.argumentExpression, constStrings) === "name";
+  if (ts.isCallExpression(e) && e.arguments.length === 1) {
+    const c = unwrap(e.expression);
+    const set = ts.isPropertyAccessExpression(c) && (c.name.text === "has" || c.name.text === "includes") && isNameRef(e.arguments[0], names, args, consts) ? staticSet(c.expression, consts, sets) : null;
+    if (set !== null) return set.has("none") === want;
   }
   return false;
 }
 
-function isNameExpr(node, nameIds, argsIds, constStrings) {
-  const expr = unwrap(node);
-  if (!expr) return false;
-  if (ts.isIdentifier(expr) && nameIds.has(expr.text)) return true;
-  return isArgsNameAccess(expr, argsIds, constStrings);
-}
-
-function evalNoneCondition(node, nameIds, argsIds, constStrings, constSets) {
-  const expr = unwrap(node);
-  if (!expr) return null;
-  if (ts.isPrefixUnaryExpression(expr) && expr.operator === ts.SyntaxKind.ExclamationToken) {
-    const inner = evalNoneCondition(expr.operand, nameIds, argsIds, constStrings, constSets);
-    return inner === null ? null : !inner;
-  }
-  if (ts.isBinaryExpression(expr)) {
-    const kind = expr.operatorToken.kind;
-    if (kind === ts.SyntaxKind.AmpersandAmpersandToken) {
-      const left = evalNoneCondition(expr.left, nameIds, argsIds, constStrings, constSets);
-      if (left === false) return false;
-      const right = evalNoneCondition(expr.right, nameIds, argsIds, constStrings, constSets);
-      if (left === true) return right;
-      return right === false ? false : null;
-    }
-    if (kind === ts.SyntaxKind.BarBarToken) {
-      const left = evalNoneCondition(expr.left, nameIds, argsIds, constStrings, constSets);
-      if (left === true) return true;
-      const right = evalNoneCondition(expr.right, nameIds, argsIds, constStrings, constSets);
-      if (left === false) return right;
-      return right === true ? true : null;
-    }
-    const equal = kind === ts.SyntaxKind.EqualsEqualsEqualsToken || kind === ts.SyntaxKind.EqualsEqualsToken;
-    const notEqual = kind === ts.SyntaxKind.ExclamationEqualsEqualsToken || kind === ts.SyntaxKind.ExclamationEqualsToken;
-    if (equal || notEqual) {
-      const leftIsName = isNameExpr(expr.left, nameIds, argsIds, constStrings);
-      const rightIsName = isNameExpr(expr.right, nameIds, argsIds, constStrings);
-      const leftStr = leftIsName ? "none" : staticString(expr.left, constStrings);
-      const rightStr = rightIsName ? "none" : staticString(expr.right, constStrings);
-      if (leftIsName !== rightIsName && leftStr !== null && rightStr !== null) {
-        return equal ? leftStr === rightStr : leftStr !== rightStr;
-      }
-    }
-  }
-  if (ts.isCallExpression(expr) && expr.arguments.length === 1) {
-    const callee = unwrap(expr.expression);
-    if (ts.isPropertyAccessExpression(callee) && (callee.name.text === "has" || callee.name.text === "includes")) {
-      if (isNameExpr(expr.arguments[0], nameIds, argsIds, constStrings)) {
-        const values = staticStringSet(callee.expression, constStrings, constSets);
-        if (values !== null) return values.has("none");
-      }
-    }
-  }
-  return null;
-}
-
-function numericLiteralValue(node) {
-  const expr = unwrap(node);
-  if (!expr) return null;
-  if (ts.isNumericLiteral(expr)) return Number(expr.text);
-  if (ts.isPrefixUnaryExpression(expr) && (expr.operator === ts.SyntaxKind.MinusToken || expr.operator === ts.SyntaxKind.PlusToken)) {
-    const inner = unwrap(expr.operand);
-    if (inner && ts.isNumericLiteral(inner)) return expr.operator === ts.SyntaxKind.MinusToken ? -Number(inner.text) : Number(inner.text);
-  }
-  return null;
-}
-
-function calleeName(node) {
-  const expr = unwrap(node);
-  if (!expr) return null;
-  if (ts.isIdentifier(expr)) return expr.text;
-  if (ts.isPropertyAccessExpression(expr)) return expr.name.text;
-  return null;
-}
-
-function visitShallow(node, fn) {
-  if (!node) return;
-  fn(node);
-  ts.forEachChild(node, (child) => {
-    if (ts.isFunctionLike(child) || ts.isClassLike(child)) return;
-    visitShallow(child, fn);
-  });
-}
-
-function hasWriteInNode(node, constStrings) {
+function hasWrite(node, consts) {
   let found = false;
-  visitShallow(node, (child) => {
-    if (found || !ts.isCallExpression(child)) return;
-    const callee = unwrap(child.expression);
-    if (!callee) return;
-    if (ts.isIdentifier(callee) && WRITE_SINKS.has(callee.text)) found = true;
-    else if (ts.isPropertyAccessExpression(callee) && WRITE_SINKS.has(callee.name.text)) found = true;
-    else if (ts.isElementAccessExpression(callee)) {
-      const key = staticString(callee.argumentExpression, constStrings);
-      if (key !== null && WRITE_SINKS.has(key)) found = true;
+  const visit = (c) => {
+    if (!c || found || ts.isFunctionLike(c) || ts.isClassLike(c)) return;
+    if (ts.isCallExpression(c)) {
+      const cal = unwrap(c.expression);
+      const key = cal && (ts.isIdentifier(cal) ? cal.text : ts.isPropertyAccessExpression(cal) ? cal.name.text : ts.isElementAccessExpression(cal) ? staticString(cal.argumentExpression, consts) : null);
+      if (key !== null && WRITE_SINKS.has(key)) return void (found = true);
     }
-  });
+    ts.forEachChild(c, visit);
+  };
+  visit(node);
   return found;
 }
 
-function bindNameAliases(declaration, nameIds, argsIds, constStrings) {
-  if (ts.isIdentifier(declaration.name)) {
-    if (declaration.initializer && isNameExpr(declaration.initializer, nameIds, argsIds, constStrings)) {
-      nameIds.add(declaration.name.text);
-    } else if (declaration.initializer) {
-      nameIds.delete(declaration.name.text);
+const isNonZeroNum = (node) => {
+  const e = unwrap(node);
+  if (e && ts.isNumericLiteral(e)) return Number(e.text) !== 0;
+  return Boolean(e && ts.isPrefixUnaryExpression(e) && (e.operator === ts.SyntaxKind.MinusToken || e.operator === ts.SyntaxKind.PlusToken) && ts.isNumericLiteral(unwrap(e.operand)) && Number(unwrap(e.operand).text) !== 0);
+};
+
+function alwaysRefuses(stmt, consts, allowReturn) {
+  if (ts.isThrowStatement(stmt)) return !hasWrite(stmt.expression, consts);
+  if (ts.isReturnStatement(stmt)) return allowReturn && Boolean(stmt.expression) && !hasWrite(stmt.expression, consts) && isNonZeroNum(stmt.expression);
+  if (ts.isBlock(stmt)) for (const s of stmt.statements) { if (alwaysRefuses(s, consts, allowReturn)) return true; if (hasWrite(s, consts)) return false; }
+  return ts.isIfStatement(stmt) && !hasWrite(stmt.expression, consts) && Boolean(stmt.elseStatement) && alwaysRefuses(stmt.thenStatement, consts, allowReturn) && alwaysRefuses(stmt.elseStatement, consts, allowReturn);
+}
+
+function guardedBeforeWrite(fn, nameIds, argsIds, modConsts, modSets, fns, visited, allowReturn) {
+  const reassigned = collectReassigned(fn.body);
+  const [args, names] = [new Set([...argsIds].filter((id) => !reassigned.has(id))), new Set([...nameIds].filter((id) => !reassigned.has(id)))];
+  const [consts, sets] = [new Map(modConsts), new Map(modSets)];
+  for (const s of fn.body.statements) {
+    if (ts.isVariableStatement(s)) {
+      for (const d of s.declarationList.declarations) {
+        if (d.initializer && hasWrite(d.initializer, consts)) return false;
+        if ((s.declarationList.flags & ts.NodeFlags.Const) !== 0) recordConst(d, consts, sets, reassigned);
+        addAliases(d, names, args, consts, reassigned);
+      }
+      continue;
     }
-  } else if (ts.isObjectBindingPattern(declaration.name) && declaration.initializer) {
-    const init = unwrap(declaration.initializer);
-    if (init && ts.isIdentifier(init) && argsIds.has(init.text)) {
-      for (const element of declaration.name.elements) {
-        const key = element.propertyName
-          ? (ts.isIdentifier(element.propertyName) ? element.propertyName.text : staticString(element.propertyName, constStrings))
-          : (ts.isIdentifier(element.name) ? element.name.text : null);
-        if (key === "name" && ts.isIdentifier(element.name)) nameIds.add(element.name.text);
+    if (ts.isIfStatement(s)) {
+      if (hasWrite(s.expression, consts)) return false;
+      if ((evalNone(s.expression, true, names, args, consts, sets) && alwaysRefuses(s.thenStatement, consts, allowReturn)) || (s.elseStatement && evalNone(s.expression, false, names, args, consts, sets) && alwaysRefuses(s.elseStatement, consts, allowReturn))) return true;
+    } else if (ts.isExpressionStatement(s)) {
+      const e = unwrap(s.expression);
+      const cal = e && ts.isCallExpression(e) && !hasWrite(e, consts) ? unwrap(e.expression) : null;
+      if (cal && ts.isIdentifier(cal) && fns.has(cal.text) && !visited.has(cal.text)) {
+        const helper = fns.get(cal.text);
+        const hNames = new Set(e.arguments.map((a, i) => (helper.parameters[i] && ts.isIdentifier(helper.parameters[i].name) && isNameRef(a, names, args, consts) ? helper.parameters[i].name.text : null)).filter(Boolean));
+        if (hNames.size > 0 && guardedBeforeWrite(helper, hNames, new Set(), modConsts, modSets, fns, new Set([...visited, cal.text]), false)) return true;
       }
     }
+    if (hasWrite(s, consts)) return false;
   }
-}
-
-function emptyOutcome() {
-  return { refused: false, wroteBeforeRefusal: false, threw: false, returnedNonZero: false, returnedZero: false, broke: false };
-}
-
-function mergeSequential(acc, next) {
-  if (next.wroteBeforeRefusal && !acc.refused) acc.wroteBeforeRefusal = true;
-  if (acc.wroteBeforeRefusal) {
-    if (next.broke) acc.broke = true;
-    return acc;
-  }
-  if (next.threw) acc.threw = true;
-  if (next.returnedNonZero) acc.returnedNonZero = true;
-  if (next.returnedZero) acc.returnedZero = true;
-  if (next.refused) acc.refused = true;
-  if (next.broke) acc.broke = true;
-  return acc;
-}
-
-function isTerminated(outcome) {
-  return outcome.refused || outcome.returnedZero || outcome.broke;
-}
-
-function analyzeThemeNewBody(body, state, functions, visited) {
-  const statements = ts.isBlock(body) ? body.statements : [body];
-  const outcome = emptyOutcome();
-
-  const walkCallExprs = (node) => {
-    const helperCalls = [];
-    visitShallow(node, (child) => {
-      if (!ts.isCallExpression(child)) return;
-      const callee = unwrap(child.expression);
-      if (!callee || !ts.isIdentifier(callee)) return;
-      if (!functions.has(callee.text) || visited.has(callee.text)) return;
-      const paramIndices = [];
-      for (let i = 0; i < child.arguments.length; i += 1) {
-        if (isNameExpr(child.arguments[i], state.nameIds, state.argsIds, state.constStrings)) {
-          paramIndices.push(i);
-        }
-      }
-      if (paramIndices.length > 0) helperCalls.push({ name: callee.text, paramIndices });
-    });
-    for (const helperCall of helperCalls) {
-      const fn = functions.get(helperCall.name);
-      if (!fn?.body) continue;
-      const helperNameIds = new Set();
-      for (const idx of helperCall.paramIndices) {
-        const param = fn.parameters[idx];
-        if (param && ts.isIdentifier(param.name)) helperNameIds.add(param.name.text);
-      }
-      if (helperNameIds.size === 0) continue;
-      const nextVisited = new Set(visited);
-      nextVisited.add(helperCall.name);
-      const helperOutcome = analyzeThemeNewBody(
-        fn.body,
-        {
-          nameIds: helperNameIds,
-          argsIds: new Set(),
-          constStrings: new Map(state.moduleStrings),
-          constSets: new Map(state.moduleSets),
-          moduleStrings: state.moduleStrings,
-          moduleSets: state.moduleSets,
-        },
-        functions,
-        nextVisited,
-      );
-      mergeSequential(outcome, helperOutcome);
-      if (isTerminated(outcome)) return;
-    }
-  };
-
-  for (const statement of statements) {
-    if (isTerminated(outcome)) break;
-
-    if (ts.isBlock(statement)) {
-      const innerState = {
-        ...state,
-        nameIds: new Set(state.nameIds),
-        constStrings: new Map(state.constStrings),
-        constSets: new Map(state.constSets),
-      };
-      mergeSequential(outcome, analyzeThemeNewBody(statement, innerState, functions, visited));
-      continue;
-    }
-
-    if (ts.isVariableStatement(statement)) {
-      const isConst = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
-      for (const declaration of statement.declarationList.declarations) {
-        if (declaration.initializer) {
-          if (hasWriteInNode(declaration.initializer, state.constStrings)) outcome.wroteBeforeRefusal = true;
-          walkCallExprs(declaration.initializer);
-          if (isTerminated(outcome)) break;
-        }
-        if (isConst) recordConstBinding(declaration, state.constStrings, state.constSets);
-        bindNameAliases(declaration, state.nameIds, state.argsIds, state.constStrings);
-      }
-      continue;
-    }
-
-    if (ts.isExpressionStatement(statement)) {
-      const expr = unwrap(statement.expression);
-      if (expr && ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(expr.left)) {
-        if (hasWriteInNode(expr.right, state.constStrings)) outcome.wroteBeforeRefusal = true;
-        walkCallExprs(expr.right);
-        if (isNameExpr(expr.right, state.nameIds, state.argsIds, state.constStrings)) state.nameIds.add(expr.left.text);
-        else state.nameIds.delete(expr.left.text);
-        continue;
-      }
-      if (hasWriteInNode(statement.expression, state.constStrings)) outcome.wroteBeforeRefusal = true;
-      walkCallExprs(statement.expression);
-      continue;
-    }
-
-    if (ts.isThrowStatement(statement)) {
-      if (hasWriteInNode(statement.expression, state.constStrings)) outcome.wroteBeforeRefusal = true;
-      else {
-        walkCallExprs(statement.expression);
-        if (!outcome.wroteBeforeRefusal) {
-          outcome.refused = true;
-          outcome.threw = true;
-        }
-      }
-      continue;
-    }
-
-    if (ts.isReturnStatement(statement)) {
-      if (statement.expression && hasWriteInNode(statement.expression, state.constStrings)) {
-        outcome.wroteBeforeRefusal = true;
-        continue;
-      }
-      if (statement.expression) {
-        walkCallExprs(statement.expression);
-        if (isTerminated(outcome)) continue;
-      }
-      const value = statement.expression ? numericLiteralValue(statement.expression) : null;
-      if (value !== null && value !== 0) {
-        if (!outcome.wroteBeforeRefusal) {
-          outcome.refused = true;
-          outcome.returnedNonZero = true;
-        }
-      } else {
-        outcome.returnedZero = true;
-      }
-      continue;
-    }
-
-    if (ts.isBreakStatement(statement)) {
-      outcome.broke = true;
-      continue;
-    }
-
-    if (ts.isIfStatement(statement)) {
-      if (hasWriteInNode(statement.expression, state.constStrings)) outcome.wroteBeforeRefusal = true;
-      walkCallExprs(statement.expression);
-      if (isTerminated(outcome)) continue;
-      const cond = evalNoneCondition(statement.expression, state.nameIds, state.argsIds, state.constStrings, state.constSets);
-      if (cond === true) {
-        const branchState = {
-          ...state,
-          nameIds: new Set(state.nameIds),
-          constStrings: new Map(state.constStrings),
-          constSets: new Map(state.constSets),
-        };
-        mergeSequential(outcome, analyzeThemeNewBody(statement.thenStatement, branchState, functions, visited));
-      } else if (cond === false) {
-        if (statement.elseStatement) {
-          const branchState = {
-            ...state,
-            nameIds: new Set(state.nameIds),
-            constStrings: new Map(state.constStrings),
-            constSets: new Map(state.constSets),
-          };
-          mergeSequential(outcome, analyzeThemeNewBody(statement.elseStatement, branchState, functions, visited));
-        }
-      } else {
-        const thenRes = analyzeThemeNewBody(
-          statement.thenStatement,
-          { ...state, nameIds: new Set(state.nameIds), constStrings: new Map(state.constStrings), constSets: new Map(state.constSets) },
-          functions,
-          visited,
-        );
-        const elseRes = statement.elseStatement
-          ? analyzeThemeNewBody(
-              statement.elseStatement,
-              { ...state, nameIds: new Set(state.nameIds), constStrings: new Map(state.constStrings), constSets: new Map(state.constSets) },
-              functions,
-              visited,
-            )
-          : emptyOutcome();
-        if (thenRes.wroteBeforeRefusal || elseRes.wroteBeforeRefusal) outcome.wroteBeforeRefusal = true;
-      }
-      continue;
-    }
-
-    if (ts.isSwitchStatement(statement)) {
-      if (hasWriteInNode(statement.expression, state.constStrings)) outcome.wroteBeforeRefusal = true;
-      const clauses = statement.caseBlock.clauses;
-      if (isNameExpr(statement.expression, state.nameIds, state.argsIds, state.constStrings)) {
-        let start = clauses.findIndex((clause) => ts.isCaseClause(clause) && staticString(clause.expression, state.constStrings) === "none");
-        if (start < 0) start = clauses.findIndex((clause) => ts.isDefaultClause(clause));
-        if (start >= 0) {
-          const switchState = {
-            ...state,
-            nameIds: new Set(state.nameIds),
-            constStrings: new Map(state.constStrings),
-            constSets: new Map(state.constSets),
-          };
-          let switchOutcome = emptyOutcome();
-          for (let i = start; i < clauses.length; i += 1) {
-            const clauseOutcome = analyzeThemeNewBody(ts.factory.createBlock(clauses[i].statements), switchState, functions, visited);
-            mergeSequential(switchOutcome, clauseOutcome);
-            if (isTerminated(switchOutcome)) break;
-          }
-          switchOutcome.broke = false;
-          mergeSequential(outcome, switchOutcome);
-        }
-      } else {
-        for (const clause of clauses) {
-          const clauseRes = analyzeThemeNewBody(
-            ts.factory.createBlock(clause.statements),
-            { ...state, nameIds: new Set(state.nameIds), constStrings: new Map(state.constStrings), constSets: new Map(state.constSets) },
-            functions,
-            visited,
-          );
-          if (clauseRes.wroteBeforeRefusal) outcome.wroteBeforeRefusal = true;
-        }
-      }
-      continue;
-    }
-
-    if (ts.isTryStatement(statement)) {
-      const tryRes = analyzeThemeNewBody(
-        statement.tryBlock,
-        { ...state, nameIds: new Set(state.nameIds), constStrings: new Map(state.constStrings), constSets: new Map(state.constSets) },
-        functions,
-        visited,
-      );
-      if (tryRes.wroteBeforeRefusal) {
-        outcome.wroteBeforeRefusal = true;
-      } else if (statement.catchClause) {
-        const catchRes = analyzeThemeNewBody(
-          statement.catchClause.block,
-          { ...state, nameIds: new Set(state.nameIds), constStrings: new Map(state.constStrings), constSets: new Map(state.constSets) },
-          functions,
-          visited,
-        );
-        if (tryRes.returnedNonZero) {
-          outcome.refused = true;
-          outcome.returnedNonZero = true;
-        } else if (tryRes.threw) {
-          if (catchRes.wroteBeforeRefusal) outcome.wroteBeforeRefusal = true;
-          else if (catchRes.refused) {
-            outcome.refused = true;
-            outcome.threw = catchRes.threw;
-            outcome.returnedNonZero = catchRes.returnedNonZero;
-          }
-        } else if (catchRes.wroteBeforeRefusal) {
-          outcome.wroteBeforeRefusal = true;
-        }
-      } else {
-        mergeSequential(outcome, tryRes);
-      }
-      if (statement.finallyBlock) {
-        const finallyRes = analyzeThemeNewBody(
-          statement.finallyBlock,
-          { ...state, nameIds: new Set(state.nameIds), constStrings: new Map(state.constStrings), constSets: new Map(state.constSets) },
-          functions,
-          visited,
-        );
-        if (finallyRes.wroteBeforeRefusal) outcome.wroteBeforeRefusal = true;
-        else if (finallyRes.returnedZero) {
-          outcome.refused = false;
-          outcome.threw = false;
-          outcome.returnedNonZero = false;
-          outcome.returnedZero = true;
-        } else if (finallyRes.refused) {
-          outcome.refused = true;
-          outcome.threw = finallyRes.threw;
-          outcome.returnedNonZero = finallyRes.returnedNonZero;
-        }
-      }
-      continue;
-    }
-
-    if (hasWriteInNode(statement, state.constStrings)) outcome.wroteBeforeRefusal = true;
-  }
-
-  return outcome;
+  return false;
 }
 
 export function checkThemeNew(source) {
-  const sourceFile = parseSource(THEME_CLI, source);
-  const functions = findFunctions(sourceFile);
-  const fn = functions.get("themeNew");
-  if (!fn || !fn.body) return ["themeNew not found"];
-  const { constStrings, constSets } = collectModuleConsts(sourceFile);
-  const argsParam = fn.parameters.find((param) => ts.isIdentifier(param.name) && param.name.text === "args") ?? fn.parameters[0];
-  const argsIds = new Set();
-  if (argsParam && ts.isIdentifier(argsParam.name)) argsIds.add(argsParam.name.text);
-  const outcome = analyzeThemeNewBody(
-    fn.body,
-    {
-      nameIds: new Set(),
-      argsIds,
-      constStrings: new Map(constStrings),
-      constSets: new Map(constSets),
-      moduleStrings: constStrings,
-      moduleSets: constSets,
-    },
-    functions,
-    new Set(["themeNew"]),
-  );
-  const problems = [];
-  if (outcome.wroteBeforeRefusal) problems.push("themeNew writes or creates files before refusing 'none'");
-  if (!outcome.refused) problems.push("themeNew does not refuse 'none'");
-  return problems;
+  const file = parseSource(source);
+  const fns = findFunctions(file);
+  const fn = fns.get("themeNew");
+  if (!fn) return ["themeNew not found"];
+  const { consts, sets } = moduleConsts(file);
+  const argsParam = fn.parameters.find((p) => ts.isIdentifier(p.name) && p.name.text === "args") ?? fn.parameters[0];
+  return guardedBeforeWrite(fn, new Set(), new Set(argsParam && ts.isIdentifier(argsParam.name) ? [argsParam.name.text] : []), consts, sets, fns, new Set(["themeNew"]), true) ? [] : ["themeNew must refuse 'none' via immutable name guard before writing"];
 }
 
-function reachableText(node, state, functions, visited) {
-  const expr = unwrap(node);
-  if (!expr) return "\0";
-  if (ts.isStringLiteral(expr) || ts.isNoSubstitutionTemplateLiteral(expr)) return expr.text;
-  if (ts.isIdentifier(expr)) {
-    if (state.strEnv.has(expr.text)) return state.strEnv.get(expr.text);
-    if (state.constStrings.has(expr.text)) return state.constStrings.get(expr.text);
-    return "\0";
-  }
-  if (ts.isTemplateExpression(expr)) {
-    let text = expr.head.text;
-    for (const span of expr.templateSpans) {
-      text += reachableText(span.expression, state, functions, visited) + span.literal.text;
-    }
-    return text;
-  }
-  if (ts.isBinaryExpression(expr)) {
-    const kind = expr.operatorToken.kind;
-    if (kind === ts.SyntaxKind.PlusToken) {
-      return reachableText(expr.left, state, functions, visited) + reachableText(expr.right, state, functions, visited);
-    }
-    if (kind === ts.SyntaxKind.AmpersandAmpersandToken) {
-      const cond = evalNoneCondition(expr.left, state.nameIds, new Set(), state.constStrings, state.constSets);
-      if (cond === false) return "";
-      if (cond === true) return reachableText(expr.right, state, functions, visited);
-      return `${reachableText(expr.left, state, functions, visited)}\0${reachableText(expr.right, state, functions, visited)}`;
-    }
-    if (kind === ts.SyntaxKind.BarBarToken) {
-      const cond = evalNoneCondition(expr.left, state.nameIds, new Set(), state.constStrings, state.constSets);
-      if (cond === true) return reachableText(expr.left, state, functions, visited);
-      if (cond === false) return reachableText(expr.right, state, functions, visited);
-      return `${reachableText(expr.left, state, functions, visited)}\0${reachableText(expr.right, state, functions, visited)}`;
-    }
-    if (kind === ts.SyntaxKind.QuestionQuestionToken) {
-      return `${reachableText(expr.left, state, functions, visited)}\0${reachableText(expr.right, state, functions, visited)}`;
-    }
-  }
-  if (ts.isConditionalExpression(expr)) {
-    const cond = evalNoneCondition(expr.condition, state.nameIds, new Set(), state.constStrings, state.constSets);
-    if (cond === true) return reachableText(expr.whenTrue, state, functions, visited);
-    if (cond === false) return reachableText(expr.whenFalse, state, functions, visited);
-    return `${reachableText(expr.whenTrue, state, functions, visited)}\0${reachableText(expr.whenFalse, state, functions, visited)}`;
-  }
-  if (ts.isNewExpression(expr)) {
-    return (expr.arguments ?? []).map((arg) => reachableText(arg, state, functions, visited)).join("\0");
-  }
-  if (ts.isCallExpression(expr)) {
-    const parts = expr.arguments.map((arg) => reachableText(arg, state, functions, visited));
-    const callee = unwrap(expr.expression);
-    if (callee && ts.isIdentifier(callee) && functions.has(callee.text) && !visited.has(callee.text)) {
-      const fn = functions.get(callee.text);
-      if (fn?.body) {
-        const helperNameIds = new Set();
-        const helperStrEnv = new Map();
-        for (let i = 0; i < expr.arguments.length; i += 1) {
-          const param = fn.parameters[i];
-          if (!param || !ts.isIdentifier(param.name)) continue;
-          if (isNameExpr(expr.arguments[i], state.nameIds, new Set(), state.constStrings)) helperNameIds.add(param.name.text);
-          else helperStrEnv.set(param.name.text, parts[i]);
-        }
-        const nextVisited = new Set(visited);
-        nextVisited.add(callee.text);
-        const collected = collectExistingThemeTexts(
-          fn.body,
-          {
-            nameIds: helperNameIds,
-            strEnv: helperStrEnv,
-            constStrings: new Map(state.moduleStrings),
-            constSets: new Map(state.moduleSets),
-            moduleStrings: state.moduleStrings,
-            moduleSets: state.moduleSets,
-          },
-          functions,
-          nextVisited,
-        );
-        parts.push(...collected.returned);
-        parts.push(...collected.emitted);
-      }
-    }
-    return parts.join("\0");
-  }
-  return "\0";
-}
+const alwaysExits = (s) => ts.isThrowStatement(s) || ts.isReturnStatement(s) || (ts.isBlock(s) && s.statements.some(alwaysExits)) || (ts.isIfStatement(s) && Boolean(s.elseStatement) && alwaysExits(s.thenStatement) && alwaysExits(s.elseStatement));
 
-function mergeStrEnvs(base, a, b) {
-  const merged = new Map(base);
-  const keys = new Set([...a.keys(), ...b.keys()]);
-  for (const key of keys) {
-    const left = a.get(key);
-    const right = b.get(key);
-    if (left === undefined) merged.set(key, right);
-    else if (right === undefined) merged.set(key, left);
-    else if (left === right) merged.set(key, left);
-    else merged.set(key, `${left}\0${right}`);
-  }
-  return merged;
-}
-
-function collectExistingThemeTexts(body, state, functions, visited) {
-  const statements = ts.isBlock(body) ? body.statements : [body];
-  const emitted = [];
-  const returned = [];
-  let terminated = false;
-
-  const checkEmitsInExpr = (node) => {
-    visitShallow(node, (child) => {
-      if (!ts.isCallExpression(child)) return;
-      const name = calleeName(child.expression);
-      if (name && EMIT_SINKS.has(name)) {
-        for (const arg of child.arguments) emitted.push(reachableText(arg, state, functions, visited));
-      } else {
-        const callee = unwrap(child.expression);
-        if (callee && ts.isIdentifier(callee) && functions.has(callee.text) && !visited.has(callee.text)) {
-          const text = reachableText(child, state, functions, visited);
-          if (NEW_THEME_HINT.test(text)) emitted.push(text);
-        }
-      }
-    });
-  };
-
-  for (const statement of statements) {
-    if (terminated) break;
-
-    if (ts.isBlock(statement)) {
-      const inner = collectExistingThemeTexts(
-        statement,
-        {
-          ...state,
-          nameIds: new Set(state.nameIds),
-          strEnv: new Map(state.strEnv),
-          constStrings: new Map(state.constStrings),
-          constSets: new Map(state.constSets),
-        },
-        functions,
-        visited,
-      );
-      emitted.push(...inner.emitted);
-      returned.push(...inner.returned);
-      terminated = inner.terminated;
-      continue;
+function checkExistingBody(body, nameIds, modConsts, modSets, fns, visited, problems) {
+  const reassigned = collectReassigned(body);
+  for (const id of nameIds) if (reassigned.has(id)) return void problems.push(`existingTheme reassigns ${id}`);
+  const empty = new Set();
+  const flag = (t) => { if (NEW_HINT.test(t)) problems.push("existingTheme emits 'ardia theme new' when name === 'none'"); };
+  const walk = (n, cs, ss, ns) => {
+    if (!n) return;
+    const cond = (expr, want) => evalNone(expr, want, ns, empty, cs, ss);
+    if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n)) return flag(n.text);
+    if (ts.isIdentifier(n)) return void (cs.has(n.text) && flag(cs.get(n.text)));
+    if (ts.isTemplateExpression(n)) return flag(exprText(n, cs, cond)), void n.templateSpans.forEach((s) => walk(s.expression, cs, ss, ns));
+    if (ts.isBinaryExpression(n)) {
+      if (n.operatorToken.kind === ts.SyntaxKind.PlusToken) flag(exprText(n, cs, cond));
+      walk(n.left, cs, ss, ns);
+      if (!(n.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken && cond(n.left, false)) && !(n.operatorToken.kind === ts.SyntaxKind.BarBarToken && cond(n.left, true))) walk(n.right, cs, ss, ns);
+      return;
     }
-
-    if (ts.isVariableStatement(statement)) {
-      const isConst = (statement.declarationList.flags & ts.NodeFlags.Const) !== 0;
-      for (const declaration of statement.declarationList.declarations) {
-        if (declaration.initializer) {
-          checkEmitsInExpr(declaration.initializer);
-          if (ts.isIdentifier(declaration.name)) {
-            state.strEnv.set(declaration.name.text, reachableText(declaration.initializer, state, functions, visited));
+    if (ts.isConditionalExpression(n)) {
+      walk(n.condition, cs, ss, ns);
+      if (!cond(n.condition, false)) walk(n.whenTrue, cs, ss, ns);
+      if (!cond(n.condition, true)) walk(n.whenFalse, cs, ss, ns);
+      return;
+    }
+    if (ts.isIfStatement(n)) {
+      walk(n.expression, cs, ss, ns);
+      if (!cond(n.expression, false)) walk(n.thenStatement, cs, ss, ns);
+      if (n.elseStatement && !cond(n.expression, true)) walk(n.elseStatement, cs, ss, ns);
+      return;
+    }
+    if (ts.isBlock(n)) {
+      const [lcs, lss, lns] = [new Map(cs), new Map(ss), new Set(ns)];
+      const lcond = (expr, want) => evalNone(expr, want, lns, empty, lcs, lss);
+      for (const s of n.statements) {
+        if (ts.isVariableStatement(s) && (s.declarationList.flags & ts.NodeFlags.Const) !== 0) {
+          for (const d of s.declarationList.declarations) {
+            if (d.initializer) walk(d.initializer, lcs, lss, lns);
+            if (ts.isIdentifier(d.name) && d.initializer && !reassigned.has(d.name.text)) {
+              const t = exprText(d.initializer, lcs, lcond);
+              if (!t.includes("\0")) lcs.set(d.name.text, t);
+              else recordConst(d, lcs, lss, reassigned);
+              addAliases(d, lns, empty, lcs, reassigned);
+            }
           }
+          continue;
         }
-        if (isConst) recordConstBinding(declaration, state.constStrings, state.constSets);
-        bindNameAliases(declaration, state.nameIds, new Set(), state.constStrings);
+        walk(s, lcs, lss, lns);
+        if (alwaysExits(s) || (ts.isIfStatement(s) && ((lcond(s.expression, true) && alwaysExits(s.thenStatement)) || (s.elseStatement && lcond(s.expression, false) && alwaysExits(s.elseStatement))))) break;
       }
-      continue;
+      return;
     }
-
-    if (ts.isExpressionStatement(statement)) {
-      const expr = unwrap(statement.expression);
-      if (expr && ts.isBinaryExpression(expr) && expr.operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isIdentifier(expr.left)) {
-        checkEmitsInExpr(expr.right);
-        state.strEnv.set(expr.left.text, reachableText(expr.right, state, functions, visited));
-        if (isNameExpr(expr.right, state.nameIds, new Set(), state.constStrings)) state.nameIds.add(expr.left.text);
-        else state.nameIds.delete(expr.left.text);
-      } else {
-        checkEmitsInExpr(statement.expression);
+    if (ts.isSwitchStatement(n)) {
+      walk(n.expression, cs, ss, ns);
+      const cls = n.caseBlock.clauses;
+      const [ni, di, all] = [cls.findIndex((c) => ts.isCaseClause(c) && staticString(c.expression, cs) === "none"), cls.findIndex((c) => ts.isDefaultClause(c)), cls.every((c) => ts.isDefaultClause(c) || staticString(c.expression, cs) !== null)];
+      const isName = isNameRef(n.expression, ns, empty, cs);
+      if (isName && ni < 0 && di < 0 && all) return;
+      const matched = isName && (ni >= 0 || all);
+      for (let i = isName ? (ni >= 0 ? ni : all ? di : 0) : 0; i < cls.length; i += 1) {
+        if (cls[i].statements.some((s) => (walk(s, cs, ss, ns), ts.isBreakStatement(s) || alwaysExits(s))) && matched) break;
       }
-      continue;
+      return;
     }
-
-    if (ts.isThrowStatement(statement)) {
-      emitted.push(reachableText(statement.expression, state, functions, visited));
-      terminated = true;
-      continue;
-    }
-
-    if (ts.isReturnStatement(statement)) {
-      if (statement.expression) {
-        checkEmitsInExpr(statement.expression);
-        returned.push(reachableText(statement.expression, state, functions, visited));
+    if (ts.isCallExpression(n)) {
+      walk(n.expression, cs, ss, ns);
+      n.arguments.forEach((a) => walk(a, cs, ss, ns));
+      const cal = unwrap(n.expression);
+      if (cal && ts.isIdentifier(cal) && fns.has(cal.text) && !visited.has(cal.text)) {
+        const helper = fns.get(cal.text);
+        const hNames = new Set(n.arguments.map((a, i) => (helper.parameters[i] && ts.isIdentifier(helper.parameters[i].name) && isNameRef(a, ns, empty, cs) ? helper.parameters[i].name.text : null)).filter(Boolean));
+        checkExistingBody(helper.body, hNames, modConsts, modSets, fns, new Set([...visited, cal.text]), problems);
       }
-      terminated = true;
-      continue;
+      return;
     }
-
-    if (ts.isIfStatement(statement)) {
-      checkEmitsInExpr(statement.expression);
-      const cond = evalNoneCondition(statement.expression, state.nameIds, new Set(), state.constStrings, state.constSets);
-      if (cond === true) {
-        const branchState = {
-          ...state,
-          nameIds: new Set(state.nameIds),
-          strEnv: new Map(state.strEnv),
-          constStrings: new Map(state.constStrings),
-          constSets: new Map(state.constSets),
-        };
-        const branch = collectExistingThemeTexts(statement.thenStatement, branchState, functions, visited);
-        emitted.push(...branch.emitted);
-        returned.push(...branch.returned);
-        if (branch.terminated) terminated = true;
-        else state.strEnv = branchState.strEnv;
-      } else if (cond === false) {
-        if (statement.elseStatement) {
-          const branchState = {
-            ...state,
-            nameIds: new Set(state.nameIds),
-            strEnv: new Map(state.strEnv),
-            constStrings: new Map(state.constStrings),
-            constSets: new Map(state.constSets),
-          };
-          const branch = collectExistingThemeTexts(statement.elseStatement, branchState, functions, visited);
-          emitted.push(...branch.emitted);
-          returned.push(...branch.returned);
-          if (branch.terminated) terminated = true;
-          else state.strEnv = branchState.strEnv;
-        }
-      } else {
-        const thenState = {
-          ...state,
-          nameIds: new Set(state.nameIds),
-          strEnv: new Map(state.strEnv),
-          constStrings: new Map(state.constStrings),
-          constSets: new Map(state.constSets),
-        };
-        const thenRes = collectExistingThemeTexts(statement.thenStatement, thenState, functions, visited);
-        emitted.push(...thenRes.emitted);
-        returned.push(...thenRes.returned);
-        const elseState = {
-          ...state,
-          nameIds: new Set(state.nameIds),
-          strEnv: new Map(state.strEnv),
-          constStrings: new Map(state.constStrings),
-          constSets: new Map(state.constSets),
-        };
-        const elseRes = statement.elseStatement
-          ? collectExistingThemeTexts(statement.elseStatement, elseState, functions, visited)
-          : { emitted: [], returned: [], terminated: false };
-        emitted.push(...elseRes.emitted);
-        returned.push(...elseRes.returned);
-        if (thenRes.terminated && elseRes.terminated) terminated = true;
-        else if (thenRes.terminated) state.strEnv = elseState.strEnv;
-        else if (elseRes.terminated) state.strEnv = thenState.strEnv;
-        else state.strEnv = mergeStrEnvs(state.strEnv, thenState.strEnv, elseState.strEnv);
-      }
-      continue;
-    }
-
-    if (ts.isTryStatement(statement)) {
-      const tryRes = collectExistingThemeTexts(
-        statement.tryBlock,
-        { ...state, nameIds: new Set(state.nameIds), strEnv: new Map(state.strEnv), constStrings: new Map(state.constStrings), constSets: new Map(state.constSets) },
-        functions,
-        visited,
-      );
-      emitted.push(...tryRes.emitted);
-      returned.push(...tryRes.returned);
-      if (statement.catchClause) {
-        const catchRes = collectExistingThemeTexts(
-          statement.catchClause.block,
-          { ...state, nameIds: new Set(state.nameIds), strEnv: new Map(state.strEnv), constStrings: new Map(state.constStrings), constSets: new Map(state.constSets) },
-          functions,
-          visited,
-        );
-        emitted.push(...catchRes.emitted);
-        returned.push(...catchRes.returned);
-      }
-      if (statement.finallyBlock) {
-        const finallyRes = collectExistingThemeTexts(
-          statement.finallyBlock,
-          { ...state, nameIds: new Set(state.nameIds), strEnv: new Map(state.strEnv), constStrings: new Map(state.constStrings), constSets: new Map(state.constSets) },
-          functions,
-          visited,
-        );
-        emitted.push(...finallyRes.emitted);
-        returned.push(...finallyRes.returned);
-        if (finallyRes.terminated) terminated = true;
-      }
-      continue;
-    }
-
-    checkEmitsInExpr(statement);
-  }
-
-  return { emitted, returned, terminated };
+    ts.forEachChild(n, (c) => walk(c, cs, ss, ns));
+  };
+  walk(body, new Map(modConsts), new Map(modSets), new Set(nameIds));
 }
 
 export function checkExistingTheme(source) {
-  const sourceFile = parseSource(THEME_CLI, source);
-  const functions = findFunctions(sourceFile);
-  const fn = functions.get("existingTheme");
-  if (!fn || !fn.body) return ["existingTheme not found"];
-  const { constStrings, constSets } = collectModuleConsts(sourceFile);
-  const nameParam = fn.parameters.find((param) => ts.isIdentifier(param.name) && param.name.text === "name") ?? fn.parameters[1];
-  const nameIds = new Set();
-  if (nameParam && ts.isIdentifier(nameParam.name)) nameIds.add(nameParam.name.text);
-  const { emitted } = collectExistingThemeTexts(
-    fn.body,
-    {
-      nameIds,
-      strEnv: new Map(),
-      constStrings: new Map(constStrings),
-      constSets: new Map(constSets),
-      moduleStrings: constStrings,
-      moduleSets: constSets,
-    },
-    functions,
-    new Set(["existingTheme"]),
-  );
-  return emitted.some((text) => NEW_THEME_HINT.test(text))
-    ? ["existingTheme emits 'ardia theme new' when name === 'none'"]
-    : [];
+  const file = parseSource(source);
+  const fns = findFunctions(file);
+  const fn = fns.get("existingTheme");
+  if (!fn) return ["existingTheme not found"];
+  const { consts, sets } = moduleConsts(file);
+  const param = fn.parameters.find((p) => ts.isIdentifier(p.name) && p.name.text === "name") ?? fn.parameters[1];
+  const problems = [];
+  checkExistingBody(fn.body, new Set(param && ts.isIdentifier(param.name) ? [param.name.text] : []), consts, sets, fns, new Set(["existingTheme"]), problems);
+  return problems;
 }
 
 test("themeNew refuses none before writing and existingTheme omits theme new suggestion for none (#20680)", () => {
@@ -883,88 +305,58 @@ test("themeNew refuses none before writing and existingTheme omits theme new sug
 });
 
 test("the theme-named-none invariant catches broken fixtures and accepts valid guards (#20680)", () => {
-  const wrapThemeNew = (body, extra = "") => `
-${extra}
-function themeNew(args: Args, where: Places, io: Io): number {
-  const name = args["name"] as string;
-  files.checkThemeName(name);
-${body}
-  return 0;
-}
-`;
+  const wrapNew = (body, extra = "") => `${extra}\nfunction themeNew(args: Args, where: Places, io: Io): number {\n  const name = args["name"] as string;\n  files.checkThemeName(name);\n${body}\n  return 0;\n}\n`;
+  const wrapOld = (body, extra = "") => `${extra}\nfunction existingTheme(where: Places, name: string): string {\n  files.checkThemeName(name);\n  const path = where.theme(name);\n${body}\n  return path;\n}\n`;
 
-  const wrapExistingTheme = (body, extra = "") => `
-${extra}
-function existingTheme(where: Places, name: string): string {
-  files.checkThemeName(name);
-  const path = where.theme(name);
-${body}
-  return path;
-}
-`;
-
-  const rejectedThemeNew = [
-    ["missing guard", "mkdirs(where.themes, true, true); files.writeJson(where.theme(name), {}, false);"],
-    ["guard after mkdirs", 'mkdirs(where.themes, true, true); if (name === "none") throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);'],
-    ["guard after writeJson", 'files.writeJson(where.theme(name), {}, false); if (name === "none") throw new ConfigError("bad");'],
-    ["inverted !==", 'if (name !== "none") throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);'],
-    ["wrong literal", 'if (name === "default") throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);'],
-    ["&& gated guard", 'const sourceName = args["source"] as string | undefined; if (name === "none" && sourceName !== undefined) throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);'],
-    ["complain without exit", 'if (name === "none") io.complain("bad"); files.writeJson(where.theme(name), {}, false);'],
-    ["return 0", 'if (name === "none") return 0; files.writeJson(where.theme(name), {}, false);'],
-    ["wrong variable", 'const sourceName = args["source"] as string | undefined; if (sourceName === "none") throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);'],
-    ["guard only inside catch", 'try { files.readObject(where.theme(name), name); } catch { if (name === "none") throw new ConfigError("bad"); } files.writeJson(where.theme(name), {}, false);'],
-    ["guard thrown inside try swallowed by catch", 'try { if (name === "none") throw new ConfigError("bad"); } catch { io.complain("ignored"); } files.writeJson(where.theme(name), {}, false);'],
+  for (const [label, src] of [
+    ["missing guard", wrapNew("mkdirs(where.themes, true, true); files.writeJson(where.theme(name), {}, false);")],
+    ["guard after mkdirs", wrapNew('mkdirs(where.themes, true, true); if (name === "none") throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);')],
+    ["guard after writeJson", wrapNew('files.writeJson(where.theme(name), {}, false); if (name === "none") throw new ConfigError("bad");')],
+    ["inverted !==", wrapNew('if (name !== "none") throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);')],
+    ["wrong literal", wrapNew('if (name === "default") throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);')],
+    ["&& gated guard", wrapNew('const sourceName = args["source"] as string | undefined; if (name === "none" && sourceName !== undefined) throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);')],
+    ["complain without exit", wrapNew('if (name === "none") io.complain("bad"); files.writeJson(where.theme(name), {}, false);')],
+    ["return 0", wrapNew('if (name === "none") return 0; files.writeJson(where.theme(name), {}, false);')],
+    ["wrong variable", wrapNew('const sourceName = args["source"] as string | undefined; if (sourceName === "none") throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);')],
+    ["guard inside catch", wrapNew('try { files.readObject(where.theme(name), name); } catch { if (name === "none") throw new ConfigError("bad"); } files.writeJson(where.theme(name), {}, false);')],
+    ["ignored helper return 1", wrapNew("refuseReserved(name); files.writeJson(where.theme(name), {}, false);", 'function refuseReserved(themeName: string): number { if (themeName === "none") return 1; return 0; }')],
+    ["branch-reassigned alias", wrapNew('let candidate = name; if (args.source) { candidate = "base"; } if (candidate === "none") throw new Error("reserved"); mkdirs(where.themes);')],
+    ["reassigned name", wrapNew('let n = args["name"] as string; n = "base"; if (n === "none") throw new Error("reserved"); mkdirs(where.themes);')],
     ["missing themeNew", "function other(): number { return 0; }"],
-  ];
+  ]) assert.ok(checkThemeNew(src).length > 0, `expected checkThemeNew rejection: ${label}`);
 
-  for (const [label, fixture] of rejectedThemeNew) {
-    const source = label === "missing themeNew" ? fixture : wrapThemeNew(fixture);
-    assert.ok(checkThemeNew(source).length > 0, `expected checkThemeNew rejection for: ${label}`);
-  }
+  for (const [label, src] of [
+    ["baseline guard", wrapNew('if (name === "none") throw new ConfigError("bad"); mkdirs(where.themes, true, true); files.writeJson(where.theme(name), {}, false);')],
+    ["reversed literal", wrapNew('if ("none" === name) throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);')],
+    ["return 1", wrapNew('if (name === "none") return 1; files.writeJson(where.theme(name), {}, false);')],
+    ["else throw", wrapNew('if (name !== "none") { files.writeJson(where.theme(name), {}, false); } else { throw new ConfigError("bad"); }')],
+    ["Set.has", wrapNew('const RESERVED = new Set(["none"]); if (RESERVED.has(name)) throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);')],
+    ["throwing helper", wrapNew("refuseReserved(name); files.writeJson(where.theme(name), {}, false);", 'function refuseReserved(themeName: string): void { if (themeName === "none") throw new ConfigError("bad"); }')],
+  ]) assert.deepEqual(checkThemeNew(src), [], `expected checkThemeNew acceptance: ${label}`);
 
-  const acceptedThemeNew = [
-    ["baseline guard", wrapThemeNew('if (name === "none") throw new ConfigError("bad"); mkdirs(where.themes, true, true); files.writeJson(where.theme(name), {}, false);')],
-    ["reversed literal", wrapThemeNew('if ("none" === name) throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);')],
-    ["return 1", wrapThemeNew('if (name === "none") return 1; files.writeJson(where.theme(name), {}, false);')],
-    ["else throw", wrapThemeNew('if (name !== "none") { files.writeJson(where.theme(name), {}, false); } else { throw new ConfigError("bad"); }')],
-    ["Set.has", wrapThemeNew('const RESERVED = new Set(["none"]); if (RESERVED.has(name)) throw new ConfigError("bad"); files.writeJson(where.theme(name), {}, false);')],
-    ["local helper", wrapThemeNew('refuseReserved(name); files.writeJson(where.theme(name), {}, false);', 'function refuseReserved(themeName: string): void { if (themeName === "none") throw new ConfigError("bad"); }')],
-    ["switch case", wrapThemeNew('switch (name) { case "none": throw new ConfigError("bad"); } files.writeJson(where.theme(name), {}, false);')],
-  ];
-
-  for (const [label, source] of acceptedThemeNew) {
-    assert.deepEqual(checkThemeNew(source), [], `expected checkThemeNew acceptance for: ${label}`);
-  }
-
-  const rejectedExistingTheme = [
-    ["unconditional hint", 'if (!exists(path)) throw new ConfigError(`no theme named ${name} (ardia theme new ${name} makes one)`);'],
-    ["inverted === ternary", 'if (!exists(path)) throw new ConfigError(`no theme named ${name}${name === "none" ? ` (ardia theme new ${name} makes one)` : ""}`);'],
-    ["inverted !== ternary", 'if (!exists(path)) throw new ConfigError(`no theme named ${name}${name !== "none" ? "" : ` (ardia theme new ${name} makes one)`}`);'],
-    ["wrong name in ternary", 'if (!exists(path)) throw new ConfigError(`no theme named ${name}${name === "default" ? "" : ` (ardia theme new ${name} makes one)`}`);'],
-    ["unrelated condition in ternary", 'if (!exists(path)) throw new ConfigError(`no theme named ${name}${exists(path) ? "" : ` (ardia theme new ${name} makes one)`}`);'],
-    ["unconditional const hint", 'const hint = ` (ardia theme new ${name} makes one)`; if (!exists(path)) throw new ConfigError(`no theme named ${name}${hint}`);'],
-    ["split + concatenation", 'if (!exists(path)) throw new ConfigError("no theme named " + name + " (ardia theme " + "new " + name + " makes one)");'],
-    ["non-terminating if", 'if (name === "none") { where.show(path); } if (!exists(path)) throw new ConfigError(`no theme named ${name} (ardia theme new ${name} makes one)`);'],
-    ["&& gated hint", 'if (!exists(path)) throw new ConfigError(`no theme named ${name}${name === "none" && ` (ardia theme new ${name} makes one)`}`);'],
+  for (const [label, src] of [
+    ["unconditional hint", wrapOld('if (!exists(path)) throw new ConfigError(`no theme named ${name} (ardia theme new ${name} makes one)`);')],
+    ["inverted === ternary", wrapOld('if (!exists(path)) throw new ConfigError(`no theme named ${name}${name === "none" ? ` (ardia theme new ${name} makes one)` : ""}`);')],
+    ["inverted !== ternary", wrapOld('if (!exists(path)) throw new ConfigError(`no theme named ${name}${name !== "none" ? "" : ` (ardia theme new ${name} makes one)`}`);')],
+    ["wrong name ternary", wrapOld('if (!exists(path)) throw new ConfigError(`no theme named ${name}${name === "default" ? "" : ` (ardia theme new ${name} makes one)`}`);')],
+    ["unrelated ternary", wrapOld('if (!exists(path)) throw new ConfigError(`no theme named ${name}${exists(path) ? "" : ` (ardia theme new ${name} makes one)`}`);')],
+    ["unconditional const hint", wrapOld('const hint = ` (ardia theme new ${name} makes one)`; if (!exists(path)) throw new ConfigError(`no theme named ${name}${hint}`);')],
+    ["split + concatenation", wrapOld('if (!exists(path)) throw new ConfigError("no theme named " + name + " (ardia theme " + "new " + name + " makes one)");')],
+    ["non-terminating if", wrapOld('if (name === "none") { where.show(path); } if (!exists(path)) throw new ConfigError(`no theme named ${name} (ardia theme new ${name} makes one)`);')],
+    ["&& gated hint", wrapOld('if (!exists(path)) throw new ConfigError(`no theme named ${name}${name === "none" && ` (ardia theme new ${name} makes one)`}`);')],
+    ["switch case none", wrapOld('if (!exists(path)) { switch (name) { case "none": throw new ConfigError("no theme named none (ardia theme new none makes one)"); default: throw new ConfigError("missing"); } }')],
+    ["switch default hint", wrapOld('if (!exists(path)) { switch (name) { case "other": break; default: throw new ConfigError(`no theme named ${name} (ardia theme new ${name} makes one)`); } }')],
+    ["reassigned name", wrapOld('name = "other"; if (!exists(path)) throw new ConfigError(`no theme named ${name}`);')],
     ["missing existingTheme", "function other(): string { return ''; }"],
-  ];
+  ]) assert.ok(checkExistingTheme(src).length > 0, `expected checkExistingTheme rejection: ${label}`);
 
-  for (const [label, fixture] of rejectedExistingTheme) {
-    const source = label === "missing existingTheme" ? fixture : wrapExistingTheme(fixture);
-    assert.ok(checkExistingTheme(source).length > 0, `expected checkExistingTheme rejection for: ${label}`);
-  }
-
-  const acceptedExistingTheme = [
-    ["baseline === ternary", wrapExistingTheme('if (!exists(path)) throw new ConfigError(`no theme named ${name}${name === "none" ? "" : ` (ardia theme new ${name} makes one)`}`);')],
-    ["!== ternary", wrapExistingTheme('if (!exists(path)) throw new ConfigError(`no theme named ${name}${name !== "none" ? ` (ardia theme new ${name} makes one)` : ""}`);')],
-    ["const ternary hint", wrapExistingTheme('const hint = name === "none" ? "" : ` (ardia theme new ${name} makes one)`; if (!exists(path)) throw new ConfigError(`no theme named ${name}${hint}`);')],
-    ["let assigned when not none", wrapExistingTheme('let hint = ""; if (name !== "none") hint = ` (ardia theme new ${name} makes one)`; if (!exists(path)) throw new ConfigError(`no theme named ${name}${hint}`);')],
-    ["early throw for none", wrapExistingTheme('if (!exists(path)) { if (name === "none") throw new ConfigError(`no theme named ${name}`); throw new ConfigError(`no theme named ${name} (ardia theme new ${name} makes one)`); }')],
-    ["const only used when not none", wrapExistingTheme('if (!exists(path)) { if (name === "none") throw new ConfigError(`no theme named ${name}`); throw new ConfigError(`no theme named ${name}${NEW_HINT}`); }', 'const NEW_HINT = " (ardia theme new NAME makes one)";')],
-  ];
-
-  for (const [label, source] of acceptedExistingTheme) {
-    assert.deepEqual(checkExistingTheme(source), [], `expected checkExistingTheme acceptance for: ${label}`);
-  }
+  for (const [label, src] of [
+    ["baseline === ternary", wrapOld('if (!exists(path)) throw new ConfigError(`no theme named ${name}${name === "none" ? "" : ` (ardia theme new ${name} makes one)`}`);')],
+    ["!== ternary", wrapOld('if (!exists(path)) throw new ConfigError(`no theme named ${name}${name !== "none" ? ` (ardia theme new ${name} makes one)` : ""}`);')],
+    ["const ternary hint", wrapOld('const hint = name === "none" ? "" : ` (ardia theme new ${name} makes one)`; if (!exists(path)) throw new ConfigError(`no theme named ${name}${hint}`);')],
+    ["let assigned when not none", wrapOld('let hint = ""; if (name !== "none") hint = ` (ardia theme new ${name} makes one)`; if (!exists(path)) throw new ConfigError(`no theme named ${name}${hint}`);')],
+    ["early throw for none", wrapOld('if (!exists(path)) { if (name === "none") throw new ConfigError(`no theme named ${name}`); throw new ConfigError(`no theme named ${name} (ardia theme new ${name} makes one)`); }')],
+    ["module const after none throw", wrapOld('if (!exists(path)) { if (name === "none") throw new ConfigError(`no theme named ${name}`); throw new ConfigError(`no theme named ${name}${NEW_HINT}`); }', 'const NEW_HINT = " (ardia theme new NAME makes one)";')],
+    ["switch safe case none", wrapOld('if (!exists(path)) { switch (name) { case "none": throw new ConfigError("no theme named none"); default: throw new ConfigError(`no theme named ${name} (ardia theme new ${name} makes one)`); } }')],
+  ]) assert.deepEqual(checkExistingTheme(src), [], `expected checkExistingTheme acceptance: ${label}`);
 });

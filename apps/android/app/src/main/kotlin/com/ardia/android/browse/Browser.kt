@@ -306,7 +306,7 @@ class Browser(
 
     private fun showWhatIsLeft() {
         if (surfaceState.value != Surface.Browsing) return
-        val next = store.snapshot.value.selected()?.takeIf { incognito.value || !it.isPrivate }
+        val next = store.snapshot.value.selected()
         if (next != null) showTab(next.id) else showDeck()
     }
 
@@ -401,7 +401,7 @@ class Browser(
     private var deckEntryToken = 0L
 
     fun showTabs() {
-        if (hasNothingToShow) setIncognito(true)
+        if (hasNothingToShow && store.snapshot.value.privates.isNotEmpty()) setIncognito(true)
         showDeck()
     }
 
@@ -778,7 +778,7 @@ class Browser(
                         closeTab(tab.id)
                         return false
                     }
-                    else -> showDeck()
+                    else -> showTabs()
                 }
                 true
             }

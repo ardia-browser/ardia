@@ -9,6 +9,7 @@ import com.ardia.mobile.OpenRequest
 import com.ardia.mobile.TabAction
 import com.ardia.mobile.TabOrigin
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -23,7 +24,12 @@ import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(
+    sdk = [34],
+    application = Application::class,
+    shadows = [ShadowHeldCookies::class, ShadowDeletion::class, ShadowSiteData::class, ShadowLocationGrants::class],
+    instrumentedPackages = ["androidx.webkit"],
+)
 class EmptyDeckTest {
     private val app = ArdiaRustApp().also {
         ReflectionHelpers.callInstanceMethod<Any>(it, "attach", ClassParameter.from(Context::class.java, RuntimeEnvironment.getApplication().baseContext))
@@ -118,6 +124,29 @@ class EmptyDeckTest {
         val secret = tab(isPrivate = true)
         deck(incognito = true)
         browser.closeTab(secret)
+        shows(Surface.Deck, incognito = true)
+    }
+
+    @Test
+    fun losingTheLastRegularPageOnScreenShowsStart() {
+        val secret = tab(isPrivate = true)
+        ReflectionHelpers.setField(browser.engine, "multiProfileSupported", false)
+        for (lose in listOf<(String) -> Unit>({ browser.closeTab(it) }, { browser.store.apply(TabAction.Archive(listOf(it), false)) })) {
+            val shown = browser.openTab("https://shown.example/", TabOrigin.TYPED, isPrivate = false)!!
+            runMainWhile { browser.shownPage.value?.id != shown }
+            lose(shown)
+            runMainWhile { browser.surface.value == Surface.Browsing }
+            shows(Surface.Start, incognito = false)
+            assertEquals(listOf(secret), browser.snapshot.value.privates.map { it.id })
+        }
+    }
+
+    @Test
+    fun backFromAnIncognitoPageLeadsToItsTabAfterIncognitoWasTurnedOffInSearch() {
+        tab(isPrivate = true)
+        ReflectionHelpers.getField<MutableStateFlow<Surface>>(browser, "surfaceState").value = Surface.Browsing
+        browser.setIncognito(false)
+        assertTrue(browser.back())
         shows(Surface.Deck, incognito = true)
     }
 

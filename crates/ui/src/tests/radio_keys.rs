@@ -1,6 +1,11 @@
+use std::cell::RefCell;
+use std::rc::Rc;
 use std::sync::Arc;
 
-use gpui::{Bounds, Modifiers, Pixels, TestAppContext, VisualTestContext, px, size};
+use gpui::{
+    Bounds, Context, IntoElement, KeyDownEvent, KeyUpEvent, Keystroke, Modifiers, Pixels, Render,
+    Styled, TestAppContext, VisualTestContext, Window, px, size,
+};
 use state::model::TabLayout;
 use state::platform::Platform;
 use state::profiles::ColorChoice;
@@ -10,7 +15,9 @@ use state::{Action, BrowserState};
 use theme::ProfileColor;
 
 use super::support::{Browser, DrawnPlatform, OpenWindow, bounds, settings_window};
+use crate::look::{Look, Palette};
 use crate::mock::MockUiHost;
+use crate::primitives::controls::{PushButton, RovingRadios};
 use crate::settings::panes::text_value;
 use crate::settings::rows;
 use crate::{UiHost, bind_global_keybindings};
@@ -94,6 +101,61 @@ fn walks(
     );
 }
 
+struct Probe {
+    p: Palette,
+    picked: Option<usize>,
+    calls: Rc<RefCell<Vec<usize>>>,
+}
+
+impl Render for Probe {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let group = RovingRadios::new("probe", self.picked, &self.p);
+        (0..3).fold(group, |group, index| {
+            let calls = self.calls.clone();
+            let face = PushButton::choice(("option", index), "Option", self.picked == Some(index))
+                .size(px(20.));
+            group.option(face, move |_, _| calls.borrow_mut().push(index))
+        })
+    }
+}
+
+#[gpui::test]
+fn space_and_enter_press_the_focused_option_once(cx: &mut TestAppContext) {
+    for (picked, pressed, homed) in [(Some(1), 1, 0), (None, 0, 0)] {
+        let calls = Rc::new(RefCell::new(Vec::new()));
+        let shared = calls.clone();
+        let p = Look::new(
+            &crate::mock::fresh_state(),
+            "w",
+            gpui::WindowAppearance::Light,
+        )
+        .p;
+        let window = cx.add_window(move |_, _| Probe {
+            p,
+            picked,
+            calls: shared,
+        });
+        let mut v = VisualTestContext::from_window(window.into(), cx);
+        v.run_until_parked();
+        v.update(|window, cx| window.focus_next(cx));
+        assert!(ring(&mut v).is_some(), "{picked:?} leaves a Tab stop");
+        for key in ["space", "enter", "shift-space", "shift-enter", "alt-enter"] {
+            let keystroke = Keystroke::parse(key).expect("a key");
+            v.simulate_event(KeyDownEvent {
+                keystroke: keystroke.clone(),
+                is_held: false,
+                prefer_character_input: false,
+            });
+            v.simulate_event(KeyUpEvent { keystroke });
+            v.run_until_parked();
+        }
+        assert_eq!(*calls.borrow(), [pressed, pressed], "{picked:?}");
+        v.simulate_keystrokes("home");
+        assert_eq!(calls.borrow().last(), Some(&homed));
+        assert_eq!(calls.borrow().len(), 3, "Home picks when nothing is picked");
+    }
+}
+
 fn host() -> Arc<MockUiHost> {
     let host = MockUiHost::fresh();
     host.open_window(WindowKind::Main, Some("https://example.com"))
@@ -164,7 +226,7 @@ fn container_colors_follow_the_arrow_keys(cx: &mut TestAppContext) {
             .update(v, |view, _, _| {
                 match &view.container_sheet.as_ref().expect("the sheet").color {
                     ColorChoice::Preset(color) => color.key().to_owned(),
-                    other => panic!("a preset, not {other:?}"),
+                    other @ ColorChoice::Other(_) => panic!("a preset, not {other:?}"),
                 }
             })
             .expect("settings is open")

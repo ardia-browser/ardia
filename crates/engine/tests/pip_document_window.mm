@@ -122,6 +122,49 @@ static BOOL StaysInMissionControl(NSWindow *window) {
          NSWindowCollectionBehaviorManaged;
 }
 
+static void CheckAttachedDialog() {
+  auto open = ^NSWindow *(NSWindowLevel level) {
+    NSWindow *window = [[NSClassFromString(@"NativeWidgetMacNSWindow") alloc] initWithContentRect:NSMakeRect(0, 0, 448, 395)
+                                                                                       styleMask:NSWindowStyleMaskTitled
+                                                                                         backing:NSBackingStoreBuffered
+                                                                                           defer:NO];
+    window.releasedWhenClosed = NO;
+    window.level = level;
+    return window;
+  };
+  NSWindow *little = open(NSFloatingWindowLevel), *browser = open(NSNormalWindowLevel);
+  NSWindow *chooser = open(NSNormalWindowLevel), *menu = open(NSPopUpMenuWindowLevel);
+  [browser addChildWindow:chooser ordered:NSWindowAbove];
+  Expect(chooser.level == NSNormalWindowLevel, "a dialog of a normal window stays at the normal level");
+  [browser removeChildWindow:chooser];
+  [little addChildWindow:chooser ordered:NSWindowAbove];
+  Expect(chooser.level == little.level, "the sign-in chooser opens in front of Little Ardia, not behind it");
+  [little addChildWindow:menu ordered:NSWindowAbove];
+  Expect(menu.level == NSPopUpMenuWindowLevel, "a menu of a floating window keeps its higher level");
+  [little removeChildWindow:menu];
+  Expect(menu.level == NSPopUpMenuWindowLevel, "a menu that closes keeps its higher level");
+  NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100) styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+  panel.releasedWhenClosed = NO;
+  [little addChildWindow:panel ordered:NSWindowAbove];
+  Expect(panel.level == NSNormalWindowLevel, "a panel of Ardia's own keeps the level Ardia gives it");
+  little.level = NSNormalWindowLevel;
+  Expect(chooser.level == NSNormalWindowLevel, "the chooser stops floating when its window is no longer kept on top");
+  little.level = NSFloatingWindowLevel;
+  Expect(chooser.level == little.level, "the chooser floats again with its window");
+  [little removeChildWindow:chooser];
+  Expect(chooser.level == NSNormalWindowLevel, "a dialog that leaves Little Ardia stops floating");
+  [browser addChildWindow:chooser ordered:NSWindowAbove];
+  Expect(chooser.level == NSNormalWindowLevel, "a dialog that moves to a normal window does not cover other apps");
+  [browser removeChildWindow:chooser];
+  for (NSWindowLevel level : {NSNormalWindowLevel + 1, NSFloatingWindowLevel}) {
+    chooser.level = level;
+    [little addChildWindow:chooser ordered:NSWindowAbove];
+    [little removeChildWindow:chooser];
+    Expect(chooser.level == level, "a dialog gets back the level Chrome gave it");
+  }
+  for (NSWindow *window in @[ chooser, menu, panel, little, browser ]) [window close];
+}
+
 static void CheckLittleLinkWindow() {
   ACMainWindowStandIn *main = [[ACMainWindowStandIn alloc] initWithContentRect:NSMakeRect(0, 0, 800, 600)
                                                                     styleMask:NSWindowStyleMaskTitled
@@ -245,8 +288,17 @@ static void FakeChromeClasses() {
   class_addMethod(object_getClass(core), @selector(isChromeFramelessWindow:), (IMP)ChromeFramelessWindow, "B@:@");
   objc_registerClassPair(core);
   objc_registerClassPair(objc_allocateClassPair(NSView.class, "RenderWidgetHostViewCocoa", 0));
-  objc_registerClassPair(objc_allocateClassPair(NSWindow.class, "NativeWidgetMacNSWindow", 0));
-  Class frameless = objc_allocateClassPair(NSWindow.class, "NativeWidgetMacFramelessNSWindow", 0);
+  Class chrome = objc_allocateClassPair(NSWindow.class, "NativeWidgetMacNSWindow", 0);
+  const SEL attach = @selector(addChildWindow:ordered:);
+  Method attached = class_getInstanceMethod(NSWindow.class, attach);
+  auto add = (void (*)(id, SEL, NSWindow *, NSWindowOrderingMode))method_getImplementation(attached);
+  class_addMethod(chrome, attach, imp_implementationWithBlock(^(NSWindow *parent, NSWindow *child, NSWindowOrderingMode place) {
+    const NSWindowLevel level = child.level;
+    add(parent, attach, child, place);
+    child.level = level;
+  }), method_getTypeEncoding(attached));
+  objc_registerClassPair(chrome);
+  Class frameless = objc_allocateClassPair(chrome, "NativeWidgetMacFramelessNSWindow", 0);
   class_addMethod(frameless, @selector(constrainFrameRect:toScreen:), imp_implementationWithBlock(^NSRect(NSWindow *, NSRect rect, NSScreen *screen) {
     return PulledOntoScreen(rect, screen ?: NSScreen.mainScreen);
   }), method_getTypeEncoding(class_getInstanceMethod(NSWindow.class, @selector(constrainFrameRect:toScreen:))));
@@ -560,6 +612,7 @@ int main() {
     ardia_pip::Install();
     CheckSummonedLittleWindow();
     CheckLittleLinkWindow();
+    CheckAttachedDialog();
     CheckVideoCaptions();
     NSWindow *window = DocumentWindow();
     ArdiaCoreTab *tab = (ArdiaCoreTab *)[ACFakeTab new];

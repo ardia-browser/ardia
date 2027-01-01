@@ -1092,6 +1092,7 @@ impl BrowserWindowView {
         let start_changed = self
             .panel
             .start_rows_changed(&self.state.settings, &next.settings);
+        let was_front = self.is_front_window();
         let swipe_outlived = self.swipe.input_stale(&self.state, &next, &self.window_id);
         self.state = next;
         if swipe_outlived {
@@ -1156,6 +1157,15 @@ impl BrowserWindowView {
             return;
         }
         self.note_extension_page_focus(previous_page, window, cx);
+        let switched = browser.profile_id != self.shown_profile;
+        if changed
+            && (self.is_front_window() != was_front
+                || topics.intersects(
+                    Topics::HISTORY | Topics::BOOKMARKS | Topics::TYPED_REDIRECTS | Topics::WINDOWS,
+                ))
+        {
+            self.warm_active_index(switched, cx);
+        }
         if let Some(Popover::Custom(name)) = &browser.chrome.popover
             && let Some(command) = name.strip_prefix("command:").map(str::to_owned)
         {
@@ -1167,14 +1177,6 @@ impl BrowserWindowView {
             return;
         }
         let now = crate::sidebar::motion_clock::now();
-        let switched = browser.profile_id != self.shown_profile;
-        if changed
-            && topics.intersects(
-                Topics::HISTORY | Topics::BOOKMARKS | Topics::TYPED_REDIRECTS | Topics::WINDOWS,
-            )
-        {
-            self.warm_active_index(switched, cx);
-        }
         if self
             .look
             .refresh(&self.state, self.window_id.as_str(), window.appearance())
@@ -1276,6 +1278,7 @@ impl BrowserWindowView {
             }
         }
         self.sync_hero(window, cx);
+        self.drop_index_once_idle(cx);
         self.show_over_empty_card(window, cx);
         self.sync_find(cx);
         self.sync_split_empty(window, cx);

@@ -55,6 +55,7 @@ impl Drop for SubmitWait {
 }
 
 const BACKGROUND_ROWS: usize = 256;
+const IDLE_INDEX_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Build {
@@ -95,6 +96,12 @@ pub(super) fn tab_rows<'a>(
 }
 
 impl IndexCache {
+    fn drop_in_background(self, cx: &gpui::App) {
+        cx.background_executor()
+            .spawn_with_priority(gpui::Priority::Low, async move { drop(self) })
+            .detach();
+    }
+
     fn refresh_history(&mut self, current: &Arc<History>) -> bool {
         let Some(delta) = self
             .key
@@ -169,7 +176,7 @@ impl IndexedState {
 impl BrowserWindowView {
     pub(crate) fn warm_active_index(&mut self, switched: bool, cx: &mut gpui::Context<Self>) {
         let open = self.panel.is_open();
-        if self.removed || (!open && self.state.focus_order.first() != Some(&self.window_id)) {
+        if self.removed || (!open && !self.is_front_window()) {
             self.panel.profile_warmup = None;
         } else if switched && !open {
             self.panel.profile_warmup = Some(cx.spawn(async move |this, cx| {
@@ -182,6 +189,29 @@ impl BrowserWindowView {
             }));
         } else if open || self.panel.profile_warmup.is_none() {
             self.panel.warm_index(&self.state, &self.window_id, cx);
+        }
+    }
+
+    pub(crate) fn is_front_window(&self) -> bool {
+        self.state.focus_order.first() == Some(&self.window_id)
+    }
+
+    pub(crate) fn drop_index_once_idle(&mut self, cx: &mut gpui::Context<Self>) {
+        let used = |view: &Self| view.is_front_window() || view.panel.is_open();
+        if used(self) || self.panel.index.is_none() {
+            self.panel.idle_index = None;
+        } else if self.panel.idle_index.is_none() {
+            self.panel.idle_index = Some(cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(IDLE_INDEX_TIMEOUT).await;
+                let _ = this.update(cx, |view, cx| {
+                    view.panel.idle_index = None;
+                    let idle = !used(view);
+                    let built = |cache: &mut IndexCache| cache.data.get().is_some();
+                    if let Some(old) = view.panel.index.take_if(|cache| idle && built(cache)) {
+                        old.drop_in_background(cx);
+                    }
+                });
+            }));
         }
     }
 }
@@ -326,12 +356,11 @@ impl CommandPanel {
         cx: &gpui::App,
     ) -> Option<IndexedState> {
         self.profile_warmup = None;
+        self.idle_index = None;
         let input = self.input.downgrade();
         let (cache, old) = self.prepare_index(state, window);
         if let Some(old) = old {
-            cx.background_executor()
-                .spawn_with_priority(gpui::Priority::Low, async move { drop(old) })
-                .detach();
+            old.drop_in_background(cx);
         }
         if let Some(data) = cache.data.get() {
             return Some(data.clone());
@@ -532,6 +561,46 @@ mod build_tests {
             let data = v.panel.index.as_ref().unwrap().data.get().unwrap();
             assert!(data.index.has_host("fresh.test"));
         });
+    }
+
+    #[gpui::test]
+    fn a_window_left_behind_drops_its_index_until_it_returns(cx: &mut gpui::TestAppContext) {
+        use crate::{host::UiHost, tests::support::Browser};
+        use state::{Action, windows::Popover, windows::WindowKind};
+        let browser = Browser::open(cx);
+        let (home, profile, host) = (&browser.window, browser.profile(), &browser.host);
+        for n in 0..300 {
+            host.dispatch(Action::RecordVisit {
+                profile: profile.clone(),
+                url: format!("https://{}{n}.test/", if n < 2 { "apple" } else { "page" }),
+                title: String::new(),
+                favicon: None,
+            });
+        }
+        let other = &host.open_window(WindowKind::Main, None).unwrap();
+        let index = |cx: &mut gpui::TestAppContext, front: &WindowId, secs| {
+            let window = front.clone();
+            browser.act(cx, Action::FocusWindow { window });
+            cx.executor().advance_clock(IDLE_INDEX_TIMEOUT * secs / 60);
+            cx.run_until_parked();
+            browser.view(cx, |v| v.panel.index.as_ref().map(|c| Arc::as_ptr(&c.data)))
+        };
+        let built = [home, other, home, other, home].map(|w| index(cx, w, 25));
+        assert_eq!(built, [built[0]; 5], "a fast switch");
+        browser.keys(cx, "cmd-l");
+        assert_eq!(index(cx, other, 90), built[0], "an open bar keeps it");
+        browser.keys(cx, "escape");
+        assert_eq!(index(cx, other, 60), None);
+        let (window, popover) = (home.clone(), Some(Popover::Custom("command:none".into())));
+        host.dispatch(Action::SetPopover { window, popover });
+        let kept = [home, other].map(|w| index(cx, w, 60).is_some());
+        assert_eq!(kept, [true, false], "warm before any key");
+        let (url, window) = ("https://apple0.test/".into(), home.clone());
+        browser.act(cx, Action::RemoveHistory { profile, url });
+        host.dispatch(Action::FocusWindow { window });
+        browser.keys(cx, "cmd-l a p p l e");
+        let rows = browser.view(cx, |v| format!("{:?}", v.panel.result.items));
+        assert!(rows.contains("apple1") && !rows.contains("apple0"));
     }
 
     #[test]

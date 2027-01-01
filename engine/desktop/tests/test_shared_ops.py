@@ -3529,6 +3529,13 @@ int main() {
 
 
 OBSERVER_EXTRA_STUBS = {
+    'chrome/browser/ardia/ac_cli_owned_tabs.h': r'''
+#pragma once
+namespace ardia {
+inline content::WebContents* background = nullptr;
+inline bool IsUnshownCliTab(content::WebContents* contents) { return contents == background; }
+}
+''',
     'chrome/browser/ardia/ac_cli_token_policy.h': r'''
 #pragma once
 namespace ardia {
@@ -4219,6 +4226,7 @@ OBSERVER_TEST_MAIN = r'''
 
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_extension_windows.h"
+#include "chrome/browser/ardia/ac_cli_owned_tabs.h"
 #include "chrome/browser/ardia/ac_cli_token_policy.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "chrome/browser/profiles/profile.h"
@@ -4227,6 +4235,7 @@ OBSERVER_TEST_MAIN = r'''
 
 bool (*g_ardia_linux_off_the_record_navigation)(content::WebContents*, const GURL&) = nullptr;
 bool (*g_ardia_linux_present_companion)(BrowserWindowInterface*, bool) = nullptr;
+bool (*g_ardia_linux_activate_contents)(BrowserWindowInterface*, content::WebContents*) = nullptr;
 bool (*g_ardia_linux_target_url)(content::WebContents*, const GURL&) = nullptr;
 bool (*g_ardia_linux_renderer_unresponsive)(content::WebContents*, content::RenderWidgetHost*,
                                            const base::RepeatingClosure&) = nullptr;
@@ -4348,7 +4357,16 @@ void TestHostHooks() {
     }
   }
   PictureInPictureWindowManager::GetInstance()->active_ = nullptr;
+  auto& request = g_ardia_linux_activate_contents;
+  assert(request && !request(&browser, page));
+  ardia::background = page;
+  assert(!request(&other, page) && request(&browser, page));
+  assert(*host.events.at(0).FindString("reason") == "page");
+  host.events.clear();
   ardia::activating = page;
+  assert(request(&browser, page) && *host.events.at(0).FindString("reason") == "cli");
+  host.events.clear();
+  ardia::background = nullptr;
   assert(present(&browser, true) && *host.events.at(0).FindString("reason") == "cli");
   host.events.clear();
   ardia::activating = nullptr;
@@ -4398,7 +4416,7 @@ void TestHostHooks() {
   assert(!hover(page, link) && !hang(page, &first, restart));
   assert(present(&browser, true) && host.events.empty());
   UninstallDesktopHostHooks();
-  assert(!hover && !present && !hang && !recover && !g_ardia_linux_off_the_record_navigation);
+  assert(!hover && !present && !request && !hang && !recover && !g_ardia_linux_off_the_record_navigation);
   browser.model.tabs_.clear();
   assert(!first.observer && !second.observer);
 }

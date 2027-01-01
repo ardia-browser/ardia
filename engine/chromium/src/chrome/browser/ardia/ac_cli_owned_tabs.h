@@ -14,6 +14,7 @@ namespace ardia {
 void NoteCliOwnedTarget(const std::string& target_id);
 void ForgetCliOwnedTarget(const std::string& target_id);
 bool IsCliOwnedTab(content::WebContents* contents);
+bool IsUnshownCliTab(content::WebContents* contents);
 
 }
 

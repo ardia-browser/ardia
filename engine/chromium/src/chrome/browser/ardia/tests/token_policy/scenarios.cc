@@ -274,7 +274,7 @@ void TestExplicitActivationOnlyDuringDispatch() {
   CHECK(!ardia::IsCliActivation(Hosts().at("page")->contents));
   g_explicit = false;
   CHECK(connection.Send(3, "s1", "Input.dispatchMouseEvent"));
-  CHECK(connection.Send(4, "s1", "Runtime.evaluate", R"({"expression":"window.focus()"})"));
+  CHECK(connection.Send(4, "s1", "Runtime.evaluate", R"js({"expression":"window.focus()"})js"));
   CHECK(!connection.Send(5, "invalid", "Page.bringToFront"));
   CHECK(g_dispatched == before + 4);
 }

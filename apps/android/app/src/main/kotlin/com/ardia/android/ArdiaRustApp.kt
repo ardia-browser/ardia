@@ -23,7 +23,6 @@ import com.ardia.android.update.AppUpdates
 import com.ardia.browser.DevelopmentWebViewEngine
 import com.ardia.browser.WebViewWarmUp
 import com.ardia.mobile.SettingKey
-import com.ardia.mobile.ViewProfile
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,8 +32,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
@@ -159,7 +156,6 @@ class ArdiaRustApp : EngineApplication(), SyncOwner {
         SyncProcessWatch(sync).attach()
         SystemEntryPoints.watch(this, store, sync, scope)
         scope.launch(Dispatchers.Default) { dropUnlistedIcons(browser, sync) }
-        scope.launch { followSpaces(store, sync) }
         scope.launch {
             sync.received.collect { notices -> browser.notice(if (notices.size == 1) "Tab from ${notices[0].device}" else "${notices.size} tabs from your devices") }
         }
@@ -170,13 +166,6 @@ class ArdiaRustApp : EngineApplication(), SyncOwner {
         browser.runAutoArchive()
         if (bundledTabs == null) browser.engine.prepareNewWebView()
         AppUpdates.start(this, scope, browser::openSettings)
-    }
-
-    private suspend fun followSpaces(store: CoreStore, sync: AndroidSync) {
-        combine(sync.loaded, sync.state) { loaded, state -> (state.view?.profiles ?: emptyList<ViewProfile>().takeIf { loaded })?.map { it.syncId to it.isDefault } }
-            .filterNotNull()
-            .distinctUntilChanged()
-            .collect { spaces -> store.showSpaces(spaces.map { it.first }, (spaces.firstOrNull { it.second } ?: spaces.firstOrNull())?.first) }
     }
 
     private suspend fun dropUnlistedIcons(browser: Browser, sync: AndroidSync) {

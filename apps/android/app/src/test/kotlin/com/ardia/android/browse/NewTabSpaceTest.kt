@@ -1,5 +1,6 @@
 package com.ardia.android.browse
 
+import com.ardia.android.media.shownTabs
 import com.ardia.mobile.Core
 import com.ardia.mobile.CoreConfig
 import com.ardia.mobile.TabAction
@@ -90,6 +91,28 @@ class NewTabSpaceTest {
     @Test
     fun aNewTabIsAlwaysAmongTheTabsShown() {
         assertEquals(listOf(open().id), tabs.deckSnapshot().order.map { it.id })
+    }
+
+    @Test
+    fun theBarCountsTheTabsThatTheDeckShows() {
+        fun assertCounts(vararg counts: Int) = assertEquals(
+            counts.toList(),
+            listOf(false, true).map { side ->
+                val shown = tabs.snapshot().shownTabs(side).map { it.id }
+                assertEquals(tabs.deckOrder().filter { it.isPrivate == side }.map { it.id }, shown)
+                shown.size
+            },
+        )
+        tabs.setSpaces(TabSpaces(current = null, defaultId = null, known = emptyList()))
+        listOf("work", "work", null, "personal", "gone").forEach { open(after = null, spaceId = it) }
+        open(isPrivate = true)
+        assertCounts(5, 1)
+        view("work")
+        assertCounts(2, 1)
+        view("personal")
+        assertCounts(3, 1)
+        view("deleted")
+        assertCounts(5, 1)
     }
 
     @Test

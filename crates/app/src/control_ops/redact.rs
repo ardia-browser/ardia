@@ -283,25 +283,18 @@ fn strip_userinfo(authority: &str) -> &str {
 
 fn redact_path(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
-    let mut start = 0;
-    for (i, c) in path.char_indices() {
-        if matches!(c, '/' | '\\') {
-            let segment = &path[start..i];
-            out.push_str(if !segment.is_empty() && secret_segment(segment) {
-                REDACTED
-            } else {
-                segment
-            });
-            out.push(c);
-            start = i + c.len_utf8();
-        }
+    for piece in path.split_inclusive(['/', '\\']) {
+        let (seg, sep) = match piece.strip_suffix(['/', '\\']) {
+            Some(seg) => (seg, &piece[seg.len()..]),
+            None => (piece, ""),
+        };
+        out.push_str(if !seg.is_empty() && secret_segment(seg) {
+            REDACTED
+        } else {
+            seg
+        });
+        out.push_str(sep);
     }
-    let tail = &path[start..];
-    out.push_str(if !tail.is_empty() && secret_segment(tail) {
-        REDACTED
-    } else {
-        tail
-    });
     out
 }
 
@@ -312,25 +305,16 @@ pub fn redact_url(url: &str, clipped: bool) -> String {
     let minimized = crate::control_decide::minimized_url(url);
     let (origin, path) = match split_url_scheme(minimized) {
         Some((scheme, rest)) => {
-            let (host_and_port, path, empty_path) =
-                if state::omnibox::url::is_web_authority_scheme(scheme) {
-                    let (authority, path) =
-                        state::omnibox::url::split_scheme_authority(scheme, rest);
-                    (strip_userinfo(authority), path, path.is_empty())
-                } else if scheme.eq_ignore_ascii_case("file") {
-                    let (authority, path) = state::omnibox::url::split_authority(rest);
-                    (strip_userinfo(authority), path, path.is_empty())
-                } else {
-                    let (raw_authority, slash_path) =
-                        rest.find('/').map_or((rest, ""), |at| rest.split_at(at));
-                    let host_and_port = strip_userinfo(raw_authority);
-                    let host_offset = raw_authority.len() - host_and_port.len();
-                    let empty = slash_path.is_empty();
-                    match host_and_port.find('\\') {
-                        Some(at) => (&host_and_port[..at], &rest[host_offset + at..], empty),
-                        None => (host_and_port, slash_path, empty),
-                    }
-                };
+            let (authority, tail) = state::omnibox::url::split_scheme_authority(scheme, rest);
+            let empty_path = tail.is_empty();
+            let host_and_port = strip_userinfo(authority);
+            let (host_and_port, path) = match host_and_port.find('\\') {
+                Some(at) => (
+                    &host_and_port[..at],
+                    &rest[rest.len() - tail.len() - host_and_port.len() + at..],
+                ),
+                None => (host_and_port, tail),
+            };
             if !host_and_port.starts_with('[')
                 && let Some(colon) = host_and_port.find(':')
             {

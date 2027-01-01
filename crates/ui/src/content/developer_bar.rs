@@ -172,7 +172,7 @@ fn without_user_info(url: &str) -> String {
     }
     let rest =
         state::omnibox::url::trim_scheme_separators(&url[..scheme_end], &url[scheme_end + 3..]);
-    let (authority, _) = state::omnibox::url::split_authority(rest);
+    let (authority, _) = state::omnibox::url::split_scheme_authority(&url[..scheme_end], rest);
     match authority.rfind('@') {
         Some(at) => format!("{}{}", &url[..scheme_end + 3], &rest[at + 1..]),
         None => url.to_owned(),
@@ -636,6 +636,14 @@ mod tests {
         assert_eq!(
             without_user_info("https://\\user:pw@site.test/a"),
             "https://site.test/a"
+        );
+        assert_eq!(
+            without_user_info("sftp://DOMAIN\\alice:secret@server.example/x"),
+            "sftp://server.example/x"
+        );
+        assert_eq!(
+            without_user_info("file://server\\@trusted.com/x"),
+            "file://server\\@trusted.com/x"
         );
     }
 

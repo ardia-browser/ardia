@@ -730,15 +730,11 @@ pub fn url_for_display(url: &str) -> String {
     let rest = scheme_of(url)
         .and_then(|scheme| {
             let after = url.strip_prefix(scheme)?.strip_prefix("://")?;
-            Some((scheme, trim_scheme_separators(scheme, after)))
+            let trimmed = trim_scheme_separators(scheme, after);
+            let at = split_scheme_authority(scheme, trimmed).0.rfind('@');
+            Some(at.and_then(|at| trimmed.get(at + 1..)).unwrap_or(trimmed))
         })
-        .map_or(url, |(_, after)| {
-            let (authority, _) = split_authority(after);
-            authority
-                .rfind('@')
-                .and_then(|at| after.get(at + 1..))
-                .unwrap_or(after)
-        });
+        .unwrap_or(url);
     let (host, tail) = rest
         .find(['/', '\\', '?', '#', ':'])
         .and_then(|at| rest.split_at_checked(at))
@@ -1474,6 +1470,31 @@ mod tests {
             assert_eq!(host_of(url), host, "host_of({url})");
             assert_eq!(url_for_display(url), shown, "url_for_display({url})");
             assert_eq!(display_url(url), displayed, "display_url({url})");
+        }
+    }
+
+    #[test]
+    fn display_keeps_non_special_userinfo_and_stops_special_hosts_at_backslash() {
+        for (url, expected) in [
+            (
+                "sftp://DOMAIN\\alice:secret@server.example/x",
+                "server.example/x",
+            ),
+            (
+                "sftp://DOMAIN\\alice:secret@server.example\\x",
+                "server.example\\x",
+            ),
+            (
+                "https://evil.example\\@trusted.example/x",
+                "evil.example\\@trusted.example/x",
+            ),
+            (
+                "file://server\\@trusted.example/x",
+                "server\\@trusted.example/x",
+            ),
+        ] {
+            assert_eq!(url_for_display(url), expected, "url_for_display({url})");
+            assert_eq!(display_url(url), expected, "display_url({url})");
         }
     }
 

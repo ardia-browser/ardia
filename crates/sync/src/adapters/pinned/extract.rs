@@ -431,7 +431,8 @@ fn defer_ungrouping(
     cx: &ExtractContext,
     values: &mut IndexMap<String, Value>,
     kept: &HashSet<String>,
-) {
+) -> HashSet<String> {
+    let mut adjusted = HashSet::new();
     let mut pending = HashMap::new();
     for (key, value) in values.iter() {
         let Some(id) = key.strip_prefix(PIN_TAB) else {
@@ -452,12 +453,12 @@ fn defer_ungrouping(
         }
     }
     if pending.is_empty() {
-        return;
+        return adjusted;
     }
     let moved = reordered_pins(cx, values);
     pending.retain(|key, _| !moved.contains(key));
     if pending.is_empty() {
-        return;
+        return adjusted;
     }
     let mut sections = [Vec::new(), Vec::new()];
     for (key, value) in values {
@@ -472,17 +473,24 @@ fn defer_ungrouping(
         }
         sections[pin_section(cx, id)].push((key, value));
     }
-    for section in sections {
-        if section
-            .iter()
-            .map(|(_, v)| v["pos"].as_str())
-            .is_sorted_by(|a, b| a < b)
+    for mut section in sections {
+        if section.iter().all(|(_, v)| v["g"].is_null())
+            || section
+                .iter()
+                .map(|(_, v)| v["pos"].as_str())
+                .is_sorted_by(|a, b| a < b)
         {
             continue;
         }
-        let anchors: Vec<_> = section
+        let slots: Vec<_> = section
+            .chunk_by_mut(|(_, a), (_, b)| {
+                !a["g"].is_null() && !b["g"].is_null() && a["pos"] == b["pos"]
+            })
+            .collect();
+        let anchors: Vec<_> = slots
             .iter()
-            .map(|(key, v)| {
+            .map(|slot| {
+                let (key, v) = &slot[0];
                 if !v["g"].is_null() {
                     v["pos"].as_str().map(str::to_owned)
                 } else {
@@ -493,12 +501,28 @@ fn defer_ungrouping(
             })
             .collect();
         let positions = assign_positions(&anchors.iter().map(Option::as_deref).collect::<Vec<_>>());
-        for ((_, value), pos) in section.into_iter().zip(positions) {
-            if value["g"].is_null() {
-                value["pos"] = Value::String(pos);
+        for (slot, pos) in slots.into_iter().zip(positions) {
+            for (key, value) in slot {
+                if value["pos"] == pos {
+                    continue;
+                }
+                if !value["g"].is_null() {
+                    if let Some(remote) = cx.remote(key) {
+                        if !remote.is_object()
+                            || remote["g"] != value["g"]
+                            || remote["pos"] != value["pos"]
+                        {
+                            continue;
+                        }
+                        **value = remote.clone();
+                    }
+                    adjusted.insert((*key).clone());
+                }
+                value["pos"] = Value::String(pos.clone());
             }
         }
     }
+    adjusted
 }
 
 fn names_a_local_file(pin: &Value) -> bool {
@@ -591,7 +615,7 @@ pub fn extract_pinned(
         .filter(|k| choice_of(k).is_some_and(|c| choice_still_out(&chosen, &c, cx.stamp(k))))
         .cloned()
         .collect();
-    defer_ungrouping(cx, &mut values, &kept);
+    let adjusted = defer_ungrouping(cx, &mut values, &kept);
     let local_depths = super::local_group_depths(&s, profile, true);
     let folded: HashSet<String> = cx
         .state()
@@ -611,6 +635,7 @@ pub fn extract_pinned(
     let cycle = cycle.clone();
     let profile = profile.clone();
     let extraction = Extraction::of(values)
+        .replacing(move |k| adjusted.contains(k))
         .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k) || local_files.hold(k))
         .republishing(move |k| republished.contains(k))
         .keeping_local(move |k| kept.contains(k))
@@ -778,6 +803,73 @@ mod tests {
                 let mut received = [0, 1, 2];
                 received.sort_by_key(|&id| (values[&keys[id]]["pos"].as_str().unwrap(), &keys[id]));
                 assert_eq!(received, order, "rows={rows}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_pin_can_go_before_between_or_after_tied_returning_pins() {
+        for name in ["Manual", "Handbook"] {
+            let mut scope = ScopeState::default();
+            let base = json!({"g": "gone", "pos": "V", "u": HOME, "t": "Manual"});
+            for id in ["a", "b"] {
+                let key = format!("{PIN_TAB}{id}");
+                scope.put_base(&key, base.to_string());
+                let mut renamed = base.clone();
+                renamed["t"] = json!(name);
+                scope.put_record(
+                    &key,
+                    SyncRecord {
+                        h: "0000000000003-0000-other".into(),
+                        v: renamed,
+                        o: ("other".into(), 3),
+                    },
+                );
+            }
+            scope.put_record(
+                &format!("{PIN_GROUP}gone"),
+                SyncRecord {
+                    h: "0000000000002-0000-other".into(),
+                    v: Value::Null,
+                    o: ("other".into(), 2),
+                },
+            );
+            for rows in [false, true] {
+                if rows {
+                    for id in ["a", "b", "x"] {
+                        scope.put_base(&format!("{PIN_ROW}{id}"), ROW.to_string());
+                    }
+                }
+                let cx = ExtractContext::new(&scope, 0);
+                for order in [["a", "x", "b"], ["x", "a", "b"], ["a", "b", "x"]] {
+                    let keys = order.map(|id| format!("{PIN_TAB}{id}"));
+                    let mut values = IndexMap::new();
+                    for (key, pos) in keys.iter().zip(assign_positions(&[None; 3])) {
+                        values.insert(
+                            key.clone(),
+                            json!({"g": null, "pos": pos, "u": HOME, "t": "Manual"}),
+                        );
+                    }
+                    let adjusted = defer_ungrouping(&cx, &mut values, &HashSet::new());
+                    assert_eq!(adjusted.len(), usize::from(order[1] == "x"));
+                    for key in adjusted {
+                        assert_eq!(values[&key]["t"], name);
+                        assert_eq!(values[&key]["g"], "gone");
+                    }
+                    let mut received = keys.clone();
+                    received.sort_by(|a, b| {
+                        values[a]["pos"]
+                            .as_str()
+                            .cmp(&values[b]["pos"].as_str())
+                            .then_with(|| state::sync_engine::canon::utf16_order(a, b))
+                    });
+                    assert_eq!(received, keys, "rows={rows}");
+                    let unchanged = ["a", "b"]
+                        .into_iter()
+                        .filter(|id| values[&format!("{PIN_TAB}{id}")] == base)
+                        .count();
+                    assert_eq!(unchanged, if order[1] == "x" { 1 } else { 2 });
+                }
             }
         }
     }

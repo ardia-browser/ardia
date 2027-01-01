@@ -223,34 +223,38 @@ def collect_service_identities():
         source_path = Path(source)
         if source_path.is_symlink() or not source_path.is_dir():
             continue
-        stack = [source_path]
-        has_symlink = False
-        dir_services = set()
+        per_dir = {}
         per_file = {}
-        while stack and not has_symlink:
-            current = stack.pop()
+
+        def scan_dir(directory):
             try:
-                with os.scandir(current) as scanner:
+                with os.scandir(directory) as scanner:
                     entries = list(scanner)
             except OSError:
-                has_symlink = True
-                break
+                return None
+            services = set()
             for entry in entries:
                 if entry.is_symlink():
-                    has_symlink = True
-                    break
+                    return None
+                entry_path = Path(entry.path)
                 if entry.is_dir(follow_symlinks=False):
-                    stack.append(Path(entry.path))
+                    child_services = scan_dir(entry_path)
+                    if child_services is None:
+                        return None
+                    services.update(child_services)
                 elif entry.is_file(follow_symlinks=False) and os.path.splitext(entry.name)[1] in SERVICE_EXTENSIONS:
                     try:
-                        services = registered_services(Path(entry.path).read_text(encoding="utf-8"))
+                        file_services = registered_services(entry_path.read_bytes().decode("utf-8"))
                     except (OSError, UnicodeDecodeError):
-                        services = []
-                    rel = Path(entry.path).as_posix()
-                    per_file[rel] = service_digest(SERVICE_FILE_PREFIX, services)
-                    dir_services.update(services)
-        if not has_symlink:
-            identities[source] = service_digest(SERVICE_DIR_PREFIX, sorted(dir_services))
+                        file_services = []
+                    per_file[entry_path.as_posix()] = service_digest(SERVICE_FILE_PREFIX, file_services)
+                    services.update(file_services)
+            ordered = sorted(services)
+            per_dir[directory.as_posix()] = service_digest(SERVICE_DIR_PREFIX, ordered)
+            return ordered
+
+        if scan_dir(source_path) is not None:
+            identities.update(per_dir)
             identities.update(per_file)
     return identities
 

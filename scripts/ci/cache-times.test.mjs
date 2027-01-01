@@ -22,7 +22,9 @@ const BUILD_RS = join(REPO, "crates/engine/build.rs");
 const CHROMIUM_DIR = "engine/chromium/src/chrome/browser/ardia";
 const CORE_DIR = "engine/core/src/ardia/core";
 const TABS_CC = `${CHROMIUM_DIR}/ac_tabs.cc`;
+const NESTED_CC = `${CHROMIUM_DIR}/tests/nested/x.cc`;
 const EXT_MM = `${CORE_DIR}/ardiacore_tab_extensions.mm`;
+const RENDERER_MM = `${CORE_DIR}/renderer/r.mm`;
 const HEADER = `${CORE_DIR}/public/ArdiaCore.h`;
 const BASE = 1_700_000_000;
 const BUMP = BASE + 500;
@@ -71,7 +73,9 @@ function initFixtureRepo() {
   writeRepoFile(repo, "crates/other/Cargo.toml", '[package]\nname = "other"\nversion = "0.1.0"\nedition = "2021"\n');
   writeRepoFile(repo, "crates/other/src/lib.rs", "pub fn other() -> u32 { 1 }\n");
   writeRepoFile(repo, TABS_CC, "AC_ENGINE_CALL(ac_tabs_list)\nint tabs() { return 1; }\n");
+  writeRepoFile(repo, NESTED_CC, "int nested() { return 1; }\n");
   writeRepoFile(repo, EXT_MM, "int ext() { return 1; }\n");
+  writeRepoFile(repo, RENDERER_MM, "AC_ENGINE_CALL(ac_renderer)\nint r() { return 1; }\n");
   writeRepoFile(repo, HEADER, "int header_v1();\n");
   git(repo, "init", "-q");
   git(repo, "add", "-A");
@@ -122,9 +126,15 @@ test("cache-times.py restores non-service engine edits and invalidates service o
   runCacheTimes(repo, "record", baseSha, baseReceipt);
   const recorded = JSON.parse(readFileSync(baseReceipt, "utf8"));
   assert.ok(recorded[CHROMIUM_DIR][0].startsWith("engine-services-dir:v1:"));
+  assert.ok(recorded[`${CHROMIUM_DIR}/tests`][0].startsWith("engine-services-dir:v1:"));
+  assert.ok(recorded[`${CHROMIUM_DIR}/tests/nested`][0].startsWith("engine-services-dir:v1:"));
   assert.ok(recorded[CORE_DIR][0].startsWith("engine-services-dir:v1:"));
+  assert.ok(recorded[`${CORE_DIR}/renderer`][0].startsWith("engine-services-dir:v1:"));
+  assert.ok(recorded[`${CORE_DIR}/public`][0].startsWith("engine-services-dir:v1:"));
   assert.ok(recorded[TABS_CC][0].startsWith("engine-services-file:v1:"));
+  assert.ok(recorded[NESTED_CC][0].startsWith("engine-services-file:v1:"));
   assert.ok(recorded[EXT_MM][0].startsWith("engine-services-file:v1:"));
+  assert.ok(recorded[RENDERER_MM][0].startsWith("engine-services-file:v1:"));
   assert.ok(recorded[HEADER][0].startsWith("100644 blob "));
   assert.ok(recorded["crates/engine/src/lib.rs"][0].startsWith("100644 blob "));
 
@@ -155,6 +165,41 @@ test("cache-times.py restores non-service engine edits and invalidates service o
   });
   assert.equal(mtimeSec(repo, TABS_CC), BASE);
   assert.equal(mtimeSec(repo, CHROMIUM_DIR), BASE);
+
+  resetToBase();
+  commitAndRestore(() => {
+    writeRepoFile(repo, NESTED_CC, "int nested() { return 2; }\n");
+    writeRepoFile(repo, RENDERER_MM, "AC_ENGINE_CALL(ac_renderer)\nint r() { return 2; }\n");
+  });
+  for (const rel of [
+    NESTED_CC,
+    `${CHROMIUM_DIR}/tests/nested`,
+    `${CHROMIUM_DIR}/tests`,
+    CHROMIUM_DIR,
+    RENDERER_MM,
+    `${CORE_DIR}/renderer`,
+    CORE_DIR,
+  ]) {
+    assert.equal(mtimeSec(repo, rel), BASE, rel);
+  }
+
+  resetToBase();
+  const crFile = `${CORE_DIR}/cr_line.cc`;
+  writeRepoFile(repo, crFile, "// note\rAC_ENGINE_CALL(ac_cr_hidden)\n");
+  git(repo, "add", "-A");
+  git(repo, "commit", "-qm", "bare-cr");
+  const crSha = git(repo, "rev-parse", "HEAD");
+  const crReceipt = join(root, "cr.json");
+  stampAll(repo, BASE);
+  runCacheTimes(repo, "record", crSha, crReceipt);
+  const crData = JSON.parse(readFileSync(crReceipt, "utf8"));
+  assert.equal(crData[crFile][0], recorded[EXT_MM][0]);
+  assert.equal(crData[CORE_DIR][0], recorded[CORE_DIR][0]);
+  commitAndRestore(() => {
+    writeRepoFile(repo, crFile, "// note\nAC_ENGINE_CALL(ac_cr_hidden)\n");
+  }, crReceipt);
+  assert.equal(mtimeSec(repo, crFile), BUMP);
+  assert.equal(mtimeSec(repo, CORE_DIR), BUMP);
 
   resetToBase();
   commitAndRestore(() => {

@@ -1,13 +1,31 @@
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import stat
 import subprocess
 try:
     import tomllib
 except ImportError:
     tomllib = None
+
+SERVICE_MACROS = (
+    "AC_ENGINE_CALL(",
+    "AC_PROFILE_CALL(",
+    "AC_ARGS_CALL(",
+)
+SERVICE_SOURCES = (
+    "engine/chromium/src/chrome/browser/ardia",
+    "engine/core/src/ardia/core",
+)
+SERVICE_EXTENSIONS = (".cc", ".mm")
+SERVICE_IDENTITY_PREFIX = "engine-services-"
+SERVICE_DIR_PREFIX = "engine-services-dir:v1:"
+SERVICE_FILE_PREFIX = "engine-services-file:v1:"
+SERVICE_NAME_RE = re.compile(r"[A-Za-z0-9_]*")
+ENGINE_PACKAGE_DIR = "crates/engine"
 
 
 def git(*args):
@@ -182,7 +200,78 @@ def holds_artifacts(target_dir):
     return target_dir.is_dir() and any(target_dir.iterdir())
 
 
+def registered_services(text):
+    services = set()
+    for raw in text.split("\n"):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        for macro in SERVICE_MACROS:
+            if line.startswith(macro):
+                name = SERVICE_NAME_RE.match(line[len(macro):].lstrip()).group(0)
+                if name.startswith("ac_"):
+                    services.add(name)
+                break
+    return sorted(services)
+
+
+def service_digest(prefix, services):
+    return prefix + hashlib.sha256("\n".join(services).encode("utf-8")).hexdigest()
+
+
+def collect_service_identities():
+    identities = {}
+    for source in SERVICE_SOURCES:
+        source_path = Path(source)
+        if source_path.is_symlink() or not source_path.is_dir():
+            continue
+        stack = [source_path]
+        has_symlink = False
+        dir_services = set()
+        per_file = {}
+        while stack and not has_symlink:
+            current = stack.pop()
+            try:
+                with os.scandir(current) as scanner:
+                    entries = list(scanner)
+            except OSError:
+                has_symlink = True
+                break
+            for entry in entries:
+                if entry.is_symlink():
+                    has_symlink = True
+                    break
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(Path(entry.path))
+                elif entry.is_file(follow_symlinks=False) and os.path.splitext(entry.name)[1] in SERVICE_EXTENSIONS:
+                    try:
+                        services = registered_services(Path(entry.path).read_text(encoding="utf-8"))
+                    except (OSError, UnicodeDecodeError):
+                        services = []
+                    rel = Path(entry.path).as_posix()
+                    per_file[rel] = service_digest(SERVICE_FILE_PREFIX, services)
+                    dir_services.update(services)
+        if not has_symlink:
+            identities[source] = service_digest(SERVICE_DIR_PREFIX, sorted(dir_services))
+            identities.update(per_file)
+    return identities
+
+
+def effective_identity(path, metadata, service_identities):
+    candidate = service_identities.get(path)
+    if candidate is None:
+        return metadata
+    if candidate.startswith(SERVICE_DIR_PREFIX) and metadata.startswith("040000 "):
+        return candidate
+    if candidate.startswith(SERVICE_FILE_PREFIX) and metadata.startswith(("100644 ", "100755 ")):
+        return candidate
+    return metadata
+
+
 def restore_times(commit, cached):
+    needs_services = any(
+        isinstance(entry, list) and entry and isinstance(entry[0], str) and entry[0].startswith(SERVICE_IDENTITY_PREFIX)
+        for entry in cached.values()
+    )
+    service_identities = collect_service_identities() if needs_services else {}
     supports_symlinks = os.utime in os.supports_follow_symlinks
     count = 0
     missing_dir = None
@@ -192,7 +281,14 @@ def restore_times(commit, cached):
                 continue
             missing_dir = None
         previous = cached.get(path)
-        if not previous or previous[0] != identity:
+        if not previous:
+            continue
+        expected = (
+            effective_identity(path, identity, service_identities)
+            if isinstance(previous[0], str) and previous[0].startswith(SERVICE_IDENTITY_PREFIX)
+            else identity
+        )
+        if previous[0] != expected:
             continue
         try:
             current = os.lstat(path)
@@ -214,6 +310,12 @@ def restore_times(commit, cached):
 
 
 def record_entries(commit, skipped=()):
+    if ENGINE_PACKAGE_DIR in skipped:
+        effective_skipped = tuple(skipped) + SERVICE_SOURCES
+        service_identities = {}
+    else:
+        effective_skipped = skipped
+        service_identities = collect_service_identities()
     recorded = {}
     missing_dir = None
     for path, identity in tracked_entries(commit):
@@ -221,10 +323,10 @@ def record_entries(commit, skipped=()):
             if path.startswith(missing_dir):
                 continue
             missing_dir = None
-        if skipped and not recordable(path, skipped):
+        if effective_skipped and not recordable(path, effective_skipped):
             continue
         try:
-            recorded[path] = [identity, os.lstat(path).st_mtime_ns]
+            recorded[path] = [effective_identity(path, identity, service_identities), os.lstat(path).st_mtime_ns]
         except (FileNotFoundError, NotADirectoryError):
             if identity.startswith("040000 "):
                 missing_dir = path + "/"

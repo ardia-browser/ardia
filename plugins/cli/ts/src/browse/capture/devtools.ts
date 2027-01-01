@@ -49,6 +49,10 @@ function ruleOrigin(rule: Record<string, unknown>, sheets: ReadonlyMap<string, s
   return `${String(selectors ?? "")}${where ? ` (${where})` : ""}`;
 }
 
+export function propertyName(name: string): string {
+  return name.startsWith("--") ? name : name.replace(/[A-Z]+/gu, (letters) => letters.toLowerCase());
+}
+
 function declarations(style: Record<string, unknown>, origin: string, order: number, agent = false): Declaration[] {
   const properties = Array.isArray(style["cssProperties"]) ? style["cssProperties"] : [];
   const byName = new Map<string, Declaration>();
@@ -57,7 +61,7 @@ function declarations(style: Record<string, unknown>, origin: string, order: num
     if (property["disabled"] === true || property["parsedOk"] === false) continue;
     if (typeof property["name"] !== "string" || typeof property["value"] !== "string") continue;
     const important = property["important"] === true || IMPORTANT.test(property["value"]);
-    const declared = { name: property["name"], value: property["value"].replace(IMPORTANT, ""), important, origin, order, agent };
+    const declared = { name: propertyName(property["name"]), value: property["value"].replace(IMPORTANT, ""), important, origin, order, agent };
     const earlier = byName.get(declared.name);
     if (earlier !== undefined && earlier.important && !declared.important) continue;
     byName.delete(declared.name);
@@ -200,14 +204,14 @@ async function computedStyles(page: Page, session: string | null, nodeId: unknow
   const out = new Map<string, string>();
   for (const raw of Array.isArray(answer["computedStyle"]) ? answer["computedStyle"] : []) {
     const item = record(raw);
-    if (typeof item["name"] === "string" && typeof item["value"] === "string") out.set(item["name"], item["value"]);
+    if (typeof item["name"] === "string" && typeof item["value"] === "string") out.set(propertyName(item["name"]), item["value"]);
   }
   return out;
 }
 
 export function wantedProperties(given: unknown): Set<string> | null {
   if (typeof given !== "string") return null;
-  const names = splitCsv(given);
+  const names = splitCsv(given).map(propertyName);
   return names.length > 0 ? new Set(names) : null;
 }
 

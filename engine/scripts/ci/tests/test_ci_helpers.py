@@ -1662,6 +1662,43 @@ esac
         patched = {e["name"]: e["id"]["mod_time"] for e in imported["entries"]}
         self.assertEqual(patched[str(src_file)], 8_000_000_000)
 
+    def test_threaded_drift_limits_restore_at_64_and_fall_back_at_65_without_mutating(self):
+        import mtime_rescue
+
+        out = self.tmp / "src/out/R"
+        out.mkdir(parents=True)
+        state = out / ".siso_fs_state"
+        state.write_bytes(b"state-bytes")
+        files = [write(self.tmp / f"src/many/{i}.cc", str(i)) for i in range(600)]
+        full_entries = [self.entry(f, f.stat().st_mtime_ns) for f in files]
+        record_entries = [(e["name"], e["id"]["mod_time"]) for e in full_entries]
+        writable = [str(self.tmp / "src") + "/", str((self.tmp / "src").resolve()) + "/"]
+
+        drifted_64 = [i * 9 for i in range(64)]
+        for idx in drifted_64:
+            os.utime(files[idx], ns=(1_000_000_000, 1_000_000_000))
+        drift_64 = mtime_rescue.collect_drift(full_entries, writable)
+        self.assertEqual(len(drift_64), 64)
+        record = {
+            "out": str(out),
+            "state": hashlib.sha256(b"state-bytes").hexdigest(),
+            "entries": record_entries,
+            "drift": drift_64,
+        }
+        summary = mtime_rescue.rescue_from_record(record, state, writable, dry_run=False)
+        self.assertEqual(summary, "mtime_rescue: 536 right, 64 restore, 0 patch, 0 changed, 0 missing")
+        for idx in drifted_64:
+            self.assertEqual(files[idx].stat().st_mtime_ns, full_entries[idx]["id"]["mod_time"])
+
+        drifted_65 = drifted_64 + [580]
+        for idx in drifted_65:
+            os.utime(files[idx], ns=(2_000_000_000, 2_000_000_000))
+        self.assertEqual(mtime_rescue.collect_drift(full_entries, writable), [])
+        self.assertEqual(mtime_rescue.scan_mtimes(record_entries, max_mismatches=64), (0, 0, None))
+        self.assertIsNone(mtime_rescue.rescue_from_record(record, state, writable, dry_run=False))
+        for idx in drifted_65:
+            self.assertEqual(files[idx].stat().st_mtime_ns, 2_000_000_000)
+
 
 class PlanTest(Scratch):
     def test_generation_names_the_chromium_version(self):

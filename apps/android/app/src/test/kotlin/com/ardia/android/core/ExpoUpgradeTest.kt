@@ -111,11 +111,14 @@ class ExpoUpgradeTest {
     @Test
     fun aValueTheCoreRefusesIsHeldLocallyInsteadOfDropped() {
         val core = open()
-        val refused = "[\"has a\u0007 bell\"]"
-        val preferences = StoredPreferences(mapOf("blocking.exemptHosts" to refused))
+        val refused = "[\"example.com\","
+        val partlyUnreadable = "[\"easylist\",\"has a\u0007 bell\"]"
+        val preferences = StoredPreferences(mapOf("blocking.exemptHosts" to refused, "filters.selection" to partlyUnreadable))
         val carried = ExpoBlockingCarry(core.settings(), preferences, File(folder.root, "core/${ExpoBlockingCarry.RECEIPT}")).run()
-        assertEquals(1, carried)
+        assertEquals(2, carried)
         assertEquals(refused, preferences.values[ExpoBlockingCarry.heldLocally("blocking.exemptHosts")])
+        assertEquals(SettingValue.Text("[\"easylist\"]"), core.settings().get(SettingKey.FILTER_SELECTION))
+        assertFalse(ExpoBlockingCarry.heldLocally("filters.selection") in preferences.values)
         runBlocking { core.shutdown() }
     }
 

@@ -4541,7 +4541,7 @@
     {
       "id": "mobile-core:entryLists",
       "source": "phone-legacy",
-      "guard": "Imported lists of sites with blocking off, chosen filter lists and dark page choices must be a JSON array or object of at most 4 MiB. Only clean entries of the right type become active, at most 10,000 sites, 1,000 filter lists and 4,096 dark page choices. The other entries stay stored as raw JSON and never reach the apps.",
+      "guard": "Imported lists of sites with blocking off, chosen filter lists and dark page choices must be a JSON array or object of at most 4 MiB. Only clean entries of the right type become active, at most 10,000 sites, 1,000 filter lists and 4,096 dark page choices. Entries that fail this stay stored as raw JSON and never reach the apps.",
       "checks": [
         "crates/browsing/src/settings/kept_entries.rs#pub(super) fn read(",
         "crates/browsing/src/settings/mod.rs#pub fn can_import(",

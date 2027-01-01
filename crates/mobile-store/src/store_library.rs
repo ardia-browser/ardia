@@ -425,6 +425,22 @@ impl Store {
         self.update_setting(key, |_| Ok((Some(value.clone()), ())))
     }
 
+    pub fn import_setting(&self, key: SettingKey, raw: &str) -> StoreResult<()> {
+        if !key.can_import(raw) {
+            return Err(StoreError::Invalid("setting value"));
+        }
+        {
+            let mut settings = self.settings.write();
+            let stored = raw.to_owned();
+            self.db
+                .writer()
+                .enqueue(move |tx| settings::write_setting(tx, key, Some(&stored)))?;
+            settings.insert_loaded(key.key(), raw);
+        }
+        self.emit(StoreEvent::SettingsChanged { keys: vec![key] });
+        Ok(())
+    }
+
     pub fn update_setting<T>(
         &self,
         key: SettingKey,

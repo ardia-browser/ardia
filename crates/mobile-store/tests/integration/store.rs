@@ -338,6 +338,27 @@ fn a_partial_expo_database_imports_what_it_has() {
         store.setting(SettingKey::BlockingExemptHosts),
         SettingValue::Text(r#"["a.example"]"#.into())
     );
+    let stored = || -> String {
+        store.flush().unwrap();
+        Connection::open(dir.path().join(mobile_store::DATABASE_FILE))
+            .unwrap()
+            .query_row(
+                "SELECT value FROM settings WHERE key = 'blocking.exemptHosts'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap()
+    };
+    assert_eq!(stored(), r#"["a.example",""]"#);
+    let key = SettingKey::BlockingExemptHosts;
+    store
+        .import_setting(key, r#"["b.example",null,"c.example"]"#)
+        .unwrap();
+    assert!(store.import_setting(key, "not a list").is_err());
+    store
+        .set_setting(key, &SettingValue::Text(r#"["c.example"]"#.into()))
+        .unwrap();
+    assert_eq!(stored(), r#"["c.example",null]"#);
     assert_eq!(
         store.setting(SettingKey::FilterSelection),
         SettingValue::Unset

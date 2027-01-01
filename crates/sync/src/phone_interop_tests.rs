@@ -817,26 +817,31 @@ fn a_space_added_back_while_the_deletion_is_unread_or_absent_keeps_it_on_phones(
 
 #[test]
 fn a_restored_mac_that_joined_with_unread_files_does_not_block_other_spaces() {
-    let mut home = household();
-    let restored = copied_to_another_mac(&home.desk, "Desk");
-    let before = files_under(home.folder.path());
-    create_profile(&home.desk.store, "Side");
-    settle(&[&home.desk]);
-    let unread = hide(new_files(home.folder.path(), &before));
-    restored.engine.stop(false);
-    home.rejoin(&restored);
-    for (whole, file) in unread {
-        std::fs::write(file, whole).unwrap();
+    for restart in [false, true] {
+        let mut home = household();
+        let mut restored = copied_to_another_mac(&home.desk, "Desk");
+        let before = files_under(home.folder.path());
+        create_profile(&home.desk.store, "Side");
+        settle(&[&home.desk]);
+        let unread = hide(new_files(home.folder.path(), &before));
+        restored.engine.stop(false);
+        home.rejoin(&restored);
+        if restart {
+            restored = copied_to_another_mac(&restored, "Desk");
+        }
+        for (whole, file) in unread {
+            std::fs::write(file, whole).unwrap();
+        }
+        settle(&[&restored]);
+        let later = create_profile(&home.laptop.store, "Later");
+        settle(&[&home.laptop, &restored]);
+        let space = space_of(&home.laptop, &later);
+        assert_eq!(home.told_to_clear(), Vec::<String>::new());
+        del_profile(&home.laptop.store, &later);
+        home.laptop.store.tell_sync_deleted(&later).unwrap();
+        settle(&[&home.laptop]);
+        assert_eq!(home.told_to_clear(), [space]);
     }
-    settle(&[&restored]);
-    let later = create_profile(&home.laptop.store, "Later");
-    settle(&[&home.laptop, &restored]);
-    let space = space_of(&home.laptop, &later);
-    assert_eq!(home.told_to_clear(), Vec::<String>::new());
-    del_profile(&home.laptop.store, &later);
-    home.laptop.store.tell_sync_deleted(&later).unwrap();
-    settle(&[&home.laptop]);
-    assert_eq!(home.told_to_clear(), [space]);
 }
 
 #[test]

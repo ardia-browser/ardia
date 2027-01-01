@@ -44,6 +44,7 @@ struct Ledger {
     machine: Option<String>,
     log: String,
     wrote: BTreeSet<String>,
+    joining_hold: Option<String>,
     old_holds: IndexMap<String, OldHold>,
     has: IndexMap<String, BTreeSet<String>>,
     deleted: Map<String, Value>,
@@ -78,6 +79,7 @@ impl Ledger {
     fn take_new_id(&mut self) {
         self.id = random_id();
         self.wrote.clear();
+        self.joining_hold = None;
     }
 
     fn key(&self) -> String {
@@ -165,7 +167,13 @@ pub fn log_of_this_launch(
     ledger.note_own_writes(said(scopes, &ledger));
     let current: &mut Option<String> = memory.slot(LEDGER);
     if current.as_ref() != Some(&ledger.log) || !scopes.contains_key(SPACES_SCOPE) {
-        scopes.shift_remove(SPACES_SCOPE);
+        if let Some(scope) = scopes.shift_remove(SPACES_SCOPE)
+            && let Some(hold) = scope.records.get(&hold_of(&ledger.id))
+            && hold.o.0 == ledger.log
+            && hold.v == json!({})
+        {
+            ledger.joining_hold = Some(hold.h.clone());
+        }
         ledger.log = random_id();
         *current = Some(ledger.log.clone());
     }
@@ -181,7 +189,9 @@ pub fn became_another_computer(doc: &mut SyncDoc, scopes: &Scopes) -> bool {
     if someone_else_wrote {
         let hold = hold_of(&ledger.id);
         let written = scopes[SPACES_SCOPE].records.get(&hold);
-        if let Some(own) = written.filter(|written| written.o.0 == ledger.log) {
+        if let Some(own) = written.filter(|written| {
+            written.o.0 == ledger.log || ledger.joining_hold.as_ref() == Some(&written.h)
+        }) {
             let old = OldHold {
                 written: own.h.clone(),
                 had: ledger.all_held(),

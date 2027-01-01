@@ -348,14 +348,8 @@ export function ardiaFieldLines(field: Record<string, unknown>): string[] {
 
 export function cruxLines(answer: Record<string, unknown>): string[] {
   const metrics = record(record(answer["record"])["metrics"]);
-  const names: readonly (readonly [string, MetricName, Metric["unit"]])[] = [
-    ["largest_contentful_paint", "LCP", "ms"],
-    ["interaction_to_next_paint", "INP", "ms"],
-    ["cumulative_layout_shift", "CLS", ""],
-    ["first_contentful_paint", "FCP", "ms"],
-  ];
   const parts: string[] = [];
-  for (const [key, label, unit] of names) {
+  for (const [key, label, unit] of FIELD_METRICS) {
     const p75 = record(record(metrics[key])["percentiles"])["p75"];
     if (p75 === undefined || p75 === null) continue;
     const value = Number(p75);

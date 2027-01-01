@@ -159,8 +159,10 @@ function conditionImpliesTrueWhenNull(cond, param) {
 function conditionRequiresNonNull(cond, param) {
   const s = unwrapOuterParens(cond);
   if (isNonNullAtom(s, param)) return true;
-  const parts = splitTopLevel(s, "&&");
-  return parts.length > 1 && parts.some((part) => conditionRequiresNonNull(part, param));
+  const orParts = splitTopLevel(s, "||");
+  if (orParts.length > 1) return orParts.every((part) => conditionRequiresNonNull(part, param));
+  const andParts = splitTopLevel(s, "&&");
+  return andParts.length > 1 && andParts.some((part) => conditionRequiresNonNull(part, param));
 }
 
 function parseStatementSpan(text, pos, limit) {
@@ -478,6 +480,8 @@ test("findUnguardedResponseHeaderDerefs rejects bypasses and accepts guarded acc
     ["nested-early-return.cc", "original_response_headers", "void Merge(const net::HttpResponseHeaders* original_response_headers, bool flag) { if (flag) { if (!original_response_headers) { return; } } original_response_headers->raw_headers(); }"],
     ["second-deref-unguarded.cc", "original_response_headers", "void Merge(const net::HttpResponseHeaders* original_response_headers) { if (original_response_headers) { original_response_headers->a(); } original_response_headers->b(); }"],
     ["or-nonnull-check.cc", "original_response_headers", "void Merge(const net::HttpResponseHeaders* original_response_headers, bool fallback) { if (original_response_headers || fallback) { original_response_headers->a(); } }"],
+    ["or-and-precedence-left.cc", "original_response_headers", "void Merge(const net::HttpResponseHeaders* original_response_headers, bool fallback, bool flag) { if (fallback || flag && original_response_headers) { original_response_headers->raw_headers(); } }"],
+    ["or-and-precedence-right.cc", "original_response_headers", "void Merge(const net::HttpResponseHeaders* original_response_headers, bool fallback, bool flag) { if (original_response_headers && flag || fallback) { original_response_headers->raw_headers(); } }"],
     ["or-short-circuit.cc", "original_response_headers", "void Merge(const net::HttpResponseHeaders* original_response_headers) { if (original_response_headers || original_response_headers->a()) {} }"],
     ["ternary-false-branch.cc", "original_response_headers", 'std::string Raw(const net::HttpResponseHeaders* original_response_headers) { return original_response_headers ? "" : original_response_headers->raw_headers(); }'],
     ["comma-after-and.cc", "original_response_headers", "void Merge(const net::HttpResponseHeaders* original_response_headers, bool flag) { Consume(original_response_headers && flag, original_response_headers->raw_headers()); }"],
@@ -495,6 +499,7 @@ test("findUnguardedResponseHeaderDerefs rejects bypasses and accepts guarded acc
     ["guarded-original.cc", "void Merge(const net::HttpResponseHeaders* original_response_headers) { if (!original_response_headers) { return; } original_response_headers->raw_headers(); }"],
     ["enclosing-if.cc", "void Merge(const net::HttpResponseHeaders* original_response_headers) { if (original_response_headers) { original_response_headers->a(); } }"],
     ["enclosing-and-if.cc", "void Merge(const net::HttpResponseHeaders* original_response_headers, bool flag) { if (flag && original_response_headers != nullptr) { original_response_headers->a(); } }"],
+    ["paren-or-and-if.cc", "void Merge(const net::HttpResponseHeaders* original_response_headers, bool fallback, bool flag) { if ((fallback || flag) && original_response_headers) { original_response_headers->raw_headers(); } }"],
     ["else-of-null.cc", "void Merge(const net::HttpResponseHeaders* original_response_headers) { if (!original_response_headers) { Log(); } else { original_response_headers->a(); } }"],
     ["else-of-or-null.cc", "void Merge(const net::HttpResponseHeaders* original_response_headers, bool flag) { if (!original_response_headers || !flag) { Log(); } else { original_response_headers->a(); } }"],
     ["short-circuit-and.cc", "void Merge(const net::HttpResponseHeaders* original_response_headers) { if (original_response_headers && original_response_headers->a()) {} }"],

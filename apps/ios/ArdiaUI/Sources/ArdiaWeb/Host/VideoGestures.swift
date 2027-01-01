@@ -215,7 +215,9 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
     hidesHUD?.cancel()
     switch gesture {
     case .brightness: startLevel = scene?.screen.brightness ?? 0
-    case .volume: startLevel = CGFloat(volumeSlider?.value ?? AVAudioSession.sharedInstance().outputVolume)
+    case .volume:
+      let shown = volumeSlider?.value ?? 0
+      startLevel = CGFloat(shown > 0 ? shown : AVAudioSession.sharedInstance().outputVolume)
     case .seek:
       hud.isShown = false
       (clock, seekTravel) = (nil, nil)

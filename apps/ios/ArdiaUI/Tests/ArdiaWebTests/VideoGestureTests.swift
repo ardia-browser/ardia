@@ -61,9 +61,9 @@ import Testing
       for step in Step.allCases {
         var (next, screen, own, away) = (state, screen, own, away)
         switch step {
-        case .swipe where !away: screen = next.chose(0.9, over: screen) ?? screen
-        case .leave where !away: (screen, away) = (next.left() ?? screen, true)
-        case .comeBack where away: (screen, away) = (next.returned(to: screen) ?? screen, false)
+        case .swipe: screen = next.chose(0.9, over: screen) ?? screen
+        case .leave: (screen, away) = (next.left() ?? screen, true)
+        case .comeBack: (screen, away) = (next.returned(to: screen) ?? screen, false)
         case .controlCenter where away: (screen, own) = (0.7, 0.7)
         case .end:
           screen = next.ended() ?? screen

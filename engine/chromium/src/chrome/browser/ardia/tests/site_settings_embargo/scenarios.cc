@@ -254,6 +254,33 @@ void HiddenPageRequestsRespectTheBlock() {
     }
   }
   g_ardia_auto_picture_in_picture_off = false;
+
+  Expect(!ardia::AutoPipBlockedForSite(nullptr, GURL(url)), "null map", "auto pip");
+  ardia::NotePictureInPictureRequest(nullptr);
+  Expect(!ardia::BlockHiddenPictureInPicture(nullptr), "null contents", "block");
+  content::WebContents empty{nullptr, GURL(url), nullptr, Visibility::HIDDEN};
+  ardia::NotePictureInPictureRequest(&empty);
+  Expect(!ardia::BlockHiddenPictureInPicture(&empty), "null context and frame", "block");
+
+  const GURL file_url("file:///tmp/video.html");
+  f.map->direct_values_[{file_url.spec(), ContentSettingsType::AUTO_PICTURE_IN_PICTURE}] =
+      CONTENT_SETTING_BLOCK;
+  Expect(!ardia::AutoPipBlockedForSite(f.map, file_url), "direct block", "not a pref rule");
+  content::WebContents file_hidden{&f.profile, file_url, &original, Visibility::HIDDEN};
+  Expect(ardia::BlockHiddenPictureInPicture(&file_hidden), "direct block", "hidden blocked");
+  content::WebContents file_visible{&f.profile, file_url, &original, Visibility::VISIBLE};
+  Expect(!ardia::BlockHiddenPictureInPicture(&file_visible), "direct block", "visible allowed");
+  ardia::NotePictureInPictureRequest(&file_hidden);
+  Expect(!ardia::BlockHiddenPictureInPicture(&file_hidden), "direct block", "manual once");
+  Expect(ardia::BlockHiddenPictureInPicture(&file_hidden), "direct block", "manual consumed");
+
+  SetSetting(f.profile, url, "autoPictureInPicture", "block");
+  content::WebContents tab{&f.profile, GURL(url), &original, Visibility::VISIBLE};
+  ardia::NotePictureInPictureRequest(&tab);
+  Expect(!ardia::BlockHiddenPictureInPicture(&tab), "visible consume", "visible allowed");
+  tab.visibility = Visibility::HIDDEN;
+  Expect(ardia::BlockHiddenPictureInPicture(&tab), "visible consume", "hidden blocked after consume");
+  SetSetting(f.profile, url, "autoPictureInPicture", "default");
 }
 
 bool Cleared(const permissions::PermissionDecisionAutoBlocker::Entry& entry) {

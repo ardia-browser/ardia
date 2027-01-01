@@ -1,3 +1,5 @@
+// Copyright 2026 Ardia. Apache-2.0.
+
 #include "chrome/browser/ardia/ac_auto_pip.h"
 
 #include <utility>
@@ -5,6 +7,9 @@
 #include "ardia/core/ac_content_hooks.h"
 #include "base/time/time.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
+#include "components/content_settings/core/browser/host_content_settings_map.h"
+#include "components/content_settings/core/common/content_settings.h"
+#include "components/content_settings/core/common/content_settings_types.h"
 #include "content/public/browser/document_user_data.h"
 #include "content/public/browser/visibility.h"
 #include "content/public/browser/web_contents.h"
@@ -29,24 +34,43 @@ DOCUMENT_USER_DATA_KEY_IMPL(PictureInPictureRequest);
 }
 
 void NotePictureInPictureRequest(content::WebContents* contents) {
-  PictureInPictureRequest::GetOrCreateForCurrentDocument(
-      contents->GetPrimaryMainFrame())->expires =
-      base::TimeTicks::Now() + blink::kActivationLifespan;
+  if (!contents) {
+    return;
+  }
+  if (content::RenderFrameHost* frame = contents->GetPrimaryMainFrame()) {
+    PictureInPictureRequest::GetOrCreateForCurrentDocument(frame)->expires =
+        base::TimeTicks::Now() + blink::kActivationLifespan;
+  }
 }
 
 bool BlockHiddenPictureInPicture(content::WebContents* contents) {
-  auto* request = PictureInPictureRequest::GetForCurrentDocument(
-      contents->GetPrimaryMainFrame());
-  if (request && base::TimeTicks::Now() < std::exchange(request->expires, {})) {
+  if (!contents) {
     return false;
+  }
+  if (content::RenderFrameHost* frame = contents->GetPrimaryMainFrame()) {
+    auto* request = PictureInPictureRequest::GetForCurrentDocument(frame);
+    if (request &&
+        base::TimeTicks::Now() < std::exchange(request->expires, {})) {
+      return false;
+    }
   }
   if (contents->GetVisibility() != content::Visibility::HIDDEN) {
     return false;
   }
-  return g_ardia_auto_picture_in_picture_off ||
-         AutoPipBlockedForSite(
-             HostContentSettingsMapFactory::GetForProfile(contents->GetBrowserContext()),
-             contents->GetLastCommittedURL());
+  if (g_ardia_auto_picture_in_picture_off) {
+    return true;
+  }
+  auto* context = contents->GetBrowserContext();
+  auto* map =
+      context ? HostContentSettingsMapFactory::GetForProfile(context) : nullptr;
+  if (!map) {
+    return false;
+  }
+  const GURL& url = contents->GetLastCommittedURL();
+  return map->GetContentSetting(
+             url, url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE) ==
+             CONTENT_SETTING_BLOCK ||
+         AutoPipBlockedForSite(map, url);
 }
 
 }

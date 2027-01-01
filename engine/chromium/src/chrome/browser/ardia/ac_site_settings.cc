@@ -167,23 +167,31 @@ struct AutoPipBlocks {
 
 AutoPipBlocks FindAutoPipBlocks(HostContentSettingsMap* map, const GURL& site) {
   AutoPipBlocks blocks;
-  if (!site.SchemeIsHTTPOrHTTPS()) {
+  constexpr auto type = ContentSettingsType::AUTO_PICTURE_IN_PICTURE;
+  if (!map || !Registered(type)) {
     return blocks;
   }
-  constexpr auto type = ContentSettingsType::AUTO_PICTURE_IN_PICTURE;
-  const std::string domain = RegistrableDomainOf(site);
+  const GURL target = SiteOf(site.spec());
+  if (!target.is_valid()) {
+    return blocks;
+  }
+  const std::string domain = RegistrableDomainOf(target);
   for (const auto& rule : map->GetSettingsForOneType(type)) {
     if (!UserException(map, rule) ||
         rule.GetContentSetting() != CONTENT_SETTING_BLOCK) {
       continue;
     }
-    GURL origin = SiteOf(rule.primary_pattern.ToString());
+    const std::string pattern = rule.primary_pattern.ToString();
+    if (pattern.find('*') != std::string::npos) {
+      continue;
+    }
+    GURL origin = SiteOf(pattern);
     if (!origin.is_valid() || RegistrableDomainOf(origin) != domain ||
         map->GetContentSetting(origin, origin, type) != CONTENT_SETTING_BLOCK) {
       continue;
     }
     if (map->IsOffTheRecord() && !rule.incognito &&
-        origin.spec() != site.spec()) {
+        origin.spec() != target.spec()) {
       blocks.inherited_sibling = true;
     } else {
       blocks.origins.push_back(std::move(origin));

@@ -64,6 +64,17 @@ test("scrub redacts Windows home paths across shapes while keeping prose and ide
     [String.raw`C:\Users\Dr. Jane Doe\Logs`, String.raw`C:\Users\<user>\Logs`],
     [String.raw`C:\Users\Jane Jr. Doe\Logs`, String.raw`C:\Users\<user>\Logs`],
     [String.raw`C:\Users\jane smith. doe\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\jane password=?hunter2`, String.raw`C:\Users\<user> password=<redacted>`],
+    ["C:\\Users\\Jane\u00a0Alice Smith\\Logs", "C:\\Users\\<user>\\Logs"],
+    [String.raw`C:\Users\Jane  (Alice) Smith\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\Jane van der de la Cruz Silva\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\Li An Bo Di Fu He Wu\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\'t Alice Hooft\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\'t Hooft\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`See C:\Users\'t Hooft. Next sentence.`, String.raw`See C:\Users\<user>. Next sentence.`],
+    [String.raw`Opening C:\Users\'t crashes every time`, String.raw`Opening C:\Users\<user> crashes every time`],
+    [String.raw`'C:\Users\D'Angelo'`, String.raw`'C:\Users\<user>'`],
+    [String.raw`C:\Users\jane@example.com Doe\Logs`, String.raw`C:\Users\<user>\Logs`],
     [String.raw`See C:\Users\jane. Next sentence.`, String.raw`See C:\Users\<user>. Next sentence.`],
     [String.raw`See C:\Users\jane. Next sentence: error`, String.raw`See C:\Users\<user>. Next sentence: error`],
     [String.raw`C:\Users\jane. Next sentence: error`, String.raw`C:\Users\<user>. Next sentence: error`],
@@ -124,6 +135,11 @@ test("scrub redacts Windows home paths across shapes while keeping prose and ide
   for (const [input, expected] of [
     [String.raw`failed in C:\Users\Dr. Jane Doe\Logs`, String.raw`failed in C:\Users\<user>\Logs`],
     [String.raw`failed in C:\Users\Jane Jr. Doe\Logs`, String.raw`failed in C:\Users\<user>\Logs`],
+    ["C:\\Users\\Jane\u00a0Alice Smith\\Logs", "C:\\Users\\<user>\\Logs"],
+    [String.raw`C:\Users\Jane  (Alice) Smith\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\Li An Bo Di Fu He Wu\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\'t Hooft\Logs`, String.raw`C:\Users\<user>\Logs`],
+    [String.raw`C:\Users\jane@example.com Doe\Logs`, String.raw`C:\Users\<user>\Logs`],
   ] as [string, string][]) {
     assert.deepEqual(freeText(input, 200), [expected, false], input);
   }

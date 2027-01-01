@@ -101,7 +101,7 @@ export function wholeWords(text: string, limit: number): string {
 const WIN_TAIL = ".,;:!?)]}";
 const WIN_HOME_PREFIX =
   /(?:(?<![A-Za-z0-9_.:\\])(?:\\\\[?.]\\[A-Za-z]:\\|\\\\\\\\[?.]\\\\[A-Za-z]:\\\\)|(?<![A-Za-z0-9_.+-])(?:file:\/\/(?:[^/\s"'`<>\\]*\/)?[A-Za-z]:\/|[A-Za-z]:(?:\\(?!\\)|\\\\(?!\\)|\/(?!\/)))|(?<![A-Za-z0-9_.:\\])(?:\\\\(?:[?.]\\unc\\)?(?!\.+\\|unc\\)[^\\/:*?"<>|\s'`]+\\(?:(?!\.+\\)[^\\/:*?"<>|\s'`]+\\)?|\\\\\\\\(?:[?.]\\\\unc\\\\)?(?!\.+\\\\|unc\\\\)[^\\/:*?"<>|\s'`]+\\\\(?:(?!\.+\\\\)[^\\/:*?"<>|\s'`]+\\\\)?)|(?:(?<=^)|(?<=[\s"'`(\[{=]))(?:\\(?!\\)|\\\\(?!\\)))users(?:\\\\(?!\\)|\\(?!\\)|\/(?!\/))/gi;
-const WIN_BARE_TOKEN = /[^\s\x00-\x1f\x7f\\/:*?"<>|"'`]+(?:'[^\s\x00-\x1f\x7f\\/:*?"<>|"'`]+)*/y;
+const WIN_BARE_TOKEN = /'?[^\s\x00-\x1f\x7f\\/:*?"<>|"'`]+(?:'[^\s\x00-\x1f\x7f\\/:*?"<>|"'`]+)*/y;
 const WIN_BARE_NEXT = / +(?:(?:de|del|della|da|do|dos|das|la|las|los|le|du|di|van|von|der|den|ten|ter|al|bin|ibn) +){0,3}(\p{Lu}[\p{L}\p{N}._-]*(?:'[\p{L}\p{N}._-]+)*)/yu;
 const WIN_INIT = /^\p{Lu}\.$/u;
 const WIN_SKIP = /^(?:(\[user\]|<user>)(?:[.,;:!?)\]}]+(?:[\s"'`<>]|$)|[\s"'`<>\\/|*?]|$)|(\.+)(?:[\s\\/]|$))/;
@@ -116,7 +116,7 @@ function bareWinEnd(t: string, ns: number, from: number): number | undefined {
   WIN_BARE_TOKEN.lastIndex = from;
   let cur = from + (WIN_BARE_TOKEN.exec(t)?.[0].length ?? 0);
   let end = trimTail(t, ns, cur);
-  if (end <= ns || !(end === cur || WIN_INIT.test(t.slice(ns, cur))) || !/^\p{Lu}/u.test(t.slice(ns, end))) return end > ns ? end : undefined;
+  if (end <= ns || !(end === cur || WIN_INIT.test(t.slice(ns, cur))) || !/^(?:\p{Lu}|')/u.test(t.slice(ns, end))) return end > ns ? end : undefined;
   for (let count = 1; count < 6; count += 1) {
     WIN_BARE_NEXT.lastIndex = cur;
     const m = WIN_BARE_NEXT.exec(t);
@@ -128,33 +128,32 @@ function bareWinEnd(t: string, ns: number, from: number): number | undefined {
   }
   return end;
 }
-function winNameEnd(t: string, ns: number, from: number, esc: boolean, sep: string, q: string | undefined, eq: boolean): number | undefined {
+function winNameEnd(t: string, ns: number, from: number, esc: boolean, q: string | undefined, eq: boolean): number | undefined {
   const [lim, quoted] = [Math.min(t.length, from + 256), q !== undefined];
   let [sp, words, sent, prev] = [false, 1, false, undefined as string | undefined];
   for (let i = from; i < lim; ) {
     const ch = cpAt(t, i) as string;
     const [code, next] = [ch.codePointAt(0) as number, cpAt(t, i + ch.length)];
-    if (code === 13 || code === 10 || code === 9 || isCtrl(code) || code === 60 || (code > 32 && isSpaceCode(code))) break;
-    const apos = prev !== undefined && next !== undefined && LETTER_OR_DIGIT.test(prev) && LETTER_OR_DIGIT.test(next);
-    if (ch === " ") {
-      if (!quoted && sp) break;
-      if (prev === "." || prev === "!") sent = true;
+    if (isCtrl(code) || code === 60 || code === 0x85 || code === 0x2028 || code === 0x2029) break;
+    if (isSpaceCode(code)) {
+      if (sp || ch !== " " || prev === "." || prev === "!") sent = true;
       sp = true;
-      i += 1;
+      i += ch.length;
       continue;
     }
+    const apos = !sp && prev !== undefined && next !== undefined && LETTER_OR_DIGIT.test(prev) && LETTER_OR_DIGIT.test(next);
     const cap = quoted && ch === q && !(ch === "'" && apos) ? Infinity
-      : esc && t.startsWith("\\\\", i) ? 6
+      : esc && t.startsWith("\\\\", i) ? Infinity
       : esc && eq && ch === "\\" && next === '"' ? Infinity
-      : !esc && (ch === "\\" || (ch === "/" && next !== "/")) ? (ch === sep ? 6 : 4)
+      : !esc && (ch === "\\" || (ch === "/" && next !== "/")) ? Infinity
       : ":>|*?".includes(ch) && !(ch === ":" && (next === "\\" || next === "/")) ? (ch === ":" ? 3 : 4)
       : undefined;
     if (cap !== undefined) {
       if (!sp && i > ns && (quoted || (words <= cap && !(sent && ":>|*?".includes(ch))))) return i;
       break;
     }
-    if ((!quoted && (ch === '"' || ch === "`" || (ch === "'" && (sp || !apos)))) || ch === "\\" || ch === "/" || ch === ":") break;
-    if (sp && ((words += 1), (sp = false), !quoted && words > 6)) break;
+    if (ch === '"' || ch === "\\" || ch === "/" || ch === ":" || (!quoted && ch === "`")) break;
+    if (sp) { words += 1; sp = false; }
     prev = ch;
     i += ch.length;
   }
@@ -169,12 +168,12 @@ export function redactWindowsHomePaths(text: string): string {
     if (esc !== /\\\\users/i.test(hit) || ns >= text.length) { WIN_HOME_PREFIX.lastIndex = Math.max(ps + 1, ns - 6); continue; }
     const skip = WIN_SKIP.exec(text.slice(ns));
     if (skip) { WIN_HOME_PREFIX.lastIndex = ns + (skip[1] ?? skip[2] ?? "").length; continue; }
-    const [hasPh, first] = [text.startsWith("<user>", ns), text[ns] as string];
-    if (!hasPh && (isSpaceCode(first.charCodeAt(0)) || isCtrl(first.charCodeAt(0)) || "\\/\"'`:<>|*?".includes(first))) { WIN_HOME_PREFIX.lastIndex = ns; continue; }
     const prev = ps > 0 ? text[ps - 1] : undefined;
     const q = prev === '"' || prev === "'" || prev === "`" ? prev : undefined;
+    const [hasPh, first] = [text.startsWith("<user>", ns), text[ns] as string];
+    if (!hasPh && (isSpaceCode(first.charCodeAt(0)) || isCtrl(first.charCodeAt(0)) || "\\/\"`:<>|*?".includes(first) || (first === "'" && q === "'"))) { WIN_HOME_PREFIX.lastIndex = ns; continue; }
     const eq = q === '"' && ps >= 2 && text[ps - 2] === "\\" && (ps < 3 || text[ps - 3] !== "\\");
-    const end = winNameEnd(text, ns, hasPh ? ns + 6 : ns, esc, hit[hit.length - (esc ? 8 : 7)] === "/" ? "/" : "\\", q, eq);
+    const end = winNameEnd(text, ns, hasPh ? ns + 6 : ns, esc, q, eq);
     if (end !== undefined && !isPh(text.slice(ns, end)) && /[^.]/.test(text.slice(ns, end))) {
       out += `${text.slice(copied, ns)}<user>`;
       copied = end;
@@ -198,10 +197,10 @@ export function scrub(input: string): string {
     WHOLE_PLACEHOLDER.test(value) ? whole : keepName(whole, name, between),
   );
   text = text.replace(KNOWN_SECRET, "<secret>");
+  text = redactWindowsHomePaths(text);
   text = text.replace(EMAIL, "<email>");
   text = text.replace(LONG_TOKEN, "<secret>");
   text = text.replace(CARD_NUMBER, scrubCard);
-  text = redactWindowsHomePaths(text);
   text = text.replace(HOME_PATH, (_whole, prefix: string) => `${prefix}<user>`);
   return trimSpace(text);
 }

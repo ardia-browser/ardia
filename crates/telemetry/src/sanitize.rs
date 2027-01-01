@@ -334,7 +334,8 @@ pub fn scrub_text(input: &str, max: usize) -> String {
     let first_line = first_line.strip_suffix('\r').unwrap_or(first_line);
     let mut chars = first_line.chars();
     let window: String = chars.by_ref().take(max.saturating_add(512)).collect();
-    let pre = redact_windows_home_paths(&window);
+    let pre = scrub_tokens_with(rules_for(&window), &window);
+    let pre = redact_windows_home_paths(&pre);
     let capped = chars.next().is_some() || pre.chars().count() > max;
     let mut text = if capped {
         take_chars(&pre, max.saturating_sub(1))
@@ -667,6 +668,17 @@ mod tests {
             (r"C:\Users\Jane Jr. Doe\Logs", "<path>"),
             (r"C:\Users\jane smith. doe\Logs", "<path>"),
             (
+                r"C:\Users\jane password=?hunter2",
+                "<path> password=<secret>",
+            ),
+            ("C:\\Users\\Jane\u{00a0}Alice Smith\\Logs", "<path>"),
+            (r"C:\Users\Jane  (Alice) Smith\Logs", "<path>"),
+            (r"C:\Users\Jane van der de la Cruz Silva\Logs", "<path>"),
+            (r"C:\Users\Li An Bo Di Fu He Wu\Logs", "<path>"),
+            (r"C:\Users\'t Alice Hooft\Logs", "<path>"),
+            (r"C:\Users\'t Hooft\Logs", "<path>"),
+            (r"C:\Users\jane@example.com Doe\Logs", "<path>"),
+            (
                 r"See C:\Users\jane. Next sentence.",
                 "See <path>. Next sentence.",
             ),
@@ -726,6 +738,9 @@ mod tests {
             assert_eq!(out, expected, "{input:?}");
             assert_eq!(scrub_text(&out, 200), out, "idempotent: {out:?}");
         }
+        let secret_out = scrub_text(r"C:\Users\jane password=?hunter2", 200);
+        assert!(secret_out.contains("<secret>"), "{secret_out}");
+        assert!(!secret_out.contains("hunter2"), "{secret_out}");
         assert_eq!(
             scrub_text(
                 r"Could not open the local settings file: C:\Users\Mary Jane Watson\Logs",
@@ -780,6 +795,37 @@ mod tests {
             (r"C:\Users\Dr. Jane Doe\Logs", r"C:\Users\[user]\Logs"),
             (r"C:\Users\Jane Jr. Doe\Logs", r"C:\Users\[user]\Logs"),
             (r"C:\Users\jane smith. doe\Logs", r"C:\Users\[user]\Logs"),
+            (
+                "C:\\Users\\Jane\u{00a0}Alice Smith\\Logs",
+                "C:\\Users\\[user]\\Logs",
+            ),
+            (
+                r"C:\Users\Jane  (Alice) Smith\Logs",
+                r"C:\Users\[user]\Logs",
+            ),
+            (
+                r"C:\Users\Jane van der de la Cruz Silva\Logs",
+                r"C:\Users\[user]\Logs",
+            ),
+            (
+                r"C:\Users\Li An Bo Di Fu He Wu\Logs",
+                r"C:\Users\[user]\Logs",
+            ),
+            (r"C:\Users\'t Alice Hooft\Logs", r"C:\Users\[user]\Logs"),
+            (r"C:\Users\'t Hooft\Logs", r"C:\Users\[user]\Logs"),
+            (
+                r"See C:\Users\'t Hooft. Next sentence.",
+                r"See C:\Users\[user]. Next sentence.",
+            ),
+            (
+                r"Opening C:\Users\'t crashes every time",
+                r"Opening C:\Users\[user] crashes every time",
+            ),
+            (r"'C:\Users\D'Angelo'", r"'C:\Users\[user]'"),
+            (
+                r"C:\Users\jane@example.com Doe\Logs",
+                r"C:\Users\[user]\Logs",
+            ),
             (
                 r"See C:\Users\jane. Next sentence: error",
                 r"See C:\Users\[user]. Next sentence: error",

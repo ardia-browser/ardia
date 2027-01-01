@@ -1822,5 +1822,18 @@ mod tests {
             third_party: false,
         }]);
         assert_eq!(abbr[0]["function"], "app::open <path>");
+        for sym in [
+            r"app::open C:\Users\'t Alice Hooft\Logs",
+            r"app::open C:\Users\Jane van der de la Cruz Silva\Logs",
+        ] {
+            let frames = native_frames(&[NativeFrame {
+                image: "Ardia".into(),
+                symbol: Some(sym.into()),
+                symbol_offset: Some(4),
+                offset: Some(16),
+                third_party: false,
+            }]);
+            assert_eq!(frames[0]["function"], "app::open <path>", "{sym}");
+        }
     }
 }

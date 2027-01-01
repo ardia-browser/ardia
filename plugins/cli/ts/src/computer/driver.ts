@@ -10,9 +10,9 @@ import { cliVersion } from "../version.ts";
 import { splitlines, trimSpace } from "../util/space.ts";
 import { calledProcessText, osErrorText, spawnErrorText, timeoutText } from "../util/os-errors.ts";
 
-export const VERSION = "0.73.1";
-export const DRIVER_SHA256 = "6db2841131e8d922dab3b0d8060c3473f3a91021d95949c92867a27675065253";
-export const SKILLS_SHA256 = "289a39815be0e74372c2fdba5d2c845d803a4871dccdf0e6449ad770b5bddb60";
+export const VERSION = "0.91.1";
+export const DRIVER_SHA256 = "752b3324df45a0082aa39c105e24c26ced3874e4c15432facceac2b84bbc0430";
+export const SKILLS_SHA256 = "8ac856060efb173cf1849da2c7333cb5e998e63fd63d0added7efa3e2fa30669";
 export const RELEASE_URL = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${VERSION}`;
 export const DRIVER_ASSET = `cua-driver-rs-${VERSION}-darwin-arm64.tar.gz`;
 const DRIVER_TOP = `cua-driver-rs-${VERSION}-darwin-arm64`;
@@ -31,12 +31,12 @@ export const pins: { linux: Pin } = {
   linux: {
     asset: `cua-driver-rs-${VERSION}-linux-x86_64.tar.gz`,
     top: `cua-driver-rs-${VERSION}-linux-x86_64`,
-    sha256: "b87f1beb3365af4126e2d0608ecbb818c8b04a8ba0a42c325bd28dc1578aaef2",
-    binarySha256: "ac3af2ceda49641087c9f1425c2baa1dc18c20dd425dfb1e2f3df0618caf8c9e",
+    sha256: "c042b3620266f872b34de65d3cbfc13141889123379f1f6b3b64f270edff17bd",
+    binarySha256: "07ea91eca58823e18090e73b7063ad6ba16fdd3192891088dee22470a852716c",
     helper: {
       "wayland-helper/install.sh": "1f36c163562d8d7a3a711e69625adc33895a511a1ca0f2bb8f516c3aca0906fb",
-      "wayland-helper/winrects@cua/extension.js": "c4d8fd0abbbf9590b8407c5e9269cdac39e73c4dd1d26860e60e79947bfdc78c",
-      "wayland-helper/winrects@cua/metadata.json": "6714ce491a37d8762511ff2c56fb21ec3948b83a03f211e5356574c85aacbfde",
+      "wayland-helper/winrects@cua/extension.js": "519206f6957ec4795a93ff3e4844fdb7d151518b6a012296bcec4c704e38b1ae",
+      "wayland-helper/winrects@cua/metadata.json": "dab5e171d649e19a50b5759c8fbee5e2050b942d46dc8aca6d9d520085dea431",
     },
   },
 };

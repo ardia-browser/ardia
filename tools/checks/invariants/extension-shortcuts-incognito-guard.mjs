@@ -95,23 +95,23 @@ function flattenLogical(expr, operator) {
   return out;
 }
 
-function isNullCheck(part, extParam) {
+function matchNullTarget(part) {
   const clean = stripOuterParens(part);
-  const target = `(?:${extParam}|context|browser_context\\s*\\(\\s*\\)|commands)`;
-  return (
-    new RegExp(`^!\\s*${target}$`).test(clean) ||
-    new RegExp(`^${target}\\s*==\\s*nullptr$`).test(clean) ||
-    new RegExp(`^nullptr\\s*==\\s*${target}$`).test(clean)
-  );
+  const target = "([A-Za-z_]\\w*|browser_context\\s*\\(\\s*\\))";
+  const match =
+    new RegExp(`^!\\s*${target}$`).exec(clean) ||
+    new RegExp(`^${target}\\s*==\\s*nullptr$`).exec(clean) ||
+    new RegExp(`^nullptr\\s*==\\s*${target}$`).exec(clean);
+  return match ? normalizeExpr(match[1]) : null;
 }
 
-function isPresenceCheck(part, extParam) {
+function matchPresenceTarget(part) {
   const clean = stripOuterParens(part);
-  const target = `(?:${extParam}|context|browser_context\\s*\\(\\s*\\))`;
-  return (
-    new RegExp(`^${target}(?:\\s*!=\\s*nullptr)?$`).test(clean) ||
-    new RegExp(`^nullptr\\s*!=\\s*${target}$`).test(clean)
-  );
+  const target = "([A-Za-z_]\\w*|browser_context\\s*\\(\\s*\\))";
+  const match =
+    new RegExp(`^${target}(?:\\s*!=\\s*nullptr)?$`).exec(clean) ||
+    new RegExp(`^nullptr\\s*!=\\s*${target}$`).exec(clean);
+  return match ? normalizeExpr(match[1]) : null;
 }
 
 function matchOtrReceiver(part) {
@@ -139,6 +139,7 @@ function isOtrIncognitoConjunction(expr, extParam) {
   const conjuncts = flattenLogical(stripped, "&&");
   const otrReceivers = [];
   const incognitoContexts = [];
+  const presenceTargets = [];
   for (const raw of conjuncts) {
     const part = stripOuterParens(raw);
     if (part.startsWith("!(") || splitTopLevel(part, "||").length > 1) return null;
@@ -152,13 +153,16 @@ function isOtrIncognitoConjunction(expr, extParam) {
       incognitoContexts.push(ctx);
       continue;
     }
-    if (!isPresenceCheck(part, extParam)) return null;
+    const target = matchPresenceTarget(part);
+    if (!target) return null;
+    presenceTargets.push(target);
   }
   if (otrReceivers.length === 0 || incognitoContexts.length === 0) return null;
   const guardContext = otrReceivers[0];
   if (
     !otrReceivers.every((receiver) => receiver === guardContext) ||
-    !incognitoContexts.every((ctx) => ctx === guardContext)
+    !incognitoContexts.every((ctx) => ctx === guardContext) ||
+    !presenceTargets.every((target) => target === extParam || target === guardContext)
   ) {
     return null;
   }
@@ -167,6 +171,7 @@ function isOtrIncognitoConjunction(expr, extParam) {
 
 function extractIncognitoGuardContext(expr, extParam) {
   const disjuncts = flattenLogical(expr, "||");
+  const nullTargets = [];
   let guardContext = null;
   let guardCount = 0;
   for (const raw of disjuncts) {
@@ -176,9 +181,13 @@ function extractIncognitoGuardContext(expr, extParam) {
       guardCount++;
       continue;
     }
-    if (!isNullCheck(raw, extParam)) return null;
+    const target = matchNullTarget(raw);
+    if (!target) return null;
+    nullTargets.push(target);
   }
-  return guardCount === 1 ? guardContext : null;
+  if (guardCount !== 1) return null;
+  if (!nullTargets.every((target) => target === extParam || target === guardContext)) return null;
+  return guardContext;
 }
 
 function skipWhitespace(src, start) {
@@ -607,6 +616,20 @@ test("invalid or weakened incognito guards are rejected", () => {
       mac,
       macGuard,
       `  extension = other;\n${macGuard}`,
+    ],
+    [
+      "unrelated context pointer && context in linux guard",
+      GOOD_LINUX,
+      linux,
+      linuxGuard,
+      `  content::BrowserContext* context = nullptr;\n  if (browser_context()->IsOffTheRecord() &&\n      !extensions::util::IsIncognitoEnabled(extension->id(), browser_context()) && context) {\n    return false;\n  }\n`,
+    ],
+    [
+      "unrelated context pointer !context || in linux guard",
+      GOOD_LINUX,
+      linux,
+      linuxGuard,
+      `  content::BrowserContext* context = nullptr;\n  if (!context || (browser_context()->IsOffTheRecord() &&\n      !extensions::util::IsIncognitoEnabled(extension->id(), browser_context()))) {\n    return false;\n  }\n`,
     ],
     [
       "guard inside string literal",

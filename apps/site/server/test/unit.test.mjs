@@ -133,6 +133,66 @@ test("reference ids use the unambiguous alphabet and skip taken ones", async () 
   await assert.rejects(newId(async () => true), /no free reference id/);
 });
 
+test("scrubText removes Windows home names and preserves the rest of the path", () => {
+  for (const [input, expected] of [
+    ["crash in C:\\Users\\jane\\AppData\\Local\\Ardia", "crash in C:\\Users\\[user]\\AppData\\Local\\Ardia"],
+    ["d:\\users\\Jane Doe\\Logs", "d:\\users\\[user]\\Logs"],
+    ["C:\\\\Users\\\\jane\\\\Logs", "C:\\\\Users\\\\[user]\\\\Logs"],
+    ['{"path":"C:\\\\Users\\\\Jane Doe\\\\AppData"}', '{"path":"C:\\\\Users\\\\[user]\\\\AppData"}'],
+    ["\\\\?\\C:\\Users\\jane\\AppData", "\\\\?\\C:\\Users\\[user]\\AppData"],
+    ["\\\\?\\C:\\Users\\Jane Doe\\Logs", "\\\\?\\C:\\Users\\[user]\\Logs"],
+    ["\\\\.\\C:\\Users\\jane\\Logs", "\\\\.\\C:\\Users\\[user]\\Logs"],
+    ["\\\\\\\\?\\\\C:\\\\Users\\\\jane\\\\Logs", "\\\\\\\\?\\\\C:\\\\Users\\\\[user]\\\\Logs"],
+    ["\\\\?\\UNC\\server\\C$\\Users\\jane\\AppData", "\\\\?\\UNC\\server\\C$\\Users\\[user]\\AppData"],
+    ["\\\\?\\UNC\\server\\Users\\Jane Doe\\Logs", "\\\\?\\UNC\\server\\Users\\[user]\\Logs"],
+    ["\\\\server\\Users\\jane\\Logs", "\\\\server\\Users\\[user]\\Logs"],
+    ["\\\\server\\C$\\Users\\Jane Doe\\AppData", "\\\\server\\C$\\Users\\[user]\\AppData"],
+    ["\\\\\\\\server\\\\Users\\\\jane\\\\Logs", "\\\\\\\\server\\\\Users\\\\[user]\\\\Logs"],
+    ["\\\\\\\\?\\\\UNC\\\\server\\\\C$\\\\Users\\\\jane\\\\Logs", "\\\\\\\\?\\\\UNC\\\\server\\\\C$\\\\Users\\\\[user]\\\\Logs"],
+    ["file:///C:/Users/jane/Logs", "file:///C:/Users/[user]/Logs"],
+    ["file:///C:/Users/jane/Logs?token=abc#frag", "file:///C:/Users/[user]/Logs"],
+    ["file:///C:/Users/Jane%20Doe/Logs", "file:///C:/Users/[user]/Logs"],
+    ["file://localhost/C:/Users/jane/Logs", "file://localhost/C:/Users/[user]/Logs"],
+    ["C:/Users/Jane Doe/Logs", "C:/Users/[user]/Logs"],
+    ["C:\\Users\\Jane Doe/Logs", "C:\\Users\\[user]/Logs"],
+    ["C:\\Users\\李 and E:\\Users\\bob", "C:\\Users\\[user] and E:\\Users\\[user]"],
+    ["C:\\Users\\José García\\AppData\\Local", "C:\\Users\\[user]\\AppData\\Local"],
+    ["C:\\Users\\Zoë\\Logs", "C:\\Users\\[user]\\Logs"],
+    ["C:\\Users\\Иван\\AppData", "C:\\Users\\[user]\\AppData"],
+    ["C:\\Users\\jane.doe\\AppData", "C:\\Users\\[user]\\AppData"],
+    ["C:\\Users\\O'Brien\\Logs", "C:\\Users\\[user]\\Logs"],
+    ["C:\\Users\\Jane Doe\\", "C:\\Users\\[user]\\"],
+    ["C:\\Users\\Jane Doe\r\nnext line", "C:\\Users\\[user]\r\nnext line"],
+    ["C:\\Users\\Jane Doe\nnext line", "C:\\Users\\[user]\nnext line"],
+    ["USERPROFILE=C:\\Users\\Jane Doe\r\nPATH=C:\\Windows", "USERPROFILE=C:\\Users\\[user]\r\nPATH=C:\\Windows"],
+    ['"C:\\Users\\Jane Doe"', '"C:\\Users\\[user]"'],
+    ["'C:\\Users\\Jane Doe'", "'C:\\Users\\[user]'"],
+    ["`C:\\Users\\Jane Doe`", "`C:\\Users\\[user]`"],
+    ["(C:\\Users\\Jane Doe)", "(C:\\Users\\[user])"],
+    ["C:\\Users\\Jane Doe (Windows 11)", "C:\\Users\\[user] (Windows 11)"],
+    ["See C:\\Users\\Jane Doe. Next sentence.", "See C:\\Users\\[user]. Next sentence."],
+    ["crash in C:\\Users\\jane and /home/bob/x", "crash in C:\\Users\\[user] and /home/[user]/x"],
+    ["C:\\Users\\[user] when opening a tab", "C:\\Users\\[user] when opening a tab"],
+    ["C:\\Users\\[user]2\\Logs", "C:\\Users\\[user]\\Logs"],
+    ["https://users/docs/index.html", "https://users/docs/index.html"],
+    ["https://example.com/users/123/profile", "https://example.com/users/123/profile"],
+    ["a://users/docs/index.html", "a://users/docs/index.html"],
+    ["http-s://users/docs/index.html", "http-s://users/docs/index.html"],
+    ["C:\\Projects\\Users\\guide.md", "C:\\Projects\\Users\\guide.md"],
+    ["C:\\\\Projects\\\\Users\\\\guide.md", "C:\\\\Projects\\\\Users\\\\guide.md"],
+    ["\\\\?\\C:\\Projects\\Users\\guide.md", "\\\\?\\C:\\Projects\\Users\\guide.md"],
+    ["\\\\server\\Projects\\Users\\guide.md", "\\\\server\\Projects\\Users\\guide.md"],
+    ['"\\\\Projects\\\\Users\\\\guide.md"', '"\\\\Projects\\\\Users\\\\guide.md"'],
+    ["\\\\.\\Users\\guide.md", "\\\\.\\Users\\guide.md"],
+    ["C:\\Users", "C:\\Users"],
+    ["C:\\Users\\ ", "C:\\Users\\ "],
+    ["C:\\Users\\..\\Windows", "C:\\Users\\..\\Windows"],
+  ]) {
+    assert.equal(scrubText(input), expected, input);
+    assert.equal(scrubText(expected), expected, expected);
+  }
+});
+
 test("scrubText removes emails, secrets, URL queries and home paths", () => {
   const ghp = `ghp_${"a1B2".repeat(9)}`;
   const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
@@ -204,6 +264,15 @@ test("issueFor puts only public-safe fields in the issue", () => {
     attachments: [{ name: "recording.mp4", bytes: 1, type: "video/mp4" }], install_id: INSTALL,
   };
   const issue = issueFor(report, "https://dash.ardia.dev");
+  const windows = issueFor({
+    ...report,
+    title: "Crash in C:\\Users\\Jane Doe\\AppData",
+    description: "Failed at \\\\?\\C:\\Users\\Jane Doe\\Logs and C:\\\\Users\\\\Jane Doe\\\\config.json",
+  }, "https://d");
+  assert.equal(windows.title, "Crash in C:\\Users\\[user]\\AppData");
+  assert.ok(windows.body.includes("Failed at \\\\?\\C:\\Users\\[user]\\Logs and C:\\\\Users\\\\[user]\\\\config.json"));
+  assert.ok(!windows.title.includes("Jane Doe"));
+  assert.ok(!windows.body.includes("Jane Doe"));
   assert.deepEqual(issue.labels, ["feedback", "bug"]);
   assert.deepEqual(issueFor({ ...report, kind: "bug" }, "https://d").labels, ["feedback", "bug"]);
   assert.deepEqual(issueFor({ ...report, kind: "idea" }, "https://d").labels, ["feedback", "enhancement"]);

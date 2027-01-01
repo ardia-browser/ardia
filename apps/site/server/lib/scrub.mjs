@@ -1,6 +1,19 @@
 const URL_PATTERN = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s<>"'`]+/gi;
 const EMAIL_PATTERN = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g;
+const BT = "`";
 const HOME_PATTERN = /(\/(?:Users|home)\/)(?!\[user\])[^/\s"'`<>]+/g;
+const WIN_INNER = String.raw`[^\s\\/:*?"<>|'${BT}(){}\[\],;.]`;
+const WIN_WORD = String.raw`\.?${WIN_INNER}+(?:[.']+${WIN_INNER}+)*`;
+const WIN_SEG = String.raw`[^\s\\/:*?"<>|'${BT},;]+`;
+const WIN_PREFIX = [
+  String.raw`(?<![A-Za-z0-9_.+-])[a-z]:(?:\\+|/(?!\/))users(?:\\+|/)`,
+  String.raw`(?<![A-Za-z0-9_.:\\])\\\\(?:[?.]\\unc\\)?(?!\.+\\)[^\\/:*?"<>|\s]+\\(?:[a-z]\$\\)?users\\(?!\\)`,
+  String.raw`(?<![A-Za-z0-9_.:\\])\\\\\\\\(?:[?.]\\\\unc\\\\)?(?!\.+\\\\)[^\\/:*?"<>|\s]+\\\\(?:[a-z]\$\\\\)?users\\\\`,
+].join("|");
+const WINDOWS_HOME_PATTERN = new RegExp(
+  String.raw`(${WIN_PREFIX})(?!\[user\](?:[\\/"'${BT}<>\s,;:!?)\]}]|$))(?!\.+(?:[\\/]|$))(?:${WIN_SEG}(?=[\\/])|${WIN_WORD}(?: +${WIN_WORD})*(?=[\\/"'${BT})\]},;]|\.(?:\s|$)|[ \t]+[\(\[{<]|[ \t]*(?:\r|\n|$))|${WIN_WORD})`,
+  "gi",
+);
 
 const SECRET_PATTERNS = [
   /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|$)/g,
@@ -17,7 +30,6 @@ const SECRET_PATTERNS = [
   /\bFB-[2-9A-HJ-NP-Z]{4,5}\.[0-9]{1,12}\.[A-Za-z0-9_-]{43}/g,
 ];
 const AUTH_HEADER_PATTERN = /\b(Bearer|Basic|Token)([ \t]+)(?=[A-Za-z0-9._~+/=-]*[0-9._~+/=-]|[A-Za-z]{20})[A-Za-z0-9._~+/=-]+/gi;
-const BT = "`";
 const QUOTED = String.raw`"(?:[^"\\\r\n]|\\.)*"|'(?:[^'\\\r\n]|\\.)*'|${BT}[^${BT}\r\n]*${BT}`;
 const DIGEST_PATTERN = new RegExp(String.raw`\bdigest(\s+)(?:[a-z][a-z0-9-]*\s*=\s*(?:${QUOTED}|[^,\s]+)(?:\s*,\s*)?)+`, "gi");
 const HEADER_PATTERN = new RegExp(String.raw`(?<![A-Za-z0-9-])((?:proxy-)?authorization|(?:set-)?cookie|x-[a-z0-9-]*(?:token|key|secret|auth|session|password)[a-z0-9-]*|api-key|private-token)(["'${BT}]?[ \t]*:[ \t]*)(?![ \t]*(?:Digest\s+)?\[secret\])((?:[^\r\n'"${BT}\\]|\\.|"(?:[^"\\\r\n]|\\.)*")+)`, "gi");
@@ -117,6 +129,7 @@ export function scrubText(text) {
   out = out.replace(COOKIE_PAIR_PATTERN, "$1$2[secret]");
   out = out.replace(AUTH_HEADER_PATTERN, (match, scheme, gap) => (match.endsWith("[secret]") ? match : `${scheme}${gap}[secret]`));
   out = out.replace(EMAIL_PATTERN, "[email]");
+  out = out.replace(WINDOWS_HOME_PATTERN, "$1[user]");
   out = out.replace(HOME_PATTERN, "$1[user]");
   return out;
 }

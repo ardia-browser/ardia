@@ -5,7 +5,7 @@ use state::groups::{self, GroupColor};
 use state::model::TabPin;
 use state::sync_engine::IndexMap;
 use state::sync_engine::assign_positions;
-use state::sync_engine::scope::{ExtractContext, Extraction};
+use state::sync_engine::scope::{ExtractContext, Extraction, ScopeState};
 use state::{BrowserState, ProfileId};
 
 use super::homes::is_local_file;
@@ -375,11 +375,11 @@ fn has_news(cx: &ExtractContext, key: &str) -> bool {
         || (own_address && changed("u"))
 }
 
-pub(super) fn lost_folder(cx: &ExtractContext, was: &Value) -> bool {
+pub(super) fn lost_folder(scope: &ScopeState, was: &Value) -> bool {
     was["g"]
         .as_str()
-        .and_then(|g| cx.remote(&format!("{PIN_GROUP}{g}")))
-        .is_some_and(Value::is_null)
+        .and_then(|g| scope.records.get(&format!("{PIN_GROUP}{g}")))
+        .is_some_and(|record| record.v.is_null())
 }
 
 fn defer_ungrouping(
@@ -395,7 +395,7 @@ fn defer_ungrouping(
             continue;
         }
         let Some(was) = cx.base(key) else { continue };
-        if !lost_folder(cx, &was) || value["t"] != was["t"] || value["i"] != was["i"] {
+        if !lost_folder(cx.state(), &was) || value["t"] != was["t"] || value["i"] != was["i"] {
             continue;
         }
         let home = super::synced_home(cx.base(&format!("{PIN_HOME}{id}")).as_ref());

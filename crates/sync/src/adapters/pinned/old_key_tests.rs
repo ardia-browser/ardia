@@ -6,8 +6,8 @@ use state::actions::{Action, GroupPatch, PageUpdate, ProfilePatch};
 use state::groups::{MAX_GROUP_DEPTH, TabGroup, pinned_group_members};
 use state::model::TabPin;
 use state::settings::SettingsPatch;
-use state::sync_engine::IndexSet;
 use state::sync_engine::scope::{Adapter, ApplyRecords, ExtractContext, ScopeState, SyncRecord};
+use state::sync_engine::{IndexMap, IndexSet};
 use state::tabs::Tab;
 use state::{BrowserState, GroupId, TabId, WindowId};
 
@@ -3787,4 +3787,69 @@ fn a_second_rename_survives_delayed_delivery_after_offline_sync() {
             }
         }
     }
+}
+
+#[test]
+fn a_late_home_for_a_returning_pin_does_not_publish_the_first_rename() {
+    let m = mac("pc-return");
+    open_win(&m.store, &default_profile(), Some(OTHER));
+    let pin = format!("{PIN_TAB}page");
+    let home = format!("{PIN_HOME}page");
+    let manual = json!({"g":"gone", "u":CHANGED, "t":"Manual", "pos":"V"});
+    let first = [
+        (pin.clone(), manual.clone()),
+        (format!("{PIN_GROUP}gone"), Value::Null),
+    ];
+    let returned = synced(&m.store.snapshot(), &first, std::slice::from_ref(&pin));
+    let mut scope = scope_of(&first);
+    scope.put_base(&pin, manual.to_string());
+    let incoming = IndexMap::from([(home.clone(), json!(MAIL))]);
+    let changed = IndexSet::from([home.clone()]);
+    for edited in [false, true] {
+        let mut local = returned.clone();
+        let tab = super::tab_mut(&mut local, "page").unwrap();
+        assert!(tab.pin.is_some());
+        assert_eq!(tab.pin_home(), CHANGED);
+        if edited {
+            tab.pinned_url = Some(NEWS.into());
+        }
+        let (cx, _engine) = crate::adapters::data_engine::fake::context(local, "AAAA");
+        let profile = default_profile();
+        let mut homes = super::small::HomesAdapter::new(&cx, &profile);
+        let records = ApplyRecords::new(&scope, 2, 0, true, &|| false);
+        assert!(homes.apply(&incoming, &changed, &records));
+        let state = cx.host.state();
+        let tab = &state.tabs["page"];
+        assert_eq!(tab.pin_home(), if edited { NEWS } else { MAIL });
+        assert_eq!(tab.url, CHANGED);
+        let mut settled = scope.clone();
+        settled.put_base(&home, json!(MAIL).to_string());
+        let mut pins = super::PinnedAdapter { cx, profile };
+        let sent = pins.extract(&ExtractContext::new(&settled, 3)).unwrap();
+        if edited {
+            assert_eq!(sent.values[&pin]["u"], NEWS);
+        } else {
+            assert_eq!(sent.values[&pin], manual);
+        }
+    }
+}
+
+#[test]
+fn a_late_folder_home_does_not_replace_a_loose_pins_address() {
+    let m = mac("pc-loose");
+    let profile = default_profile();
+    open_win(&m.store, &profile, Some(OTHER));
+    let pin = format!("{PIN_TAB}page");
+    let home = format!("{PIN_HOME}page");
+    let loose = json!({"g":null, "u":CHANGED, "pos":"V"});
+    let first = [(pin.clone(), loose.clone())];
+    let local = synced(&m.store.snapshot(), &first, std::slice::from_ref(&pin));
+    let mut scope = scope_of(&first);
+    scope.put_base(&pin, loose.to_string());
+    let (cx, _engine) = crate::adapters::data_engine::fake::context(local, "AAAA");
+    let mut homes = super::small::HomesAdapter::new(&cx, &profile);
+    let records = ApplyRecords::new(&scope, 2, 0, true, &|| false);
+    let incoming = IndexMap::from([(home.clone(), json!(MAIL))]);
+    assert!(homes.apply(&incoming, &IndexSet::from([home]), &records));
+    assert_eq!(cx.host.state().tabs["page"].pin_home(), CHANGED);
 }

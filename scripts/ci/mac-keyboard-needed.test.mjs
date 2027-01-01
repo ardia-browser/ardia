@@ -116,9 +116,13 @@ test("macos / test in CI mode is decided on Ubuntu before taking a macos-26 runn
   assert.match(gateSteps, /node scripts\/ci\/select-root-tests\.mjs --plan-mac/);
   assert.match(gateJob.outputs.mac_keyboard, /full-ci/);
   assert.match(gateJob.outputs.mac_scripts, /full-ci/);
+  assert.match(ciWorkflow.jobs.macos.if, /needs\.gate\.outputs\.mac_scripts == 'true'/);
+  assert.equal(ciWorkflow.jobs.macos.with.mac_build, "${{ needs.gate.outputs.macos == 'true' }}");
   assert.equal(ciWorkflow.jobs.macos.with.mac_keyboard, "${{ needs.gate.outputs.mac_keyboard == 'true' }}");
   assert.equal(ciWorkflow.jobs.macos.with.mac_scripts, "${{ needs.gate.outputs.mac_scripts == 'true' }}");
 
+  assert.match(macWorkflow.jobs.build.if, /inputs\.mac_build/);
+  assert.equal(macWorkflow.jobs.clippy.if, "inputs.mode == 'ci' && inputs.mac_build");
   const macTest = macWorkflow.jobs.test;
   assert.equal(macTest["runs-on"], "${{ matrix.cpu == 'x64' && 'blacksmith-6vcpu-macos-27' || 'macos-26' }}");
   assert.match(macTest.strategy.matrix.cpu, /\["arm64", "x64"\].*\|\| '\["arm64"\]'/);
@@ -156,6 +160,36 @@ test("Land gate passes when CI skips macos / test (arm64)", () => {
       { kind: "check", id: 12, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 100, name: "macos / build (arm64)", status: "COMPLETED", conclusion: "SUCCESS", title: "" },
       { kind: "check", id: 13, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 100, name: "macos / test (arm64)", status: "COMPLETED", conclusion: "SKIPPED", title: "" },
       { kind: "check", id: 14, suiteId: 2, app: "coderabbitai", workflow: "", event: "", runId: 0, name: "CodeRabbit", status: "COMPLETED", conclusion: "SUCCESS", title: "Review completed" },
+    ],
+  });
+  assert.equal(verdict.state, "success", JSON.stringify(verdict));
+});
+
+test("Land gate passes when CI runs macos / scripts with macos / build (arm64) and macos / clippy skipped", () => {
+  const head = "b".repeat(40);
+  const verdict = gate.evaluate({
+    number: 20631,
+    state: "OPEN",
+    isDraft: false,
+    head,
+    labels: ["vouch:trusted", "land"],
+    labelsComplete: true,
+    complete: true,
+    suitesComplete: true,
+    issue: { state: "linked", numbers: [20631] },
+    visual: { state: "unneeded" },
+    uiSurface: { state: "unneeded" },
+    coderabbit: gate.coderabbitFacts({ reviewThreads: { totalCount: 0, nodes: [] } }),
+    suites: [
+      { id: 1, status: "COMPLETED", conclusion: "SUCCESS", app: "github-actions", workflow: "CI", event: "pull_request", runId: 200, hasRun: true },
+    ],
+    contexts: [
+      { kind: "check", id: 20, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 200, name: "gate", status: "COMPLETED", conclusion: "SUCCESS", title: "" },
+      { kind: "check", id: 21, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 200, name: "checks", status: "COMPLETED", conclusion: "SUCCESS", title: "" },
+      { kind: "check", id: 22, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 200, name: "macos / scripts (1)", status: "COMPLETED", conclusion: "SUCCESS", title: "" },
+      { kind: "check", id: 23, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 200, name: "macos / build (arm64)", status: "COMPLETED", conclusion: "SKIPPED", title: "" },
+      { kind: "check", id: 24, suiteId: 1, app: "github-actions", workflow: "CI", event: "pull_request", runId: 200, name: "macos / clippy", status: "COMPLETED", conclusion: "SKIPPED", title: "" },
+      { kind: "check", id: 25, suiteId: 2, app: "coderabbitai", workflow: "", event: "", runId: 0, name: "CodeRabbit", status: "COMPLETED", conclusion: "SUCCESS", title: "Review completed" },
     ],
   });
   assert.equal(verdict.state, "success", JSON.stringify(verdict));

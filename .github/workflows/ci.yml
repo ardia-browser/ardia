@@ -88,11 +88,11 @@ jobs:
         if: steps.vouch.outputs.run == 'true'
         id: mac-scripts
         env:
-          MACOS: ${{ steps.plan.outputs.macos }}
+          MACOS_SCRIPTS: ${{ steps.plan.outputs.macos_scripts }}
           FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           BASE_SHA: ${{ steps.plan.outputs.base_sha }}
         run: |
-          if [ "$MACOS" = true ] && [ "$FULL_CI" != true ]; then
+          if [ "$MACOS_SCRIPTS" = true ] && [ "$FULL_CI" != true ]; then
             node scripts/ci/select-root-tests.mjs --plan-mac
           fi
       - name: Check that tracked parity gaps point to open issues
@@ -311,10 +311,11 @@ jobs:
 
   macos:
     needs: gate
-    if: needs.gate.outputs.run == 'true' && needs.gate.outputs.macos == 'true'
+    if: needs.gate.outputs.run == 'true' && (needs.gate.outputs.macos == 'true' || needs.gate.outputs.mac_scripts == 'true')
     uses: ./.github/workflows/_os-macos.yml
     with:
       mode: ci
+      mac_build: ${{ needs.gate.outputs.macos == 'true' }}
       arm64: ${{ needs.gate.outputs.arm64 == 'true' }}
       mac_keyboard: ${{ needs.gate.outputs.mac_keyboard == 'true' }}
       mac_scripts: ${{ needs.gate.outputs.mac_scripts == 'true' }}

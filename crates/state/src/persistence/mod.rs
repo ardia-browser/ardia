@@ -1,3 +1,4 @@
+mod asides;
 pub mod documents;
 pub mod guard;
 mod locked;
@@ -216,20 +217,31 @@ fn sync_file(file: &fs::File, _path: &Path) -> io::Result<()> {
     file.sync_all()
 }
 
-fn stage(temp: &Path, fill: impl FnOnce(&mut fs::File) -> io::Result<()>) -> io::Result<fs::File> {
-    let mut file = new_private_file(temp)?;
+fn flush_staged(file: &fs::File, _path: &Path) -> io::Result<()> {
+    #[cfg(test)]
+    if test_support::staged(_path) {
+        return Ok(());
+    }
+    durable::flush_before_rename(file)
+}
+
+fn stage(
+    temp: &mut PathBuf,
+    fill: impl FnOnce(&mut fs::File) -> io::Result<()>,
+) -> io::Result<fs::File> {
+    let mut file = durable::create_temp(temp, true)?;
     fill(&mut file)
-        .and_then(|()| sync_file(&file, temp))
+        .and_then(|()| flush_staged(&file, temp))
         .inspect_err(|_| {
             let _ = fs::remove_file(temp);
         })?;
     Ok(file)
 }
 
-fn sync_dir(root: &Path) -> io::Result<()> {
+fn sync_dir(root: &Path) -> io::Result<bool> {
     #[cfg(test)]
-    if test_support::folder_synced() {
-        return Ok(());
+    if let Some(flushed) = test_support::folder_flushed() {
+        return Ok(flushed);
     }
     sync_folder::sync_dir(root)
 }
@@ -253,9 +265,13 @@ fn replace(staged: fs::File, from: &Path, to: &Path) -> io::Result<io::Result<fs
 fn settle(unsettled: Option<&fs::File>, name: &Path, root: &Path) -> io::Result<()> {
     #[cfg(test)]
     test_support::refuse_to_settle(name)?;
-    match name_flush() {
-        NameFlush::Folder => sync_dir(root),
-        NameFlush::File => unsettled.map_or(Ok(()), |file| sync_file(file, name)),
+    let settled = match name_flush() {
+        NameFlush::Folder => sync_dir(root)?,
+        NameFlush::File => false,
+    };
+    match unsettled {
+        Some(file) if !settled => sync_file(file, name),
+        _ => Ok(()),
     }
 }
 
@@ -340,12 +356,12 @@ impl DataDir {
         profile::strict::blocking(profile::strict::Blocking::File);
         let target = self.path(name)?;
         create_private_root(&self.root)?;
-        let temp = self.root.join(format!(
+        let mut temp = self.root.join(format!(
             ".{name}.{}.{}.tmp",
             std::process::id(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let staged = stage(&temp, |file| file.write_all(bytes))?;
+        let staged = stage(&mut temp, |file| file.write_all(bytes))?;
         #[cfg(any(test, feature = "test-hooks"))]
         pause_here(&PAUSE_BEFORE_RENAME, &self.root);
         let written = self.fence.commit(|| {
@@ -415,12 +431,12 @@ impl DataDir {
         profile::strict::blocking(profile::strict::Blocking::File);
         let target = self.path(name)?;
         create_private_root(&self.root)?;
-        let temp = self.root.join(format!(
+        let mut temp = self.root.join(format!(
             ".{name}.new.{}.{}.tmp",
             std::process::id(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let staged = stage(&temp, |file| file.write_all(bytes))?;
+        let staged = stage(&mut temp, |file| file.write_all(bytes))?;
         let created = self.publish_staged_new_with(&staged, &temp, &target, link, rename_excl);
         drop(staged);
         let _ = fs::remove_file(&temp);
@@ -475,12 +491,12 @@ impl DataDir {
         let Some(mut source) = self.locks.open(&self.path(name)?)? else {
             return Ok(None);
         };
-        let temp = self.root.join(format!(
+        let mut temp = self.root.join(format!(
             ".{name}.aside.{}.{}.tmp",
             std::process::id(),
             TEMP_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));
-        let staged = stage(&temp, |copy| io::copy(&mut source, copy).map(|_| ()))?;
+        let staged = stage(&mut temp, |copy| io::copy(&mut source, copy).map(|_| ()))?;
         let placed = (|| {
             for _ in 0..ASIDE_ATTEMPTS {
                 let aside =
@@ -667,24 +683,26 @@ mod tests {
         let refuse: Place = |_, _| Err(io::ErrorKind::Unsupported.into());
         let link: Place = |from, to| fs::copy(from, to).map(drop);
         let rename: Place = |from, to| fs::rename(from, to);
-        for flush in [Flush::Folder, Flush::File] {
+        for flush in Flush::ALL {
             let dir = tempfile::tempdir().unwrap();
             let data = DataDir::new(dir.path());
             let check = |save: &dyn Fn() -> String, way: &Way<'_>| {
                 let (target, trace) = record(dir.path(), Refused::Nothing, flush, save);
                 let steps: Vec<Step> = trace.into_iter().map(|(step, _)| step).collect();
-                let Some(Step::FileSynced(staged)) = steps.first() else {
-                    panic!("{flush:?}: {steps:?}");
+                let staged = match steps.first() {
+                    Some(Step::FileOrdered(staged)) if flush.orders() => staged,
+                    Some(Step::FileSynced(staged)) if !flush.orders() => staged,
+                    _ => panic!("{flush:?}: {steps:?}"),
                 };
                 assert_ne!(*staged, target);
-                let mut expected = vec![Step::FileSynced(staged.clone())];
+                let mut expected = vec![steps[0].clone()];
                 expected.extend(way(staged.clone(), target));
                 expected.push(Step::Reached);
                 assert_eq!(steps, expected, "{flush:?}");
             };
             let flushed = |name: String| match flush {
-                Flush::Folder => Step::FolderSynced,
-                Flush::File => Step::FileSynced(name),
+                Flush::Folder | Flush::OrderThenFolder => Step::FolderSynced,
+                Flush::File | Flush::OrderThenRefused => Step::FileSynced(name),
             };
             let by_link = |staged, name: String| {
                 let published = Step::Published(staged, name.clone());
@@ -703,7 +721,8 @@ mod tests {
             };
             let by_copy = |_, name| {
                 let mut steps = vec![Step::Reached, Step::Reached, Step::FileSynced(name)];
-                steps.extend((flush == Flush::Folder).then_some(Step::FolderSynced));
+                let folder = matches!(flush, Flush::Folder | Flush::OrderThenFolder);
+                steps.extend(folder.then_some(Step::FolderSynced));
                 steps
             };
             let ways: [(&str, Place, Place, &Way<'_>); 3] = [

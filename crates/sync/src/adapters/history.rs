@@ -26,6 +26,8 @@ mod delete_calls_tests;
 mod extract;
 mod merge;
 #[cfg(test)]
+mod remote_visit_tests;
+#[cfg(test)]
 mod same_page_tests;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +100,8 @@ pub struct HistoryAdapter {
     cx: CycleContext,
     profile: ProfileId,
     #[cfg(test)]
+    reference: bool,
+    #[cfg(test)]
     clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
 }
 
@@ -106,6 +110,8 @@ impl HistoryAdapter {
         Self {
             cx,
             profile,
+            #[cfg(test)]
+            reference: false,
             #[cfg(test)]
             clock: None,
         }
@@ -123,6 +129,16 @@ impl HistoryAdapter {
             return clock();
         }
         state::store::now_ms()
+    }
+
+    fn ready_history(&self) -> Option<Arc<History>> {
+        if !data_engine::history_ready(&self.cx, &self.profile) {
+            return None;
+        }
+        let state = self.cx.view.profile_view(&self.profile)?;
+        let history = state.history_of(&self.profile)?;
+        let current = self.cx.host.state();
+        Arc::ptr_eq(history, current.history_of(&self.profile)?).then(|| history.clone())
     }
 
     fn install(&self, plan: &ApplyPlan) -> bool {
@@ -190,6 +206,17 @@ impl Adapter for HistoryAdapter {
         HISTORY
     }
 
+    fn accepts_single_upsert(&self) -> bool {
+        #[cfg(test)]
+        {
+            !self.reference
+        }
+        #[cfg(not(test))]
+        {
+            true
+        }
+    }
+
     fn extract_uses_base(&self) -> bool {
         true
     }
@@ -199,7 +226,7 @@ impl Adapter for HistoryAdapter {
         let day = self.now() / 86_400_000;
         state
             .history_of(&self.profile)
-            .map(|h| extract::source_of(h, day))
+            .map(|h| extract::source_of(&self.cx.memory, &self.profile, h, day))
     }
 
     fn edited_at(&self, value: &Value) -> Option<i64> {
@@ -207,24 +234,18 @@ impl Adapter for HistoryAdapter {
     }
 
     fn extract(&mut self, cx: &ExtractContext) -> Option<Extraction> {
-        if !data_engine::history_ready(&self.cx, &self.profile) {
-            return None;
-        }
-        let state = self.cx.view.profile_view(&self.profile)?;
-        let history = state.history_of(&self.profile)?.clone();
+        let history = self.ready_history()?;
         let now = self.now();
-        Some(extract::extract_for_adapter(
-            &self.cx.memory,
-            &self.profile,
-            history,
-            now,
-            cx,
-        ))
+        let extraction =
+            extract::extract_for_adapter(&self.cx.memory, &self.profile, history, now, cx);
+        #[cfg(test)]
+        remote_visit_tests::note_extraction(cx, &extraction);
+        Some(extraction)
     }
 
     fn apply_waits(&self) -> bool {
         data_engine::writes_wait(&self.cx, &self.profile, "history")
-            || !data_engine::history_ready(&self.cx, &self.profile)
+            || self.ready_history().is_none()
     }
 
     fn apply(
@@ -233,12 +254,27 @@ impl Adapter for HistoryAdapter {
         changed: &IndexSet<String>,
         records: &ApplyRecords,
     ) -> bool {
-        if !data_engine::history_ready(&self.cx, &self.profile) {
+        let Some(history) = self.ready_history() else {
             return false;
-        }
-        let state = self.cx.host.state();
-        let Some(history) = state.history_of(&self.profile).cloned() else {
-            return false;
+        };
+        #[cfg(test)]
+        remote_visit_tests::WORK.update(|n| n + visible.len());
+        let mut with_alias;
+        let visible = if changed.len() == 1
+            && let Some(key) = changed.first()
+            && visible.contains_key(key)
+            && let Some(old) = history.get(record_id(HISTORY, key))
+            && old.url != record_id(HISTORY, key)
+            && let alias = format!("{HISTORY}{}", old.url)
+            && !visible.contains_key(&alias)
+            && let Some(record) = records.record(&alias)
+            && !record.v.is_null()
+        {
+            with_alias = visible.clone();
+            with_alias.insert(alias, super::from_legacy(&record.v));
+            &with_alias
+        } else {
+            visible
         };
         let Some(mut plan) = plan_apply(&history, visible, changed, self.now()) else {
             return false;
@@ -264,6 +300,12 @@ impl Adapter for HistoryAdapter {
                 return false;
             }
         }
+        let incoming = plan
+            .updates
+            .values()
+            .flatten()
+            .map(|entry| entry.url.as_str());
+        plan.remove = state::history::engine_deletions(Some(&history), &plan.remove, incoming);
         let removed = whole_pages(&plan.remove).into_iter().all(|urls| {
             let args = json!({ "urls": urls });
             data_engine::call(&self.cx, &self.profile, "ac_history_delete_urls", args).is_some()
@@ -272,7 +314,12 @@ impl Adapter for HistoryAdapter {
             log::warn!("[sync] the engine didn't remove synced history pages");
             plan.updates.clear();
         }
-        self.install(&plan) && removed
+        let installed = self.install(&plan);
+        if installed {
+            let entries = plan.updates.values().flatten();
+            extract::note_accepted(&self.cx.memory, &self.profile, records, entries);
+        }
+        installed && removed
     }
 }
 
@@ -526,10 +573,10 @@ pub fn merged_state(
 mod tests {
     use super::*;
     use crate::adapters::data_engine::fake;
-    use crate::adapters::tests_support::{MemoryTransport, run_cycle};
+    use crate::adapters::tests_support::{MemoryTransport, joined, run_cycle};
     use state::sync_engine::scope::ScopeState;
 
-    fn entry(url: &str, title: &str, times: &[i64]) -> HistoryEntry {
+    pub(super) fn entry(url: &str, title: &str, times: &[i64]) -> HistoryEntry {
         HistoryEntry {
             url: url.into(),
             title: title.into(),
@@ -546,13 +593,6 @@ mod tests {
         let engine = state.engine_profile(&ProfileId::default_profile());
         Arc::make_mut(&mut state.history).insert(engine, Arc::new(History::from_entries(entries)));
         state
-    }
-
-    fn joined() -> ScopeState {
-        ScopeState {
-            joined: true,
-            ..ScopeState::default()
-        }
     }
 
     fn cycle(transport: &MemoryTransport, cx: &CycleContext, scope: &mut ScopeState, device: &str) {
@@ -885,5 +925,80 @@ mod tests {
         let mut adapter = adapter(&cx, &profile);
         let ecx = ExtractContext::new(&state, 0);
         assert!(adapter.extract(&ecx).is_none());
+    }
+
+    #[test]
+    fn visits_shortly_after_applying_remote_history_still_sync() {
+        use state::sync_engine::Clock;
+        use state::sync_engine::scope::{ScopeOptions, SyncScopeArgs, sync_scope};
+
+        let now = 1_750_000_000_000;
+        let time: Arc<dyn Fn() -> i64 + Send + Sync> = Arc::new(move || now);
+        let profile = ProfileId::default_profile();
+        let sync_real = |transport: &MemoryTransport,
+                         cx: &CycleContext,
+                         scope: &mut ScopeState,
+                         device: &str| {
+            let mut clock = Clock::with_clock(device, None, time.clone());
+            for record in scope.records.values() {
+                clock.observe(&record.h);
+            }
+            let adapter = HistoryAdapter::new(cx.clone(), profile.clone()).with_clock(time.clone());
+            let options = ScopeOptions {
+                persist_applying: Some(Box::new(|_| Ok(()))),
+                monotonic: || 1_000.0,
+                through_sleep: &|| 1_000,
+                ..ScopeOptions::default()
+            };
+            sync_scope(SyncScopeArgs {
+                scope: "p:x",
+                state: scope,
+                transport,
+                adapters: &mut [Box::new(InTodaysNames(adapter))],
+                clock: &mut clock,
+                device,
+                now: &*time,
+                options,
+            })
+            .expect("the cycle runs");
+        };
+        for count in 1..=4 {
+            let transport = MemoryTransport::default();
+            let (a, _) = fake::context(
+                state_with(vec![entry("https://from-a.example/", "A", &[now - 100])]),
+                "AAAA",
+            );
+            let (b, _) = fake::context(state_with(vec![]), "BBBB");
+            let mut sa = joined();
+            let mut sb = joined();
+            sync_real(&transport, &a, &mut sa, "AAAA");
+            sync_real(&transport, &b, &mut sb, "BBBB");
+            assert!(sb.applying.is_some());
+            sync_real(&transport, &b, &mut sb, "BBBB");
+            assert!(sb.applying.is_some());
+            for i in 0..count {
+                let url = format!("https://new-{count}-{i}.example/");
+                b.host.update_state(|state| {
+                    let mut next = state.clone();
+                    let engine = next.engine_profile(&profile);
+                    let mut hist = (**next.history.get(&engine).unwrap()).clone();
+                    hist.record_visit(&url, "New", None, now + i64::from(i));
+                    Arc::make_mut(&mut next.history).insert(engine, Arc::new(hist));
+                    (Some(next), ())
+                });
+            }
+            for _ in 0..3 {
+                sync_real(&transport, &b, &mut sb, "BBBB");
+                sync_real(&transport, &a, &mut sa, "AAAA");
+            }
+            let ha = a.host.state().history_of(&profile).unwrap().clone();
+            for i in 0..count {
+                let url = format!("https://new-{count}-{i}.example/");
+                assert!(
+                    ha.get(&url).is_some(),
+                    "visit {i} of {count} never reached device A"
+                );
+            }
+        }
     }
 }

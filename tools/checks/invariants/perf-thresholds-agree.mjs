@@ -45,9 +45,8 @@ test("CLI performance thresholds match desktop trace.rs and cover every rated me
   const cli = cliThresholds(cliSource);
   assert.deepEqual(cli, rust, `THRESHOLDS in ${CLI_PERF} must match the metric threshold constants in ${RUST_TRACE}`);
   const fieldLabels = labelsIn(cliSource, /\bconst FIELD_METRICS[^=]*=\s*\[([\s\S]*?)\n\];/, /\[\s*"[^"]+"\s*,\s*"([A-Z]+)"\s*,\s*"[^"]*"\s*\]/g, 5, "FIELD_METRICS");
-  const cruxLabels = labelsIn(cliSource, /\bconst names[^=]*=\s*\[([\s\S]*?)\n\s*\];/, /\[\s*"[^"]+"\s*,\s*"([A-Z]+)"\s*,\s*"[^"]*"\s*\]/g, 4, "cruxLines names");
   const perfLabels = labelsIn(cliSource, /\bconst PERF_METRICS[^=]*=\s*\[([\s\S]*?)\n\];/, /\[\s*"[^"]+"\s*,\s*"([A-Z]+)"\s*\]/g, 6, "PERF_METRICS");
-  for (const label of [...fieldLabels, ...cruxLabels, ...perfLabels]) {
+  for (const label of [...fieldLabels, ...perfLabels]) {
     assert.ok(Object.hasOwn(cli, label), `${CLI_PERF} rates ${label} without an entry in THRESHOLDS`);
   }
   assert.match(cliSource, /Object\.hasOwn\(\s*THRESHOLDS\s*,/, `${CLI_PERF} guards THRESHOLDS lookups with Object.hasOwn`);

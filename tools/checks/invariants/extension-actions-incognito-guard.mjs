@@ -169,15 +169,118 @@ function collectConjuncts(expr) {
   return out;
 }
 
-function isOffTheRecordIncognitoGuard(expr) {
+function normalizeExpr(expr) {
+  return expr
+    .trim()
+    .replace(/\s+/g, " ")
+    .replace(/\s*(->|\.|::|\(|\)|,)\s*/g, "$1");
+}
+
+function isIdentMutated(src, ident) {
+  return (
+    new RegExp(
+      `(?<!\\.)(?<!->)\\b${ident}\\s*(?:[+\\-*/%&|^]|<<|>>)?(?<![=!<>])=(?!=)`,
+    ).test(src) ||
+    new RegExp(
+      `(?<!\\.)(?<!->)\\b${ident}\\s*(?:\\.|->)\\s*(?:assign|clear|erase|replace|append|push_back|pop_back|resize|swap)\\s*\\(`,
+    ).test(src) ||
+    new RegExp(
+      `(?:\\+\\+|--)\\s*${ident}\\b|(?<!\\.)(?<!->)\\b${ident}\\s*(?:\\+\\+|--)`,
+    ).test(src)
+  );
+}
+
+function isExprMutated(src, expr) {
+  const norm = normalizeExpr(expr);
+  if (/^[A-Za-z_]\w*$/.test(norm)) {
+    return isIdentMutated(src, norm);
+  }
+  const root = /^([A-Za-z_]\w*)(?:\.|->)/.exec(norm);
+  if (root && isIdentMutated(src, root[1])) {
+    return true;
+  }
+  const escaped = norm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(
+    `${escaped}\\s*(?:[+\\-*/%&|^]|<<|>>)?(?<![=!<>])=(?!=)`,
+  ).test(src);
+}
+
+function extractHelperLookup(body) {
+  const regMatches = [...body.masked.matchAll(/\bextensions::ExtensionRegistry::Get\s*\(/g)];
+  if (regMatches.length !== 1) return null;
+  const regOpen = regMatches[0].index + regMatches[0][0].length - 1;
+  const regParsed = extractParenExpr(body.masked, regOpen);
+  if (
+    !regParsed ||
+    splitTopLevel(regParsed.expr, ",").length !== 1 ||
+    regParsed.expr.trim().length === 0 ||
+    body.text.slice(regOpen + 1, regParsed.close) !== regParsed.expr
+  ) {
+    return null;
+  }
+  const contextArg = normalizeExpr(stripOuterParens(regParsed.expr));
+  if (!contextArg) return null;
+
+  const idMatches = [...body.masked.matchAll(/\benabled_extensions\s*\(\s*\)\s*\.\s*GetByID\s*\(/g)];
+  if (idMatches.length !== 1) return null;
+  const idOpen = idMatches[0].index + idMatches[0][0].length - 1;
+  const idParsed = extractParenExpr(body.masked, idOpen);
+  if (
+    !idParsed ||
+    splitTopLevel(idParsed.expr, ",").length !== 1 ||
+    idParsed.expr.trim().length === 0 ||
+    body.text.slice(idOpen + 1, idParsed.close) !== idParsed.expr
+  ) {
+    return null;
+  }
+  const idArg = normalizeExpr(stripOuterParens(idParsed.expr));
+  if (!idArg) return null;
+
+  return {
+    contextArg,
+    idArg,
+    regIndex: regMatches[0].index,
+    idIndex: idMatches[0].index,
+  };
+}
+
+function isOffTheRecordIncognitoGuard(expr, contextArg, idArg, extVar) {
+  const normContext = normalizeExpr(contextArg);
+  const normId = normalizeExpr(idArg);
+  const normExt = extVar ? normalizeExpr(extVar) : null;
+  if (!normContext || !normId) return false;
   const conjuncts = collectConjuncts(expr);
   if (!conjuncts) return false;
-  const isOtr = (part) => /^[A-Za-z_]\w*->IsOffTheRecord\(\s*\)$/.test(part);
-  const isIncognito = (part) =>
-    /^!\s*(?:extensions::)?util::IsIncognitoEnabled\(\s*[^,)]+,\s*[^,)]+\)$/.test(part);
-  const isPresence = (part) =>
-    /^(?:extension|context)(?:\s*!=\s*nullptr)?$/.test(part) ||
-    /^nullptr\s*!=\s*(?:extension|context)$/.test(part);
+  const isOtr = (part) => {
+    const match = /^([\s\S]+?)\s*->\s*IsOffTheRecord\s*\(\s*\)$/.exec(part);
+    return Boolean(match && normalizeExpr(stripOuterParens(match[1])) === normContext);
+  };
+  const isIncognito = (part) => {
+    const prefix = /^!\s*(?:extensions::)?util::IsIncognitoEnabled\s*\(/.exec(part);
+    if (!prefix) return false;
+    const parsed = extractParenExpr(part, prefix[0].length - 1);
+    if (!parsed || parsed.close !== part.length - 1) return false;
+    const args = splitTopLevel(parsed.expr, ",");
+    if (args.length !== 2) return false;
+    const arg0 = normalizeExpr(stripOuterParens(args[0]));
+    const arg1 = normalizeExpr(stripOuterParens(args[1]));
+    return (
+      (arg0 === normId || (normExt !== null && arg0 === `${normExt}->id()`)) &&
+      arg1 === normContext
+    );
+  };
+  const presenceTargets = normExt ? [normExt, normContext] : [normContext];
+  const isPresence = (part) => {
+    if (presenceTargets.includes(normalizeExpr(part))) return true;
+    const neq = /^([\s\S]+?)\s*!=\s*([\s\S]+)$/.exec(part);
+    if (!neq) return false;
+    const lhs = normalizeExpr(stripOuterParens(neq[1]));
+    const rhs = normalizeExpr(stripOuterParens(neq[2]));
+    return (
+      (presenceTargets.includes(lhs) && rhs === "nullptr") ||
+      (lhs === "nullptr" && presenceTargets.includes(rhs))
+    );
+  };
   return (
     conjuncts.some(isOtr) &&
     conjuncts.some(isIncognito) &&
@@ -248,8 +351,14 @@ function isUnconditionalReturnNull(consequent) {
   );
 }
 
-function hasIncognitoGuard(body) {
+function hasIncognitoGuard(body, lookup) {
   const inner = body.masked.slice(1, -1);
+  const rawInner = body.text.slice(1, -1);
+  const regPos = lookup.regIndex - 1;
+  const idPos = lookup.idIndex - 1;
+  let seenReg = false;
+  let seenGetById = false;
+  let extVar = null;
   let at = 0;
   while (at < inner.length) {
     at = skipWhitespace(inner, at);
@@ -261,7 +370,10 @@ function hasIncognitoGuard(body) {
     if (/^return\b/.test(inner.slice(at))) {
       return false;
     }
-    const ifMatch = /^if\s*\(/.exec(inner.slice(at));
+    const nextRaw = skipStatement(inner, at);
+    const next = nextRaw > at ? nextRaw : at + 1;
+    const stmt = inner.slice(at, next);
+    const ifMatch = /^if\s*\(/.exec(stmt);
     if (ifMatch) {
       const open = at + ifMatch[0].length - 1;
       const parsed = extractParenExpr(inner, open);
@@ -269,18 +381,41 @@ function hasIncognitoGuard(body) {
         const consequent = readConsequent(inner, parsed.close);
         if (
           consequent &&
-          isOffTheRecordIncognitoGuard(parsed.expr) &&
+          rawInner.slice(open + 1, parsed.close) === parsed.expr &&
+          isOffTheRecordIncognitoGuard(parsed.expr, lookup.contextArg, lookup.idArg, extVar) &&
           isUnconditionalReturnNull(consequent.text)
         ) {
+          const rest = inner.slice(consequent.end);
+          if (extVar && isExprMutated(rest, extVar)) return false;
+          if (
+            (!seenReg || !seenGetById) &&
+            (isExprMutated(rest, lookup.contextArg) || isExprMutated(rest, lookup.idArg))
+          ) {
+            return false;
+          }
           return true;
         }
       }
     }
-    const next = skipStatement(inner, at);
-    if (/\breturn\b(?!\s+nullptr\s*;)/.test(inner.slice(at, next))) {
+    if (/\breturn\b(?!\s+nullptr\s*;)/.test(stmt)) {
       return false;
     }
-    at = next > at ? next : at + 1;
+    if (isExprMutated(stmt, lookup.contextArg) || isExprMutated(stmt, lookup.idArg)) {
+      return false;
+    }
+    if (regPos >= at && regPos < next) {
+      seenReg = true;
+    }
+    if (idPos >= at && idPos < next) {
+      seenGetById = true;
+      const extBind = /^[^;?]*?\b([A-Za-z_]\w*)\s*(?<![=!<>])=(?!=)/.exec(stmt);
+      if (extBind) {
+        extVar = extBind[1];
+      }
+    } else if (extVar && isExprMutated(stmt, extVar)) {
+      return false;
+    }
+    at = next;
   }
   return false;
 }
@@ -590,10 +725,10 @@ function checkAdapter(raw, spec) {
   if (!helper) {
     found.push(`${spec.name}: missing ${spec.helper} helper`);
   } else {
-    if (!/\bextensions::ExtensionRegistry::Get\s*\(/.test(helper.masked) || !/\benabled_extensions\s*\(\s*\)\s*\.\s*GetByID\s*\(/.test(helper.masked)) {
+    const lookup = extractHelperLookup(helper);
+    if (!lookup) {
       found.push(`${spec.name}: ${spec.helper} must look up enabled_extensions().GetByID via ExtensionRegistry::Get`);
-    }
-    if (!hasIncognitoGuard(helper)) {
+    } else if (!hasIncognitoGuard(helper, lookup)) {
       found.push(`${spec.name}: ${spec.helper} must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)`);
     }
   }
@@ -781,6 +916,12 @@ test("the incognito extension action invariant rejects missing, inverted, weaken
   );
   assert.notEqual(macEnclosingIf, GOOD_MAC);
   assert.deepEqual(checkAdapter(macEnclosingIf, macSample), []);
+  const macExtensionIdMethod = GOOD_MAC.replace(
+    "!extensions::util::IsIncognitoEnabled(id, context)",
+    "!extensions::util::IsIncognitoEnabled(extension->id(), context)",
+  );
+  assert.notEqual(macExtensionIdMethod, GOOD_MAC);
+  assert.deepEqual(checkAdapter(macExtensionIdMethod, macSample), []);
 
   const mutations = [
     [
@@ -1189,6 +1330,70 @@ test("the incognito extension action invariant rejects missing, inverted, weaken
       "  auto options = service->GetOptions(*extension, self.tabId);",
       "  (void)runner->RunAction(extension, true);\n  auto options = service->GetOptions(*extension, self.tabId);",
       "mac: sidePanelURLForExtension: contains unexpected extension action sink",
+    ],
+    [
+      "wrong literal id in linux IsIncognitoEnabled",
+      GOOD_LINUX,
+      linuxSample,
+      "IsIncognitoEnabled(id, context)",
+      'IsIncognitoEnabled("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", context)',
+      "linux: Enabled must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "wrong literal id in windows IsIncognitoEnabled",
+      GOOD_WINDOWS,
+      windowsSample,
+      "IsIncognitoEnabled(id, context)",
+      'IsIncognitoEnabled("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", context)',
+      "windows: EnabledExtension must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "wrong literal id in mac IsIncognitoEnabled",
+      GOOD_MAC,
+      macSample,
+      "IsIncognitoEnabled(id, context)",
+      'IsIncognitoEnabled("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", context)',
+      "mac: EnabledExtension must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "wrong identifier id in linux IsIncognitoEnabled",
+      GOOD_LINUX,
+      linuxSample,
+      "IsIncognitoEnabled(id, context)",
+      "IsIncognitoEnabled(other_id, context)",
+      "linux: Enabled must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "wrong context in mac IsIncognitoEnabled",
+      GOOD_MAC,
+      macSample,
+      "IsIncognitoEnabled(id, context)",
+      "IsIncognitoEnabled(id, other_context)",
+      "mac: EnabledExtension must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "wrong context in windows IsOffTheRecord",
+      GOOD_WINDOWS,
+      windowsSample,
+      "context->IsOffTheRecord()",
+      "other_context->IsOffTheRecord()",
+      "windows: EnabledExtension must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "reassigning id before linux guard",
+      GOOD_LINUX,
+      linuxSample,
+      "  if (extension && context->IsOffTheRecord()",
+      "  id = other_id;\n  if (extension && context->IsOffTheRecord()",
+      "linux: Enabled must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "reassigning context before mac guard",
+      GOOD_MAC,
+      macSample,
+      "  if (extension && context->IsOffTheRecord()",
+      "  context = other_context;\n  if (extension && context->IsOffTheRecord()",
+      "mac: EnabledExtension must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
     ],
   ];
 

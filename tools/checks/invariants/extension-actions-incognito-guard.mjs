@@ -156,22 +156,72 @@ function collectConjuncts(expr) {
 function isOffTheRecordIncognitoGuard(expr) {
   const conjuncts = collectConjuncts(expr);
   if (!conjuncts) return false;
-  const hasOtr = conjuncts.some((part) => /^[A-Za-z_]\w*->IsOffTheRecord\(\s*\)$/.test(part));
-  const hasIncognito = conjuncts.some((part) =>
-    /^!\s*(?:extensions::)?util::IsIncognitoEnabled\(\s*[^,)]+,\s*[^)]+\)$/.test(part),
+  const isOtr = (part) => /^[A-Za-z_]\w*->IsOffTheRecord\(\s*\)$/.test(part);
+  const isIncognito = (part) =>
+    /^!\s*(?:extensions::)?util::IsIncognitoEnabled\(\s*[^,)]+,\s*[^,)]+\)$/.test(part);
+  const isPresence = (part) =>
+    /^(?:extension|context)(?:\s*!=\s*nullptr)?$/.test(part) ||
+    /^nullptr\s*!=\s*(?:extension|context)$/.test(part);
+  return (
+    conjuncts.some(isOtr) &&
+    conjuncts.some(isIncognito) &&
+    conjuncts.every((part) => isOtr(part) || isIncognito(part) || isPresence(part))
   );
-  return hasOtr && hasIncognito;
+}
+
+function skipWhitespace(src, start) {
+  let at = start;
+  while (at < src.length && /\s/.test(src[at])) at++;
+  return at;
+}
+
+function skipStatement(src, start) {
+  const at = skipWhitespace(src, start);
+  if (at >= src.length) return src.length;
+  if (src[at] === ";") return at + 1;
+  if (src[at] === "{") {
+    const close = extractBalanced(src, at, "{", "}");
+    return close >= 0 ? close + 1 : src.length;
+  }
+  const control = /^(if|for|while|switch)\s*\(/.exec(src.slice(at));
+  if (control) {
+    const open = at + control[0].length - 1;
+    const close = extractBalanced(src, open, "(", ")");
+    if (close < 0) return src.length;
+    const after = skipStatement(src, close + 1);
+    if (control[1] === "if") {
+      const elseAt = skipWhitespace(src, after);
+      if (/^else\b/.test(src.slice(elseAt))) {
+        return skipStatement(src, elseAt + 4);
+      }
+    }
+    return after;
+  }
+  for (let cursor = at; cursor < src.length; cursor++) {
+    const ch = src[cursor];
+    if (ch === "(") {
+      const close = extractBalanced(src, cursor, "(", ")");
+      if (close < 0) return src.length;
+      cursor = close;
+    } else if (ch === "{") {
+      const close = extractBalanced(src, cursor, "{", "}");
+      if (close < 0) return src.length;
+      cursor = close;
+    } else if (ch === ";") {
+      return cursor + 1;
+    }
+  }
+  return src.length;
 }
 
 function readConsequent(masked, afterClose) {
-  let at = afterClose + 1;
-  while (at < masked.length && /\s/.test(masked[at])) at++;
+  const at = skipWhitespace(masked, afterClose + 1);
   if (masked[at] === "{") {
     const close = extractBalanced(masked, at, "{", "}");
-    return close >= 0 ? masked.slice(at, close + 1) : null;
+    return close >= 0 ? { text: masked.slice(at, close + 1), end: close + 1 } : null;
   }
   const semi = masked.indexOf(";", at);
-  return semi >= 0 ? masked.slice(at, semi + 1) : null;
+  return semi >= 0 ? { text: masked.slice(at, semi + 1), end: semi + 1 } : null;
 }
 
 function isUnconditionalReturnNull(consequent) {
@@ -183,14 +233,32 @@ function isUnconditionalReturnNull(consequent) {
 }
 
 function hasIncognitoGuard(body) {
-  for (const match of body.masked.matchAll(/\bif\s*\(/g)) {
-    const open = match.index + match[0].length - 1;
-    const parsed = extractParenExpr(body.masked, open);
-    if (!parsed) continue;
-    const consequent = readConsequent(body.masked, parsed.close);
-    if (isOffTheRecordIncognitoGuard(parsed.expr) && isUnconditionalReturnNull(consequent)) {
-      return true;
+  const inner = body.masked.slice(1, -1);
+  let at = 0;
+  while (at < inner.length) {
+    at = skipWhitespace(inner, at);
+    if (at >= inner.length) break;
+    if (inner[at] === ";") {
+      at++;
+      continue;
     }
+    const ifMatch = /^if\s*\(/.exec(inner.slice(at));
+    if (ifMatch) {
+      const open = at + ifMatch[0].length - 1;
+      const parsed = extractParenExpr(inner, open);
+      if (parsed) {
+        const consequent = readConsequent(inner, parsed.close);
+        if (
+          consequent &&
+          isOffTheRecordIncognitoGuard(parsed.expr) &&
+          isUnconditionalReturnNull(consequent.text)
+        ) {
+          return true;
+        }
+      }
+    }
+    const next = skipStatement(inner, at);
+    at = next > at ? next : at + 1;
   }
   return false;
 }
@@ -506,6 +574,62 @@ test("the incognito extension action invariant rejects missing, inverted, weaken
       _contents->GetBrowserContext(), base::SysNSStringToUTF8(extensionId));
   return ran && extension ? @"popup" : @"none";`,
       "mac: executeExtensionAction: must call EnabledExtension(...) before its action sink",
+    ],
+    [
+      "weakening && false conjunct",
+      GOOD_MAC,
+      macSample,
+      "!extensions::util::IsIncognitoEnabled(id, context))",
+      "!extensions::util::IsIncognitoEnabled(id, context) && false)",
+      "mac: EnabledExtension must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "weakening && some_flag conjunct",
+      GOOD_MAC,
+      macSample,
+      "!extensions::util::IsIncognitoEnabled(id, context))",
+      "!extensions::util::IsIncognitoEnabled(id, context) && some_flag)",
+      "mac: EnabledExtension must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "weakening linux && extension->is_platform_app() conjunct",
+      GOOD_LINUX,
+      linuxSample,
+      "!extensions::util::IsIncognitoEnabled(id, context))",
+      "!extensions::util::IsIncognitoEnabled(id, context) && extension->is_platform_app())",
+      "linux: Enabled must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "nested braced if wrapper",
+      GOOD_MAC,
+      macSample,
+      `  if (extension && context->IsOffTheRecord() &&
+      !extensions::util::IsIncognitoEnabled(id, context)) {
+    return nullptr;
+  }`,
+      `  if (flag) {
+    if (extension && context->IsOffTheRecord() &&
+        !extensions::util::IsIncognitoEnabled(id, context)) {
+      return nullptr;
+    }
+  }`,
+      "mac: EnabledExtension must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "nested unbraced if wrapper",
+      GOOD_LINUX,
+      linuxSample,
+      "  if (extension && context->IsOffTheRecord() && !extensions::util::IsIncognitoEnabled(id, context)) return nullptr;",
+      "  if (flag) if (extension && context->IsOffTheRecord() && !extensions::util::IsIncognitoEnabled(id, context)) return nullptr;",
+      "linux: Enabled must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
+    ],
+    [
+      "else if conditional wrapper",
+      GOOD_LINUX,
+      linuxSample,
+      "  if (extension && context->IsOffTheRecord() && !extensions::util::IsIncognitoEnabled(id, context)) return nullptr;",
+      "  if (flag) { return extension; } else if (extension && context->IsOffTheRecord() && !extensions::util::IsIncognitoEnabled(id, context)) return nullptr;",
+      "linux: Enabled must return nullptr when IsOffTheRecord() && !IsIncognitoEnabled(...)",
     ],
   ];
 

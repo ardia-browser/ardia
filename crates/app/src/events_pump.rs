@@ -671,8 +671,11 @@ impl AppCoordinator {
                 let tab = self.state_tab(event.tab()?)?;
                 let state = self.store.snapshot();
                 let listed = state.tab(tab.as_str())?;
-                let previous = batch.waiting_title(&tab).unwrap_or(&listed.title);
-                if previous == clean_title(title) {
+                let unchanged = match batch.waiting_title(&tab) {
+                    Some(waiting) => clean_title(waiting) == clean_title(title),
+                    None => listed.title == clean_title(title),
+                };
+                if unchanged {
                     return None;
                 }
                 PageUpdate {
@@ -3942,6 +3945,63 @@ mod title_dedup_tests {
                         tab: page,
                         url,
                         title: "a\u{202e}b".into(),
+                    },
+                    &batch,
+                )
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn page_update_for_cleans_pending_batch_title_before_comparing_shown_title() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let page = world.engine_tab(tab);
+        let url = world.app.store().snapshot().tabs[tab].url.clone();
+        let mut batch = PageBatch::default();
+        batch.add(
+            tab.clone(),
+            PageUpdate {
+                title: Some("a\u{202e}b".into()),
+                ..Default::default()
+            },
+            false,
+        );
+
+        assert!(
+            world
+                .app
+                .page_update_for(
+                    &EngineEvent::ShownTitleChanged {
+                        tab: page,
+                        url: url.clone(),
+                        title: "a\u{202e}b".into(),
+                    },
+                    &batch,
+                )
+                .is_none()
+        );
+        assert!(
+            world
+                .app
+                .page_update_for(
+                    &EngineEvent::ShownTitleChanged {
+                        tab: page,
+                        url: url.clone(),
+                        title: "ab".into(),
+                    },
+                    &batch,
+                )
+                .is_none()
+        );
+        assert!(
+            world
+                .app
+                .page_update_for(
+                    &EngineEvent::ShownTitleChanged {
+                        tab: page,
+                        url,
+                        title: "ac".into(),
                     },
                     &batch,
                 )

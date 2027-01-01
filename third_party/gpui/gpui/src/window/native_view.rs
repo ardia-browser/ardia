@@ -291,6 +291,26 @@ impl NativeView {
         Ok(attachment.map(|attachment| Self::from_attachment(id, attachment, window, cx)))
     }
 
+    pub(super) fn hosting(
+        host: Rc<dyn crate::PlatformExternalSurface>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Result<Self> {
+        let id = NativeViewId(window.next_native_view_id);
+        let attachment = unsafe {
+            window
+                .platform_window
+                .attach_native_view(id, host.native_view())
+        }
+        .context("this platform cannot show native views")?;
+        Ok(Self::from_attachment(
+            id,
+            Box::new((attachment, host)),
+            window,
+            cx,
+        ))
+    }
+
     fn from_attachment(
         id: NativeViewId,
         attachment: Box<dyn Any>,
@@ -342,9 +362,24 @@ impl NativeView {
             return;
         }
         // The color is part of what the element paints.
-        let window = self.0.window;
+        let state = Rc::downgrade(&self.0);
         cx.defer(move |cx| {
-            window.update(cx, |_, window, _| window.refresh()).ok();
+            let Some(state) = state.upgrade() else {
+                return;
+            };
+            let background = state.background.get();
+            state
+                .window
+                .update(cx, |_, window, _| {
+                    let is_current = window
+                        .rendered_frame
+                        .scene
+                        .paints_native_view_only_in(state.id, background);
+                    if !is_current {
+                        window.refresh();
+                    }
+                })
+                .ok();
         });
     }
 
@@ -627,8 +662,31 @@ impl Window {
         bounds.intersect(&mask.bounds).intersect(&area)
     }
 
+    #[allow(missing_docs)]
+    pub fn set_leaves_keys_to_pointer(&mut self, handle: &FocusHandle, leaves: bool, cx: &App) {
+        let changed = cx
+            .focus_handles
+            .write()
+            .handles
+            .get_mut(handle.id)
+            .is_some_and(|focus| {
+                std::mem::replace(&mut focus.leaves_keys_to_pointer, leaves) != leaves
+            });
+        if changed && self.focus == Some(handle.id) {
+            self.sync_native_view_focus(cx);
+        }
+    }
+
     /// Tells the platform which native view, if any, the focused handle belongs to.
-    pub(super) fn sync_native_view_focus(&mut self) {
+    pub(super) fn sync_native_view_focus(&mut self, cx: &App) {
+        let leaves = self.focus.is_none_or(|focus| {
+            let handles = cx.focus_handles.read();
+            handles
+                .handles
+                .get(focus)
+                .is_none_or(|focus| focus.leaves_keys_to_pointer)
+        });
+        self.platform_window.leave_keys_to_pointer(leaves);
         self.native_views.retain(|view| view.strong_count() > 0);
         if self.native_views.is_empty() {
             return;
@@ -895,12 +953,7 @@ impl Window {
             self.flush_pending_input(cx);
         }
         if !continues_pending && !is_reserved {
-            let mut taken = false;
-            cx.native_view_key_takers.clone().retain(|taker| {
-                taken = taken || taker(&event, self, cx);
-                true
-            });
-            if taken {
+            if self.offer_key_before_native_view(&event, cx) {
                 return true;
             }
             // The key is left for the view like any other. Dispatching it here
@@ -913,6 +966,16 @@ impl Window {
         true
     }
 
+    #[allow(missing_docs)]
+    pub fn offer_key_before_native_view(&mut self, event: &KeyDownEvent, cx: &mut App) -> bool {
+        let mut taken = false;
+        cx.native_view_key_takers.clone().retain(|taker| {
+            taken = taken || taker(event, self, cx);
+            true
+        });
+        taken
+    }
+
     /// Focuses the handle of a native view that the platform gave keyboard input to.
     pub(super) fn focus_native_view(&mut self, id: NativeViewId, cx: &mut App) {
         let view = self
@@ -923,6 +986,21 @@ impl Window {
         if let Some(view) = view {
             self.focus(&view.focus_handle, cx);
         }
+    }
+
+    #[allow(missing_docs)]
+    pub fn pointer_over_page(&self) -> Option<Point<Pixels>> {
+        let hovered = match self.hovered_page? {
+            crate::HoveredPage::AtCursor => return Some(self.platform_window.mouse_position()),
+            crate::HoveredPage::View(id) => id,
+        };
+        let view = self
+            .rendered_frame
+            .scene
+            .attached_native_views()
+            .find(|native_view| native_view.id == hovered)?;
+        let shown = view.bounds.intersect(&view.content_mask.bounds);
+        Some(to_logical(shown, self.scale_factor()).center())
     }
 
     #[allow(missing_docs)]
@@ -1487,6 +1565,68 @@ mod tests {
     }
 
     #[gpui::test]
+    fn only_a_marked_handle_or_no_focus_leaves_the_keys_to_the_pointer(cx: &mut TestAppContext) {
+        let window = open_window(cx);
+        let platform_window = cx.test_window(window.into());
+        let resting = cx.update(|cx| cx.focus_handle().leaves_keys_to_pointer());
+        for leaves in [true, false, true] {
+            window
+                .update(cx, |view, window, cx| {
+                    let handle = if leaves { &resting } else { &view.other_focus };
+                    window.focus(handle, cx);
+                })
+                .unwrap();
+            assert_eq!(platform_window.leaves_keys_to_pointer(), leaves);
+        }
+        window
+            .update(cx, |view, window, cx| {
+                window.focus(&view.other_focus, cx);
+                window.blur(cx);
+            })
+            .unwrap();
+        assert!(platform_window.leaves_keys_to_pointer());
+    }
+
+    #[gpui::test]
+    fn a_focused_handle_can_stop_leaving_the_keys_to_the_pointer(cx: &mut TestAppContext) {
+        let window = open_window(cx);
+        let platform_window = cx.test_window(window.into());
+        let resting = cx.update(|cx| cx.focus_handle().leaves_keys_to_pointer());
+        let set = |cx: &mut TestAppContext, leaves| {
+            window
+                .update(cx, |_, window, cx| {
+                    window.set_leaves_keys_to_pointer(&resting, leaves, cx);
+                })
+                .unwrap();
+        };
+        let focus = |cx: &mut TestAppContext, own: bool| {
+            window
+                .update(cx, |view, window, cx| {
+                    let handle = if own { &resting } else { &view.other_focus };
+                    window.focus(handle, cx);
+                })
+                .unwrap();
+        };
+        focus(cx, true);
+        for leaves in [false, true, false] {
+            set(cx, leaves);
+            assert_eq!(
+                platform_window.leaves_keys_to_pointer(),
+                leaves,
+                "the change counts at once, without another focus"
+            );
+        }
+        focus(cx, false);
+        set(cx, true);
+        assert!(
+            !platform_window.leaves_keys_to_pointer(),
+            "a handle without the focus changes nothing yet"
+        );
+        focus(cx, true);
+        assert!(platform_window.leaves_keys_to_pointer());
+    }
+
+    #[gpui::test]
     fn focusing_a_native_view_gives_it_keyboard_input(cx: &mut TestAppContext) {
         let window = open_window(cx);
         let platform_window = cx.test_window(window.into());
@@ -1773,6 +1913,136 @@ mod tests {
                 assert_eq!(backgrounds, [Hsla::from(rgb(0x00ff00))]);
             })
             .unwrap();
+    }
+
+    struct Tinted {
+        native_view: NativeView,
+        color: Hsla,
+        renders: usize,
+    }
+
+    impl Render for Tinted {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            self.renders += 1;
+            self.native_view.set_background(self.color, cx);
+            div().size_full().child(self.native_view.clone())
+        }
+    }
+
+    #[gpui::test]
+    fn a_background_set_while_drawing_is_painted_by_that_frame_alone(cx: &mut TestAppContext) {
+        let window = cx.add_window(|window, cx| Tinted {
+            native_view: new_native_view(window, cx),
+            color: rgb(0xff0000).into(),
+            renders: 0,
+        });
+        cx.run_until_parked();
+        let green = Hsla::from(rgb(0x00ff00));
+        let before = window
+            .update(cx, |view, _, cx| {
+                view.color = green;
+                cx.notify();
+                view.renders
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |view, window, _| {
+                assert_eq!(
+                    window.rendered_frame.scene.native_views[0].background,
+                    green
+                );
+                assert_eq!(view.renders, before + 1, "one frame shows the new color");
+            })
+            .unwrap();
+    }
+
+    struct Shown {
+        native_view: NativeView,
+    }
+
+    impl Render for Shown {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div().size_full().child(self.native_view.clone())
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum FreshCopy {
+        PaintedFirst,
+        PaintedLast,
+        Gone,
+    }
+
+    struct TintedTwice {
+        kept: Entity<Shown>,
+        color: Hsla,
+        fresh: FreshCopy,
+    }
+
+    impl Render for TintedTwice {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let native_view = self.kept.read(cx).native_view.clone();
+            native_view.set_background(self.color, cx);
+            let kept = crate::AnyView::from(self.kept.clone())
+                .cached(crate::StyleRefinement::default().size(px(100.)));
+            let kept = div().absolute().top_0().size(px(100.)).child(kept);
+            let fresh = div()
+                .absolute()
+                .top(px(100.))
+                .size(px(100.))
+                .child(native_view);
+            let copies = match self.fresh {
+                FreshCopy::PaintedFirst => vec![fresh, kept],
+                FreshCopy::PaintedLast => vec![kept, fresh],
+                FreshCopy::Gone => vec![kept],
+            };
+            div().size_full().children(copies)
+        }
+    }
+
+    #[gpui::test]
+    fn a_reused_occurrence_gets_the_new_background_wherever_it_is_painted(cx: &mut TestAppContext) {
+        let green = Hsla::from(rgb(0x00ff00));
+        for (fresh, top) in [
+            (FreshCopy::PaintedFirst, 100.),
+            (FreshCopy::PaintedLast, 0.),
+        ] {
+            let window = cx.add_window(|window, cx| {
+                let native_view = new_native_view(window, cx);
+                TintedTwice {
+                    kept: cx.new(|_| Shown { native_view }),
+                    color: rgb(0xff0000).into(),
+                    fresh,
+                }
+            });
+            cx.run_until_parked();
+            for (fresh, top) in [(fresh, top), (FreshCopy::Gone, 0.)] {
+                window
+                    .update(cx, |view, _, cx| {
+                        view.color = green;
+                        view.fresh = fresh;
+                        cx.notify();
+                    })
+                    .unwrap();
+                cx.run_until_parked();
+                window
+                    .update(cx, |_, window, _| {
+                        let top = ScaledPixels::from(top * window.scale_factor());
+                        let shown = window
+                            .rendered_frame
+                            .scene
+                            .native_views
+                            .iter()
+                            .map(|native_view| {
+                                (native_view.bounds.origin.y, native_view.background)
+                            })
+                            .collect::<Vec<_>>();
+                        assert_eq!(shown, [(top, green)], "{fresh:?}");
+                    })
+                    .unwrap();
+            }
+        }
     }
 
     #[gpui::test]

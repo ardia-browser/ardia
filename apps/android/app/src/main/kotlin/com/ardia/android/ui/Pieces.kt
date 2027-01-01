@@ -12,6 +12,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -26,14 +27,14 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.addPathNodes
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -44,6 +45,8 @@ import com.ardia.design.FaviconAnswer
 import com.ardia.design.FaviconPixels
 import com.ardia.design.HttpFaviconFetcher
 import com.ardia.mobile.ListedIcons
+import com.ardia.mobile.displayUrl
+import com.ardia.mobile.sharedAppIcon
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -70,6 +73,8 @@ object Bar {
     val pad = 6.dp
     val edge = 16.dp
     val gap = 4.dp
+    val pieceEdge = 4.dp
+    val pieceGap = 12.dp
     val pillHeight = 34.dp
     val pillMaxWidth = 240.dp
     val pillSideInset = 14.dp
@@ -80,25 +85,9 @@ object Bar {
     val topAppBar = 64.dp
 }
 
-private val incognitoEyesLidded: ImageVector by lazy {
-    ImageVector.Builder(name = "ardia.eyes", defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)
-        .addPath(
-            pathData = addPathNodes(
-                "M2.8 12A4.2 6.2 0 1 1 11.2 12A4.2 6.2 0 1 1 2.8 12Z" +
-                    "M3.8 14Q7 18.6 10.2 14Q7 16.7 3.8 14Z" +
-                    "M12.8 12A4.2 6.2 0 1 1 21.2 12A4.2 6.2 0 1 1 12.8 12Z" +
-                    "M13.8 14Q17 18.6 20.2 14Q17 16.7 13.8 14Z",
-            ),
-            pathFillType = PathFillType.EvenOdd,
-            fill = SolidColor(Color.Black),
-        )
-        .build()
-}
-
 @Composable
 fun Symbol(vector: ImageVector, modifier: Modifier = Modifier, size: Dp = Bar.icon, tint: Color = LocalContentColor.current, flipped: Boolean = false) {
-    val resolved = if (vector.name == "eyes") incognitoEyesLidded else MaterialSymbols.resolve(vector)
-    Icon(imageVector = resolved, contentDescription = null, tint = tint, modifier = modifier.size(size).let { if (flipped) it.scale(-1f, 1f) else it })
+    Icon(imageVector = MaterialSymbols.resolve(vector), contentDescription = null, tint = tint, modifier = modifier.size(size).let { if (flipped) it.scale(-1f, 1f) else it })
 }
 
 @Composable
@@ -108,7 +97,7 @@ fun BarIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    tint: Color = MaterialTheme.colorScheme.onSurfaceVariant,
+    tint: Color = barIconInk(),
     size: Dp = Bar.icon,
     flipped: Boolean = false,
     width: Dp = Bar.touchTarget,
@@ -151,7 +140,7 @@ class PageImageCache(
 
     suspend fun followDeletes(deletes: Flow<Long>, listed: suspend () -> ListedIcons) = deletes.collect {
         try {
-            dropUnlisted { listed().run { sites.mapNotNullTo(icons.toHashSet(), ::fallbackFavicon) } }
+            dropUnlisted { listed().run { sites.mapNotNullTo(icons.toHashSet(), ::siteFavicon) } }
         } catch (error: Exception) {
             currentCoroutineContext().ensureActive()
             Log.w("ArdiaIcons", "unlisted icons stay stored: ${error.javaClass.simpleName}")
@@ -229,19 +218,19 @@ class ArtworkCache(newCache: () -> PageImageCache = { PageImageCache { HttpFavic
 
 object FaviconCache {
     @Volatile
-    private var diskCacheDir: File? = null
+    private var folder: (() -> File)? = null
     private var httpCache: Cache? = null
     private val regular = PageImageCache { HttpFaviconFetcher(cache = disk()) }
     private val privately = PageImageCache { HttpFaviconFetcher() }
     private val artwork = ArtworkCache()
 
     @Synchronized
-    private fun disk(): Cache? = httpCache ?: diskCacheDir?.let { Cache(it, 8L * 1024 * 1024) }?.also { httpCache = it }
+    private fun disk(): Cache? = httpCache ?: folder?.let { Cache(it(), 8L * 1024 * 1024) }?.also { httpCache = it }
 
     private fun imagesFor(isPrivate: Boolean): PageImageCache = if (isPrivate) privately else regular
 
     fun install(context: android.content.Context) {
-        diskCacheDir = File(context.cacheDir, "favicons")
+        folder = { File(context.cacheDir, "favicons") }
     }
 
     fun trimImages(level: Int) {
@@ -273,7 +262,9 @@ object FaviconCache {
     suspend fun loadArtwork(url: String, longestSide: Int, isPrivate: Boolean): ImageBitmap? = artwork.load(url, longestSide, isPrivate)
 }
 
-fun fallbackFavicon(pageUrl: String?): String? {
+fun fallbackFavicon(pageUrl: String?): String? = pageUrl?.let(::sharedAppIcon) ?: siteFavicon(pageUrl)
+
+private fun siteFavicon(pageUrl: String?): String? {
     val host = pageUrl?.let(BrowserUrl::host) ?: return null
     val scheme = pageUrl.substringBefore(':', "https")
     if (scheme != "https" && scheme != "http") return null
@@ -282,7 +273,7 @@ fun fallbackFavicon(pageUrl: String?): String? {
 
 @Composable
 fun Favicon(iconUrl: String?, pageUrl: String?, size: Dp = 16.dp, live: ImageBitmap? = null, isPrivate: Boolean = false) {
-    val source = iconUrl ?: fallbackFavicon(pageUrl)
+    val source = iconUrl ?: remember(pageUrl) { fallbackFavicon(pageUrl) }
     val longestSide = with(LocalDensity.current) { size.roundToPx() * 2 }
     var image by remember(source, longestSide, isPrivate) { mutableStateOf(source?.let { FaviconCache.cached(it, longestSide, isPrivate) }) }
     LaunchedEffect(source, longestSide, isPrivate) {
@@ -297,6 +288,19 @@ fun Favicon(iconUrl: String?, pageUrl: String?, size: Dp = 16.dp, live: ImageBit
 }
 
 @Composable
+private fun letterStyle(circle: Dp): TextStyle {
+    val letter = with(LocalDensity.current) { (circle * 0.6f).toSp() }
+    return LocalTextStyle.current.copy(
+        fontSize = letter,
+        lineHeight = letter,
+        letterSpacing = 0.sp,
+        fontWeight = FontWeight.SemiBold,
+        platformStyle = PlatformTextStyle(includeFontPadding = false),
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Center, LineHeightStyle.Trim.None),
+    )
+}
+
+@Composable
 fun Monogram(pageUrl: String?, size: Dp) {
     val host = pageUrl?.let(BrowserUrl::host)?.removePrefix("www.")
     val letter = host?.firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()
@@ -305,7 +309,7 @@ fun Monogram(pageUrl: String?, size: Dp) {
         contentAlignment = Alignment.Center,
     ) {
         if (letter != null) {
-            Text(letter.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = (size.value * 0.6f).sp, fontWeight = FontWeight.SemiBold)
+            Text(letter.toString(), color = MaterialTheme.colorScheme.onSurfaceVariant, style = letterStyle(size))
         } else {
             Symbol(com.ardia.design.ArdiaSymbols.globe, size = size * 0.8f, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -315,5 +319,6 @@ fun Monogram(pageUrl: String?, size: Dp) {
 fun shownHost(url: String?): String {
     if (url.isNullOrBlank()) return ""
     val host = BrowserUrl.host(url) ?: return url
-    return host.removePrefix("www.")
+    val readable = if ("xn--" in host) runCatching { displayUrl(url).hostUnicode }.getOrNull()?.ifEmpty { null } else null
+    return (readable ?: host).removePrefix("www.")
 }

@@ -17,8 +17,8 @@ use gpui::{
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, PlatformAtlas, PlatformDisplay,
     PlatformFrameSignal, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
     PresentationHealth, PromptButton, PromptLevel, RequestFrameOptions, ScrollPhase, SharedString,
-    Size, SystemWindowTab, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControlArea, WindowKind, WindowParams, WindowVisibility, point, px, size,
+    Size, SystemWindowTab, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowKind,
+    WindowParams, WindowVisibility, point, px, size,
 };
 
 use core_foundation::base::{CFRelease, CFTypeRef};
@@ -50,8 +50,8 @@ use objc2_app_kit::{
 };
 use objc2_core_graphics::CGColor;
 use objc2_foundation::{
-    NSArray, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint, NSProcessInfo, NSRect,
-    NSSize, NSString, NSUInteger, NSURL, ns_string as static_ns_string,
+    NSArray, NSAttributedString, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint,
+    NSProcessInfo, NSRect, NSSize, NSString, NSUInteger, NSURL, ns_string as static_ns_string,
 };
 use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder, UTTypePlainText};
 use parking_lot::Mutex;
@@ -81,6 +81,7 @@ pub(crate) mod external_drag_source;
 use external_drag_source::ExternalDragSource;
 mod drawable_budget;
 mod external_drop;
+mod external_surface;
 mod fetch_landing;
 mod fetch_service;
 mod first_frame;
@@ -91,6 +92,7 @@ pub(crate) mod gesture_forwarding;
 mod gesture_present;
 pub(crate) mod hosted;
 pub(crate) mod key_appearance;
+pub(crate) mod keyboard_holder;
 pub(crate) mod layout_writes;
 use layout_writes::Writer;
 mod debug_stall;
@@ -103,6 +105,8 @@ mod liquid_glass;
 pub(crate) mod native_views;
 mod present_mode;
 mod renderer_health;
+mod silent_links;
+mod sliding_layer;
 mod snapshot;
 mod traffic_lights;
 mod underlay;
@@ -125,6 +129,10 @@ static mut WINDOW_STATE_UNARCHIVER_CLASS: *const AnyClass = ptr::null();
 
 static DISPLAY_GENERATION: AtomicU64 = AtomicU64::new(0);
 static APPEARANCE_GENERATION: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn display_generation() -> u64 {
+    DISPLAY_GENERATION.load(Ordering::Acquire)
+}
 
 pub(crate) fn bump_display_generation() {
     DISPLAY_GENERATION.fetch_add(1, Ordering::Release);
@@ -205,6 +213,10 @@ unsafe fn build_classes() {
             decl.add_method(
                 sel!(resetCursorRects),
                 reset_cursor_rects as extern "C" fn(_, Sel),
+            );
+            decl.add_method(
+                sel!(cursorUpdate:),
+                cursor_update as extern "C" fn(_, Sel, *mut AnyObject),
             );
             decl.add_method(
                 sel!(pressureChangeWithEvent:),
@@ -631,6 +643,7 @@ struct TrafficLightFrames {
     close: NSRect,
     minimize: NSRect,
     zoom: NSRect,
+    alpha: [f64; 3],
 }
 
 struct TrafficLightButtons {
@@ -722,7 +735,7 @@ unsafe fn apply_simple_fullscreen_plan(
         // Changing the style mask makes AppKit resign the window's key status and
         // first responder, so keyboard input stops reaching the editor. Re-make the
         // window key and restore the GPUI view as first responder.
-        let _: () = msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+        keyboard_holder::show_in_front_with_keyboard(&*native_window.cast::<NSWindow>());
         let _: Bool = msg_send![native_window, makeFirstResponder: native_view];
     }
 }
@@ -787,12 +800,14 @@ pub(crate) struct MacWindowState {
     appearance_changed_callback: Option<Box<dyn FnMut()>>,
     input_handler: Option<PlatformInputHandler>,
     last_key_equivalent: Option<SeenKeyEquivalent>,
+    frame_wakes: u64,
     last_left_mouse_down_event: Option<Retained<AnyObject>>,
     pub(crate) handed_window_move: Option<crate::fast::composition::HandedWindowMove>,
     pub(crate) window_move_serial: u64,
     pub(crate) synthetic_drag_counter: usize,
     traffic_light_position: Option<Point<Pixels>>,
     traffic_light_alpha: f64,
+    traffic_light_fade: traffic_lights::TrafficLightFade,
     sharing_indicator_hidden_by_us: bool,
     native_titlebar_visible: bool,
     traffic_light_frames: Option<TrafficLightFrames>,
@@ -852,6 +867,8 @@ pub(crate) struct MacWindowState {
     #[cfg(feature = "test-support")]
     refuses_display_links: bool,
     #[cfg(feature = "test-support")]
+    kept_link_drawables: (usize, Vec<frame_drawable::Drawable>),
+    #[cfg(feature = "test-support")]
     frame_fallback_off: bool,
     #[cfg(feature = "test-support")]
     frame_fallback_served: u32,
@@ -862,6 +879,7 @@ pub(crate) struct MacWindowState {
     zoom_drawable_size: Option<Size<DevicePixels>>,
     link_frames_deferred_for_groups: u64,
     stall_recoveries: u64,
+    silent_links: silent_links::SilentLinks,
     stalled_with: gpui::StallFlags,
     debug_stall: debug_stall::DebugStall,
     deferred_presents:
@@ -869,12 +887,44 @@ pub(crate) struct MacWindowState {
     deferred_present_delivery: Option<deferred_presents::DeferredPresentDelivery>,
     cached_view_frame: Cell<Option<NSRect>>,
     cached_content_size: Cell<Option<Size<Pixels>>>,
-    cached_bounds: Cell<Option<(u64, Bounds<Pixels>)>>,
+    cached_bounds: Cell<Option<(u64, WindowFrames)>>,
     cached_scale_factor: Cell<Option<(u64, f32)>>,
     cached_display_id: Cell<Option<(u64, Option<CGDirectDisplayID>)>>,
     cached_refresh_interval: Cell<Option<(u64, f64)>>,
     cached_appearance: Cell<Option<(u64, WindowAppearance)>>,
     cached_is_active: Cell<Option<bool>>,
+}
+
+#[derive(Clone, Copy)]
+struct WindowFrames {
+    display: Bounds<Pixels>,
+    desktop: Bounds<Pixels>,
+}
+
+impl WindowFrames {
+    fn desktop(frame: NSRect) -> Bounds<Pixels> {
+        let top = frame.origin.y + frame.size.height;
+        Bounds::new(
+            point(px(frame.origin.x as f32), px(-top as f32)),
+            size(px(frame.size.width as f32), px(frame.size.height as f32)),
+        )
+    }
+
+    fn new(frame: NSRect, screen: NSRect) -> Self {
+        let desktop = Self::desktop(frame);
+        let left = frame.origin.x;
+        let top = frame.origin.y + frame.size.height;
+        Self {
+            display: Bounds::new(
+                point(
+                    px((left - screen.origin.x) as f32),
+                    px((screen.origin.y + screen.size.height - top) as f32),
+                ),
+                desktop.size,
+            ),
+            desktop,
+        }
+    }
 }
 
 impl MacWindowState {
@@ -928,12 +978,9 @@ impl MacWindowState {
         {
             return interval;
         }
-        let screen: *mut AnyObject = unsafe { msg_send![self.native_window, screen] };
-        let interval = if screen.is_null() {
-            0.0
-        } else {
-            unsafe { msg_send![screen, minimumRefreshInterval] }
-        };
+        let interval = self
+            .display_id()
+            .map_or(0.0, |id| crate::screen_rates::rate_of(id).shortest_interval);
         self.cached_refresh_interval
             .set(Some((generation, interval)));
         interval
@@ -1048,13 +1095,45 @@ impl MacWindowState {
 
     fn fade_traffic_lights(&mut self) {
         self.sync_sharing_indicator();
+        if (self.traffic_light_frames.is_none() || self.traffic_light_alpha == 0.0)
+            && self.holds_traffic_lights_for_sheet()
+        {
+            return;
+        }
         let Some(buttons) = self.traffic_light_buttons() else {
             return;
         };
-        for button in [&buttons.close, &buttons.minimize, &buttons.zoom] {
-            if button.alphaValue() != self.traffic_light_alpha {
-                button.setAlphaValue(self.traffic_light_alpha);
-            }
+        let moving = matches!(
+            &self.frame_source,
+            FrameSource::Metal(frames) if frames.is_in_gesture_mode()
+        );
+        self.traffic_light_fade.apply(
+            [&buttons.close, &buttons.minimize, &buttons.zoom],
+            self.traffic_light_alpha,
+            moving,
+        );
+    }
+
+    fn finish_traffic_light_fade(&mut self) {
+        if !self.traffic_light_fade.is_active()
+            || self.closed.load(Ordering::Acquire)
+            || self.is_entering_fullscreen
+            || self.traffic_light_position.is_none()
+        {
+            return;
+        }
+        if layout_writes::in_layout_or_display_callback() {
+            let state = self.state_handle.clone();
+            self.foreground_executor
+                .spawn(async move {
+                    layout_writes::after_callbacks().await;
+                    if let Some(state) = state.upgrade() {
+                        state.lock().finish_traffic_light_fade();
+                    }
+                })
+                .detach();
+        } else {
+            self.fade_traffic_lights();
         }
     }
 
@@ -1088,6 +1167,13 @@ impl MacWindowState {
     }
 
     pub(super) fn move_traffic_light(&mut self) {
+        if self.traffic_light_frames.is_none()
+            && self.traffic_light_position.is_some()
+            && (!self.is_fullscreen() || self.is_exiting_fullscreen)
+            && !self.holds_traffic_lights_for_sheet()
+        {
+            self.traffic_light_frames = self.capture_traffic_light_frames();
+        }
         self.fade_traffic_lights();
         if self.traffic_light_position.is_none()
             && self.traffic_light_frames.is_none()
@@ -1107,10 +1193,6 @@ impl MacWindowState {
             if self.is_fullscreen() && !self.is_exiting_fullscreen {
                 self.restore_traffic_light();
                 return;
-            }
-
-            if self.traffic_light_frames.is_none() {
-                self.traffic_light_frames = self.capture_traffic_light_frames();
             }
 
             let window_height = Pixels::from(self.native_window().frame().size.height);
@@ -1271,6 +1353,11 @@ impl MacWindowState {
             close: buttons.close.frame(),
             minimize: buttons.minimize.frame(),
             zoom: buttons.zoom.frame(),
+            alpha: [
+                buttons.close.alphaValue(),
+                buttons.minimize.alphaValue(),
+                buttons.zoom.alphaValue(),
+            ],
         };
         (finite_rect(frames.titlebar)
             && finite_rect(frames.close)
@@ -1306,17 +1393,22 @@ impl MacWindowState {
         }
     }
 
+    fn take_traffic_light_frames(&mut self) -> Option<TrafficLightFrames> {
+        self.traffic_light_fade
+            .take_for_restore(&mut self.traffic_light_frames)
+    }
+
     fn restore_traffic_light(&mut self) {
         if self.holds_traffic_lights_for_sheet() {
             return;
         }
-        if let Some(frames) = self.traffic_light_frames.take() {
+        if let Some(frames) = self.take_traffic_light_frames() {
             Self::restore_traffic_light_frames(self.native_window(), frames);
         }
     }
 
     fn schedule_host_button_restore(&mut self) {
-        let Some(frames) = self.traffic_light_frames.take() else {
+        let Some(frames) = self.take_traffic_light_frames() else {
             return;
         };
         let window = self.native_window().retain();
@@ -1352,6 +1444,10 @@ impl MacWindowState {
             return;
         };
 
+        traffic_lights::restore_alphas(
+            [&buttons.close, &buttons.minimize, &buttons.zoom],
+            frames.alpha,
+        );
         if buttons.close.frame() != frames.close {
             layout_writes::record_in_window(Writer::TrafficLights, window);
             buttons.close.setFrame(frames.close);
@@ -1400,6 +1496,10 @@ impl MacWindowState {
     }
 
     fn escalate_to_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
+        if self.renderer.renewed_layer_unseen() {
+            self.request_direct_frame(window_state);
+            return;
+        }
         let attached = matches!(
             &self.frame_source,
             FrameSource::Metal(frames) if frames.is_attached()
@@ -1411,7 +1511,10 @@ impl MacWindowState {
     }
 
     fn attach_display_link(&mut self, window_state: &Rc<Mutex<MacWindowState>>) {
-        if self.closed.load(Ordering::Acquire) || !self.is_occlusion_visible() {
+        if self.closed.load(Ordering::Acquire)
+            || self.renderer.renewed_layer_unseen()
+            || !self.is_occlusion_visible()
+        {
             return;
         }
         #[cfg(feature = "test-support")]
@@ -1431,6 +1534,7 @@ impl MacWindowState {
                 let main_thread =
                     crate::main_thread_marker().expect("macOS windows require the main thread");
                 let window_state = Rc::downgrade(window_state);
+                self.drawable_acquisition.cancel_prefetch();
                 let source = MetalFrameSource::new(layer, main_thread, interval, move |update| {
                     if let Some(window_state) = window_state.upgrade() {
                         metal_frame(&window_state, update);
@@ -1441,6 +1545,7 @@ impl MacWindowState {
                     self.renderer.set_presents_with_transaction(false);
                     metal_frames.replace(Some(source));
                     self.renderer.set_display_link_attached(true);
+                    self.finish_traffic_light_fade();
                 }
             }
             FrameSource::DisplayLink(frame_source) => {
@@ -1595,6 +1700,7 @@ impl MacWindowState {
             metal_frames.abandon_gesture_mode();
             self.renderer.set_presents_with_transaction(false);
         }
+        self.finish_traffic_light_fade();
     }
 
     fn cancel_pending_material_motion(&mut self) {
@@ -1622,6 +1728,15 @@ impl MacWindowState {
             }
             FrameSource::DisplayLink(Some(frame_source)) => frame_source.stop(),
             FrameSource::DisplayLink(None) => {}
+        }
+    }
+
+    fn renew_layer(&mut self) {
+        if matches!(self.frame_source, FrameSource::Metal(_))
+            && self.present_mode.is_direct()
+            && self.renderer.renew_layer()
+        {
+            self.drawable_acquisition.forget_layer();
         }
     }
 
@@ -1660,33 +1775,28 @@ impl MacWindowState {
     }
 
     fn bounds(&self) -> Bounds<Pixels> {
+        self.window_frames().display
+    }
+
+    fn window_frames(&self) -> WindowFrames {
         let generation = DISPLAY_GENERATION.load(Ordering::Acquire);
-        if let Some((cached_gen, bounds)) = self.cached_bounds.get()
+        if let Some((cached_gen, frames)) = self.cached_bounds.get()
             && cached_gen == generation
         {
-            return bounds;
+            return frames;
         }
-        let mut window_frame = self.native_window().frame();
-        let Some(screen) = self.native_window().screen() else {
-            return Bounds::new(point(px(0.), px(0.)), gpui::DEFAULT_WINDOW_SIZE);
+        let window = self.native_window();
+        let frame = window.frame();
+        let Some(screen) = window.screen() else {
+            let fallback = Bounds::new(Point::default(), gpui::DEFAULT_WINDOW_SIZE);
+            return WindowFrames {
+                display: fallback,
+                desktop: WindowFrames::desktop(frame),
+            };
         };
-        let screen_frame = screen.frame();
-
-        window_frame.origin.y =
-            screen_frame.size.height - window_frame.origin.y - window_frame.size.height;
-
-        let bounds = Bounds::new(
-            point(
-                px((window_frame.origin.x - screen_frame.origin.x) as f32),
-                px((window_frame.origin.y + screen_frame.origin.y) as f32),
-            ),
-            size(
-                px(window_frame.size.width as f32),
-                px(window_frame.size.height as f32),
-            ),
-        );
-        self.cached_bounds.set(Some((generation, bounds)));
-        bounds
+        let frames = WindowFrames::new(frame, screen.frame());
+        self.cached_bounds.set(Some((generation, frames)));
+        frames
     }
 
     pub(crate) fn content_size(&self) -> Size<Pixels> {
@@ -1728,12 +1838,35 @@ impl MacWindowState {
 
 pub(crate) struct MacWindow(pub(crate) Rc<Mutex<MacWindowState>>, MainThreadMarker);
 
+fn show_renewed_layer(window_state: &Rc<Mutex<MacWindowState>>) -> bool {
+    let (view, renewed) = {
+        let mut lock = window_state.lock();
+        let Some(layer) = lock.renderer.take_presented_layer() else {
+            return false;
+        };
+        (lock.native_view, layer)
+    };
+    liquid_glass::with_disabled_actions(|| unsafe {
+        let shown: Option<Retained<objc2_quartz_core::CALayer>> = msg_send![view.as_ref(), layer];
+        if let Some(shown) = shown {
+            renewed.setGeometryFlipped(shown.isGeometryFlipped());
+            renewed.setFrame(shown.frame());
+            for inner in shown.sublayers().iter().flat_map(|layers| layers.to_vec()) {
+                renewed.addSublayer(&inner);
+            }
+        }
+        let _: () = msg_send![view.as_ref(), setLayer: &*renewed];
+    });
+    true
+}
+
 fn wake_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     let mut lock = window_state.lock();
     if lock.closed.load(Ordering::Acquire) {
         return;
     }
     lock.note_frame_activity();
+    lock.frame_wakes = lock.frame_wakes.wrapping_add(1);
     let state = &mut *lock;
     match &mut state.frame_source {
         FrameSource::Metal(frames) => {
@@ -1991,6 +2124,7 @@ impl MacWindow {
                 appearance_changed_callback: None,
                 input_handler: None,
                 last_key_equivalent: None,
+                frame_wakes: 0,
                 last_left_mouse_down_event: None,
                 handed_window_move: None,
                 window_move_serial: 0,
@@ -2030,6 +2164,7 @@ impl MacWindow {
                 delivered_appearance: None,
                 pending_traffic_light_layout: false,
                 traffic_light_alpha: 1.0,
+                traffic_light_fade: traffic_lights::TrafficLightFade::default(),
                 sharing_indicator_hidden_by_us: false,
                 title_generation: 0,
                 edited_generation: 0,
@@ -2055,6 +2190,8 @@ impl MacWindow {
                 #[cfg(feature = "test-support")]
                 refuses_display_links: false,
                 #[cfg(feature = "test-support")]
+                kept_link_drawables: (0, Vec::new()),
+                #[cfg(feature = "test-support")]
                 frame_fallback_off: false,
                 #[cfg(feature = "test-support")]
                 frame_fallback_served: 0,
@@ -2065,6 +2202,7 @@ impl MacWindow {
                 zoom_drawable_size: None,
                 link_frames_deferred_for_groups: 0,
                 stall_recoveries: 0,
+                silent_links: silent_links::SilentLinks::default(),
                 stalled_with: gpui::StallFlags::default(),
                 debug_stall: debug_stall::DebugStall::from_env(),
                 deferred_presents: Default::default(),
@@ -2101,6 +2239,7 @@ impl MacWindow {
                 lock.host = Some(host);
                 if let Some(frames) = take_host_restore(native_window as usize, None) {
                     lock.traffic_light_frames = Some(frames);
+                    lock.traffic_light_fade.adopt();
                 }
                 drop(lock);
                 let () = msg_send![
@@ -2268,8 +2407,7 @@ impl MacWindow {
             }
 
             if focus && show && host_window.is_none() {
-                let _: () =
-                    msg_send![native_window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+                keyboard_holder::show_in_front_with_keyboard(&*native_window.cast::<NSWindow>());
             } else if show && host_window.is_none() {
                 let _: () = msg_send![native_window, orderFront: ptr::null_mut::<AnyObject>()];
             }
@@ -2319,6 +2457,8 @@ impl MacWindow {
             this.pending_drawable_size.is_some() || this.deferred_presents.holds_layouts();
         let mut native_view_layout =
             native_views::plan_layout(&this, scene, needs_full_layout, &groups);
+        native_view_layout.slides =
+            composited_groups::GlassSlide::all(&groups, this.scale_factor());
         let shown = this.traffic_light_position;
         let alpha = this.traffic_light_alpha;
         native_view_layout.set_traffic_light(this.traffic_light_requests.for_scene(
@@ -2331,6 +2471,7 @@ impl MacWindow {
             this.sync_sharing_indicator();
         }
         let material_changes = needs_full_layout
+            || this.renderer.renewed_layer_unseen()
             || native_view_layout.changes_shown_materials(&this)
             || this.native_window().inLiveResize();
         let metal_frames = match &this.frame_source {
@@ -2421,6 +2562,7 @@ impl MacWindow {
             this.link_frames_deferred_for_groups += 1;
             return false;
         }
+        this.composited_groups.keep_motions(&composited.groups);
         native_view_layout.apply_composited(&this, scene, composited.groups);
         native_views::update_background(&mut this, scene);
         native_views::scene_drawn(&mut this, scene);
@@ -2588,7 +2730,7 @@ impl MacWindow {
             if let Some(present) = this.renderer.take_deferred_present() {
                 this.last_present_deferred = true;
                 if let FrameSource::Metal(frames) = &this.frame_source {
-                    if this.in_frame_callback {
+                    if this.in_frame_callback && present.observable_drawable().is_some() {
                         native_view_layout.deferred_gesture = frames.deferred_gesture();
                     }
                     if let Some(log) = &*frames.latency_log() {
@@ -2605,6 +2747,7 @@ impl MacWindow {
             this.last_present_deferred = false;
             let native_view_layout = this.deferred_presents.supersede_all(native_view_layout);
             drop(this);
+            show_renewed_layer(&self.0);
             native_views::apply_layout(&self.0, native_view_layout);
             if needs_idle_park {
                 schedule_idle_park(&self.0);
@@ -2647,42 +2790,24 @@ impl MacWindow {
     }
 
     pub fn trim_memory_all() {
-        unsafe {
-            let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
-            if app.is_null() {
-                return;
+        for window_state in app_window_states(normal_window_state) {
+            let Some(mut lock) = window_state.try_lock() else {
+                continue;
+            };
+            if lock.closed.load(Ordering::Acquire)
+                || lock.in_frame_callback
+                || lock.in_commit_frame
+                || lock.in_link_step
+            {
+                continue;
             }
-            let windows: *mut AnyObject = msg_send![app, windows];
-            if windows.is_null() {
-                return;
+            let hidden = !lock.is_occlusion_visible()
+                || lock.native_window().isMiniaturized()
+                || !lock.native_window().isVisible();
+            if hidden {
+                lock.park_drawables();
             }
-            let count: NSUInteger = msg_send![windows, count];
-            let mut states = Vec::with_capacity(count as usize);
-            for i in 0..count {
-                let window: *mut AnyObject = msg_send![windows, objectAtIndex:i];
-                if let Some(window_state) = normal_window_state(window) {
-                    states.push(window_state);
-                }
-            }
-            for window_state in states {
-                let Some(mut lock) = window_state.try_lock() else {
-                    continue;
-                };
-                if lock.closed.load(Ordering::Acquire)
-                    || lock.in_frame_callback
-                    || lock.in_commit_frame
-                    || lock.in_link_step
-                {
-                    continue;
-                }
-                let hidden = !lock.is_occlusion_visible()
-                    || lock.native_window().isMiniaturized()
-                    || !lock.native_window().isVisible();
-                if hidden {
-                    lock.park_drawables();
-                }
-                lock.renderer.trim_unused_memory();
-            }
+            lock.renderer.trim_unused_memory();
         }
     }
 
@@ -2903,6 +3028,10 @@ impl PlatformWindow for MacWindow {
         self.0.as_ref().lock().bounds()
     }
 
+    fn cross_window_bounds(&self) -> (Bounds<Pixels>, f32) {
+        (self.0.lock().window_frames().desktop, 1.0)
+    }
+
     fn window_bounds(&self) -> WindowBounds {
         self.0.as_ref().lock().window_bounds()
     }
@@ -2955,8 +3084,7 @@ impl PlatformWindow for MacWindow {
                 if_window_not_closed(closed, || unsafe {
                     let _: () = msg_send![window, moveTabToNewWindow: ptr::null_mut::<AnyObject>()];
                     if !check.load(Ordering::Acquire) {
-                        let _: () =
-                            msg_send![window, makeKeyAndOrderFront: ptr::null_mut::<AnyObject>()];
+                        keyboard_holder::show_in_front_with_keyboard(&*window.cast::<NSWindow>());
                     }
                 });
             })
@@ -3263,20 +3391,23 @@ impl PlatformWindow for MacWindow {
                         unsafe { msg_send![class!(NSApplication), sharedApplication] };
                     let app_active: Bool = unsafe { msg_send![app, isActive] };
                     let ordered_index: NSInteger = unsafe { msg_send![window, orderedIndex] };
-                    if activation_is_redundant(
-                        app_active.as_bool(),
-                        window.isKeyWindow(),
-                        window.isVisible(),
-                        window.isMiniaturized(),
-                        ordered_index,
-                    ) {
+                    let blocked = keyboard_holder::a_question_blocks_the_app(window);
+                    if !blocked
+                        && activation_is_redundant(
+                            app_active.as_bool(),
+                            window.isKeyWindow(),
+                            window.isVisible(),
+                            window.isMiniaturized(),
+                            ordered_index,
+                        )
+                    {
                         return;
                     }
                     if !window.isVisible() {
                         let view = unsafe { &*view.cast::<NSView>() };
                         view.setNeedsDisplay(true);
                     }
-                    window.makeKeyAndOrderFront(None);
+                    keyboard_holder::show_in_front_with_keyboard(window);
                 }
             })
             .detach();
@@ -3564,9 +3695,6 @@ impl PlatformWindow for MacWindow {
         self.0.as_ref().lock().close_callback = Some(callback);
     }
 
-    fn on_hit_test_window_control(&self, _callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
-    }
-
     fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
         self.0.lock().appearance_changed_callback = Some(callback);
     }
@@ -3689,6 +3817,10 @@ impl PlatformWindow for MacWindow {
         unsafe { native_views::attach(&self.0, id, view) }
     }
 
+    fn new_external_surface(&self) -> anyhow::Result<Rc<dyn gpui::PlatformExternalSurface>> {
+        Ok(Rc::new(external_surface::CaContextHost::new()?))
+    }
+
     fn set_focused_native_view(&self, id: Option<gpui::NativeViewId>) {
         native_views::set_focused(&self.0, id);
     }
@@ -3722,11 +3854,22 @@ impl PlatformWindow for MacWindow {
             return false;
         }
         let stalled_with = renderer_health::stall_flags(&lock);
+        let unparked = lock.unpark_drawables();
         lock.exit_gesture_mode();
         lock.deferred_presents.invalidate_geometry();
         lock.renderer.release_chrome_surfaces();
         lock.frame_demand.request();
+        if unparked {
+            lock.last_frame_at = std::time::Instant::now();
+        }
+        let schedules_commit = unparked && lock.commit_request.request();
+        if matches!(lock.frame_source, FrameSource::Metal(_)) {
+            lock.present_mode.detached();
+        }
         lock.stop_display_link();
+        if lock.silent_links.needs_new_layer(std::time::Instant::now()) {
+            lock.renew_layer();
+        }
         lock.start_display_link(&self.0);
         let armed = lock.frame_source_running() || lock.commit_request.is_pending();
         if armed {
@@ -3734,11 +3877,27 @@ impl PlatformWindow for MacWindow {
             lock.stall_recoveries += 1;
             lock.debug_stall.recovered();
         }
+        drop(lock);
+        if schedules_commit {
+            schedule_commit_display(&self.0);
+        }
+        if unparked {
+            schedule_traffic_light_layout(&self.0);
+            report_visibility(&self.0);
+        }
         armed
     }
 
     fn liquid_glass_available(&self) -> bool {
         liquid_glass::liquid_glass_available()
+    }
+
+    fn prepare_liquid_glass(&self, size: Size<Pixels>, corner_radius: Pixels) {
+        if self.liquid_glass_available() {
+            after_window_callbacks(&self.0, move |state| {
+                liquid_glass::prepare_control(state, size, corner_radius);
+            });
+        }
     }
 
     fn composites_liquid_glass(&self) -> bool {
@@ -3830,6 +3989,23 @@ impl PlatformWindow for MacWindow {
         native_views::set_warp(&self.0, id, warp);
     }
 
+    fn supports_layer_motion(&self) -> bool {
+        sliding_layer::plays_in_real_time()
+    }
+
+    fn moves_layer(&self, key: u64, motion: Option<&gpui::LayerMotion>) -> bool {
+        let state = &mut *self.0.lock();
+        let moves = state.composited_groups.moves_layer(key, motion);
+        if moves
+            && let Some(motion) = motion
+            && let Some(group) = state.composited_groups.glass_under(key)
+            && let Some(glass) = &mut state.liquid_glass
+        {
+            glass.follow_page(group, motion);
+        }
+        moves
+    }
+
     fn wake_native_view_behind(&self, id: gpui::NativeViewId, behind: gpui::NativeViewId) -> bool {
         let woken = native_views::wake_behind(&self.0, id, behind);
         if woken {
@@ -3882,6 +4058,10 @@ impl PlatformWindow for MacWindow {
         }
         drop(lock);
         schedule_commit_display(&self.0);
+    }
+
+    fn native_view_placements_shown(&self) -> bool {
+        !self.0.lock().deferred_presents.holds_layouts()
     }
 
     fn awaits_presentation(&self) -> bool {
@@ -3961,7 +4141,14 @@ impl PlatformWindow for MacWindow {
     }
 
     fn gpu_specs(&self) -> Option<gpui::GpuSpecs> {
-        None
+        Some(gpui::GpuSpecs {
+            device_name: self.0.lock().renderer.device_name(),
+            ..Default::default()
+        })
+    }
+
+    fn gpu_frame_failures(&self) -> Option<gpui::GpuFrameFailures> {
+        Some(renderer::gpu_frame_failures())
     }
 
     fn debug_state(&self) -> serde_json::Value {
@@ -4732,6 +4919,51 @@ unsafe fn window_state_of(window: *mut AnyObject) -> Option<Rc<Mutex<MacWindowSt
     }
 }
 
+fn app_window_states(
+    state_of: unsafe fn(*mut AnyObject) -> Option<Rc<Mutex<MacWindowState>>>,
+) -> Vec<Rc<Mutex<MacWindowState>>> {
+    unsafe {
+        let app: *mut AnyObject = msg_send![class!(NSApplication), sharedApplication];
+        if app.is_null() {
+            return Vec::new();
+        }
+        let windows: *mut AnyObject = msg_send![app, windows];
+        if windows.is_null() {
+            return Vec::new();
+        }
+        let count: NSUInteger = msg_send![windows, count];
+        (0..count)
+            .filter_map(|index| {
+                let window: *mut AnyObject = msg_send![windows, objectAtIndex: index];
+                state_of(window)
+            })
+            .collect()
+    }
+}
+
+pub(crate) fn push_refresh_intervals() {
+    for window_state in app_window_states(window_or_panel_state) {
+        let Some(lock) = window_state.try_lock() else {
+            continue;
+        };
+        if let FrameSource::Metal(metal_frames) = &lock.frame_source
+            && (metal_frames.is_attached() || metal_frames.is_in_gesture_mode())
+        {
+            metal_frames.set_refresh_interval(gesture_present::refresh_interval(&lock));
+        }
+    }
+}
+
+unsafe fn window_or_panel_state(window: *mut AnyObject) -> Option<Rc<Mutex<MacWindowState>>> {
+    unsafe {
+        if !window.is_null() && msg_send![window, isKindOfClass: PANEL_CLASS] {
+            window_state_if_set(&*window)
+        } else {
+            normal_window_state(window)
+        }
+    }
+}
+
 unsafe fn normal_window_state(window: *mut AnyObject) -> Option<Rc<Mutex<MacWindowState>>> {
     if window.is_null() {
         return None;
@@ -4787,6 +5019,21 @@ pub(crate) fn refuse_display_links(window: &dyn PlatformWindow) -> Result<()> {
 }
 
 #[cfg(feature = "test-support")]
+pub(crate) fn keep_link_drawables(window: &dyn PlatformWindow, count: usize) -> Result<()> {
+    test_window_state(window)?.lock().kept_link_drawables.0 = count;
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn kept_link_drawables(window: &dyn PlatformWindow) -> Result<usize> {
+    Ok(test_window_state(window)?
+        .lock()
+        .kept_link_drawables
+        .1
+        .len())
+}
+
+#[cfg(feature = "test-support")]
 pub(crate) fn switch_off_frame_fallback(window: &dyn PlatformWindow) -> Result<()> {
     test_window_state(window)?.lock().frame_fallback_off = true;
     Ok(())
@@ -4798,8 +5045,34 @@ pub(crate) fn frame_fallback_served(window: &dyn PlatformWindow) -> Result<u32> 
 }
 
 #[cfg(feature = "test-support")]
+const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
+
+#[cfg(feature = "test-support")]
+pub(crate) fn wait_for_group_drawables(
+    window: &dyn PlatformWindow,
+    scene: &gpui::Scene,
+) -> Result<()> {
+    let groups = scene.composited_groups();
+    let state = test_window_state(window)?;
+    let state = state.lock();
+    if !groups.is_empty()
+        && !state.drawable_parking.is_parked()
+        && !state.renderer.records_frames()
+        && let Some(main) = state.renderer.layer()
+    {
+        let give_up = std::time::Instant::now() + HANG_GUARD;
+        anyhow::ensure!(
+            state
+                .composited_groups
+                .wait_for_fetches(&groups, main, give_up),
+            "a group's layer gave no drawable"
+        );
+    }
+    Ok(())
+}
+
+#[cfg(feature = "test-support")]
 pub(crate) fn wait_for_drawable(window: &dyn PlatformWindow) -> Result<()> {
-    const HANG_GUARD: std::time::Duration = std::time::Duration::from_secs(30);
     let state = test_window_state(window)?;
     let state = state.lock();
     let frame_drawable::Fetch::Layer(layer) = frame_drawable::layer_to_fetch(&state) else {
@@ -4995,6 +5268,25 @@ extern "C" fn reset_cursor_rects(this: &AnyObject, _: Sel) {
     }
 }
 
+extern "C" fn cursor_update(this: &AnyObject, _: Sel, event: *mut AnyObject) {
+    unsafe {
+        let window_state = get_window_state(this);
+        let own_style = {
+            let lock = window_state.lock();
+            let native_view_decides = native_views::native_view_sets_cursor(&lock)
+                || crate::fast::composition::native_view_sets_cursor(&lock);
+            (!native_view_decides).then_some(lock.cursor_style)
+        };
+        if let Some(style) = own_style {
+            let current: *mut AnyObject = msg_send![class!(NSCursor), currentCursor];
+            if current == native_cursor(style) {
+                return;
+            }
+        }
+        let _: () = msg_send![super(this, class!(NSView)), cursorUpdate: event];
+    }
+}
+
 extern "C" fn handle_key_equivalent(
     this: &AnyObject,
     _: Sel,
@@ -5105,6 +5397,25 @@ extern "C" fn handle_key_event(
     key_equivalent: bool,
 ) -> Bool {
     let window_state = unsafe { get_window_state(this) };
+    gesture_present::answer_key(&window_state, || {
+        dispatch_key_event(this, native_event, key_equivalent)
+    })
+}
+
+fn dispatch_key_event(
+    this: &AnyObject,
+    native_event: *mut AnyObject,
+    key_equivalent: bool,
+) -> Bool {
+    let window_state = unsafe { get_window_state(this) };
+    let interrupt = || {
+        native_views::pass_input_to_gpui(&window_state, PlatformInput::KeySequenceInterrupted);
+    };
+    if let Some(answer) =
+        unsafe { crate::fast::input_mode_key::answer(native_event, key_equivalent, interrupt) }
+    {
+        return answer.to_objc();
+    }
     let mut lock = window_state.as_ref().lock();
 
     let view_frame = lock.view_frame();
@@ -5221,7 +5532,8 @@ extern "C" fn handle_key_event(
                 || (key_down_event.keystroke.key_char.is_none()
                     && !key_down_event.keystroke.modifiers.control
                     && !key_down_event.keystroke.modifiers.function
-                    && !key_down_event.keystroke.modifiers.platform)
+                    && !key_down_event.keystroke.modifiers.platform
+                    && !crate::fast::ime_key::navigation_key_skips_ime(key))
             {
                 {
                     let mut lock = window_state.as_ref().lock();
@@ -6614,6 +6926,13 @@ fn metal_frame(
         return;
     };
     let metal_frames = metal_frames.clone();
+    #[cfg(feature = "test-support")]
+    if lock.kept_link_drawables.1.len() < lock.kept_link_drawables.0 {
+        lock.kept_link_drawables.1.push(update.drawable());
+        drop(lock);
+        metal_frames.retry_update();
+        return;
+    }
     if layout_writes::in_layout_or_display_callback() || !lock.update_can_draw(&update.drawable()) {
         drop(lock);
         metal_frames.retry_update();
@@ -6652,6 +6971,7 @@ fn metal_frame(
     let used_drawable = !discarded && lock.renderer.set_frame_drawable(None).is_none();
     let paused = metal_frames.end_update(used_drawable, requested || discarded);
     lock.present_mode.note_link_frame(std::time::Instant::now());
+    lock.silent_links.link_frame();
     if paused {
         schedule_link_detach(&mut lock, window_state);
     }
@@ -6806,27 +7126,38 @@ extern "C" fn attributed_substring_for_proposed_range(
     actual_range: *mut NSRange,
 ) -> *mut AnyObject {
     with_input_handler(this, |input_handler| {
-        let range = range.to_range()?;
-        if range.is_empty() {
-            return None;
-        }
-        let mut adjusted: Option<Range<usize>> = None;
-
-        let selected_text = input_handler.text_for_range(range.clone(), &mut adjusted)?;
-        if let Some(adjusted) = adjusted
-            && adjusted != range
-        {
-            unsafe { actual_range.write(NSRange::from(adjusted)) };
-        }
-        unsafe {
-            let string: *mut AnyObject = msg_send![class!(NSAttributedString), alloc];
-            let string: *mut AnyObject =
-                msg_send![string, initWithString: ns_string(&selected_text)];
-            Some(string)
-        }
+        attributed_substring_for_range(range, actual_range, |range, adjusted| {
+            input_handler.text_for_range(range, adjusted)
+        })
     })
     .flatten()
     .unwrap_or(ptr::null_mut::<AnyObject>())
+}
+
+fn attributed_substring_for_range(
+    range: NSRange,
+    actual_range: *mut NSRange,
+    text_for_range: impl FnOnce(Range<usize>, &mut Option<Range<usize>>) -> Option<String>,
+) -> Option<*mut AnyObject> {
+    let range = range.to_range()?;
+    if range.is_empty() {
+        return None;
+    }
+    let mut adjusted: Option<Range<usize>> = None;
+
+    let selected_text = text_for_range(range.clone(), &mut adjusted)?;
+    if let Some(adjusted) = adjusted
+        && adjusted != range
+        && !actual_range.is_null()
+    {
+        unsafe { actual_range.write(NSRange::from(adjusted)) };
+    }
+    Some(autoreleased_attributed_string(&selected_text))
+}
+
+fn autoreleased_attributed_string(text: &str) -> *mut AnyObject {
+    let string = NSAttributedString::from_nsstring(&NSString::from_str(text));
+    Retained::autorelease_ptr(string).cast()
 }
 
 extern "C" fn do_command_by_selector(this: &AnyObject, _: Sel, selector: Sel) {
@@ -7086,7 +7417,7 @@ extern "C" fn dragging_updated(
 
 extern "C" fn dragging_exited(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
-    send_file_drop_event(window_state, FileDropEvent::Exited);
+    let _ = send_file_drop_event(window_state, FileDropEvent::Exited);
 }
 
 extern "C" fn perform_drag_operation(
@@ -7101,7 +7432,7 @@ extern "C" fn perform_drag_operation(
 
 extern "C" fn conclude_drag_operation(this: &AnyObject, _: Sel, _: *mut AnyObject) {
     let window_state = unsafe { get_window_state(this) };
-    send_file_drop_event(window_state, FileDropEvent::Exited);
+    let _ = send_file_drop_event(window_state, FileDropEvent::Exited);
 }
 
 fn text_drag_writer(text: &str) -> Retained<ProtocolObject<dyn NSPasteboardWriting>> {
@@ -7177,6 +7508,7 @@ async fn synthetic_drag(
 
 /// Sends the specified FileDropEvent using `PlatformInput::FileDrop` to the window
 /// state and updates the window state according to the event passed.
+#[must_use]
 fn send_file_drop_event(
     window_state: Rc<Mutex<MacWindowState>>,
     file_drop_event: FileDropEvent,
@@ -7190,13 +7522,13 @@ fn send_file_drop_event(
     let mut lock = window_state.lock();
     if let Some(mut callback) = lock.event_callback.take() {
         drop(lock);
-        callback(PlatformInput::FileDrop(file_drop_event));
+        let result = callback(PlatformInput::FileDrop(file_drop_event));
         let mut lock = window_state.lock();
         lock.event_callback = Some(callback);
         if let Some(external_files_dragged) = external_files_dragged {
             lock.external_files_dragged = external_files_dragged;
         }
-        true
+        !result.propagate
     } else {
         false
     }
@@ -7244,7 +7576,7 @@ fn paces_with_metal_frames(metal_available: bool, films_while_hidden: bool) -> b
     metal_available && !films_while_hidden
 }
 
-fn display_id_for_screen(screen: *mut AnyObject) -> Option<CGDirectDisplayID> {
+pub(crate) fn display_id_for_screen(screen: *mut AnyObject) -> Option<CGDirectDisplayID> {
     if screen.is_null() {
         return None;
     }
@@ -7430,9 +7762,30 @@ extern "C" fn toggle_tab_bar(this: &AnyObject, _sel: Sel, _id: *mut AnyObject) {
 }
 
 #[cfg(test)]
+fn test_pasteboard() -> Retained<objc2_app_kit::NSPasteboard> {
+    let name = format!("dev.gpui.test.{}", uuid::Uuid::new_v4());
+    objc2_app_kit::NSPasteboard::pasteboardWithName(&NSString::from_str(&name))
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
-    use objc2_app_kit::{NSPasteboard, NSPasteboardTypeString};
+    use objc2_app_kit::NSPasteboardTypeString;
+
+    #[test]
+    fn cross_window_bounds_keep_display_offsets_and_flip_the_vertical_axis_once() {
+        for x in [-1920., 0., 1920.] {
+            for y in [-1080., 0., 1080.] {
+                let screen = NSRect::new(NSPoint::new(x, y), NSSize::new(1920., 1080.));
+                let frame = NSRect::new(NSPoint::new(x + 40., y + 100.), NSSize::new(900., 650.));
+                let frames = WindowFrames::new(frame, screen);
+                assert_eq!(frames.display.origin, point(px(40.), px(330.)));
+                assert_eq!(frames.desktop.size, frames.display.size);
+                let pointer = frames.desktop.origin + point(px(75.), px(120.));
+                assert_eq!(pointer, point(px(x as f32 + 115.), px(-y as f32 - 630.)));
+            }
+        }
+    }
 
     #[test]
     fn an_occluded_burst_keeps_frame_demand_without_polling_an_absent_link() {
@@ -7477,10 +7830,70 @@ mod tests {
         }
     }
 
+    fn ns_range(location: usize, length: usize) -> NSRange {
+        NSRange { location, length }
+    }
+
+    #[test]
+    fn an_ns_range_past_the_last_index_is_no_range() {
+        assert_eq!(ns_range(2, 3).to_range(), Some(2..5));
+        assert_eq!(
+            ns_range(usize::MAX - 1, 1).to_range(),
+            Some(usize::MAX - 1..usize::MAX)
+        );
+        assert_eq!(ns_range(usize::MAX, 1).to_range(), None);
+        assert_eq!(ns_range(1, usize::MAX).to_range(), None);
+        assert_eq!(NSRange::invalid().to_range(), None);
+    }
+
+    fn adjusted_substring(actual_range: *mut NSRange) -> String {
+        autoreleasepool(|_| {
+            let string =
+                attributed_substring_for_range(ns_range(0, 5), actual_range, |range, adjusted| {
+                    assert_eq!(range, 0..5);
+                    *adjusted = Some(1..4);
+                    Some("ell".to_owned())
+                })
+                .expect("an attributed substring")
+                .cast::<NSAttributedString>();
+            unsafe { &*string }.string().to_string()
+        })
+    }
+
+    #[test]
+    fn an_adjusted_range_is_reported_only_to_a_caller_that_asked() {
+        assert_eq!(adjusted_substring(ptr::null_mut()), "ell");
+        let mut actual = ns_range(0, 0);
+        assert_eq!(adjusted_substring(&mut actual), "ell");
+        assert_eq!(actual, ns_range(1, 3));
+    }
+
+    #[test]
+    fn an_overflowing_range_never_reaches_the_input_handler() {
+        let mut actual = ns_range(99, 7);
+        let substring =
+            attributed_substring_for_range(ns_range(usize::MAX, 1), &mut actual, |_, _| {
+                panic!("an overflowing range reached the input handler")
+            });
+        assert!(substring.is_none());
+        assert_eq!(actual, ns_range(99, 7));
+    }
+
+    #[test]
+    fn the_attributed_substring_goes_with_its_autorelease_pool() {
+        let substring = autoreleasepool(|_| {
+            let string = autoreleased_attributed_string("hello").cast::<NSAttributedString>();
+            let string = unsafe { Retained::retain(string) }.expect("an attributed string");
+            assert_eq!(string.string().to_string(), "hello");
+            objc2::rc::Weak::from_retained(&string)
+        });
+        assert!(substring.load().is_none(), "the substring leaked");
+    }
+
     #[test]
     fn text_drag_writes_a_plain_string_item() {
         autoreleasepool(|_| {
-            let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+            let pasteboard = test_pasteboard();
             pasteboard.clearContents();
             let text = "dragged héllo 🦀";
             let writer = text_drag_writer(text);

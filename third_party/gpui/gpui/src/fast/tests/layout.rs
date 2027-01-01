@@ -78,7 +78,7 @@ impl Render for RetainedLayoutView {
 fn draw_frame(cx: &mut TestAppContext, window: AnyWindowHandle) -> LayoutStats {
     cx.update_window(window, |_, window, cx| {
         window.reset_layout_stats();
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         window.layout_stats()
     })
     .unwrap()
@@ -104,7 +104,7 @@ fn change_and_draw<V: Render>(
         })
         .unwrap();
     cx.update_window(window.into(), |_, window, cx| {
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         window.layout_stats()
     })
     .unwrap()
@@ -277,7 +277,7 @@ fn layout_times_are_kept_only_once_the_stats_are_reset() {
     let window = retained_layout_window(&mut cx, probes);
     let stats = |cx: &mut TestAppContext| {
         cx.update_window(window.into(), |_, window, cx| {
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             window.layout_stats()
         })
         .unwrap()
@@ -399,6 +399,18 @@ fn request(
     children: &[crate::LayoutId],
 ) -> crate::LayoutId {
     engine.request_layout(Some(key), &crate::Style::default(), px(14.), 1., children)
+}
+
+#[test]
+fn retained_layouts_preserve_key_order_and_skip_missing_nodes() {
+    let mut engine = crate::taffy::TaffyLayoutEngine::new();
+    let first = request(&mut engine, 1, &[]);
+    let second = request(&mut engine, 2, &[]);
+    let mut held = Vec::new();
+    engine.retained_layouts(&[2, 3, 1, 2], &mut held);
+
+    assert!(held.iter().map(|(id, _)| *id).eq([second, first, second]));
+    assert!(engine.layouts_unchanged(&held));
 }
 
 /// A parent requested again with the child another parent took from it
@@ -698,7 +710,7 @@ fn changed_text_measuring_the_same_leaves_its_layout_alone() {
         cx.update_window(window.into(), |_, window, cx| {
             let retained = window.describe_rendered_frame();
             window.forget_retained_state();
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             (retained, window.describe_rendered_frame())
         })
         .unwrap()
@@ -833,7 +845,7 @@ fn a_rebuilt_measured_leaf_measuring_the_same_leaves_its_layout_alone() {
         cx.update_window(window.into(), |_, window, cx| {
             let retained = window.describe_rendered_frame();
             window.forget_retained_state();
-            window.draw(cx).clear(cx);
+            window.draw(cx);
             (retained, window.describe_rendered_frame())
         })
         .unwrap()
@@ -918,7 +930,7 @@ fn a_moved_view_in_a_list_row_keeps_its_nodes_while_the_row_is_out_of_view() {
             window.set_scroll_layers(false);
         }
         window.resize(size(px(400.), px(200.)));
-        window.draw(cx).clear(cx);
+        window.draw(cx);
     })
     .unwrap();
 

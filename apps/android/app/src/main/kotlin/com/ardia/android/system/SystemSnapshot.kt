@@ -46,6 +46,15 @@ data class SystemSnapshot(
 
     val hasMacTabs: Boolean get() = macTabs.any { it.tabs.isNotEmpty() }
 
+    fun keepingIcons(previous: SystemSnapshot, isSaved: (String) -> Boolean): SystemSnapshot {
+        val earlier = previous.macTabs.flatMap { it.tabs }.associate { it.url to it.favicon }
+        fun icon(tab: SystemTab): String? {
+            val name = tab.favicon ?: return null
+            return if (isSaved(name)) name else earlier[tab.url]?.takeIf(isSaved) ?: name
+        }
+        return copy(macTabs = macTabs.map { group -> group.copy(tabs = group.tabs.map { it.copy(favicon = icon(it)) }) })
+    }
+
     fun toJson(): String = JSONObject().apply {
         put("version", version)
         put("isSyncEnabled", isSyncEnabled)
@@ -141,9 +150,9 @@ class SystemStore(val directory: File) {
 
         fun demo(context: Context): SystemStore = SystemStore(File(context.applicationContext.cacheDir, DEMO_FOLDER))
 
-        fun faviconName(host: String): String {
+        fun faviconName(source: String): String {
             var hash = -0x340d631b7bdddcdbL
-            for (byte in host.lowercase().toByteArray(Charsets.UTF_8)) {
+            for (byte in source.lowercase().toByteArray(Charsets.UTF_8)) {
                 hash = hash xor (byte.toLong() and 0xFF)
                 hash *= 0x100000001b3L
             }

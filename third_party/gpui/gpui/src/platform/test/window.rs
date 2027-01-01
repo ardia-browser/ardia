@@ -22,6 +22,7 @@ use std::{
 
 pub(crate) struct TestWindowState {
     pub(crate) bounds: Bounds<Pixels>,
+    pub(crate) unconfirmed_bounds: Option<WindowBounds>,
     pub(crate) deep_color: bool,
     pub(crate) kind: crate::WindowKind,
     pub(crate) handle: AnyWindowHandle,
@@ -37,9 +38,12 @@ pub(crate) struct TestWindowState {
     renderer: Option<Box<dyn PlatformHeadlessRenderer>>,
     pub(crate) should_close_handler: Option<Box<dyn FnMut() -> bool>>,
     close_callback: Option<Box<dyn FnOnce()>>,
-    hit_test_window_control_callback: Option<Box<dyn FnMut() -> Option<WindowControlArea>>>,
+    hit_test_window_control_callback:
+        Option<Box<dyn FnMut(Point<Pixels>) -> Option<WindowControlArea>>>,
     attached_native_views: Rc<Cell<usize>>,
     focused_native_view: Option<NativeViewId>,
+    leaves_keys_to_pointer: bool,
+    keys_elsewhere: bool,
     revealed_native_views: Vec<NativeViewId>,
     reveals_native_views: bool,
     woken_native_views: Vec<(NativeViewId, NativeViewId)>,
@@ -47,6 +51,7 @@ pub(crate) struct TestWindowState {
     loses_draws: bool,
     native_view_placements_shown: Option<bool>,
     shades_foreign_windows: bool,
+    frame_on_screen: Option<bool>,
     hit_test_native_view_callback: Option<Box<dyn FnMut(Point<Pixels>) -> Option<NativeViewId>>>,
     native_view_focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
     key_down_before_native_view_callback: Option<Box<dyn FnMut(KeyDownEvent) -> bool>>,
@@ -104,6 +109,9 @@ pub(crate) struct TestWindowState {
     native_view_corner_radii: Vec<(NativeViewId, Corners<Pixels>)>,
     composites_visual_effects: bool,
     composites_opacity_groups: bool,
+    supports_layer_motion: bool,
+    withholds_layer_drawables: bool,
+    layers_shown: Vec<u64>,
     visual_effects: Vec<VisualEffectRegion>,
     pub(crate) fast_popup_host: crate::fast::beyond_window::test_host::TestPopupHost,
 }
@@ -147,6 +155,7 @@ impl TestWindow {
         let deep_color = false;
         Self(Rc::new(Mutex::new(TestWindowState {
             bounds: params.bounds,
+            unconfirmed_bounds: None,
             deep_color,
             kind: params.kind.clone(),
             display,
@@ -186,6 +195,8 @@ impl TestWindow {
             appearance_change_callback: None,
             attached_native_views: Rc::new(Cell::new(0)),
             focused_native_view: None,
+            leaves_keys_to_pointer: false,
+            keys_elsewhere: false,
             revealed_native_views: Vec::new(),
             reveals_native_views: false,
             woken_native_views: Vec::new(),
@@ -193,6 +204,7 @@ impl TestWindow {
             loses_draws: false,
             native_view_placements_shown: None,
             shades_foreign_windows: true,
+            frame_on_screen: None,
             hit_test_native_view_callback: None,
             native_view_focused_callback: None,
             key_down_before_native_view_callback: None,
@@ -231,6 +243,9 @@ impl TestWindow {
             native_view_corner_radii: Vec::new(),
             composites_visual_effects: false,
             composites_opacity_groups: true,
+            supports_layer_motion: false,
+            withholds_layer_drawables: false,
+            layers_shown: Vec::new(),
             visual_effects: Vec::new(),
             fast_popup_host: Default::default(),
         })))
@@ -294,6 +309,10 @@ impl TestWindow {
         self.0.lock().native_view_placements_shown = Some(shown);
     }
 
+    pub fn set_frame_on_screen(&self, shown: Option<bool>) {
+        self.0.lock().frame_on_screen = shown;
+    }
+
     pub fn set_shades_foreign_windows(&self, shades: bool) {
         self.0.lock().shades_foreign_windows = shades;
     }
@@ -309,6 +328,11 @@ impl TestWindow {
     #[allow(missing_docs)]
     pub fn frame_source_recoveries(&self) -> usize {
         self.0.lock().frame_source_recoveries
+    }
+
+    #[allow(missing_docs)]
+    pub fn lose_frame_request(&self) -> bool {
+        std::mem::take(&mut self.0.lock().frame_scheduled)
     }
 
     #[allow(missing_docs)]
@@ -375,9 +399,9 @@ impl TestWindow {
         self.0.lock().titlebar_double_clicks
     }
 
-    pub fn hit_test_window_control(&self) -> Option<WindowControlArea> {
+    pub fn hit_test_window_control(&self, position: Point<Pixels>) -> Option<WindowControlArea> {
         let mut callback = self.0.lock().hit_test_window_control_callback.take()?;
-        let area = callback();
+        let area = callback(position);
         self.0.lock().hit_test_window_control_callback = Some(callback);
         area
     }
@@ -441,6 +465,15 @@ impl TestWindow {
     /// How many native views are attached to the window.
     pub fn attached_native_view_count(&self) -> usize {
         self.0.lock().attached_native_views.get()
+    }
+
+    pub(crate) fn set_keys_elsewhere(&self, elsewhere: bool) {
+        self.0.lock().keys_elsewhere = elsewhere;
+    }
+
+    #[allow(missing_docs)]
+    pub fn leaves_keys_to_pointer(&self) -> bool {
+        self.0.lock().leaves_keys_to_pointer
     }
 
     /// The native view the window last gave keyboard input to.
@@ -612,6 +645,21 @@ impl TestWindow {
         self.0.lock().composites_opacity_groups = composites;
     }
 
+    #[allow(missing_docs)]
+    pub fn set_supports_layer_motion(&self, supports: bool) {
+        self.0.lock().supports_layer_motion = supports;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn layers_shown(&self) -> Vec<u64> {
+        self.0.lock().layers_shown.clone()
+    }
+
+    #[allow(missing_docs)]
+    pub fn withhold_layer_drawables(&self) {
+        self.0.lock().withholds_layer_drawables = true;
+    }
+
     pub fn set_composites_visual_effects(&self, composites: bool) {
         self.0.lock().composites_visual_effects = composites;
     }
@@ -678,7 +726,14 @@ impl PlatformWindow for TestWindow {
     }
 
     fn window_bounds(&self) -> WindowBounds {
-        WindowBounds::Windowed(self.bounds())
+        let state = self.0.lock();
+        state
+            .unconfirmed_bounds
+            .unwrap_or(WindowBounds::Windowed(state.bounds))
+    }
+
+    fn confirm_window_bounds(&self) {
+        self.0.lock().unconfirmed_bounds = None;
     }
 
     fn is_maximized(&self) -> bool {
@@ -741,14 +796,17 @@ impl PlatformWindow for TestWindow {
         detail: Option<&str>,
         answers: &[PromptButton],
     ) -> Option<futures::channel::oneshot::Receiver<usize>> {
-        Some(
-            self.0
-                .lock()
-                .platform
-                .upgrade()
-                .expect("platform dropped")
-                .prompt(msg, detail, answers),
-        )
+        let state = self.0.lock();
+        let platform = state.platform.upgrade().expect("platform dropped");
+        Some(platform.prompt(state.handle, msg, detail, answers))
+    }
+
+    fn has_native_dialog(&self) -> bool {
+        let state = self.0.lock();
+        state
+            .platform
+            .upgrade()
+            .is_some_and(|platform| platform.has_prompt_in(state.handle))
     }
 
     fn activate(&self) {
@@ -807,6 +865,18 @@ impl PlatformWindow for TestWindow {
         self.0.lock().composites_opacity_groups
     }
 
+    fn supports_layer_motion(&self) -> bool {
+        self.0.lock().supports_layer_motion
+    }
+
+    fn moves_layer(&self, key: u64, _: Option<&crate::LayerMotion>) -> bool {
+        self.0.lock().layers_shown.contains(&key)
+    }
+
+    fn blurs_painted_frame(&self) -> bool {
+        !self.composites_opacity_groups()
+    }
+
     fn knocks_out_shadows(&self) -> bool {
         true
     }
@@ -825,6 +895,10 @@ impl PlatformWindow for TestWindow {
 
     fn native_view_placements_shown(&self) -> bool {
         self.0.lock().native_view_placements_shown.unwrap_or(true)
+    }
+
+    fn frame_on_screen(&self) -> Option<bool> {
+        self.0.lock().frame_on_screen
     }
 
     fn shades_foreign_windows(&self) -> bool {
@@ -981,7 +1055,10 @@ impl PlatformWindow for TestWindow {
         self.0.lock().close_callback = Some(callback);
     }
 
-    fn on_hit_test_window_control(&self, callback: Box<dyn FnMut() -> Option<WindowControlArea>>) {
+    fn on_hit_test_window_control(
+        &self,
+        callback: Box<dyn FnMut(Point<Pixels>) -> Option<WindowControlArea>>,
+    ) {
         self.0.lock().hit_test_window_control_callback = Some(callback);
     }
 
@@ -1003,6 +1080,14 @@ impl PlatformWindow for TestWindow {
         let attached_native_views = self.0.lock().attached_native_views.clone();
         attached_native_views.set(attached_native_views.get() + 1);
         Some(Box::new(Attachment(attached_native_views)))
+    }
+
+    fn leave_keys_to_pointer(&self, leaves: bool) {
+        self.0.lock().leaves_keys_to_pointer = leaves;
+    }
+
+    fn keys_are_elsewhere(&self) -> bool {
+        self.0.lock().keys_elsewhere
     }
 
     fn set_focused_native_view(&self, id: Option<NativeViewId>) {
@@ -1064,6 +1149,13 @@ impl PlatformWindow for TestWindow {
             .visual_effects
             .clone_from(&scene.visual_effect_regions);
         state.liquid_glass.clone_from(&scene.liquid_glass_regions);
+        state.layers_shown.clear();
+        if state.supports_layer_motion && !state.withholds_layer_drawables {
+            let layers = scene.composited_groups();
+            state
+                .layers_shown
+                .extend(layers.iter().map(|layer| layer.key));
+        }
         let device_size: Size<DevicePixels> =
             state.bounds.size.to_device_pixels(state.scale_factor);
         if let Some(renderer) = &mut state.renderer {

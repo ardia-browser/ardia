@@ -19,3 +19,41 @@
 
    DCHECK(request.dnr_actions);
    DCHECK(matched_dnr_actions);
+--- a/chrome/browser/extensions/api/web_request/web_request_api_unittest.cc
++++ b/chrome/browser/extensions/api/web_request/web_request_api_unittest.cc
+@@ -903,6 +903,35 @@
+   }
+ }
+
++TEST(ExtensionWebRequestHelpersTest, HeaderlessChallengeSkipsHeaderDelta) {
++  ResponseHeaders headers = {{"x-test", "value"}};
++  const GURL url(kExampleUrl);
++  auto delta = CalculateOnHeadersReceivedDelta(
++      "extid", base::Time(), false, url, GURL(), nullptr, &headers, 0);
++  EXPECT_FALSE(delta.cancel);
++  EXPECT_TRUE(delta.added_response_headers.empty());
++  EXPECT_TRUE(delta.deleted_response_headers.empty());
++
++  auto canceled = CalculateOnHeadersReceivedDelta(
++      "extid", base::Time(), true, url, GURL(), nullptr, nullptr, 0);
++  EXPECT_TRUE(canceled.cancel);
++}
++
++TEST(ExtensionWebRequestHelpersTest, HeaderlessChallengeSkipsHeaderRules) {
++  auto action =
++      CreateRequestActionForTesting(DNRRequestAction::Type::MODIFY_HEADERS);
++  action.response_headers_to_modify = {DNRRequestAction::HeaderInfo(
++      "x-test", dnr_api::HeaderOperation::kSet, "value")};
++
++  bool modified = true;
++  std::vector<const DNRRequestAction*> matched;
++  auto headers = MergeOnHeadersReceivedResponses(
++      GURL(kExampleUrl), nullptr, std::move(action), &modified, &matched);
++  EXPECT_FALSE(headers);
++  EXPECT_FALSE(modified);
++  EXPECT_TRUE(matched.empty());
++}
++
+ TEST(ExtensionWebRequestHelpersTest, TestCalculateOnHeadersReceivedDelta) {
+   const bool cancel = true;
+   std::string base_headers_string =

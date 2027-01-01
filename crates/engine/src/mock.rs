@@ -58,6 +58,7 @@ pub enum MockCall {
     ScrollObserver(bool),
     ChooseFilesToOpen(Option<EngineWindowId>),
     EnterPip(EngineTabId),
+    ExtensionActionMenu(EngineTabId, String, String),
     ExtensionActionStates(EngineTabId),
     SleepIfUnused(EngineTabId, f64),
     WakeIfSleeping(EngineTabId),
@@ -650,27 +651,6 @@ impl MockBrowserEngine {
             .filter(|(_, t)| !t.info.closed)
             .map(|(id, _)| *id)
             .collect()
-    }
-
-    pub fn set_extension_popup(&self, extension_id: &str, url: Option<&str>) {
-        let mut state = self.state.lock();
-        match url {
-            Some(url) => state
-                .extension_popups
-                .insert(extension_id.to_owned(), url.to_owned()),
-            None => state.extension_popups.remove(extension_id),
-        };
-    }
-
-    pub fn set_side_panel_on_action_click(&self, extension_id: &str, opens: bool) {
-        let mut state = self.state.lock();
-        if opens {
-            state
-                .side_panels_on_action_click
-                .insert(extension_id.to_owned());
-        } else {
-            state.side_panels_on_action_click.remove(extension_id);
-        }
     }
 
     pub fn set_tab_has_side_panels(&self, tab: EngineTabId, has: bool) {
@@ -2400,6 +2380,22 @@ impl BrowserEngine for MockBrowserEngine {
         } else {
             "popup".into()
         })
+    }
+
+    fn extension_action_menu(
+        &self,
+        tab: EngineTabId,
+        extension_id: &str,
+        command: &str,
+    ) -> EngineResult<Vec<ExtensionMenuItem>> {
+        let mut state = self.state.lock();
+        state.tab(tab)?;
+        state.calls.push(MockCall::ExtensionActionMenu(
+            tab,
+            extension_id.to_owned(),
+            command.to_owned(),
+        ));
+        Ok(Vec::new())
     }
 
     fn extension_action_states(

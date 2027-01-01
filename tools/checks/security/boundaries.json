@@ -980,6 +980,17 @@
       "detected": false
     },
     {
+      "id": "extension-menu:toolbarActions",
+      "source": "extension",
+      "guard": "Chromium matches the enabled extension against the shown tab's browser context, incognito access and action type. Labels are verbatim text. Only a visible, enabled leaf with the same registration key and enabled ancestors in a fresh match can run. The app drops picks after switching away from the tab.",
+      "checks": [
+        "engine/chromium/src/chrome/browser/ardia/ac_extension_actions.cc#base::ListValue ExtensionActionMenu(",
+        "crates/ui/src/tests/host_data.rs#fn extension_action_menu_keeps_nested_commands_and_their_tab",
+        "crates/app/tests/integration/host_data.rs#fn extension_action_menu_only_runs_on_the_page_it_opened_for"
+      ],
+      "detected": false
+    },
+    {
       "id": "search-engine:extensionEngines",
       "source": "extension",
       "guard": "The search engines an extension adds, as Chromium lists them for one profile (ac_search_engines_list). An engine is kept only with its extension's id and a search address that passes the same check as one the person adds: http(s), holding %s, with a host the typed words can't change. A suggestion address must also be HTTPS on a public host name (remote_request_allowed), so typing never reaches localhost, an IP address or a local network name that an extension picked; otherwise the engine is kept without suggestions. A suggestion request is only built with a fixed host and never carries cookies or other credentials, and an address that would never receive the typed words (they come after a #) is not asked. One engine per extension; omnibox keywords are ignored. Each record belongs to the profile that was read and is only used through that profile. Only the newest read of a profile can save, so an answer from before an extension was removed is dropped, as is one for another data folder or a reloaded profile. Names and keywords are only shown and matched as text",

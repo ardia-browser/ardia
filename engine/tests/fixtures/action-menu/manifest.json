@@ -1,0 +1,8 @@
+{
+  "manifest_version": 3,
+  "name": "Check extension action menus",
+  "version": "1.0",
+  "action": {},
+  "background": { "service_worker": "worker.js" },
+  "permissions": ["contextMenus"]
+}

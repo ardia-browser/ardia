@@ -102,6 +102,60 @@ static void configured(void* context, const char* json) {
                    runNext();
                  });
 }
+static void checkActionMenu(NSString* extensionId) {
+  ArdiaCoreEngine* engine = [NSClassFromString(@"ArdiaCoreEngine") sharedEngine];
+  ArdiaCoreProfile* owner = engine.defaultProfile;
+  ArdiaCoreWindow* window = [[NSClassFromString(@"ArdiaCoreWindow") alloc]
+      initWithContentRect:NSMakeRect(0, 0, 800, 600)];
+  window.activeProfile = owner;
+  [window openTab:@"about:blank" profile:owner foreground:YES];
+  ArdiaCoreTab* tab = [window openTab:@"about:blank" profile:owner foreground:NO];
+  if (tab.tabId <= 0)
+    exit(13);
+  __block int step = 0;
+  __block NSString* expected = @"Ready";
+  NSTimeInterval deadline = NSProcessInfo.processInfo.systemUptime + 20;
+  [NSTimer scheduledTimerWithTimeInterval:0.05 repeats:YES block:^(NSTimer* timer) {
+    NSMutableDictionary* rows = [NSMutableDictionary dictionary];
+    for (NSDictionary* row in [tab extensionActionMenu:extensionId command:@""]) {
+      if ([row[@"kind"] isEqual:@"item"])
+        rows[row[@"title"]] = row;
+    }
+    if (NSProcessInfo.processInfo.systemUptime > deadline) {
+      NSLog(@"Expected %@, got %@", expected, rows);
+      exit(14);
+    }
+    if (!rows[expected])
+      return;
+    if (rows.count != 4 ||
+        ![rows[@"Toggle"][@"checked"] isEqual:@(step == 1 || step == 2)] ||
+        ![rows[@"First"][@"checked"] isEqual:@(step < 2)] ||
+        ![rows[@"Second"][@"checked"] isEqual:@(step >= 2)]) {
+      NSLog(@"Unexpected menu at step %d: %@", step, rows);
+      exit(15);
+    }
+    if (step == 3) {
+      [timer invalidate];
+      [window close];
+      puts("Action menu clicks and check states passed");
+      [engine quit];
+      return;
+    }
+    NSString* target = step == 1 ? @"Second" : @"Toggle";
+    expected = [NSString stringWithFormat:@"%@ %d %@", target, tab.tabId,
+                                         step == 2 ? @"true false" : @"false true"];
+    ++step;
+    [tab extensionActionMenu:extensionId command:rows[target][@"key"]];
+  }];
+}
+static void actionMenuInstalled(void* context, const char* json) {
+  NSString* key = decode(json)[@"id"];
+  if (!key)
+    exit(7);
+  dispatch_async(dispatch_get_main_queue(), ^{
+    checkActionMenu(key);
+  });
+}
 static void install(void);
 static void installed(void* context, const char* json) {
   NSString* key = decode(json)[@"id"];
@@ -138,7 +192,11 @@ static void install(void) {
   if (![profile hasPrefix:[root stringByAppendingString:@"/Chromium/"]])
     exit(12);
   dispatch_async(dispatch_get_main_queue(), ^{
-    install();
+    NSString* folder = [root stringByAppendingPathComponent:@"action-menu"];
+    if ([NSFileManager.defaultManager fileExistsAtPath:folder])
+      call("ac_extensions_install", @{@"path" : folder}, actionMenuInstalled);
+    else
+      install();
   });
 }
 - (void)engineWillShutDown {

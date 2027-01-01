@@ -15,7 +15,10 @@ clang -fobjc-arc -framework AppKit \
   -I "$repo/engine/core/src/ardia/core/public" -I "$here/../public" \
   "$here/extension_summary.m" -o "$app/Contents/MacOS/Ardia"
 codesign --force --deep --sign - "$app"
-python3 - "$scratch" "${2:-3000}" <<'PY'
+if [[ ${2:-} == --action-menu ]]; then
+  cp -R "$repo/engine/tests/fixtures/action-menu" "$scratch/action-menu"
+else
+  python3 - "$scratch" "${2:-3000}" <<'PY'
 import json
 import pathlib
 import sys
@@ -33,6 +36,7 @@ for index in range(4):
     (folder / "manifest.json").write_text(json.dumps(manifest))
     (folder / "pane.html").write_text("<title>Test</title>")
 PY
+fi
 ARDIA_BACKGROUND=1 ARDIA_DATA_DIR="$scratch" "$app/Contents/MacOS/Ardia" \
   --user-data-dir="$scratch/Chromium" --profile-directory=Default --ardia-background \
   --disable-sync --disable-background-networking --disable-features=MediaRouter \

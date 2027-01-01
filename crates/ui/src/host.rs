@@ -298,6 +298,14 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
     fn awaits_first_page(&self, _tab: &TabId) -> bool {
         false
     }
+    fn extension_action_menu(
+        &self,
+        _tab: &TabId,
+        _extension: &str,
+        _command: Option<&str>,
+    ) -> Vec<engine::ExtensionMenuItem> {
+        Vec::new()
+    }
     fn extension_command(&self, _command: ExtensionCommand) {}
     fn run_extension_shortcut(&self, _tab: &TabId, _key: gpui::NativeKey) -> bool {
         false

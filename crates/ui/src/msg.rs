@@ -103,6 +103,11 @@ pub enum Msg {
         extension: String,
         anchor: Rect,
     },
+    ExtensionMenu {
+        tab: TabId,
+        extension: String,
+        command: String,
+    },
     PinExtension {
         extension: String,
         pinned: bool,
@@ -367,6 +372,13 @@ impl Msg {
                     extension_id: extension,
                     anchor: Some(anchor),
                 });
+            }
+            Msg::ExtensionMenu {
+                tab,
+                extension,
+                command,
+            } => {
+                host.extension_action_menu(&tab, &extension, Some(&command));
             }
             Msg::PinExtension { extension, pinned } => match window {
                 Some(window) => {

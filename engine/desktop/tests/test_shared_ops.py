@@ -662,6 +662,7 @@ constexpr TimeDelta Milliseconds(double ms) { return TimeDelta{ms / 1000.0, fals
 #include <vector>
 namespace base {
 class Value;
+class DictValue;
 class ListValue {
  public:
   ListValue();
@@ -670,6 +671,8 @@ class ListValue {
   ~ListValue();
   void Append(std::string v);
   void Append(Value v);
+  void Append(DictValue v);
+  bool empty() const { return size() == 0; }
   size_t size() const;
   const Value& operator[](size_t i) const;
   std::vector<Value> items_;
@@ -682,7 +685,8 @@ class DictValue {
   DictValue& Set(std::string_view key, Value value);
   DictValue& Set(std::string_view key, std::string value);
   DictValue& Set(std::string_view key, std::string_view value);
-  DictValue& Set(std::string_view key, const char* value);
+  DictValue& Set(std::string_view key, const char* value) &;
+  DictValue&& Set(std::string_view key, const char* value) && { Set(key, value); return std::move(*this); }
   DictValue& Set(std::string_view key, bool value);
   DictValue& Set(std::string_view key, int value);
   DictValue& Set(std::string_view key, double value);
@@ -731,13 +735,14 @@ inline ListValue::ListValue(ListValue&&) = default;
 inline ListValue& ListValue::operator=(ListValue&&) = default;
 inline ListValue::~ListValue() = default;
 inline void ListValue::Append(std::string v) { items_.push_back(Value(std::move(v))); }
+inline void ListValue::Append(DictValue v) { items_.push_back(Value(std::move(v))); }
 inline void ListValue::Append(Value v) { items_.push_back(std::move(v)); }
 inline size_t ListValue::size() const { return items_.size(); }
 inline const Value& ListValue::operator[](size_t i) const { return items_[i]; }
 inline DictValue& DictValue::Set(std::string_view key, Value value) { entries_[std::string(key)] = std::move(value); return *this; }
 inline DictValue& DictValue::Set(std::string_view key, std::string value) { return Set(key, Value(std::move(value))); }
 inline DictValue& DictValue::Set(std::string_view key, std::string_view value) { return Set(key, Value(std::string(value))); }
-inline DictValue& DictValue::Set(std::string_view key, const char* value) { return Set(key, Value(std::string(value))); }
+inline DictValue& DictValue::Set(std::string_view key, const char* value) & { return Set(key, Value(std::string(value))); }
 inline DictValue& DictValue::Set(std::string_view key, bool value) { return Set(key, Value(value)); }
 inline DictValue& DictValue::Set(std::string_view key, int value) { return Set(key, Value(value)); }
 inline DictValue& DictValue::Set(std::string_view key, double value) { return Set(key, Value(value)); }
@@ -1076,7 +1081,22 @@ class Image {
     'chrome/app/chrome_command_ids.h': '#pragma once\n#define IDC_INSTALL_PWA 35022\n#define IDC_PRINT 35003\n',
     'chrome/common/chrome_isolated_world_ids.h': '#pragma once\n#define ISOLATED_WORLD_ID_CHROME_INTERNAL 1\n',
     'chrome/browser/ardia/ac_sensitive_args.h': '#pragma once\n#include <string>\nnamespace ardia { struct Secret { std::string v; const std::string& value() const { return v; } }; }\n',
-    'chrome/browser/ardia/ac_engine.h': '#ifndef AC_ENGINE_H_\n#define AC_ENGINE_H_\n#endif\n',
+    'chrome/browser/ardia/ac_engine.h': r'''
+#pragma once
+#include "base/values.h"
+namespace content { class WebContents; }
+namespace ardia {
+inline base::ListValue ExtensionActionMenu(content::WebContents* contents,
+                                           const std::string& id,
+                                           const std::string& command) {
+  base::ListValue items;
+  if (contents && id == "reader") {
+    items.Append(command);
+  }
+  return items;
+}
+}
+''',
     'chrome/browser/ardia/ac_profile_deletion.h': '#pragma once\n#include "base/files/file_path.h"\nnamespace ardia { inline bool g_deleting = false; inline bool IsProfileDeletionPending(const base::FilePath&) { return g_deleting; } }\n',
     'chrome/browser/ardia/ac_container_partitions.h': r'''
 #ifndef AC_CONTAINER_PARTITIONS_H_
@@ -2686,6 +2706,18 @@ void TestTabOps() {
   assert(CallDesktopExtensionView(tab0, "focus", false).FindBool("ok") == true);
   assert(*CallDesktopExtensionView(tab0, "loadUrl", true).FindString("error") == "unsupported");
   assert(tab0->focus_calls_ == 1);
+
+  {
+    for (const std::string command : {"", "send-tab"}) {
+      base::DictValue args;
+      args.Set("extensionId", "reader");
+      args.Set("command", command);
+      base::Value result;
+      DesktopTabCallReply reply = base::BindOnce([&](base::Value v) { result = std::move(v); });
+      assert(DispatchDesktopTabOp(tab1, "extensionActionMenu", args, reply, hooks));
+      assert(result.GetList().size() == 1 && result.GetList()[0].GetString() == command);
+    }
+  }
 
   {
     DevToolsWindow active, background;
@@ -4969,6 +5001,109 @@ def _sanitizer_flags(compiler, scratch):
 
 @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
 class SharedDesktopOpsTests(unittest.TestCase):
+    def test_action_menu_rechecks_the_whole_path_and_uses_registration_ids(self):
+        source = (ROOT.parent / 'chromium/src/chrome/browser/ardia/ac_extension_actions.cc').read_text()
+        menu = source[source.index('struct ActionMenu {'):source.index('class ActionWatch :')]
+        program = STUB_HEADERS['base/values.h'] + r'''
+#include <cassert>
+namespace base {
+std::string UTF16ToUTF8(std::u16string label) { return {label.begin(), label.end()}; }
+}
+namespace ui {
+struct MenuModel {
+  enum { TYPE_SEPARATOR = -1 };
+  std::vector<int> ids;
+  MenuModel* child = nullptr;
+  size_t GetItemCount() const { return ids.size(); }
+  int GetTypeAt(size_t i) const { return ids[i] == -1 ? TYPE_SEPARATOR : 0; }
+  int GetCommandIdAt(size_t i) const { return ids[i]; }
+  MenuModel* GetSubmenuModelAt(size_t i) { return ids[i] == 0 ? child : nullptr; }
+  std::u16string GetLabelAt(size_t) const { return u"&Save && close"; }
+};
+}
+namespace gfx {
+std::u16string RemoveAccelerator(const std::u16string& label) {
+  std::u16string shown;
+  for (size_t i = 0; i < label.size(); ++i) {
+    if (label[i] == u'&' && ++i == label.size()) break;
+    shown += label[i];
+  }
+  return shown;
+}
+}
+namespace extensions {
+struct ContextMenuMatcher {
+  int visible;
+  int enabled;
+  bool IsCommandIdVisible(int id) const { return visible & (1 << id); }
+  bool IsCommandIdEnabled(int id) const { return enabled & (1 << id); }
+  bool IsCommandIdChecked(int id) const { return id == 1; }
+};
+}
+struct MenuItem { using Id = std::string; };
+std::string MenuKey(const MenuItem::Id& id) { return id; }
+''' + menu + r'''
+int main() {
+  extensions::ContextMenuMatcher all{7, 7};
+  for (int levels = 1; levels <= 18; ++levels) {
+    ui::MenuModel branch{{1}};
+    std::vector<ui::MenuModel> parents(levels - 1);
+    auto* root = &branch;
+    for (auto& parent : parents) {
+      parent = {{0}, root};
+      root = &parent;
+    }
+    root->ids.push_back(2);
+    for (auto target : {"deep", "sibling"}) {
+      ActionMenu menu{{{0, "parent"}, {1, "deep"}, {2, "sibling"}}, target, std::nullopt};
+      auto items = menu.Read(all, *root, true, 0);
+      const bool fits = 1 + 2 * levels <= 32;
+      assert(items.size() == (fits ? 2u : 1u));
+      assert(*items[items.size() - 1].GetDict().FindString("key") == "sibling");
+      if (menu.command == "deep") {
+        assert(menu.selected == (fits ? std::optional<int>(1) : std::nullopt));
+      } else {
+        assert(menu.selected == 2);
+      }
+    }
+  }
+  ui::MenuModel child{{-1, 1, -1, -1, 2, -1}};
+  ui::MenuModel parent{{0}, &child};
+  for (int visible = 0; visible < 8; ++visible) {
+    for (int enabled = 0; enabled < 8; ++enabled) {
+      extensions::ContextMenuMatcher matcher{visible, enabled};
+      for (int target : {0, 1, 2, 3}) {
+        const char* keys[] = {"parent", "other", "send", "removed"};
+        ActionMenu menu{{{0, "parent"}, {1, "other"}, {2, "send"}}, keys[target], std::nullopt};
+        auto items = menu.Read(matcher, parent, true, 0);
+        assert(items.empty() == (!(visible & 1) || !(visible & 6)));
+        if (!items.empty()) {
+          const auto& rows = *items[0].GetDict().FindList("children");
+          assert(rows.size() == ((visible & 6) == 6 ? 3u : 1u));
+          assert(*items[0].GetDict().FindString("title") == "Save & close");
+          assert(*rows[0].GetDict().FindString("title") == "Save & close");
+          if (rows.size() == 3) {
+            assert(*rows[1].GetDict().FindString("kind") == "separator");
+            assert(rows[0].GetDict().FindBool("checked") == true);
+          }
+        }
+        const bool allowed = target == 1 || target == 2;
+        const int mask = 1 | (1 << target);
+        const bool runs = allowed && (visible & enabled & mask) == mask;
+        assert(menu.selected == (runs ? std::optional<int>(target) : std::nullopt));
+      }
+    }
+  }
+}
+'''
+        with tempfile.TemporaryDirectory(prefix='ardia-action-menu-') as scratch:
+            path = pathlib.Path(scratch, 'menu.cc')
+            path.write_text(program)
+            binary = path.with_suffix('')
+            subprocess.run([os.environ.get('CXX', 'c++'), '-std=c++20', '-Wall', '-Wextra', '-Werror',
+                            str(path), '-o', str(binary)], check=True, timeout=60)
+            subprocess.run([str(binary)], check=True, timeout=30)
+
     def test_window_tab_and_engine_ops_compile_and_pass_against_stubs(self):
         compiler = os.environ.get('CXX', 'c++')
         with tempfile.TemporaryDirectory(prefix='ardia-desktop-shared-ops-') as scratch:

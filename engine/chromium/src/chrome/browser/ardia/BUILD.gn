@@ -353,6 +353,7 @@ source_set("ardia") {
     "//ui/base",
     "//ui/compositor",
     "//ui/gfx",
+    "//ui/menus",
     "//ui/views",
     "//url",
   ]

@@ -223,11 +223,14 @@ pub trait BrowserEngine: ClipboardText {
     fn sleep_if_hidden(&self, tab: EngineTabId, seconds: f64) -> EngineResult<Vec<i32>>;
     fn sleep_if_unused(&self, tab: EngineTabId, seconds: f64) -> EngineResult<Vec<i32>>;
     fn wake_if_sleeping(&self, tab: EngineTabId) -> EngineResult<bool>;
-    fn execute_extension_action(
+    fn execute_extension_action(&self, tab: EngineTabId, id: &str) -> EngineResult<String>;
+    fn extension_action_menu(
         &self,
         tab: EngineTabId,
         extension_id: &str,
-    ) -> EngineResult<String>;
+        command: &str,
+    ) -> EngineResult<Vec<ExtensionMenuItem>>;
+
     fn extension_action_states(
         &self,
         tab: EngineTabId,

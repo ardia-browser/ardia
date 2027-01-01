@@ -519,6 +519,31 @@
         "windows": "supported"
       }
     },
+    "extensionActionMenu": {
+      "rustSource": "crates/engine/src/desktop.rs:extension_action_menu",
+      "wireOp": "extensionActionMenu",
+      "desktop": {
+        "verb": "tab.op",
+        "wireOp": "extensionActionMenu",
+        "payloadKeys": [
+          "command",
+          "extensionId"
+        ]
+      },
+      "macos": {
+        "dispatch": "TabOps",
+        "wireOp": "extensionActionMenu",
+        "payloadKeys": [
+          "command",
+          "extensionId"
+        ]
+      },
+      "platforms": {
+        "macos": "supported",
+        "linux": "supported",
+        "windows": "supported"
+      }
+    },
     "find": {
       "rustSource": "TabCommand::Find",
       "wireOp": "find",

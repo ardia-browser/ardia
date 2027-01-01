@@ -421,6 +421,8 @@ ARDIACORE_EXPORT
 @end
 
 @interface ArdiaCoreTab (Extensions)
+- (NSArray<NSDictionary*>*)extensionActionMenu:(NSString*)extensionId
+                                       command:(NSString*)command;
 - (NSString*)executeExtensionAction:(NSString*)extensionId;
 - (NSDictionary<NSString*, NSDictionary*>*)actionStatesForExtensions:(NSArray<NSString*>*)extensionIds;
 - (nullable NSString*)sidePanelURLForExtension:(NSString*)extensionId;

@@ -769,6 +769,20 @@ pub struct CastRoute {
     pub description: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind")]
+pub enum ExtensionMenuItem {
+    Separator,
+    Item {
+        key: String,
+        title: String,
+        enabled: bool,
+        checked: bool,
+        #[serde(default)]
+        children: Vec<Self>,
+    },
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExtensionActionState {

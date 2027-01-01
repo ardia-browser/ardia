@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <deque>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -15,16 +16,24 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
+#include "chrome/browser/extensions/context_menu_matcher.h"
 #include "chrome/browser/extensions/extension_action_dispatcher.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/toolbar/toolbar_actions_model.h"
+#include "content/public/browser/context_menu_params.h"
+#include "content/public/browser/web_contents.h"
+#include "crypto/hash.h"
 #include "extensions/browser/extension_action.h"
+#include "extensions/browser/extension_action_manager.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_registry_observer.h"
+#include "extensions/browser/extension_util.h"
 #include "extensions/browser/unloaded_extension_reason.h"
 #include "extensions/common/extension.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -33,6 +42,8 @@
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
+#include "ui/gfx/text_utils.h"
+#include "ui/menus/simple_menu_model.h"
 
 namespace ardia {
 namespace {
@@ -73,6 +84,77 @@ class ActionIcons : public ProfileState {
 
  private:
   std::deque<std::pair<SkBitmap, std::string>> icons_;
+};
+
+using extensions::MenuItem;
+
+bool MatchesAction(extensions::ActionInfo::Type type, const MenuItem* item) {
+  using Type = extensions::ActionInfo::Type;
+  const auto& contexts = item->contexts();
+  return (item->type() != MenuItem::SEPARATOR || item->visible()) &&
+         (contexts.Contains(MenuItem::ALL) ||
+          (type == Type::kAction && contexts.Contains(MenuItem::ACTION)) ||
+          (type == Type::kBrowser && contexts.Contains(MenuItem::BROWSER_ACTION)) ||
+          (type == Type::kPage && contexts.Contains(MenuItem::PAGE_ACTION)));
+}
+
+std::string MenuKey(const MenuItem::Id& id) {
+  const auto digest = crypto::hash::Sha256(id.string_uid);
+  return (id.incognito ? "i" : "r") + base::NumberToString(id.uid) + ":" +
+         base::HexEncode(digest);
+}
+
+struct ActionMenu {
+  const std::map<int, MenuItem::Id> ids;
+  std::string_view command;
+  std::optional<int> selected;
+
+  base::ListValue Read(extensions::ContextMenuMatcher& matcher,
+                       ui::MenuModel& model,
+                       bool enabled,
+                       int depth) {
+    base::ListValue items;
+    bool separator = false;
+    for (size_t i = 0; i < model.GetItemCount(); ++i) {
+      if (model.GetTypeAt(i) == ui::MenuModel::TYPE_SEPARATOR) {
+        separator = !items.empty();
+        continue;
+      }
+      const int id = model.GetCommandIdAt(i);
+      const auto found = ids.find(id);
+      if (found == ids.end() || !matcher.IsCommandIdVisible(id)) {
+        continue;
+      }
+      const bool active = enabled && matcher.IsCommandIdEnabled(id);
+      const std::string key = MenuKey(found->second);
+      base::DictValue row;
+      if (auto* submenu = model.GetSubmenuModelAt(i)) {
+        constexpr int kMaxWrappedMenuLevels = (32 - 1) / 2;
+        if (depth + 1 >= kMaxWrappedMenuLevels) {
+          continue;
+        }
+        auto children = Read(matcher, *submenu, active, depth + 1);
+        if (children.empty()) {
+          continue;
+        }
+        row.Set("children", std::move(children));
+      } else if (active && key == command) {
+        selected = id;
+      }
+      if (separator) {
+        items.Append(base::DictValue().Set("kind", "separator"));
+        separator = false;
+      }
+      row.Set("kind", "item");
+      row.Set("key", key);
+      row.Set("title", base::UTF16ToUTF8(
+                           gfx::RemoveAccelerator(model.GetLabelAt(i))));
+      row.Set("enabled", active);
+      row.Set("checked", matcher.IsCommandIdChecked(id));
+      items.Append(std::move(row));
+    }
+    return items;
+  }
 };
 
 class ActionWatch : public ProfileState,
@@ -288,6 +370,44 @@ std::string ExtensionActionIcon(content::BrowserContext* context,
   const auto& rep = icon.ToImageSkia()->GetRepresentation(2.0f);
   return StateFor<ActionIcons>(Profile::FromBrowserContext(context))
       .Encode(rep.GetBitmap());
+}
+
+base::ListValue ExtensionActionMenu(content::WebContents* contents,
+                                    const std::string& extension_id,
+                                    const std::string& command) {
+  if (!contents || extension_id.empty()) {
+    return {};
+  }
+  auto* context = contents->GetBrowserContext();
+  auto* extension = extensions::ExtensionRegistry::Get(context)
+                        ->enabled_extensions().GetByID(extension_id);
+  if (!extension || !extensions::MenuManager::Get(context) ||
+      (context->IsOffTheRecord() &&
+       !extensions::util::IsIncognitoEnabled(extension, context))) {
+    return {};
+  }
+  auto* action = extensions::ExtensionActionManager::Get(context)
+                     ->GetExtensionAction(*extension);
+  if (!action) {
+    return {};
+  }
+  ui::SimpleMenuModel model(nullptr);
+  extensions::ContextMenuMatcher matcher(
+      context, nullptr, &model,
+      base::BindRepeating(&MatchesAction, action->action_type()));
+  int index = 0;
+  matcher.AppendExtensionItems(MenuItem::ExtensionKey(extension_id), u"", &index,
+                               true);
+  ActionMenu menu{matcher.extension_item_map(), command, std::nullopt};
+  auto items = menu.Read(matcher, model, true, 0);
+  if (command.empty()) {
+    return items;
+  }
+  if (menu.selected) {
+    matcher.ExecuteCommand(*menu.selected, contents, nullptr,
+                           content::ContextMenuParams());
+  }
+  return {};
 }
 
 void WatchExtensionActions(Profile* profile) {

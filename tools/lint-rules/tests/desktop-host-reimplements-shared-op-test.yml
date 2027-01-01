@@ -30,6 +30,10 @@ invalid:
       if (op == "nativeView") { ReplyHandle(); return; }
     }
   - |
+    void Host::DispatchTabOp(const std::string& op) {
+      if (op == "extensionActionMenu") { ReplyMenu(); return; }
+    }
+  - |
     void Host::WriteClipboardTextOutsideTheCaller(std::u16string text) {
       ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
     }

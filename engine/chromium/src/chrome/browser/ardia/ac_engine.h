@@ -218,6 +218,9 @@ void WatchExtensionActions(Profile* profile);
 std::string ExtensionActionIcon(content::BrowserContext* context,
                                 extensions::ExtensionAction* action,
                                 int tab_id);
+base::ListValue ExtensionActionMenu(content::WebContents* contents,
+                                    const std::string& extension_id,
+                                    const std::string& command);
 
 }
 

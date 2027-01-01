@@ -170,19 +170,22 @@ AutoPipBlocks FindAutoPipBlocks(HostContentSettingsMap* map, const GURL& site) {
   if (!site.SchemeIsHTTPOrHTTPS()) {
     return blocks;
   }
+  constexpr auto type = ContentSettingsType::AUTO_PICTURE_IN_PICTURE;
   const std::string domain = RegistrableDomainOf(site);
-  for (const auto& rule :
-       map->GetSettingsForOneType(ContentSettingsType::AUTO_PICTURE_IN_PICTURE)) {
+  for (const auto& rule : map->GetSettingsForOneType(type)) {
     if (!UserException(map, rule) ||
         rule.GetContentSetting() != CONTENT_SETTING_BLOCK) {
       continue;
     }
     GURL origin = SiteOf(rule.primary_pattern.ToString());
-    if (origin.is_valid() && RegistrableDomainOf(origin) == domain) {
-      if (map->IsOffTheRecord() && !rule.incognito &&
-          origin.spec() != site.spec()) {
-        blocks.inherited_sibling = true;
-      }
+    if (!origin.is_valid() || RegistrableDomainOf(origin) != domain ||
+        map->GetContentSetting(origin, origin, type) != CONTENT_SETTING_BLOCK) {
+      continue;
+    }
+    if (map->IsOffTheRecord() && !rule.incognito &&
+        origin.spec() != site.spec()) {
+      blocks.inherited_sibling = true;
+    } else {
       blocks.origins.push_back(std::move(origin));
     }
   }
@@ -269,14 +272,8 @@ GURL SiteFor(Call& call) {
 }
 
 bool AutoPipBlockedForSite(HostContentSettingsMap* map, const GURL& site) {
-  for (const GURL& origin : FindAutoPipBlocks(map, site).origins) {
-    if (map->GetContentSetting(origin, origin,
-                               ContentSettingsType::AUTO_PICTURE_IN_PICTURE) ==
-        CONTENT_SETTING_BLOCK) {
-      return true;
-    }
-  }
-  return false;
+  const auto blocks = FindAutoPipBlocks(map, site);
+  return blocks.inherited_sibling || !blocks.origins.empty();
 }
 
 void ClearEmbargo(Profile* profile,

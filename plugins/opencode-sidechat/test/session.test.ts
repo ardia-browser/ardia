@@ -158,3 +158,8 @@ test("a retry OpenCode schedules isn't a failed answer", () => {
   assert.equal(parseEvent(JSON.stringify(retry)), null);
   assert.deepEqual(parseEvent(JSON.stringify({ type: "error", error })), { kind: "error", text: "socket closed" });
 });
+
+test("an OpenCode 1.x error shows the provider's message", () => {
+  const error = { name: "ProviderAuthError", data: { providerID: "anthropic", message: "API key is missing" } };
+  assert.deepEqual(parseEvent(JSON.stringify({ type: "error", error })), { kind: "error", text: "API key is missing" });
+});

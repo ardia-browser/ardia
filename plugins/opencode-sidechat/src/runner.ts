@@ -91,8 +91,13 @@ export function parseEvent(line: string): ChatEvent | null {
   const type = textOf(event.type) ?? partType;
   if (type === "retry") return null;
   if (type === "error" || event.error) {
+    const error = fieldsOf(event.error);
     const message =
-      textOf(fieldsOf(event.error).message) ?? textOf(event.error) ?? textOf(event.message) ?? "OpenCode reported an error.";
+      textOf(error.message) ??
+      textOf(fieldsOf(error.data).message) ??
+      textOf(event.error) ??
+      textOf(event.message) ??
+      "OpenCode reported an error.";
     return { kind: "error", text: message };
   }
   if (type === "text" || partType === "text" || type === "message.part.updated") {

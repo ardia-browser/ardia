@@ -42,7 +42,7 @@ impl AppCoordinator {
     }
 
     pub(super) fn background_cli_tab(&self, tab: &TabId, page: EngineTabId) -> bool {
-        if self.bridge.lock().runtime(tab).cli_background {
+        if self.bridge.lock().unshown_profile_tabs.contains(tab) {
             return true;
         }
         self.engine().is_some_and(|engine| {

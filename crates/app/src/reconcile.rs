@@ -1408,7 +1408,7 @@ impl AppCoordinator {
         }
         for (tab, engine_tab) in &live {
             if !before.contains(tab) {
-                self.bridge.lock().runtime_mut(tab).cli_background = false;
+                self.bridge.lock().unshown_profile_tabs.remove(tab);
                 let _ = engine.note_shown(*engine_tab, true);
                 self.read_picture_theme_when_shown(tab);
                 let _ = engine.tab_command(*engine_tab, engine::TabCommand::NoteInShownSlot);
@@ -3159,6 +3159,7 @@ impl crate::coordinator::Bridge {
             true
         });
         let open = |tab: &TabId| state.tab(tab.as_str()).is_some();
+        self.unshown_profile_tabs.retain(open);
         self.tab_icons.retain(|tab, _| open(tab));
         self.focused_link_frames.retain(|tab, _| open(tab));
         self.site.keep_tabs(open);
@@ -10410,6 +10411,7 @@ mod tests {
         let open_tab = world.front.clone();
         let closed_tab = TabId::new("tab-closed");
         for tab in [&open_tab, &closed_tab] {
+            bridge.unshown_profile_tabs.insert(tab.clone());
             bridge.tab_icons.insert(
                 tab.clone(),
                 crate::coordinator::TabIcon {
@@ -10427,6 +10429,8 @@ mod tests {
         bridge.forget_closed_tabs(&world.app.store().snapshot());
         assert!(bridge.tab_icons.contains_key(&open_tab));
         assert!(!bridge.tab_icons.contains_key(&closed_tab));
+        assert!(bridge.unshown_profile_tabs.contains(&open_tab));
+        assert!(!bridge.unshown_profile_tabs.contains(&closed_tab));
         let kept = &bridge.tab_runtime[&open_tab];
         assert!(kept.engine.theme.stale);
         assert!(kept.launch_card);

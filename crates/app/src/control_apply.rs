@@ -1503,9 +1503,10 @@ impl<'a> Runner<'a> {
         {
             self.act(Action::ActivateTab { tab: first.clone() });
         } else if op.get("profile").is_some() && op.flag("activate") == Some(false) {
+            let mut bridge = self.c.bridge.lock();
             for (tab, url) in ids.iter().zip(op.list("urls")) {
                 if url == "about:blank" {
-                    self.c.bridge.lock().runtime_mut(tab).cli_background = true;
+                    bridge.unshown_profile_tabs.insert(tab.clone());
                 }
             }
         }

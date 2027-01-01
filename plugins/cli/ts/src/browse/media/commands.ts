@@ -640,12 +640,12 @@ export function comparisonText(result: Comparison | Record<string, unknown>): st
 }
 
 export async function diffScreenshot(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options] = parse(
+  const [options, extra] = parse(
     argv,
     { "--baseline": "value", "--output": "value", "--threshold": "value", "--selector": "value", "--full": "bool" },
     { "-b": "--baseline", "-o": "--output", "-t": "--threshold", "-s": "--selector" },
   );
-  if (!options["baseline"]) throw new BrowseError("Usage: ardia browse diff screenshot --baseline <file> [--output <file>] [--threshold 0.1]");
+  if (!options["baseline"] || extra.length > 0) throw new BrowseError("Usage: ardia browse diff screenshot --baseline <file> [--output <file>] [--threshold 0.1]");
   const baselineFile = ctx.path(options["baseline"] as string);
   let baseline: Uint8Array;
   try {

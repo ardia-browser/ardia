@@ -286,11 +286,12 @@ export async function cmdDiff(ctx: Ctx, argv: string[]): Promise<Result> {
   const kind = args[0] as string;
   const rest = argv.slice(1);
   if (kind === "snapshot") {
-    const [options] = parse(
+    const [options, extra] = parse(
       rest,
       { "--baseline": "value", "--selector": "value", "--compact": "bool", "--depth": "value", "--interactive": "bool" },
       { "-b": "--baseline", "-s": "--selector", "-c": "--compact", "-d": "--depth", "-i": "--interactive" },
     );
+    if (extra.length > 0) throw new Usage(`diff snapshot takes the file to compare with as --baseline <file>, not ${extra.join(" ")}`);
     const before = options["baseline"] ? readTextFile(ctx.path(options["baseline"] as string)) : (ctx.state.lastSnapshot ?? "");
     const page = await ctx.state.page();
     const [after] = await take(ctx.state, page, {
@@ -310,7 +311,7 @@ export async function cmdDiff(ctx: Ctx, argv: string[]): Promise<Result> {
       { "--screenshot": "bool", "--full": "bool", "--wait-until": "value", "--selector": "value", "--compact": "bool", "--depth": "value" },
       { "-s": "--selector", "-c": "--compact", "-d": "--depth" },
     );
-    need(positional, 2, "diff url <url1> <url2>");
+    if (positional.length !== 2) throw new Usage("Usage: ardia browse diff url <url1> <url2>");
     const page = await currentOrNew(ctx);
     refuseOnBorrowed(ctx, page, "navigate");
     const shots: Uint8Array[] = [];

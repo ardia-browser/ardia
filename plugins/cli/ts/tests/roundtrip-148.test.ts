@@ -302,6 +302,7 @@ test("query --fields splits on top-level commas and reads @attributes", () => {
   expect(() => fieldSpecs(["=h2"])).toThrow(Usage);
   expect(rowsText(".card", 2, false, [{ name: "Red Mug" }, { name: "Blue Cup" }])).toBe('2 rows for .card:\n{"name": "Red Mug"}\n{"name": "Blue Cup"}');
   expect(rowsText(".card", 1, true, [{ name: "Red Mug" }]).split("\n")[0]).toBe("1 rows for .card, and more match (--limit 2 for more):");
+  expect(rowsText("tr", 500, true, Array.from({ length: 500 }, (_, i) => ({ row: i }))).split("\n")[0]).toBe("500 rows for tr, and more match:");
   expect(rowsText(".none", 0, false, [])).toBe("No visible matches for .none");
 });
 

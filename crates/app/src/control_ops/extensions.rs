@@ -3,6 +3,7 @@ use std::sync::Arc;
 use engine::{BrowserEngine, Services};
 use serde_json::{Value, json};
 use state::extension_rules::ExtensionInstallSource;
+use state::platform_copy::EXTENSION_FOLDER_STAYS;
 
 use super::kit::{
     EngineTarget, ask_for_caller, bad, didnt, engine_target, failed, later, no_window, now,
@@ -207,6 +208,21 @@ fn reload(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     });
 }
 
+fn uninstall_confirmation(row: &Value) -> ui::host::Confirmation {
+    let message =
+        if ExtensionInstallSource::from_engine_row(row) == ExtensionInstallSource::Unpacked {
+            EXTENSION_FOLDER_STAYS
+        } else {
+            "Its data and settings will be removed too."
+        };
+    ui::host::Confirmation {
+        title: format!("Remove “{}”?", name_of(row)),
+        message: message.to_owned(),
+        confirm: "Remove".into(),
+        destructive: true,
+    }
+}
+
 fn uninstall(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     let t = or_done!(engine_target(c, &p), done);
     let serving = Serving::new(c, connection, "extensions.uninstall");
@@ -227,19 +243,8 @@ fn uninstall(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
                 name_of(&x)
             )));
         }
-        let message =
-            if ExtensionInstallSource::from_engine_row(&x) == ExtensionInstallSource::Unpacked {
-                "The extension's folder stays on your Mac.".to_owned()
-            } else {
-                "Its data and settings will be removed too.".to_owned()
-            };
         drop(c);
-        let question = ui::host::Confirmation {
-            title: format!("Remove “{}”?", name_of(&x)),
-            message,
-            confirm: "Remove".into(),
-            destructive: true,
-        };
+        let question = uninstall_confirmation(&x);
         let unseen_outcome = format!("{} wasn't removed", name_of(&x));
         let (c, yes) = ask_for_caller(&serving, &window, question, unseen_outcome).await?;
         if yes {
@@ -532,3 +537,58 @@ pub const METHODS: &[SocketMethod] = &[
         configure_params()
     },
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use state::platform_copy::{Platform, extension_folder_stays};
+
+    #[test]
+    fn unpacked_uninstall_confirmation_uses_platform_copy() {
+        let rows = [
+            json!({ "id": "ext-1", "name": "Dev Ext", "location": "UNPACKED" }),
+            json!({ "id": "ext-2", "name": "Path Ext", "path": "/tmp/path-ext" }),
+        ];
+        for row in &rows {
+            let question = uninstall_confirmation(row);
+            assert_eq!(question.title, format!("Remove “{}”?", name_of(row)));
+            assert_eq!(
+                question.message,
+                extension_folder_stays(Platform::current())
+            );
+            assert_eq!(question.message, EXTENSION_FOLDER_STAYS);
+            assert_eq!(question.confirm, "Remove");
+            assert!(question.destructive);
+        }
+        assert_eq!(
+            extension_folder_stays(Platform::Mac),
+            "The extension's folder stays on your Mac."
+        );
+        assert_eq!(
+            extension_folder_stays(Platform::Windows),
+            "The extension's folder stays on your computer."
+        );
+        assert_eq!(
+            extension_folder_stays(Platform::Linux),
+            "The extension's folder stays on your computer."
+        );
+    }
+
+    #[test]
+    fn store_uninstall_confirmation_warns_about_data_removal_on_every_platform() {
+        let rows = [
+            json!({ "id": "ext-3", "name": "Store Ext", "location": "FROM_STORE" }),
+            json!({ "id": "ext-4", "name": "Other Ext" }),
+        ];
+        for row in &rows {
+            let question = uninstall_confirmation(row);
+            assert_eq!(question.title, format!("Remove “{}”?", name_of(row)));
+            assert_eq!(
+                question.message,
+                "Its data and settings will be removed too."
+            );
+            assert_eq!(question.confirm, "Remove");
+            assert!(question.destructive);
+        }
+    }
+}

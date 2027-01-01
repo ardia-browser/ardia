@@ -7,6 +7,7 @@ import { PersonName } from "@/components/person";
 import { SectionError } from "@/components/section";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
+import { formatFeedbackOs } from "@/lib/feedback-os";
 import { formatAgo, formatDate, formatDateTime } from "@/lib/format";
 import { getFeedbackReport } from "@/lib/people-api";
 
@@ -43,11 +44,6 @@ function ReportPage() {
       {query.data ? <ReportBody {...query.data} /> : null}
     </>
   );
-}
-
-function formatFeedbackOs(os: string) {
-  if (!os) return "–";
-  return /^\d/.test(os) ? `macOS ${os}` : os;
 }
 
 function ReportBody({ report: r, buildsProblem, githubProblem }: Detail) {

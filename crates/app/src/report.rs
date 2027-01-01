@@ -2460,6 +2460,7 @@ mod tests {
 
     #[test]
     fn report_context_and_system_line_use_the_current_os() {
+        let warmed = os::read_os_label_blocking();
         let hub = ReportHub::new(None, None, None, None);
         hub.command(ReportCommand::Open {
             window: WindowId::new("w"),
@@ -2474,16 +2475,38 @@ mod tests {
         );
         let payload: Value = serde_json::from_str(&hub.preview_payload()).expect("json");
         let os_version = payload["os_version"].as_str().expect("os_version");
-        assert!(
-            os_version.starts_with(state::platform_copy::OS_NAME),
-            "expected {os_version:?} to start with {}",
-            state::platform_copy::OS_NAME
+        let telemetry_os = crate::telemetry::os_version();
+        let expected = os::format_os_version(
+            state::platform_copy::OS_NAME,
+            warmed.or(telemetry_os.as_deref()),
         );
-        if let Some(live) = crate::telemetry::os_version() {
-            assert!(
-                os_version.contains(&live),
-                "expected {os_version:?} to include live version {live:?}"
-            );
+        assert_eq!(os_version, expected);
+        if warmed.is_some_and(|label| label != state::platform_copy::OS_NAME) {
+            assert_ne!(os_version, state::platform_copy::OS_NAME);
+        }
+    }
+
+    #[test]
+    fn report_payload_serializes_linux_and_windows_host_labels() {
+        let hub = ReportHub::new(None, None, None, None);
+        hub.command(ReportCommand::Open {
+            window: WindowId::new("w"),
+            source: ReportSource::Menu,
+        });
+        let view = hub.view();
+        for (os_name, host_label, expected) in [
+            (
+                "Linux",
+                "Linux (Ubuntu 24.04.1 LTS)",
+                "Linux (Ubuntu 24.04.1 LTS)",
+            ),
+            ("Windows", "Windows 11 24H2", "Windows 11 24H2"),
+        ] {
+            let mut ctx = hub.context(&view, &UploadState::Idle, "install-1", Vec::new());
+            ctx.os_version = os::format_os_version(os_name, Some(host_label));
+            let text = serde_json::to_string(&build_payload(&view.draft, &ctx)).expect("json");
+            let parsed: Value = serde_json::from_str(&text).expect("parsed");
+            assert_eq!(parsed["os_version"], expected);
         }
     }
 }

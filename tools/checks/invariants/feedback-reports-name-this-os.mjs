@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { formatFeedbackOs } from "../../../apps/dashboard/src/lib/feedback-os.ts";
 import { app, files, production, read, rust, ui } from "../../../scripts/lib/gpui-source.mjs";
 
 const HARDCODED_MAC_IN_REPORT = /(?:"[^"\n]*(?:macOS|Apple silicon)[^"\n]*")/;
 const HARDCODED_MAC_ISSUE_ROW = /\[\s*["']macOS["']\s*,/;
-const HARDCODED_MAC_DASHBOARD = /label="Mac"|`macOS \$\{r\.os\}`/;
+const HARDCODED_MAC_DASHBOARD = /label="Mac"|`macOS \$\{/;
 
 function reportProductionFindings(sources) {
   return sources.flatMap(([path, text]) => {
@@ -29,7 +30,14 @@ test("feedback reports never hardcode macOS in cross-platform report code, issue
   assert.ok(HARDCODED_MAC_ISSUE_ROW.test('const rows = [["macOS", report.os_version ?? "unknown"]];'));
   assert.ok(!HARDCODED_MAC_ISSUE_ROW.test('const rows = [["OS", report.os_version ?? "unknown"]];'));
   assert.ok(HARDCODED_MAC_DASHBOARD.test('<Fact label="Mac">{r.os ? `macOS ${r.os}` : "–"}</Fact>'));
+  assert.ok(HARDCODED_MAC_DASHBOARD.test('<Fact label="OS">{`macOS ${other}`}</Fact>'));
   assert.ok(!HARDCODED_MAC_DASHBOARD.test('<Fact label="OS">{formatFeedbackOs(r.os)}</Fact>'));
+
+  assert.equal(formatFeedbackOs(""), "–");
+  assert.equal(formatFeedbackOs("26.1"), "macOS 26.1");
+  assert.equal(formatFeedbackOs("macOS 26.1"), "macOS 26.1");
+  assert.equal(formatFeedbackOs("Linux (Ubuntu 24.04.1 LTS)"), "Linux (Ubuntu 24.04.1 LTS)");
+  assert.equal(formatFeedbackOs("Windows 11 24H2"), "Windows 11 24H2");
 
   const reportFiles = [
     ...files(`${app}`, (path) => /^crates\/app\/src\/report(?:[/_].*)?\.rs$/.test(path)),
@@ -47,5 +55,6 @@ test("feedback reports never hardcode macOS in cross-platform report code, issue
   assert.match(service, /\["OS",\s*report\.os_version\s*\?\?\s*"unknown"\]/);
 
   const detail = read("apps/dashboard/src/routes/_app/feedback/$id.tsx");
-  assert.ok(!HARDCODED_MAC_DASHBOARD.test(detail), "feedback detail page must not label the OS fact as Mac or blindly prepend macOS");
+  assert.ok(!HARDCODED_MAC_DASHBOARD.test(detail), "feedback detail page must not label the OS fact as Mac or interpolate macOS directly");
+  assert.match(detail, /formatFeedbackOs\(r\.os\)/);
 });

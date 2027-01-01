@@ -76,7 +76,7 @@ use changes::{push_unique, push_unique_tracked};
 pub use group_moves::can_move_group;
 pub use new_tab_command::NewTabSource;
 pub use pin_homes::{
-    address_form, away_from_home, keeps_last_page, left_home, left_pinned_page,
+    AddressForm, address_form, away_from_home, keeps_last_page, left_home, left_pinned_page,
     reopens_at_pinned_url, same_address, went_on_in,
 };
 use shown_counts::shown_change_counts;

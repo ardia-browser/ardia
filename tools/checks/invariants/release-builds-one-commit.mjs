@@ -10,7 +10,7 @@ const needs = (job) => [job.needs ?? []].flat();
 const GIT = /\bgit((?:\s+(?:(?:-[cC]|--git-dir|--work-tree|--namespace|--config-env)(?:=|\s+)(?:"[^"]*"|'[^']*'|[^\s"'])+|--?[\w-]+(?:=(?:"[^"]*"|'[^']*'|[^\s"'])+)?))*)\s+([a-z][\w-]*)/g;
 const FOLDER = /\s(?:-C|--git-dir|--work-tree)(?:=|\s+)((?:"[^"]*"|'[^']*'|[^\s"'])+)/g;
 const MOVES = new Set(["checkout", "switch", "reset", "restore", "pull", "merge", "rebase"]);
-const SHELL_PREFIX = new Set(["if", "then", "elif", "else", "do", "done", "fi", "!", "{", "}", "time", "exec", "command", "builtin"]);
+const SHELL_PREFIX = new Set(["if", "then", "elif", "else", "do", "done", "fi", "!", "{", "time", "exec", "command", "builtin"]);
 const DECL_CMD = new Set(["export", "local", "readonly", "declare", "typeset"]);
 const GIT_VALUE_OPT = /^(?:-[cC]|--git-dir|--work-tree|--namespace|--config-env)$/;
 const WORKTREE_ADD_VALUE_OPT = /^(?:-[bB]|--reason)$/;
@@ -140,6 +140,11 @@ function shellEvents(text) {
               parts.push({ text: text[i + 1], single: true });
             }
             i += 2;
+          } else if (text.startsWith("${{", i)) {
+            const end = text.indexOf("}}", i + 3);
+            const stop = end < 0 ? text.length : end + 2;
+            buf += text.slice(i, stop);
+            i = stop;
           } else if (text[i] === "$" && text[i + 1] === "(") {
             const isArith = text[i + 2] === "(";
             const sub = readSubst(text, i);
@@ -161,6 +166,30 @@ function shellEvents(text) {
       } else if (c === "\\" && i + 1 < text.length) {
         if (text[i + 1] !== "\n") parts.push({ text: text[i + 1], single: true });
         i += 2;
+      } else if (text.startsWith("${{", i)) {
+        const end = text.indexOf("}}", i + 3);
+        const stop = end < 0 ? text.length : end + 2;
+        parts.push({ text: text.slice(i, stop), single: false });
+        i = stop;
+      } else if (c === "$" && text[i + 1] === "{") {
+        let j = i + 2;
+        let depth = 1;
+        while (j < text.length && depth > 0) {
+          if (text[j] === "\\" && j + 1 < text.length) {
+            j += 2;
+            continue;
+          }
+          if (text[j] === "{") depth++;
+          else if (text[j] === "}") depth--;
+          j++;
+        }
+        parts.push({ text: text.slice(i, j), single: false });
+        i = j;
+      } else if (c === "$" && /[A-Za-z_]/.test(text[i + 1] ?? "")) {
+        let j = i + 2;
+        while (j < text.length && /\w/.test(text[j])) j++;
+        parts.push({ text: text.slice(i, j), single: false });
+        i = j;
       } else if (c === "$" && text[i + 1] === "(") {
         const isArith = text[i + 2] === "(";
         const sub = readSubst(text, i);
@@ -224,8 +253,15 @@ function expandRaw(text, vars, outputs, cwd, expandShell) {
 }
 
 const rawWord = (word) => word.parts.map((part) => part.text).join("");
-const expandWord = (word, vars, outputs, cwd) =>
-  word.parts.map((part) => expandRaw(part.text, vars, outputs, cwd, !part.single)).join("");
+function expandWord(word, vars, outputs, cwd) {
+  const grouped = [];
+  for (const part of word.parts) {
+    const prev = grouped.at(-1);
+    if (prev && prev.single === part.single) prev.text += part.text;
+    else grouped.push({ text: part.text, single: part.single });
+  }
+  return grouped.map((part) => expandRaw(part.text, vars, outputs, cwd, !part.single)).join("");
+}
 
 function normalizePath(raw, base = "<WORKSPACE>") {
   const trimmed = String(raw).trim();
@@ -259,35 +295,63 @@ function shellDashCScript(cmd, args) {
   return null;
 }
 
+const decodeEscapes = (text) => text.replace(/\\([nrt\\])/g, (_, ch) => ({ n: "\n", r: "\r", t: "\t", "\\": "\\" }[ch]));
+
 function extractExportPairs(cmd, args) {
   const name = posix.basename(cmd);
   const items = [];
   if (name === "echo") {
     let i = 0;
-    while (i < args.length && /^-[neE]+$/.test(args[i])) i++;
-    items.push(...args.slice(i));
+    let interpret = false;
+    while (i < args.length && /^-[neE]+$/.test(args[i])) {
+      for (const flag of args[i].slice(1)) {
+        if (flag === "e") interpret = true;
+        else if (flag === "E") interpret = false;
+      }
+      i++;
+    }
+    const joined = args.slice(i).join(" ");
+    if (joined) items.push(interpret ? decodeEscapes(joined) : joined);
   } else if (name === "printf" && args.length) {
-    const [fmt, ...rest] = args;
-    let index = 0;
-    items.push(fmt.replace(/%s/g, () => rest[index++] ?? ""));
+    const start = args[0] === "--" ? 1 : 0;
+    const fmt = args[start];
+    const rest = args.slice(start + 1);
+    if (fmt != null) {
+      let index = 0;
+      do {
+        const prev = index;
+        items.push(fmt.replace(/\\([nrt\\])|%(%|s)/g, (_, esc, spec) => {
+          if (esc) return { n: "\n", r: "\r", t: "\t", "\\": "\\" }[esc];
+          if (spec === "%") return "%";
+          return rest[index++] ?? "";
+        }));
+        if (index === prev || index >= rest.length) break;
+      } while (true);
+    }
   }
   const pairs = [];
   for (const item of items)
-    for (const line of item.split("\n")) {
+    for (const line of item.split(/\r?\n/)) {
       const match = line.match(ENV_ASSIGN);
       if (match) pairs.push([match[1], match[2]]);
     }
   return pairs;
 }
 
+function resolveWorkingDir(step, vars, outputs, defaultWd) {
+  const rawWd = step["working-directory"] ?? defaultWd;
+  if (rawWd == null || String(rawWd).trim() === "") return "<WORKSPACE>";
+  return normalizePath(expandRaw(rawWd, vars, outputs, "<WORKSPACE>", false), "<WORKSPACE>");
+}
+
 function analyzePublishStep(step, text, state, defaultWd) {
-  const vars = new Map([...state.baseEnv, ...state.exportedEnv]);
+  let vars = new Map([...state.baseEnv, ...state.exportedEnv]);
   const stepWorktrees = new Set();
   const stepExportsEnv = new Map();
   const stepExportsOut = new Map();
   const blockStack = [];
-  const cwdStack = [];
-  const dirStack = [];
+  const scopeStack = [];
+  let dirStack = [];
   let addedAny = false;
   let reused = false;
 
@@ -305,11 +369,8 @@ function analyzePublishStep(step, text, state, defaultWd) {
     if (flag) checkPath(flag[1], base, false);
   };
   const recordExport = (target, key, val, base) => {
-    const known = new Set([...state.worktrees, ...stepWorktrees]);
-    const norm = normalizePath(val, base);
-    if (!norm) return;
-    const isDynamic = /^<WORKTREE:\d+>$/.test(val);
-    if (isDynamic || known.has(norm) || (isExplicitOrSlashPath(val) && hitsWorktree(norm, known))) target.set(key, norm);
+    const stored = isExplicitOrSlashPath(val) ? (normalizePath(val, base) ?? val) : val;
+    target.set(key, stored);
   };
 
   for (const [key, raw] of Object.entries(step.env ?? {})) {
@@ -317,12 +378,17 @@ function analyzePublishStep(step, text, state, defaultWd) {
     checkPath(expanded, "<WORKSPACE>", false);
     vars.set(key, expanded);
   }
-  const rawWd = step["working-directory"] ?? defaultWd;
-  let cwd = rawWd == null ? "<WORKSPACE>" : normalizePath(expandRaw(rawWd, vars, state.exportedOutputs, "<WORKSPACE>", false), "<WORKSPACE>") ?? "<WORKSPACE>";
-  if (rawWd != null && hitsWorktree(cwd, state.worktrees)) reused = true;
+  const initialCwd = resolveWorkingDir(step, vars, state.exportedOutputs, defaultWd);
+  let cwd = initialCwd;
+  if (hitsWorktree(cwd, state.worktrees)) reused = true;
   if (step.uses?.startsWith("./")) checkPath(expandRaw(step.uses, vars, state.exportedOutputs, "<WORKSPACE>", false), "<WORKSPACE>", true);
 
   const allocDynamic = () => `<WORKTREE:${state.dynamicCount++}>`;
+  const pushScope = () => scopeStack.push({ cwd, vars: new Map(vars), dirStack: [...dirStack] });
+  const popScope = () => {
+    if (!scopeStack.length) return;
+    ({ cwd, vars, dirStack } = scopeStack.pop());
+  };
 
   const runCmd = (words, redirects, depth) => {
     const expandedRedirects = redirects.map((word) => expandWord(word, vars, state.exportedOutputs, cwd));
@@ -341,6 +407,7 @@ function analyzePublishStep(step, text, state, defaultWd) {
       for (const [key, val, base] of collected) {
         if (writesEnv) recordExport(stepExportsEnv, key, val, base);
         if (writesOut) recordExport(stepExportsOut, key, val, base);
+        if (!writesEnv && !writesOut && blockStack.length) blockStack.at(-1).push([key, val, base]);
       }
       return;
     }
@@ -439,9 +506,9 @@ function analyzePublishStep(step, text, state, defaultWd) {
     }
     const inline = shellDashCScript(cmd, args);
     if (inline !== null && depth < 4) {
-      const saved = cwd;
+      pushScope();
       walk(shellEvents(inline), depth + 1);
-      cwd = saved;
+      popScope();
       return;
     }
     if (baseName === "eval" && depth < 4) {
@@ -556,8 +623,8 @@ function analyzePublishStep(step, text, state, defaultWd) {
 
   const walk = (events, depth = 0) => {
     for (const event of events) {
-      if (event.kind === "push") cwdStack.push(cwd);
-      else if (event.kind === "pop") cwd = cwdStack.length ? cwdStack.pop() : cwd;
+      if (event.kind === "push") pushScope();
+      else if (event.kind === "pop") popScope();
       else runCmd(event.words, event.redirects, depth);
     }
   };
@@ -572,15 +639,14 @@ function analyzePublishStep(step, text, state, defaultWd) {
     const id = step.id.toLowerCase();
     for (const [key, val] of stepExportsOut) state.exportedOutputs.set(`${id}.${key.toLowerCase()}`, val);
   }
-  return reused;
+  return { reused, startsInWorkspace: initialCwd === "<WORKSPACE>" };
 }
 
-function runsOnlyReleaseScripts(step, run, hasEarlierWorktree, defaultWd) {
+function runsOnlyReleaseScripts(run, hasEarlierWorktree, startsInWorkspace) {
   const added = gitCommands(run).find(({ name }) => name === "worktree");
   if (!added && !hasEarlierWorktree) return true;
-  const hasWorkingDir = Boolean(step["working-directory"] ?? defaultWd);
   const limit = added ? run.slice(0, added.index) : run;
-  const before = hasWorkingDir ? "" : limit.split(/\b(?:cd|pushd)\b/)[0];
+  const before = startsInWorkspace ? limit.split(/\b(?:cd|pushd)\b/)[0] : "";
   const anchored = [...before.matchAll(/^(\w+)="\$PWD\/scripts\/[\w/-]+\.mjs"$/gm)];
   const names = anchored.map((match) => match[1]).filter((name) => run.split(`${name}=`).length === 2);
   const rest = anchored.reduce((text, [line]) => text.replace(line, ""), run);
@@ -617,9 +683,11 @@ function problems({ release, ...platforms }) {
   for (const step of jobs.publish.steps) {
     const label = step.name ?? step.id ?? step.uses ?? "(unnamed)";
     const text = (step.run ?? "").replaceAll("\\\n", " ");
+    const hadWorktree = state.hasWorktree;
+    const { reused, startsInWorkspace } = analyzePublishStep(step, text, state, defaultWd);
     check(!movesCheckout(text), `publish stays on the picked commit in ${label}`);
-    check(runsOnlyReleaseScripts(step, text, state.hasWorktree, defaultWd), `publish runs only the picked commit's scripts in ${label}`);
-    check(!analyzePublishStep(step, text, state, defaultWd), `publish never reuses an earlier main worktree in ${label}`);
+    check(runsOnlyReleaseScripts(text, hadWorktree, startsInWorkspace), `publish runs only the picked commit's scripts in ${label}`);
+    check(!reused, `publish never reuses an earlier main worktree in ${label}`);
   }
   for (const [id, job] of Object.entries(jobs)) {
     const refs = job.uses ? [job.with?.ref] : job.steps.filter(isCheckout).map((step) => step.with?.ref);
@@ -716,10 +784,14 @@ test("the release commit check catches later publish steps reusing an earlier ma
   for (const [step, expected] of [
     [{ name: "Refresh site metadata", run: 'cd "$RUNNER_TEMP/site"\nnode scripts/release/site-version.mjs "$VERSION"' }, [scriptsMsg("Refresh site metadata"), reuseMsg("Refresh site metadata")]],
     [{ name: "Cross-cd", run: 'cd "$RUNNER_TEMP/site" && ls' }, [reuseMsg("Cross-cd")]],
+    [{ name: "Cross-cd-unquoted", run: "cd $RUNNER_TEMP/site && ls" }, [reuseMsg("Cross-cd-unquoted")]],
+    [{ name: "Cross-cd-unquoted-braced", run: "cd ${RUNNER_TEMP}/site && ls" }, [reuseMsg("Cross-cd-unquoted-braced")]],
     [{ name: "Cross-node", run: 'node "$RUNNER_TEMP/site/scripts/release/extra.mjs"' }, [scriptsMsg("Cross-node"), reuseMsg("Cross-node")]],
     [{ name: "Cross-git", run: 'git -C "$RUNNER_TEMP/site" status' }, [reuseMsg("Cross-git")]],
+    [{ name: "Cross-git-unquoted", run: "git -C $RUNNER_TEMP/site status" }, [reuseMsg("Cross-git-unquoted")]],
     [{ name: "Cross-braced", run: 'cd "${RUNNER_TEMP}/site" && ls' }, [reuseMsg("Cross-braced")]],
     [{ name: "Cross-expr", run: 'cd "${{ runner.temp }}/site" && ls' }, [reuseMsg("Cross-expr")]],
+    [{ name: "Cross-expr-unquoted", run: "cd ${{ runner.temp }}/site && ls" }, [reuseMsg("Cross-expr-unquoted")]],
     [{ name: "Cross-wd", "working-directory": "${{ runner.temp }}/site", run: "ls" }, [reuseMsg("Cross-wd")]],
     [{ name: "Cross-wd-node", "working-directory": "${{ runner.temp }}/site", run: 'node scripts/release/site-version.mjs "$VERSION"' }, [scriptsMsg("Cross-wd-node"), reuseMsg("Cross-wd-node")]],
     [{ name: "Cross-env", env: { SITE_DIR: "${{ runner.temp }}/site" }, run: 'cd "$SITE_DIR" && ls' }, [reuseMsg("Cross-env")]],
@@ -744,6 +816,71 @@ test("the release commit check catches later publish steps reusing an earlier ma
     }),
     [reuseMsg("From-env")],
   );
+  assert.deepEqual(
+    broken((files) => {
+      replaceNix("gh workflow run", '{ echo "SITE=$site"; } >> "$GITHUB_ENV"\ngh workflow run')(files);
+      after({ name: "From-grouped-env", run: 'cd "$SITE" && ls' })(files);
+    }),
+    [reuseMsg("From-grouped-env")],
+  );
+  assert.deepEqual(
+    broken((files) => {
+      replaceNix("gh workflow run", 'printf \'SITE=%s\\n\' "$site" >> "$GITHUB_ENV"\ngh workflow run')(files);
+      after({ name: "From-printf-env", run: 'cd "$SITE" && ls' })(files);
+    }),
+    [reuseMsg("From-printf-env")],
+  );
+  assert.deepEqual(
+    broken((files) => {
+      replaceNix("gh workflow run", 'echo -e \'A=1\\nSITE=\'"$site" >> "$GITHUB_ENV"\ngh workflow run')(files);
+      after({ name: "From-echo-e-env", run: 'cd "$SITE" && ls' })(files);
+    }),
+    [reuseMsg("From-echo-e-env")],
+  );
+  assert.deepEqual(
+    broken((files) => {
+      replaceNix("gh workflow run", 'echo "SITE_ROOT=$RUNNER_TEMP" >> "$GITHUB_ENV"\ngh workflow run')(files);
+      after({ name: "From-root-env", run: 'cd "$SITE_ROOT/site" && ls' })(files);
+    }),
+    [reuseMsg("From-root-env")],
+  );
+  assert.deepEqual(
+    broken((files) => {
+      replaceNix("gh workflow run", 'echo "SITE=$site" >> "$GITHUB_ENV"\ngh workflow run')(files);
+      after(
+        { name: "Overwrite-env", run: 'echo "SITE=$RUNNER_TEMP/other" >> "$GITHUB_ENV"' },
+        { name: "Use-overwritten", run: 'cd "$SITE" && ls' },
+      )(files);
+    }),
+    [],
+  );
+  assert.deepEqual(
+    broken((files) => {
+      replaceNix("git worktree add", '(site="$RUNNER_TEMP/scratch"; mkdir -p "$site")\ngit worktree add')(files);
+      after({ name: "After-subshell-shadow", run: 'cd "$RUNNER_TEMP/site" && ls' })(files);
+    }),
+    [reuseMsg("After-subshell-shadow")],
+  );
+  assert.deepEqual(
+    broken((files) => {
+      replaceNix("gh workflow run", 'echo "SITE=$site" >> "$GITHUB_ENV"\ngh workflow run')(files);
+      after({ name: "After-subshell-env", run: '(SITE="$RUNNER_TEMP/other"; cd "$SITE") && cd "$SITE" && ls' })(files);
+    }),
+    [reuseMsg("After-subshell-env")],
+  );
+  for (const [wd, expected] of [
+    [".", []],
+    ["./", []],
+    ["${{ github.workspace }}", []],
+    ["site", [scriptsMsg(nix)]],
+  ])
+    assert.deepEqual(
+      broken(({ release }) => {
+        release.jobs.publish.defaults = { run: { "working-directory": wd } };
+      }),
+      expected,
+      wd,
+    );
   assert.deepEqual(
     broken((files) => {
       replaceNix('site="$RUNNER_TEMP/site"', 'site=$(mktemp -d)')(files);

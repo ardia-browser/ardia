@@ -7693,7 +7693,9 @@ test("a Wayland drag stays with its window until the button is released (#17098)
   const leave = block(client, /wl_pointer::Event::Leave \{ \.\. \} => \{([\s\S]*?)\n            \}/, "the pointer's Leave");
   assert.match(leave, /this\.pointer_left_surface\(\);/, "GNOME 49 and newer send Leave in the middle of a drag, so it can't end the drag by itself");
   assert.doesNotMatch(leave, /pointer_left\(\)/);
-  assert.match(client, /state\.button_pressed = Some\(button\);\s*if let Some\(window\) = &state\.mouse_focused_window \{\s*window\.keep_pointer\(true\);/, "a press takes the pointer over the window's pages");
+  const press = block(client, /this\.settle_before_press\(&window\);([\s\S]*?)window\.handle_input\(input\);/, "the press after settling IME input");
+  assert.match(press, /if !state\s*\.mouse_focused_window\s*\.as_ref\(\)\s*\.is_some_and\(\|focused\| focused\.ptr_eq\(&window\)\)\s*\{\s*return;/, "only the window still under the pointer takes the press");
+  assert.match(press, /state\.button_pressed = Some\(button\);\s*window\.keep_pointer\(true\);/, "a press takes the pointer over the window's pages");
   assert.equal([...client.matchAll(/\.keep_pointer\(false\)/g)].length, 3, "a release, an exit and a fresh Enter each give the pages their input back");
   assert.match(window, /let taken = page_input\.keeps_pointer \|\| native_views\.is_pointer_locked\(\);[\s\S]{0,400}?apply_input_region\([^;]*\.filter\(\|_\| !taken\),?\s*\);/, "a frame drawn during a drag leaves the pages out of the pointer's way");
   assert.match(client, /if state\.held_pointer\.ignores_button\(\s*button_state == wl_pointer::ButtonState::Released\s*&& linux_button_to_gpui\(button\) == state\.button_pressed,\s*\) => \{\}/, "over a page, only the release of the button that drags ends the drag");

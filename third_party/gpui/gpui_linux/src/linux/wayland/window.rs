@@ -1710,8 +1710,14 @@ impl WaylandWindowStatePtr {
 
     pub(crate) fn begin_window_move(&self, press: Option<u32>) {
         let state = self.state.borrow();
-        let serial =
-            press.unwrap_or_else(|| state.client.get_serial(SerialKind::MousePress).as_raw());
+        let Some(serial) = press.or_else(|| {
+            state
+                .client
+                .get_serial(SerialKind::MousePress)
+                .map(|s| s.as_raw())
+        }) else {
+            return;
+        };
         if let (Some(toplevel), Some(seat)) =
             (state.surface_state.toplevel(), state.globals.seat.get())
         {
@@ -3467,7 +3473,9 @@ impl PlatformWindow for WaylandWindow {
 
     fn show_window_menu(&self, position: Point<Pixels>) {
         let state = self.borrow();
-        let serial = state.client.get_serial(SerialKind::MousePress);
+        let Some(serial) = state.client.get_serial(SerialKind::MousePress) else {
+            return;
+        };
         if let (Some(toplevel), Some(seat)) =
             (state.surface_state.toplevel(), state.globals.seat.get())
         {
@@ -3513,12 +3521,9 @@ impl PlatformWindow for WaylandWindow {
         }
         if let (Some(toplevel), Some(seat)) =
             (state.surface_state.toplevel(), state.globals.seat.get())
+            && let Some(serial) = state.client.get_serial(SerialKind::MousePress)
         {
-            toplevel.resize(
-                &seat,
-                state.client.get_serial(SerialKind::MousePress).as_raw(),
-                edge.to_xdg(),
-            )
+            toplevel.resize(&seat, serial.as_raw(), edge.to_xdg());
         }
     }
 
@@ -4445,14 +4450,10 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
 const MAX_WAYLAND_WIRE_STRING_BYTES: usize = 2048;
 
 fn truncate_wayland_wire_string(value: &str) -> String {
-    if value.len() <= MAX_WAYLAND_WIRE_STRING_BYTES {
-        return value.to_owned();
-    }
-    let mut end = MAX_WAYLAND_WIRE_STRING_BYTES;
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value[..end].to_owned()
+    let prefix = &value[..value.floor_char_boundary(MAX_WAYLAND_WIRE_STRING_BYTES)];
+    let mut encoded = prefix.replace('\0', "\u{fffd}");
+    encoded.truncate(encoded.floor_char_boundary(MAX_WAYLAND_WIRE_STRING_BYTES));
+    encoded
 }
 
 #[cfg(test)]
@@ -4465,6 +4466,30 @@ mod wayland_wire_string_tests {
         let payload_with_nul = value.len() + 1;
         let padded_payload = (payload_with_nul + 3) & !3;
         8 + 4 + padded_payload
+    }
+
+    #[test]
+    fn xdg_can_encode_titles_with_embedded_nuls() {
+        use super::xdg_toplevel::{Request, XdgToplevel};
+        use wayland_client::{Connection, Proxy};
+
+        let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let window = XdgToplevel::inert(connection.backend().downgrade());
+        for input in ["a\0🦀", "\0", "x\0".repeat(2048).as_str()] {
+            let title = truncate_wayland_wire_string(input);
+            window
+                .write_request(
+                    &connection,
+                    Request::SetTitle {
+                        title: title.clone(),
+                    },
+                )
+                .unwrap();
+            assert!(title.len() <= MAX_WAYLAND_WIRE_STRING_BYTES);
+            assert!(input.replace('\0', "\u{fffd}").starts_with(&title));
+        }
+        assert_eq!(truncate_wayland_wire_string("a\0🦀"), "a\u{fffd}🦀");
     }
 
     #[test]

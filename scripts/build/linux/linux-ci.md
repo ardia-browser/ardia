@@ -124,6 +124,9 @@ Linux CI follows the Mac's prebuilt-engine model. Chromium is compiled only on a
   an offset; [`scripts/build/linux/symbolize.py`](symbolize.py) names them:
   `scripts/build/linux/symbolize.py --symbols ArdiaCore-<key12>-linux-x64-symbols.tar.xz --build-id <id> <offset>...`
   (crashing frame first; the others are return addresses). The fetcher never downloads the symbols.
+  Reverse the frames in telemetry's `$exception_list` before passing offsets to the script. The last frame is the
+  crash site. Grouping by the first can combine unrelated crashes under `_start` or `ChromeMain`. Use the engine
+  archive for `ardia` and the app release's symbols for `libardia_app.so`, matching each build ID separately.
 - **Source commit.** The publisher doesn't trust `repo.commit` alone. It computes the engine key of the source copy the
   with `engine/engine-key.sh --platform linux` over a scratch tree of it and records `source_commit` only when that
   commit's key matches.

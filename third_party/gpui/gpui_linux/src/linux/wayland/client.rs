@@ -1258,7 +1258,11 @@ pub(super) fn activate_surface(
     token: String,
     surface: &wl_surface::WlSurface,
 ) {
-    if let Some(activation) = activation {
+    const MAX_TOKEN_BYTES: usize = 4096 - 8 - 4 - 4 - 1;
+    if let Some(activation) = activation
+        && token.len() <= MAX_TOKEN_BYTES
+        && !token.contains('\0')
+    {
         activation.activate(token, surface);
     }
 }
@@ -1374,8 +1378,8 @@ impl WaylandClientStatePtr {
         }
     }
 
-    pub fn get_serial(&self, kind: SerialKind) -> Serial {
-        self.0.upgrade().unwrap().borrow().serial_tracker.get(kind)
+    pub fn get_serial(&self, kind: SerialKind) -> Option<Serial> {
+        Some(self.0.upgrade()?.borrow().serial_tracker.get(kind))
     }
 
     pub(crate) fn held_window_move_press(&self) -> Option<u32> {
@@ -2088,9 +2092,13 @@ impl WaylandClientStatePtr {
     }
 
     pub fn drop_window(&self, surface_id: &ObjectId) {
-        let client = self.get_client();
+        let Some(client) = self.0.upgrade() else {
+            return;
+        };
         let mut state = client.borrow_mut();
-        let closed_window = state.windows.remove(surface_id).unwrap();
+        let Some(closed_window) = state.windows.remove(surface_id) else {
+            return;
+        };
         crate::fast::composition::wayland::forget_input_surfaces(&mut state, &closed_window);
         state
             .touches
@@ -3569,10 +3577,8 @@ impl Dispatch<xdg_activation_token_v1::XdgActivationTokenV1, PendingActivation>
                 }
                 PendingActivation::Window(window) => {
                     let activation = state.globals.activation.clone();
-                    if let (Some(window), Some(activation)) =
-                        (get_window(&mut state, window), activation)
-                    {
-                        activation.activate(token, &window.surface());
+                    if let Some(window) = get_window(&mut state, window) {
+                        activate_surface(activation.as_ref(), token, &window.surface());
                     }
                 }
             }
@@ -4151,11 +4157,12 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     }
                     return;
                 }
-                state.mouse_location = Some(crate::fast::composition::wayland::pointer_position(
+                let position = crate::fast::composition::wayland::pointer_position(
                     &mut state,
                     None,
                     point(px(surface_x as f32), px(surface_y as f32)),
-                ));
+                );
+                state.mouse_location = Some(position);
                 state.restore_cursor_after_hide();
 
                 if let Some(window) = state.mouse_focused_window.clone() {
@@ -4191,7 +4198,6 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     {
                         state.enter_token = None;
                     }
-                    let position = state.mouse_location.unwrap();
                     let left_held = state.fast_move_press.is_some();
                     let start_move = state
                         .fast_move_gate
@@ -4275,18 +4281,26 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                 }
                 match button_state {
                     wl_pointer::ButtonState::Pressed => {
-                        if let Some(window) = state.mouse_focused_window.clone() {
-                            drop(state);
-                            this.settle_before_press(&window);
-                            state = client.borrow_mut();
+                        let Some(window) = state.mouse_focused_window.clone() else {
+                            return;
+                        };
+                        drop(state);
+                        this.settle_before_press(&window);
+                        state = client.borrow_mut();
+                        if !state
+                            .mouse_focused_window
+                            .as_ref()
+                            .is_some_and(|focused| focused.ptr_eq(&window))
+                        {
+                            return;
                         }
-                        let location = state.mouse_location.unwrap();
+                        let Some(location) = state.mouse_location else {
+                            return;
+                        };
                         state.click.press(button, location, Instant::now());
 
                         state.button_pressed = Some(button);
-                        if let Some(window) = &state.mouse_focused_window {
-                            window.keep_pointer(true);
-                        }
+                        window.keep_pointer(true);
                         if button == MouseButton::Left {
                             state.fast_move_gate.pressed(
                                 (f32::from(location.x), f32::from(location.y)),
@@ -4295,17 +4309,15 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                             state.fast_move_press = Some(serial);
                         }
 
-                        if let Some(window) = state.mouse_focused_window.clone() {
-                            let input = PlatformInput::MouseDown(MouseDownEvent {
-                                button,
-                                position: state.mouse_location.unwrap(),
-                                modifiers: state.modifiers,
-                                click_count: state.click.current(),
-                                first_mouse: state.enter_token.take().is_some(),
-                            });
-                            drop(state);
-                            window.handle_input(input);
-                        }
+                        let input = PlatformInput::MouseDown(MouseDownEvent {
+                            button,
+                            position: location,
+                            modifiers: state.modifiers,
+                            click_count: state.click.current(),
+                            first_mouse: state.enter_token.take().is_some(),
+                        });
+                        drop(state);
+                        window.handle_input(input);
                     }
                     wl_pointer::ButtonState::Released => {
                         if button == MouseButton::Left
@@ -4318,15 +4330,19 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         let over_page = state.held_pointer.released();
 
                         if let Some(window) = state.mouse_focused_window.clone() {
-                            let input = PlatformInput::MouseUp(MouseUpEvent {
-                                button,
-                                position: state.mouse_location.unwrap(),
-                                modifiers: state.modifiers,
-                                click_count: state.click.current(),
+                            let input = state.mouse_location.map(|position| {
+                                PlatformInput::MouseUp(MouseUpEvent {
+                                    button,
+                                    position,
+                                    modifiers: state.modifiers,
+                                    click_count: state.click.current(),
+                                })
                             });
                             drop(state);
                             window.keep_pointer(false);
-                            window.handle_input(input);
+                            if let Some(input) = input {
+                                window.handle_input(input);
+                            }
                         }
                         if over_page {
                             this.released_over_page();
@@ -4437,10 +4453,13 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                     let continuous = state.continuous_scroll_delta.take();
                     let discrete = state.discrete_scroll_delta.take();
                     let discrete = state.fast_wheel.frame(discrete);
+                    let Some(position) = state.mouse_location else {
+                        return;
+                    };
                     if let Some(continuous) = continuous {
                         if let Some(window) = state.mouse_focused_window.clone() {
                             let input = PlatformInput::Scroll(ScrollEvent {
-                                position: state.mouse_location.unwrap(),
+                                position,
                                 delta: ScrollDelta::Pixels(continuous),
                                 modifiers: state.modifiers,
                                 touch_phase: TouchPhase::Moved,
@@ -4454,7 +4473,7 @@ impl Dispatch<wl_pointer::WlPointer, ()> for WaylandClientStatePtr {
                         && let Some(window) = state.mouse_focused_window.clone()
                     {
                         let input = PlatformInput::Scroll(ScrollEvent {
-                            position: state.mouse_location.unwrap(),
+                            position,
                             delta: ScrollDelta::Lines(discrete),
                             modifiers: state.modifiers,
                             touch_phase: TouchPhase::Moved,
@@ -5090,6 +5109,13 @@ mod tests {
     delegate_noop!(SeatProbe: ignore wp_fractional_scale_v1::WpFractionalScaleV1);
 
     #[test]
+    fn a_window_can_outlive_its_wayland_client() {
+        let client = WaylandClientStatePtr::disconnected();
+        client.drop_window(&ObjectId::null());
+        assert_eq!(client.get_serial(SerialKind::MousePress), None);
+    }
+
+    #[test]
     fn closing_a_window_destroys_its_fractional_scale_before_its_surface() {
         let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
         let connection = Connection::from_socket(client).unwrap();
@@ -5125,6 +5151,8 @@ mod tests {
         connection.flush().unwrap();
         requests_sent(&mut server);
         activate_surface(None, "ignored".into(), &surface);
+        activate_surface(Some(&activation), "bad\0token".into(), &surface);
+        activate_surface(Some(&activation), "a".repeat(4096), &surface);
         activate_surface(Some(&activation), "outside".into(), &surface);
         connection.flush().unwrap();
         assert_eq!(

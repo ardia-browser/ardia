@@ -61,12 +61,12 @@ function problems({ release, ...platforms }) {
   const defaultWd = jobs.publish.defaults?.run?.["working-directory"] ?? release.defaults?.run?.["working-directory"];
   let worktreeStepName = null;
   jobs.publish.steps.forEach((step, index) => {
-    const name = step.name ?? step.uses ?? `step ${index + 1}`;
+    const name = (typeof step.name === "string" && step.name.trim()) || step.uses || `step ${index + 1}`;
     const text = (step.run ?? "").replaceAll("\\\n", " ");
     check(!movesCheckout(text), `publish stays on the picked commit in ${name}`);
     check(runsOnlyReleaseScripts(text, isWorkspaceDir(step["working-directory"] ?? defaultWd)), `publish runs only the picked commit's scripts in ${name}`);
-    if (worktreeStepName) check(false, `publish runs no steps after ${worktreeStepName} creates a main worktree (found ${name})`);
-    if (!worktreeStepName && /\bworktree\b/.test(text)) worktreeStepName = name;
+    if (worktreeStepName !== null) check(false, `publish runs no steps after ${worktreeStepName} creates a main worktree (found ${name})`);
+    if (worktreeStepName === null && /\bworktree\b/.test(text)) worktreeStepName = name;
   });
   for (const [id, job] of Object.entries(jobs)) {
     const refs = job.uses ? [job.with?.ref] : job.steps.filter(isCheckout).map((step) => step.with?.ref);
@@ -188,6 +188,15 @@ test("the release commit check requires the main worktree step to be last in pub
       replaceNix('node "$validated"', "node scripts/release/site-version.mjs")(files);
     }),
     [scriptsMsg(nix)],
+  );
+  assert.deepEqual(
+    broken((files) => {
+      const steps = files.release.jobs.publish.steps;
+      const index = steps.findIndex(({ name }) => name === nix);
+      steps[index].name = "";
+      steps.splice(index + 1, 0, { name: "After-empty-name", run: 'cd "$RUNNER_TEMP/site" && ls' });
+    }),
+    [`publish runs no steps after step ${real().release.jobs.publish.steps.findIndex(({ name }) => name === nix) + 1} creates a main worktree (found After-empty-name)`],
   );
   assert.deepEqual(broken(atNix(0, { name: "Notify", run: 'echo "done"' })), []);
   for (const [wd, expected] of [

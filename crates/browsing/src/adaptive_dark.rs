@@ -23,7 +23,7 @@ pub fn site_of(url: &str) -> Option<String> {
     let rest = lower
         .strip_prefix("https://")
         .or_else(|| lower.strip_prefix("http://"))?;
-    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
     let authority = rest.get(..end)?;
     let host = authority.rsplit('@').next().unwrap_or(authority);
     let host = if host.starts_with('[') {
@@ -274,6 +274,19 @@ mod tests {
             Some("upper.example")
         );
         assert_eq!(normalize_site("bad host/"), None);
+    }
+
+    #[test]
+    fn a_backslash_ends_the_host_like_a_slash() {
+        for (url, site) in [
+            ("https://evil.example\\@good.example/x", "evil.example"),
+            ("https://evil.example\\.good.example", "evil.example"),
+            ("http://user:pw@example.com:8080\\a@b", "example.com"),
+            ("http://[::1]:3000\\a", "[::1]"),
+            ("https://example.com/a\\b", "example.com"),
+        ] {
+            assert_eq!(site_of(url).as_deref(), Some(site), "{url}");
+        }
     }
 
     #[test]

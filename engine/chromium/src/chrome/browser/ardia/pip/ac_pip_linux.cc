@@ -4,6 +4,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
+#include <optional>
 #include <vector>
 
 #include "ardia/core/ac_launch_switches.h"
@@ -28,6 +30,8 @@
 #include "content/public/browser/web_contents.h"
 #include "ui/aura/env.h"
 #include "ui/aura/window.h"
+#include "ui/base/cursor/cursor.h"
+#include "ui/base/hit_test.h"
 #include "ui/compositor/layer.h"
 #include "ui/compositor/layer_animation_element.h"
 #include "ui/compositor/scoped_layer_animation_settings.h"
@@ -44,6 +48,179 @@ namespace {
 
 using ardia::pip_linux::Connection;
 using ardia::pip_linux::Rectangle;
+
+class WaylandPipWindow final : public ArdiaVideoOverlayWindow {
+ public:
+  using ArdiaVideoOverlayWindow::ArdiaVideoOverlayWindow;
+
+  int GetNonClientComponent(const gfx::Point& point) override {
+    if (drag_) {
+      return HTCLIENT;
+    }
+    const int hit = ArdiaVideoOverlayWindow::GetNonClientComponent(point);
+    if (ui::IsResizingComponent(hit) && !GetNaturalSize().IsEmpty()) {
+      return HTCLIENT;
+    }
+    return hit;
+  }
+
+  void OnMouseEvent(ui::MouseEvent* event) override {
+    if (!CanHandleInput()) {
+      ArdiaVideoOverlayWindow::OnMouseEvent(event);
+      return;
+    }
+    const auto type = event->type();
+    if (drag_ && !drag_->touch) {
+      if (type == ui::EventType::kMouseReleased) {
+        event->SetHandled();
+        if (event->changed_button_flags() & ui::EF_LEFT_MOUSE_BUTTON) {
+          drag_.reset();
+          ReleaseCapture();
+        }
+        return;
+      }
+      if (type == ui::EventType::kMouseDragged) {
+        event->SetHandled();
+        Resize(event->location());
+        return;
+      }
+      if (type == ui::EventType::kMousePressed) {
+        event->SetHandled();
+        return;
+      }
+    }
+    if (type == ui::EventType::kMousePressed &&
+        event->IsOnlyLeftMouseButton() &&
+        BeginResize(event->location(), false)) {
+      event->SetHandled();
+      auto alive = GetWeakPtr();
+      SetCapture(nullptr);
+      if (alive && !HasCapture()) {
+        drag_.reset();
+      }
+      return;
+    }
+    if (!drag_ && (type == ui::EventType::kMouseMoved ||
+                   type == ui::EventType::kMouseEntered)) {
+      const int hit =
+          ArdiaVideoOverlayWindow::GetNonClientComponent(event->location());
+      auto alive = GetWeakPtr();
+      ArdiaVideoOverlayWindow::OnMouseEvent(event);
+      if (alive && ui::IsResizingComponent(hit)) {
+        SetCursor(CursorForEdge(hit));
+      }
+      return;
+    }
+    ArdiaVideoOverlayWindow::OnMouseEvent(event);
+  }
+
+  void OnMouseCaptureLost() override {
+    drag_.reset();
+    ArdiaVideoOverlayWindow::OnMouseCaptureLost();
+  }
+
+  void OnGestureEvent(ui::GestureEvent* event) override {
+    const auto type = event->type();
+    if (type == ui::EventType::kGestureScrollBegin && CanHandleInput() &&
+        BeginResize(event->location(), true)) {
+      event->SetHandled();
+      return;
+    }
+    if (drag_ && drag_->touch) {
+      event->SetHandled();
+      if (!CanHandleInput() || type == ui::EventType::kGestureScrollEnd ||
+          type == ui::EventType::kGestureEnd) {
+        drag_.reset();
+      } else if (type == ui::EventType::kGestureScrollUpdate) {
+        Resize(event->location());
+      }
+      return;
+    }
+    ArdiaVideoOverlayWindow::OnGestureEvent(event);
+  }
+
+ private:
+  struct Drag {
+    int edge;
+    gfx::Point origin;
+    gfx::Size size;
+    bool touch;
+  };
+
+  static ui::mojom::CursorType CursorForEdge(int edge) {
+    using Cursor = ui::mojom::CursorType;
+    switch (edge) {
+      case HTLEFT:
+      case HTRIGHT:
+        return Cursor::kEastWestResize;
+      case HTTOP:
+      case HTBOTTOM:
+        return Cursor::kNorthSouthResize;
+      case HTTOPLEFT:
+      case HTBOTTOMRIGHT:
+        return Cursor::kNorthWestSouthEastResize;
+      default:
+        return Cursor::kNorthEastSouthWestResize;
+    }
+  }
+
+  bool BeginResize(const gfx::Point& point, bool touch) {
+    if (drag_ || GetNaturalSize().IsEmpty()) {
+      return false;
+    }
+    const int hit = ArdiaVideoOverlayWindow::GetNonClientComponent(point);
+    if (!ui::IsResizingComponent(hit)) {
+      return false;
+    }
+    drag_ = Drag{hit, point, GetWindowBoundsInScreen().size(), touch};
+    return true;
+  }
+
+  void Resize(const gfx::Point& point) {
+    const gfx::Size video = GetNaturalSize();
+    const gfx::Size minimum = GetMinimumSize();
+    const gfx::Size maximum = GetMaximumSize();
+    if (video.IsEmpty() || maximum.IsEmpty()) {
+      return;
+    }
+    const int edge = drag_->edge;
+    const bool left =
+        edge == HTLEFT || edge == HTTOPLEFT || edge == HTBOTTOMLEFT;
+    const bool top = edge == HTTOP || edge == HTTOPLEFT || edge == HTTOPRIGHT;
+    const double dx = static_cast<double>(point.x()) - drag_->origin.x();
+    const double dy = static_cast<double>(point.y()) - drag_->origin.y();
+    const double target_width = drag_->size.width() + (left ? -dx : dx);
+    const double target_height = drag_->size.height() + (top ? -dy : dy);
+    const double width = video.width();
+    const double height = video.height();
+    double scale;
+    if (edge == HTLEFT || edge == HTRIGHT) {
+      scale = target_width / width;
+    } else if (edge == HTTOP || edge == HTBOTTOM) {
+      scale = target_height / height;
+    } else {
+      scale = (target_width * width + target_height * height) /
+              (width * width + height * height);
+    }
+    const double lower =
+        std::max(minimum.width() / width, minimum.height() / height);
+    const double upper =
+        std::min(maximum.width() / width, maximum.height() / height);
+    if (lower > upper) {
+      return;
+    }
+    const double longest = std::max(width, height);
+    const double fitted =
+        std::round(std::clamp(scale, lower, upper) * longest) / longest;
+    const gfx::Size size(static_cast<int>(std::round(width * fitted)),
+                         static_cast<int>(std::round(height * fitted)));
+    if (size != GetWindowBoundsInScreen().size()) {
+      SetSize(size);
+    }
+  }
+
+  std::optional<Drag> drag_;
+};
 
 struct HyprlandWindow {
   std::string address;
@@ -300,6 +477,16 @@ PrefService* WindowPrefs() {
                                                              : nullptr;
 }
 
+}
+
+std::unique_ptr<VideoOverlayWindowViews> NewArdiaVideoOverlayWindow(
+    content::VideoPictureInPictureWindowController* controller) {
+  if (ui::OzonePlatform::GetInstance()
+          ->GetPlatformProperties()
+          .supports_global_screen_coordinates) {
+    return std::make_unique<ArdiaVideoOverlayWindow>(controller);
+  }
+  return std::make_unique<WaylandPipWindow>(controller);
 }
 
 std::optional<gfx::Rect> LoadArdiaPictureInPictureBounds() {

@@ -12,7 +12,7 @@ import Testing
     var navigator = {};
     var elements = [];
     var scans = 0;
-    var document = { title: 'Page', pictureInPictureElement: null, addEventListener: function (type, handler) { listeners[type] = handler; }, querySelectorAll: function () { scans++; return elements; },
+    var document = { title: 'Page', pictureInPictureElement: null, addEventListener: function (type, handler) { var earlier = listeners[type]; listeners[type] = earlier ? function (event) { earlier(event); handler(event); } : handler; }, querySelectorAll: function () { scans++; return elements; },
       getElementsByTagName: function () { scans++; return elements; } };
     function HTMLMediaElement() { this.muted = false; this.volume = 1; this.paused = false; this.duration = 10; this.currentTime = 0; this.playbackRate = 1; }
     function HTMLVideoElement() { HTMLMediaElement.call(this); }
@@ -131,6 +131,42 @@ import Testing
     #expect(context.exception == nil)
     #expect(context.evaluateScript("bodies.length").toInt32() == 1)
     #expect(context.evaluateScript("bodies[0]").toString() == "videoFullscreenEnded")
+  }
+
+  @Test func `only a trusted event with a video in full screen starts the swipes, muted or not`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var video = new HTMLVideoElement();
+      video.muted = true;
+      elements = [video];
+      listeners.fullscreenchange({target: document, isTrusted: true});
+      document.fullscreenElement = { contains: (one) => one === video };
+      listeners.fullscreenchange({target: document, isTrusted: false});
+      listeners.fullscreenchange({target: document, isTrusted: true});
+      document.fullscreenElement = null;
+      video.webkitDisplayingFullscreen = true;
+      listeners.webkitbeginfullscreen({target: video, isTrusted: true});
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("bodies.join(',')").toString() == "videoFullscreenBegan,videoFullscreenBegan")
+  }
+
+  @Test func `a swipe reads and moves only the video in full screen`() throws {
+    let context = try context()
+    context.evaluateScript("""
+      var other = new HTMLVideoElement(), video = new HTMLVideoElement();
+      other.currentTime = video.currentTime = 4;
+      elements = [other, video];
+      var clock = () => { \(PageScripts.fullScreenClock) };
+      var seek = (target) => { \(PageScripts.fullScreenSeek) };
+      var before = clock();
+      seek(9);
+      video.webkitDisplayingFullscreen = true;
+      seek(99);
+      """)
+    #expect(context.exception == nil)
+    #expect(context.evaluateScript("[before === null, clock(), other.currentTime].join()").toString() == "true,10,10,4")
+    #expect(context.evaluateScript("video.duration = Infinity; clock() === null").toBool())
   }
 
   func run(_ command: MediaCommand, on setup: String) throws -> JSContext {

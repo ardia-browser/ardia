@@ -1040,6 +1040,10 @@ public final class WebTab: NSObject {
       returnFromFullscreen(webView)
       return
     }
+    if message.body as? String == "videoFullscreenBegan" {
+      VideoGestures.follow(webView, in: message.frameInfo)
+      return
+    }
     guard let report = MediaReport.parse(message.body) else { return }
     let next = MediaReport.shown(report, replacing: reportedMedia)
     if next != nil { mediaFrame = message.frameInfo }

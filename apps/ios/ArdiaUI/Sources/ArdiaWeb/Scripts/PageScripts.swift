@@ -86,6 +86,12 @@ nonisolated public enum PageScripts {
     document.addEventListener('webkitendfullscreen', (event) => {
       if (event.isTrusted && event.target instanceof HTMLVideoElement) post('videoFullscreenEnded');
     }, true);
+    const fullScreen = \#(isFullScreen);
+    for (const type of ['webkitbeginfullscreen', 'webkitpresentationmodechanged', 'fullscreenchange']) {
+      document.addEventListener(type, (event) => {
+        if (event.isTrusted && Array.prototype.some.call(document.getElementsByTagName('video'), fullScreen)) post('videoFullscreenBegan');
+      }, true);
+    }
   })();
   """#
 
@@ -173,6 +179,19 @@ nonisolated public enum PageScripts {
   return [x - viewport.offsetLeft, y - viewport.offsetTop, rect.width, rect.height, viewport.width];
   """#
 
+  static let isFullScreen = """
+  (one) => one instanceof HTMLVideoElement && (one.webkitDisplayingFullscreen === true || one.webkitPresentationMode === 'fullscreen' || [document.fullscreenElement, document.webkitFullscreenElement].some((shown) => !!shown && typeof shown.contains === 'function' && shown.contains(one)))
+  """
+
+  private static let fullScreenVideo = """
+  const fullScreen = \(isFullScreen);
+  const video = Array.from(document.querySelectorAll('video')).find(fullScreen);
+  if (!video || !Number.isFinite(video.duration)) { return null; }
+  """
+
+  static let fullScreenClock = fullScreenVideo + "\nreturn [video.currentTime, video.duration];"
+  static let fullScreenSeek = fullScreenVideo + "\nvideo.currentTime = Math.min(Math.max(0, target), video.duration);"
+
   public static func mediaCommand(_ command: MediaCommand, skipSeconds: Double) -> String {
     let skip = skipSeconds.isFinite ? min(max(skipSeconds, 1), 120) : 15
     let action = switch command {
@@ -192,7 +211,7 @@ nonisolated public enum PageScripts {
     }
     return """
     const floating = (one) => one.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === one;
-    const fullScreen = (one) => one instanceof HTMLVideoElement && (one.webkitDisplayingFullscreen === true || one.webkitPresentationMode === 'fullscreen' || [document.fullscreenElement, document.webkitFullscreenElement].some((shown) => !!shown && typeof shown.contains === 'function' && shown.contains(one)));
+    const fullScreen = \(isFullScreen);
     const elements = Array.from(document.querySelectorAll('video, audio'));
     const pool = \(command.needsVideo) ? elements.filter((one) => one instanceof HTMLVideoElement) : elements;
     const reported = window.__ardiaMediaReporter?.();

@@ -107,6 +107,7 @@ export function checkExistingTheme(source) {
       for (const s of n.statements) {
         if (ts.isVariableStatement(s)) {
           for (const d of s.declarationList.declarations) {
+            if (!ts.isIdentifier(d.name)) scanOutside(d.name, inList, lcs);
             drop(d.name, lcs);
             if (d.initializer) scanOutside(d.initializer, inList, lcs);
             if ((s.declarationList.flags & ts.NodeFlags.Const) !== 0 && ts.isIdentifier(d.name) && d.initializer) { const t = flat(d.initializer, lcs, false); if (!t.includes("\0")) lcs.set(d.name.text, t); }
@@ -119,7 +120,11 @@ export function checkExistingTheme(source) {
     }
     if (ts.isFunctionLike(n) && n.body) {
       const fcs = new Map(cs);
-      for (const p of n.parameters) { drop(p.name, fcs); if (p.initializer) scanOutside(p.initializer, inList, fcs); }
+      for (const p of n.parameters) {
+        if (!ts.isIdentifier(p.name)) scanOutside(p.name, inList, fcs);
+        if (p.initializer) scanOutside(p.initializer, inList, fcs);
+        drop(p.name, fcs);
+      }
       return scanOutside(n.body, inList, fcs);
     }
     if (ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral(n) || ts.isTemplateExpression(n) || (ts.isBinaryExpression(n) && n.operatorToken.kind === ts.SyntaxKind.PlusToken)) {
@@ -148,7 +153,9 @@ export function checkExistingTheme(source) {
     for (const s of stmts) {
       if (ts.isVariableStatement(s)) {
         for (const d of s.declarationList.declarations) {
-          if (ts.isIdentifier(d.name)) { lh.delete(d.name.text); lc.delete(d.name.text); }
+          if (!ts.isIdentifier(d.name) && exprHint(d.name, lh, lc)) problems.push("existingTheme emits 'ardia theme new' when name === 'none'");
+          drop(d.name, lh);
+          drop(d.name, lc);
           if ((s.declarationList.flags & ts.NodeFlags.Const) !== 0 && ts.isIdentifier(d.name) && d.initializer && !hasCall(d.initializer)) { if (exprHint(d.initializer, lh, lc)) lh.add(d.name.text); else { const t = flat(d.initializer, lc); if (!t.includes("\0")) lc.set(d.name.text, t); } }
           else if (d.initializer && exprHint(d.initializer, lh, lc)) problems.push("existingTheme emits 'ardia theme new' when name === 'none'");
         }
@@ -198,6 +205,8 @@ test("the theme-named-none invariant catches all reviewed bypasses and accepts v
     ["arrow helper with hint", wrapOld('if (!where.found) throw Error(missingMessage(name));', 'const missingMessage = (name: string) => "ardia theme new " + name;')],
     ["module split const hint", wrapOld('if (!where.found) throw Error(missingMessage(name));', 'const A = "ardia theme "; const B = "new "; const missingMessage = (n: string) => A + B + n;')],
     ["helper local split const hint", wrapOld('throw Error(missingMessage(name));', 'function missingMessage(n: string) { const a = "ardia theme "; const b = "new "; return a + b + n; }')],
+    ["helper destructured default hint", wrapOld('throw Error(missingMessage(name));', 'function missingMessage(n: string) { const { hint = "ardia theme new " + n } = {}; return hint; }')],
+    ["helper destructured param default hint", wrapOld('throw Error(missingMessage());', 'function missingMessage({ hint = "ardia theme new " + n } = {}) { return hint; }')],
     ["shadowed name const", wrapOld('{ const name = "other"; if (name !== "none") throw Error("ardia theme new other"); }')],
     ["reassigned name", wrapOld('name = "other"; if (!where.found) throw Error("missing");')],
     ["unguarded const hint", wrapOld('const hint = " (ardia theme new " + name + " makes one)"; if (!where.found) throw Error("missing " + name + hint);')],

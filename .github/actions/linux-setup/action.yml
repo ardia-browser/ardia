@@ -29,7 +29,7 @@ runs:
         . /etc/os-release
         packages="clang pkg-config patch fakeroot xz-utils unzip curl util-linux openssl dbus dbus-x11 libnss3-tools gnome-keyring python3-gi gir1.2-glib-2.0 libglib2.0-dev"
         list=$(tr ' ' '\n' <<<"$packages" | sed '/^$/d' | sort -u | sha256sum | cut -c1-16)
-        { echo "prefix=apt-v1-$ID-$VERSION_ID-$(uname -m)-$GITHUB_JOB${CACHE_KEY:+-$CACHE_KEY}-$list-"; echo "week=$(date -u +%G-%V)"; echo "packages=$packages"; } >> "$GITHUB_OUTPUT"
+        { echo "prefix=apt-v1-$ID-$VERSION_ID-$(uname -m)${CACHE_KEY:+-$GITHUB_JOB-$CACHE_KEY}-$list-"; echo "week=$(date -u +%G-%V)"; echo "packages=$packages"; } >> "$GITHUB_OUTPUT"
         echo "ARDIA_APT_CACHE=$HOME/.cache/ardia-apt" >> "$GITHUB_ENV"
     - id: apt-cache
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
@@ -44,7 +44,7 @@ runs:
         PACKAGES: ${{ steps.apt.outputs.packages }}
         INSTALL_NODE: ${{ inputs.install_node }}
         ARDIA_APT_EATMYDATA: "1"
-        ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' }}
+        ARDIA_APT_CACHE_READ_ONLY: ${{ steps.apt-cache.outputs.cache-hit == 'true' || github.event_name == 'pull_request' || github.ref != 'refs/heads/main' }}
       run: |
         set -euo pipefail
         read -ra packages <<<"$PACKAGES"
@@ -91,3 +91,9 @@ runs:
       if: inputs.install_node == 'true'
       shell: bash
       run: pnpm install --frozen-lockfile
+    - name: Save Ubuntu package cache
+      if: inputs.cache-key == '' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.apt-cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/ardia-apt
+        key: ${{ steps.apt.outputs.prefix }}${{ steps.apt.outputs.week }}

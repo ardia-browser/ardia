@@ -1,3 +1,4 @@
+import concurrent.futures
 import os
 import pathlib
 import secrets
@@ -14,20 +15,52 @@ HELPERS = ['ac_linux_sync.cc', 'ac_linux_sync_keys.cc', 'ac_linux_sync_json.cc',
            'ac_linux_sync_keystore.cc', 'ac_linux_credentials.cc']
 
 
-def build(test, directory, name, fixture):
+def compile_object(test, compiler, source, obj, includes):
+    compiled = subprocess.run([
+        compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined',
+        '-fno-omit-frame-pointer', '-I', str(ROOT / 'src'), '-I', str(ROOT.parent / 'desktop' / 'src'),
+        *includes, '-c', str(source), '-o', str(obj),
+    ], capture_output=True, text=True, timeout=300)
+    test.assertEqual(compiled.returncode, 0, compiled.stderr)
+    return obj
+
+
+def link_executable(test, compiler, executable, objects, core, extra_flags):
+    linked = subprocess.run([
+        compiler, '-fsanitize=address,undefined', *map(str, objects),
+        '-o', str(executable), *core, '-ldl', *extra_flags,
+    ], capture_output=True, text=True, timeout=300)
+    test.assertEqual(linked.returncode, 0, linked.stderr)
+    return executable
+
+
+def build_pair(test, directory, fixtures):
     compiler = shutil.which('clang++') or shutil.which('c++')
     if compiler is None:
         test.skipTest('C++ compiler is unavailable')
-    executable = pathlib.Path(directory) / name
     includes, core = core_rs_flags(test, directory)
-    flags = ['-Wl,--wrap=readdir'] if fixture == 'sync_scenarios.cc' else []
-    compiled = subprocess.run([
-        compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-g', '-fsanitize=address,undefined',
-        '-fno-omit-frame-pointer', '-I', str(ROOT / 'src'), '-I', str(ROOT.parent / 'desktop' / 'src'), *includes, *[str(LINUX / source) for source in HELPERS],
-        str(ROOT / 'tests/fixtures' / fixture), '-o', str(executable), *core, '-ldl', *flags,
-    ], capture_output=True, text=True, timeout=300)
-    test.assertEqual(compiled.returncode, 0, compiled.stderr)
-    return executable
+    root = pathlib.Path(directory)
+    helper_sources = [LINUX / source for source in HELPERS]
+    fixture_sources = [ROOT / 'tests/fixtures' / fixture for _, fixture in fixtures]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, os.cpu_count() or 1)) as pool:
+        helper_futures = [pool.submit(compile_object, test, compiler, src, root / f'{src.stem}.o', includes) for src in helper_sources]
+        fixture_futures = [pool.submit(compile_object, test, compiler, src, root / f'{src.stem}.o', includes) for src in fixture_sources]
+        helper_objs = [future.result() for future in helper_futures]
+        fixture_objs = [future.result() for future in fixture_futures]
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        link_futures = [
+            pool.submit(
+                link_executable,
+                test,
+                compiler,
+                root / name,
+                [*helper_objs, obj],
+                core,
+                ['-Wl,--wrap=readdir'] if fixture == 'sync_scenarios.cc' else [],
+            )
+            for (name, fixture), obj in zip(fixtures, fixture_objs)
+        ]
+        return [future.result() for future in link_futures]
 
 
 def run(test, command, env=None, timeout=120):
@@ -46,9 +79,12 @@ class SyncHelperTests(unittest.TestCase):
             for name in ['scratch', 'reference', 'linux']:
                 (root / name).mkdir()
             run(self, ['node', ROOT / 'tests/sync_reference.mjs', 'generate', root / 'reference', WORDLIST])
-            device = build(self, directory, 'sync_device_tool', 'sync_device_tool.cc')
+            device, scenarios = build_pair(
+                self,
+                directory,
+                [('sync_device_tool', 'sync_device_tool.cc'), ('sync_scenarios', 'sync_scenarios.cc')],
+            )
             self.assertEqual(run(self, [device, root / 'scratch', root / 'linux', 'fixture']), '')
-            scenarios = build(self, directory, 'sync_scenarios', 'sync_scenarios.cc')
             fixture_secret = secrets.token_hex(8)
             output = run(self, [scenarios, root / 'scratch', SEALED, root / 'reference', root / 'linux'],
                          env={'ARDIA_FIXTURE_SECRET': fixture_secret})

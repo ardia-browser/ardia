@@ -6,6 +6,43 @@ import { commandHelp } from "../src/browse/help.ts";
 import { FIND_ACTIONS } from "../src/browse/commands/find.ts";
 import { CALL_TIMEOUT } from "../src/control.ts";
 import { SKILL_FILES } from "../src/skill-files.ts";
+import { unitMillis } from "../src/util/duration.ts";
+
+const PLAIN_SECONDS = /^(?:[0-9]+\.?[0-9]*|\.[0-9]+)$/u;
+
+function parseCallTimeoutSeconds(token: string): number {
+  const millis = unitMillis(token);
+  if (millis !== undefined) return millis / 1000;
+  return PLAIN_SECONDS.test(token) ? Number(token) : Number.NaN;
+}
+
+function handoffCallProblems(line: string): string[] {
+  const problems: string[] = [];
+  if (!line.includes("-p tab=<appTabId>")) problems.push("missing -p tab=<appTabId>");
+  const secondsToken = line.match(/(?:^|\s)(?:-p|--param)\s+seconds:=(\S+)/u)?.[1];
+  let seconds = 300;
+  if (secondsToken !== undefined) {
+    if (!/^\d+$/u.test(secondsToken)) {
+      problems.push(`invalid seconds token ${secondsToken}`);
+      seconds = Number.NaN;
+    } else {
+      seconds = Number(secondsToken);
+    }
+  }
+  if (!Number.isInteger(seconds) || seconds < 1 || seconds > 600) {
+    problems.push(`seconds out of range: ${secondsToken ?? "default"}`);
+  }
+  const timeoutToken = line.match(/(?:^|\s)--timeout(?:=|\s+)(\S+)/u)?.[1];
+  if (timeoutToken === undefined) {
+    problems.push("missing --timeout");
+  } else {
+    const timeout = parseCallTimeoutSeconds(timeoutToken);
+    if (!Number.isFinite(timeout) || timeout <= 0) problems.push(`invalid --timeout ${timeoutToken}`);
+    else if (!(timeout > seconds)) problems.push(`--timeout ${timeoutToken} does not outlast ${seconds}s`);
+    else if (timeout > MAX_TIMEOUT) problems.push(`--timeout ${timeoutToken} exceeds ${MAX_TIMEOUT}s`);
+  }
+  return problems;
+}
 
 const SKILL_DIR = path.resolve(import.meta.dir, "..", "assets", "skill");
 const ACTION_WORDS = FIND_ACTIONS.join("|");
@@ -80,15 +117,16 @@ test("the skill sends steps only the user can do to tabs.handoff, with a call ti
   const handoffs = automation.split("\n").filter((line) => line.startsWith("ardia call tabs.handoff"));
   expect(handoffs.length).toBeGreaterThan(0);
   for (const line of handoffs) {
-    const secondsMatch = /-p seconds:=(\d+)/u.exec(line);
-    const timeoutMatch = /--timeout (\d+)/u.exec(line);
-    const seconds = secondsMatch ? Number(secondsMatch[1]) : 300;
-    const timeout = timeoutMatch ? Number(timeoutMatch[1]) : Number.NaN;
-    expect(line).toContain("-p tab=<appTabId>");
-    expect(seconds).toBeGreaterThanOrEqual(1);
-    expect(seconds).toBeLessThanOrEqual(600);
-    expect(Number.isFinite(timeout)).toBe(true);
-    expect(timeout).toBeGreaterThan(seconds);
-    expect(timeout).toBeLessThanOrEqual(MAX_TIMEOUT);
+    expect(handoffCallProblems(line), line).toEqual([]);
   }
+
+  expect(handoffCallProblems('ardia call tabs.handoff -p tab=<appTabId> -p reason="Sign in" -p seconds:=300 --timeout 320 --json')).toEqual([]);
+  expect(handoffCallProblems("ardia call tabs.handoff -p tab=<appTabId> -p seconds:=300 --timeout 320s")).toEqual([]);
+  expect(handoffCallProblems("ardia call tabs.handoff -p tab=<appTabId> -p seconds:=300 --timeout 6m")).toEqual([]);
+  expect(handoffCallProblems("ardia call tabs.handoff -p tab=<appTabId> -p seconds:=300 --timeout 320ms").length).toBeGreaterThan(0);
+  expect(handoffCallProblems("ardia call tabs.handoff -p tab=<appTabId> -p seconds:=300ms --timeout 320").length).toBeGreaterThan(0);
+  expect(handoffCallProblems("ardia call tabs.handoff -p tab=<appTabId> -p seconds:=300 --timeout 300").length).toBeGreaterThan(0);
+  expect(handoffCallProblems("ardia call tabs.handoff -p tab=<appTabId> -p seconds:=600 --timeout 620").length).toBeGreaterThan(0);
+  expect(handoffCallProblems("ardia call tabs.handoff -p tab=<appTabId> -p seconds:=300").length).toBeGreaterThan(0);
+  expect(handoffCallProblems("ardia call tabs.handoff -p tab=t4 -p seconds:=300 --timeout 320").length).toBeGreaterThan(0);
 });

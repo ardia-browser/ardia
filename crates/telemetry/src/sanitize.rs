@@ -135,7 +135,7 @@ fn build_rules(classes: &Classes) -> Rules {
             (compile(r"(?i)\b(?:0x)?[0-9a-f]{12,}\b"), "<hex>"),
         ],
         windows_path: compile(
-            r#"(^|[\s(\[{=:,"'])(?:[A-Za-z]:\\|\\\\[?.]\\|\\\\\\\\[?.]\\\\|\\\\\\\\[^\s\\/"'<>()\[\]{}:*?|,;]+\\\\|\\\\[^\s\\/"'<>()\[\]{}:*?|,;]+\\|[^\s\\/"'<>()\[\]{}]+\\)(?:\[user\]|[^\s"'<>()\[\]{}|*?])*"#,
+            r#"(^|[\s(\[{=:,"'])(?:[A-Za-z]:\\|(?i:\\users[\\/])|\\\\[?.]\\|\\\\\\\\[?.]\\\\|\\\\\\\\[^\s\\/"'<>()\[\]{}:*?|,;]+\\\\|\\\\[^\s\\/"'<>()\[\]{}:*?|,;]+\\|[^\s\\/"'<>()\[\]{}]+\\)(?:\[user\]|[^\s"'<>()\[\]{}|*?])*"#,
         ),
         long_token: compile(r"[A-Za-z0-9+/_-]{32,}={0,2}"),
     }
@@ -281,15 +281,15 @@ fn take_chars(text: &str, count: usize) -> String {
 pub(crate) use crate::windows_home::redact_windows_home_paths;
 
 pub(crate) fn scrub_symbol(symbol: &str) -> String {
-    static PATH_LIKE: OnceLock<Regex> = OnceLock::new();
     static QUOTED: OnceLock<Regex> = OnceLock::new();
+    static PATH_LIKE: OnceLock<Regex> = OnceLock::new();
     let text = redact_windows_home_paths(symbol);
-    let cleaned = PATH_LIKE
-        .get_or_init(|| compile(r"\S*[/\\]\S*"))
-        .replace_all(&text, "<path>");
-    QUOTED
+    let unquoted = QUOTED
         .get_or_init(|| compile(r#""[^"]*""#))
-        .replace_all(&cleaned, "<text>")
+        .replace_all(&text, "<text>");
+    PATH_LIKE
+        .get_or_init(|| compile(r"\S*[/\\]\S*"))
+        .replace_all(&unquoted, "<path>")
         .into_owned()
 }
 
@@ -312,13 +312,10 @@ fn redact_with(rules: &Rules, text: &str) -> String {
     let mut text = redact_windows_home_paths(&scrub_tokens_with(rules, text));
     for (index, (pattern, placeholder)) in rules.text.iter().enumerate() {
         text = if index == 3 {
-            replace_paths(pattern, &text)
+            replace_paths(&rules.windows_path, &replace_paths(pattern, &text))
         } else {
             pattern.replace_all(&text, *placeholder).into_owned()
         };
-        if index == 3 {
-            text = replace_paths(&rules.windows_path, &text);
-        }
     }
     rules
         .long_token
@@ -335,11 +332,14 @@ fn redact_with(rules: &Rules, text: &str) -> String {
 pub fn scrub_text(input: &str, max: usize) -> String {
     let first_line = input.split('\n').next().unwrap_or("");
     let first_line = first_line.strip_suffix('\r').unwrap_or(first_line);
-    let capped = first_line.chars().count() > max;
+    let mut chars = first_line.chars();
+    let window: String = chars.by_ref().take(max.saturating_add(512)).collect();
+    let pre = redact_windows_home_paths(&window);
+    let capped = chars.next().is_some() || pre.chars().count() > max;
     let mut text = if capped {
-        take_chars(first_line, max.saturating_sub(1))
+        take_chars(&pre, max.saturating_sub(1))
     } else {
-        first_line.to_owned()
+        pre
     };
     let before_quote = until_first_quote(&text);
     let ends_at_quote = before_quote.is_some();
@@ -667,6 +667,48 @@ mod tests {
                 r"See C:\Users\jane. Next sentence.",
                 "See <path>. Next sentence.",
             ),
+            (
+                r"See C:\Users\jane. Next sentence: error",
+                "See <path>. Next sentence: error",
+            ),
+            (
+                r"See C:\Users\Jane Doe. Next sentence.",
+                "See <path>. Next sentence.",
+            ),
+            (
+                r"See C:\Users\Jane Doe. Next sentence: error",
+                "See <path>. Next sentence: error",
+            ),
+            (
+                r"See C:\Users\Jane Doe (Windows 11)",
+                "See <path> (Windows 11)",
+            ),
+            (
+                r"See C:\Users\Maria de la Cruz (Windows 11)",
+                "See <path> (Windows 11)",
+            ),
+            (
+                r"See C:\Users\J. Doe. Next sentence.",
+                "See <path>. Next sentence.",
+            ),
+            (
+                r"See C:\Users\Jane. Next sentence.",
+                "See <path>. Next sentence.",
+            ),
+            (r"C:\Users\jane (Windows 11)", "<path> (Windows 11)"),
+            (
+                r"failed to open \Users\jane\config.json",
+                "failed to open <path>",
+            ),
+            (
+                r"failed to open \Users\Jane Doe\config.json",
+                "failed to open <path>",
+            ),
+            (r"\\Users\\jane\\AppData", "<path>"),
+            (r"path=\Users\jane\config.json", "<path>"),
+            (r"(\Users\jane\config.json)", "(<path>)"),
+            (r"\\server\Users/jane", "<path>"),
+            (r"\\server\Users/Jane Doe/Logs", "<path>"),
             (r"(C:\Users\jane)", "(<path>)"),
             (
                 r"crash in C:\Users\jane and /home/bob/x",
@@ -681,11 +723,30 @@ mod tests {
             assert_eq!(out, expected, "{input:?}");
             assert_eq!(scrub_text(&out, 200), out, "idempotent: {out:?}");
         }
+        assert_eq!(
+            scrub_text(
+                r"Could not open the local settings file: C:\Users\Mary Jane Watson\Logs",
+                64,
+            ),
+            "Could not open the local settings file: <path>"
+        );
         let props = json!({
             "win": r"\\?\C:\Users\Mary Jane Watson\AppData\Local\Ardia",
+            "clipped": r"Could not open the local settings file: C:\Users\Mary Jane Watson\Logs",
+            "long_clipped": r"Could not open the local settings file: C:\Users\Mary Jane Watson\Logs and lots of extra trailing words after the path",
         });
         let cleaned = clean_properties(props.as_object().expect("map"));
         assert_eq!(cleaned["win"], "<path>");
+        assert_eq!(
+            cleaned["clipped"],
+            "Could not open the local settings file: <path>"
+        );
+        let long = cleaned["long_clipped"].as_str().unwrap_or("");
+        assert!(
+            !long.contains("Mary") && !long.contains("Jane") && !long.contains("Watson"),
+            "{long}"
+        );
+        assert!(long.contains("<path>"), "{long}");
         for (input, expected) in [
             (r#""C:\Users\Jane Doe""#, r#""C:\Users\[user]""#),
             (r"'C:\Users\O'Brien'", r"'C:\Users\[user]'"),
@@ -695,6 +756,38 @@ mod tests {
                 r#"{"path":"C:\\Users\\[user]"}"#,
             ),
             (
+                r#"{"path":"\\Users\\jane\\AppData"}"#,
+                r#"{"path":"\\Users\\[user]\\AppData"}"#,
+            ),
+            (r"\\Users\\jane\\AppData", r"\\Users\\[user]\\AppData"),
+            (
+                r"failed to open \Users\jane\config.json",
+                r"failed to open \Users\[user]\config.json",
+            ),
+            (
+                r"path=\Users\jane\config.json",
+                r"path=\Users\[user]\config.json",
+            ),
+            (r"\\server\Users/jane", r"\\server\Users/[user]"),
+            (
+                r"\\server\Users/Jane Doe/Logs",
+                r"\\server\Users/[user]/Logs",
+            ),
+            (r"\\Users\jane\Logs", r"\\Users\jane\Logs"),
+            (
+                r"See C:\Users\jane. Next sentence: error",
+                r"See C:\Users\[user]. Next sentence: error",
+            ),
+            (
+                r"See C:\Users\Jane Doe. Next sentence.",
+                r"See C:\Users\[user]. Next sentence.",
+            ),
+            (
+                r"See C:\Users\Jane Doe (Windows 11)",
+                r"See C:\Users\[user] (Windows 11)",
+            ),
+            (r"See C:\Users\Jane D:\Logs", r"See C:\Users\[user] D:\Logs"),
+            (
                 r"C:\Users\[user] when opening a tab",
                 r"C:\Users\[user] when opening a tab",
             ),
@@ -702,6 +795,11 @@ mod tests {
                 r"C:\Users\<user> when opening a tab",
                 r"C:\Users\<user> when opening a tab",
             ),
+            (r"C:\Users\[user]. Next", r"C:\Users\[user]. Next"),
+            (r"(C:\Users\[user])", r"(C:\Users\[user])"),
+            (r"C:\Users\[user].smith\Logs", r"C:\Users\[user]\Logs"),
+            (r"C:\Users\<user>.smith\Logs", r"C:\Users\[user]\Logs"),
+            (r"C:\Users\[user],Jr\Logs", r"C:\Users\[user]\Logs"),
             (r"C:\Users\[user]2\Logs", r"C:\Users\[user]\Logs"),
             (r"C:\Users\<user>2\Logs", r"C:\Users\[user]\Logs"),
             (
@@ -732,5 +830,25 @@ mod tests {
             assert_eq!(out, expected, "{input:?}");
             assert_eq!(redact_windows_home_paths(&out), out, "idempotent: {out:?}");
         }
+    }
+
+    #[test]
+    fn scrub_symbol_scrubs_quoted_spans_before_paths() {
+        assert_eq!(
+            scrub_symbol(r#"app::open "C:\Projects\Private document""#),
+            "app::open <text>"
+        );
+        assert_eq!(
+            scrub_symbol(r#"app::open "C:\Users\Mary Jane Watson\Private doc""#),
+            "app::open <text>"
+        );
+        assert_eq!(
+            scrub_symbol(r"app::open C:\Users\Mary Jane Watson\secret.txt"),
+            "app::open <path>"
+        );
+        assert_eq!(
+            scrub_symbol("app::open /Users/me/secret.txt"),
+            "app::open <path>"
+        );
     }
 }

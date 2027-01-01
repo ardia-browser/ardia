@@ -1638,7 +1638,7 @@ mod tests {
         assert_eq!(props["crashed_version"], "0.3.0");
         let text = serde_json::to_string(&raw).unwrap_or_default();
         assert!(!text.contains("secret"));
-        assert!(text.contains("<path>"));
+        assert!(text.contains("<text>"));
         assert_eq!(raw["crash_images"].as_array().map(Vec::len), Some(1));
     }
 
@@ -1806,5 +1806,13 @@ mod tests {
         assert!(!func.contains("Watson"), "{func}");
         assert!(!func.contains("secret"), "{func}");
         assert!(func.contains("<path>"), "{func}");
+        let quoted = native_frames(&[NativeFrame {
+            image: "Ardia".into(),
+            symbol: Some(r#"app::open "C:\Projects\Private document""#.into()),
+            symbol_offset: Some(8),
+            offset: Some(32),
+            third_party: false,
+        }]);
+        assert_eq!(quoted[0]["function"], "app::open <text>");
     }
 }

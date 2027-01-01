@@ -162,6 +162,21 @@
       "detected": false
     },
     {
+      "id": "native:windows-home-path-redaction",
+      "source": "native",
+      "guard": "Untrusted telemetry text, panic messages, native crash symbols, and CLI feedback pass through Windows home-path redaction before length clipping, quoted-span/path scrubbing, and upload. crates/telemetry/src/windows_home.rs (redact_windows_home_paths) and plugins/cli/ts/src/scrub.ts (redactWindowsHomePaths) redact drive-qualified, drive-less rooted, JSON-escaped, verbatim/device, UNC, verbatim UNC, mixed-separator, and file:// home paths linearly without backtracking regexes, handle bare Title-Case multi-word names, stop unquoted scans at sentence boundaries, skip only complete placeholder components, and preserve trailing prose. In crates/telemetry/src/sanitize.rs, scrub_text redacts Windows home paths on a bounded window before clipping and scrub_symbol replaces quoted spans before path-like tokens.",
+      "checks": [
+        "crates/telemetry/src/windows_home.rs#pub(crate) fn redact_windows_home_paths",
+        "crates/telemetry/src/sanitize.rs#fn windows_home_paths_are_redacted_and_prose_is_kept",
+        "crates/telemetry/src/sanitize.rs#fn scrub_symbol_scrubs_quoted_spans_before_paths",
+        "crates/telemetry/src/crash.rs#fn exception_properties_scrub_windows_home_paths",
+        "crates/telemetry/src/native_crash.rs#fn symbols_scrub_windows_backslash_and_multiword_home_paths",
+        "plugins/cli/ts/src/scrub.ts#export function redactWindowsHomePaths",
+        "tools/checks/invariants/windows-home-scrubbers.mjs#telemetry and CLI scrubbers redact Windows backslash home paths (#20565)"
+      ],
+      "detected": false
+    },
+    {
       "id": "chromium-page-message:appBadge",
       "source": "frame",
       "guard": "Main frame only, browser-verified origin; sets the badge for that origin's installed app. The Mac app's Chromium pages send it too, but the app drops it unread",

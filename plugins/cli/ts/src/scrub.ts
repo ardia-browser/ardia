@@ -50,7 +50,7 @@ const LONG_TOKEN = unicodeRegex(
 );
 const CARD_NUMBER = unicodeRegex(String.raw`(?<![\d-])\d(?:[ -]?\d){12,18}(?![\d-])`, "g");
 const HOME_PATH = unicodeRegex(
-  String.raw`(/Users/|/home/)(?!(?:<user>|\[user\])(?=[/\s'"` + "`" + String.raw`.,;:!?)\]}<>|*?]` + String.raw`|\Z))[^/\s'"` + "`]+",
+  String.raw`(/Users/|/home/)(?!(?:<user>|\[user\])(?=[\\/\s'"` + "`" + String.raw`<>]|\Z|[.,;:!?)\]}]+(?:[\s"'` + "`" + String.raw`<>]|\Z)))[^/\s'"` + "`]+",
   "g",
 );
 const CONTROL = /[\x00-\x08\x0b-\x1f\x7f]/gu;
@@ -98,18 +98,38 @@ export function wholeWords(text: string, limit: number): string {
   return space > 0 ? joinCodePoints(cut.slice(0, space)) : "";
 }
 
-const WIN_BOUNDARY = " \t\r\n\\/\"'`.,;:!?)]}<>|*?";
 const WIN_TAIL = ".,;:!?)]}";
 const WIN_HOME_PREFIX =
-  /(?:(?<![A-Za-z0-9_.:\\])(?:\\\\[?.]\\[A-Za-z]:\\|\\\\\\\\[?.]\\\\[A-Za-z]:\\\\)|(?<![A-Za-z0-9_.+-])(?:file:\/\/(?:[^/\s"'`<>\\]*\/)?[A-Za-z]:\/|[A-Za-z]:(?:\\(?!\\)|\\\\(?!\\)|\/(?!\/)))|(?<![A-Za-z0-9_.:\\])(?:\\\\(?:[?.]\\unc\\)?(?!\.+\\|unc\\)[^\\/:*?"<>|\s'`]+\\(?:(?!\.+\\)[^\\/:*?"<>|\s'`]+\\)?|\\\\\\\\(?:[?.]\\\\unc\\\\)?(?!\.+\\\\|unc\\\\)[^\\/:*?"<>|\s'`]+\\\\(?:(?!\.+\\\\)[^\\/:*?"<>|\s'`]+\\\\)?))users(?:\\\\(?!\\)|\\(?!\\)|\/(?!\/))/gi;
+  /(?:(?<![A-Za-z0-9_.:\\])(?:\\\\[?.]\\[A-Za-z]:\\|\\\\\\\\[?.]\\\\[A-Za-z]:\\\\)|(?<![A-Za-z0-9_.+-])(?:file:\/\/(?:[^/\s"'`<>\\]*\/)?[A-Za-z]:\/|[A-Za-z]:(?:\\(?!\\)|\\\\(?!\\)|\/(?!\/)))|(?<![A-Za-z0-9_.:\\])(?:\\\\(?:[?.]\\unc\\)?(?!\.+\\|unc\\)[^\\/:*?"<>|\s'`]+\\(?:(?!\.+\\)[^\\/:*?"<>|\s'`]+\\)?|\\\\\\\\(?:[?.]\\\\unc\\\\)?(?!\.+\\\\|unc\\\\)[^\\/:*?"<>|\s'`]+\\\\(?:(?!\.+\\\\)[^\\/:*?"<>|\s'`]+\\\\)?)|(?:(?<=^)|(?<=[\s"'`(\[{=]))(?:\\(?!\\)|\\\\(?!\\)))users(?:\\\\(?!\\)|\\(?!\\)|\/(?!\/))/gi;
+const WIN_BARE_TOKEN = /[^\s\x00-\x1f\x7f\\/:*?"<>|"'`]+(?:'[^\s\x00-\x1f\x7f\\/:*?"<>|"'`]+)*/y;
+const WIN_BARE_NEXT = / +(?:(?:de|del|della|da|do|dos|das|la|las|los|le|du|di|van|von|der|den|ten|ter|al|bin|ibn) +){0,3}(\p{Lu}[\p{L}\p{N}._-]*(?:'[\p{L}\p{N}._-]+)*)/yu;
+const WIN_INIT = /^\p{Lu}\.$/u;
+const WIN_SKIP = /^(?:(\[user\]|<user>)(?:[.,;:!?)\]}]+(?:[\s"'`<>]|$)|[\s"'`<>\\/|*?]|$)|(\.+)(?:[\s\\/]|$))/;
 const isCtrl = (c: number) => c <= 0x1f || c === 0x7f;
 const isPh = (s: string) => s === "[user]" || s === "<user>";
-const allDots = (t: string, s: number, e: number) => e > s && !/[^.]/.test(t.slice(s, e));
 const cpAt = (t: string, i: number) => (i >= 0 && i < t.length ? String.fromCodePoint(t.codePointAt(i) as number) : undefined);
-
+const trimTail = (t: string, s: number, e: number) => {
+  while (e > s && !isPh(t.slice(s, e)) && WIN_TAIL.includes(t[e - 1] as string)) e -= 1;
+  return e;
+};
+function bareWinEnd(t: string, ns: number, from: number): number | undefined {
+  WIN_BARE_TOKEN.lastIndex = from;
+  let cur = from + (WIN_BARE_TOKEN.exec(t)?.[0].length ?? 0);
+  let end = trimTail(t, ns, cur);
+  if (end <= ns || !(end === cur || WIN_INIT.test(t.slice(ns, cur))) || !/^\p{Lu}/u.test(t.slice(ns, end))) return end > ns ? end : undefined;
+  for (let count = 1; count < 6; count += 1) {
+    WIN_BARE_NEXT.lastIndex = cur;
+    const m = WIN_BARE_NEXT.exec(t);
+    if (!m) break;
+    const [raw, rawEnd] = [m[1] as string, cur + m[0].length];
+    if (t[rawEnd] === ":" && (t[rawEnd + 1] === "\\" || t[rawEnd + 1] === "/")) break;
+    [end, cur] = [trimTail(t, rawEnd - raw.length, rawEnd), rawEnd];
+    if (end < rawEnd && !WIN_INIT.test(raw)) break;
+  }
+  return end;
+}
 function winNameEnd(t: string, ns: number, from: number, esc: boolean, sep: string, q: string | undefined, eq: boolean): number | undefined {
-  const lim = Math.min(t.length, from + 256);
-  const quoted = q !== undefined;
+  const [lim, quoted] = [Math.min(t.length, from + 256), q !== undefined];
   let [sp, words, prev] = [false, 1, undefined as string | undefined];
   for (let i = from; i < lim; ) {
     const ch = cpAt(t, i) as string;
@@ -117,7 +137,7 @@ function winNameEnd(t: string, ns: number, from: number, esc: boolean, sep: stri
     if (code === 13 || code === 10 || code === 9 || isCtrl(code) || code === 60 || (code > 32 && isSpaceCode(code))) break;
     const apos = prev !== undefined && next !== undefined && LETTER_OR_DIGIT.test(prev) && LETTER_OR_DIGIT.test(next);
     if (ch === " ") {
-      if (!quoted && sp) break;
+      if (!quoted && (sp || prev === "." || prev === "!")) break;
       sp = true;
       i += 1;
       continue;
@@ -137,49 +157,24 @@ function winNameEnd(t: string, ns: number, from: number, esc: boolean, sep: stri
     prev = ch;
     i += ch.length;
   }
-  let end = from;
-  for (let ch = cpAt(t, end); ch !== undefined; ch = cpAt(t, end)) {
-    const code = ch.codePointAt(0) as number;
-    if (isSpaceCode(code) || isCtrl(code) || "\\/\"<>:|*?".includes(ch)) break;
-    if (ch === "'" && !(cpAt(t, end + 1) !== undefined && LETTER_OR_DIGIT.test(cpAt(t, end + 1) as string))) break;
-    end += ch.length;
-  }
-  while (end > ns && !isPh(t.slice(ns, end)) && WIN_TAIL.includes(t[end - 1] as string)) end -= 1;
-  return end > ns ? end : undefined;
+  return bareWinEnd(t, ns, from);
 }
-
 export function redactWindowsHomePaths(text: string): string {
   WIN_HOME_PREFIX.lastIndex = 0;
   let [out, copied] = ["", 0];
   for (let m = WIN_HOME_PREFIX.exec(text); m !== null; m = WIN_HOME_PREFIX.exec(text)) {
     const [hit, ps, esc] = [m[0], m.index, m[0].endsWith("\\\\")];
     const ns = ps + hit.length;
-    if (esc !== /\\\\users/i.test(hit) || (hit.startsWith("\\\\") && !hit.includes(":") && hit.endsWith("/")) || ns >= text.length) {
-      WIN_HOME_PREFIX.lastIndex = Math.max(ps + 1, ns - 6);
-      continue;
-    }
-    const next6 = text[ns + 6];
-    if ((text.startsWith("[user]", ns) || text.startsWith("<user>", ns)) && (next6 === undefined || isSpaceCode(next6.charCodeAt(0)) || WIN_BOUNDARY.includes(next6))) {
-      WIN_HOME_PREFIX.lastIndex = ns + 6;
-      continue;
-    }
-    let dots = 0;
-    while (text[ns + dots] === ".") dots += 1;
-    const afterDots = text[ns + dots];
-    if (dots > 0 && (afterDots === undefined || isSpaceCode(afterDots.charCodeAt(0)) || afterDots === "\\" || afterDots === "/")) {
-      WIN_HOME_PREFIX.lastIndex = ns + dots;
-      continue;
-    }
+    if (esc !== /\\\\users/i.test(hit) || ns >= text.length) { WIN_HOME_PREFIX.lastIndex = Math.max(ps + 1, ns - 6); continue; }
+    const skip = WIN_SKIP.exec(text.slice(ns));
+    if (skip) { WIN_HOME_PREFIX.lastIndex = ns + (skip[1] ?? skip[2] ?? "").length; continue; }
     const [hasPh, first] = [text.startsWith("<user>", ns), text[ns] as string];
-    if (!hasPh && (isSpaceCode(first.charCodeAt(0)) || isCtrl(first.charCodeAt(0)) || "\\/\"'`:<>|*?".includes(first))) {
-      WIN_HOME_PREFIX.lastIndex = ns;
-      continue;
-    }
+    if (!hasPh && (isSpaceCode(first.charCodeAt(0)) || isCtrl(first.charCodeAt(0)) || "\\/\"'`:<>|*?".includes(first))) { WIN_HOME_PREFIX.lastIndex = ns; continue; }
     const prev = ps > 0 ? text[ps - 1] : undefined;
     const q = prev === '"' || prev === "'" || prev === "`" ? prev : undefined;
     const eq = q === '"' && ps >= 2 && text[ps - 2] === "\\" && (ps < 3 || text[ps - 3] !== "\\");
     const end = winNameEnd(text, ns, hasPh ? ns + 6 : ns, esc, hit[hit.length - (esc ? 8 : 7)] === "/" ? "/" : "\\", q, eq);
-    if (end !== undefined && !isPh(text.slice(ns, end)) && !allDots(text, ns, end)) {
+    if (end !== undefined && !isPh(text.slice(ns, end)) && /[^.]/.test(text.slice(ns, end))) {
       out += `${text.slice(copied, ns)}<user>`;
       copied = end;
     }

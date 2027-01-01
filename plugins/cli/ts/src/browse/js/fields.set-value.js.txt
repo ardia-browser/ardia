@@ -2,7 +2,14 @@
   const before = el.value;
   el.value = value;
   const stored = el.value;
-  const same = el.type === "color" ? stored.toLowerCase() === value.toLowerCase() : stored === value;
+  let kept = value;
+  if (el.type === "datetime-local") {
+    const probe = el.ownerDocument.createElementNS(el.namespaceURI, "input");
+    probe.type = el.type;
+    probe.value = value;
+    kept = probe.value || value;
+  }
+  const same = el.type === "color" ? stored.toLowerCase() === value.toLowerCase() : stored === kept;
   if (!same && el.type !== "range") {
     el.value = before;
     return { set: false, stored };

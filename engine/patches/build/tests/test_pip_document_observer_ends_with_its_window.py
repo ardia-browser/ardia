@@ -9,6 +9,7 @@ import unittest
 REPO = Path(__file__).resolve().parents[4]
 NAME = 'chromium-pip-document-observer-ends-with-its-window.patch'
 PATCH = REPO / 'engine/patches' / NAME
+SITE_PATCH = PATCH.with_name('chromium-auto-pip-global-switch.patch')
 SERIES = REPO / 'engine/patches/series'
 WINDOWS_ACCEPTED = REPO / 'engine/windows/accepted-patches.txt'
 ENV = REPO / 'engine/patches/build/env.sh'
@@ -140,6 +141,11 @@ class PictureInPictureWindowManager {
   content::PictureInPictureWindowController* pip_window_controller_ = nullptr;
 };
 
+namespace ardia {
+content::WebContents* blocked = nullptr;
+bool BlockHiddenPictureInPicture(content::WebContents* contents) { return contents == blocked; }
+}
+
 SOURCE_PARTS
 
 constexpr int kSteps = 6;
@@ -192,6 +198,16 @@ struct World {
 };
 
 int main() {
+  World test;
+  test.Take(2);
+  ardia::blocked = test.tabs[0].get();
+  const bool refused = test.manager.EnterVideoPictureInPicture(ardia::blocked) ==
+                       content::PictureInPictureResult::kNotSupported;
+  test.Take(0);
+  const bool kept = test.tabs[1]->HasPictureInPictureVideo() &&
+                    !test.tabs[0]->video && !test.tabs[0]->document;
+  std::printf("refused=%d kept=%d ", refused, kept);
+  ardia::blocked = nullptr;
   int walked = 0;
   int stuck = 0;
   std::string first;
@@ -249,7 +265,8 @@ def outcome(scratch, patched):
     shutil.copytree(FIXTURE, root, ignore=shutil.ignore_patterns('CHROMIUM_VERSION'))
     if patched:
         env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(root.parent))
-        subprocess.run(['git', 'apply', str(PATCH)], cwd=root, check=True, capture_output=True, env=env)
+        subprocess.run(['git', 'apply', '--include=' + SOURCE, str(SITE_PATCH), str(PATCH)],
+                       cwd=root, check=True, capture_output=True, env=env)
     text = (root / SOURCE).read_text()
     parts = [observer(text, 'VideoWebContentsObserver'), observer(text, 'DocumentWebContentsObserver')]
     parts += [function(text, name) for name in FUNCTIONS]
@@ -288,6 +305,8 @@ class Walk(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             patched = outcome(Path(scratch), True)
             upstream = outcome(Path(scratch), False)
+        self.assertEqual((upstream['refused'], upstream['kept']), ('0', '0'))
+        self.assertEqual((patched['refused'], patched['kept']), ('1', '1'))
         self.assertGreater(int(patched['walked']), 1000)
         self.assertEqual((patched['stuck'], patched['first']), ('0', ''))
         self.assertGreater(int(upstream['stuck']), 0)

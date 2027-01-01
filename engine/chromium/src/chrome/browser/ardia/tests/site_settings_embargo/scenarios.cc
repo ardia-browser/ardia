@@ -2,7 +2,11 @@
 #include <string>
 #include <utility>
 
+#include "ardia/core/ac_content_hooks.h"
+#include "chrome/browser/ardia/ac_auto_pip.h"
 #include "chrome/browser/ardia/ac_engine.h"
+#include "content/public/browser/web_contents.h"
+#include "third_party/blink/public/common/frame/user_activation_state.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
 #include "chrome/browser/permissions/permission_decision_auto_blocker_factory.h"
 #include "components/content_settings/core/browser/content_settings_registry.h"
@@ -33,6 +37,7 @@ void RegisterCommonTypes() {
   auto* registry = content_settings::ContentSettingsRegistry::GetInstance();
   registry->Clear();
   for (ContentSettingsType type : {
+           ContentSettingsType::AUTO_PICTURE_IN_PICTURE,
            ContentSettingsType::POPUPS,
            ContentSettingsType::MEDIASTREAM_CAMERA,
            ContentSettingsType::MEDIASTREAM_MIC,
@@ -92,6 +97,93 @@ std::string AutoBlocked(Profile& profile, const std::string& origin) {
     if (setting->FindBool("autoBlocked") == true) blocked += std::string(name) + "=" + *setting->FindString("value") + " ";
   }
   return blocked;
+}
+
+bool Blocked(Profile& profile, const std::string& url, const char* type) {
+  ardia::Outcome out;
+  ardia::Call call(&profile, base::DictValue().Set("origin", url), &out);
+  ac_site_settings_get(call);
+  const auto* setting = out.result.FindDict("settings")->FindDict(type);
+  return setting->FindBool("isDefault") == false && *setting->FindString("value") == "block";
+}
+
+void AutoPipUsesTheTopLevelSite() {
+  const char* pip = "autoPictureInPicture";
+  const char* first = "https://www.youtube.com/watch?v=one";
+  const char* second = "https://m.youtube.com/watch?v=two";
+  Fixture f;
+  Fixture other;
+  const GURL old(first);
+  f.map->SetContentSettingDefaultScope(old, old, ContentSettingsType::AUTO_PICTURE_IN_PICTURE,
+                                       CONTENT_SETTING_BLOCK);
+  SetSetting(f.profile, first, "camera", "block");
+  for (const char* url : {"https://www.youtube.com/watch?v=two", "https://youtube.com/", second,
+                          "http://music.youtube.com:8080/"}) {
+    Expect(Blocked(f.profile, url, pip), "saved PiP block", url);
+  }
+  for (const char* url : {"https://notyoutube.com", "https://youtube.com.example.org", "https://youtu.be"}) {
+    Expect(!Blocked(f.profile, url, pip), "different site", url);
+  }
+  Expect(!Blocked(other.profile, first, pip), "PiP", "other profile");
+  Expect(!Blocked(f.profile, second, "camera"), "PiP", "camera stays origin scoped");
+  SetSetting(f.profile, second, pip, "default");
+  Expect(!Blocked(f.profile, first, pip), "PiP", "re-enable from sibling");
+  const GURL allowed("https://music.youtube.com");
+  SetSetting(f.profile, allowed.spec(), pip, "allow");
+  SetSetting(f.profile, first, pip, "block");
+  Expect(Blocked(f.profile, allowed.spec(), pip), "PiP", "block overrides a saved sibling allow");
+  SetSetting(f.profile, second, pip, "block");
+  SetSetting(f.profile, "https://elsewhere.com", pip, "block");
+  ResetSite(f.profile, "https://youtube.com");
+  Expect(!Blocked(f.profile, first, pip) && !Blocked(f.profile, second, pip), "PiP", "reset all blocks");
+  Expect(f.map->GetContentSetting(allowed, allowed, ContentSettingsType::AUTO_PICTURE_IN_PICTURE) ==
+             CONTENT_SETTING_ALLOW, "PiP", "preserve sibling allow");
+  Expect(Blocked(f.profile, first, "camera"), "PiP", "keep camera block");
+  Expect(Blocked(f.profile, "https://elsewhere.com", pip), "PiP", "keep unrelated block");
+  SetSetting(f.profile, "http://127.0.0.1", pip, "block");
+  Expect(Blocked(f.profile, "https://127.0.0.1", pip), "PiP", "exact IP across schemes");
+  Expect(!Blocked(f.profile, "http://127.0.0.2", pip), "PiP", "different IP");
+  for (const char* suffix : {"co.uk", "github.io"}) {
+    SetSetting(f.profile, std::string("https://a.one.") + suffix, pip, "block");
+    Expect(Blocked(f.profile, std::string("https://b.one.") + suffix, pip), "shared domain", suffix);
+    Expect(!Blocked(f.profile, std::string("https://two.") + suffix, pip), "isolated tenants", suffix);
+  }
+}
+
+void HiddenPageRequestsRespectTheBlock() {
+  using content::Visibility;
+  Fixture f;
+  content::RenderFrameHost original, other;
+  const char* url = "https://www.youtube.com/watch?v=one";
+  for (const int mode : {0, 1, 2, 3}) {
+    const bool blocked = mode & 1;
+    g_ardia_auto_picture_in_picture_off = mode & 2;
+    SetSetting(f.profile, url, "autoPictureInPicture", blocked ? "block" : "default");
+    for (const char* target : {url, "https://m.youtube.com/shorts/two", "https://unrelated.com"}) {
+      const bool same_site = GURL(target).host() != "unrelated.com";
+      Expect(ardia::AutoPipBlockedForSite(f.map, GURL(target)) == (blocked && same_site),
+             "automatic entry", target);
+      for (auto visibility : {Visibility::HIDDEN, Visibility::VISIBLE, Visibility::OCCLUDED}) {
+        for (const bool requested : {false, true}) {
+          for (const bool expired : {false, true}) {
+            for (const bool changed : {false, true}) {
+              content::WebContents tab{&f.profile, GURL(target), &original, visibility};
+              if (requested) ardia::NotePictureInPictureRequest(&tab);
+              if (expired) base::TimeTicks::Advance(blink::kActivationLifespan);
+              if (changed) tab.frame = &other;
+              const bool deny = visibility == Visibility::HIDDEN &&
+                                (g_ardia_auto_picture_in_picture_off || (blocked && same_site));
+              const bool manual = requested && !expired && !changed;
+              Expect(ardia::BlockHiddenPictureInPicture(&tab) == (deny && !manual), "entry", target);
+              Expect(ardia::BlockHiddenPictureInPicture(&tab) == deny, "one use", target);
+              base::TimeTicks::Advance(blink::kActivationLifespan);
+            }
+          }
+        }
+      }
+    }
+  }
+  g_ardia_auto_picture_in_picture_off = false;
 }
 
 bool Cleared(const permissions::PermissionDecisionAutoBlocker::Entry& entry) {
@@ -197,6 +289,8 @@ void NullAutoBlockerDoesNotCrash() {
 }
 
 int main() {
+  AutoPipUsesTheTopLevelSite();
+  HiddenPageRequestsRespectTheBlock();
   ResetClearsEmbargoAndCountsForAllRegisteredTypes();
   SetDefaultAskAllowClearOnlyTargetEmbargo();
   SetBlockAndErrorsKeepEmbargo();

@@ -1,5 +1,6 @@
 // Copyright 2026 Ardia. Apache-2.0.
 
+#include "chrome/browser/ardia/ac_auto_pip.h"
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/ardia/ac_storage_clears.h"
 
@@ -9,6 +10,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
@@ -133,6 +135,12 @@ HostContentSettingsMap* MapFor(Profile* profile) {
   return HostContentSettingsMapFactory::GetForProfile(profile);
 }
 
+bool UserException(HostContentSettingsMap* map,
+                   const ContentSettingPatternSource& rule) {
+  return rule.source == content_settings::mojom::ProviderType::kPrefProvider &&
+         (!rule.incognito || map->IsOffTheRecord());
+}
+
 std::set<std::string> ExceptionOrigins(HostContentSettingsMap* map,
                                        ContentSettingsType type) {
   std::set<std::string> origins;
@@ -141,8 +149,7 @@ std::set<std::string> ExceptionOrigins(HostContentSettingsMap* map,
   }
   for (const ContentSettingPatternSource& rule :
        map->GetSettingsForOneType(type)) {
-    if (rule.source != content_settings::mojom::ProviderType::kPrefProvider ||
-        (rule.incognito && !map->IsOffTheRecord())) {
+    if (!UserException(map, rule)) {
       continue;
     }
     std::string origin = OriginOfPattern(rule.primary_pattern);
@@ -151,6 +158,42 @@ std::set<std::string> ExceptionOrigins(HostContentSettingsMap* map,
     }
   }
   return origins;
+}
+
+std::vector<GURL> AutoPipBlocks(HostContentSettingsMap* map, const GURL& site) {
+  std::vector<GURL> blocks;
+  if (!site.SchemeIsHTTPOrHTTPS()) {
+    return blocks;
+  }
+  const std::string domain = RegistrableDomainOf(site);
+  for (const auto& rule :
+       map->GetSettingsForOneType(ContentSettingsType::AUTO_PICTURE_IN_PICTURE)) {
+    if (!UserException(map, rule) ||
+        rule.GetContentSetting() != CONTENT_SETTING_BLOCK) {
+      continue;
+    }
+    GURL origin = SiteOf(rule.primary_pattern.ToString());
+    if (origin.is_valid() && RegistrableDomainOf(origin) == domain) {
+      blocks.push_back(std::move(origin));
+    }
+  }
+  return blocks;
+}
+
+void SetSiteSetting(HostContentSettingsMap* map,
+                    const GURL& site,
+                    ContentSettingsType type,
+                    ContentSetting value) {
+  if (type == ContentSettingsType::AUTO_PICTURE_IN_PICTURE &&
+      value != CONTENT_SETTING_BLOCK) {
+    for (const auto& blocked : AutoPipBlocks(map, site)) {
+      if (blocked.spec() != site.spec()) {
+        map->SetContentSettingDefaultScope(blocked, blocked, type,
+                                           CONTENT_SETTING_DEFAULT);
+      }
+    }
+  }
+  map->SetContentSettingDefaultScope(site, site, type, value);
 }
 
 class SiteSettingsState : public ProfileState,
@@ -211,6 +254,17 @@ GURL SiteFor(Call& call) {
 
 }
 
+bool AutoPipBlockedForSite(HostContentSettingsMap* map, const GURL& site) {
+  for (const GURL& origin : AutoPipBlocks(map, site)) {
+    if (map->GetContentSetting(origin, origin,
+                               ContentSettingsType::AUTO_PICTURE_IN_PICTURE) ==
+        CONTENT_SETTING_BLOCK) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void ClearEmbargo(Profile* profile,
                   const GURL& site,
                   ContentSettingsType type) {
@@ -246,12 +300,17 @@ AC_PROFILE_CALL(ac_site_settings_get, ardia::OffTheRecord::kAllow) {
     if (!ardia::Registered(type.type)) {
       continue;
     }
-    const ContentSetting value = map->GetContentSetting(site, site, type.type);
-    base::DictValue setting =
-        base::DictValue()
-            .Set("value", ardia::ValueName(value))
-            .Set("isDefault",
-                 !ardia::ExceptionOrigins(map, type.type).contains(origin));
+    const bool blocked =
+        type.type == ContentSettingsType::AUTO_PICTURE_IN_PICTURE &&
+        ardia::AutoPipBlockedForSite(map, site);
+    const ContentSetting value =
+        blocked ? CONTENT_SETTING_BLOCK
+                : map->GetContentSetting(site, site, type.type);
+    const bool is_default =
+        !blocked && !ardia::ExceptionOrigins(map, type.type).contains(origin);
+    base::DictValue setting = base::DictValue()
+                                  .Set("value", ardia::ValueName(value))
+                                  .Set("isDefault", is_default);
     if (value == CONTENT_SETTING_ASK &&
         ardia::IsEmbargoed(call.profile(), site, type.type)) {
       setting.Set("autoBlocked", true);
@@ -286,8 +345,7 @@ AC_PROFILE_CALL(ac_site_settings_set, ardia::OffTheRecord::kAllow) {
   if (*value != CONTENT_SETTING_DEFAULT && !info->IsSettingValid(*value)) {
     return call.TakeReply().Error("value not valid for type");
   }
-  ardia::MapFor(call.profile())
-      ->SetContentSettingDefaultScope(site, site, type->type, *value);
+  ardia::SetSiteSetting(ardia::MapFor(call.profile()), site, type->type, *value);
   if (*value == CONTENT_SETTING_DEFAULT || *value == CONTENT_SETTING_ASK ||
       *value == CONTENT_SETTING_ALLOW) {
     ardia::ClearEmbargo(call.profile(), site, type->type);
@@ -304,8 +362,7 @@ AC_PROFILE_CALL(ac_site_settings_reset, ardia::OffTheRecord::kAllow) {
   HostContentSettingsMap* map = ardia::MapFor(call.profile());
   for (const ardia::SettingType& type : ardia::kTypes) {
     if (ardia::Registered(type.type)) {
-      map->SetContentSettingDefaultScope(site, site, type.type,
-                                         CONTENT_SETTING_DEFAULT);
+      ardia::SetSiteSetting(map, site, type.type, CONTENT_SETTING_DEFAULT);
       ardia::ClearEmbargo(call.profile(), site, type.type);
     }
   }

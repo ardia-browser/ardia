@@ -17,6 +17,7 @@
 #include "base/strings/string_util.h"
 #include "base/strings/sys_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/ardia/ac_auto_pip.h"
 #include "chrome/browser/ardia/ac_cli_page_signals.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/browser_context.h"
@@ -437,6 +438,7 @@ PictureInPictureRoute PageChannel::EnterPictureInPictureForClick(
     return PictureInPictureRoute::kNone;
   }
   if (content::ArdiaMainFrameHandlesEnterPictureInPicture(&GetWebContents())) {
+    ardia::NotePictureInPictureRequest(&GetWebContents());
     content::MediaSession::Get(&GetWebContents())->EnterPictureInPicture();
     return PictureInPictureRoute::kMediaSession;
   }
@@ -468,6 +470,7 @@ void PageChannel::EnterPictureInPictureInDocument(
     std::move(opened).Run(false);
     return;
   }
+  ardia::NotePictureInPictureRequest(&GetWebContents());
   page->EnterPictureInPictureForUser(*document, std::move(opened));
 }
 

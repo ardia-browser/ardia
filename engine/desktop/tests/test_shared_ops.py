@@ -1124,6 +1124,14 @@ inline void CallDevTools(content::WebContents*, const std::string&, base::DictVa
 }
 #endif
 ''',
+    'chrome/browser/ardia/ac_auto_pip.h': r'''
+#pragma once
+namespace content { class WebContents; }
+namespace ardia {
+inline content::WebContents* pip_request = nullptr;
+inline void NotePictureInPictureRequest(content::WebContents* tab) { pip_request = tab; }
+}
+''',
     'chrome/browser/ardia/ac_page_commands.h': r'''
 #ifndef AC_PAGE_COMMANDS_H_
 #define AC_PAGE_COMMANDS_H_
@@ -2425,6 +2433,7 @@ TEST_MAIN = r'''
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
+#include "chrome/browser/ardia/ac_auto_pip.h"
 #include "chrome/browser/ardia/ac_page_commands.h"
 #include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/browser_process.h"
@@ -3294,8 +3303,11 @@ void TestEnterPipAndMediaCommands() {
     auto enter = [&](bool opened = false) {
       base::Value answer;
       DesktopTabCallReply done = base::BindOnce([&](base::Value v) { answer = std::move(v); });
+      ardia::pip_request = nullptr;
       assert(DispatchDesktopTabOp(&tab, "enterPip", base::DictValue(), done, hooks));
       assert(answer.GetDict().FindBool("opened") == opened);
+      const bool dispatched = !opened && *answer.GetDict().FindString("route") != "none";
+      assert(ardia::pip_request == (dispatched ? &tab : nullptr));
       return *answer.GetDict().FindString("route");
     };
     auto* manager = PictureInPictureWindowManager::GetInstance();

@@ -2,6 +2,7 @@ import { afterEach, expect, test } from "bun:test";
 import { cmdLogpoint, removePoints } from "../../src/browse/capture/logpoints.ts";
 import { BrowseError, Usage } from "../../src/browse/daemon-errors.ts";
 import { cleanup, rig } from "./capture-helpers.ts";
+import type { Sent } from "./core-helpers.ts";
 
 afterEach(cleanup);
 
@@ -12,7 +13,7 @@ async function setupThree() {
   return harness;
 }
 
-function removedBreakpoints(sent: readonly { method: string; params: Record<string, unknown> }[]): unknown[] {
+function removedBreakpoints(sent: readonly Sent[]): unknown[] {
   return sent.filter((entry) => entry.method === "Debugger.removeBreakpoint").map((entry) => entry.params["breakpointId"]);
 }
 

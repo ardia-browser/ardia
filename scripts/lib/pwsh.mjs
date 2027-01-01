@@ -7,14 +7,16 @@ export const noPwsh = spawnSync("pwsh", ["-v"], { env: pwshEnv() }).error && "ne
 
 export const spawnPwsh = (args, { env, ...options } = {}) => spawn("pwsh", args, { ...options, env: pwshEnv(env) });
 
+const ending = ({ status, signal, stdout, stderr }) => `status ${status}, signal ${signal}\nstderr:\n${stderr}\nstdout:\n${stdout}`;
+
 export function runPwsh(args, { env, ...options } = {}) {
   const result = spawnSync("pwsh", args, { encoding: "utf8", ...options, env: pwshEnv(env) });
-  assert.ifError(result.error);
+  if (result.error) throw new Error(`${result.error.message}: ${ending(result)}`, { cause: result.error });
   return result;
 }
 
 export function pwshOutput(args, options) {
-  const { status, signal, stdout, stderr } = runPwsh(args, options);
-  assert.equal(status, 0, `pwsh ended with ${signal ?? status}\nstderr:\n${stderr}\nstdout:\n${stdout}`);
-  return stdout;
+  const result = runPwsh(args, options);
+  assert.equal(result.status, 0, `pwsh ended with ${ending(result)}`);
+  return result.stdout;
 }

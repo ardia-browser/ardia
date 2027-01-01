@@ -4338,6 +4338,20 @@ void TestHostHooks() {
     sent.push_back(std::move(data));
   });
   auto* tab = DesktopTabObserver::Attach(page, "tab", delegate);
+  host.parent = true;
+  auto& request = g_ardia_linux_activate_contents;
+  assert(request && !request(&browser, page));
+  ardia::background = page;
+  assert(!request(&other, page) && request(&browser, page));
+  assert(host.events.size() == 1 && *host.events[0].FindString("reason") == "page");
+  host.events.clear();
+  ardia::activating = page;
+  assert(request(&browser, page) && host.events.size() == 1 && *host.events[0].FindString("reason") == "cli");
+  host.events.clear();
+  ardia::background = nullptr;
+  assert(present(&browser, true) && host.events.size() == 1 && *host.events[0].FindString("reason") == "cli");
+  host.events.clear();
+  ardia::activating = nullptr;
   TestPrivateLinks(host, page, sent);
   for (bool attached : {false, true}) {
     host.parent = attached;
@@ -4357,19 +4371,6 @@ void TestHostHooks() {
     }
   }
   PictureInPictureWindowManager::GetInstance()->active_ = nullptr;
-  auto& request = g_ardia_linux_activate_contents;
-  assert(request && !request(&browser, page));
-  ardia::background = page;
-  assert(!request(&other, page) && request(&browser, page));
-  assert(*host.events.at(0).FindString("reason") == "page");
-  host.events.clear();
-  ardia::activating = page;
-  assert(request(&browser, page) && *host.events.at(0).FindString("reason") == "cli");
-  host.events.clear();
-  ardia::background = nullptr;
-  assert(present(&browser, true) && *host.events.at(0).FindString("reason") == "cli");
-  host.events.clear();
-  ardia::activating = nullptr;
   assert(hover(page, link) && hover(page, GURL()));
   assert(sent.size() == 2 && *sent[0].FindString("name") == "status");
   assert(*sent[0].FindDict("data")->FindString("text") == link.spec());

@@ -99,7 +99,7 @@ class Client : public content::DevToolsAgentHostClient {
 
 class Connection {
  public:
-  Connection() {
+  explicit Connection(bool direct = false) {
     page_.context = &profile_;
     page_.url = GURL("https://example.com/");
     hidden_.context = &profile_;
@@ -109,7 +109,7 @@ class Connection {
     hidden_target_.contents = &hidden_;
     Hosts() = {{"page", &page_target_}, {"hidden", &hidden_target_}};
     policy_ = std::make_unique<ardia::cli_token_policy_internal::TokenClient>(
-        &client_, &browser_target_, "grant",
+        &client_, direct ? &page_target_ : &browser_target_, "grant",
         base::RepeatingCallback<bool()>([] { return true; }),
         base::RepeatingClosure([] {}));
   }
@@ -263,6 +263,15 @@ void TestDetachForgetsTheTargetsItWithheld() {
   CHECK(connection.Event("Target.targetDestroyed", destroyed, "s2"));
 }
 
+void TestDirectPageActivation() {
+  Connection connection(true);
+  g_explicit = true;
+  CHECK(connection.Send(1, "", "Page.bringToFront"));
+  g_explicit = false;
+  CHECK(!ardia::IsCliActivation(Hosts().at("page")->contents));
+  CHECK(connection.Send(2, "", "Input.dispatchMouseEvent"));
+}
+
 void TestExplicitActivationOnlyDuringDispatch() {
   Connection connection;
   connection.Attach("s1", "");
@@ -290,6 +299,7 @@ void TestDetachEndsWhenASessionNamesItselfAsItsParent() {
 }
 
 int main() {
+  TestDirectPageActivation();
   TestExplicitActivationOnlyDuringDispatch();
   TestDetachEndsExactlyTheSessionAndEverySessionUnderIt();
   TestInspectorDetachedKeepsLiveSessions();

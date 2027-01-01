@@ -340,14 +340,15 @@ bool TokenClient::DispatchCommand(std::string& message, std::string* reply) {
     }
     ++tracing_starts_pending_;
   }
-  const std::string* target = nullptr;
+  content::DevToolsAgentHost* host = nullptr;
   if (*method == "Target.activateTarget") {
     const auto* params = command.FindDict("params");
-    target = params ? params->FindString("targetId") : nullptr;
-  } else if (*method == "Page.bringToFront" && session_id) {
-    target = &targets_.at(session);
+    const auto* target = params ? params->FindString("targetId") : nullptr;
+    host = target ? content::ArdiaDevToolsAgentHostForId(*target) : nullptr;
+  } else if (*method == "Page.bringToFront") {
+    host = session_id ? content::ArdiaDevToolsAgentHostForId(targets_.at(session))
+                      : host_.get();
   }
-  auto* host = target ? content::ArdiaDevToolsAgentHostForId(*target) : nullptr;
   base::AutoReset<content::WebContents*> activating(
       &g_activating, host ? host->GetWebContents() : nullptr);
   host_->DispatchProtocolMessage(client_, base::as_byte_span(message));

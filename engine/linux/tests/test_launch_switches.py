@@ -45,6 +45,7 @@ MACOS_ONLY_LAUNCH_SWITCHES = {
     '--profile-directory': 'set outside the parts of startup compared here',
     '--enable-smooth-scrolling': 'effect on Linux and Windows not measured (#11701)',
 }
+ORIGIN_PROCESSES = 'OriginKeyedProcessesByDefault'
 
 FIXTURE = r'''
 #pragma once
@@ -432,7 +433,8 @@ int main(int argc, char** argv) {
            "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
-           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
+           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
+           "OriginKeyedProcessesByDefault");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "qualified-features") {
     assert(command->GetSwitchValueASCII("enable-features") ==
@@ -440,7 +442,8 @@ int main(int argc, char** argv) {
            "*V8ConcurrentMaglevHighPriorityThreads,"
            "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
-           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
+           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
+           "OriginKeyedProcessesByDefault");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -455,6 +458,7 @@ int main(int argc, char** argv) {
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
            "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
+           "OriginKeyedProcessesByDefault,"
            "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
            "WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
@@ -772,6 +776,7 @@ fn main() {
                     self.assertEqual([s for s in switches if s.startswith('--js-flags=')], ['--js-flags=' + js])
                     enabled = [f for s in switches if s.startswith('--enable-features=') for f in s.split('=', 1)[1].split(',')]
                     self.assertEqual(enabled.count('Canvas2dDeferredFlush'), 1)
+                    self.assertEqual(enabled.count(ORIGIN_PROCESSES), 1)
                     self.assertNotIn('ProcessPerSiteUpToMainFrameThreshold',
                                      [re.split(r'[<:.]', f.lstrip('*'), maxsplit=1)[0] for f in enabled])
                     lists = [s.split('=', 1)[1] for s in switches if s.startswith('--disable-features=')]
@@ -934,7 +939,7 @@ fn main() {
                     'Canvas2dDeferredFlush,DevToolsAcceptDebuggingConnections,'
                     'MemoryMeasurementInFreezingPolicy'
                 ),
-                'FIXTURE_ENABLED_FEATURES': f'{v8},{VIZ_DISCARD},{RUST_PARSERS}',
+                'FIXTURE_ENABLED_FEATURES': f'{v8},{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}',
             },
         )
         self.run_case(
@@ -942,7 +947,7 @@ fn main() {
             'enable-features=Example',
             environment={
                 'FIXTURE_DISABLED_FEATURES': 'DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
-                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS}',
+                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}',
             },
         )
 
@@ -958,9 +963,23 @@ fn main() {
                     f'disable-features={off}',
                     environment={
                         'FIXTURE_DISABLED_FEATURES': f'{off},DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
-                        'FIXTURE_ENABLED_FEATURES': ','.join([*others, *(p for p in parsers if p != off)]),
+                        'FIXTURE_ENABLED_FEATURES': ','.join([*others, *(p for p in parsers if p != off), ORIGIN_PROCESSES]),
                     },
                 )
+
+    def test_each_origin_gets_its_own_process_unless_explicitly_disabled(self):
+        self.run_case(
+            'frozen-memory-poll',
+            f'disable-features={ORIGIN_PROCESSES}',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': f'{ORIGIN_PROCESSES},DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
+                'FIXTURE_ENABLED_FEATURES': (
+                    'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
+                    'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
+                    f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS}'
+                ),
+            },
+        )
 
     def test_chrome_inspect_approval_mode_never_replaces_the_control_server(self):
         self.run_case('approval', 'disable-features=DevToolsAcceptDebuggingConnections:x')
@@ -969,7 +988,7 @@ fn main() {
         v8 = (
             'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
             'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
-            f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS}'
+            f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}'
         )
         for enable_entry in (
             'MemoryMeasurementInFreezingPolicy',

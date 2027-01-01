@@ -1326,8 +1326,6 @@ extension WebTab: WKNavigationDelegate {
   public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     guard webView === self.webView else { return }
     startedGeneration &+= 1
-    stoppedHistoryRepair.cleared()
-    pendingAfterStop = nil
     lostStep.started()
     hasAllowedPage = false
     isProvisional = true
@@ -1337,13 +1335,14 @@ extension WebTab: WKNavigationDelegate {
     state.failure = nil
     refusedSite = nil
     snapshotTask?.cancel()
-    let stopsNow = loadStart.startsStopped(navigation) || isReopenStopped
+    let stopsNow = loadStart.startsStopped(navigation) || isReopenStopped || pendingAfterStop != nil
     let wasDropped = stoppedLoad.started()
     endHistoryRepair()
     if stopsNow {
       pressStop()
       if wasDropped, !webView.isLoading, historyRepair == nil { followWebView(webView) }
     } else {
+      stoppedHistoryRepair.cleared()
       if wasDropped { followWebView(webView) }
       if !loadStart.holdsStop { showLoading() }
     }

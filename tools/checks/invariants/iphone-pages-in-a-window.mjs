@@ -66,8 +66,11 @@ const pageArgument = (arg) => {
 };
 
 const closureParameters = (rest) => {
-  const params = /^\s*(?:\[[^\]]*\]\s*)?(\([^{}]*?\)|\w+(?:\s*,\s*\w+)*)\s+in\b/.exec(rest)?.[1];
-  if (!params) return [];
+  const [before, names] = /^\s*(?:\[[^\]]*\]\s*)?(\(|\w+(?:\s*,\s*\w+)*)/.exec(rest) ?? [];
+  if (!names) return [];
+  const end = names === "(" ? endOf(rest, before.length, "(", ")") : before.length;
+  if (!/^(?:\s*\b(?:async|throws(?:\s*\([^(){}]*\))?))*(?:\s*->[^{};=]*?)?\s+in\b/.test(rest.slice(end))) return [];
+  const params = rest.slice(before.length - names.length, end);
   return topLevelArgs(params.startsWith("(") ? params : `(${params})`).map((arg) => arg.split(/\s*:/, 1)[0]);
 };
 
@@ -317,7 +320,10 @@ for (const [name, source, expected = 1] of [
   ["initializer default argument beside a stored view", fixture("init(view: WKWebView = WKWebView()) { view.layoutIfNeeded() }"), 0],
   ["shadowed alias load", untagged("let view = WKWebView(); let page = view; run { page in page.load(request) }"), 0],
   ["unrelated closure parameter", "struct A { func layout() { tab.makeLive() }\n@Test func check() { run { tab in tab.load(page) } } }", 0],
-  ...["page", "(first, page)", "[weak self] first, page"].map((params) => [`closure shadow: ${params}`, untagged(`let view = WKWebView(); let page = view; try withExtendedLifetime(other) { ${params} in try window.show(page) }; view.load(request)`)]),
+  ...["page", "(first, page)", "[weak self] first, page", "(page: WKWebView) throws -> Void", "(page: WKWebView) async throws(LoadError) -> [String: Int]",
+    "(first: (Int) -> Void, page: WKWebView) -> Void", "page throws -> Void"].map((params) => [`closure shadow: ${params}`, untagged(`let view = WKWebView(); let page = view; try withExtendedLifetime(other) { ${params} in try window.show(page) }; view.load(request)`)]),
+  ["host in a closure with a return type", untagged("let view = WKWebView(); let page = view; try withExtendedLifetime(other) { (other: WKWebView) throws -> Void in try window.show(page) }; view.load(request)"), 0],
+  ["function type in a closure's first statement", untagged("let view = WKWebView(); let page = view; run { (page as () -> Void)()\n for item in items { page.load(item) } }")],
   ...["let first = 0, page", "var first = pair(1, 2), page", "let first = [1, 2],\n page"].map((binding) => [`local binding ${binding.trim().replace(/\s+/g, " ")}`, untagged(`let view = WKWebView(); let page = other; do { ${binding} = view }; try window.show(page); view.load(request)`)]),
   ...["page in [other]", "page: WKWebView in [other]", "case let page in [other]", "case let page? in [other]", "case .some(let page) in [other]", "(index, page) in [other].enumerated()",
     "case let (index, page) in [other].enumerated()", "page in [other] where page.isLoading", "page in others.filter({ $0.isLoading })", "try await page in others"].map((loop) =>

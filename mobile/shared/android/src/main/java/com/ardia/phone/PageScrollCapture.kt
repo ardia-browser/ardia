@@ -233,8 +233,8 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
     }
 
     private suspend fun begin(page: CapturePage): Session? {
-        val begun = Session(page, PageScrollScripts.newKey(), page.scrollY, page.height, page.scrollBarShown, SystemClock.uptimeMillis())
-        when (page.evaluate(PageScrollScripts.script(PageScrollScripts.MARK, begun.key), SCRIPT_WAIT_MILLIS)) {
+        val key = PageScrollScripts.newKey()
+        when (page.evaluate(PageScrollScripts.script(PageScrollScripts.MARK, key), SCRIPT_WAIT_MILLIS)) {
             1 -> Unit
             2 -> {
                 lab { "refused at start: pinch-zoomed" }
@@ -245,6 +245,7 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
                 return null
             }
         }
+        val begun = Session(page, key, page.scrollY, page.height, page.scrollBarShown, SystemClock.uptimeMillis())
         page.scrollBarShown = false
         page.holdLook(true)
         lab { "started at ${begun.start} in a ${page.width}x${begun.viewport} viewport" }
@@ -355,6 +356,10 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
         val ended = session ?: return
         session = null
         watchdog?.takeIf { it !== currentCoroutineContext()[Job] }?.cancel()
+        withContext(NonCancellable) { putBack(ended) }
+    }
+
+    private suspend fun putBack(ended: Session) {
         ended.release()
         val page = ended.page
         page.scrollBarShown = ended.scrollBar

@@ -9,17 +9,34 @@ import android.view.ScrollCaptureSession
 import android.view.ScrollCaptureTarget
 import android.view.View
 import android.widget.FrameLayout
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+import com.ardia.android.ui.ComposeFrames
+import com.ardia.android.ui.solidNavigationStrip
+import java.time.Duration
 import java.util.function.Consumer
 import org.junit.Assert.assertEquals
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowDialog
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = android.app.Application::class)
 class PrivateLongScreenshotTest {
+    @get:Rule
+    val frames = ComposeFrames()
+
     private object Scrolls : ScrollCaptureCallback {
         override fun onScrollCaptureSearch(signal: CancellationSignal, onReady: Consumer<Rect>) = onReady.accept(Rect())
 
@@ -47,5 +64,18 @@ class PrivateLongScreenshotTest {
         assertEquals(emptyList<View>(), targets())
         PrivateScreen.leaveOutOfLongScreenshots(activity, false)
         assertEquals(listOf(scroller), targets())
+    }
+
+    @OptIn(ExperimentalMaterial3Api::class)
+    @Test
+    fun aSheetOverAnythingIncognitoIsLeftOutTooAlthoughItIsItsOwnWindow() {
+        for (hidden in listOf(true, false)) {
+            val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
+            PrivateScreen.leaveOutOfLongScreenshots(activity, hidden)
+            activity.setContent { ModalBottomSheet(onDismissRequest = {}) { Box(Modifier.solidNavigationStrip(Color.Blue).size(40.dp)) } }
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
+            val sheet = ShadowDialog.getLatestDialog().window!!.decorView
+            assertEquals(hidden, sheet !== activity.window.decorView && sheet.scrollCaptureHint == activity.window.decorView.scrollCaptureHint && sheet.scrollCaptureHint != View.SCROLL_CAPTURE_HINT_AUTO)
+        }
     }
 }

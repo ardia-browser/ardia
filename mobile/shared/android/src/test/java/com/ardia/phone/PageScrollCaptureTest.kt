@@ -5,6 +5,9 @@ import android.graphics.Color
 import android.graphics.HardwareRenderer
 import android.graphics.Rect
 import android.os.Looper
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -29,6 +32,7 @@ class PageScrollCaptureTest {
         override var scrollBarShown = true
         var marked = false
         var fixedShown = true
+        var restoring: CompletableDeferred<Unit>? = null
         var restoredTo: Int? = null
         var draws = 0
         var lookHeld = false
@@ -53,7 +57,7 @@ class PageScrollCaptureTest {
             script.startsWith(body(PageScrollScripts.OWNS)) -> (if (marked) 1 else 0).also { onOwns?.invoke(); onOwns = null }
             script.startsWith(body(PageScrollScripts.HIDE_FIXED)) -> if (marked) 1.also { fixedShown = false } else -1
             script.startsWith(body(PageScrollScripts.SCROLL)) -> if (!marked) -1 else y(script)!!.toInt().also { scrollY = it }
-            script.startsWith(body(PageScrollScripts.SHOW_FIXED)) -> if (!marked) -1 else 1.also { fixedShown = true; y(script)?.toInt()?.let { to -> scrollY = to; restoredTo = to } }
+            script.startsWith(body(PageScrollScripts.SHOW_FIXED)) -> if (!marked) -1 else 1.also { restoring?.await(); fixedShown = true; y(script)?.toInt()?.let { to -> scrollY = to; restoredTo = to } }
             script.startsWith(body(PageScrollScripts.DROP)) -> if (marked) 1.also { marked = false } else 0
             else -> null
         }
@@ -132,6 +136,22 @@ class PageScrollCaptureTest {
         assertFalse("the session's token is dropped", page.marked)
         assertFalse(page.lookHeld)
         assertTrue(page.scrollBarShown)
+    }
+
+    @Test
+    fun aRequestCancelledWhileThePageIsPutBackStillPutsAllOfItBack() = runBlocking {
+        val (capture, page, host) = opened()
+        val restoring = CompletableDeferred<Unit>()
+        page.restoring = restoring
+        host.page = null
+        val request = launch(start = CoroutineStart.UNDISPATCHED) { capture.tile(1080, belowTile, FakeSurface()) }
+        assertTrue(page.lookHeld)
+        request.cancel()
+        restoring.complete(Unit)
+        request.join()
+        assertEquals(3000, page.restoredTo)
+        assertFalse(page.marked)
+        assertFalse(page.lookHeld)
     }
 
     @Test

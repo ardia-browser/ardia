@@ -1655,15 +1655,22 @@ internal class WebViewPage(
         if (ErrorPages.takesFromPage(failedUrl)) webView?.let { readPageLook(it) }
     }
 
+    private var finishedWhileHeld = false
     internal var lookHeld = false
         set(held) {
             if (field == held) return
             field = held
-            if (!held && ErrorPages.takesFromPage(failedUrl)) webView?.let { readPageLook(it) }
+            if (held) return
+            val finished = finishedWhileHeld
+            finishedWhileHeld = false
+            if (ErrorPages.takesFromPage(failedUrl)) webView?.let { readPageLook(it, pageFinished = finished) }
         }
 
     private fun readPageLook(web: WebView, pageFinished: Boolean = false) {
-        if (lookHeld && !pageFinished) return
+        if (lookHeld) {
+            finishedWhileHeld = finishedWhileHeld || pageFinished
+            return
+        }
         val url = web.url ?: return
         if (!BrowserUrl.isWeb(url)) return
         val generation = mutableState.value.navigationGeneration

@@ -166,6 +166,7 @@ class PageFrameCaptureTest {
         val looks = { web(regular).evaluated.count { it.startsWith(engine.scripts.pageLook) } }
         val before = looks()
         regular.setFooterClearance(80f)
+        regular.pageFinished(web(regular), "https://example.com/")
         settle()
         assertEquals(before, looks())
         capture.onScrollCaptureEnd {}

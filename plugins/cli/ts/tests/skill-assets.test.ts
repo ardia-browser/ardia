@@ -60,3 +60,18 @@ test("SKILL.md, embedded skill assets, and find help warn that bare find clicks 
   expect(findHelp).toContain("find role button --name Save is visible");
   expect(allHelp).toContain("omitting [action] clicks the match (triggers side effects)");
 });
+
+test("the skill sends steps only the user can do to tabs.handoff, with a call timeout that outlasts the wait", () => {
+  const embedded = new Map(SKILL_FILES);
+  const automation = embedded.get("references/automation.md") ?? "";
+  expect(embedded.get("SKILL.md") ?? "").toContain("ardia call tabs.handoff");
+  expect(automation).toContain("## Hand a tab to the user");
+  const handoffs = automation.split("\n").filter((line) => line.startsWith("ardia call tabs.handoff"));
+  expect(handoffs.length).toBeGreaterThan(0);
+  for (const line of handoffs) {
+    const seconds = Number(/-p seconds:=(\d+)/u.exec(line)?.[1]);
+    const timeout = Number(/--timeout (\d+)/u.exec(line)?.[1]);
+    expect(line).toContain("-p tab=<appTabId>");
+    expect(timeout).toBeGreaterThan(seconds);
+  }
+});

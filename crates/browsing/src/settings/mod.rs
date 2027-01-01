@@ -1,12 +1,13 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::fmt;
 
 use omnibox::engines::{CustomSearchEngine, custom_engines_from};
 
-use crate::adaptive_dark;
 use crate::archive::AutoArchiveInterval;
 
+mod kept_entries;
 mod site_searches;
+use kept_entries::{EntryList, KeptEntries};
 pub use site_searches::StoredSiteSearches;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -51,6 +52,7 @@ enum Kind {
     Text { longest: usize },
     Json { longest: usize },
     Pattern(fn(&str) -> bool),
+    Entries(EntryList),
 }
 
 macro_rules! settings {
@@ -125,38 +127,20 @@ pub fn keyboard_heights(raw: &str) -> bool {
         })
 }
 
-#[must_use]
-pub fn host_list(raw: &str) -> bool {
-    serde_json::from_str::<Vec<String>>(raw).is_ok_and(|hosts| {
-        hosts.len() <= 10_000
-            && hosts
-                .iter()
-                .all(|h| !h.is_empty() && h.len() <= 253 && !h.chars().any(char::is_control))
-    })
+fn is_host(host: &str) -> bool {
+    !host.is_empty() && host.len() <= 253 && !host.chars().any(char::is_control)
 }
 
-#[must_use]
-pub fn id_list(raw: &str) -> bool {
-    serde_json::from_str::<Vec<String>>(raw).is_ok_and(|ids| {
-        ids.len() <= 1_000 && ids.iter().all(|id| omnibox::safety::is_clean_id(id))
-    })
-}
+const HOSTS: EntryList = EntryList::Texts {
+    most: 10_000,
+    reads: is_host,
+};
+const IDS: EntryList = EntryList::Texts {
+    most: 1_000,
+    reads: omnibox::safety::is_clean_id,
+};
 
 pub const LONGEST_SITE_SEARCHES: usize = 256 * 1024;
-
-#[must_use]
-pub fn adaptive_dark_sites_from(raw: &str) -> Option<BTreeMap<String, bool>> {
-    let sites: BTreeMap<String, bool> = serde_json::from_str(raw).ok()?;
-    (sites.len() <= adaptive_dark::MAX_SITES
-        && sites
-            .keys()
-            .all(|site| adaptive_dark::normalize_site(site).as_deref() == Some(site.as_str())))
-    .then_some(sites)
-}
-
-fn adaptive_dark_sites(raw: &str) -> bool {
-    adaptive_dark_sites_from(raw).is_some()
-}
 
 fn custom_site_searches(raw: &str) -> bool {
     raw.len() <= LONGEST_SITE_SEARCHES
@@ -196,7 +180,7 @@ pub fn language_code(raw: &str) -> bool {
 settings! {
     AutoArchiveInterval = "tabs.autoArchiveInterval", Kind::Pattern(auto_archive_interval), SettingValue::Text(AutoArchiveInterval::Never.key().into());
     NightShade = "browsing.nightShade", Kind::Choice(NIGHT_SHADE), SettingValue::Text("disabled".into());
-    AdaptiveDarkSites = "browsing.adaptiveDarkSites", Kind::Pattern(adaptive_dark_sites), SettingValue::Text("{}".into());
+    AdaptiveDarkSites = "browsing.adaptiveDarkSites", Kind::Entries(EntryList::Sites), SettingValue::Text("{}".into());
     SwipeNavigation = "browsing.swipeNavigation", Kind::Choice(SWIPE), SettingValue::Text("screenEdges".into());
     AppLinks = "browsing.appLinks", Kind::Choice(APP_LINKS), SettingValue::Text("app".into());
     SearchSuggestions = "browsing.searchSuggestions", Kind::Flag, SettingValue::Bool(true);
@@ -242,8 +226,8 @@ settings! {
     BlockingAds = "blocking.ads", Kind::Flag, SettingValue::Bool(true);
     BlockingTrackers = "blocking.trackers", Kind::Flag, SettingValue::Bool(true);
     BlockingCookieBanners = "blocking.cookieBanners", Kind::Flag, SettingValue::Bool(true);
-    BlockingExemptHosts = "blocking.exemptHosts", Kind::Pattern(host_list), SettingValue::Text("[]".into());
-    FilterSelection = "filters.selection", Kind::Pattern(id_list), SettingValue::Unset;
+    BlockingExemptHosts = "blocking.exemptHosts", Kind::Entries(HOSTS), SettingValue::Text("[]".into());
+    FilterSelection = "filters.selection", Kind::Entries(IDS), SettingValue::Unset;
     MyFilters = "filters.myFilters", Kind::Text { longest: 1024 * 1024 }, SettingValue::Text(String::new());
     TranslateLanguage = "browsing.translateLanguage", Kind::Pattern(language_code), SettingValue::Unset;
     PageSummaries = "pageSummaries.enabled", Kind::Flag, SettingValue::Bool(true);
@@ -295,6 +279,20 @@ impl SettingKey {
                 && serde_json::from_str::<serde_json::Value>(raw).is_ok())
             .then(|| SettingValue::Text(raw.to_owned())),
             Kind::Pattern(accepts) => accepts(raw).then(|| SettingValue::Text(raw.to_owned())),
+            Kind::Entries(list) => list
+                .read(raw)
+                .is_some_and(|(_, kept)| kept.is_empty())
+                .then(|| SettingValue::Text(raw.to_owned())),
+        }
+    }
+
+    #[must_use]
+    pub fn can_import(self, raw: &str) -> bool {
+        match self.kind() {
+            Kind::Entries(list) => {
+                raw.len() <= kept_entries::LONGEST_IMPORT && list.read(raw).is_some()
+            }
+            _ => self.parse(raw).is_some(),
         }
     }
 
@@ -344,6 +342,7 @@ pub fn format_number(number: f64) -> String {
 #[derive(Clone, Debug, Default)]
 pub struct Settings {
     values: HashMap<SettingKey, SettingValue>,
+    kept: HashMap<SettingKey, KeptEntries>,
 }
 
 impl Settings {
@@ -361,13 +360,23 @@ impl Settings {
     }
 
     pub fn insert_loaded(&mut self, key: &str, raw: &str) -> bool {
-        if let Some(setting_key) = SettingKey::from_key(key)
-            && let Some(value) = setting_key.loaded(raw)
-        {
-            self.values.insert(setting_key, value);
-            return true;
-        }
-        false
+        let Some(setting_key) = SettingKey::from_key(key) else {
+            return false;
+        };
+        let value = if let Kind::Entries(list) = setting_key.kind() {
+            let (readable, kept) = list
+                .read(raw)
+                .map_or_else(|| (None, list.keep_whole(raw)), |(r, k)| (Some(r), k));
+            self.kept.insert(setting_key, kept);
+            readable.map(SettingValue::Text)
+        } else {
+            setting_key.loaded(raw)
+        };
+        let Some(value) = value else {
+            return false;
+        };
+        self.values.insert(setting_key, value);
+        true
     }
 
     #[must_use]
@@ -388,18 +397,19 @@ impl Settings {
         key: SettingKey,
         value: &SettingValue,
     ) -> Result<Option<String>, SettingError> {
-        let stored = key.validate(value)?;
-        match &stored {
-            Some(raw) => {
-                if let Some(parsed) = key.parse(raw) {
-                    self.values.insert(key, parsed);
-                }
-            }
-            None => {
-                self.values.remove(&key);
-            }
+        let Some(raw) = key.validate(value)? else {
+            self.values.remove(&key);
+            self.kept.remove(&key);
+            return Ok(None);
+        };
+        let stored = match self.kept.get(&key) {
+            Some(kept) => kept.joined_to(&raw)?,
+            None => raw.clone(),
+        };
+        if let Some(parsed) = key.parse(&raw) {
+            self.values.insert(key, parsed);
         }
-        Ok(stored)
+        Ok(Some(stored))
     }
 
     #[must_use]

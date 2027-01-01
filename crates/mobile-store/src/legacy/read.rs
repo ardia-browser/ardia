@@ -366,7 +366,7 @@ fn preference_value(key: SettingKey, raw: &str) -> Option<String> {
         (SettingKey::SwipeNavigation, "off") => "disabled",
         _ => raw,
     };
-    key.parse(mapped).map(|_| mapped.to_owned())
+    key.can_import(mapped).then(|| mapped.to_owned())
 }
 
 fn changed_preference(

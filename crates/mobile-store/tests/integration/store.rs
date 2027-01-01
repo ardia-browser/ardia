@@ -320,6 +320,8 @@ fn a_partial_expo_database_imports_what_it_has() {
         .execute_batch(
             "CREATE TABLE preferences (key TEXT, value TEXT);
              INSERT INTO preferences VALUES ('browsing.swipeNavigation', 'off');
+             INSERT INTO preferences VALUES ('blocking.exemptHosts', '[\"a.example\",\"\"]');
+             INSERT INTO preferences VALUES ('filters.selection', 'not a list');
              PRAGMA user_version = 1;",
         )
         .unwrap();
@@ -331,6 +333,14 @@ fn a_partial_expo_database_imports_what_it_has() {
     assert_eq!(
         store.setting(SettingKey::SwipeNavigation),
         SettingValue::Text("disabled".into())
+    );
+    assert_eq!(
+        store.setting(SettingKey::BlockingExemptHosts),
+        SettingValue::Text(r#"["a.example"]"#.into())
+    );
+    assert_eq!(
+        store.setting(SettingKey::FilterSelection),
+        SettingValue::Unset
     );
 }
 

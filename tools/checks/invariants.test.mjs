@@ -4761,6 +4761,8 @@ test("Wayland external links forward the launch token to the routed surface", ()
   assert.match(fn(`${state}/actions/mod.rs`, "run"), /Action::OpenBackgroundWindow[^]*?\.open_window_with_focus\(kind, Some\(profile\), Some\(url\), None, false\)/);
   assert.match(fn(`${state}/actions/window_ops.rs`, "open_bare_window"), /if focus \{\s*Arc::make_mut\(&mut self\.s\.focus_order\)\.insert/);
   assert.match(fn(`${app}/shell/mod.rs`, "open_browser_window"), /let background = !self\.coordinator\.should_focus_browser_window\(&window\)/);
+  const presentation = fn(`${app}/shell/effects.rs`, "finish_browser_presentation");
+  assert.match(presentation, /if !background && !switches_space \{\s*crate::little_space::retarget_or_cancel\(None\);\s*\}[^]*?match crate::window_present::open_presentation/);
   const request = fn(`${app}/shell/effects.rs`, "request_focus");
   assert.match(request, /if background \{[^]*?else if !Self::retarget_or_cancel_space_switch\(handle, cx\) \{\s*Self::focus_window\(handle, token.as_deref\(\), cx\)/);
   assert.match(fn(`${app}/shell/utility.rs`, "retarget_or_cancel_space_switch"), /crate::little_space::retarget_or_cancel\(Self::native_for_space_switch\(handle, cx\)\)/);

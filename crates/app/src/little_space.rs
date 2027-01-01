@@ -497,6 +497,7 @@ mod tests {
             Depart,
             Defer(usize),
             Focus(usize),
+            ForegroundOpen,
             Timeout(bool, bool),
         }
 
@@ -513,6 +514,7 @@ mod tests {
             Step::Defer(2),
             Step::Focus(1),
             Step::Focus(99),
+            Step::ForegroundOpen,
             Step::Timeout(false, false),
             Step::Timeout(true, false),
             Step::Timeout(true, true),
@@ -593,6 +595,20 @@ mod tests {
                         } else {
                             assert_eq!(next.windows.last(), Some(&w));
                         }
+                    }
+                    Step::ForegroundOpen => {
+                        let survivors = next
+                            .retarget_focus(None)
+                            .expect_err("new window is not enrolled");
+                        assert!(survivors.iter().all(|&w| !next_closed[w]));
+                        assert_eq!(
+                            next.on_space_changed(current_gen, true),
+                            SwitchOutcome::Ignore
+                        );
+                        assert_eq!(
+                            next.on_timeout(current_gen, true, true),
+                            SwitchOutcome::Ignore
+                        );
                     }
                     Step::Timeout(active, on_active) => {
                         let out = next.on_timeout(current_gen, active, on_active);

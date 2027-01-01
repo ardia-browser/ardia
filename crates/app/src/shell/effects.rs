@@ -2,6 +2,8 @@ use futures::future::{Either, select};
 use gpui::ClipboardItem;
 use ui::UiHost as _;
 
+use crate::window_present::OpenPresentation;
+
 use super::{
     App, DownloadsChoice, DownloadsQuestion, Shell, ShellBackend, ShellEffect, ShellMode,
     UtilityWindowKind,
@@ -21,6 +23,9 @@ impl Shell {
         let state = self.coordinator.shown_state();
         let switches_space = opening
             .is_some_and(|o| o.switches_space(state.settings.little_ardia_opens_in_ardia_space));
+        if !background && !switches_space {
+            crate::little_space::retarget_or_cancel(None);
+        }
         let deferred = if background && switches_space && !self.coordinator.config().background {
             state
                 .focus_order
@@ -38,27 +43,26 @@ impl Shell {
             pending.is_some(),
             present_if_unfocused,
         ) {
-            crate::window_present::OpenPresentation::SwitchSpace => {
+            OpenPresentation::SwitchSpace => {
                 let token = pending.and_then(|(_, token)| token);
                 if !self.switch_to_window_space(window, target, handle, None, cx) {
+                    crate::little_space::retarget_or_cancel(None);
                     Self::focus_window(handle, token.as_deref(), cx);
                 }
             }
-            crate::window_present::OpenPresentation::DeferSpaceSwitch => {
+            OpenPresentation::DeferSpaceSwitch => {
                 if !self.switch_to_window_space(window, target, handle, deferred, cx)
                     && present_if_unfocused
                 {
                     self.present(window, handle, opening, cx);
                 }
             }
-            crate::window_present::OpenPresentation::FocusPending => {
+            OpenPresentation::FocusPending => {
                 let token = pending.and_then(|(_, token)| token);
                 Self::focus_window(handle, token.as_deref(), cx);
             }
-            crate::window_present::OpenPresentation::Present => {
-                self.present(window, handle, opening, cx);
-            }
-            crate::window_present::OpenPresentation::None => {}
+            OpenPresentation::Present => self.present(window, handle, opening, cx),
+            OpenPresentation::None => {}
         }
     }
 

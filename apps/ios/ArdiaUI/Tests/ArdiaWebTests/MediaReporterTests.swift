@@ -161,11 +161,12 @@ import Testing
       var seek = (target) => { \(PageScripts.fullScreenSeek) };
       var before = clock();
       seek(9);
+      var early = video.currentTime;
       video.webkitDisplayingFullscreen = true;
       seek(99);
       """)
     #expect(context.exception == nil)
-    #expect(context.evaluateScript("[before === null, clock(), other.currentTime].join()").toString() == "true,10,10,4")
+    #expect(context.evaluateScript("[before === null, early, clock(), other.currentTime].join()").toString() == "true,4,10,10,4")
     #expect(context.evaluateScript("video.duration = Infinity; clock() === null").toBool())
   }
 

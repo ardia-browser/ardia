@@ -8,32 +8,38 @@ import WebKit
 
 public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
   public private(set) static var orientations = UIInterfaceOrientationMask.allButUpsideDown
-  private static let dimmest: CGFloat = 0.01
+  private static var search: Task<Void, Never>?
   private static let aboveControls: CGFloat = 116
 
   private weak var webView: WKWebView?
-  private let page: WKFrameInfo
+  private var page: WKFrameInfo
   private weak var surface: UIView?
   private weak var scene: UIWindowScene?
   private let pan = UIPanGestureRecognizer()
   private let peek = UITapGestureRecognizer()
   private let hud = VideoGestureReading()
+  private lazy var reading = UIHostingController(rootView: VideoGestureHUD(reading: hud))
   private let volume = MPVolumeView(frame: CGRect(x: -2000, y: -2000, width: 10, height: 10))
   private let rotate = UIButton(configuration: .glass())
   private var gesture: VideoGesture?
   private var startLevel: CGFloat = 0
+  private var touches = 0
+  private var canSeek = true
   private var clock: VideoClock?
-  private var brightness: (before: CGFloat, chosen: CGFloat)?
+  private var seekTravel: CGFloat?
+  private var brightness = VideoBrightness()
   private var orientationBefore: UIInterfaceOrientationMask?
   private var hidesHUD: Task<Void, Never>?
   private var hidesRotate: Task<Void, Never>?
 
   static func follow(_ webView: WKWebView, in page: WKFrameInfo) {
-    Task { [weak webView] in
+    search?.cancel()
+    search = Task { [weak webView] in
       for _ in 0..<30 {
-        guard let webView else { return }
+        guard let webView, !Task.isCancelled else { return }
         if let surface = playerSurface() {
-          if !surface.subviews.contains(where: { $0 is VideoGestures }) { VideoGestures(webView, page).cover(surface) }
+          guard let shown = surface.subviews.lazy.compactMap({ $0 as? VideoGestures }).first else { return VideoGestures(webView, page).cover(surface) }
+          (shown.webView, shown.page) = (webView, page)
           return
         }
         try? await Task.sleep(for: .milliseconds(100))
@@ -83,11 +89,10 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
     }
     volume.alpha = 0.01
     addSubview(volume)
-    let reading = UIHostingController(rootView: VideoGestureHUD(reading: hud)).view!
-    reading.backgroundColor = .clear
-    reading.frame = bounds
-    reading.autoresizingMask = autoresizingMask
-    addSubview(reading)
+    reading.view.backgroundColor = .clear
+    reading.view.frame = bounds
+    reading.view.autoresizingMask = autoresizingMask
+    addSubview(reading.view)
     rotate.configuration?.image = UIImage(systemName: "rotate.right")
     rotate.configuration?.baseForegroundColor = .white
     rotate.accessibilityLabel = String(localized: "Rotate")
@@ -119,25 +124,22 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
   public override func didMoveToWindow() {
     super.didMoveToWindow()
     guard window == nil else { return }
-    left()
-    brightness = nil
+    show(brightness.ended())
     pan.view?.removeGestureRecognizer(pan)
     peek.view?.removeGestureRecognizer(peek)
     if let orientationBefore {
       turn(to: orientationBefore)
-      Self.orientations = .allButUpsideDown
+      allow(.allButUpsideDown)
     }
     removeFromSuperview()
   }
 
-  @objc private func left() {
-    guard let brightness, let screen = scene?.screen else { return }
-    screen.brightness = brightness.before
-  }
+  @objc private func left() { show(brightness.left()) }
 
-  @objc private func returned() {
-    guard let brightness, let screen = scene?.screen else { return }
-    if abs(screen.brightness - brightness.before) < 0.01 { screen.brightness = brightness.chosen } else { self.brightness = nil }
+  @objc private func returned() { show(brightness.returned(to: scene?.screen.brightness ?? 0)) }
+
+  private func show(_ level: CGFloat?) {
+    if let level { scene?.screen.brightness = level }
   }
 
   @objc private func rotated() {
@@ -148,9 +150,13 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
     showRotate()
   }
 
-  private func turn(to mask: UIInterfaceOrientationMask) {
+  private func allow(_ mask: UIInterfaceOrientationMask) {
     Self.orientations = mask
     scene?.windows.flatMap(Self.controllers).forEach { $0.setNeedsUpdateOfSupportedInterfaceOrientations() }
+  }
+
+  private func turn(to mask: UIInterfaceOrientationMask) {
+    allow(mask)
     scene?.requestGeometryUpdate(.iOS(interfaceOrientations: mask))
   }
 
@@ -166,18 +172,24 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
   }
 
   public func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
-    !sequence(first: touch.view, next: { $0?.superview }).contains { $0 is UIControl }
+    guard !sequence(first: touch.view, next: { $0?.superview }).contains(where: { $0 is UIControl }) else { return false }
+    if recognizer === pan {
+      touches += 1
+      canSeek = true
+      readClock { $0.canSeek = $1 != nil }
+    }
+    return true
   }
 
   public override func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
     guard recognizer === pan, let surface else { return true }
     let moved = pan.translation(in: surface), now = pan.location(in: surface)
     gesture = VideoGesture.begins(at: CGPoint(x: now.x - moved.x, y: now.y - moved.y), velocity: pan.velocity(in: surface), in: surface.bounds.size)
-    return gesture != nil
+    return gesture != nil && (gesture != .seek || canSeek)
   }
 
   public func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldBeRequiredToFailBy other: UIGestureRecognizer) -> Bool {
-    recognizer === pan && !(other is UITapGestureRecognizer || other is UILongPressGestureRecognizer)
+    recognizer === pan && !(other is UITapGestureRecognizer || other is UILongPressGestureRecognizer || other is UIPinchGestureRecognizer)
   }
 
   public func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
@@ -189,30 +201,42 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
     if pan.state == .began { begin(gesture) }
     if pan.state == .began || pan.state == .changed { move(gesture, by: pan.translation(in: surface), in: surface.bounds.size) }
     guard pan.state == .ended || pan.state == .cancelled else { return }
-    if pan.state == .ended, gesture == .seek, let clock {
-      let target = clock.target(travelled: pan.translation(in: surface).x, width: surface.bounds.width)
-      webView?.callAsyncJavaScript(PageScripts.fullScreenSeek, arguments: ["target": target], in: page, in: .world(name: PageScripts.mediaWorldName)) { _ in }
-    }
+    if pan.state == .ended, gesture == .seek { seek(by: pan.translation(in: surface).x) }
     self.gesture = nil
-    clock = nil
     hidesHUD = Task { [hud] in
       try? await Task.sleep(for: .milliseconds(700))
       if !Task.isCancelled { hud.isShown = false }
     }
   }
 
+  private var volumeSlider: UISlider? { volume.subviews.lazy.compactMap { $0 as? UISlider }.first }
+
   private func begin(_ gesture: VideoGesture) {
     hidesHUD?.cancel()
     switch gesture {
     case .brightness: startLevel = scene?.screen.brightness ?? 0
-    case .volume: startLevel = CGFloat(AVAudioSession.sharedInstance().outputVolume)
+    case .volume: startLevel = CGFloat(volumeSlider?.value ?? AVAudioSession.sharedInstance().outputVolume)
     case .seek:
       hud.isShown = false
-      webView?.callAsyncJavaScript(PageScripts.fullScreenClock, arguments: [:], in: page, in: .world(name: PageScripts.mediaWorldName)) { [weak self] result in
-        guard let self, self.gesture == .seek else { return }
-        clock = VideoClock(try? result.get())
+      (clock, seekTravel) = (nil, nil)
+      readClock {
+        $0.clock = $1
+        if let travel = $0.seekTravel { $0.seek(by: travel) }
       }
     }
+  }
+
+  private func readClock(_ then: @escaping (VideoGestures, VideoClock?) -> Void) {
+    webView?.callAsyncJavaScript(PageScripts.fullScreenClock, arguments: [:], in: page, in: .world(name: PageScripts.mediaWorldName)) { [weak self, touches] result in
+      if let self, self.touches == touches { then(self, VideoClock(try? result.get())) }
+    }
+  }
+
+  private func seek(by travel: CGFloat) {
+    seekTravel = travel
+    guard let clock else { return }
+    let target = clock.target(travelled: travel, width: bounds.width)
+    webView?.callAsyncJavaScript(PageScripts.fullScreenSeek, arguments: ["target": target], in: page, in: .world(name: PageScripts.mediaWorldName)) { _ in }
   }
 
   private func move(_ gesture: VideoGesture, by travelled: CGPoint, in size: CGSize) {
@@ -220,14 +244,11 @@ public final class VideoGestures: UIView, UIGestureRecognizerDelegate {
     let percent = Double(level).formatted(.percent.precision(.fractionLength(0)))
     switch gesture {
     case .brightness:
-      guard let screen = scene?.screen else { return }
-      brightness = (brightness?.before ?? screen.brightness, max(Self.dimmest, level))
-      screen.brightness = max(Self.dimmest, level)
+      show(brightness.chose(level, over: scene?.screen.brightness ?? level))
       hud.show("sun.max.fill", percent, String(localized: "Brightness"), level)
     case .volume:
-      let slider = volume.subviews.lazy.compactMap { $0 as? UISlider }.first
-      slider?.setValue(Float(level), animated: false)
-      slider?.sendActions(for: .valueChanged)
+      volumeSlider?.setValue(Float(level), animated: false)
+      volumeSlider?.sendActions(for: .valueChanged)
       hud.show(level > 0 ? "speaker.wave.2.fill" : "speaker.slash.fill", percent, String(localized: "Volume"), level)
     case .seek:
       guard let clock else { return }

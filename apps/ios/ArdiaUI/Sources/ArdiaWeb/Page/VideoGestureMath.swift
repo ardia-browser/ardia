@@ -18,6 +18,41 @@ nonisolated public struct VideoClock: Equatable, Sendable {
   }
 }
 
+nonisolated struct VideoBrightness: Hashable {
+  private static let dimmest: CGFloat = 0.01
+  private var before: CGFloat?
+  private var chosen: CGFloat?
+  private var isAway = false
+
+  mutating func chose(_ level: CGFloat, over current: CGFloat) -> CGFloat? {
+    guard !isAway else { return nil }
+    before = before ?? current
+    chosen = max(Self.dimmest, level)
+    return chosen
+  }
+
+  mutating func left() -> CGFloat? {
+    guard !isAway else { return nil }
+    isAway = true
+    return before
+  }
+
+  mutating func returned(to current: CGFloat) -> CGFloat? {
+    guard isAway else { return nil }
+    isAway = false
+    guard let before, abs(current - before) < 0.01 else {
+      self = VideoBrightness()
+      return nil
+    }
+    return chosen
+  }
+
+  mutating func ended() -> CGFloat? {
+    defer { self = VideoBrightness() }
+    return isAway ? nil : before
+  }
+}
+
 nonisolated public enum VideoGesture: Equatable, Sendable {
   case brightness
   case volume

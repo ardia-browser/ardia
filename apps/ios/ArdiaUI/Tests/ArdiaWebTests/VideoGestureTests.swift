@@ -52,4 +52,37 @@ import Testing
     #expect(VideoGesture.change(-15) == "−0:15")
     #expect(VideoGesture.change(90) == "+1:30")
   }
+
+  private enum Step: CaseIterable { case swipe, leave, comeBack, controlCenter, end }
+
+  @Test func `brightness goes back after every order of swipes, trips away and endings`() {
+    func explore(_ state: VideoBrightness, screen: CGFloat, own: CGFloat, away: Bool, depth: Int) {
+      guard depth > 0 else { return }
+      for step in Step.allCases {
+        var (next, screen, own, away) = (state, screen, own, away)
+        switch step {
+        case .swipe where !away: screen = next.chose(0.9, over: screen) ?? screen
+        case .leave where !away: (screen, away) = (next.left() ?? screen, true)
+        case .comeBack where away: (screen, away) = (next.returned(to: screen) ?? screen, false)
+        case .controlCenter where away: (screen, own) = (0.7, 0.7)
+        case .end:
+          screen = next.ended() ?? screen
+          #expect(screen == own)
+          continue
+        default: continue
+        }
+        if away { #expect(screen == own) }
+        explore(next, screen: screen, own: own, away: away, depth: depth - 1)
+      }
+    }
+    explore(VideoBrightness(), screen: 0.4, own: 0.4, away: false, depth: 8)
+  }
+
+  @Test func `a chosen brightness returns with the person and never goes fully dark`() {
+    var level = VideoBrightness()
+    #expect(level.chose(0, over: 0.4) == 0.01)
+    #expect(level.left() == 0.4)
+    #expect(level.returned(to: 0.4) == 0.01)
+    #expect(level.ended() == 0.4)
+  }
 }

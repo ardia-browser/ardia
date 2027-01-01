@@ -967,6 +967,48 @@ class SnapshotIndexTest(Scratch):
                 snapshot_index.verify_parts(index, str(parts))
             self.assertEqual(spy.call_count, 5)
 
+    def test_process_pool_list_and_reconcile_match_serial_and_strip_tripwire_key(self):
+        from unittest import mock
+        import snapshot_index
+        root = self.tmp / "proc-tree"
+        for i in range(18):
+            write(root / f"third_party/pkg_{i:02d}/src.cc", f"pkg-{i}")
+            os.symlink("src.cc", root / f"third_party/pkg_{i:02d}/link.cc")
+        expected = []
+        for folder, dirs, files in os.walk(root):
+            dirs.sort()
+            for name in sorted(files):
+                path = pathlib.Path(folder) / name
+                st = path.lstat()
+                expected.append("\t".join([
+                    str(path.relative_to(root)),
+                    oct(stat.S_IFMT(st.st_mode)),
+                    oct(st.st_mode & 0o7777),
+                    str(st.st_size),
+                    str(st.st_mtime_ns),
+                    os.readlink(path) if path.is_symlink() else "",
+                ]) + "\n")
+        env = dict(os.environ, TRIPWIRE_KEY=KEY)
+        listed = subprocess.run(
+            [sys.executable, "-I", str(CI / "snapshot_index.py"), "list", "--root", str(root)],
+            capture_output=True, text=True, check=True, env=env,
+        ).stdout
+        self.assertEqual(listed.encode(), "".join(expected).encode())
+        listing_file = write(self.tmp / "proc-listing.tsv", listed)
+        extra = write(root / "third_party/pkg_00/extra.cc", "extra")
+        subprocess.run(
+            [sys.executable, "-I", str(CI / "snapshot_index.py"), "reconcile", "--root", str(root), "--listing", str(listing_file)],
+            capture_output=True, text=True, check=True, env=env,
+        )
+        self.assertFalse(extra.exists())
+        with mock.patch.dict(os.environ, {"TRIPWIRE_KEY": KEY}):
+            snapshot_index.init_walk_worker()
+            self.assertNotIn("TRIPWIRE_KEY", os.environ)
+        with mock.patch.dict(os.environ, {"TRIPWIRE_KEY": KEY}):
+            with snapshot_index.make_walk_pool(2, 18) as pool:
+                env_vals = [pool.submit(os.getenv, "TRIPWIRE_KEY").result() for _ in range(4)]
+        self.assertEqual(env_vals, [None, None, None, None])
+
 
 @unittest.skipUnless(sys.platform == "darwin" and shutil.which("zstd") and shutil.which("bsdtar"), "macOS with zstd")
 class MacTreeTest(Scratch):
@@ -1570,6 +1612,55 @@ esac
         self.assertTrue(mtime_rescue.mtimes_match(record, state))
         os.utime(files[412], ns=(1, 1))
         self.assertFalse(mtime_rescue.mtimes_match(record, state))
+
+    def test_mtime_record_restores_known_writable_drift_without_export(self):
+        src_file = write(self.tmp / "src/a.cc", "hello")
+        link_file = self.tmp / "src/a_link"
+        os.symlink("a.cc", link_file)
+        tool = write(self.tmp / "toolchain/sdk.h", "sdk")
+        file_rec = self.entry(src_file, src_file.stat().st_mtime_ns)
+        link_st = os.lstat(link_file)
+        link_rec = {
+            "name": str(link_file),
+            "id": {"mod_time": link_st.st_mtime_ns},
+            "kind": 3,
+            "updated_time": link_st.st_mtime_ns,
+            "target": "a.cc",
+        }
+        tool_rec = self.entry(tool, tool.stat().st_mtime_ns)
+        entries = [file_rec, link_rec, tool_rec]
+        siso, out = self.fake_siso(entries)
+        os.utime(src_file, ns=(5_000_000_000, 5_000_000_000))
+        os.utime(link_file, ns=(6_000_000_000, 6_000_000_000), follow_symlinks=False)
+        record = self.tmp / "out/mtimes.gz"
+        record.parent.mkdir()
+        run(CI / "mtime_rescue.py", "--out", out, "--siso", siso, "--save-mtimes", record)
+        index = write(self.tmp / "index.json", json.dumps({"out": {"mtimes_sha256": hashlib.sha256(record.read_bytes()).hexdigest()}}))
+        saved_siso = siso.read_bytes()
+        siso.unlink()
+        dry = run(CI / "mtime_rescue.py", "--out", out, "--siso", siso, "--index", index, "--dry-run")
+        self.assertIn("2 restore, 0 patch, 0 changed, 0 missing (dry run)", dry.stdout)
+        self.assertEqual(src_file.stat().st_mtime_ns, 5_000_000_000)
+        self.assertEqual(os.lstat(link_file).st_mtime_ns, 6_000_000_000)
+        restored = run(CI / "mtime_rescue.py", "--out", out, "--siso", siso, "--index", index)
+        self.assertIn("2 restore, 0 patch, 0 changed, 0 missing", restored.stdout)
+        self.assertEqual(src_file.stat().st_mtime_ns, file_rec["id"]["mod_time"])
+        self.assertEqual(os.lstat(link_file).st_mtime_ns, link_rec["id"]["mod_time"])
+        src_file.write_text("world")
+        os.utime(src_file, ns=(7_000_000_000, 7_000_000_000))
+        siso.write_bytes(saved_siso)
+        siso.chmod(0o755)
+        changed = run(CI / "mtime_rescue.py", "--out", out, "--siso", siso, "--index", index)
+        self.assertIn("1 changed", changed.stdout)
+        self.assertEqual(src_file.stat().st_mtime_ns, 7_000_000_000)
+        src_file.write_text("hello")
+        os.utime(src_file, ns=(8_000_000_000, 8_000_000_000))
+        excluded = run(CI / "mtime_rescue.py", "--out", out, "--siso", siso, "--index", index, "--writable", self.tmp / "other")
+        self.assertIn("1 patch", excluded.stdout)
+        self.assertEqual(src_file.stat().st_mtime_ns, 8_000_000_000)
+        imported = json.loads((self.tmp / "imported.json").read_text())
+        patched = {e["name"]: e["id"]["mod_time"] for e in imported["entries"]}
+        self.assertEqual(patched[str(src_file)], 8_000_000_000)
 
 
 class PlanTest(Scratch):

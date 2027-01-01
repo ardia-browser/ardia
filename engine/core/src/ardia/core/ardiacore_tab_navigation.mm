@@ -64,6 +64,7 @@ using ardiacore::NS;
   for (int i = 0; i < controller.GetEntryCount(); ++i) {
     content::NavigationEntry* entry = controller.GetEntryAtIndex(i);
     [entries addObject:@{
+      @"id" : @(entry->GetUniqueID()),
       @"url" : NS(entry->GetURL().spec()),
       @"title" : NS(entry->GetTitle()),
       @"current" : @(i == current),

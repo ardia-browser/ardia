@@ -562,6 +562,9 @@ fn typing_another_address_ends_a_run_of_links_and_following_a_link_does_not() {
                 .unwrap();
         }
         open_link("https://first.example/");
+        let first = store.deck_order().into_iter().nth(1).unwrap().id;
+        let id = Some(first);
+        store.apply(TabAction::Select { id }, 3).unwrap();
         store
             .commit_navigation(NavigationCommit {
                 transition,

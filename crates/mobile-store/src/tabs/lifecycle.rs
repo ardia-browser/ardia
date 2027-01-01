@@ -62,6 +62,12 @@ impl TabsData {
         }
     }
 
+    pub(crate) fn end_links(&mut self, beside: &str) {
+        let mut lifecycle = self.to_lifecycle();
+        lifecycle.end_links(beside);
+        self.openers = lifecycle.openers;
+    }
+
     pub(super) fn run_lifecycle(
         &mut self,
         command: TabCommand,

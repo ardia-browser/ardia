@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::hash::Hash;
 
-use super::{OpenTab, SpaceFilter, TabEntry, TabLifecycle, TabTransition};
+use super::{OpenTab, SpaceFilter, TabEntry, TabLifecycle, TabScope, TabTransition};
 
 #[must_use]
 pub fn end_of_links<'a, Id: Eq + Hash + ?Sized, At>(
@@ -29,17 +29,28 @@ pub fn switch_keeps_links<Id: PartialEq + ?Sized>(
 
 impl TabLifecycle {
     fn opener_of(&self, id: &str) -> Option<&str> {
-        self.openers.get(id).map(String::as_str)
+        let opener = self.openers.get(id).map(String::as_str);
+        opener.filter(|opener| self.find(opener).is_some())
     }
 
-    pub(super) fn apply_open_link(&mut self, mut open: OpenTab, transition: &mut TabTransition) {
-        let (id, page) = (open.id.clone(), open.after.clone());
-        if open.selecting {
-            self.openers.clear();
-        } else if let Some(last) = page.as_deref().and_then(|page| self.last_link_of(page)) {
-            open.after = Some(last);
+    fn closed_opener_of(&self, id: &str) -> Option<&str> {
+        let opener = self.openers.get(id).map(String::as_str);
+        opener.filter(|opener| self.find(opener).is_none())
+    }
+
+    fn row_of(&self, id: &str) -> Option<(TabScope, Option<&String>)> {
+        self.find(id)
+            .map(|tab| (tab.scope, space_in(&self.space_filter, tab)))
+    }
+
+    pub(super) fn apply_open_link(&mut self, open: OpenTab, transition: &mut TabTransition) {
+        let (id, page, selecting) = (open.id.clone(), open.after.clone(), open.selecting);
+        let last = page.as_deref().filter(|_| !selecting);
+        let behind = last.and_then(|page| self.last_link_of(page));
+        self.apply_open(open, behind.or_else(|| page.clone()).as_deref(), transition);
+        if selecting {
+            self.end_links(&id);
         }
-        self.apply_open(open, transition);
         if let Some(page) = page.filter(|page| self.is_private(page) == self.is_private(&id)) {
             self.openers.insert(id, page);
         }
@@ -66,10 +77,28 @@ impl TabLifecycle {
         let (Some(from), Some(to)) = (self.selected_id.as_deref(), to) else {
             return;
         };
-        let (here, there) = ((from, self.opener_of(from)), (to, self.opener_of(to)));
-        if from != to && self.find(to).is_some() && !switch_keeps_links(here, there) {
-            self.openers.clear();
+        if from == to || self.row_of(from) != self.row_of(to) {
+            return;
         }
+        let (here, there) = ((from, self.opener_of(from)), (to, self.opener_of(to)));
+        if !switch_keeps_links(here, there) {
+            self.end_links(to);
+        } else if self.closed_opener_of(from) != self.closed_opener_of(to) {
+            self.forget_links(|lc, link, page| lc.find(link).and(lc.find(page)).is_none());
+        }
+    }
+
+    pub fn end_links(&mut self, beside: &str) {
+        self.forget_links(|lc, link, _| {
+            let row = lc.row_of(link);
+            row.is_none() || row == lc.row_of(beside)
+        });
+    }
+
+    fn forget_links(&mut self, forgets: impl Fn(&Self, &str, &str) -> bool) {
+        let mut openers = std::mem::take(&mut self.openers);
+        openers.retain(|link, page| !forgets(self, link, page));
+        self.openers = openers;
     }
 
     pub(super) fn forget_gone_links(&mut self) {
@@ -90,7 +119,7 @@ fn space_in<'a>(filter: &'a SpaceFilter, tab: &'a TabEntry) -> Option<&'a String
 
 #[cfg(test)]
 mod tests {
-    use super::super::{LifecyclePolicy, TabCommand, TabScope};
+    use super::super::{LifecyclePolicy, TabCommand};
     use super::*;
 
     fn tab(id: &str, after: Option<&str>, selecting: bool, scope: TabScope) -> OpenTab {
@@ -232,6 +261,52 @@ mod tests {
     }
 
     #[test]
+    fn a_closed_page_does_not_end_the_run_of_another_page() {
+        let mut lc = page_and_other(TabScope::Regular);
+        link(&mut lc, "1", "page");
+        link(&mut lc, "2", "page");
+        select(&mut lc, "2");
+        link(&mut lc, "2a", "2");
+        close(&mut lc, "2", TabScope::Regular);
+        assert_eq!(lc.selected_id.as_deref(), Some("2a"));
+        select(&mut lc, "page");
+        link(&mut lc, "3", "page");
+        assert_eq!(order(&lc), "page 1 3 2a other");
+        lc.apply(TabCommand::ReopenLast { now: 4 });
+        assert_eq!(lc.opener_of("2a"), None);
+    }
+
+    #[test]
+    fn a_run_goes_on_after_a_visit_to_incognito_or_another_space() {
+        for (scope, space) in [
+            (TabScope::Private, None),
+            (TabScope::Regular, Some("work".to_owned())),
+        ] {
+            let mut lc = page_and_other(TabScope::Regular);
+            lc.space_filter = SpaceFilter {
+                current: Some("home".into()),
+                default_id: Some("home".into()),
+                known: vec!["home".into(), "work".into()],
+            };
+            link(&mut lc, "1", "page");
+            link(&mut lc, "2", "page");
+            select(&mut lc, "1");
+            lc.apply(TabCommand::OpenLink(OpenTab {
+                space_id: space,
+                ..tab("away", None, true, scope)
+            }));
+            select(&mut lc, "page");
+            link(&mut lc, "3", "page");
+            let order: Vec<String> = order(&lc)
+                .split(' ')
+                .filter(|id| *id != "away")
+                .map(str::to_owned)
+                .collect();
+            assert_eq!(order, ["page", "1", "2", "3", "other"]);
+        }
+    }
+
+    #[test]
     fn links_skip_tabs_of_another_space_and_leave_a_link_that_moved_there() {
         let mut lc = page_and_other(TabScope::Regular);
         lc.space_filter = SpaceFilter {
@@ -248,8 +323,15 @@ mod tests {
             now: 2,
         });
         assert!(!lc.openers.contains_key("1"));
+        lc.apply(TabCommand::MoveToSpace {
+            ids: vec!["page".into()],
+            space_id: Some("home".into()),
+            now: 2,
+        });
         link(&mut lc, "3", "page");
         assert_eq!(order(&lc), "page 1 2 3 other");
+        let space = lc.find("3").and_then(|tab| tab.space_id.as_deref());
+        assert_eq!(space, Some("home"));
     }
 
     #[test]

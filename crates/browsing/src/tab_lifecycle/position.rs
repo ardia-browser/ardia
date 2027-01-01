@@ -51,6 +51,15 @@ pub(super) fn place_after(
         .map_or(end, |tab| tab.position + POSITION_STEP / 2.0)
 }
 
+pub(super) fn insert_sorted(list: &mut Vec<TabEntry>, tab: TabEntry) {
+    list.retain(|existing| existing.id != tab.id);
+    let index = list
+        .iter()
+        .position(|existing| existing.position > tab.position)
+        .unwrap_or(list.len());
+    list.insert(index, tab);
+}
+
 #[cfg(kani)]
 #[kani::proof]
 fn position_between_stays_strictly_ordered() {

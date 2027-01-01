@@ -9,10 +9,8 @@ const needs = (job) => [job.needs ?? []].flat();
 const GIT = /\bgit((?:\s+(?:(?:-[cC]|--git-dir|--work-tree|--namespace|--config-env)(?:=|\s+)(?:"[^"]*"|'[^']*'|[^\s"'])+|--?[\w-]+(?:=(?:"[^"]*"|'[^']*'|[^\s"'])+)?))*)\s+([a-z][\w-]*)/g;
 const FOLDER = /\s(?:-C|--git-dir|--work-tree)(?:=|\s+)((?:"[^"]*"|'[^']*'|[^\s"'])+)/g;
 const MOVES = new Set(["checkout", "switch", "reset", "restore", "pull", "merge", "rebase"]);
-const TEMP_REF = /\bRUNNER_TEMP\b|\brunner\.temp\b/i;
-const WORKTREE_VALUE_OPT = /^(?:-[bB]|--reason)$/;
 const gitCommands = (run) =>
-  [...run.matchAll(GIT)].map(({ 0: full, 1: options, 2: name, index }) => ({ name, index, end: index + full.length, folders: [...options.matchAll(FOLDER)].map((match) => match[1]) }));
+  [...run.matchAll(GIT)].map(({ 1: options, 2: name, index }) => ({ name, index, folders: [...options.matchAll(FOLDER)].map((match) => match[1]) }));
 const movesCheckout = (run) =>
   gitCommands(run).some(({ name, folders }) => MOVES.has(name) && !(folders.length === 1 && folders[0] === '"$RUNNER_TEMP/metadata"'));
 
@@ -29,61 +27,10 @@ const isWorkspaceDir = (dir) => {
   );
 };
 
-function worktreeAddPaths(step, text) {
-  const paths = [];
-  for (const { name, index, end } of gitCommands(text)) {
-    if (name !== "worktree") continue;
-    const tail = text.slice(end).match(/^\s+add\b((?:"[^"]*"|'[^']*'|[^\n;|&)])*)/);
-    if (!tail) continue;
-    const tokens = [...tail[1].matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map((match) => match[1] ?? match[2] ?? match[3]);
-    let endOpts = false;
-    for (let i = 0; i < tokens.length; i++) {
-      const token = tokens[i];
-      if (!endOpts && token === "--") { endOpts = true; continue; }
-      if (!endOpts && token.startsWith("-")) {
-        if (WORKTREE_VALUE_OPT.test(token)) i++;
-        continue;
-      }
-      const ref = token.match(/^\$(?:\{(\w+)\}|(\w+))$/);
-      let resolved = [token];
-      if (ref) {
-        const varName = ref[1] ?? ref[2];
-        const assigns = [...text.slice(0, index).matchAll(new RegExp(`\\b${varName}=(?:"([^"]*)"|'([^']*)'|([^\\s;|&)]+))`, "g"))].map((match) => match[1] ?? match[2] ?? match[3]);
-        if (assigns.length) resolved = assigns;
-        else if (step.env?.[varName] != null) resolved = [String(step.env[varName])];
-      }
-      for (const raw of resolved) {
-        const cleaned = raw.replace(/\/+$/, "") || raw;
-        if (cleaned.includes("/") || cleaned.startsWith("$")) paths.push(cleaned);
-      }
-      break;
-    }
-  }
-  return paths;
-}
-
-function reusesEarlierWorktree(step, text, rawWd, worktreePaths) {
-  return (
-    !isWorkspaceDir(rawWd) ||
-    Boolean(step.uses?.startsWith("./")) ||
-    /\b(?:cd|pushd|eval)\b/.test(text) ||
-    /\b(?:ba|da|z|k|a)?sh\b[^\n]*\s-[A-Za-z]*c[A-Za-z]*\b/.test(text) ||
-    /\benv\b[^\n]*(?:\s-C|\s--chdir\b)/.test(text) ||
-    gitCommands(text).some(({ name, folders }) => name === "worktree" || folders.length > 0) ||
-    TEMP_REF.test(text) ||
-    worktreePaths.some((dir) => text.includes(dir)) ||
-    Object.values(step.env ?? {}).some((value) => {
-      const str = String(value ?? "");
-      return TEMP_REF.test(str) || worktreePaths.some((dir) => str.includes(dir));
-    })
-  );
-}
-
-function runsOnlyReleaseScripts(run, sawWorktree, workspaceAnchored) {
-  const added = gitCommands(run).find(({ name }) => name === "worktree");
-  if (!added && !sawWorktree) return true;
-  const limit = added ? run.slice(0, added.index) : run;
-  const before = workspaceAnchored ? limit.split(/\b(?:cd|pushd)\b/)[0] : "";
+function runsOnlyReleaseScripts(run, workspaceAnchored) {
+  const added = gitCommands(run).find(({ name }) => name === "worktree") ?? /\bworktree\b/.exec(run);
+  if (!added) return true;
+  const before = workspaceAnchored ? run.slice(0, added.index).split(/\b(?:cd|pushd)\b/)[0] : "";
   const anchored = [...before.matchAll(/^(\w+)="\$PWD\/scripts\/[\w/-]+\.mjs"$/gm)];
   const names = anchored.map((match) => match[1]).filter((name) => run.split(`${name}=`).length === 2);
   const rest = anchored.reduce((text, [line]) => text.replace(line, ""), run);
@@ -112,22 +59,15 @@ function problems({ release, ...platforms }) {
     check(!isCheckout(step) || index === checkout, "generalized-tests checks out once");
   });
   const defaultWd = jobs.publish.defaults?.run?.["working-directory"] ?? release.defaults?.run?.["working-directory"];
-  const worktreePaths = [];
-  let sawWorktree = false;
-  for (const step of jobs.publish.steps) {
-    const label = step.name ?? step.id ?? step.uses ?? "(unnamed)";
+  let worktreeStepName = null;
+  jobs.publish.steps.forEach((step, index) => {
+    const name = step.name ?? step.uses ?? `step ${index + 1}`;
     const text = (step.run ?? "").replaceAll("\\\n", " ");
-    const rawWd = step["working-directory"] ?? defaultWd;
-    const stepAddsWorktree = gitCommands(text).some(({ name }) => name === "worktree");
-    check(!movesCheckout(text), `publish stays on the picked commit in ${label}`);
-    check(runsOnlyReleaseScripts(text, sawWorktree, isWorkspaceDir(rawWd)), `publish runs only the picked commit's scripts in ${label}`);
-    if (stepAddsWorktree) check(!/\b(?:GITHUB_ENV|GITHUB_OUTPUT)\b/.test(text), `publish never exports a main worktree path in ${label}`);
-    if (sawWorktree) check(!reusesEarlierWorktree(step, text, rawWd, worktreePaths), `publish never reuses an earlier main worktree in ${label}`);
-    if (stepAddsWorktree) {
-      sawWorktree = true;
-      worktreePaths.push(...worktreeAddPaths(step, text));
-    }
-  }
+    check(!movesCheckout(text), `publish stays on the picked commit in ${name}`);
+    check(runsOnlyReleaseScripts(text, isWorkspaceDir(step["working-directory"] ?? defaultWd)), `publish runs only the picked commit's scripts in ${name}`);
+    if (worktreeStepName) check(false, `publish runs no steps after ${worktreeStepName} creates a main worktree (found ${name})`);
+    if (!worktreeStepName && /\bworktree\b/.test(text)) worktreeStepName = name;
+  });
   for (const [id, job] of Object.entries(jobs)) {
     const refs = job.uses ? [job.with?.ref] : job.steps.filter(isCheckout).map((step) => step.with?.ref);
     for (const ref of refs) check(ref === PICKED, `release/${id} builds the picked commit`);
@@ -201,16 +141,16 @@ test("the release commit check catches each way back to the dispatched commit", 
   assert.ok(broken(({ release }) => release.jobs["generalized-tests"].steps.splice(1, 0, { uses: "./.github/actions/checks" })).length > 0, "checks before the switch");
 });
 
-test("the release commit check conservatively rejects worktree exports and post-worktree reuse", () => {
+test("the release commit check requires the main worktree step to be last in publish", () => {
   const nix = "Update Nix pins and site downloads";
   const broken = (change) => {
     const files = real();
     change(files);
     return problems(files);
   };
-  const after = (...steps) => ({ release }) => {
+  const atNix = (offset, step) => ({ release }) => {
     const list = release.jobs.publish.steps;
-    list.splice(list.findIndex(({ name }) => name === nix) + 1, 0, ...steps);
+    list.splice(list.findIndex(({ name }) => name === nix) + offset, 0, step);
   };
   const replaceNix = (from, to) => ({ release }) => {
     const step = release.jobs.publish.steps.find(({ name }) => name === nix);
@@ -218,66 +158,38 @@ test("the release commit check conservatively rejects worktree exports and post-
     step.run = step.run.replace(from, () => to);
   };
   const scriptsMsg = (name) => `publish runs only the picked commit's scripts in ${name}`;
-  const exportMsg = `publish never exports a main worktree path in ${nix}`;
-  const reuseMsg = (name) => `publish never reuses an earlier main worktree in ${name}`;
+  const afterMsg = (name) => `publish runs no steps after ${nix} creates a main worktree (found ${name})`;
 
   for (const [step, expected] of [
-    [{ name: "Refresh site metadata", run: 'cd "$RUNNER_TEMP/site"\nnode scripts/release/site-version.mjs "$VERSION"' }, [scriptsMsg("Refresh site metadata"), reuseMsg("Refresh site metadata")]],
-    [{ name: "Quoted-cd", run: 'cd "$RUNNER_TEMP/site" && ls' }, [reuseMsg("Quoted-cd")]],
-    [{ name: "Unquoted-cd", run: "cd $RUNNER_TEMP/site && ls" }, [reuseMsg("Unquoted-cd")]],
-    [{ name: "Braced-expr", run: "cd ${{ runner.temp }}/site && ls" }, [reuseMsg("Braced-expr")]],
-    [{ name: "Quote-split", run: 'root="$RUNNER_TEMP/si"\ncd "$root"te && ls' }, [reuseMsg("Quote-split")]],
-    [{ name: "Git-C", run: 'git -C "$RUNNER_TEMP/site" status' }, [reuseMsg("Git-C")]],
-    [{ name: "Node-site", run: 'node "$RUNNER_TEMP/site/scripts/release/extra.mjs"' }, [scriptsMsg("Node-site"), reuseMsg("Node-site")]],
-    [{ name: "Wd-site", "working-directory": "${{ runner.temp }}/site", run: "ls" }, [reuseMsg("Wd-site")]],
-    [{ name: "Wd-node", "working-directory": "${{ runner.temp }}/site", run: 'node scripts/release/site-version.mjs "$VERSION"' }, [scriptsMsg("Wd-node"), reuseMsg("Wd-node")]],
-    [{ name: "Local-action", uses: "./local-action" }, [reuseMsg("Local-action")]],
-    [{ name: "Env-chdir", run: 'env -C "$RUNNER_TEMP/site" ls' }, [reuseMsg("Env-chdir")]],
-    [{ name: "Env-bash-c", run: `env ROOT="$RUNNER_TEMP" bash -c 'cd "$ROOT/site" && ls'` }, [reuseMsg("Env-bash-c")]],
-    [{ name: "Heredoc-cd", run: "cat <<'EOF'\nSITE=\"$RUNNER_TEMP/safe\"\nEOF\ncd \"$SITE\" && ls" }, [reuseMsg("Heredoc-cd")]],
-    [{ name: "Env-temp", env: { SITE_DIR: "${{ runner.temp }}/site" }, run: 'echo "$SITE_DIR"' }, [reuseMsg("Env-temp")]],
-    [{ name: "Worktree-list", run: "git worktree list --porcelain" }, [reuseMsg("Worktree-list")]],
-    [{ name: "Eval", run: "eval 'echo hi'" }, [reuseMsg("Eval")]],
-    [{ name: "Unanchored-node", run: 'node scripts/release/site-version.mjs "$VERSION"' }, [scriptsMsg("Unanchored-node")]],
+    [{ name: "Cross-cd", run: 'cd "$RUNNER_TEMP/site" && ls' }, [afterMsg("Cross-cd")]],
+    [{ name: "Cross-node", run: 'node "$RUNNER_TEMP/site/scripts/release/extra.mjs"' }, [afterMsg("Cross-node")]],
+    [{ name: "Refresh site metadata", run: 'cd "$RUNNER_TEMP/site"\nnode scripts/release/site-version.mjs "$VERSION"' }, [afterMsg("Refresh site metadata")]],
+    [{ name: "Local-action", uses: "./local-action" }, [afterMsg("Local-action")]],
   ])
-    assert.deepEqual(broken(after(step)), expected, step.name);
-
-  for (const [label, snippet] of [
-    ["env", 'echo "SITE=$site" >> "$GITHUB_ENV"\n'],
-    ["grouped-env", '{ echo "SITE=$site"; } >> "$GITHUB_ENV"\n'],
-    ["printf-env", 'printf \'SITE=%s\\n\' "$site" >> "$GITHUB_ENV"\n'],
-    ["output", 'echo "site=$site" >> "$GITHUB_OUTPUT"\n'],
-  ])
-    assert.deepEqual(broken(replaceNix("gh workflow run", `${snippet}gh workflow run`)), [exportMsg], label);
-
-  assert.deepEqual(
-    broken((files) => {
-      replaceNix('site="$RUNNER_TEMP/site"', "site=$(mktemp -d)")(files);
-      replaceNix('git worktree add --detach "$site" FETCH_HEAD', '(git worktree add --detach "$site" FETCH_HEAD)')(files);
-      replaceNix("gh workflow run", 'echo "SITE=$site" >> "$GITHUB_ENV"\ngh workflow run')(files);
-    }),
-    [exportMsg],
-  );
+    assert.deepEqual(broken(atNix(1, step)), expected, step.name);
 
   for (const [label, from, to, step] of [
-    ["var-tmp", 'site="$RUNNER_TEMP/site"', 'site="/tmp/site"', { name: "Tmp-read", run: "cat /tmp/site/data.json" }],
-    ["inline-tmp", 'git worktree add --detach "$site" FETCH_HEAD', "git worktree add --detach /tmp/site FETCH_HEAD", { name: "Tmp-env", env: { DIR: "/tmp/site" }, run: "ls" }],
+    ["rel", 'site="$RUNNER_TEMP/site"', 'site="main-wt"', { name: "Read-rel", run: "cat main-wt/data.json" }],
+    ["quoted-git", 'git worktree add --detach "$site" FETCH_HEAD', `'git' worktree add --detach "$site" FETCH_HEAD`, { name: "After-quoted", run: 'echo "later"' }],
+    ["move", "gh workflow run", 'git worktree move "$site" /tmp/moved\ngh workflow run', { name: "After-move", run: "bash /tmp/moved/run.sh" }],
   ])
     assert.deepEqual(
       broken((files) => {
         replaceNix(from, to)(files);
-        after(step)(files);
+        atNix(1, step)(files);
       }),
-      [reuseMsg(step.name)],
+      [afterMsg(step.name)],
       label,
     );
 
-  for (const step of [
-    { name: "Notify", run: 'echo "done"' },
-    { name: "Deploy", run: "gh workflow run deploy.yml --ref main -f service=site" },
-  ])
-    assert.deepEqual(broken(after(step)), [], step.name);
-
+  assert.deepEqual(
+    broken((files) => {
+      replaceNix('git worktree add --detach "$site" FETCH_HEAD', `'git' worktree add --detach "$site" FETCH_HEAD`)(files);
+      replaceNix('node "$validated"', "node scripts/release/site-version.mjs")(files);
+    }),
+    [scriptsMsg(nix)],
+  );
+  assert.deepEqual(broken(atNix(0, { name: "Notify", run: 'echo "done"' })), []);
   for (const [wd, expected] of [
     [".", []],
     ["./", []],

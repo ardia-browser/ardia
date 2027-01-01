@@ -343,12 +343,13 @@ fn without_thousands(expression: &str) -> String {
 }
 
 fn calls_function(expression: &str) -> bool {
-    let lower = expression.to_ascii_lowercase();
-    lower.char_indices().any(|(i, c)| {
-        c.is_ascii_alphabetic()
-            && lower
-                .get(i + c.len_utf8()..)
-                .is_some_and(|rest| rest.trim_start().starts_with('('))
+    tokenize(expression).is_some_and(|tokens| {
+        tokens.windows(2).any(|pair| match pair {
+            [Token::Id(id), Token::Op("(")] => {
+                FUNCTIONS.contains(&id.as_str()) && id.ends_with(|c: char| c.is_ascii_alphabetic())
+            }
+            _ => false,
+        })
     })
 }
 
@@ -790,6 +791,38 @@ mod tests {
         assert_eq!(shown("1/3"), Some("0.333333333333".into()));
         assert_eq!(shown("2^-40"), None);
         assert_eq!(shown("1/2^40"), Some("9.09494701773e-13".into()));
+    }
+
+    #[test]
+    fn thousands_separators_count_in_brackets_after_operator_words() {
+        for (text, expected) in [
+            ("2 x (1,000 + 5)", "2010"),
+            ("20% of (1,000 + 500)", "300"),
+            ("2 X (1,000 + 5)", "2010"),
+            ("2x(1,000+5)", "2010"),
+            ("20%of(1,000+500)", "300"),
+            ("2 x ((1,000 + 5) x 2)", "4020"),
+            ("2 x (1,000.5 + 1)", "2003"),
+            ("-2 x (-1,000 - 5)", "2010"),
+            ("10% of (1,000)", "100"),
+            ("2,000 mod (1,000 + 5)", "995"),
+            ("pi (1,000 - 999)", "3.14159265359"),
+            ("2 x (1,000) m to km", "2 km"),
+            ("max(1,000, 5)", "5"),
+            ("2 x max(1,000, 5)", "10"),
+            ("log10(1,000)", "3"),
+            ("2 x (log10(1,000))", "6"),
+            ("2 x log(8, 2)", "6"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+        for word in [
+            " x ", "x", " X ", " × ", " of ", "of", " mod ", " ", " pi ", " e ", " tau ",
+        ] {
+            let grouped = evaluate(&format!("3{word}(1,000 + 5)"));
+            assert!(grouped.is_some(), "{word}");
+            assert_eq!(grouped, evaluate(&format!("3{word}(1000 + 5)")), "{word}");
+        }
     }
 
     #[test]

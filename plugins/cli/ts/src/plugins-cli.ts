@@ -490,6 +490,7 @@ function cmdCheck(args: Args, io: Io): number {
       ),
     );
   } else {
+    if (report.length === 0) io.say(shown(`No plugins in ${pluginsFolder(args)}`));
     for (const entry of report) {
       const problems = entry.get("problems") as string[];
       io.say(shown(`${entry.get("file") as string}: ${problems.length === 0 ? "ok" : ""}`));

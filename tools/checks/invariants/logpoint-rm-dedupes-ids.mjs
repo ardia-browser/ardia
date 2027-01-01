@@ -190,15 +190,50 @@ function collectPatternIdents(nameNode, out) {
   }
 }
 
+function containsIndexOfCall(root) {
+  let found = false;
+  const visit = (node) => {
+    if (found) return;
+    if (isIndexOfCall(node)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+  return found;
+}
+
+function referencedIdents(root) {
+  const names = new Set();
+  const visit = (node) => {
+    if (ts.isIdentifier(node)) {
+      const parent = node.parent;
+      if (
+        !(
+          (parent && ts.isPropertyAccessExpression(parent) && parent.name === node) ||
+          (parent && ts.isPropertyAssignment(parent) && parent.name === node) ||
+          (parent && ts.isMethodDeclaration(parent) && parent.name === node)
+        )
+      ) {
+        names.add(node.text);
+      }
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(root);
+  return names;
+}
+
 function collectIndexVars(body) {
   const indexVars = new Set();
   const aliasEdges = [];
   const visit = (node) => {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
-      if (isIndexOfCall(node.initializer)) indexVars.add(node.name.text);
+      if (containsIndexOfCall(node.initializer)) indexVars.add(node.name.text);
       else {
-        const rhs = unwrap(node.initializer);
-        if (rhs && ts.isIdentifier(rhs)) aliasEdges.push([node.name.text, rhs.text]);
+        for (const from of referencedIdents(node.initializer)) aliasEdges.push([node.name.text, from]);
       }
     } else if (
       ts.isBinaryExpression(node) &&
@@ -206,10 +241,9 @@ function collectIndexVars(body) {
       ts.isIdentifier(unwrap(node.left))
     ) {
       const target = unwrap(node.left).text;
-      if (isIndexOfCall(node.right)) indexVars.add(target);
+      if (containsIndexOfCall(node.right)) indexVars.add(target);
       else {
-        const rhs = unwrap(node.right);
-        if (rhs && ts.isIdentifier(rhs)) aliasEdges.push([target, rhs.text]);
+        for (const from of referencedIdents(node.right)) aliasEdges.push([target, from]);
       }
     }
     ts.forEachChild(node, visit);
@@ -488,12 +522,15 @@ function removePointsProblems(source) {
       continue;
     }
     const arg = unwrap(call.arguments[0]);
-    if (isIndexOfCall(arg)) {
+    if (!arg) continue;
+    if (containsIndexOfCall(arg)) {
       problems.push("removePoints must check indexOf result before calling splice");
       continue;
     }
-    if (arg && ts.isIdentifier(arg) && indexVars.has(arg.text) && !isGuardedIndex(sf, call, arg.text, fn.body)) {
-      problems.push(`removePoints must guard ${arg.text} as nonnegative before calling splice`);
+    for (const name of referencedIdents(arg)) {
+      if (indexVars.has(name) && !isGuardedIndex(sf, call, name, fn.body)) {
+        problems.push(`removePoints must guard ${name} as nonnegative before calling splice`);
+      }
     }
   }
 
@@ -561,7 +598,12 @@ test("removePoints deduplicates ids before validating or removing and guards spl
 
   const rejectedBodies = [
     "points.splice(points.indexOf(point), 1);",
+    "points.splice(points.indexOf(point) + 0, 1);",
     "const at = points.indexOf(point);\n    points.splice(at, 1);",
+    "const at = points.indexOf(point);\n    points.splice(at + 0, 1);",
+    "const idx = points.indexOf(point) + 0;\n    points.splice(idx, 1);",
+    "const at = points.indexOf(point);\n    const idx = at + 0;\n    points.splice(idx, 1);",
+    "const ok = true;\n    points.splice(ok ? points.indexOf(point) : 0, 1);",
     "const at = points.indexOf(point);\n    const other = 0;\n    if (other >= 0) points.splice(at, 1);",
     "const at = points.indexOf(point);\n    if (at >= -1) points.splice(at, 1);",
     "const at = points.indexOf(point);\n    if (at < -1) continue;\n    points.splice(at, 1);",

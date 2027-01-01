@@ -8,9 +8,9 @@ use core_graphics::display::{
 use gpui::{
     Bounds, DisplayId, Pixels, PlatformDisplay, Point, point, px, refresh_interval_from_hz, size,
 };
-use objc2::{msg_send, rc::Retained};
+use objc2::{MainThreadMarker, msg_send, rc::Retained};
 use objc2_app_kit::{NSEvent, NSScreen};
-use objc2_foundation::ns_string;
+use objc2_foundation::{NSMouseInRect, NSPoint, NSRect, ns_string};
 use std::{cell::RefCell, time::Duration};
 use uuid::Uuid;
 
@@ -113,6 +113,48 @@ impl MacDisplay {
 thread_local! {
     static LISTED_DISPLAYS: RefCell<(u64, Vec<CGDirectDisplayID>)> =
         const { RefCell::new((0, Vec::new())) };
+    static SCREEN_FRAMES: RefCell<(u64, Vec<(NSRect, NSRect)>)> =
+        const { RefCell::new((0, Vec::new())) };
+}
+
+pub fn visible_frame_at(point: NSPoint, main_thread: MainThreadMarker) -> Option<NSRect> {
+    let generation = crate::window::display_generation();
+    let kept =
+        SCREEN_FRAMES.with_borrow(|(read_at, frames)| *read_at == generation && !frames.is_empty());
+    if !kept {
+        let frames = NSScreen::screens(main_thread)
+            .iter()
+            .map(|screen| (screen.frame(), screen.visibleFrame()))
+            .collect();
+        SCREEN_FRAMES.set((generation, frames));
+    }
+    SCREEN_FRAMES.with_borrow(|(_, frames)| visible_frame_of(point, frames))
+}
+
+fn visible_frame_of(point: NSPoint, frames: &[(NSRect, NSRect)]) -> Option<NSRect> {
+    frames
+        .iter()
+        .find(|(frame, _)| NSMouseInRect(point, *frame, false))
+        .or_else(|| frames.first())
+        .map(|(_, visible)| *visible)
+}
+
+#[test]
+fn a_point_where_two_screens_touch_belongs_to_one_of_them() {
+    let screen = |x, y| {
+        NSRect::new(
+            NSPoint::new(x, y),
+            objc2_foundation::NSSize::new(1440., 900.),
+        )
+    };
+    let [main, right, above] = [screen(0., 0.), screen(1440., 0.), screen(0., 900.)];
+    let frames = [main, right, above].map(|frame| (frame, frame));
+    let at = |x, y| visible_frame_of(NSPoint::new(x, y), &frames);
+    assert_eq!(at(1439., 450.), Some(main));
+    assert_eq!(at(1440., 450.), Some(right));
+    assert_eq!(at(700., 900.), Some(main));
+    assert_eq!(at(700., 901.), Some(above));
+    assert_eq!(at(-5000., 450.), Some(main));
 }
 
 #[link(name = "ApplicationServices", kind = "framework")]

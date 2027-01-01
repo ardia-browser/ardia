@@ -827,6 +827,7 @@ test("an open popover and a drawn frame reuse what macOS said about the screens 
   assert.match(fn("gpui/src/window.rs", "display"), /cx\.platform\.known_display\(self\.display_id\?\)/);
   assert.match(fn("gpui_macos/src/platform.rs", "known_display"), /MacDisplay::known\(id\)/);
   assert.match(fn("gpui_macos/src/display.rs", "known"), /let generation = crate::window::display_generation\(\);[\s\S]*\*listed_at == generation \{\s*search\(listed\)[\s\S]*kept\.or_else\(\|\| \{[\s\S]*Self::all\(\)[\s\S]*LISTED_DISPLAYS\.set\(\(generation, listed\)\);/);
+  assert.match(fn("gpui_macos/src/display.rs", "visible_frame_at"), /let generation = crate::window::display_generation\(\);[\s\S]*\*read_at == generation[\s\S]*if !kept \{[\s\S]*visibleFrame\(\)[\s\S]*SCREEN_FRAMES\.set\(\(generation, frames\)\);/, "a context menu reuses the screens' frames");
   assert.match(fn("gpui/src/app.rs", "find_display"), /\{\s*self\.displays\(\)\s*\.iter\(\)/, "placing a window asks macOS");
   assert.match(fn("gpui_macos/src/display.rs", "find_by_id"), /\{\s*Self::all\(\)\.find\(/, "placing a window asks macOS");
 });

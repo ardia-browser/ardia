@@ -25,6 +25,26 @@ pub fn after_menu_actions(
 
 pub use crate::popup_host::popup_menu;
 
+#[derive(Clone, Copy)]
+pub struct ScreenRoom {
+    pub left: f64,
+    pub bottom: f64,
+    pub right: f64,
+    pub top: f64,
+}
+
+pub fn fitted_menu_corner(pointer: (f64, f64), menu: (f64, f64), room: ScreenRoom) -> (f64, f64) {
+    let top = pointer.1.max((room.bottom + menu.1).min(room.top));
+    let widest = (room.right - menu.0).max(room.left);
+    let beside = [(pointer.0 + 1.).max(room.left), pointer.0 - menu.0 - 1.]
+        .into_iter()
+        .find(|left| (room.left..=widest).contains(left));
+    let left = beside
+        .filter(|_| top > pointer.1)
+        .unwrap_or(pointer.0.min(widest));
+    (left, top)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Trashed {
     NotMoved,
@@ -47,7 +67,14 @@ mod tests {
     use std::sync::atomic::{AtomicIsize, Ordering};
     use std::sync::{Arc, Mutex};
 
-    use super::{after_menu_actions, picked};
+    use super::{ScreenRoom, after_menu_actions, fitted_menu_corner, picked};
+
+    const ROOM: ScreenRoom = ScreenRoom {
+        left: 0.,
+        bottom: 80.,
+        right: 1440.,
+        top: 875.,
+    };
 
     type Queue = Rc<RefCell<VecDeque<Box<dyn FnOnce() + Send>>>>;
 
@@ -97,5 +124,81 @@ mod tests {
         assert_eq!(picked(&["a".to_owned()], -1), None);
         assert_eq!(picked(&["a".to_owned()], 3), None);
         assert_eq!(picked(&["a".to_owned()], 0).as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn a_menu_opened_near_the_bottom_of_the_screen_moves_up_until_it_fits() {
+        assert_eq!(
+            fitted_menu_corner((120., 300.), (220., 470.), ROOM),
+            (121., 550.)
+        );
+        assert_eq!(
+            fitted_menu_corner((120., 81.), (220., 470.), ROOM),
+            (121., 550.)
+        );
+    }
+
+    #[test]
+    fn a_menu_that_fits_opens_at_the_pointer() {
+        assert_eq!(
+            fitted_menu_corner((120., 700.), (220., 470.), ROOM),
+            (120., 700.)
+        );
+        assert_eq!(
+            fitted_menu_corner((1220., 550.), (220., 470.), ROOM),
+            (1220., 550.)
+        );
+        assert_eq!(
+            fitted_menu_corner((-4., 890.), (220., 470.), ROOM),
+            (-4., 890.)
+        );
+    }
+
+    #[test]
+    fn a_menu_opened_near_the_right_edge_moves_left_until_it_fits() {
+        assert_eq!(
+            fitted_menu_corner((1400., 700.), (220., 470.), ROOM),
+            (1220., 700.)
+        );
+    }
+
+    #[test]
+    fn a_menu_that_moves_up_stays_beside_the_pointer_so_a_release_picks_no_row() {
+        for x in [0., 120., 1219., 1220., 1221., 1439.] {
+            let (left, top) = fitted_menu_corner((x, 100.), (220., 470.), ROOM);
+            assert!(
+                left > x || left + 220. < x,
+                "{x} is over the menu at {left}"
+            );
+            assert!(left >= ROOM.left && left + 220. <= ROOM.right);
+            assert_eq!(top, 550.);
+        }
+        let left_dock = ScreenRoom { left: 80., ..ROOM };
+        for x in [20., 60., 78., 79., 80.] {
+            let (left, _) = fitted_menu_corner((x, 100.), (220., 470.), left_dock);
+            assert!(left > x && left >= 80., "{x} is over the menu at {left}");
+        }
+    }
+
+    #[test]
+    fn a_menu_taller_or_wider_than_the_screen_keeps_its_top_left_on_screen() {
+        assert_eq!(
+            fitted_menu_corner((1400., 300.), (2000., 1200.), ROOM),
+            (0., 875.)
+        );
+    }
+
+    #[test]
+    fn a_menu_on_a_screen_left_of_or_below_the_main_one_fits_that_screen() {
+        let room = ScreenRoom {
+            left: -1920.,
+            bottom: -1080.,
+            right: 0.,
+            top: -25.,
+        };
+        assert_eq!(
+            fitted_menu_corner((-100., -1000.), (220., 470.), room),
+            (-321., -610.)
+        );
     }
 }

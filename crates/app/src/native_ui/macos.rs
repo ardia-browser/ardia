@@ -17,7 +17,7 @@ use objc2_core_graphics::{
     CGBitmapInfo, CGColorRenderingIntent, CGColorSpace, CGDataProvider, CGImage, CGImageAlphaInfo,
     kCGColorSpaceSRGB,
 };
-use objc2_foundation::{NSDictionary, NSFileManager, NSSize, NSString, NSURL};
+use objc2_foundation::{NSDictionary, NSFileManager, NSPoint, NSSize, NSString, NSURL};
 use objc2_uniform_type_identifiers::UTType;
 use state::WindowId;
 use ui::NativeMenuItem;
@@ -434,7 +434,7 @@ pub fn popup(
     if let Some(bounds) = bounds {
         gpui_macos::present_popup(&menu, bounds, items.iter().position(|item| item.checked));
     } else {
-        menu.popUpMenuPositioningItem_atLocation_inView(None, NSEvent::mouseLocation(), None);
+        menu.popUpMenuPositioningItem_atLocation_inView(None, fitted_at_pointer(&menu, mtm), None);
     }
     let on_close = CHOSEN.with(Cell::get);
     crate::native_ui::after_menu_actions(
@@ -447,6 +447,44 @@ pub fn popup(
             answer(crate::native_ui::picked(&ids, chosen))
         }),
     );
+}
+
+const MENU_EDGE_GAP: f64 = 6.;
+
+fn fitted_at_pointer(menu: &NSMenu, mtm: MainThreadMarker) -> NSPoint {
+    let pointer = NSEvent::mouseLocation();
+    let Some(visible) = gpui_macos::visible_frame_at(pointer, mtm) else {
+        return pointer;
+    };
+    let size = size_without_alternates(menu);
+    let (x, y) = crate::native_ui::fitted_menu_corner(
+        (pointer.x, pointer.y),
+        (size.width, size.height),
+        crate::native_ui::ScreenRoom {
+            left: visible.origin.x + MENU_EDGE_GAP,
+            bottom: visible.origin.y + MENU_EDGE_GAP,
+            right: visible.origin.x + visible.size.width - MENU_EDGE_GAP,
+            top: visible.origin.y + visible.size.height,
+        },
+    );
+    NSPoint::new(x, y)
+}
+
+fn size_without_alternates(menu: &NSMenu) -> NSSize {
+    let alternates: Vec<_> = menu
+        .itemArray()
+        .iter()
+        .enumerate()
+        .filter(|(_, item)| item.isAlternate())
+        .collect();
+    for (_, item) in &alternates {
+        menu.removeItem(item);
+    }
+    let size = menu.size();
+    for (index, item) in &alternates {
+        menu.insertItem_atIndex(item, *index as isize);
+    }
+    size
 }
 
 pub fn file_icon_png(path: &str, points: f64) -> Option<Vec<u8>> {

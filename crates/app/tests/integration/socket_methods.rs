@@ -3224,7 +3224,9 @@ fn extensions_list_reports_site_access_modes_and_null_fallback() {
 fn extensions_configure_grants_and_revokes_specific_sites() {
     let rows = Arc::new(std::sync::Mutex::new(vec![
         json!({ "id": "ext-all", "name": "All", "enabled": true, "mayModify": true, "siteAccess": "ON_ALL_SITES", "sites": ["<all_urls>"] }),
-        json!({ "id": "ext-https-only", "name": "HttpsOnly", "enabled": true, "mayModify": true, "siteAccess": "ON_CLICK", "sites": [] }),
+        json!({ "id": "ext-port-only", "name": "PortOnly", "enabled": true, "mayModify": true, "siteAccess": "ON_SPECIFIC_SITES", "sites": ["https://portonly.example:8080/*"] }),
+        json!({ "id": "ext-narrow", "name": "Narrow", "enabled": true, "mayModify": true, "siteAccess": "ON_SPECIFIC_SITES", "sites": ["https://sub.narrow.example/*"] }),
+        json!({ "id": "ext-wild", "name": "Wild", "enabled": true, "mayModify": true, "siteAccess": "ON_SPECIFIC_SITES", "sites": ["*://*.wild.example/*"] }),
         json!({ "id": "ext-no-sites", "name": "NoSites", "enabled": true, "mayModify": true, "siteAccess": Value::Null, "sites": [] }),
         json!({ "id": "ext-policy", "name": "Policy", "enabled": true, "mayModify": false, "siteAccess": "ON_ALL_SITES", "sites": ["<all_urls>"] }),
         json!({ "id": "ext-noop", "name": "Noop", "enabled": true, "mayModify": true, "siteAccess": "ON_CLICK", "sites": [] }),
@@ -3241,7 +3243,7 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
         recorded.lock().unwrap().push(args.clone());
         let id = args["id"].as_str().unwrap_or_default();
         let options = &args["options"];
-        if id == "ext-noop" {
+        if id == "ext-noop" || id == "ext-port-only" || id == "ext-narrow" {
             return Ok(json!({ "ok": true }));
         }
         if options.get("grantSite").and_then(Value::as_str) == Some("*://denied.example/*") {
@@ -3255,11 +3257,10 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
                 continue;
             }
             if let Some(site) = options.get("grantSite").and_then(Value::as_str) {
-                let stored = if id == "ext-https-only" && site == "*://onlyhttps.example/*" {
-                    "https://onlyhttps.example/*"
-                } else {
-                    site
-                };
+                if id == "ext-all" && site == "https://example.com:8080/*" {
+                    item["siteAccess"] = json!("ON_SPECIFIC_SITES");
+                    continue;
+                }
                 let mut sites = item["sites"]
                     .as_array()
                     .cloned()
@@ -3267,8 +3268,8 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
                     .into_iter()
                     .filter(|s| s.as_str() != Some("<all_urls>"))
                     .collect::<Vec<_>>();
-                if !sites.iter().any(|s| s.as_str() == Some(stored)) {
-                    sites.push(json!(stored));
+                if !sites.iter().any(|s| s.as_str() == Some(site)) {
+                    sites.push(json!(site));
                 }
                 item["siteAccess"] = json!("ON_SPECIFIC_SITES");
                 item["sites"] = Value::Array(sites);
@@ -3306,7 +3307,7 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
             .map(|call| call["options"].clone())
             .unwrap_or(Value::Null)
     };
-    let (granted, granted_opt, https_narrowed, revoked_one, revoked_last) = r.talk(|c| {
+    let (granted, granted_opt, port_covered, revoked_one, revoked_last) = r.talk(|c| {
         let granted = c.call(
             "extensions.configure",
             json!({ "id": "ext-all", "siteAccess": "specificSites", "grantSite": "https://example.com/*" }),
@@ -3315,9 +3316,9 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
             "extensions.configure",
             json!({ "id": "ext-all", "grantSite": "sub.example.com" }),
         );
-        let https_narrowed = c.call(
+        let port_covered = c.call(
             "extensions.configure",
-            json!({ "id": "ext-https-only", "siteAccess": "specificSites", "grantSite": "onlyhttps.example" }),
+            json!({ "id": "ext-all", "siteAccess": "specificSites", "grantSite": "https://example.com:8080/*" }),
         );
         let revoked_one = c.call(
             "extensions.configure",
@@ -3327,7 +3328,7 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
             "extensions.configure",
             json!({ "id": "ext-all", "revokeSite": "*://sub.example.com/*" }),
         );
-        (granted, granted_opt, https_narrowed, revoked_one, revoked_last)
+        (granted, granted_opt, port_covered, revoked_one, revoked_last)
     });
     assert_eq!(
         granted["result"]["siteAccess"], "ON_SPECIFIC_SITES",
@@ -3343,12 +3344,12 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
         json!(["https://example.com/*", "*://sub.example.com/*"])
     );
     assert_eq!(
-        https_narrowed["result"]["siteAccess"], "ON_SPECIFIC_SITES",
-        "{https_narrowed}"
+        port_covered["result"]["siteAccess"], "ON_SPECIFIC_SITES",
+        "{port_covered}"
     );
     assert_eq!(
-        https_narrowed["result"]["sites"],
-        json!(["https://onlyhttps.example/*"])
+        port_covered["result"]["sites"],
+        json!(["https://example.com/*", "*://sub.example.com/*"])
     );
     assert_eq!(
         revoked_one["result"]["siteAccess"], "ON_SPECIFIC_SITES",
@@ -3368,10 +3369,48 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
         vec![
             json!({ "id": "ext-all", "options": { "siteAccess": "specificSites", "grantSite": "https://example.com/*" } }),
             json!({ "id": "ext-all", "options": { "siteAccess": "specificSites", "grantSite": "*://sub.example.com/*" } }),
-            json!({ "id": "ext-https-only", "options": { "siteAccess": "specificSites", "grantSite": "*://onlyhttps.example/*" } }),
+            json!({ "id": "ext-all", "options": { "siteAccess": "specificSites", "grantSite": "https://example.com:8080/*" } }),
             json!({ "id": "ext-all", "options": { "revokeSite": "https://example.com/*" } }),
             json!({ "id": "ext-all", "options": { "revokeSite": "*://sub.example.com/*" } }),
         ]
+    );
+
+    let before_wild_refusal = count_calls();
+    let (wild_refused, after_refusal) = r.talk(|c| {
+        let wild_refused = c.call(
+            "extensions.configure",
+            json!({ "id": "ext-wild", "revokeSite": "https://sub.wild.example/*" }),
+        );
+        let after_refusal = c.call("extensions.list", json!({}));
+        (wild_refused, after_refusal)
+    });
+    assert_eq!(count_calls(), before_wild_refusal);
+    assert_eq!(error(&wild_refused).0, "refused", "{wild_refused}");
+    assert!(
+        error(&wild_refused).1.contains("*://*.wild.example/*"),
+        "{wild_refused}"
+    );
+    let wild_row = after_refusal["result"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == "ext-wild")
+        .unwrap();
+    assert_eq!(wild_row["sites"], json!(["*://*.wild.example/*"]));
+    let wild_revoked = r.talk(|c| {
+        c.call(
+            "extensions.configure",
+            json!({ "id": "ext-wild", "revokeSite": "*://*.wild.example/*" }),
+        )
+    });
+    assert_eq!(
+        wild_revoked["result"]["siteAccess"], "ON_CLICK",
+        "{wild_revoked}"
+    );
+    assert_eq!(wild_revoked["result"]["sites"], json!([]));
+    assert_eq!(
+        last_options(),
+        json!({ "revokeSite": "*://*.wild.example/*" })
     );
 
     let before_refusals = count_calls();
@@ -3425,7 +3464,7 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
     assert_eq!(error(&refusals[6]).0, "refused", "{}", refusals[6]);
     assert_eq!(error(&refusals[7]).0, "refused", "{}", refusals[7]);
 
-    let (denied, noop, all_sites, on_click) = r.talk(|c| {
+    let (denied, noop, port_miss, narrow_miss, all_sites, on_click) = r.talk(|c| {
         let denied = c.call(
             "extensions.configure",
             json!({ "id": "ext-all", "grantSite": "denied.example" }),
@@ -3433,6 +3472,14 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
         let noop = c.call(
             "extensions.configure",
             json!({ "id": "ext-noop", "grantSite": "example.com" }),
+        );
+        let port_miss = c.call(
+            "extensions.configure",
+            json!({ "id": "ext-port-only", "grantSite": "https://portonly.example/*" }),
+        );
+        let narrow_miss = c.call(
+            "extensions.configure",
+            json!({ "id": "ext-narrow", "grantSite": "*://*.narrow.example/*" }),
         );
         let all_sites = c.call(
             "extensions.configure",
@@ -3442,7 +3489,7 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
             "extensions.configure",
             json!({ "id": "ext-all", "siteAccess": "onClick" }),
         );
-        (denied, noop, all_sites, on_click)
+        (denied, noop, port_miss, narrow_miss, all_sites, on_click)
     });
     assert_eq!(error(&denied).0, "failed", "{denied}");
     assert!(
@@ -3452,6 +3499,8 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
         "{denied}"
     );
     assert_eq!(error(&noop).0, "failed", "{noop}");
+    assert_eq!(error(&port_miss).0, "failed", "{port_miss}");
+    assert_eq!(error(&narrow_miss).0, "failed", "{narrow_miss}");
     assert_eq!(
         all_sites["result"]["siteAccess"], "ON_ALL_SITES",
         "{all_sites}"

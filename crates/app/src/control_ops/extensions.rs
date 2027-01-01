@@ -383,15 +383,14 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
                 json!({ "siteAccess": "specificSites", "grantSite": site }),
             )
         } else if let Some(site) = revoke_site {
-            if site_access(&x).is_null() {
-                return Err(refused(format!(
-                    "{name} asks for no site access, so there's nothing to choose."
-                )));
-            }
-            if site_access(&x).as_str() != Some(site_access_state("specificSites")) {
-                return Err(refused(format!(
-                    "{name} isn't set to specific sites, so there's no site grant to revoke."
-                )));
+            if let Some(problem) = sites::revoke_problem(
+                &name,
+                &x,
+                &site,
+                site_access(&x).as_str(),
+                site_access_state("specificSites"),
+            ) {
+                return Err(refused(problem));
             }
             ("revokeSite", json!({ "revokeSite": site }))
         } else if let Some(access) = requested_access {
@@ -782,6 +781,26 @@ mod tests {
 
     #[test]
     fn site_matches_handles_exact_scheme_and_wildcard_coverage() {
+        assert!(sites::site_covers(
+            "*://example.com/*",
+            "https://example.com/*"
+        ));
+        assert!(!sites::site_covers(
+            "https://example.com/*",
+            "*://example.com/*"
+        ));
+        assert!(sites::site_covers(
+            "https://example.com/*",
+            "https://example.com:8080/*"
+        ));
+        assert!(!sites::site_covers(
+            "https://example.com:8080/*",
+            "https://example.com/*"
+        ));
+        assert!(!sites::site_covers(
+            "https://example.com:8080/*",
+            "https://example.com:9090/*"
+        ));
         assert!(sites::site_matches(
             "*://example.com/*",
             "https://example.com/*"
@@ -807,7 +826,7 @@ mod tests {
             "http://example.com/*"
         ));
         assert!(!sites::site_matches(
-            "https://example.com/*",
+            "https://example.com:8080/*",
             "https://example.com:8443/*"
         ));
         assert!(!sites::site_matches(
@@ -816,5 +835,112 @@ mod tests {
         ));
         assert!(!sites::site_matches("<all_urls>", "<all_urls>"));
         assert!(!sites::site_matches("not-a-pattern", "not-a-pattern"));
+    }
+
+    #[test]
+    fn grant_readback_requires_one_way_coverage() {
+        assert!(sites::site_change_took(
+            "grantSite",
+            &json!({ "grantSite": "https://example.com:8080/*" }),
+            Some("ON_SPECIFIC_SITES"),
+            &["https://example.com/*".to_owned()],
+            site_access_state,
+        ));
+        assert!(sites::site_change_took(
+            "grantSite",
+            &json!({ "grantSite": "https://example.com/*" }),
+            Some("ON_SPECIFIC_SITES"),
+            &["*://example.com/*".to_owned()],
+            site_access_state,
+        ));
+        assert!(!sites::site_change_took(
+            "grantSite",
+            &json!({ "grantSite": "https://example.com/*" }),
+            Some("ON_SPECIFIC_SITES"),
+            &["https://example.com:8080/*".to_owned()],
+            site_access_state,
+        ));
+        assert!(!sites::site_change_took(
+            "grantSite",
+            &json!({ "grantSite": "*://*.example.com/*" }),
+            Some("ON_SPECIFIC_SITES"),
+            &["https://sub.example.com/*".to_owned()],
+            site_access_state,
+        ));
+        assert!(!sites::site_change_took(
+            "grantSite",
+            &json!({ "grantSite": "*://example.com/*" }),
+            Some("ON_SPECIFIC_SITES"),
+            &["https://example.com/*".to_owned()],
+            site_access_state,
+        ));
+    }
+
+    #[test]
+    fn revoke_refuses_when_a_strictly_broader_grant_covers_the_site() {
+        let wild = json!({ "sites": ["*://*.example.com/*"] });
+        assert_eq!(
+            sites::strictly_broader_grant(&wild, "https://sub.example.com/*").as_deref(),
+            Some("*://*.example.com/*")
+        );
+        let problem = sites::revoke_problem(
+            "Demo",
+            &wild,
+            "https://sub.example.com/*",
+            Some("ON_SPECIFIC_SITES"),
+            site_access_state("specificSites"),
+        )
+        .expect("refused");
+        assert!(problem.contains("*://*.example.com/*"), "{problem}");
+        assert_eq!(
+            sites::revoke_problem(
+                "Demo",
+                &wild,
+                "*://*.example.com/*",
+                Some("ON_SPECIFIC_SITES"),
+                site_access_state("specificSites"),
+            ),
+            None
+        );
+
+        let portless = json!({ "sites": ["https://example.com/*"] });
+        let port_problem = sites::revoke_problem(
+            "Demo",
+            &portless,
+            "https://example.com:8080/*",
+            Some("ON_SPECIFIC_SITES"),
+            site_access_state("specificSites"),
+        )
+        .expect("refused");
+        assert!(
+            port_problem.contains("https://example.com/*"),
+            "{port_problem}"
+        );
+
+        let any_scheme = json!({ "sites": ["*://example.com/*"] });
+        let scheme_problem = sites::revoke_problem(
+            "Demo",
+            &any_scheme,
+            "https://example.com/*",
+            Some("ON_SPECIFIC_SITES"),
+            site_access_state("specificSites"),
+        )
+        .expect("refused");
+        assert!(
+            scheme_problem.contains("*://example.com/*"),
+            "{scheme_problem}"
+        );
+
+        let port_only = json!({ "sites": ["https://example.com:8080/*"] });
+        assert_eq!(
+            sites::revoke_problem(
+                "Demo",
+                &port_only,
+                "https://example.com/*",
+                Some("ON_SPECIFIC_SITES"),
+                site_access_state("specificSites"),
+            ),
+            None
+        );
     }
 }

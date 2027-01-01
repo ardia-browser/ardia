@@ -138,12 +138,42 @@ pub(super) fn site_covers(outer: &str, inner: &str) -> bool {
         return false;
     };
     let scheme_ok = outer.scheme == "*" || outer.scheme == inner.scheme;
-    let port_ok = outer.port == inner.port;
+    let port_ok = outer.port.is_none() || outer.port == inner.port;
     scheme_ok && port_ok && host_covers(outer.wildcard, outer.host, inner.wildcard, inner.host)
 }
 
 pub(super) fn site_matches(a: &str, b: &str) -> bool {
     site_covers(a, b) || site_covers(b, a)
+}
+
+pub(super) fn strictly_broader_grant(row: &Value, wanted: &str) -> Option<String> {
+    site_list(row)
+        .into_iter()
+        .find(|listed| site_covers(listed, wanted) && !site_covers(wanted, listed))
+}
+
+pub(super) fn revoke_problem(
+    name: &str,
+    row: &Value,
+    site: &str,
+    current_access: Option<&str>,
+    specific_state: &str,
+) -> Option<String> {
+    if current_access.is_none() {
+        return Some(format!(
+            "{name} asks for no site access, so there's nothing to choose."
+        ));
+    }
+    if current_access != Some(specific_state) {
+        return Some(format!(
+            "{name} isn't set to specific sites, so there's no site grant to revoke."
+        ));
+    }
+    strictly_broader_grant(row, site).map(|broader| {
+        format!(
+            "{name}'s access to {site} comes from broader grant {broader}; revoke {broader} directly instead."
+        )
+    })
 }
 
 pub(super) fn refusal_detail(err: &engine::EngineError) -> String {
@@ -185,7 +215,7 @@ pub(super) fn site_change_took(
             actual_access == Some(state_for("specificSites"))
                 && options["grantSite"]
                     .as_str()
-                    .is_some_and(|site| sites.iter().any(|s| site_matches(site, s)))
+                    .is_some_and(|wanted| sites.iter().any(|listed| site_covers(listed, wanted)))
         }
         "revokeSite" => {
             matches!(

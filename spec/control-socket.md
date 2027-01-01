@@ -480,13 +480,18 @@ silently declined change can't take a user's site grants or later changes with i
 `siteAccess` state (`ON_ALL_SITES`, `ON_SPECIFIC_SITES`, `ON_CLICK`, or `null` when absent) alongside `sites`,
 matching `extensions.list`. Passing `grantSite` on its own also switches to `specificSites` and grants that site,
 matching Settings. Passing `siteAccess: "specificSites"` without `grantSite` is `bad_request` because withholding
-without a grant drops existing revocable host grants and leaves Chromium on `ON_CLICK`. `revokeSite` removes a
-granted site while `siteAccess` is `ON_SPECIFIC_SITES` (and is `refused` in other modes); revoking the last site
-transitions Chromium back to `ON_CLICK` with `sites: []`. Both `grantSite` and `revokeSite` validate and normalize
-the site before calling the engine (`extension_site_arg` and `extension_site_pattern`: http, https or `*` scheme,
-no path beyond `/` or `/*`, no query or fragment, no wildcards over all sites or public TLDs, max 2,048 bytes).
-The engine's `SiteProblem` checks run before any change, so refused requests (`refused` or `failed` with the
-engine's reason) leave site access unchanged; readback matches normalized scheme and wildcard coverage.
+without a grant drops existing revocable host grants and leaves Chromium on `ON_CLICK`. `revokeSite` removes a granted site while `siteAccess` is `ON_SPECIFIC_SITES` (and is `refused` in other modes).
+If an existing grant in `sites` is strictly broader than the requested pattern (for example revoking
+`https://sub.example.com/*` while `*://*.example.com/*` is granted, or revoking a port-specific site while a
+portless grant covers it), `revokeSite` is `refused`, names that broader grant, and makes no engine call so a
+narrow revoke never silently wipes a broader grant. Revoking the last site transitions Chromium back to `ON_CLICK`
+with `sites: []`. Both `grantSite` and `revokeSite` validate and normalize the site before calling the engine
+(`extension_site_arg` and `extension_site_pattern`: http, https or `*` scheme, no path beyond `/` or `/*`, no
+query or fragment, no wildcards over all sites or public TLDs, max 2,048 bytes). The engine's `SiteProblem` checks
+run before any change, so refused requests (`refused` or `failed` with the engine's reason) leave site access
+unchanged. `grantSite` readback checks one-way coverage (a listed grant covers the requested scheme, host or
+wildcard, and port: a listed portless pattern covers a port-specific grant, while a listed port-specific or narrower
+subdomain pattern never satisfies a broader grant).
 
 Allow in Incognito is checked first for eligibility: when `incognitoAllowed` is missing (Linux and Windows rows don't
 carry it) or `null` (macOS couldn't read the manifest), any Incognito change is `refused` ("can't confirm incognito

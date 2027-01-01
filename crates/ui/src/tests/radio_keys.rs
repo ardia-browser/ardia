@@ -139,7 +139,13 @@ fn space_and_enter_press_the_focused_option_once(cx: &mut TestAppContext) {
         v.run_until_parked();
         v.update(|window, cx| window.focus_next(cx));
         assert!(ring(&mut v).is_some(), "{picked:?} leaves a Tab stop");
-        for key in ["space", "enter", "shift-space", "shift-enter", "alt-enter"] {
+        for (key, presses) in [
+            ("space", 1),
+            ("enter", 1),
+            ("shift-space", 0),
+            ("shift-enter", 0),
+            ("alt-enter", 0),
+        ] {
             let keystroke = Keystroke::parse(key).expect("a key");
             v.simulate_event(KeyDownEvent {
                 keystroke: keystroke.clone(),
@@ -148,11 +154,10 @@ fn space_and_enter_press_the_focused_option_once(cx: &mut TestAppContext) {
             });
             v.simulate_event(KeyUpEvent { keystroke });
             v.run_until_parked();
+            assert_eq!(calls.take(), vec![pressed; presses], "{key} on {picked:?}");
         }
-        assert_eq!(*calls.borrow(), [pressed, pressed], "{picked:?}");
         v.simulate_keystrokes("home");
-        assert_eq!(calls.borrow().last(), Some(&homed));
-        assert_eq!(calls.borrow().len(), 3, "Home picks when nothing is picked");
+        assert_eq!(calls.take(), [homed], "Home on {picked:?}");
     }
 }
 

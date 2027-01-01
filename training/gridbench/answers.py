@@ -1,5 +1,3 @@
-"""Answer classification and JSON cell extraction for GridBench."""
-
 from __future__ import annotations
 
 import json
@@ -25,12 +23,6 @@ def _load_cells_object(answer: str) -> dict[str, object] | None:
 
 
 def classify_answer(answer: str | None) -> AnswerKind:
-    """Classify a model answer string as 'json', 'prose', or 'empty'.
-
-    - 'empty': None, empty string, or whitespace-only text.
-    - 'json': parses as a JSON object containing a 'cells' list.
-    - 'prose': any other non-empty text.
-    """
     if answer is None:
         return "empty"
     if not isinstance(answer, str):
@@ -43,11 +35,6 @@ def classify_answer(answer: str | None) -> AnswerKind:
 
 
 def parse_cells(answer: str | None) -> list[int] | None:
-    """Extract a list of non-negative integer cell indices from a JSON answer.
-
-    Returns None when the answer is empty, is not a JSON object with a 'cells'
-    list, or contains non-integer or negative items in 'cells'.
-    """
     if answer is None:
         return None
     if not isinstance(answer, str):
@@ -66,7 +53,6 @@ def parse_cells(answer: str | None) -> list[int] | None:
 
 
 def summarize_answers(answers: Iterable[str | None]) -> dict[AnswerKind, int]:
-    """Count how many answers fall into each classification bucket."""
     counts: dict[AnswerKind, int] = {"json": 0, "prose": 0, "empty": 0}
     for answer in answers:
         counts[classify_answer(answer)] += 1

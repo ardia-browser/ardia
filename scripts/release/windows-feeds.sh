@@ -1,5 +1,5 @@
 windows_feeds_here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-windows_update_key="${windows_update_key:-$windows_feeds_here/../windows/windows-update.pem}"
+windows_update_key="${windows_update_key:-$windows_feeds_here/../build/windows/windows-update.pem}"
 
 windows_feed_field() {
   local facts
@@ -22,6 +22,10 @@ windows_live_build() {
   [ -f "$live_windows/$1" ] || { echo 0; return; }
   windows_feed_field "$live_windows/$1" build "$(windows_feed_channel "$1")" \
     || die "$stable_tag's $1 isn't a Windows update envelope the release key signed with a manifest installed apps accept"
+}
+
+windows_build_too_low() {
+  die "$stable_tag's $1 is at build $live_build and $version is build $windows_feed_build, so installed Windows apps would never update to it: raise ARDIA_BUILD in version.env above $live_build and build again (nothing was uploaded)"
 }
 
 windows_check_later() {
@@ -55,6 +59,9 @@ plan_windows_feeds() {
   if [ "$channel" = stable ]; then
     for name in windows-update-stable.feed windows-update-nightly.feed; do
       live_build="$(windows_live_build "$name")"
+      if [ -n "$windows_feed_build" ] && [ "$name" = windows-update-stable.feed ] && [ "$live_build" -ge "$windows_feed_build" ]; then
+        windows_build_too_low "$name"
+      fi
       if [ -n "$windows_feed_build" ] && { [ "$name" = windows-update-stable.feed ] || [ "$live_build" -le "$windows_feed_build" ]; }; then
         cp "$windows/windows-update.feed" "$work/$name"
         windows_check_later "v$version" "$work/$name" "$windows/windows-update.feed"
@@ -71,7 +78,10 @@ plan_windows_feeds() {
   elif [ -n "$windows_feed_build" ]; then
     live_build="$(windows_live_build windows-update-nightly.feed)"
     if [ "$live_build" -ge "$windows_feed_build" ]; then
-      echo "note: the live Windows nightly feed (build $live_build) is at or past $version (build $windows_feed_build), so it stays"
+      [ "$live_build" = "$windows_feed_build" ] \
+        && [ "$(windows_feed_field "$live_windows/windows-update-nightly.feed" version nightly)" = "$version" ] \
+        || windows_build_too_low windows-update-nightly.feed
+      echo "note: the live Windows nightly feed already offers $version (build $live_build), so it stays"
     else
       cp "$windows/windows-update.feed" "$work/windows-update-nightly.feed"
       windows_nightly_feed=("$work/windows-update-nightly.feed")

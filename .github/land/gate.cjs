@@ -4,7 +4,7 @@ const uiSurface = require("./ui-surface.cjs");
 const GATE = "Land gate";
 const GATE_WORKFLOW = "Land";
 const ACTIONS_APP = "github-actions";
-const ANCHOR_WORKFLOW = "Conventions";
+const ANCHOR_WORKFLOW = "CI";
 const DRAFT_RUN = " (draft)";
 const ANCHOR_EVENT = "pull_request";
 const ANCHOR_VOUCH_JOB = "gate";
@@ -28,6 +28,7 @@ const THREAD_PAGES = 10;
 const HOLD = "hold";
 const LAND = "land";
 const UI_APPROVED = "ui-approved";
+const UI_SOURCE_LIMIT = 12;
 const UNVOUCHED = "vouch:unvouched";
 const DENOUNCED = "vouch:denounced";
 const LABEL_SPECS = [
@@ -66,13 +67,10 @@ const FILE_PAGE = 100;
 const FILE_PAGES = 10;
 const NAMED_FILES = 3;
 const UI_AREAS = [
-  { prefix: "crates/ardia-ui/src/", kinds: /\.rs$/ },
-  { prefix: "crates/ardia-theme/src/", kinds: /\.rs$/ },
-  { prefix: "packages/phone/src/materialSchemes.ts", kinds: /\.ts$/ },
-  { prefix: "packages/phone/android/", kinds: /^packages\/phone\/android\/(?:ardia-design\/src\/main\/java\/.+\.kt|(?:ardia-design\/src\/main\/res|res-launcher|res-system)\/(?:layout|drawable|values|color|anim|menu|navigation|mipmap|font)[^/]*\/[^/]+\.xml)$/ },
-  { prefix: "packages/shaders/src/", kinds: /\.[cm]?[jt]sx?$/, skip: /^packages\/shaders\/src\/generated\// },
-  { prefix: "packages/shaders/assets/", kinds: /\.(?:html|png|jpe?g|webp|gif|avif|svg)$/ },
-  { prefix: "packages/shaders/windows/", kinds: /\.(?:[cm]?[jt]sx?|html|png|jpe?g|webp|gif|avif|svg)$/ },
+  { prefix: "crates/ui/src/", kinds: /\.rs$/ },
+  { prefix: "crates/theme/src/", kinds: /\.rs$/ },
+  { prefix: "mobile/shared/src/materialSchemes.ts", kinds: /\.ts$/ },
+  { prefix: "mobile/shared/android/", kinds: /^mobile\/shared\/android\/(?:design\/src\/main\/java\/.+\.kt|(?:design\/src\/main\/res|res-launcher|res-system)\/(?:layout|drawable|values|color|anim|menu|navigation|mipmap|font)[^/]*\/[^/]+\.xml)$/ },
   { prefix: "apps/site/src/", kinds: /\.(?:astro|[cm]?[jt]sx?|css|svg|png|jpe?g|webp|gif|avif|woff2?|ttf|otf)$/, skip: /^apps\/site\/src\/(?:content\/release-notes\/|pages\/.*\.(?:txt|xml)\.ts$)/ },
 ];
 const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|__snapshots__|androidTest)\/|(?:^|\/)tests\.rs$|\.(?:test|spec)\.[^/]+$|_tests?\.rs$|Tests?\.(?:swift|kt|java)$/;
@@ -123,7 +121,10 @@ const CODEX_FIELDS = `comments(first: ${COMMENT_PAGE}) { totalCount nodes { auth
 
 const REVIEW_THREAD_FIELDS = `reviewThreads(first: ${THREAD_PAGE}) { totalCount pageInfo { hasNextPage endCursor } nodes { isResolved } }`;
 
-const FACT_FIELDS = `${ISSUE_FIELDS} ${VISUAL_FIELDS} ${CODEX_FIELDS} ${REVIEW_THREAD_FIELDS}`;
+const UI_REVIEW_PAGE = "{ pageInfo { hasNextPage endCursor } nodes { author { __typename login } state commit { oid } } }";
+const UI_REVIEW_FIELDS = `latestOpinionatedReviews(first: 100) ${UI_REVIEW_PAGE}`;
+
+const FACT_FIELDS = `${UI_REVIEW_FIELDS} ${ISSUE_FIELDS} ${VISUAL_FIELDS} ${CODEX_FIELDS} ${REVIEW_THREAD_FIELDS}`;
 
 const PULL_FIELDS = `
   number state isDraft headRefOid updatedAt ${FACT_FIELDS}
@@ -145,6 +146,7 @@ const QUEUE_QUERY = `query($owner: String!, $name: String!, $cursor: String) {
       pageInfo { hasNextPage endCursor }
       nodes {
         number headRefOid baseRefOid updatedAt
+        ${UI_REVIEW_FIELDS}
         comments(first: ${COMMENT_PAGE}) { nodes { updatedAt } }
         reviewThreads(first: ${THREAD_PAGE}) { nodes { isResolved } }
         commits(last: 1) { nodes { commit { checkSuites(first: ${SUITE_PAGE}) { nodes { databaseId status conclusion updatedAt } } statusCheckRollup { contexts { checkRunCountsByState { state count } statusContextCountsByState { state count } } } } } }
@@ -167,6 +169,11 @@ function pullsQuery(numbers) {
   const fields = numbers.map((number) => `p${number}: pullRequest(number: ${number}) { ${PULL_FIELDS} }`);
   return `query($owner: String!, $name: String!, $after: String) { ${BUDGET_FIELDS} repository(owner: $owner, name: $name) { ${fields.join(" ")} } }`;
 }
+
+const UI_REVIEWS_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String!) {
+  ${BUDGET_FIELDS}
+  repository(owner: $owner, name: $name) { pullRequest(number: $number) { headRefOid latestOpinionatedReviews(first: 100, after: $after) ${UI_REVIEW_PAGE} } }
+}`;
 
 const FILES_QUERY = `query($owner: String!, $name: String!, $number: Int!, $after: String) {
   ${BUDGET_FIELDS}
@@ -292,7 +299,7 @@ function isGateRun(context) {
 }
 
 function isOwnWorkflow(context) {
-  return context.app === ACTIONS_APP && context.workflow === GATE_WORKFLOW;
+  return context.app === ACTIONS_APP && context.workflow === GATE_WORKFLOW && (!context.name || ["evaluate", "sweep", "labels", "nudge"].includes(context.name));
 }
 
 function isRetired(context) {
@@ -322,6 +329,15 @@ function skippedSuites(contexts, suites = []) {
       .filter((suite) => suite && suite.app === ACTIONS_APP && suite.hasRun && suite.status === "COMPLETED" && suite.conclusion === "SKIPPED" && !ranSuites.has(suite.id))
       .map((suite) => suite.id),
   );
+}
+
+function displacedEngineEdit(suite, previous, contexts, suites, skipped) {
+  if (suite.workflow !== "Engine CI" || suite.event !== "pull_request" || suite.status !== "COMPLETED" || suite.conclusion !== "CANCELLED") return false;
+  if (previous?.status !== "COMPLETED" || previous.conclusion !== "SUCCESS") return false;
+  if (contexts.some((job) => job?.suiteId === suite.id)) return false;
+  if (!suites.some((later) => later.id > suite.id && skipped.has(later.id) && runKey(later) === runKey(suite))) return false;
+  const passed = (name) => contexts.some((job) => job?.suiteId === previous.id && job.name === name && job.status === "COMPLETED" && job.conclusion === "SUCCESS");
+  return passed("checks") && (!passed("gate") || passed("plan"));
 }
 
 function withoutIgnoredSkips(contexts, suites = []) {
@@ -851,9 +867,18 @@ async function resolveFacts(github, repo, pull, issueCache, visualCache, uiSurfa
   return resolveCodeRabbit(github, repo, withUiSurface);
 }
 
+function hasUiApproval(pull) {
+  if (labelNames(pull).includes(UI_APPROVED)) return true;
+  const head = pull.headRefOid || pull.head;
+  if (!head) return false;
+  return (pull.latestOpinionatedReviews?.nodes || []).some((review) =>
+    review?.state === "APPROVED" && review.commit?.oid === head && review.author?.__typename === "User"
+      && uiSurface.UI_APPROVERS.includes(review.author.login?.toLowerCase()));
+}
+
 function uiSurfaceFacts(node) {
   if (isVisualExempt(node)) return { state: "exempt" };
-  if (labelNames(node).includes(UI_APPROVED)) return { state: "approved" };
+  if (hasUiApproval(node)) return { state: "approved" };
   const files = node && node.files;
   if (!files || !Array.isArray(files.nodes)) return { state: "unknown", detail: "its changed files weren't read" };
   if (files.nodes.some((file) => file && uiSurface.isDesktopUiSurfaceFile(file.path))) return { state: "lookup" };
@@ -877,11 +902,63 @@ function cachedUiSurface(cache, key) {
   return null;
 }
 
+async function readUiSources(github, repo, base, head, files, result) {
+  const priority = new Set(result.files);
+  const candidates = files.filter((file) => uiSurface.isDesktopUiSurfaceFile(file.filename)
+    && (uiSurface.isTruncatedPatch(file) || (file.status !== "added" && file.status !== "removed" && file.changes !== 0)))
+    .sort((a, b) => Number(priority.has(b.filename)) - Number(priority.has(a.filename)))
+    .slice(0, UI_SOURCE_LIMIT);
+  if (!candidates.length) return result;
+  const needsBefore = (file) => file.status !== "added" && (file.deletions !== 0 || uiSurface.isTruncatedPatch(file));
+  if (candidates.some(needsBefore)) {
+    const comparison = await github.rest.repos.compareCommitsWithBasehead({ ...repo, basehead: `${base}...${head}`, per_page: 1 });
+    base = comparison.data.merge_base_commit.sha;
+  }
+  const sources = [];
+  for (const file of candidates) {
+    if (needsBefore(file)) sources.push([file, "beforeContent", `${base}:${file.previous_filename || file.filename}`]);
+    if (file.status !== "removed") sources.push([file, "content", `${head}:${file.filename}`]);
+  }
+  const args = sources.map((_, i) => `$file${i}: String!`);
+  const fields = sources.map((_, i) => `blob${i}: object(expression: $file${i}) { ... on Blob { text isTruncated } }`);
+  const query = `query($owner: String!, $name: String!, ${args.join(", ")}) {
+    ${BUDGET_FIELDS}
+    repository(owner: $owner, name: $name) { ${fields.join("\n")} }
+  }`;
+  const variables = Object.fromEntries(sources.map(([, , expression], i) => [`file${i}`, expression]));
+  const { repository } = await github.graphql(query, { owner: repo.owner, name: repo.repo, ...variables });
+  const enriched = new Map();
+  for (const [i, [file, key]] of sources.entries()) {
+    const blob = repository?.[`blob${i}`];
+    if (typeof blob?.text !== "string" || blob.isTruncated) throw new Error("GitHub omitted UI source");
+    enriched.set(file, { ...(enriched.get(file) || file), [key]: blob.text });
+  }
+  return uiSurface.analyzeFiles(files.map((file) => enriched.get(file) || file));
+}
+
 async function resolveUiSurface(github, repo, pull, uiSurfaceCache) {
   if (!pull || !pull.uiSurface || pull.uiSurface.state !== "lookup") return pull;
   if (isVisualExempt(pull)) return { ...pull, uiSurface: { state: "exempt" } };
-  if (labelNames(pull).includes(UI_APPROVED)) return { ...pull, uiSurface: { state: "approved" } };
+  if (hasUiApproval(pull)) return { ...pull, uiSurface: { state: "approved" } };
   if (!shouldPageVisual(pull)) return { ...pull, uiSurface: { state: "unknown", detail: "its UI surface check waits until it is vouched and ready to land" } };
+  let info = pull.latestOpinionatedReviews?.pageInfo;
+  const seen = new Set();
+  try {
+    while (info?.hasNextPage) {
+      const after = info.endCursor;
+      if (!after || seen.has(after)) throw new Error(UNPAGED);
+      seen.add(after);
+      const data = await github.graphql(UI_REVIEWS_QUERY, { owner: repo.owner, name: repo.repo, number: pull.number, after });
+      const node = data.repository.pullRequest;
+      const page = node.latestOpinionatedReviews;
+      if (node.headRefOid !== pull.head || !Array.isArray(page?.nodes) || typeof page.pageInfo?.hasNextPage !== "boolean") throw new Error(UNPAGED);
+      if (hasUiApproval(node)) return { ...pull, uiSurface: { state: "approved" } };
+      info = page.pageInfo;
+    }
+  } catch (error) {
+    if (limitResetAt(error)) throw error;
+    return { ...pull, uiSurface: { state: "unknown", detail: "GitHub couldn't confirm all UI reviews on this head" } };
+  }
   const baseOid = pull.baseOid || pull.baseRefOid || "";
   const cacheKey = pull.head && baseOid ? `${pull.number}:${pull.head}:${baseOid}` : "";
   const hit = cachedUiSurface(uiSurfaceCache, cacheKey);
@@ -927,8 +1004,16 @@ async function resolveUiSurface(github, repo, pull, uiSurfaceCache) {
     }
     verified = true;
   }
-  const cacheTarget = verified ? cacheKey : "";
-  const result = uiSurface.analyzeFiles(files);
+  let cacheTarget = verified ? cacheKey : "";
+  let result = uiSurface.analyzeFiles(files);
+  if (cacheTarget && (result.state === "needs_approval" || result.state === "unknown")) {
+    try {
+      result = await readUiSources(github, repo, baseOid, pull.head, files, result);
+    } catch (error) {
+      if (limitResetAt(error)) throw error;
+      cacheTarget = "";
+    }
+  }
   if (result.state === "needs_approval") {
     const listed = result.files.slice(0, NAMED_FILES);
     const entry = { state: "needs_approval", files: listed, more: result.files.length > NAMED_FILES, signals: result.signals };
@@ -956,7 +1041,7 @@ function uiSurfaceReason(surface) {
   const named = (surface.files || []).map(safeCode).join(", ");
   const where = named ? ` in ${named}${surface.more ? " and more" : ""}` : "";
   const signals = (surface.signals || []).length ? ` (${surface.signals.join(", ")})` : "";
-  return { fail: `${UI_SURFACE_NEEDS_APPROVAL} (\`${UI_APPROVED}\` label): adds or moves visible UI chrome or Settings controls${where}${signals} — a bug-fix issue or label never waives UI design review. ${uiSurface.UI_APPROVAL_GUIDANCE}` };
+  return { fail: `${UI_SURFACE_NEEDS_APPROVAL} (\`${UI_APPROVED}\` label or current-head review): adds or moves visible UI chrome or Settings controls${where}${signals} — a bug-fix issue or label never waives UI design review. ${uiSurface.UI_APPROVAL_GUIDANCE}` };
 }
 
 function safeCode(text) {
@@ -1164,7 +1249,7 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   if (uiSignOff.fail) failures.push(uiSignOff.fail);
   if (uiSignOff.wait) waits.push(uiSignOff.wait);
   if (names.has(HOLD)) failures.push(`On hold: remove the \`${HOLD}\` label to land`);
-  if (!names.has(LAND)) failures.push(`Not in the merge queue: its author adds the \`${LAND}\` label (\`scripts/agent/land <pr>\`) once it's done`);
+  if (!names.has(LAND)) failures.push(`Not in the merge queue: its author adds the \`${LAND}\` label (\`scripts/dev/agent/land <pr>\`) once it's done`);
   if (names.has(DENOUNCED)) failures.push("The author is denounced");
   if (names.has(UNVOUCHED)) failures.push("An unvouched author's PR lands only by a maintainer's hand");
   else if (!names.has(TRUSTED) && !names.has(DENOUNCED)) waits.push("Vouch hasn't labelled the author yet");
@@ -1194,9 +1279,10 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   }
   const actionSuites = allActionSuites.filter((suite) => !skipped.has(suite.id) || !activeSuiteKeys.has(runKey(suite)));
   const newestSuites = new Map();
-  for (const suite of actionSuites) {
-    const key = `${suite.workflow}\u0000${suite.event}`;
-    if (!newestSuites.has(key) || suite.id > newestSuites.get(key).id) newestSuites.set(key, suite);
+  for (const suite of actionSuites.sort((a, b) => a.id - b.id)) {
+    const key = runKey(suite);
+    if (complete && suitesComplete && displacedEngineEdit(suite, newestSuites.get(key), contexts, allActionSuites, skipped)) continue;
+    newestSuites.set(key, suite);
   }
   const unfinished = [...newestSuites.values()].filter((suite) => suite.status !== "COMPLETED");
   for (const suite of newestSuites.values()) {
@@ -1215,7 +1301,7 @@ function evaluate({ isDraft = false, labels = [], contexts = [], suites = [], co
   if (failed.size) failures.push(`Failed: ${[...failed].sort().join(", ")}`);
   if (running.size) waits.push(`Running: ${[...running].sort().join(", ")}`);
 
-  const anchor = latest.filter((context) => context.kind === "check" && context.app === ACTIONS_APP && context.workflow === ANCHOR_WORKFLOW && context.event === ANCHOR_EVENT && context.name !== ANCHOR_VOUCH_JOB);
+  const anchor = latest.filter((context) => context.kind === "check" && context.app === ACTIONS_APP && context.workflow === ANCHOR_WORKFLOW && context.event === ANCHOR_EVENT && ["checks", "checks (draft)"].includes(context.name));
   if (!anchor.length) waits.push(`${ANCHOR_WORKFLOW} hasn't started on this head (a fork's workflows wait for a maintainer's approval)`);
   else if (anchor.every((context) => context.status === "COMPLETED") && !anchor.some((context) => context.conclusion === "SUCCESS")) failures.push(`${ANCHOR_WORKFLOW} didn't run on this head`);
 

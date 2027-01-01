@@ -1,5 +1,3 @@
-"""Fixed prompt template and grid map helper for GridBench."""
-
 from __future__ import annotations
 
 from collections.abc import Iterable
@@ -13,7 +11,6 @@ PROMPT_TEMPLATE = (
 
 
 def build_prompt(rows: int, cols: int, target: str) -> str:
-    """Render the fixed GridBench prompt for a grid size and target text."""
     if isinstance(rows, bool) or not isinstance(rows, int) or rows < 1:
         raise ValueError("rows must be a positive integer")
     if isinstance(cols, bool) or not isinstance(cols, int) or cols < 1:
@@ -29,10 +26,6 @@ def render_grid_map(
     cols: int,
     selected: Iterable[int] | None = None,
 ) -> str:
-    """Render a numbered ASCII grid map of 0-based tile indices.
-
-    When ``selected`` is provided, selected cells are marked with ``*``.
-    """
     if isinstance(rows, bool) or not isinstance(rows, int) or rows < 1:
         raise ValueError("rows must be a positive integer")
     if isinstance(cols, bool) or not isinstance(cols, int) or cols < 1:

@@ -1,5 +1,3 @@
-"""GridBench: a small public benchmark for UI grid grounding."""
-
 from gridbench.answers import (
     ANSWER_KINDS,
     AnswerKind,

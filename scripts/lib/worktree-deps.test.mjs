@@ -43,6 +43,20 @@ test.after(() => removeTree(root));
 const ENV_DOC = "---\nlockfileVersion: '9.0'\n\nimporters:\n\n  .:\n    packageManagerDependencies:\n      pnpm:\n        version: 12.21.0\n\n";
 const MAIN_DOC = "lockfileVersion: '9.0'\n\nsettings:\n  autoInstallPeers: false\n";
 const LOCKFILE = `${ENV_DOC}---\n${MAIN_DOC}`;
+const HOISTED_DOC = `${MAIN_DOC}
+importers:
+
+  .:
+    devDependencies:
+      yaml:
+        specifier: 2.9.1
+        version: 2.9.1
+
+packages:
+
+  yaml@2.9.1: {}
+`;
+const HOISTED_LOCKFILE = `${ENV_DOC}---\n${HOISTED_DOC.replace("packages:", "\npackages:")}`;
 const WORKSPACE = 'packages:\n  - apps/*\n  - packages/*\n  - "!apps/guide"\n\nnodeLinker: hoisted\n';
 const PROJECTS = ["apps/web", "apps/guide", "packages/base", "packages/kit"];
 const RUNTIME = "darwin-arm64-node24";
@@ -112,6 +126,54 @@ const snapshot = (dir) =>
 test("pnpm's installed lockfile reads as the worktree's once the package-manager document is set aside", () => {
   assert.equal(normalizeLockfile(LOCKFILE), MAIN_DOC);
   assert.equal(normalizeLockfile(MAIN_DOC), MAIN_DOC);
+});
+
+test("pnpm 12 normalizes extra space between workspace sections while preserving dependency data", () => {
+  assert.equal(normalizeLockfile(HOISTED_LOCKFILE), HOISTED_DOC);
+  assert.equal(normalizeLockfile(HOISTED_LOCKFILE.replaceAll("\n", "\r\n")), HOISTED_DOC);
+  assert.notEqual(normalizeLockfile(HOISTED_LOCKFILE.replace("version: 2.9.1", "version: 2.9.0")), HOISTED_DOC);
+});
+
+test("pnpm 12 hoisted root verifies the installed document before sharing a read-only cache", () => {
+  const { cacheRoot, setup } = harness();
+  const roots = [makeWorktree(), makeWorktree()];
+  for (const dir of roots) {
+    write(path.join(dir, "pnpm-workspace.yaml"), "packages: []\nnodeLinker: hoisted\n");
+    write(path.join(dir, "pnpm-lock.yaml"), HOISTED_LOCKFILE);
+    write(path.join(dir, "package.json"), '{"devDependencies":{"yaml":"2.9.1"}}');
+  }
+  addOwnWorkspace(roots[0]);
+  const buildWith = (lock) => (options) =>
+    buildCache({
+      ...options,
+      install(staging) {
+        write(path.join(staging, "node_modules", ".pnpm", "lock.yaml"), lock);
+        write(path.join(staging, "node_modules", "yaml", "package.json"), '{"version":"2.9.1"}');
+      },
+    });
+  assert.throws(() => setup(roots[0], { build: buildWith(HOISTED_DOC.replace("yaml@2.9.1", "yaml@2.9.0")) }), /lockfile doesn't match/);
+  assert.deepEqual(fs.readdirSync(cacheRoot).filter((name) => !name.startsWith(".")), []);
+  const first = setup(roots[0], { build: buildWith(HOISTED_DOC) });
+  assert.deepEqual(first.projects, [""]);
+  assert.equal(fs.existsSync(path.join(roots[0], "apps", "guide", "node_modules")), false);
+  const second = setup(roots[1], { build: () => assert.fail("rebuilt the cache") });
+  assert.equal(second.sourceRoot, first.sourceRoot);
+  const pkg = path.join(roots[1], "node_modules", "yaml");
+  assert.equal(fs.realpathSync(pkg), path.join(first.sourceRoot, "node_modules", "yaml"));
+  assert.equal(fs.statSync(pkg).mode & 0o222, 0);
+  assert.deepEqual(worktreeStatus(roots[1], { runtime: RUNTIME }).problems, []);
+});
+
+test("pnpm 12 main install matches a multi-document lockfile until the installed version changes", () => {
+  const { main, worktree } = mainWithWorktree();
+  for (const dir of [main, worktree]) write(path.join(dir, "pnpm-lock.yaml"), HOISTED_LOCKFILE);
+  const installed = path.join(main, "node_modules", ".pnpm", "lock.yaml");
+  write(installed, HOISTED_DOC);
+  const options = { cacheRoot: fresh("cache"), runtime: RUNTIME, log: quiet };
+  assert.equal(linkIfMissing(worktree, options).source, "main");
+  assert.deepEqual(worktreeStatus(worktree, options).problems, []);
+  write(installed, HOISTED_DOC.replace("version: 2.9.1", "version: 2.9.0"));
+  assert.match(worktreeStatus(worktree, options).problems.join("\n"), /no longer matches its lockfile/);
 });
 
 test("the key covers every install input: lockfile, .npmrc, workspace settings, each manifest, patches and runtime", () => {
@@ -681,7 +743,7 @@ test("concurrent setups on one new key build it once under the pod lock, and exc
   });
   fs.mkdirSync(path.join(dir, "home"));
   const env = { ...process.env, HOME: path.join(dir, "home"), PATH: `${bin}${path.delimiter}${process.env.PATH}`, AC_LOCK_ROOT: path.join(dir, "locks") };
-  const cli = path.join(here, "..", "agent", "worktree-setup");
+  const cli = path.join(here, "..", "dev", "agent", "worktree-setup");
   const runs = worktrees.map(
     (worktree) =>
       new Promise((resolve) => {
@@ -729,7 +791,7 @@ test("worktree-setup gives a linked worktree same-name pushes and drops a main u
   git(linked, "checkout", "-q", "-B", "feat/test", "origin/main");
   assert.equal(git(linked, "config", "--get", "branch.feat/test.merge"), "refs/heads/main");
 
-  const cli = path.join(here, "..", "agent", "worktree-setup");
+  const cli = path.join(here, "..", "dev", "agent", "worktree-setup");
   const run = spawnSync(cli, [linked, "--cache", path.join(dir, "cache")], { encoding: "utf8", env });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /feat\/test tracked origin\/main, so a bare git push would land on main; unset its upstream/);
@@ -1034,13 +1096,13 @@ test("CR22: the pnpm guard is in place before the first dependency link appears"
   assert.equal(guarded, true);
 });
 
-test("CR23: --build-cache refuses to run outside scripts/agent/locked pod", () => {
+test("CR23: --build-cache refuses to run outside scripts/dev/agent/locked pod", () => {
   const worktree = makeWorktree();
   const env = { ...process.env, HOME: fresh("home") };
   delete env.AC_LOCKED_HELD;
   const run = spawnSync(process.execPath, [path.join(here, "worktree-deps.mjs"), "--build-cache", worktree, "--cache", fresh("cache")], { encoding: "utf8", env });
   assert.equal(run.status, 1);
-  assert.match(run.stderr, /--build-cache runs only under scripts\/agent\/locked pod/);
+  assert.match(run.stderr, /--build-cache runs only under scripts\/dev\/agent\/locked pod/);
 });
 
 test("CR24/CR25: workspace forms setup can't read fail loudly instead of matching nothing", () => {

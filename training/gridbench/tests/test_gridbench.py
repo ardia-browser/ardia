@@ -1,5 +1,3 @@
-"""Unit tests for GridBench loader, prompts, scorer, and synthetic generator."""
-
 from __future__ import annotations
 
 import hashlib

@@ -1,5 +1,3 @@
-"""Unit tests for gridbench.answers."""
-
 from __future__ import annotations
 
 import pytest

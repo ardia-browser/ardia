@@ -1,5 +1,3 @@
-"""Deterministic synthetic grid image generator for GridBench."""
-
 from __future__ import annotations
 
 import argparse
@@ -83,7 +81,6 @@ def render_grid_image(
     tile_shapes: Sequence[str],
     rng: random.Random,
 ) -> bytes:
-    """Render a grid widget image as deterministic PNG bytes."""
     if len(tile_shapes) != rows * cols:
         raise ValueError("tile_shapes length must equal rows * cols")
 
@@ -126,7 +123,6 @@ def generate_dataset(
     count: int = DEFAULT_COUNT,
     seed: int = DEFAULT_SEED,
 ) -> list[dict[str, Any]]:
-    """Generate a deterministic synthetic dataset of 3x3 and 4x4 grid images."""
     if count < 1:
         raise ValueError("count must be at least 1")
 

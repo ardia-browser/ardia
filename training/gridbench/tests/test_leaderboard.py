@@ -1,5 +1,3 @@
-"""Unit tests for gridbench.leaderboard."""
-
 from __future__ import annotations
 
 import csv
@@ -133,7 +131,6 @@ def test_run_leaderboard_scores_and_counts_declined(tmp_path: Path) -> None:
         require_images=True,
     )
 
-    # Verify all 6 records were passed with resolved image paths and exact metadata.
     invocations = [
         json.loads(line)
         for line in log_path.read_text(encoding="utf-8").splitlines()
@@ -146,7 +143,6 @@ def test_run_leaderboard_scores_and_counts_declined(tmp_path: Path) -> None:
     assert invocations[2]["rows"] == "4"
     assert invocations[2]["cols"] == "4"
 
-    # 1 exact match (circle), 1 wrong JSON (star), 4 declined (prose, empty, bad cells, exit 2).
     assert summary["total"] == 6
     assert summary["exact_matches"] == 1
     assert summary["score"]["model"] == "demo-model"
@@ -247,6 +243,5 @@ def test_leaderboard_cli_and_write_results_csv(tmp_path: Path, capsys: pytest.Ca
     with pytest.raises(ValueError):
         run_leaderboard(dataset_path, command, out_csv, timeout_s=0)
 
-    # write_results_csv rejects invalid score entries.
     with pytest.raises(ValueError):
         write_results_csv([{"model": "bad"}], tmp_path / "bad.csv")

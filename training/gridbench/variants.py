@@ -1,5 +1,3 @@
-"""Prompt phrasing variants for the GridBench tile selection question."""
-
 from __future__ import annotations
 
 VARIANT_TEMPLATES: dict[str, str] = {
@@ -42,7 +40,6 @@ def _validate_inputs(rows: int, cols: int, target: str) -> str:
 
 
 def render_variant(name: str, rows: int, cols: int, target: str) -> str:
-    """Render one named prompt variant for a grid size and target text."""
     if name not in VARIANT_TEMPLATES:
         available = ", ".join(VARIANT_NAMES)
         raise ValueError(f"unknown variant {name!r}; expected one of: {available}")
@@ -51,7 +48,6 @@ def render_variant(name: str, rows: int, cols: int, target: str) -> str:
 
 
 def render_all_variants(rows: int, cols: int, target: str) -> dict[str, str]:
-    """Render all four prompt variants for a grid size and target text."""
     cleaned = _validate_inputs(rows, cols, target)
     return {
         name: template.format(rows=rows, cols=cols, target=cleaned)

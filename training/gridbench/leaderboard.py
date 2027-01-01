@@ -1,5 +1,3 @@
-"""Command-based leaderboard runner for GridBench."""
-
 from __future__ import annotations
 
 import argparse
@@ -36,7 +34,6 @@ def format_command(
     rows: int,
     cols: int,
 ) -> list[str]:
-    """Split a runner command template and substitute record placeholders."""
     if not isinstance(command_template, str) or not command_template.strip():
         raise ValueError("command_template must be a non-empty string")
     tokens = shlex.split(command_template)
@@ -64,7 +61,6 @@ def write_results_csv(
     *,
     append: bool = False,
 ) -> Path:
-    """Write validated score rows to a CSV file using the schema score fields."""
     dest = Path(output_path)
     dest.parent.mkdir(parents=True, exist_ok=True)
 
@@ -93,7 +89,6 @@ def run_leaderboard(
     require_images: bool = False,
     append: bool = False,
 ) -> dict[str, Any]:
-    """Run a command template on each dataset record, score outputs, and write CSV."""
     if timeout_s is not None and timeout_s <= 0:
         raise ValueError("timeout_s must be positive or None")
 

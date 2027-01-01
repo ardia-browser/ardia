@@ -1,5 +1,3 @@
-"""JSONL loader, schema validator, and relative image path resolver."""
-
 from __future__ import annotations
 
 import hashlib
@@ -13,12 +11,10 @@ SCHEMA_PATH = Path(__file__).with_name("schema.json")
 
 
 class ValidationError(ValueError):
-    """Raised when a record or score fails schema or grid validation."""
-
+    pass
 
 @lru_cache(maxsize=1)
 def load_schema() -> dict[str, Any]:
-    """Load the bundled schema.json document."""
     with SCHEMA_PATH.open("r", encoding="utf-8") as handle:
         return json.load(handle)
 
@@ -112,7 +108,6 @@ def validate_record(
     record: dict[str, Any],
     schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Validate one dataset record against schema.json and grid bounds."""
     active_schema = schema if schema is not None else load_schema()
     record_schema = active_schema["$defs"]["record"]
     _validate_value(record, record_schema, "record")
@@ -131,7 +126,6 @@ def validate_score(
     score: dict[str, Any],
     schema: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Validate one score entry against schema.json."""
     active_schema = schema if schema is not None else load_schema()
     score_schema = active_schema["$defs"]["score"]
     _validate_value(score, score_schema, "score")
@@ -139,7 +133,6 @@ def validate_score(
 
 
 def resolve_image_path(record: dict[str, Any], dataset_dir: str | Path) -> Path:
-    """Resolve a record's image path relative to the dataset directory."""
     base_dir = Path(dataset_dir).resolve()
     explicit = record.get("image")
     if explicit is not None:
@@ -182,7 +175,6 @@ def load_jsonl(
     require_images: bool = False,
     verify_sha256: bool = False,
 ) -> list[dict[str, Any]]:
-    """Load and validate a GridBench JSONL file and attach resolved image paths."""
     dataset_path = Path(path).resolve()
     dataset_dir = dataset_path.parent
     schema = load_schema()

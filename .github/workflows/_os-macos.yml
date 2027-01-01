@@ -1,0 +1,602 @@
+name: macOS
+
+on:
+  workflow_call:
+    inputs:
+      mode:
+        type: string
+        required: true
+      version:
+        type: string
+        default: ''
+      arm64:
+        type: boolean
+        default: false
+      engine_floor:
+        type: string
+        default: ''
+      ref:
+        type: string
+        default: ''
+      mac_keyboard:
+        type: boolean
+        default: false
+      mac_scripts:
+        type: boolean
+        default: false
+      base_sha:
+        type: string
+        default: ''
+      skip_perf:
+        type: boolean
+        default: false
+    outputs:
+      perf_gate:
+        description: pass when the performance comparison ran and passed, empty otherwise
+        value: ${{ jobs.perf-verdict.outputs.gate || jobs.perf-gate-stable.outputs.gate }}
+    secrets:
+      MACOS_CERTIFICATE_P12:
+        required: false
+      MACOS_CERTIFICATE_PASSWORD:
+        required: false
+      MACOS_PROVISIONING_PROFILE:
+        required: false
+      NOTARY_KEY_P8:
+        required: false
+      NOTARY_KEY_ID:
+        required: false
+      NOTARY_ISSUER:
+        required: false
+      SPARKLE_ED_PRIVATE_KEY:
+        required: false
+
+permissions:
+  contents: read
+
+env:
+  VERSION: ${{ inputs.version }}
+  RELEASE_ENGINE_FLOOR: ${{ inputs.engine_floor }}
+
+jobs:
+  ubo-seed:
+    if: inputs.mode == 'release'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      ENGINE_ARCH: linux-x86_64
+      ARDIACORE_PREBUILT_REPO: ${{ vars.ARDIACORE_PREBUILT_REPO || 'ardia-browser/ardia' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        timeout-minutes: 6
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          fetch-depth: 1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - id: ubo
+        uses: ./.github/actions/ubo
+        with:
+          out_dir: ${{ runner.temp }}/ubo
+      - id: seeded
+        env:
+          BLOCKER: ${{ runner.temp }}/ubo/ubo/ext
+        run: |
+          if node scripts/build/ubo/seed.mjs --check --blocker "$BLOCKER"; then
+            echo "valid=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "valid=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: engine
+        if: steps.seeded.outputs.valid != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir=$(engine/scripts/fetch-engine.sh --arch "$ENGINE_ARCH")
+          [ -n "$dir" ]
+          echo "dir=$dir" >> "$GITHUB_OUTPUT"
+      - if: steps.seeded.outputs.valid != 'true'
+        uses: ./.github/actions/ubo-seed
+        with:
+          out_dir: ${{ runner.temp }}/ubo
+          chrome: ${{ steps.engine.outputs.dir }}/chrome
+          save: ${{ steps.ubo.outputs.cache_hit != 'true' }}
+      - run: node scripts/build/ubo/seed.mjs --check --blocker "$RUNNER_TEMP/ubo/ubo/ext"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ubo-seeded
+          path: |
+            ${{ runner.temp }}/ubo/ubo/ext/
+            ${{ runner.temp }}/ubo/ubo/.version
+          include-hidden-files: true
+          compression-level: 1
+          retention-days: 1
+          if-no-files-found: error
+
+  build:
+    needs: ubo-seed
+    if: "!cancelled() && (inputs.mode == 'ci' || needs.ubo-seed.result == 'success')"
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: ${{ fromJSON((inputs.mode == 'release') && '["arm64", "x64"]' || '["arm64"]') }}
+    env:
+      ARDIA_ARCH: ${{ matrix.cpu == 'x64' && 'x86_64' || 'arm64' }}
+      DIST: dist/${{ inputs.version }}${{ matrix.cpu == 'x64' && '-x86_64' || '' }}
+    runs-on: blacksmith-12vcpu-macos-27
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: ./.github/actions/rust-env
+        id: rust
+        with:
+          cache_prefix: workspace-${{ runner.os }}-${{ runner.arch }}
+          lock_hash: ${{ hashFiles('Cargo.lock') }}
+          components: clippy rustfmt
+          metal: 'true'
+          target: ${{ matrix.cpu == 'x64' && 'x86_64-apple-darwin' || 'aarch64-apple-darwin' }}
+      - name: Native tests
+        timeout-minutes: 70
+        if: inputs.mode == 'ci'
+        env:
+          ARDIA_GOLDENS: check
+          ARDIA_GOLDENS_OUT: ${{ runner.temp }}/ui-goldens
+          GPUI_TESTS_DEADLINE: 2400
+        run: |-
+          crates=$(cargo metadata --locked --no-deps --format-version 1 | python3 -I -c 'import json, sys; print(",".join(sorted(p["name"] for p in json.load(sys.stdin)["packages"])))')
+          python3 -I scripts/ci/test-runner.py macos "$RUNNER_TEMP/macos.json" --crates "$crates" --unify-crates "$crates" --focused-only --visual
+      - name: Upload UI golden diffs on failure
+        if: failure() && inputs.mode == 'ci'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ui-goldens-macos
+          path: ${{ runner.temp }}/ui-goldens
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Build the AppKit keyboard tests for an unlocked Mac
+        timeout-minutes: 30
+        if: inputs.mode == 'ci' && inputs.mac_keyboard
+        run: scripts/ci/desktop.sh keyboard-build "$RUNNER_TEMP/appkit-tests"
+      - if: inputs.mode == 'ci' && inputs.mac_keyboard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: appkit-tests
+          path: ${{ runner.temp }}/appkit-tests
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+      - if: inputs.mode == 'release'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: ubo-seeded
+          path: ${{ runner.temp }}/ubo-seeded
+      - name: Unsigned application
+        env:
+          ARDIA_REQUIRE_UBO_SEED: '1'
+          GPUI_TARGET_DIR: ${{ github.workspace }}/target/release-macos
+        if: inputs.mode == 'release'
+        run: |-
+          scripts/ci/desktop.sh stage-ubo
+          scripts/release/release.sh "$VERSION" --phase build
+          COPYFILE_DISABLE=1 tar --no-mac-metadata -cf "$RUNNER_TEMP/archive.tar" -C "$DIST" Ardia.xcarchive provenance.txt
+      - if: inputs.mode == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: unsigned-macos-${{ matrix.cpu }}
+          path: ${{ runner.temp }}/archive.tar
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+      - uses: ./.github/actions/rust-cache-save
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          key_prefix: ${{ steps.rust.outputs.key_prefix }}
+          lock: ${{ steps.rust.outputs.lock }}
+          save: ${{ steps.rust.outputs.save }}
+          main_scope: ${{ steps.rust.outputs.main_scope }}
+
+  clippy:
+    if: inputs.mode == 'ci'
+    runs-on: blacksmith-12vcpu-macos-27
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: ./.github/actions/rust-env
+        id: rust
+        with:
+          cache_prefix: workspace-${{ runner.os }}-${{ runner.arch }}-clippy
+          fallback_cache_prefix: workspace-${{ runner.os }}-${{ runner.arch }}
+          cache_window_hours: "1"
+          lock_hash: ${{ hashFiles('Cargo.lock') }}
+          components: clippy rustfmt
+          metal: 'true'
+          target: aarch64-apple-darwin
+      - name: Invisible window pin
+        timeout-minutes: 10
+        run: node --test engine/tests/invisible-window-pin.test.mjs
+      - name: Clippy
+        timeout-minutes: 30
+        run: cargo clippy --locked --workspace --exclude 'gpui*' --no-deps --all-targets -- -D warnings
+      - name: Build the platform tests
+        timeout-minutes: 30
+        run: cargo test --locked -p gpui_platform --no-run
+      - name: Keep only the artifacts this job reuses
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.rust.outputs.save == 'true'
+        run: |-
+          rm -rf target/release target/release-macos
+          python3 -I scripts/ci/test-runner.py prune-test-programs --keep gpui_platform
+      - uses: ./.github/actions/rust-cache-save
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          key_prefix: ${{ steps.rust.outputs.key_prefix }}
+          lock: ${{ steps.rust.outputs.lock }}
+          save: ${{ steps.rust.outputs.save }}
+          main_scope: ${{ steps.rust.outputs.main_scope }}
+
+  scripts:
+    if: inputs.mode == 'ci' && inputs.mac_scripts
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
+    runs-on: blacksmith-6vcpu-macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          fetch-depth: ${{ inputs.base_sha != '' && '0' || '2' }}
+          filter: ${{ inputs.base_sha != '' && 'blob:none' || '' }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: macOS script tests
+        env:
+          BASE_SHA: ${{ inputs.base_sha }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
+          SHARD: ${{ matrix.shard }}
+          SHARDS: ${{ strategy.job-total }}
+        run: node scripts/ci/select-root-tests.mjs --run-mac
+
+  sign:
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: ${{ fromJSON((inputs.mode == 'release') && '["arm64", "x64"]' || '["arm64"]') }}
+    env:
+      ARDIA_ARCH: ${{ matrix.cpu == 'x64' && 'x86_64' || 'arm64' }}
+      DIST: dist/${{ inputs.version }}${{ matrix.cpu == 'x64' && '-x86_64' || '' }}
+    needs: build
+    if: inputs.mode == 'release' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'mantrakp04' && github.triggering_actor == 'mantrakp04'
+    runs-on: macos-26
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-macos-${{ matrix.cpu }}
+          path: unsigned
+      - name: Unpack and validate the unsigned archive
+        run: |-
+          python3 -I scripts/release/unpack-build.py unsigned/archive.tar "$DIST" "$VERSION"
+          rm -f unsigned/archive.tar
+          . scripts/release/engine-checks.sh
+          engine_key=$(provenance_line "$DIST/provenance.txt" "engine key")
+          [ -n "$engine_key" ]
+          echo "ARDIACORE_FRAMEWORK_ENGINE=$engine_key" >> "$GITHUB_ENV"
+      - name: Prepare Developer ID, notary and Sparkle
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_PROVISIONING_PROFILE: ${{ secrets.MACOS_PROVISIONING_PROFILE }}
+          NOTARY_KEY_P8: ${{ secrets.NOTARY_KEY_P8 }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+          SPARKLE_ED_PRIVATE_KEY: ${{ secrets.SPARKLE_ED_PRIVATE_KEY }}
+        run: scripts/release/signing.sh setup
+      - name: Sign, notarize and create the appcast
+        env:
+          APPCAST_DELTAS: ${{ vars.APPCAST_DELTAS }}
+          GPUI_PORT_SHA: ${{ inputs.ref }}
+          NOTARY_KEY_ID: ${{ secrets.NOTARY_KEY_ID }}
+          NOTARY_ISSUER: ${{ secrets.NOTARY_ISSUER }}
+        run: scripts/release/release.sh "$VERSION" --phase sign
+      - name: Remove the signing keychain
+        if: always()
+        run: scripts/release/signing.sh cleanup
+      - run: |-
+          source scripts/lib/releases.sh
+          test -s "$DIST/$(app_symbols_name "$VERSION")"
+          test -s "$DIST/$(app_uuids_name "$VERSION")"
+          mkdir assets
+          find "$DIST" -maxdepth 1 -type f ! -name "notarize.zip" -exec mv {} assets/ \;
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: macos-${{ matrix.cpu }}
+          path: assets/
+          if-no-files-found: error
+          retention-days: 3
+          compression-level: 0
+
+  ux:
+    needs: build
+    if: inputs.mode == 'release'
+    runs-on: macos-26
+    timeout-minutes: 45
+    env:
+      DIST: dist/${{ inputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-macos-arm64
+          path: unsigned
+      - name: Unpack and validate the unsigned archive
+        run: |-
+          python3 -I scripts/release/unpack-build.py unsigned/archive.tar "$DIST" "$VERSION"
+          rm -f unsigned/archive.tar
+      - name: Navigation and UI invariants
+        run: scripts/ci/desktop.sh macos-ux "$DIST/Ardia.xcarchive/Products/Applications/Ardia.app" "$(mktemp -d "$HOME/.ux.XXXXXX")"
+
+  perf-round:
+    needs: build
+    if: inputs.mode == 'release' && !inputs.skip_perf && contains(inputs.version, '-nightly.')
+    strategy:
+      fail-fast: false
+      matrix:
+        round: [1, 2]
+    permissions:
+      contents: read
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DIST: dist/${{ inputs.version }}
+      APP: dist/${{ inputs.version }}/Ardia.xcarchive/Products/Applications/Ardia.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-macos-arm64
+          path: unsigned
+      - name: Unpack and validate the unsigned archive
+        run: |-
+          python3 -I scripts/release/unpack-build.py unsigned/archive.tar "$DIST" "$VERSION"
+          rm -f unsigned/archive.tar
+      - name: Give the candidate the published app's contents and entitlements
+        run: |-
+          bash scripts/release/prepare-export.sh "$RUNNER_TEMP/export" "$APP" -
+          codesign --force --deep --sign - "$APP"
+          codesign --force --sign - --entitlements crates/app/resources/release/Ardia.entitlements "$APP"
+          codesign --verify --deep --strict "$APP"
+      - name: Time one round against the previous nightly
+        id: perf
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ROUND: ${{ matrix.round }}
+        run: |-
+          out="$HOME/ardia-scratch/pg"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          if grep -q -- --only-round scripts/perf/desktop/quick-gate.sh; then
+            scripts/perf/desktop/quick-gate.sh "$PWD/$APP" --only-round "$ROUND" --out "$out"
+          elif [[ "$ROUND" == 1 ]]; then
+            scripts/perf/desktop/quick-gate.sh "$PWD/$APP" --out "$out"
+          else
+            mkdir -p "$out"
+            echo "This commit's quick-gate.sh times both rounds on one Mac, in round 1's job" | tee "$out/one-mac.txt"
+          fi
+      - name: Upload the round
+        if: always() && steps.perf.outputs.out != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: perf-gate-round-${{ matrix.round }}
+          path: |
+            ${{ steps.perf.outputs.out }}/**/*.log
+            ${{ steps.perf.outputs.out }}/**/*.json
+            ${{ steps.perf.outputs.out }}/**/*.md
+            ${{ steps.perf.outputs.out }}/**/*.txt
+            !${{ steps.perf.outputs.out }}/**/Ardia.app/**
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  perf-verdict:
+    needs: perf-round
+    if: "!cancelled() && needs.perf-round.result != 'skipped'"
+    permissions:
+      contents: read
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      gate: ${{ steps.verdict.outputs.gate }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          pattern: perf-gate-round-*
+          path: ${{ runner.temp }}/perf-gate
+      - name: Judge both rounds
+        id: verdict
+        run: |-
+          out="$RUNNER_TEMP/perf-gate"
+          if [[ -f "$out/perf-gate-round-2/one-mac.txt" ]]; then
+            node scripts/perf/desktop/gate-verdict.mjs --quick --control control --candidate candidate --json "$out/verdict.json" "$out/perf-gate-round-1/round1" "$out/perf-gate-round-1/round2"
+          else
+            scripts/perf/desktop/quick-gate.sh --verdict "$out/perf-gate-round-1/round1" "$out/perf-gate-round-2/round2" --out "$out"
+          fi
+          echo "gate=pass" >> "$GITHUB_OUTPUT"
+      - name: Upload benchmark logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: perf-gate-logs
+          path: ${{ runner.temp }}/perf-gate
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  perf-gate-stable:
+    needs: build
+    if: inputs.mode == 'release' && !inputs.skip_perf && !contains(inputs.version, '-nightly.')
+    permissions:
+      contents: read
+    runs-on: macos-26
+    timeout-minutes: 120
+    outputs:
+      gate: ${{ steps.perf.outputs.gate }}
+    env:
+      DIST: dist/${{ inputs.version }}
+      APP: dist/${{ inputs.version }}/Ardia.xcarchive/Products/Applications/Ardia.app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: unsigned-macos-arm64
+          path: unsigned
+      - name: Unpack and validate the unsigned archive
+        run: |-
+          python3 -I scripts/release/unpack-build.py unsigned/archive.tar "$DIST" "$VERSION"
+          rm -f unsigned/archive.tar
+      - name: Give the candidate the published app's contents and entitlements
+        run: |-
+          bash scripts/release/prepare-export.sh "$RUNNER_TEMP/export" "$APP" -
+          codesign --force --deep --sign - "$APP"
+          codesign --force --sign - --entitlements crates/app/resources/release/Ardia.entitlements "$APP"
+          codesign --verify --deep --strict "$APP"
+      - name: Compare against the previous stable
+        id: perf
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |-
+          out="$HOME/ardia-scratch/pg"
+          echo "out=$out" >> "$GITHUB_OUTPUT"
+          scripts/perf/desktop/stable-gate.sh "$PWD/$APP" --out "$out"
+          echo "gate=pass" >> "$GITHUB_OUTPUT"
+      - name: Upload benchmark logs
+        if: always() && steps.perf.outputs.out != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: perf-gate-logs
+          path: |
+            ${{ steps.perf.outputs.out }}/**/*.log
+            ${{ steps.perf.outputs.out }}/**/*.json
+            ${{ steps.perf.outputs.out }}/**/*.md
+            ${{ steps.perf.outputs.out }}/**/*.txt
+            !${{ steps.perf.outputs.out }}/**/Ardia.app/**
+          if-no-files-found: ignore
+          retention-days: 7
+          overwrite: true
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        cpu: ${{ fromJSON((inputs.mode == 'release') && '["arm64", "x64"]' || '["arm64"]') }}
+    env:
+      ARDIA_ARCH: ${{ matrix.cpu == 'x64' && 'x86_64' || 'arm64' }}
+      DIST: dist/${{ inputs.version }}${{ matrix.cpu == 'x64' && '-x86_64' || '' }}
+    needs:
+      - build
+      - sign
+    if: "!cancelled() && needs.build.result == 'success' && ((inputs.mode == 'release' && needs.sign.result == 'success') || (inputs.mode == 'ci' && inputs.mac_keyboard))"
+    runs-on: ${{ matrix.cpu == 'x64' && 'blacksmith-6vcpu-macos-27' || 'macos-26' }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - if: inputs.mode == 'ci' && inputs.mac_keyboard
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: appkit-tests
+          path: ${{ runner.temp }}/appkit-tests
+      - name: AppKit keyboard and activation regressions
+        timeout-minutes: 15
+        if: inputs.mode == 'ci' && inputs.mac_keyboard
+        env:
+          APPKIT_TEST_DIR: ${{ runner.temp }}/appkit-tests
+          ARDIA_REQUIRE_KEYBOARD: '1'
+        run: scripts/ci/desktop.sh keyboard
+      - if: inputs.mode == 'release'
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: macos-${{ matrix.cpu }}
+          path: assets
+      - name: Smoke and verify the Sparkle signatures
+        if: inputs.mode == 'release'
+        env:
+          REQUIRE_STAPLE: '1'
+        run: |-
+          source scripts/lib/releases.sh
+          stem=$(mac_asset_stem "$VERSION")
+          if [[ "$ARDIA_ARCH" == x86_64 ]]; then
+            arch -x86_64 /usr/bin/true 2>/dev/null || softwareupdate --install-rosetta --agree-to-license
+          fi
+          scripts/release/check-packages.sh "$PWD/assets" "$VERSION"
+          ditto -x -k "assets/$stem.zip" assets/export
+          scripts/release/launch-check.sh assets/export/Ardia.app
+          scripts/release/check-sparkle.sh "$PWD/assets" "$VERSION"

@@ -1,5 +1,3 @@
-"""Scoring metrics, confidence intervals, and table output for GridBench."""
-
 from __future__ import annotations
 
 import argparse
@@ -35,7 +33,6 @@ def score_cells(
     predicted: Iterable[int],
     expected: Iterable[int],
 ) -> CellScore:
-    """Score predicted cell indices against expected cell indices."""
     pred_set = set(predicted)
     exp_set = set(expected)
 
@@ -64,7 +61,6 @@ def score_cells(
 
 
 def score_text(predicted: str, expected: str) -> bool:
-    """Compare predicted and expected text case-insensitively."""
     return predicted.strip().casefold() == expected.strip().casefold()
 
 
@@ -73,10 +69,6 @@ def score_drag(
     expected: float | Sequence[float],
     tolerance_px: float = 5.0,
 ) -> DragScore:
-    """Score a predicted drag position against expected within pixel tolerance.
-
-    Accepts either 1D scalar pixel offsets or 2D (x, y) pixel coordinates.
-    """
     if tolerance_px < 0:
         raise ValueError("tolerance_px must be non-negative")
 
@@ -106,7 +98,6 @@ def cell_accuracy_ci(
     total: int,
     z: float = Z_95,
 ) -> tuple[float, float]:
-    """Compute the 95% Wilson score confidence interval for cell accuracy."""
     if total < 0 or exact_matches < 0 or exact_matches > total:
         raise ValueError(
             f"invalid counts: exact_matches={exact_matches}, total={total}"
@@ -130,11 +121,6 @@ def evaluate_predictions(
     size_gb: float = 0.0,
     drag_tolerance_px: float = 5.0,
 ) -> dict[str, Any]:
-    """Evaluate a sequence of model predictions against dataset records.
-
-    Returns a dictionary containing the schema-valid ``score`` dict plus
-    detailed breakdown metrics and the 95% confidence interval.
-    """
     if len(records) != len(predictions):
         raise ValueError(
             f"record count ({len(records)}) does not match prediction count ({len(predictions)})"
@@ -226,7 +212,6 @@ def format_score_table(
     scores: Sequence[dict[str, Any]],
     ci_by_model: dict[str, tuple[float, float]] | None = None,
 ) -> str:
-    """Format score entries and 95% cell-accuracy intervals as a plain text table."""
     headers = [
         "model",
         "size_gb",
@@ -277,7 +262,6 @@ def print_score_table(
     scores: Sequence[dict[str, Any]],
     ci_by_model: dict[str, tuple[float, float]] | None = None,
 ) -> str:
-    """Print the formatted score table and return the rendered string."""
     table = format_score_table(scores, ci_by_model=ci_by_model)
     print(table)
     return table

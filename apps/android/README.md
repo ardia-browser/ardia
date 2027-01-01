@@ -130,6 +130,12 @@ after a call is over, because WebView doesn't report when a page stops capturing
 playing an audio or video element aloud, is also never unloaded for memory (#14406). Sound made only with Web Audio
 isn't heard (#13833).
 
+## Tabs and Spaces
+
+Tabs, swipes and the bar's number show only the current Space, from the first frame. The synced Spaces load after that
+frame, so `LaunchSpaces` keeps their ids for the next launch, which starts in the Space of the last used tab. They are
+forgotten when sync has no Spaces to show, because tabs in another Space couldn't be reached then (#13883).
+
 ## Pictures of tabs
 
 A tab's picture is a file in `files/pictures`. Pictures of Incognito tabs stay in memory (`PictureShelf`), and every

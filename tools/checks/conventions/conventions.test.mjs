@@ -1861,6 +1861,7 @@ if (ARGS.includes("--expired")) {
       "AppIcons.kt",
       "browse/AirTrafficStore.kt",
       "core/ExpoUpgrade.kt",
+      "core/LaunchSpaces.kt",
       "filtering/CoreBlockingStore.kt",
       "reading/ReadingChoices.kt",
       "sync/PendingSends.kt",

@@ -53,6 +53,7 @@ class CoreStore internal constructor(
     private val scope: CoroutineScope,
     val expoUpgrade: ExpoUpgradeReport,
     private val tabsCache: TabsSnapshotCache = TabsSnapshotCache(core.tabs()),
+    private val launchSpaces: LaunchSpaces? = null,
 ) {
     val tabs: Tabs = core.tabs()
     val history: History = core.history()
@@ -148,6 +149,12 @@ class CoreStore internal constructor(
         spaceState.value = tabs.spaces()
         val gen = groupGeneration.incrementAndGet()
         publishGroups(gen, readGroups())
+    }
+
+    fun showSpaces(known: List<String>, defaultId: String?) {
+        launchSpaces?.keep(known, defaultId)
+        runCatching { tabs.setSpaces(tabsCache.current().spacesShowing(known, defaultId)) }
+        refreshTabs()
     }
 
     private fun readGroups(): List<TabGroup> = runCatching { tabGroups.list() }.getOrDefault(emptyList())
@@ -308,7 +315,9 @@ class CoreStore internal constructor(
                 runCatching { core.close() }
                 throw error
             }
-            CoreStore(core, scope, upgrade)
+            val launchSpaces = LaunchSpaces(context.getSharedPreferences(LaunchSpaces.PREFERENCES, Context.MODE_PRIVATE))
+            launchSpaces.restore(core.tabs())
+            CoreStore(core, scope, upgrade, launchSpaces = launchSpaces)
         }
 
         private suspend fun upgradeFromExpo(context: Context, core: Core, expo: ExpoFiles, olderAppPending: Boolean, dataDir: File): ExpoUpgradeReport {

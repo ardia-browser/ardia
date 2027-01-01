@@ -676,9 +676,9 @@ mod laid_out_by_last_hover {
             cx.run_until_parked();
         }
 
-        fn cover(&self, overlay: bool, cx: &mut TestAppContext) {
+        fn cover(&self, cx: &mut TestAppContext) {
             self.root.update(cx, |root, cx| {
-                root.overlay = overlay;
+                root.overlay = true;
                 cx.notify();
             });
             cx.run_until_parked();
@@ -705,7 +705,7 @@ mod laid_out_by_last_hover {
             scene.draw(cx);
             assert_ne!(scene.seen.get(), unhovered, "{style:?}");
 
-            scene.cover(true, cx);
+            scene.cover(cx);
             scene.draw(cx);
             scene.draw(cx);
             if scene.seen.get() != unhovered {
@@ -732,9 +732,14 @@ mod laid_out_by_last_hover {
             let unhovered = scene.seen.get();
             assert_ne!(unhovered, hovered, "{style:?}");
 
-            scene.cover(true, cx);
+            scene.cover(cx);
             scene.move_to(10., cx);
-            scene.cover(false, cx);
+            scene.root.update(cx, |root, cx| {
+                root.overlay = false;
+                root.row.update(cx, |_, cx| cx.notify());
+                cx.notify();
+            });
+            cx.run_until_parked();
             assert_eq!(scene.seen.get(), unhovered, "{style:?}");
             scene.move_to(11., cx);
             if scene.seen.get() != hovered {
@@ -753,7 +758,7 @@ mod laid_out_by_last_hover {
     fn a_hover_that_only_paints_builds_no_extra_frame(cx: &mut TestAppContext) {
         let scene = Scene::new(Style::PaintOnly, cx);
         scene.move_to(10., cx);
-        scene.cover(true, cx);
+        scene.cover(cx);
         scene.draw(cx);
         let renders = scene.renders.get();
         scene.draw(cx);

@@ -31,6 +31,14 @@ const ASSIGNMENT_OPS = new Set([
   ts.SyntaxKind.QuestionQuestionEqualsToken,
 ]);
 
+function unwrapParens(node) {
+  let current = node;
+  while (current && ts.isParenthesizedExpression(current)) {
+    current = current.expression;
+  }
+  return current;
+}
+
 function unwrap(node) {
   let current = node;
   while (
@@ -67,7 +75,7 @@ function functionNameOf(node) {
 }
 
 function isCapConstant(node) {
-  const expr = unwrap(node);
+  const expr = unwrapParens(node);
   return Boolean(
     expr &&
       ts.isIdentifier(expr) &&
@@ -114,18 +122,29 @@ function containsMathMin(node) {
   return found;
 }
 
-function containsIdentifier(node) {
-  let found = false;
-  const visit = (current) => {
-    if (found) return;
-    if (ts.isIdentifier(current)) {
-      found = true;
-      return;
-    }
-    ts.forEachChild(current, visit);
-  };
-  visit(node);
-  return found;
+const CURRENT_COUNT_NAME = /^(?:shown|limit|count|length|size|total)$|(?:Shown|Limit|Count|Length|Size|Total)$|^(?:shown|limit|count)[A-Z]/;
+
+function isDirectReference(node) {
+  const expr = unwrapParens(node);
+  if (!expr) return false;
+  if (ts.isIdentifier(expr)) return true;
+  if (ts.isPropertyAccessExpression(expr)) {
+    const base = unwrapParens(expr.expression);
+    return Boolean(base && (base.kind === ts.SyntaxKind.ThisKeyword || isDirectReference(base)));
+  }
+  return false;
+}
+
+function referenceLeafName(node) {
+  const expr = unwrapParens(node);
+  if (!expr) return null;
+  if (ts.isIdentifier(expr)) return expr.text;
+  if (ts.isPropertyAccessExpression(expr)) return isDirectReference(expr.expression) || unwrapParens(expr.expression)?.kind === ts.SyntaxKind.ThisKeyword ? expr.name.text : null;
+  return null;
+}
+
+function isCurrentCountName(name) {
+  return CURRENT_COUNT_NAME.test(name);
 }
 
 function containsFlagIdentifier(node) {
@@ -140,20 +159,6 @@ function containsFlagIdentifier(node) {
   };
   visit(node);
   return found;
-}
-
-function isNumericLiteralLike(node) {
-  const expr = unwrap(node);
-  if (!expr) return false;
-  if (ts.isNumericLiteral(expr) || ts.isBigIntLiteral(expr)) return true;
-  if (
-    ts.isPrefixUnaryExpression(expr) &&
-    (expr.operator === ts.SyntaxKind.PlusToken || expr.operator === ts.SyntaxKind.MinusToken)
-  ) {
-    const inner = unwrap(expr.operand);
-    return Boolean(inner && (ts.isNumericLiteral(inner) || ts.isBigIntLiteral(inner)));
-  }
-  return false;
 }
 
 function collectCappedVars(fnNode) {
@@ -221,10 +226,14 @@ function isValidCapGuard(expr, wantTrue, cappedVars) {
       return !wantTrue && (isValidCapGuard(node.left, false, cappedVars) || isValidCapGuard(node.right, false, cappedVars));
     }
     const isUpperBound = (part) => {
-      const inner = unwrap(part);
+      const inner = unwrapParens(part);
       return Boolean(inner && (isCapConstant(inner) || (ts.isIdentifier(inner) && cappedVars.has(inner.text))));
     };
-    const isCurrentExpr = (part) => !isUpperBound(part) && !isNumericLiteralLike(part) && containsIdentifier(part);
+    const isCurrentExpr = (part) => {
+      if (isUpperBound(part) || !isDirectReference(part)) return false;
+      const leaf = referenceLeafName(part);
+      return leaf !== null && isCurrentCountName(leaf);
+    };
     if (wantTrue) {
       if (op === ts.SyntaxKind.LessThanToken) return isCurrentExpr(node.left) && isUpperBound(node.right);
       if (op === ts.SyntaxKind.GreaterThanToken) return isUpperBound(node.left) && isCurrentExpr(node.right);
@@ -366,6 +375,9 @@ test("CLI --limit cap-hint invariant rejects uncapped, inline Math.min, off-by-o
       "  const head = more ? `${shown} rows for ${selector}, and more match (--limit ${Math.min(shown * 2, QUERY_MAX)} for more):` : `${shown} row${shown === 1 ? \"\" : \"s\"} for ${selector}:`;",
     ],
     ["next > shown ?", "next >= shown ?"],
+    ["next > shown ?", "next > shown - 1 ?"],
+    ["next > shown ?", "next + 1 > shown ?"],
+    ["next > shown ?", "next > selector ?"],
     ["const next = Math.min(shown * 2, QUERY_MAX);", "const next = shown * 2;"],
     ["next > shown ?", "next > 0 ?"],
   ];
@@ -381,6 +393,8 @@ test("CLI --limit cap-hint invariant rejects uncapped, inline Math.min, off-by-o
       "  return `[read the first ${limit} of ${found} pages; ${flagName} ${Math.min(found, MAX_LIMIT)} for more]`;",
     ],
     ["next > limit ?", "next >= limit ?"],
+    ["next > limit ?", "next > limit - 1 ?"],
+    ["next > limit ?", "next + 1 > limit ?"],
   ];
   for (const [target, replacement] of pagesMutations) {
     assert.ok(pages.includes(target), `expected target in ${PAGES_FILE}: ${target}`);
@@ -395,6 +409,8 @@ test("CLI --limit cap-hint invariant rejects uncapped, inline Math.min, off-by-o
     ],
     ["limit < SCROLL_ROWS_MAX ?", "limit <= SCROLL_ROWS_MAX ?"],
     ["limit < SCROLL_ROWS_MAX ?", "limit > SCROLL_ROWS_MAX ?"],
+    ["limit < SCROLL_ROWS_MAX ?", "limit < SCROLL_ROWS_MAX + 1 ?"],
+    ["limit < SCROLL_ROWS_MAX ?", "limit - 1 < SCROLL_ROWS_MAX ?"],
   ];
   for (const [target, replacement] of scrollMutations) {
     assert.ok(scroll.includes(target), `expected target in ${SCROLL_FILE}: ${target}`);
@@ -406,6 +422,7 @@ test("CLI --limit cap-hint invariant rejects uncapped, inline Math.min, off-by-o
     "function rows(shown: number) { const next = Math.min(shown * 2, QUERY_MAX); return next <= shown ? \"\" : ` (--limit ${next} for more)`; }",
     "function summary(limit: number) { return SCROLL_ROWS_MAX > limit ? \"; --limit <n> for more\" : \"\"; }",
     "function hint(limit: number) { if (limit >= SCROLL_ROWS_MAX) return \"\"; return \"; --limit <n> for more\"; }",
+    "function list(rows: unknown[]) { const next = Math.min(rows.length * 2, QUERY_MAX); return next > rows.length ? ` (--limit ${next} for more)` : \"\"; }",
   ];
   for (const snippet of validIdioms) {
     assert.deepEqual(checkLimitHints("sample.ts", snippet).problems, [], snippet);

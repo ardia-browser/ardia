@@ -107,7 +107,7 @@ pub(crate) fn parse_line(line: &str) -> Option<HostsLine> {
         hosts.push(host.to_owned());
     }
     if hosts.is_empty() {
-        return (saw_token || sinkhole).then_some(HostsLine::Skip);
+        return saw_token.then_some(HostsLine::Skip);
     }
     Some(HostsLine::Hosts(hosts))
 }
@@ -178,6 +178,9 @@ mod tests {
         );
         for non_hosts in [
             "127.0.0.1##.ad",
+            "127.0.0.1 ##.ad",
+            "0.0.0.0 #@#.ad",
+            "127.0.0.1\t#?#.ad",
             "fe80::1% localhost",
             "fe80::1%a/b localhost",
             "255.255.255.255 ads.example",

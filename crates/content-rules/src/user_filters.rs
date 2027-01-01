@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 use super::hosts::{self, HostsLine};
 use super::packer::{NetworkRule, readable};
 
-pub const PARSER_VERSION: &str = "3";
+pub const PARSER_VERSION: &str = "4";
 pub const READ_SCRIPT: &str = "userFilters().then((content) => { const ublock = chrome.extension.getBackgroundPage().µBlock; return ublock.selectedFilterLists.includes(ublock.userFiltersPath) ? content : \"\"; })";
 const SEPARATOR: &str = "[^a-zA-Z0-9_.%-]";
 const HOST_ANCHOR: &str = "^[^:]+://+([^:/]+\\.)?";
@@ -902,6 +902,16 @@ mod tests {
         );
         assert_eq!(parse("localhost##.ad").hide["localhost"], vec![".ad"]);
         assert_eq!(parse("127.0.0.1##.ad").hide["127.0.0.1"], vec![".ad"]);
+        assert_eq!(parse("127.0.0.1 ##.ad").hide["127.0.0.1"], vec![".ad"]);
+        assert_eq!(parse("0.0.0.0 #@#.ad").unhide["0.0.0.0"], vec![".ad"]);
+        assert_eq!(parse("127.0.0.1\t#?#.ad").hide["127.0.0.1"], vec![".ad"]);
+        let inline_note = parse("127.0.0.1 localhost ## note");
+        assert!(inline_note.hide.is_empty());
+        assert!(inline_note.unhide.is_empty());
+        assert!(inline_note.strict_hosts.is_empty());
+        assert!(inline_note.network.is_empty());
+        assert_eq!(inline_note.accepted, 0);
+        assert_eq!(inline_note.rejected, 0);
     }
 
     #[test]

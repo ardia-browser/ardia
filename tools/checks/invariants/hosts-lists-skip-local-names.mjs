@@ -26,6 +26,8 @@ const REQUIRED_LOCAL_HOSTS = [
 
 function checkUserFilters(source) {
   const code = production(source);
+  const versionMatch = /pub\s+const\s+PARSER_VERSION\s*:\s*&str\s*=\s*"(\d+)";/.exec(code);
+  assert.ok(versionMatch && Number(versionMatch[1]) >= 4, "PARSER_VERSION must be >= 4 so pre-#19420 v3 text-keyed caches are invalidated");
   const parseBody = functionBody(code, "parse");
   const hostsAt = parseBody.indexOf("hosts::parse_line(line)");
   const cosmeticAt = parseBody.indexOf("cosmetic_parts(line)");
@@ -59,6 +61,8 @@ function checkHostsModule(source) {
   const validAt = parseBody.indexOf("is_valid_host(");
   const pushAt = parseBody.indexOf("hosts.push(");
   assert.ok(localAt >= 0 && validAt > localAt && pushAt > localAt, "is_local_name must run before is_valid_host and hosts.push");
+  assert.match(parseBody, /\bsaw_token\.then_some\(HostsLine::Skip\)/, "hosts::parse_line must only skip when a host token was seen so spaced IP cosmetic rules fall through");
+  assert.doesNotMatch(parseBody, /\bsaw_token\s*\|\|\s*sinkhole\b/, "hosts::parse_line must not swallow IP lines without a host token");
 }
 
 function checkSavesRefresh(source) {
@@ -88,5 +92,7 @@ test("the hosts-skipping invariant catches regressions in parser, list, order, a
   assert.throws(() => checkHostsModule(hosts.replace("if is_local_name(&lower) {\n            continue;\n        }", "")), assert.AssertionError);
   assert.throws(() => checkHostsModule(hosts.replace(".trim_end_matches('.')", "")), assert.AssertionError);
   assert.throws(() => checkHostsModule(hosts.replace(".to_ascii_lowercase()", ".to_lowercase()")), assert.AssertionError);
+  assert.throws(() => checkUserFilters(userFilters.replace('PARSER_VERSION: &str = "4"', 'PARSER_VERSION: &str = "3"')), assert.AssertionError);
+  assert.throws(() => checkHostsModule(hosts.replace("saw_token.then_some(HostsLine::Skip)", "(saw_token || sinkhole).then_some(HostsLine::Skip)")), assert.AssertionError);
   assert.throws(() => checkSavesRefresh(saves.replace("parsed == b.user", "parsed.digest == b.user.digest")), assert.AssertionError);
 });

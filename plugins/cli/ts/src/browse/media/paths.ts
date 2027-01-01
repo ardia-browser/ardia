@@ -28,7 +28,7 @@ function makeFolder(folder: string): void {
 }
 
 export function defaultPath(ctx: Ctx, extension: string): string {
-  const given = (ctx.env["AGENT_BROWSER_SCREENSHOT_DIR"] as string | undefined) || (ctx.options["screenshot_dir"] as string | undefined);
+  const given = (ctx.options["screenshot_dir"] as string | undefined) || (ctx.env["AGENT_BROWSER_SCREENSHOT_DIR"] as string | undefined);
   const folder = given ? ctx.path(given) : path.join(tempRoot(), ...DEFAULT_FOLDER);
   if (WINDOWS && !given) makePrivateFolder(tempRoot());
   else makeFolder(folder);

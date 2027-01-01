@@ -48,7 +48,7 @@ struct Shaded {
     page: HWND,
     shade: HWND,
     alpha: u8,
-    cast: Option<(Area, Vec<ForeignWindowShadow>)>,
+    cast: Option<Cast>,
 }
 
 thread_local! {
@@ -118,7 +118,7 @@ fn resolve(state: &Rc<RefCell<State>>) {
         let alpha = shade_alpha(shade.opacity);
         if let Some(entry) = current.bound.iter_mut().find(|entry| entry.id == shade.id) {
             match cast_of(shade) {
-                Some(cast) => entry.set_cast(shade.bounds, cast),
+                Some(cast) => entry.set_cast(cast),
                 None => entry.set_alpha(alpha),
             }
             continue;
@@ -197,9 +197,19 @@ unsafe extern "system" fn placement_changed(
     }
 }
 
-fn cast_of(shade: &ForeignWindowShade) -> Option<(Area, Vec<ForeignWindowShadow>)> {
-    let area = soft_shadow::area_on(shade.bounds, &shade.shadows)?;
-    Some((area, shade.shadows.clone()))
+#[derive(PartialEq)]
+struct Cast {
+    page: gpui::Point<gpui::DevicePixels>,
+    area: Area,
+    shadows: Vec<ForeignWindowShadow>,
+}
+
+fn cast_of(shade: &ForeignWindowShade) -> Option<Cast> {
+    Some(Cast {
+        page: shade.bounds.origin,
+        area: soft_shadow::area_on(shade.bounds, &shade.shadows)?,
+        shadows: shade.shadows.clone(),
+    })
 }
 
 impl Shaded {
@@ -246,7 +256,7 @@ impl Shaded {
         let alpha = shade_alpha(wanted.opacity);
         let shown = match cast {
             Some(cast) => {
-                entry.set_cast(wanted.bounds, cast);
+                entry.set_cast(cast);
                 entry.cast.is_some()
             }
             None => entry.apply_alpha(alpha),
@@ -282,17 +292,13 @@ impl Shaded {
         }
     }
 
-    fn set_cast(
-        &mut self,
-        page: gpui::Bounds<gpui::DevicePixels>,
-        cast: (Area, Vec<ForeignWindowShadow>),
-    ) {
+    fn set_cast(&mut self, cast: Cast) {
         if self.cast.as_ref() == Some(&cast) {
             return;
         }
-        let (area, shadows) = &cast;
-        let pixels = soft_shadow::pixels(page, *area, shadows);
-        if let Err(error) = soft_shadow::paint(self.page, self.shade, *area, &pixels) {
+        let area = cast.area;
+        let pixels = soft_shadow::pixels(cast.page, area, &cast.shadows);
+        if let Err(error) = soft_shadow::paint(self.page, self.shade, area, &pixels) {
             log::error!("drawing a shadow over a foreign window: {error}");
             return;
         }
@@ -1052,6 +1058,47 @@ mod tests {
             assert_eq!(GetWindow(peek, GW_HWNDNEXT).ok(), Some(shade));
             DestroyWindow(peek).ok();
         }
+    }
+
+    #[test]
+    fn a_shadow_wider_than_its_page_is_drawn_again_when_the_page_moves_under_it() {
+        let scene = scene();
+        let menu = |page: [i32; 4]| ForeignWindowShade {
+            shadows: vec![ForeignWindowShadow {
+                bounds: Bounds {
+                    origin: point(DevicePixels(PAGE[0] - 200), DevicePixels(PAGE[1] + 60)),
+                    size: size(DevicePixels(PAGE[2] + 400), DevicePixels(40)),
+                },
+                caster: Bounds {
+                    origin: point(DevicePixels(PAGE[0] + 60), DevicePixels(PAGE[1])),
+                    size: size(DevicePixels(80), DevicePixels(PAGE[3])),
+                },
+                caster_radius: 0.0,
+                radius: 0.0,
+                blur: 10.0,
+                color: gpui::black().opacity(0.5),
+            }],
+            ..shade_at(page, 0.0)
+        };
+        let shades = ForeignShades::default();
+        shades.set(scene.owner, &[menu(PAGE)]);
+        pump();
+        let red = |x: i32| unsafe {
+            let rect = rect_of(scene.page);
+            let screen = GetDC(None);
+            let pixel = GetPixel(screen, rect.left + x, rect.top + 80);
+            ReleaseDC(None, screen);
+            (pixel.0 & 0xFF) as u8
+        };
+        let beside = red(20);
+        assert!(beside < 180, "beside the menu: {beside}");
+        assert!(red(70) >= 250, "behind the menu: {}", red(70));
+        let moved = [PAGE[0] + 50, PAGE[1], PAGE[2], PAGE[3]];
+        move_page(&scene, moved);
+        shades.set(scene.owner, &[menu(moved)]);
+        pump();
+        assert!(red(20) >= 250, "behind it after the move: {}", red(20));
+        assert!(red(110) < 180, "beside it after the move: {}", red(110));
     }
 
     #[test]

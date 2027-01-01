@@ -1,4 +1,4 @@
-use gpui::{Bounds, DevicePixels, ForeignWindowShadow, Rgba};
+use gpui::{Bounds, DevicePixels, ForeignWindowShadow, Point, Rgba};
 use windows::Win32::{
     Foundation::{COLORREF, HWND, POINT, RECT, SIZE},
     Graphics::Gdi::*,
@@ -140,7 +140,7 @@ fn hidden_columns(shadow: &ForeignWindowShadow, y: i32) -> std::ops::Range<i32> 
 }
 
 pub(super) fn pixels(
-    page: Bounds<DevicePixels>,
+    page: Point<DevicePixels>,
     area: Area,
     shadows: &[ForeignWindowShadow],
 ) -> Vec<u32> {
@@ -148,8 +148,8 @@ pub(super) fn pixels(
         .iter()
         .map(|shadow| (Blurred::new(shadow), reached(shadow), shadow.color.into()))
         .collect();
-    let left = page.origin.x.0 + area.left;
-    let top = page.origin.y.0 + area.top;
+    let left = page.x.0 + area.left;
+    let top = page.y.0 + area.top;
     let mut out = Vec::with_capacity((area.width * area.height) as usize);
     for y in top..top + area.height {
         let hidden: Vec<_> = shadows
@@ -295,7 +295,7 @@ mod tests {
         let page = bounds(0, 0, 400, 400);
         let shadows = [shadow(bounds(100, 100, 200, 200))];
         let area = area_on(page, &shadows).unwrap();
-        let drawn = pixels(page, area, &shadows);
+        let drawn = pixels(page.origin, area, &shadows);
         let alpha =
             |x: i32, y: i32| drawn[((y - area.top) * area.width + x - area.left) as usize] >> 24;
         assert_eq!(alpha(200, 200), 102);
@@ -317,7 +317,7 @@ mod tests {
             ..shadow(bounds(100, 100, 200, 200))
         }];
         let area = area_on(page, &shadows).unwrap();
-        let drawn = pixels(page, area, &shadows);
+        let drawn = pixels(page.origin, area, &shadows);
         let alpha =
             |x: i32, y: i32| drawn[((y - area.top) * area.width + x - area.left) as usize] >> 24;
         assert_eq!([alpha(200, 180), alpha(100, 180), alpha(299, 180)], [0; 3]);
@@ -334,10 +334,10 @@ mod tests {
             shadow(bounds(400, 100, 120, 120)),
         ];
         let area = area_on(page, &pair).unwrap();
-        let both = pixels(page, area, &pair);
+        let both = pixels(page.origin, area, &pair);
         for alone in &pair {
             let [left, top, right, bottom] = reached(alone);
-            let drawn = pixels(page, area, std::slice::from_ref(alone));
+            let drawn = pixels(page.origin, area, std::slice::from_ref(alone));
             for (at, (both, drawn)) in both.iter().zip(&drawn).enumerate() {
                 let x = area.left + at as i32 % area.width;
                 let y = area.top + at as i32 / area.width;

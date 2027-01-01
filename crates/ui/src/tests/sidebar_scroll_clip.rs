@@ -188,6 +188,7 @@ fn a_sidebar_whose_theme_hides_the_field_clips_scrolled_rows_below_its_header(
 fn a_sidebar_with_toolbar_lifts_its_scrolled_list_to_the_full_toolbar_line(
     cx: &mut TestAppContext,
 ) {
+    let _platform = super::support::DrawnPlatform::with_a_row_above_the_tabs(cx);
     let _clock = SteppedClock::start();
     for compact in [false, true] {
         let browser = open_with_overflowing_tabs(cx);

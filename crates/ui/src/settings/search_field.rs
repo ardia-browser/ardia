@@ -1,4 +1,5 @@
 use gpui::{AnyElement, App, Context, IntoElement, ParentElement, Styled, Window, div, prelude::*};
+use state::shortcuts::Platform;
 use theme::tokens::bar_button;
 
 use super::{PANE_TILE, SettingsWindowView};
@@ -19,13 +20,16 @@ fn slash_hint_ink(p: &crate::look::Palette) -> gpui::Hsla {
 
 pub(super) fn nav_top(window: &Window) -> f32 {
     let platform = platform();
-    let in_toolbar_row = platform != state::shortcuts::Platform::Mac
-        && captions(
+    let in_toolbar_row = match platform {
+        Platform::Windows => true,
+        Platform::Linux => captions(
             platform,
             maximized_for_buttons(platform, window),
             WindowFrame::of(window, window.is_fullscreen()),
         )
-        .is_empty();
+        .is_empty(),
+        Platform::Mac => false,
+    };
     if in_toolbar_row {
         SEARCH_IN_TOOLBAR_ROW
     } else {

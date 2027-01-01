@@ -51,9 +51,10 @@ impl BrowserWindowView {
 
 use super::{Chrome, MENU_MARGIN, MenuEntry, MenuList};
 use crate::scale::px;
+use crate::window::caption_buttons::CornerRow;
 use gpui::{
-    AnyElement, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString,
-    anchored, deferred,
+    AnyElement, Edges, InteractiveElement, IntoElement, ParentElement, Pixels, Point, SharedString,
+    Styled, anchored, deferred,
 };
 
 pub(super) fn placed_menu(
@@ -64,6 +65,16 @@ pub(super) fn placed_menu(
     takes_focus: bool,
     target: Option<&MenuTarget>,
 ) -> AnyElement {
+    let toolbar_bottom = target
+        .filter(|target| **target == MenuTarget::App)
+        .filter(|_| c.layout.caption_corner.is_some())
+        .and_then(|_| CornerRow::of(c.layout).toolbar_bottom());
+    let inset = toolbar_bottom.map_or([0.0; 2], |bottom| {
+        [c.layout.width - c.layout.card.right(), bottom]
+    });
+    let at = toolbar_bottom.map_or(at, |bottom| {
+        gpui::point(at.x, at.y.max(px(bottom + MENU_MARGIN)))
+    });
     let body = MenuList {
         at,
         id,
@@ -72,8 +83,7 @@ pub(super) fn placed_menu(
         emit: c.emit.clone(),
         takes_focus,
         browser_owned: target.is_some(),
-        under_toolbar: target == Some(&MenuTarget::App)
-            && crate::window::caption_buttons::CornerRow::of(c.layout).fills_toolbar,
+        inset,
         placement: target
             .filter(|target| {
                 menu_slot(target).is_some_and(|(slot, key)| {
@@ -83,14 +93,28 @@ pub(super) fn placed_menu(
             })
             .map(|target| (c.window.id.clone(), target.clone())),
     };
-    deferred(
-        anchored()
-            .position(at)
-            .snap_to_window_with_margin(px(MENU_MARGIN))
-            .child(body),
-    )
-    .with_priority(crate::window::overlay_layers::MODAL_PRIORITY)
-    .into_any_element()
+    let menu = anchored()
+        .position(at)
+        .snap_to_window_with_margin(Edges {
+            right: px(MENU_MARGIN + inset[0]),
+            ..Edges::all(px(MENU_MARGIN))
+        })
+        .child(body);
+    let menu = match toolbar_bottom {
+        Some(bottom) => gpui::div()
+            .absolute()
+            .left_0()
+            .top(px(bottom))
+            .w(px(c.layout.width))
+            .h(px(c.layout.height - bottom))
+            .overflow_hidden()
+            .child(menu)
+            .into_any_element(),
+        None => menu.into_any_element(),
+    };
+    deferred(menu)
+        .with_priority(crate::window::overlay_layers::MODAL_PRIORITY)
+        .into_any_element()
 }
 
 pub(super) fn compose_menu(

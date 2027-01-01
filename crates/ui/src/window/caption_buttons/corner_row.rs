@@ -71,6 +71,11 @@ impl CornerRow {
         }
     }
 
+    pub fn toolbar_bottom(&self) -> Option<f32> {
+        self.fills_toolbar
+            .then_some(self.center + self.metrics.height / 2.0)
+    }
+
     pub fn floor(&self) -> f32 {
         let menu = platform() == Platform::Linux || self.fills_toolbar;
         self.inset + self.width(CAPTION_COUNT + usize::from(menu))
@@ -308,6 +313,11 @@ mod tests {
             );
             browser.redraw(cx);
             let corner = browser.drawn(cx, "caption-corner");
+            assert_eq!(
+                browser.drawn(cx, "app-menu").size,
+                browser.drawn(cx, "caption-minimize").size,
+                "the menu button lights up as large as its neighbours"
+            );
             browser.click(cx, "app-menu");
             let menu = browser.view(cx, |view| view.ui.menu.clone());
             assert!(
@@ -315,11 +325,106 @@ mod tests {
                 "compact {compact}: {menu:?} under {corner:?}"
             );
             let panel = browser.drawn(cx, "context-menu");
+            let layout = browser.view(cx, |view| view.layout).unwrap();
+            let scale = crate::scale::current();
+            let inside = [
+                layout.card.right() * scale - f32::from(panel.right()),
+                f32::from(panel.top()) - (layout.card.y + layout.toolbar) * scale,
+            ];
+            let margin = CORNER_INSET * scale;
             assert!(
-                panel.top() > corner.bottom(),
-                "compact {compact}: {panel:?}"
+                inside.iter().all(|gap| (gap - margin).abs() < 1.0),
+                "compact {compact}: {inside:?} from the page's top right corner"
             );
             browser.remove_window(cx);
         }
+    }
+
+    #[gpui::test]
+    fn in_a_short_window_the_menu_scrolls_instead_of_covering_the_window_buttons(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _windows = OnWindows::start();
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Windows);
+        browser.patch(
+            cx,
+            state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
+        );
+        browser
+            .visual(cx)
+            .simulate_resize(gpui::size(gpui::px(900.0), gpui::px(400.0)));
+        browser.redraw(cx);
+        browser.click(cx, "app-menu");
+        let corner = browser.drawn(cx, "caption-corner");
+        let panel = browser.drawn(cx, "context-menu");
+        assert!(panel.top() > corner.bottom(), "{panel:?} under {corner:?}");
+        assert!(
+            panel.bottom() <= gpui::px(400.0),
+            "{panel:?} fits the window"
+        );
+        browser.remove_window(cx);
+    }
+
+    #[gpui::test]
+    fn a_right_sidebar_keeps_its_rows_in_place_when_it_floats_on_windows(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _windows = OnWindows::start();
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Windows);
+        for (key, value) in [("addressBar", "toolbar"), ("sidebarSide", "right")] {
+            browser.patch(cx, state::settings::SettingsPatch::new().set(key, value));
+        }
+        browser.redraw(cx);
+        let header =
+            |cx: &mut gpui::TestAppContext| browser.view(cx, |view| view.layout).unwrap().header;
+        let docked = header(cx);
+        crate::tests::support::float_the_sidebar(&browser, cx);
+        assert!(browser.view(cx, |view| view.layout.unwrap().peek.is_some()));
+        assert_eq!(header(cx), docked);
+        browser.remove_window(cx);
+    }
+
+    #[gpui::test]
+    fn the_sidebar_starts_at_the_top_on_windows_until_a_profile_name_needs_the_row(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let _windows = OnWindows::start();
+        let browser = crate::tests::support::Browser::open_on(cx, Platform::Windows);
+        browser.patch(
+            cx,
+            state::settings::SettingsPatch::new().set("addressBar", "toolbar"),
+        );
+        browser.redraw(cx);
+        let header =
+            |cx: &mut gpui::TestAppContext| browser.view(cx, |view| view.layout).unwrap().header;
+        assert_eq!(header(cx), theme::layout::sidebar::INSET);
+        browser.act(
+            cx,
+            state::Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            },
+        );
+        browser.redraw(cx);
+        assert!(header(cx) > theme::layout::sidebar::INSET);
+        let name = browser.drawn(cx, "profile-indicator");
+        let tabs = browser.drawn(cx, "new-tab-row");
+        assert!(
+            (name.left() - tabs.left()).abs() < gpui::px(1.0),
+            "{name:?} starts at the sidebar's edge like {tabs:?}"
+        );
+        assert!(name.bottom() <= tabs.top(), "{name:?} above {tabs:?}");
+        browser.remove_window(cx);
+    }
+
+    #[gpui::test]
+    fn settings_search_moves_up_beside_the_toolbar_on_windows(cx: &mut gpui::TestAppContext) {
+        let _windows = OnWindows::start();
+        let (_host, settings) = crate::tests::support::open_settings(cx);
+        let mut visual = gpui::VisualTestContext::from_window(settings.into(), cx);
+        let search = visual.debug_bounds("settings-search").unwrap();
+        let toolbar = visual.debug_bounds("settings-toolbar").unwrap();
+        assert!((search.center().y - toolbar.center().y).abs() < gpui::px(1.0));
     }
 }

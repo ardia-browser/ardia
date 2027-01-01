@@ -10,6 +10,7 @@ use crate::popovers::context_menu::{MenuEntry, MenuItem};
 use crate::popovers::menu_items::browser_layout_items;
 use crate::primitives::controls::IconButton;
 use crate::primitives::icons::Icon;
+use crate::window::caption_buttons::MenuLook;
 
 pub fn shown_on(platform: Platform) -> bool {
     PlatformCapabilities::for_os(platform).app_menu_button()
@@ -18,17 +19,16 @@ pub fn shown_on(platform: Platform) -> bool {
 pub fn button(
     emit: &crate::msg::Emit,
     p: &crate::look::Palette,
-    glyph_icon: Icon,
-    size: f32,
-    radius: f32,
-    glyph: f32,
+    look: MenuLook,
     keyboard_anchor: impl Fn() -> gpui::Point<gpui::Pixels> + 'static,
-    drop: Option<f32>,
 ) -> IconButton {
     let emit = emit.clone();
-    IconButton::new("app-menu-button", glyph_icon, p)
-        .square(size, radius)
-        .glyph(glyph)
+    let drop = look.drop;
+    let [width, height] = look.highlight();
+    IconButton::new("app-menu-button", look.icon, p)
+        .square(height, look.radius)
+        .width(width)
+        .glyph(look.glyph)
         .tooltip("Menu", p)
         .on_click(move |event, window, cx| {
             let at = match (event, drop) {

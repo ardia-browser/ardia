@@ -171,6 +171,7 @@ pub struct IconButton {
     icon: Icon,
     glyph: f32,
     square: f32,
+    width: Option<f32>,
     radius: f32,
     color: Hsla,
     custom_color: bool,
@@ -322,6 +323,7 @@ impl IconButton {
             icon,
             glyph: ROW_GLYPH,
             square: icon_button::TOOLBAR.box_size,
+            width: None,
             radius: radius::toolbar().min(capsule(icon_button::TOOLBAR.box_size)),
             color: p.icon,
             custom_color: false,
@@ -427,6 +429,11 @@ impl IconButton {
     pub fn square(mut self, square: f32, radius: f32) -> Self {
         self.square = square;
         self.radius = radius.min(capsule(square));
+        self
+    }
+
+    pub fn width(mut self, width: f32) -> Self {
+        self.width = Some(width);
         self
     }
 
@@ -562,7 +569,8 @@ impl IconButton {
             .map(|button| self.activity.accessibility(button))
             .relative()
             .flex_none()
-            .size(px(self.square))
+            .w(px(self.width.unwrap_or(self.square)))
+            .h(px(self.square))
             .rounded(px(self.radius))
             .flex()
             .items_center()

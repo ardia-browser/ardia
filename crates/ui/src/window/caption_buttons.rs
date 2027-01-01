@@ -1084,7 +1084,7 @@ pub fn corner_captions(
         } else {
             Icon::Ellipsis
         },
-        ..MenuLook::in_corner(&row, c.state.settings.compact_toolbar)
+        ..MenuLook::in_corner(&row)
     };
     let group = div()
         .debug_selector(|| "caption-corner".into())
@@ -1142,6 +1142,14 @@ pub struct MenuLook {
 }
 
 impl MenuLook {
+    pub fn highlight(&self) -> [f32; 2] {
+        if self.drop.is_some() {
+            [self.size, self.height]
+        } else {
+            [self.size.min(self.height); 2]
+        }
+    }
+
     pub fn of(m: Metrics) -> MenuLook {
         MenuLook {
             icon: Icon::Ellipsis,
@@ -1153,18 +1161,15 @@ impl MenuLook {
         }
     }
 
-    fn in_corner(row: &CornerRow, compact: bool) -> MenuLook {
+    fn in_corner(row: &CornerRow) -> MenuLook {
+        let look = MenuLook::of(row.metrics);
         if !row.fills_toolbar {
-            return MenuLook::of(row.metrics);
+            return look;
         }
-        let bar = theme::layout::toolbar::themed_row(compact);
         MenuLook {
-            icon: Icon::Ellipsis,
-            size: bar.button.min(row.metrics.button),
-            height: bar.button,
-            radius: bar.button_radius,
             glyph: theme::layout::toolbar::GLYPH,
-            drop: Some((row.metrics.height - bar.button) / 2.0 + CORNER_GAP),
+            drop: Some(CORNER_INSET),
+            ..look
         }
     }
 }
@@ -1211,16 +1216,9 @@ fn menu_element(
         .items_center()
         .justify_center()
         .child(
-            crate::sidebar::app_menu::button(
-                emit,
-                p,
-                look.icon,
-                look.size.min(look.height),
-                look.radius,
-                look.glyph,
-                move || drawn.get().map_or(laid_out, |b| b.bottom_left()),
-                look.drop,
-            )
+            crate::sidebar::app_menu::button(emit, p, look, move || {
+                drawn.get().map_or(laid_out, |b| b.bottom_left())
+            })
             .keyboard(focus, p),
         )
 }

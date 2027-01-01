@@ -788,3 +788,18 @@ fn the_downloads_arrow_stays_on_its_button_in_a_narrow_window_beside_the_corner_
         "a 520 px window at 150% with the compact toolbar",
     );
 }
+
+#[gpui::test]
+fn on_windows_the_downloads_button_brings_back_the_row_above_the_tabs(cx: &mut TestAppContext) {
+    let browser = Browser::open_on(cx, state::platform::Platform::Windows);
+    let _clock = SteppedClock::start();
+    browser.redraw(cx);
+    let row = browser.drawn(cx, "new-tab-row");
+    open_downloads_as_a_download_does(&browser, cx);
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(400));
+    browser.redraw(cx);
+    let button = browser.drawn(cx, "downloads-button");
+    let moved = browser.drawn(cx, "new-tab-row");
+    assert!(button.bottom() <= moved.top(), "{button:?} above {moved:?}");
+    assert!(moved.top() > row.top(), "{moved:?} below {row:?}");
+}

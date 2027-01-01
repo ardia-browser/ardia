@@ -233,7 +233,8 @@ fn pressable_inside(
                 point(px(rect.x0 as f32 / scale), px(rect.y0 as f32 / scale)),
                 point(px(rect.x1 as f32 / scale), px(rect.y1 as f32 / scale)),
             );
-            let inside = bounds.size.width > px(2.0 * EDGE)
+            let inside = node.label() != Some(REVEALED_ON_HOVER)
+                && bounds.size.width > px(2.0 * EDGE)
                 && bounds.size.height > px(2.0 * EDGE)
                 && area.contains(&bounds.center())
                 && area.contains(&point(bounds.center().x, bounds.origin.y + px(EDGE)));
@@ -298,6 +299,7 @@ fn double_click_zooms(browser: &Browser, cx: &mut TestAppContext, at: Point<Pixe
 }
 
 const CLOSES_THE_WINDOW: &str = "Close";
+const REVEALED_ON_HOVER: &str = "Clear unpinned tabs";
 
 fn spoken_as(browser: &Browser, (title, shortcut): Control) -> Vec<String> {
     let state = browser.state();
@@ -385,6 +387,31 @@ fn double_clicking_any_top_bar_control_high_or_centred_never_zooms(cx: &mut Test
             }
         }
         browser.remove_window(cx);
+    }
+}
+
+#[gpui::test]
+fn double_clicking_clear_once_the_pointer_shows_it_never_zooms(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    for layout in LAYOUTS {
+        for lower in [EDGE, 10.0] {
+            let browser = open(cx, layout);
+            let Some(divider) = browser.bounds(cx, "clear-divider") else {
+                continue;
+            };
+            browser
+                .visual(cx)
+                .simulate_mouse_move(divider.center(), None, Modifiers::none());
+            browser.redraw(cx);
+            let clear = browser.drawn(cx, "clear-unpinned");
+            assert!(
+                divider.contains(&clear.center()),
+                "{}: {clear:?} shows in {divider:?}",
+                layout.name
+            );
+            let at = point(clear.center().x, clear.origin.y + px(lower));
+            assert_eq!(double_click_zooms(&browser, cx, at), 0, "{}", layout.name);
+        }
     }
 }
 

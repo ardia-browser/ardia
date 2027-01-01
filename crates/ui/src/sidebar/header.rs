@@ -189,8 +189,9 @@ fn leading_overhang(c: &Chrome) -> f32 {
         }
         return mac_indicator_overhang();
     }
-    if corner_over_peek(c.layout).is_some()
-        && strip_slot_empty(Platform::Linux, c.layout.window_frame)
+    if c.layout.buttons_in_toolbar()
+        || (corner_over_peek(c.layout).is_some()
+            && strip_slot_empty(Platform::Linux, c.layout.window_frame))
     {
         return sidebar::INSET - INDICATOR_X;
     }

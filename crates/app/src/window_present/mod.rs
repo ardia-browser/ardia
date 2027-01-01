@@ -121,6 +121,7 @@ mod tests {
             summoned,
             return_to: None,
             background_link: false,
+            space_target: None,
         };
         for background in [false, true] {
             assert!(!asked_from_another_app(background, None));

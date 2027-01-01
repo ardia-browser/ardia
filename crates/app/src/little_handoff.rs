@@ -133,10 +133,13 @@ impl<A> Returns<A> {
     }
 }
 
+use crate::little_space::SpaceTarget;
+
 struct LinkOpen {
     return_to: Option<LinkReturn>,
     pointer: Option<[f64; 2]>,
     background: bool,
+    space_target: Option<SpaceTarget<WindowId>>,
 }
 
 #[derive(Default)]
@@ -155,6 +158,7 @@ pub struct Opening {
     pub summoned: bool,
     pub return_to: Option<LinkReturn>,
     pub background_link: bool,
+    pub space_target: Option<SpaceTarget<WindowId>>,
 }
 
 impl Opening {
@@ -182,12 +186,40 @@ pub fn link_opened(
         return_to,
         pointer,
         background,
+        space_target: None,
     };
     PENDING.with(|p| p.borrow_mut().link_opens.insert(window.clone(), open));
 }
 
 pub fn link_pointer(window: &WindowId) -> Option<[f64; 2]> {
     PENDING.with(|p| p.borrow().link_opens.get(window)?.pointer)
+}
+
+pub(crate) fn placement_target(
+    coordinator: &crate::coordinator::AppCoordinator,
+    window: &WindowId,
+    opens_in_ardia_space: bool,
+) -> Option<engine::NativeWindowHandle> {
+    if !opens_in_ardia_space
+        || !PENDING.with(|p| {
+            p.borrow()
+                .link_opens
+                .get(window)
+                .is_some_and(|open| !open.background)
+        })
+    {
+        return None;
+    }
+    let target = crate::little_space::target_for(coordinator, window);
+    let handle = target
+        .handle()
+        .and_then(|id| crate::host_window::native_handle(coordinator, id));
+    PENDING.with(|p| {
+        if let Some(open) = p.borrow_mut().link_opens.get_mut(window) {
+            open.space_target = Some(target);
+        }
+    });
+    handle.map(|raw| engine::NativeWindowHandle(raw.raw() as *mut std::ffi::c_void))
 }
 
 pub fn summon_opened(window: &WindowId) {
@@ -234,11 +266,17 @@ pub fn take_opening(window: &WindowId) -> Opening {
         let mut pending = p.borrow_mut();
         let link = pending.link_opens.remove(window);
         let summoned = pending.summons.remove(window) && link.is_none();
+        let from_link = link.is_some();
+        let background_link = link.as_ref().is_some_and(|link| link.background);
+        let (return_to, space_target) = link
+            .map(|link| (link.return_to, link.space_target))
+            .unwrap_or_default();
         Opening {
-            from_link: link.is_some(),
+            from_link,
             summoned,
-            background_link: link.as_ref().is_some_and(|link| link.background),
-            return_to: link.and_then(|link| link.return_to),
+            background_link,
+            return_to,
+            space_target,
         }
     })
 }
@@ -497,6 +535,7 @@ mod tests {
                 summoned: false,
                 return_to: Some(mail),
                 background_link: false,
+                space_target: None,
             }
         );
         assert!(!take_opening(&id("w1")).from_link);

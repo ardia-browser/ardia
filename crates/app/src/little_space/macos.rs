@@ -14,7 +14,7 @@ use crate::acted_full_screen::{self, SpaceBehavior};
 use crate::counted::main_queue::later_on_main;
 use crate::counted::token;
 use crate::little_space::{
-    CloseOutcome, SPACE_SWITCH_RETRY_MS, SPACE_SWITCH_TIMEOUT_MS, SpaceSwitchMachine, SwitchOutcome,
+    SPACE_SWITCH_RETRY_MS, SPACE_SWITCH_TIMEOUT_MS, SpaceSwitchMachine, SwitchOutcome,
 };
 use crate::main_thread::mac::{app, app_active, on_main_thread};
 use crate::note_center::{self, Center, Queue};
@@ -163,8 +163,7 @@ fn resolve_outcome(outcome: SwitchOutcome<usize>) {
             clear_observers(take_observers_and_prune());
             order_inactive_survivors(&survivors);
         }
-        SwitchOutcome::Complete { winner, deferred }
-        | SwitchOutcome::FallbackFocus { winner, deferred } => {
+        SwitchOutcome::Complete { winner, deferred } => {
             let winner = load_window(winner);
             let deferred = load_windows(deferred);
             clear_observers(take_observers_and_prune());
@@ -195,7 +194,7 @@ fn resolve_outcome(outcome: SwitchOutcome<usize>) {
             later_on_main(
                 token(),
                 Duration::from_millis(SPACE_SWITCH_RETRY_MS),
-                move || handle_timeout(generation),
+                move || advance_switch(generation, true),
             );
         }
     }
@@ -203,68 +202,46 @@ fn resolve_outcome(outcome: SwitchOutcome<usize>) {
 
 fn handle_window_closed(key: usize) {
     let outcome = with(|host| {
-        if !host.windows.contains_key(&key) {
-            return CloseOutcome::Ignore;
+        if host.windows.remove(&key).is_some() {
+            host.machine.on_window_closed(key)
+        } else {
+            SwitchOutcome::Ignore
         }
-        host.windows.remove(&key);
-        host.machine.on_window_closed(key)
-    })
-    .unwrap_or(CloseOutcome::Ignore);
-    if let CloseOutcome::Cancel { survivors } = outcome {
-        let survivors = load_windows(survivors);
-        clear_observers(take_observers_and_prune());
-        order_inactive_survivors(&survivors);
+    });
+    if let Some(outcome) = outcome {
+        resolve_outcome(outcome);
     }
 }
 
 fn handle_user_departed(generation: Option<u64>) {
-    let Some(survivors) = with(|host| host.machine.on_user_departed(generation)).flatten() else {
-        return;
-    };
-    let survivors = load_windows(survivors);
-    clear_observers(take_observers_and_prune());
-    order_inactive_survivors(&survivors);
+    if let Some(survivors) = with(|host| host.machine.on_user_departed(generation)).flatten() {
+        resolve_outcome(SwitchOutcome::Cancel { survivors });
+    }
 }
 
-fn handle_space_changed(generation: u64) {
-    let dest_key = with(|host| {
+fn advance_switch(generation: u64, timed_out: bool) {
+    let Some(key) = with(|host| {
         host.machine
             .active()
             .filter(|active| active.generation == generation)
             .map(|active| active.destination)
     })
-    .flatten();
-    let Some(dest_key) = dest_key else {
+    .flatten() else {
         return;
     };
-    let Some(dest) = load_window(dest_key) else {
-        handle_window_closed(dest_key);
+    let Some(destination) = load_window(key) else {
+        handle_window_closed(key);
         return;
     };
-    let on_active: bool = unsafe { msg_send![&*dest, isOnActiveSpace] };
-    let outcome = with(|host| host.machine.on_space_changed(generation, on_active))
-        .unwrap_or(SwitchOutcome::Ignore);
-    resolve_outcome(outcome);
-}
-
-fn handle_timeout(generation: u64) {
-    let dest_key = with(|host| {
-        host.machine
-            .active()
-            .filter(|active| active.generation == generation)
-            .map(|active| active.destination)
+    let on_active = unsafe { msg_send![&*destination, isOnActiveSpace] };
+    let outcome = with(|host| {
+        if timed_out {
+            host.machine.on_timeout(generation, app_active(), on_active)
+        } else {
+            host.machine.on_space_changed(generation, on_active)
+        }
     })
-    .flatten();
-    let Some(dest_key) = dest_key else {
-        return;
-    };
-    let Some(dest) = load_window(dest_key) else {
-        handle_window_closed(dest_key);
-        return;
-    };
-    let on_active: bool = unsafe { msg_send![&*dest, isOnActiveSpace] };
-    let outcome = with(|host| host.machine.on_timeout(generation, app_active(), on_active))
-        .unwrap_or(SwitchOutcome::Ignore);
+    .unwrap_or(SwitchOutcome::Ignore);
     resolve_outcome(outcome);
 }
 
@@ -329,7 +306,7 @@ fn install_observers(generation: u64) {
         ) {
             tokens.push((Center::Workspace, tok));
         }
-        let space = RcBlock::new(move |_: NonNull<AnyObject>| handle_space_changed(generation));
+        let space = RcBlock::new(move |_: NonNull<AnyObject>| advance_switch(generation, false));
         if let Some(tok) = note_center::observe_on(
             &ws_center,
             "NSWorkspaceActiveSpaceDidChangeNotification",
@@ -347,50 +324,43 @@ fn install_observers(generation: u64) {
 pub fn target_for(
     coordinator: &crate::coordinator::AppCoordinator,
     excluding: &state::WindowId,
-) -> crate::little_space::SpaceTarget<NativeWindowHandle> {
+) -> crate::little_space::SpaceTarget<state::WindowId> {
     use state::windows::WindowKind;
 
     if !on_main_thread() {
         return crate::little_space::SpaceTarget::None;
     }
     let state = coordinator.shown_state();
-    let app_obj: *mut AnyObject = unsafe { msg_send![class!(NSApplication), sharedApplication] };
-    let app_hidden = !app_obj.is_null() && unsafe { msg_send![app_obj, isHidden] };
+    let app = app();
+    let app_hidden = !app.is_null() && unsafe { msg_send![app, isHidden] };
     let mut seen = std::collections::HashSet::new();
-    let mut candidates = Vec::new();
-    for id in state.focus_order.iter().chain(state.window_order.iter()) {
-        if id == excluding || !seen.insert(id) {
-            continue;
-        }
-        let eligible = state
-            .window(id.as_str())
-            .is_some_and(|w| matches!(w.kind, WindowKind::Main | WindowKind::Incognito));
-        if !eligible || !coordinator.steady_browser_window(id) {
-            continue;
-        }
-        let Some(raw) = coordinator.native_of_window(id) else {
-            continue;
-        };
-        let handle = NativeWindowHandle(raw as *mut std::ffi::c_void);
-        if !acted_full_screen::plausible_object(handle) {
-            continue;
-        }
-        let window = handle.0.cast::<AnyObject>();
-        let (visible, miniaturized, on_active_space) = unsafe {
-            (
-                msg_send![window, isVisible],
-                msg_send![window, isMiniaturized],
-                msg_send![window, isOnActiveSpace],
-            )
-        };
-        candidates.push(crate::little_space::SpaceCandidate {
-            handle,
-            visible,
-            miniaturized,
-            on_active_space,
+    let candidates = state
+        .focus_order
+        .iter()
+        .chain(state.window_order.iter())
+        .filter_map(|id| {
+            if id == excluding
+                || !seen.insert(id)
+                || !state
+                    .window(id.as_str())
+                    .is_some_and(|w| matches!(w.kind, WindowKind::Main | WindowKind::Incognito))
+                || !coordinator.steady_browser_window(id)
+            {
+                return None;
+            }
+            let raw = coordinator.native_of_window(id)? as *mut std::ffi::c_void;
+            if !acted_full_screen::plausible_object(NativeWindowHandle(raw)) {
+                return None;
+            }
+            let window = raw.cast::<AnyObject>();
+            Some(crate::little_space::SpaceCandidate {
+                handle: id.clone(),
+                visible: unsafe { msg_send![window, isVisible] },
+                miniaturized: unsafe { msg_send![window, isMiniaturized] },
+                on_active_space: unsafe { msg_send![window, isOnActiveSpace] },
+            })
         });
-    }
-    crate::little_space::pick_browser_space_target(app_hidden, &candidates)
+    crate::little_space::pick_browser_space_target(app_hidden, candidates)
 }
 
 pub fn retarget_or_cancel(window: Option<NativeWindowHandle>) -> bool {
@@ -411,9 +381,8 @@ pub fn switch_to_space(
     little_handle: NativeWindowHandle,
     destination_handle: Option<NativeWindowHandle>,
     as_deferred: bool,
-    background: bool,
 ) -> bool {
-    if background || !on_main_thread() {
+    if !on_main_thread() {
         return false;
     }
     let Some(little) = retain_window(little_handle) else {
@@ -439,22 +408,14 @@ pub fn switch_to_space(
     let destination = destination_handle
         .filter(|dest| dest.0 != little_handle.0)
         .and_then(retain_window);
-    let Some(destination) = destination else {
+    let needs_switch = destination.is_some();
+    let Some(destination) = destination.filter(|window| start_space_switch(window)) else {
         let survivors = with(|host| host.machine.finish_without_destination(little_key))
             .map(load_windows)
             .unwrap_or_default();
         clear_observers(take_observers_and_prune());
-        unhide_if_needed();
-        focus_little(&little);
-        order_deferred(&little, &survivors);
-        return true;
-    };
-    if !start_space_switch(&destination) {
-        let survivors = with(|host| host.machine.finish_without_destination(little_key))
-            .map(load_windows)
-            .unwrap_or_default();
-        clear_observers(take_observers_and_prune());
-        if app_active() {
+        if !needs_switch || app_active() {
+            unhide_if_needed();
             focus_little(&little);
             order_deferred(&little, &survivors);
         } else {
@@ -462,7 +423,7 @@ pub fn switch_to_space(
             order_inactive_survivors(&survivors);
         }
         return true;
-    }
+    };
     let dest_key = Retained::as_ptr(&destination) as usize;
     let generation = with(|host| {
         host.windows
@@ -485,7 +446,7 @@ pub fn switch_to_space(
     later_on_main(
         token(),
         Duration::from_millis(SPACE_SWITCH_TIMEOUT_MS),
-        move || handle_timeout(generation),
+        move || advance_switch(generation, true),
     );
     true
 }

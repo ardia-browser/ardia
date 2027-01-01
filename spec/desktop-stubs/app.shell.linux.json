@@ -7,8 +7,6 @@
     "Shell::activate_app": "desktop-only:macos-app-activation",
     "Shell::install_identity": "desktop-only:linux-windows-carry-the-app-id",
     "Shell::observe_utility": "desktop-only:macos-key-window",
-    "Shell::restore_minimized": "desktop-only:the-window-manager-restores-on-activation",
-    "Shell::retarget_or_cancel_space_switch": "desktop-only:mission-control-spaces",
-    "Shell::switch_to_window_space": "desktop-only:mission-control-spaces"
+    "Shell::restore_minimized": "desktop-only:the-window-manager-restores-on-activation"
   }
 }

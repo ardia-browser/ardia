@@ -48,18 +48,6 @@ impl ShellBackend for Shell {
     fn observe_utility(&self, _: UtilityWindowKind, _: AnyWindowHandle, _: &mut App) {}
     fn restore_minimized(_: &mut Window) {}
     fn activate_app(_: &mut App) {}
-    fn switch_to_window_space(
-        &self,
-        _: &WindowId,
-        _: AnyWindowHandle,
-        _: bool,
-        _: &mut App,
-    ) -> bool {
-        false
-    }
-    fn retarget_or_cancel_space_switch(_: AnyWindowHandle, _: &mut App) -> bool {
-        false
-    }
     fn dismiss_quit_question(&mut self, attempt: u64) {
         self.quit_question = std::rc::Weak::new();
         let ended = crate::close_warnings::quit_question_tag(attempt);

@@ -927,7 +927,7 @@ fn external_activation_follows_the_routed_window_unless_focus_is_suppressed() {
 }
 
 #[test]
-fn switch_to_little_ardia_space_asks_shell_to_focus_new_link_windows() {
+fn external_little_ardia_links_follow_the_configured_presentation() {
     use engine::LinkActivation;
     use state::air_traffic::{AirTrafficConfig, LinkCondition, OpenAs, Rule, Target};
     use state::ids::RuleId;
@@ -940,6 +940,7 @@ fn switch_to_little_ardia_space_asks_shell_to_focus_new_link_windows() {
         (false, LinkActivation::Normal, false, false),
         (true, LinkActivation::Normal, false, false),
         (true, LinkActivation::Background, false, false),
+        (false, LinkActivation::Behind, false, false),
         (true, LinkActivation::Behind, false, false),
         (true, LinkActivation::Normal, true, false),
         (true, LinkActivation::Normal, false, true),
@@ -984,10 +985,8 @@ fn switch_to_little_ardia_space_asks_shell_to_focus_new_link_windows() {
         }
         app.take_effects();
         let url = "https://space.example/";
-        let is_bg = matches!(
-            activation,
-            LinkActivation::Background | LinkActivation::Behind
-        );
+        let is_bg = activation == LinkActivation::Background
+            || (supported && switch_to_space && activation == LinkActivation::Behind);
         mock.emit(EngineEvent::OpenUrls {
             urls: vec![url.into()],
             sender: None,
@@ -1005,23 +1004,19 @@ fn switch_to_little_ardia_space_asks_shell_to_focus_new_link_windows() {
                 _ => None,
             })
             .collect();
-        let expected = if switch_to_space && !is_bg && !hidden && supported {
-            vec![tab.window_id.clone()]
-        } else {
-            Vec::new()
-        };
+        assert!(focused.is_empty(), "window opening owns presentation");
         assert_eq!(
-            focused, expected,
+            app.window_presentation(&tab.window_id),
+            if is_bg || hidden {
+                crate::Presentation::ShowInactive
+            } else {
+                crate::Presentation::Activate
+            },
             "switch={switch_to_space} activation={activation:?} hidden={hidden} air={via_air_traffic}"
         );
-        if is_bg {
+        if is_bg && switch_to_space {
             assert_eq!(
-                app.window_presentation(&tab.window_id),
-                crate::Presentation::ShowInactive,
-                "background/behind Little Ardia opens inactive: activation={activation:?}"
-            );
-            assert_eq!(
-                crate::little_handoff::little_space_behavior(&tab.window_id, switch_to_space),
+                crate::little_handoff::little_space_behavior(&tab.window_id, true),
                 crate::acted_full_screen::SpaceBehavior::StayOnDesktop
             );
         }

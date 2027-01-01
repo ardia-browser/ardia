@@ -3,21 +3,6 @@ pub use crate::platform::little_space::*;
 pub const SPACE_SWITCH_TIMEOUT_MS: u64 = 700;
 pub const SPACE_SWITCH_RETRY_MS: u64 = 500;
 
-pub(crate) fn placement_target(
-    coordinator: &crate::coordinator::AppCoordinator,
-    window: &state::WindowId,
-    kind: state::windows::WindowKind,
-    opens_in_ardia_space: bool,
-) -> Option<engine::NativeWindowHandle> {
-    if kind != state::windows::WindowKind::LittleArdia
-        || !opens_in_ardia_space
-        || !crate::little_handoff::opened_by_link(window)
-    {
-        return None;
-    }
-    target_for(coordinator, window).handle()
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SpaceCandidate<T> {
     pub handle: T,
@@ -33,15 +18,15 @@ pub enum SpaceTarget<T> {
     None,
 }
 
-impl<T: Copy> SpaceTarget<T> {
-    pub fn handle(self) -> Option<T> {
+impl<T> SpaceTarget<T> {
+    pub fn handle(&self) -> Option<&T> {
         match self {
             Self::StayOnActiveSpace(handle) | Self::SwitchTo(handle) => Some(handle),
             Self::None => None,
         }
     }
 
-    pub fn switch_destination(self) -> Option<T> {
+    pub fn switch_destination(&self) -> Option<&T> {
         match self {
             Self::SwitchTo(handle) => Some(handle),
             Self::StayOnActiveSpace(_) | Self::None => None,
@@ -49,13 +34,13 @@ impl<T: Copy> SpaceTarget<T> {
     }
 }
 
-pub fn pick_browser_space_target<T: Copy>(
+pub fn pick_browser_space_target<T>(
     app_hidden: bool,
-    candidates: &[SpaceCandidate<T>],
+    candidates: impl IntoIterator<Item = SpaceCandidate<T>>,
 ) -> SpaceTarget<T> {
     if app_hidden {
         return candidates
-            .iter()
+            .into_iter()
             .find(|c| !c.miniaturized)
             .map_or(SpaceTarget::None, |c| SpaceTarget::SwitchTo(c.handle));
     }
@@ -87,18 +72,9 @@ pub enum SwitchOutcome<T> {
     Ignore,
     Complete { winner: T, deferred: Vec<T> },
     Retry { destination: T, generation: u64 },
-    FallbackFocus { winner: T, deferred: Vec<T> },
     Cancel { survivors: Vec<T> },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum CloseOutcome<T> {
-    Ignore,
-    KeepWaiting,
-    Cancel { survivors: Vec<T> },
-}
-
-#[derive(Debug)]
 pub struct SpaceSwitchMachine<T> {
     next_generation: u64,
     active: Option<ActiveSwitch<T>>,
@@ -248,42 +224,37 @@ impl<T: Copy + Eq> SpaceSwitchMachine<T> {
         }
         self.active = None;
         let deferred = std::mem::take(&mut self.deferred);
-        SwitchOutcome::FallbackFocus {
+        SwitchOutcome::Complete {
             winner: active.little,
             deferred,
         }
     }
 
-    pub fn on_window_closed(&mut self, closed: T) -> CloseOutcome<T> {
-        let was_deferred = self.deferred.contains(&closed);
+    pub fn on_window_closed(&mut self, closed: T) -> SwitchOutcome<T> {
         self.deferred.retain(|other| *other != closed);
         let Some(active) = self.active else {
-            return CloseOutcome::Ignore;
+            return SwitchOutcome::Ignore;
         };
         if active.little == closed {
             if let Some(next) = self.deferred.pop() {
                 if let Some(current) = self.active.as_mut() {
                     current.little = next;
                 }
-                return CloseOutcome::KeepWaiting;
+                return SwitchOutcome::Ignore;
             }
             self.active = None;
             self.next_generation += 1;
-            return CloseOutcome::Cancel {
+            return SwitchOutcome::Cancel {
                 survivors: Vec::new(),
             };
         }
         if active.destination == closed {
             self.next_generation += 1;
-            return CloseOutcome::Cancel {
+            return SwitchOutcome::Cancel {
                 survivors: self.drain_survivors(),
             };
         }
-        if was_deferred {
-            CloseOutcome::KeepWaiting
-        } else {
-            CloseOutcome::Ignore
-        }
+        SwitchOutcome::Ignore
     }
 
     pub fn on_user_departed(&mut self, generation: Option<u64>) -> Option<Vec<T>> {
@@ -324,10 +295,14 @@ mod tests {
     fn prefers_active_space_browser_over_off_space_mru_browser() {
         let target = pick_browser_space_target(
             false,
-            &[cand(1, true, false, false), cand(2, true, false, true)],
+            [cand(1, true, false, false), cand(2, true, false, true)]
+                .into_iter()
+                .chain(std::iter::from_fn(|| {
+                    panic!("scanned past the active Space")
+                })),
         );
         assert_eq!(target, SpaceTarget::StayOnActiveSpace(2));
-        assert_eq!(target.handle(), Some(2));
+        assert_eq!(target.handle(), Some(&2));
         assert_eq!(target.switch_destination(), None);
     }
 
@@ -335,7 +310,7 @@ mod tests {
     fn picks_mru_off_space_visible_browser_skipping_hidden_and_minimized() {
         let target = pick_browser_space_target(
             false,
-            &[
+            [
                 cand(1, false, false, false),
                 cand(2, true, true, false),
                 cand(3, true, false, false),
@@ -343,15 +318,15 @@ mod tests {
             ],
         );
         assert_eq!(target, SpaceTarget::SwitchTo(3));
-        assert_eq!(target.handle(), Some(3));
-        assert_eq!(target.switch_destination(), Some(3));
+        assert_eq!(target.handle(), Some(&3));
+        assert_eq!(target.switch_destination(), Some(&3));
     }
 
     #[test]
     fn hidden_app_picks_mru_non_minimized_browser_for_unhide_and_switch() {
         let target = pick_browser_space_target(
             true,
-            &[
+            [
                 cand(1, false, true, false),
                 cand(2, false, false, false),
                 cand(3, false, false, false),
@@ -359,7 +334,7 @@ mod tests {
         );
         assert_eq!(target, SpaceTarget::SwitchTo(2));
         assert_eq!(
-            pick_browser_space_target(true, &[cand(1, false, true, false)]),
+            pick_browser_space_target(true, [cand(1, false, true, false)]),
             SpaceTarget::None
         );
     }
@@ -367,13 +342,13 @@ mod tests {
     #[test]
     fn no_eligible_browsers_returns_none() {
         assert_eq!(
-            pick_browser_space_target::<usize>(false, &[]),
+            pick_browser_space_target::<usize>(false, []),
             SpaceTarget::None
         );
         assert_eq!(
             pick_browser_space_target(
                 false,
-                &[cand(1, false, false, false), cand(2, true, true, true)]
+                [cand(1, false, false, false), cand(2, true, true, true)]
             ),
             SpaceTarget::None
         );
@@ -455,7 +430,7 @@ mod tests {
         let mut machine = SpaceSwitchMachine::default();
         let _g1 = machine.begin(10, 100);
         let g2 = machine.begin(20, 100);
-        assert_eq!(machine.on_window_closed(20), CloseOutcome::KeepWaiting);
+        assert_eq!(machine.on_window_closed(20), SwitchOutcome::Ignore);
         assert!(!machine.pending_for(20));
         assert!(machine.pending_for(10));
         assert_eq!(
@@ -468,7 +443,7 @@ mod tests {
 
         let _g3 = machine.begin(30, 100);
         let g4 = machine.begin(40, 100);
-        assert_eq!(machine.on_window_closed(30), CloseOutcome::KeepWaiting);
+        assert_eq!(machine.on_window_closed(30), SwitchOutcome::Ignore);
         assert!(!machine.pending_for(30));
         assert_eq!(
             machine.on_space_changed(g4, true),
@@ -486,7 +461,7 @@ mod tests {
         let g2 = machine.begin(20, 100);
         assert_eq!(
             machine.on_window_closed(100),
-            CloseOutcome::Cancel {
+            SwitchOutcome::Cancel {
                 survivors: vec![10, 20]
             }
         );
@@ -541,7 +516,7 @@ mod tests {
         );
         assert_eq!(
             machine.on_timeout(g3, true, false),
-            SwitchOutcome::FallbackFocus {
+            SwitchOutcome::Complete {
                 winner: 30,
                 deferred: vec![],
             }
@@ -626,7 +601,7 @@ mod tests {
                         if w < next_closed.len() {
                             next_closed[w] = true;
                         }
-                        if let CloseOutcome::Cancel { survivors } = next.on_window_closed(w) {
+                        if let SwitchOutcome::Cancel { survivors } = next.on_window_closed(w) {
                             for other in survivors {
                                 assert!(!next_closed[other], "cancelled with closed survivor");
                             }
@@ -643,8 +618,7 @@ mod tests {
                     Step::Timeout(active, on_active) => {
                         let out = next.on_timeout(current_gen, active, on_active);
                         match out {
-                            SwitchOutcome::Complete { winner, deferred }
-                            | SwitchOutcome::FallbackFocus { winner, deferred } => {
+                            SwitchOutcome::Complete { winner, deferred } => {
                                 assert!(active, "stole focus while inactive");
                                 assert!(!next_closed[winner], "focused closed window on timeout");
                                 assert!(!next_departed, "focused after user departed");

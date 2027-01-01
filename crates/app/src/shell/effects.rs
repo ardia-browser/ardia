@@ -32,6 +32,7 @@ impl Shell {
                     && (crate::little_handoff::opened_by_link(front)
                         || self.coordinator.gpui_window(front).is_some())
             });
+        let target = opening.and_then(|opening| opening.space_target.as_ref());
         match crate::window_present::open_presentation(
             background,
             switches_space,
@@ -41,12 +42,14 @@ impl Shell {
         ) {
             crate::window_present::OpenPresentation::SwitchSpace => {
                 let token = pending.and_then(|(_, token)| token);
-                if !self.switch_to_window_space(window, handle, false, cx) {
+                if !self.switch_to_window_space(window, target, handle, false, cx) {
                     Self::focus_window(handle, token.as_deref(), cx);
                 }
             }
             crate::window_present::OpenPresentation::DeferSpaceSwitch => {
-                if !self.switch_to_window_space(window, handle, true, cx) && present_if_unfocused {
+                if !self.switch_to_window_space(window, target, handle, true, cx)
+                    && present_if_unfocused
+                {
                     self.present(window, handle, opening, cx);
                 }
             }

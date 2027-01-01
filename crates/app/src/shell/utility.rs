@@ -14,6 +14,53 @@ pub(super) fn title(kind: UtilityWindowKind) -> &'static str {
 }
 
 impl Shell {
+    pub(super) fn switch_to_window_space(
+        &self,
+        window: &state::WindowId,
+        target: Option<&crate::little_space::SpaceTarget<state::WindowId>>,
+        handle: AnyWindowHandle,
+        as_deferred: bool,
+        cx: &mut App,
+    ) -> bool {
+        let selected;
+        let target = match target {
+            Some(target) => target,
+            None => {
+                selected = crate::little_space::target_for(&self.coordinator, window);
+                &selected
+            }
+        };
+        let destination = target
+            .switch_destination()
+            .and_then(|id| crate::host_window::native_handle(&self.coordinator, id))
+            .map(|raw| engine::NativeWindowHandle(raw.raw() as *mut std::ffi::c_void));
+        handle
+            .update(cx, |_, native_window, _| {
+                Self::restore_minimized(native_window);
+                let Some(native) = crate::window_frames::utility_native(native_window) else {
+                    return false;
+                };
+                crate::little_space::switch_to_space(native, destination, as_deferred)
+            })
+            .unwrap_or(false)
+    }
+
+    pub(super) fn retarget_or_cancel_space_switch(handle: AnyWindowHandle, cx: &mut App) -> bool {
+        if !state::platform::PlatformProfile::current()
+            .capabilities
+            .switches_to_little_ardia_space()
+        {
+            return false;
+        }
+        let native = handle
+            .update(cx, |_, native_window, _| {
+                crate::window_frames::utility_native(native_window)
+            })
+            .ok()
+            .flatten();
+        crate::little_space::retarget_or_cancel(native)
+    }
+
     pub(super) fn focus_window(handle: AnyWindowHandle, token: Option<&str>, cx: &mut App) {
         let _ = handle.update(cx, |_, window, cx| {
             Self::restore_minimized(window);

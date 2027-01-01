@@ -12,6 +12,7 @@ use state::{Action, ProfileId};
 use super::support::{Browser, OpenWindow, active_profile as profile, open_settings as settings};
 use crate::UiHost;
 use crate::mock::MockUiHost;
+use crate::primitives::virtual_list;
 use crate::settings::SettingsWindowView;
 use crate::settings::data::SettingsQuery;
 
@@ -138,6 +139,15 @@ fn download(i: usize) -> Download {
     }
 }
 
+fn assert_list_drawn(key: &str) {
+    let viewport = virtual_list::scroll_handle(key.to_owned()).bounds();
+    assert!(!viewport.is_empty(), "{key} has a laid out viewport");
+    assert!(
+        !virtual_list::visible_items(key).is_empty(),
+        "{key} shows rows"
+    );
+}
+
 fn history_case(cx: &mut TestAppContext, n: usize, query: &str) -> Duration {
     let browser = Browser::open(cx);
     let profile = profile(&browser);
@@ -159,9 +169,9 @@ fn history_case(cx: &mut TestAppContext, n: usize, query: &str) -> Duration {
     } else {
         format!("ardia://history?q={query}")
     };
-    browser.new_tab(cx, &url);
+    let tab = browser.new_tab(cx, &url);
     browser.redraw(cx);
-    assert!(browser.bounds(cx, "history-list").is_some());
+    assert_list_drawn(&format!("history-page:{tab}"));
     frame_cost(cx, browser.handle.into())
 }
 
@@ -195,9 +205,9 @@ fn downloads_case(cx: &mut TestAppContext, n: usize) -> Duration {
         });
     }
     cx.run_until_parked();
-    browser.new_tab(cx, "ardia://downloads");
+    let tab = browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
-    assert!(browser.bounds(cx, "downloads-page").is_some());
+    assert_list_drawn(&format!("downloads-page:{}:{tab}", browser.window));
     frame_cost(cx, browser.handle.into())
 }
 

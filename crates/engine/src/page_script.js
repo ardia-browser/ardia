@@ -480,7 +480,9 @@
     }
     const chain = [window];
     try {
-      while (chain[chain.length - 1] !== window.top && chain[chain.length - 1].parent.document) chain.push(chain[chain.length - 1].parent);
+      const holderGet = Object.getOwnPropertyDescriptor(window, "frameElement")?.get;
+      const parentOf = (w) => (holderGet ? apply(holderGet, w, []).ownerDocument.defaultView : w.parent);
+      for (let above = parentOf(window); chain[chain.length - 1] !== window.top && above.document && !chain.includes(above); above = parentOf(above)) chain.push(above);
     } catch (e) {}
     const embed = chain[chain.length - 1];
     if (embed === window.top) return isActive;

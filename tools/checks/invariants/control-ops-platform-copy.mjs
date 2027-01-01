@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { app, production, read, rust } from "../../../scripts/lib/gpui-source.mjs";
 
 const MAC_PHRASE = /\b(?:on your Mac|this Mac)\b/i;
-const RUST_STRING = /\bb?r(#*)"([\s\S]*?)"\1|b?"((?:\\[\s\S]|[^"\\])*)"/g;
+const RUST_TOKEN = /(?:\bb)?'(?:\\(?:x[0-9A-Fa-f]{2}|u\{[0-9A-Fa-f_]+\}|.)|[^'\\\n])'|\b(?:b|c)?r(#*)"([\s\S]*?)"\1|(?:\b[bc])?"((?:\\[\s\S]|[^"\\])*)"/gu;
 const MACOS_ONLY_FILE = /(?:^|\/)macos\.rs$/;
 
 const KNOWN_CONTROL_OPS_MAC_STRINGS = [
@@ -18,8 +18,9 @@ function hardcodedMacStrings(entries) {
   for (const [path, text] of entries) {
     if (MACOS_ONLY_FILE.test(path)) continue;
     const code = production(text);
-    for (const match of code.matchAll(RUST_STRING)) {
+    for (const match of code.matchAll(RUST_TOKEN)) {
       const literal = match[2] ?? match[3];
+      if (literal == null) continue;
       if (MAC_PHRASE.test(literal)) found.push(`${path}: ${literal}`);
     }
   }
@@ -29,6 +30,10 @@ function hardcodedMacStrings(entries) {
 test("control_ops never adds hardcoded Mac-only copy on cross-platform paths (#20649)", () => {
   assert.deepEqual(
     hardcodedMacStrings([
+      [
+        "crates/app/src/control_ops/char_quote.rs",
+        `fn f() { let q = '"'; let _ = "Saved on this Mac."; }\nfn g() { let q = b'"'; let _ = "Stays on your Mac."; }\nfn h() { let s = '\\''; let _ = "Still on this Mac."; }`,
+      ],
       [
         "crates/app/src/control_ops/extensions.rs",
         'fn f() { let _ = "The extension\'s folder stays on your Mac."; }',
@@ -47,6 +52,9 @@ test("control_ops never adds hardcoded Mac-only copy on cross-platform paths (#2
       ],
     ]),
     [
+      "crates/app/src/control_ops/char_quote.rs: Saved on this Mac.",
+      "crates/app/src/control_ops/char_quote.rs: Stays on your Mac.",
+      "crates/app/src/control_ops/char_quote.rs: Still on this Mac.",
       "crates/app/src/control_ops/extensions.rs: The extension's folder stays on your Mac.",
       "crates/app/src/control_ops/sample.rs: Path on This Mac",
       "crates/app/src/control_ops/sample.rs: Saved on this Mac.",

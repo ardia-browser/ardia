@@ -3853,3 +3853,102 @@ fn a_late_folder_home_does_not_replace_a_loose_pins_address() {
     assert!(homes.apply(&incoming, &IndexSet::from([home]), &records));
     assert_eq!(cx.host.state().tabs["page"].pin_home(), CHANGED);
 }
+
+#[test]
+fn a_position_repair_does_not_consume_an_unapplied_rename() {
+    use crate::adapters::tests_support::{MemoryTransport, run_cycle};
+    use state::sync_engine::canon::canonical;
+
+    let m = mac("pc-order");
+    open_win(&m.store, &default_profile(), Some(OTHER));
+    let [a, x, b] = ["a", "x", "b"].map(|id| format!("{PIN_TAB}{id}"));
+    let pin =
+        |url: &str, pos: &str| json!({"g":"gone","pos":pos,"u":url,"t":"Manual","ti":"","i":null});
+    let gone = (format!("{PIN_GROUP}gone"), Value::Null);
+    let initial = [
+        (a.clone(), pin(MAIL, "V")),
+        (b.clone(), pin(DOCS, "V")),
+        gone.clone(),
+    ];
+    let local = synced(
+        &m.store.snapshot(),
+        &[
+            (a.clone(), pin(MAIL, "G")),
+            (x.clone(), json!({"g":null,"pos":"O","u":NEWS})),
+            (b.clone(), pin(DOCS, "V")),
+            gone,
+        ],
+        &[a.clone(), x, b],
+    );
+    for (delay, remote_pos) in [(None, "V"), (Some(0), "V"), (Some(1), "G"), (Some(2), "V")] {
+        let (cx, _engine) = crate::adapters::data_engine::fake::context(local.clone(), "AAAA");
+        let mut scope = scope_of(&initial);
+        scope.joined = true;
+        for (key, value) in &initial[..2] {
+            scope.put_base(key, canonical(value));
+        }
+        let transport = MemoryTransport::default();
+        let mut renamed = pin(MAIL, remote_pos);
+        renamed["t"] = json!("Handbook");
+        if delay.is_none() {
+            scope.put_record(
+                &a,
+                SyncRecord {
+                    h: "0000000000003-0000-BBBB".into(),
+                    v: renamed.clone(),
+                    o: ("BBBB".into(), 1),
+                },
+            );
+            scope.unapplied.push(a.clone());
+        }
+        for step in 0..5 {
+            if delay == Some(step) {
+                transport.inject("profile", "BBBB", vec![(&a, renamed.clone())]);
+            }
+            let adapters = super::adapters(&cx, &default_profile(), true)
+                .into_iter()
+                .filter(|adapter| adapter.prefix() == "pin")
+                .collect();
+            run_cycle(&transport, "profile", &mut scope, "AAAA", adapters);
+            let state = cx.host.state();
+            let tab = &state.tabs["a"];
+            let expected = if step < delay.unwrap_or(0) {
+                "Manual"
+            } else {
+                "Handbook"
+            };
+            assert_eq!(
+                tab.custom_title.as_deref(),
+                Some(expected),
+                "{delay:?} cycle {step}"
+            );
+            assert_eq!(scope.records[&a].v["t"], expected, "{delay:?} cycle {step}");
+            let order: Vec<_> = state.windows[&tab.window_id]
+                .tab_ids
+                .iter()
+                .filter_map(|id| {
+                    state.tabs[id]
+                        .pin
+                        .as_ref()
+                        .map(|_| state.tabs[id].pin_key())
+                })
+                .collect();
+            let expected_order =
+                if remote_pos == "V" && delay.is_some_and(|arrival| step >= arrival) {
+                    ["x", "a", "b"]
+                } else {
+                    ["a", "x", "b"]
+                };
+            assert_eq!(order, expected_order, "{delay:?} cycle {step}");
+        }
+        if delay.is_none() {
+            let ops = transport.all_ops();
+            let titles: Vec<_> = ops
+                .iter()
+                .filter(|(key, _)| key == &a)
+                .map(|(_, value)| &value["t"])
+                .collect();
+            assert_eq!(titles, [&json!("Handbook")]);
+        }
+    }
+}

@@ -431,6 +431,7 @@ fn defer_ungrouping(
     cx: &ExtractContext,
     values: &mut IndexMap<String, Value>,
     kept: &HashSet<String>,
+    apply_after_publish: &mut HashMap<String, Value>,
 ) -> HashSet<String> {
     let mut adjusted = HashSet::new();
     let mut pending = HashMap::new();
@@ -514,7 +515,12 @@ fn defer_ungrouping(
                         {
                             continue;
                         }
-                        **value = remote.clone();
+                        if remote != *value {
+                            let mut local = (**value).clone();
+                            local["pos"] = Value::String(pos.clone());
+                            apply_after_publish.insert((*key).clone(), local);
+                            **value = remote.clone();
+                        }
                     }
                     adjusted.insert((*key).clone());
                 }
@@ -615,7 +621,8 @@ pub fn extract_pinned(
         .filter(|k| choice_of(k).is_some_and(|c| choice_still_out(&chosen, &c, cx.stamp(k))))
         .cloned()
         .collect();
-    let adjusted = defer_ungrouping(cx, &mut values, &kept);
+    let mut apply_after_publish = HashMap::new();
+    let adjusted = defer_ungrouping(cx, &mut values, &kept, &mut apply_after_publish);
     let local_depths = super::local_group_depths(&s, profile, true);
     let folded: HashSet<String> = cx
         .state()
@@ -634,7 +641,7 @@ pub fn extract_pinned(
     let settle = chosen;
     let cycle = cycle.clone();
     let profile = profile.clone();
-    let extraction = Extraction::of(values)
+    let mut extraction = Extraction::of(values)
         .replacing(move |k| adjusted.contains(k))
         .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k) || local_files.hold(k))
         .republishing(move |k| republished.contains(k))
@@ -654,6 +661,7 @@ pub fn extract_pinned(
                 .collect();
             settle_choices(&cycle, &profile, published);
         });
+    extraction.apply_after_publish = apply_after_publish;
     Some(extraction)
 }
 
@@ -701,7 +709,7 @@ mod tests {
                 kept.insert(key.clone());
             }
             let mut values = IndexMap::from([(key.clone(), local.clone())]);
-            defer_ungrouping(&cx, &mut values, &kept);
+            defer_ungrouping(&cx, &mut values, &kept, &mut HashMap::new());
             let expected = if edits == 0 { &was } else { &local };
             assert_eq!(&values[&key], expected, "edits={edits}");
         }
@@ -747,7 +755,7 @@ mod tests {
                         values.insert(id.clone(), json!({"g": null, "pos": pos, "u": HOME}));
                     }
                     let local = values[&key].clone();
-                    defer_ungrouping(&cx, &mut values, &HashSet::new());
+                    defer_ungrouping(&cx, &mut values, &HashSet::new(), &mut HashMap::new());
                     let moved = !separate && first != (old < "V");
                     let expected = if moved { &local } else { &was };
                     assert_eq!(&values[&key], expected, "{old} {first} {separate}");
@@ -791,7 +799,7 @@ mod tests {
                 for (id, pos) in order.into_iter().zip(assign_positions(&[None; 3])) {
                     values.insert(keys[id].clone(), json!({"g": null, "pos": pos, "u": HOME}));
                 }
-                defer_ungrouping(&cx, &mut values, &HashSet::new());
+                defer_ungrouping(&cx, &mut values, &HashSet::new(), &mut HashMap::new());
                 for id in 0..3 {
                     let value = &values[&keys[id]];
                     if untouched.contains(&id) {
@@ -850,7 +858,8 @@ mod tests {
                             json!({"g": null, "pos": pos, "u": HOME, "t": "Manual"}),
                         );
                     }
-                    let adjusted = defer_ungrouping(&cx, &mut values, &HashSet::new());
+                    let adjusted =
+                        defer_ungrouping(&cx, &mut values, &HashSet::new(), &mut HashMap::new());
                     assert_eq!(adjusted.len(), usize::from(order[1] == "x"));
                     for key in adjusted {
                         assert_eq!(values[&key]["t"], name);

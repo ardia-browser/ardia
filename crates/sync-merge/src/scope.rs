@@ -762,6 +762,7 @@ pub struct Extraction {
     pub json: Option<JsonOf>,
     pub only_remove: Option<Vec<String>>,
     pub replaced: Option<KeyTest>,
+    pub apply_after_publish: HashMap<String, Value>,
 }
 
 pub struct ExtractContext<'a> {
@@ -1198,6 +1199,7 @@ struct Change {
     value: Value,
     json: String,
     replaced: bool,
+    local_base: Option<String>,
 }
 
 struct Found {
@@ -1304,6 +1306,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
         json,
         only_remove,
         replaced,
+        mut apply_after_publish,
     } = extraction;
     let kept = |key: &str| keep_local.as_ref().is_some_and(|k| k(key));
     let mut changes = Vec::new();
@@ -1333,6 +1336,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
         }
         changes.push(Change {
             replaced: replaced.as_ref().is_some_and(|r| r(&key)),
+            local_base: apply_after_publish.remove(&key).as_ref().map(canonical),
             key,
             value,
             json: text,
@@ -1347,6 +1351,7 @@ fn changes_of(state: &mut ScopeState, adapter: &mut dyn Adapter, at: Moment) -> 
             continue;
         }
         changes.push(Change {
+            local_base: None,
             replaced: replaced.as_ref().is_some_and(|r| r(&key)),
             key,
             value: Value::Null,
@@ -1426,6 +1431,7 @@ fn publish_adapter(
     clock: &mut Clock,
     device: &str,
     stamps: Option<&Stamps>,
+    keys: &mut IndexSet<String>,
     at: Moment,
 ) -> HashSet<String> {
     let mut published = HashSet::new();
@@ -1437,7 +1443,8 @@ fn publish_adapter(
         if change.value.is_null() {
             unbased.push(&change.key);
         } else {
-            state.put_base(&change.key, change.json.clone());
+            let base = change.local_base.as_ref().unwrap_or(&change.json).clone();
+            state.put_base(&change.key, base);
         }
         let h = match stamps.and_then(|s| s.get(&change.key)) {
             Some((json, h)) if *json == change.json => h.clone(),
@@ -1457,6 +1464,11 @@ fn publish_adapter(
             h,
             v: change.value.clone(),
         });
+        if change.local_base.is_some() {
+            keys.insert(change.key.clone());
+        } else {
+            keys.shift_remove(&change.key);
+        }
         published.insert(change.key.clone());
     }
     state.drop_bases(&unbased);
@@ -2019,6 +2031,7 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
         .collect();
     state.runtime.session_writes_at_start = Some((session_prefixes, before));
     let mut published = 0usize;
+    let mut keys = IndexSet::new();
     state.runtime.has_pulled = false;
     let mut stamps: HashMap<usize, Stamps> = HashMap::new();
     for (i, adapter) in adapters.iter_mut().enumerate() {
@@ -2028,20 +2041,24 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 candidate_stamps(state, adapter.as_mut(), clock, moment(now())),
             );
         } else {
-            published +=
-                publish_adapter(state, adapter.as_mut(), clock, device, None, moment(now())).len();
+            published += publish_adapter(
+                state,
+                adapter.as_mut(),
+                clock,
+                device,
+                None,
+                &mut keys,
+                moment(now()),
+            )
+            .len();
         }
     }
     flush(state, transport, scope, device, now, &mut options)?;
     let changed = pull(state, transport, scope, clock, now(), &options)?;
     state.runtime.has_pulled = true;
     let held = holds_back(state, waits_now(), options.damaged_give_up);
-    let mut keys: IndexSet<String> = state
-        .unapplied
-        .iter()
-        .cloned()
-        .chain(changed.iter().cloned())
-        .collect();
+    keys.extend(state.unapplied.iter().cloned());
+    keys.extend(changed.iter().cloned());
     if !held {
         for adapter in adapters.iter() {
             if rebasing(state, adapter.as_ref()) {
@@ -2071,13 +2088,11 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 clock,
                 device,
                 stamps.get(&i),
+                &mut keys,
                 moment(now()),
             )
         };
         published += late.len();
-        for key in &late {
-            keys.shift_remove(key);
-        }
         let prefix = adapter.prefix().to_owned();
         for key in state.unapplied.clone() {
             if key.starts_with(&prefix) && !late.contains(&key) {
@@ -2129,12 +2144,10 @@ fn sync_cycle(args: SyncScopeArgs) -> Result<CycleResult, TransportError> {
                 clock,
                 device,
                 stamps.get(&i),
+                &mut keys,
                 moment(now()),
             );
             published += raced.len();
-            for key in &raced {
-                keys.shift_remove(key);
-            }
             super::apply_batches::cancel_if_raced(state, ahead.batch, &raced, &mut options)
         };
         journal_failed = journal_failed || ahead.failed;

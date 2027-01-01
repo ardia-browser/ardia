@@ -14,6 +14,7 @@ impl Extraction {
             json: None,
             only_remove: None,
             replaced: None,
+            apply_after_publish: Default::default(),
         }
     }
 

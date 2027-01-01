@@ -1,7 +1,7 @@
 {
   "team": "U5L5T3NGVV",
   "deploymentTarget": "26.0",
-  "deviceFamily": "1",
+  "deviceFamily": "1,2",
   "identity": "replacement",
   "appGroup": "group.com.ardia.browser.ios",
   "urlScheme": "ardia",

@@ -75,6 +75,10 @@ private struct PressEffect: ViewModifier {
         }
       }
       .contentShape(.rect)
+      #if os(iOS)
+      .contentShape(.hoverEffect, .rect(cornerRadius: kind == .row ? Radius.row : BarInsets.control / 2, style: .continuous))
+      .hoverEffect(.highlight, isEnabled: isEnabled)
+      #endif
       .onChange(of: isPressed) { _, pressed in
         guard pressed else { return }
         generation += 1

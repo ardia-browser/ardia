@@ -228,6 +228,7 @@ settings! {
     ReaderTheme = "reader.theme", Kind::OptionalChoice(READER_THEMES), SettingValue::Unset;
     PageBorder = "browsing.pageBorder", Kind::Flag, SettingValue::Bool(true);
     PageCornerRadius = "browsing.pageCornerRadius", Kind::Number { min: 0.0, max: 24.0, step: 1.0 }, SettingValue::Number(16.0);
+    KeepSidebarOpen = "browsing.keepSidebarOpen", Kind::Flag, SettingValue::Bool(true);
     GlassClarity = "settings.glassClarity", Kind::Number { min: 0.0, max: 1.0, step: 0.01 }, SettingValue::Number(0.5);
     AutoPictureInPicture = "media.autoPictureInPicture", Kind::Flag, SettingValue::Bool(true);
     KeepsPlaying = "media.keepsPlaying", Kind::Flag, SettingValue::Bool(true);

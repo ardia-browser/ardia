@@ -1849,8 +1849,10 @@ async function listing(args) {
   const families = targetedFamilies(iphoneApp);
   if (!families) {
     store.problems.push(`${shown(projectPath(iphoneApp))} gives ${BUNDLE_PREFIX}'s Release build no TARGETED_DEVICE_FAMILY, so the screenshots it needs are unknown`);
-  } else if (families.some((family) => family.name !== "iPhone")) {
+  } else if (!families.some((family) => family.name === "iPhone")) {
     store.problems.push(`${shown(projectPath(iphoneApp))} targets ${families.map((family) => family.name).join(" and ")}; listing pushes only iPhone screenshots`);
+  } else if (families.some((family) => family.name === "iPad")) {
+    console.log("listing pushes only iPhone screenshots: add the iPad ones in App Store Connect, or app-store refuses to submit");
   }
   if (store.problems.length > 0) refuse(`the listing in ${shown(storeDir)} isn't ready, so nothing was sent:\n${store.problems.map((problem) => `- ${problem}`).join("\n")}`);
   const counts = store.screenshots.map((kind) => `${kind.files.length} ${kind.displayType}`).join(", ");

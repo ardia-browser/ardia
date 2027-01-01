@@ -36,7 +36,7 @@ private struct IncognitoViewReport: ViewModifier {
 }
 
 extension View {
-  func privacyCover(_ model: AppModel) -> some View {
+  public func privacyCover(_ model: AppModel) -> some View {
     modifier(PrivacyCover(model: model))
   }
 

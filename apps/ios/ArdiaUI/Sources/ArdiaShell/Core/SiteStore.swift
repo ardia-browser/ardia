@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if canImport(UIKit)
+import UIKit
+#endif
 
 nonisolated public enum SiteNightShade: String, Codable, Hashable, Sendable, CaseIterable {
   case disabled
@@ -29,6 +32,20 @@ nonisolated public struct SiteEntry: Codable, Hashable, Sendable {
     nightShade = try? container.decodeIfPresent(SiteNightShade.self, forKey: .nightShade)
     appLinks = try? container.decodeIfPresent(String.self, forKey: .appLinks)
   }
+}
+
+extension SiteEntry {
+  @MainActor public static var desktopByDefault: Bool {
+    #if canImport(UIKit)
+    UIDevice.current.userInterfaceIdiom == .pad
+    #else
+    false
+    #endif
+  }
+
+  nonisolated public func showsDesktop(byDefault: Bool) -> Bool { desktopSite ?? byDefault }
+
+  nonisolated public mutating func setDesktop(_ on: Bool, byDefault: Bool) { desktopSite = on == byDefault ? nil : on }
 }
 
 nonisolated public struct SiteGrant: Codable, Hashable, Sendable, Identifiable {

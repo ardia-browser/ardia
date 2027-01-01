@@ -179,6 +179,7 @@ struct ArdiaApp: App {
             .environment(\.tabCleanup, deck.deck)
             .environment(\.tabGrouping, deck.deck)
             .environment(\.duoPageEdge, duoPageEdge)
+            .environment(\.keepSidebarOpen, Binding(get: { settings.bool(.keepSidebarOpen) }, set: { settings.setBool(.keepSidebarOpen, $0) }))
             .readsScreenLayout(forced: BuildFlags.isTestBuild ? DuoCanvas.mode(defaults: .standard) : nil)
             .modifier(VisibleTabEntity(model: model))
             .modifier(DeckWarmup(controller: deck, selectedId: model.tabs.selectedId))

@@ -38,6 +38,7 @@ struct PageMenuSheet: View {
           }
       }
       .scrollBounceBehavior(.basedOnSize)
+      .frame(idealHeight: height.map { $0 + Self.windowBottomInset() })
       .ignoresSafeArea(edges: .bottom)
     } else {
       ContentUnavailableView(String(localized: "No Page"), systemImage: "safari")

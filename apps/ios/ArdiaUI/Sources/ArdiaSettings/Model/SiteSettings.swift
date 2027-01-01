@@ -42,7 +42,7 @@ extension SettingsServices {
     let permissions = sitePermissions.first { $0.host == host }?.kinds.compactMap(SitePermissionKind.init(rawValue:)) ?? []
     return SiteFacts(
       host: host, nightShade: shade == .always || (shade == .automatic && dark),
-      zoomPercent: percent, desktopSite: entry.desktopSite == true, permissions: permissions)
+      zoomPercent: percent, desktopSite: entry.showsDesktop(byDefault: SiteEntry.desktopByDefault), permissions: permissions)
   }
 
   func performSavedSiteAction(_ action: PageMenuAction, host: String) {
@@ -56,7 +56,7 @@ extension SettingsServices {
       guard SiteFacts.standardZoomSteps.contains(percent) else { return }
       updateSite(host) { $0.pageZoom = percent == 100 ? nil : Double(percent) / 100 }
     case .setDesktopSite(let on):
-      updateSite(host) { $0.desktopSite = on ? true : nil }
+      updateSite(host) { $0.setDesktop(on, byDefault: SiteEntry.desktopByDefault) }
     case .revoke(let kind):
       Task { _ = await run(.revoke(host: host, kind: kind.rawValue)) }
     default: break

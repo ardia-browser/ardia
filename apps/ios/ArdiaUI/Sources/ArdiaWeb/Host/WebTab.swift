@@ -36,6 +36,7 @@ public final class WebTab: NSObject {
   private var heldInsets: UIEdgeInsets?
   private var endRoom: CGFloat = 0
   private var steadyOffsetY: CGFloat?
+  private var insetsSettled = true
   private var applyingInsets = false
   private var pendingState: Data?
   private var restoringDroppedState: Data?
@@ -677,6 +678,7 @@ public final class WebTab: NSObject {
       wantedTop: wanted.top,
       previousContentInsetTop: previousContentInsetTop,
       newContentInsetTop: contentInset.top,
+      settling: !insetsSettled,
       interacting: Self.interacting(with: scroll)
     ) {
       scroll.contentOffset.y = restored
@@ -689,7 +691,8 @@ public final class WebTab: NSObject {
     ) {
       scroll.contentOffset.y = end
     }
-    if abs(scroll.adjustedContentInset.top - wanted.top) <= 0.5 {
+    insetsSettled = abs(scroll.adjustedContentInset.top - wanted.top) <= 0.5
+    if insetsSettled {
       steadyOffsetY = scroll.contentOffset.y
     }
   }
@@ -790,6 +793,7 @@ public final class WebTab: NSObject {
     stoppedLoad.settled()
     loadStart = LoadStart()
     steadyOffsetY = nil
+    insetsSettled = true
     heldInsets = nil
     committedGeneration = 0
     state.hasPainted = false
@@ -1214,7 +1218,7 @@ extension WebTab: WKNavigationDelegate {
         session.prepareNavigation?(webView, request.url?.host(), isPrivate)
       }
       if isMainFrame {
-        preferences.preferredContentMode = desktopSite(for: request.url) ? .desktop : .mobile
+        preferences.preferredContentMode = desktopSite(for: request.url) ? (SiteEntry.desktopByDefault ? .recommended : .desktop) : .mobile
         let staysOnPage = navigationAction.navigationType != .reload && navigationAction.request.httpMethod == "GET"
         let isJump = staysOnPage && isMoveInPage(to: request.url, in: webView)
         if !isJump, !request.isRedirect || loadStart.isWaiting {
@@ -1596,6 +1600,7 @@ extension WebTab: UIScrollViewDelegate {
       scrollTracker.reanchor(offset: scrollMetrics(for: scrollView).offset)
       return
     }
+    insetsSettled = true
     let velocity = scrollView.isTracking ? -Double(scrollView.panGestureRecognizer.velocity(in: scrollView).y) : 0
     updateScrollDirection(in: scrollView, velocity: velocity)
   }

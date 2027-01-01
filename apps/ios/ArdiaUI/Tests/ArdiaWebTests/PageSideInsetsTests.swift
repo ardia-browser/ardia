@@ -128,6 +128,25 @@ struct PageSideInsetsTests {
     #expect(unchangedInset == nil)
   }
 
+  @Test func `a page at its top stays there when a resized iPad window settles without changing the inset`() {
+    let settling = { (current: CGFloat, steady: CGFloat, settling: Bool, interacting: Bool) in
+      PageSideInsets.restoredOffsetY(
+        current: current,
+        previousSteady: steady,
+        wantedTop: 63,
+        previousContentInsetTop: 63,
+        newContentInsetTop: 63,
+        settling: settling,
+        interacting: interacting
+      )
+    }
+    #expect(settling(12, -63, true, false) == -63)
+    #expect(settling(315, 240, true, false) == nil)
+    #expect(settling(12, -63, false, false) == nil)
+    #expect(settling(12, -63, true, true) == nil)
+    #expect(settling(-63, -63, true, false) == nil)
+  }
+
   #if canImport(UIKit) && canImport(WebKit)
   @Test func `every screen layout keeps automatic scroll view inset adjustment for keyboard handling`() {
     let layouts = [

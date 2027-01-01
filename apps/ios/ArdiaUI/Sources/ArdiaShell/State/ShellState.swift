@@ -40,6 +40,14 @@ nonisolated public struct ShellState: Hashable, Sendable {
     self.isOnboarding = isOnboarding
   }
 
+  public func toolbarPopover(in layout: ScreenLayout) -> SheetRoute? {
+    guard layout == .wide, surface == .browsing, search == nil else { return nil }
+    return switch sheet {
+    case .pageMenu, .share: sheet
+    default: nil
+    }
+  }
+
   public var isPresenting: Bool { sheet != nil || cover != nil }
 
   public var isDetour: Bool {

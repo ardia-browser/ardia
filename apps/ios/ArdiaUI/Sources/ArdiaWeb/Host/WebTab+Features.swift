@@ -60,15 +60,15 @@ extension WebTab {
 
   func desktopSite(for url: URL?) -> Bool {
     guard let host = url?.host(percentEncoded: false) else { return false }
-    guard let sites = session?.sites else { return desktopSiteHost == host }
-    return sites.entry(for: host, isPrivate: isPrivate).desktopSite == true
+    guard let sites = session?.sites else { return desktopSiteHost == host || SiteEntry.desktopByDefault }
+    return sites.entry(for: host, isPrivate: isPrivate).showsDesktop(byDefault: SiteEntry.desktopByDefault)
   }
 
   public func setDesktopSite(_ enabled: Bool) {
     guard let url = pageURL, NavigationPolicy.isWebPage(url), let host = url.host(percentEncoded: false),
       state.isDesktopSite != enabled else { return }
     if let sites = session?.sites {
-      sites.update(host, isPrivate: isPrivate) { $0.desktopSite = enabled ? true : nil }
+      sites.update(host, isPrivate: isPrivate) { $0.setDesktop(enabled, byDefault: SiteEntry.desktopByDefault) }
     } else {
       desktopSiteHost = enabled ? host : nil
     }

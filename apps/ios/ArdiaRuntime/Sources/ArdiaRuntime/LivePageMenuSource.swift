@@ -110,7 +110,7 @@ public final class LivePageMenuSource: PageMenuSource {
         host: host,
         nightShade: nightShade.isOn(for: display.host, isPrivate: tab.isPrivate, dark: isDark),
         zoomPercent: live?.state.zoom.percent ?? PageZoom(scale: entry.pageZoom).percent,
-        desktopSite: live?.state.isDesktopSite ?? entry.desktopSite ?? false,
+        desktopSite: live?.state.isDesktopSite ?? entry.showsDesktop(byDefault: SiteEntry.desktopByDefault),
         permissions: tab.isPrivate ? [] : sites.permissions(for: display.host)
       )
     )
@@ -143,7 +143,7 @@ public final class LivePageMenuSource: PageMenuSource {
       if let live = liveSiteTab(page.tab, url: page.url) {
         live.setDesktopSite(on)
       } else {
-        sites.update(page.display.host, isPrivate: page.tab.isPrivate) { $0.desktopSite = on ? true : nil }
+        sites.update(page.display.host, isPrivate: page.tab.isPrivate) { $0.setDesktop(on, byDefault: SiteEntry.desktopByDefault) }
       }
     case .setZoom(let percent):
       guard let page = model.pageMenuContext, SiteFacts.standardZoomSteps.contains(percent) else { return }

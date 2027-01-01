@@ -9,7 +9,7 @@ struct DuoMetricsTests {
   private static let iPadPro11 = (screen: CGSize(width: 1210, height: 834), insets: EdgeInsets(top: 24, leading: 0, bottom: 20, trailing: 0))
 
   @Test func `the page clearance is the toolbar plus 9 above and below`() {
-    #expect(DuoMetrics.toolbarClearance == 63)
+    #expect(DuoMetrics.toolbarClearance() == 63)
     #expect(DuoMetrics.sidebarWidth == 260)
     #expect(DuoMetrics.cardRadius == Radius.card)
     #expect(DuoMetrics.commandMaxHeight == 484)
@@ -116,6 +116,54 @@ struct DuoMetricsTests {
     let even = EdgeInsets(top: 0, leading: 59, bottom: 21, trailing: 59)
     #expect(DuoMetrics.splitCardFrame(width: 951, insets: even, fold: fold) == CGRect(x: 70, y: 33, width: 811, height: 421.5))
     #expect(DuoMetrics.splitCardFrame(width: 100, insets: even, fold: fold).width == 0)
+  }
+
+  @Test func `the sidebar docks beside the page only in a wide window with room for both`() {
+    #expect(DuoMetrics.docksSidebar(screen: Self.iPadPro11.screen, layout: .wide))
+    #expect(DuoMetrics.docksSidebar(screen: CGSize(width: 800, height: 700), layout: .wide))
+    #expect(!DuoMetrics.docksSidebar(screen: CGSize(width: 799, height: 700), layout: .wide))
+    #expect(!DuoMetrics.docksSidebar(screen: CGSize(width: 1210, height: 500), layout: .phone))
+  }
+
+  @Test func `a docked sidebar ends where the page card starts, with and without Page Border`() {
+    let (screen, insets) = Self.iPadPro11
+    let beside = DuoMetrics.besideSidebar(insets)
+    let sidebar = DuoMetrics.sidebarFrame(screen: screen, insets: insets)
+    let card = DuoMetrics.wideCardFrame(screen: screen, insets: beside)
+    #expect(card.minX == sidebar.maxX)
+    #expect(card.maxX == screen.width - DuoMetrics.cardInset)
+    #expect(DuoMetrics.wideCardFrame(screen: screen, insets: beside, bordered: false).maxX == screen.width)
+  }
+
+  @Test func `the sidebar header drops below iPad window controls and stays put otherwise`() {
+    #expect(DuoMetrics.sidebarHeaderTop(safeTop: Self.iPadPro11.insets.top) == DuoMetrics.sidebarHeaderTop)
+    #expect(DuoMetrics.sidebarHeaderTop(safeTop: 50) == 39)
+  }
+
+  @Test func `beside iPad window controls the toolbar lines up with them within 3 and clears them, and the page keeps its gap above`() {
+    let screen = CGSize(width: 1376, height: 847)
+    for (corner, middle): (CGSize, CGFloat) in [(CGSize(width: 66, height: 53), 34.5), (CGSize(width: 66, height: 75), 53.5)] {
+      let insets = EdgeInsets(top: corner.height, leading: 0, bottom: 10, trailing: 0)
+      for bordered in [true, false] {
+        let card = DuoMetrics.wideCardFrame(screen: screen, insets: insets, bordered: bordered, top: DuoMetrics.cardTop(besideControls: corner))
+        let bar = DuoMetrics.toolbarFrame(card: card, top: DuoMetrics.toolbarTopBesideControls, clearing: corner.width)
+        #expect(bar.midY == middle)
+        #expect(bar.minX == 66)
+        #expect(bar.maxX == card.maxX)
+        #expect(card.minY >= DuoMetrics.cardBottom)
+        #expect(abs(bar.midY - (corner.height - DuoMetrics.windowControlsHeight / 2)) <= 3)
+      }
+      let beside = DuoMetrics.wideCardFrame(screen: screen, insets: DuoMetrics.besideSidebar(insets), top: DuoMetrics.cardTop(besideControls: corner))
+      #expect(DuoMetrics.toolbarFrame(card: beside, clearing: corner.width).minX == beside.minX)
+    }
+    #expect(DuoMetrics.cardTop(besideControls: .zero) == nil)
+    #expect(DuoMetrics.cardTop(besideControls: CGSize(width: 9, height: 32)) == nil)
+  }
+
+  @Test func `on an iPad the command bar stays 820 wide and centred`() {
+    let bar = DuoMetrics.commandBarPlacement(availableWidth: 1210, safeTop: 24, keyboardTop: 800)
+    #expect(bar.width == 820)
+    #expect(bar.left == 195)
   }
 
   @Test func `with Page Border on, an 11 inch iPad Pro on its side gets today's card`() {

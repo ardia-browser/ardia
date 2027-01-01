@@ -10,7 +10,7 @@ import WebKit
 
 @Observable
 public final class WebSession {
-  public static let applicationName = "Version/26.0 Mobile/15E148 Safari/604.1"
+  public static let applicationName = SiteEntry.desktopByDefault ? "Version/26.0 Safari/605.1.15" : "Version/26.0 Mobile/15E148 Safari/604.1"
   public static let shared = WebSession()
   public static let loadedLimit = 6
 
@@ -389,7 +389,7 @@ public final class WebSession {
     configuration.websiteDataStore = isPrivate ? privateDataStore() : .default()
     configuration.userContentController = WKUserContentController()
     configuration.applicationNameForUserAgent = Self.applicationName
-    configuration.defaultWebpagePreferences.preferredContentMode = .mobile
+    configuration.defaultWebpagePreferences.preferredContentMode = SiteEntry.desktopByDefault ? .recommended : .mobile
     configuration.defaultWebpagePreferences.allowsContentJavaScript = true
     configuration.allowsInlineMediaPlayback = true
     configuration.allowsPictureInPictureMediaPlayback = true

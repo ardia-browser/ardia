@@ -41,9 +41,12 @@ nonisolated struct PageSideInsets: Equatable {
     wantedTop: CGFloat,
     previousContentInsetTop: CGFloat,
     newContentInsetTop: CGFloat,
+    settling: Bool = false,
     interacting: Bool
   ) -> CGFloat? {
-    guard !interacting, newContentInsetTop > previousContentInsetTop, let previousSteady else { return nil }
+    guard !interacting, let previousSteady else { return nil }
+    let restedAtTop = previousSteady <= -wantedTop + 0.5
+    guard newContentInsetTop > previousContentInsetTop || (settling && restedAtTop) else { return nil }
     let target = max(previousSteady, -wantedTop)
     guard target < current - 0.5 else { return nil }
     return target

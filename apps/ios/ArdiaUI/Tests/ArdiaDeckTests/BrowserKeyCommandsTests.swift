@@ -138,6 +138,16 @@ struct BrowserKeyCommandsTests {
     #expect(!keys.isEnabled(.reload))
   }
 
+  @Test func `Command W stays ours when there is no tab to close, so iPadOS doesn't close the window`() {
+    app.send(.openSearch(SearchSession(anchor: nil)))
+    #expect(!keys.isEnabled(.closeTab))
+    #expect(keys.takesKey(.closeTab))
+    #expect(!keys.takesKey(.newTab))
+    keys.perform(.closeTab)
+    #expect(app.tabs.tabs.contains { $0.id == "t2" })
+    #expect(app.shell.search != nil)
+  }
+
   @Test func `show all tabs toggles the deck`() {
     keys.perform(.showAllTabs)
     #expect(app.shell.surface == .deck)

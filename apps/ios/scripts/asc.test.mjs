@@ -561,7 +561,7 @@ test("preflight refuses a missing export compliance answer, privacy manifest or 
   const repo = spawnSync(process.execPath, [script, "preflight"], { encoding: "utf8" });
   assert.equal(repo.status, 0, repo.stderr);
   const pinned = readFileSync(fileURLToPath(new URL("../Config/release-version", import.meta.url)), "utf8").trim();
-  assert.match(repo.stdout, new RegExp(`version ${pinned.replaceAll(".", "\\.")} from build \\d+, for iPhone\n`));
+  assert.match(repo.stdout, new RegExp(`version ${pinned.replaceAll(".", "\\.")} from build \\d+, for iPhone and iPad\n`));
 });
 
 function fakeNativeDir({ appFamily, projectFamily = "1", apps = 1, version = "1.0.1", firstBuild = 1 } = {}) {
@@ -627,7 +627,7 @@ test("the native app in the repo passes preflight using apps/ios/Config", () => 
   assert.equal(native.status, 0, native.stderr);
   const pinned = readFileSync(fileURLToPath(new URL("../Config/release-version", import.meta.url)), "utf8").trim();
   const floor = readFileSync(fileURLToPath(new URL("../Config/first-iphone-only-build", import.meta.url)), "utf8").trim();
-  assert.match(native.stdout, new RegExp(`^preflight passed for the native app: .*version ${pinned.replaceAll(".", "\\.")} from build ${floor}, for iPhone\n$`));
+  assert.match(native.stdout, new RegExp(`^preflight passed for the native app: .*version ${pinned.replaceAll(".", "\\.")} from build ${floor}, for iPhone and iPad\n$`));
 });
 
 test("the committed store passes listing --check for the native app without a key or a request", () => {
@@ -639,7 +639,8 @@ test("the committed store passes listing --check for the native app without a ke
       env: { ...process.env, ...blank },
     });
     assert.equal(run.status, 0, `${app}: ${run.stderr}`);
-    assert.match(run.stdout, /^listing checked: version \S+, en-US, screenshots /);
+    assert.match(run.stdout, /^listing pushes only iPhone screenshots: add the iPad ones/);
+    assert.match(run.stdout, /^listing checked: version \S+, en-US, screenshots /m);
   }
 });
 
@@ -882,8 +883,8 @@ test("app-store wants a finished screenshot for each device family the app targe
     ["--build", repoFloor, "--app", "native"],
     fileURLToPath(new URL("..", import.meta.url)),
   );
-  assert.equal(repo.code, 0, repo.err);
-  assert.doesNotMatch(repo.out + repo.err, /iPad/);
+  assert.equal(repo.code, 1);
+  assert.match(repo.err, /- en-US iPad screenshots/);
   const phone = appStore(ready101(iphoneOnly), [], fakeIosDir("1"));
   assert.equal(phone.code, 0, phone.err);
   const tablet = appStore(ready101({ screenshots: [{ type: "APP_IPAD_PRO_3GEN_129", shots: 2 }] }), [], fakeIosDir("2"));

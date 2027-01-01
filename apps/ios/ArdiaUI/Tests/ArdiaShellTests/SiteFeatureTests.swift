@@ -1,3 +1,4 @@
+import ArdiaDesign
 import ArdiaTestSupport
 import Foundation
 import Testing
@@ -160,5 +161,38 @@ struct SiteStoreTests {
     #expect(SiteStore.normalize("a/b") == "")
     #expect(SiteStore.normalize(String(repeating: "a", count: 300)) == "")
     #expect(SiteStore.normalize(" www.Example.org. ") == "example.org")
+  }
+
+  @Test func `a site follows the device's default until the person picks the other version`() {
+    var entry = SiteEntry()
+    #expect(entry.showsDesktop(byDefault: true))
+    #expect(!entry.showsDesktop(byDefault: false))
+    entry.setDesktop(false, byDefault: true)
+    #expect(entry.desktopSite == false)
+    #expect(!entry.showsDesktop(byDefault: true))
+    entry.setDesktop(true, byDefault: true)
+    #expect(entry.isEmpty)
+    entry.setDesktop(true, byDefault: false)
+    #expect(entry.desktopSite == true)
+  }
+
+  @Test func `the page menu and share sheet open from the toolbar only beside a wide page`() {
+    var start = ShellState(surface: .start)
+    start.handle(.present(.pageMenu))
+    #expect(start.sheet == .pageMenu)
+    #expect(start.toolbarPopover(in: .wide) == nil)
+    var shell = ShellState(surface: .browsing)
+    #expect(shell.toolbarPopover(in: .wide) == nil)
+    shell.handle(.present(.pageMenu))
+    #expect(shell.toolbarPopover(in: .wide) == .pageMenu)
+    #expect(shell.toolbarPopover(in: .phone) == nil)
+    shell.handle(.dismissSheet)
+    shell.handle(.sheetDismissed)
+    shell.handle(.present(.share(url: "https://example.com")))
+    #expect(shell.toolbarPopover(in: .wide) == .share(url: "https://example.com"))
+    shell.handle(.dismissSheet)
+    shell.handle(.sheetDismissed)
+    shell.handle(.present(.settings(page: nil)))
+    #expect(shell.toolbarPopover(in: .wide) == nil)
   }
 }

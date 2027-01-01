@@ -33,6 +33,6 @@ struct BrowserCommands: Commands {
   private func button(_ command: BrowserKeyCommand) -> some View {
     Button(command.title) { keys.perform(command) }
       .keyboardShortcut(command.key, modifiers: command.modifiers)
-      .disabled(!keys.isEnabled(command))
+      .disabled(!keys.takesKey(command))
   }
 }

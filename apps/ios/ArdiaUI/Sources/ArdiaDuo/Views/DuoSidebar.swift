@@ -11,8 +11,12 @@ struct DuoSidebar: View {
   }
 
   let variant: Variant
+  var docked = false
+  var canDock = false
+  var headerTop = DuoMetrics.sidebarHeaderTop
   let close: () -> Void
   @Environment(AppModel.self) private var model
+  @Environment(\.keepSidebarOpen) private var keepOpen
   @Environment(\.spaceDirectory) private var spaces
   @Environment(\.tabCleanup) private var tabCleanup
   @Environment(\.tabGrouping) private var tabGrouping
@@ -22,6 +26,7 @@ struct DuoSidebar: View {
   @State private var loadedPinsSpaceID: String?
   @State private var chosenIncognito: Bool?
   @State private var sidebar = DuoSidebarState.shared
+  @State private var hoveredTab: String?
   @State private var groupEditor: DuoGroupEditor?
   @State private var groupName = ""
 
@@ -64,7 +69,7 @@ struct DuoSidebar: View {
       .scrollIndicators(.hidden)
     }
     .background {
-      if variant == .overlay {
+      if variant == .overlay, !docked {
         RoundedRectangle(cornerRadius: DuoMetrics.sidebarRadius, style: .continuous)
           .fill(.background)
           .shadow(color: DuoInk.sidebarShadow(dark: scheme == .dark), radius: DuoInk.sidebarShadowRadius)
@@ -131,7 +136,7 @@ struct DuoSidebar: View {
     .frame(height: DuoMetrics.sidebarHeaderHeight)
     .padding(.leading, DuoMetrics.sidebarPadding + DuoMetrics.sidebarHeaderLead)
     .padding(.trailing, DuoMetrics.sidebarPadding)
-    .padding(.top, variant == .overlay ? DuoMetrics.sidebarHeaderTop : DuoMetrics.panelTop)
+    .padding(.top, variant == .overlay ? headerTop : DuoMetrics.panelTop)
   }
 
   @ViewBuilder
@@ -196,7 +201,7 @@ struct DuoSidebar: View {
       chosenIncognito = !on
       model.isIncognito = !on
     } label: {
-      SidebarIncognitoEyes(isOpen: on, size: DuoMetrics.sidebarRowIcon)
+      SidebarIncognitoEyes(isOpen: !on, size: DuoMetrics.sidebarRowIcon)
         .foregroundStyle(SemanticColor.text.scheme.style)
         .frame(width: DuoMetrics.hitTarget, height: DuoMetrics.hitTarget)
         .contentShape(.rect)
@@ -224,6 +229,10 @@ struct DuoSidebar: View {
         Button(TabCleanupCopy.closeDuplicates(duplicates), systemImage: "square.on.square") { tabCleanup.closeDuplicateTabs() }
       }
       Divider()
+      if variant == .overlay {
+        Toggle("Keep Sidebar Open", systemImage: "sidebar.left", isOn: keepsOpen)
+          .disabled(!canDock)
+      }
       Button("Settings", systemImage: "gearshape") { present(.settings(page: nil)) }
     } label: {
       Image(systemName: "ellipsis")
@@ -233,6 +242,13 @@ struct DuoSidebar: View {
     }
     .menuOrder(.fixed)
     .accessibilityLabel("More")
+  }
+
+  private var keepsOpen: Binding<Bool> {
+    Binding(get: { keepOpen.wrappedValue }, set: { keep in
+      sidebar.staysHidden = false
+      keepOpen.wrappedValue = keep
+    })
   }
 
   private var tiles: some View {
@@ -377,7 +393,7 @@ struct DuoSidebar: View {
     let title = DuoTabTitle.title(tab)
     return HStack(spacing: 0) {
       Button {
-        close()
+        closeOverlay()
         if !selected { model.selectTab(id: tab.id) } else if model.shell.surface != .browsing { model.send(.showSelectedTab(hasPage: tab.hasPage)) }
       } label: {
         HStack(spacing: DuoMetrics.sidebarRowGap) {
@@ -403,7 +419,7 @@ struct DuoSidebar: View {
       .accessibilityLabel(title)
       .accessibilityValue(tab.isPrivate ? "Incognito, \(DuoTabTitle.host(tab.url) ?? "")" : DuoTabTitle.host(tab.url) ?? "")
       .accessibilityAddTraits(selected ? .isSelected : [])
-      if selected {
+      if selected || hoveredTab == tab.id {
         Button("Close Tab", systemImage: "xmark") { model.closeTab(id: tab.id) }
           .labelStyle(.iconOnly)
           .font(.system(size: DuoMetrics.sidebarCloseGlyph, weight: .semibold))
@@ -420,6 +436,9 @@ struct DuoSidebar: View {
       }
     }
     .frame(height: DuoMetrics.sidebarRowPitch)
+    .onHover { inside in
+      if inside { hoveredTab = tab.id } else if hoveredTab == tab.id { hoveredTab = nil }
+    }
     .contextMenu {
       groupMenu(tab, group: group, groups: groups)
       Button("Close Tab", systemImage: "xmark", role: .destructive) { model.closeTab(id: tab.id) }
@@ -428,7 +447,7 @@ struct DuoSidebar: View {
 
   private var newTabRow: some View {
     Button {
-      close()
+      closeOverlay()
       model.send(.openSearch(SearchSession(anchor: nil, incognito: incognito)))
     } label: {
       HStack(spacing: DuoMetrics.sidebarRowGap) {
@@ -447,8 +466,12 @@ struct DuoSidebar: View {
     .accessibilityInputLabels(DuoTabTitle.newTabNames(incognito: incognito))
   }
 
+  private func closeOverlay() {
+    if !docked { close() }
+  }
+
   private func editAddress() {
-    close()
+    closeOverlay()
     guard let selected = model.selectedTab, selected.hasPage else {
       model.send(.openSearch(SearchSession(anchor: nil, incognito: incognito)))
       return
@@ -458,7 +481,7 @@ struct DuoSidebar: View {
   }
 
   private func openPinned(_ link: PinnedLink) {
-    close()
+    closeOverlay()
     guard model.openPinned(link) else {
       model.haptics.play(.error)
       return
@@ -468,7 +491,7 @@ struct DuoSidebar: View {
 
   private func present(_ route: SheetRoute) {
     model.isIncognito = incognito
-    close()
+    closeOverlay()
     model.send(.present(route))
   }
 

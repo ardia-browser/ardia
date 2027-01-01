@@ -11,7 +11,7 @@ This SwiftUI app is the one `release-mobile.yml` ships, in place of the older Ex
 Logic shared with the Mac lives in Rust and reaches Swift through UniFFI. UniFFI is pinned to `=0.33.0` and uses proc
 macros. The app links a single Rust static library: `mobile`, which also re-exports the `engine-ffi` and `import-ffi` C
 functions. Toolchain: Swift 6 language mode, strict concurrency complete, MainActor default isolation, warnings as
-errors, iOS 26 minimum, iPhone only.
+errors, iOS 26 minimum, iPhone and iPad.
 
 ## Layout
 
@@ -52,6 +52,15 @@ errors, iOS 26 minimum, iPhone only.
     The occlusion probe ignores the safe area on purpose: inside it, an open Duo reports no status area (#14743).
     `BarStrip` lives there too: on the closed Duo the page, start and deck bars put their side buttons in the status
     strip, and only the deck goes back to one row while its keyboard is up, so no button rides up under the clock (#14744).
+    iPad uses the same layouts, chosen by window size and never by device: `wide` from 600 pt both ways, else the phone
+    layout. From 800 pt wide (`DuoMetrics.docksSidebar`) the sidebar sits beside the page, unless Keep Sidebar Open is off in its
+    More menu; then, and in narrower windows, it slides over the page and closes after one tap.
+    Sites load their desktop version on iPad (`SiteEntry.desktopByDefault`), and in the wide layout Page Menu and Share
+    are popovers on their toolbar buttons (`ShellState.toolbarPopover`), sheets everywhere else.
+    `WindowControlsClearance` adds the top safe area that iPadOS's window controls need, so read insets as usual.
+    Only the wide layout's toolbar goes up beside them (`DuoMetrics.cardTop(besideControls:)`).
+    In such a window the page's corners follow the window's, and the chosen corner radius is their minimum.
+    Close Tab is never disabled (`BrowserKeyCommands.takesKey`): iPadOS would give `⌘W` to its own Close Window.
   - `ArdiaSearch`: the search stage, field, rows and voice.
   - `ArdiaStart`, `ArdiaDeck`, `ArdiaLibrary`, `ArdiaPageMenu`, `ArdiaSettings`, `ArdiaOnboarding`: one screen each.
   - Feature modules depend only on `ArdiaDesign` and `ArdiaShell`. Only three more edges exist: `ArdiaBrowsing` and
@@ -462,6 +471,7 @@ always the replacement identity.
   them: `scripts/asc.mjs` (App Store Connect: next build, wait, public link, testers, certificates, preflight, listing,
   App Review) and its test, `scripts/check-privacy-keys`, `Config/release-version`, `Config/first-iphone-only-build`,
   `Config/TestFlight-WhatToTest.txt` and `store/`.
+- `listing` pushes only iPhone screenshots. Add the iPad ones in App Store Connect; `app-store` refuses to submit without them.
 - `asc.mjs preflight`, `listing` and `app-store` take `--app native | expo` (default `native`, via `SHIPPING_APP`).
   `expo` reads the old Expo project, which is gone, so it works only with `--ios-dir` pointing at an old checkout.
   `native` reads `Config/Ardia-Info.plist`, `App/PrivacyInfo.xcprivacy`, `Config/Ardia-DefaultBrowser.entitlements`

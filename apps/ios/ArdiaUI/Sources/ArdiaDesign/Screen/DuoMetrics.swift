@@ -14,7 +14,8 @@ nonisolated public enum DuoMetrics {
   public static let toolbarButton: CGFloat = 45
   public static let toolbarGap: CGFloat = 7
   public static let toolbarGlyph: CGFloat = 18
-  public static let toolbarClearance: CGFloat = toolbarTop * 2 + toolbarButton
+  public static let windowControlsHeight: CGFloat = 43
+  public static let toolbarTopBesideControls: CGFloat = 3
   public static let addressHeight: CGFloat = 44
   public static let addressLead: CGFloat = 16
   public static let addressTrail: CGFloat = 20
@@ -24,6 +25,7 @@ nonisolated public enum DuoMetrics {
   public static let sidebarGlyph: CGFloat = 17
   public static let sidebarWidth: CGFloat = 260
   public static let sidebarRadius: CGFloat = Radius.card
+  public static let sidebarDockMinimum: CGFloat = 800
   public static let sidebarPadding: CGFloat = 10
   public static let sidebarHeaderHeight: CGFloat = 50
   public static let sidebarHeaderTop: CGFloat = 25
@@ -55,6 +57,9 @@ nonisolated public enum DuoMetrics {
   public static let panelTop: CGFloat = 16
   public static let commandTop: CGFloat = 127
   public static let commandMaxHeight: CGFloat = 484
+  public static let commandMaxWidth: CGFloat = 820
+  public static let popoverWidth: CGFloat = 390
+  public static let popoverHeight: CGFloat = 480
   public static let commandAboveKeyboard: CGFloat = 24
   public static let commandRestScale: CGFloat = 0.96
   public static let pageDim: Double = 0.12
@@ -90,11 +95,17 @@ nonisolated public enum DuoMetrics {
     max(cardBottom, safeBottom - cardIntoHomeIndicator)
   }
 
-  public static func wideCardFrame(screen: CGSize, insets: EdgeInsets, bordered: Bool = true) -> CGRect {
+  public static func cardTop(besideControls corner: CGSize) -> CGFloat? {
+    guard corner.width >= hitTarget else { return nil }
+    return max(corner.height - (windowControlsHeight + toolbarButton) / 2 - toolbarTopBesideControls, cardBottom)
+  }
+
+  public static func wideCardFrame(screen: CGSize, insets: EdgeInsets, bordered: Bool = true, top: CGFloat? = nil) -> CGRect {
     guard bordered else {
-      return CGRect(x: insets.leading, y: insets.top, width: screen.width - insets.leading - insets.trailing, height: screen.height - insets.top)
+      let y = top ?? insets.top
+      return CGRect(x: insets.leading, y: y, width: screen.width - insets.leading - insets.trailing, height: screen.height - y)
     }
-    let y = cardTop(safeTop: insets.top)
+    let y = top ?? cardTop(safeTop: insets.top)
     return CGRect(
       x: cardInset + insets.leading,
       y: y,
@@ -113,8 +124,11 @@ nonisolated public enum DuoMetrics {
     )
   }
 
-  public static func toolbarFrame(card: CGRect) -> CGRect {
-    CGRect(x: card.minX, y: card.minY + toolbarTop, width: card.width, height: toolbarButton)
+  public static func toolbarClearance(top: CGFloat = toolbarTop) -> CGFloat { top * 2 + toolbarButton }
+
+  public static func toolbarFrame(card: CGRect, top: CGFloat = toolbarTop, clearing leading: CGFloat = 0) -> CGRect {
+    let x = max(card.minX, leading)
+    return CGRect(x: x, y: card.minY + top, width: card.maxX - x, height: toolbarButton)
   }
 
   public struct ToolbarLayout: Hashable, Sendable {
@@ -145,6 +159,18 @@ nonisolated public enum DuoMetrics {
     )
   }
 
+  public static func docksSidebar(screen: CGSize, layout: ScreenLayout) -> Bool {
+    layout == .wide && screen.width >= sidebarDockMinimum
+  }
+
+  public static func besideSidebar(_ insets: EdgeInsets) -> EdgeInsets {
+    EdgeInsets(top: insets.top, leading: insets.leading + sidebarWidth, bottom: insets.bottom, trailing: insets.trailing)
+  }
+
+  public static func sidebarHeaderTop(safeTop: CGFloat) -> CGFloat {
+    max(sidebarHeaderTop, safeTop - cardInset)
+  }
+
   public static func splitPanelFrame(screen: CGSize, fold: ScreenLayout.Fold) -> CGRect {
     CGRect(x: 0, y: fold.bottom, width: screen.width, height: max(screen.height - fold.bottom, 0))
   }
@@ -173,10 +199,11 @@ nonisolated public enum DuoMetrics {
 
   public static func commandBarPlacement(availableWidth: CGFloat, safeTop: CGFloat, keyboardTop: CGFloat, stageTop: CGFloat = 0) -> CommandBarPlacement {
     let top = cardTop(safeTop: safeTop) + commandTop - stageTop
+    let width = min(max(availableWidth - Spacing.page * 2, 0), commandMaxWidth)
     return CommandBarPlacement(
       top: top,
-      left: Spacing.page,
-      width: max(availableWidth - Spacing.page * 2, 0),
+      left: max((availableWidth - width) / 2, Spacing.page),
+      width: width,
       maxHeight: max(min(commandMaxHeight, keyboardTop - top - commandAboveKeyboard), 0)
     )
   }
@@ -224,5 +251,6 @@ nonisolated public enum DuoInk {
 }
 
 nonisolated extension EnvironmentValues {
+  @Entry public var keepSidebarOpen = Binding.constant(true)
   @Entry public var duoPageEdge = DuoMetrics.CardEdge(bordered: true, radius: DuoMetrics.cardRadius)
 }

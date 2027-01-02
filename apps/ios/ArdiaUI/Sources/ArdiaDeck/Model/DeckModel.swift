@@ -275,6 +275,7 @@ public final class DeckModel {
   }
 
   public func enter(focusing selectedID: String?) {
+    query = ""
     startStackOrder()
     if !gapClosing.isAnimating {
       gapClosing.set(0)
@@ -336,7 +337,7 @@ public final class DeckModel {
   public func open(_ tab: DeckTab) -> Bool {
     guard source.perform(.select(id: tab.id)) else { return false }
     lastFocusedID = tab.id
-    leftAt = (tab.id, CGFloat(scroll.value))
+    leftAt = isSearching ? nil : (tab.id, CGFloat(scroll.value))
     return true
   }
 

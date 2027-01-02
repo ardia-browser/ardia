@@ -512,7 +512,7 @@ impl ClosedLists {
             Some(window) => self.private_cleaned.entry(window.clone()).or_default(),
             None => &mut self.cleaned_tabs,
         };
-        list.retain(|c| now - c.closed_at < PURGED_AFTER_MS);
+        list.retain(|c| now.saturating_sub(c.closed_at) < PURGED_AFTER_MS);
         let keep = MAX_CLEANED.max(batch.len());
         list.extend(batch);
         let over = list.len().saturating_sub(keep);
@@ -554,11 +554,11 @@ impl ClosedLists {
 
     pub fn purge_week_old(&mut self, now: Millis) {
         self.deleted_groups
-            .retain_rows(|c| now - c.closed_at < PURGED_AFTER_MS);
+            .retain_rows(|c| now.saturating_sub(c.closed_at) < PURGED_AFTER_MS);
         self.cleaned_tabs
-            .retain_rows(|c| now - c.closed_at < PURGED_AFTER_MS);
+            .retain_rows(|c| now.saturating_sub(c.closed_at) < PURGED_AFTER_MS);
         for list in self.private_cleaned.values_mut() {
-            list.retain(|c| now - c.closed_at < PURGED_AFTER_MS);
+            list.retain(|c| now.saturating_sub(c.closed_at) < PURGED_AFTER_MS);
         }
     }
 

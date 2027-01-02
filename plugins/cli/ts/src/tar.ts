@@ -1,4 +1,5 @@
 import { chmodSync, closeSync, mkdirSync, openSync, utimesSync, writeSync } from "node:fs";
+import path from "node:path";
 import { gunzipSync } from "node:zlib";
 
 export class TarError extends Error {}
@@ -54,13 +55,18 @@ function paxRecords(data: Buffer): Map<string, string> {
   return records;
 }
 
+export const DEFAULT_MAX_EXPANDED_BYTES = 512 * 1024 * 1024;
+
 export type TarEntry = { name: string; type: "file" | "dir" | "other"; data: Buffer; mode: number };
 
-export function readTarGz(archive: Buffer): Member[] {
+export function readTarGz(archive: Buffer, maxOutputLength = DEFAULT_MAX_EXPANDED_BYTES): Member[] {
   let data: Buffer;
   try {
-    data = gunzipSync(archive);
-  } catch {
+    data = gunzipSync(archive, { maxOutputLength });
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException)?.code === "ERR_BUFFER_TOO_LARGE") {
+      throw new TarError("archive too large");
+    }
     throw new TarError("not a gzip file");
   }
   return readTarMembers(data);
@@ -146,8 +152,8 @@ function dataMode(member: Member): number | undefined {
 export function extractMembers(dest: string, members: Member[]): void {
   const dirs: Member[] = [];
   for (const member of members) {
-    const target = `${dest}/${member.name}`;
-    const parent = target.slice(0, target.lastIndexOf("/"));
+    const target = path.join(dest, member.name);
+    const parent = path.dirname(target);
     mkdirSync(parent, { recursive: true });
     if (isDir(member)) {
       try {
@@ -170,5 +176,5 @@ export function extractMembers(dest: string, members: Member[]): void {
     utimesSync(target, member.mtime, member.mtime);
   }
   dirs.sort((a, b) => (a.name < b.name ? 1 : a.name > b.name ? -1 : 0));
-  for (const member of dirs) utimesSync(`${dest}/${member.name}`, member.mtime, member.mtime);
+  for (const member of dirs) utimesSync(path.join(dest, member.name), member.mtime, member.mtime);
 }

@@ -55,7 +55,7 @@ class FlatpakExportTest(unittest.TestCase):
             else:
                 linux_formats.export_flatpak_repo_from_dir(scratch, destination, '0.3.0', cpu=cpu, fast=fast)
         commands = [call.args[0] for call in run.call_args_list]
-        if not fast:
+        if not fast and not bundle:
             self.assertFalse([command for command in commands if command[0] == 'ostree'])
         return destination, builder.call_args.args[0], commands
 
@@ -68,6 +68,21 @@ class FlatpakExportTest(unittest.TestCase):
                 self.assertIn(f'--arch={arch}', builder)
                 self.assertIn(['flatpak', 'build-bundle', f'--arch={arch}', f'--runtime-repo={linux_formats.FLATHUB}',
                                repo, str(destination), linux_formats.FLATPAK_ID, 'stable'], commands)
+
+    def test_the_release_bundle_exports_uncompressed_objects_that_only_the_bundle_reads(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            _, builder, commands = self.build(scratch, bundle=True)
+            repo = next(arg for arg in builder if arg.startswith('--repo='))
+            self.assertIn(['ostree', repo, 'init', '--mode=bare-user-only'], commands)
+
+    def test_the_release_flatpak_is_bundled_with_the_parallel_encoder_when_asked(self):
+        with tempfile.TemporaryDirectory() as scratch, \
+                mock.patch.dict(linux_formats.os.environ, {'ARDIA_FLATPAK_PARALLEL_XZ': '1'}), \
+                mock.patch.object(linux_formats, 'build_parallel_bundle') as bundle:
+            destination, builder, commands = self.build(scratch, bundle=True)
+            repo = next(arg for arg in builder if arg.startswith('--repo='))[len('--repo='):]
+            self.assertEqual(bundle.call_args.args[1:4], (pathlib.Path(repo), destination, 'x86_64'))
+            self.assertFalse([command for command in commands if 'build-bundle' in command])
 
     def test_unverified_parallel_bundle_is_removed_before_stock_retry(self):
         with tempfile.TemporaryDirectory() as scratch:

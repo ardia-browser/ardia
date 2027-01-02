@@ -351,4 +351,81 @@ describe.skipIf(!CHROME)("round-trip commands against headless Chrome (plugins#1
     const tabs = await run(["tabs", "--port", String(PORT)]);
     expect(tabs.err).not.toContain("doesn't take --port");
   });
+
+  test("click --touch follows set device on an already loaded document without a reload", async () => {
+    expect((await browse(["open", "about:blank"])).status).toBe(0);
+    const setup = await browse(["eval", `(() => {
+      const button = document.createElement("button");
+      button.id = "probe";
+      button.textContent = "Tap";
+      document.body.append(button);
+      window.seen = [];
+      button.onpointerdown = event => window.seen.push(event.pointerType);
+      button.addEventListener("touchstart", () => window.seen.push("touchstart"));
+      button.addEventListener("touchend", () => window.seen.push("touchend"));
+    })()`]);
+    expect(setup.status, setup.err).toBe(0);
+    const initial = await browse(["script", "-e", "return { ua: await page.evaluate(() => navigator.userAgent) };"]);
+    expect(initial.status, initial.err).toBe(0);
+    const { ua: defaultUa } = JSON.parse(initial.out) as { ua: string };
+    const cases: [string, string[]][] = [
+      ["iphone 14", ["touch", "touchstart", "touchend"]],
+      ["desktop", ["mouse"]],
+    ];
+    for (const [device, expected] of cases) {
+      const set = await browse(["set", "device", device]);
+      expect(set.status, set.err).toBe(0);
+      const clicked = await browse(["script", "-e", `
+        const result = await browse("click", "#probe", "--touch");
+        const seen = await page.evaluate(() => window.seen.splice(0));
+        const ua = await page.evaluate(() => navigator.userAgent);
+        return { touch: result.data.touch, message: result.text, seen, ua };
+      `]);
+      expect(clicked.status, clicked.err).toBe(0);
+      const { touch, message, seen, ua } = JSON.parse(clicked.out) as { touch: boolean; message: string; seen: string[]; ua: string };
+      expect(seen, message).toEqual(expected);
+      expect(touch).toBe(device === "iphone 14");
+      expect(message.includes("mouse click")).toBe(device === "desktop");
+      expect(message.includes("maxTouchPoints is 0")).toBe(device === "desktop");
+      if (device === "iphone 14") expect(ua).toContain("iPhone");
+      else expect(ua).toBe(defaultUa);
+    }
+  });
+
+  test("fill accepts browser-normalized datetime-local and time values with seconds and clears them", async () => {
+    expect((await browse(["open", "about:blank"])).status).toBe(0);
+    const setup = await browse(["eval", `(() => {
+      const dt = document.createElement("input");
+      dt.id = "dt";
+      dt.type = "datetime-local";
+      const tm = document.createElement("input");
+      tm.id = "tm";
+      tm.type = "time";
+      document.body.append(dt, tm);
+    })()`]);
+    expect(setup.status, setup.err).toBe(0);
+    const readValue = async (selector: string) => {
+      const read = await browse(["eval", `document.querySelector(${JSON.stringify(selector)}).value`]);
+      expect(read.status, read.err).toBe(0);
+      return JSON.parse(read.out.trim()) as string;
+    };
+    const dtZero = await browse(["fill", "#dt", "2026-11-09T14:30:00"]);
+    expect(dtZero.status, dtZero.out + dtZero.err).toBe(0);
+    expect(await readValue("#dt")).toBe("2026-11-09T14:30");
+    const dtFrac = await browse(["fill", "#dt", "2026-11-09T14:30:15.500"]);
+    expect(dtFrac.status, dtFrac.out + dtFrac.err).toBe(0);
+    expect(await readValue("#dt")).toBe("2026-11-09T14:30:15.5");
+    const tmZero = await browse(["fill", "#tm", "14:30:00"]);
+    expect(tmZero.status, tmZero.out + tmZero.err).toBe(0);
+    expect(["14:30", "14:30:00"]).toContain(await readValue("#tm"));
+    const tmFrac = await browse(["fill", "#tm", "14:30:15.500"]);
+    expect(tmFrac.status, tmFrac.out + tmFrac.err).toBe(0);
+    expect(["14:30:15.5", "14:30:15.500"]).toContain(await readValue("#tm"));
+    const dtClear = await browse(["fill", "#dt", ""]);
+    expect(dtClear.status, dtClear.out + dtClear.err).toBe(0);
+    expect(await readValue("#dt")).toBe("");
+    const tmClear = await browse(["fill", "#tm", ""]);
+    expect(tmClear.status, tmClear.out + tmClear.err).toBe(0);
+    expect(await readValue("#tm")).toBe("");
+  });
 });

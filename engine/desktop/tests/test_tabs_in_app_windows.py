@@ -406,10 +406,17 @@ struct DictValue {
 std::optional<std::string> WriteJson(const DictValue& value) { return value.text; }
 }
 namespace content {
-struct RenderFrameHost { int id; std::string config; int GetGlobalId() const { return id; } };
+struct RenderFrameHost {
+  int id;
+  std::string config;
+  int process = 1;
+  int GetGlobalId() const { return id; }
+  int GetProcess() const { return process; }
+};
 struct WebContents {
   std::vector<RenderFrameHost*> frames;
   std::string key;
+  RenderFrameHost* GetPrimaryMainFrame() const { return frames.at(0); }
   template <typename F> void ForEachRenderFrameHost(F f) { for (RenderFrameHost* frame : frames) f(frame); }
 };
 }
@@ -458,12 +465,16 @@ int main() {
   links.SyncAllFrames(true);
   page.frames = {&second};
   links.FrameCommitted(&second, false);
+  content::RenderFrameHost sibling{4, "", 2};
+  page.frames.push_back(&sibling);
+  links.FrameCommitted(&sibling, false);
+  assert(sibling.config == first.config && second.config.empty());
   links.SyncAllFrames();
   for (auto* frame : {&first, &second}) assert(frame->config.find("modifier=shift") != std::string::npos);
   page.key.clear();
   PageLinks::Refresh(&stranger);
   PageLinks::Refresh(&page);
-  assert(second.config == "{}" && first.config != "{}");
+  assert(second.config == "{}" && sibling.config == "{}" && first.config != "{}");
   page.frames = {&first};
   links.FrameCommitted(&first, true);
   assert(first.config == "{}");

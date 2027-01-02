@@ -32,7 +32,7 @@ export function tweetSegments(raw: string, entities: TweetEntities | null | unde
   const text = decodeTweetText(raw);
   const urls = new Map((entities?.urls ?? []).map((e) => [e.url, e]));
   const segments: TweetSegment[] = [];
-  const token = /(https?:\/\/t\.co\/\w+|https?:\/\/[^\s]+)|(@\w{1,15})|(#[\p{L}\p{N}_]+)/gu;
+  const token = /(https?:\/\/t\.co\/\w+|https?:\/\/[^\s]+)|(@\w{1,15})|(#(?=\p{N}*[\p{L}_])[\p{L}\p{N}_]+)/gu;
   let last = 0;
   for (const m of text.matchAll(token)) {
     const start = m.index ?? 0;

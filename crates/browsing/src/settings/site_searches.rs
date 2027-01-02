@@ -8,15 +8,18 @@ pub struct StoredSiteSearches {
     visible: Vec<(usize, CustomSiteSearch)>,
 }
 
+pub fn stored_entries(raw: &str) -> Result<Vec<Box<RawValue>>, SettingError> {
+    serde_json::from_str(raw)
+        .or_else(|_| to_raw_value(raw).map(|whole| vec![whole]))
+        .map_err(|_| SettingError::InvalidValue)
+}
+
 impl StoredSiteSearches {
     pub fn read(raw: &str) -> Result<Self, SettingError> {
         if raw.len() > LONGEST_SITE_SEARCHES {
             return Err(SettingError::InvalidValue);
         }
-        let entries: Vec<Box<RawValue>> = match serde_json::from_str(raw) {
-            Ok(list) => list,
-            Err(_) => vec![to_raw_value(raw).map_err(|_| SettingError::InvalidValue)?],
-        };
+        let entries = stored_entries(raw)?;
         let parsed = entries
             .iter()
             .map(|entry| serde_json::from_str::<CustomSiteSearch>(entry.get()).ok());

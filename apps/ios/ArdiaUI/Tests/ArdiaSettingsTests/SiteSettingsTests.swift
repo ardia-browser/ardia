@@ -84,6 +84,7 @@ private final class FailingTrustSettingsServices: SettingsServices {
   var notifications: NotificationsState { inner.notifications }
   var filterLists: [FilterListRow] { inner.filterLists }
   var myFilters: String { inner.myFilters }
+  var myFiltersSkipped: Int { inner.myFiltersSkipped }
   var trustedHosts: [String] {
     get { inner.trustedHosts }
     set { inner.trustedHosts = newValue }
@@ -97,7 +98,7 @@ private final class FailingTrustSettingsServices: SettingsServices {
     set { inner.sitePermissions = newValue }
   }
   var engines: [SearchEngineRow] { inner.engines }
-  var syncedEngine: String? { inner.syncedEngine }
+  var currentEngineID: String { inner.currentEngineID }
   var appIcon: AppIcon { inner.appIcon }
   var appVersion: String { inner.appVersion }
   var isBusy: Set<SettingsBusy> { inner.isBusy }
@@ -109,6 +110,7 @@ private final class FailingTrustSettingsServices: SettingsServices {
   func value(_ key: SettingsKey) -> SettingsValue { inner.value(key) }
   func set(_ key: SettingsKey, to value: SettingsValue) { inner.set(key, to: value) }
   func updateSite(_ host: String, _ change: (inout SiteEntry) -> Void) { inner.updateSite(host, change) }
+  func deleteSite(_ host: String) { inner.deleteSite(host) }
   func setTrustedHosts(_ hosts: [String]) -> Bool { false }
   func checkPhrase(_ text: String) -> PhraseStatus { inner.checkPhrase(text) }
   func run(_ command: SettingsCommand) async -> Bool { await inner.run(command) }

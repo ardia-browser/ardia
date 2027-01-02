@@ -71,7 +71,7 @@
    // determine where to insert a new tab and whether or not it should be
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -1234,7 +1234,15 @@
+@@ -1252,7 +1252,15 @@
          }
        }
        // The navigation should insert a new tab into the target Browser.

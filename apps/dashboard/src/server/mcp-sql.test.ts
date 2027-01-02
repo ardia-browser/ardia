@@ -156,3 +156,31 @@ test("keyword refusals tell the caller how to use a reserved word as a column na
   assert.match(refused.ok ? "" : refused.error, /quote it with backticks/);
   assert.equal(validateReadOnlySql("SELECT `update` FROM telemetry.otel_logs").ok, true);
 });
+
+test("parentheses before the first keyword are skipped however they are spaced, and hide nothing", () => {
+  const openings = ["(", "( ", "((", "( ( ", "(\n  ", "( -- first\n  ", "(/* first */("];
+  const wrap = (opening: string, sql: string) => `${opening}${sql}\n${")".repeat(opening.split("(").length - 1)}`;
+  const blocked = [
+    "DROP TABLE telemetry.otel_logs",
+    "INSERT INTO sandbox.x VALUES (1)",
+    "SYSTEM FLUSH LOGS",
+    "SET max_execution_time = 99",
+    "SELECT * FROM url('http://169.254.169.254/', 'RawBLOB')",
+    "SELECT 1 SETTINGS max_execution_time = 99",
+    "SELECT 1; SELECT 2",
+  ];
+  for (const opening of openings) {
+    for (const keyword of ["SELECT", "WITH"]) {
+      const sql = wrap(opening, keyword === "WITH" ? "WITH x AS (SELECT 1) SELECT * FROM x" : "SELECT 1");
+      const res = validateReadOnlySql(sql);
+      assert.ok(res.ok, `Expected allowed: ${sql}`);
+      assert.equal(res.leadingKeyword, keyword);
+    }
+    for (const sql of blocked) {
+      assert.equal(validateReadOnlySql(wrap(opening, sql)).ok, false, `Expected blocked: ${wrap(opening, sql)}`);
+    }
+  }
+  assert.equal(validateReadOnlySql("(\n  SELECT 1\n)\nUNION ALL\n(\n  SELECT 2\n)").ok, true);
+  assert.equal(validateReadOnlySql("( SELECT 1 ) FORMAT JSON").ok, false);
+  assert.equal(validateReadOnlySql("( ( ) )").ok, false);
+});

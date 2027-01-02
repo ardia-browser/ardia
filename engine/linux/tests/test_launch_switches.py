@@ -45,6 +45,7 @@ MACOS_ONLY_LAUNCH_SWITCHES = {
     '--profile-directory': 'set outside the parts of startup compared here',
     '--enable-smooth-scrolling': 'effect on Linux and Windows not measured (#11701)',
 }
+ORIGIN_PROCESSES = 'OriginKeyedProcessesByDefault'
 
 FIXTURE = r'''
 #pragma once
@@ -78,6 +79,12 @@ inline bool PathExists(const FilePath& path) {
   return std::filesystem::exists(path.value(), error);
 }
 inline bool ReadFileToStringWithMaxSize(const FilePath& path, std::string* contents, size_t limit) {
+  if (path.value() == "/sys/module/nvidia/version") {
+    const char* version = std::getenv("FIXTURE_NVIDIA_VERSION");
+    if (!version) return false;
+    *contents = version;
+    return contents->size() <= limit;
+  }
   FILE* file = std::fopen(path.value().c_str(), "rb");
   if (!file) return false;
   contents->clear();
@@ -426,7 +433,8 @@ int main(int argc, char** argv) {
            "V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,"
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
-           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
+           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
+           "OriginKeyedProcessesByDefault");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "qualified-features") {
     assert(command->GetSwitchValueASCII("enable-features") ==
@@ -434,7 +442,8 @@ int main(int argc, char** argv) {
            "*V8ConcurrentMaglevHighPriorityThreads,"
            "V8ConcurrentSparkplugHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
-           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust");
+           "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
+           "OriginKeyedProcessesByDefault");
     assert(command->SwitchCount("enable-features") == 1);
   } else if (scenario == "user-features") {
     assert(command->GetSwitchValueASCII("disable-features") ==
@@ -449,6 +458,7 @@ int main(int argc, char** argv) {
            "V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,"
            "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange,"
            "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust,"
+           "OriginKeyedProcessesByDefault,"
            "BrowserInitiatedAutomaticPictureInPicture,WebContentsDiscard,"
            "WebUICodeCache");
     assert(command->SwitchCount("enable-features") == 1);
@@ -766,6 +776,7 @@ fn main() {
                     self.assertEqual([s for s in switches if s.startswith('--js-flags=')], ['--js-flags=' + js])
                     enabled = [f for s in switches if s.startswith('--enable-features=') for f in s.split('=', 1)[1].split(',')]
                     self.assertEqual(enabled.count('Canvas2dDeferredFlush'), 1)
+                    self.assertEqual(enabled.count(ORIGIN_PROCESSES), 1)
                     self.assertNotIn('ProcessPerSiteUpToMainFrameThreshold',
                                      [re.split(r'[<:.]', f.lstrip('*'), maxsplit=1)[0] for f in enabled])
                     lists = [s.split('=', 1)[1] for s in switches if s.startswith('--disable-features=')]
@@ -875,6 +886,46 @@ fn main() {
                     values, = [s.split('=', 1)[1] for s in switches if s.startswith(f'--{name}-features=')]
                     self.assertEqual([f for f in values.split(',') if f.startswith(VIZ_DISCARD)], expected)
 
+    def test_wayland_probes_nvidia_vaapi_only_with_a_recent_direct_driver(self):
+        feature = 'VaapiOnNvidiaGPUs'
+        wayland = '--ozone-platform=wayland'
+        for version, backend, args, expected in [
+            ('620.85.02\n', '', [wayland], [feature]),
+            ('565.57.01', 'direct', [wayland], [feature]),
+            ('565.57.00', 'direct', [wayland], []),
+            ('535.183.01', '', [wayland], []),
+            ('620.bad.01', '', [wayland], []),
+            ('620.85.02invalid', '', [wayland], []),
+            ('580.142', '', [wayland], [feature]),
+            ('565.77', 'direct', [wayland], [feature]),
+            ('565.57', '', [wayland], []),
+            ('565.', '', [wayland], []),
+            ('620', '', [wayland], []),
+            ('620.85.02.01', '', [wayland], []),
+            ('620.85.02' + ' ' * 64, '', [wayland], []),
+            ('', '', [wayland], []),
+            ('620.85.02', 'egl', [wayland], []),
+            ('535.183.01', '', [wayland, f'--enable-features={feature}'], [feature]),
+            ('620.85.02', '', ['--ozone-platform=x11'], []),
+            ('620.85.02', '', [wayland, '--headless'], []),
+            ('620.85.02', '', [wayland, '--disable-gpu'], []),
+            ('620.85.02', '', [wayland, '--disable-accelerated-video-decode'], []),
+            ('620.85.02', '', [wayland, '--type=gpu-process'], []),
+            ('620.85.02', '', [wayland, f'--disable-features={feature}', '--disable-features=Other'], []),
+            ('620.85.02', '', [wayland, f'--enable-features={feature}<Trial'], [feature + '<Trial']),
+        ]:
+            with self.subTest(version=version, backend=backend, args=args):
+                env = {'FIXTURE_NVIDIA_VERSION': version, 'NVD_BACKEND': backend}
+                switches = self.run_case('memory', *args, environment=env).stdout.splitlines()
+                enabled = [entry for arg in switches if arg.startswith('--enable-features=')
+                           for entry in arg.split('=', 1)[1].split(',')]
+                self.assertEqual([entry for entry in enabled if entry.startswith(feature)], expected)
+                self.assertNotIn('VaapiIgnoreDriverChecks', enabled)
+                self.assertNotIn('--ignore-gpu-blocklist', switches)
+                if f'--disable-features={feature}' in args:
+                    self.assertTrue(any(feature in arg.split('=', 1)[1].split(',') for arg in switches
+                                        if arg.startswith('--disable-features=')))
+
     def test_canvas_deferred_flush_is_on_unless_explicitly_disabled(self):
         v8 = (
             'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
@@ -888,7 +939,7 @@ fn main() {
                     'Canvas2dDeferredFlush,DevToolsAcceptDebuggingConnections,'
                     'MemoryMeasurementInFreezingPolicy'
                 ),
-                'FIXTURE_ENABLED_FEATURES': f'{v8},{VIZ_DISCARD},{RUST_PARSERS}',
+                'FIXTURE_ENABLED_FEATURES': f'{v8},{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}',
             },
         )
         self.run_case(
@@ -896,7 +947,7 @@ fn main() {
             'enable-features=Example',
             environment={
                 'FIXTURE_DISABLED_FEATURES': 'DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
-                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS}',
+                'FIXTURE_ENABLED_FEATURES': f'Example,{v8},Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}',
             },
         )
 
@@ -912,9 +963,23 @@ fn main() {
                     f'disable-features={off}',
                     environment={
                         'FIXTURE_DISABLED_FEATURES': f'{off},DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
-                        'FIXTURE_ENABLED_FEATURES': ','.join([*others, *(p for p in parsers if p != off)]),
+                        'FIXTURE_ENABLED_FEATURES': ','.join([*others, *(p for p in parsers if p != off), ORIGIN_PROCESSES]),
                     },
                 )
+
+    def test_each_origin_gets_its_own_process_unless_explicitly_disabled(self):
+        self.run_case(
+            'frozen-memory-poll',
+            f'disable-features={ORIGIN_PROCESSES}',
+            environment={
+                'FIXTURE_DISABLED_FEATURES': f'{ORIGIN_PROCESSES},DevToolsAcceptDebuggingConnections,MemoryMeasurementInFreezingPolicy',
+                'FIXTURE_ENABLED_FEATURES': (
+                    'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
+                    'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
+                    f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS}'
+                ),
+            },
+        )
 
     def test_chrome_inspect_approval_mode_never_replaces_the_control_server(self):
         self.run_case('approval', 'disable-features=DevToolsAcceptDebuggingConnections:x')
@@ -923,7 +988,7 @@ fn main() {
         v8 = (
             'V8ConcurrentSparkplug,V8ConcurrentSparkplugHighPriorityThreads,'
             'V8ConcurrentMaglevHighPriorityThreads,V8ConcurrentMarkingHighPriorityThreads,'
-            f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS}'
+            f'Canvas2dDeferredFlush,{VIZ_DISCARD},{RUST_PARSERS},{ORIGIN_PROCESSES}'
         )
         for enable_entry in (
             'MemoryMeasurementInFreezingPolicy',
@@ -1234,6 +1299,20 @@ fn main() {
         later = start(chromium_restart(restarted))
         self.assertEqual(later['arg'], [])
         self.assertEqual([value for values in later.values() for value in values if value in asked or 'example.com' in value], [])
+
+        feature = 'VaapiOnNvidiaGPUs'
+        wayland = '--ozone-platform=wayland'
+        driver = {'FIXTURE_NVIDIA_VERSION': '580.142', 'NVD_BACKEND': 'direct'}
+        for asked, kept in [([], False), ([f'--enable-features=Other,{feature}'], True), ([f'--disable-features={feature}'], False)]:
+            with self.subTest(asked=asked):
+                self.assertEqual(any(s.startswith('--enable-features=') and feature in s for s in start([wayland, *asked], **driver)['switch']),
+                                 not any(a.startswith('--disable') for a in asked))
+                failed = start([wayland, *asked], **driver, FIXTURE_FAILED_WAYLAND_START='1')
+                restarted = start(chromium_restart(failed), **driver)
+                enabled, = [s.split('=', 1)[1].split(',') for s in restarted['switch'] if s.startswith('--enable-features=')]
+                self.assertEqual(feature in enabled, kept)
+                self.assertEqual('Other' in enabled, kept)
+                self.assertIn('V8ConcurrentSparkplug', enabled)
 
     def test_app_library_mode_requires_a_regular_file_or_symlink_to_one(self):
         dir_bundle = self.root / 'app-library-dir-entry'

@@ -3,6 +3,10 @@ package com.ardia.phone
 import android.content.Context
 import com.ardia.browser.SiteOrigin
 import com.ardia.browser.SitePermission
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -122,5 +126,84 @@ class SitePermissionStoreTest {
         assertNull(SiteOrigin.of("not a url"))
         assertTrue(SiteOrigin.overlaps(SitePermission.CameraAndMicrophone, setOf(SitePermission.Microphone)))
         assertFalse(SiteOrigin.overlaps(SitePermission.Camera, setOf(SitePermission.Microphone, SitePermission.Location)))
+    }
+
+    private fun grant(host: String, permissions: String = "\"camera\"", at: Int = 1) =
+        """{"origin":"https://$host","host":"$host","permissions":[$permissions],"grantedAt":$at}"""
+
+    private fun seeded(entries: List<String>): SitePermissionStore {
+        preferences.edit().putString(SitePermissionStore.KEY, entries.joinToString(",", "[", "]")).commit()
+        return store()
+    }
+
+    private fun storedText() = preferences.getString(SitePermissionStore.KEY, null)
+
+    private fun stored() = Json.parseToJsonElement(checkNotNull(storedText())).jsonArray
+
+    @Test
+    fun anUnreadablePermissionHidesOnlyItselfAndKeepsItsPlaceThroughEveryEdit() {
+        val future = """{"origin":"https://future.example","ratio":0.10,"big":1e999,"permissions":["telepathy"]}"""
+        val noOrigin = """{"origin":"","host":"a.example","permissions":["camera"],"grantedAt":1}"""
+        val numberOrigin = """{"origin":42,"host":"a.example","permissions":["camera"],"grantedAt":1}"""
+        val otherShape = """{"origin":"https://b.example","host":"b.example","permissions":[{"kind":"camera"}],"grantedAt":1}"""
+        val sites = seeded(listOf(future, grant("z.example"), noOrigin, "7", grant("a.example"), numberOrigin, otherShape))
+        assertEquals(listOf("a.example", "z.example"), sites.grants.map { it.host })
+        assertTrue(sites.allows("https://z.example", SitePermission.Camera))
+        sites.remember("https://z.example", "z.example", SitePermission.Location)
+        sites.remember("https://new.example", "new.example", SitePermission.Camera)
+        assertEquals(
+            listOf("https://future.example", "https://z.example", "", "7", "https://a.example", "42", "https://b.example", "https://new.example"),
+            stored().map { (it as? JsonObject)?.get("origin")?.jsonPrimitive?.content ?: "$it" },
+        )
+        assertEquals(sites.grants, store().grants)
+        for (host in listOf("z.example", "a.example", "new.example")) sites.revoke("https://$host", null)
+        assertTrue(sites.grants.isEmpty())
+        assertEquals("[$future,$noOrigin,7,$numberOrigin,$otherShape]", storedText())
+    }
+
+    @Test
+    fun aPermissionThisVersionDoesNotKnowStaysWithItsSiteUntilTheSiteIsRevoked() {
+        val sites = seeded(listOf(grant("a.example", "\"telepathy\""), grant("b.example", "\"camera\",\"telepathy\",\"location\"")))
+        sites.remember("https://a.example", "a.example", SitePermission.Camera)
+        sites.revoke("https://b.example", SiteCapability.Camera)
+        assertEquals(
+            listOf("""["camera","telepathy"]""", """["location","telepathy"]"""),
+            stored().map { (it as JsonObject)["permissions"].toString() },
+        )
+        sites.revoke("https://a.example", SiteCapability.Camera)
+        sites.revoke("https://b.example", null)
+        assertEquals("[]", storedText())
+        val other = grant("other.example", "\"telepathy\"")
+        val split = seeded(listOf(grant("a.example", "\"telepathy\""), other, grant("a.example", "\"camera\",\"location\"")))
+        split.revoke("https://a.example", SiteCapability.Camera)
+        assertEquals(3, stored().size)
+        split.revoke("https://a.example", SiteCapability.Location)
+        assertEquals("[$other]", storedText())
+    }
+
+    @Test
+    fun permissionsPastTheLimitStayUsableAndCanBeRevoked() {
+        val count = SitePermissionStore.LIMIT + 2
+        val sites = seeded(List(count) { grant("s$it.example", at = it) } + grant("s1.example", "\"location\""))
+        assertEquals(count, sites.grants.size)
+        assertFalse(sites.allows("https://s1.example", SitePermission.Location))
+        assertEquals(setOf(SiteCapability.Camera), sites.revoke("https://s${count - 1}.example", null))
+        assertEquals(count - 1, stored().size)
+        sites.remember("https://new.example", "new.example", SitePermission.Camera)
+        assertEquals(count - 1, sites.grants.size)
+        assertFalse(sites.grants.any { it.host == "s0.example" })
+        assertEquals(sites.grants, store().grants)
+    }
+
+    @Test
+    fun textThatIsNotAListIsKeptWhenAPermissionIsGiven() {
+        for (raw in listOf("nope", "{broken", """{"origin":"https://a.example"}""", "\"text\"")) {
+            preferences.edit().putString(SitePermissionStore.KEY, raw).commit()
+            val sites = store()
+            assertTrue(sites.grants.isEmpty())
+            sites.remember("https://a.example", "a.example", SitePermission.Camera)
+            assertEquals(raw, stored().first().jsonPrimitive.content)
+            assertEquals(listOf("https://a.example"), store().grants.map { it.origin })
+        }
     }
 }

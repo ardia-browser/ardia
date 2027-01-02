@@ -148,12 +148,15 @@ pub fn use_user_filters(parsed: UserFilters) {
 }
 
 fn apply_edit(parsed: UserFilters) {
-    if with(|b| parsed.digest == b.user.digest) {
+    if with(|b| parsed == b.user) {
         return;
     }
     with(|b| {
         b.user_edited = true;
         b.user = parsed.clone();
+        if !parsed.network.is_empty() {
+            b.failed_key = None;
+        }
     });
     save_in_order(
         "somebody's own filters",

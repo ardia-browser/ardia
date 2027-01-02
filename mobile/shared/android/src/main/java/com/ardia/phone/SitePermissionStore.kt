@@ -5,6 +5,9 @@ import com.ardia.browser.BrowserUrl
 import com.ardia.browser.RememberedSitePermissions
 import com.ardia.browser.SiteOrigin
 import com.ardia.browser.SitePermission
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -26,15 +29,25 @@ enum class SiteCapability(val raw: String, val permission: SitePermission) {
     }
 }
 
-data class SiteGrant(val origin: String, val host: String, val permissions: Set<SiteCapability>, val grantedAt: Long)
+data class SiteGrant(
+    val origin: String,
+    val host: String,
+    val permissions: Set<SiteCapability>,
+    val grantedAt: Long,
+    val otherPermissions: List<String> = emptyList(),
+)
 
 class SitePermissionStore(
     private val preferences: SharedPreferences,
     private val held: (SitePermission) -> Boolean = { true },
     private val now: () -> Long = System::currentTimeMillis,
 ) : RememberedSitePermissions {
+    private class Entry(val text: String, val grant: SiteGrant?)
+
+    private var entries = load()
+
     @Volatile
-    var grants: List<SiteGrant> = sorted(load())
+    var grants: List<SiteGrant> = shown(entries)
         private set
 
     @Synchronized
@@ -48,15 +61,15 @@ class SitePermissionStore(
     override fun remember(origin: String, host: String, permission: SitePermission) {
         val site = SiteOrigin.of(origin) ?: return
         val granted = SiteCapability.of(permission)
-        val next = grants.toMutableList()
-        val index = next.indexOfFirst { it.origin == site }
-        if (index >= 0) {
-            next[index] = next[index].copy(permissions = next[index].permissions + granted, grantedAt = now())
-        } else {
-            next += SiteGrant(site, host.ifBlank { BrowserUrl.rawHost(site) ?: site }, granted, now())
-        }
-        if (next.size > LIMIT) {
-            next.filter { it.origin != site }.minByOrNull { it.grantedAt }?.let { oldest -> next.removeAll { it.origin == oldest.origin } }
+        val next = entries.toMutableList()
+        val index = next.indexOfFirst { it.grant?.origin == site && it.grant.permissions.isNotEmpty() }.takeIf { it >= 0 } ?: next.indexOfFirst { it.grant?.origin == site }
+        val current = next.getOrNull(index)?.grant ?: SiteGrant(site, host.ifBlank { BrowserUrl.rawHost(site) ?: site }, emptySet(), now())
+        val grant = current.copy(permissions = current.permissions + granted, grantedAt = now())
+        val entry = Entry(encode(grant), grant)
+        if (index >= 0) next[index] = entry else next += entry
+        val readable = shown(next)
+        if (readable.size > maxOf(LIMIT, grants.size)) {
+            readable.filter { it.origin != site }.minByOrNull { it.grantedAt }?.let { oldest -> next.removeAll { it.grant == oldest } }
         }
         save(next)
     }
@@ -68,41 +81,48 @@ class SitePermissionStore(
         val revoked = if (permission == null) grant.permissions else setOf(permission).intersect(grant.permissions)
         if (revoked.isEmpty()) return emptySet()
         val left = grant.permissions - revoked
-        save(if (left.isEmpty()) grants.filter { it.origin != site } else grants.map { if (it.origin == site) it.copy(permissions = left) else it })
+        val kept = grant.copy(permissions = left)
+        save(if (left.isEmpty()) entries.filter { it.grant?.origin != site } else entries.map { if (it.grant == grant) Entry(encode(kept), kept) else it })
         return revoked
     }
 
-    private fun save(next: List<SiteGrant>) {
-        grants = sorted(next)
-        val array = JSONArray()
-        for (grant in grants) {
-            array.put(
-                JSONObject()
-                    .put("origin", grant.origin)
-                    .put("host", grant.host)
-                    .put("permissions", JSONArray(grant.permissions.sortedBy { it.ordinal }.map { it.raw }))
-                    .put("grantedAt", grant.grantedAt),
-            )
-        }
-        preferences.edit().putString(KEY, array.toString()).apply()
+    private fun save(next: List<Entry>) {
+        entries = next
+        grants = shown(next)
+        preferences.edit().putString(KEY, next.joinToString(",", "[", "]") { it.text }).apply()
     }
 
-    private fun load(): List<SiteGrant> {
-        val stored = preferences.getString(KEY, null) ?: return emptyList()
-        val array = runCatching { JSONArray(stored) }.getOrNull() ?: return emptyList()
-        return (0 until array.length()).mapNotNull { index ->
-            val item = array.optJSONObject(index) ?: return@mapNotNull null
-            val origin = item.optString("origin").takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            val names = item.optJSONArray("permissions") ?: return@mapNotNull null
-            val permissions = (0 until names.length()).mapNotNull { SiteCapability.of(names.optString(it)) }.toSet()
-            if (permissions.isEmpty()) return@mapNotNull null
-            SiteGrant(origin, item.optString("host").ifEmpty { origin }, permissions, item.optLong("grantedAt"))
-        }
+    private fun load(): List<Entry> {
+        val stored = preferences.getString(KEY, null)
+        if (stored.isNullOrBlank()) return emptyList()
+        val seen = HashSet<String>()
+        return (runCatching { Json.parseToJsonElement(stored) }.getOrNull() as? JsonArray ?: listOf(JsonPrimitive(stored)))
+            .map { it.toString() }
+            .map { Entry(it, decode(it)) }
+            .filter { it.grant == null || it.grant.permissions.isEmpty() || seen.add(it.grant.origin) }
     }
 
     companion object {
         const val KEY = "browsing.sitePermissions"
         const val LIMIT = 200
+
+        private fun encode(grant: SiteGrant): String = JSONObject()
+            .put("origin", grant.origin)
+            .put("host", grant.host)
+            .put("permissions", JSONArray(grant.permissions.sortedBy { it.ordinal }.map { it.raw } + grant.otherPermissions))
+            .put("grantedAt", grant.grantedAt)
+            .toString()
+
+        private fun decode(text: String): SiteGrant? = runCatching {
+            val item = JSONObject(text)
+            val origin = item.get("origin") as String
+            val host = if (item.isNull("host")) "" else item.get("host") as String
+            val names = item.getJSONArray("permissions").let { list -> List(list.length()) { list.get(it) as String } }
+            val (known, others) = names.partition { SiteCapability.of(it) != null }
+            SiteGrant(origin, host.ifEmpty { origin }, known.mapNotNull(SiteCapability::of).toSet(), item.optLong("grantedAt"), others)
+        }.getOrNull()?.takeIf { it.origin.isNotEmpty() }
+
+        private fun shown(entries: List<Entry>): List<SiteGrant> = sorted(entries.mapNotNull { it.grant }.filter { it.permissions.isNotEmpty() })
 
         private fun sorted(list: List<SiteGrant>): List<SiteGrant> = list.sortedWith(compareBy<SiteGrant> { it.host }.thenBy { it.origin })
     }

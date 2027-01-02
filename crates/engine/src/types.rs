@@ -12,7 +12,7 @@ mod page_slot;
 mod tab_offer;
 pub use container_id::{MAX_CONTAINER_ID_BYTES, valid_container_id};
 pub use page_slot::{PageHole, PageSlot};
-pub use tab_offer::{OfferClick, TabOffer};
+pub use tab_offer::{OfferClick, PopupBounds, TabOffer};
 
 macro_rules! engine_id {
     ($name:ident, $prefix:literal) => {
@@ -582,6 +582,8 @@ pub struct OpenTab {
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct NavigationEntry {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<i32>,
     pub url: String,
     pub title: String,
     #[serde(rename = "committed", deserialize_with = "lenient_bool")]
@@ -1171,6 +1173,46 @@ mod tests {
         assert!(!null.is_owned());
         drop(null);
         assert_eq!(COUNT.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn navigation_entry_decodes_optional_id_and_omits_none_on_serialize() {
+        let with_id: NavigationEntry = serde_json::from_value(json!({
+            "id": 41,
+            "url": "https://a.test/",
+            "title": "A",
+            "committed": true,
+            "current": true
+        }))
+        .unwrap();
+        assert_eq!(with_id.id, Some(41));
+        assert_eq!(serde_json::to_value(&with_id).unwrap()["id"], json!(41));
+
+        let negative: NavigationEntry = serde_json::from_value(json!({
+            "id": -7,
+            "url": "https://a.test/",
+            "title": "A"
+        }))
+        .unwrap();
+        assert_eq!(negative.id, Some(-7));
+
+        let omitted: NavigationEntry = serde_json::from_value(json!({
+            "url": "https://b.test/",
+            "title": "B",
+            "committed": false,
+            "current": false
+        }))
+        .unwrap();
+        assert_eq!(omitted.id, None);
+        assert!(serde_json::to_value(&omitted).unwrap().get("id").is_none());
+
+        let null_id: NavigationEntry = serde_json::from_value(json!({
+            "id": null,
+            "url": "https://b.test/",
+            "title": "B"
+        }))
+        .unwrap();
+        assert_eq!(null_id.id, None);
     }
 
     #[test]

@@ -834,7 +834,7 @@ impl Platform for MacPlatform {
     }
 
     fn primary_display(&self) -> Option<Rc<dyn PlatformDisplay>> {
-        Some(Rc::new(MacDisplay::primary()))
+        MacDisplay::primary().map(|display| Rc::new(display) as Rc<_>)
     }
 
     fn pointer_position(&self) -> Option<(DisplayId, gpui::Point<gpui::Pixels>)> {

@@ -1,10 +1,11 @@
 diff --git a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
 --- a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
 +++ b/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helper.cc
-@@ -47,6 +47,10 @@
+@@ -47,6 +47,11 @@
  #include "components/safe_browsing/core/browser/db/v5_get_hash_protocol_manager.h"
  #endif
  
++#include "chrome/browser/ardia/ac_auto_pip.h"  // nogncheck
 +#include "ardia/core/ac_content_hooks.h"  // nogncheck
 +
 +bool g_ardia_auto_picture_in_picture_off = false;
@@ -12,7 +13,7 @@ diff --git a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helpe
  using OcclusionState =
      AutoPictureInPictureWindowOcclusionHelperBase::OcclusionState;
  
-@@ -741,9 +745,8 @@ bool AutoPictureInPictureTabHelper::IsEligibleForAutoPictureInPicture(
+@@ -741,9 +746,8 @@ bool AutoPictureInPictureTabHelper::IsEligibleForAutoPictureInPicture(
      return false;
    }
  
@@ -23,13 +24,65 @@ diff --git a/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_helpe
      return false;
    }
  
-@@ -859,6 +862,9 @@ bool AutoPictureInPictureTabHelper::MeetsMediaEngagementConditions() const {
+@@ -859,6 +863,11 @@ bool AutoPictureInPictureTabHelper::MeetsMediaEngagementConditions() const {
  }
  
  ContentSetting AutoPictureInPictureTabHelper::GetCurrentContentSetting() const {
-+  if (g_ardia_auto_picture_in_picture_off) {
++  if (g_ardia_auto_picture_in_picture_off ||
++      ardia::AutoPipBlockedForSite(host_content_settings_map_,
++                                   web_contents()->GetLastCommittedURL())) {
 +    return CONTENT_SETTING_BLOCK;
 +  }
    GURL url = web_contents()->GetLastCommittedURL();
    auto setting = host_content_settings_map_->GetContentSetting(
        url, url, ContentSettingsType::AUTO_PICTURE_IN_PICTURE);
+diff --git a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
+--- a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
++++ b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
+@@ -7,5 +7,6 @@
+ #include "base/memory/raw_ptr.h"
+ #include "base/numerics/safe_conversions.h"
++#include "chrome/browser/ardia/ac_auto_pip.h"  // nogncheck
+ #include "chrome/browser/picture_in_picture/picture_in_picture_bounds_cache.h"
+ #include "chrome/browser/ui/navigator/browser_navigator_params.h"
+ #include "content/public/browser/document_picture_in_picture_window_controller.h"
+@@ -171,6 +172,7 @@
+   // Document Picture-in-Picture window. Reject the request before closing the
+   // existing window, which would close `parent_web_contents` itself.
+   if (!parent_web_contents || !child_web_contents ||
+-      GetChildWebContents() == parent_web_contents) {
++      GetChildWebContents() == parent_web_contents ||
++      ardia::BlockHiddenPictureInPicture(parent_web_contents)) {
+     return;
+   }
+@@ -212,6 +214,7 @@
+   // A Document Picture-in-Picture child WebContents cannot enter video
+   // Picture-in-Picture. Reject the request before closing the existing
+   // window, which would close `web_contents` itself.
+-  if (web_contents && GetChildWebContents() == web_contents) {
++  if (web_contents && (GetChildWebContents() == web_contents ||
++                       ardia::BlockHiddenPictureInPicture(web_contents))) {
+     return content::PictureInPictureResult::kNotSupported;
+   }
+diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -24,6 +24,7 @@
+ #include "build/build_config.h"
+ #include "chrome/browser/apps/app_service/web_contents_app_id_utils.h"
+ #include "chrome/browser/apps/link_capturing/link_capturing_tab_data.h"
++#include "chrome/browser/ardia/ac_auto_pip.h"  // nogncheck
+ #include "chrome/browser/browser_about_handler.h"
+ #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
+ #include "chrome/browser/platform_util.h"
+@@ -911,7 +912,8 @@
+         params->browser->GetType() ==
+             BrowserWindowInterface::Type::TYPE_FLOATING ||
+         !params->source_contents ||
+         PictureInPictureWindowManager::IsChildWebContents(
+-            params->source_contents)) {
++            params->source_contents) ||
++        ardia::ShouldBlockHiddenPictureInPicture(params->source_contents)) {
+       params->browser = nullptr;
+       return nullptr;
+     }

@@ -54,6 +54,9 @@ public struct DeckRoot: View {
         .ignoresSafeArea(.keyboard)
     }
     .onAppear { controller.enter() }
+    .onChange(of: app.shell.surface) { old, next in
+      if old != .deck, next == .deck { controller.enter() }
+    }
     .onChange(of: controller.transition.phase) { _, phase in
       if case .openingCard = phase { return }
       openingTab = nil

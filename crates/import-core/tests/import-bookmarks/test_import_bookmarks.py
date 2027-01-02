@@ -1,3 +1,5 @@
+import atexit
+import concurrent.futures
 import json
 import os
 import pathlib
@@ -44,40 +46,72 @@ class CrossCheck:
     def command(self, profile):
         raise NotImplementedError
 
-    def answer(self, files):
+    def _run_case(self, files):
         with tempfile.TemporaryDirectory(prefix='ardia-import-bookmarks-') as scratch:
             profile = pathlib.Path(scratch)
             for name, spec in files.items():
                 (profile / name).write_bytes(materialize(spec))
             done = subprocess.run(self.command(profile), capture_output=True, timeout=600)
-        self.assertEqual(done.returncode, 0, done.stderr.decode(errors='replace'))
-        return json.loads(done.stdout)
+        return done.returncode, done.stdout, done.stderr
+
+    def _decode_case(self, result):
+        returncode, stdout, stderr = result
+        self.assertEqual(returncode, 0, stderr.decode(errors='replace'))
+        return json.loads(stdout)
+
+    def answer(self, files):
+        return self._decode_case(self._run_case(files))
 
     def test_every_vector_matches_this_platforms_recorded_answer(self):
-        for case in cases():
+        all_cases = cases()
+        workers = max(1, min(len(all_cases), max(1, os.cpu_count() or 1), 16))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(self._run_case, case['files']) for case in all_cases]
+        for case, future in zip(all_cases, futures):
             with self.subTest(case['name']):
                 want = case.get('platforms', {}).get(self.platform, case['expect'])
-                got = comparable(self.answer(case['files']), want)
+                got = comparable(self._decode_case(future.result()), want)
                 self.assertTrue(same(got, want), f'got {json.dumps(got)[:800]}, recorded {json.dumps(want)[:800]}')
 
 
+_RUST_DRIVER = None
+
+
 def build_rust_driver(scratch):
-    cargo = shutil.which('cargo')
     compiler = shutil.which('cc') or shutil.which('clang')
-    if cargo is None or compiler is None:
+    if compiler is None:
         unavailable('rust', 'cargo or a C compiler is unavailable')
-    built = subprocess.run([cargo, 'build', '--locked', '--release', '-p', 'import-ffi'], cwd=CORE,
-                           capture_output=True, text=True, timeout=900)
-    if built.returncode != 0:
-        raise AssertionError(built.stderr[-4000:])
+    lib = CORE / (os.environ.get('CARGO_TARGET_DIR') or 'target') / 'release/libardia_import.a'
+    if not (os.environ.get('ARDIA_IMPORT_FFI_PREBUILT') == '1' and lib.is_file()):
+        cargo = shutil.which('cargo')
+        if cargo is None:
+            unavailable('rust', 'cargo or a C compiler is unavailable')
+        built = subprocess.run([cargo, 'build', '--locked', '--release', '-p', 'import-ffi'], cwd=CORE,
+                               capture_output=True, text=True, timeout=900)
+        if built.returncode != 0:
+            raise AssertionError(built.stderr[-4000:])
     binary = pathlib.Path(scratch) / 'chromium-bookmarks'
     extra = ['-lpthread', '-ldl', '-lm'] if platform.system() == 'Linux' else []
     linked = subprocess.run([compiler, '-std=c11', '-Wall', '-Wextra', '-Werror', '-pedantic', '-I', str(CORE / 'crates/engine-ffi/include'),
-                             str(HERE / 'driver.c'), str(CORE / (os.environ.get('CARGO_TARGET_DIR') or 'target') / 'release/libardia_import.a'), *extra,
+                             str(HERE / 'driver.c'), str(lib), *extra,
                              '-o', str(binary)], capture_output=True, text=True, timeout=300)
     if linked.returncode != 0:
         raise AssertionError(linked.stderr[-4000:])
     return binary
+
+
+def cached_rust_driver():
+    global _RUST_DRIVER
+    if _RUST_DRIVER is None:
+        scratch = tempfile.TemporaryDirectory(prefix='ardia-import-rust-')
+        try:
+            binary = build_rust_driver(scratch.name)
+        except BaseException:
+            scratch.cleanup()
+            raise
+        atexit.register(scratch.cleanup)
+        _RUST_DRIVER = (scratch, binary)
+    return _RUST_DRIVER[1]
 
 
 def from_c_abi(answer):
@@ -91,18 +125,13 @@ class RustChromiumBookmarksThroughTheCAbi(CrossCheck, unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        cls.scratch = tempfile.TemporaryDirectory(prefix='ardia-import-rust-')
-        cls.binary = build_rust_driver(cls.scratch.name)
-
-    @classmethod
-    def tearDownClass(cls):
-        cls.scratch.cleanup()
+        cls.binary = cached_rust_driver()
 
     def command(self, profile):
         return [str(self.binary), str(profile)]
 
-    def answer(self, files):
-        return from_c_abi(super().answer(files))
+    def _decode_case(self, result):
+        return from_c_abi(super()._decode_case(result))
 
 
 def webkit_date(value):
@@ -174,23 +203,25 @@ class HostileInputsThroughTheCAbi(unittest.TestCase):
         if listed.returncode != 0:
             raise AssertionError(listed.stderr)
         cls.values = json.loads(listed.stdout)
-        cls.scratch = tempfile.TemporaryDirectory(prefix='ardia-import-hostile-')
-        cls.binary = build_rust_driver(cls.scratch.name)
+        cls.binary = cached_rust_driver()
 
-    @classmethod
-    def tearDownClass(cls):
-        cls.scratch.cleanup()
+    def _run_hostile(self, entry):
+        value = json.loads(entry['json'])
+        with tempfile.TemporaryDirectory(prefix='ardia-import-hostile-case-') as profile:
+            (pathlib.Path(profile) / 'Bookmarks').write_bytes(hostile_file(entry['json'], value).encode())
+            done = subprocess.run([str(self.binary), profile], capture_output=True, timeout=120)
+        return value, done.returncode, done.stdout
 
     def test_every_hostile_value_reaches_the_tree_verbatim_or_not_at_all(self):
         self.assertGreater(len(self.values), 80)
-        for entry in self.values:
+        workers = max(1, min(len(self.values), max(1, os.cpu_count() or 1), 16))
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            futures = [pool.submit(self._run_hostile, entry) for entry in self.values]
+        for entry, future in zip(self.values, futures):
             with self.subTest(entry['id']):
-                value = json.loads(entry['json'])
-                with tempfile.TemporaryDirectory(prefix='ardia-import-hostile-case-') as profile:
-                    (pathlib.Path(profile) / 'Bookmarks').write_bytes(hostile_file(entry['json'], value).encode())
-                    done = subprocess.run([str(self.binary), profile], capture_output=True, timeout=120)
-                self.assertEqual(done.returncode, 0)
-                got = from_c_abi(json.loads(done.stdout))
+                value, returncode, stdout = future.result()
+                self.assertEqual(returncode, 0)
+                got = from_c_abi(json.loads(stdout))
                 want = {'error': 'unreadable'} if has_lone_surrogate(value) else hostile_tree(value)
                 self.assertTrue(same(got, want), f'got {json.dumps(got)[:600]}, want {json.dumps(want)[:600]}')
 

@@ -1614,15 +1614,49 @@ fn check_native_launcher(file: &str, nested: bool) {
             process.exitCode = 1;
         }
     "#;
-    let run = || {
+    let closes_before_worker = r#"
+        const { spawn } = require('node:child_process');
+        const { once } = require('node:events');
+        const pipe = `\\\\.\\pipe\\ardia-launcher-${process.pid}-${Math.random().toString(36).slice(2)}`;
+        const worker = "require('node:net').connect(process.argv[1]).resume()";
+        const start = `
+            const [node, worker, pipe] = process.argv.slice(1);
+            require('node:child_process').spawn(node, ['-e', worker, pipe], {
+                detached: true, windowsHide: true, stdio: 'ignore',
+            }).unref();
+            console.log('ready');
+        `;
+        const limit = setTimeout(() => { throw new Error('still open'); }, 20000);
+        process.env.PATH = process.argv[1];
+        const server = require('node:net').createServer().listen(pipe, async () => {
+            const connected = once(server, 'connection');
+            const args = ['-e', start, process.execPath, worker, pipe];
+            const child = spawn('ardia', args, { windowsHide: true });
+            let out = '';
+            child.stdout.setEncoding('utf8');
+            child.stdout.on('data', (chunk) => { out += chunk; });
+            child.stderr.resume();
+            const [[code], [socket]] = await Promise.all([once(child, 'close'), connected]);
+            process.exitCode = code === 0 && out.trim() === 'ready' ? 0 : 1;
+            clearTimeout(limit);
+            socket.destroy();
+            server.close();
+        });
+    "#;
+    let run_probe = |script: &str| {
         Command::new("node")
-            .args(["-e", probe])
+            .args(["-e", script])
             .arg(runnable_path(&s.places.bin_dir))
             .status()
             .unwrap()
             .success()
     };
+    let run = || run_probe(probe);
     assert!(run());
+    assert!(
+        run_probe(closes_before_worker),
+        "a detached worker kept the launcher's stdio open"
+    );
     let store = s.places.plugin_store("cli");
     assert!(swap_link(&store, CURRENT, "../wrong"));
     assert!(!run());

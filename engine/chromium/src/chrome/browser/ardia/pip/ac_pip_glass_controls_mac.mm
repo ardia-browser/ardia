@@ -160,6 +160,8 @@ NSView* MakeMaterial(Material material,
   if (material == Material::kGlass &&
       [_material respondsToSelector:@selector(setContentView:)]) {
     [(id)_material setContentView:_face];
+  } else {
+    _face.translatesAutoresizingMaskIntoConstraints = YES;
   }
   _materialKind = material;
   _hasMaterial = YES;

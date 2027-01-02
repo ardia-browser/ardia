@@ -20,6 +20,7 @@ pub(crate) mod popup_height;
 #[cfg(test)]
 mod popup_lifecycle_tests;
 mod popup_lost;
+mod popup_reveal;
 mod side_panel_close;
 
 pub(crate) use icons::TabActions;
@@ -473,7 +474,8 @@ impl AppCoordinator {
             return;
         }
         let window = window.clone();
-        self.post(move |coordinator| coordinator.rebuild_snapshot(&window));
+        let token = crate::counted::token();
+        self.post_effect_under(token, move |app| app.rebuild_snapshot(&window));
     }
 
     fn refresh_snapshots(&self) {
@@ -497,20 +499,19 @@ impl AppCoordinator {
         }
         let shown = self.shown_tab(window);
         let list = self.build_extension_list(window, shown.as_ref());
-        let changed = {
-            let mut bridge = self.bridge.lock();
-            let changed = bridge
-                .toolbar_snapshots
-                .get(window)
-                .is_none_or(|(tab, known)| *tab != shown || *known != list);
-            if list.loaded || !bridge.toolbar_snapshots.contains_key(window) {
-                bridge
-                    .toolbar_snapshots
-                    .insert(window.clone(), (shown, list));
-            }
-            changed
-        };
-        if changed {
+        let mut bridge = self.bridge.lock();
+        let snapshots = &mut bridge.toolbar_snapshots;
+        let known = snapshots.get(window);
+        let changed = known.is_none_or(|(tab, known)| *tab != shown || *known != list);
+        let same =
+            changed && known.is_some_and(|(_, known)| changes::same_extensions(known, &list));
+        if list.loaded || known.is_none() {
+            snapshots.insert(window.clone(), (shown, list));
+        }
+        drop(bridge);
+        if same {
+            self.touch_page(window.clone());
+        } else if changed {
             self.signal.emit(HostTopics::EXTENSIONS);
         }
     }
@@ -658,6 +659,7 @@ impl AppCoordinator {
             }
             me.read_new_tab_list(&profile, listed.ok(), profile_dir, request);
             me.password_app_lists_changed();
+            me.redraw_side_panels(&profile);
             me.refresh_snapshots();
             if Self::PRELOAD_MENU_EXTENSIONS {
                 me.wake();
@@ -1954,7 +1956,7 @@ impl AppCoordinator {
         height: f64,
         content_scale: Option<f64>,
     ) {
-        let changed = {
+        let (window, shown) = {
             let mut bridge = self.bridge.lock();
             let Some(window) = bridge.popup_tabs.get(&tab).cloned() else {
                 return;
@@ -1965,14 +1967,16 @@ impl AppCoordinator {
                 {
                     entry.size = (width as f32, height as f32);
                     entry.content_scale = content_scale.map(|scale| scale as f32);
-                    entry.sized = true;
-                    true
+                    entry.sized |= !popup_reveal::is_starting_size(entry.size);
+                    (window, entry.sized)
                 }
-                _ => false,
+                _ => return,
             }
         };
-        if changed {
+        if shown {
             self.signal.emit(HostTopics::EXTENSIONS);
+        } else {
+            self.show_popup_after_wait(window, tab);
         }
     }
 }

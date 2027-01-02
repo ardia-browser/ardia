@@ -9,7 +9,7 @@ import { Usage } from "./daemon-errors.ts";
 import { Result } from "./daemon/render.ts";
 import { browseDir, checkName, closeFd, listNames, lockHeld, readPrivateJson } from "./paths.ts";
 import { ALIASES as READ_ALIASES, flags as readFlags, MAX_STDIN, readsStdin, runsLocally as readRunsLocally, singleFetch } from "./read/args.ts";
-import { worktreeRoot } from "./session.ts";
+import { SESSION_USAGE, worktreeRoot } from "./session.ts";
 import { untrustedText } from "./untrusted.ts";
 import { plainStr } from "../util/plain-values.ts";
 
@@ -128,7 +128,8 @@ export function readStdinNote(): string {
 }
 
 export function sessionId(args: string[], cwd: string): string {
-  const [options] = parse(args, { "--scope": "value", "--prefix": "value" });
+  const [options, words] = parse(args, { "--scope": "value", "--prefix": "value" });
+  if (words.length > 0) throw new Usage(SESSION_USAGE);
   const scope = (options["scope"] as string | undefined) || "cwd";
   let real: string;
   if (scope === "worktree") {
@@ -320,7 +321,17 @@ async function plugin(root: string, args: string[]): Promise<Result> {
   if (action === "run") {
     const [parsed, positional] = parse(args.slice(1), { "--payload": "value" });
     if (positional.length < 2) throw new Usage("Usage: ardia browse plugin run <name> <type> [--payload json]");
-    const payload = parsed["payload"] ? (await import("../util/json-decode.ts")).loadJson(parsed["payload"] as string) : new Map();
+    const { JsonDecodeError, TooDeepToJudge, loadJson } = await import("../util/json-decode.ts");
+    let payload: Value = new Map();
+    if (parsed["payload"] !== undefined) {
+      try {
+        payload = loadJson(parsed["payload"] as string);
+      } catch (error) {
+        if (error instanceof JsonDecodeError) throw new Usage(`--payload isn't valid JSON (${error.message})`);
+        if (error instanceof TooDeepToJudge) throw new Usage("--payload isn't valid JSON (maximum recursion depth exceeded)");
+        throw error;
+      }
+    }
     const shown = pluginRunResult(await runPlugin(root, positional[0] as string, positional[1] as string, payload));
     return new Result(shown.data, shown.text);
   }
@@ -365,6 +376,7 @@ export async function runLocal(command: string, args: string[], root: string, op
       return new Result({ session: value }, value);
     }
     if (args[0] === "list") {
+      if (parse(args)[1].length > 1) throw new Usage(SESSION_USAGE);
       const rows = liveSessions(root);
       const current = options["_session"];
       const lines = ["Active sessions:", ...rows.map((row) => `${row.session === current ? "→" : " "} ${row.session}`)];

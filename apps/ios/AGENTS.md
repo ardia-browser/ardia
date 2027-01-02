@@ -131,6 +131,9 @@ Storage
   history data must be added to `LiveServices.forgetStoredBrowsing`.
 - Talk to Me's old `UserDefaults` copy stays until a later launch finds the Rust value saved, and follows changes until
   then, because store writes are queued and one can be lost (#14812).
+- A synced iPhone copies the Mac's search engine once (`crates/mobile/src/mac_engine.rs`), then keeps its own, so a later
+  change on the Mac does nothing on purpose (#14099). `search.engineSettled` marks the copy, or an engine picked on the
+  phone, as final. Android never copies.
 - Keychain items are `ThisDeviceOnly`, not synchronizable, and use the data-protection keychain. `KeychainItem.write`
   updates in place and falls back to add.
 - At launch, only a missing sync key (`KeychainProblem.missing`) asks people to connect sync again. Any other Keychain error
@@ -229,8 +232,9 @@ Sync
   `Ardia Sync` still allows the matching older folder (#19413).
 - `movePairing` puts back the `chainSeen` from before the folder check on purpose: a sync that ends during the check
   saw the old folder, not the new one (#15734).
-- Spaces belong to the Mac and are read-only on the phone. Bookmarks are add-only: the phone queues a SaveBookmark
-  outbox item and never edits, moves or deletes.
+- Spaces belong to the Mac and are read-only on the phone. The phone clears a deleted Space only when
+  the conditions in [Deleted Spaces](../../crates/sync/README.md#deleted-spaces) hold. Bookmarks are add-only.
+  The phone queues a SaveBookmark outbox item and never edits, moves or deletes.
 - Not in this pass: Google Drive transport and compaction on the phone.
 
 UI
@@ -250,6 +254,11 @@ UI
   its data arrived and it isn't shown a second later. A step within the page never starts either: its new address ends
   the watch. A swipe or the page's own Back doesn't name its entry, so a second try needs an address that is in the
   history once. A lost page always has `isLoading` true.
+- `FullPageScreenshots` answers the system screenshot with the front page as a PDF and the part on screen, so the
+  editor offers Full Page. It answers nothing for an Incognito tab, or when the page is covered, scaled, or changed while
+  WebKit drew the PDF. A new layer that takes the page's place must make `frontPage` refuse. A bar, toast or banner at the
+  edge, such as the save password offer, needs no check of its own: the page is still on screen and the PDF never shows
+  them. The editor itself opens only on a real iPhone.
 - After a Stop during a redirect to another site, WebKit can drop the load without a callback and keep `isLoading` and
   `url` on it. `StoppedLoad` ends it on our side; read `WebTab.pageURL`, not `webView.url`, for the page on screen. The
   dropped load is also in WebKit's saved state, so the tab keeps its last save while that still holds the page on screen.
@@ -381,6 +390,13 @@ UI
   link menu has no Peek item. On Duo the card sits inside the page card (`PeekMetrics.duoMargin`) and Open as Tab
   grows to that card; a fold change keeps the Peek and lays it out again.
 
+- Reader (`ReaderView.swift`), page summaries (`SummaryStage.swift`, `PageSummarySnippet.swift`) and Browse for Me
+  (`ResearchView.swift`) wrap extracted page and query text in `InReadingDirection` (`ReadingDirection` in
+  `ArdiaDesign`) so each block starts on the side its own letters read from (#20427). Letter counts decide, non-letters
+  such as digits and directional marks are skipped, ties go right, and `.writingDirection(strategy: .layoutBased)`
+  keeps mixed paragraphs aligned to that base direction while `article.source`, reading time and `.code` keep
+  `.default`.
+
 Security (every external input is untrusted)
 - Every URL from typing, pasting, links, intents, widgets, extensions or sync goes through `validate_external_url`
   in `omnibox`. Typed or pasted `data:`, `blob:` and `file:` are blocked at the top level, and `javascript:`
@@ -404,6 +420,8 @@ Security (every external input is untrusted)
 - `ardiaMedia` and the password scripts run in isolated content worlds. Password fill is main frame only, https
   only, origin checked, fills on tap, and is off in private tabs.
 - Download names lose control, bidi and path characters and are length capped. https to http redirects are refused.
+- A `.pkpasses` bundle opens in Wallet on iOS 27 and later (#20104). PassKit's archive initializers start there; its older
+  one takes unpacked passes, so iOS 26 would need our own ZIP reader for page data. There a bundle opens in Quick Look.
 - Ids come from the system random source. Secrets are zeroized in Rust and never logged. The log bridge passes only
   static codes.
 - Copy Link from a private tab writes a local-only pasteboard item that expires after two minutes.
@@ -446,6 +464,10 @@ always the replacement identity.
   `crates/app/resources/ubol-webkit.sh` (the Mac app's converter) and copies the `.rules` files of the lists it
   enables by default plus `annoyances-cookies`. A Release build fails without them, a Debug build warns, and without
   the folder Block Ads falls back to the few dozen hosts in `BuiltInBlockRules.swift`.
+- WebKit refuses a whole group for one bad rule, so `ContentBlocker` finds the bad ones, builds the group again without
+  them and Settings shows how many were left out (#15501). `manifest.json` keeps their hashes until the iOS version changes.
+  Blocking rules a search had no checks left for are left out of their own list until the next list edit. Exceptions it
+  didn't get to stay in, because every list needs them.
 - The `release` job in `release-mobile.yml` archives this app on GitHub's `xcode-27` runner. Keep its
   `DEVELOPER_DIR` identical to the `ios` job in `_mobile.yml` when updating Xcode (#19426).
 - Both apps ship under one App Store record, so their release inputs live here and both `release-ios` scripts read

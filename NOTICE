@@ -20,7 +20,7 @@ Ardia builds on and ships third-party software under its own licenses, including
   describes; Ardia's changes to it are the patches in engine/patches
 - ungoogled-chromium (BSD-3-Clause), part of Helium's series, and three of its patches carried in engine/patches
 - Chromium Embedded Framework (BSD-3-Clause): a few of its patches to Chromium
-- uBlock Origin (GPL-3.0), bundled as a separate extension with the small patches in engine/scripts/ubo.sh
+- uBlock Origin (GPL-3.0), bundled as a separate extension with the small patches in crates/app/resources/ubo.sh
 - Sparkle (MIT)
 - Phosphor Icons (MIT, see third_party/licenses/phosphor-icons.LICENSE), https://phosphoricons.com: the Developer Mode bar's
   icons in crates/ui/assets/developer-bar
@@ -42,3 +42,6 @@ Ardia builds on and ships third-party software under its own licenses, including
 - liquid-dom by Andras Prifer (MIT, see third_party/licenses/liquid-dom.LICENSE), https://github.com/AndrewPrifer/liquid-dom:
   Android's Liquid Glass lens and rim light are a port of its glass shader's height profile, refraction
   and specular math (mobile/shared/android/src/main/java/com/ardia/phone/LiquidGlass.kt)
+- GPUI Kit by Longbridge (Apache-2.0, see third_party/licenses/gpui-kit.LICENSE), https://github.com/longbridge/gpui-kit:
+  scrolling the control Tab lands on into view (crates/ui/src/primitives/focus_reveal.rs) is adapted from
+  https://github.com/longbridge/gpui-kit/blob/v1.2.0/crates/base/src/reveal_tab_focus.rs

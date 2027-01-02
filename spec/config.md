@@ -117,7 +117,7 @@ and `themes/*.json` from there (`crates/app/src/earlier_config.rs`, #19043):
   key shortcut (setting one never takes the other), runs only on the Mac for now, and is what Settings › Shortcuts
   records when you press the middle or a side button over a shortcut field.
 - `dragWindowFromAnySite` (`false`) lets a drag on a blank part of the top 54 pt of any http or https page move the
-  window on the Mac, whatever the page frame is. Off, that works only on borderless pages and plain layout elements.
+  window on the Mac and Windows, whatever the page frame is. Off, that works only on borderless pages and plain layout elements.
   Links, buttons, text, images and anything the page drags or listens to for the mouse keep the press.
 - `littleArdiaStaysOnTop` (`true`, not synced) is Settings › Tabs › Links › Keep Little Ardia on top of other
   windows, shown on the Mac, Windows and Linux with X11. Set it to `false` to open new Little Ardia windows at the
@@ -165,7 +165,9 @@ and `themes/*.json` from there (`crates/app/src/earlier_config.rs`, #19043):
   `bookmark` falls back to Copy Link when `showBookmarks` is false; `share` and `findOnPage` fall back
   to Copy Link on pages with no site origin, and `share` also off the Mac, which has the only share sheet.
   Copy Link, Share and Find on Page act on an open Peek, as their commands do. Both layouts (toolbar and
-  sidebar address bar) follow it.
+  sidebar address bar) follow it. When the sidebar address bar shows its buttons on hover, this button and
+  Site Controls come last, after the pinned extensions. On a page that isn't secure, Site Controls is the lock at
+  the left instead.
 - `copyUrlHintsShown` counts how many times the Copy URL shortcut hint has shown after copying the address from the bar. The
   hint shows 3 times, then copying only says "Copied URL". This Mac only, not synced; set it to 3 or more to turn the hint
   off, or 0 to see it again.

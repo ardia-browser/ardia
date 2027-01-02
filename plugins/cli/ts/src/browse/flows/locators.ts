@@ -1,3 +1,4 @@
+import { plural } from "../changes/report.ts";
 import { codePoints } from "../../util/codepoints.ts";
 
 export const CANDIDATE_KINDS = ["role", "aria-label", "placeholder", "name", "testid", "text", "css", "xpath"] as const;
@@ -185,10 +186,10 @@ export function matchFingerprint(fingerprint: Fingerprint, nodes: readonly LiveN
   if (sameRole.length === 0) return { ref: null, why: `no ${fingerprint.role} on the page` };
   const exact = sameRole.filter((node) => node.name === fingerprint.name);
   if (exact.length === 1) return { ref: (exact[0] as LiveNode).ref, why: "exact role and name" };
-  if (exact.length > 1) return { ref: null, why: `${exact.length} ${fingerprint.role}s are named ${quoted(fingerprint.name)}` };
+  if (exact.length > 1) return { ref: null, why: `${exact.length} ${plural(fingerprint.role, exact.length)} are named ${quoted(fingerprint.name)}` };
   const loose = sameRole.filter((node) => normalName(node.name) === normalName(fingerprint.name));
   if (loose.length === 1) return { ref: (loose[0] as LiveNode).ref, why: "role and name, ignoring case and spacing" };
-  if (loose.length > 1) return { ref: null, why: `${loose.length} ${fingerprint.role}s are named ${quoted(fingerprint.name)}` };
+  if (loose.length > 1) return { ref: null, why: `${loose.length} ${plural(fingerprint.role, loose.length)} are named ${quoted(fingerprint.name)}` };
   return { ref: null, why: `no ${fingerprint.role} named ${quoted(fingerprint.name)}` };
 }
 

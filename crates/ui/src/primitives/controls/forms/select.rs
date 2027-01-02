@@ -51,7 +51,8 @@ impl MenuState {
     fn close(&self, window: &mut Window, cx: &mut App) {
         self.active.set(None);
         if self.focus.is_focused(window) {
-            if let Some(handle) = self.previous.take() {
+            let previous = self.previous.take();
+            if let Some(handle) = previous.filter(|handle| handle.is_rendered(window)) {
                 handle.focus(window, cx);
             } else {
                 window.blur(cx);
@@ -141,7 +142,7 @@ impl RenderOnce for Select {
                     move |area, window, cx| {
                         let previous = bounds.bounds.replace(area);
                         if previous.bottom() != area.bottom() && bounds.active.get().is_some() {
-                            bounds.close(window, cx);
+                            window.defer(cx, move |window, cx| bounds.close(window, cx));
                         }
                     },
                     |_, _, _, _| {},

@@ -263,6 +263,7 @@ mod tests {
     #[test]
     fn every_history_entry_is_a_step_not_only_the_last_committed_one() {
         let entry = |url: &str, current: bool, committed: bool| engine::NavigationEntry {
+            id: None,
             url: url.into(),
             title: String::new(),
             last_committed: committed,

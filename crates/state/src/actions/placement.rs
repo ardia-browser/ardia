@@ -1,4 +1,5 @@
 use super::*;
+use browsing::tab_lifecycle::end_of_links;
 
 #[cfg(test)]
 thread_local! {
@@ -429,7 +430,6 @@ impl Tx<'_> {
         opener: &TabId,
         by_link: bool,
     ) -> usize {
-        let mut family: HashSet<TabId> = HashSet::from([opener.clone()]);
         let group = self
             .s
             .tabs
@@ -437,27 +437,20 @@ impl Tx<'_> {
             .filter(|o| o.window_id == w.id && !self.s.in_pinned_container(opener.as_str()))
             .and_then(|_| self.s.group_of(opener.as_str()))
             .map(|g| g.id.clone());
-        let mut index = from;
-        for (i, id) in w.tab_ids.iter().enumerate().skip(from) {
-            let Some(t) = self.s.tabs.get(id) else {
-                continue;
-            };
+        let following = w.tab_ids.iter().enumerate().skip(from);
+        let following = following.filter_map(|(i, id)| {
+            let t = self.s.tabs.get(id)?;
             if t.profile_id != tab.profile_id {
-                continue;
+                return None;
             }
             let parent = t
                 .opener_id
                 .as_ref()
-                .or(by_link.then_some(t.link_opener_id.as_ref()).flatten());
-            let in_family = parent.is_some_and(|o| family.contains(o))
-                && self.s.group_of(id.as_str()).map(|g| g.id.clone()) == group;
-            if !in_family {
-                break;
-            }
-            family.insert(id.clone());
-            index = i + 1;
-        }
-        index
+                .or(by_link.then_some(t.link_opener_id.as_ref()).flatten())
+                .filter(|_| self.s.group_of(id.as_str()).map(|g| g.id.clone()) == group);
+            Some((i + 1, id, parent))
+        });
+        end_of_links(opener, following).unwrap_or(from)
     }
 }
 

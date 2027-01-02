@@ -1,6 +1,7 @@
 package com.ardia.phone
 
 import android.content.Context
+import com.ardia.blocking.AndroidNetworkStatus
 import com.ardia.blocking.BlockingCategory
 import com.ardia.blocking.BlockingSettings
 import com.ardia.blocking.ContentBlocker
@@ -9,6 +10,7 @@ import com.ardia.blocking.FilterListState
 import com.ardia.blocking.FilterLists
 import com.ardia.blocking.FilterListsState
 import com.ardia.blocking.HttpFilterListDownloader
+import com.ardia.blocking.NetworkStatus
 import com.ardia.blocking.SharedPreferencesBlockingStore
 import com.ardia.browser.PageFilter
 import java.io.File
@@ -21,7 +23,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
 
-class PhoneBlocking(context: Context) {
+class PhoneBlocking(context: Context, network: NetworkStatus = AndroidNetworkStatus(context)) {
     private val app = context.applicationContext
     private val preferences = app.getSharedPreferences(PREFERENCES, Context.MODE_PRIVATE)
     private val store = SharedPreferencesBlockingStore(preferences)
@@ -29,7 +31,7 @@ class PhoneBlocking(context: Context) {
     private val mutableEnabled = MutableStateFlow(preferences.getBoolean(KEY_ENABLED, true))
 
     val settings = BlockingSettings(store)
-    val lists = FilterLists(File(File(app.cacheDir, FOLDER), "Filters"), store, HttpFilterListDownloader())
+    val lists = FilterLists(File(File(app.cacheDir, FOLDER), "Filters"), store, HttpFilterListDownloader(network))
     val blocker = ContentBlocker(
         settings,
         lists,

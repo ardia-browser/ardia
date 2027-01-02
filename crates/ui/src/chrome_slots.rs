@@ -915,12 +915,9 @@ pub fn sync_thread(cx: &App) {
         .try_global::<Registry>()
         .map(|registry| Rc::clone(&registry.table));
     THREAD_TABLE.with_borrow_mut(|thread| {
-        let same = match (&*thread, &current) {
-            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
+        if !matches!((&*thread, &current), (Some(a), Some(b)) if Rc::ptr_eq(a, b))
+            && (thread.is_some() || current.is_some())
+        {
             *thread = current;
         }
     });
@@ -932,9 +929,8 @@ fn with_table<R>(read: impl FnOnce(&SlotTable) -> R) -> Option<R> {
 
 pub fn any() -> bool {
     inspection::is_open()
-        || with_table(|table| {
-            table.entries.iter().any(|entries| !entries.is_empty())
-                || table.panels.iter().any(|panels| !panels.is_empty())
+        || with_table(|t| {
+            t.entries.iter().any(|e| !e.is_empty()) || t.panels.iter().any(|p| !p.is_empty())
         })
         .unwrap_or(false)
 }
@@ -953,11 +949,17 @@ pub fn contributed_in(slot: SlotId, private: bool) -> bool {
 }
 
 pub fn shown_in(slot: SlotId, window: &str) -> bool {
-    visible(slot, window, |_| true)
+    shown_matching(slot, window, |_| true)
 }
 
 pub fn shown_for(slot: SlotId, window: &str, key: Option<&str>) -> bool {
     visible(slot, window, |entry| entry.contribution.matches(key))
+}
+
+pub fn shown_matching(slot: SlotId, window: &str, ok: impl Fn(&str) -> bool) -> bool {
+    visible(slot, window, |e| {
+        e.contribution.key.as_deref().is_none_or(&ok)
+    })
 }
 
 pub fn replaced_for(slot: SlotId, window: &str, key: &str) -> bool {

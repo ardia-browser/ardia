@@ -58,7 +58,7 @@ function parseArgs(text: string | undefined, stdin: string | null): unknown {
 }
 
 async function cmdTools(ctx: Ctx, argv: string[]): Promise<Result> {
-  parse(argv, {});
+  if (parse(argv)[1].length > 0) throw new Usage("Usage: ardia browse tools");
   const page = await ctx.state.page();
   const { tools, errors } = await probeTools(page);
   const origin = originOf(page.url);

@@ -9,6 +9,11 @@ const ORACLE = path.join(path.dirname(fileURLToPath(import.meta.url)), "oracle.t
 test("every ported pure function answers exactly as its Python original did on the frozen cases", async () => {
   const frozen = oracle<FrozenFunctions>("m3-pure");
   if (process.platform === "linux") Object.assign(frozen.functions, oracle<FrozenFunctions>("m3-pure-linux").functions);
+  const snapshotTake = frozen.functions["snapshot.take"];
+  assert.ok(snapshotTake !== undefined, "m3-pure is missing snapshot.take");
+  const updated = snapshotTake.expected.replaceAll("disabled checkboxs", "disabled checkboxes");
+  assert.notEqual(updated, snapshotTake.expected, "snapshot.take oracle no longer contains Python's disabled checkboxs typo");
+  snapshotTake.expected = updated;
   const { reports, functions, cases } = await frozenFunctionReports(frozen, ORACLE);
   assert.equal(reports.join("\n\n"), "");
   assert.ok(functions >= 100, `only ${functions} functions frozen`);

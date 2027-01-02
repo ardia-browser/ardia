@@ -114,6 +114,8 @@ fn a_split_in_a_narrow_window_leaves_the_row_of_window_buttons_to_the_other_tabs
     browser.settle_split_motion(cx);
     browser.redraw(cx);
     assert_eq!(browser.host.measured_page_slots().len(), 2);
+    let row = browser.view(cx, |view| view.layout.map(|layout| layout.caption_row));
+    assert_eq!(row, Some(0.0), "the split has no such row");
     assert_eq!(told(&browser), whole, "a page alone still has that row");
 }
 

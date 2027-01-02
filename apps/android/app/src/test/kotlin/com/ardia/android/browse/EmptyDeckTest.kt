@@ -12,6 +12,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -80,6 +81,9 @@ class EmptyDeckTest {
         deck(incognito = true)
         browser.toggleDeckIncognito()
         shows(Surface.Start, incognito = false)
+        assertFalse(browser.startMayOpenSearch())
+        browser.showStart()
+        assertTrue(browser.startMayOpenSearch())
         assertEquals(listOf(secret), browser.snapshot.value.privates.map { it.id })
         browser.showTabs()
         shows(Surface.Deck, incognito = true)

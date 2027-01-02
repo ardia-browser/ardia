@@ -98,7 +98,7 @@ class ArdiaRustApp : EngineApplication(), SyncOwner {
                     val picturesDeferred = async { TabPictures(this@ArdiaRustApp) }
                     val opened = CoreStore.open(this@ArdiaRustApp, scope)
                     opened.start()
-                    StartPreferencesStore.of(this@ArdiaRustApp).settleHistory(existingProfile = opened.flag(SettingKey.FINISHED_ONBOARDING))
+                    StartPreferencesStore.of(this@ArdiaRustApp).settleHistory(existingProfile = opened.flag(SettingKey.FINISHED_ONBOARDING) || opened.history.page(null, "", 1u, null).isNotEmpty())
                     Triple(opened, picturesDeferred.await(), AndroidBlocking(this@ArdiaRustApp, opened, scope))
                 }
                 val engine = DevelopmentWebViewEngine(

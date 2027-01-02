@@ -162,7 +162,7 @@ fun rememberStartPreferences(): StartPreferencesStore {
 @Composable
 fun StartHomeEffect(browser: Browser, preferences: StartPreferences, active: Boolean) {
     LaunchedEffect(Unit) {
-        if (active && preferences.home == HomeBehavior.NewTab) browser.newTab()
+        if (browser.startMayOpenSearch() && active && preferences.home == HomeBehavior.NewTab) browser.newTab()
     }
 }
 

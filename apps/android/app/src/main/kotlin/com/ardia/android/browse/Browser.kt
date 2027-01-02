@@ -313,8 +313,17 @@ class Browser(
     private val hasNothingToShow: Boolean
         get() = store.snapshot.value.let { it.open.isEmpty() && (!incognito.value || it.privates.isEmpty()) }
 
+    private var startReplacedTabs = false
+
+    internal fun startMayOpenSearch(): Boolean = !startReplacedTabs.also { startReplacedTabs = false }
+
+    private fun showStartInsteadOfTabs() {
+        showStart()
+        startReplacedTabs = true
+    }
+
     private fun leaveEmptyDeck() {
-        if (surfaceState.value == Surface.Deck && searchState.value == null && hasNothingToShow) showStart()
+        if (surfaceState.value == Surface.Deck && searchState.value == null && hasNothingToShow) showStartInsteadOfTabs()
     }
 
     fun runAutoArchive() {
@@ -408,7 +417,7 @@ class Browser(
     fun showDeck() {
         if (hasNothingToShow) {
             searchState.value = null
-            showStart()
+            showStartInsteadOfTabs()
             return
         }
         endPeek(lingers = false)
@@ -446,6 +455,7 @@ class Browser(
     }
 
     fun showStart() {
+        startReplacedTabs = false
         endPeek(lingers = false)
         closeTransient()
         surfaceState.value = Surface.Start

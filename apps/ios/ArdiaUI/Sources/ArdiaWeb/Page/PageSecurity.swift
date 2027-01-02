@@ -1,3 +1,4 @@
+import ArdiaDesign
 import Foundation
 
 nonisolated public enum PageSecurity: Hashable, Sendable {
@@ -28,6 +29,10 @@ nonisolated public enum PageTone: Hashable, Sendable {
 
   public static func of(red: Double, green: Double, blue: Double) -> PageTone {
     luminance(red: red, green: green, blue: blue) < darkBelow ? .dark : .light
+  }
+
+  public static func of(_ color: RGB) -> PageTone {
+    of(red: color.red, green: color.green, blue: color.blue)
   }
 
   public static func luminance(red: Double, green: Double, blue: Double) -> Double {

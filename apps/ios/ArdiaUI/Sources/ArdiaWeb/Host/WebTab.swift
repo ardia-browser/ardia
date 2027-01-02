@@ -55,6 +55,7 @@ public final class WebTab: NSObject {
   var summaryTask: Task<Void, Never>?
   var edgeSwipe: PastHistorySwipe?
   private var navigationCounter: UInt64 = 0
+  private var surfaceReading: UInt64 = 0
   private var savedNavigation: UInt64?
   private var isPageSaved: Bool { savedNavigation == navigationCounter && pageURL == lastCommittedURL }
   private var pendingTransition: CoreTransition?
@@ -849,7 +850,9 @@ public final class WebTab: NSObject {
       guard view.url != nil || tab.state.backgroundColor == nil else { return }
       view.backgroundColor = view.underPageBackgroundColor
       let rgb = Self.rgb(view.underPageBackgroundColor.resolvedColor(with: view.traitCollection))
-      if tab.state.backgroundColor != rgb { tab.state.backgroundColor = rgb }
+      guard tab.state.backgroundColor != rgb else { return }
+      tab.state.backgroundColor = rgb
+      tab.measureSurface()
     }
     watch(\.fullscreenState) { tab, view in
       let fullscreen = view.fullscreenState != .notInFullscreen
@@ -963,6 +966,7 @@ public final class WebTab: NSObject {
     navigationCounter &+= 1
     lastCommittedURL = url
     session?.commitNavigation(self, navigationId: navigationCounter, transition: .link)
+    measureSurface()
   }
 
   private func saveMoveOnceOnPage(to url: URL, in webView: WKWebView) {
@@ -1020,9 +1024,23 @@ public final class WebTab: NSObject {
   }
 
   func themeChanged(_ color: UIColor?) {
-    let rgb = color.flatMap(Self.rgb)
-    state.themeColor = rgb
-    state.tone = rgb.map { PageTone.of(red: $0.red, green: $0.green, blue: $0.blue) }
+    state.themeColor = color.flatMap(Self.rgb)
+    measureSurface()
+  }
+
+  private func measureSurface() {
+    surfaceReading &+= 1
+    guard committedGeneration > 0, let webView = loadedView, let theme = state.themeColor, let background = state.backgroundColor,
+      PageTone.of(theme) != PageTone.of(background) else { return showSurface(nil) }
+    let reading = surfaceReading
+    webView.callAsyncJavaScript(PageSurfaceScript.source(isLoading: webView.isLoading), arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
+      guard let self, let webView, self.webView === webView, self.surfaceReading == reading, let answer = try? result.get() else { return }
+      self.showSurface(PageSurfaceScript.color(answer))
+    }
+  }
+
+  private func showSurface(_ color: RGB?) {
+    if state.surfaceColor != color { state.surfaceColor = color }
   }
 
   private func receiveMedia(_ message: WKScriptMessage) {
@@ -1287,6 +1305,7 @@ extension WebTab: WKNavigationDelegate {
     movedStep.left()
     navigationCounter &+= 1
     lastCommittedURL = webView.committedURL
+    measureSurface()
     if stoppedLoad.committed() { followWebView(webView) }
     finishHistoryStep(navigation, in: webView)
     state.title = Self.title(of: webView)
@@ -1319,6 +1338,7 @@ extension WebTab: WKNavigationDelegate {
     saveState()
     findPageApp()
     reapplyHiddenElements()
+    measureSurface()
     scheduleSnapshot()
   }
 
@@ -1336,6 +1356,7 @@ extension WebTab: WKNavigationDelegate {
     if !webView.isLoading { movedStep.left() }
     if provisional { stoppedLoad.settled() } else if stoppedLoad.finished(stillLoading: webView.isLoading) { loadingChanged(false) }
     loadEnded()
+    measureSurface()
     let failingURL = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? (provisional ? nil : pageURL)
     let certificate = Self.leafCertificate(of: Self.trust(in: error.userInfo[NSURLErrorFailingURLPeerTrustErrorKey]))
     guard let failure = PageFailure.from(domain: error.domain, code: error.code, failingURL: failingURL, hasCertificate: certificate != nil) else { return }
@@ -1589,6 +1610,15 @@ extension WebTab: UIScrollViewDelegate {
     }
     let velocity = scrollView.isTracking ? -Double(scrollView.panGestureRecognizer.velocity(in: scrollView).y) : 0
     updateScrollDirection(in: scrollView, velocity: velocity)
+  }
+
+  public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    if !decelerate { scrollViewDidEndDecelerating(scrollView) }
+  }
+
+  public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    guard scrollView === webView?.scrollView else { return }
+    measureSurface()
   }
 
   public func scrollViewDidChangeAdjustedContentInset(_ scrollView: UIScrollView) {

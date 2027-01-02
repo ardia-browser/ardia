@@ -1,12 +1,13 @@
 import { spawnSync } from "node:child_process";
 import { designed } from "./divergences.ts";
-import { rmSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { availableParallelism } from "node:os";
 import { join } from "node:path";
 import { type Case, TS_ROOT, UnsafeCase } from "./cases.ts";
 import { compare, comparable, decodeExpected, expectedFor, Marks, type Field } from "./compare.ts";
 import { Install, runSide, SideDidNotStart, type Spawner } from "./observe.ts";
 
-export const DEFAULT_JOBS = 6;
+export const DEFAULT_JOBS = Math.min(16, Math.max(12, availableParallelism()));
 export const CAPTURED_UMASK = 0o022;
 
 process.umask(CAPTURED_UMASK);
@@ -88,7 +89,7 @@ export async function checkCase(install: Install, kase: Case, spawner?: Spawner)
     else outcome.problems.push(`the runner failed: ${(error as Error).stack ?? String(error)}`);
   } finally {
     outcome.ms = Date.now() - started;
-    rmSync(box, { recursive: true, force: true });
+    await rm(box, { recursive: true, force: true });
   }
   return outcome;
 }

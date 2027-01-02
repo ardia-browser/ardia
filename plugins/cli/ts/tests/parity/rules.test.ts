@@ -1,13 +1,13 @@
 import { spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import net from "node:net";
 import { join } from "node:path";
 import { test } from "bun:test";
 import { agedLikeCapture, caseFromRow, checkCaseFitsExec, LINUX_MAX_ARG_STRLEN, loadCases, PARITY, PLACEHOLDER_ROOM, UnsafeCase, type Case } from "./cases.ts";
 import { compare, datedFiles, decodeExpected, fallbackRequests, TODAY_MARK, type Comparable } from "./compare.ts";
 import { DEFAULT_HELLO, FakeArdia } from "./fakes.ts";
-import { Install, isoTime, materialize, reap, runSide, scrubTimes, timeMarker, translatePattern, writeStubForTest } from "./observe.ts";
+import { createReaper, Install, isoTime, materialize, type ProcessListing, type ProcessRow, reap, reapAsync, runSide, scrubTimes, timeMarker, translatePattern, writeStubForTest } from "./observe.ts";
 import { canonical, dumps, fromJs, loads, PyFloat, PyJsonError, type Py } from "./pyjson.ts";
 import { programPath, runCases } from "./run.ts";
 
@@ -180,7 +180,8 @@ test("a reply that cannot be written does not hide the next request", async () =
         });
       });
     });
-    await new Promise((resolve) => setTimeout(resolve, 200));
+    const deadline = Date.now() + 2000;
+    while ((fake.requests.length < 2 || !fake.complete) && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
   } finally {
     await fake.close();
     rmSync(folder, { recursive: true, force: true });
@@ -203,6 +204,22 @@ test("helpers log each argument whole", () => {
   }
 }, QUICK);
 
+test("shared default stubs log helper calls into the active box", () => {
+  if (NO_PROGRAM) throw new Error(`build ardia-ts first (${programPath()})`);
+  const install = new Install(programPath());
+  const box = install.box();
+  mkdirSync(box, { recursive: true });
+  try {
+    const done = spawnSync(join(install.defaultStubs, "open"), ["https://example.com"], { env: { PATH: "/usr/bin:/bin", ARDIA_PARITY_BOX: box }, timeout: 20_000 });
+    equal(done.status, 0);
+    const lines = readFileSync(join(box, "helpers.log"), "utf8").split("\n").filter(Boolean);
+    equal(lines.length, 1);
+    if (!lines[0]?.startsWith("open =")) throw new Error(`unexpected helper log: ${lines[0]}`);
+  } finally {
+    install.close();
+  }
+}, SLOW);
+
 test("the sandbox keeps writes, sockets and helpers inside", () => {
   if (process.platform !== "darwin") return;
   if (NO_PROGRAM) throw new Error(`build ardia-ts first (${programPath()})`);
@@ -221,6 +238,172 @@ test("the sandbox keeps writes, sockets and helpers inside", () => {
     install.close();
   }
 }, SLOW);
+
+test("a process listing that cannot spawn rejects with its cause and leaves no uncaught error", () => {
+  if (process.platform !== "darwin") return;
+  const folder = scratch("unspawned");
+  try {
+    const script = join(folder, "exhausted.ts");
+    writeFileSync(script, `
+      import { openSync, writeSync } from "node:fs";
+      import { reapAsync } from ${JSON.stringify(join(import.meta.dir, "observe.ts"))};
+      const said: string[] = [];
+      process.on("uncaughtException", (error) => said.push("uncaught " + error.message));
+      try {
+        for (;;) openSync("/dev/null", "r");
+      } catch {}
+      await reapAsync("/tmp/unlisted-box").then(() => said.push("resolved"), (error) => said.push(error.message));
+      await new Promise((resolve) => setImmediate(resolve));
+      writeSync(1, JSON.stringify(said));
+      process.exit(0);
+    `);
+    const done = spawnSync("/bin/sh", ["-c", 'ulimit -n 256 && exec "$0" "$1"', process.execPath, script], { encoding: "utf8", timeout: 20_000 });
+    const said: string[] = JSON.parse(done.stdout);
+    equal(said.length, 1);
+    if (!said[0]?.includes("EMFILE")) throw new Error(`the listing failure lost its cause: ${said[0]}`);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}, SLOW);
+
+test("createReaper preserves snapshot-after-enqueue ordering, coalescing, and settlement across all transition schedules", async () => {
+  type OutcomeKind = "ok" | "fail" | "throw";
+  type Op = "enqueue" | "finish_ok" | "finish_fail" | "finish_throw";
+  type PendingScan = { startedAt: number; rows: ProcessRow[]; resolve: (v: ProcessListing) => void; reject: (e: Error) => void };
+  const schedules: Op[][] = [];
+  const build = (seq: Op[], enqueued: number, maxEnqueues: number) => {
+    if (enqueued === maxEnqueues) {
+      schedules.push(seq);
+      return;
+    }
+    build([...seq, "enqueue"], enqueued + 1, maxEnqueues);
+    if (enqueued > 0) {
+      for (const finish of ["finish_ok", "finish_fail", "finish_throw"] as const) {
+        if (seq.length < 5) build([...seq, finish], enqueued, maxEnqueues);
+      }
+    }
+  };
+  build([], 0, 3);
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  };
+  let coalescedBatches = 0;
+  for (const schedule of schedules) {
+    let tick = 0;
+    let nextId = 1;
+    const liveRows: ProcessRow[] = [];
+    const killed = new Set<number>();
+    const pendingScans: PendingScan[] = [];
+    const scanBatchSizes = new Map<number, number>();
+    const requests: {
+      id: number;
+      marker: string;
+      pid: number;
+      enqueuedAt: number;
+      settled: boolean;
+      status: "pending" | "resolved" | "rejected";
+      servedByScan: number | null;
+      killedAtResolve: boolean;
+    }[] = [];
+    const reaper = createReaper(
+      () =>
+        new Promise<ProcessListing>((resolve, reject) => {
+          tick += 1;
+          pendingScans.push({
+            startedAt: tick,
+            rows: liveRows.filter((row) => !killed.has(row.pid)).map((row) => ({ ...row })),
+            resolve,
+            reject,
+          });
+        }),
+      (pid) => {
+        killed.add(pid);
+      },
+    );
+    const completeScan = async (kind: OutcomeKind) => {
+      await flushMicrotasks();
+      const scan = pendingScans.shift();
+      if (scan === undefined) return;
+      const before = requests.filter((req) => !req.settled);
+      if (kind === "ok") scan.resolve({ rows: scan.rows, failure: undefined });
+      else if (kind === "fail") scan.resolve({ rows: [], failure: "EMFILE" });
+      else scan.reject(new Error("proc failure"));
+      await flushMicrotasks();
+      let settledNow = 0;
+      for (const req of before) {
+        if (req.settled && req.servedByScan === null) {
+          req.servedByScan = scan.startedAt;
+          settledNow += 1;
+          if (scan.startedAt < req.enqueuedAt) throw new Error(`stale scan ${scan.startedAt} served request enqueued at ${req.enqueuedAt}`);
+          if (kind === "ok" && req.status !== "resolved") throw new Error(`ok scan did not resolve request ${req.id}`);
+          if (kind === "ok" && !req.killedAtResolve) throw new Error(`request ${req.id} resolved before killing pid ${req.pid}`);
+          if (kind !== "ok" && req.status !== "rejected") throw new Error(`${kind} scan did not reject request ${req.id}`);
+        }
+      }
+      scanBatchSizes.set(scan.startedAt, settledNow);
+      if (settledNow >= 2) coalescedBatches += 1;
+    };
+    for (const op of schedule) {
+      if (op === "enqueue") {
+        tick += 1;
+        const id = nextId++;
+        const marker = `/tmp/reap-box-${id}`;
+        const pid = 10_000 + id;
+        liveRows.push({ pid, text: `ARDIA_PARITY_BOX=${marker}` });
+        const record = { id, marker, pid, enqueuedAt: tick, settled: false, status: "pending" as "pending" | "resolved" | "rejected", servedByScan: null as number | null, killedAtResolve: false };
+        requests.push(record);
+        void reaper(marker).then(
+          () => {
+            record.settled = true;
+            record.status = "resolved";
+            record.killedAtResolve = killed.has(pid);
+          },
+          () => {
+            record.settled = true;
+            record.status = "rejected";
+          },
+        );
+      } else if (op === "finish_ok") await completeScan("ok");
+      else if (op === "finish_fail") await completeScan("fail");
+      else await completeScan("throw");
+    }
+    for (let guard = 0; guard < 10; guard += 1) {
+      await flushMicrotasks();
+      if (pendingScans.length === 0) break;
+      await completeScan("ok");
+    }
+    for (const req of requests) {
+      if (!req.settled) throw new Error(`request ${req.id} never settled in schedule ${schedule.join(",")}`);
+    }
+    if (pendingScans.length !== 0) throw new Error(`leftover scan in schedule ${schedule.join(",")}`);
+  }
+  if (coalescedBatches === 0) throw new Error("exhaustive schedules never exercised a coalesced multi-request batch");
+}, QUICK);
+
+test("detached children are reaped asynchronously across concurrent boxes", async () => {
+  const first = scratch("reapa");
+  const second = scratch("reapb");
+  try {
+    const childA = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { env: { ARDIA_PARITY_BOX: first }, detached: true, stdio: "ignore" });
+    const childB = spawn(process.execPath, ["-e", "setTimeout(() => {}, 30000)"], { env: { ARDIA_PARITY_BOX: second }, detached: true, stdio: "ignore" });
+    const endedA = new Promise<string | null>((resolve) => childA.on("exit", (_, signal) => resolve(signal)));
+    const endedB = new Promise<string | null>((resolve) => childB.on("exit", (_, signal) => resolve(signal)));
+    const deadline = Date.now() + 5000;
+    if (process.platform === "darwin") {
+      for (let tries = 0; tries < 100 && Date.now() < deadline; tries += 1) {
+        const out = spawnSync("/bin/ps", ["-x", "-E", "-ww", "-o", "command="], { timeout: 20_000 }).stdout.toString();
+        if (out.includes(first) && out.includes(second)) break;
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+    }
+    await Promise.all([reapAsync(first), reapAsync(second)]);
+    equal(await Promise.race([endedA, new Promise((resolve) => setTimeout(() => resolve("still running"), 5000))]), "SIGKILL");
+    equal(await Promise.race([endedB, new Promise((resolve) => setTimeout(() => resolve("still running"), 5000))]), "SIGKILL");
+  } finally {
+    rmSync(first, { recursive: true, force: true });
+    rmSync(second, { recursive: true, force: true });
+  }
+}, QUICK + 10_000);
 
 test("detached children are reaped", async () => {
   const box = scratch("reap");

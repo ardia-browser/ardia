@@ -135,6 +135,22 @@ describe("test-runner argument and glob handling", () => {
     });
     expect(explicit).toEqual(["tests/small.test.ts"]);
   });
+
+  test("discoverTestFiles prioritizes known slow small-byte files ahead of larger fast files", () => {
+    const dir = makeScratch("ardia-tr-pri-");
+    fs.mkdirSync(path.join(dir, "tests", "shipping"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "tests", "huge-fast.test.ts"), `${"x".repeat(64_000)}\n`);
+    fs.writeFileSync(path.join(dir, "tests", "wedged-daemon.test.ts"), "export {};\n");
+    fs.writeFileSync(path.join(dir, "tests", "shipping", "build-smoke.test.ts"), "export {};\n");
+
+    const found = discoverTestFiles({
+      roots: ["./tests"],
+      explicitPaths: [],
+      excludes: [],
+      cwd: dir,
+    });
+    expect(found).toEqual(["tests/shipping/build-smoke.test.ts", "tests/wedged-daemon.test.ts", "tests/huge-fast.test.ts"]);
+  });
 });
 
 describe("test cleanup only kills the process it started", () => {

@@ -3,6 +3,7 @@ import {
   chmodSync, closeSync, constants, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readlinkSync, realpathSync,
   rmSync, symlinkSync, writeFileSync, writeSync, readSync,
 } from "node:fs";
+import { readdir, readFile, readlink } from "node:fs/promises";
 import { constants as osConstants } from "node:os";
 import { dirname, isAbsolute, join } from "node:path";
 import { withoutGroupWrite } from "./modes.ts";
@@ -161,6 +162,7 @@ export class Install {
   readonly root: string;
   readonly routes: string;
   readonly profile: string;
+  readonly defaultStubs: string;
   private counter = 0;
   private devBuild: boolean | undefined;
 
@@ -172,8 +174,10 @@ export class Install {
     this.root = join(this.scratch, "cli");
     this.routes = join(this.scratch, "routes");
     this.profile = join(this.scratch, "sandbox.sb");
+    this.defaultStubs = join(this.scratch, "default-stubs");
     try {
-      for (const folder of [this.routes, join(this.root, "bin"), join(this.root, "libexec")]) mkdirSync(folder, { recursive: true });
+      for (const folder of [this.routes, this.defaultStubs, join(this.root, "bin"), join(this.root, "libexec")]) mkdirSync(folder, { recursive: true });
+      for (const name of STUBBED_HELPERS) writeSharedStub(this.defaultStubs, name);
       const bin = join(this.root, "bin");
       const libexec = join(this.root, "libexec");
       const core = join(dirname(program), "ardia-core");
@@ -181,12 +185,12 @@ export class Install {
       if (existsSync(core)) copyFileSync(core, join(bin, "ardia-core"));
       copyFileSync(addon, join(bin, TS_LIBC));
       signForTests(bin, "ardia.bin");
-      writeFileSync(join(bin, "ardia"), `#!/bin/sh\nprintf 'ts\\n' >>${shellQuote(this.routes)}/$$\nexec "$(dirname "$0")/ardia.bin" "$@"\n`, { mode: 0o755 });
+      writeFileSync(join(bin, "ardia"), `#!/bin/sh\nprintf 'ts\\n' >>${shellQuote(this.routes)}/$$\nexec ${shellQuote(join(bin, "ardia.bin"))} "$@"\n`, { mode: 0o755 });
       copyFileSync(program, join(libexec, "ardia-ts.bin"));
       if (existsSync(core)) copyFileSync(core, join(libexec, "ardia-core"));
       copyFileSync(addon, join(libexec, TS_LIBC));
       signForTests(libexec, "ardia-ts.bin");
-      writeFileSync(join(libexec, "ardia-ts"), `#!/bin/sh\nprintf 'ts\\n' >>${shellQuote(this.routes)}/$PPID\nexec "$(dirname "$0")/ardia-ts.bin" "$@"\n`, { mode: 0o755 });
+      writeFileSync(join(libexec, "ardia-ts"), `#!/bin/sh\nprintf 'ts\\n' >>${shellQuote(this.routes)}/$PPID\nexec ${shellQuote(join(libexec, "ardia-ts.bin"))} "$@"\n`, { mode: 0o755 });
       writeFileSync(join(libexec, "esbuild"), "#!/bin/sh\nexec esbuild \"$@\"\n", { mode: 0o755 });
       cpSync(FIXTURES, join(this.scratch, "src", "tests", "fixtures"), { recursive: true });
       withoutGroupWrite(join(this.scratch, "src", "tests", "fixtures"));
@@ -245,6 +249,27 @@ export class Install {
 
 type Listed = { pids: number[]; failure: string | undefined };
 
+function parseListing(listing: string): ProcessRow[] {
+  const rows: ProcessRow[] = [];
+  for (const line of listing.split("\n")) {
+    const trimmed = line.trim();
+    const space = trimmed.indexOf(" ");
+    const pid = trimmed.slice(0, space < 0 ? undefined : space);
+    if (/^\d+$/.test(pid) && Number(pid) !== process.pid) rows.push({ pid: Number(pid), text: space < 0 ? "" : trimmed.slice(space + 1) });
+  }
+  return rows;
+}
+
+function matchListing(rows: ProcessRow[], marker: string): number[] {
+  const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`(ARDIA_PARITY_BOX=)?${escaped}(/|\\s|$)`);
+  const found: number[] = [];
+  for (const row of rows) {
+    if (row.text.includes(marker) && pattern.test(row.text)) found.push(row.pid);
+  }
+  return found;
+}
+
 function listed(marker: string): Listed {
   let listing = "";
   let failure: string | undefined;
@@ -265,16 +290,96 @@ function listed(marker: string): Listed {
       } catch {}
     }
   }
-  const escaped = marker.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const pattern = new RegExp(`(ARDIA_PARITY_BOX=)?${escaped}(/|\\s|$)`);
-  const found: number[] = [];
-  for (const line of listing.split("\n")) {
-    const trimmed = line.trim();
-    const space = trimmed.indexOf(" ");
-    const pid = trimmed.slice(0, space < 0 ? undefined : space);
-    if (/^\d+$/.test(pid) && Number(pid) !== process.pid && pattern.test(trimmed.slice(space + 1))) found.push(Number(pid));
+  return { pids: matchListing(parseListing(listing), marker), failure };
+}
+
+const MAX_PS_BYTES = 256 * 1024 * 1024;
+const PROC_READ_CONCURRENCY = 16;
+const IGNORED_PROC_ERRORS = new Set(["ENOENT", "ESRCH", "EACCES", "EPERM", "ENOTDIR"]);
+
+function isIgnoredProcError(error: unknown): boolean {
+  const code = errorCode(error);
+  return code !== undefined && IGNORED_PROC_ERRORS.has(code);
+}
+
+async function listedAllAsync(): Promise<{ rows: ProcessRow[]; failure: string | undefined }> {
+  if (process.platform === "darwin") {
+    return new Promise((resolve) => {
+      const child = spawn("/bin/ps", ["-x", "-E", "-ww", "-o", "pid=,command="], { stdio: ["ignore", "pipe", "ignore"] });
+      const chunks: Buffer[] = [];
+      let bytes = 0;
+      let settled = false;
+      const done = (failure: string | undefined) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve({ rows: parseListing(Buffer.concat(chunks).toString("utf8")), failure });
+      };
+      const timer = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+        child.stdout.destroy();
+        done("ps timed out");
+      }, 60_000);
+      child.once("error", (error) => done(error.message));
+      child.once("close", (code, signal) => done(code === 0 ? undefined : signal ? `signal ${signal}` : `exit ${code}`));
+      child.stdout?.on("data", (chunk: Buffer) => {
+        bytes += chunk.length;
+        if (bytes > MAX_PS_BYTES) {
+          try {
+            child.kill("SIGKILL");
+          } catch {}
+          child.stdout.destroy();
+          done("ps output exceeded maxBuffer");
+          return;
+        }
+        chunks.push(chunk);
+      });
+    });
   }
-  return { pids: found, failure };
+  try {
+    const names = (await readdir("/proc")).filter((name) => /^\d+$/.test(name) && Number(name) !== process.pid);
+    const rows: ProcessRow[] = [];
+    let next = 0;
+    let failure: string | undefined;
+    const worker = async () => {
+      while (failure === undefined) {
+        const index = next;
+        if (index >= names.length) return;
+        next += 1;
+        const name = names[index]!;
+        let exe = "";
+        try {
+          exe = await readlink(`/proc/${name}/exe`);
+        } catch (error) {
+          if (!isIgnoredProcError(error)) {
+            failure ??= error instanceof Error ? error.message : String(error);
+            return;
+          }
+        }
+        let cmdline: Buffer;
+        let environ: Buffer;
+        try {
+          cmdline = await readFile(`/proc/${name}/cmdline`);
+          environ = await readFile(`/proc/${name}/environ`);
+        } catch (error) {
+          if (!isIgnoredProcError(error)) {
+            failure ??= error instanceof Error ? error.message : String(error);
+            return;
+          }
+          continue;
+        }
+        const words = Buffer.concat([cmdline, Buffer.from(" "), environ]).toString("utf8").split("\0").join(" ");
+        rows.push({ pid: Number(name), text: `${exe} ${words}` });
+      }
+    };
+    const width = Math.min(PROC_READ_CONCURRENCY, Math.max(1, names.length));
+    await Promise.all(Array.from({ length: width }, worker));
+    return { rows, failure };
+  } catch (error) {
+    return { rows: [], failure: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 function unlisted(marker: string, failure: string): Error {
@@ -295,6 +400,77 @@ export function reap(marker: string): void {
     } catch {}
   }
   if (failure !== undefined) throw unlisted(marker, failure);
+}
+
+export type ProcessRow = { pid: number; text: string };
+export type ProcessListing = { rows: ProcessRow[]; failure: string | undefined };
+type ReapRequest = { marker: string; resolve: () => void; reject: (error: Error) => void };
+
+export function createReaper(
+  listProcesses: () => Promise<ProcessListing> = listedAllAsync,
+  killPid: (pid: number) => void = (pid) => {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  },
+): (marker: string) => Promise<void> {
+  const queue: ReapRequest[] = [];
+  let scheduled = false;
+  let running = false;
+
+  const drain = async (): Promise<void> => {
+    if (running) return;
+    running = true;
+    try {
+      while (queue.length > 0) {
+        const batch = queue.splice(0);
+        let listing: ProcessListing;
+        try {
+          listing = await listProcesses();
+        } catch (error) {
+          listing = { rows: [], failure: error instanceof Error ? error.message : String(error) };
+        }
+        for (const item of batch) {
+          for (const pid of matchListing(listing.rows, item.marker)) killPid(pid);
+          if (listing.failure !== undefined) item.reject(unlisted(item.marker, listing.failure));
+          else item.resolve();
+        }
+      }
+    } finally {
+      running = false;
+      if (queue.length > 0 && !scheduled) {
+        scheduled = true;
+        queueMicrotask(() => {
+          scheduled = false;
+          void drain();
+        });
+      }
+    }
+  };
+
+  return (marker: string): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      queue.push({ marker, resolve, reject });
+      if (!running && !scheduled) {
+        scheduled = true;
+        queueMicrotask(() => {
+          scheduled = false;
+          void drain();
+        });
+      }
+    });
+}
+
+export const reapAsync = createReaper();
+
+function writeSharedStub(directory: string, name: string): void {
+  const script = "#!/bin/sh\n" +
+    `line='${name}'\n` +
+    "for a in \"$@\"; do line=\"$line =$(printf '%s' \"$a\" | /usr/bin/base64 | /usr/bin/tr -d '\\n')\"; done\n" +
+    "printf '%s\\n' \"$line\" >> \"$ARDIA_PARITY_BOX/helpers.log\"\n" +
+    "exit 0\n";
+  writeFileSync(join(directory, name), script);
+  chmodSync(join(directory, name), 0o755);
 }
 
 function writeStub(directory: string, name: string, spec: Py | undefined, log: string): void {
@@ -378,7 +554,7 @@ function sideFileName(rel: string, build: string): string {
   return rel.replace(PORT_SESSION_KEY, (_, port: string) => stampedSessionKey("", `port:${port}`, "default", false, build));
 }
 
-export function materialize(box: string, kase: Case, build: string): Places {
+export function materialize(box: string, kase: Case, build: string, sharedStubs = false): Places {
   checkCaseIsContained(kase);
   mkdirSync(box, { recursive: true });
   for (const name of ROOT_FOLDERS) mkdirSync(join(box, name), { recursive: true });
@@ -416,17 +592,19 @@ export function materialize(box: string, kase: Case, build: string): Places {
   const flush = join(telemetry, "cli-flush.json");
   if (!noLinksBelow(box, flush)) throw new UnsafeCase(`case ${JSON.stringify(kase.id)}: its Telemetry folder leaves the sandbox`);
   if (!kase.files.some(([rel]) => rel === FLUSH_FILE)) writeFileSync(flush, dumps(new Map<string, Py>([["failures", 0n], ["next_at", new PyFloat(9e12)]])));
-  const stubs = join(box, "stubs");
-  if (!existsSync(stubs)) mkdirSync(stubs);
-  const log = join(box, "helpers.log");
-  for (const name of STUBBED_HELPERS) writeStub(stubs, name, kase.helpers.get(name), log);
-  for (const [name, spec] of kase.helpers) if (!STUBBED_HELPERS.includes(name)) writeStub(stubs, name, spec, log);
+  if (!sharedStubs) {
+    const stubs = join(box, "stubs");
+    if (!existsSync(stubs)) mkdirSync(stubs);
+    const log = join(box, "helpers.log");
+    for (const name of STUBBED_HELPERS) writeStub(stubs, name, kase.helpers.get(name), log);
+    for (const [name, spec] of kase.helpers) if (!STUBBED_HELPERS.includes(name)) writeStub(stubs, name, spec, log);
+  }
   return places;
 }
 
-export function environment(box: string, places: Places, kase: Case): Map<string, string> {
+export function environment(box: string, places: Places, kase: Case, stubsDir: string = join(box, "stubs")): Map<string, string> {
   const env = new Map(PINNED_ENV);
-  env.set("PATH", `${join(box, "stubs")}:${env.get("PATH")}`);
+  env.set("PATH", `${stubsDir}:${env.get("PATH")}`);
   for (const [key, value] of [["HOME", places.get("home")!], ["ARDIA_CLI_HOME", places.get("cli_home")!], ["ARDIA_DATA_DIR", places.get("data")!],
     ["TMPDIR", places.get("tmp")!], ["ARDIA_TELEMETRY_URL", "http://127.0.0.1:9/v1/logs"], ["http_proxy", "http://127.0.0.1:9"], ["https_proxy", "http://127.0.0.1:9"],
     ["HTTP_PROXY", "http://127.0.0.1:9"], ["HTTPS_PROXY", "http://127.0.0.1:9"], ["no_proxy", ""], ["NO_PROXY", ""], ["COLUMNS", "100"], ["LINES", "40"],
@@ -794,10 +972,22 @@ async function execute(install: Install, box: string, argv: string[], env: Map<s
   let child: ReturnType<typeof spawn>;
   let exit: { code: number | null; signal: string | null } | undefined;
   let failed: Error | undefined;
+  let wake: (() => void) | undefined;
+  const poke = () => {
+    const fn = wake;
+    wake = undefined;
+    fn?.();
+  };
   try {
     child = spawner(install.confined(command, box), { cwd, env: Object.fromEntries(env), stdio });
-    child.on("error", (error) => (failed ??= error));
-    child.on("exit", (code, signal) => (exit = { code, signal }));
+    child.on("error", (error) => {
+      failed ??= error;
+      poke();
+    });
+    child.on("exit", (code, signal) => {
+      exit = { code, signal };
+      poke();
+    });
   } catch (error) {
     failed = error as Error;
   } finally {
@@ -817,12 +1007,23 @@ async function execute(install: Install, box: string, argv: string[], env: Map<s
   }
   const pump = () => [feed.poll(), out.poll(), err.poll()].some(Boolean);
   const settled = () => exit !== undefined && !out.open && !err.open;
+  const waitTick = (ms: number) =>
+    new Promise<void>((resolve) => {
+      const done = () => {
+        clearTimeout(timer);
+        if (wake === done) wake = undefined;
+        resolve();
+      };
+      const timer = setTimeout(done, ms);
+      wake = done;
+    });
   const waitUntil = async (deadline: number) => {
     for (;;) {
       const moved = pump();
       if (settled()) return true;
-      if (Date.now() >= deadline) return false;
-      await (moved ? new Promise((resolve) => setImmediate(resolve)) : sleep(POLL_MS));
+      const remaining = deadline - Date.now();
+      if (remaining <= 0) return false;
+      await (moved ? new Promise((resolve) => setImmediate(resolve)) : waitTick(Math.min(POLL_MS, remaining)));
     }
   };
   let timedOut = false;
@@ -873,7 +1074,13 @@ export async function runSide(install: Install, kase: Case, box: string, spawner
     throw new UnsafeCase(`case ${kase.id}: ardia feedback with a release build would post to ardia.dev; run the runner on a checkout build`);
   }
   const build = PARITY_BUILD;
-  const places = materialize(box, kase, build);
+  const sharedStubs =
+    kase.helpers.size === 0 &&
+    !kase.env.has("ARDIA_PARITY_BOX") &&
+    !kase.env.has("EDITOR") &&
+    !kase.env.has("VISUAL") &&
+    !kase.files.some(([rel]) => rel === "stubs" || rel.startsWith("stubs/"));
+  const places = materialize(box, kase, build, sharedStubs);
   const control = kase.control;
   let fake: FakeArdia | undefined;
   let daemon: FakeDaemon | undefined;
@@ -899,7 +1106,7 @@ export async function runSide(install: Install, kase: Case, box: string, spawner
   const before = tree(box, dataRel);
   const started = Date.now() / 1000;
   const stdin = decodeBlob(typeof kase.stdin === "string" ? expandText(kase.stdin, places) : kase.stdin);
-  const env = environment(box, places, kase);
+  const env = environment(box, places, kase, sharedStubs ? install.defaultStubs : join(box, "stubs"));
   env.set("ARDIA_BROWSE_BUILD", build);
   const argv = kase.argv.map((token) => expandText(token, places));
   let ran: Ran;
@@ -908,7 +1115,7 @@ export async function runSide(install: Install, kase: Case, box: string, spawner
     ran = await execute(install, box, argv, env, places.get("cwd")!, stdin, kase.credential, spawner);
   } finally {
     try {
-      reap(box);
+      await reapAsync(box);
     } finally {
       await closeFakes();
     }

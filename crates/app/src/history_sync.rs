@@ -4,11 +4,11 @@ use std::time::Duration;
 #[cfg(test)]
 use std::time::Instant;
 
-use engine::{EngineResult, ServiceEvent, Services};
+use engine::{EngineResult, ServiceEvent};
 use serde::Deserialize;
 use serde_json::Value;
 use state::actions::Action;
-use state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES, earliest, same_entry};
+use state::history::{History, HistoryEntry, MAX_ENTRIES, earliest, same_entry};
 use state::omnibox::safety::clean_title;
 use state::store::ReplaceLibraryOutcome;
 use state::{BrowserState, ProfileId};
@@ -228,6 +228,9 @@ fn merge_delta(
 }
 
 mod load;
+#[cfg(test)]
+mod load_tests;
+mod query;
 mod worker;
 pub(crate) use worker::history_worker;
 #[cfg(test)]
@@ -275,6 +278,14 @@ struct HistoryLoad {
 }
 
 impl HistoryLoad {
+    fn can_start(app: &AppCoordinator, load: Option<&HistoryLoadState>) -> bool {
+        match load {
+            None => true,
+            Some(HistoryLoadState::RetryAt(at)) => app.clock_now() >= *at,
+            Some(_) => false,
+        }
+    }
+
     fn begin(app: &AppCoordinator, state: &BrowserState, profile: &ProfileId) -> Option<Self> {
         Self::reserve(app, state, profile, HistoryLoadState::Pending)
     }
@@ -286,10 +297,8 @@ impl HistoryLoad {
         pending: impl FnOnce(Arc<()>) -> HistoryLoadState,
     ) -> Option<Self> {
         let mut bridge = app.bridge.lock();
-        match bridge.history_loaded.get(profile) {
-            None => {}
-            Some(HistoryLoadState::RetryAt(at)) if app.clock_now() >= *at => {}
-            Some(_) => return None,
+        if !Self::can_start(app, bridge.history_loaded.get(profile)) {
+            return None;
         }
         let ticket = Arc::new(());
         bridge
@@ -479,68 +488,6 @@ impl AppCoordinator {
         });
     }
 
-    pub(crate) fn invalidate_engine_history(&self) {
-        self.bridge
-            .lock()
-            .history_loaded
-            .retain(|_, state| matches!(state, HistoryLoadState::Carrying { .. }));
-    }
-
-    pub(crate) fn reload_engine_history(&self, profile: &ProfileId) {
-        let mut bridge = self.bridge.lock();
-        if !matches!(
-            bridge.history_loaded.get(profile),
-            Some(HistoryLoadState::Carrying { .. })
-        ) {
-            bridge.history_loaded.remove(profile);
-        }
-        drop(bridge);
-        self.wake();
-    }
-
-    pub(crate) fn load_engine_history(&self) {
-        let state = self.store.snapshot();
-        for profile in state.profile_order.iter() {
-            if profile.is_incognito() || self.engine_profile(profile).is_none() {
-                continue;
-            }
-            let Some(load) = HistoryLoad::begin(self, &state, profile) else {
-                continue;
-            };
-            let (Some(engine), Some(profile_dir)) =
-                (self.engine(), self.service_profile_dir(profile))
-            else {
-                load.finish(self, Ok(ReplaceLibraryOutcome::MissingProfile));
-                continue;
-            };
-            let expected = state.history_of(profile).cloned();
-            let watch = Services::new(engine.as_ref(), &profile_dir)
-                .history()
-                .watch();
-            let query = Services::new(engine.as_ref(), &profile_dir)
-                .history()
-                .query_raw(MAX_ENTRIES as u32, MAX_VISIT_TIMES as u32);
-            let me = self.weak();
-            self.spawn(async move {
-                let _ = watch.await;
-                let answer = query.await;
-                if !me.upgrade().is_some_and(|me| load.current(&me)) {
-                    return;
-                }
-                let result = match answer {
-                    Ok(raw) => {
-                        load.apply(&me, move |base| build_history(raw, base), expected)
-                            .await
-                    }
-                    Err(problem) => Err(problem),
-                };
-                if let Some(me) = me.upgrade() {
-                    load.finish(&me, result);
-                }
-            });
-        }
-    }
-
     pub(crate) fn engine_history_changed(&self, event: &ServiceEvent) {
         let Some(changes) = event.payload.get("changes").and_then(Value::as_array) else {
             return;
@@ -631,6 +578,7 @@ mod tests {
     use engine::EngineError;
     use futures::executor::block_on;
     use serde_json::json;
+    use state::history::MAX_VISIT_TIMES;
     use sync::host::MainThread;
 
     #[test]

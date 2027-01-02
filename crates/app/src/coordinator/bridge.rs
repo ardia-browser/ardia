@@ -397,6 +397,7 @@ pub struct Bridge {
     pub backdrops: crate::backdrop::BackdropCache,
     pub readers: crate::reader::ReaderBook,
     pub open_when_done: HashSet<String>,
+    pub(crate) history_query: std::sync::Weak<()>,
     pub(crate) history_loaded: HashMap<ProfileId, crate::history_sync::HistoryLoadState>,
     pub(crate) range_clears: crate::history_sync::RangeClears,
     pub downloads_watched: HashMap<String, EngineProfileId>,

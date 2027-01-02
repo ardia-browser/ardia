@@ -10,6 +10,7 @@ mod extensions;
 mod install_sheet;
 mod menu_popup;
 mod passwords;
+mod save_editors;
 pub mod search_engine;
 mod search_pages;
 mod sheets;

@@ -289,12 +289,13 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
         }
         Sheet::Card {
             saved,
-            number_shown,
+            shown_number,
             month,
             year,
+            busy,
             error,
         } => {
-            let number_field = saved.is_none() || number_shown;
+            let number_field = saved.is_none() || shown_number.is_some();
             let number = if number_field {
                 div()
                     .flex()
@@ -434,7 +435,7 @@ pub fn sheet(view: &SettingsWindowView, cx: &gpui::App) -> Option<AnyElement> {
                 .child(dialog_actions(
                     delete,
                     None,
-                    [cancel, save("Save", number_field && digits < 12)],
+                    [cancel, save("Save", busy || (number_field && digits < 12))],
                     &p,
                 ))
                 .into_any_element()

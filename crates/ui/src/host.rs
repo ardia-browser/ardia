@@ -1849,6 +1849,13 @@ pub use crate::updater_types::{
     PendingUpdate, SwitchPhase, UpdateChannel, UpdateStage, UpdaterReport,
 };
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum UpdaterInstall {
+    #[default]
+    Idle,
+    UnderWay,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct UpdaterState {
     pub configured: bool,
@@ -1856,6 +1863,7 @@ pub struct UpdaterState {
     pub automatic_downloads: bool,
     pub can_check: bool,
     pub session_in_progress: bool,
+    pub install: UpdaterInstall,
     pub last_check_ms: Option<f64>,
     pub version: String,
     pub display_version: String,

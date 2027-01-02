@@ -484,6 +484,7 @@ pub(crate) fn finish_install(
     installed: crate::linux_updates::Installed,
 ) {
     backend.install_handled();
+    crate::updater::notify_updates();
     let version = ready.offer.version.clone();
     match installed {
         crate::linux_updates::Installed::Done

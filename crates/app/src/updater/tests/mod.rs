@@ -5,7 +5,7 @@ use super::schedule::TICK_GENERATION;
 use super::skip::clear_skip_sent;
 use super::staging::{
     ANSWERING, DROP_FAILURES, DROPPED_FOR, FOLLOW_UP, HURRY_UNTIL, INSTALLING, READING, STAGED,
-    STAGED_ACTION, staged_action_waiting,
+    STAGED_ACTION, staged_action_waiting, staged_install_under_way,
 };
 use super::*;
 use crate::updater_progress::{DownloadThrottle, ExtractThrottle, PROGRESS_MIN_BYTES};
@@ -46,6 +46,27 @@ pub(super) fn reset() {
 
 pub(super) fn phase(c: &SwitchCheck) -> Option<SwitchPhase> {
     c.report().map(|r| r.phase)
+}
+
+#[test]
+fn a_staged_install_is_under_way_from_the_ask_to_the_end_of_its_cycle() {
+    reset();
+    let _clean = CleanState;
+    let ask = |action| STAGED_ACTION.with(|s| *s.borrow_mut() = Some(("142".into(), action)));
+    ask(Act::Drop);
+    assert!(!staged_install_under_way());
+    ask(Act::Install);
+    assert!(staged_install_under_way());
+    STAGED_ACTION.with(|s| *s.borrow_mut() = None);
+    INSTALLING.with(|s| *s.borrow_mut() = Some("142".into()));
+    assert!(staged_install_under_way());
+    let mut up = Updater::new(true, true);
+    let told = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counter = told.clone();
+    on_pending_change(move || counter.set(counter.get() + 1));
+    up.cycle_finished(false, None);
+    assert!(!staged_install_under_way());
+    assert_eq!(told.get(), 1);
 }
 
 fn step(s: &mut SwitchCheck, r: &mut SwitchRetry, busy: bool) -> (bool, Option<Duration>) {

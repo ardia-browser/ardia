@@ -128,6 +128,12 @@ pub(super) fn staged_action_waiting() -> bool {
     STAGED_ACTION.with(|action| action.borrow().is_some())
 }
 
+pub(super) fn staged_install_under_way() -> bool {
+    INSTALLING.with(|installing| installing.borrow().is_some())
+        || STAGED_ACTION
+            .with(|action| matches!(action.borrow().as_ref(), Some((_, StagedAction::Install))))
+}
+
 pub(super) fn dropping(build: &str) -> bool {
     STAGED_ACTION.with(|action| {
         matches!(action.borrow().as_ref(), Some((asked, StagedAction::Drop)) if asked == build)

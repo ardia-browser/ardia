@@ -30,6 +30,7 @@ fn configured_updater() -> UpdaterState {
         automatic_downloads: true,
         can_check: true,
         session_in_progress: false,
+        install: Default::default(),
         last_check_ms: None,
         version: "1.0.0".into(),
         display_version: "1.0.0".into(),

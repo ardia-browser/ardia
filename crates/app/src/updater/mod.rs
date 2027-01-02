@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
-use ui::host::{PendingUpdate, UpdateChannel, UpdateCommand, UpdaterState};
+use ui::host::{PendingUpdate, UpdateChannel, UpdateCommand, UpdaterInstall, UpdaterState};
 
 use crate::update_cadence::{self, Cadence};
 
@@ -377,6 +377,12 @@ impl Updater {
         let version = platform::short_version().unwrap_or_default();
         let sparkle = self.sparkle.as_ref();
         let ready_held = sparkle.is_some_and(platform::Sparkle::has_ready_reply);
+        let installing = !ready_held
+            && sparkle.is_some_and(|sparkle| {
+                sparkle.installing()
+                    || (sparkle.session_in_progress()
+                        && install_when_ready_for(sparkle.current_session()))
+            });
         let switch_check = self.switch.report().filter(|report| {
             report.phase != ui::host::SwitchPhase::Ready || self.can_offer_restart()
         });
@@ -393,6 +399,11 @@ impl Updater {
             can_check: sparkle.is_none_or(|sparkle| sparkle.can_check() || ready_held),
             session_in_progress: sparkle
                 .is_some_and(|sparkle| sparkle.session_in_progress() && !ready_held),
+            install: if installing {
+                UpdaterInstall::UnderWay
+            } else {
+                UpdaterInstall::Idle
+            },
             last_check_ms: sparkle.and_then(platform::Sparkle::last_check_ms),
             display_version: display_version(&version),
             version,

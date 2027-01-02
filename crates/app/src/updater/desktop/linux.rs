@@ -989,6 +989,68 @@ mod tests {
         );
     }
 
+    fn install_shown() -> ui::host::UpdaterInstall {
+        updater::peek_state().unwrap().install
+    }
+
+    fn times_told() -> Rc<std::cell::Cell<u32>> {
+        let told = Rc::new(std::cell::Cell::new(0));
+        let counter = told.clone();
+        updater::on_pending_change(move || counter.set(counter.get() + 1));
+        told
+    }
+
+    #[test]
+    fn a_background_check_beside_a_staged_update_is_not_an_install() {
+        let _serial = RELAUNCH_TESTS.lock();
+        let feed: Arc<parking_lot::Mutex<()>> = Arc::default();
+        let unanswered = feed.lock();
+        let held = feed.clone();
+        let nothing_newer = updates::tests::with_appcast(&[("0.2.1", false)], Vec::new());
+        let run = Running::start(Some("0.2.99"), move |url| {
+            drop(held.lock());
+            (nothing_newer.handler)("GET", url, None)
+        });
+        updater::with(true, true, |updater| {
+            updater.sparkle.as_ref().unwrap().check_in_background()
+        });
+        assert!(run.backend.busy());
+        assert_eq!(install_shown(), ui::host::UpdaterInstall::Idle);
+        drop(unanswered);
+    }
+
+    #[test]
+    fn a_clicked_restart_is_an_install_from_the_press() {
+        let _serial = RELAUNCH_TESTS.lock();
+        let run = Running::start(Some("0.2.99"), |_| crate::net::Reply::default());
+        assert_eq!(install_shown(), ui::host::UpdaterInstall::Idle);
+        let told = times_told();
+        run.ask(ui::host::UpdateCommand::Install);
+        assert!(told.get() > 0, "the press is announced");
+        assert_eq!(install_shown(), ui::host::UpdaterInstall::UnderWay);
+        assert!(run.reaches(|| run.installed().is_some() && !run.backend.busy()));
+        assert_eq!(install_shown(), ui::host::UpdaterInstall::Idle);
+    }
+
+    #[test]
+    fn a_dismissed_password_prompt_ends_the_install_and_tells_settings() {
+        let _serial = RELAUNCH_TESTS.lock();
+        let run = Running::start(Some("0.2.99"), |_| crate::net::Reply::default());
+        updates::tests::helper_script(run.lib.path(), "echo 'failed cancelled'");
+        let ready = run.backend.ready(UpdateChannel::Stable).unwrap();
+        let told = times_told();
+        kind::install_ready(
+            Arc::downgrade(&run.app),
+            &run.backend,
+            ready,
+            UpdateChannel::Stable,
+        );
+        assert_eq!(install_shown(), ui::host::UpdaterInstall::UnderWay);
+        assert!(run.reaches(|| !run.backend.busy()));
+        assert_eq!(install_shown(), ui::host::UpdaterInstall::Idle);
+        assert_eq!(told.get(), 1, "the end of the install is announced");
+    }
+
     #[test]
     fn a_click_on_a_ready_button_ends_in_time_even_when_its_package_was_just_dropped() {
         use ui::host::{PendingUpdate, UpdateCommand};

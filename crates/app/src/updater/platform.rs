@@ -79,6 +79,9 @@ impl Sparkle {
     pub fn current_session(&self) -> Option<u64> {
         None
     }
+    pub fn installing(&self) -> bool {
+        false
+    }
     pub fn last_check_ms(&self) -> Option<f64> {
         None
     }

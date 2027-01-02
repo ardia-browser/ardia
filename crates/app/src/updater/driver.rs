@@ -123,6 +123,12 @@ define_class!(
                         return skip_keeping_skips(reply);
                     }
                     StagedAnswer::Install => {
+                        note_later(SwitchEvent::Installing {
+                            channel: current_channel(),
+                            version: (!version.is_empty()).then_some(version),
+                        });
+                        updater::settle_now();
+                        updater::notify_updates();
                         let reply = SendChoiceReply(reply.copy());
                         let hold =
                             crate::update_prewarm::before_install(&build, move |outcome| {

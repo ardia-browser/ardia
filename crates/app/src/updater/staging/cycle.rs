@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use super::{
     ANSWERING, DROP_FAILURES, FOLLOW_UP, HURRY_UNTIL, INSTALLING, STAGED_ACTION, StagedAction,
-    dropping, forget_staged, hurrying_drop, staged,
+    dropping, forget_staged, hurrying_drop, staged, staged_install_under_way,
 };
 use crate::updater::skip::mark_skip_sent;
 use crate::updater::{
@@ -31,6 +31,7 @@ impl Updater {
     }
 
     pub(crate) fn cycle_finished(&mut self, failed: bool, session: Option<u64>) {
+        let was_installing = staged_install_under_way();
         clear_install_when_ready_for(session);
         if !failed {
             DROP_FAILURES.with(|failures| failures.set(0));
@@ -90,6 +91,9 @@ impl Updater {
             }
             self.force_next = true;
             arm_tick(Duration::from_secs(1));
+        }
+        if was_installing && !staged_install_under_way() {
+            notify_updates();
         }
         if FOLLOW_UP.with(|follow| follow.replace(false)) {
             self.force_next = true;
@@ -151,6 +155,7 @@ impl Updater {
             .as_ref()
             .is_some_and(platform::Sparkle::install)
         {
+            notify_updates();
             return;
         }
         match staged().filter(|_| pending.downloaded) {
@@ -159,6 +164,7 @@ impl Updater {
                 STAGED_ACTION.with(|action| {
                     *action.borrow_mut() = Some((staged.build, StagedAction::Install))
                 });
+                notify_updates();
                 if !self.answer_now() {
                     arm_tick(Duration::from_secs(1));
                 }

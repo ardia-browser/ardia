@@ -4,7 +4,9 @@ use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, div, prelude::*,
 };
 
-use crate::host::{PendingUpdate, SwitchPhase, UpdateChannel, UpdateStage, UpdaterState};
+use crate::host::{
+    PendingUpdate, SwitchPhase, UpdateChannel, UpdateStage, UpdaterInstall, UpdaterState,
+};
 use crate::msg::Msg;
 use crate::primitives::controls::{PushButton, Segmented, Toggle, spinner};
 use crate::primitives::tokens::space;
@@ -101,6 +103,7 @@ pub fn busy(state: Option<&UpdaterState>) -> bool {
     };
     let phase = state.switch_check.as_ref().map(|check| check.phase);
     state.session_in_progress
+        || state.install == UpdaterInstall::UnderWay
         || matches!(
             phase,
             Some(
@@ -128,7 +131,7 @@ fn installing(state: &UpdaterState, pending: Option<&PendingUpdate>) -> bool {
         state.switch_check.as_ref().map(|check| check.phase),
         Some(SwitchPhase::Waiting | SwitchPhase::Checking)
     );
-    pending.is_some() && !state.can_check && state.session_in_progress && !checking
+    pending.is_some() && state.install == UpdaterInstall::UnderWay && !checking
 }
 
 enum Activity<'a> {
@@ -157,7 +160,7 @@ fn activity<'a>(state: &UpdaterState, pending: Option<&'a PendingUpdate>) -> Act
                 Some(SwitchPhase::Downloading | SwitchPhase::Installing) => {
                     Activity::SwitchUpdating
                 }
-                Some(SwitchPhase::Ready) => Activity::SwitchReady,
+                Some(SwitchPhase::Ready) if !installing(state, pending) => Activity::SwitchReady,
                 _ => match pending {
                     Some(update) if installing(state, pending) => {
                         Activity::Installing(&update.version)
@@ -221,6 +224,16 @@ pub fn check_now(state: Option<&UpdaterState>, pending: Option<&PendingUpdate>) 
             checking: true,
             ..idle
         },
+        Activity::Downloaded(_) | Activity::Offered(_)
+            if !state.can_check && state.session_in_progress =>
+        {
+            CheckNow {
+                title: "Checking…",
+                checking: true,
+                pressable: false,
+                ..idle
+            }
+        }
         Activity::Downloaded(_) => CheckNow {
             title: "Restart to Update",
             installs: true,
@@ -592,6 +605,7 @@ mod tests {
             automatic_downloads: true,
             can_check: true,
             session_in_progress: false,
+            install: UpdaterInstall::Idle,
             last_check_ms: None,
             version: "0.3.0".into(),
             display_version: "0.3.0".into(),
@@ -674,6 +688,7 @@ mod tests {
         let installing = UpdaterState {
             can_check: false,
             session_in_progress: true,
+            install: UpdaterInstall::UnderWay,
             ..state()
         };
         let installing = check_now(Some(&installing), Some(&downloaded));
@@ -686,6 +701,24 @@ mod tests {
             ),
             ("Updating…", true, false, false)
         );
+        let background = UpdaterState {
+            can_check: false,
+            session_in_progress: true,
+            ..state()
+        };
+        for waiting in [&available, &downloaded] {
+            let rechecked = check_now(Some(&background), Some(waiting));
+            assert_eq!(
+                (
+                    rechecked.title,
+                    rechecked.checking,
+                    rechecked.pressable,
+                    rechecked.installs
+                ),
+                ("Checking…", true, false, false)
+            );
+        }
+        assert!(!under_way(Some(&background), Some(&downloaded)));
         let rechecking = check_now(
             Some(&with_phase(SwitchPhase::Checking, None)),
             Some(&downloaded),
@@ -695,16 +728,15 @@ mod tests {
             ("Checking…", false)
         );
         assert!(!check_now(Some(&state()), None).installs);
-        let busy = UpdaterState {
-            can_check: false,
-            session_in_progress: true,
+        let unmarked_install = UpdaterState {
+            install: UpdaterInstall::UnderWay,
             ..state()
         };
-        assert!(under_way(Some(&busy), Some(&downloaded)));
-        assert!(!under_way(Some(&busy), None));
+        assert!(busy(Some(&unmarked_install)));
+        assert!(under_way(Some(&unmarked_install), Some(&downloaded)));
+        assert!(!under_way(Some(&unmarked_install), None));
         let switching = UpdaterState {
-            can_check: false,
-            session_in_progress: true,
+            install: UpdaterInstall::UnderWay,
             ..with_phase(SwitchPhase::Checking, None)
         };
         assert!(!under_way(Some(&switching), Some(&available)));
@@ -812,16 +844,22 @@ mod tests {
             Some(SwitchPhase::UpToDate),
             Some(SwitchPhase::NewerThanLatest),
             Some(SwitchPhase::Failed),
+            Some(SwitchPhase::Ready),
         ];
         let (available, downloaded) = (waiting_update(false), waiting_update(true));
         for phase in phases {
-            for (can_check, session_in_progress) in
-                [(true, false), (true, true), (false, true), (false, false)]
-            {
+            for case in 0..8 {
+                let (can_check, session_in_progress) = (case & 1 == 0, case & 2 != 0);
+                let install = if case & 4 == 0 {
+                    UpdaterInstall::Idle
+                } else {
+                    UpdaterInstall::UnderWay
+                };
                 for pending in [&available, &downloaded] {
                     let state = UpdaterState {
                         can_check,
                         session_in_progress,
+                        install,
                         last_check_ms: Some(1_700_000_000_000.0),
                         switch_check: phase
                             .and_then(|phase| with_phase(phase, Some("0.3.9")).switch_check),
@@ -830,9 +868,24 @@ mod tests {
                     let button = check_now(Some(&state), Some(pending));
                     let line =
                         status_line(Some(&state), Some(pending)).expect("a configured updater");
-                    let case = format!("{phase:?} {can_check} {session_in_progress} {pending:?}");
-                    let (title, installs, expected) = if !can_check && session_in_progress {
+                    let case = format!(
+                        "{phase:?} {can_check} {session_in_progress} {install:?} {pending:?}"
+                    );
+                    let (title, installs, expected) = if install == UpdaterInstall::UnderWay {
                         ("Updating…", false, "Installing Ardia 0.4.0…")
+                    } else if phase == Some(SwitchPhase::Ready) {
+                        (
+                            "Restart to Update",
+                            true,
+                            "Ardia 0.3.9 is ready. Restart to finish updating.",
+                        )
+                    } else if !can_check && session_in_progress {
+                        let line = if pending.downloaded {
+                            "Ardia 0.4.0 is ready. Restart to finish updating."
+                        } else {
+                            "Ardia 0.4.0 is available."
+                        };
+                        ("Checking…", false, line)
                     } else if pending.downloaded {
                         (
                             "Restart to Update",

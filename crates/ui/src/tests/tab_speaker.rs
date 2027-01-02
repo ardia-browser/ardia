@@ -64,56 +64,25 @@ fn press_twice_and_check(
 }
 
 #[gpui::test]
-fn a_rows_speaker_mutes_and_unmutes_a_background_tab_without_selecting_it(cx: &mut TestAppContext) {
+fn speaker_mutes_and_unmutes_a_background_tab_without_selecting_it(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    let browser = Browser::open(cx);
-    let playing = browser.active();
-    let shown = browser.new_tab(cx, "https://example.net/");
-    audible(&browser, cx, &playing);
-    press_twice_and_check(
-        &browser,
-        cx,
-        selector("row-mute", &playing),
-        &playing,
-        &shown,
-    );
-}
-
-#[gpui::test]
-fn a_rows_speaker_inside_a_held_selection_does_not_pick_the_tab(cx: &mut TestAppContext) {
-    let _clock = SteppedClock::start();
-    let browser = Browser::open(cx);
-    let playing = browser.active();
-    let other = browser.new_tab(cx, "https://example.org/");
-    let shown = browser.new_tab(cx, "https://example.net/");
-    audible(&browser, cx, &playing);
-    browser.select_tabs(cx, vec![playing.clone(), other]);
-    browser.redraw(cx);
-    press_twice_and_check(
-        &browser,
-        cx,
-        selector("row-mute", &playing),
-        &playing,
-        &shown,
-    );
-}
-
-#[gpui::test]
-fn a_strip_chips_speaker_mutes_and_unmutes_a_background_tab_without_selecting_it(
-    cx: &mut TestAppContext,
-) {
-    let _clock = SteppedClock::start();
-    let browser = top_strip(cx);
-    let playing = browser.active();
-    let shown = browser.new_tab(cx, "https://example.net/");
-    audible(&browser, cx, &playing);
-    press_twice_and_check(
-        &browser,
-        cx,
-        selector("strip-mute", &playing),
-        &playing,
-        &shown,
-    );
+    for (top, held) in [(false, false), (false, true), (true, false)] {
+        let browser = if top {
+            top_strip(cx)
+        } else {
+            Browser::open(cx)
+        };
+        let playing = browser.active();
+        let other = held.then(|| browser.new_tab(cx, "https://example.org/"));
+        let shown = browser.new_tab(cx, "https://example.net/");
+        audible(&browser, cx, &playing);
+        if let Some(other) = other {
+            browser.select_tabs(cx, vec![playing.clone(), other]);
+            browser.redraw(cx);
+        }
+        let prefix = if top { "strip-mute" } else { "row-mute" };
+        press_twice_and_check(&browser, cx, selector(prefix, &playing), &playing, &shown);
+    }
 }
 
 #[gpui::test]

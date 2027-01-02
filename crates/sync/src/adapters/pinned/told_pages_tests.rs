@@ -1,4 +1,5 @@
 use std::collections::{HashSet, VecDeque};
+use std::sync::Arc;
 
 use serde_json::json;
 use state::actions::Action;
@@ -10,7 +11,7 @@ use state::windows::WindowKind;
 use state::{BrowserState, BrowserStore, ProfileId, TabId};
 
 use super::super::open_tabs::{OPEN_TAB, apply_open_tabs};
-use super::super::{PIN_TAB, PinnedAdapter, main_windows, tab_mut};
+use super::super::{CycleContext, PIN_TAB, PinnedAdapter, tab_mut};
 use super::{Next, Page, Sent, TITLE_REST_MS, Told, forget_pages_sync_wrote, with_told};
 use crate::adapters::data_engine::fake;
 
@@ -195,41 +196,50 @@ fn a_title_that_keeps_changing_goes_out_once_per_rest() {
     assert!((5..=7).contains(&sent), "{sent} titles went out in an hour");
 }
 
-#[test]
-fn only_a_page_sync_wrote_to_the_copy_that_is_sent_is_forgotten() {
+fn open_ctx_with_windows(count: usize) -> (CycleContext, ProfileId, Arc<BrowserStore>, Vec<TabId>) {
     let (cx, _) = fake::context(
         BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0),
         "AAAA",
     );
     let profile = ProfileId::new("default");
     let store = cx.host.store().clone();
-    for _ in 0..2 {
-        let act = Action::OpenWindow {
-            kind: WindowKind::Main,
-            profile: Some(profile.clone()),
-            url: Some("https://chat.example/".into()),
-            frame: None,
-        };
-        store.dispatch(act).unwrap();
+    let mut tabs = Vec::with_capacity(count);
+    for _ in 0..count {
+        let window = store
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: Some(profile.clone()),
+                url: Some("https://chat.example/".into()),
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        tabs.push(store.snapshot().windows[&window].tab_ids[0].clone());
     }
+    (cx, profile, store, tabs)
+}
+
+fn remember_told(cx: &CycleContext, profile: &ProfileId, prefix: &str, record: &str) {
+    let told = Told::after(None, sent(false, (0, 0)), None);
+    with_told(cx, profile, prefix, |all| {
+        all.insert(record.to_owned(), told)
+    });
+}
+
+#[test]
+fn only_a_page_sync_wrote_to_the_copy_that_is_sent_is_forgotten() {
+    let (cx, profile, store, copies) = open_ctx_with_windows(2);
     let mut before = (*store.snapshot()).clone();
-    let copies: Vec<TabId> = main_windows(&before)
-        .iter()
-        .map(|w| w.tab_ids[0].clone())
-        .collect();
     let key = before.tabs[&copies[0]].pin_key().to_owned();
     tab_mut(&mut before, copies[1].as_str()).unwrap().pin_key = Some(key.clone());
     let record = format!("{OPEN_TAB}{key}");
-    let told = Told::after(None, sent(false, (0, 0)), None);
-    with_told(&cx, &profile, OPEN_TAB, |all| {
-        all.insert(record.clone(), told)
-    });
+    remember_told(&cx, &profile, OPEN_TAB, &record);
     let mut remembered = Vec::new();
     for copy in [&copies[1], &copies[0]] {
         let mut after = before.clone();
         tab_mut(&mut after, copy.as_str()).unwrap().title = "from sync".into();
-        let wrote = Some((before.clone(), after));
-        forget_pages_sync_wrote(&cx, &profile, OPEN_TAB, wrote);
+        forget_pages_sync_wrote(&cx, &profile, OPEN_TAB, Some((before.clone(), after)));
         remembered.push(with_told(&cx, &profile, OPEN_TAB, |all| {
             all.contains_key(&record)
         }));
@@ -239,38 +249,22 @@ fn only_a_page_sync_wrote_to_the_copy_that_is_sent_is_forgotten() {
 
 #[test]
 fn a_change_from_sync_that_never_got_installed_forgets_nothing() {
-    let (cx, _) = fake::context(
-        BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0),
-        "AAAA",
-    );
-    let profile = ProfileId::new("default");
-    let store = cx.host.store().clone();
-    let url = "https://chat.example/";
-    let act = Action::OpenWindow {
-        kind: WindowKind::Main,
-        profile: Some(profile.clone()),
-        url: Some(url.into()),
-        frame: None,
-    };
-    let window = store.dispatch(act).unwrap().window.unwrap();
+    let (cx, profile, store, tabs) = open_ctx_with_windows(1);
+    let id = tabs[0].clone();
     let mut state = (*store.snapshot()).clone();
-    let id = state.windows[&window].tab_ids[0].clone();
     let tab = tab_mut(&mut state, id.as_str()).unwrap();
     tab.page = TabPage::IDLE;
     let record = format!("{OPEN_TAB}{}", tab.pin_key());
     store.replace(state);
-    let told = Told::after(None, sent(false, (0, 0)), None);
-    with_told(&cx, &profile, OPEN_TAB, |all| {
-        all.insert(record.clone(), told)
-    });
-    let value = json!({ "u": url, "t": "from sync", "pos": "l", "g": null, "a": 0 });
+    remember_told(&cx, &profile, OPEN_TAB, &record);
+    let value =
+        json!({ "u": "https://chat.example/", "t": "from sync", "pos": "l", "g": null, "a": 0 });
     let visible = IndexMap::from_iter([(record.clone(), value)]);
     let changed = IndexSet::from_iter([record.clone()]);
     let apply = || {
         let landed = apply_open_tabs(&cx, &profile, &visible, &changed, &HashSet::new(), 1);
         let kept = with_told(&cx, &profile, OPEN_TAB, |all| all.contains_key(&record));
-        let title = store.snapshot().tabs[&id].title.clone();
-        (landed, kept, title)
+        (landed, kept, store.snapshot().tabs[&id].title.clone())
     };
     let edited = id.clone();
     *cx.host.before_install.lock() = Some(Box::new(move |store: &BrowserStore| {
@@ -285,33 +279,20 @@ fn a_change_from_sync_that_never_got_installed_forgets_nothing() {
 
 #[test]
 fn a_title_that_changes_here_while_sync_edits_a_pin_forgets_nothing() {
-    let (cx, _) = fake::context(
-        BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0),
-        "AAAA",
-    );
-    let profile = ProfileId::new("default");
-    let store = cx.host.store().clone();
-    let url = "https://chat.example/";
-    let act = Action::OpenWindow {
-        kind: WindowKind::Main,
-        profile: Some(profile.clone()),
-        url: Some(url.into()),
-        frame: None,
-    };
-    let window = store.dispatch(act).unwrap().window.unwrap();
-    let id = store.snapshot().windows[&window].tab_ids[0].clone();
-    let pin = Some(TabPin::TILE);
-    let tab = id.clone();
-    store.dispatch(Action::SetPin { tab, pin }).unwrap();
+    let (cx, profile, store, tabs) = open_ctx_with_windows(1);
+    let id = tabs[0].clone();
+    store
+        .dispatch(Action::SetPin {
+            tab: id.clone(),
+            pin: Some(TabPin::TILE),
+        })
+        .unwrap();
     let mut state = (*store.snapshot()).clone();
     let tab = tab_mut(&mut state, id.as_str()).unwrap();
     tab.page = TabPage::LOADED;
     let record = format!("{PIN_TAB}{}", tab.pin_key());
     store.replace(state);
-    let told = Told::after(None, sent(false, (0, 0)), None);
-    with_told(&cx, &profile, PIN_TAB, |all| {
-        all.insert(record.clone(), told)
-    });
+    remember_told(&cx, &profile, PIN_TAB, &record);
     let edited = id.clone();
     let mut done = false;
     *cx.host.before_install.lock() = Some(Box::new(move |store: &BrowserStore| {
@@ -321,8 +302,7 @@ fn a_title_that_changes_here_while_sync_edits_a_pin_forgets_nothing() {
             store.replace(next);
         }
     }));
-    let value =
-        json!({ "g": null, "u": url, "t": "Team", "i": null, "ti": "from sync", "pos": "l" });
+    let value = json!({ "g": null, "u": "https://chat.example/", "t": "Team", "i": null, "ti": "from sync", "pos": "l" });
     let visible = IndexMap::from_iter([(record.clone(), value)]);
     let changed = IndexSet::from_iter([record.clone()]);
     let state = ScopeState::default();
@@ -330,13 +310,8 @@ fn a_title_that_changes_here_while_sync_edits_a_pin_forgets_nothing() {
     let mut adapter = PinnedAdapter { cx, profile };
     assert!(adapter.apply(&visible, &changed, &records));
     let s = store.snapshot();
-    let tab = &s.tabs[&id];
-    assert_eq!(
-        tab.custom_title.as_deref(),
-        Some("Team"),
-        "sync's name landed"
-    );
-    assert_eq!(tab.title, "changed here");
+    assert_eq!(s.tabs[&id].custom_title.as_deref(), Some("Team"));
+    assert_eq!(s.tabs[&id].title, "changed here");
     assert!(with_told(&adapter.cx, &adapter.profile, PIN_TAB, |all| all
         .contains_key(&record)));
 }

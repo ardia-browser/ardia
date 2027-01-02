@@ -251,46 +251,49 @@ fn a_popup_shown_while_ardia_is_in_the_background_leaves_the_keyboard_alone(
 }
 
 #[gpui::test]
-fn leaving_ardia_before_the_engine_focus_lands_drops_it(cx: &mut TestAppContext) {
-    let (browser, _) = shown_page(cx);
-    hand_off_to_popup(&browser, cx);
-
-    leave_ardia(&browser, cx);
-    frames(&browser, cx, 6);
-
-    assert_eq!(
-        engine_focus_asks(&browser),
-        0,
-        "the popup's web contents don't take the keyboard from the app the user switched to"
-    );
+fn leaving_ardia_or_opening_close_confirmation_before_engine_focus_lands_drops_it(
+    cx: &mut TestAppContext,
+) {
+    for confirm_close in [false, true] {
+        let (browser, _) = shown_page(cx);
+        hand_off_to_popup(&browser, cx);
+        if confirm_close {
+            ask_to_confirm_close(&browser, cx);
+        } else {
+            leave_ardia(&browser, cx);
+        }
+        frames(&browser, cx, 6);
+        assert_eq!(
+            engine_focus_asks(&browser),
+            0,
+            "confirm_close={confirm_close}"
+        );
+    }
 }
 
 #[gpui::test]
-fn a_popup_measuring_itself_leaves_the_keys_typed_into_the_new_tab_box(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    activate(cx, browser.handle.into());
-    browser.keys(cx, "cmd-t");
-    assert!(browser.view(cx, |view| view.panel.is_hero()));
-    assert!(
-        bar_focused(&browser, cx),
-        "the New Tab box has the keyboard"
-    );
-
-    show_popup(&browser, cx, Some(popup(false)));
-    browser.typed(cx, "weather");
-    show_popup(&browser, cx, Some(popup(true)));
-    frames(&browser, cx, 6);
-
-    assert!(
-        bar_focused(&browser, cx),
-        "keys typed into the New Tab box keep landing there"
-    );
-    assert_eq!(
-        browser.view(cx, |view| view.panel.typed().to_owned()),
-        "weather"
-    );
-    assert!(!popup_holds_focus(&browser, cx));
-    assert_eq!(engine_focus_asks(&browser), 0);
+fn a_popup_measuring_itself_leaves_edited_new_tab_box_alone(cx: &mut TestAppContext) {
+    for (typed, backspace, want) in [("weather", false, "weather"), ("a", true, "")] {
+        let browser = Browser::open(cx);
+        activate(cx, browser.handle.into());
+        browser.keys(cx, "cmd-t");
+        if !backspace {
+            assert!(browser.view(cx, |view| view.panel.is_hero()));
+        }
+        assert!(bar_focused(&browser, cx));
+        show_popup(&browser, cx, Some(popup(false)));
+        browser.typed(cx, typed);
+        if backspace {
+            browser.keys(cx, "backspace");
+            assert_eq!(browser.view(cx, |view| view.panel.typed().to_owned()), want);
+        }
+        show_popup(&browser, cx, Some(popup(true)));
+        frames(&browser, cx, 6);
+        assert!(bar_focused(&browser, cx));
+        assert_eq!(browser.view(cx, |view| view.panel.typed().to_owned()), want);
+        assert!(!popup_holds_focus(&browser, cx));
+        assert_eq!(engine_focus_asks(&browser), 0);
+    }
 }
 
 #[gpui::test]
@@ -333,30 +336,6 @@ fn a_replacement_popup_ignores_the_engine_focus_meant_for_the_one_it_replaced(
         "the engine is never asked to focus a popup still invisible while it measures"
     );
     assert_eq!(engine_focus_asks_for(&browser, REPLACEMENT_VIEW), 0);
-}
-
-#[gpui::test]
-fn a_popup_measuring_itself_leaves_the_new_tab_box_after_typing_and_deleting(
-    cx: &mut TestAppContext,
-) {
-    let browser = Browser::open(cx);
-    activate(cx, browser.handle.into());
-    browser.keys(cx, "cmd-t");
-    assert!(bar_focused(&browser, cx));
-
-    show_popup(&browser, cx, Some(popup(false)));
-    browser.typed(cx, "a");
-    browser.keys(cx, "backspace");
-    assert_eq!(browser.view(cx, |view| view.panel.typed().to_owned()), "");
-    show_popup(&browser, cx, Some(popup(true)));
-    frames(&browser, cx, 6);
-
-    assert!(
-        bar_focused(&browser, cx),
-        "a New Tab box the user edited keeps the keyboard even when its text ends up unchanged"
-    );
-    assert!(!popup_holds_focus(&browser, cx));
-    assert_eq!(engine_focus_asks(&browser), 0);
 }
 
 #[gpui::test]
@@ -406,21 +385,6 @@ fn a_popup_measuring_itself_leaves_the_keyboard_with_a_close_confirmation(cx: &m
     );
     assert!(page_holds_focus(&browser, cx, &tab));
     assert_eq!(engine_focus_asks(&browser), 0);
-}
-
-#[gpui::test]
-fn a_close_confirmation_opened_before_the_engine_focus_lands_drops_it(cx: &mut TestAppContext) {
-    let (browser, _) = shown_page(cx);
-    hand_off_to_popup(&browser, cx);
-
-    ask_to_confirm_close(&browser, cx);
-    frames(&browser, cx, 6);
-
-    assert_eq!(
-        engine_focus_asks(&browser),
-        0,
-        "the popup's web contents don't take the keyboard from a confirmation that opened meanwhile"
-    );
 }
 
 #[gpui::test]

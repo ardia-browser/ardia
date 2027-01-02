@@ -193,38 +193,26 @@ fn coming_back_from_past_the_outer_edge_keeps_the_sidebar(cx: &mut TestAppContex
 }
 
 #[gpui::test]
-fn entering_the_page_after_drifting_out_closes_at_once(cx: &mut TestAppContext) {
+fn entering_the_page_or_losing_focus_after_drifting_out_closes_at_once(cx: &mut TestAppContext) {
     let _clock = SteppedClock::start();
-    for setup in SETUPS {
-        let peeked = peek_out(cx, setup);
-        peeked.leave_past_outer_edge(cx);
-        peeked.wait(cx, STEP * 5);
-        assert!(peeked.peeking(), "{}: still dwelling", label(setup));
-        peeked.move_to(cx, peeked.page);
-        peeked.wait(cx, STEP);
-        assert!(
-            !peeked.peeking(),
-            "{}: re-entering the page closes the sidebar without waiting out the dwell",
-            label(setup)
-        );
-    }
-}
-
-#[gpui::test]
-fn losing_focus_after_drifting_out_closes_at_once(cx: &mut TestAppContext) {
-    let _clock = SteppedClock::start();
-    for setup in SETUPS {
-        let peeked = peek_out(cx, setup);
-        peeked.leave_past_outer_edge(cx);
-        peeked.wait(cx, STEP * 5);
-        assert!(peeked.peeking(), "{}: still dwelling", label(setup));
-        peeked.visual(cx).deactivate_window();
-        peeked.wait(cx, STEP);
-        assert!(
-            !peeked.peeking(),
-            "{}: the window losing focus closes the sidebar without waiting out the dwell",
-            label(setup)
-        );
+    for lose_focus in [false, true] {
+        for setup in SETUPS {
+            let peeked = peek_out(cx, setup);
+            peeked.leave_past_outer_edge(cx);
+            peeked.wait(cx, STEP * 5);
+            assert!(peeked.peeking(), "{}: still dwelling", label(setup));
+            if lose_focus {
+                peeked.visual(cx).deactivate_window();
+            } else {
+                peeked.move_to(cx, peeked.page);
+            }
+            peeked.wait(cx, STEP);
+            assert!(
+                !peeked.peeking(),
+                "{} (lose_focus={lose_focus}): closes at once",
+                label(setup)
+            );
+        }
     }
 }
 

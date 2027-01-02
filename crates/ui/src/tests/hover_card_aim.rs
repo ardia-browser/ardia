@@ -1,6 +1,6 @@
 use std::time::Duration;
 
-use gpui::{Bounds, Modifiers, TestAppContext, point, px, size};
+use gpui::{Bounds, Modifiers, TestAppContext, VisualTestContext, point, px, size};
 use state::model::SidebarSide;
 
 use super::support::Browser;
@@ -60,16 +60,12 @@ fn only_an_exit_behind_or_above_the_row_dismisses_at_once() {
     );
 }
 
-#[gpui::test]
-fn a_card_stays_while_the_pointer_heads_for_it_through_the_row_below(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let first = browser.new_tab(cx, "https://example.org/");
-    let second = browser.new_tab(cx, "https://example.net/");
-    browser.new_tab(cx, "https://example.com/");
-    browser.settle_rows(cx);
-    let row_selector: &'static str =
-        Box::leak(format!("tab-row:{}", first.as_str()).into_boxed_str());
-    let row = browser.drawn(cx, row_selector);
+fn open_hover_card(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    tab: &state::TabId,
+) -> (VisualTestContext, Bounds<gpui::Pixels>) {
+    let row = browser.drawn(cx, super::support::tab_row_selector(tab));
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(row.center(), None, Modifiers::none());
     visual.run_until_parked();
@@ -85,45 +81,41 @@ fn a_card_stays_while_the_pointer_heads_for_it_through_the_row_below(cx: &mut Te
         waited += 10;
         assert!(waited < 2000, "the card shows once the pointer rests");
     }
+    (visual, row)
+}
+
+#[gpui::test]
+fn a_card_stays_while_the_pointer_heads_for_it_through_the_row_below(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let first = browser.new_tab(cx, "https://example.org/");
+    let second = browser.new_tab(cx, "https://example.net/");
+    browser.new_tab(cx, "https://example.com/");
+    browser.settle_rows(cx);
+    let (mut visual, row) = open_hover_card(&browser, cx, &first);
     let window = browser.window.as_str().to_owned();
     assert_eq!(shown_tab(&window), Some(first.clone()));
-    let below = point(row.center().x + px(12.), row.bottom() + px(4.));
-    visual.simulate_mouse_move(below, None, Modifiers::none());
-    visual.run_until_parked();
-    assert_eq!(
-        shown_tab(&window),
-        Some(first.clone()),
-        "leaving the row downward, toward the card, keeps it, as the old app's aim hold did"
+    visual.simulate_mouse_move(
+        point(row.center().x + px(12.), row.bottom() + px(4.)),
+        None,
+        Modifiers::none(),
     );
+    visual.run_until_parked();
+    assert_eq!(shown_tab(&window), Some(first.clone()));
     visual.executor().advance_clock(Duration::from_millis(180));
     visual.run_until_parked();
-    assert_eq!(
-        shown_tab(&window),
-        Some(first.clone()),
-        "the 160 ms leave grace doesn't end an aim hold early"
-    );
+    assert_eq!(shown_tab(&window), Some(first.clone()));
     visual.executor().advance_clock(Duration::from_millis(
         crate::sidebar::hover_card::AIM_HOLD_DEBOUNCE_MS,
     ));
     visual.run_until_parked();
-    assert_ne!(
-        shown_tab(&window),
-        Some(first),
-        "a pointer that never reaches the card lets it go once the aim hold ends"
-    );
-    assert!(
-        crate::sidebar::hover_card::holds_card(&window, &second),
-        "the row the pointer stopped on takes the hover, so its own card follows"
-    );
+    assert_ne!(shown_tab(&window), Some(first));
+    assert!(crate::sidebar::hover_card::holds_card(&window, &second));
     let mut waited = 0;
     while shown_tab(&window) != Some(second.clone()) {
         visual.executor().advance_clock(Duration::from_millis(10));
         visual.run_until_parked();
         waited += 10;
-        assert!(
-            waited < 2000,
-            "the crossed row's own card opens with no further pointer movement"
-        );
+        assert!(waited < 2000, "the crossed row's own card opens");
     }
 }
 
@@ -134,42 +126,27 @@ fn a_hold_that_is_overtaken_never_cancels_the_next_rows_hover(cx: &mut TestAppCo
     browser.new_tab(cx, "https://example.net/");
     let third = browser.new_tab(cx, "https://example.com/");
     browser.settle_rows(cx);
-    let selector = |tab: &state::TabId| -> &'static str {
-        Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str())
-    };
-    let row = browser.drawn(cx, selector(&first));
-    let far = browser.drawn(cx, selector(&third));
-    let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(row.center(), None, Modifiers::none());
-    visual.run_until_parked();
+    let far = browser.drawn(cx, super::support::tab_row_selector(&third));
+    let (mut visual, row) = open_hover_card(&browser, cx, &first);
+    let window = browser.window.as_str().to_owned();
     visual.simulate_mouse_move(
-        row.center() + point(px(2.), px(0.)),
+        point(row.center().x + px(12.), row.bottom() + px(4.)),
         None,
         Modifiers::none(),
     );
-    let mut waited = 0;
-    while visual.debug_bounds("tab-hover-card").is_none() {
-        visual.executor().advance_clock(Duration::from_millis(10));
-        visual.run_until_parked();
-        waited += 10;
-        assert!(waited < 2000, "the card shows once the pointer rests");
-    }
-    let window = browser.window.as_str().to_owned();
-    let below = point(row.center().x + px(12.), row.bottom() + px(4.));
-    visual.simulate_mouse_move(below, None, Modifiers::none());
     visual.run_until_parked();
     assert_eq!(shown_tab(&window), Some(first));
-    let away = point(far.origin.x + px(4.), far.center().y);
-    visual.simulate_mouse_move(away, None, Modifiers::none());
+    visual.simulate_mouse_move(
+        point(far.origin.x + px(4.), far.center().y),
+        None,
+        Modifiers::none(),
+    );
     visual.run_until_parked();
     visual.executor().advance_clock(Duration::from_millis(
         crate::sidebar::hover_card::AIM_HOLD_DEBOUNCE_MS + 20,
     ));
     visual.run_until_parked();
-    assert!(
-        crate::sidebar::hover_card::holds_card(&window, &third),
-        "the earlier hold's timer doesn't clear the hover of the row the pointer went on to"
-    );
+    assert!(crate::sidebar::hover_card::holds_card(&window, &third));
 }
 
 #[gpui::test]
@@ -236,24 +213,7 @@ fn clicking_the_page_while_a_tab_hover_card_is_open_dismisses_it_immediately(
     let tab = browser.new_tab(cx, "https://example.org/");
     browser.settle_rows(cx);
     let page = browser.drawn(cx, "page").center();
-    let row_selector: &'static str =
-        Box::leak(format!("tab-row:{}", tab.as_str()).into_boxed_str());
-    let row = browser.drawn(cx, row_selector);
-    let mut visual = browser.visual(cx);
-    visual.simulate_mouse_move(row.center(), None, Modifiers::none());
-    visual.run_until_parked();
-    visual.simulate_mouse_move(
-        row.center() + point(px(2.), px(0.)),
-        None,
-        Modifiers::none(),
-    );
-    let mut waited = 0;
-    while visual.debug_bounds("tab-hover-card").is_none() {
-        visual.executor().advance_clock(Duration::from_millis(10));
-        visual.run_until_parked();
-        waited += 10;
-        assert!(waited < 2000, "the card shows once the pointer rests");
-    }
+    let (mut visual, _) = open_hover_card(&browser, cx, &tab);
     let window = browser.window.as_str().to_owned();
     assert_eq!(shown_tab(&window), Some(tab));
 

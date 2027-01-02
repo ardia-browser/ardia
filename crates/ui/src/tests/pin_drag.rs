@@ -586,51 +586,27 @@ fn drag_row_to(
 }
 
 #[gpui::test]
-fn a_row_dropped_at_the_top_of_the_pinned_rows_is_pinned_first(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let (pinned, tab) = pinned_rows_scene(&browser, cx);
-    let first = pinned[0].clone();
-    drag_row_to(&browser, cx, &tab, |v| {
-        let b = v.debug_bounds(selector("tab-row", &first)).expect("p1");
-        point(b.center().x, b.origin.y + px(4.))
-    });
-    assert_eq!(pin_of(&browser, &tab), Some(TabPin::Row));
-    assert_eq!(
-        pinned_rows(&browser),
-        vec![tab, pinned[0].clone(), pinned[1].clone()]
-    );
-}
-
-#[gpui::test]
-fn a_row_dropped_between_pinned_rows_is_pinned_between_them(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let (pinned, tab) = pinned_rows_scene(&browser, cx);
-    let second = pinned[1].clone();
-    drag_row_to(&browser, cx, &tab, |v| {
-        let b = v.debug_bounds(selector("tab-row", &second)).expect("p2");
-        point(b.center().x, b.origin.y + px(4.))
-    });
-    assert_eq!(pin_of(&browser, &tab), Some(TabPin::Row));
-    assert_eq!(
-        pinned_rows(&browser),
-        vec![pinned[0].clone(), tab, pinned[1].clone()]
-    );
-}
-
-#[gpui::test]
-fn a_row_dropped_at_the_end_of_the_pinned_rows_is_pinned_last(cx: &mut TestAppContext) {
-    let browser = Browser::open(cx);
-    let (pinned, tab) = pinned_rows_scene(&browser, cx);
-    let second = pinned[1].clone();
-    drag_row_to(&browser, cx, &tab, |v| {
-        let b = v.debug_bounds(selector("tab-row", &second)).expect("p2");
-        point(b.center().x, b.bottom() - px(4.))
-    });
-    assert_eq!(pin_of(&browser, &tab), Some(TabPin::Row));
-    assert_eq!(
-        pinned_rows(&browser),
-        vec![pinned[0].clone(), pinned[1].clone(), tab]
-    );
+fn a_row_dropped_into_the_pinned_rows_lands_at_top_middle_or_end(cx: &mut TestAppContext) {
+    for (target_idx, bottom, slot) in [(0, false, 0), (1, false, 1), (1, true, 2)] {
+        let browser = Browser::open(cx);
+        let (pinned, tab) = pinned_rows_scene(&browser, cx);
+        let anchor = pinned[target_idx].clone();
+        drag_row_to(&browser, cx, &tab, |v| {
+            let b = v.debug_bounds(selector("tab-row", &anchor)).expect("pin");
+            point(
+                b.center().x,
+                if bottom {
+                    b.bottom() - px(4.)
+                } else {
+                    b.origin.y + px(4.)
+                },
+            )
+        });
+        assert_eq!(pin_of(&browser, &tab), Some(TabPin::Row));
+        let mut want = pinned;
+        want.insert(slot, tab);
+        assert_eq!(pinned_rows(&browser), want);
+    }
 }
 
 #[gpui::test]

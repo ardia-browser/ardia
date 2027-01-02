@@ -224,7 +224,13 @@ const checkType = (type) => {
       const users = methods.map((method) => ({ ...method, ...uses(method.body, page) }));
       const initializers = users.filter((use) => use.init);
       if (initializers.length && initializers.every((use) => use.shown)) return [];
-      if (users.some((use) => !use.shown && (use.loaded || tagged && use.test))) return [call.trim()];
+      const callsOf = ({ name }) => name ? methods.flatMap((caller) => [...caller.body.matchAll(new RegExp(`\\b${name}(?=\\s*[({])`, "g"))].map(({ index }) => ({ caller, before: caller.body.slice(0, index) }))) : [];
+      const hostedByCallers = (method, path = []) => {
+        if (method.test || method.init || path.includes(method)) return false;
+        const calls = callsOf(method).filter(({ caller }) => caller.test || caller.init || callsOf(caller).length);
+        return calls.length > 0 && calls.every(({ caller, before }) => uses(before, page).shown || hostedByCallers(caller, [...path, method]));
+      };
+      if (users.some((use, i) => !use.shown && (use.loaded || tagged && use.test) && !hostedByCallers(methods[i]))) return [call.trim()];
       if (users.some((use) => use.shown)) return [];
     }
     const callback = name && new RegExp(`\\b${name}\\s*(?:\\([^{}]*\\)\\s*)?$`);
@@ -309,6 +315,7 @@ const untagged = (body) => `struct A {\n  @Test func check() async throws {\n   
 const stored = (...methods) => `struct A {\n  let view = WKWebView()\n${methods.map((body, i) => `  @Test func check${i}() async throws {\n    ${body}\n  }`).join("\n")}\n}\n`;
 const fixture = (setup, test = "browse()") => `struct A {\n  var view: WKWebView\n  ${setup}\n  func browse() { view.load(request) }\n  @Test func check() async throws { ${test} }\n}\n`;
 const preparing = (rest, test) => fixture(`func prepare() { self.view = WKWebView()${rest} }`, test).replace(/ {2}func browse.*\n/, "");
+const loader = (...tests) => stored(...tests).replace("  @Test", "  func browse() { view.load(request) }\n  func open() { browse() }\n  @Test");
 const layout = "view.layoutIfNeeded()";
 const download = "let download = await view.startDownload(using: request)";
 const hosted = `try window.show(view); ${download}`;
@@ -327,6 +334,13 @@ for (const [name, source, expected = 1] of [
   ["fixture used by a later test", stored(layout, download)],
   ["fixture in an unindented suite", stored(layout, download).replace(/^ +/gm, "")],
   ["hosting in a different test", stored(hosted, download)],
+  ["loader called after its page is hosted", loader("try window.show(view); browse()"), 0],
+  ["loader called through another helper after hosting", loader("try window.show(view); open()"), 0],
+  ["initializer fixture hosted by the loader's caller", fixture("init() { self.view = WKWebView() }", "try window.show(view); browse()"), 0],
+  ["loader with one unhosted caller", loader("try window.show(view); browse()", "browse()")],
+  ["loader called again in a test that hosts too late", loader("browse(); try window.show(view); browse()")],
+  ["loader called after hosting another page", loader("try window.show(other); browse()")],
+  ["loader called after hosting past an await", loader("await ready(); try window.show(view); browse()")],
   ["alias of a stored fixture", stored(layout, "let page = self.view; page.load(request)")],
   ["alias of a live tab's view", untagged("tab.makeLive(); let view = tab.webView; view?.load(request)")],
   ["local alias", untagged("let view = WKWebView(); let page = view; page.load(request)")],

@@ -47,9 +47,7 @@ impl Tx<'_> {
                 "grouped tabs must share a window and profile",
             ));
         }
-        if pinned && first.profile_id.is_incognito() {
-            return Err(ActionError::Invalid("incognito groups can't be pinned"));
-        }
+        let pinned = pinned && !first.profile_id.is_incognito();
         let had_rows = self.house_pinned_rows(&members);
         let id = self.ids.group();
         let mut group = TabGroup::new(

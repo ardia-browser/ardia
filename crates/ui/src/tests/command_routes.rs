@@ -410,6 +410,26 @@ fn a_new_group_with_tabs_leaves_tiles_out_and_starts_renaming(cx: &mut TestAppCo
 }
 
 #[gpui::test]
+fn a_new_group_with_tabs_in_a_private_window_is_unpinned_and_starts_renaming(
+    cx: &mut TestAppContext,
+) {
+    let browser = Browser::open_kind(cx, WindowKind::Incognito, |_| {});
+    let a = browser.new_tab(cx, "https://a.example/");
+    let b = browser.new_tab(cx, "https://b.example/");
+    browser.select_tabs(cx, vec![a.clone(), b.clone()]);
+    run(&browser, cx, "newGroupWithTabs");
+    let group = browser
+        .state()
+        .group_of(a.as_str())
+        .cloned()
+        .expect("a is grouped");
+    assert_eq!(group.tab_ids, vec![a, b]);
+    assert!(!group.pinned);
+    let renaming = browser.view(cx, |view| view.ui.rename.clone());
+    assert_eq!(renaming, Some(RenameTarget::Group(group.id.clone())));
+}
+
+#[gpui::test]
 fn a_new_group_with_tabs_in_the_top_strip_skips_the_inline_rename(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.act(

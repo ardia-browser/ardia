@@ -30,8 +30,16 @@ internal class PageMediaDocument<R : Any>(
         }
     }
 
+    private inner class Snapshot(
+        val committed: Boolean,
+        val main: R?,
+        val frames: Map<R, Frame>,
+        val documents: Map<String, R>,
+    )
+
     private val frames = mutableMapOf<R, Frame>()
     private val documents = mutableMapOf<String, R>()
+    private val pendingJoins = LinkedHashMap<R, String>()
     private val joins = PageMediaBudget.Joins<R>(perFrame = 2, perPage = MAX_FRAMES)
     private var main: R? = null
     private var mainProbe: Probe? = null
@@ -39,21 +47,55 @@ internal class PageMediaDocument<R : Any>(
     private var nextBatchAt = 0L
     private var committed = false
     private var closed = false
+    private var stashed: Snapshot? = null
 
     fun started() {
         if (closed) return
+        if (stashed == null && committed) {
+            stashed = Snapshot(committed, main, frames.toMap(), documents.toMap())
+        }
         clear()
         changed()
     }
 
     fun committed() {
         if (closed) return
+        stashed = null
+        pendingJoins.clear()
         committed = true
         if (main == null && mainProbe == null) probeMain()
     }
 
+    fun stopped() {
+        if (closed || committed) return
+        val restored = stashed ?: return
+        stashed = null
+        clear()
+        committed = restored.committed
+        main = restored.main
+        frames.putAll(restored.frames)
+        documents.putAll(restored.documents)
+        for (frame in frames.values) {
+            frame.probe = null
+            frame.queued.clear()
+        }
+        val top = main
+        if (top != null) {
+            post(top, REFRESH)
+            for ((reply, frame) in frames) {
+                if (frame.admitted) post(reply, REFRESH)
+                probeFrame(frame)
+            }
+        } else {
+            probeMain()
+        }
+        promotePendingJoins()
+    }
+
     fun close() {
         closed = true
+        stashed = null
+        pendingJoins.clear()
         clear()
     }
 
@@ -74,7 +116,7 @@ internal class PageMediaDocument<R : Any>(
             lifecycle(reply, isMain, data)
             return true
         }
-        if (!data.startsWith(PageMediaScript.PREFIX) && !data.startsWith(PageSound.PREFIX)) return false
+        if (!data.startsWith(PageMediaScript.PREFIX) && !data.startsWith(PageSound.PREFIX) && !data.startsWith(PageTypedText.PREFIX)) return false
         if (data.length > MAX_REPORT_LENGTH) return true
         if (main === reply) {
             receive(reply, true, data)
@@ -92,12 +134,23 @@ internal class PageMediaDocument<R : Any>(
 
     private fun lifecycle(reply: R, isMain: Boolean, data: String) {
         if (!isMain && data.startsWith(LEAVE)) {
-            if (frames[reply]?.document == data.removePrefix(LEAVE)) forget(reply)
+            val doc = data.removePrefix(LEAVE)
+            if (pendingJoins[reply] == doc) pendingJoins.remove(reply)
+            if (frames[reply]?.document == doc) forget(reply)
             return
         }
         if (isMain) {
             if (main === reply && data.startsWith(GONE)) {
-                documents[data.removePrefix(GONE)]?.let(::forget)
+                val doc = data.removePrefix(GONE)
+                pendingJoins.entries.removeAll { it.value == doc }
+                documents[doc]?.let(::forget)
+                promotePendingJoins()
+                return
+            }
+            if (main === reply && data.startsWith(REPLACED)) {
+                val doc = data.removePrefix(REPLACED)
+                pendingJoins.entries.removeAll { it.value == doc }
+                documents[doc]?.let(::forget)
                 return
             }
             val nonce = mainProbe?.nonce ?: return
@@ -107,6 +160,7 @@ internal class PageMediaDocument<R : Any>(
             post(reply, REFRESH)
             val now = clock()
             for (frame in frames.values) frame.probe = Probe(now)
+            promotePendingJoins()
             schedule()
             return
         }
@@ -126,14 +180,29 @@ internal class PageMediaDocument<R : Any>(
         frame.queued.clear()
     }
 
-    private fun register(reply: R, document: String) {
-        if (!committed || !DOCUMENT_ID.matches(document) || document in documents || frames.size >= MAX_FRAMES) return
+    private fun register(reply: R, document: String, rejoin: Boolean = false) {
+        if (!committed) {
+            val snapshot = stashed
+            if (
+                snapshot != null &&
+                DOCUMENT_ID.matches(document) &&
+                pendingJoins.size < MAX_FRAMES &&
+                document !in pendingJoins.values &&
+                document !in snapshot.documents &&
+                joins.allows(reply, clock())
+            ) {
+                pendingJoins[reply] = document
+            }
+            return
+        }
+        if (!DOCUMENT_ID.matches(document) || document in documents || (reply !in frames && frames.size >= MAX_FRAMES)) return
         if (!joins.allows(reply, clock())) return
         forget(reply)
         val frame = Frame(document)
         frames[reply] = frame
         documents[document] = reply
-        if (main != null) probeFrame(frame)
+        if (rejoin) post(reply, REJOIN)
+        if (main != null) probeFrame(frame, if (rejoin) BATCH_MILLIS else 0L)
     }
 
     private fun forget(reply: R) {
@@ -142,13 +211,23 @@ internal class PageMediaDocument<R : Any>(
         if (frame.admitted) retire(reply)
     }
 
+    private fun promotePendingJoins() {
+        while (committed && main != null && frames.size < MAX_FRAMES && pendingJoins.isNotEmpty()) {
+            val entry = pendingJoins.entries.first()
+            val candidateReply = entry.key
+            val candidateDoc = entry.value
+            pendingJoins.remove(candidateReply)
+            register(candidateReply, candidateDoc, rejoin = true)
+        }
+    }
+
     private fun probeMain() {
         mainProbe = Probe(clock())
         schedule()
     }
 
-    private fun probeFrame(frame: Frame) {
-        frame.probe = Probe(clock())
+    private fun probeFrame(frame: Frame, delay: Long = 0L) {
+        frame.probe = Probe(clock() + delay)
         schedule()
     }
 
@@ -156,7 +235,7 @@ internal class PageMediaDocument<R : Any>(
         if (wakePending || closed) return
         val now = clock()
         if (now >= nextBatchAt) dispatch(now)
-        if (mainProbe == null && frames.values.none { it.probe != null }) return
+        if (wakePending || closed || (mainProbe == null && frames.values.none { it.probe != null })) return
         wakePending = true
         later(BATCH_MILLIS) {
             wakePending = false
@@ -174,13 +253,15 @@ internal class PageMediaDocument<R : Any>(
         }
         val ready = frames.entries.filter { it.value.probe?.due?.let { due -> due <= now } == true }
             .sortedBy { it.value.probe?.due }
+        val expired = ArrayList<R>()
         for ((sender, frame) in ready.take(BATCH_SIZE - commands.size)) {
             val nonce = checkNotNull(frame.probe).takeAttempt(now)
-            if (nonce == null) forget(sender)
+            if (nonce == null) expired += sender
             commands += "window.$FRAME_RELAY?.('${frame.document}', '${nonce.orEmpty()}')"
         }
         if (commands.isEmpty()) return
         nextBatchAt = now + BATCH_MILLIS
+        for (sender in expired) forget(sender)
         evaluate(commands.joinToString("\n") { "try { $it } catch {}" })
     }
 
@@ -192,15 +273,17 @@ internal class PageMediaDocument<R : Any>(
         private const val JOIN = PREFIX + "join:"
         private const val LEAVE = PREFIX + "leave:"
         private const val GONE = PREFIX + "gone:"
+        private const val REPLACED = PREFIX + "replaced:"
         private const val FRAME_ANSWER = PREFIX + "frame:"
         private const val FRAME_REQUEST = PREFIX + "request:"
         private const val FRAME_PROBE = PREFIX + "probe:"
+        private const val REJOIN = PREFIX + "rejoin"
         const val REFRESH = PREFIX + "refresh"
         private const val RETRY_MILLIS = 120L
         internal const val BATCH_MILLIS = 40L
         internal const val BATCH_SIZE = PageMediaFrames.REPORTING_FRAMES
         private const val ATTEMPTS = 3
-        private const val MAX_FRAMES = PageMediaFrames.KNOWN_FRAMES + PageSound.MOST_FRAMES
+        internal const val MAX_FRAMES = PageMediaFrames.KNOWN_FRAMES + PageSound.MOST_FRAMES
         private val MAX_REPORT_LENGTH = PageMediaMessage.LONGEST_MESSAGE + PageMediaScript.PREFIX.length
         private const val MAX_QUEUED_REPORTS = 16
         private val DOCUMENT_ID = Regex("[a-f0-9]{32}")
@@ -236,7 +319,13 @@ internal class PageMediaDocument<R : Any>(
         if (!/^[a-f0-9]{32}$/.test(id)) return;
         const previous = frames.get(frame);
         if (previous === id || documents.has(id)) return;
-        if (previous) retire(frame, previous);
+        if (previous) {
+          documents.delete(previous);
+          frames.set(frame, id);
+          documents.set(id, frame);
+          post("$REPLACED" + previous);
+          return;
+        }
         if (frames.size >= $MAX_FRAMES) return;
         frames.set(frame, id);
         documents.set(id, frame);
@@ -281,9 +370,13 @@ internal class PageMediaDocument<R : Any>(
       else join();
     });
     listenToBridge("message", (event) => {
-      if (!id || event.data !== "$REFRESH") return;
-      ready = true;
-      clearTimeout(retry);
+      if (!id) return;
+      if (event.data === "$REFRESH") {
+        ready = true;
+        clearTimeout(retry);
+      } else if (event.data === "$REJOIN" && !ready) {
+        top.postMessage("$FRAME_REQUEST" + id, "*");
+      }
     });
     listen.call(window, "pagehide", () => {
       clearTimeout(retry);

@@ -119,6 +119,7 @@ internal class WebViewPage(
     internal var webViewFactory: ((android.content.Context) -> WebView)? = null
     private val blobs = PageBlobs({ mainHandler.post(it) })
     private var mediaDocument: PageMediaDocument<JavaScriptReplyProxy>? = null
+    private var awaitingDocumentCommit = false
     private fun isCurrentMediaFrame(reply: JavaScriptReplyProxy): Boolean = mediaDocument?.admits(reply) == true
     internal val media = PageMedia(id, isPrivate, mainHandler, engine::mediaHeard, engine::mediaEvent, engine::mediaKeepsPlaying, ::isCurrentMediaFrame) {
         sound.reset()
@@ -128,8 +129,11 @@ internal class WebViewPage(
         { frame, text -> if (isCurrentMediaFrame(frame)) frame.postMessage(text) },
         SystemClock::elapsedRealtime,
     ) { engine.soundChanged() }
+    private val typedText = PageTypedText<JavaScriptReplyProxy>()
 
     internal val isSounding: Boolean get() = sound.isSounding
+
+    internal val hasTypedText: Boolean get() = webView != null && typedText.hasTypedText
 
     internal fun pauseSound() = sound.pause()
 
@@ -428,7 +432,17 @@ internal class WebViewPage(
         }
     }
 
+    private fun commitPendingDocument() {
+        if (!awaitingDocumentCommit) return
+        awaitingDocumentCommit = false
+        typedText.reset()
+    }
+
     private fun finishStoppedNavigation() {
+        if (awaitingDocumentCommit) {
+            awaitingDocumentCommit = false
+            mediaDocument?.stopped()
+        }
         val committedUrl = lastCommittedUrl
         if (committedUrl != null && committedUrl != mutableState.value.url) {
             filterPageUrl = committedUrl
@@ -852,8 +866,11 @@ internal class WebViewPage(
                 retire = { reply ->
                     media.forget(reply)
                     sound.forget(reply)
+                    typedText.forget(reply)
                 },
-                receive = { reply, isMainFrame, data -> if (!media.heard(data, reply, generation, isMainFrame)) sound.heard(data, reply) },
+                receive = { reply, isMainFrame, data ->
+                    if (!media.heard(data, reply, generation, isMainFrame) && !sound.heard(data, reply)) typedText.heard(data, reply, isMainFrame)
+                },
             ).also { mediaDocument = it }
         } else null
         if (documents != null) {
@@ -862,6 +879,7 @@ internal class WebViewPage(
             PageMediaScript.load(engine.appContext.assets, engine.mediaKeepsPlaying())?.let { WebViewCompat.addDocumentStartJavaScript(web, it, setOf("*")) }
             PageVideoButton.load(engine.appContext.assets)?.let { WebViewCompat.addDocumentStartJavaScript(web, it, setOf("*")) }
             WebViewCompat.addDocumentStartJavaScript(web, PageSound.script, setOf("*"))
+            WebViewCompat.addDocumentStartJavaScript(web, PageTypedText.script, setOf("*"))
             WebViewCompat.addDocumentStartJavaScript(web, PageMediaDocument.script, setOf("*"))
             PageMediaParking.watch(web) {
                 media.transferring()
@@ -979,6 +997,7 @@ internal class WebViewPage(
         launchGate.cancel()
         coverNavigation.reset()
         appLinks.reset()
+        awaitingDocumentCommit = false
         mediaDocument?.close()
         mediaDocument = null
         media.ended()
@@ -997,6 +1016,7 @@ internal class WebViewPage(
         nightShadeUrl = null
         blobs.reset()
         sound.reset()
+        typedText.reset()
         installedStart = null
         installedEnd = null
         installedBundle = null
@@ -1111,6 +1131,7 @@ internal class WebViewPage(
         coverNavigation.legacyPageStarted(url)
         logins.navigated()
         logins.documentStarted()
+        awaitingDocumentCommit = true
         mediaDocument?.started()
         viewMoved()
         filterPageUrl = url
@@ -1213,6 +1234,7 @@ internal class WebViewPage(
 
     internal fun pageCommitVisible(web: WebView) {
         if (web !== webView) return
+        commitPendingDocument()
         visibleDocument = startedDocuments
         logins.commitVisible(web)
         update { it.copy(visibleCommits = it.visibleCommits + 1) }
@@ -1226,6 +1248,7 @@ internal class WebViewPage(
         if (web !== webView) return
         coverNavigation.legacyHistoryUpdated(url, isReload)
         appLinks.committed(url, isReload)
+        commitPendingDocument()
         mediaDocument?.committed()
         processRecovery.pageCommitted(PageHost.key(url))
         viewMoved()

@@ -8,7 +8,7 @@ import type { Result } from "../../src/browse/daemon/render.ts";
 import { COMMANDS } from "../../src/browse/help-text.ts";
 import { runLocal } from "../../src/browse/local.ts";
 import { SUBCOMMAND_FLAGS } from "../../src/browse/subcommand-flags.ts";
-import { cleanup, cleanups, emit, rig, scratchDir, tick } from "./capture-helpers.ts";
+import { cleanup, emit, rig, scratchDir, tick } from "./capture-helpers.ts";
 
 afterEach(cleanup);
 
@@ -53,7 +53,9 @@ async function refusal(work: () => Promise<unknown>, shown: string): Promise<str
 }
 
 function harness() {
-  const made = rig((method, params) => (method === "Debugger.setBreakpointByUrl" ? { breakpointId: `B${String(params["lineNumber"])}` } : undefined));
+  const made = rig((method, params) => (method === "Debugger.setBreakpointByUrl" ? { breakpointId: `B${String(params["lineNumber"])}` } : undefined), {
+    env: { AGENT_BROWSER_SCREENSHOT_DIR: "captures" },
+  });
   const root = scratchDir();
   Object.defineProperty(made.state, "dataRoot", { value: root });
   made.state.created.add("TARGET");
@@ -155,9 +157,8 @@ test("every documented form still works", async () => {
       const stopping = run(ctx, [kind, "stop", ...named]);
       await tick(5);
       emit(state, page, "Tracing.tracingComplete", {});
-      const { data } = await stopping;
-      const { path } = data as { path: string };
-      if (named.length === 0) cleanups.push(() => void Bun.file(path).delete());
+      const { path } = (await stopping).data as { path: string };
+      if (named.length === 0) expect(path.startsWith(ctx.path("captures"))).toBe(true);
       else expect(path).toBe("out.json");
     }
   }

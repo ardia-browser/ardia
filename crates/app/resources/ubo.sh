@@ -253,6 +253,9 @@ patch("js/trusted-sites.js",
       "            data: this.#map,\n",
       "            data: ardiaStopAtSharedNames(this.#map),\n")
 patch("js/trusted-sites.js",
+      "                    targetURL, targetHostname.slice(hnpos)\n",
+      "                    targetURL, targetHostname\n")
+patch("js/trusted-sites.js",
       "    toLines() {\n",
       """    ardiaSuffixesChanged() {
         this.#matcher = undefined;

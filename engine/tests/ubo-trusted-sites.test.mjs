@@ -94,6 +94,9 @@ test("stored lines, extension pages, addresses and handwritten rules keep their 
     ["https://www.com/", true],
     ["https://example.com/", false],
   ]) assert.equal(sites.isTrusted(url), trusted, url);
+  const both = trusting(ublock, ["example.com", "news.example.com", "com"]);
+  assert.equal(both.toggle("https://a.news.example.com/", "", false), -2);
+  assert.deepEqual(both.toLines().toSorted(), [...DEFAULTS, "com"].toSorted());
   assert.equal(sites.toggle("https://www.com/", "", false), -1);
   assert.equal(sites.isTrusted("https://www.com/"), false);
   assert.ok(!sites.toLines().includes("com"));

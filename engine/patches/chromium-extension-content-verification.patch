@@ -1,0 +1,59 @@
+Chrome Web Store extensions are checked against the store's signed hashes, as in Google Chrome, so another program can't
+change an installed extension's code without Ardia noticing. Unbranded Chromium leaves the check off. Unpacked and
+component extensions and those from outside the store stay exempt (ChromeContentVerifierDelegate::GetVerifyInfo).
+
+A changed extension is turned off as DISABLE_CORRUPTED. Chromium downloads it again only at the next start
+(InstalledLoader::HandleCorruptExtension), and until then its user has a dead extension. The same repair now starts at
+once: the reinstaller expects it and the updater checks soon, which asks the store for the extension whatever its
+version. That runs once per extension and session, so a copy that fails again can't loop; the next start tries again.
+
+--- a/chrome/browser/extensions/chrome_content_verifier_delegate.cc
++++ b/chrome/browser/extensions/chrome_content_verifier_delegate.cc
+@@ -23,6 +23,7 @@
+ #include "build/config/chromebox_for_meetings/buildflags.h"
+ #include "chrome/browser/extensions/corrupted_extension_reinstaller.h"
+ #include "chrome/browser/extensions/extension_management.h"
++#include "chrome/browser/extensions/updater/extension_updater.h"
+ #include "chrome/common/chrome_switches.h"
+ #include "chrome/common/extensions/extension_constants.h"
+ #include "extensions/browser/disable_reason.h"
+@@ -106,7 +107,7 @@
+ #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+   experiment_value = VerifyInfo::Mode::ENFORCE_STRICT;
+ #else
+-  experiment_value = VerifyInfo::Mode::NONE;
++  experiment_value = VerifyInfo::Mode::ENFORCE_STRICT;
+ #endif
+   const std::string group =
+       base::FieldTrialList::FindFullName(kContentVerificationExperimentName);
+@@ -290,8 +291,19 @@
+   }
+ 
+   CHECK(should_disable, base::NotFatalUntil::M161);
++  ExtensionUpdater* updater = ExtensionUpdater::Get(context_);
++  const bool repair_now = info.is_from_webstore && updater &&
++                          updater->enabled() &&
++                          repaired_ids_.insert(extension_id).second;
++  if (repair_now) {
++    corrupted_extension_reinstaller->ExpectReinstallForCorruption(
++        extension_id, std::nullopt, extension->location());
++  }
+   registrar->DisableExtension(extension_id,
+                               {disable_reason::DISABLE_CORRUPTED});
++  if (repair_now) {
++    updater->CheckSoon();
++  }
+   ExtensionPrefs::Get(context_)->IncrementPref(kCorruptedDisableCount);
+   base::UmaHistogramEnumeration("Extensions.CorruptExtensionDisabledReason",
+                                 reason, ContentVerifyJob::FAILURE_REASON_MAX);
+--- a/chrome/browser/extensions/chrome_content_verifier_delegate.h
++++ b/chrome/browser/extensions/chrome_content_verifier_delegate.h
+@@ -131,6 +131,8 @@
+   // reinstall in the future. See https://crbug.com/40625642#comment23 for
+   // details.
+   std::set<ExtensionId> would_be_reinstalled_ids_;
++
++  std::set<ExtensionId> repaired_ids_;
+ };
+ 
+ }  // namespace extensions

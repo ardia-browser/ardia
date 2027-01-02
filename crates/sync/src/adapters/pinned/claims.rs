@@ -444,7 +444,7 @@ fn claim_pins(
     }
     let mine = || s.tabs.values().filter(|t| t.profile_id == *profile);
     let held: HashSet<&str> = mine().map(|t| t.pin_key()).collect();
-    let remotes: Vec<RemotePin> = visible
+    let mut remotes: Vec<RemotePin> = visible
         .iter()
         .filter_map(|(k, v)| {
             let key = k.strip_prefix(PIN_TAB)?;
@@ -462,6 +462,7 @@ fn claim_pins(
             })
         })
         .collect();
+    remotes.sort_by_key(|remote| remote.home.is_none());
     let mut locals: Vec<LocalPin> = mine()
         .filter(|t| t.pin.is_some() || member_of.contains_key(t.id.as_str()))
         .filter(|t| unsynced(records, PIN_TAB, t.pin_key()))

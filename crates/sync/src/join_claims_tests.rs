@@ -1,5 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
+use serde_json::{Value, json};
 use state::actions::{Action, NewTab};
 use state::model::TabPin;
 use state::sync_engine::scope::{ExtractContext, ScopeState};
@@ -414,15 +416,42 @@ fn folder_pins_join_by_saved_address_across_every_pair_of_open_pages() {
     }
 }
 
-#[test]
-fn a_folder_pin_falls_back_to_the_page_only_without_a_usable_synced_address() {
+fn claimed(s: &BrowserState, remotes: &[(&str, &str, Option<Value>)]) -> BrowserState {
     use super::adapters::pinned::{PIN_GROUP, PIN_HOME, PIN_TAB, claims};
-    use serde_json::json;
     use state::sync_engine::scope::{ApplyRecords, SyncRecord};
 
+    let mut scope = ScopeState {
+        await_remote: Some(true),
+        ..ScopeState::default()
+    };
+    let mut add = |key: String, v| {
+        let record = SyncRecord {
+            h: "0000000000002-0000-other".into(),
+            v,
+            o: ("other".into(), 2),
+        };
+        scope.put_record(&key, record);
+    };
+    add(format!("{PIN_GROUP}folder"), json!({"n": GROUP}));
+    for (key, page, saved) in remotes {
+        add(format!("{PIN_TAB}{key}"), json!({"g": "folder", "u": page}));
+        if let Some(saved) = saved {
+            add(format!("{PIN_HOME}{key}"), saved.clone());
+        }
+    }
+    let records = ApplyRecords::new(&scope, 2, 0, false, &|| false);
+    let visible = scope.visible("pin");
+    let mut s = s.clone();
+    claims::claim_unsynced(&mut s, &profile(), &visible, &records);
+    s
+}
+
+#[test]
+fn a_folder_pin_falls_back_to_the_page_only_without_a_usable_synced_address() {
     let m = mac("pc-joining");
     prepare_folder_pin(&m, false, MEMBER, TILES[0]);
-    let tab = m.store.snapshot().groups[&group_named(&m, GROUP)].tab_ids[0].clone();
+    let s = m.store.snapshot();
+    let tab = s.groups[&group_named(&m, GROUP)].tab_ids[0].clone();
     for (saved, matches) in [
         (None, true),
         (Some(json!(null)), true),
@@ -431,33 +460,50 @@ fn a_folder_pin_falls_back_to_the_page_only_without_a_usable_synced_address() {
         (Some(json!(MEMBER)), true),
         (Some(json!(TILES[0])), false),
     ] {
-        let mut scope = ScopeState {
-            await_remote: Some(true),
-            ..ScopeState::default()
-        };
-        let mut add = |key: String, v| {
-            scope.put_record(
-                &key,
-                SyncRecord {
-                    h: "0000000000002-0000-other".into(),
-                    v,
-                    o: ("other".into(), 2),
-                },
-            );
-        };
-        add(format!("{PIN_GROUP}folder"), json!({"n": GROUP}));
-        add(
-            format!("{PIN_TAB}remote"),
-            json!({"g": "folder", "u": TILES[0]}),
-        );
-        if let Some(value) = saved {
-            add(format!("{PIN_HOME}remote"), value);
+        let after = claimed(&s, &[("remote", TILES[0], saved)]);
+        assert_eq!(after.tabs[&tab].pin_key() == "remote", matches);
+    }
+}
+
+#[test]
+fn a_page_match_never_takes_a_folder_pin_from_the_same_saved_address() {
+    let m = mac("pc-joining");
+    pinned_group(&m, GROUP, &[MEMBER, TILES[0]]);
+    let start = m.store.snapshot();
+    let ids = start.groups[&group_named(&m, GROUP)].tab_ids.clone();
+    let urls = [MEMBER, TILES[0]];
+    let pick = |bits: usize, at: usize| urls[(bits >> at) & 1];
+    for local in 0..16 {
+        let mut s = (*start).clone();
+        for (n, id) in ids.iter().enumerate() {
+            let tabs = Arc::make_mut(&mut s.tabs);
+            let tab = Arc::make_mut(tabs.get_mut(id).unwrap());
+            tab.pinned_url = Some(pick(local, n * 2).into());
+            tab.url = pick(local, n * 2 + 1).into();
         }
-        let records = ApplyRecords::new(&scope, 2, 0, false, &|| false);
-        let visible = scope.visible("pin");
-        let mut s = (*m.store.snapshot()).clone();
-        claims::claim_unsynced(&mut s, &profile(), &visible, &records);
-        assert_eq!(s.tabs[&tab].pin_key() == "remote", matches);
+        for remote in 0..36 {
+            let of = |key, n: usize| {
+                let saved = [None, Some(urls[0]), Some(urls[1])][n / 2];
+                (key, urls[n % 2], saved)
+            };
+            let remotes = [of("first", remote % 6), of("second", remote / 6)];
+            let sent = remotes.map(|(key, page, saved)| (key, page, saved.map(|u| json!(u))));
+            let after = claimed(&s, &sent);
+            let saved_of = |key: &str| remotes.iter().find(|r| r.0 == key).and_then(|r| r.2);
+            let taken = |key: &str| ids.iter().any(|id| after.tabs[id].pin_key() == key);
+            for (key, _, saved) in remotes {
+                let Some(saved) = saved.filter(|_| !taken(key)) else {
+                    continue;
+                };
+                for id in &ids {
+                    let tab = &after.tabs[id];
+                    assert!(
+                        tab.pin_home() != saved || saved_of(tab.pin_key()) == Some(saved),
+                        "{key} lost {saved}: local {local}, remotes {remotes:?}"
+                    );
+                }
+            }
+        }
     }
 }
 

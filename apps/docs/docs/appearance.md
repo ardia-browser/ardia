@@ -35,6 +35,8 @@ Under **This profile › Colour**, pick a preset or build your own gradient.
 Add up to three colors, then adjust **Intensity**, **Pass-through blur**, **Noise** (with Grain, Sand, Denim or Tweed textures) and **Direction**. **Appearance** sets the profile to Light, Dark or Match System.
 :::
 
+To come back to it later, right-click an empty part of the sidebar and choose **Edit Theme…**.
+
 When you [import spaces](./import.md), Ardia can bring over their theme colours too.
 
 To make every profile follow your light or dark choice, whatever its own theme says, turn on **Profile colors follow the theme** under **Settings › Profiles › For all profiles**.

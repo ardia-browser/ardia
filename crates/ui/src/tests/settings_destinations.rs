@@ -18,7 +18,8 @@ use crate::popovers::extension_menus::{extension_entries, overflow_entries};
 use crate::popovers::toast::{ENGINE_VIDEO_SETTINGS_ACTION, open_settings_action};
 use crate::settings::data::SettingsQuery;
 use crate::settings::destination::{
-    ADDRESS_BAR_ACTION_ROW, CONTENT_BLOCKING_ROW, EXTENSIONS_ROW, UPDATES_ROW, WHATS_SENT_ROW,
+    ADDRESS_BAR_ACTION_ROW, CONTENT_BLOCKING_ROW, EXTENSIONS_ROW, THEME_ROW, UPDATES_ROW,
+    WHATS_SENT_ROW,
 };
 use crate::settings::rows::Pane;
 use crate::settings::subpages::Detail;
@@ -417,6 +418,52 @@ fn blocking_turned_off_in_settings_opens_to_the_content_blocking_rows(cx: &mut T
     send(&browser, cx, item.msgs[0].clone());
     cx.run_until_parked();
     assert_shows_row_in_view(settings, CONTENT_BLOCKING_ROW, Pane::General, cx);
+}
+
+#[gpui::test]
+fn edit_theme_in_the_sidebar_menu_opens_the_windows_profile_theme(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.act(
+        cx,
+        Action::CreateProfile {
+            name: "Work".into(),
+            color: None,
+            icon: None,
+        },
+    );
+    let state = browser.state();
+    let work = state.profile_order.last().cloned().expect("two profiles");
+    browser.act(
+        cx,
+        Action::SwitchProfile {
+            window: browser.window.clone(),
+            profile: work.clone(),
+        },
+    );
+    let state = browser.state();
+    let window = state.window(browser.window.as_str()).expect("window");
+    let menu = crate::popovers::menu_items::sidebar_menu(&state, window);
+    let item = menu
+        .into_iter()
+        .find_map(|entry| match entry {
+            MenuEntry::Item(item) if item.key == "editTheme" => Some(item),
+            _ => None,
+        })
+        .expect("the sidebar menu edits the theme");
+    assert_eq!(
+        item.msgs,
+        vec![Msg::SettingsTo(SettingsDestination::theme(work.clone()))]
+    );
+    let settings = open_settings_for(&browser.host, cx);
+    send(&browser, cx, item.msgs[0].clone());
+    cx.run_until_parked();
+    assert_shows_row_in_view(settings, THEME_ROW, Pane::Profiles, cx);
+    assert_eq!(
+        settings
+            .read_with(cx, |v, _| v.profile.clone())
+            .expect("open"),
+        Some(work)
+    );
 }
 
 #[gpui::test]

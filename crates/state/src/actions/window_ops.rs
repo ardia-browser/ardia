@@ -176,8 +176,10 @@ impl Tx<'_> {
         maximized: bool,
         fitted: bool,
     ) -> Result<(), ActionError> {
-        let frame = frame.filter(Frame::is_valid);
         let current = self.require_window(window)?;
+        if frame.is_some_and(|frame| !frame.is_valid()) {
+            return Ok(());
+        }
         let resized = match (current.frame, frame) {
             (Some(was), Some(now)) => was.width != now.width || was.height != now.height,
             (None, Some(_)) => true,

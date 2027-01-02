@@ -333,7 +333,8 @@ fn report(key: usize) {
         let parent: *mut AnyObject = msg_send![&*window, parentWindow];
         (frame, style & FULL_SCREEN_MASK != 0, !parent.is_null())
     };
-    if !crate::window_frames::reportable(full_screen, has_parent) {
+    let frame = crate::window_frames::frame_of(rect(frame));
+    if !crate::window_frames::reportable(full_screen, has_parent) || !frame.is_valid() {
         return;
     }
     if records_last_frame
@@ -341,7 +342,7 @@ fn report(key: usize) {
     {
         save_string(crate::window_frames::LAST_FRAME_KEY, &text);
     }
-    let size = [frame.size.width, frame.size.height];
+    let size = [frame.width, frame.height];
     let fitted = crate::window_frames::fitted(fit, size);
     if !fitted {
         BOOK.with(|book| {
@@ -350,7 +351,7 @@ fn report(key: usize) {
             }
         });
     }
-    sink(id, crate::window_frames::frame_of(rect(frame)), fitted);
+    sink(id, frame, fitted);
 }
 
 fn unwatch(key: usize) {

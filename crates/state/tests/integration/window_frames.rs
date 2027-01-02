@@ -2,6 +2,7 @@ use crate::common::{World, check_invariants, reloaded};
 use state::WindowId;
 use state::actions::{Action, Topics};
 use state::model::Frame;
+use state::window_fit::{Display, Rect, fit_on_displays};
 use state::windows::{WindowKind, WindowPlacement};
 
 fn little(w: &mut World) -> WindowId {
@@ -59,6 +60,22 @@ fn an_unusable_frame_is_dropped() {
     let win = w.open();
     w.act(framed(&win, Frame::new(0.0, 0.0, 0.0, 700.0), false));
     assert_eq!(w.state.windows[&win].frame, None);
+}
+
+#[test]
+fn explicitly_clearing_the_frame_still_removes_the_placement() {
+    let mut w = World::new();
+    let win = w.open();
+    maximized(&mut w, &win);
+    w.act(Action::SetWindowFrame {
+        window: win.clone(),
+        frame: None,
+        maximized: false,
+        fitted: false,
+    });
+    let saved = &w.state.windows[&win];
+    assert_eq!(saved.frame, None);
+    assert!(!saved.maximized);
 }
 
 #[test]
@@ -161,4 +178,101 @@ fn only_the_last_window_to_close_sets_the_placement() {
             maximized: false
         })
     );
+}
+
+fn check_restore_layouts(frame: Frame) {
+    let saved = Rect {
+        x: frame.x,
+        y: frame.y,
+        w: frame.width,
+        h: frame.height,
+    };
+    let monitor = |x, y, w, h| {
+        let bounds = Rect { x, y, w, h };
+        Display {
+            bounds,
+            visible: Rect {
+                y: y + 32.,
+                h: h - 32.,
+                ..bounds
+            },
+        }
+    };
+    for scale in [1., 1.25, 1.5, 2.] {
+        let primary = monitor(0., 0., 1600. / scale, 900. / scale);
+        let width = 1920. / scale;
+        let left = monitor(-width, -120., width, 1080. / scale);
+        let right = monitor(primary.bounds.w, 0., width, 1080. / scale);
+        for (displays, main, expected) in [
+            (vec![primary, left], 0, 1),
+            (vec![left, primary], 1, 0),
+            (vec![primary], 0, 0),
+            (vec![right, primary], 1, 1),
+            (vec![left], 0, 0),
+        ] {
+            let (index, placed) = fit_on_displays(saved, &displays, Some(main)).unwrap();
+            assert_eq!(index, expected);
+            let area = displays[index].visible;
+            assert!(
+                placed.usable() && area.holds(placed),
+                "{placed:?} on {area:?}"
+            );
+            assert_eq!(placed.w, saved.w.min(area.w));
+            assert_eq!(placed.h, saved.h.min(area.h));
+            if area.holds(saved) {
+                assert_eq!(placed, saved);
+            }
+            assert_eq!(
+                fit_on_displays(placed, &displays, Some(main)),
+                Some((index, placed))
+            );
+        }
+    }
+}
+
+#[test]
+fn unusable_reports_cannot_replace_the_restore_frame_during_display_changes() {
+    let normal = Frame::new(-1480., -80., 1100., 700.);
+    let mut w = World::new();
+    let win = w.open();
+    let report = |frame, maximized| Action::SetWindowFrame {
+        window: win.clone(),
+        frame: Some(frame),
+        maximized,
+        fitted: false,
+    };
+    let fullscreen = |on: bool| Action::SetFullScreen {
+        window: win.clone(),
+        on,
+        display: on.then(|| "left".into()),
+    };
+    for (step, maximized, restored) in [
+        (report(normal, false), false, None),
+        (report(normal, true), true, Some(normal)),
+        (fullscreen(true), true, Some(normal)),
+        (fullscreen(false), true, Some(normal)),
+        (report(normal, false), false, Some(normal)),
+    ] {
+        w.act(step);
+        for invalid in [
+            Frame::new(0., 0., 0., 700.),
+            Frame::new(0., 0., 1100., 0.),
+            Frame::new(f64::NAN, 0., 1100., 700.),
+        ] {
+            for flag in [false, true] {
+                let out = w.act(report(invalid, flag));
+                let after = &w.state.windows[&win];
+                assert_eq!(after.frame, Some(normal), "{invalid:?}, maximized={flag}");
+                assert_eq!(after.maximized, maximized);
+                assert_eq!(after.restored_frame, restored);
+                assert!(!out.changes.topics.contains(Topics::WINDOWS));
+                let back = reloaded(&w.state, w.now);
+                let saved = &back.windows[&win];
+                assert_eq!(saved.maximized, maximized);
+                assert_eq!(saved.restored_frame, restored);
+                assert_eq!(saved.frame, Some(normal));
+                check_restore_layouts(saved.frame.unwrap());
+            }
+        }
+    }
 }

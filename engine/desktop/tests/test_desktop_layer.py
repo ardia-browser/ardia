@@ -4206,6 +4206,29 @@ class ExtensionWindowsWiringTests(unittest.TestCase):
         self.assertIn('args.FindInt("pinned")', self.host)
         self.assertIn('found->second.state, active, pinned,', self.host)
 
+    @unittest.skipUnless(shutil.which(os.environ.get('CXX', 'c++')), 'no C++ compiler')
+    def test_windows_only_inherits_the_selected_opener_for_page_links(self):
+        patch = (REPO / 'engine/windows/patches/chromium-win-hosted-popups-and-menus.patch').read_text()
+        patched = '\n'.join(line[1:] for line in patch.splitlines() if line.startswith((' ', '+')))
+        inherit = patched.split('params->disposition = WindowOpenDisposition::kNewBackgroundTab;', 1)[1]
+        create = patched.split('options.split_with_tab_id = split_with_tab_id_;', 1)[1]
+        transfer = patched.split('navigate_params.tabstrip_index = index;', 1)[1]
+        run_with_real_code('windows_extension_opener_test.cc', {
+            'INHERIT': inherit.split('params->window_action', 1)[0],
+            'CREATE': create.split('if (opener_tab)', 1)[0],
+            'TRANSFER': transfer.split('navigate_params.user_gesture', 1)[0],
+        })
+
+    def test_an_extension_tab_without_index_omits_before_in_its_offer(self):
+        place = patch_function(self.patch, '+void PlaceNextTab(')
+        self.assertIn('if (index) {\n+    placement.has_index = true;', place)
+        describe = self.host[self.host.index('void DesktopExtensionWindows::DescribeOffer('):]
+        describe = describe[:describe.index('\n}\n')]
+        self.assertLess(
+            describe.index('if (!placement->has_index) {\n    return;\n  }'),
+            describe.index('offer.Set("before"'),
+        )
+
     def test_a_window_without_a_web_tab_is_listed_for_its_shown_profile(self):
         start = self.patch.index('+  void SetAppWindow(')
         record = self.patch[start:self.patch.index('\n+  }\n', start)]

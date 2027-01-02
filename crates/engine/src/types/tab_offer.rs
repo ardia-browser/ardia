@@ -30,6 +30,13 @@ impl OfferClick {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum OfferPlacement {
+    Before(EngineTabId),
+    End,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TabOffer {
@@ -45,5 +52,5 @@ pub struct TabOffer {
     pub click: OfferClick,
     pub user_gesture: bool,
     pub target_window: Option<EngineWindowId>,
-    pub before: Option<EngineTabId>,
+    pub placement: Option<OfferPlacement>,
 }

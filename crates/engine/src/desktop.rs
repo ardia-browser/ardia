@@ -1314,7 +1314,7 @@ impl DesktopShared {
             Some(Value::String(profile)) => profile.clone(),
             Some(_) => return self.reject("a tab offer whose profile isn't a name"),
         };
-        let (opener, window, profile_id, target_window, before) = {
+        let (opener, window, profile_id, target_window, placement) = {
             let mut state = self.state.lock();
             let Some(profile_id) = state.profile_id(&profile) else {
                 drop(state);
@@ -1353,13 +1353,12 @@ impl DesktopShared {
                     tab.invalidate_slot_shown();
                 }
             }
-            let before = asked_window.and_then(|_| {
-                payload
-                    .get("before")
-                    .and_then(Value::as_str)
-                    .and_then(|key| state.keys.get(key).copied())
+            let placement = asked_window.and_then(|_| match payload.get("before") {
+                Some(Value::Null) => Some(OfferPlacement::End),
+                Some(Value::String(id)) => state.keys.get(id).copied().map(OfferPlacement::Before),
+                _ => None,
             });
-            (opener, target_window, profile_id, asked_window, before)
+            (opener, target_window, profile_id, asked_window, placement)
         };
         let offer = TabOffer {
             id,
@@ -1376,7 +1375,7 @@ impl DesktopShared {
             click: OfferClick::told(flag("fromClick"), flag("mouseClick")),
             user_gesture: flag("userGesture"),
             target_window,
-            before,
+            placement,
         };
         self.bus.publish(EngineEvent::TabOffered { offer });
     }
@@ -4551,15 +4550,33 @@ mod tests {
             "tab.opened",
             json!({ "adopt": "offered:91", "url": "https://y.test/", "profile": "", "targetWindow": "12345", "before": key_of(&engine, anchor) }),
         );
-        let offers: Vec<(Option<EngineWindowId>, Option<EngineTabId>)> = events
+        send(
+            &host,
+            "tab.opened",
+            json!({ "adopt": "offered:92", "url": "https://z.test/", "profile": "", "targetWindow": (0x5000_u64).to_string(), "before": null }),
+        );
+        send(
+            &host,
+            "tab.opened",
+            json!({ "adopt": "offered:93", "url": "https://w.test/", "profile": "", "targetWindow": (0x5000_u64).to_string() }),
+        );
+        let offers: Vec<(Option<EngineWindowId>, Option<OfferPlacement>)> = events
             .drain()
             .into_iter()
             .filter_map(|event| match event {
-                EngineEvent::TabOffered { offer } => Some((offer.target_window, offer.before)),
+                EngineEvent::TabOffered { offer } => Some((offer.target_window, offer.placement)),
                 _ => None,
             })
             .collect();
-        assert_eq!(offers, vec![(Some(window), Some(anchor)), (None, None)]);
+        assert_eq!(
+            offers,
+            vec![
+                (Some(window), Some(OfferPlacement::Before(anchor))),
+                (None, None),
+                (Some(window), Some(OfferPlacement::End)),
+                (Some(window), None),
+            ]
+        );
     }
 
     #[test]

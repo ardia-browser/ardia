@@ -1,5 +1,5 @@
 use engine::commands::{ExtensionWindowRequest, ExtensionWindowState, WindowPlace};
-use engine::{EngineProfileId, EngineTabId, EngineWindowId, Rect};
+use engine::{EngineProfileId, EngineTabId, EngineWindowId, OfferPlacement, Rect};
 use state::actions::{Action, NewTab};
 use state::model::Frame;
 use state::windows::WindowKind;
@@ -35,21 +35,17 @@ fn index_before(
     state: &BrowserState,
     window: &WindowId,
     tab: &TabId,
-    before: Option<&TabId>,
-) -> usize {
-    let Some(listed) = state.window(window.as_str()) else {
-        return usize::MAX;
-    };
-    before
-        .filter(|before| *before != tab)
-        .and_then(|before| {
-            listed
-                .tab_ids
-                .iter()
-                .filter(|id| *id != tab)
-                .position(|id| id == before)
-        })
-        .unwrap_or(usize::MAX)
+    before: &TabId,
+) -> Option<usize> {
+    if before == tab {
+        return None;
+    }
+    state
+        .window(window.as_str())?
+        .tab_ids
+        .iter()
+        .filter(|id| *id != tab)
+        .position(|id| id == before)
 }
 
 fn refuse_tabs_that_stay(state: &BrowserState, tabs: &[TabId]) -> Applied {
@@ -475,7 +471,7 @@ impl AppCoordinator {
         let Some(tab) = self.state_tab(engine_tab) else {
             return;
         };
-        let Some(before) = self
+        let Some(placement) = self
             .bridge
             .lock()
             .extension_windows
@@ -491,14 +487,18 @@ impl AppCoordinator {
         else {
             return;
         };
-        let before = before
-            .and_then(|before| self.state_tab(before))
-            .filter(|before| {
-                state
-                    .tab(before.as_str())
-                    .is_some_and(|listed| listed.window_id == window)
-            });
-        let index = index_before(&state, &window, &tab, before.as_ref());
+        let index = match placement {
+            OfferPlacement::Before(before) => {
+                let Some(index) = self
+                    .state_tab(before)
+                    .and_then(|before| index_before(&state, &window, &tab, &before))
+                else {
+                    return;
+                };
+                index
+            }
+            OfferPlacement::End => usize::MAX,
+        };
         if let Err(problem) = self.dispatch_action(Action::MoveTab { tab, window, index }) {
             log::debug!("an extension's new tab stayed where it landed: {problem}");
         }
@@ -507,13 +507,13 @@ impl AppCoordinator {
     pub(crate) fn note_extension_tab_placement(
         &self,
         engine_tab: EngineTabId,
-        before: Option<EngineTabId>,
+        placement: OfferPlacement,
     ) {
         self.bridge
             .lock()
             .extension_windows
             .placements
-            .insert(engine_tab, before);
+            .insert(engine_tab, placement);
     }
 }
 

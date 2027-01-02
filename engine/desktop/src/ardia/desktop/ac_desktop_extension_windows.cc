@@ -280,6 +280,9 @@ void DesktopExtensionWindows::DescribeOffer(base::DictValue& offer,
     return;
   }
   offer.Set("targetWindow", HandleText(placement->app_window));
+  if (!placement->has_index) {
+    return;
+  }
   const std::string before = placement->before_tab >= 0
                                  ? delegate_->KeyOfTab(placement->before_tab)
                                  : std::string();

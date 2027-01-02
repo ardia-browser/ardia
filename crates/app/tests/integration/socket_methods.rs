@@ -3577,6 +3577,148 @@ fn extensions_configure_grants_and_revokes_specific_sites() {
 }
 
 #[test]
+fn extensions_reload_verifies_post_reload_state() {
+    let rows = Arc::new(std::sync::Mutex::new(vec![
+        json!({ "id": "ext-dev-off", "name": "DevOff", "enabled": true, "state": "ENABLED", "mayModify": true, "location": "UNPACKED", "path": "/tmp/dev-ext" }),
+        json!({ "id": "ext-dev-ok", "name": "DevOk", "enabled": true, "state": "ENABLED", "mayModify": true, "location": "UNPACKED", "path": "/tmp/dev-ok" }),
+        json!({ "id": "ext-already-off", "name": "AlreadyOff", "enabled": false, "state": "DISABLED", "mayModify": true, "location": "UNPACKED", "path": "/tmp/dev-sleep" }),
+        json!({ "id": "ext-policy", "name": "Policy", "enabled": true, "state": "ENABLED", "mayModify": true, "location": "FROM_STORE" }),
+        json!({ "id": "ext-vanished", "name": "Vanished", "enabled": true, "state": "ENABLED", "mayModify": true, "location": "FROM_STORE" }),
+        json!({ "id": "ext-err", "name": "Broken", "enabled": true, "state": "ENABLED", "mayModify": true, "location": "UNPACKED", "path": "/tmp/broken" }),
+        json!({ "id": "ext-reread-fail", "name": "RereadFail", "enabled": true, "state": "ENABLED", "mayModify": true, "location": "UNPACKED", "path": "/tmp/reread" }),
+    ]));
+    let seen = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let fail_next_list = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let engine = MockBrowserEngine::started();
+    let listed = Arc::clone(&rows);
+    let list_fails = Arc::clone(&fail_next_list);
+    engine.set_service_handler("ac_extensions_list", move |_, _| {
+        if list_fails.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return Err(EngineError::Service {
+                service: "ac_extensions_list".into(),
+                message: "profile read failed".into(),
+            });
+        }
+        Ok(json!({ "extensions": listed.lock().unwrap().clone() }))
+    });
+    let reloaded_rows = Arc::clone(&rows);
+    let recorded = Arc::clone(&seen);
+    let arm_list_fail = Arc::clone(&fail_next_list);
+    engine.set_service_handler("ac_extensions_reload", move |_, args| {
+        let id = args["id"].as_str().unwrap_or_default().to_owned();
+        recorded.lock().unwrap().push(id.clone());
+        match id.as_str() {
+            "ext-dev-off" => {
+                for item in reloaded_rows.lock().unwrap().iter_mut() {
+                    if item["id"] == "ext-dev-off" {
+                        item["enabled"] = json!(false);
+                        item["state"] = json!("DISABLED");
+                    }
+                }
+                Ok(json!({ "id": id }))
+            }
+            "ext-dev-ok" | "ext-already-off" => Ok(json!({ "id": id })),
+            "ext-policy" => {
+                for item in reloaded_rows.lock().unwrap().iter_mut() {
+                    if item["id"] == "ext-policy" {
+                        item["enabled"] = json!(false);
+                        item["state"] = json!("DISABLED");
+                        item["blockedByPolicy"] = json!(true);
+                    }
+                }
+                Ok(json!({ "id": id }))
+            }
+            "ext-vanished" => {
+                reloaded_rows
+                    .lock()
+                    .unwrap()
+                    .retain(|item| item["id"] != "ext-vanished");
+                Ok(json!({ "id": id }))
+            }
+            "ext-err" => Err(EngineError::Service {
+                service: "ac_extensions_reload".into(),
+                message: "The extension's manifest can't be read".into(),
+            }),
+            "ext-reread-fail" => {
+                arm_list_fail.store(true, std::sync::atomic::Ordering::SeqCst);
+                Ok(json!({ "id": id }))
+            }
+            _ => Ok(json!({ "id": id })),
+        }
+    });
+    let r = running_on(engine);
+    r.main_window();
+    let replies = r.talk(|c| {
+        vec![
+            c.call("extensions.reload", json!({ "id": "ext-dev-off" })),
+            c.call("extensions.reload", json!({ "id": "ext-dev-ok" })),
+            c.call("extensions.reload", json!({ "id": "ext-already-off" })),
+            c.call("extensions.reload", json!({ "id": "ext-policy" })),
+            c.call("extensions.reload", json!({ "id": "ext-vanished" })),
+            c.call("extensions.reload", json!({ "id": "ext-err" })),
+            c.call("extensions.reload", json!({ "id": "ext-reread-fail" })),
+            c.call("extensions.reload", json!({ "id": "ext-missing" })),
+        ]
+    });
+    assert_eq!(error(&replies[0]).0, "failed", "{}", replies[0]);
+    assert!(
+        error(&replies[0]).1.contains("unpacked")
+            && error(&replies[0]).1.contains("Developer Mode"),
+        "{}",
+        replies[0]
+    );
+    assert_eq!(
+        replies[1]["result"],
+        json!({
+            "ok": true,
+            "id": "ext-dev-ok",
+            "name": "DevOk",
+            "enabled": true,
+            "state": "ENABLED",
+        }),
+        "{}",
+        replies[1]
+    );
+    assert_eq!(
+        replies[2]["result"],
+        json!({
+            "ok": true,
+            "id": "ext-already-off",
+            "name": "AlreadyOff",
+            "enabled": false,
+            "state": "DISABLED",
+        }),
+        "{}",
+        replies[2]
+    );
+    assert_eq!(error(&replies[3]).0, "failed", "{}", replies[3]);
+    assert!(error(&replies[3]).1.contains("policy"), "{}", replies[3]);
+    assert_eq!(error(&replies[4]).0, "failed", "{}", replies[4]);
+    assert_eq!(error(&replies[5]).0, "failed", "{}", replies[5]);
+    assert!(
+        error(&replies[5])
+            .1
+            .contains("The extension's manifest can't be read"),
+        "{}",
+        replies[5]
+    );
+    assert_eq!(error(&replies[6]).0, "failed", "{}", replies[6]);
+    assert_eq!(error(&replies[7]).0, "no_window", "{}", replies[7]);
+    assert_eq!(
+        *seen.lock().unwrap(),
+        vec![
+            "ext-dev-off",
+            "ext-dev-ok",
+            "ext-already-off",
+            "ext-policy",
+            "ext-vanished",
+            "ext-err",
+            "ext-reread-fail",
+        ]
+    );
+}
+
+#[test]
 fn an_extension_uninstall_confirmed_after_its_deadline_removes_nothing() {
     let r = with_a_removable_extension();
     r.main_window();

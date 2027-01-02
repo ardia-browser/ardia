@@ -1,3 +1,4 @@
+mod reload;
 mod sites;
 
 use std::sync::Arc;
@@ -202,20 +203,11 @@ fn set_pinned(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
 
 fn reload(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     let t = or_done!(engine_target(c, &p), done);
-    let weak = c.weak();
-    later(c, done, async move {
-        let x = extension_of(&t, &p["id"]).await?;
-        still_serving(&weak, connection)?;
-        let id = x["id"].as_str().unwrap_or_default().to_owned();
-        let reloaded = Services::new(t.engine.as_ref(), &t.dir)
-            .extensions()
-            .reload(&id)
-            .await;
-        if reloaded.is_err() {
-            return Err(didnt(format!("{} didn't reload.", name_of(&x))));
-        }
-        Ok(json!({ "ok": true }))
-    });
+    later(
+        c,
+        done,
+        reload::execute(t, c.weak(), connection, p["id"].clone()),
+    );
 }
 
 fn uninstall_confirmation(row: &Value) -> ui::host::Confirmation {
@@ -592,8 +584,8 @@ pub const METHODS: &[SocketMethod] = &[
         }), &["id", "pinned"])
     },
     method! {
-        "extensions.reload", true, Later(reload), "{ok}",
-        "Reload an extension",
+        "extensions.reload", true, Later(reload), "{ok, id, name, enabled, state}",
+        "Reload an extension and verify its post-reload state; fails if a previously enabled extension ends up disabled (such as an unpacked extension with Developer Mode off)",
         extension_params()
     },
     method! {

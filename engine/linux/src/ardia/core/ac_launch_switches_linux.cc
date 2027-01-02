@@ -50,6 +50,7 @@ constexpr char kRenderingFeatures[] =
 constexpr char kRustParserFeatures[] =
     "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
 constexpr char kOriginProcessesFeature[] = "OriginKeyedProcessesByDefault";
+constexpr char kHstsTopLevelOnlyFeature[] = "HstsTopLevelNavigationsOnly";
 constexpr char kProfileDiskCacheBytes[] = "536870912";
 constexpr char kNvidiaVaapiFeature[] = "VaapiOnNvidiaGPUs";
 constexpr size_t kVersionLimit = 64;
@@ -695,6 +696,9 @@ void InitializeLinuxLaunchConfig() {
                                  kRustParserFeatures, kDisableFeaturesSwitch);
   MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
                                  kOriginProcessesFeature,
+                                 kDisableFeaturesSwitch);
+  MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
+                                 kHstsTopLevelOnlyFeature,
                                  kDisableFeaturesSwitch);
   if (ProbeNvidiaVaapi(*command, *environment)) {
     EnableNvidiaVaapiProbe(command);

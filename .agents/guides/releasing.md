@@ -17,7 +17,7 @@ Follow `.agents/skills/release/SKILL.md`:
 3. Dispatch `.github/workflows/release.yml` with `dry_run=true` (`scripts/release/release.sh`; optional `commit=<40-char SHA>` — [Releasing an older commit](#releasing-an-older-commit)).
 4. Run `scripts/release/macos-smoke.sh` on `macos-arm64`. For stable:
    - Run `scripts/perf/desktop/stable-gate.sh` (no concurrent cargo/xcodebuild — `perflab` only blocks timings; log `sysctl -n vm.loadavg` every 30 s).
-   - Run `node scripts/release/preflight.mjs quick-profiles <candidate Ardia.app> <0.2.52 Ardia.app>` on Apple Silicon (~3 min; 0.2.52 control must hang; ship only on `PASSED`).
+   - Run `node scripts/release/quick-profiles.mjs <candidate Ardia.app> <0.2.52 Ardia.app>` on Apple Silicon (~3 min; 0.2.52 control must hang; ship only on `PASSED`).
 5. Publish from `main`: dispatch `release.yml` with `dry_run=false` and `from_run=<dry-run id>`.
 6. Update site links (`scripts/release/site-version.mjs <version>`).
 

@@ -93,7 +93,14 @@ pub(crate) fn choose_manager(app: &AppCoordinator, profile: &ProfileId, manager:
     settle(app);
 }
 
-pub(crate) const MANAGERS: [(Option<&str>, bool); 4] = [
+pub(crate) const MANAGERS: [(Option<&str>, bool); 5] = [
+    (
+        Some("apple"),
+        !matches!(
+            state::platform_copy::PLATFORM,
+            state::platform_copy::Platform::Mac
+        ),
+    ),
     (None, true),
     (Some("ardia"), true),
     (Some("none"), false),
@@ -276,4 +283,52 @@ fn webkit_login_submits_ask_to_save_only_when_ardia_keeps_passwords() {
         assert_eq!(asked, shows, "{manager:?}");
         assert!(passwords_offered(&b), "{manager:?}");
     }
+}
+
+#[test]
+fn apple_passwords_follows_the_profile_and_updates_open_pages() {
+    let b = bench(None);
+    let live = b.app.engine_tab(&b.tab).unwrap();
+    let config = || {
+        b.engine
+            .take_calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::Tab(page, TabCommand::CallPage { kind, json })
+                    if page == live && kind == "fieldProvider" =>
+                {
+                    Some(serde_json::from_str::<serde_json::Value>(&json).unwrap())
+                }
+                _ => None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let hello = |main| {
+        b.engine
+            .simulate_page_message(live, "hello", "{}", "frame", main)
+            .unwrap();
+        settle(&b.app);
+    };
+    hello(true);
+    assert!(config().is_empty());
+    choose_manager(&b.app, &b.profile, Some("apple"));
+    if state::platform_copy::PLATFORM != state::platform_copy::Platform::Mac {
+        assert!(config().is_empty());
+        assert!(b.app.ardia_offers_password_saving(&b.tab));
+        return;
+    }
+    assert!(!b.app.ardia_offers_password_saving(&b.tab));
+    let first = config();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["login"], true);
+    assert_eq!(first[0]["oneTimeCode"], true);
+    hello(false);
+    assert!(config().is_empty());
+    hello(true);
+    let next = config();
+    assert_eq!(next.len(), 1);
+    assert_ne!(next[0]["generation"], first[0]["generation"]);
+    choose_manager(&b.app, &b.profile, Some("ardia"));
+    assert_eq!(config(), vec![serde_json::Value::Null]);
+    assert!(b.app.ardia_offers_password_saving(&b.tab));
 }

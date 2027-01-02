@@ -3,7 +3,17 @@ use state::TabId;
 
 pub use crate::platform::services::*;
 
-const SHARED_PAGE_SCRIPT_BLOCKS: [(&str, &str, &str); 3] = [
+const SHARED_PAGE_SCRIPT_BLOCKS: [(&str, &str, &str); 5] = [
+    (
+        "ARDIA_CALLBACKS",
+        "const onReady = (fn) =>",
+        "const displayRequests =",
+    ),
+    (
+        "ARDIA_FIELD_PROVIDER",
+        "const fieldProviderKit = (env) => {",
+        "const nativeMutationObserver",
+    ),
     (
         "ARDIA_CSS_COLOR_PARSE",
         "const parse = (css) => {",
@@ -39,6 +49,9 @@ pub static WORLD_SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(
     with_shared_page_script_blocks(include_str!("../../assets/webkit/world.js"))
 });
 pub const PAGE_MEDIA_SCRIPT: &str = include_str!("../../assets/webkit/page_media.js");
+pub static PASSWORDS_SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    with_shared_page_script_blocks(include_str!("../../assets/webkit/apple_passwords.js"))
+});
 pub const LOGINS_SCRIPT: &str = include_str!("../../assets/webkit/logins.js");
 pub const AUTOFILL_SCRIPT: &str = include_str!("../../assets/webkit/autofill.js");
 pub const NOTIFY_WORLD_SCRIPT: &str = include_str!("../../assets/webkit/notify_world.js");
@@ -79,6 +92,7 @@ pub const OWNED_KINDS: &[&str] = &[
     "nowPlaying",
     "media",
     "pip",
+    "fieldProvider",
     "loginField",
     "loginSubmit",
     "notification",
@@ -279,8 +293,11 @@ mod tests {
         for script in page_scripts() {
             assert!(script.trim_start().starts_with("(() =>"));
         }
-        let raw = include_str!("../../assets/webkit/world.js");
-        let expanded = WORLD_SCRIPT.as_str();
+        let raw = concat!(
+            include_str!("../../assets/webkit/world.js"),
+            include_str!("../../assets/webkit/apple_passwords.js")
+        );
+        let expanded = format!("{}\n{}", *WORLD_SCRIPT, *PASSWORDS_SCRIPT);
         for (placeholder, start, end) in SHARED_PAGE_SCRIPT_BLOCKS {
             let block = engine::page_script_block(start, end);
             assert!(

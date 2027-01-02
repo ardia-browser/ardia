@@ -46,6 +46,7 @@ export const ALLOWED_DESKTOP_ONLY_REASONS = new Set([
 
 export const NOT_APPLICABLE_REASONS = new Map([
   ["app-hiding-is-a-macos-concept", ["windows", "linux"]],
+  ["appkit-passwords-panel-is-macos-only", ["windows", "linux"]],
   ["apple-events-exist-only-on-macos", ["windows", "linux"]],
   ["chromium-always-autoscrolls-on-windows", ["windows"]],
   ["force-touch-trackpads-are-mac-hardware", ["windows", "linux"]],

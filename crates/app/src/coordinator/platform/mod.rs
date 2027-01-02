@@ -1,6 +1,8 @@
 #[cfg(test)]
 mod tests;
 
+pub(crate) const PASSWORD_PANEL: Option<crate::apple_passwords::PasswordPanel> = None;
+
 use std::collections::HashMap;
 use std::sync::Arc;
 

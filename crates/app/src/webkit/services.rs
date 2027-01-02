@@ -20,6 +20,9 @@ impl AppCoordinator {
         }
         match message.kind.as_str() {
             "nowPlaying" | "media" | "pip" => self.webkit_media_message(tab, &message),
+            "fieldProvider" if message.main_frame => {
+                self.request_apple_passwords(tab, None, message.origin.as_deref(), &message.data)
+            }
             "loginField" if message.main_frame => self.webkit_login_field(tab, &message),
             "loginSubmit" if message.main_frame => self.webkit_login_submitted(tab, &message),
             "notification" if message.main_frame => self.webkit_notification(tab, &message),
@@ -86,6 +89,7 @@ impl AppCoordinator {
         self.webkit_media_committed(tab);
         self.webkit_share_notification_permission(tab);
         self.webkit_logins_committed(tab);
+        self.page_passwords_ready(tab);
         self.webkit_typing_left(tab);
     }
 

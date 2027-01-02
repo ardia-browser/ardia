@@ -37,6 +37,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "apple-passwords": {
+      "title": "Fill from the macOS Passwords picker",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "not-applicable:appkit-passwords-panel-is-macos-only",
+      "linux": "not-applicable:appkit-passwords-panel-is-macos-only",
+      "iphone": "desktop-only:macos-standard-responder",
+      "android": "desktop-only:macos-standard-responder"
+    },
     "auto-archive-tabs": {
       "title": "Auto-archive inactive tabs",
       "core": "browsing",

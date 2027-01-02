@@ -1104,6 +1104,7 @@
           e.preventDefault();
           e.stopPropagation();
           if (!e.isTrusted || !config || !keyKind || !keyField || !wants(keyKind)) return;
+          if (document.activeElement !== keyField || loginFieldKind(keyField, revealed()) !== keyKind) return;
           const box = (env.keyRect || trailingRect)(keyField);
           if (!(e.clientX >= box.left - 2 && e.clientX <= box.left + box.width + 2 && e.clientY >= box.top - 2 && e.clientY <= box.top + box.size + 2)) return;
           if (e.timeStamp - keyClickedAt < KEY_REPEAT_MS) return;
@@ -1272,7 +1273,10 @@
       document.addEventListener("input", noteInput, true);
       addEventListener("scroll", () => keyField && requestAnimationFrame(() => (placeKey(), placeHint())), { passive: true, capture: true });
       addEventListener("resize", () => keyField && requestAnimationFrame(() => (placeKey(), placeHint())));
-      addEventListener("pagehide", hideHint);
+      addEventListener("pagehide", (e) => {
+        if (e.isTrusted && e.persisted) configure(null);
+        else hideHint();
+      });
     };
     const stopScanning = () => {
       if (observer) observer.disconnect();
@@ -1378,7 +1382,7 @@
   let fieldProviders;
   const getFieldProviders = () => (fieldProviders ??= fieldProviderKit(fieldEnvironment));
   handlers.fieldProvider = (state) => {
-    if (state || fieldProviders) getFieldProviders().configure(state);
+    if (state || fieldProviders) getFieldProviders().configure(location.protocol === "https:" ? state : null);
   };
   handlers.fieldFocusQuery = (message) => fieldProviders?.focusQuery(message && message.query);
   handlers.fieldProviderHint = (state) => fieldProviders?.hint(state);

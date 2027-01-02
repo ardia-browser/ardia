@@ -407,6 +407,10 @@ The bullets below that name the React Native app describe what it did, for an up
   `RegisteredApplications\Ardia`, and `OpenWithProgids` entries, all in HKCU, all removed by the uninstaller. The
   installer does it, not the engine: Chromium registers itself only from its own installer or its settings page, and
   Ardia ships neither. `installer-check.ps1` checks every key after install and that none is left after uninstall.
+- The installer gives Chromium's `chromeInstallFiles` and `lpacChromeInstallFiles` capabilities read and execute access
+  to the install folder, as Chrome's own installer does (`ConfigureAppContainerSandbox`). Without it the sandboxed
+  network process can't open `Ardia.exe`, and Chromium turns that sandbox off until its next major version.
+  `installer-check.ps1` checks every installed file.
 - Windows 10 and 11 don't let an app make itself the default browser. `setAsDefaultBrowser` opens Default apps
   (Ardia's own page, `ms-settings:defaultapps?registeredAppUser=Ardia`, on Windows 11 when this Ardia.exe is the one
   registered; the general page otherwise) and answers false. `isDefaultBrowser` is true when the user's choice for

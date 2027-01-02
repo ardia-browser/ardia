@@ -19,6 +19,7 @@ $fileTypes = [ordered]@{ ".htm" = "ArdiaHTM"; ".html" = "ArdiaHTM"; ".pdf" = "Ar
 $loginItems = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Run"
 $loginApprovals = "HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run"
 $unrelatedLoginItem = "Ardia installer-check unrelated"
+$sandboxReaders = [ordered]@{ chromeInstallFiles = "S-1-15-3-1024-3424233489-972189580-2057154623-747635277-1604371224-316187997-3786583170-1043257646"; lpacChromeInstallFiles = "S-1-15-3-1024-2302894289-466761758-1166120688-1039016420-2430351297-4240214049-4028510897-3317428798" }
 
 function Test-InShard([string]$part) { return $Shard -contains "all" -or $Shard -contains $part }
 
@@ -56,6 +57,19 @@ function Write-RegistryValue([string]$key, [string]$name, $kind, $data) {
 function Restore-RegistryValue([string]$key, [string]$name, $saved) {
   if ($null -eq $saved) { Remove-ItemProperty -LiteralPath $key -Name $name -ErrorAction SilentlyContinue; return }
   Write-RegistryValue $key $name $saved.Kind $saved.Data
+}
+
+function Sandbox-Unreadable {
+  $wanted = [System.Security.AccessControl.FileSystemRights]::ReadAndExecute
+  $unreadable = @()
+  foreach ($path in @($folder) + @(Get-ChildItem -LiteralPath $folder -Recurse -File -Force | ForEach-Object { $_.FullName })) {
+    $rules = (Get-Acl -LiteralPath $path).GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier])
+    foreach ($name in $sandboxReaders.Keys) {
+      $granted = @($rules | Where-Object { $_.IdentityReference.Value -eq $sandboxReaders[$name] -and $_.AccessControlType -eq "Allow" -and ($_.FileSystemRights -band $wanted) -eq $wanted })
+      if (-not $granted.Count) { $unreadable += "$path ($name)" }
+    }
+  }
+  return ,$unreadable
 }
 
 function Invoke-Quietly([string]$program, [string]$what) {
@@ -204,6 +218,9 @@ try {
   if (Get-ChildItem -LiteralPath $folder -Recurse -File -Force -Filter "Ardia.test-build" | Select-Object -First 1) { throw "the install in $folder carries an Ardia.test-build marker" }
   $layoutProblems = Get-GpuiLayoutProblems $folder
   if ($layoutProblems.Count) { throw "the GPUI install in $folder is wrong: $($layoutProblems -join '; ')" }
+  $unreadable = Sandbox-Unreadable
+  if ($unreadable.Count) { throw "Chromium's sandboxed processes can't read and run $($unreadable.Count) installed paths, such as $($unreadable | Select-Object -First 3 | Join-String -Separator ', ')" }
+  Write-Host "installer-check: Chromium's sandboxed processes can read and run every installed file"
   if (-not (Test-Path -LiteralPath $shortcut -PathType Leaf)) { throw "no Start Menu shortcut at $shortcut" }
   $installed = Get-ItemProperty -LiteralPath $entry
   if ($installed.DisplayName -ne "Ardia") { throw "the uninstall entry is named '$($installed.DisplayName)'" }

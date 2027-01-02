@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { test } from "node:test";
 
@@ -196,6 +197,31 @@ test("Windows enables Canvas2dDeferredFlush by default while honoring explicit d
     /launch_features::Merged\([^;]*switches::kDisableFeatures/s,
     "Windows skips enabling it when explicitly disabled",
   );
+});
+
+test("Windows sandboxes the network service on both launch paths unless disabled", () => {
+  const feature = "NetworkServiceSandbox";
+  const main = read("../src/ardia/win/main.cc");
+  assert.equal(cppString(read("../src/ardia/win/launch_features.h"), "kNetworkServiceSandbox"), feature);
+  const enable = /AddDefaultEnabledFeatures\(\s*command_line,\s*ardia_win::launch_features::kNetworkServiceSandbox\)/;
+  assert.match(body(main, "void AddLaunchSwitches("), enable, "the GPUI host launch enables it");
+  assert.match(body(main, "void BeforeWebUIChromeMain("), enable, "the WebUI shell launch enables it");
+});
+
+test("the Windows installer lets Chromium's sandboxed processes read and run Ardia before it opens", () => {
+  const installer = read("../../../packaging/windows/installer/Ardia.iss");
+  const run = installer.split(/^\[Run\]\r?\n/m)[1].split(/^\[/m)[0];
+  const [first, ...rest] = run.trim().split(/\r?\n/);
+  assert.match(first, /^Filename: "\{sys\}\\icacls\.exe"; Parameters: """\{app\}"" \/grant /);
+  assert.doesNotMatch(first, /nowait|postinstall|Check:/, "Setup waits for it on every install and update");
+  assert.ok(rest.some((line) => line.includes("Ardia.exe")));
+  const check = read("../../../scripts/build/windows/installer-check.ps1");
+  for (const capability of ["chromeInstallFiles", "lpacChromeInstallFiles"]) {
+    const digest = createHash("sha256").update(Buffer.from(capability.toUpperCase(), "utf16le")).digest();
+    const sid = `S-1-15-3-1024-${Array.from({ length: 8 }, (_, word) => digest.readUInt32LE(word * 4)).join("-")}`;
+    assert.ok(first.includes(`""*${sid}:(OI)(CI)(RX)""`), capability);
+    assert.ok(check.includes(`${capability} = "${sid}"`), `installer-check.ps1 checks ${capability}`);
+  }
 });
 
 test("Windows official ThinLTO chrome_dll splits cold code into a dedicated section", () => {

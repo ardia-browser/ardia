@@ -13,6 +13,7 @@ use crate::sidebar::edge_peek::{
     SidebarEdgeWatch, edge_event_reveals, edge_watch, edge_watch_width, reveal_band,
 };
 use crate::window::browser_window::BrowserWindowView;
+use crate::window::edge_reach::{self, EdgeStep, NearEdge};
 use crate::window::layout::ChromeLayout;
 
 pub(crate) struct SidebarEdge {
@@ -152,15 +153,28 @@ impl PeekHolders {
 
 impl BrowserWindowView {
     fn sidebar_edge_enabled(&self) -> bool {
-        let held = self
-            .visible_tabs()
-            .iter()
-            .any(|tab| self.host.page_holds_pointer(&tab.id));
         crate::sidebar::edge_peek::edge_reveal_allowed(
             self.layout.as_ref().is_some_and(watches_edge),
             self.has_sidebar(),
-            held,
+            self.a_page_holds_the_pointer(),
         )
+    }
+
+    fn a_page_holds_the_pointer(&self) -> bool {
+        self.visible_tabs()
+            .iter()
+            .any(|tab| self.host.page_holds_pointer(&tab.id))
+    }
+
+    fn note_edge_stayed_closed(&self, cx: &mut Context<Self>) {
+        let step = if self.a_page_holds_the_pointer() {
+            EdgeStep::PageHeld
+        } else if !self.layout.as_ref().is_some_and(watches_edge) {
+            EdgeStep::Unwatched
+        } else {
+            EdgeStep::Disabled
+        };
+        edge_reach::note(step, cx);
     }
 
     fn app_in_front(&self) -> bool {
@@ -249,10 +263,14 @@ impl BrowserWindowView {
             self.sidebar_edge.empty.by_hand();
         }
         let (enabled, front) = (self.sidebar_edge_enabled(), self.app_in_front());
+        let was_out = self.sidebar_edge.peek.gate.is_out();
         let outcome =
             self.sidebar_edge
                 .peek
                 .strip(over, enabled, front, crate::sidebar::motion_clock::now());
+        if over && !was_out && !outcome.opened {
+            self.note_edge_stayed_closed(cx);
+        }
         self.apply_sidebar_edge(outcome, window, cx);
     }
 
@@ -439,7 +457,17 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         self.sync_empty_window_peek(window, cx);
-        if !(watches_edge(layout) && self.has_sidebar()) {
+        if self.panel.is_open() && !self.panel.is_hero() {
+            edge_reach::note_command_bar(cx);
+        }
+        let watched = watches_edge(layout);
+        let hidden = layout.sidebar.is_none()
+            && layout.strip.is_none()
+            && self.has_sidebar()
+            && !self.sidebar_edge.peek.gate.is_out();
+        let near =
+            hidden.then(|| NearEdge::new(layout.trailing, layout.width, layout.height, watched));
+        if !(watched && self.has_sidebar()) {
             if self.sidebar_edge.sent.take().is_some() {
                 self.host
                     .watch_sidebar_edge(window, self.window_id.clone(), None);
@@ -449,7 +477,7 @@ impl BrowserWindowView {
                 self.sidebar_edge.timer = None;
                 cx.defer_in(window, |view, window, cx| view.update_peek(window, cx));
             }
-            return None;
+            return near.map(NearEdge::element);
         }
         let dragging = crate::sidebar::drag::live_drag(self.window_id.as_str()).is_some();
         let holding = self.sidebar_edge.peek.gate.is_out();
@@ -509,6 +537,7 @@ impl BrowserWindowView {
             !self.sidebar_edge.peek.arm.armed || self.sidebar_edge.peek.dwelling(),
             over_page,
             self.sidebar_edge.empty.shown && holding,
+            near,
         ))
     }
 

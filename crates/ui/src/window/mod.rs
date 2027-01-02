@@ -19,6 +19,7 @@ mod control_pill_hide;
 pub mod dock_motion;
 pub mod dock_rails;
 mod drawn_pages;
+pub(crate) mod edge_reach;
 pub mod extension_new_tab_keys;
 mod extension_shortcut_keys;
 pub mod file_drop;

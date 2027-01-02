@@ -84,3 +84,34 @@ fn only_complete_live_scopes_land_in_index_order() {
         }
     }
 }
+
+#[test]
+fn batches_from_rest_requires_numeric_one_for_trimmed_flags() {
+    use serde_json::json;
+    let before: Vec<ApplyBatch> = vec![
+        serde_json::from_value(
+            json!({"id": 1, "at": 5, "l": "l", "p": "", "k": {"a": [null, "1"]}}),
+        )
+        .expect("batch"),
+    ];
+    let rest = json!({
+        "applyingIds": [1],
+        "applyingTrimmed": {"1": {"at": 10, "r": 0, "f": false, "ok": null}}
+    });
+    let batches = batches_from_rest(rest.as_object().unwrap(), Some(&before)).expect("batches");
+    assert_eq!(batches.len(), 1);
+    assert_eq!(
+        (batches[0].r, batches[0].f, batches[0].ok),
+        (None, None, None)
+    );
+
+    let rest_one = json!({
+        "applyingIds": [1],
+        "applyingTrimmed": {"1": {"at": 10, "r": 1, "f": 1, "ok": 1}}
+    });
+    let ones = batches_from_rest(rest_one.as_object().unwrap(), Some(&before)).expect("ones");
+    assert_eq!(
+        (ones[0].r, ones[0].f, ones[0].ok),
+        (Some(1), Some(1), Some(1))
+    );
+}

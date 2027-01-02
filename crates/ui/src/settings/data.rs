@@ -1267,6 +1267,24 @@ mod tests {
     }
 
     #[test]
+    fn whats_sent_discloses_battery_saver_activations_and_switch_failures() {
+        let line = whats_sent_groups()
+            .into_iter()
+            .find(|(title, _)| *title == "Usage")
+            .expect("the Usage group")
+            .1
+            .iter()
+            .find(|item| item.contains("Battery Saver"))
+            .expect("the Battery Saver disclosure");
+        assert!(line.contains("turned Battery Saver on"));
+        assert!(line.contains("engine confirmed it was active"));
+        assert!(line.contains("switching Battery Saver on or off failed"));
+        assert!(line.contains("didn't confirm the requested state"));
+        assert!(line.contains("once an hour"));
+        assert!(line.contains("Never your battery level or which tabs"));
+    }
+
+    #[test]
     fn whats_sent_lists_mouse_gesture_runs_by_action_and_never_the_page() {
         let line = whats_sent_groups()
             .into_iter()

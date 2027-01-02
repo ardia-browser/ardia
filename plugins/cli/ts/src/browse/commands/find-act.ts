@@ -359,6 +359,27 @@ export async function listAmbiguous(ctx: Ctx, page: Page, matches: Element[], ro
   return listed;
 }
 
+export const QUERY_IN = `(selector, container, ...closed) => {
+  const roots = [container, ...closed];
+  for (const root of roots) for (const el of [root, ...root.querySelectorAll("*")]) if (el.shadowRoot && !roots.includes(el.shadowRoot)) roots.push(el.shadowRoot);
+  const searched = /^(\\/\\/|\\(\\/\\/|xpath=)/.test(selector) ? [container] : roots;
+  const inside = (el) => {
+    for (let node = el.parentNode || el.host; node; node = node.parentNode || node.host) if (node === container) return true;
+    return false;
+  };
+  return [...new Set(searched.flatMap((root) => ardiaBrowse.queryAll(selector, root)))].filter(inside);
+}`;
+
+async function queriedMatches(page: Page, container: Element, selector: string): Promise<Element[] | null> {
+  try {
+    const remote = await page.call(QUERY_IN, [selector, container, ...(await closedShadowRootsIn(page, container))], { frame: container.frame, byValue: false, read: true });
+    return await page.elementsFrom(remote, container.frame, selector, 50);
+  } catch (error) {
+    if (!(error instanceof BrowseError) || error.code !== "page_script_error") throw error;
+    return null;
+  }
+}
+
 const FIELD_ACTIONS = new Set(["fill", "type", "select", "check", "uncheck"]);
 
 export async function resolveWithin(ctx: Ctx, selector: string, within: string): Promise<[Page, Element]> {
@@ -371,7 +392,9 @@ export async function resolveWithin(ctx: Ctx, selector: string, within: string):
     }
     return [refPage, element];
   }
-  let matches = CSS_SHAPED.test(selector) ? await scopedMatches(page, container.frame, container, "css", selector, false) : null;
+  let matches = CSS_SHAPED.test(selector)
+    ? ((await scopedMatches(page, container.frame, container, "css", selector, false)) ?? (await queriedMatches(page, container, selector)))
+    : null;
   if ((matches === null || matches.length === 0) && FIELD_ACTIONS.has(ctx.command)) {
     matches = await scopedMatches(page, container.frame, container, "label", selector, false);
   }

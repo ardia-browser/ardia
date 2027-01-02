@@ -4,6 +4,7 @@ import { pyLoads } from "../cdp/params.ts";
 import { Cancelled, currentSignal, later, withSignal } from "../cdp/cancel.ts";
 import type { Ctx } from "../commands/ctx.ts";
 import { guessedFind } from "../commands/find.ts";
+import { WITHIN_FLAG } from "../commands/find-act.ts";
 import { hooks } from "../commands/index.ts";
 import { type Flags, leadingSelector, parse, SELECTOR_ALIAS, withSelector } from "../commands/parse.ts";
 import { BrowseError, ConnectionLost, Usage } from "../daemon-errors.ts";
@@ -33,12 +34,17 @@ export const TYPING = new Set(["fill", "type"]);
 export const KEPT_HEADERS = ["accept"];
 const REDACTED = "<redacted>";
 const NO_HUMANIZE: Flags = { "--no-humanize": "bool" };
+const SCOPED: Flags = { ...NO_HUMANIZE, ...WITHIN_FLAG };
 const COMMAND_FLAGS: Readonly<Record<string, Flags>> = {
   open: { "--enable": "multi", "--init-script": "multi", "--capture-console": "bool", "--headers": "value", "--label": "value", "--show": "bool", "--lean": "bool", "--instant-motion": "bool" },
   click: { "--new-tab": "bool", "--button": "value", "--position": "value", "--touch": "bool", "--within": "value", "--no-humanize": "bool", "--selector": "value" },
   dblclick: { "--position": "value", "--within": "value", "--no-humanize": "bool" },
   hover: { "--position": "value", "--within": "value", "--no-humanize": "bool" },
-  fill: { "--within": "value", "--no-humanize": "bool" },
+  focus: SCOPED,
+  check: SCOPED,
+  uncheck: SCOPED,
+  select: SCOPED,
+  fill: SCOPED,
   type: { "--within": "value", "--no-humanize": "bool", "--delay": "value" },
   find: { "--name": "value", "--exact": "bool", "--partial": "bool", "--no-humanize": "bool", "--nth": "value", "--within": "value" },
 };

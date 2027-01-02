@@ -404,6 +404,47 @@ describe("flow heal", () => {
   });
 });
 
+describe("saved --within containers", () => {
+  const scoped = (...words: string[]) => actionFromReplay(words) as Action;
+
+  test("a second match outside the container doesn't stop a saved and loaded flow", async () => {
+    const steps = recordedSteps("");
+    steps[1]!.replay = ["fill", "input", "boots", "--within", "#login"];
+    steps[2]!.replay = ["click", "button", "--within", "#login"];
+    const [flow] = buildFlow("login", steps as never, {}, null, null, "", [], true);
+    const root = tempDir();
+    save(root, validate(flow));
+    const driver = new FakeDriver(() => null);
+    driver.matches = 2;
+    for (const step of load(root, "example.com", "login")["steps"].slice(1)) await replayStep(driver, step, { search: "shoes" });
+    expect(driver.ran).toEqual([["fill", "input", "shoes", "--within", "#login"], ["click", "button", "--within", "#login"]]);
+  });
+
+  test("every tier keeps the container", async () => {
+    const action = { ...scoped("find", "label", "Email", "fill", "hello", "--within", "#login"), fingerprint: { role: "textbox", name: "Email" } };
+    const driver = new FakeDriver((words) => (words[0] === "find" || words[0] === "press" ? null : missing()));
+    await replayStep(driver, { seq: 1, action }, {});
+    const typed = ["fill", '[aria-label="Email"]', "hello", "--within", "#login"];
+    expect(driver.ran).toEqual([typed, ["press", "Escape"], typed, ["find", "role", "textbox", "fill", "hello", "--name", "Email", "--exact", "--within", "#login"]]);
+  });
+
+  test("a typed --within stays text, and both ways of writing the flag are read", () => {
+    const action = scoped("type", "input", "--within", "--within", "#login");
+    expect(candidateArgv(action, action.candidates[0]!, {})).toEqual(["type", "input", "--within", "--within", "#login"]);
+    expect(scoped("type", "input", "--within")).toMatchObject({ value: "--within" });
+    expect(scoped("type", "input", "--within")).not.toHaveProperty("within");
+    expect(scoped("click", "--within=#login", "button")).toMatchObject({ within: "#login", candidates: [{ by: "css", value: "button" }] });
+  });
+
+  test("a container that can't be found in another session is refused, never dropped", () => {
+    for (const within of ["@e5", "e5", "ref=e5", " "]) expect(actionFromReplay(["click", "button", "--within", within])).toBeNull();
+    for (const within of ["@e5", " ", "", false, null, "{{other}}"]) expect(actionProblem({ ...searchAction(), within }, new Set())).toContain("--within container");
+    expect(actionProblem({ ...searchAction(), type: "press", within: "#login" }, new Set())).toContain("--within container");
+    expect(actionProblem({ ...searchAction(), within: "#login" }, new Set())).toBeNull();
+    expect(actionProblem(searchAction(), new Set())).toBeNull();
+  });
+});
+
 describe("drift and fixtures", () => {
   const value = pyLoads('{"data": {"items": [{"id": 1, "title": "Boot", "price": 3.5}]}, "total": 1}');
 

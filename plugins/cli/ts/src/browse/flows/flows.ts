@@ -18,7 +18,7 @@ import * as shaping from "../shape.ts";
 import type { State } from "../state/state.ts";
 import { run } from "./flowrun.ts";
 import { baseDomain, type FlowRequest, type Log, logOf, materialize, type Step, type Typed } from "./flowlog.ts";
-import { type Action, actionFromReplay, actionProblem, isElementAction } from "./actions.ts";
+import { type Action, actionFromReplay, actionProblem, isElementAction, lastingScope, scopeIn } from "./actions.ts";
 import { applyPatch, applyProposals, episodesFile, loadEpisodes, parsePatch, proposals, writeEpisodes } from "./episodes.ts";
 import { fixtureDir, fixtureFiles, writeFixture } from "./fixture.ts";
 import { selectorOf } from "./locators.ts";
@@ -304,6 +304,13 @@ function unique<T>(items: T[]): T[] {
   return [...new Set(items)];
 }
 
+const LOST_SCOPE = "a flow can't keep its --within container: a ref, over 200 characters, or text holding a secret, the typed value, a long address, {{…}} or a final …; give it as a CSS selector or other text shown in it";
+
+function losesScope(step: Step, secrets: readonly string[], values: readonly Pair[]): boolean {
+  const within = scopeIn(step.replay ?? step.command);
+  return within !== null && (!lastingScope(within) || within === step.typed?.value || maskedPart(within, {}, secrets, values) !== within);
+}
+
 export function buildFlow(
   name: string,
   steps: Step[],
@@ -448,18 +455,23 @@ export function buildFlow(
     requests.push(kept);
     hosts.add(flowurl.parse(url).origin);
   }
-  const actionMode = withActions && steps.some((step) => isElementAction(actionFromReplay(step.replay ?? step.command)));
-  if (requests.length === 0 && !actionMode) {
-    if (unkept.length > 0) {
-      throw new BrowseError(READ_ONLY.replace("{methods}", unique(unkept).sort(compareText).join(", ")), { dropped }, "flow_not_get");
-    }
+  const lost = new Set(withActions ? steps.filter((step) => (step.ok ?? true) && losesScope(step, secrets, values)) : []);
+  for (const step of lost) dropped.push({ id: `step ${step.seq}`, why: LOST_SCOPE });
+  const actionMode = withActions && steps.some((step) => !lost.has(step) && isElementAction(actionFromReplay(step.replay ?? step.command)));
+  const nothingToSave = (): BrowseError => {
     const why = dropped.map((item) => `${item["id"]}: ${item["why"]}`).join("; ");
-    throw new BrowseError(
+    return new BrowseError(
       "Nothing to save: the steps in that range caused no first-party JSON answers or pages with embedded JSON a flow can keep " +
         `(\`flow steps\` lists what each step caused)${why ? `; left out ${why}` : ""}`,
       { dropped },
       "nothing_to_save",
     );
+  };
+  if (requests.length === 0 && !actionMode) {
+    if (unkept.length > 0 && lost.size === 0) {
+      throw new BrowseError(READ_ONLY.replace("{methods}", unique(unkept).sort(compareText).join(", ")), { dropped }, "flow_not_get");
+    }
+    throw nothingToSave();
   }
   if (output !== null && (requests.length > 0 || !actionMode) && !requests.some((request) => request["id"] === output)) {
     throw new Usage(`--output ${output} isn't one of the GET requests kept: ${requests.map((request) => request["id"]).join(", ")}`);
@@ -473,7 +485,7 @@ export function buildFlow(
     let actionCommand: string[] | null = null;
     if (typed.value) {
       const shown = typed.secret ? REDACTED : named.has(typed.value) ? placeholder(named.get(typed.value) as string) : null;
-      if (actionMode && typed.secret) {
+      if (actionMode && typed.secret && !lost.has(step)) {
         let secretName = secretParams.get(typed.value);
         if (secretName === undefined) {
           const taken = new Set(params.map((param) => param["name"]));
@@ -493,13 +505,14 @@ export function buildFlow(
     const pageUrl = step.url || "";
     const after = pageUrl ? flowurl.mask(templateUrl(pageUrl, values), secrets) : "";
     const saved: Json = { seq: step.seq, command, url: after, ok: step.ok ?? true, requests: keptByStep.get(step.seq) ?? [] };
-    if (actionMode && (step.ok ?? true)) {
+    if (actionMode && (step.ok ?? true) && !lost.has(step)) {
       const source = actionCommand ? scrub(actionCommand, secrets).map((part) => maskedPart(part, {}, secrets, values)) : command;
       const action = actionFromReplay(source.some((part) => part.endsWith("…") || part === REDACTED) ? null : source);
       if (action !== null && actionProblem(action, new Set(params.map((param) => param["name"]))) === null && openOk(action, [...hosts])) saved["action"] = action;
     }
     savedSteps.push(saved);
   }
+  if (requests.length === 0 && lost.size > 0 && !savedSteps.some((step) => isElementAction(step["action"]))) throw nothingToSave();
   const startSaved = safeUrl(start.text, values, secrets, start);
   const words = String(description ?? "").split(/\s+/u).filter((word) => word).join(" ");
   const flow: Json = {

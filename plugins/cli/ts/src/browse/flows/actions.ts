@@ -8,15 +8,20 @@ import {
   selectorOf,
   sortCandidates,
 } from "./locators.ts";
+import { parseRef } from "../state/refs.ts";
 import { codePoints } from "../../util/codepoints.ts";
 
 export const ELEMENT_ACTIONS = ["click", "dblclick", "fill", "type", "select", "check", "uncheck", "hover", "focus", "press", "submit"] as const;
 export const PAGE_ACTIONS = ["open", "keyboard", "scroll", "wait", "back", "forward", "reload", "frame"] as const;
 export const ACTION_TYPES: readonly string[] = [...ELEMENT_ACTIONS, ...PAGE_ACTIONS];
-export const ACTION_FIELDS = new Set(["type", "intent", "candidates", "fingerprint", "value", "desired_state", "argv"]);
+export const ACTION_FIELDS = new Set(["type", "intent", "candidates", "fingerprint", "value", "desired_state", "argv", "within"]);
 export const FIND_KINDS: Readonly<Record<string, Candidate["by"]>> = { label: "aria-label", placeholder: "placeholder", text: "text", testid: "testid" };
 const FIND_ACTIONS = new Set(["click", "dblclick", "fill", "type", "select", "check", "uncheck", "hover", "focus"]);
+const TAKES_TEXT = new Set(["fill", "type", "select"]);
+const TYPED = new Set(["fill", "type"]);
+const VALUE_FLAGS = new Set(["--name", "--nth", "--button", "--position", "--delay", "--index", "--selector"]);
 const MAX_INTENT = 120;
+const MAX_SCOPE = 200;
 const MAX_ARGV = 12;
 const PARAM = /\{\{([a-z][a-z0-9_]{0,23})\}\}/gu;
 const ATTRIBUTE_SELECTOR = /^(?:([a-z][a-z0-9-]*))?\[(aria-label|placeholder|name|data-testid)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|([^\]\s"']+))\s*\]$/u;
@@ -31,6 +36,7 @@ export type Action = {
   value?: string | null;
   desired_state?: boolean;
   argv?: string[];
+  within?: string;
 };
 
 function unescaped(text: string): string {
@@ -64,7 +70,7 @@ function withoutFlags(argv: readonly string[]): string[] {
   const out: string[] = [];
   for (let index = 0; index < argv.length; index += 1) {
     const token = argv[index] as string;
-    if (token === "--name" || token === "--nth" || token === "--within") {
+    if (token === "--name" || token === "--nth") {
       index += 1;
       continue;
     }
@@ -74,9 +80,36 @@ function withoutFlags(argv: readonly string[]): string[] {
   return out;
 }
 
-function typedWords(words: readonly string[]): string {
-  const scope = words.indexOf("--within", 1);
-  return (scope < 0 ? words : words.slice(0, scope)).join(" ");
+function splitScope(name: string, words: readonly string[]): [string[], string | null] {
+  const rest: string[] = [];
+  const positionals: string[] = [];
+  let within: string | null = null;
+  for (let index = 0; index < words.length; index += 1) {
+    const word = words[index] as string;
+    const typed = name === "find" ? positionals.length === 3 && TYPED.has(positionals[2] as string) : positionals.length === 1 && TYPED.has(name);
+    if (!typed && word === "--within") {
+      index += 1;
+      within = words[index] ?? "";
+    } else if (!typed && word.startsWith("--within=")) within = word.slice("--within=".length);
+    else {
+      rest.push(word);
+      if (typed || !word.startsWith("--")) positionals.push(word);
+      else if (VALUE_FLAGS.has(word) && index + 1 < words.length) {
+        index += 1;
+        rest.push(words[index] as string);
+      }
+    }
+  }
+  return [rest, within];
+}
+
+export function scopeIn(replay: readonly string[]): string | null {
+  const [name, ...words] = replay;
+  return name !== undefined && (name === "find" || FIND_ACTIONS.has(name)) ? splitScope(name, words)[1] : null;
+}
+
+export function lastingScope(within: unknown): within is string {
+  return typeof within === "string" && within.trim() !== "" && !within.endsWith("…") && codePoints(within).length <= MAX_SCOPE && parseRef(within) === null && paramsIn(within).length === 0;
 }
 
 function make(type: string, candidates: Candidate[], fingerprint: Fingerprint | null, value: string | null = null): Action {
@@ -90,7 +123,15 @@ function make(type: string, candidates: Candidate[], fingerprint: Fingerprint | 
 
 export function actionFromReplay(replay: readonly string[] | null | undefined): Action | null {
   if (!replay || replay.length === 0) return null;
-  const [name, ...rest] = replay as [string, ...string[]];
+  const [name, ...words] = replay as [string, ...string[]];
+  if (name !== "find" && !FIND_ACTIONS.has(name)) return actionFromWords(name, words);
+  const [rest, within] = splitScope(name, words);
+  const action = actionFromWords(name, rest);
+  if (action === null || within === null) return action;
+  return lastingScope(within) ? { ...action, within } : null;
+}
+
+function actionFromWords(name: string, rest: readonly string[]): Action | null {
   if (name === "open") return rest[0] ? { type: "open", intent: intentOf("open", null, []), candidates: [], fingerprint: null, value: rest[0] } : null;
   if (name === "find") {
     const plain = withoutFlags(rest);
@@ -103,13 +144,13 @@ export function actionFromReplay(replay: readonly string[] | null | undefined): 
       const fingerprint = wanted ? { role, name: wanted } : null;
       const candidates: Candidate[] = wanted ? [{ by: "role", value: role, name: wanted }] : [];
       if (candidates.length === 0) return null;
-      return make(action, candidates, fingerprint, ["fill", "type", "select"].includes(action) ? plain.slice(3).join(" ") : null);
+      return make(action, candidates, fingerprint, TAKES_TEXT.has(action) ? plain.slice(3).join(" ") : null);
     }
     const kind = locator ? FIND_KINDS[locator] : undefined;
     const target = plain[1];
     const action = plain[2] ?? "click";
     if (!kind || !target || !FIND_ACTIONS.has(action)) return null;
-    return make(action, [{ by: kind, value: target }], null, ["fill", "type", "select"].includes(action) ? plain.slice(3).join(" ") : null);
+    return make(action, [{ by: kind, value: target }], null, TAKES_TEXT.has(action) ? plain.slice(3).join(" ") : null);
   }
   if (name === "press") {
     if (rest.length >= 2) return make("press", candidatesFromSelector(rest[0] as string), null, rest[1] as string);
@@ -120,10 +161,10 @@ export function actionFromReplay(replay: readonly string[] | null | undefined): 
     const plain = withoutFlags(rest);
     return plain[0] ? make(name, candidatesFromSelector(plain[0]), null) : null;
   }
-  if (name === "fill" || name === "type") return rest[0] ? make(name, candidatesFromSelector(rest[0]), null, typedWords(rest.slice(1))) : null;
+  if (name === "fill" || name === "type") return rest[0] ? make(name, candidatesFromSelector(rest[0]), null, rest.slice(1).join(" ")) : null;
   if (name === "select") return rest[0] ? make("select", candidatesFromSelector(rest[0]), null, rest.slice(1).join(" ")) : null;
   if ((PAGE_ACTIONS as readonly string[]).includes(name)) {
-    return { type: name, intent: name === "keyboard" ? "type at the focused field" : `${name} the page`, candidates: [], fingerprint: null, argv: [...replay].slice(0, MAX_ARGV) };
+    return { type: name, intent: name === "keyboard" ? "type at the focused field" : `${name} the page`, candidates: [], fingerprint: null, argv: [name, ...rest].slice(0, MAX_ARGV) };
   }
   return null;
 }
@@ -162,6 +203,8 @@ export function actionProblem(raw: unknown, params: ReadonlySet<string>): string
     if (typeof value !== "string" || codePoints(value).length > 2000) return "an action value that isn't text";
     for (const name of paramsIn(value)) if (!params.has(name)) return `an action that uses {{${name}}}, which isn't a param`;
   }
+  const within = action["within"];
+  if (within !== undefined && (!FIND_ACTIONS.has(action["type"]) || !lastingScope(within))) return "an invalid --within container";
   const state = action["desired_state"];
   if (state !== undefined && typeof state !== "boolean") return "a desired_state that isn't true or false";
   const argv = action["argv"];
@@ -175,6 +218,10 @@ function stateCommand(action: Action): string {
   return action.type;
 }
 
+function scopeArgs(action: Action): string[] {
+  return action.within === undefined ? [] : ["--within", action.within];
+}
+
 export function candidateArgv(action: Action, candidate: Candidate, values: Readonly<Record<string, string>>): string[] {
   const value = action.value === undefined || action.value === null ? null : fill(action.value, values);
   const command = stateCommand(action);
@@ -185,8 +232,7 @@ export function candidateArgv(action: Action, candidate: Candidate, values: Read
   const selector = selectorOf(candidate);
   if (command === "submit") return ["press", selector, "Enter"];
   if (command === "press") return ["press", selector, value ?? "Enter"];
-  if (command === "fill" || command === "type" || command === "select") return [command, selector, value ?? ""];
-  return [command, selector];
+  return [command, selector, ...(TAKES_TEXT.has(command) ? [value ?? ""] : []), ...scopeArgs(action)];
 }
 
 export function fingerprintArgv(action: Action, fingerprint: Fingerprint | null, values: Readonly<Record<string, string>>): string[] | null {
@@ -195,8 +241,8 @@ export function fingerprintArgv(action: Action, fingerprint: Fingerprint | null,
   let command = stateCommand(action);
   if (command === "submit" || command === "press") return null;
   if (!FIND_ACTIONS.has(command)) command = "click";
-  const tail = command === "fill" || command === "type" || command === "select" ? [value ?? ""] : [];
-  return ["find", "role", fingerprint.role, command, ...tail, "--name", fingerprint.name, "--exact"];
+  const tail = TAKES_TEXT.has(command) ? [value ?? ""] : [];
+  return ["find", "role", fingerprint.role, command, ...tail, "--name", fingerprint.name, "--exact", ...scopeArgs(action)];
 }
 
 export function pageArgv(action: Action, values: Readonly<Record<string, string>>): string[] | null {

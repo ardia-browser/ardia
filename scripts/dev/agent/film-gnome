@@ -372,7 +372,7 @@ def package(side, sha, run, temp):
     bins = pathlib.Path(os.environ["AGENT_DOWNLOADS"]) / run / BINS
     (bins / "ardia-update-verify").chmod(0o755)
     engine = output("engine/scripts/fetch-engine.sh", "--arch", "linux-x86_64", "--nearest", "--deepen", cwd=source).splitlines()[-1]
-    output("python3", "scripts/platform/linux/package.py", "--cpu", "x64", "--out", engine, "--app-lib", str(bins / "libardia_app_host.so"), "--version", "0.2.99", "--update-verify", str(bins / "ardia-update-verify"), "--destination", str(app / "app.tar.xz"), "--fast", "--allow-host-glibc", cwd=source)
+    output("python3", next(path for path in ("scripts/platform/linux/package.py", "scripts/build/linux/package.py") if (pathlib.Path(source) / path).exists()), "--cpu", "x64", "--out", engine, "--app-lib", str(bins / "libardia_app_host.so"), "--version", "0.2.99", "--update-verify", str(bins / "ardia-update-verify"), "--destination", str(app / "app.tar.xz"), "--fast", "--allow-host-glibc", cwd=source)
     output("tar", "-xf", str(app / "app.tar.xz"), "-C", str(app))
     return next(app.rglob("bin/ardia"))
 

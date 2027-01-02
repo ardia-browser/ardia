@@ -491,16 +491,6 @@ impl<'a> Tx<'a> {
         }
     }
 
-    fn open_window(
-        &mut self,
-        kind: WindowKind,
-        profile: Option<ProfileId>,
-        url: Option<String>,
-        frame: Option<Frame>,
-    ) -> Result<WindowId, ActionError> {
-        self.open_window_with_focus(kind, profile, url, frame, true)
-    }
-
     fn run(&mut self, action: Action) -> Result<(), ActionError> {
         match action {
             Action::OpenWindow {
@@ -530,9 +520,10 @@ impl<'a> Tx<'a> {
             Action::SetWindowFrame {
                 window,
                 frame,
+                position_known,
                 maximized,
                 fitted,
-            } => self.set_window_frame(&window, frame, maximized, fitted),
+            } => self.set_window_frame(&window, frame, position_known, maximized, fitted),
             Action::SetFullScreen {
                 window,
                 on,

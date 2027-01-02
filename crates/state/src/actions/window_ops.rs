@@ -169,43 +169,6 @@ pub(crate) fn parked_tab_snapshot_with(
 }
 
 impl Tx<'_> {
-    pub(super) fn set_window_frame(
-        &mut self,
-        window: &WindowId,
-        frame: Option<Frame>,
-        maximized: bool,
-        fitted: bool,
-    ) -> Result<(), ActionError> {
-        let frame = frame.filter(Frame::is_valid);
-        let current = self.require_window(window)?;
-        let resized = match (current.frame, frame) {
-            (Some(was), Some(now)) => was.width != now.width || was.height != now.height,
-            (None, Some(_)) => true,
-            (_, None) => false,
-        };
-        let little = current.kind == WindowKind::LittleArdia;
-        self.edit_window(window, Topics::WINDOWS, |w| {
-            if maximized && !w.maximized {
-                w.restored_frame = w.frame;
-            }
-            w.frame = frame;
-            w.maximized = maximized;
-        })?;
-        if let Some(frame) = frame.filter(|_| little && resized && !fitted) {
-            self.remember_little_ardia_size(frame);
-        }
-        Ok(())
-    }
-
-    fn remember_little_ardia_size(&mut self, frame: Frame) {
-        let size = [frame.width.round(), frame.height.round()];
-        if self.s.settings.little_ardia_size == size {
-            return;
-        }
-        Arc::make_mut(&mut self.s.settings).little_ardia_size = size;
-        self.out.changes.note(Topics::SETTINGS, false);
-    }
-
     pub(super) fn closed_window_entry(
         &self,
         w: &BrowserWindow,
@@ -300,6 +263,7 @@ impl Tx<'_> {
             window: ClosedWindowFrame {
                 profile_id: Some(w.profile_id.clone()),
                 frame: w.frame,
+                position_known: w.position_known,
                 restored_frame: w.restored_frame,
                 maximized: w.maximized,
                 tab_layout: w.tab_layout,
@@ -986,6 +950,16 @@ impl Tx<'_> {
         adopted
     }
 
+    pub(super) fn open_window(
+        &mut self,
+        kind: WindowKind,
+        profile: Option<ProfileId>,
+        url: Option<String>,
+        frame: Option<Frame>,
+    ) -> Result<WindowId, ActionError> {
+        self.open_window_with_focus(kind, profile, url, frame, true)
+    }
+
     pub(super) fn open_window_with_focus(
         &mut self,
         kind: WindowKind,
@@ -1139,6 +1113,7 @@ impl Tx<'_> {
         };
         let mut w = BrowserWindow::new(id.clone(), kind, profile_id.clone(), self.now);
         w.frame = frame;
+        w.position_known = frame.map(|_| true);
         Arc::make_mut(&mut self.s.windows).insert(id.clone(), Arc::new(w));
         Arc::make_mut(&mut self.s.window_order).push(id.clone());
         if focus {

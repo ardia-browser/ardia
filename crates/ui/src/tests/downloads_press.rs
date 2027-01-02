@@ -571,6 +571,7 @@ fn downloads_at_the_window_corner_keep_their_rounded_edge(cx: &mut TestAppContex
             host.dispatch(state::Action::SetWindowFrame {
                 window,
                 frame: Some(state::model::Frame::new(0.0, 0.0, 1280.0, 800.0)),
+                position_known: None,
                 maximized: false,
                 fitted: false,
             });

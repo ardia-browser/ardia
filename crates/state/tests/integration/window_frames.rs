@@ -19,6 +19,7 @@ fn framed(window: &WindowId, frame: Frame, fitted: bool) -> Action {
     Action::SetWindowFrame {
         window: window.clone(),
         frame: Some(frame),
+        position_known: None,
         maximized: false,
         fitted,
     }
@@ -112,11 +113,13 @@ fn maximized(w: &mut World, window: &WindowId) -> WindowPlacement {
     w.act(Action::SetWindowFrame {
         window: window.clone(),
         frame: Some(frame),
+        position_known: None,
         maximized: true,
         fitted: false,
     });
     WindowPlacement {
         frame,
+        position_known: None,
         maximized: true,
     }
 }
@@ -158,7 +161,47 @@ fn only_the_last_window_to_close_sets_the_placement() {
         w.state.last_window_placement(),
         Some(WindowPlacement {
             frame,
+            position_known: None,
             maximized: false
         })
     );
+}
+
+#[test]
+fn position_availability_survives_reload_reopen_and_the_last_window() {
+    for position_known in [None, Some(false), Some(true)] {
+        for maximized in [false, true] {
+            let mut w = World::new();
+            let window = w.open();
+            w.open_tab(&window, "https://example.com");
+            let frame = Frame::new(0., 0., 960., 630.);
+            w.act(Action::SetWindowFrame {
+                window: window.clone(),
+                frame: Some(frame),
+                position_known,
+                maximized,
+                fitted: false,
+            });
+            let mut back = World::from_state(reloaded(&w.state, w.now));
+            let check = |w: &World, id: &WindowId| {
+                let saved = &w.state.windows[id];
+                assert_eq!(saved.frame, Some(frame));
+                assert_eq!(saved.position_known, position_known);
+                assert_eq!(saved.maximized, maximized);
+            };
+            check(&back, &window);
+            back.act(Action::CloseWindow { window });
+            let mut closed = World::from_state(reloaded(&back.state, back.now));
+            assert_eq!(
+                closed.state.last_window_placement(),
+                Some(WindowPlacement {
+                    frame,
+                    position_known,
+                    maximized
+                })
+            );
+            closed.act(Action::ReopenClosed { window: None });
+            check(&closed, closed.state.window_order.last().unwrap());
+        }
+    }
 }

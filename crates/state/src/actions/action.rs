@@ -49,6 +49,7 @@ pub enum Action {
     SetWindowFrame {
         window: WindowId,
         frame: Option<Frame>,
+        position_known: Option<bool>,
         maximized: bool,
         fitted: bool,
     },

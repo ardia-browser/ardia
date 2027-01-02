@@ -584,6 +584,7 @@ impl Tx<'_> {
         let id = self.ids.window();
         let mut w = BrowserWindow::new(id.clone(), WindowKind::Main, profile_id.clone(), self.now);
         w.frame = entry.window.frame;
+        w.position_known = entry.window.position_known;
         w.restored_frame = entry.window.restored_frame;
         w.maximized = entry.window.maximized;
         w.tab_layout = entry.window.tab_layout;

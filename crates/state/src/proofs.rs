@@ -174,6 +174,7 @@ fn symbolic_window() -> crate::windows::BrowserWindow {
         tab_layout: None,
         auto_hide_tabs: kani::any(),
         frame: None,
+        position_known: kani::any(),
         restored_frame: None,
         maximized: kani::any(),
         full_screen: kani::any(),

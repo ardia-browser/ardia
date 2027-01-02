@@ -320,3 +320,117 @@ fn forgetting_a_binding_waits_for_its_outstanding_query() {
     assert!(!app.history_ready(&side));
     only_query(&engine, "work");
 }
+
+#[derive(Clone, Copy, Debug)]
+enum Step {
+    Pump,
+    Reload(usize),
+    Complete,
+    Cancel,
+    DirectoryBusy,
+}
+
+#[test]
+fn every_four_step_history_schedule() {
+    use Step::*;
+    let steps = [Pump, Reload(0), Reload(1), Complete, Cancel, DirectoryBusy];
+    for a in steps {
+        for b in steps {
+            for c in steps {
+                for d in steps {
+                    check_schedule([a, b, c, d]);
+                }
+            }
+        }
+    }
+}
+
+fn check_schedule(trace: [Step; 4]) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Folder {
+        Waiting,
+        Loading,
+        Ready,
+        Deferred,
+    }
+
+    use Folder::*;
+    let (app, engine, [home, work, side]) = setup(true);
+    let profiles = [&work, &home];
+    let folders = ["work", "Default"];
+    let now = Instant::now();
+    app.set_clock(move || now);
+    let mut states = [Waiting; 2];
+    let mut active: Option<(usize, u64)> = None;
+    for step in trace {
+        let mut busy = None;
+        match step {
+            Step::Reload(i) => {
+                app.reload_engine_history(profiles[i]);
+                states[i] = Waiting;
+            }
+            Step::Complete | Step::Cancel => {
+                if let Some((i, id)) = active.take() {
+                    let success = matches!(step, Step::Complete);
+                    if success {
+                        assert!(engine.gate().release(id));
+                    } else {
+                        assert!(engine.gate().cancel(id));
+                    }
+                    if states[i] == Loading {
+                        states[i] = if success { Ready } else { Deferred };
+                    }
+                    app.poll_parked();
+                }
+            }
+            Step::DirectoryBusy => {
+                if active.is_none()
+                    && let Some(i) = states.iter().position(|s| *s == Waiting)
+                {
+                    let handle = app.engine_profile(profiles[i]).unwrap();
+                    engine.fail_profile_info(handle, Some(engine::EngineError::failed("busy")));
+                    busy = Some(handle);
+                    states[i] = Deferred;
+                }
+            }
+            Step::Pump => {}
+        }
+        app.load_engine_history();
+        if let Some(handle) = busy {
+            engine.fail_profile_info(handle, None);
+        }
+        if let Some((i, id)) = active {
+            assert_eq!(only_query(&engine, folders[i]), id, "{trace:?}");
+        } else if let Some(i) = states.iter().position(|s| *s == Waiting) {
+            active = Some((i, only_query(&engine, folders[i])));
+            states[i] = Loading;
+        } else {
+            assert!(engine.gate().held().is_empty(), "{trace:?}");
+        }
+        for (i, profile) in profiles.iter().enumerate() {
+            assert_eq!(app.history_ready(profile), states[i] == Ready, "{trace:?}");
+        }
+        assert_eq!(
+            app.history_ready(&side),
+            app.history_ready(&work),
+            "{trace:?}"
+        );
+    }
+
+    app.set_clock(move || now + Duration::from_secs(5));
+    app.load_engine_history();
+    for _ in 0..3 {
+        let held = engine.gate().held();
+        if held.is_empty() {
+            break;
+        }
+        assert_eq!(held.len(), 1, "{trace:?}");
+        assert!(engine.gate().release(held[0].id));
+        app.poll_parked();
+    }
+    assert!(engine.gate().held().is_empty(), "{trace:?}");
+    assert!(
+        [home, work, side].iter().all(|id| app.history_ready(id)),
+        "{trace:?}"
+    );
+}

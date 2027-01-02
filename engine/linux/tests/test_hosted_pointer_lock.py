@@ -85,7 +85,8 @@ def pointer_lock_model(files):
             files, POINTER, '  if (std::exchange(self->on_locked_host_, false)) {', 'GetEventDispatchPolicy());\n',
             '  self->delegate_->OnPointerFocusChanged(nullptr, {}, timestamp, GetEventDispatchPolicy());\n'),
         'pointer_motion.inc': between(
-            files, POINTER, '  self->RefreshPageLockedOnHost(true);\n', '    return;\n  }\n', ''),
+            files, POINTER, '  if (self->on_locked_host_) {\n    self->entered', '    return;\n  }\n',
+            '  self->entered_location_ = location;\n'),
         'pointer_frame.inc': between(
             files, POINTER, '  if (auto* constraints = self->connection_->zwp_pointer_constraints()) {\n',
             '(self->entered_surface_);\n  }\n', ''),

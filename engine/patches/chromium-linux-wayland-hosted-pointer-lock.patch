@@ -179,20 +179,31 @@ back to the location the compositor last gave.
    self->delegate_->OnPointerFocusChanged(nullptr,
                                           self->delegate_->GetPointerLocation(),
                                           timestamp, GetEventDispatchPolicy());
-@@ -215,6 +286,12 @@ void WaylandPointer::OnMotion(void* data,
+@@ -213,8 +284,21 @@ void WaylandPointer::OnMotion(void* data,
+   TRACE_EVENT_INSTANT("wayland.debug", "WaylandPointer::OnMotion", "x",
+                       surface_x, "y", surface_y);
  
-   self->entered_location_ =
-       gfx::PointF(wl_fixed_to_double(surface_x), wl_fixed_to_double(surface_y));
+-  self->entered_location_ =
+-      gfx::PointF(wl_fixed_to_double(surface_x), wl_fixed_to_double(surface_y));
++  const gfx::PointF location(wl_fixed_to_double(surface_x),
++                             wl_fixed_to_double(surface_y));
++  if (self->on_locked_host_) {
++    self->entered_location_ += location - self->host_location_;
++    self->host_location_ = location;
++  } else {
++    self->entered_location_ = location;
++  }
 +  self->RefreshPageLockedOnHost(true);
 +  auto* constraints = self->connection_->zwp_pointer_constraints();
-+  if (self->on_locked_host_ ||
-+      (constraints && constraints->relative_motion_only())) {
++  if (constraints &&
++      (constraints->relative_motion_only() ||
++       (self->on_locked_host_ && constraints->has_owner()))) {
 +    return;
 +  }
    if (self->routed_page_.get() != self->entered_page_.get()) {
      self->RefreshHostedPointer();
    }
-@@ -303,6 +380,9 @@ void WaylandPointer::OnFrame(void* data, wl_pointer* pointer) {
+@@ -303,6 +387,9 @@ void WaylandPointer::OnFrame(void* data, wl_pointer* pointer) {
    // next frame will set it when necessary.
    self->axis_source_received_ = false;
    self->delegate_->OnPointerFrameEvent();

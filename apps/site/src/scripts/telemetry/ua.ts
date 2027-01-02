@@ -68,7 +68,8 @@ function device(ua: string): string | null {
   if (/iPad/.test(ua)) return "iPad";
   if (/iPod/.test(ua)) return "iPod Touch";
   if (/iPhone/.test(ua)) return "iPhone";
-  if (/BlackBerry|PlayBook|BB10/.test(ua)) return "BlackBerry";
+  if (/PlayBook/.test(ua)) return "PlayBook";
+  if (/BlackBerry|BB10/.test(ua)) return "BlackBerry";
   if (/Kindle|Silk\//.test(ua)) return "Kindle Fire";
   if (/Android/.test(ua)) return /Mobile/.test(ua) ? "Android" : "Android Tablet";
   return null;

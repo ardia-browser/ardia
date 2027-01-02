@@ -221,6 +221,74 @@ mod tests {
     }
 
     #[test]
+    fn extra_bars_never_shift_sidebar_alignment_or_lift_across_platforms() {
+        use crate::bookmarks_bar::fit::HEIGHT as BOOKMARKS_HEIGHT;
+        use crate::media::share::SHARE_BAR_HEIGHT;
+        use crate::sidebar::scroll_edge::list_edge_lift;
+        use crate::window::caption_buttons::draw_as;
+        use crate::window::layout::{AddressChrome, LayoutInput, chrome_layout};
+        use state::model::EffectiveLayout;
+
+        for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+            draw_as(Some(platform));
+            for compact in [false, true] {
+                let row = theme::layout::toolbar::row(compact).height;
+                for width in [1200.0, 200.0] {
+                    let mut base = chrome_layout(LayoutInput {
+                        width,
+                        height: 800.0,
+                        inset: if width < 400.0 { 0.0 } else { 9.0 },
+                        compact,
+                        ..LayoutInput::for_tests(EffectiveLayout::Sidebar)
+                    });
+                    base.reserve_caption_row(compact, true);
+                    for extra in [
+                        BOOKMARKS_HEIGHT,
+                        SHARE_BAR_HEIGHT,
+                        BOOKMARKS_HEIGHT + SHARE_BAR_HEIGHT,
+                    ] {
+                        let mut with_bars = base;
+                        with_bars.toolbar += extra;
+                        assert_eq!(
+                            with_bars.sidebar_alignment_height(row),
+                            base.sidebar_alignment_height(row),
+                            "{platform:?} compact={compact} width={width} extra={extra}"
+                        );
+                        assert_eq!(
+                            list_edge_lift(&with_bars, row),
+                            list_edge_lift(&base, row),
+                            "{platform:?} compact={compact} width={width} extra={extra}"
+                        );
+                    }
+                }
+                for kind in [EffectiveLayout::TopStrip, EffectiveLayout::FieldSidebar] {
+                    let mut layout = chrome_layout(LayoutInput {
+                        width: 1200.0,
+                        height: 800.0,
+                        compact,
+                        ..LayoutInput::for_tests(kind)
+                    });
+                    assert_eq!(list_edge_lift(&layout, row), 0.0, "{platform:?} {kind:?}");
+                    layout.toolbar += BOOKMARKS_HEIGHT + SHARE_BAR_HEIGHT;
+                    assert_eq!(list_edge_lift(&layout, row), 0.0, "{platform:?} {kind:?}");
+                }
+                let mut bare = chrome_layout(LayoutInput {
+                    width: 1200.0,
+                    height: 800.0,
+                    compact,
+                    address: AddressChrome::Bare,
+                    ..LayoutInput::for_tests(EffectiveLayout::Sidebar)
+                });
+                assert_eq!(bare.toolbar_row, 0.0);
+                assert_eq!(list_edge_lift(&bare, row), 0.0);
+                bare.toolbar += BOOKMARKS_HEIGHT + SHARE_BAR_HEIGHT;
+                assert_eq!(list_edge_lift(&bare, row), 0.0);
+            }
+        }
+        draw_as(None);
+    }
+
+    #[test]
     fn linux_corner_buttons_fit_inside_their_bar_or_are_not_drawn() {
         let corner = [800.0, 30.2];
         let bar = |height: f32| CornerBar {

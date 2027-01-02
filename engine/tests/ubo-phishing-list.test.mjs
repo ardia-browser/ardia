@@ -35,7 +35,7 @@ function between(source, from, to) {
   return source.slice(at, source.indexOf(to, at) + to.length);
 }
 
-function browser({ storage, assets }, { disk = {}, selected = DEFAULTS, autoUpdate = true, unreadable = false, slowWrites = false, download = () => "evil.example" } = {}) {
+function browser({ storage, assets }, { disk = {}, selected = DEFAULTS, autoUpdate = true, unreadable = false, slowWrites = false, failedSaves = 0, download = () => "evil.example" } = {}) {
   const requests = [];
   const downloads = [];
   const writes = [];
@@ -96,7 +96,10 @@ function browser({ storage, assets }, { disk = {}, selected = DEFAULTS, autoUpda
       defer: { create: (run) => ({ off() {}, on: (_, value) => (timer = () => (cycle = run(value))) }) },
       storage: {
         get: async (key) => (unreadable ? undefined : vm.runInContext(`(${JSON.stringify({ [key]: disk[key] })})`, context)),
-        set: async (values) => save(values),
+        set: async (values) => {
+          if (failedSaves > 0) failedSaves -= 1;
+          else save(values);
+        },
       },
       webextFlavor: { soup: new Set() },
     },
@@ -166,6 +169,17 @@ test("a download that fails changes nothing, and the next update tries again", a
     await profile.update();
     assert.ok(profile.µb.selectedFilterLists.includes(PHISHING));
   }
+});
+
+test("a selection that couldn't be saved is saved with its marker by the next update", async (t) => {
+  const source = await shipped(t);
+  if (!source) return;
+  const profile = browser(source, { failedSaves: 1 });
+  await profile.update();
+  assert.deepEqual(profile.disk, {});
+  await profile.update();
+  assert.deepEqual(profile.disk.selectedFilterLists?.toSorted(), [PHISHING, "easylist", "user-filters"]);
+  assert.equal(profile.disk.ardiaPhishingListAdded, true);
 });
 
 test("the phishing list stays off once someone turns it off", async (t) => {

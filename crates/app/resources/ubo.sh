@@ -901,7 +901,7 @@ patch("js/storage.js",
       "        const stored = await vAPI.storage.get('ardiaPhishingListAdded');\n"
       "        if ( stored instanceof Object === false || stored.ardiaPhishingListAdded ) { return; }\n"
       "        if ( this.selectedFilterLists.includes('curben-phishing') === false ) { return 'curben-phishing'; }\n"
-      "        vAPI.storage.set({ ardiaPhishingListAdded: true });\n"
+      "        vAPI.storage.set({ selectedFilterLists: this.selectedFilterLists, ardiaPhishingListAdded: true });\n"
       "    };\n"
       "\n"
       "    µb.ardiaAddList = function() {\n"

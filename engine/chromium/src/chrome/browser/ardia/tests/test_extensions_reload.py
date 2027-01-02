@@ -101,11 +101,15 @@ class ExtensionsReloadTests(unittest.TestCase):
 
     def test_an_expected_folder_is_checked_before_the_reload_starts_and_before_registration(self):
         call = body("void ReloadExtension(")
+        guard = call.index("if (!profile || !extension)")
+        self.assertLess(guard, call.index("extension->id()"))
         self.assertIn('call.String("path")', body("AC_PROFILE_CALL(ac_extensions_reload)"))
         refused = call.index("Error(kMovedFolder)")
         self.assertLess(call.index("requested_path.IsAbsolute()"), refused)
         self.assertLess(refused, call.index("ReloadExtensionWithQuietFailure"))
         self.assertLess(refused, call.index("PostTaskAndReplyWithResult"))
+        registrar_guard = call.index("if (!registrar)")
+        self.assertLess(registrar_guard, call.index("registrar->ReloadExtensionWithQuietFailure(id)"))
         self.assertIn("requested_path, id", call)
         parse = body("ParsedReload ParseForReload(")
         canonical = parse.index("base::MakeAbsoluteFilePath(requested_path)")

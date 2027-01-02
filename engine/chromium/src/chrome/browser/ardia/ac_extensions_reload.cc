@@ -1,3 +1,5 @@
+// Copyright 2026 Ardia. Apache-2.0.
+
 #include "chrome/browser/ardia/ac_extensions_reload.h"
 
 #include <memory>
@@ -55,8 +57,13 @@ using extensions::Extension;
 using extensions::ExtensionRegistry;
 
 const Extension* Find(Profile* profile, const std::string& id) {
-  return ExtensionRegistry::Get(profile)->GetExtensionById(
-      id, ExtensionRegistry::EVERYTHING);
+  if (!profile) {
+    return nullptr;
+  }
+  ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
+  return registry
+             ? registry->GetExtensionById(id, ExtensionRegistry::EVERYTHING)
+             : nullptr;
 }
 
 std::string ReloadIdProblem(const base::FilePath& load_path,
@@ -349,6 +356,9 @@ void ReloadExtension(Profile* profile,
                      const Extension* extension,
                      const base::FilePath& requested_path,
                      Reply reply) {
+  if (!profile || !extension) {
+    return reply.Error("No such extension");
+  }
   const std::string id = extension->id();
   const bool unpacked =
       extensions::Manifest::IsUnpackedLocation(extension->location());
@@ -356,8 +366,12 @@ void ReloadExtension(Profile* profile,
     return reply.Error(kMovedFolder);
   }
   if (!unpacked) {
-    extensions::ExtensionRegistrar::Get(profile)
-        ->ReloadExtensionWithQuietFailure(id);
+    extensions::ExtensionRegistrar* registrar =
+        extensions::ExtensionRegistrar::Get(profile);
+    if (!registrar) {
+      return reply.Error("The extension can't reload");
+    }
+    registrar->ReloadExtensionWithQuietFailure(id);
     return reply.Ok();
   }
   scoped_refptr<const Extension> previous(extension);

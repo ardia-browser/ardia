@@ -5,7 +5,10 @@
 #include <utility>
 
 namespace base {
-class FilePath {};
+class FilePath {
+ public:
+  bool empty() const { return true; }
+};
 }
 
 namespace extensions {
@@ -38,8 +41,14 @@ struct Profile {
   extensions::ExtensionSet terminated;
   bool may_modify = true;
   bool must_remain_disabled = false;
+  bool null_registry = false;
+  bool null_system = false;
+  bool null_policy = false;
+  bool null_delegate = false;
+  bool last_reload_path_empty = false;
   int reloads = 0;
   int enables = 0;
+  int disables = 0;
 };
 
 namespace extensions {
@@ -48,6 +57,9 @@ class ExtensionRegistry {
  public:
   explicit ExtensionRegistry(Profile* profile) : profile_(profile) {}
   static ExtensionRegistry* Get(Profile* profile) {
+    if (!profile || profile->null_registry) {
+      return nullptr;
+    }
     static ExtensionRegistry registry(nullptr);
     registry.profile_ = profile;
     return &registry;
@@ -72,14 +84,34 @@ class ManagementPolicy {
 class ExtensionSystem {
  public:
   static ExtensionSystem* Get(Profile* profile) {
+    if (!profile || profile->null_system) {
+      return nullptr;
+    }
     static ExtensionSystem system;
+    system.null_policy_ = profile->null_policy;
     system.policy_.remain_disabled = profile->must_remain_disabled;
     return &system;
   }
-  ManagementPolicy* management_policy() { return &policy_; }
+  ManagementPolicy* management_policy() {
+    return null_policy_ ? nullptr : &policy_;
+  }
 
  private:
+  bool null_policy_ = false;
   ManagementPolicy policy_;
+};
+
+class ManagementAPIDelegate {
+ public:
+  void DisableExtension(Profile* profile,
+                        std::nullptr_t,
+                        const std::string& id,
+                        disable_reason::DisableReason) const {
+    ++profile->disables;
+    profile->enabled.ids.erase(id);
+    profile->terminated.ids.erase(id);
+    profile->disabled.ids.insert(id);
+  }
 };
 
 }
@@ -131,19 +163,11 @@ bool UserMayModify(Profile* profile, const extensions::Extension*) {
   return profile->may_modify;
 }
 
-struct Delegate {
-  void DisableExtension(Profile* profile,
-                        std::nullptr_t,
-                        const std::string& id,
-                        extensions::disable_reason::DisableReason) const {
-    profile->enabled.ids.erase(id);
-    profile->terminated.ids.erase(id);
-    profile->disabled.ids.insert(id);
+const extensions::ManagementAPIDelegate* ManagementDelegate(Profile* profile) {
+  if (!profile || profile->null_delegate) {
+    return nullptr;
   }
-};
-
-const Delegate* ManagementDelegate(Profile*) {
-  static const Delegate delegate;
+  static const extensions::ManagementAPIDelegate delegate;
   return &delegate;
 }
 
@@ -169,9 +193,10 @@ T StateFor(Profile* profile) {
 
 void ReloadExtension(Profile* profile,
                      const extensions::Extension* extension,
-                     const base::FilePath&,
+                     const base::FilePath& requested_path,
                      Reply reply) {
   ++profile->reloads;
+  profile->last_reload_path_empty = requested_path.empty();
   profile->terminated.ids.erase(extension->id());
   profile->enabled.ids.insert(extension->id());
   reply.Ok();
@@ -193,11 +218,15 @@ void Expect(bool ok, const char* scenario, const char* what) {
   }
 }
 
-ardia::Outcome Set(Profile& profile, bool enabled) {
+ardia::Outcome SetFor(Profile& profile, const std::string& id, bool enabled) {
   ardia::Outcome outcome;
-  ardia::Call call(&profile, "reader", enabled, &outcome);
+  ardia::Call call(&profile, id, enabled, &outcome);
   ac_extensions_set_enabled(call);
   return outcome;
+}
+
+ardia::Outcome Set(Profile& profile, bool enabled) {
+  return SetFor(profile, "reader", enabled);
 }
 
 void StoppedTurnsOn() {
@@ -207,6 +236,9 @@ void StoppedTurnsOn() {
   const ardia::Outcome outcome = Set(profile, true);
   Expect(outcome.answers == 1 && outcome.error.empty(), name, "answers once");
   Expect(profile.reloads == 1, name, "reloads it");
+  Expect(profile.last_reload_path_empty, name, "uses empty reload path");
+  Expect(profile.enables == 0 && profile.disables == 0, name,
+         "does not enable or disable");
   Expect(profile.enabled.Contains("reader"), name, "runs again");
 }
 
@@ -216,8 +248,21 @@ void StoppedTurnsOff() {
   profile.terminated.ids.insert("reader");
   const ardia::Outcome outcome = Set(profile, false);
   Expect(outcome.answers == 1 && outcome.error.empty(), name, "answers once");
-  Expect(profile.reloads == 0, name, "doesn't reload it");
+  Expect(profile.reloads == 0 && profile.disables == 1, name,
+         "disables instead of reloading");
   Expect(profile.disabled.Contains("reader"), name, "is off");
+}
+
+void RunningTurnsOff() {
+  const char* name = "a running extension is turned off";
+  Profile profile;
+  profile.enabled.ids.insert("reader");
+  const ardia::Outcome outcome = Set(profile, false);
+  Expect(outcome.answers == 1 && outcome.error.empty(), name, "answers once");
+  Expect(profile.reloads == 0 && profile.disables == 1, name, "disables it");
+  Expect(!profile.enabled.Contains("reader") &&
+             profile.disabled.Contains("reader"),
+         name, "is off");
 }
 
 void RunningStaysOn() {
@@ -227,6 +272,16 @@ void RunningStaysOn() {
   const ardia::Outcome outcome = Set(profile, true);
   Expect(outcome.answers == 1 && outcome.error.empty(), name, "answers once");
   Expect(profile.reloads == 0 && profile.enables == 0, name, "is left alone");
+}
+
+void DisabledStaysOff() {
+  const char* name = "a disabled extension is turned off";
+  Profile profile;
+  profile.disabled.ids.insert("reader");
+  const ardia::Outcome outcome = Set(profile, false);
+  Expect(outcome.answers == 1 && outcome.error.empty(), name, "answers once");
+  Expect(profile.reloads == 0 && profile.enables == 0 && profile.disables == 0,
+         name, "is left alone");
 }
 
 void DisabledTurnsOn() {
@@ -251,14 +306,69 @@ void PolicyStillRefuses() {
   Expect(profile.reloads == 0, name, "isn't reloaded");
 }
 
+void MissingExtensionRefused() {
+  const char* name = "a missing extension";
+  Profile profile;
+  const ardia::Outcome outcome = SetFor(profile, "missing", true);
+  Expect(outcome.answers == 1 && !outcome.error.empty(), name, "is refused");
+  Expect(profile.reloads == 0 && profile.enables == 0 && profile.disables == 0,
+         name, "does nothing");
+}
+
+void NullServiceGuardsFailClosed() {
+  const char* name = "missing profile services";
+  {
+    Profile profile;
+    profile.terminated.ids.insert("reader");
+    profile.null_registry = true;
+    const ardia::Outcome outcome = Set(profile, true);
+    Expect(outcome.answers == 1 && !outcome.error.empty(), name,
+           "null registry fails closed");
+    Expect(profile.reloads == 0 && profile.enables == 0 &&
+               profile.disables == 0,
+           name, "null registry does nothing");
+  }
+  {
+    Profile profile;
+    profile.terminated.ids.insert("reader");
+    profile.null_system = true;
+    const ardia::Outcome outcome = Set(profile, true);
+    Expect(outcome.answers == 1 && !outcome.error.empty(), name,
+           "null system fails closed");
+    Expect(profile.reloads == 0, name, "null system does not reload");
+  }
+  {
+    Profile profile;
+    profile.terminated.ids.insert("reader");
+    profile.null_policy = true;
+    const ardia::Outcome outcome = Set(profile, true);
+    Expect(outcome.answers == 1 && !outcome.error.empty(), name,
+           "null policy fails closed");
+    Expect(profile.reloads == 0, name, "null policy does not reload");
+  }
+  {
+    Profile profile;
+    profile.terminated.ids.insert("reader");
+    profile.null_delegate = true;
+    const ardia::Outcome outcome = Set(profile, false);
+    Expect(outcome.answers == 1 && !outcome.error.empty(), name,
+           "null delegate fails closed");
+    Expect(profile.disables == 0, name, "null delegate does not disable");
+  }
+}
+
 }
 
 int main() {
   StoppedTurnsOn();
   StoppedTurnsOff();
+  RunningTurnsOff();
   RunningStaysOn();
+  DisabledStaysOff();
   DisabledTurnsOn();
   PolicyStillRefuses();
+  MissingExtensionRefused();
+  NullServiceGuardsFailClosed();
   if (failures) {
     return 1;
   }

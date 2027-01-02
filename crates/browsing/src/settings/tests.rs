@@ -3,8 +3,8 @@ use std::collections::{BTreeMap, HashSet};
 use crate::archive::AutoArchiveInterval;
 
 use super::{
-    LONGEST_SITE_SEARCHES, SettingError, SettingKey, SettingValue, Settings, clamp_number,
-    engine_id, format_number, keyboard_heights, language_code, stored_search_engines,
+    EntryList, Kind, LONGEST_SITE_SEARCHES, SettingError, SettingKey, SettingValue, Settings,
+    clamp_number, engine_id, format_number, keyboard_heights, language_code, stored_search_engines,
 };
 
 #[test]
@@ -304,6 +304,93 @@ fn hosts_and_dark_pages_past_the_limit_stay_stored() {
     for chosen in [&sites[1..=most], &sites[1..most]] {
         let saved = settings.set(key, &SettingValue::Text(choices(chosen)));
         assert_eq!(saved, Ok(Some(choices(chosen))));
+    }
+}
+
+#[test]
+fn a_removed_entry_stays_gone_when_a_copy_was_stored_past_the_limit() {
+    let mut checked = 0;
+    for key in SettingKey::ALL {
+        let Kind::Entries(EntryList::Texts { most, .. }) = key.kind() else {
+            continue;
+        };
+        checked += 1;
+        let entries: Vec<_> = (0..=most).map(|i| format!("s{i:05}")).collect();
+        let list = |entries: &[String]| serde_json::to_string(entries).unwrap();
+        let shown = list(&entries[..most]);
+        let (removed, hidden) = (&entries[0], &entries[most]);
+        let stored = format!(
+            r#"{},null,"{removed}","{hidden}","{removed}"]"#,
+            &shown[..shown.len() - 1]
+        );
+        let mut settings = Settings::from_pairs([(key.key(), &stored)]);
+        assert_eq!(settings.get(*key), SettingValue::Text(shown));
+
+        let fewer = list(&entries[1..most]);
+        let saved = settings
+            .set(*key, &SettingValue::Text(fewer.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved,
+            format!(r#"{},null,"{hidden}"]"#, &fewer[..fewer.len() - 1])
+        );
+        assert_eq!(
+            Settings::from_pairs([(key.key(), &saved)]).get(*key),
+            SettingValue::Text(list(&entries[1..]))
+        );
+
+        let mut repeated = entries[..most].to_vec();
+        repeated.push(removed.clone());
+        assert_eq!(key.parse(&list(&repeated)), None);
+    }
+    assert_eq!(checked, 2);
+}
+
+#[test]
+fn removing_entries_drops_every_copy_and_nothing_else_from_any_short_list() {
+    let list = EntryList::Texts {
+        most: 2,
+        reads: |text| !text.is_empty(),
+    };
+    let choices = [Some("a"), Some("b"), Some("c"), Some(""), None];
+    for length in 0..=5 {
+        for mut code in 0..choices.len().pow(length) {
+            let stored: Vec<_> = (0..length)
+                .map(|_| {
+                    let choice = choices[code % choices.len()];
+                    code /= choices.len();
+                    choice
+                })
+                .collect();
+            let raw = serde_json::to_string(&stored).unwrap();
+            let (readable, kept) = list.load(&raw).unwrap();
+            let readable: Vec<&str> = serde_json::from_str(&readable).unwrap();
+            for removed in [vec![], vec!["a"], vec!["b"], vec!["c"], readable.clone()] {
+                if removed.iter().any(|entry| !readable.contains(entry)) {
+                    continue;
+                }
+                let left: Vec<_> = readable.iter().filter(|e| !removed.contains(e)).collect();
+                let chosen = serde_json::to_string(&left).unwrap();
+                let saved = kept.clone().join_to(&chosen).unwrap();
+                let saved: Vec<Option<&str>> = serde_json::from_str(&saved).unwrap();
+                let unreadable = |entries: &[Option<&str>]| -> Vec<bool> {
+                    entries
+                        .iter()
+                        .filter(|entry| entry.is_none_or(str::is_empty))
+                        .map(Option::is_none)
+                        .collect()
+                };
+                assert_eq!(unreadable(&saved), unreadable(&stored), "{raw} {removed:?}");
+                for entry in ["a", "b", "c"] {
+                    assert_eq!(
+                        saved.contains(&Some(entry)),
+                        stored.contains(&Some(entry)) && !removed.contains(&entry),
+                        "{entry} in {raw} without {removed:?}"
+                    );
+                }
+            }
+        }
     }
 }
 

@@ -312,6 +312,7 @@ export async function cmdDiff(ctx: Ctx, argv: string[]): Promise<Result> {
       { "-s": "--selector", "-c": "--compact", "-d": "--depth" },
     );
     if (positional.length !== 2) throw new Usage("Usage: ardia browse diff url <url1> <url2>");
+    const depth = options["depth"] ? intArg(options["depth"] as string) : null;
     const page = await currentOrNew(ctx);
     refuseOnBorrowed(ctx, page, "navigate");
     const shots: Uint8Array[] = [];
@@ -322,7 +323,7 @@ export async function cmdDiff(ctx: Ctx, argv: string[]): Promise<Result> {
       await (until ? open() : arriving(ctx, page, open));
       const [text] = await take(ctx.state, page, {
         compact: Boolean(options["compact"]),
-        depth: options["depth"] ? intArg(options["depth"] as string) : null,
+        depth,
         selector: (options["selector"] as string | undefined) ?? null,
       });
       texts.push(text);

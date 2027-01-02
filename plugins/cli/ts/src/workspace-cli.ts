@@ -161,6 +161,8 @@ function tabOp(verb: string, parsed: Parsed): JsonObject {
     const op = placed(parsed, object([["op", "tab.move"], ["tabs", list(parsed, "ids")]]));
     if (truthy(given("group") ?? null)) op.set("group", given("group") as string);
     else if (has("top")) op.set("group", null);
+    const place = ["group", "before", "after", "window", "profile"].some((key) => truthy(given(key) ?? null));
+    if (!place && !has("top")) throw new OpRefused("give --group, --top, --before, --after, --window or --profile");
     return op;
   }
   if (verb === "pin") {

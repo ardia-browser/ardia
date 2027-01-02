@@ -38,6 +38,13 @@ import Testing
     #expect(largest.toastAnchorBottom == 73)
   }
 
+  @Test(arguments: [CGFloat(1), 1.2, 3.1])
+  func `the page keeps 12 points above the bar as text grows`(scale: CGFloat) {
+    let bar = BarGeometry(screen: geometry.screen, hinge: .none, safeBottom: 34, fontScale: scale)
+    let pageBottom = bar.screen.height - bar.pageBottomSlot
+    #expect(bar.row.minY - pageBottom == 12)
+  }
+
   @Test func `the compact pill sits 30 points from the bottom and clamps its width`() {
     #expect(geometry.pill(width: 120) == CGRect(x: 141, y: 829, width: 120, height: 30))
     #expect(geometry.pill(width: 10).width == BarGeometry.pillHeight)

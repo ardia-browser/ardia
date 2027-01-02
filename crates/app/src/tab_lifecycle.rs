@@ -1,4 +1,5 @@
 mod after_launch;
+mod automatic;
 mod budget;
 mod engine_codes;
 mod facts;
@@ -30,6 +31,7 @@ use telemetry::Consent;
 use crate::coordinator::AppCoordinator;
 use crate::system_state::{MemoryPressure, SystemState, WatchGuard};
 
+use automatic::{SleepAnswer, SleepBatch};
 use budget::{TabMemory, tabs_to_sleep_within};
 pub use engine_codes::{
     engine_veto, kept_awake_reason, only_automatic_protections, slept_past_soft_keeps, veto_field,
@@ -1654,11 +1656,8 @@ impl AppCoordinator {
 
     pub(super) fn awake_engine_tabs<'a>(&self, state: &'a BrowserState) -> Vec<&'a Tab> {
         let bridge = self.bridge.lock();
-        bridge
-            .tabs
-            .iter()
-            .filter(|(tab, _)| is_awake_engine_tab(&bridge, state, tab))
-            .filter_map(|(tab, _)| state.tab(tab.as_str()).map(Arc::as_ref))
+        facts::awake_pages(&bridge, state)
+            .filter_map(|tab| state.tab(tab.as_str()).map(Arc::as_ref))
             .collect()
     }
 
@@ -1670,9 +1669,6 @@ impl AppCoordinator {
         now: Millis,
         within: Option<(&TabMemory, u64)>,
     ) {
-        let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
-            return;
-        };
         let shown = self.shown_family(state);
         let credited_by_pid = {
             let awake_ids: HashSet<&TabId> = awake.iter().map(|tab| &tab.id).collect();
@@ -1740,7 +1736,7 @@ impl AppCoordinator {
         };
         let hidden_seconds = rules.hidden_ms as f64 / 1000.0;
         let mut kept_pids = HashSet::new();
-        let mut slept_batch = Vec::new();
+        let mut batch = SleepBatch::new(self);
         let mut slice = self.bridge.lock().lifecycle.slice_clock.start();
         let slice_limit = asking.len();
         let mut processed = 0usize;
@@ -1755,20 +1751,14 @@ impl AppCoordinator {
                 yielded_early = true;
                 break;
             }
-            let Some(engine_tab) = self.engine_tab(&tab) else {
+            let Some(answer) = batch.ask(&tab, hidden_seconds, false) else {
                 continue;
             };
             processed += 1;
-            let answer = engine.sleep_if_hidden(engine_tab, hidden_seconds);
-            if matches!(&answer, Ok(kept_by) if kept_by.is_empty()) {
-                self.bridge.lock().runtime_mut(&tab).applied_mut().asleep = true;
-                self.suspend_media_for_discard(&tab);
-                slept_batch.push(tab.clone());
-            }
             let mut bridge = self.bridge.lock();
             let book = &mut bridge.lifecycle;
             match answer {
-                Ok(kept_by) if kept_by.is_empty() => {
+                SleepAnswer::Slept { .. } => {
                     book.sweep_backlog = plan.sleep.len() > rules.per_tick;
                     if let Some(&(pid, bytes)) = freed.get(&tab)
                         && !kept_pids.contains(&pid)
@@ -1778,7 +1768,7 @@ impl AppCoordinator {
                     book.note_slept_over_budget(&tab, now, rules.pressure, consent.as_ref());
                     log::debug!("{tab} slept: more tabs were awake than Memory Saver keeps");
                 }
-                answer => {
+                SleepAnswer::Kept(veto) => {
                     let refused_pid = within
                         .and_then(|(memory, _)| memory.get(&tab))
                         .map(|process| process.pid)
@@ -1787,11 +1777,10 @@ impl AppCoordinator {
                         kept_pids.insert(pid);
                         book.footprint.clear_pid_credits(pid);
                     }
-                    if matches!(&answer, Ok(kept_by) if engine_veto(kept_by) == Some(SleepVeto::RecentlySeen))
-                    {
+                    if veto == Some(SleepVeto::RecentlySeen) {
                         book.seen_refused_at.insert(tab, now);
                     } else {
-                        if let Some(veto) = answer.ok().as_deref().and_then(engine_veto) {
+                        if let Some(veto) = veto {
                             book.note_veto(&tab, veto, consent.as_ref());
                         }
                         book.ask_again_at.insert(tab.clone(), now + ASK_AGAIN_MS);
@@ -1803,10 +1792,7 @@ impl AppCoordinator {
         if yielded_early {
             self.bridge.lock().lifecycle.sweep_backlog = true;
         }
-        if !slept_batch.is_empty() {
-            self.dispatch_quietly(Action::SleepTabs { tabs: slept_batch });
-            self.schedule_memory_trim();
-        }
+        batch.finish();
     }
 
     pub(crate) fn mark_slept(&self, tab: &TabId) {
@@ -1836,9 +1822,7 @@ impl AppCoordinator {
         let Some(planned) = unused_after_ms(&state.settings) else {
             return Vec::new();
         };
-        let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
-            return Vec::new();
-        };
+        let mut batch = SleepBatch::new(self);
         let consent = crate::counted::token();
         let shown = self.shown_family(&state);
         {
@@ -1879,16 +1863,6 @@ impl AppCoordinator {
             let Some(listed) = fresh.tab(tab.as_str()).filter(|t| t.page.has_page()) else {
                 continue;
             };
-            let engine_tab = {
-                let bridge = self.bridge.lock();
-                let Some(id) = bridge.tabs.by_left(&tab) else {
-                    continue;
-                };
-                if !is_awake_engine_tab(&bridge, &fresh, &tab) {
-                    continue;
-                }
-                *id
-            };
             let fresh_shown = self.shown_family(&fresh);
             let recheck = unused_tabs_to_sleep(
                 &[self.unused_facts(&fresh, listed, &fresh_shown, now)],
@@ -1904,35 +1878,23 @@ impl AppCoordinator {
                 }
                 continue;
             }
-            processed += 1;
-            let seconds = after_ms as f64 / 1000.0;
-            let answer = engine
-                .sleep_if_unused(engine_tab, seconds)
-                .or_else(|_| engine.sleep_if_hidden(engine_tab, seconds));
-            let Ok(kept_by) = answer else {
-                self.bridge
-                    .lock()
-                    .lifecycle
-                    .note_unused_refusal(tab, None, after_ms, now);
+            let Some(answer) = batch.ask(&tab, after_ms as f64 / 1000.0, true) else {
                 continue;
             };
-            let past_soft_keeps = slept_past_soft_keeps(&kept_by);
-            if !kept_by.is_empty() && !past_soft_keeps {
-                let mut bridge = self.bridge.lock();
-                let book = &mut bridge.lifecycle;
-                let veto = engine_veto(&kept_by);
-                if let Some(veto) = veto {
-                    book.note_veto(&tab, veto, consent.as_ref());
+            processed += 1;
+            let past_soft_keeps = match answer {
+                SleepAnswer::Slept { past_soft_keeps } => past_soft_keeps,
+                SleepAnswer::Kept(veto) => {
+                    let mut bridge = self.bridge.lock();
+                    let book = &mut bridge.lifecycle;
+                    if let Some(veto) = veto {
+                        book.note_veto(&tab, veto, consent.as_ref());
+                    }
+                    book.note_unused_refusal(tab, veto, after_ms, now);
+                    continue;
                 }
-                book.note_unused_refusal(tab, veto, after_ms, now);
-                continue;
-            }
-            {
-                let mut bridge = self.bridge.lock();
-                bridge.lifecycle.unused_refused.remove(&tab);
-                bridge.runtime_mut(&tab).applied_mut().asleep = true;
-            }
-            self.suspend_media_for_discard(&tab);
+            };
+            self.bridge.lock().lifecycle.unused_refused.remove(&tab);
             let counted = |field| telemetry::counts::add_for(consent.as_ref(), field, 1);
             counted("tabs_slept_unused");
             if listed.is_pinned() {
@@ -1944,12 +1906,7 @@ impl AppCoordinator {
             log::debug!("{tab} slept: unused longer than Sleep tabs unused for");
             slept.push(tab);
         }
-        if !slept.is_empty() {
-            self.dispatch_quietly(Action::SleepTabs {
-                tabs: slept.clone(),
-            });
-            self.schedule_memory_trim();
-        }
+        batch.finish();
         if yielded_slice {
             self.schedule_unused_sweep_continuation(now, budget.saturating_sub(processed), consent);
         }
@@ -2000,6 +1957,7 @@ pub(crate) mod tests {
 
     mod pip;
     mod unused_clock;
+    mod webkit_sleep;
     mod woken_tabs;
 
     fn system(gib: u64) -> SystemState {

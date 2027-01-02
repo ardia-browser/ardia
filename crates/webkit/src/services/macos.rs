@@ -86,6 +86,7 @@ pub fn install(controller: &WKUserContentController) {
     let page = unsafe { WKContentWorld::pageWorld(mtm) };
     add(controller, &WORLD_SCRIPT, true, false, &ardia, mtm);
     add(controller, PAGE_MEDIA_SCRIPT, true, false, &page, mtm);
+    add(controller, LIVE_CONNECTIONS_SCRIPT, true, false, &page, mtm);
     add(controller, LOGINS_SCRIPT, false, true, &ardia, mtm);
     add(controller, AUTOFILL_SCRIPT, false, false, &ardia, mtm);
     add(controller, NOTIFY_WORLD_SCRIPT, true, true, &ardia, mtm);

@@ -1,12 +1,13 @@
 use std::collections::HashSet;
 
-use state::model::PageKind;
+use state::model::{PageEngine, PageKind};
 use state::tabs::Tab;
 use state::{Action, TabId};
 
 use crate::coordinator::AppCoordinator;
-use crate::tab_lifecycle::KeptAwake;
+use crate::tab_lifecycle::{KeptAwake, SleepVeto};
 use crate::webkit::page;
+use crate::webkit::services::PageMessage;
 
 fn kept_by_page(capturing: bool, typed_in: bool) -> Option<KeptAwake> {
     if capturing {
@@ -17,12 +18,96 @@ fn kept_by_page(capturing: bool, typed_in: bool) -> Option<KeptAwake> {
 }
 
 impl AppCoordinator {
+    pub(crate) fn sleep_hidden_webkit(&self, tab: &TabId) -> Result<(), SleepVeto> {
+        let state = self.store().snapshot();
+        let listed = state.tab(tab.as_str()).ok_or(SleepVeto::NotSleepable)?;
+        if !self.on_main_thread()
+            || !listed.page.has_page()
+            || listed.is_incognito()
+            || state::engines::page_engine_of(&state, listed) != PageEngine::Webkit
+            || self.webkit_store_changed(&state, listed)
+            || crate::busy_tabs::kept_active(&listed.url, &state.settings.keep_active_sites)
+        {
+            return Err(SleepVeto::NotSleepable);
+        }
+        let shown = self.shown_family(&state);
+        if shown.contains(tab) || crate::reader::shown_tabs(&state).contains(tab) {
+            return Err(SleepVeto::Shown);
+        }
+        if let Some(kept) = self.webkit_kept_by(listed) {
+            return Err(match kept {
+                KeptAwake::Capturing => SleepVeto::Call,
+                KeptAwake::TypedInput => SleepVeto::TypedInput,
+                KeptAwake::PictureInPicture => SleepVeto::PictureInPicture,
+                _ => SleepVeto::Other,
+            });
+        }
+        {
+            let book = &self.bridge.lock().webkit;
+            if book.switching.contains(tab) {
+                return Err(SleepVeto::Other);
+            }
+            if book.live_frames.contains_key(tab) {
+                return Err(SleepVeto::LiveConnection);
+            }
+        }
+        self.dispatch_quietly(Action::SleepTabs {
+            tabs: vec![tab.clone()],
+        });
+        let state = self.store().snapshot();
+        let sleeping = state.tab(tab.as_str()).filter(|t| t.page.is_asleep());
+        if sleeping.is_some_and(|t| self.close_webkit_page_to_sleep(t, &shown)) {
+            Ok(())
+        } else {
+            Err(SleepVeto::Other)
+        }
+    }
+
+    pub(super) fn close_webkit_page_to_sleep(&self, listed: &Tab, shown: &HashSet<TabId>) -> bool {
+        if !self.webkit_page_rests(listed, shown) {
+            return false;
+        }
+        ::telemetry::counts::count("webkit_pages_closed_to_sleep");
+        self.close_webkit_page(&listed.id);
+        true
+    }
+
     pub(crate) fn webkit_typed_in(&self, tab: &TabId) {
         self.bridge.lock().webkit.typed_in.insert(tab.clone());
     }
 
-    pub(crate) fn webkit_typing_left(&self, tab: &TabId) {
-        self.bridge.lock().webkit.typed_in.remove(tab);
+    #[cfg(test)]
+    pub(crate) fn hold_engine_switch_for_test(&self, tab: &TabId, held: bool) {
+        let switching = &mut self.bridge.lock().webkit.switching;
+        if held {
+            switching.insert(tab.clone());
+        } else {
+            switching.remove(tab);
+        }
+    }
+
+    pub(crate) fn webkit_document_left(&self, tab: &TabId) {
+        let book = &mut self.bridge.lock().webkit;
+        book.typed_in.remove(tab);
+        book.live_frames.remove(tab);
+    }
+
+    pub(crate) fn webkit_live_connection(&self, tab: &TabId, message: &PageMessage) {
+        let open = message
+            .data
+            .get("open")
+            .and_then(serde_json::Value::as_bool);
+        let live = &mut self.bridge.lock().webkit.live_frames;
+        if open == Some(true) {
+            live.entry(tab.clone())
+                .or_default()
+                .insert(message.frame.clone());
+        } else if let Some(frames) = live.get_mut(tab) {
+            frames.remove(&message.frame);
+            if frames.is_empty() {
+                live.remove(tab);
+            }
+        }
     }
 
     fn webkit_kept_by(&self, listed: &Tab) -> Option<KeptAwake> {

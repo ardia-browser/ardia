@@ -39,6 +39,7 @@ pub static WORLD_SCRIPT: std::sync::LazyLock<String> = std::sync::LazyLock::new(
     with_shared_page_script_blocks(include_str!("../../assets/webkit/world.js"))
 });
 pub const PAGE_MEDIA_SCRIPT: &str = include_str!("../../assets/webkit/page_media.js");
+pub const LIVE_CONNECTIONS_SCRIPT: &str = include_str!("../../assets/webkit/live_connections.js");
 pub const LOGINS_SCRIPT: &str = include_str!("../../assets/webkit/logins.js");
 pub const AUTOFILL_SCRIPT: &str = include_str!("../../assets/webkit/autofill.js");
 pub const NOTIFY_WORLD_SCRIPT: &str = include_str!("../../assets/webkit/notify_world.js");
@@ -87,6 +88,7 @@ pub const OWNED_KINDS: &[&str] = &[
     "mediaFault",
     "scroll",
     "typed",
+    "liveConnection",
     "status",
     "selection",
 ];
@@ -242,10 +244,11 @@ mod tests {
         );
     }
 
-    fn page_scripts() -> [&'static str; 6] {
+    fn page_scripts() -> [&'static str; 7] {
         [
             WORLD_SCRIPT.as_str(),
             PAGE_MEDIA_SCRIPT,
+            LIVE_CONNECTIONS_SCRIPT,
             LOGINS_SCRIPT,
             AUTOFILL_SCRIPT,
             NOTIFY_WORLD_SCRIPT,

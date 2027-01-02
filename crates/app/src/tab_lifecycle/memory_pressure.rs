@@ -10,7 +10,8 @@ use state::{BrowserState, TabId};
 use crate::coordinator::AppCoordinator;
 use crate::system_state::{MemoryPressure, SystemState};
 
-use super::{LIFECYCLE_TICK, RECENTLY_SEEN_MS, is_awake_engine_tab, is_web_page, shown_or_mounted};
+use super::facts::awake_pages;
+use super::{LIFECYCLE_TICK, RECENTLY_SEEN_MS, is_web_page, shown_or_mounted};
 
 pub(super) const FOOTPRINT_SAMPLE_EVERY: Duration = Duration::from_secs(60);
 const FOOTPRINT_WARNING_MIN_BYTES: u64 = 1_536 << 20;
@@ -202,11 +203,7 @@ impl AppCoordinator {
         bridge: &crate::coordinator::Bridge,
         state: &BrowserState,
     ) -> usize {
-        bridge
-            .tabs
-            .iter()
-            .filter(|(tab, _)| is_awake_engine_tab(bridge, state, tab))
-            .count()
+        awake_pages(bridge, state).count()
     }
 
     pub(super) fn footprint_watch_active(
@@ -463,7 +460,7 @@ impl AppCoordinator {
         let window = after_ms.max(RECENTLY_SEEN_MS);
         let book = &bridge.lifecycle;
         let candidate_at = |tab: &TabId| -> Option<Millis> {
-            if shown.contains(tab) || !is_awake_engine_tab(bridge, state, tab) {
+            if shown.contains(tab) {
                 return None;
             }
             let listed = state.tab(tab.as_str())?;
@@ -474,11 +471,7 @@ impl AppCoordinator {
             let ask_again = book.unused_ask_again(tab);
             Some(seen_at.saturating_add(window).max(ask_again))
         };
-        bridge
-            .tabs
-            .iter()
-            .filter_map(|(tab, _)| candidate_at(tab))
-            .min()
+        awake_pages(bridge, state).filter_map(candidate_at).min()
     }
 
     pub(crate) fn profiles_release_active(
@@ -512,9 +505,8 @@ impl AppCoordinator {
         state: &BrowserState,
     ) -> bool {
         let shown = shown_or_mounted(state, &bridge.mounted_viewports);
-        bridge.tabs.iter().any(|(tab, _)| {
+        awake_pages(bridge, state).any(|tab| {
             !shown.contains(tab)
-                && is_awake_engine_tab(bridge, state, tab)
                 && state
                     .tab(tab.as_str())
                     .is_some_and(|listed| listed.page.has_page())

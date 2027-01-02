@@ -273,7 +273,7 @@ impl AppCoordinator {
 
     pub(super) fn read_tab_memory(&self, now: Millis, read: u64, warm: bool) {
         let Some(engine) = self.engine().filter(|engine| engine.is_started()) else {
-            return;
+            return self.sweep_with_tab_memory(now, read, None);
         };
         let started = Instant::now();
         let reply = engine.call_service("ac_tasks_list", "", "{}");

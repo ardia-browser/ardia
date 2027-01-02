@@ -54,10 +54,11 @@ impl AppCoordinator {
         }
     }
 
-    pub(super) fn apply_webkit_crash(&self, listed: &state::tabs::Tab) {
+    pub(crate) fn apply_webkit_crash(&self, listed: &state::tabs::Tab) {
         self.show_webkit_crash(&listed.id);
         self.finish_webkit_load(&listed.id);
         self.webkit_media_closed(&listed.id);
+        self.webkit_document_left(&listed.id);
         self.dispatch_quietly(Action::UpdatePage {
             tab: listed.id.clone(),
             update: PageUpdate {

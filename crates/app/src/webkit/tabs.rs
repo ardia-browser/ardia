@@ -179,7 +179,7 @@ pub struct WebKitBook {
     pub(crate) next_confirm: u64,
     pub(crate) applied_zoom: HashMap<TabId, f64>,
     pub(crate) applied_muted: HashMap<TabId, bool>,
-    stores: HashMap<TabId, (String, bool)>,
+    pub(crate) stores: HashMap<TabId, (String, bool)>,
     finding: HashMap<TabId, String>,
     pub engine_back: back::KeptPages,
     webkit_listed: HashMap<TabId, usize>,
@@ -187,6 +187,7 @@ pub struct WebKitBook {
     real_can_go_back: HashMap<TabId, bool>,
     webkit_sites: HashMap<TabId, String>,
     typed_in: HashSet<TabId>,
+    live_frames: HashMap<TabId, HashSet<String>>,
     pub(crate) profile_binding_epochs: HashMap<ProfileId, u64>,
     pub(crate) committed_sites: super::site_sync::WebKitVisits,
     policies_loaded: bool,
@@ -370,6 +371,23 @@ impl AppCoordinator {
         }
     }
 
+    fn open_webkit_page(&self, spec: PageSpec, open: impl FnOnce(PageSpec) -> bool) -> bool {
+        let tab = spec.tab.clone();
+        let store = (spec.profile.clone(), spec.private);
+        let (zoom, muted) = (spec.zoom, spec.muted);
+        if !open(spec) {
+            return false;
+        }
+        let mut bridge = self.bridge.lock();
+        bridge.lifecycle.note_page_opened(&tab);
+        bridge.webkit.applied_zoom.insert(tab.clone(), zoom);
+        bridge.webkit.applied_muted.insert(tab.clone(), muted);
+        bridge.webkit.stores.insert(tab, store);
+        drop(bridge);
+        self.wake_lifecycle();
+        true
+    }
+
     pub(crate) fn materialize_webkit(&self, state: &BrowserState, tab: &TabId) -> bool {
         if !self.offers_webkit() {
             return false;
@@ -388,16 +406,7 @@ impl AppCoordinator {
             let Some(spec) = self.webkit_spec(state, tab) else {
                 return true;
             };
-            {
-                let mut bridge = self.bridge.lock();
-                bridge.webkit.applied_zoom.insert(tab.clone(), spec.zoom);
-                bridge.webkit.applied_muted.insert(tab.clone(), spec.muted);
-                bridge
-                    .webkit
-                    .stores
-                    .insert(tab.clone(), (spec.profile.clone(), spec.private));
-            }
-            if back::open_with_closed_tab_history(state, spec) {
+            if self.open_webkit_page(spec, |spec| back::open_with_closed_tab_history(state, spec)) {
                 log::debug!("{tab} opens in WebKit");
                 self.mark_dirty();
             }
@@ -518,9 +527,7 @@ impl AppCoordinator {
                 self.close_webkit_page(&tab);
                 continue;
             }
-            if self.webkit_page_rests(listed, &shown) {
-                ::telemetry::counts::count("webkit_pages_closed_to_sleep");
-                self.close_webkit_page(&tab);
+            if self.close_webkit_page_to_sleep(listed, &shown) {
                 continue;
             }
             let (zoom, muted) = {
@@ -969,16 +976,7 @@ impl AppCoordinator {
                 page::drop_held(held);
             }
             Some(spec) => {
-                {
-                    let mut bridge = self.bridge.lock();
-                    bridge.webkit.applied_zoom.insert(made.clone(), spec.zoom);
-                    bridge.webkit.applied_muted.insert(made.clone(), spec.muted);
-                    bridge
-                        .webkit
-                        .stores
-                        .insert(made.clone(), (spec.profile.clone(), spec.private));
-                }
-                if page::adopt_held(held, spec).is_none() {
+                if !self.open_webkit_page(spec, |spec| page::adopt_held(held, spec).is_some()) {
                     log::debug!("{made} couldn't take its WebKit popup");
                 } else {
                     self.arrived_on_first_page(made, url);
@@ -2833,6 +2831,7 @@ pub(super) fn retain_open_webkit_tabs(book: &mut WebKitBook, state: &BrowserStat
     book.real_can_go_back.retain(|tab, _| open(tab));
     book.webkit_sites.retain(|tab, _| open(tab));
     book.typed_in.retain(open);
+    book.live_frames.retain(|tab, _| open(tab));
     book.cooling.retain(open);
     book.pending_moves.retain(|tab, _| open(tab));
     book.last_moved.retain(|tab, _| open(tab));

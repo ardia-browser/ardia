@@ -66,6 +66,7 @@ export function traceConfig(categories: readonly string[]): Record<string, unkno
 export async function tracing(ctx: Ctx, argv: string[], kind: string): Promise<Result> {
   const [options, args] = parse(argv, { "--categories": "value" });
   need(args, 1, `${kind} start|stop [path]`);
+  if (args.length > (args[0] === "start" ? 1 : 2)) throw new Usage(`Usage: ardia browse ${kind} start [--categories c1,c2] | stop [path]`);
   const page = await ctx.state.page();
   const capture = captureOf(ctx.state);
   if (args[0] === "start") {

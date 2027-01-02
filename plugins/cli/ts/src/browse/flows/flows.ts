@@ -1189,7 +1189,8 @@ export async function cmdFlow(ctx: Ctx, argv: string[]): Promise<Result> {
   const rest = argv.slice(1);
   const log = logOf(state);
   if (action === "steps") {
-    const [options] = parse(rest, { "--all": "bool" });
+    const [options, positional] = parse(rest, { "--all": "bool" });
+    if (positional.length > 0) throw new Usage("Usage: ardia browse flow steps [--all]");
     return stepsResult(log, Boolean(options["all"]));
   }
   if (action === "save") {

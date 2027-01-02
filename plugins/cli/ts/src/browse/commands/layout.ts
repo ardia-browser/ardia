@@ -1,4 +1,4 @@
-import { BrowseError } from "../daemon-errors.ts";
+import { BrowseError, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { Ctx } from "./ctx.ts";
 import { register } from "./index.ts";
@@ -162,7 +162,7 @@ export function formatLayoutReport(report: LayoutReport): string {
 }
 
 export async function cmdCheckLayout(ctx: Ctx, argv: string[]): Promise<Result> {
-  parse(argv);
+  if (parse(argv)[1].length > 0) throw new Usage("Usage: ardia browse check-layout");
   const page = await ctx.state.page();
   const raw = await page.call(CHECK_LAYOUT_SCRIPT, [CHECK_LAYOUT_MAX_ELEMENTS, CHECK_LAYOUT_MAX_RESULTS], {
     frame: page.mainFrame,

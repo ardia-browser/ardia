@@ -4,7 +4,12 @@ severity: error
 message: "This command parses its words and drops them, so a typo such as `errors clear` runs as if the word weren't there."
 note: "Bind the words too, const [options, args] = parse(...), and throw Usage for any the command doesn't take before it looks up the page."
 files:
-  - plugins/cli/ts/src/browse/capture/**/*.ts
+  - plugins/cli/ts/src/browse/**/*.ts
+ignores:
+  - plugins/cli/ts/src/browse/commands/batch.ts
+  - plugins/cli/ts/src/browse/commands/borrowed.ts
+  - plugins/cli/ts/src/browse/commands/parse.ts
+  - plugins/cli/ts/src/browse/script/script.ts
 rule:
   pattern: parse($$$ARGS)
   any:

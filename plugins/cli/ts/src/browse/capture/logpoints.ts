@@ -344,11 +344,16 @@ export async function removePoints(ctx: Ctx, page: Page, ids: readonly string[])
   return new Result({ removed }, removed.length > 0 ? `✓ Removed ${removed.join(", ")}` : "No logpoints");
 }
 
+const TAKES_NO_WORDS = ["list", "clear", "scripts"];
+
 export async function cmdLogpoint(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--condition": "value", "--column": "value" });
   const action = args[0] ?? "list";
   const problem = subcommandFlagProblem("logpoint", action, argv);
   if (problem !== undefined) throw new Usage(problem);
+  if ((TAKES_NO_WORDS.includes(action) && args.length > 1) || (action === "rm" && args[1] === "--all" && args.length > 2)) {
+    throw new Usage("Usage: ardia browse logpoint list | rm <id>... | clear | scripts");
+  }
   const page = await ctx.state.page();
   const active = DEBUGGING.get(page);
   if (active !== undefined && active.session !== page.session) await rejoined(page, active);

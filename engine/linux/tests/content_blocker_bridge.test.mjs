@@ -356,7 +356,19 @@ test("settings reads the selected lists, every whitelist directive and auto-upda
     imported: [],
     whitelist: [OFF, "chrome-extension-scheme", "moz-extension-scheme", "news.example"].sort(),
     autoUpdate: false,
+    phishingListAdded: false,
   });
+});
+
+test("follow copies that the phishing list was added once, so turning it off in the default profile holds in the others", async () => {
+  const leader = load();
+  const follower = load();
+  await follower.call("follow", (await leader.call("settings")).value);
+  assert.equal(follower.ublock.storage.ardiaPhishingListAdded, undefined);
+  leader.ublock.storage.ardiaPhishingListAdded = true;
+  await follower.call("follow", (await leader.call("settings")).value);
+  assert.equal(follower.ublock.storage.ardiaPhishingListAdded, true);
+  assert.equal(follower.ublock.state.reloads, 0);
 });
 
 test("follow copies the default profile's lists, exceptions and auto-update, and writes nothing already equal", async () => {

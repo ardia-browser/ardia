@@ -218,11 +218,12 @@
     const strings = (value) => Array.isArray(value) && value.every((x) => typeof x === "string");
 
     const settings = () =>
-      Promise.all([lists(), trusted()]).then(([l, t]) => ({
+      Promise.all([lists(), trusted(), local.get("ardiaPhishingListAdded")]).then(([l, t, added]) => ({
         lists: selected(l).sort(),
         imported: imported(l),
         whitelist: [...t.whitelist].sort(),
         autoUpdate: l.autoUpdate !== false,
+        phishingListAdded: added.ardiaPhishingListAdded === true,
       }));
 
     const follow = (want) =>
@@ -235,7 +236,7 @@
         const toImport = wanted.filter((u) => !mine.includes(u));
         const toRemove = mine.filter((u) => !wanted.includes(u));
         const importsDiffer = toImport.length > 0 || toRemove.length > 0;
-        let written = Promise.resolve(null);
+        let written = want.phishingListAdded === true ? local.set({ ardiaPhishingListAdded: true }) : Promise.resolve(null);
         if (importsDiffer)
           written = written.then(() => send({ what: "applyFilterListSelection", toImport: toImport.join("\n"), toRemove }));
         if (importsDiffer || !sameSet(selected(l), want.lists)) written = written.then(() => applyLists(want.lists));

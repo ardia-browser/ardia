@@ -593,7 +593,8 @@ std::optional<BlockerSettings> ParseBlockerSettings(const base::Value& value) {
   for (const std::string& directive : *whitelist) {
     if (!ValidDirective(directive)) return std::nullopt;
   }
-  return BlockerSettings{std::move(*lists), std::move(*imported), std::move(*whitelist), *auto_update};
+  return BlockerSettings{std::move(*lists), std::move(*imported), std::move(*whitelist), *auto_update,
+                         Bool(dict, "phishingListAdded").value_or(false)};
 }
 
 base::DictValue BlockerSettingsValue(const BlockerSettings& settings) {
@@ -601,7 +602,8 @@ base::DictValue BlockerSettingsValue(const BlockerSettings& settings) {
       .Set("lists", StringsValue(settings.lists))
       .Set("imported", StringsValue(settings.imported))
       .Set("whitelist", StringsValue(settings.whitelist))
-      .Set("autoUpdate", base::Value(settings.auto_update));
+      .Set("autoUpdate", base::Value(settings.auto_update))
+      .Set("phishingListAdded", base::Value(settings.phishing_list_added));
 }
 
 bool HoldsNavigationTo(std::string_view scheme) {

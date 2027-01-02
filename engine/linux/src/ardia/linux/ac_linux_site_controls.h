@@ -72,6 +72,7 @@ struct BlockerSettings {
   std::vector<std::string> imported;
   std::vector<std::string> whitelist;
   bool auto_update = true;
+  bool phishing_list_added = false;
 };
 
 std::optional<BlockerSettings> ParseBlockerSettings(const base::Value& value);

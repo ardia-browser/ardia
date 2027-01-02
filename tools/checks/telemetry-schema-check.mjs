@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { emittedKeys } from "../../scripts/dev/telemetry-emitters.mjs";
@@ -152,7 +152,7 @@ export function checkRepository(extra = []) {
   return { keys, reads };
 }
 
-if (import.meta.main) {
+if (process.argv[1] && existsSync(process.argv[1]) && realpathSync(process.argv[1]) === realpathSync(fileURLToPath(import.meta.url))) {
   const result = checkRepository(process.argv.slice(2));
   console.log(`${result.keys} declared keys, ${result.reads} query reads`);
 }

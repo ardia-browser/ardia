@@ -14,7 +14,7 @@ const endOf = (code, at, open, close) => {
   return at;
 };
 const codeOnly = (code) => {
-  const strings = [], literal = /\/\/[^\n]*|\/\*|(#*)("""|")/y;
+  const strings = [], literal = /\/\/[^\n]*|\/\*|(#*)("""|")|(?<regex>(?<hashes>#+)\/[^]*?\/\k<hashes>|(?<=[=(,:[]\s*)\/(?![\s/*])(?:\\.|[^\\/\n])+\/)/y;
   let clean = "";
   for (let at = 0; at < code.length;) {
     const string = strings.at(-1);
@@ -36,6 +36,9 @@ const codeOnly = (code) => {
     if (start?.[2]) {
       strings.push({ close: start[2] + start[1], escape: "\\" + start[1], depth: 0 });
       clean += '"';
+      at = literal.lastIndex;
+    } else if (start?.groups.regex) {
+      clean += `""${start[0].replace(/[^\n]/g, "")}`;
       at = literal.lastIndex;
     } else if (start) {
       const end = start[0] === "/*" ? endOf(code, at + 2, "/*", "*/") : literal.lastIndex;
@@ -65,13 +68,32 @@ const pageArgument = (arg) => {
   return /^((?:self\.)?\w+)[?!]?(?:\.webView[?!]?)?$/.exec(value)?.[1];
 };
 
-const closureParameters = (rest) => {
-  const [before, names] = /^\s*(?:\[[^\]]*\]\s*)?(\(|\w+(?:\s*,\s*\w+)*)/.exec(rest) ?? [];
-  if (!names) return [];
-  const end = names === "(" ? endOf(rest, before.length, "(", ")") : before.length;
-  if (!/^(?:\s*\b(?:async|throws(?:\s*\([^(){}]*\))?))*(?:\s*->[^{};=]*?)?\s+in\b/.test(rest.slice(end))) return [];
-  const params = rest.slice(before.length - names.length, end);
-  return topLevelArgs(params.startsWith("(") ? params : `(${params})`).map((arg) => arg.split(/\s*:/, 1)[0]);
+const closureHeader = (rest) => {
+  const list = /^\s*\[/.exec(rest)?.[0].length;
+  const from = list ? endOf(rest, list, "[", "]") : 0;
+  const [before, names] = /^\s*(?!in\b)(\(|\w+(?:\s*,\s*\w+)*)/.exec(rest.slice(from)) ?? [""];
+  if (!names && !list) return;
+  const start = from + before.length - (names?.length ?? 0);
+  const end = names === "(" ? endOf(rest, start + 1, "(", ")") : from + before.length;
+  const tail = /^(?:\s*\b(?:async|throws(?:\s*\([^(){}]*\))?))*(?:\s*->[^{};=]*?)?\s*\bin\b/.exec(rest.slice(end))?.[0];
+  if (!tail) return;
+  const params = rest.slice(start, end);
+  return {
+    end: end + tail.length,
+    captures: list ? topLevelArgs(`(${rest.slice(list, from - 1)})`).map((arg) => /(\w+)\s*(?:=(.*))?$/s.exec(arg.trim())).filter(Boolean).map(([, name, value]) => [name, value ?? name]) : [],
+    names: names ? topLevelArgs(params.startsWith("(") ? params : `(${params})`).map((arg) => arg.split(/\s*:/, 1)[0]) : [],
+  };
+};
+
+const localNames = (code, at, word) => {
+  const open = code.indexOf("{", at);
+  const header = code.slice(at, open);
+  if (open < 0 || /[;}]/.test(header)) return;
+  if (word === "catch") return { open, names: [...header.matchAll(/\b(?:let|var)\s+(\w+|\([^()]*\))/g)].flatMap(([, names]) => names.match(/\w+/g) ?? []) };
+  const start = header.indexOf("(");
+  const end = endOf(header, start + 1, "(", ")");
+  if (start < 0 || /\b(?:func|let|var|init)\b/.test(header.slice(end))) return;
+  return { open, names: topLevelArgs(header.slice(start, end)).map((arg) => arg.split(":", 1)[0].trim().split(/\s+/).at(-1)) };
 };
 
 const loopHeader = (code, at) => {
@@ -125,6 +147,12 @@ const uses = (body, page, start = 0, callback, remade = Infinity) => {
       waited ||= active && loop.waits;
       continue;
     }
+    const local = (word === "catch" || word === "func") && !keyword && localNames(body, end, word);
+    if (local) {
+      loops.set(local.open, local.names.map((name) => [name, false]));
+      patternEnd = local.open;
+      continue;
+    }
     if (keyword) bindingDepth = depth;
     if (token.endsWith("(") || token === "[") depth++;
     else if (token === ")" || token === "]") depth--;
@@ -136,9 +164,13 @@ const uses = (body, page, start = 0, callback, remade = Infinity) => {
       scopes.push(new Map());
       conditional = true;
     } else if (token === "{") {
+      const closure = closureHeader(rest);
+      const captures = closure?.captures.map(([name, value]) => [name, isPage(pageArgument(value))]) ?? [];
       if (!conditional) scopes.push(new Map());
       const forwarded = callback?.test(body.slice(0, index));
-      for (const name of closureParameters(rest)) scopes.at(-1).set(name, forwarded && name === key(page));
+      for (const [name, tracked] of captures) scopes.at(-1).set(name, tracked);
+      if (closure) patternEnd = end + closure.end;
+      for (const name of closure?.names ?? []) scopes.at(-1).set(name, forwarded && name === key(page));
       for (const [name, tracked] of loops.get(index) ?? []) scopes.at(-1).set(name, tracked);
       conditional = false;
     } else if (token === "}") scopes.pop();
@@ -355,6 +387,21 @@ for (const [name, source, expected = 1] of [
   ["unrelated closure parameter", "struct A { func layout() { tab.makeLive() }\n@Test func check() { run { tab in tab.load(page) } } }", 0],
   ...["page", "(first, page)", "[weak self] first, page", "(page: WKWebView) throws -> Void", "(page: WKWebView) async throws(LoadError) -> [String: Int]",
     "(first: (Int) -> Void, page: WKWebView) -> Void", "page throws -> Void"].map((params) => [`closure shadow: ${params}`, untagged(`let view = WKWebView(); let page = view; try withExtendedLifetime(other) { ${params} in try window.show(page) }; view.load(request)`)]),
+  ...['#/"/#', '##/"/# /##', '/"/', '#/\n  " # quote\n/#'].map((regex) => [`load after the regex ${regex.replace(/\s+/g, " ")}`, untagged(`_ = ${regex}\nlet view = WKWebView()\nview.load(request)`)]),
+  ["division beside a string", untagged('log(a / b, "x", c / d); let view = WKWebView(); view.load(request)')],
+  ["load in an interpolation beside a regex", untagged('let view = WKWebView(); log("\\(text.replacing(#/"/#, with: "")) \\(view.load(request))")')],
+  ...["[view = other] _ in _ = view", "[view = other] in _ = view", "[weak view = other] (item: Int) in _ = view", "[id, view = other] in _ = view"].map((closure) =>
+    [`capture shadow: ${closure}`, untagged(`let view = WKWebView(); withExtendedLifetime(other) { ${closure} }; view.load(request)`)]),
+  ["load of a capture shadow", untagged("let view = WKWebView(); run { [view = other] in view.load(request) }"), 0],
+  ...["[view]", "[weak view]", "[page = view]"].map((list) => [`load of a captured page: ${list}`, untagged(`let view = WKWebView(); run { ${list} in ${list.includes("page") ? "page" : "view"}?.load(request) }`)]),
+  ["hosting a captured page", untagged("let view = WKWebView(); try run { [page = view] in try window.show(page) }; view.load(request)"), 0],
+  ...["let view", "let view as LoadError", "LoadError.failed(let view)", "let (view, code) as Pair"].map((pattern) =>
+    [`catch shadow: ${pattern}`, untagged(`let view = WKWebView(); do { try operation() } catch ${pattern} { _ = view }; view.load(request)`)]),
+  ["load of a catch shadow", untagged("let view = WKWebView(); do { try operation() } catch let view { view.load(request) }"), 0],
+  ["hosting in a catch block", untagged("let view = WKWebView(); do { try operation() } catch { try window.show(view) }; view.load(request)"), 0],
+  ...["_ page: WKWebView", "page: WKWebView", "in page: WKWebView = make(1, 2)", "_ id: Int, page: WKWebView"].map((params) =>
+    [`nested function shadow: ${params}`, untagged(`let view = WKWebView(); let page = view; func host(${params}) throws { try window.show(page) }; try host(other); view.load(request)`)]),
+  ["nested function using the outer page", untagged("let view = WKWebView(); func host(_ id: Int) throws { try window.show(view) }; try host(1); view.load(request)"), 0],
   ["host in a closure with a return type", untagged("let view = WKWebView(); let page = view; try withExtendedLifetime(other) { (other: WKWebView) throws -> Void in try window.show(page) }; view.load(request)"), 0],
   ["function type in a closure's first statement", untagged("let view = WKWebView(); let page = view; run { (page as () -> Void)()\n for item in items { page.load(item) } }")],
   ...["let first = 0, page", "var first = pair(1, 2), page", "let first = [1, 2],\n page"].map((binding) => [`local binding ${binding.trim().replace(/\s+/g, " ")}`, untagged(`let view = WKWebView(); let page = other; do { ${binding} = view }; try window.show(page); view.load(request)`)]),

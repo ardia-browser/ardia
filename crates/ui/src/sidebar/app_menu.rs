@@ -52,8 +52,10 @@ pub fn app_menu(state: &BrowserState, window: &BrowserWindow) -> Vec<MenuEntry> 
         item(state, Command::NewTab, "plus.app"),
         item(state, Command::NewWindow, "macwindow.badge.plus"),
         item(state, Command::NewIncognitoWindow, "ardia.eyes"),
+        item(state, Command::ReopenClosedTab, "arrow.uturn.backward"),
         MenuEntry::Separator,
         item(state, Command::ShowHistory, "clock"),
+        item(state, Command::ManageBookmarks, "bookmark"),
         item(state, Command::Downloads, "arrow.down.circle"),
         item(state, Command::ManageExtensions, "puzzlepiece.extension"),
         MenuEntry::Separator,
@@ -70,7 +72,13 @@ pub fn app_menu(state: &BrowserState, window: &BrowserWindow) -> Vec<MenuEntry> 
                 crate::omnibox::page_commands::runs_on(Command::Print, &page.url)
             }),
         ),
+        item(
+            state,
+            Command::DevTools,
+            "chevron.left.forwardslash.chevron.right",
+        ),
         MenuEntry::Separator,
+        item(state, Command::ImportBrowserData, "arrow.down.doc"),
         item(state, Command::OpenSettings, "gearshape"),
         MenuEntry::submenu(
             "help",

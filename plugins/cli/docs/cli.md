@@ -1976,7 +1976,8 @@ Console messages (1,000 and 16 MB), errors (500 and 16 MB) and network requests 
 buffers that count what they drop; each record's text is cut at 64 KB, header values at 8 KB and a record's headers at
 64 KB. Response bodies are capped at 1 MB for `network request`, 2 MB each and 64 MB in all for a HAR, trace events at
 2 million, a request to the daemon at 16 MB and its answer at 256 MB. `network requests` and `har` start capturing
-at their first use (`Network.enable`).
+at their first use (`Network.enable`). A word a `network` command doesn't take (`network requests api`, `har start out.har`,
+a second `unroute` pattern) is a usage error that changes nothing.
 
 `stream enable [--port N] [--input] [--url-file PATH]` (once allowed) binds 127.0.0.1 only, with its own random token in the URL (never
 the CDP token), checks `Host` and `Origin` exactly (localhost or 127.0.0.1 on its port, or no Origin; `null` is refused), takes at most

@@ -40,7 +40,7 @@ test("the macOS build job keeps the native tests, the goldens and the AppKit han
   const native = build.steps.find((step) => step.name === "Native tests");
   assert.equal(native.if, "inputs.mode == 'ci'");
   assert.equal(native.env.ARDIA_GOLDENS, "check");
-  assert.match(native.run, /^crates=\$\(cargo metadata .*\)\npython3 -I scripts\/ci\/test-runner\.py macos .* --focused-only --visual$/);
+  assert.match(native.run, /^crates=\$\(cargo metadata .*\)\nscripts\/ci\/ramdisk-tmpdir\.sh --tests-only python3 -I scripts\/ci\/test-runner\.py macos .* --focused-only --visual$/);
   const goldens = build.steps.find((step) => step.with?.name === "ui-goldens-macos");
   assert.equal(goldens.if, "failure() && inputs.mode == 'ci'");
   assert.equal(goldens.with.path, native.env.ARDIA_GOLDENS_OUT);

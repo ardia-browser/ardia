@@ -293,7 +293,7 @@ test("macOS CI gives the native test runner every workspace crate, with goldens 
   writeFileSync(join(dir, "cargo"), `#!/bin/sh\necho '{"packages":[{"name":"ui"},{"name":"app"},{"name":"gpui_macos"}]}'\n`, { mode: 0o755 });
   const at = lines.findIndex((line) => line.startsWith("crates="));
   assert.ok(at === 0 && lines.length === at + 2);
-  const script = lines.slice(at).join("\n").replace("python3 -I scripts/ci/test-runner.py", "printf '%s\\n'");
+  const script = lines.slice(at).join("\n").replace("scripts/ci/ramdisk-tmpdir.sh --tests-only python3 -I scripts/ci/test-runner.py", "printf '%s\\n'");
   const run = (path) => spawnSync("bash", ["-ec", script], { encoding: "utf8", env: { ...process.env, PATH: path, RUNNER_TEMP: dir } });
   const { status, stdout, stderr } = run(`${dir}:${process.env.PATH}`);
   assert.equal(status, 0, stderr);

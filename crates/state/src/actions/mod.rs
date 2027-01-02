@@ -137,6 +137,7 @@ pub struct Tx<'a> {
     pub(crate) now: Millis,
     pub(crate) ids: &'a IdGen,
     pub(crate) out: Outcome,
+    closed_here: Vec<Arc<Tab>>,
     sidebar_moves: HashSet<TabId>,
     window_restore: Option<WindowRestore>,
     batch_tail: Option<(TabId, usize)>,
@@ -216,6 +217,7 @@ impl<'a> Tx<'a> {
             now,
             ids,
             out: Outcome::default(),
+            closed_here: Vec::new(),
             sidebar_moves: HashSet::new(),
             window_restore: None,
             batch_tail: None,
@@ -1108,13 +1110,13 @@ impl BrowserState {
         prev: &BrowserState,
         now: Millis,
         ids: &IdGen,
-        before: Option<Outcome>,
+        before: Option<(Outcome, Vec<Arc<Tab>>)>,
         moved: &HashSet<TabId>,
         restore: Option<WindowRestore>,
     ) -> (BrowserState, Outcome) {
         let mut tx = Tx::new(&mut self, now, ids);
         let tracked = before.is_some();
-        tx.out = before.unwrap_or_default();
+        (tx.out, tx.closed_here) = before.unwrap_or_default();
         tx.settle_groups();
         tx.settle_windows();
         tx.window_restore = restore;

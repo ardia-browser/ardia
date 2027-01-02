@@ -217,7 +217,7 @@ impl Tx<'_> {
         self.record_pages(&lost, true);
     }
 
-    pub(in crate::actions) fn record_listed_pages_replaced_by_pins<'a>(
+    pub(in crate::actions) fn record_removed_list_pages<'a>(
         &mut self,
         profile: &ProfileId,
         listed: impl Iterator<Item = &'a Arc<Tab>>,
@@ -230,21 +230,27 @@ impl Tx<'_> {
         }
         dropped.sort_by_key(|t| std::cmp::Reverse((owns_native_page(t), t.last_active_at)));
         let keys: HashSet<_> = dropped.iter().map(|t| t.pin_key()).collect();
-        let mut pinned = HashSet::new();
-        let mut open = HashSet::new();
+        let mut closed_or_pinned = HashSet::new();
+        let mut kept = HashSet::new();
+        for t in &self.closed_here {
+            if t.profile_id == *profile && keys.contains(t.pin_key()) {
+                closed_or_pinned.insert(t.pin_key());
+                kept.insert((t.pin_key(), address_form(&t.url)));
+            }
+        }
         for t in self.s.tabs.values() {
             if t.profile_id != *profile || !keys.contains(t.pin_key()) {
                 continue;
             }
             if self.s.in_pinned_container(t.id.as_str()) {
-                pinned.insert(t.pin_key());
+                closed_or_pinned.insert(t.pin_key());
             }
-            open.insert((t.pin_key(), address_form(&t.url)));
+            kept.insert((t.pin_key(), address_form(&t.url)));
         }
         let lost: Vec<_> = dropped
             .into_iter()
-            .filter(|t| pinned.contains(t.pin_key()) && !is_listed(self.s, t, self.now))
-            .filter(|t| open.insert((t.pin_key(), address_form(&t.url))))
+            .filter(|t| closed_or_pinned.contains(t.pin_key()) && !is_listed(self.s, t, self.now))
+            .filter(|t| kept.insert((t.pin_key(), address_form(&t.url))))
             .cloned()
             .collect();
         self.record_pages(&lost, false);

@@ -421,6 +421,9 @@ impl Tx<'_> {
             .get(&g.window_id)
             .is_some_and(|w| w.kind == WindowKind::Incognito);
         if !private && tabs.iter().any(|t| !t.url.is_empty()) {
+            if crate::tab_share::shares_tabs(self.s) {
+                self.closed_here.extend(pages.iter().cloned());
+            }
             let descendants = groups::descendants(&self.s.groups, g.id.as_str());
             let subtree = std::iter::once(&g.id).chain(&descendants);
             let mut extra = TabGroup::closed_ids(&self.s.groups, subtree);

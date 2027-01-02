@@ -803,7 +803,7 @@ impl Tx<'_> {
                 self.conform_list(id, profile, &spec, leaving, source_window.as_ref());
             }
             let listed = sections.iter().flat_map(|(_, section)| &section.items);
-            self.record_listed_pages_replaced_by_pins(profile, listed.map(|item| &item.tab));
+            self.record_removed_list_pages(profile, listed.map(|item| &item.tab));
         }
         let latest = by_profile(self.s);
         self.link_list_copies(&latest);

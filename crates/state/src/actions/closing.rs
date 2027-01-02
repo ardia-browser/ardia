@@ -541,6 +541,9 @@ impl Tx<'_> {
                         } else {
                             self.closed_entry(tab, batch.as_deref(), small)
                         };
+                        if crate::tab_share::shares_tabs(self.s) && w.kind == WindowKind::Main {
+                            self.closed_here.push(Arc::clone(tab));
+                        }
                         closed.push(entry);
                     }
                 }
@@ -878,6 +881,9 @@ impl Tx<'_> {
             let small = kind == Some(WindowKind::LittleArdia);
             let (index, profile_index) = rows.of(self.s, tab);
             let entry = self.closed_entry_at(tab, batch.as_deref(), small, index, profile_index);
+            if crate::tab_share::shares_tabs(self.s) && kind == Some(WindowKind::Main) {
+                self.closed_here.push(Arc::clone(tab));
+            }
             let list = (kind == Some(WindowKind::Incognito)).then(|| tab.window_id.clone());
             match lists.iter_mut().find(|(owner, _)| *owner == list) {
                 Some((_, entries)) => entries.push(entry),

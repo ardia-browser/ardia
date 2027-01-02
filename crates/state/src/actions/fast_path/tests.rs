@@ -100,8 +100,8 @@ fn full_settled_reduce(
     let ids = IdGen::with_launch("step");
     let mut tx = Tx::new(&mut next, now, &ids);
     tx.run(action).unwrap();
-    let out = std::mem::take(&mut tx.out);
-    next.settled_with(state, now, &ids, Some(out), &HashSet::new(), None)
+    let before = (tx.out, tx.closed_here);
+    next.settled_with(state, now, &ids, Some(before), &HashSet::new(), None)
 }
 
 #[test]

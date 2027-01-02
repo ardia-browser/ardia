@@ -796,6 +796,15 @@ impl Tx<'_> {
     }
 
     pub(super) fn clear_recently_closed(&mut self, window: Option<&WindowId>) -> usize {
+        if !self.closed_here.is_empty()
+            && let Some(w) = crate::closed::cleared_window(self.s, window)
+        {
+            self.closed_here.retain(|t| {
+                !self
+                    .s
+                    .lists_closed_in(w, Some(&t.profile_id), Some(&t.window_id))
+            });
+        }
         let gone = crate::closed::recently_closed_to_clear(self.s, window);
         let mut keys = crate::closed::history_keys_to_clear(self.s, window);
         let rows = self.s.closed.left_histories.iter();

@@ -648,3 +648,45 @@ fn closing_shared_tabs_together_only_adds_the_missing_page() {
         assert_eq!(urls, [AWAY, OTHER, OWN]);
     }
 }
+
+#[test]
+fn clearing_recently_closed_in_a_batch_only_clears_earlier_closes() {
+    for in_folder in [false, true] {
+        let (mut w, tab, copy) = after_split(AWAY, true, in_folder);
+        let window = w.state.tabs[&copy].window_id.clone();
+        let clear = Action::ClearRecentlyClosed {
+            window: Some(window.clone()),
+        };
+        let switch = Action::SwitchProfile {
+            window,
+            profile: w.create_profile("Work"),
+        };
+        assert_eq!(w.state.tabs[&tab].url, OWN);
+        assert_eq!(w.state.tabs[&copy].url, AWAY);
+        let close = if in_folder {
+            Action::CloseGroup {
+                group: w.state.group_of(tab.as_str()).unwrap().id.clone(),
+            }
+        } else {
+            Action::CloseTabs {
+                tabs: vec![tab],
+                last_closes_window: false,
+            }
+        };
+        for (actions, expected) in [
+            (vec![close.clone(), clear.clone()], 0),
+            (vec![clear.clone(), close.clone()], 2),
+            (vec![close, switch, clear], 2),
+        ] {
+            let store = state::store::BrowserStore::in_memory(
+                w.state.clone(),
+                state::ids::IdGen::with_launch("clear"),
+            );
+            store.dispatch_batch(actions).unwrap();
+            let after = store.snapshot();
+            check_invariants(&after);
+            let count = after.closed.tabs.len() + after.closed.groups.len();
+            assert_eq!(count, expected);
+        }
+    }
+}

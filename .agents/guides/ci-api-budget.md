@@ -7,7 +7,7 @@ All workflows share one `GITHUB_TOKEN`: **1,000 REST requests/hour** plus a sepa
 | Component | Trigger | Cost & caching |
 | --- | --- | --- |
 | `cla` (`.github/cla/cla.cjs`) | PR events, sign, `recheck`, merge | 1 GraphQL query (commits, comments, head, `cla-signatures:signatures/cla-v1.json`) + REST on writes/re-runs/lock |
-| `gate` (fork PRs) / `vouch` (`.github/vouch/vouch.cjs`) | `pull_request`, daily/manual sweep | 0 for team/bots; unvouched reads live `run-ci` label & author open items; sweep paginates PRs then issues/threads separately |
+| `gate` (fork PRs) / `vouch` (`.github/vouch/vouch.cjs`) | `pull_request`, daily/manual sweep, vouch list changes | 0 for team/bots; unvouched reads live `run-ci` label & author open items; sweep paginates PRs then issues/threads separately. Readiness notes cost 1 GraphQL query per extra page of 20 comments, even after the first match. |
 | `Land gate` (`.github/land/gate.cjs`) | PR event (`evaluate`), cron/dispatch (`sweep`) | `evaluate`: per-PR concurrency (never fires on check completion), 2+ GraphQL + 1 REST on verdict change. `sweep`: shared `land-gate-sweep`, scans headers first, full PR read only on changes or >10m queued |
 | PR shepherd (`.github/land/shepherd.cjs`) | 5m cron / nudge | REST for board/cache/Windows freshness + GraphQL headers; full PR read only for `land` PRs, changed headers (excluding `mergeable`), unsettled verdicts, rule changes, or oldest 20 entries >1h |
 | `Land nudge` (`.github/land/nudge.cjs`) | `pull_request_target` | 0 API calls when `pr-board` `generatedAt` (anonymous `git fetch`) is <5m old; else <=1 list + 1 dispatch (`land-nudge` concurrency) |

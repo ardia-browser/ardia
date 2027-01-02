@@ -302,7 +302,7 @@ jobs:
        (!github.event.issue.pull_request &&
         (github.event.label.name == 'bug' || github.event.action == 'assigned' || github.event.action == 'unassigned'))))
     concurrency:
-      group: vouch-${{ github.event.pull_request.number || github.event.issue.number || 'sweep' }}-${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && 'ci' || 'rules' }}
+      group: vouch-${{ github.event.pull_request.number || github.event.issue.number || 'sweep' }}-${{ github.event_name == 'pull_request_target' && github.event.action == 'labeled' && 'ci' || github.event_name == 'workflow_dispatch' && inputs.dry_run && 'dry-run' || 'rules' }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -330,6 +330,8 @@ jobs:
       github.event_name == 'issue_comment' && (github.event.comment.user.type != 'Bot' && contains(fromJSON('["OWNER", "MEMBER", "COLLABORATOR"]'), github.event.comment.author_association) && (startsWith(github.event.comment.body, 'vouch') ||
        startsWith(github.event.comment.body, 'denounce') ||
        startsWith(github.event.comment.body, 'unvouch')))
+    outputs:
+      status: ${{ steps.manage.outputs.status }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -342,15 +344,33 @@ jobs:
           vouched-file: .github/VOUCHED.td
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - if: steps.manage.outputs.status != 'unchanged'
-        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+
+  vouch-sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    needs: manage
+    if: needs.manage.outputs.status != 'unchanged'
+    concurrency:
+      group: vouch-sweep-rules
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github
+      - uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3
         with:
           retries: 3
           script: |
             const vouch = require(`${process.env.GITHUB_WORKSPACE}/.github/vouch/vouch.cjs`);
             await vouch.listChanged({ github, context, core });
     permissions:
-      contents: write
+      contents: read
       issues: write
       pull-requests: write
       actions: write

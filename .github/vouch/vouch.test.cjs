@@ -31,6 +31,7 @@ const WRITE_METHODS = new Set([
   "issues.createLabel",
   "issues.createComment",
   "issues.updateComment",
+  "issues.deleteComment",
   "issues.update",
   "issues.addAssignees",
   "issues.removeAssignees",
@@ -252,6 +253,16 @@ function fakeGithub({
         if (!found) throw notFound();
         found.body = body;
         return { data: found };
+      }),
+      deleteComment: record("issues.deleteComment", ({ comment_id }) => {
+        for (const [number, list] of Object.entries(comments)) {
+          const index = list.findIndex((item) => String(item.id) === String(comment_id));
+          if (index !== -1) {
+            comments[number] = list.filter((_, i) => i !== index);
+            return { data: {} };
+          }
+        }
+        throw notFound();
       }),
       update: record("issues.update", () => ({ data: {} })),
       get: record("issues.get", ({ issue_number }) => {
@@ -2889,4 +2900,133 @@ test("Vouch keeps check names on one line and ignores duplicates and changes in 
   pull.rules.checks.push(pull.rules.checks.shift());
   await event(github, "edited", pull);
   assert.equal(github.writes().length, 1);
+});
+
+test("Vouch keeps one readiness note and deletes duplicate bot copies across pages", async () => {
+  const pull = fresh(404, "alice", { labels: [INCOMPLETE, vouch.TRUSTED], draft: true, body: SHOT });
+  const copy = "<!-- ardia:vouch-readiness -->\nVouch marked this PR `incomplete`.\n\n- This PR is still a draft.\n\nComment `/recheck` to refresh this list.";
+  const comments = {
+    404: [
+      comment(10, "github-actions[bot]", copy),
+      comment(11, "github-actions[bot]", copy),
+      comment(12, "alice", copy),
+      comment(13, "github-actions[bot]", copy),
+    ],
+  };
+  const github = fakeGithub({ pulls: [pull], comments, issues: [BUG] });
+  await invoke("run", { github, eventName: "workflow_dispatch", payload: { inputs: { dry_run: "true" } } });
+  assert.deepEqual(github.writes(), []);
+  assert.equal(comments[404].length, 4);
+
+  await invoke("run", { github, eventName: "schedule" });
+  assert.equal(github.named("issues.createComment").length, 0);
+  assert.equal(github.named("issues.updateComment").length, 0);
+  assert.deepEqual(github.named("issues.deleteComment").map(({ params }) => String(params.comment_id)), ["11", "13"]);
+  assert.deepEqual(comments[404].map((item) => item.id), [10, 12]);
+
+  const overLimit = "@stranger, more than 3 open, see acme/ardia on main.";
+  const multi = fresh(405, "stranger", { labels: [INCOMPLETE, vouch.UNVOUCHED], body: SHOT });
+  const multiComments = {
+    405: [
+      comment(20, "github-actions[bot]", overLimit),
+      ...Array.from({ length: 25 }, (_, i) => comment(30 + i, "stranger", `note ${i}`)),
+      comment(60, "github-actions[bot]", copy),
+      comment(61, "github-actions[bot]", copy),
+    ],
+  };
+  const paged = fakeGithub({ pulls: [multi], comments: multiComments, issues: [BUG] });
+  const originalDelete = paged.rest.issues.deleteComment;
+  paged.rest.issues.deleteComment = async (params) => {
+    if (String(params.comment_id) === "61") {
+      multiComments[405] = multiComments[405].filter((item) => item.id !== 61);
+    }
+    return originalDelete(params);
+  };
+  await invoke("run", { github: paged, eventName: "schedule" });
+  assert.equal(paged.named("issues.createComment").length, 0);
+  assert.deepEqual(paged.named("issues.updateComment").map(({ params }) => String(params.comment_id)), ["20"]);
+  assert.match(multiComments[405].find((item) => item.id === 20).body, /`ready`/);
+  assert.deepEqual(paged.named("issues.deleteComment").map(({ params }) => String(params.comment_id)), ["60", "61"]);
+  assert.equal(multiComments[405].filter((item) => item.user.login === "github-actions[bot]").length, 1);
+
+  const readyCopy = "<!-- ardia:vouch-readiness -->\nVouch marked this PR `ready`.";
+  const mixed = fresh(406, "alice", { labels: [READY, vouch.TRUSTED], body: SHOT });
+  const mixedComments = {
+    406: [
+      comment(70, "github-actions[bot]", copy),
+      comment(71, "github-actions[bot]", readyCopy),
+    ],
+  };
+  const keepFirst = fakeGithub({ pulls: [mixed], comments: mixedComments, issues: [BUG] });
+  await invoke("run", { github: keepFirst, eventName: "schedule" });
+  assert.equal(keepFirst.named("issues.createComment").length, 0);
+  assert.deepEqual(keepFirst.named("issues.updateComment").map(({ params }) => String(params.comment_id)), ["70"]);
+  assert.deepEqual(keepFirst.named("issues.deleteComment").map(({ params }) => String(params.comment_id)), ["71"]);
+  assert.deepEqual(mixedComments[406].map(({ id, body }) => [id, body]), [[70, readyCopy]]);
+});
+
+test("write-enabled vouch sweeps share a group without blocking manage or losing a pending sweep to a dry run", () => {
+  const YAML = requirePackage("yaml");
+  const expand = (template, ctx) =>
+    String(template).replace(/\$\{\{([\s\S]*?)\}\}/g, (_, expr) => String(evaluateExpression(expr.trim(), ctx, {}) ?? ""));
+  const sweepingJobs = [];
+  for (const file of fs.readdirSync(WORKFLOWS_DIR).filter((name) => /\.ya?ml$/.test(name))) {
+    const doc = YAML.parse(fs.readFileSync(path.join(WORKFLOWS_DIR, file), "utf8"));
+    for (const [id, job] of Object.entries(doc.jobs || {})) {
+      const scripts = (job.steps || []).map((step) => String((step.with && step.with.script) || ""));
+      if (scripts.some((script) => /\bvouch\.(?:run|listChanged)\s*\(/.test(script))) {
+        sweepingJobs.push({ file, id, job, scripts });
+      }
+    }
+  }
+  assert.deepEqual(sweepingJobs.map(({ file, id }) => `${file}:${id}`).sort(), ["pr-gate.yml:vouch", "pr-gate.yml:vouch-sweep"]);
+
+  const prGate = YAML.parse(fs.readFileSync(path.join(WORKFLOWS_DIR, "pr-gate.yml"), "utf8"));
+  assert.equal(prGate.jobs.manage.concurrency, undefined);
+  assert.equal(prGate.jobs.manage.outputs?.status, "${{ steps.manage.outputs.status }}");
+  assert.equal(prGate.jobs["vouch-sweep"].needs, "manage");
+  assert.equal(jobRuns(prGate.jobs["vouch-sweep"].if, { needs: { manage: { outputs: { status: "vouched" } } } }, ["success"]), true);
+  assert.equal(jobRuns(prGate.jobs["vouch-sweep"].if, { needs: { manage: { outputs: { status: "denounced" } } } }, ["success"]), true);
+  assert.equal(jobRuns(prGate.jobs["vouch-sweep"].if, { needs: { manage: { outputs: { status: "unchanged" } } } }, ["success"]), false);
+  assert.equal(jobRuns(prGate.jobs["vouch-sweep"].if, { needs: { manage: { outputs: { status: "vouched" } } } }, ["skipped"]), false);
+  assert.equal(jobRuns(prGate.jobs["vouch-sweep"].if, { needs: { manage: { outputs: { status: "vouched" } } } }, ["failure"]), false);
+
+  const dispatch = (dry) => ({
+    github: { event_name: "workflow_dispatch", event: { inputs: { task: "vouch", dry_run: String(dry) } } },
+    inputs: { task: "vouch", dry_run: dry },
+  });
+  const groups = new Set();
+  for (const { id, job } of sweepingJobs) {
+    assert.ok(job.concurrency && job.concurrency.group, `${id} has a concurrency group`);
+    assert.equal(job.concurrency["cancel-in-progress"], false, `${id} does not cancel an active sweep`);
+    const triggers = id === "vouch"
+      ? [
+          { github: { event_name: "schedule", event: {} } },
+          { github: { event_name: "push", event: {} } },
+          dispatch(false),
+        ]
+      : [{ github: { event_name: "issue_comment", event: { issue: { number: 42 } } } }];
+    for (const ctx of triggers) groups.add(expand(job.concurrency.group, ctx));
+  }
+  assert.deepEqual([...groups], ["vouch-sweep-rules"]);
+  const manual = prGate.jobs.vouch;
+  for (const dry of [false, true]) assert.equal(jobRuns(manual.if, dispatch(dry), []), true);
+  assert.equal(expand(manual.concurrency.group, dispatch(true)), "vouch-sweep-dry-run");
+});
+
+test("a sweep and a draft event keep the same readiness comment when they overlap", async () => {
+  const pull = fresh(407, "alice", { labels: [READY, vouch.TRUSTED], body: SHOT });
+  const ready = "<!-- ardia:vouch-readiness -->\nVouch marked this PR `ready`.";
+  const draft = "<!-- ardia:vouch-readiness -->\nVouch marked this PR `incomplete`.\n\n- This PR is still a draft.\n\nComment `/recheck` to refresh this list.";
+  const comments = { 407: [comment(70, "github-actions[bot]", ready), comment(71, "github-actions[bot]", draft)] };
+  const github = fakeGithub({ pulls: [pull], comments, issues: [BUG] });
+  const remove = github.rest.issues.deleteComment;
+  github.rest.issues.deleteComment = async (params) => {
+    github.rest.issues.deleteComment = remove;
+    pull.rules.draft = true;
+    await event(github, "converted_to_draft", pull);
+    return remove(params);
+  };
+  await invoke("run", { github, eventName: "schedule" });
+  assert.deepEqual(comments[407].map(({ id, body }) => [id, body]), [[70, draft]]);
 });

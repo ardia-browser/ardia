@@ -1,4 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
 import "../../src/browse/commands/all.ts";
 import { splitGlobals } from "../../src/browse/args.ts";
 import { withSignal } from "../../src/browse/cdp/cancel.ts";
@@ -18,7 +19,7 @@ import { closeDir } from "../../src/privatefs.ts";
 import { Secrets } from "../../src/redact.ts";
 import { Call } from "../../src/telemetry.ts";
 import { cleanup, cleanups, rig, scratchDir } from "./capture-helpers.ts";
-import { config, quietWatchdog, scratch } from "./daemon-helpers.ts";
+import { config, PROGRAM, quietWatchdog, scratch } from "./daemon-helpers.ts";
 
 afterEach(cleanup);
 
@@ -248,4 +249,10 @@ test("close t2 is refused before it makes room for an automatic session", async 
     expect(JSON.parse(String(answer.get("out"))).error, argv.join(" ")).toContain("Usage: ardia browse close [--all]");
     expect(readRegistry(dir.fd)).toEqual(before);
   }
+  const lines = [["close", "t2"], ["exit", "t2"]].map((argv, id) => `${JSON.stringify({ id, argv })}\n`).join("");
+  const { stdout } = spawnSync(PROGRAM, ["browse", "--port", "9", "--data-dir", found.data, "stdio"], { input: lines, encoding: "utf8", timeout: 10_000, env: { ...process.env, ARDIA_TELEMETRY: "off" } });
+  const replies = stdout.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
+  expect(replies.map((reply) => [reply["id"], reply["ok"], reply["code"]])).toEqual([[0, false, "usage_error"], [1, false, "usage_error"]]);
+  expect(stdout).toContain("Usage: ardia browse close [--all]");
+  expect(readRegistry(dir.fd)).toEqual(before);
 });

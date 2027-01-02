@@ -6,7 +6,7 @@ import { redact, type Secrets } from "../redact.ts";
 import { cachedCaller } from "../caller.ts";
 import { type Call, shareable } from "../telemetry.ts";
 import type { Found } from "./args.ts";
-import { parse, SCRIPT_USAGE, scriptWordLimit } from "./commands/parse.ts";
+import { parse, refuseCloseWords, SCRIPT_USAGE, scriptWordLimit } from "./commands/parse.ts";
 import { MAX_RESPONSE, type FrameState, type OutgoingFrame } from "./exchange.ts";
 import { inlineCode, MAX_SCRIPT_SOURCE } from "./local.ts";
 import { opaqueSlot } from "./opaque.ts";
@@ -341,6 +341,13 @@ export function unsupportedReason(argv: readonly string[], hasStdin: boolean): s
   const name = canonical(head);
   if (UNSUPPORTED_COMMANDS.has(head)) return `${head} is not supported in stdio mode`;
   if ((head === "close" || head === "quit" || head === "exit") && argv.slice(1).includes("--all")) return "close --all is not supported in stdio mode";
+  if (name === "close") {
+    try {
+      refuseCloseWords(argv.slice(1));
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
   const positionals: string[] = [];
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i]!;

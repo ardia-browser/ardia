@@ -27,6 +27,7 @@ Follow `.agents/skills/release/SKILL.md`:
 `scripts/release/release-source.sh` resolves `source_sha` for all downstream jobs:
 - `commit` must be a full lowercase SHA on `main` with green CI; incompatible with `from_run` or `windows_signpath`. Dry runs save `release-source-<sha>` (`scripts/release/promote-source.sh`).
 - **Skew trap:** `release.yml`/`_os-*.yml` load from dispatched `main`, while scripts and `.github/actions` come from `source_sha` (missing files fail; changed files only warn).
+- **Engine pin:** a fresh build stops when `engine/windows/prebuilt.json` at `source_sha` pins another engine key than that commit's source needs. Merge the `engine-tables/*` PR and release a commit that has it. SignPath runs the same check (`signpath-source`). The macOS and Linux fetchers refuse an inexact engine themselves (`tools/checks/invariants/releases-ship-their-own-engine.mjs`).
 - `publish` edits site data in a separate `main` worktree (hooks off); if `main` added `release.json` fields after `source_sha`, run `node scripts/release/site-version.mjs --published` on `main` and open a PR.
 - New jobs need `ref: ${{ inputs.ref }}` in `_os-*.yml` and `source_sha` in `release.yml` (`tools/checks/invariants/release-builds-one-commit.mjs`).
 

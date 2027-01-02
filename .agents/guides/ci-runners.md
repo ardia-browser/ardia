@@ -21,7 +21,7 @@ GitHub queues FIFO with no priority. Start every manual run with `scripts/dev/ag
 
 | Label | Machine | Used for |
 | --- | --- | --- |
-| `ubuntu-24.04` | 4v, 16 GB | `ci.yml` (`gate`, `rust-verify`, `deny`), `pr-gate.yml`, `maintenance.yml` (`shepherd`, `prune`, `name-frames`, `advisories`, `merged`), short engine/`verify-formal.yml` jobs, `deploy.yml` (`changes`, `telemetry`, `deploy`), `_os-macos.yml` (`ubo-seed`, `perf-verdict`), `_os-linux.yml` & `_os-windows.yml` `sign`, `release.yml` (`generalized-tests`, `perf-gate`, `publish`), `release-plugins.yml` (`validate`, x64 `build`, `publish`), `release-mobile.yml` (except `release`/`upload`) |
+| `ubuntu-24.04` | 4v, 16 GB | `ci.yml` (`gate`, `rust-verify`, `deny`), `pr-gate.yml`, `maintenance.yml` (`shepherd`, `prune`, `name-frames`, `advisories`, `merged`), short engine/`verify-formal.yml` jobs, `deploy.yml` (`changes`, `telemetry`, `deploy`), `_os-macos.yml` (`ubo-seed`, `perf-verdict`), `_os-linux.yml` & `_os-windows.yml` `sign`, `release.yml` (`signpath-source`, `generalized-tests`, `perf-gate`, `publish`), `release-plugins.yml` (`validate`, x64 `build`, `publish`), `release-mobile.yml` (except `release`/`upload`) |
 | `ubuntu-24.04-arm` | arm64 | `release-plugins.yml` arm64 `build`, `engine-pgo.yml` Linux arm64 `train` |
 | `xcode-27` | Apple silicon | `release-mobile.yml` `release` (same Xcode 27.1 `DEVELOPER_DIR` pin as `_mobile.yml`) |
 | `macos-26` | M1, 3v, 7 GB | `_os-macos.yml` (`sign`, `ux`, `perf-round`, `perf-gate-stable`, `test (arm64)`), `release-plugins.yml` macOS, `release-mobile.yml` `upload`, `engine-pgo.yml` Mac `train`, `maintenance.yml` (`warm-appkit-cache`, `update-cua-driver`) |

@@ -35,7 +35,11 @@ const calls = (...paths) => paths.map((path) => `      - run: ${path}\n`).join("
 git(repo, "init", "-q", "-b", "main");
 mkdirSync(join(repo, "scripts/release"), { recursive: true });
 copyFileSync(script, join(repo, "scripts/release/release-source.sh"));
+const key = "a".repeat(40);
 const first = commit({
+  "engine/engine-key.sh": '#!/usr/bin/env bash\n[ "$1 $2" = "--platform win" ] && git show "$3:engine/key"\n',
+  "engine/key": key,
+  "engine/windows/prebuilt.json": JSON.stringify({ key }),
   "scripts/release/promote-source.sh": '#!/usr/bin/env bash\necho "tag_sha=$PROMOTED" > "$1"\n',
   "scripts/build.sh": "",
   ".github/workflows/release.yml": calls("scripts/release/release-source.sh", "scripts/build.sh"),
@@ -86,6 +90,24 @@ test("commit must already be on main at or before the dispatched commit", () => 
 test("commit and from_run can't be combined, and from_run releases the commit its dry run built", () => {
   refused({ COMMIT: green, FROM_RUN: "42", PROMOTED: green }, /can't be combined/);
   assert.equal(pick({ FROM_RUN: "42", PROMOTED: green }).out, `tag_sha=${green}\nsource_sha=${green}\n`);
+});
+
+test("a fresh build needs the Windows engine its own commit's source is keyed for", () => {
+  const next = "b".repeat(40);
+  const stale = commit({ "engine/key": next });
+  const pinned = commit({ "engine/windows/prebuilt.json": JSON.stringify({ key: next }) });
+  const mismatch = new RegExp(`^::error::${stale} pins the Windows engine ${key}, but its source needs ${next}\\. Wait for Engine CI`);
+  refused({ GITHUB_SHA: stale }, mismatch);
+  refused({ GITHUB_SHA: pinned, COMMIT: stale }, mismatch);
+  assert.equal(pick({ GITHUB_SHA: pinned }).out, `source_sha=${pinned}\n`);
+  assert.equal(pick({ GITHUB_SHA: pinned, COMMIT: green }).out, `source_sha=${green}\n`, "both keys come from the picked commit");
+  assert.equal(pick({ GITHUB_SHA: pinned, FROM_RUN: "42", PROMOTED: stale }).status, 0, "a promotion builds nothing");
+});
+
+test("a Windows engine key that can't be read stops a fresh build", () => {
+  for (const text of ["{}", "broken", "", null]) refused({ GITHUB_SHA: commit({ "engine/windows/prebuilt.json": text }) }, /^::error::can't read the Windows engine key/);
+  refused({ GITHUB_SHA: commit({ "engine/key": null }) }, /^::error::can't compute the Windows engine key/);
+  commit({ "engine/key": key, "engine/windows/prebuilt.json": JSON.stringify({ key }) });
 });
 
 test("a commit without a file the newer workflows call is refused, and other workflow changes only warn", () => {

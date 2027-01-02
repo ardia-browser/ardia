@@ -120,9 +120,11 @@ workflow's Windows `sign` job signs the feed and `publish.sh` uploads it (the re
 
 The owner selects `windows_signpath` in [Release](../../../.github/workflows/release.yml) from Actions on the reviewed revision.
 Leave `version` blank for `ARDIA_VERSION` or override it. The build number always comes from `ARDIA_BUILD` in
-`version.env`. Start with `test-signing` and `x64`. The workflow checks the embedded signatures against Ardia's
-self-signed **Test certificate 2026** without installing it. Share the successful run and both signing request
-links in its summary with SignPath Foundation for review. Never distribute test-signed installers.
+`version.env`. Start with `test-signing` and `x64`. The run stops before building when
+`engine/windows/prebuilt.json` doesn't pin the engine this revision's source needs. The workflow checks the
+embedded signatures against Ardia's self-signed **Test certificate 2026** without installing it. Share the
+successful run and both signing request links in its summary with SignPath Foundation for review. Never distribute
+test-signed installers.
 
 Release signing stops before submitting a request until the production certificate is pinned. Once the Foundation
 imports **Release certificate 2026**, verify its public certificate in SignPath. In a reviewed change to

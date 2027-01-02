@@ -20,7 +20,7 @@ test("the release plan reads main's checks instead of running them again", () =>
   assert.equal(gate.if, undefined, "a promotion and a dry run both need green checks");
   assert.equal(gate["continue-on-error"], undefined);
   assert.equal(plan["continue-on-error"], undefined);
-  for (const [id, job] of Object.entries(others)) if (id !== "windows-signpath") assert.ok([job.needs].flat().includes("generalized-tests"), id);
+  for (const [id, job] of Object.entries(others)) if (!["signpath-source", "windows-signpath"].includes(id)) assert.ok([job.needs].flat().includes("generalized-tests"), id);
 });
 
 test("the release plan stops unless each workflow it relies on is green on the release commit", () => {

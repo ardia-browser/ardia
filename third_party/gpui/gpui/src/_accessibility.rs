@@ -182,12 +182,6 @@
 //! ID, and the global ID takes into account the IDs of all ancestors, this
 //! works too.
 //!
-//! Occasionally, you will need to create a [`Text`] element with *no* ID. You
-//! can achieve this with [`Text::new_inaccessible`]. If you are creating a
-//! custom UI component (e.g. a button), you may want this so that you can set a
-//! label property on a parent [`div`] without duplicating the text in the
-//! accessibility tree.
-//!
 //! ### Handling actions
 //!
 //! Assistive technology can dispatch actions to the UI. While many users of

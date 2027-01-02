@@ -12,7 +12,6 @@ use std::{
     hash::{Hash, Hasher},
     marker::PhantomData,
     mem,
-    num::NonZeroU64,
     sync::{
         Arc, Weak,
         atomic::{
@@ -41,11 +40,6 @@ impl From<u64> for EntityId {
 }
 
 impl EntityId {
-    /// Converts this entity id to a [NonZeroU64]
-    pub fn as_non_zero_u64(self) -> NonZeroU64 {
-        NonZeroU64::new(self.0.as_ffi()).unwrap()
-    }
-
     /// Converts this entity id to a [u64]
     pub fn as_u64(self) -> u64 {
         self.0.as_ffi()

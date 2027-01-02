@@ -575,10 +575,6 @@ impl Scene {
             })
     }
 
-    pub fn is_painting_group(&self) -> bool {
-        !self.open_groups.is_empty()
-    }
-
     pub fn liquid_glass_count(&self) -> usize {
         self.liquid_glass_regions.len()
             + self
@@ -1462,9 +1458,6 @@ impl Scene {
         }
     }
 
-    pub fn has_composited_groups(&self) -> bool {
-        !self.composited_groups().is_empty()
-    }
     pub fn composited_groups(&self) -> Vec<CompositedGroup> {
         if self.groups.is_empty() {
             return Vec::new();

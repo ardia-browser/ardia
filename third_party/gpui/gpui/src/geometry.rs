@@ -47,9 +47,6 @@ pub trait Along {
 
     /// Returns the unit along the given axis.
     fn along(&self, axis: Axis) -> Self::Unit;
-
-    /// Applies the given function to the unit along the given axis and returns a new value.
-    fn apply_along(&self, axis: Axis, f: impl Fn(Self::Unit) -> Self::Unit) -> Self;
 }
 
 /// Describes a location in a 2D cartesian space.
@@ -167,19 +164,6 @@ impl<T: Clone + Debug + Default + PartialEq> Along for Point<T> {
         match axis {
             Axis::Horizontal => self.x.clone(),
             Axis::Vertical => self.y.clone(),
-        }
-    }
-
-    fn apply_along(&self, axis: Axis, f: impl Fn(T) -> T) -> Point<T> {
-        match axis {
-            Axis::Horizontal => Point {
-                x: f(self.x.clone()),
-                y: self.y.clone(),
-            },
-            Axis::Vertical => Point {
-                x: self.x.clone(),
-                y: f(self.y.clone()),
-            },
         }
     }
 }
@@ -513,20 +497,6 @@ where
         match axis {
             Axis::Horizontal => self.width.clone(),
             Axis::Vertical => self.height.clone(),
-        }
-    }
-
-    /// Returns the value of this size along the given axis.
-    fn apply_along(&self, axis: Axis, f: impl Fn(T) -> T) -> Self {
-        match axis {
-            Axis::Horizontal => Size {
-                width: f(self.width.clone()),
-                height: self.height.clone(),
-            },
-            Axis::Vertical => Size {
-                width: self.width.clone(),
-                height: f(self.height.clone()),
-            },
         }
     }
 }
@@ -1009,33 +979,6 @@ where
 
 impl<T> Bounds<T>
 where
-    T: Add<T, Output = T> + Clone + Debug + Default + PartialEq,
-{
-    /// Calculates the half perimeter of a rectangle defined by the bounds.
-    ///
-    /// The half perimeter is calculated as the sum of the width and the height of the rectangle.
-    /// This method is generic over the type `T` which must implement the `Sub` trait to allow
-    /// calculation of the width and height from the bounds' origin and size, as well as the `Add` trait
-    /// to sum the width and height for the half perimeter.
-    ///
-    /// # Examples
-    ///
-    /// ```
-    /// # use gpui::{Bounds, Point, Size};
-    /// let bounds = Bounds {
-    ///     origin: Point { x: 0, y: 0 },
-    ///     size: Size { width: 10, height: 20 },
-    /// };
-    /// let half_perimeter = bounds.half_perimeter();
-    /// assert_eq!(half_perimeter, 30);
-    /// ```
-    pub fn half_perimeter(&self) -> T {
-        self.size.width.clone() + self.size.height.clone()
-    }
-}
-
-impl<T> Bounds<T>
-where
     T: Add<T, Output = T> + Sub<Output = T> + Clone + Debug + Default + PartialEq,
 {
     /// Dilates the bounds by a specified amount in all directions.
@@ -1217,21 +1160,6 @@ impl<T: PartialOrd + Add<T, Output = T> + Sub<Output = T> + Clone + Debug + Defa
             self.clone()
         } else {
             self.union(other)
-        }
-    }
-}
-
-impl<T> Bounds<T>
-where
-    T: Add<T, Output = T> + Sub<T, Output = T> + Clone + Debug + Default + PartialEq,
-{
-    /// Computes the space available within outer bounds.
-    pub fn space_within(&self, outer: &Self) -> Edges<T> {
-        Edges {
-            top: self.top() - outer.top(),
-            right: outer.right() - self.right(),
-            bottom: outer.bottom() - self.bottom(),
-            left: self.left() - outer.left(),
         }
     }
 }
@@ -2205,23 +2133,6 @@ where
             Axis::Vertical => self.top.clone() + self.bottom.clone(),
         }
     }
-
-    fn apply_along(&self, axis: Axis, f: impl Fn(Self::Unit) -> Self::Unit) -> Self {
-        match axis {
-            Axis::Horizontal => Edges {
-                top: self.top.clone(),
-                bottom: self.bottom.clone(),
-                right: f(self.right.clone()),
-                left: f(self.left.clone()),
-            },
-            Axis::Vertical => Edges {
-                top: f(self.top.clone()),
-                bottom: f(self.bottom.clone()),
-                right: self.right.clone(),
-                left: self.left.clone(),
-            },
-        }
-    }
 }
 
 impl From<f32> for Edges<Pixels> {
@@ -2327,15 +2238,6 @@ impl Anchor {
         matches!(
             self,
             Self::TopCenter | Self::BottomCenter | Self::LeftCenter | Self::RightCenter
-        )
-    }
-
-    /// Returns whether the anchor is bottom-positioned.
-    #[inline]
-    pub fn is_bottom(&self) -> bool {
-        matches!(
-            self,
-            Self::BottomCenter | Self::BottomLeft | Self::BottomRight
         )
     }
 }
@@ -3406,10 +3308,6 @@ impl Rems {
     pub fn to_pixels(self, rem_size: Pixels) -> Pixels {
         self * rem_size
     }
-    /// Convert from pixels to Rem
-    pub fn from_pixels(length: Pixels, window: &gpui::Window) -> Self {
-        Self(length / window.rem_size())
-    }
 }
 
 impl Mul<Pixels> for Rems {
@@ -3513,25 +3411,6 @@ impl AbsoluteLength {
         match self {
             AbsoluteLength::Pixels(pixels) => pixels,
             AbsoluteLength::Rems(rems) => rems.to_pixels(rem_size),
-        }
-    }
-
-    /// Converts an `AbsoluteLength` to `Rems` based on a given `rem_size`.
-    ///
-    /// # Arguments
-    ///
-    /// * `rem_size` - The size of one rem in pixels.
-    ///
-    /// # Returns
-    ///
-    /// Returns the `AbsoluteLength` as `Pixels`.
-    pub fn to_rems(self, rem_size: Pixels) -> Rems {
-        match self {
-            AbsoluteLength::Pixels(pixels) => {
-                note_rems_read();
-                Rems(pixels.0 / rem_size.0)
-            }
-            AbsoluteLength::Rems(rems) => rems,
         }
     }
 }

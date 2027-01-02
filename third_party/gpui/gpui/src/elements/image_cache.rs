@@ -381,27 +381,3 @@ impl ImageCache for RetainAllImageCache {
         RetainAllImageCache::load(self, resource, window, cx)
     }
 }
-
-/// Constructs a retain-all image cache that uses the element state associated with the given ID.
-pub fn retain_all(id: impl Into<ElementId>) -> RetainAllImageCacheProvider {
-    RetainAllImageCacheProvider { id: id.into() }
-}
-
-/// A provider struct for creating a retain-all image cache inline
-pub struct RetainAllImageCacheProvider {
-    id: ElementId,
-}
-
-impl ImageCacheProvider for RetainAllImageCacheProvider {
-    fn provide(&mut self, window: &mut Window, cx: &mut App) -> AnyImageCache {
-        window
-            .with_global_id(self.id.clone(), |global_id, window| {
-                window.with_element_state_mut(global_id, |cache, _window| {
-                    cache
-                        .get_or_insert_with(|| RetainAllImageCache::new(cx))
-                        .clone()
-                })
-            })
-            .into()
-    }
-}

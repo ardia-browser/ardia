@@ -539,13 +539,6 @@ impl SharedMetal {
         Ok(pipelines)
     }
 
-    fn prewarm_optional_pipelines(&self, format: MTLPixelFormat) -> Result<()> {
-        let pipelines = self.pipelines(format)?;
-        pipelines.groups(self)?;
-        pipelines.lazy(self, &pipelines.native_views, "native_view", true, false)?;
-        self.prewarm_format(MTLPixelFormat::R8Unorm)
-    }
-
     fn prewarm_format(&self, format: MTLPixelFormat) -> Result<()> {
         self.prewarm_first_frame(format)?;
         self.pipelines(format)?.groups(self)?;
@@ -3241,13 +3234,6 @@ impl MetalRenderer {
                 );
             }
         }
-    }
-
-    #[allow(missing_docs)]
-    pub fn prewarm_optional_pipelines(&mut self) -> Result<()> {
-        self.track_pipeline_builds(|this| {
-            this.shared.prewarm_optional_pipelines(this.drawable_format)
-        })
     }
 
     fn mask_pipelines(&mut self) -> Result<Arc<Pipelines>> {

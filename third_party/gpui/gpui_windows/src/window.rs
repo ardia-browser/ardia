@@ -17,10 +17,8 @@ use windows::{
         Foundation::*,
         Graphics::Dwm::*,
         Graphics::Gdi::*,
-        System::{
-            Com::*, Diagnostics::Debug::MessageBeep, LibraryLoader::*, Ole::*, SystemServices::*,
-        },
-        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        System::{Com::*, LibraryLoader::*, Ole::*, SystemServices::*},
+        UI::{Controls::*, HiDpi::*, Input::KeyboardAndMouse::*, WindowsAndMessaging::*},
     },
     core::*,
 };
@@ -1004,33 +1002,6 @@ impl PlatformWindow for WindowsWindow {
             .detach();
     }
 
-    fn request_attention(&self) {
-        if self.is_active() {
-            return;
-        }
-
-        let this = Rc::downgrade(&self.0);
-        self.0
-            .executor
-            .spawn(async move {
-                let Some(this) = this.upgrade() else {
-                    return;
-                };
-                if this.state.fast_teardown.closed() || this.hwnd == unsafe { GetActiveWindow() } {
-                    return;
-                }
-                let info = FLASHWINFO {
-                    cbSize: std::mem::size_of::<FLASHWINFO>() as u32,
-                    hwnd: this.hwnd,
-                    dwFlags: FLASHW_ALL,
-                    uCount: 1,
-                    dwTimeout: 0,
-                };
-                let _ = unsafe { FlashWindowEx(&info) };
-            })
-            .detach();
-    }
-
     fn is_active(&self) -> bool {
         self.0.hwnd == unsafe { GetActiveWindow() }
     }
@@ -1417,11 +1388,6 @@ impl PlatformWindow for WindowsWindow {
         self.0.update_ime_position(self.0.hwnd, caret_position);
     }
 
-    fn play_system_bell(&self) {
-        // MB_OK: The sound specified as the Windows Default Beep sound.
-        let _ = unsafe { MessageBeep(MB_OK) };
-    }
-
     fn a11y_init(&self, callbacks: gpui::A11yCallbacks) {
         let action_handler = A11yActionHandler(callbacks.action);
         let is_focused = unsafe { GetForegroundWindow() } == self.0.hwnd;
@@ -1456,10 +1422,6 @@ impl PlatformWindow for WindowsWindow {
         if let Some(events) = events {
             events.raise();
         }
-    }
-
-    fn a11y_update_window_bounds(&self) {
-        // Windows UIA handles window bounds tracking automatically.
     }
 }
 

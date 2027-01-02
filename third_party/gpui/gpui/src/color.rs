@@ -347,15 +347,6 @@ mod property {
     use super::Hsla;
     use proptest::prelude::*;
 
-    impl Hsla {
-        /// Proptest [`Strategy`] that produces opaque colors (i.e. alpha = 1).
-        ///
-        /// For truly arbitrary colors, use the [`Arbitrary`] implementation.
-        pub fn opaque_strategy() -> impl Strategy<Value = Self> {
-            (0.0f32..=1.0, 0.0f32..=1.0, 0.0f32..=1.0).prop_map(|(h, s, l)| Hsla { h, s, l, a: 1. })
-        }
-    }
-
     impl Arbitrary for Hsla {
         type Strategy = BoxedStrategy<Self>;
         type Parameters = ();
@@ -443,16 +434,6 @@ pub const fn transparent_black() -> Hsla {
         h: 0.,
         s: 0.,
         l: 0.,
-        a: 0.,
-    }
-}
-
-/// Transparent white in [`Hsla`]
-pub const fn transparent_white() -> Hsla {
-    Hsla {
-        h: 0.,
-        s: 0.,
-        l: 1.,
         a: 0.,
     }
 }
@@ -836,23 +817,6 @@ pub fn pattern_slash(color: impl Into<Hsla>, width: f32, interval: f32) -> Backg
         tag: BackgroundTag::PatternSlash,
         solid: color.into(),
         gradient_angle_or_pattern_height: height,
-        ..Default::default()
-    }
-}
-
-#[allow(missing_docs)]
-pub fn pattern_backslash(color: impl Into<Hsla>, width: f32, interval: f32) -> Background {
-    let mut background = pattern_slash(color, width, interval);
-    background.gradient_angle_or_pattern_height = -background.gradient_angle_or_pattern_height;
-    background
-}
-
-/// Creates a checkerboard pattern background
-pub fn checkerboard(color: impl Into<Hsla>, size: f32) -> Background {
-    Background {
-        tag: BackgroundTag::Checkerboard,
-        solid: color.into(),
-        gradient_angle_or_pattern_height: size,
         ..Default::default()
     }
 }

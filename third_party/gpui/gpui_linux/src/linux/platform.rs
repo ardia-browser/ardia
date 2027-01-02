@@ -243,11 +243,7 @@ impl LinuxCommon {
                             return;
                         };
                         loop_handle.insert_idle(move |_| {
-                            let location = runnable.metadata().location;
-                            let spawned = runnable.metadata().spawned;
-                            gpui::profiler::update_running_task(spawned, location);
                             runnable.run();
-                            gpui::profiler::save_task_timing();
 
                             let after_runnable = common.borrow().after_runnable.clone();
                             if let Some(after_runnable) = after_runnable {
@@ -1195,18 +1191,6 @@ impl Platform for LinuxPlatform {
         self.with_common(|common| common.callbacks.displays_changed = Some(callback));
     }
 
-    #[cfg(feature = "screen-capture")]
-    fn is_screen_capture_supported(&self) -> bool {
-        self.connection.borrow().is_screen_capture_supported()
-    }
-
-    #[cfg(feature = "screen-capture")]
-    fn screen_capture_sources(
-        &self,
-    ) -> oneshot::Receiver<Result<Vec<Rc<dyn gpui::ScreenCaptureSource>>>> {
-        self.connection.borrow().screen_capture_sources()
-    }
-
     fn active_window(&self) -> Option<AnyWindowHandle> {
         self.connection.borrow().active_window()
     }
@@ -1628,8 +1612,6 @@ impl Platform for LinuxPlatform {
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
         self.connection.borrow().read_from_clipboard()
     }
-
-    fn add_recent_document(&self, _path: &Path) {}
 }
 
 /// Opens `target` with the first of the desktop's launchers that succeeds. Returns whether one

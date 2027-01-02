@@ -616,18 +616,6 @@ impl PlatformSurfaceAttachment for Portal {
         Ok(())
     }
 
-    fn set_compositor_recreated_callback(
-        &self,
-        callback: Rc<dyn Fn(Box<dyn Any>) -> Result<()>>,
-    ) -> Result<()> {
-        *self
-            .state
-            .borrow()
-            .compositor_recreated_callback
-            .borrow_mut() = Some(callback);
-        Ok(())
-    }
-
     fn platform_handle(&self) -> Result<Box<dyn Any>> {
         Ok(Box::new(self.state.borrow().visual.cast::<IUnknown>()?))
     }

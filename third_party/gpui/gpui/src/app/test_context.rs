@@ -5,9 +5,8 @@ use crate::{
     InputEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseMoveEvent, MouseUpEvent, Observation, Pixels, Platform, PlatformTextSystem, Point, Render,
     Result, SharedString, Size, SystemNotification, SystemNotificationResponse, Task,
-    TestDispatcher, TestPlatform, TestScreenCaptureSource, TestWindow, TextSystem, VisualContext,
-    Window, WindowBounds, WindowHandle, WindowOptions, WindowVisibility, app::GpuiMode,
-    window::ElementArenaScope,
+    TestDispatcher, TestPlatform, TestWindow, TextSystem, VisualContext, Window, WindowBounds,
+    WindowHandle, WindowOptions, WindowVisibility, app::GpuiMode, window::ElementArenaScope,
 };
 use anyhow::{anyhow, bail};
 use futures::{StreamExt, channel::oneshot};
@@ -137,11 +136,6 @@ impl AppContext for TestAppContext {
 }
 
 impl TestAppContext {
-    /// Sets the runtime identity used by this test's application.
-    pub fn set_platform_info(&mut self, platform_info: crate::PlatformInfo) {
-        self.test_platform.platform_info.set(platform_info);
-    }
-
     #[allow(missing_docs)]
     pub fn set_gpu(&mut self, specs: Option<crate::GpuSpecs>, failures: crate::GpuFrameFailures) {
         *self.test_platform.gpu.borrow_mut() = (specs, Some(failures));
@@ -223,11 +217,6 @@ impl TestAppContext {
         }
     }
 
-    /// Disables accessibility for subsequently created test windows.
-    pub fn disable_accessibility(&mut self) {
-        self.update(|cx| cx.accessibility_force_disabled = true);
-    }
-
     /// Skip all drawing operations for the duration of this test.
     pub fn skip_drawing(&mut self) {
         self.app.borrow_mut().mode = GpuiMode::Test { skip_drawing: true };
@@ -237,31 +226,6 @@ impl TestAppContext {
     pub fn single() -> Self {
         let dispatcher = TestDispatcher::new(0);
         Self::build(dispatcher, None)
-    }
-
-    /// The name of the test function that created this `TestAppContext`
-    pub fn test_function_name(&self) -> Option<&'static str> {
-        self.fn_name
-    }
-
-    /// Checks whether there have been any new path prompts received by the platform.
-    pub fn did_prompt_for_new_path(&self) -> bool {
-        self.test_platform.did_prompt_for_new_path()
-    }
-
-    /// Returns the number of active idle sleep prevention tokens.
-    pub fn active_idle_sleep_preventions(&self) -> usize {
-        self.test_platform.active_idle_sleep_preventions()
-    }
-
-    /// Sets the delay for subsequent idle sleep prevention acquisitions.
-    pub fn set_idle_sleep_prevention_delay(&self, delay: Duration) {
-        self.test_platform.set_idle_sleep_prevention_delay(delay);
-    }
-
-    /// Makes subsequent idle sleep prevention acquisitions fail or succeed.
-    pub fn set_idle_sleep_prevention_fails(&self, fails: bool) {
-        self.test_platform.set_idle_sleep_prevention_fails(fails);
     }
 
     /// returns a new `TestAppContext` re-using the same executors to interleave tasks.
@@ -441,14 +405,6 @@ impl TestAppContext {
         self.test_platform.read_from_clipboard()
     }
 
-    /// Simulates choosing a File in the platform's "Open" dialog.
-    pub fn simulate_new_path_selection(
-        &self,
-        select_path: impl FnOnce(&std::path::Path) -> Option<std::path::PathBuf>,
-    ) {
-        self.test_platform.simulate_new_path_selection(select_path);
-    }
-
     /// Simulates responding to a `prompt_for_paths` ("Open") dialog.
     pub fn simulate_path_prompt_response(
         &self,
@@ -592,16 +548,6 @@ impl TestAppContext {
             .simulate_display_refresh_interval_change(display_id, refresh_interval);
     }
 
-    /// Simulates visible viewport changes without resizing the window's layout area.
-    pub fn simulate_window_visual_viewport_change(
-        &self,
-        window_handle: AnyWindowHandle,
-        bounds: Bounds<Pixels>,
-    ) {
-        self.test_window(window_handle)
-            .simulate_visual_viewport_change(bounds);
-    }
-
     /// Simulates the window moving to a display with a different scale factor.
     pub fn simulate_window_scale_factor_change(
         &self,
@@ -617,12 +563,6 @@ impl TestAppContext {
         let (tx, rx) = futures::channel::oneshot::channel();
         self.test_platform.expect_restart.borrow_mut().replace(tx);
         rx
-    }
-
-    /// Causes the given sources to be returned if the application queries for screen
-    /// capture sources.
-    pub fn set_screen_capture_sources(&self, sources: Vec<TestScreenCaptureSource>) {
-        self.test_platform.set_screen_capture_sources(sources);
     }
 
     /// Returns all windows open in the test.
@@ -651,12 +591,6 @@ impl TestAppContext {
     pub fn read_global<G: Global, R>(&self, read: impl FnOnce(&G, &App) -> R) -> R {
         let app = self.app.borrow();
         read(app.global(), &app)
-    }
-
-    /// runs the given closure with a reference to the global (if set)
-    pub fn try_read_global<G: Global, R>(&self, read: impl FnOnce(&G, &App) -> R) -> Option<R> {
-        let lock = self.app.borrow();
-        Some(read(lock.try_global()?, &lock))
     }
 
     /// sets the global in this context.
@@ -925,31 +859,6 @@ impl<T: 'static> Entity<T> {
     }
 }
 
-impl<V: 'static> Entity<V> {
-    /// Returns a future that resolves when the view is next updated.
-    pub fn next_notification(
-        &self,
-        advance_clock_by: Duration,
-        cx: &TestAppContext,
-    ) -> impl Future<Output = ()> {
-        use postage::prelude::{Sink as _, Stream as _};
-
-        let (mut tx, mut rx) = postage::mpsc::channel(1);
-        let subscription = cx.app.borrow_mut().observe(self, move |_, _| {
-            tx.try_send(()).ok();
-        });
-
-        cx.executor().advance_clock(advance_clock_by);
-
-        async move {
-            rx.recv()
-                .await
-                .expect("entity dropped while test was waiting for its next notification");
-            drop(subscription);
-        }
-    }
-}
-
 impl<V> Entity<V> {
     /// Returns a future that resolves when the condition becomes true.
     pub fn condition<Evt>(
@@ -1187,14 +1096,6 @@ impl VisualTestContext {
         self.simulate_event(ModifiersChangedEvent {
             modifiers,
             capslock: Capslock { on: false },
-        })
-    }
-
-    /// Simulate a capslock changed event
-    pub fn simulate_capslock_change(&mut self, on: bool) {
-        self.simulate_event(ModifiersChangedEvent {
-            modifiers: Modifiers::none(),
-            capslock: Capslock { on },
         })
     }
 

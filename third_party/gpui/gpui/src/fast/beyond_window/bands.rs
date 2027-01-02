@@ -372,7 +372,7 @@ mod tests {
 
     #[test]
     fn popups_are_hit_as_if_prepainted_last() {
-        let new_frame = || Frame::new(DispatchTree::new(Default::default(), Default::default()));
+        let new_frame = || Frame::new(DispatchTree::new(Default::default()));
         let mut rng = StdRng::seed_from_u64(0x0bad_cafe);
         let mut reordered = 0;
         for case in 0..400 {

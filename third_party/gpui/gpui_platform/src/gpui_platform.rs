@@ -87,8 +87,7 @@ pub fn settle_native_view_notices() {}
 /// Returns a Linux app that may switch among `allowed_modes`.
 ///
 /// It starts windowed in the process's own environment, or headless if that names no allowed
-/// display server. Set another initial mode with [`gpui::Application::with_windowing`], and
-/// switch later with [`gpui::App::request_windowing`].
+/// display server. Switch later with [`gpui::App::request_windowing`].
 #[cfg(all(
     any(target_os = "linux", target_os = "freebsd"),
     not(target_env = "ohos")
@@ -144,24 +143,8 @@ pub fn current_platform(headless: bool) -> Rc<dyn Platform> {
     }
 }
 
-/// Returns the current platform's text system for benchmark contexts, built once per
-/// thread and shared by every context on it.
-///
-/// `#[gpui::bench]` creates a context for every Criterion routine call. Building a whole
-/// platform each time only to take its text system leaks the platform's threads on Linux
-/// (a 20-worker dispatcher and a timer thread per call), which slows every later
-/// benchmark in the process.
-#[cfg(feature = "bench-support")]
-pub fn bench_text_system() -> std::sync::Arc<dyn gpui::PlatformTextSystem> {
-    thread_local! {
-        static TEXT_SYSTEM: std::sync::Arc<dyn gpui::PlatformTextSystem> =
-            current_platform(true).text_system();
-    }
-    TEXT_SYSTEM.with(|text_system| text_system.clone())
-}
-
 /// Returns a new [`HeadlessRenderer`] for the current platform, if available.
-#[cfg(any(feature = "bench-support", feature = "test-support"))]
+#[cfg(feature = "test-support")]
 pub fn current_headless_renderer() -> anyhow::Result<Option<Box<dyn gpui::PlatformHeadlessRenderer>>>
 {
     #[cfg(target_os = "macos")]

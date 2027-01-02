@@ -48,13 +48,6 @@ pub trait FluentBuilder {
             None => self,
         }
     }
-    /// Conditionally unwrap and modify self with the given closure, if the given option is None.
-    fn when_none<T>(self, option: &Option<T>, then: impl FnOnce(Self) -> Self) -> Self
-    where
-        Self: Sized,
-    {
-        if option.is_some() { self } else { then(self) }
-    }
 }
 
 /// Extensions for Future types that provide additional combinators and utilities.
@@ -128,7 +121,7 @@ pub(crate) fn round_half_toward_zero(value: f32) -> f32 {
     (value.abs() - 0.5).ceil().copysign(value)
 }
 
-#[inline]
+#[cfg(test)]
 pub(crate) fn round_half_toward_zero_f64(value: f64) -> f64 {
     (value.abs() - 0.5).ceil().copysign(value)
 }

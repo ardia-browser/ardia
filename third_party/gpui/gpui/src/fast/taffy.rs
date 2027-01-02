@@ -1,7 +1,3 @@
-//! gpui-fast's `taffy.rs`, redirected from `gpui.rs` with
-//! `#[path = "fast/taffy.rs"]`; upstream's `crates/gpui/src/taffy.rs` stays as
-//! upstream has it, unused.
-//!
 //! Upstream keeps layout nodes between frames by element id path and keys
 //! measured leaves by what they depend on (zed#67222, zed#67223). gpui-fast
 //! has retained layout nodes of its own (`fast::layout`: layout keys, measure
@@ -29,9 +25,6 @@ use taffy::{
     tree::NodeId,
 };
 
-#[cfg(feature = "stacker")]
-pub(crate) type StackSafe<T> = stacksafe::StackSafe<T>;
-#[cfg(not(feature = "stacker"))]
 pub(crate) type StackSafe<T> = T;
 
 pub(crate) type MeasureFn =
@@ -1415,13 +1408,6 @@ impl TaffyLayoutEngine {
         )
     }
 
-    /// Upstream's keyed measure (zed#67223), served by gpui-fast's retained
-    /// measured leaves: the node is the one retained under `fast_key`, and a
-    /// reused node's new closure is replayed against the constraints Taffy
-    /// measured it under, dirtying it only when a size changes (see
-    /// [`crate::fast::layout::request_retained_measured_layout`]). That
-    /// already keeps an unchanged measurement without comparing keys, so
-    /// `reuse` is not consulted, and every measurement is treated as final.
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn request_keyed_measure<K, F>(
         &mut self,
@@ -1505,54 +1491,6 @@ impl TaffyLayoutEngine {
         crate::fast::layout::stretch_retained_auto_size_to_fill(self, id, size, scale_factor);
     }
 
-    // Used to understand performance
-    #[allow(dead_code)]
-    fn count_all_children(&self, parent: LayoutId) -> anyhow::Result<u32> {
-        let mut count = 0;
-
-        for &child in self.taffy.children(parent.0)? {
-            // Count this child.
-            count += 1;
-
-            // Count all of this child's children.
-            count += self.count_all_children(LayoutId(child))?
-        }
-
-        Ok(count)
-    }
-
-    // Used to understand performance
-    #[allow(dead_code)]
-    fn max_depth(&self, depth: u32, parent: LayoutId) -> anyhow::Result<u32> {
-        println!(
-            "{parent:?} at depth {depth} has {} children",
-            self.taffy.children(parent.0)?.len()
-        );
-
-        let mut max_child_depth = 0;
-
-        for &child in self.taffy.children(parent.0)? {
-            max_child_depth = std::cmp::max(max_child_depth, self.max_depth(0, LayoutId(child))?);
-        }
-
-        Ok(depth + 1 + max_child_depth)
-    }
-
-    // Used to understand performance
-    #[allow(dead_code)]
-    fn get_edges(&self, parent: LayoutId) -> anyhow::Result<Vec<(LayoutId, LayoutId)>> {
-        let mut edges = Vec::new();
-
-        for &child in self.taffy.children(parent.0)? {
-            edges.push((parent, LayoutId(child)));
-
-            edges.extend(self.get_edges(LayoutId(child))?);
-        }
-
-        Ok(edges)
-    }
-
-    #[cfg_attr(feature = "stacker", stacksafe::stacksafe)]
     pub fn compute_layout(
         &mut self,
         id: LayoutId,
@@ -1560,17 +1498,6 @@ impl TaffyLayoutEngine {
         window: &mut Window,
         cx: &mut App,
     ) {
-        // Leaving this here until we have a better instrumentation approach.
-        // println!("Laying out {} children", self.count_all_children(id)?);
-        // println!("Max layout depth: {}", self.max_depth(0, id)?);
-
-        // Output the edges (branches) of the tree in Mermaid format for visualization.
-        // println!("Edges:");
-        // for (a, b) in self.get_edges(id)? {
-        //     println!("N{} --> N{}", u64::from(a), u64::from(b));
-        // }
-        //
-
         let slot = self.taffy.slot(id.into()).expect(EXPECT_MESSAGE);
         let scale_factor = window.scale_factor();
         if self.cached_bounds_scale != scale_factor {
@@ -2558,85 +2485,6 @@ mod tests {
     }
 }
 
-#[cfg(all(test, feature = "bench-support"))]
-mod layout_profile {
-    use super::*;
-    use crate::{FlexDirection, TestAppContext, px};
-    use bench_metrics::{CountingAllocator, allocation_stats};
-    use std::{alloc::System, time::Instant};
-
-    #[global_allocator]
-    static ALLOCATOR: CountingAllocator = CountingAllocator::new(System);
-
-    const ROWS: usize = 1023;
-    const NODES: usize = 4 * ROWS + 1;
-
-    #[test]
-    #[ignore = "run alone with --release --features bench-support -- --ignored --nocapture"]
-    fn retained_layout_profile() {
-        let mut cx = TestAppContext::single();
-        cx.add_empty_window().update(|window, cx| {
-            let mut rows = Vec::with_capacity(ROWS);
-            let mut leaf = Style::default();
-            leaf.size.height = px(16.).into();
-            let mut row = Style::default();
-            row.display = crate::Display::Flex;
-            row.size.height = px(24.).into();
-            row.size.width = px(640.).into();
-            row.gap.width = px(4.).into();
-            let mut column = Style::default();
-            column.display = crate::Display::Flex;
-            column.flex_direction = FlexDirection::Column;
-            column.size.width = row.size.width;
-            let space = size(px(640.).into(), AvailableSpace::MaxContent);
-            let mut engine = TaffyLayoutEngine::new();
-            for (name, stride) in [("cold", 1), ("retained", 8), ("all_dirty", 1)] {
-                let mut times = Vec::with_capacity(41);
-                for frame in 0..45 {
-                    if name == "cold" {
-                        engine = TaffyLayoutEngine::new();
-                    } else {
-                        engine.clear();
-                    }
-                    rows.clear();
-                    let before = allocation_stats().unwrap();
-                    let start = Instant::now();
-                    for i in 0..ROWS {
-                        let key = i as u64 * 4;
-                        let children = std::array::from_fn::<_, 3, _>(|j| {
-                            let change = if i % stride == 0 { frame % 2 } else { 0 };
-                            leaf.size.width = px((20 + 10 * j + change) as f32).into();
-                            engine.request_layout(Some(key + j as u64), &leaf, px(16.), 1., &[])
-                        });
-                        rows.push(engine.request_layout(Some(key + 3), &row, px(16.), 1., &children));
-                    }
-                    let root = engine.request_layout(Some(u64::MAX), &column, px(16.), 1., &rows);
-                    let built = Instant::now();
-                    engine.compute_layout(root, space, window, cx);
-                    let end = Instant::now();
-                    let after = allocation_stats().unwrap();
-                    assert_eq!(engine.node_count(), NODES);
-                    std::hint::black_box(engine.taffy.layout(root.into()).unwrap());
-                    if frame >= 4 {
-                        times.push(((built - start).as_nanos(), (end - built).as_nanos(), after.allocations - before.allocations));
-                    }
-                }
-                times.sort_unstable_by_key(|sample| sample.0);
-                let build = times[times.len() / 2].0;
-                times.sort_unstable_by_key(|sample| sample.1);
-                let layout = times[times.len() / 2].1;
-                times.sort_unstable_by_key(|sample| sample.2);
-                let allocations = times[times.len() / 2].2;
-                println!("{name} nodes={NODES} build_ns={build} compute_layout_ns={layout} allocations={allocations}");
-            }
-            let before = allocation_stats().unwrap();
-            drop(engine.taffy);
-            let store = before.live_bytes() - allocation_stats().unwrap().live_bytes();
-            println!("store_bytes={store} bytes_per_node={:.2}", store as f64 / NODES as f64);
-        });
-    }
-}
-
 #[cfg(test)]
 mod store_tests {
     use super::*;
@@ -2794,8 +2642,6 @@ mod store_tests {
             let _ = &captured;
             Size::default()
         });
-        #[cfg(feature = "stacker")]
-        let measure = StackSafe::new(measure);
         let first = arena.new_leaf(style.clone(), Some(measure));
         let parent = arena.new_leaf(style.clone(), None);
         arena.set_children(parent, &[first], |_, _| unreachable!());
@@ -2898,8 +2744,6 @@ mod store_tests {
                                     let f: Box<MeasureFn> = Box::new(move |_, _, _, _| {
                                         size(px(36. + i as f32 * 4.), px(16.))
                                     });
-                                    #[cfg(feature = "stacker")]
-                                    let f = StackSafe::new(f);
                                     f
                                 }),
                             );

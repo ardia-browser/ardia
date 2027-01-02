@@ -5,7 +5,5 @@
 pub mod frame_stall;
 pub(crate) mod idle_frame_power;
 pub(crate) mod native_key;
-#[cfg(feature = "profiler")]
-pub(crate) mod nested_task_timing;
 pub(crate) mod reentrant_window;
 pub(crate) mod touch_fling;

@@ -342,11 +342,6 @@ impl AnimationPhase {
         T::interpolate(from, to, self.0)
     }
 
-    /// Interpolates between values without extrapolating beyond 0 and 1.
-    pub fn interpolate_clamped<T: Interpolate>(self, from: T, to: T) -> T {
-        T::interpolate(from, to, self.0.clamp(0.0, 1.0))
-    }
-
     /// Interpolates between values assigned to arbitrary phase coordinates.
     pub fn interpolate_between<T: Interpolate>(
         self,

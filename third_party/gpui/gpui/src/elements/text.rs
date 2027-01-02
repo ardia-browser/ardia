@@ -85,20 +85,6 @@ impl Text {
         Self { id: Some(id), text }
     }
 
-    /// Create a new [`Text`] element that is inaccessible to screen readers.
-    ///
-    /// In order for text to be accessible to screen readers, it must have an ID
-    /// provided. If you want text to be accessible, either use [`text`] to have
-    /// an ID automatically assigned, or use [`Text::new`] to manually assign an
-    /// ID.
-    ///
-    /// This function is intended for use inside custom UI components, where
-    /// accessible properties may be set on parent containers.
-    #[inline]
-    pub const fn new_inaccessible(text: SharedString) -> Self {
-        Self { id: None, text }
-    }
-
     /// The ID of this [`Text`] element.
     #[inline]
     pub const fn id(&self) -> Option<&ElementId> {
@@ -374,7 +360,6 @@ pub struct StyledText {
     text: SharedString,
     runs: Option<Vec<TextRun>>,
     delayed_highlights: Option<Vec<(Range<usize>, HighlightStyle)>>,
-    delayed_font_family_overrides: Option<Vec<(Range<usize>, SharedString)>>,
     layout: TextLayout,
 }
 
@@ -385,7 +370,6 @@ impl StyledText {
             text: text.into(),
             runs: None,
             delayed_highlights: None,
-            delayed_font_family_overrides: None,
             layout: TextLayout::default(),
         }
     }
@@ -393,21 +377,6 @@ impl StyledText {
     /// Get the layout for this element. This can be used to map indices to pixels and vice versa.
     pub fn layout(&self) -> &TextLayout {
         &self.layout
-    }
-
-    /// Set the styling attributes for the given text, as well as
-    /// as any ranges of text that have had their style customized.
-    pub fn with_default_highlights(
-        self,
-        default_style: &TextStyle,
-        highlights: impl IntoIterator<Item = (Range<usize>, HighlightStyle)>,
-    ) -> Self {
-        debug_assert!(
-            self.delayed_highlights.is_none(),
-            "Can't use `with_default_highlights` and `with_highlights`"
-        );
-        let runs = Self::compute_runs(&self.text, default_style, highlights);
-        self.with_runs(runs)
     }
 
     /// Set the styling attributes for the given text, as well as
@@ -459,51 +428,6 @@ impl StyledText {
         runs
     }
 
-    /// Override the font family for specific byte ranges of the text.
-    ///
-    /// This is resolved lazily at layout time, so the overrides are applied
-    /// on top of the inherited text style from the parent element.
-    /// Can be combined with [`with_highlights`](Self::with_highlights).
-    ///
-    /// The overrides must be sorted by range start and non-overlapping.
-    /// Each override range must fall on character boundaries.
-    pub fn with_font_family_overrides(
-        mut self,
-        overrides: impl IntoIterator<Item = (Range<usize>, SharedString)>,
-    ) -> Self {
-        self.delayed_font_family_overrides = Some(
-            overrides
-                .into_iter()
-                .inspect(|(range, _)| {
-                    debug_assert!(self.text.is_char_boundary(range.start));
-                    debug_assert!(self.text.is_char_boundary(range.end));
-                })
-                .collect(),
-        );
-        self
-    }
-
-    fn apply_font_family_overrides(
-        runs: &mut [TextRun],
-        overrides: &[(Range<usize>, SharedString)],
-    ) {
-        let mut byte_offset = 0;
-        let mut override_idx = 0;
-        for run in runs.iter_mut() {
-            let run_end = byte_offset + run.len;
-            while override_idx < overrides.len() && overrides[override_idx].0.end <= byte_offset {
-                override_idx += 1;
-            }
-            if override_idx < overrides.len() {
-                let (ref range, ref family) = overrides[override_idx];
-                if byte_offset >= range.start && run_end <= range.end {
-                    run.font.family = family.clone();
-                }
-            }
-            byte_offset = run_end;
-        }
-    }
-
     /// Set the text runs for this piece of text.
     pub fn with_runs(mut self, runs: Vec<TextRun>) -> Self {
         let mut text = &*self.text;
@@ -540,8 +464,7 @@ impl Element for StyledText {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
-        let font_family_overrides = self.delayed_font_family_overrides.take();
-        let mut runs = self.runs.take().or_else(|| {
+        let runs = self.runs.take().or_else(|| {
             self.delayed_highlights.take().map(|delayed_highlights| {
                 Self::compute_runs(
                     &self.text,
@@ -550,13 +473,6 @@ impl Element for StyledText {
                 )
             })
         });
-
-        if let Some(ref overrides) = font_family_overrides {
-            let runs = runs.get_or_insert_with(|| {
-                vec![crate::fast::text_style::text_style(window).to_run(self.text.len())]
-            });
-            Self::apply_font_family_overrides(runs, overrides);
-        }
 
         let layout_id = self.layout.layout(self.text.clone(), runs, window, cx);
         (layout_id, ())
@@ -592,13 +508,6 @@ impl Element for StyledText {
 #[derive(Default, Clone)]
 pub struct TextLayout(pub(crate) Rc<RefCell<Option<TextLayoutInner>>>);
 
-#[derive(Clone, Copy)]
-enum TextPaintPass {
-    All,
-    Background,
-    Foreground,
-}
-
 pub(crate) struct TextLayoutInner {
     pub(crate) len: usize,
     pub(crate) lines: SmallVec<[WrappedLine; 1]>,
@@ -624,29 +533,12 @@ impl TextLayout {
         if !crate::fast::text::paintable(self, text) {
             return;
         }
-        self.paint_lines(TextPaintPass::All, window, cx)
+        self.paint_lines(window, cx)
             .with_context(|| format!("failed to paint {text}"))
             .unwrap();
     }
 
-    /// Paints the backgrounds of the text runs without the glyphs, so that callers can paint
-    /// content, such as highlights, between the backgrounds and the text. Follow it with
-    /// [`Self::paint_foreground`] to paint the glyphs.
-    pub fn paint_background(&self, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
-        self.paint_lines(TextPaintPass::Background, window, cx)
-    }
-
-    /// Paints the glyphs and decorations of the text without the run backgrounds.
-    pub fn paint_foreground(&self, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
-        self.paint_lines(TextPaintPass::Foreground, window, cx)
-    }
-
-    fn paint_lines(
-        &self,
-        pass: TextPaintPass,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> anyhow::Result<()> {
+    fn paint_lines(&self, window: &mut Window, cx: &mut App) -> anyhow::Result<()> {
         let element_state = self.0.borrow();
         let element_state = element_state
             .as_ref()
@@ -658,14 +550,11 @@ impl TextLayout {
         let line_height = element_state.line_height;
         let mut line_origin = bounds.origin;
         let text_style = crate::fast::text_style::text_paint_style(window);
-        let paint_bg = matches!(pass, TextPaintPass::All | TextPaintPass::Background);
-        let paint_fg = matches!(pass, TextPaintPass::All | TextPaintPass::Foreground);
         for line in &element_state.lines {
-            if paint_bg
-                && line
-                    .decoration_runs
-                    .iter()
-                    .any(|run| run.background_color.is_some())
+            if line
+                .decoration_runs
+                .iter()
+                .any(|run| run.background_color.is_some())
             {
                 line.paint_background(
                     line_origin,
@@ -677,18 +566,16 @@ impl TextLayout {
                 )
                 .log_err();
             }
-            if paint_fg {
-                paint_wrapped_line_cached(
-                    line,
-                    line_origin,
-                    line_height,
-                    text_style.text_align,
-                    Some(bounds),
-                    window,
-                    cx,
-                )
-                .log_err();
-            }
+            paint_wrapped_line_cached(
+                line,
+                line_origin,
+                line_height,
+                text_style.text_align,
+                Some(bounds),
+                window,
+                cx,
+            )
+            .log_err();
             line_origin.y += line.size(line_height).height;
         }
         Ok(())
@@ -753,29 +640,6 @@ impl TextLayout {
             } else {
                 let ix_within_line = index - line_start_ix;
                 return Some(line_origin + line.position_for_index(ix_within_line, line_height)?);
-            }
-        }
-
-        None
-    }
-
-    /// Retrieve the layout for the line containing the given byte index.
-    pub fn line_layout_for_index(&self, index: usize) -> Option<Arc<WrappedLineLayout>> {
-        let element_state = self.0.borrow();
-        let element_state = element_state
-            .as_ref()
-            .expect("measurement has not been performed");
-        let mut line_start_ix = 0;
-
-        for line in &element_state.lines {
-            let line_end_ix = line_start_ix + line.len();
-            if index < line_start_ix {
-                break;
-            } else if index > line_end_ix {
-                line_start_ix = line_end_ix + 1;
-                continue;
-            } else {
-                return Some(line.layout.clone());
             }
         }
 

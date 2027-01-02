@@ -272,8 +272,6 @@ pub struct ViewElement<V: View> {
     pub(crate) cached_style: Option<Box<StyleRefinement>>,
     pub(crate) rebuild: crate::fast::splice::RebuildHandle,
     pub(crate) built_with_parent: bool,
-    #[cfg(feature = "profiler")]
-    pub(crate) view_type_name: &'static str,
     #[cfg(debug_assertions)]
     source: &'static core::panic::Location<'static>,
 }
@@ -288,7 +286,7 @@ impl<V: View> ViewElement<V> {
     /// Wraps a view whose draw time profiling attributes to `view_type_name`,
     /// such as an entity's type rather than [`Entity`]'s.
     #[track_caller]
-    #[cfg_attr(not(feature = "profiler"), expect(unused_variables))]
+    #[expect(unused_variables)]
     pub(crate) fn with_type_name(view: V, view_type_name: &'static str) -> Self {
         let entity_id = view.entity_id();
         ViewElement {
@@ -296,8 +294,6 @@ impl<V: View> ViewElement<V> {
             cached_style: None,
             rebuild: crate::fast::splice::RebuildHandle::default(),
             built_with_parent: false,
-            #[cfg(feature = "profiler")]
-            view_type_name,
             view: Some(view),
             #[cfg(debug_assertions)]
             source: core::panic::Location::caller(),

@@ -19,11 +19,6 @@ use parking_lot::RwLock;
 use slotmap::SlotMap;
 
 pub use async_context::*;
-#[cfg(feature = "bench-support")]
-pub use bench_context::{
-    BenchAppContext, BenchMeasurement, BenchReport, BenchWindowContext, CountingAllocator,
-    MetricReport, bench_platform,
-};
 use collections::{FxHashMap, FxHashSet, HashMap, TypeIdHashMap, VecDeque};
 pub use context::*;
 pub use entity_map::*;
@@ -44,25 +39,21 @@ use crate::InspectorElementRegistry;
 use crate::asset_cache::CachedLoad;
 use crate::subscription::SingleSubscriberSet;
 use crate::{
-    Action, ActionBuildError, ActionRegistry, ActivationPolicy, ActivityGuard, Any, AnyView,
-    AnyWindowHandle, AppContext, AppLifecyclePhase, Arena, ArenaBox, Asset, AssetSource,
-    BackgroundExecutor, Bounds, ClipboardItem, ClipboardReadError, CursorStyle, DispatchPhase,
-    DisplayChanges, DisplayEvent, DisplayId, EventEmitter, ExternalDragPayload, FocusHandle,
-    FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, KeyDownEvent, Keymap, Keystroke,
-    LayoutId, Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions, Pixels, Platform,
-    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority,
-    PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render, RenderImage,
-    RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString, SubscriberSet,
-    Subscription, SvgRenderer, SystemNotification, SystemNotificationResponse, Task,
-    TextRenderingMode, TextSystem, ThermalState, Window, WindowAppearance, WindowBounds,
-    WindowButtonLayout, WindowHandle, WindowId, WindowInvalidator, WindowingRequest,
-    colors::{Colors, GlobalColors},
-    hash, init_app_menus,
+    Action, ActivationPolicy, ActivityGuard, Any, AnyView, AnyWindowHandle, AppContext,
+    AppLifecyclePhase, Arena, ArenaBox, Asset, AssetSource, BackgroundExecutor, Bounds,
+    ClipboardItem, ClipboardReadError, CursorStyle, DispatchPhase, DisplayChanges, DisplayEvent,
+    DisplayId, EventEmitter, ExternalDragPayload, FocusHandle, FocusMap, ForegroundExecutor,
+    Global, KeyBinding, KeyContext, KeyDownEvent, Keymap, Keystroke, LayoutId, Menu, MenuItem,
+    MissingGlyph, OwnedMenu, PathPromptOptions, Pixels, Platform, PlatformDisplay,
+    PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority, PromptBuilder,
+    PromptButton, PromptHandle, PromptLevel, Render, RenderImage, RenderablePromptHandle,
+    Reservation, SharedString, SubscriberSet, Subscription, SvgRenderer, SystemNotification,
+    SystemNotificationResponse, Task, TextRenderingMode, TextSystem, ThermalState, Window,
+    WindowAppearance, WindowBounds, WindowButtonLayout, WindowHandle, WindowId, WindowInvalidator,
+    WindowingRequest, hash, init_app_menus,
 };
 
 mod async_context;
-#[cfg(feature = "bench-support")]
-mod bench_context;
 mod context;
 mod entity_map;
 #[cfg(any(test, feature = "test-support"))]
@@ -447,42 +438,9 @@ impl Application {
         ))
     }
 
-    /// Builds an app with accessibility (AccessKit) integration forcibly
-    /// disabled.
-    ///
-    /// In this mode, accessibility APIs (e.g.
-    /// [`div().role()`][crate::StatefulInteractiveElement::role]) silently
-    /// no-op.
-    ///
-    /// See the [accessibility guide](crate::_accessibility) for an overview of
-    /// the features this disables.
-    pub fn new_inaccessible(platform: Rc<dyn Platform>) -> Self {
-        let this = Self::with_platform(platform);
-        this.0.borrow_mut().accessibility_force_disabled = true;
-        this
-    }
-
-    /// Assigns the source of assets for the application.
-    pub fn with_assets(self, asset_source: impl AssetSource) -> Self {
-        let mut context_lock = self.0.borrow_mut();
-        let asset_source = Arc::new(asset_source);
-        context_lock.asset_source = asset_source.clone();
-        context_lock.svg_renderer = SvgRenderer::new(asset_source);
-        drop(context_lock);
-        self
-    }
-
     /// Configures arguments to pass when restarting the application.
     pub fn with_restart_arguments(self, arguments: Vec<OsString>) -> Self {
         self.0.borrow_mut().restart_arguments = arguments;
-        self
-    }
-
-    /// Sets the HTTP client for the application.
-    pub fn with_http_client(self, http_client: Arc<dyn HttpClient>) -> Self {
-        let mut context_lock = self.0.borrow_mut();
-        context_lock.http_client = http_client;
-        drop(context_lock);
         self
     }
 
@@ -490,42 +448,6 @@ impl Application {
     /// By default, [`QuitMode::Default`] is used.
     pub fn with_quit_mode(self, mode: QuitMode) -> Self {
         self.0.borrow_mut().quit_mode = mode;
-        self
-    }
-
-    /// Sets the windowing mode the app starts in. See [`App::request_windowing`].
-    ///
-    /// Defaults to windowed. On Linux, the default environment is the process's own, and the app
-    /// starts headless if that names no allowed display server. On macOS, headless means the app
-    /// starts without a Dock icon or menu bar ([`ActivationPolicy::Accessory`]). Has no effect on
-    /// other platforms.
-    pub fn with_windowing(self, request: WindowingRequest) -> Self {
-        self.0.borrow().platform.set_initial_windowing(request);
-        self
-    }
-
-    /// Sets how many entries the foreground profiler journal holds, with zero
-    /// disabling it.
-    ///
-    /// The journal only exists with the `profiler` feature, and its ring is
-    /// only allocated once something collects from it (a hang monitor or an
-    /// `App::foreground_journal` collector); by default it holds about 4 MiB
-    /// of entries. With zero, nothing is journaled, collectors observe nothing
-    /// and `App::start_hang_monitor` fails, while action timings
-    /// ([`take_action_stats`](crate::take_action_stats)) and the window frame
-    /// and input latency observers keep working. Has no effect without the
-    /// `profiler` feature or once the ring was allocated.
-    pub fn with_profiler_journal_capacity(self, entries: usize) -> Self {
-        #[cfg(feature = "profiler")]
-        {
-            let journal = self.0.borrow().foreground_journal.clone();
-            journal.set_capacity(entries);
-            if !journal.is_enabled() {
-                crate::profiler::journal::uninstall_foreground_journal(&journal);
-            }
-        }
-        #[cfg(not(feature = "profiler"))]
-        let _ = entries;
         self
     }
 
@@ -827,60 +749,6 @@ impl SystemWindowTabController {
         &self.tab_groups
     }
 
-    /// Get the next tab group window handle.
-    pub fn get_next_tab_group_window(cx: &mut App, id: WindowId) -> Option<&AnyWindowHandle> {
-        let controller = cx.global::<SystemWindowTabController>();
-        let current_group = controller
-            .tab_groups
-            .iter()
-            .find_map(|(group, tabs)| tabs.iter().find(|tab| tab.id == id).map(|_| group));
-
-        let current_group = current_group?;
-        // TODO: `.keys()` returns arbitrary order, what does "next" mean?
-        let group_ids: Vec<_> = controller.tab_groups.keys().collect();
-        let idx = group_ids.iter().position(|g| *g == current_group)?;
-        let next_idx = (idx + 1) % group_ids.len();
-
-        controller
-            .tab_groups
-            .get(group_ids[next_idx])
-            .and_then(|tabs| {
-                tabs.iter()
-                    .max_by_key(|tab| tab.last_active_at)
-                    .or_else(|| tabs.first())
-                    .map(|tab| &tab.handle)
-            })
-    }
-
-    /// Get the previous tab group window handle.
-    pub fn get_prev_tab_group_window(cx: &mut App, id: WindowId) -> Option<&AnyWindowHandle> {
-        let controller = cx.global::<SystemWindowTabController>();
-        let current_group = controller
-            .tab_groups
-            .iter()
-            .find_map(|(group, tabs)| tabs.iter().find(|tab| tab.id == id).map(|_| group));
-
-        let current_group = current_group?;
-        // TODO: `.keys()` returns arbitrary order, what does "previous" mean?
-        let group_ids: Vec<_> = controller.tab_groups.keys().collect();
-        let idx = group_ids.iter().position(|g| *g == current_group)?;
-        let prev_idx = if idx == 0 {
-            group_ids.len() - 1
-        } else {
-            idx - 1
-        };
-
-        controller
-            .tab_groups
-            .get(group_ids[prev_idx])
-            .and_then(|tabs| {
-                tabs.iter()
-                    .max_by_key(|tab| tab.last_active_at)
-                    .or_else(|| tabs.first())
-                    .map(|tab| &tab.handle)
-            })
-    }
-
     /// Get all tabs in the same window.
     pub fn tabs(&self, id: WindowId) -> Option<&Vec<SystemWindowTab>> {
         self.tab_groups
@@ -914,44 +782,6 @@ impl SystemWindowTabController {
             for tab in windows.iter_mut() {
                 if tab.id == id {
                     tab.last_active_at = Instant::now();
-                }
-            }
-        }
-    }
-
-    /// Update the position of a tab within its group.
-    pub fn update_tab_position(cx: &mut App, id: WindowId, ix: usize) {
-        let controller = cx.global_mut::<SystemWindowTabController>();
-        for (_, windows) in controller.tab_groups.iter_mut() {
-            if let Some(current_pos) = windows.iter().position(|tab| tab.id == id) {
-                if ix < windows.len() && current_pos != ix {
-                    let window_tab = windows.remove(current_pos);
-                    windows.insert(ix, window_tab);
-                }
-                break;
-            }
-        }
-    }
-
-    /// Update the title of a tab.
-    pub fn update_tab_title(cx: &mut App, id: WindowId, title: SharedString) {
-        let controller = cx.global::<SystemWindowTabController>();
-        let tab = controller
-            .tab_groups
-            .values()
-            .flat_map(|windows| windows.iter())
-            .find(|tab| tab.id == id);
-
-        if tab.map_or(true, |t| t.title == title) {
-            return;
-        }
-
-        let controller = cx.global_mut::<SystemWindowTabController>();
-        for windows in controller.tab_groups.values_mut() {
-            for tab in windows.iter_mut() {
-                if tab.id == id {
-                    tab.title = title;
-                    return;
                 }
             }
         }
@@ -1118,15 +948,10 @@ pub struct App {
     pub(crate) platform: Rc<dyn Platform>,
     text_system: Arc<TextSystem>,
 
-    pub(crate) actions: Rc<ActionRegistry>,
     pub(crate) active_drag: Option<AnyDrag>,
     platform_owned_drag: Option<PlatformOwnedDrag>,
     pub(crate) background_executor: BackgroundExecutor,
     pub(crate) foreground_executor: ForegroundExecutor,
-    #[cfg(feature = "profiler")]
-    foreground_journal: crate::profiler::journal::ForegroundJournal,
-    #[cfg(all(feature = "profiler", not(target_family = "wasm")))]
-    hang_monitor: Option<crate::profiler::hang::HangMonitor>,
     pub(crate) entities: EntityMap,
     pub(crate) new_entity_observers: SubscriberSet<TypeId, NewEntityListener>,
     pub(crate) windows: SlotMap<WindowId, Option<Box<Window>>>,
@@ -1229,8 +1054,7 @@ pub struct App {
     /// Origin of the shared clock that phase-locks synced repeating animations.
     pub(crate) synced_animation_epoch: Instant,
     power_mode: PowerMode,
-    /// Whether the app was created by [`Application::new_inaccessible`]. No
-    /// accesskit APIs will be called when this flag is set.
+    /// No accesskit APIs will be called when this flag is set.
     pub(crate) accessibility_force_disabled: bool,
     pending_updates: usize,
     quit_mode: QuitMode,
@@ -1319,8 +1143,7 @@ impl App {
             background_executor.is_main_thread(),
             "must construct App on main thread"
         );
-        #[cfg(feature = "profiler")]
-        let foreground_journal = crate::profiler::journal::install_foreground_journal();
+        crate::action::assert_unique_action_names();
         let synced_animation_epoch = background_executor.now();
 
         let text_system = Arc::new(TextSystem::new(platform.text_system()));
@@ -1347,16 +1170,11 @@ impl App {
                 text_rendering_mode: Rc::new(Cell::new(TextRenderingMode::default())),
                 private_clipboard: None,
                 mode: GpuiMode::Production,
-                actions: Rc::new(ActionRegistry::default()),
                 pending_updates: 0,
                 active_drag: None,
                 platform_owned_drag: None,
                 background_executor,
                 foreground_executor,
-                #[cfg(feature = "profiler")]
-                foreground_journal,
-                #[cfg(all(feature = "profiler", not(target_family = "wasm")))]
-                hang_monitor: None,
                 svg_renderer: SvgRenderer::new(asset_source.clone()),
                 loading_assets: Default::default(),
                 resource_images: Default::default(),
@@ -1444,8 +1262,6 @@ impl App {
         init_app_menus(platform.as_ref(), &app.borrow());
         SystemWindowTabController::init(&mut app.borrow_mut());
         app.borrow().install_late_fonts();
-        #[cfg(feature = "profiler")]
-        crate::profiler::journal::observe_power(&app.borrow());
 
         platform.on_keyboard_layout_change(Box::new({
             let app = Rc::downgrade(&app);
@@ -1618,30 +1434,10 @@ impl App {
     /// [`SHUTDOWN_TIMEOUT`] to complete. WebAssembly runs them asynchronously as best-effort cleanup
     /// because its event-loop thread cannot block.
     pub fn shutdown(&mut self) {
-        // Requested first so the final hang poll overlaps with the quit
-        // handlers. It's awaited alongside them, within `SHUTDOWN_TIMEOUT`.
-        #[cfg(all(feature = "profiler", not(target_family = "wasm")))]
-        let hang_monitor_flush = self
-            .hang_monitor
-            .as_ref()
-            .and_then(|hang_monitor| hang_monitor.request_flush());
-
         let mut futures: Vec<LocalBoxFuture<'static, ()>> = Vec::new();
 
         for observer in self.quit_observers.remove() {
             futures.push(observer(self));
-        }
-
-        #[cfg(all(feature = "profiler", not(target_family = "wasm")))]
-        if let Some(flushed) = hang_monitor_flush {
-            futures.push(
-                async move {
-                    if flushed.await.is_err() {
-                        log::warn!("hang monitor exited before flushing");
-                    }
-                }
-                .boxed_local(),
-            );
         }
 
         self.windows.clear();
@@ -1742,17 +1538,9 @@ impl App {
         self.cursor_hide_mode
     }
 
-    /// Sets the policy controlling when GPUI hides the cursor in response
-    /// to keyboard input.
-    pub fn set_cursor_hide_mode(&mut self, mode: CursorHideMode) {
-        self.cursor_hide_mode = mode;
-    }
-
     /// Returns whether the cursor is currently visible according to the
     /// platform. This will report `false` after a keyboard input has hidden
     /// the cursor and the user has not yet moved the mouse to restore it.
-    ///
-    /// See [`App::set_cursor_hide_mode`].
     pub fn is_cursor_visible(&self) -> bool {
         self.platform.is_cursor_visible()
     }
@@ -1817,25 +1605,6 @@ impl App {
             });
         }
         generation
-    }
-
-    /// Returns whether a window's last frame read this entity without drawing it as a view.
-    /// Notifying such an entity doesn't redraw the views that read it.
-    ///
-    /// A window that is being updated counts as such a read. `false` covers only the views
-    /// on the paths from the entity's view nodes to the window root, so notifying doesn't
-    /// redraw other cached views that read the entity.
-    pub fn is_read_without_view(&self, entity_id: EntityId) -> bool {
-        self.tracked_entities
-            .iter()
-            .filter(|(_, entities)| entities.contains(&entity_id))
-            .any(|(window_id, _)| {
-                let Some(Some(window)) = self.windows.get(*window_id) else {
-                    return true;
-                };
-                let dispatch_tree = &window.rendered_frame.dispatch_tree;
-                !dispatch_tree.contains_view(entity_id)
-            })
     }
 
     #[inline(always)]
@@ -2107,18 +1876,6 @@ impl App {
         self.platform.pointer_position()
     }
 
-    /// Returns whether `screen_capture_sources` may work.
-    pub fn is_screen_capture_supported(&self) -> bool {
-        self.platform.is_screen_capture_supported()
-    }
-
-    /// Returns a list of available screen capture sources.
-    pub fn screen_capture_sources(
-        &self,
-    ) -> oneshot::Receiver<Result<Vec<Rc<dyn ScreenCaptureSource>>>> {
-        self.platform.screen_capture_sources()
-    }
-
     /// Returns the display with the given ID, if one exists.
     pub fn find_display(&self, id: DisplayId) -> Option<Rc<dyn PlatformDisplay>> {
         self.displays()
@@ -2384,11 +2141,6 @@ impl App {
         }
     }
 
-    /// Sets the text rendering mode for the application.
-    pub fn set_text_rendering_mode(&mut self, mode: TextRenderingMode) {
-        self.text_rendering_mode.set(mode);
-    }
-
     /// Returns the current text rendering mode for the application.
     pub fn text_rendering_mode(&self) -> TextRenderingMode {
         self.text_rendering_mode.get()
@@ -2458,26 +2210,6 @@ impl App {
         }
     }
 
-    /// Reads data from macOS's "Find" pasteboard.
-    ///
-    /// Used to share the current search string between apps.
-    ///
-    /// https://developer.apple.com/documentation/appkit/nspasteboard/name-swift.struct/find
-    #[cfg(target_os = "macos")]
-    pub fn read_from_find_pasteboard(&self) -> Option<ClipboardItem> {
-        self.platform.read_from_find_pasteboard()
-    }
-
-    /// Writes data to macOS's "Find" pasteboard.
-    ///
-    /// Used to share the current search string between apps.
-    ///
-    /// https://developer.apple.com/documentation/appkit/nspasteboard/name-swift.struct/find
-    #[cfg(target_os = "macos")]
-    pub fn write_to_find_pasteboard(&self, item: ClipboardItem) {
-        self.platform.write_to_find_pasteboard(item)
-    }
-
     /// Writes credentials to the platform keychain.
     pub fn write_credentials(
         &self,
@@ -2486,24 +2218,6 @@ impl App {
         password: &[u8],
     ) -> Task<Result<()>> {
         self.platform.write_credentials(url, username, password)
-    }
-
-    /// Atomically writes credentials unless an item with this URL and username exists.
-    ///
-    /// Returns `true` if written, or `false` if the existing item was left unchanged.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if Keychain access fails or the platform lacks support.
-    #[cfg(target_os = "macos")]
-    pub fn write_credentials_if_not_exists(
-        &self,
-        url: &str,
-        username: &str,
-        password: &[u8],
-    ) -> Task<Result<bool>> {
-        self.platform
-            .write_credentials_if_not_exists(url, username, password)
     }
 
     /// Reads credentials from the platform keychain.
@@ -3036,56 +2750,6 @@ impl App {
         &self.foreground_executor
     }
 
-    /// Returns the foreground work journal for this app's foreground thread.
-    /// Apps constructed on the same thread share the stream.
-    #[cfg(feature = "profiler")]
-    pub fn foreground_journal(&self) -> crate::profiler::journal::ForegroundJournal {
-        self.foreground_journal.clone()
-    }
-
-    /// Starts detecting foreground hangs on a dedicated thread.
-    ///
-    /// Nothing is spawned unless the app calls this. The thread polls a
-    /// detector over this app's foreground journal every `config.interval`
-    /// and passes each poll's incidents, including empty polls, to `on_poll`
-    /// on that thread. When the app quits, a final poll with
-    /// [`HangMonitorPollReason::Flush`] runs during shutdown, concurrently
-    /// with quit handlers and within [`SHUTDOWN_TIMEOUT`], so `on_poll` can
-    /// deliver batched results.
-    ///
-    /// # Errors
-    ///
-    /// Fails if the monitor was already started, the journal was disabled
-    /// with [`Application::with_profiler_journal_capacity`], or its thread
-    /// can't be spawned.
-    ///
-    /// [`HangMonitorPollReason::Flush`]: crate::profiler::hang::HangMonitorPollReason::Flush
-    #[cfg(all(feature = "profiler", not(target_family = "wasm")))]
-    pub fn start_hang_monitor(
-        &mut self,
-        config: crate::profiler::hang::HangMonitorConfig,
-        on_poll: impl FnMut(crate::profiler::hang::HangMonitorPoll) + Send + 'static,
-    ) -> Result<(), crate::profiler::hang::HangMonitorError> {
-        use crate::profiler::hang::{HangDetector, HangMonitor, HangMonitorError};
-
-        if self.hang_monitor.is_some() {
-            debug_assert!(false, "the hang monitor was started twice");
-            return Err(HangMonitorError::AlreadyStarted);
-        }
-        if !self.foreground_journal.is_enabled() {
-            return Err(HangMonitorError::JournalDisabled);
-        }
-        let detector = HangDetector::new(
-            self.foreground_journal(),
-            config.threshold,
-            config.frame_budget,
-        );
-        let monitor = HangMonitor::spawn(detector, config.interval, on_poll)
-            .map_err(HangMonitorError::Spawn)?;
-        self.hang_monitor = Some(monitor);
-        Ok(())
-    }
-
     /// Spawns the future returned by the given function on the main thread. The closure will be invoked
     /// with [AsyncApp], which allows the application state to be accessed across await points.
     #[track_caller]
@@ -3251,12 +2915,6 @@ impl App {
         self.globals_by_type.insert(global_type, Box::new(global));
     }
 
-    /// Clear all stored globals. Does not notify global observers.
-    #[cfg(any(test, feature = "test-support"))]
-    pub fn clear_globals(&mut self) {
-        self.globals_by_type.drain();
-    }
-
     /// Remove the global of the given type from the app context. Does not notify global observers.
     pub fn remove_global<G: Global>(&mut self) -> G {
         crate::fast::dependencies::note_global_removed::<G>(self);
@@ -3359,23 +3017,6 @@ impl App {
         )
     }
 
-    /// Observe the release of a entity. The callback is invoked after the entity
-    /// has no more strong references but before it has been dropped.
-    pub fn observe_release_in<T>(
-        &self,
-        handle: &Entity<T>,
-        window: &Window,
-        on_release: impl FnOnce(&mut T, &mut Window, &mut App) + 'static,
-    ) -> Subscription
-    where
-        T: 'static,
-    {
-        let window_handle = window.handle;
-        self.observe_release(handle, move |entity, cx| {
-            let _ = window_handle.update(cx, |_, window, cx| on_release(entity, window, cx));
-        })
-    }
-
     /// Register a callback to be invoked after a keystroke is resolved in any window,
     /// including the action that handled it, if any. Keystrokes consumed by an
     /// interceptor or raw keyboard event handler are not observed.
@@ -3466,63 +3107,6 @@ impl App {
         self.propagate_event = true;
     }
 
-    /// Build an action from some arbitrary data, typically a keymap entry.
-    pub fn build_action(
-        &self,
-        name: &str,
-        data: Option<serde_json::Value>,
-    ) -> std::result::Result<Box<dyn Action>, ActionBuildError> {
-        self.actions.build_action(name, data)
-    }
-
-    /// Get all action names that have been registered. Note that registration only allows for
-    /// actions to be built dynamically, and is unrelated to binding actions in the element tree.
-    pub fn all_action_names(&self) -> &[&'static str] {
-        self.actions.all_action_names()
-    }
-
-    /// Returns key bindings that invoke the given action on the currently focused element, without
-    /// checking context. Bindings are returned in the order they were added. For display, the last
-    /// binding should take precedence.
-    pub fn all_bindings_for_input(&self, input: &[Keystroke]) -> Vec<KeyBinding> {
-        RefCell::borrow(&self.keymap).all_bindings_for_input(input)
-    }
-
-    /// Get all non-internal actions that have been registered, along with their schemas.
-    pub fn action_schemas(
-        &self,
-        generator: &mut schemars::SchemaGenerator,
-    ) -> Vec<(&'static str, Option<schemars::Schema>)> {
-        self.actions.action_schemas(generator)
-    }
-
-    /// Get the schema for a specific action by name.
-    /// Returns `None` if the action is not found.
-    /// Returns `Some(None)` if the action exists but has no schema.
-    /// Returns `Some(Some(schema))` if the action exists and has a schema.
-    pub fn action_schema_by_name(
-        &self,
-        name: &str,
-        generator: &mut schemars::SchemaGenerator,
-    ) -> Option<Option<schemars::Schema>> {
-        self.actions.action_schema_by_name(name, generator)
-    }
-
-    /// Get a map from a deprecated action name to the canonical name.
-    pub fn deprecated_actions_to_preferred_actions(&self) -> &HashMap<&'static str, &'static str> {
-        self.actions.deprecated_aliases()
-    }
-
-    /// Get a map from an action name to the deprecation messages.
-    pub fn action_deprecation_messages(&self) -> &HashMap<&'static str, &'static str> {
-        self.actions.deprecation_messages()
-    }
-
-    /// Get a map from an action name to the documentation.
-    pub fn action_documentation(&self) -> &HashMap<&'static str, &'static str> {
-        self.actions.documentation()
-    }
-
     /// Register a callback to be invoked when the application is about to quit.
     /// It is not possible to cancel the quit event at this point.
     pub fn on_app_quit<Fut>(
@@ -3551,16 +3135,6 @@ impl App {
     #[expect(missing_docs)]
     pub fn on_screen_lock(&self, callback: impl FnMut() + 'static) {
         self.platform.on_screen_lock(Box::new(callback));
-    }
-
-    /// Register a callback to be invoked when the application is about to restart.
-    ///
-    /// These callbacks are called before any `on_app_quit` callbacks.
-    pub fn on_app_restart(&self, mut on_restart: impl 'static + FnMut(&mut App)) -> Subscription {
-        self.restart_observers.insert(Box::new(move |cx| {
-            on_restart(cx);
-            true
-        }))
     }
 
     /// Register a callback to be invoked when a window is closed
@@ -3610,19 +3184,6 @@ impl App {
     /// Sets the right click menu for the app icon in the dock
     pub fn set_dock_menu(&self, menus: Vec<MenuItem>) {
         self.platform.set_dock_menu(menus, &self.keymap.borrow())
-    }
-
-    /// Performs the action associated with the given dock menu item, only used on Windows for now.
-    pub fn perform_dock_menu_action(&self, action: usize) {
-        self.platform.perform_dock_menu_action(action);
-    }
-
-    /// Adds given path to the bottom of the list of recent paths for the application.
-    /// The list is usually shown on the application icon's context menu in the dock,
-    /// and allows to open the recent files via that context menu.
-    /// If the path is already in the list, it will be moved to the bottom of the list.
-    pub fn add_recent_document(&self, path: &Path) {
-        self.platform.add_recent_document(path);
     }
 
     /// Updates the jump list with the updated list of recent paths for the application, only used on Windows for now.
@@ -3814,21 +3375,6 @@ impl App {
         true
     }
 
-    /// Sets the cursor style for the currently active drag operation.
-    pub fn set_active_drag_cursor_style(
-        &mut self,
-        cursor_style: CursorStyle,
-        window: &mut Window,
-    ) -> bool {
-        if let Some(ref mut drag) = self.active_drag {
-            drag.cursor_style = Some(cursor_style);
-            window.refresh();
-            true
-        } else {
-            false
-        }
-    }
-
     /// Set the prompt renderer for GPUI. This will replace the default or platform specific
     /// prompts with this custom implementation.
     pub fn set_prompt_builder(
@@ -3845,11 +3391,6 @@ impl App {
         + 'static,
     ) {
         self.prompt_builder = Some(PromptBuilder::Custom(Box::new(renderer)));
-    }
-
-    /// Reset the prompt builder to the default implementation.
-    pub fn reset_prompt_builder(&mut self) {
-        self.prompt_builder = Some(PromptBuilder::Default);
     }
 
     /// Remove an asset from GPUI's cache
@@ -4156,13 +3697,6 @@ impl App {
         F: 'static + FnMut(crate::InspectorElementId, &T, &mut Window, &mut App) -> R,
     {
         self.inspector_element_registry.register(factory);
-    }
-
-    /// Initializes gpui's default colors for the application.
-    ///
-    /// These colors can be accessed through `cx.default_colors()`.
-    pub fn init_colors(&mut self) {
-        self.set_global(GlobalColors(Arc::new(Colors::default())));
     }
 
     #[inline(always)]
@@ -5441,103 +4975,5 @@ mod test {
 
     fn missing_glyph(grapheme: &'static str) -> MissingGlyph {
         MissingGlyph::new(grapheme.into(), FallbackFontClass::Proportional)
-    }
-
-    #[cfg(feature = "profiler")]
-    mod profiler_journal {
-        use std::time::Duration;
-
-        use crate::{
-            Context, FocusHandle, InteractiveElement as _, IntoElement, Render, TestAppContext,
-            Window,
-            app::Application,
-            div,
-            profiler::{
-                hang::{HangMonitorConfig, HangMonitorError},
-                journal::ForegroundJournal,
-            },
-            take_action_stats,
-        };
-
-        actions!(journal_test, [SlowJournalTestAction]);
-
-        const SLOW_ACTION: Duration = Duration::from_millis(30);
-
-        struct SlowActionView {
-            focus_handle: FocusHandle,
-        }
-
-        impl Render for SlowActionView {
-            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-                div()
-                    .track_focus(&self.focus_handle)
-                    .on_action(|_: &SlowJournalTestAction, _, _| std::thread::sleep(SLOW_ACTION))
-            }
-        }
-
-        fn hang_monitor_config() -> HangMonitorConfig {
-            HangMonitorConfig {
-                threshold: Duration::from_millis(100),
-                frame_budget: Duration::from_millis(16),
-                interval: Duration::from_secs(3600),
-            }
-        }
-
-        #[gpui::test]
-        fn the_journal_ring_waits_for_a_collector(cx: &mut TestAppContext) {
-            let journal = cx.update(|cx| cx.foreground_journal());
-            assert_eq!(journal.allocated_capacity(), None);
-            let sized = Application(cx.app.clone()).with_profiler_journal_capacity(64);
-            drop(sized);
-            assert_eq!(journal.allocated_capacity(), None);
-            let _collector = journal.collector();
-            assert_eq!(journal.allocated_capacity(), Some(64));
-            let resized = Application(cx.app.clone()).with_profiler_journal_capacity(0);
-            drop(resized);
-            assert_eq!(
-                journal.allocated_capacity(),
-                Some(64),
-                "an allocated ring keeps its size"
-            );
-            assert!(ForegroundJournal::writer_installed());
-        }
-
-        #[gpui::test]
-        fn a_disabled_journal_allocates_nothing_and_keeps_action_timings(cx: &mut TestAppContext) {
-            let journal = cx.update(|cx| cx.foreground_journal());
-            let disabled = Application(cx.app.clone()).with_profiler_journal_capacity(0);
-            drop(disabled);
-            assert!(!ForegroundJournal::writer_installed());
-            let mut collector = journal.collector();
-            assert_eq!(journal.allocated_capacity(), None);
-            cx.update(|cx| {
-                assert!(matches!(
-                    cx.start_hang_monitor(hang_monitor_config(), |_| {}),
-                    Err(HangMonitorError::JournalDisabled)
-                ));
-            });
-
-            let (_view, cx) = cx.add_window_view(|window, cx| {
-                let focus_handle = cx.focus_handle();
-                window.focus(&focus_handle, cx);
-                SlowActionView { focus_handle }
-            });
-            let mut timed = None;
-            for _ in 0..3 {
-                cx.dispatch_action(SlowJournalTestAction);
-                cx.run_until_parked();
-                timed = take_action_stats()
-                    .longest_runtimes(false)
-                    .find(|timing| timing.name.contains("SlowJournalTestAction"));
-                if timed.is_some() {
-                    break;
-                }
-            }
-            let timed = timed.expect("the action was timed");
-            assert!(timed.duration() >= SLOW_ACTION, "{timed:?}");
-            assert!(collector.collect_unseen().entries.is_empty());
-            assert_eq!(journal.allocated_capacity(), None);
-            assert!(!ForegroundJournal::writer_installed());
-        }
     }
 }

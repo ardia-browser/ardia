@@ -1571,6 +1571,8 @@ impl CommandPanel {
     pub fn begin_provider_round(&mut self) -> u64 {
         self.cancel_provider_round();
         self.provider_enter = None;
+        let query = self.typed.trim();
+        self.provider_rows.retain(|_, (asked, _)| asked == query);
         self.provider_round
     }
 
@@ -1597,14 +1599,11 @@ impl CommandPanel {
             rows,
             round,
         } = answer;
-        let (id, query) = (id.as_str(), query.as_str());
         if !self.open || round != self.provider_round || self.typed.trim() != query {
             return None;
         }
         let rows: Vec<ProviderRow> = rows.into_iter().take(ROWS_PER_PROVIDER).collect();
-        self.provider_rows.retain(|_, (asked, _)| asked == query);
-        self.provider_rows
-            .insert(id.to_owned(), (query.to_owned(), rows));
+        self.provider_rows.insert(id, (query, rows));
         let held = held_key(&self.result.items, self.selected_index(), &self.typed);
         self.rebuild(state, window, self.prevent_inline, now, cx);
         self.follow_held(held, cx);

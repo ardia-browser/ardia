@@ -23,6 +23,23 @@
 - **Cargo/rustup lookup**: scripts invoking `cargo`/`rustc`/`rustup` source `scripts/lib/cargo-path.sh` and call `ardia_cargo_on_path <tools>` (plus `ardia_use_rustup_toolchain "$root"` after `rustup target add`; checked by `scripts/lib/cargo-path.test.mjs` and `scripts/ci/workflow-paths.test.mjs`).
 - **CI pace & hygiene**: keep combined Rust pushes under ~30/hr, <=2 open PRs per lead waiting on CI, 1 push per review round; macOS runners cap at 5 concurrent org-wide ([CI runners](ci-runners.md)). Use deadline loops, detach remote jobs (`nohup ... > log 2>&1 < /dev/null &`), stop stuck jobs by task ID before replacing, never edit the tree in a lock-queued job, and kill only own PIDs.
 
+## Agent Tools
+
+Each one is in `scripts/dev/agent/` and explains itself with `--help`.
+
+| Tool | Use it to |
+| --- | --- |
+| `run` | Run a build, test or check in a free cargo slot here, on another Mac or on CI (`--ci --runner ubuntu`); `--fail-on-revert` and `--mutants` prove a test |
+| `remote-check` | See compiler errors for your changed crates from a build Mac before a push |
+| `worktree-setup` | Link `node_modules` into a worktree, seed its `target/` and keep its pushes off `main`; never `cp -Rc node_modules` |
+| `warm-main` | Keep warm `origin/main` targets and a built `main.app` for "before" videos |
+| `locked`, `deadline` | Hold a shared lock across calls; stop a command and all its helpers at a time limit |
+| `ci-status` | Read PR, run and job state from one shared cache, with `--wait` |
+| `ci-lane`, `start-workflow` | Hold CI for a release; start a workflow by hand once no release holds it |
+| `pick-host` | Find the least loaded build Mac |
+| `build-folders`, `git-upkeep` | Free disk from old build folders; repack a shared clone once |
+| `guard-launch --enable` | Turn on the local guards against pushes to `main`, wiped edits and kills by name |
+
 ## Issues, Vouching, PR Media, and Landing
 
 - **Issues & outside PRs**: every PR closes an issue (`Closes #N`); claim first (`gh issue edit <n> --add-assignee @me`, `/take`, `/drop`). Unvouched authors get 3 open PRs; `.github/vouch/vouch.cjs` sets `vouch:*`/`ready|incomplete` (`/recheck`, 7+7d stale unless `keep-open`).

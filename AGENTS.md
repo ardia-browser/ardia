@@ -60,13 +60,13 @@ These rules are for changes after 0.2.53-nightly.5. What that nightly already do
 ## Pull Requests
 
 - Close an issue (`Closes #N`); cap at <=300 LOC (excluding tests, docs, generated) or explain why it can't split.
-- Use a git worktree (`git worktree add <dir>`) with `CARGO_TARGET_DIR` under `target/<name>`. Stage only own hunks.
+- Use a git worktree (`git worktree add <dir>`, then `scripts/dev/agent/worktree-setup <dir>`) with `CARGO_TARGET_DIR` under `target/<name>`. Stage only own hunks.
 - Required AI review: CodeRabbit (clean Codex on HEAD also accepted) unless a maintainer picks another (`.agents/guides/landing.md#opt-in-holds-and-waivers`). Simplify/split if round 2 finds real bugs or diff >3× first reviewed size; hand to owner after round 5.
 - Add `land` only when completely ready; merge by hand once green: `gh pr merge <pr> --squash --match-head-commit <head>`.
 
 ## Checks and Runtime
 
-- Rust: `scripts/check/run.sh --touched fmt lint clippy test` locally; CI covers Ubuntu/Windows.
+- Rust: `scripts/dev/agent/run -- scripts/check/run.sh --touched fmt lint clippy test`, plus `--ci --runner ubuntu` for `cfg(not(macos))` code. Other agent tools: `.agents/guides/git-and-prs.md#agent-tools`.
 - Packages & phones: `node tools/checks/conventions/conventions.test.mjs`, package tests, `tsrs`; build full Swift/Kotlin targets and keep phone parity.
 - Shared GitHub API budget: wait with `gh pr checks <pr> --watch` / `gh run watch <id>`, never poll. Never pipe `git push` through `tail`/`head`, quote zsh globs (`--include='*.rs'`), never kill processes by name.
 

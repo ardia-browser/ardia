@@ -55,6 +55,15 @@ class BlockingSettingsTest {
     }
 
     @Test
+    fun aSiteCoversItsSubdomainsHoweverManyLabelsTheyHave() {
+        val settings = BlockingSettings(InMemoryBlockingStore()).apply { setExempt("example.com", true) }
+        for (labels in 1..121) {
+            assertTrue("$labels labels", settings.isExempt("a.".repeat(labels) + "example.com"))
+            assertFalse("$labels labels", settings.isExempt("a.".repeat(labels) + "example.org"))
+        }
+    }
+
+    @Test
     fun hostsNameSitesAsTheSharedCoreDoes() {
         val spellings = JSONObject(sharedTable("site-spellings"))
         val sites = spellings.keys().asSequence().associateWith(spellings::getString).filterValues { it.isNotEmpty() }

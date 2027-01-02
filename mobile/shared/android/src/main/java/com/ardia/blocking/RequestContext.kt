@@ -278,7 +278,7 @@ internal class RequestContext {
     }
 
     companion object {
-        const val MAX_LABELS = 64
+        const val MAX_LABELS = 128
         const val GLOB_STEPS_PER_REQUEST = 2_000_000
         const val PARTY_UNKNOWN = -1
         private const val PARTY_UNCOMPUTED = -2

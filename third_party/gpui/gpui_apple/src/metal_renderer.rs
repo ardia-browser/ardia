@@ -1748,7 +1748,7 @@ impl MetalRenderer {
             self.fast_layers.clear();
             self.visible_tiles.clear();
             if size.width.0 == 1 && size.height.0 == 1 {
-                self.release_active_caches_for_park();
+                self.atlas_cache.clear();
             }
         }
         if size.width.0 == 1 && size.height.0 == 1 {
@@ -1771,42 +1771,28 @@ impl MetalRenderer {
         self.sprite_atlas.trim()
     }
 
-    fn release_active_caches_for_park(&mut self) {
-        if self.sprite_atlas.gpu_reads().outstanding_reads() != 0 {
-            return;
-        }
-        let untracked = self.has_untracked_work();
-        self.atlas_cache.clear();
-        self.release_idle_instance_ring();
-        self.release_transient_targets(untracked);
-    }
-
     fn set_purgeable_volatile(&mut self) {
-        if self.parked || self.sprite_atlas.gpu_reads().outstanding_reads() != 0 {
+        if self.parked && self.instance_ring.buffer.is_none() {
             return;
         }
-        let untracked = self.has_untracked_work();
         self.parked = true;
         if let Some(render_pass) = &mut self.render_pass {
             render_pass.clear_texture();
         }
         self.chrome_surfaces.drop_spares();
-        self.core_video_texture_cache = None;
-        self.release_idle_instance_ring();
-        self.release_transient_targets(untracked);
+        self.release_frame_resources();
         self.sprite_atlas.trim();
     }
 
-    fn release_transient_targets(&mut self, untracked: bool) {
+    fn release_frame_resources(&mut self) {
         self.fast_clip_groups.clear();
         self.visible_tiles.clear();
-        if self.group_textures.is_empty()
-            && self.group_masks.is_empty()
-            && self.fast_layers.is_empty()
-        {
+        if self.instance_ring.buffer.is_none() {
             return;
         }
-        let fence = if untracked {
+        let in_flight =
+            self.has_untracked_work() || self.sprite_atlas.gpu_reads_ref().outstanding_reads() != 0;
+        let fence = if in_flight {
             let Some(fence) = self.command_queue.commandBuffer() else {
                 return;
             };
@@ -1818,41 +1804,15 @@ impl MetalRenderer {
             mem::take(&mut self.group_textures),
             mem::take(&mut self.group_masks),
             self.fast_layers.release_textures(),
+            self.instance_ring.release(),
+            self.core_video_texture_cache.take(),
+            mem::take(&mut self.pending_resources),
+            mem::take(&mut self.unstamped_resources),
         );
         let Some(fence) = fence else {
             return;
         };
         let held = Cell::new(Some(released));
-        let release = RcBlock::new(
-            move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
-                held.take();
-            },
-        );
-        unsafe {
-            fence.addCompletedHandler(RcBlock::as_ptr(&release));
-        }
-        submit(&fence);
-    }
-
-    fn release_idle_instance_ring(&mut self) {
-        if !self.instance_ring.can_release() {
-            return;
-        }
-        let fence = if self.instance_ring.has_untracked() {
-            let Some(fence) = self.command_queue.commandBuffer() else {
-                return;
-            };
-            Some(fence)
-        } else {
-            None
-        };
-        let Some(buffer) = self.instance_ring.release() else {
-            return;
-        };
-        let Some(fence) = fence else {
-            return;
-        };
-        let held = Cell::new(Some(buffer));
         let release = RcBlock::new(
             move |_: ptr::NonNull<ProtocolObject<dyn MTLCommandBuffer>>| {
                 held.take();
@@ -3997,10 +3957,6 @@ impl InstanceRing {
         self.untracked_start != self.tail
     }
 
-    fn can_release(&self) -> bool {
-        self.buffer.is_some() && !self.completion.load_masks().1
-    }
-
     fn release(&mut self) -> Option<Retained<ProtocolObject<dyn MTLBuffer>>> {
         let buffer = self.buffer.take()?;
         self.ptr = ptr::null_mut();
@@ -4010,6 +3966,7 @@ impl InstanceRing {
         self.untracked_start = self.tail;
         self.untracked_bytes = 0;
         self.has_classic_in_flight = false;
+        self.completion = Arc::new(RingCompletion::new());
         Some(buffer)
     }
 
@@ -8303,6 +8260,128 @@ mod tests {
                 .tail
                 .wrapping_sub(renderer.instance_ring.head)
                 < RING_SLOTS
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn a_parked_window_frees_its_last_frame_once_the_gpu_is_done_in_every_order() -> Result<()> {
+        #[derive(Clone, Copy, Debug, PartialEq)]
+        enum Step {
+            Draw,
+            Hide,
+            Idle,
+            Show,
+            GpuDone,
+        }
+        const STEPS: [Step; 5] = [
+            Step::Draw,
+            Step::Hide,
+            Step::Idle,
+            Step::Show,
+            Step::GpuDone,
+        ];
+        const LENGTH: u32 = 4;
+        let tiny = size(DevicePixels(1), DevicePixels(1));
+        let full = size(DevicePixels(64), DevicePixels(64));
+        let mut scene = Scene::default();
+        for color in [gpui::red(), gpui::blue()] {
+            let bounds = scaled_bounds(0., 48., 48.);
+            scene.push_group(0.5);
+            scene.insert_primitive(gpui::Quad {
+                bounds,
+                content_mask: ContentMask { bounds },
+                background: color.into(),
+                ..Default::default()
+            });
+            scene.pop_group();
+        }
+        scene.finish();
+        let mut renderer = MetalRenderer::new_headless(Default::default())?;
+        renderer.command_queue = renderer.device.newCommandQueue().context("a queue")?;
+        let picture = renderer.render_scene_to_image(&scene, full)?;
+        renderer.render_scene(&scene, full)?;
+        let target = renderer
+            .headless_render_target
+            .clone()
+            .context("a target")?;
+        for code in 0..2 * STEPS.len().pow(LENGTH) {
+            let event = code % 2 == 0;
+            let steps = (0..LENGTH).map(|at| STEPS[code / 2 / STEPS.len().pow(at) % STEPS.len()]);
+            let steps: Vec<Step> = std::iter::once(Step::Draw)
+                .chain(steps)
+                .chain([Step::GpuDone])
+                .collect();
+            let mut stall = Some(renderer.stall_gpu_queue()?);
+            let mut hidden = false;
+            let mut frames = Vec::new();
+            let mut drawn = Vec::new();
+            for step in &steps {
+                objc2::rc::autoreleasepool(|_| -> Result<()> {
+                    match step {
+                        Step::Draw => {
+                            let format = target.pixelFormat();
+                            let frame = renderer.render_frame_inner(
+                                &scene,
+                                &target,
+                                full,
+                                full,
+                                format,
+                                event,
+                                event,
+                                &[],
+                            )?;
+                            submit(&frame);
+                            frames.push(frame);
+                        }
+                        Step::Hide => renderer.set_drawable_size(tiny, true),
+                        Step::Idle => renderer.set_drawable_size(tiny, false),
+                        Step::Show => renderer.set_drawable_size(full, false),
+                        Step::GpuDone => drop(stall.take()),
+                    }
+                    let textures = renderer.group_textures.iter();
+                    drawn.extend(textures.map(objc2::rc::Weak::from_retained));
+                    Ok(())
+                })?;
+                hidden = match step {
+                    Step::Hide | Step::Idle => true,
+                    Step::Show | Step::Draw => false,
+                    Step::GpuDone => hidden,
+                };
+                let held = || {
+                    drawn
+                        .iter()
+                        .filter(|texture| texture.load().is_some())
+                        .count()
+                };
+                if stall.is_some() {
+                    assert_eq!(
+                        held(),
+                        drawn.len(),
+                        "{steps:?} freed what the GPU still reads"
+                    );
+                    continue;
+                }
+                for frame in frames.drain(..) {
+                    wait_until_rendered(&frame).with_context(|| format!("{steps:?}"))?;
+                }
+                if hidden {
+                    let deadline = Instant::now() + Duration::from_secs(10);
+                    while held() > 0 && Instant::now() < deadline {
+                        std::thread::yield_now();
+                    }
+                    assert_eq!(held(), 0, "{steps:?} keeps a hidden window's textures");
+                }
+            }
+            renderer.set_drawable_size(full, false);
+            assert_eq!(renderer.render_scene_to_image(&scene, full)?, picture);
+        }
+        renderer.parked = true;
+        assert!(renderer.instance_ring.buffer.is_some());
+        renderer.set_drawable_size(tiny, false);
+        assert!(
+            renderer.instance_ring.buffer.is_none(),
+            "a park that got no fence is never tried again"
         );
         Ok(())
     }

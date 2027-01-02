@@ -1084,7 +1084,7 @@ pub fn batches_from_rest(
             next.at = at;
         }
         for (flag, slot) in [("r", &mut next.r), ("f", &mut next.f), ("ok", &mut next.ok)] {
-            *slot = trim.get(flag).map(|_| 1);
+            *slot = (trim.get(flag).and_then(Value::as_f64) == Some(1.0)).then_some(1);
         }
         out.push(next);
     }

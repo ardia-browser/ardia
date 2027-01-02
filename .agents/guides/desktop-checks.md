@@ -3,7 +3,7 @@
 Static checks, Clippy, scale gate, and native dialog harnesses for `crates/`.
 
 ```sh
-scripts/check/check.sh --touched fmt lint clippy   # fmt, ast-grep, render-reach, clippy on touched crates
+scripts/check/check.sh --touched fmt lint clippy   # clippy on touched crates; fmt, ast-grep and render-reach on all
 scripts/check/check.sh lint                        # pattern rules + render reach (~seconds; CI gate)
 scripts/check/check.sh fmt                         # rustfmt crates/ and third_party/
 tools/checks/lint-patterns.sh                    # ast-grep rules + snippet tests

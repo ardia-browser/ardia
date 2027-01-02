@@ -96,7 +96,7 @@ For each fix:
 - Never run Sparkle's `generate_keys`, `sign_update` or `generate_appcast` locally without `--ed-key-file` pointing at
   a throwaway key: without it they use, or create, the signing key in the login keychain.
 
-**The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › The GPUI app as the Mac app): dispatch the
+**The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › Legacy migrations and rollback): dispatch the
 loop above, or a stable, with `version` and `dry_run`; `gpui_ref` defaults to the dispatched commit, whose checks must
 be green. CI builds `crates/app` as `com.ardia.browser`, refuses an engine older than the newest release's
 Chromium, signs and notarizes it, and its `macos-smoke`, `macos-smoke-rn` and `gpui-update-smoke` jobs (`macos-smoke.sh` against the newest published build
@@ -378,7 +378,7 @@ node scripts/perf/desktop/xbench.mjs clean --out $X/out --apps $X/apps --browser
 
 ## 5. Publish
 
-Both channels publish with `publish.sh` (`.agents/guides/releasing-reference.md` › Cutting a release, step 4). From CI, after the smoke test
+Both channels publish with `publish.sh` (`.agents/guides/releasing-reference.md` › Local build, publish, and smoke checks). From CI, after the smoke test
 and, for a stable, the perf gate passed, promote the dry run that passed them ("Promoting a dry run" below).
 Around a build started by hand, run `scripts/dev/agent/ci-lane release --minutes 60 --reason "<version>"`, then `scripts/dev/agent/ci-lane normal`:
 

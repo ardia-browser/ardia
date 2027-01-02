@@ -12,7 +12,7 @@
 ## Push-First Parallel Pipeline
 
 1. Worktree (`git worktree add <dir> -b <branch> origin/main`).
-2. Targeted checks (`scripts/check/check.sh --touched fmt lint clippy test`, `node tools/checks/conventions/conventions.test.mjs`), fail-on-revert check, and bug-class guard (ast-grep, invariant/contract test, Kani).
+2. Targeted checks (`scripts/check/check.sh --touched fmt lint clippy test`, `node tools/checks/conventions/conventions.test.mjs`), fail-on-revert check, and bug-class guard (ast-grep, invariant/contract test, Kani). Without the toolchain, or when the user skips local builds, open the PR and let CI check it.
 3. Push and open the PR (`Closes #N`) so CI and CodeRabbit start now.
 4. In parallel, build before/after (`scripts/platform/macos.sh --release`), record 60 fps (`scripts/dev/agent/film-flow`), and attach via `gh pr edit --attach`.
 5. Resolve CI/review findings, then land. Never serialize filming before pushing.
@@ -29,7 +29,7 @@ Each one is in `scripts/dev/agent/` and explains itself with `--help`.
 
 | Tool | Use it to |
 | --- | --- |
-| `run` | Run a build, test or check in a free cargo slot here, on another Mac or on CI (`--ci --runner ubuntu`); `--fail-on-revert` and `--mutants` prove a test |
+| `run` | Run a build, test or check in a free cargo slot here, on another Mac or on CI (`--ci --runner ubuntu`); `--fail-on-revert` and `--mutants` prove a test. **A CI run is public**, see below |
 | `remote-check` | See compiler errors for your changed crates from a build Mac before a push |
 | `worktree-setup` | Link `node_modules` into a worktree, seed its `target/` and keep its pushes off `main`; never `cp -Rc node_modules` |
 | `warm-main` | Keep warm `origin/main` targets and a built `main.app` for "before" videos |
@@ -42,13 +42,15 @@ Each one is in `scripts/dev/agent/` and explains itself with `--help`.
 | `build-folders`, `git-upkeep` | Free disk from old build folders; repack a shared clone once |
 | `guard-launch --enable` | Turn on the local guards against pushes to `main`, wiped edits and kills by name |
 
+**A CI run is public.** When `run` goes to CI, which it also does by itself when no slot is free, it pushes the whole worktree to `agent-check/<nonce>` on GitHub: uncommitted files, and local commits with their messages. Mark work that must stay here with an empty file named `PRIVATE` in its folder, or a commit message line starting with `Private:`; the run then stops with exit 65 before it pushes. To keep a run off CI, use `--local` or `--host <mac>`.
+
 Checks to run by hand, when a change touches what they cover:
 
 | Check | It shows |
 | --- | --- |
 | `node scripts/dev/agent/kill-while-deleting.mjs --app <app>` | A profile deletion cut short by a crash finishes cleanly. Also run it before every stable release |
-| `node scripts/check/password-save-check.mjs <app>`, `password-edit-check.mjs` | Saving a login is offered, and an edited password is the one a form gets |
-| `node scripts/check/page-stretch-check.mjs <app>`, `page-window-drag-check.mjs` | A page springs back after a quick second touch; a press on a page header would start a window drag. It never drags: prove that with real mouse input in a visible, active copy |
+| `node scripts/check/password-save-check.mjs <app>`, `node scripts/check/password-edit-check.mjs <app>` | Saving a login is offered, and an edited password is the one a form gets. Run the first when `chromium-password-bubble-hook.patch` or its Chromium base changes |
+| `node scripts/check/page-stretch-check.mjs <app>`, `node scripts/check/page-window-drag-check.mjs <app>` | A page springs back after a quick second touch; a press on a page header would start a window drag. It never drags: prove that with real mouse input in a visible, active copy |
 | `scripts/dev/agent/config-matrix` | UI changes across layouts and modes |
 | `scripts/dev/agent/trackpad`, `python3 scripts/dev/agent/real_input.py` | Scrolls, clicks and keys sent like a person's, without taking the pointer or on a CI runner |
 | `scripts/platform/linux/a11y_tree.py` | What the running Linux app tells assistive technology |
@@ -76,3 +78,4 @@ Check before editing non-trivial changes and before merging; note under `## Blas
 - **Three bug questions** (in every bug-fix PR): (1) Why did it happen? (2) Why did tests/checks/review miss it? (3) Where are siblings? Reproduce each; fix same-path siblings here, file issues for others.
 - **Reviews**: `<=300 LOC` PRs go straight to CodeRabbit (`@coderabbitai review` if skipped; clean Codex on HEAD also counts; Greptile advisory; no score-only `sol-loop`). Optional pre-PR one-shot prose review (concrete bugs: file, line, severity, input; same provider/model) only for `>300 LOC` or risky areas (`screen_share`, `plugins`, `window`, `engine`, races, crashes, security, migrations, sync). If CodeRabbit is down or a maintainer picks another review, hand HEAD to an independent reviewer who didn't write the change (another agent on the user's chosen provider, or a person; never self-review), then document reviewer/SHA/findings and add `ai-review-waived` last ([landing](landing.md#opt-in-holds-and-waivers)).
 - **Scope & stop-loss**: in scope — hostile remote/pages/extensions, crashes, data loss, cross-platform breakage; out of scope (decline in 1 line) — same-user local TOCTOU, extension-ID collisions, dev-tool ms races, speculative locks/caches. Reproduce before fixing; cut before growing; keep new tests in the area's existing file. Simplify/split if round 2 still finds real bugs or `git diff --shortstat <base>` exceeds ~3× first reviewed size; hand to owner after round 5.
+- Ask a reviewer for concrete bugs (file, line, severity, failing input), never a score. A finding never widens scope: accept it only when the intended case is wrong or your change broke a caller.

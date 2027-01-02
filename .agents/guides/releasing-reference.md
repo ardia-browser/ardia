@@ -16,9 +16,12 @@ GitHub releases of `ardia-browser/ardia` (`v<version>`) ship on **stable** (`0.2
 - **Selection:** `ACUpdateChannel` default (Settings > General), initialized on first launch from `Info.plist` (`AC_UPDATE_CHANNEL=nightly` for `-nightly.<n>`). Stable omits `<sparkle:channel>`; nightly sets `<sparkle:channel>nightly</sparkle:channel>` (`crates/app/src/updater/channel.rs`). Switching to Stable never downgrades.
 - **Build numbers:** Sparkle compares `sparkle:version` (`ARDIA_BUILD` / `CURRENT_PROJECT_VERSION`), not version strings (`-nightly.1` and `-nightly.2` compare equal). `ARDIA_BUILD` is monotonic across both channels and **never drops below 15000** (#20274).
 - **Feeds & links:** GitHub `latest` skips prereleases, so `releases/latest/download/appcast.xml` is always newest stable's asset. Nightlies `--clobber` upload merged `appcast.xml` (`scripts/release/appcast.py merge`, 3 items/channel) onto latest stable and `Ardia-Nightly.dmg` onto `nightly` (`https://ardia.dev/nightly`). Stable links pin one tag in `apps/site/src/data/release.json`.
-- **Intel (`x86_64`):** separate build (`ARDIA_ARCH=x86_64`, `engine/prebuilt/macos-x64.tsv`), separate feed `appcast-x86_64.xml` (`https://ardia.dev/appcast-x86_64.xml`; Sparkle 2.9.6 cannot filter arm64 vs x64 in one feed), and `https://ardia.dev/nightly-intel`.
+
+### Intel Macs
+
+- **Separate build and feed:** separate build (`ARDIA_ARCH=x86_64`, `engine/prebuilt/macos-x64.tsv`), separate feed `appcast-x86_64.xml` (`https://ardia.dev/appcast-x86_64.xml`; Sparkle 2.9.6 cannot filter arm64 vs x64 in one feed), and `https://ardia.dev/nightly-intel`.
   - Apple Silicon stable carries over `appcast-x86_64.xml`; Intel publish refuses auto-fallback to an older stable (`PUBLISH_FEED_FROM=<tag>` or `PUBLISH_NEW_FEED=1` required).
-  - Restore lost `appcast-x86_64.xml`: download from newest stable carrying a valid one, validate with `node scripts/release/feed-check.mjs appcast-x86_64.xml <version>`, and `--clobber` upload to latest stable (never use pre-merge `macos-x64` artifact).
+  - Restore lost `appcast-x86_64.xml`: download from newest stable carrying a valid one, validate with `node scripts/release/feed-check.mjs appcast-x86_64.xml <version>`, and `--clobber` upload to latest stable (never use pre-merge `macos-x64` artifact). `feed-check.mjs` does not see missing releases: compare the copy with the published Intel releases and merge any missing signed items first, since the next Intel publish merges onto it and does not bring them back.
 - **Switching off Nightly:** `crates/app/src/updater/staging.rs` answers Skip to Sparkle (never delete Sparkle's cache); quit waits ≤8 s off main thread. Verify with `scripts/release/channel-test.sh <Ardia.app>`.
 
 ## Every platform
@@ -63,7 +66,7 @@ scripts/release/macos-smoke.sh dist/<version> <version>
 gh workflow run release.yml -R ardia-browser/ardia --ref main -f version=<version> -f dry_run=false -f from_run=<dry-run id>
 ```
 
-- **Smoke gaps:** Deltas (`delta-test.sh` skips outside CI with `SMOKE_REAL_IDENTITY=1`), carry-over (`carryover.sh`/`signed-carryover.sh` deleted 2026-12-29), Intel (arm64 only). Manually unpack zip (`ditto -x -k`), launch with `ARDIA_BACKGROUND=1`, throwaway `ARDIA_DATA_DIR`, and `ARDIA_REMOTE_DEBUGGING_PORT`, load a page via CDP, re-verify `codesign --verify --deep --strict`, and check post-update tab with `ARDIA_INSTANCE=releaseNotes` + `release-notes.json` (`{"version":1,"lastVersion":"<prev>","pending":null}`).
+- **Smoke gaps:** Deltas (`delta-test.sh` skips outside CI with `SMOKE_REAL_IDENTITY=1`), carry-over (`carryover.sh`/`signed-carryover.sh` deleted 2026-12-29), Intel (arm64 only). Manually unpack zip (`ditto -x -k`), launch with `ARDIA_BACKGROUND=1`, throwaway `ARDIA_DATA_DIR`, and `ARDIA_REMOTE_DEBUGGING_PORT`, load a page via CDP, re-verify `codesign --verify --deep --strict`, and check post-update tab with `ARDIA_INSTANCE=releaseNotes` + `release-notes.json` (`{"version":1,"lastVersion":"<prev>","pending":null}`): the first launch must open one `release-notes#<version>` tab, and a second launch none.
 - **Release helpers:** `scripts/release/version-order.swift` checks with the Sparkle SDK that successive releases sort in ascending order, and `scripts/release/sparkle-host.swift` runs a real Sparkle update (both through `channel-test.sh` and `update-test.sh`). `scripts/release/check-runs.sh` reads paginated checks, `scripts/release/pack-build.sh` packs a build, and `scripts/release/quit.swift` stops the test app.
 - **Publish & lock:** `scripts/release/publish.sh <version>` (`--dry-run`) and `scripts/release/rollout-everyone.sh <version>` take atomic `release-lock` branch (break stale >2 h lock only via `--break-lock`), and `publish.sh` merges the live feed and publishes the release + Homebrew cask (`PUBLISH_TAP=0` skips; `scripts/release/update-tap.sh <version>` updates the cask later). It doesn't update the site: `release.yml` does that in its own step, so after a local publish run `node scripts/release/site-version.mjs <version>`, land its changes on `main`, then `pnpm -C apps/site run deploy` (for stable with Intel, after both publishes).
 
@@ -99,6 +102,7 @@ If `publish.sh` stops on missing/broken `appcast.xml` on latest stable:
    ```bash
    python3 -I scripts/release/appcast.py merge /tmp/feed/appcast.xml <feed-with-item> <missing-version> /tmp/feed/appcast.xml
    ```
+   If no copy of an item is left, leave that release out and publish a newer one.
 4. Re-diff and upload as `appcast.xml`:
    ```bash
    gh release upload "$(gh release view -R ardia-browser/ardia --json tagName -q .tagName)" -R ardia-browser/ardia --clobber /tmp/feed/appcast.xml
@@ -139,6 +143,7 @@ gh release upload "engine-$key" -R ardia-browser/ardia --clobber "$dir/ArdiaCore
 - **Identity continuity:** `com.ardia.browser`, `Ardia`, team `U5L5T3NGVV`, `Ardia Safe Storage`, and `~/Library/Application Support/com.ardia.browser/Chromium` are unchanged across CEF→ArdiaCore (0.2.22), Netnyahoo→Ardia (0.2.33; `crates/mobile-sync/src/companion/legacy.rs`, `netnyahoo.com` in `infra/site/hexclave.deploy.ts`), and RN→GPUI (0.2.50-nightly.1 / 0.2.51). Alerts helpers carry Ardia's name/icon for macOS notification prompts.
 - **Profile adoption lock:** `chromium-profile-acquired-hook.patch` pauses Chromium after acquiring `Chromium/SingletonLock` so GPUI snapshots RN JSON/`*.nns`/engine prefs (excluding `sync-state.nns`/`sync-journal*.nns`) with fsync + SHA-256 manifest into `Backups/react-native-<ms>/` + `gpui-adopted.json` before touching the dir (failure exits 4; mock/unhooked engine on non-scratch dirs refused). Sync moves into `sync/` leaving stub `sync.json` + `sync/legacy-g<generation>/`.
 - **Rolling back GPUI → React Native:**
-  1. **Global:** release from `release/legacy-desktop` (`mac-rn-final`) with `ARDIA_BUILD` above GPUI's; run `macos-smoke.sh` first.
+  1. **Global:** release from `release/legacy-desktop` (`mac-rn-final`) with `ARDIA_BUILD` above GPUI's, on the channel whose users need it: a nightly never reaches Stable users, so they need a stable patch. Run `macos-smoke.sh` first.
   2. **Single user:** quit Ardia, install an RN release with Chromium **≥** GPUI's (never downgrade Chromium profiles), switch Settings > General to Stable, re-enable sync.
   3. **If RN cannot read GPUI data:** quit, restore `Backups/react-native-<ms>/` into `~/Library/Application Support/com.ardia.browser/` **excluding sync files** (`sync.json`, `sync-state*.nns`, `sync-journal*.nns`) to avoid sequence-number reuse, then relaunch and re-enable sync.
+- **Release lock:** take, break and free it only through the release scripts, whose pushes fail if someone else holds it.

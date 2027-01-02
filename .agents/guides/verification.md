@@ -52,14 +52,16 @@ Direct binary: `<app>/Contents/MacOS/ardia --background --data-dir ~/scratch/dat
 - **CI**: `macos-26` is unlocked (Blacksmith Macs are locked). Japanese IME on `macos-26` needs a self-activating helper (`TISEnableInputSource`/`TISSelectInputSource`) on first launch (#18443). Linux X11 needs a WM (`scripts/platform/linux/apt-install.sh xvfb openbox xdotool`).
 - **`cua-driver` caveats**: layer `-1000000` rejects keyboard/`bring_to_front`; desktop `move_cursor` skips `mouseMoved`; pass `"max_image_dimension": 0` (or match `session` + `capture_id`) and verify via `move_cursor` + `get_cursor_position`; `type_text` needs `x,y`; video needs persistent `cua-driver mcp`.
 - **System Accessibility Preferences**: toggle real macOS System Settings (`Accessibility-Settings.extension?Motion` / `?Display`, `activates = false`) via background `AXPress`, verify `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` from an independent observer, restore afterward, never publish full Settings captures.
+- An agent that already holds the lock must not run `--take` again: it deadlocks. If Settings comes to the front by itself, stop and report it; never force focus back.
 
 ## Filming, Liquid Glass, and Locked-Screen Captures
 
-- **Recorder & `ARDIA_FRAME_TAP`**: `scripts/dev/agent/film-flow --scenario <name> --before <app> --after <app> --out <mp4>` (`--list`) drives hidden macOS (`ARDIA_FRAME_TAP`) or Linux (Xvfb) into a 60 fps side-by-side MP4 (build macOS via `scripts/platform/macos.sh --release [--runtime-shaders]`). Film in a light/colored theme (never pitch-black unless dark-only bug); Homebrew `ffmpeg` lacks `drawtext` (overlay PNG labels). `ARDIA_FRAME_TAP` captures GPUI layer only (pages/glass appear mid-grey) — verify encoder stderr, frame count, and decoded frames + PTS (trace rows aren't 1:1 with encoded frames).
+- **Recorder & `ARDIA_FRAME_TAP`**: `scripts/dev/agent/film-flow --scenario <name> --before <app> --after <app> --out <mp4>` (`--list`) drives hidden macOS (`ARDIA_FRAME_TAP`) or Linux (Xvfb) into a 60 fps side-by-side MP4 (Linux captures at 30 fps, so it is no proof of 60 fps motion there) (build macOS via `scripts/platform/macos.sh --release [--runtime-shaders]`). Film in a light/colored theme (never pitch-black unless dark-only bug); Homebrew `ffmpeg` lacks `drawtext` (overlay PNG labels). `ARDIA_FRAME_TAP` captures GPUI layer only (pages/glass appear mid-grey) — verify encoder stderr, frame count, and decoded frames + PTS (trace rows aren't 1:1 with encoded frames).
 - **Liquid Glass & locked screen**: capture **key** windows over an identical backdrop (`order(.below, relativeTo:)`, `max_image_dimension: 0`) via WindowServer/SCK, plus non-key surfaces like PiP (`_hasActiveAppearance`; find via `CGWindowListCopyWindowInfo`, layer > 0). SCK: `_ = NSApplication.shared` first, one recorder at a time under `caffeinate -d -u -t 900` + deadline, `desktopIndependentWindow:` only. On locked screens, wrap `screencapture` in `timeout 20` or use `ARDIA_SHOTS=<dir> cargo test -p ui --test shots` + socket state.
 - **Platform filming & engine A/B**:
   - Linux: stage engine swaps via `python3 scripts/platform/linux/package.py --out <engine> --app-lib <lib> --stage-only <dir>` (`chrome` -> `ardia`); install runner deps with `scripts/platform/linux/apt-install.sh`.
-  - Windows: `scripts/dev/film-windows.ps1 -Data <dir in RUNNER_TEMP> [-Live]`; run `scripts/ci/clear-windows-desktop.ps1` on `windows-11-arm` (use Win11 or `scripts/dev/test-lab/win11-vm.sh`, not Server, for Share/shell). Screen-sharing picker (`engine/desktop-unsupported-ops.json`) is macOS-only.
+  - Android: `scripts/dev/agent/film-android`. Linux on GNOME (Wayland): `scripts/dev/agent/film-gnome`. Both film a real session in CI, which Xvfb does not replace.
+  - Windows: `scripts/dev/agent/film-windows` runs `scripts/dev/film-windows.ps1 -App <app> -Plan <json> -Scenario <name> -Side before|after -Out <mp4>` (`-Data <dir in RUNNER_TEMP>` and `-Live` are optional); run `scripts/ci/clear-windows-desktop.ps1` on `windows-11-arm` (use Win11 or `scripts/dev/test-lab/win11-vm.sh`, not Server, for Share/shell). Screen-sharing picker (`engine/desktop-unsupported-ops.json`) is macOS-only.
   - macOS engine A/B: lookup in `engine/prebuilt/macos-arm64.tsv`, verify SHA-256, replace `Chromium Framework.framework`, sign inside-out (framework `--deep`, app with `crates/app/resources/Ardia.entitlements`, strip `com.apple.security.device.*` for camera/mic), prepare both via `prepareApp(..., { adhoc: true, entitlements: INJECTION_ENTITLEMENTS })`, print both SHA-256s, prove old fails.
 
 ## Reference Images
@@ -69,6 +71,7 @@ Direct binary: `<app>/Contents/MacOS/ardia --background --data-dir ~/scratch/dat
 ## Frame Analysis
 
 Check size/FPS with `ffprobe`, extract spike frames (`ffmpeg -v error -i rec.mov -fps_mode passthrough -vf "select='between(n,START,END)',crop=iw*0.50:ih*0.35:iw*0.02:ih*0.05" h/%04d.png`), build a 6–9 frame `xstack` montage, and zoom 2–4× (`scale=iw*2:-1:flags=neighbor`) on before + after for 1 px / corner / glass-lag checks; delete frame dirs afterward.
+- Never judge motion from a low-FPS or downscaled recording.
 
 ## Performance, Memory & Boundaries
 

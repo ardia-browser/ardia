@@ -5,7 +5,7 @@ Hard-won rules and platform traps for the Rust/GPUI desktop app (`crates/`, `thi
 ## Fast Checks, Builds & Platform Parity
 
 - **Preview & checks**: `scripts/dev/ui-preview.mjs --watch layout fresh` ([CONTRIBUTING.md](../../CONTRIBUTING.md#preview-a-rust-desktop-view)); `scripts/check/check.sh --touched fmt lint clippy` (fast) / `+ test` (pre-push).
-- **Non-macOS `cfg` paths**: macOS never compiles `cfg(not(target_os = "macos"))` — verify on Linux/Windows CI or `--crates <crate> clippy test`. Never add silent no-op stubs (`silent-platform-answer`).
+- **Non-macOS `cfg` paths**: macOS never compiles `cfg(not(target_os = "macos"))` — run `scripts/dev/agent/run --ci --runner ubuntu -- scripts/check/check.sh --crates <crate> clippy test` (or `--runner windows`), or `scripts/check/cross.sh linux|windows`. Never add silent no-op stubs (`silent-platform-answer`).
 - **Cross-platform dialogs**: `UiHost::confirm_attached`, `AppCoordinator::ask_in_window*`, and `AppCoordinator::choose_path` (`crates/app/src/library_actions/dialogs/`, shared state in `crates/app/src/path_picker.rs`).
 - **Ubuntu `app` tests need unlocked Secret Service**: `XDG_DATA_HOME=$(mktemp -d) dbus-run-session -- bash -c 'printf ardia-ci | gnome-keyring-daemon --unlock --components=secrets >/dev/null && exec <test cmd>'`.
 - **Metal Toolchain**: `xcodebuild -downloadComponent MetalToolchain` once per Mac. CLT-only Macs outside CI auto-add `--features <dep>/runtime_shaders` via `scripts/lib/runtime-shaders.sh` (`GPUI_CHECKS_RUNTIME_SHADERS=1|0` overrides); CI/release require real `metal`.
@@ -51,6 +51,8 @@ Hard-won rules and platform traps for the Rust/GPUI desktop app (`crates/`, `thi
 - **Layered hosts, maximize & drop order**: `NativeViews::attach` uses opaque layered host when GPUI has `WS_EX_NOREDIRECTIONBITMAP` and child lacks it (needs Win8+ `supportedOS` manifest). Unfocused maximize stacks below active window first and defers `zoom()` resize. `WindowsPlatform` keeps `_ole` last so COM releases before OLE uninit; window init passes via `fast::creation` (never `lpCreateParams`).
 - **Text format cache & exit threads**: `gpui_windows/src/fast/text_format_cache.rs` keys on font + size only (icon fonts have 0-width space). `Early` (`gpui_windows/src/fast/early_devices.rs`) and drag-drop prewarm join before platform drop (`tools/checks/invariants/windows-graphics-thread-ends-first.mjs`).
 - **Tests**: run `cargo test -p gpui_windows -p gpui_platform --features gpui_windows/test-support --lib` (`gpui_platform` embeds `windows-manifest`). Never unload keyboard layouts. Real clipboard tests need an owning window (`clipboard::native_tests`, `#[ignore]`, count pinned in `scripts/ci/test-runner.py`).
+- **Focus between window and page**: give keys back to a page once per GPUI focus request, and once more only after a real `FocusOut` (not `NotifyInferior`), or wlroots and Ardia trade focus forever. Pass on focus with the XInput2 event time, never the current time. The `FocusIn` that answers our own request (`asked_for`) never moves GPUI focus (#17681).
+- **Fractional scale gaps**: never let the app round its own window size. It can't help tiled windows and makes others jump.
 
 ## Accessibility Tree (AccessKit)
 
@@ -68,6 +70,8 @@ Hard-won rules and platform traps for the Rust/GPUI desktop app (`crates/`, `thi
 - **Isolation**: `MockBrowserEngine` starts tab IDs at 1. Put coordinator state in `coordinator::Bridge`, per-scope state in `control_scope::PerScope` (enter `ControlScope::isolated()` in `AppCoordinator` tests), hold telemetry serial lock / `test_client::quiet_unless_counting()`, and construct private launch hubs in tests.
 - **CI Mac Metal / WebKit GPU hangs**: exiting with in-flight Metal command buffers causes `kIOGPUCommandBufferCallbackErrorHang` in sibling processes. Wait via `metal_renderer::wait_until_rendered`; GPUI uses `frames_at_exit::submit` (`tools/checks/invariants/frames-end-before-the-process.mjs`). Register pixel tests in `MACOS_READS_GPU_PIXELS[_HARNESSES]` (`scripts/ci/test-runner.py`; `tools/checks/invariants/gpu-readers-wait-their-turn.mjs`) to serialize against `webkit_exit_teardown`.
 - **Clocks, runners & env**: advance both `cx.background_executor().now()` and `sidebar::motion_clock` when needed; don't compare scene state across `cx.run_until_parked()`. `macos-26` is 1024×768 (`visibleFrame` 1024×674). Bind+drop `TcpListener` on `127.0.0.1:0` for connection-refused tests and assert the error page. Build `NSEvent` with explicit chars in macOS key tests. On Linux (`umask 0002` in CI), create dirs via `crate::test_folders::{tempdir, create_dir_all}` and place missing-folder watches under a fresh temp dir.
+- A test that holds the Windows clipboard must pass its own window: `OpenClipboard(None)` does not keep another thread out (#17359).
+- "Matches the old app" is never a reason to keep a visible bug. Never raise a design baseline to land hand-built styling: move the look into a primitive, then `node tools/checks/invariants.test.mjs --update-design-baseline`.
 
 ## Benchmarking, Telemetry & Crash Debugging
 

@@ -41,6 +41,7 @@ node scripts/dev/symbols/name-stripped-build.mjs --target <Ardia> --sibling <Ard
 gh release upload v<version> -R ardia-browser/ardia Ardia-<version>-symbol-map.tsv.gz
 ```
 Hermes and pre-symbol engines stay raw (backfill: `.agents/guides/releasing-reference.md` › Engines).
+- Match a binary to its symbols by build ID only, never by name. Never compare offsets between builds.
 
 ## Running, secrets, and tests
 

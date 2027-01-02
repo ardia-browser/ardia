@@ -36,6 +36,7 @@ The **Land gate** evaluates readiness on GitHub; the PR's agent merges by hand o
 - Every row points to a `main` Engine CI prerelease with expected archive name/URL and SHA-256 matching `<asset>.published.json` and GitHub's digest.
 
 Single `github-actions[bot]` commit on `main` (passes CLA) — never rebase, re-author, or push to it. Rollbacks/carry-overs fail `Land tables / verify` and go on a normal branch. `land` waives nothing else; add `hold` to pause. Workflow name avoids `engine*` (`scripts/ci/engine-trust.test.mjs`).
+- Don't rebase, re-author or push to a tables PR: it may be someone else's, and the branch cleanup only recognizes the bot's own commit.
 
 ## Visual proof
 

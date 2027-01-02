@@ -48,6 +48,8 @@ z3 crates/theme/tests/control_corners.smt2     # 1x unsat
 z3 crates/ui/tests/suggestion_layout.smt2      # 2x unsat
 z3 crates/ui/tests/chrome_layout.smt2          # 5x unsat (keep dimensions synced with Rust)
 ```
+- Compiling a test, a path filter or `cargo test --no-run` is not running it. A harness that relaunches itself must pass its name to the child.
+- A dispatched WebKit call can't be recalled: check its document and field, and count success only after the DOM answers.
 
 ## Test instances
 

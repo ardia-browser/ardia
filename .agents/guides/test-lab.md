@@ -57,5 +57,6 @@ Uses `virtio-win.iso` (SHA-256) + `scripts/dev/test-lab/win11/lab-firstlogon.ps1
 
 ## Safety
 
-- Build Macs may gate VMs via `~/.config/ardia/build-gate` (exit 75); use `scripts/dev/agent/locked` for locks.
+- Build Macs may gate VMs via `~/.config/ardia/build-gate` (exit 75 means no; the text says who holds the Mac). Start builds on another Mac only with `scripts/dev/agent/run --host <mac>`: a plain SSH build skips the gate. Use `scripts/dev/agent/locked` for locks.
 - Never touch `/Applications`, live profiles, or keychain; kill only recorded PIDs (`qemu`/`swtpm`), never by name.
+- Pass paths to remote commands through `remote_sh`, quoted, and stage files under fixed names, so a file name never runs as code. `up` never removes SSH keys: they may belong to another Mac.

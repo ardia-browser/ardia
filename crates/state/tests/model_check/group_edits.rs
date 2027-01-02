@@ -168,3 +168,45 @@ fn group_edits() {
         3,
     );
 }
+
+#[test]
+fn group_batches_list_each_tab_once_in_first_seen_order() {
+    for pinned in [false, true] {
+        for nested in [false, true] {
+            for drop_into in [false, true] {
+                for batch in 0..3_usize.pow(3) {
+                    let mut w = seed(3);
+                    let window = w.state.window_order[0].clone();
+                    let order = w.order(&window);
+                    let active = w.active(&window);
+                    let root = w.act(group(&order[..1], pinned)).group.unwrap();
+                    let target = if nested {
+                        w.act(group(&order[..1], pinned)).group.unwrap()
+                    } else {
+                        root.clone()
+                    };
+                    let tabs: Vec<_> = (0..3)
+                        .map(|i| order[batch / 3_usize.pow(i) % 3].clone())
+                        .collect();
+                    let mut expected = vec![order[0].clone()];
+                    for tab in &tabs {
+                        if !expected.contains(tab) {
+                            expected.push(tab.clone());
+                        }
+                    }
+                    let group = target.clone();
+                    w.act(if drop_into {
+                        Action::DropIntoGroup { group, tabs }
+                    } else {
+                        Action::AddToGroup { group, tabs }
+                    });
+                    check_invariants(&w.state);
+                    assert_eq!(w.active(&window), active);
+                    assert_eq!(w.state.groups[&target].tab_ids, expected);
+                    assert_eq!(w.state.groups[&root].tab_ids, expected);
+                    reload(&w.state);
+                }
+            }
+        }
+    }
+}

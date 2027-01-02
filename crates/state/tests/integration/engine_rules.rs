@@ -95,3 +95,23 @@ fn matching_respects_labels_scheme_and_port() {
         assert_eq!(rule_for(&settings, url), Some(Chromium), "{url}");
     }
 }
+
+#[test]
+fn a_rule_on_a_shared_name_leaves_the_sites_under_it_alone() {
+    for (typed, covered, others) in [
+        (
+            "github.io",
+            "https://www.github.io",
+            "https://someone.github.io",
+        ),
+        ("co.uk", "https://www.co.uk", "https://www.example.co.uk"),
+        ("www.com", "https://shop.www.com", "https://www.example.com"),
+    ] {
+        let mut settings = Settings::default();
+        let site = rule_site_from_input(typed).unwrap();
+        settings.website_engines.insert(site.clone(), Webkit);
+        assert_eq!(rule_for(&settings, &site), Some(Webkit), "{typed}");
+        assert_eq!(rule_for(&settings, covered), Some(Webkit), "{typed}");
+        assert_eq!(rule_for(&settings, others), None, "{typed}");
+    }
+}

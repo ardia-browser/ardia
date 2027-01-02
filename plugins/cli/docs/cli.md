@@ -2333,7 +2333,7 @@ nothing else runs the command against a real token connection.
 
 The a11y command uses axe-core 4.10.3 embedded in the program from `ts/vendor/axe.min.js` (its tarball's sha256 and
 npm's sha512 and the file's own sha256 in `ts/vendor/axe.json`, checked by `ts/tests/m3/capture.test.ts`); it never
-looks on disk.
+looks on disk. It takes one address: a second word (`a11y a.test b.test`) is a usage error before any page opens.
 
 ## Browsing data
 

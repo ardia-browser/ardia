@@ -5,7 +5,7 @@ import type { Ctx } from "../commands/ctx.ts";
 import { register } from "../commands/index.ts";
 import { normalizeUrl, parse } from "../commands/parse.ts";
 import { currentOrNew } from "../commands/shared.ts";
-import { BrowseError } from "../daemon-errors.ts";
+import { BrowseError, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { AUDIT_RUN } from "../js/index.ts";
 import AXE_PATH from "../../../vendor/axe.min.js" with { type: "file" };
@@ -53,6 +53,7 @@ export function auditLines(data: Json): string[] {
 
 export async function cmdA11y(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--tags": "value", "--selector": "value" });
+  if (args.length > 1) throw new Usage("Usage: ardia browse a11y [url] [--tags t1,t2] [--selector css]");
   let page: Page;
   if (args.length > 0) {
     page = await currentOrNew(ctx);

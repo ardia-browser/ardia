@@ -29,11 +29,11 @@ export function loginFromDraft(draft: Draft, existing: Login | null): Record<str
   const url = draft.url.trim();
   return {
     ...(existing ?? {}),
-    title: draft.title || hostLabel(url) || "Login",
+    title: draft.title.trim() || hostLabel(url) || "Login",
     username: draft.username,
     password: draft.password,
     urls: url ? [url, ...others] : others,
-    totp: draft.totp || undefined,
+    totp: draft.totp.trim() || undefined,
   };
 }
 

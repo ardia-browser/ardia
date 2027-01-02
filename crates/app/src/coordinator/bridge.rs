@@ -398,6 +398,7 @@ pub struct Bridge {
     pub readers: crate::reader::ReaderBook,
     pub open_when_done: HashSet<String>,
     pub(crate) history_loaded: HashMap<ProfileId, crate::history_sync::HistoryLoadState>,
+    pub(crate) history_query: crate::history_sync::HistoryQuerySlot,
     pub(crate) range_clears: crate::history_sync::RangeClears,
     pub downloads_watched: HashMap<String, EngineProfileId>,
     pub(crate) downloads_relist_pending: HashMap<String, crate::counted::Counted<()>>,

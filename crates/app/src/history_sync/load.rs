@@ -1,7 +1,4 @@
-use std::collections::HashSet;
 use std::{sync::Arc, time::Instant};
-
-use state::{BrowserState, ProfileId};
 
 pub(crate) enum HistoryLoadState<D = std::collections::HashSet<String>> {
     Pending(Arc<()>),
@@ -26,25 +23,35 @@ impl<D: Default> HistoryLoadState<D> {
     }
 }
 
-pub(super) fn can_rebase(removed: usize, changed: usize) -> bool {
-    removed == 0 && changed != 0
+#[derive(Default)]
+pub(crate) struct HistoryQuerySlot {
+    active: Option<Arc<()>>,
 }
 
-pub(super) fn ordered_history_profiles(
-    state: &BrowserState,
-    shown_profiles: &[ProfileId],
-) -> Vec<ProfileId> {
-    let mut seen = HashSet::with_capacity(state.profile_order.len());
-    let mut ordered = Vec::with_capacity(state.profile_order.len());
-    for profile in shown_profiles.iter().chain(state.profile_order.iter()) {
-        if !profile.is_incognito()
-            && state.profiles.contains_key(profile)
-            && seen.insert(profile.clone())
-        {
-            ordered.push(profile.clone());
-        }
+impl HistoryQuerySlot {
+    pub(crate) fn is_active(&self) -> bool {
+        self.active.is_some()
     }
-    ordered
+
+    pub(crate) fn acquire(&mut self) -> Option<Arc<()>> {
+        if self.active.is_some() {
+            return None;
+        }
+        let token = Arc::new(());
+        self.active = Some(token.clone());
+        Some(token)
+    }
+
+    pub(crate) fn release(&mut self, token: &Arc<()>) -> bool {
+        let Some(current) = self.active.as_ref() else {
+            return false;
+        };
+        if !Arc::ptr_eq(current, token) {
+            return false;
+        }
+        self.active = None;
+        true
+    }
 }
 
 pub(super) fn is_history_load_due<D>(state: Option<&HistoryLoadState<D>>, now: Instant) -> bool {
@@ -55,44 +62,8 @@ pub(super) fn is_history_load_due<D>(state: Option<&HistoryLoadState<D>>, now: I
     }
 }
 
-pub(super) fn mark_shared_engine_ready(
-    bridge: &mut crate::coordinator::Bridge,
-    state: &BrowserState,
-    engine: &str,
-) {
-    for owner in state.profile_order.iter() {
-        if owner.is_incognito()
-            || state.engine_profile(owner) != engine
-            || bridge.profiles.engine_of(owner).is_none()
-        {
-            continue;
-        }
-        if !matches!(
-            bridge.history_loaded.get(owner),
-            Some(
-                HistoryLoadState::Ready
-                    | HistoryLoadState::Pending(_)
-                    | HistoryLoadState::Carrying { .. }
-            )
-        ) {
-            bridge
-                .history_loaded
-                .insert(owner.clone(), HistoryLoadState::Ready);
-        }
-    }
-}
-
-pub(super) fn has_waiting_history_profile(
-    bridge: &crate::coordinator::Bridge,
-    state: &BrowserState,
-    now: Instant,
-) -> bool {
-    state.profile_order.iter().any(|profile| {
-        !profile.is_incognito()
-            && state.profiles.contains_key(profile)
-            && bridge.profiles.engine_of(profile).is_some()
-            && is_history_load_due(bridge.history_loaded.get(profile), now)
-    })
+pub(super) fn can_rebase(removed: usize, changed: usize) -> bool {
+    removed == 0 && changed != 0
 }
 
 #[cfg(any(test, kani))]
@@ -124,11 +95,47 @@ fn check(replaced: bool, previous: u8, removed: u8, changed: u8) {
     assert_eq!(publish, !replaced && removed == 0 && changed > 0);
 }
 
+#[cfg(any(test, kani))]
+fn check_query_slot(invalidated: bool, wrong_release: bool) {
+    let mut slot = HistoryQuerySlot::default();
+    let mut ticket = Some(HistoryLoadState::<u8>::Pending(Arc::new(())));
+    let first = slot.acquire().unwrap();
+    assert!(slot.is_active());
+    assert!(slot.acquire().is_none());
+    if invalidated {
+        ticket = None;
+    }
+    assert!(slot.is_active());
+    assert!(slot.acquire().is_none());
+    if wrong_release {
+        let stale = Arc::new(());
+        assert!(!slot.release(&stale));
+        assert!(slot.is_active());
+        assert!(slot.acquire().is_none());
+    }
+    assert!(slot.release(&first));
+    assert!(!slot.is_active());
+    assert!(!slot.release(&first));
+    assert_eq!(ticket.is_none(), invalidated);
+    let second = slot.acquire().unwrap();
+    assert!(slot.is_active());
+    assert!(!slot.release(&first));
+    assert!(slot.release(&second));
+    assert!(!slot.is_active());
+}
+
 #[cfg(kani)]
 #[kani::proof]
 #[kani::unwind(4)]
 fn deletion_during_load() {
     check(kani::any(), kani::any(), kani::any(), kani::any());
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(4)]
+fn history_query_slot_serializes_across_invalidation() {
+    check_query_slot(kani::any(), kani::any());
 }
 
 #[test]
@@ -141,4 +148,110 @@ fn all_ticket_transitions() {
             }
         }
     }
+}
+
+#[test]
+fn query_slot_and_backoff_state_space_never_overlap_or_spin() {
+    use std::time::Duration;
+
+    for invalidated in [false, true] {
+        for wrong_release in [false, true] {
+            check_query_slot(invalidated, wrong_release);
+        }
+    }
+
+    #[derive(Clone, Copy)]
+    enum Step {
+        Pump,
+        Invalidate(usize),
+        FinishApplied,
+        FinishError,
+        FailMissingDirBound,
+        AdvanceClock,
+    }
+
+    const STEPS: [Step; 6] = [
+        Step::Pump,
+        Step::Invalidate(0),
+        Step::Invalidate(1),
+        Step::FinishApplied,
+        Step::FinishError,
+        Step::FailMissingDirBound,
+    ];
+
+    let origin = Instant::now();
+    let backoff = Duration::from_secs(5);
+    let mut stack: Vec<(usize, Vec<Step>)> = vec![(0, Vec::new())];
+    let mut checked = 0usize;
+
+    while let Some((depth, trace)) = stack.pop() {
+        if depth == 4 {
+            let mut slot = HistoryQuerySlot::default();
+            let mut states: [Option<HistoryLoadState<u8>>; 2] = [None, None];
+            let mut active: Option<(usize, Arc<()>, Arc<()>)> = None;
+            let mut now = origin;
+            for step in trace
+                .iter()
+                .copied()
+                .chain([Step::AdvanceClock, Step::Pump])
+            {
+                match step {
+                    Step::Pump => {
+                        if slot.is_active()
+                            || states
+                                .iter()
+                                .any(|s| matches!(s, Some(HistoryLoadState::Pending(_))))
+                        {
+                            assert!(active.is_some());
+                        } else if let Some(idx) =
+                            (0..2).find(|&i| is_history_load_due(states[i].as_ref(), now))
+                        {
+                            let token = slot.acquire().unwrap();
+                            let ticket = Arc::new(());
+                            states[idx] = Some(HistoryLoadState::Pending(ticket.clone()));
+                            active = Some((idx, ticket, token));
+                        }
+                    }
+                    Step::Invalidate(idx) => {
+                        if !matches!(states[idx], Some(HistoryLoadState::Carrying { .. })) {
+                            states[idx] = None;
+                        }
+                    }
+                    Step::FinishApplied => {
+                        if let Some((idx, ticket, token)) = active.take() {
+                            if states[idx].as_ref().is_some_and(|s| s.owns(&ticket)) {
+                                states[idx] = Some(HistoryLoadState::Ready);
+                            }
+                            assert!(slot.release(&token));
+                        }
+                    }
+                    Step::FinishError | Step::FailMissingDirBound => {
+                        if let Some((idx, ticket, token)) = active.take() {
+                            let owned = states[idx].as_ref().is_some_and(|s| s.owns(&ticket));
+                            if owned {
+                                states[idx] = Some(HistoryLoadState::RetryAt(now + backoff));
+                            }
+                            assert!(slot.release(&token));
+                            assert_eq!(is_history_load_due(states[idx].as_ref(), now), !owned);
+                        }
+                    }
+                    Step::AdvanceClock => {
+                        now += backoff;
+                    }
+                }
+                assert_eq!(slot.is_active(), active.is_some());
+                if active.is_some() {
+                    assert!(slot.acquire().is_none());
+                }
+            }
+            checked += 1;
+            continue;
+        }
+        for step in STEPS {
+            let mut next = trace.clone();
+            next.push(step);
+            stack.push((depth + 1, next));
+        }
+    }
+    assert_eq!(checked, STEPS.len().pow(4));
 }

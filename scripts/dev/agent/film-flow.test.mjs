@@ -71,6 +71,7 @@ const EXPECTED_SCENARIOS = [
   "settings-profile-theme",
   "group-merge",
   "group-header",
+  "group-corners",
   "peek",
   "split-view",
   "profile-switch",

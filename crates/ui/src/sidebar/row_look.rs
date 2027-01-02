@@ -138,10 +138,6 @@ pub fn close_radius() -> f32 {
     action_radius(chrome_radius(), sidebar::row_height())
 }
 
-pub(super) fn group_action_radius() -> f32 {
-    action_radius(sidebar::group_inner_radius(), sidebar::row_height())
-}
-
 pub(super) fn action_radius(outer: f32, height: f32) -> f32 {
     let inset = theme::tokens::centered_inset(height, CLOSE_BOX);
     theme::tokens::icon_button::nested_radius(outer, inset, CLOSE_BOX)
@@ -811,27 +807,6 @@ mod tests {
     fn the_close_button_is_concentric_with_the_row() {
         assert_eq!(chrome_radius(), 10.0);
         assert_eq!(close_radius(), 4.0);
-    }
-
-    #[test]
-    fn group_actions_follow_the_header_even_with_square_tab_corners() {
-        for minimal in [false, true] {
-            sync_chrome_radius(Some(0.0), minimal);
-            for size in theme::SidebarTextSize::all() {
-                sidebar::set_row_metrics(sidebar::RowMetrics::of(minimal, size));
-                assert_eq!(
-                    group_action_radius(),
-                    theme::tokens::icon_button::nested_radius(
-                        sidebar::group_inner_radius(),
-                        close_inset(),
-                        CLOSE_BOX,
-                    ),
-                    "{minimal} {size:?}",
-                );
-            }
-        }
-        sidebar::set_row_metrics(sidebar::RowMetrics::BASE);
-        sync_chrome_radius(None, false);
     }
 
     #[test]

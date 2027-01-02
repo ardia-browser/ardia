@@ -58,21 +58,6 @@ fn toolbar_corners_respect_the_live_roles_and_the_available_space() {
     }
 }
 
-#[test]
-fn group_header_tracks_the_card_without_crossing_the_border_or_row_midpoint() {
-    use crate::layout::sidebar;
-    let _clean = clean();
-    for value in [0.0_f32, 0.25, 0.5, 1., 8., 12., 24., 256.] {
-        apply_json(&json!({"radius.card":value}).to_string()).unwrap();
-        let outer = value.min(sidebar::row_height() / 2.);
-        assert_eq!(sidebar::group_radius(), outer);
-        assert_eq!(
-            sidebar::group_inner_radius(),
-            (outer - sidebar::GROUP_BORDER).max(0.)
-        );
-    }
-}
-
 fn full_payload() -> Value {
     json!({
         "space": {"m": 11, "huge": 40},

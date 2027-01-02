@@ -122,6 +122,28 @@ class Carry(Fixture):
             with self.assertRaisesRegex(roll.series_base.Problem, "engine/chromium doesn't apply to the pinned base: rsync: no"):
                 roll.carry_layer(layer, "old", "new", {})
 
+    def test_a_core_hook_that_no_longer_fits_is_named_with_its_file(self):
+        tools = self.dir / "tools"
+        roll.write(tools, "rsync", b"#!/bin/sh\n")
+        (tools / "rsync").chmod(0o755)
+        layer = types.SimpleNamespace(name="engine/core")
+        apply_layer = roll.zero_fuzz.apply_layer
+        env = {"PATH": f"{tools}:{os.environ['PATH']}"}
+        later = "; the hooks after it weren't tried"
+        chrome = b'target(_dll_target_type, "chrome_dll") {\n'
+        fits = chrome + b'      "//third_party/cld_3/src/src:cld_3",\n'
+        for files, said in (
+                ({"chrome/BUILD.gn": chrome},
+                 "chrome/BUILD.gn: the hook for //chrome:chrome_dll no longer fits (ValueError: substring not found)" + later),
+                ({"chrome/BUILD.gn": fits, "chrome/app/chrome_main.cc": b"int main;\n"},
+                 "chrome/app/chrome_main.cc: the hook for ChromeMain's ACMainDelegate no longer fits (AssertionError)" + later)):
+            tree = self.dir / said[:20].replace("/", "_")
+            for path, data in files.items():
+                roll.write(tree, path, data)
+            with unittest.mock.patch.object(roll.zero_fuzz, "apply_layer",
+                                            lambda step, at, env: [] if at == "old" else apply_layer(step, str(at), env)):
+                self.assertEqual(roll.carry_layer(layer, "old", tree, env), ("conflict", [said]))
+
 
 class MoveBase(Fixture):
     def test_helium_s_changes_stay_and_its_conflicts_are_listed(self):

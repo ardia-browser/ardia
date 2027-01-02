@@ -166,12 +166,24 @@ def carry(step, old, new, gone):
     return ("conflict", conflicts) if conflicts else ("refresh", [])
 
 
+def unfit_hook(step, tree, env, reason):
+    script = os.path.join(series_base.REPO, step.name, "apply.sh")
+    if reason.partition(":")[0] not in ("ValueError", "AssertionError"):
+        return reason
+    checked = subprocess.run([script, "--check"], cwd=series_base.REPO, env=dict(os.environ, **env, CHROMIUM_SRC=str(tree)),
+                             capture_output=True, text=True)
+    missing = re.search(r"^apply\.sh --check: (.+?) is not in (.+) \(missing ", checked.stderr, re.M)
+    if not missing:
+        return reason
+    return f"{os.path.relpath(missing[2], tree)}: the hook for {missing[1]} no longer fits ({reason}); the hooks after it weren't tried"
+
+
 def carry_layer(step, old, new, env):
     problems = zero_fuzz.apply_layer(step, old, env)
     if problems:
         raise series_base.Problem(f"{step.name} doesn't apply to the pinned base: {problems[-1]}")
     problems = zero_fuzz.apply_layer(step, new, env)
-    return ("conflict", problems[-1:]) if problems else (None, [])
+    return ("conflict", [unfit_hook(step, new, env, problems[-1])]) if problems else (None, [])
 
 
 def check_platform(args, platform, current):

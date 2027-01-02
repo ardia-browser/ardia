@@ -51,14 +51,10 @@ impl Drop for ComGuard {
     }
 }
 
-pub(super) fn prepare(
-    image: Arc<image::RgbaImage>,
-    dir: Option<&DataDir>,
-    id: &str,
-) -> PreparedIcon {
-    let taskbar = dir.and_then(|dir| super::taskbar::write(dir, id));
+pub(super) fn prepare(source: &image::RgbaImage, dir: Option<&DataDir>, id: &str) -> PreparedIcon {
+    let taskbar = dir.and_then(|dir| super::taskbar::write(dir, id, source));
     PreparedIcon {
-        image,
+        image: super::window_icon(source),
         taskbar_failed: dir.is_some() && taskbar.is_none(),
         taskbar,
     }

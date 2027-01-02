@@ -1,10 +1,11 @@
-use std::sync::Weak;
+use gpui::RenderImage;
+use std::sync::{Arc, Weak};
 
 use objc2::runtime::AnyObject;
 use objc2::{class, msg_send};
 use objc2_foundation::NSPoint;
 
-use engine::{BrowserEngine, CapturedImage, EngineTabId, Reply};
+use engine::{BrowserEngine, CaptureFrame, CapturedImage, EngineTabId, Reply};
 use state::TabId;
 
 use crate::capture::{PageCapture, PagePicture};
@@ -19,6 +20,35 @@ const SCROLL_WHEEL: usize = 22;
 impl PageCapture for EngineCopies {
     fn takes_frames(&self) -> bool {
         true
+    }
+
+    fn take_frame(
+        &self,
+        app: &AppCoordinator,
+        tab: EngineTabId,
+        _job: u64,
+    ) -> Reply<Option<CaptureFrame>> {
+        match app.engine() {
+            Some(engine) => engine.capture_frame(tab),
+            None => Reply::err(engine::EngineError::Unsupported(
+                "capture pages without an engine",
+            )),
+        }
+    }
+
+    fn cut_frame(
+        &self,
+        app: &AppCoordinator,
+        frame: u64,
+        _picture: &Arc<RenderImage>,
+        area: engine::CaptureArea,
+    ) -> Reply<CapturedImage> {
+        match app.engine() {
+            Some(engine) => engine.copy_capture(frame, area),
+            None => Reply::err(engine::EngineError::Unsupported(
+                "capture pages without an engine",
+            )),
+        }
     }
 
     fn begin_copy(&self, engine: &dyn BrowserEngine, tab: EngineTabId, job: u64) -> bool {
@@ -53,7 +83,13 @@ impl PageCapture for EngineCopies {
         true
     }
 
-    fn forward_current_scroll(&self, app: &AppCoordinator, tab: &TabId) {
+    fn forward_current_scroll(
+        &self,
+        app: &AppCoordinator,
+        tab: &TabId,
+        _: (f32, f32),
+        _: (f32, f32),
+    ) {
         forward_current_scroll(app, tab);
     }
 }

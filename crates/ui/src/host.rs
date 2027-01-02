@@ -153,17 +153,7 @@ pub enum SyncCommand {
     SetProfileTabs { profile: ProfileId, on: bool },
 }
 
-#[derive(Clone, Debug, PartialEq)]
-pub enum CaptureCommand {
-    End(WindowId),
-    Scrolled(WindowId),
-    Refresh(WindowId),
-    Lookup {
-        window: WindowId,
-        ask: u64,
-        point: (f32, f32),
-    },
-}
+pub use crate::window::capture::model::CaptureCommand;
 
 pub enum HostCommand {
     SleepTabsFromMenu(Vec<TabId>),

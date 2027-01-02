@@ -305,16 +305,25 @@ pub(crate) fn show_default(sliding: impl Fn() -> bool + Clone + Send + 'static) 
 pub const TASKBAR_ICON_SIDES: [u32; 7] = [16, 20, 24, 32, 48, 64, 256];
 
 pub fn taskbar_ico(id: &str) -> Option<Vec<u8>> {
+    icon_file(&variant_source(id)?)
+}
+
+fn variant_source(id: &str) -> Option<image::RgbaImage> {
+    let artwork = VARIANTS.iter().find(|variant| variant.id == id)?.artwork?;
+    Some(
+        image::load_from_memory_with_format(artwork, image::ImageFormat::Png)
+            .ok()?
+            .to_rgba8(),
+    )
+}
+
+fn icon_file(source: &image::RgbaImage) -> Option<Vec<u8>> {
     use image::codecs::ico::{IcoEncoder, IcoFrame};
 
-    let artwork = VARIANTS.iter().find(|variant| variant.id == id)?.artwork?;
-    let source = image::load_from_memory_with_format(artwork, image::ImageFormat::Png)
-        .ok()?
-        .to_rgba8();
     let frames = TASKBAR_ICON_SIDES
         .iter()
         .map(|side| {
-            let frame = shrink_premultiplied(&source, *side);
+            let frame = shrink_premultiplied(source, *side);
             IcoFrame::as_png(frame.as_raw(), *side, *side, image::ColorType::Rgba8.into())
         })
         .collect::<Result<Vec<_>, _>>()

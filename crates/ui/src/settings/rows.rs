@@ -984,7 +984,7 @@ pub const ROWS: &[Row] = &[
         .when(When::AppIcons, ""),
     row("appearance.appIconTintWithTheme", Appearance, "Look", "Tint the Default icon with the profile color", Toggle("appIconTintWithTheme"))
         .explains("Off keeps the Default icon as it ships, whichever profile is active.")
-        .keys("dock icon app icon tint colour color profile theme winter neutral untinted space")
+        .keys("dock icon taskbar icon app icon tint colour color profile theme winter neutral untinted space")
         .when(if state::platform::PlatformProfile::current().capabilities.app_icon_tint() { When::AppIcons } else { When::Unavailable }, ""),
     row("appearance.interfaceScale", Appearance, "Size and text", "Interface size", Control::Custom(C::InterfaceSize))
         .says("Resizes Ardia, not web pages.")
@@ -2003,7 +2003,7 @@ mod tests {
     }
 
     #[test]
-    fn the_winter_icon_tint_toggle_sits_under_the_app_icon_and_only_where_the_dock_icon_tints() {
+    fn the_winter_icon_tint_toggle_is_available_on_mac_and_windows() {
         let settings = Settings::default();
         let tint = row("appearance.appIconTintWithTheme");
         assert_eq!(tint.control, Toggle("appIconTintWithTheme"));
@@ -2012,19 +2012,29 @@ mod tests {
             position("appearance.appIconTintWithTheme"),
             position("appearance.appIcon") + 1
         );
-        let mac = state::platform::PlatformProfile::current()
-            .capabilities
-            .app_icon_tint();
-        assert_eq!(tint.shown_in(&settings, &mac_system()), mac);
+        use state::platform::{Platform, PlatformCapabilities};
+        for os in Platform::ALL {
+            assert_eq!(
+                PlatformCapabilities::for_os(os).app_icon_tint(),
+                matches!(os, Platform::Mac | Platform::Windows)
+            );
+        }
+        let supported = matches!(Platform::current(), Platform::Mac | Platform::Windows);
+        assert_eq!(tint.shown_in(&settings, &windows_system()), supported);
         let without_choices = System {
             app_icons: false,
-            ..mac_system()
+            ..windows_system()
         };
         assert!(!tint.available_in(&without_choices));
-        if mac {
-            for query in ["dock icon color", "winter", "tint app icon"] {
+        if supported {
+            for query in [
+                "dock icon color",
+                "taskbar icon color",
+                "winter",
+                "tint app icon",
+            ] {
                 assert!(
-                    search_in(query, &settings, &mac_system())
+                    search_in(query, &settings, &windows_system())
                         .iter()
                         .any(|hit| hit.id == tint.id),
                     "{query}"

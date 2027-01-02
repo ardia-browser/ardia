@@ -98,6 +98,11 @@ pub fn saved_utility_placement(
             places.frame(&path, key)
         })
     });
+    let minimum = if app_places {
+        interface_size(minimum, ui::scale::current(), None).map(|side| side as f32)
+    } else {
+        minimum
+    };
     let (content, scale) = match saved {
         Some(frame) if aux_keeps_saved_size(kind) => (
             [
@@ -247,9 +252,13 @@ pub fn remember_utility_frame(
     data_dir: Option<&Path>,
     cx: &mut App,
 ) {
-    if kind == UtilityWindowKind::PluginInspector {
+    if !matches!(
+        kind,
+        UtilityWindowKind::Settings | UtilityWindowKind::Import
+    ) {
         return;
     }
+    let _ = utility_metrics(window, kind, ui::scale::current(), cx);
     let Some((key, dir)) = aux_frame_key(kind).zip(data_dir) else {
         return;
     };
@@ -322,12 +331,64 @@ pub fn place_utility(_handle: NativeWindowHandle, _kind: UtilityWindowKind, _foc
     false
 }
 
+struct UtilityMetrics {
+    minimum: gpui::Size<gpui::Pixels>,
+    visible: Option<[f64; 2]>,
+}
+
+fn utility_metrics(
+    window: &mut Window,
+    kind: UtilityWindowKind,
+    scale: f32,
+    cx: &App,
+) -> Option<UtilityMetrics> {
+    let (_, minimum) = aux_sizes(kind)?;
+    let visible = window.display(cx).map(|display| {
+        let size = display.visible_bounds().size;
+        [size.width.into(), size.height.into()]
+    });
+    let [w, h] = interface_size(minimum, scale, visible);
+    let minimum = gpui::size(gpui::px(w as f32), gpui::px(h as f32));
+    window
+        .set_minimum_size(minimum)
+        .then_some(UtilityMetrics { minimum, visible })
+}
+
 pub fn rescale_utility(
-    _handle: NativeWindowHandle,
-    _kind: UtilityWindowKind,
-    _was: f32,
-    _now: f32,
-) {
+    window: &mut Window,
+    kind: UtilityWindowKind,
+    was: f32,
+    now: f32,
+    cx: &App,
+) -> bool {
+    if !matches!(
+        kind,
+        UtilityWindowKind::Settings | UtilityWindowKind::Import
+    ) {
+        return false;
+    }
+    let Some(metrics) = utility_metrics(window, kind, now, cx) else {
+        return false;
+    };
+    if !window.is_visible() {
+        return false;
+    }
+    let Some(frame) = normal_frame(window) else {
+        return false;
+    };
+    let size = if aux_keeps_saved_size(kind) {
+        let [width, height] = crate::window_frames::rescaled_content(
+            [frame.width, frame.height],
+            was,
+            now,
+            metrics.visible,
+        );
+        gpui::size(gpui::px(width as f32), gpui::px(height as f32)).max(&metrics.minimum)
+    } else {
+        metrics.minimum
+    };
+    window.resize(size);
+    true
 }
 
 pub fn utility_native(_window: &mut Window) -> Option<NativeWindowHandle> {
@@ -417,6 +478,52 @@ mod tests {
             Duration::from_secs(20)
         ));
         PLACES.take();
+    }
+
+    #[gpui::test]
+    fn scaling_sizes_settings_relative_to_its_saved_size_and_import_to_design(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = window_at(SETTINGS, dir.path(), [40.0, 60.0, 1000.0, 700.0], cx);
+        let import = window_at(IMPORT, dir.path(), [80.0, 90.0, 500.0, 400.0], cx);
+        for (window, kind, x, y, w, h) in [
+            (settings, SETTINGS, 40., 60., 1250., 875.),
+            (import, IMPORT, 80., 90., 800., 750.),
+        ] {
+            window
+                .update(cx, |_, window, cx| {
+                    assert!(rescale_utility(window, kind, 1.0, 1.25, cx));
+                    assert_eq!(
+                        window.bounds(),
+                        Bounds::new(point(px(x), px(y)), size(px(w), px(h)))
+                    );
+                    window.resize(size(px(100.), px(100.)));
+                    let minimum = if kind == SETTINGS {
+                        [900., 600.]
+                    } else {
+                        [800., 750.]
+                    };
+                    assert_eq!(window.bounds().size, size(px(minimum[0]), px(minimum[1])));
+                })
+                .unwrap();
+        }
+    }
+
+    #[gpui::test]
+    fn a_reopened_settings_window_respects_the_scaled_minimum_without_scaling_twice(
+        cx: &mut TestAppContext,
+    ) {
+        let dir = tempfile::tempdir().unwrap();
+        window_at(SETTINGS, dir.path(), [10.0, 20.0, 1000.0, 500.0], cx);
+        restart(dir.path());
+        let previous = ui::scale::current();
+        ui::scale::set(1.25);
+        let placement = saved(SETTINGS, dir.path(), true, cx);
+        ui::scale::set(previous);
+        let placement = placement.unwrap();
+        assert_eq!(placement.origin, Some([10.0, 20.0]));
+        assert_eq!(placement.size, [1000.0, 600.0]);
     }
 
     #[gpui::test]

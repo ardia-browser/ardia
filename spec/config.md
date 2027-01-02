@@ -123,16 +123,16 @@ and `themes/*.json` from there (`crates/app/src/earlier_config.rs`, #19043):
   windows, shown on the Mac, Windows and Linux with X11. Set it to `false` to open new Little Ardia windows at the
   normal level, so they go behind the app you click. Windows already open keep their level, and the pin in Little
   Ardia's bar changes one window. Wayland has no way to keep a window on top, so there the key does nothing.
-- `appIconTintWithTheme` (`true`; this Mac only, not synced) is Settings › Appearance › Look › Tint the Default icon
-  with the profile color, shown on the Mac under App Icon. On, the Winter (default) Dock icon takes the active profile's
-  theme color and follows profile switches, once the sidebar has stopped sliding or after about a second. Off, it stays
-  the neutral icon that ships with Ardia across every profile, and turning it back on re-tints it. Other icons, Tinted
-  and Clear icon styles, and dev builds never tint.
+- `appIconTintWithTheme` defaults to `true` and stays on this device. In Settings › Appearance › Look, use
+  Tint the Default icon with the profile color. On Windows the window and taskbar icons follow the active profile.
+  On macOS the Dock icon follows it. Turn tint off to restore the neutral Default icon. Choosing another icon overrides the tint.
+  On macOS, Tinted and Clear icon styles and development builds keep their own icons.
 - `slidingTabHighlight` (`true`) slides the selected tab's highlight to the tab you switch to, in the sidebar and in
   tabs across the top. Off, it appears there at once. Reduce Motion always turns it off.
-- `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
-  (← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← Previous Tab, ↑→ Next Tab). A
-  right-click that doesn't draw still opens the page's menu, on release.
+- `mouseGestures` defaults to `false`. On macOS and Windows, turn it on and hold the right mouse button over a page
+  to draw a gesture. A line follows the pointer and a badge names the action that will run when you release.
+  Draw ← for Back, → for Forward, ↑↓ for Reload, ↓→ for Close Tab, ←↑ for Reopen Closed Tab, →↑ for New Tab,
+  ↑← for Previous Tab or ↑→ for Next Tab. A right-click without a gesture still opens the page's menu on release.
 - `middleClickAutoscroll` (`false`) turns on Chromium's middle-click autoscroll on the Mac, as Chrome has on Windows
   and Linux: press the middle button on a page, then move the pointer to scroll. The engine reads it only at launch,
   so a change takes effect after Ardia quits and reopens.
@@ -162,8 +162,9 @@ and `themes/*.json` from there (`crates/app/src/earlier_config.rs`, #19043):
 - `addressBarAction` (`"copyLink"` by default, or `"bookmark"`, `"share"`, `"findOnPage"`) is Settings ›
   Appearance › Toolbar › Address bar quick action. It sets what the button at the end of the address bar does.
   In Site Controls, Customize address bar shows the current choice and opens this setting.
-  `bookmark` falls back to Copy Link when `showBookmarks` is false; `share` and `findOnPage` fall back
-  to Copy Link on pages with no site origin, and `share` also off the Mac, which has the only share sheet.
+  `bookmark` falls back to Copy Link when `showBookmarks` is false. On pages with no site origin,
+  `share` and `findOnPage` fall back to Copy Link. Share opens the system share dialog on macOS and Windows.
+  Linux uses Copy Link instead.
   Copy Link, Share and Find on Page act on an open Peek, as their commands do. Both layouts (toolbar and
   sidebar address bar) follow it. When the sidebar address bar shows its buttons on hover, this button and
   Site Controls come last, after the pinned extensions. On a page that isn't secure, Site Controls is the lock at

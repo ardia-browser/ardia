@@ -6,8 +6,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use state::persistence::DataDir;
 use state::settled::Settled;
 
-use super::VARIANTS;
 use crate::control_scope::{ControlScope, PerScope};
+use theme::winter_icon::WinterIconThemeKey;
 
 #[cfg(any(windows, test))]
 #[path = "taskbar.rs"]
@@ -38,7 +38,9 @@ struct Store {
     loaded: bool,
     id: Option<String>,
     writes: Arc<Writes>,
-    applied: Option<&'static str>,
+    applied: Option<WindowIcon>,
+    prepared: HashMap<&'static str, Preparation>,
+    second_slot: bool,
     refused: bool,
     loads: Arc<Loads>,
 }
@@ -83,10 +85,6 @@ pub struct PreparedIcon {
     pub taskbar: Option<PathBuf>,
     pub taskbar_failed: bool,
 }
-
-type Prepared = HashMap<&'static str, Option<PreparedIcon>>;
-
-static PREPARED: Mutex<Option<Prepared>> = Mutex::new(None);
 
 fn held<T>(lock: &Mutex<T>) -> MutexGuard<'_, T> {
     lock.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
@@ -257,83 +255,135 @@ pub fn forget() {
     });
 }
 
-pub fn window_icon(id: &str) -> Option<Arc<image::RgbaImage>> {
-    let artwork = VARIANTS.iter().find(|variant| variant.id == id)?.artwork?;
-    let decoded = image::load_from_memory_with_format(artwork, image::ImageFormat::Png).ok()?;
-    Some(Arc::new(super::shrink_premultiplied(
-        &decoded.to_rgba8(),
-        WINDOW_ICON_PIXELS,
-    )))
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+enum WindowIcon {
+    Picked(&'static str),
+    Tint(WinterIconThemeKey),
+}
+
+enum Preparation {
+    Pending,
+    Complete(WindowIcon, Option<PreparedIcon>),
+}
+
+impl WindowIcon {
+    fn slot(self) -> &'static str {
+        match self {
+            Self::Picked(id) => id,
+            Self::Tint(_) => "default",
+        }
+    }
+
+    fn source(self) -> Option<image::RgbaImage> {
+        match self {
+            Self::Picked(id) => super::variant_source(id),
+            Self::Tint(key) => {
+                let png = crate::app_icon_theme::themed_icon_png(key, 256)?;
+                Some(
+                    image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+                        .ok()?
+                        .to_rgba8(),
+                )
+            }
+        }
+    }
+
+    fn file_id(self, second_slot: bool) -> &'static str {
+        match self {
+            Self::Picked(id) => id,
+            Self::Tint(_) if second_slot => "tint-b",
+            Self::Tint(_) => "tint-a",
+        }
+    }
+}
+
+fn wanted() -> Option<WindowIcon> {
+    let id = super::shown();
+    if id != "default" {
+        return Some(WindowIcon::Picked(id));
+    }
+    if !state::platform::PlatformProfile::current()
+        .capabilities
+        .app_icon_tint()
+    {
+        return None;
+    }
+    crate::app_icon_theme::unpack_theme(super::active_theme_bits()).map(WindowIcon::Tint)
+}
+
+fn window_icon(source: &image::RgbaImage) -> Arc<image::RgbaImage> {
+    Arc::new(super::shrink_premultiplied(source, WINDOW_ICON_PIXELS))
 }
 
 #[derive(Debug)]
-pub enum Step {
+enum Step {
     Nothing,
-    Prepare(&'static str),
+    Prepare(WindowIcon),
     Apply(Option<PreparedIcon>),
 }
 
-pub fn next_step(shown: &'static str) -> Step {
-    let wanted = (shown != "default").then_some(shown);
-    let (applied, refused) = STORE.with(|store| (store.applied, store.refused));
-    if refused || applied == wanted {
-        return Step::Nothing;
-    }
-    let Some(id) = wanted else {
-        return Step::Apply(None);
-    };
-    let mut prepared = held(&PREPARED);
-    match prepared.get_or_insert_with(HashMap::new).get(id) {
-        Some(Some(icon)) if icon.taskbar_failed => {
-            let icon = icon.clone();
-            prepared.get_or_insert_with(HashMap::new).remove(id);
-            Step::Apply(Some(icon))
+fn next_step(wanted: Option<WindowIcon>) -> Step {
+    STORE.with(|store| {
+        if store.refused || store.applied == wanted {
+            return Step::Nothing;
         }
-        Some(Some(icon)) => Step::Apply(Some(icon.clone())),
-        Some(None) => Step::Nothing,
-        None => Step::Prepare(id),
-    }
+        let Some(key) = wanted else {
+            return Step::Apply(None);
+        };
+        match store.prepared.get(key.slot()) {
+            Some(Preparation::Pending) => Step::Nothing,
+            Some(Preparation::Complete(done, icon)) if *done == key => {
+                let icon = icon.clone();
+                if icon.as_ref().is_none_or(|icon| icon.taskbar_failed)
+                    || matches!(key, WindowIcon::Tint(_))
+                {
+                    store.prepared.remove(key.slot());
+                }
+                Step::Apply(icon)
+            }
+            _ => Step::Prepare(key),
+        }
+    })
 }
 
-pub fn prepare(id: &'static str, ready: impl FnOnce() + Send + 'static) {
-    {
-        let mut prepared = held(&PREPARED);
-        let prepared = prepared.get_or_insert_with(HashMap::new);
-        if prepared.contains_key(id) {
-            return;
-        }
-        prepared.insert(id, None);
-    }
+fn prepare(key: WindowIcon, ready: impl FnOnce() + Send + 'static) {
+    let (dir, id) = STORE.with(|store| {
+        store.prepared.insert(key.slot(), Preparation::Pending);
+        (store.dir.clone(), key.file_id(store.second_slot))
+    });
     let scope = ControlScope::current();
-    let dir = STORE.with(|store| store.dir.clone());
     let started = crate::counted::utility_under(
         "ardia-app-icon-prepare",
         crate::counted::token(),
         move || {
-            let icon = window_icon(id).map(|image| backend::prepare(image, dir.as_ref(), id));
-            {
-                let mut prepared = held(&PREPARED);
-                let prepared = prepared.get_or_insert_with(HashMap::new);
-                match &icon {
-                    Some(icon) => prepared.insert(id, Some(icon.clone())),
-                    None => prepared.remove(id),
-                };
+            let icon = key
+                .source()
+                .map(|source| backend::prepare(&source, dir.as_ref(), id));
+            if icon.is_none() {
+                log::warn!("[app-icon] couldn't prepare the {id} window icon");
             }
-            match icon {
-                Some(_) => scope.run(ready),
-                None => log::warn!("[app-icon] couldn't prepare the {id} window icon"),
-            }
+            scope.run(|| {
+                STORE.with(|store| {
+                    store
+                        .prepared
+                        .insert(key.slot(), Preparation::Complete(key, icon));
+                });
+                ready();
+            });
         },
     );
     if let Err(problem) = started {
         log::warn!("[app-icon] couldn't prepare the {id} window icon: {problem}");
-        held(&PREPARED).get_or_insert_with(HashMap::new).remove(id);
+        STORE.with(|store| store.prepared.remove(key.slot()));
     }
 }
 
-pub fn record(shown: &'static str, taken: Option<bool>) -> bool {
+fn record(shown: Option<WindowIcon>, taken: Option<bool>) -> bool {
     STORE.with(|store| {
-        store.applied = (shown != "default").then_some(shown);
+        store.applied = shown;
+        if matches!(shown, Some(WindowIcon::Tint(_))) {
+            store.second_slot = !store.second_slot;
+        }
         let refused_now = taken == Some(false) && !store.refused;
         store.refused |= refused_now;
         refused_now
@@ -341,10 +391,10 @@ pub fn record(shown: &'static str, taken: Option<bool>) -> bool {
 }
 
 pub fn apply_to_windows(cx: &mut gpui::App, again: impl FnOnce() + Send + 'static) {
-    let shown = super::shown();
+    let shown = wanted();
     match next_step(shown) {
         Step::Nothing => {}
-        Step::Prepare(id) => prepare(id, again),
+        Step::Prepare(key) => prepare(key, again),
         Step::Apply(icon) => {
             backend::show_on_taskbar(
                 icon.as_ref().and_then(|icon| icon.taskbar.clone()),
@@ -359,10 +409,13 @@ pub fn apply_to_windows(cx: &mut gpui::App, again: impl FnOnce() + Send + 'stati
 }
 
 #[cfg(test)]
-pub fn hold_prepared(id: &'static str, icon: PreparedIcon) {
-    held(&PREPARED)
-        .get_or_insert_with(HashMap::new)
-        .insert(id, Some(icon));
+fn hold_prepared(id: &'static str, icon: PreparedIcon) {
+    STORE.with(|store| {
+        store.prepared.insert(
+            id,
+            Preparation::Complete(WindowIcon::Picked(id), Some(icon)),
+        );
+    });
 }
 
 pub fn note() -> Option<&'static str> {

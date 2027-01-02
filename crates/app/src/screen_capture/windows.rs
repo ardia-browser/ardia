@@ -5,11 +5,9 @@ use ui::media::share::{DisplaySource, SourceKind};
 use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
 use windows_sys::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows_sys::Win32::Graphics::Gdi::{
-    BI_RGB, BITMAPINFO, BITMAPINFOHEADER, CAPTUREBLT, CreateCompatibleDC, CreateDIBSection,
-    DIB_RGB_COLORS, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICEW, DeleteDC, DeleteObject,
-    EnumDisplayDevicesW, EnumDisplayMonitors, GdiFlush, GetDC, GetMonitorInfoW, HALFTONE, HBITMAP,
-    HDC, HGDIOBJ, HMONITOR, MONITORINFO, MONITORINFOEXW, ReleaseDC, SRCCOPY, SelectObject,
-    SetStretchBltMode, StretchBlt,
+    CAPTUREBLT, DISPLAY_DEVICE_ACTIVE, DISPLAY_DEVICEW, EnumDisplayDevicesW, EnumDisplayMonitors,
+    GetDC, GetMonitorInfoW, HALFTONE, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW, ReleaseDC,
+    SRCCOPY, SetStretchBltMode, StretchBlt,
 };
 use windows_sys::Win32::Storage::Xps::PrintWindow;
 use windows_sys::Win32::System::Threading::{
@@ -22,6 +20,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW,
 };
 
+use crate::platform::windows_canvas::Canvas;
 use crate::screen_capture::patience::draw_window;
 use crate::screen_capture::{
     DisplaySources, Listed, Shots, Thumb, screen_title, source_number, thumb_from_bgra, thumb_size,
@@ -248,72 +247,22 @@ fn windows() -> Vec<DisplaySource> {
     found.into_iter().filter_map(window_source).collect()
 }
 
-struct Canvas {
-    dc: HDC,
-    bitmap: HBITMAP,
-    old: HGDIOBJ,
-    bits: *const u8,
-    width: usize,
-    height: usize,
-}
-
 impl Canvas {
-    fn new(width: usize, height: usize) -> Option<Self> {
-        let (wide, high) = (i32::try_from(width).ok()?, i32::try_from(height).ok()?);
-        let info = BITMAPINFO {
-            bmiHeader: BITMAPINFOHEADER {
-                biSize: size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: wide,
-                biHeight: -high,
-                biPlanes: 1,
-                biBitCount: 32,
-                biCompression: BI_RGB,
-                ..Default::default()
-            },
-            ..Default::default()
-        };
-        let dc = unsafe { CreateCompatibleDC(null_mut()) };
-        if dc.is_null() {
-            return None;
-        }
-        let mut bits: *mut c_void = null_mut();
-        let bitmap =
-            unsafe { CreateDIBSection(dc, &info, DIB_RGB_COLORS, &mut bits, null_mut(), 0) };
-        if bitmap.is_null() || bits.is_null() {
-            unsafe {
-                if !bitmap.is_null() {
-                    DeleteObject(bitmap);
-                }
-                DeleteDC(dc);
-            }
-            return None;
-        }
-        let old = unsafe { SelectObject(dc, bitmap) };
-        Some(Self {
-            dc,
-            bitmap,
-            old,
-            bits: bits.cast::<u8>(),
-            width,
-            height,
-        })
-    }
-
     fn thumb(&self) -> Option<Thumb> {
-        unsafe { GdiFlush() };
-        let bgra = unsafe { std::slice::from_raw_parts(self.bits, self.width * self.height * 4) };
-        thumb_from_bgra(self.width, self.height, self.width * 4, bgra)
+        let [width, height] = self.size();
+        thumb_from_bgra(width, height, width * 4, self.bgra())
     }
 
     fn shrink_from(&self, source: HDC, x: i32, y: i32, width: i32, height: i32) -> bool {
+        let [wide, high] = self.size();
         unsafe {
             SetStretchBltMode(self.dc, HALFTONE);
             StretchBlt(
                 self.dc,
                 0,
                 0,
-                self.width as i32,
-                self.height as i32,
+                wide as i32,
+                high as i32,
                 source,
                 x,
                 y,
@@ -321,16 +270,6 @@ impl Canvas {
                 height,
                 SRCCOPY | CAPTUREBLT,
             ) != 0
-        }
-    }
-}
-
-impl Drop for Canvas {
-    fn drop(&mut self) {
-        unsafe {
-            SelectObject(self.dc, self.old);
-            DeleteObject(self.bitmap);
-            DeleteDC(self.dc);
         }
     }
 }

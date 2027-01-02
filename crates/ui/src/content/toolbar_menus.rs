@@ -642,7 +642,7 @@ mod tests {
             &state,
             &active
         ));
-        assert!(!may_copy_screenshot_on(
+        assert!(may_copy_screenshot_on(
             state::platform::Platform::Windows,
             &state,
             &active

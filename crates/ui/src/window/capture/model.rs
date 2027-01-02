@@ -1,6 +1,22 @@
 use std::sync::Arc;
 
-use state::TabId;
+use state::{TabId, WindowId};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum CaptureCommand {
+    End(WindowId),
+    Scrolled {
+        window: WindowId,
+        at: (f32, f32),
+        delta: (f32, f32),
+    },
+    Refresh(WindowId),
+    Lookup {
+        window: WindowId,
+        ask: u64,
+        point: (f32, f32),
+    },
+}
 
 pub const SMALLEST_DRAG: f32 = 30.0;
 pub const DRAG_SLOP: f32 = 4.0;

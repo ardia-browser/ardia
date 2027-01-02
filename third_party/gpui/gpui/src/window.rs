@@ -5391,6 +5391,11 @@ impl Window {
         self.platform_window.resize(size);
     }
 
+    #[allow(missing_docs)]
+    pub fn set_minimum_size(&mut self, size: Size<Pixels>) -> bool {
+        self.platform_window.set_minimum_size(size)
+    }
+
     /// Returns whether or not the window is currently fullscreen
     pub fn is_fullscreen(&self) -> bool {
         self.platform_window.is_fullscreen()

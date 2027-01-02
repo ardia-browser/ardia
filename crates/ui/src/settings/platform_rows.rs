@@ -77,8 +77,9 @@ mod tests {
             let offered = address_bar_action_for(PlatformCapabilities::for_os(platform))
                 .iter()
                 .any(|(value, _)| *value == "share");
-            assert!(
-                !offered || Command::Share.refusal_on(platform).is_none(),
+            assert_eq!(
+                offered,
+                Command::Share.refusal_on(platform).is_none(),
                 "{platform:?}"
             );
         }

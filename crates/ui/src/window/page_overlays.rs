@@ -1967,7 +1967,7 @@ pub fn tab_swipe_handler(
 ) -> impl Fn(&ScrollEvent, &mut Window, &mut App) + 'static {
     let emit = emit.clone();
     move |event, window, cx| {
-        if !enabled {
+        if !enabled || event.momentum_phase != gpui::ScrollPhase::None {
             return;
         }
         let ScrollDelta::Pixels(delta) = event.delta else {

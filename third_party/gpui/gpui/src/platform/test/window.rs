@@ -22,6 +22,7 @@ use std::{
 
 pub(crate) struct TestWindowState {
     pub(crate) bounds: Bounds<Pixels>,
+    minimum_size: Option<Size<Pixels>>,
     pub(crate) unconfirmed_bounds: Option<WindowBounds>,
     pub(crate) deep_color: bool,
     pub(crate) kind: crate::WindowKind,
@@ -155,6 +156,7 @@ impl TestWindow {
         let deep_color = false;
         Self(Rc::new(Mutex::new(TestWindowState {
             bounds: params.bounds,
+            minimum_size: None,
             unconfirmed_bounds: None,
             deep_color,
             kind: params.kind.clone(),
@@ -744,9 +746,14 @@ impl PlatformWindow for TestWindow {
         self.bounds().size
     }
 
+    fn set_minimum_size(&mut self, size: Size<Pixels>) -> bool {
+        self.0.lock().minimum_size = Some(size);
+        true
+    }
+
     fn resize(&mut self, size: Size<Pixels>) {
         let mut lock = self.0.lock();
-        lock.bounds.size = size;
+        lock.bounds.size = lock.minimum_size.map_or(size, |min| size.max(&min));
     }
 
     fn scale_factor(&self) -> f32 {

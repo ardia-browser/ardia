@@ -44,6 +44,7 @@ pub struct Ended {
     pub tab: TabId,
     pub consent: Token,
     pub frame: Option<u64>,
+    pub picture: Option<Arc<RenderImage>>,
     pub pixels: (u32, u32),
     pub points: (f32, f32),
 }
@@ -254,13 +255,17 @@ impl Captures {
 
     pub fn end(&mut self, window: &WindowId) -> Option<Ended> {
         let session = self.sessions.remove(window)?;
-        let (frame, pixels, points) = session.shown.map_or((None, (0, 0), (0.0, 0.0)), |shown| {
-            (Some(shown.frame), shown.pixels, shown.points)
-        });
+        let (frame, pixels, points) = session
+            .shown
+            .as_ref()
+            .map_or((None, (0, 0), (0.0, 0.0)), |shown| {
+                (Some(shown.frame), shown.pixels, shown.points)
+            });
         Some(Ended {
             tab: session.tab,
             consent: session.consent,
             frame,
+            picture: session.shown.map(|shown| shown.picture),
             pixels,
             points,
         })

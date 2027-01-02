@@ -302,7 +302,12 @@ impl BrowserWindowView {
         cx.notify();
     }
 
-    pub(crate) fn capture_scrolled(&mut self, event: &ScrollEvent, cx: &mut Context<Self>) {
+    pub(crate) fn capture_scrolled(
+        &mut self,
+        pane: Rect,
+        event: &ScrollEvent,
+        cx: &mut Context<Self>,
+    ) {
         cx.stop_propagation();
         if crate::keybindings::primary_held(&event.modifiers) {
             if self.capture.press.is_some() || event.momentum_phase != ScrollPhase::None {
@@ -327,10 +332,13 @@ impl BrowserWindowView {
             return;
         }
         self.capture.blocks.scrolled();
+        let delta = event.delta.pixel_delta(gpui::px(100.0 / 3.0));
         self.host
-            .capture_command(crate::host::CaptureCommand::Scrolled(
-                self.window_id.clone(),
-            ));
+            .capture_command(crate::host::CaptureCommand::Scrolled {
+                window: self.window_id.clone(),
+                at: page_point(pane, event.position),
+                delta: (f32::from(delta.x), f32::from(delta.y)),
+            });
         cx.notify();
     }
 }

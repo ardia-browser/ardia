@@ -1,9 +1,21 @@
-use super::IconElement;
+use super::{GlyphPiece, IconElement};
 use crate::primitives::symbol_glyphs::glyph_bounds;
 use gpui::{
     App, Bounds, Element, GlobalElementId, InspectorElementId, LayoutId, Pixels, SharedString,
     Style, TimedTransformation, Transformation, TransformationMatrix, Window, size,
 };
+
+impl GlyphPiece {
+    pub fn of_own(clip: Bounds<Pixels>, opacity: f32, scale: f32) -> Self {
+        GlyphPiece {
+            clip,
+            opacity,
+            scale,
+            glyph: None,
+            over: None,
+        }
+    }
+}
 
 impl Element for IconElement {
     type RequestLayoutState = ();

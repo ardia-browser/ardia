@@ -1,17 +1,16 @@
 use std::path::PathBuf;
-use std::sync::Arc;
 
 use state::persistence::DataDir;
 
 use super::PreparedIcon;
 
 pub(super) fn prepare(
-    image: Arc<image::RgbaImage>,
+    source: &image::RgbaImage,
     _dir: Option<&DataDir>,
     _id: &str,
 ) -> PreparedIcon {
     PreparedIcon {
-        image,
+        image: super::window_icon(source),
         taskbar: None,
         taskbar_failed: false,
     }

@@ -202,6 +202,12 @@ impl AppCoordinator {
                 .is_some_and(|app| slides_on_screen(&app, &app.store.snapshot()))
         };
         if sync_theme(self.app_icon_theme_seed(), sliding) {
+            if state::platform::PlatformProfile::current()
+                .capabilities
+                .app_icon_tint()
+            {
+                self.apply_app_icon();
+            }
             self.signal.emit(ui::host_data::HostTopics::SYNC);
         }
     }

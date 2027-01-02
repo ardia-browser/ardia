@@ -225,10 +225,9 @@ impl Shell {
         }
         for (kind, handle) in &self.utility {
             let kind = *kind;
-            let _ = handle.update(cx, |_, window, _| {
-                if let Some(native) = crate::window_frames::utility_native(window) {
+            let _ = handle.update(cx, |_, window, cx| {
+                if crate::window_frames::rescale_utility(window, kind, was, now, cx) {
                     telemetry::counts::count("utility_windows_rescaled");
-                    crate::window_frames::rescale_utility(native, kind, was, now);
                 }
             });
         }

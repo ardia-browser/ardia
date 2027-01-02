@@ -7,6 +7,7 @@ mod chrome_surfaces;
 pub mod click_chain;
 pub mod content;
 pub mod file_prompt;
+pub mod gesture_trail;
 pub mod host;
 pub mod host_data;
 pub mod i18n;

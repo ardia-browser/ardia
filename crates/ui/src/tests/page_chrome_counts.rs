@@ -96,6 +96,38 @@ fn ordered(browser: &Browser) -> Vec<state::TabId> {
 }
 
 #[gpui::test]
+fn a_short_toolbar_pan_cannot_switch_tabs_on_momentum(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://a.test/");
+    let order = ordered(&browser);
+    browser.activate_tab(cx, &order[1]);
+    use_address_bar(&browser, cx, "toolbar");
+    let at = browser.bounds(cx, "toolbar").unwrap().center();
+    {
+        let mut visual = browser.visual(cx);
+        visual.simulate_mouse_move(at, None, Modifiers::none());
+        for (touch_phase, momentum_phase, step) in [
+            (gpui::TouchPhase::Started, gpui::ScrollPhase::None, 3.0),
+            (gpui::TouchPhase::Ended, gpui::ScrollPhase::None, 0.0),
+            (gpui::TouchPhase::Moved, gpui::ScrollPhase::Began, 45.0),
+            (gpui::TouchPhase::Moved, gpui::ScrollPhase::Ended, 0.0),
+        ] {
+            visual.simulate_event(gpui::ScrollEvent {
+                position: at,
+                delta: gpui::ScrollDelta::Pixels(point(px(step), px(0.0))),
+                touch_phase,
+                momentum_phase,
+                ..gpui::ScrollEvent::default()
+            });
+        }
+        visual.run_until_parked();
+    }
+    assert_eq!(browser.active(), order[1]);
+    swipe(&browser, cx, "toolbar", 40.0);
+    assert_eq!(browser.active(), order[0]);
+}
+
+#[gpui::test]
 fn tab_swipes_count_by_surface_and_a_swipe_past_the_last_tab_counts_an_end(
     cx: &mut TestAppContext,
 ) {

@@ -59,7 +59,7 @@ impl PlatformCapabilities {
     }
 
     pub const fn copy_screenshot(self) -> bool {
-        self.0.is_mac()
+        matches!(self.0, Platform::Mac | Platform::Windows)
     }
 
     pub const fn pip_captions(self) -> bool {
@@ -87,11 +87,11 @@ impl PlatformCapabilities {
     }
 
     pub const fn address_bar_share(self) -> bool {
-        self.0.is_mac()
+        matches!(self.0, Platform::Mac | Platform::Windows)
     }
 
     pub const fn app_icon_tint(self) -> bool {
-        self.0.is_mac()
+        matches!(self.0, Platform::Mac | Platform::Windows)
     }
 
     pub const fn drag_website_header(self) -> bool {
@@ -396,7 +396,7 @@ mod tests {
 
         let windows = PlatformProfile::for_os(Platform::Windows);
         assert!(!windows.capabilities.webkit_engine_option());
-        assert!(!windows.capabilities.copy_screenshot());
+        assert!(windows.capabilities.copy_screenshot());
         assert!(!windows.capabilities.pip_captions());
         assert!(!windows.capabilities.unpacks_archives_unseen());
         assert!(!windows.capabilities.shared_folder_menus());

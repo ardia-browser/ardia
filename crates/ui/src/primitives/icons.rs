@@ -326,6 +326,26 @@ icons! {
     MapPin => "mappin.and.ellipse", "<circle cx=\"8\" cy=\"4\" r=\"2.5\"/><path d=\"M8 6.5v5M4.75 9.25C.25 10 0 14.5 8 14.5S15.75 10 11.25 9.25\"/>";
     PersonKey => "person.badge.key", "<circle cx=\"6\" cy=\"5\" r=\"2.75\"/><path d=\"M1.5 13.5a4.5 4.5 0 0 1 6.75-3.9M13 10l-4.25 4.25M10.25 12.75l1 1\"/><circle cx=\"13\" cy=\"8.25\" r=\"1.85\"/>";
     PersonClock => "person.crop.circle.badge.clock", "<path d=\"M7.75 13.75A6 6 0 1 1 13.5 7M3 11.25q1.75-2.5 5-2.25M12 10.5v1.75h1.25\"/><circle cx=\"7.25\" cy=\"5.75\" r=\"1.75\"/><circle cx=\"12\" cy=\"12\" r=\"3\"/>";
+    Highlighter => "highlighter", "<path d=\"M4.25 8.5 11 1.75 14.25 5 7.5 11.75H4.25ZM8.75 4l3.25 3.25M5.25 11.75 3 14H1.5l2.75-2.75M8.5 14.25H14\"/>";
+    Underline => "underline", "<path d=\"M4 2.25V7a4 4 0 0 0 8 0V2.25M2.75 14h10.5\"/>";
+    Strikethrough => "strikethrough", "<path d=\"M11.5 4c-.5-1.25-1.75-2-3.5-2-2.25 0-3.5 1-3.5 2.75 0 1.7 1.25 2.5 3.5 3.25 2.25.75 3.75 1.25 3.75 3.25C11.75 13 10.25 14 8 14c-2 0-3.25-.75-4-2.25M1.75 8h12.5\"/>";
+    NoteText => "note.text", "<path d=\"M13.75 9.5V3.75a1.5 1.5 0 0 0-1.5-1.5h-8.5a1.5 1.5 0 0 0-1.5 1.5v8.5a1.5 1.5 0 0 0 1.5 1.5H9.5ZM9.5 13.75V9.5h4.25M5 5.5h6M5 8.5h2\"/>";
+    Scribble => "scribble", "<path d=\"M1.5 7.25C4.25 2.5 9.5.25 6 6S.25 17 7.5 9.25s4-1.5 2.75 1.5.75 3.25 4.25-.75\"/>";
+    CharacterTextbox => "character.textbox", "<rect x=\"1.5\" y=\"2.5\" width=\"13\" height=\"11\" rx=\"2\"/><path d=\"M5 11 8 5l3 6M6 9.25h4\"/>";
+    Signature => "signature", "<path d=\"M1.5 11.25C5 9.75 9 2 6 2 3.5 2 2 12.5 5.5 10c1.25-.9 2-3.5 2.5-2.75s-.5 3.25.75 2.75 2.25-3 3-1.5 1.25 1 2.75.75M2 13.5h12\"/>";
+    Number => "number", "<path d=\"M6.5 2 4.25 14M11.75 2 9.5 14M2.75 5.75h11M2.25 10.25h11\"/>";
+    RotateLeft => "rotate.left", "<path d=\"M1.75 4.25h8a4.5 4.5 0 0 1 4.5 4.5v.75M4.25 1.75l-2.5 2.5 2.5 2.5\"/><rect x=\"2.5\" y=\"9\" width=\"8\" height=\"5.25\" rx=\"1\"/>";
+    RotateRight => "rotate.right", "<path d=\"M14.25 4.25h-8a4.5 4.5 0 0 0-4.5 4.5v.75M11.75 1.75l2.5 2.5-2.5 2.5\"/><rect x=\"5.5\" y=\"9\" width=\"8\" height=\"5.25\" rx=\"1\"/>";
+    RectanglePortrait => "rectangle.portrait", "<rect x=\"3.25\" y=\"1.75\" width=\"9.5\" height=\"12.5\" rx=\"1.75\"/>";
+    AddPortrait => "plus.rectangle.portrait", "<rect x=\"3.25\" y=\"1.75\" width=\"9.5\" height=\"12.5\" rx=\"1.75\"/><path d=\"M8 5.75v4.5M5.75 8h4.5\"/>";
+    DocRichText => "doc.richtext", "<path d=\"M2.75 1.75H10L13.25 5v9.25H2.75ZM10 1.75V5h3.25M5 9h6M5 11.75h4\"/><rect x=\"5\" y=\"4\" width=\"3\" height=\"2.5\" rx=\".5\"/>";
+    TextViewfinder => "text.viewfinder", "<path d=\"M2 5V3.5A1.5 1.5 0 0 1 3.5 2H5M11 2h1.5A1.5 1.5 0 0 1 14 3.5V5M14 11v1.5a1.5 1.5 0 0 1-1.5 1.5H11M5 14H3.5A1.5 1.5 0 0 1 2 12.5V11M5 5.5h6M5 8h6M5 10.5h3.5\"/>";
+    TextSmaller => "textformat.size.smaller", "<path d=\"M1.5 12.75 5 4l3.5 8.75M2.75 10h4.5M10 6h4.5\"/>";
+    TextLarger => "textformat.size.larger", "<path d=\"M1.5 12.75 5 4l3.5 8.75M2.75 10h4.5M10 6h4.5M12.25 3.75v4.5\"/>";
+    BookClosed => "book.closed", "<path d=\"M3 12.75V3.5a1.75 1.75 0 0 1 1.75-1.75H13v9.5H4.5a1.5 1.5 0 0 0 0 3H13M12 11.25v3M5.75 2v9\"/>";
+    ArrowLeft => "arrow.left", "<path d=\"M13 8H3.25M7.5 3.75 3.25 8l4.25 4.25\"/>";
+    ExclamationCircle => "exclamationmark.circle", "<circle cx=\"8\" cy=\"8\" r=\"6.25\"/><path d=\"M8 4.75V8.5M8 11v.1\"/>";
+    Hourglass => "hourglass", "<path d=\"M3.5 1.75h9M3.5 14.25h9M4.25 1.75V3c0 3 2 3.5 3.75 5s3.75 2 3.75 5v1.25M11.75 1.75V3c0 3-2 3.5-3.75 5s-3.75 2-3.75 5v1.25\"/>";
 }
 
 pub struct IconElement {
@@ -356,18 +376,6 @@ pub struct GlyphPiece {
     pub scale: f32,
     pub glyph: Option<&'static str>,
     pub over: Option<f32>,
-}
-
-impl GlyphPiece {
-    pub fn of_own(clip: Bounds<Pixels>, opacity: f32, scale: f32) -> Self {
-        GlyphPiece {
-            clip,
-            opacity,
-            scale,
-            glyph: None,
-            over: None,
-        }
-    }
 }
 
 pub type GlyphPieces = Rc<dyn Fn(&PlacedGlyph) -> Vec<GlyphPiece>>;

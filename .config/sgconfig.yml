@@ -4,7 +4,7 @@ utilDirs:
   - ../tools/lint-rules/utils
 testConfigs:
   - testDir: ../tools/lint-rules/tests
-    snapshotDir: ../tools/lint-rules/tests/__snapshots__
+    snapshotDir: __snapshots__
 languageGlobs:
   cpp:
     - "*.mm"

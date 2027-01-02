@@ -1,0 +1,138 @@
+id: page-open-retried-on-a-gone-profile
+language: rust
+severity: error
+message: "A loop that retries a refused page open ends when the engine no longer has the profile: a dropped profile refuses every time, so each retry only costs a hidden window while the caller waits (#18862)."
+note: "In the retry loop itself, not in one nested in it, write `if forgot_dropped_profile(profile) { break ... }`, or end it the same way after reconcile::engine_profile_gone. The check may be joined to others with `||`, never negated or joined with `&&`."
+files:
+  - crates/app/src/**/*.rs
+ignores:
+  - "**/tests/**"
+  - "**/tests.rs"
+  - "**/*_tests.rs"
+utils:
+  asks-whether-the-profile-is-gone:
+    kind: call_expression
+    all:
+      - has:
+          field: function
+          regex: (^|::|\.)(forgot_dropped_profile|engine_profile_gone)$
+      - has:
+          field: arguments
+          has:
+            nthChild: { position: 1, reverse: true }
+            pattern: $PROFILE
+  true-whenever-the-profile-is-gone:
+    any:
+      - matches: asks-whether-the-profile-is-gone
+      - all:
+          - kind: parenthesized_expression
+          - has:
+              matches: true-whenever-the-profile-is-gone
+      - all:
+          - pattern: $LEFT || $RIGHT
+          - has:
+              matches: true-whenever-the-profile-is-gone
+  takes-break-or-return-for-itself:
+    any:
+      - kind: loop_expression
+      - kind: while_expression
+      - kind: for_expression
+      - kind: closure_expression
+      - kind: async_block
+  direct-exit:
+    any:
+      - kind: break_expression
+      - kind: return_expression
+      - pattern: loop { return; }
+      - pattern: loop { return $VALUE; }
+  ends-the-loop:
+    has:
+      any:
+        - matches: direct-exit
+        - all:
+            - kind: expression_statement
+            - has:
+                matches: direct-exit
+rule:
+  all:
+    - any:
+        - kind: loop_expression
+        - kind: while_expression
+        - kind: for_expression
+    - has:
+        stopBy: end
+        any:
+          - pattern: $APP.blocker_page($PROFILE, $$$ARGS)
+          - all:
+              - pattern: $ENGINE.open_tab($WINDOW, OpenTab { $$$FIELDS })
+              - has:
+                  stopBy: end
+                  any:
+                    - all:
+                        - kind: shorthand_field_initializer
+                        - regex: ^profile$
+                        - has:
+                            pattern: $PROFILE
+                    - all:
+                        - kind: field_initializer
+                        - has:
+                            field: field
+                            regex: ^profile$
+                        - has:
+                            field: value
+                            pattern: $PROFILE
+          - pattern: $ENGINE.open_tab($WINDOW, $REQUEST($PROFILE))
+          - pattern: $ENGINE.open_tab($$$ARGS)
+    - not:
+        all:
+          - has:
+              field: body
+              matches: ends-the-loop
+          - not:
+              has:
+                stopBy: end
+                kind: continue_expression
+    - any:
+        - kind: loop_expression
+        - all:
+            - kind: while_expression
+            - not:
+                has:
+                  field: condition
+                  kind: let_condition
+                  all:
+                    - has:
+                        field: pattern
+                        regex: ^Some\(
+                    - has:
+                        field: value
+                        regex: \.(pop|pop_front|pop_back|pop_first|next|next_back|recv)\(\)(\.await)?$
+        - all:
+            - kind: for_expression
+            - any:
+                - has:
+                    field: pattern
+                    regex: ^_
+                - has:
+                    field: value
+                    kind: range_expression
+        - has:
+            stopBy: end
+            kind: call_expression
+            has:
+              field: function
+              regex: (^|::|\.)(delay|sleep\w*|timer)$
+    - not:
+        has:
+          stopBy:
+            matches: takes-break-or-return-for-itself
+          kind: if_expression
+          all:
+            - has:
+                field: condition
+                matches: true-whenever-the-profile-is-gone
+            - has:
+                field: consequence
+                matches: ends-the-loop
+    - not:
+        matches: in-test-code

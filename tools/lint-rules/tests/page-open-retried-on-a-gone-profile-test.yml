@@ -1,0 +1,355 @@
+id: page-open-retried-on-a-gone-profile
+valid:
+  - |
+    async fn call(app: &App, profile: Id) {
+        loop {
+            match app.blocker_page(profile, "id", window) {
+                Ok(tab) => break tab,
+                Err(error) => {
+                    if app.forgot_dropped_profile(profile) {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, profile: Id) {
+        for _ in 0..40 {
+            if engine.open_tab(window, request(profile)).is_ok() || engine_profile_gone(engine, profile) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) {
+        let tab = engine.open_tab(window, request);
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, urls: Vec<String>) {
+        for url in urls {
+            engine.open_tab(window, request(url));
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, urls: Vec<String>) {
+        for url in urls {
+            for part in url.split('/') {
+                if part.is_empty() {
+                    break;
+                }
+            }
+            engine.open_tab(window, request(url));
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, requests: Vec<OpenTab>) {
+        for request in requests {
+            if engine.open_tab(window, request).is_err() {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, mut queue: Vec<String>) {
+        while let Some(url) = queue.pop() {
+            engine.open_tab(window, request(url));
+        }
+    }
+  - |
+    async fn call(engine: &dyn BrowserEngine, mut urls: Receiver<String>) {
+        while let Some(url) = urls.recv().await {
+            engine.open_tab(window, request(url));
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            let opened = app.blocker_page(profile, "id", window);
+            if opened.is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                return;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            let done = app.blocker_page(profile, "id", window).is_ok();
+            if done || (app.forgot_dropped_profile(profile)) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                loop {
+                    return;
+                }
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) {
+        loop {
+            let _ = engine.open_tab(window, request);
+            break;
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, profile: Id) {
+        loop {
+            let opened = engine.open_tab(window, OpenTab { url, profile, ..defaults });
+            if opened.is_ok() || cancelled || engine_profile_gone(engine, profile) {
+                break;
+            }
+        }
+    }
+invalid:
+  - |
+    fn call(engine: &dyn BrowserEngine, profile: Id) {
+        loop {
+            let opened = engine.open_tab(window, OpenTab { url, profile, ..defaults });
+            if opened.is_ok() || engine_profile_gone(engine, other) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, id: Id) {
+        loop {
+            let opened = engine.open_tab(window, OpenTab { profile: id, ..defaults });
+            if opened.is_ok() || engine_profile_gone(engine, other) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) {
+        loop {
+            if engine.open_tab(window, request.clone()).is_err() {
+                continue;
+            }
+            break;
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        loop {
+            let _ = app.blocker_page(profile, "id", window);
+            if app.forgot_dropped_profile(profile) {
+                loop {
+                    if ready {
+                        return;
+                    }
+                    break;
+                }
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        loop {
+            let _ = app.blocker_page(profile, "id", window);
+            if app.forgot_dropped_profile(other) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, profile: Id) {
+        loop {
+            if engine.open_tab(window, request(profile)).is_ok() || engine_profile_gone(engine, other) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        loop {
+            let _ = app.blocker_page(profile, "id", window);
+            if app.forgot_dropped_profile(profile) {
+                if ready {
+                    break;
+                }
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            let done = app.blocker_page(profile, "id", window).is_ok();
+            if done || !(app.forgot_dropped_profile(profile)) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                for window in app.windows() {
+                    return;
+                }
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                app.spawn(move || {
+                    return;
+                });
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: &ProfileId) {
+        while let Some(id) = app.engine_profile(profile) {
+            if app.blocker_page(id, "id", window).is_ok() {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine, profile: Id) {
+        for _ in 0..40 {
+            if engine.open_tab(window, request(profile)).is_ok() || !engine_profile_gone(engine, profile) {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for attempt in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) && attempt > 3 {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                for window in app.windows() {
+                    break;
+                }
+            }
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            for window in app.windows() {
+                if app.forgot_dropped_profile(profile) {
+                    break;
+                }
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) -> Option<Id> {
+        for attempt in 0..4 {
+            if let Ok(tab) = engine.open_tab(window, request.clone()) {
+                return Some(tab);
+            }
+        }
+        None
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) -> Option<Id> {
+        while attempts < 4 {
+            if let Ok(tab) = engine.open_tab(window, request.clone()) {
+                return Some(tab);
+            }
+            attempts += 1;
+        }
+        None
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            let _ = app.forgot_dropped_profile(profile);
+        }
+    }
+  - |
+    fn call(app: &App, profile: Id) {
+        for _ in 0..40 {
+            if app.blocker_page(profile, "id", window).is_ok() {
+                break;
+            }
+            if app.forgot_dropped_profile(profile) {
+                log::info!("gone");
+            }
+        }
+    }
+  - |
+    async fn call(app: &App, profile: Id) {
+        loop {
+            match app.blocker_page(profile, "id", window) {
+                Ok(tab) => break tab,
+                Err(error) => delay(RETRY_AFTER).await,
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) {
+        for _ in 0..40 {
+            if engine.open_tab(window, request.clone()).is_ok() {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) {
+        while attempts > 0 {
+            attempts -= 1;
+            if engine.open_tab(window, request.clone()).is_ok() {
+                break;
+            }
+        }
+    }
+  - |
+    fn call(engine: &dyn BrowserEngine) -> Option<Id> {
+        for _ in 0..4 {
+            if let Ok(tab) = engine.open_tab(window, request.clone()) {
+                return Some(tab);
+            }
+        }
+        None
+    }
+  - |
+    async fn call(engine: &dyn BrowserEngine, clock: Clock) -> Id {
+        loop {
+            if let Ok(tab) = engine.open_tab(window, request.clone()) {
+                return tab;
+            }
+            clock.sleep_until("retry", due).await;
+        }
+    }

@@ -618,6 +618,22 @@ impl AppCoordinator {
         self.blocker_call_with_submission(profile, expression, loads_profile, None, None)
     }
 
+    fn has_loaded_blocker(&self, profile: EngineProfileId) -> bool {
+        self.bridge.lock().blocker.loaded.contains_key(&profile)
+    }
+
+    fn forgot_dropped_profile(&self, profile: EngineProfileId) -> bool {
+        if self
+            .engine()
+            .is_some_and(|engine| crate::reconcile::engine_profile_gone(engine.as_ref(), profile))
+        {
+            self.forget_engine_profile(profile);
+            self.mark_dirty();
+            return true;
+        }
+        false
+    }
+
     fn blocker_call_with_submission(
         &self,
         profile: EngineProfileId,
@@ -644,14 +660,7 @@ impl AppCoordinator {
                 if coordinator.clock_now() >= deadline {
                     break Err("the call timed out".to_owned());
                 }
-                if !loads_profile
-                    && !coordinator
-                        .bridge
-                        .lock()
-                        .blocker
-                        .loaded
-                        .contains_key(&profile)
-                {
+                if !loads_profile && !coordinator.has_loaded_blocker(profile) {
                     break Err("profile gone".to_owned());
                 }
                 let load = coordinator.blocker_load(profile);
@@ -704,14 +713,11 @@ impl AppCoordinator {
                             drop(reservation);
                             coordinator.close_hidden(stale);
                         }
+                        if coordinator.forgot_dropped_profile(profile) {
+                            return Err("profile gone".to_owned());
+                        }
                         coordinator.close_blocker_page(profile);
-                        let loaded = loads_profile
-                            || coordinator
-                                .bridge
-                                .lock()
-                                .blocker
-                                .loaded
-                                .contains_key(&profile);
+                        let loaded = loads_profile || coordinator.has_loaded_blocker(profile);
                         let now = coordinator.clock_now();
                         drop(coordinator);
                         if attempts > 0 && now < deadline && loaded {
@@ -786,13 +792,7 @@ impl AppCoordinator {
                         {
                             coordinator.bridge.lock().blocker.loaded.remove(&profile);
                         }
-                        let loaded = loads_profile
-                            || coordinator
-                                .bridge
-                                .lock()
-                                .blocker
-                                .loaded
-                                .contains_key(&profile);
+                        let loaded = loads_profile || coordinator.has_loaded_blocker(profile);
                         coordinator.close_blocker_page(profile);
                         let now = coordinator.clock_now();
                         drop(coordinator);
@@ -1865,6 +1865,7 @@ fn note_blocker_write(adds_list: bool, removes_list: bool, result: &Result<Value
 mod tests {
     mod adopted_pages;
     mod refresh;
+    mod released_profiles;
 
     use super::*;
     use engine::ProfileCommand;

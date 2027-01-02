@@ -1998,6 +1998,14 @@ impl MetalRenderer {
     }
 
     #[allow(missing_docs)]
+    pub fn transient_transaction(&self) -> bool {
+        self.presents_with_transaction
+            || self.chrome_transaction
+            || self.renewal.pending()
+            || (self.chrome_surfaces.is_showing() && !self.chrome_surfaces.is_bound())
+    }
+
+    #[allow(missing_docs)]
     pub fn release_chrome_surfaces(&mut self) {
         self.chrome_surfaces.leave_with_the_next_frame();
         self.sync_transaction_mode();
@@ -7032,6 +7040,57 @@ mod tests {
         renderer.set_chrome_transaction(true);
         renderer.set_chrome_transaction(false);
         assert!(layer.presentsWithTransaction());
+        Ok(())
+    }
+
+    #[test]
+    fn transient_transaction_excludes_settled_bound_chrome_surfaces() -> Result<()> {
+        let mut renderer = MetalRenderer::new(Default::default(), false, false)?;
+        renderer.update_drawable_size(size(DevicePixels(32), DevicePixels(16)));
+        renderer.set_deferred_present_ready(Some(Arc::new(|| {})));
+        let layer = renderer.layer().context("the Metal layer")?.retain();
+
+        assert!(!renderer.presents_in_transaction());
+        assert!(!renderer.transient_transaction());
+
+        renderer.set_presents_with_transaction(true);
+        assert!(renderer.presents_in_transaction());
+        assert!(renderer.transient_transaction());
+        renderer.set_presents_with_transaction(false);
+
+        renderer.set_chrome_transaction(true);
+        assert!(renderer.presents_in_transaction());
+        assert!(renderer.transient_transaction());
+        draw_chrome(&mut renderer, &layer)?;
+        renderer.set_chrome_transaction(false);
+
+        assert!(renderer.chrome_surfaces_bound());
+        assert!(renderer.presents_in_transaction());
+        assert!(!renderer.transient_transaction());
+
+        renderer.set_presents_with_transaction(true);
+        assert!(renderer.transient_transaction());
+        renderer.set_presents_with_transaction(false);
+        assert!(!renderer.transient_transaction());
+
+        renderer.set_chrome_transaction(true);
+        assert!(renderer.transient_transaction());
+        renderer.set_chrome_transaction(false);
+        assert!(!renderer.transient_transaction());
+
+        renderer.release_chrome_surfaces();
+        assert!(!renderer.chrome_surfaces_bound());
+        assert!(renderer.presents_in_transaction());
+        assert!(renderer.transient_transaction());
+
+        draw_chrome(&mut renderer, &layer)?;
+        assert!(!renderer.chrome_surfaces_bound());
+        assert!(!renderer.presents_in_transaction());
+        assert!(!renderer.transient_transaction());
+
+        assert!(renderer.renew_layer());
+        assert!(renderer.presents_in_transaction());
+        assert!(renderer.transient_transaction());
         Ok(())
     }
 

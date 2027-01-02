@@ -69,6 +69,7 @@ pub struct Handoff {
 pub struct Renderer {
     pub presentation: &'static str,
     pub path: PresentPath,
+    pub transient_transaction: bool,
     pub handoff: Handoff,
     pub unpresented_frames: u32,
     pub unavailable_drawables: u64,
@@ -199,7 +200,10 @@ impl Table {
     pub fn idle_transaction_stuck(&mut self, window: u64, now_ns: u64) -> Option<u64> {
         let row = self.row(window)?;
         let idle = row.health.presenting.renderer.is_some_and(|renderer| {
-            renderer.presentation == "idle_detached" && renderer.path.presents_with_transaction
+            renderer.presentation == "idle_detached"
+                && (renderer.transient_transaction
+                    || (renderer.path.presents_with_transaction
+                        && !renderer.handoff.chrome_surfaces_bound))
         });
         let frames = row.frames.count;
         let kept = row.idle_transaction.filter(|held| held.frames == frames);

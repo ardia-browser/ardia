@@ -109,6 +109,7 @@ mod silent_links;
 mod sliding_layer;
 mod snapshot;
 mod traffic_lights;
+mod transaction_state;
 mod underlay;
 mod visual_effect;
 
@@ -1543,6 +1544,7 @@ impl MacWindowState {
                 if let Some(source) = source {
                     metal_frames.abandon_gesture_mode();
                     self.renderer.set_presents_with_transaction(false);
+                    self.renderer.set_chrome_transaction(false);
                     metal_frames.replace(Some(source));
                     self.renderer.set_display_link_attached(true);
                     self.finish_traffic_light_fade();
@@ -1700,7 +1702,27 @@ impl MacWindowState {
             metal_frames.abandon_gesture_mode();
             self.renderer.set_presents_with_transaction(false);
         }
+        self.renderer.set_chrome_transaction(false);
         self.finish_traffic_light_fade();
+    }
+
+    pub(super) fn wants_raw_transaction_present(&self) -> bool {
+        transaction_state::wants_raw_transaction_present(
+            matches!(
+                &self.frame_source,
+                FrameSource::Metal(frames) if frames.is_in_gesture_mode()
+            ),
+            self.pending_material_motion,
+            self.in_commit_frame,
+            self.fast_composition.presents_with_transaction(),
+        )
+    }
+
+    pub(super) fn clear_idle_transaction_state(&mut self) {
+        self.renderer.set_chrome_transaction(false);
+        if !self.wants_raw_transaction_present() {
+            self.renderer.set_presents_with_transaction(false);
+        }
     }
 
     fn cancel_pending_material_motion(&mut self) {
@@ -2513,6 +2535,7 @@ impl MacWindow {
         let mut restart_link = false;
         if presents_material_changes {
             if onset && !supports_gesture_present {
+                this.renderer.set_chrome_transaction(false);
                 this.renderer.set_frame_drawable(None);
                 this.frame_drawable_discarded = true;
                 this.unpresented_frames = this.unpresented_frames.saturating_add(1);
@@ -2541,6 +2564,7 @@ impl MacWindow {
             && let Some(size) = this.renderer.supplied_drawable_size()
             && composited.missing_visible_glass(&groups, size)
         {
+            this.renderer.set_chrome_transaction(false);
             this.renderer.set_frame_drawable(None);
             this.frame_drawable_discarded = true;
             this.unpresented_frames += 1;
@@ -2555,6 +2579,7 @@ impl MacWindow {
                 &composited.groups,
             )
         {
+            this.renderer.set_chrome_transaction(false);
             this.renderer.set_frame_drawable(None);
             this.frame_drawable_discarded = true;
             this.pending_material_motion = supports_gesture_present;
@@ -2575,17 +2600,34 @@ impl MacWindow {
             present()
         };
         if !presents_material_changes {
-            if drew
+            let gesture_material_present = drew
                 && material_changes
                 && metal_frames
                     .as_ref()
-                    .is_some_and(|frames| frames.is_in_gesture_mode())
-            {
-                self.0.lock().material_change_presents += 1;
+                    .is_some_and(|frames| frames.is_in_gesture_mode());
+            if chrome_transaction || gesture_material_present {
+                let mut this = self.0.lock();
+                if transaction_state::should_clear_chrome_transaction_after_draw(
+                    chrome_transaction,
+                    drew,
+                    this.deferred_present_delivery.is_some(),
+                ) {
+                    this.renderer.set_chrome_transaction(false);
+                }
+                if gesture_material_present {
+                    this.material_change_presents += 1;
+                }
             }
             return drew;
         }
         let mut this = self.0.lock();
+        if transaction_state::should_clear_chrome_transaction_after_draw(
+            chrome_transaction,
+            drew,
+            this.deferred_present_delivery.is_some(),
+        ) {
+            this.renderer.set_chrome_transaction(false);
+        }
         if onset {
             this.frame_drawable_discarded = !drew;
         } else {
@@ -3866,6 +3908,8 @@ impl PlatformWindow for MacWindow {
         if matches!(lock.frame_source, FrameSource::Metal(_)) {
             lock.present_mode.detached();
         }
+        lock.cancel_pending_material_motion();
+        lock.clear_idle_transaction_state();
         lock.stop_display_link();
         if lock.silent_links.needs_new_layer(std::time::Instant::now()) {
             lock.renew_layer();
@@ -6434,24 +6478,26 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
     if lock.in_frame_callback || lock.in_commit_frame {
         return;
     }
-    if std::mem::take(&mut lock.pending_material_motion)
-        && !lock.keeps_drawables_parked()
-        && let FrameSource::Metal(frames) = &lock.frame_source
-    {
-        let frames = frames.clone();
-        let interval = gesture_present::refresh_interval(&lock);
-        if frames.enter_material_motion_mode(&mut lock.renderer, interval) {
-            let requested = lock.commit_request.hand_off_to_next_frame();
-            frames.mark_gesture_wanted();
-            let retry = requested || lock.unpresented_frames > 0;
-            drop(lock);
-            if retry {
-                gesture_present::schedule_immediate(window_state, &frames);
-            } else {
-                gesture_present::schedule_tick(window_state, &frames);
+    if std::mem::take(&mut lock.pending_material_motion) {
+        if !lock.keeps_drawables_parked()
+            && let FrameSource::Metal(frames) = &lock.frame_source
+        {
+            let frames = frames.clone();
+            let interval = gesture_present::refresh_interval(&lock);
+            if frames.enter_material_motion_mode(&mut lock.renderer, interval) {
+                let requested = lock.commit_request.hand_off_to_next_frame();
+                frames.mark_gesture_wanted();
+                let retry = requested || lock.unpresented_frames > 0;
+                drop(lock);
+                if retry {
+                    gesture_present::schedule_immediate(window_state, &frames);
+                } else {
+                    gesture_present::schedule_tick(window_state, &frames);
+                }
+                return;
             }
-            return;
         }
+        lock.clear_idle_transaction_state();
     }
     if let FrameSource::Metal(frames) = &lock.frame_source
         && frames.is_in_gesture_mode()
@@ -6494,10 +6540,13 @@ fn present_commit_frame(window_state: &Rc<Mutex<MacWindowState>>) {
             frames.end_commit_frame(lock.commit_frame_drew, idle);
         }
         if lock.closed.load(Ordering::Acquire) {
+            crate::fast::composition::set_presents_with_transaction(&mut lock, false);
+            lock.renderer.set_chrome_transaction(false);
             return;
         }
         lock.request_frame_callback = Some(callback);
         crate::fast::composition::set_presents_with_transaction(&mut lock, false);
+        lock.renderer.set_chrome_transaction(false);
         let wants_more = lock.frame_demand.pending() || lock.unpresented_frames > 0;
         if lock.pending_material_motion && wants_more {
             lock.request_direct_frame(window_state);
@@ -6904,6 +6953,7 @@ fn schedule_link_detach(state: &mut MacWindowState, window_state: &Rc<Mutex<MacW
                     lock.link_detach_task.take();
                     lock.present_mode.detached();
                     lock.stop_display_link();
+                    lock.clear_idle_transaction_state();
                     return;
                 }
             }

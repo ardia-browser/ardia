@@ -141,6 +141,7 @@ pub struct RendererHealth {
     pub gesture_mode: bool,
     pub pending_material_motion: bool,
     pub presents_with_transaction: bool,
+    pub transient_transaction: bool,
     pub uses_chrome_surfaces: bool,
     pub chrome_surfaces_bound: bool,
     pub observing_commit: bool,

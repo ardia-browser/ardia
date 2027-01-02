@@ -554,18 +554,18 @@ async function screenshot(session, file, deadline) {
   }
 }
 
-async function attempt(deadline, everyMs, run) {
-  let last = null;
+export async function attempt(deadline, everyMs, run, { now = Date.now, wait = sleep } = {}) {
   for (;;) {
+    let last;
     try {
-      const verdict = await run();
-      if (verdict.ok || verdict.final || Date.now() + everyMs >= deadline) return verdict;
-      last = verdict;
+      last = await run();
+      if (last.ok || last.final) return last;
     } catch (error) {
       last = unanswered(error.message);
-      if (Date.now() + everyMs >= deadline) return last;
     }
-    await sleep(everyMs);
+    if (now() + everyMs >= deadline) return last;
+    await wait(everyMs);
+    if (now() + everyMs > deadline) return last;
   }
 }
 

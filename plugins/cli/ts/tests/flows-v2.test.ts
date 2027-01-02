@@ -455,3 +455,36 @@ describe("drift and fixtures", () => {
     expect(module.check('{"data": {"items": [{"id": "1", "title": "Boot"}]}, "total": 1}')).toEqual(["data.items[0].id was a number, now a string", "data.items[0].price is missing", "items in data.items lost price"]);
   });
 });
+
+describe("saved action scope", () => {
+  test("a second match outside --within does not block replay after saving and loading", async () => {
+    const steps = recordedSteps("");
+    steps[1]!.replay = ["fill", "input", "boots", "--within", "#login"];
+    steps[2]!.replay = ["click", "button", "--within", "#login"];
+    const [flow] = buildFlow("login", steps as never, {}, null, null, "", [], true);
+    const root = tempDir();
+    save(root, validate(flow));
+    const saved = load(root, "example.com", "login")["steps"];
+    const driver = new FakeDriver(() => null);
+    driver.matches = 2;
+    for (const step of saved.slice(1)) await replayStep(driver, step, { search: "shoes" });
+    expect(driver.ran).toEqual([["fill", "input", "shoes", "--within", "#login"], ["click", "button", "--within", "#login"]]);
+  });
+
+  test("find and the fingerprint fallback keep the same container", async () => {
+    const action = actionFromReplay(["find", "label", "Email", "fill", "hello", "--within", "#login"]) as Action;
+    action.fingerprint = { role: "textbox", name: "Email" };
+    const driver = new FakeDriver((words) => words[0] === "find" ? null : missing());
+    await replayStep(driver, { seq: 1, action }, {}, [], { escape: false });
+    expect(driver.ran).toEqual([
+      ["fill", '[aria-label="Email"]', "hello", "--within", "#login"],
+      ["find", "role", "textbox", "fill", "hello", "--name", "Email", "--exact", "--within", "#login"],
+    ]);
+  });
+
+  test("a literal --within is still typed and a scope must be nonempty text", () => {
+    const action = actionFromReplay(["type", "input", "--within", "--within", "#login"]) as Action;
+    expect(candidateArgv(action, action.candidates[0]!, {})).toEqual(["type", "input", "--within", "--within", "#login"]);
+    for (const within of [" ", false, null]) expect(actionProblem({ ...action, within }, new Set())).toContain("within");
+  });
+});

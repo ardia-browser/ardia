@@ -13,7 +13,7 @@ import { codePoints } from "../../util/codepoints.ts";
 export const ELEMENT_ACTIONS = ["click", "dblclick", "fill", "type", "select", "check", "uncheck", "hover", "focus", "press", "submit"] as const;
 export const PAGE_ACTIONS = ["open", "keyboard", "scroll", "wait", "back", "forward", "reload", "frame"] as const;
 export const ACTION_TYPES: readonly string[] = [...ELEMENT_ACTIONS, ...PAGE_ACTIONS];
-export const ACTION_FIELDS = new Set(["type", "intent", "candidates", "fingerprint", "value", "desired_state", "argv"]);
+export const ACTION_FIELDS = new Set(["type", "intent", "candidates", "fingerprint", "value", "desired_state", "argv", "within"]);
 export const FIND_KINDS: Readonly<Record<string, Candidate["by"]>> = { label: "aria-label", placeholder: "placeholder", text: "text", testid: "testid" };
 const FIND_ACTIONS = new Set(["click", "dblclick", "fill", "type", "select", "check", "uncheck", "hover", "focus"]);
 const MAX_INTENT = 120;
@@ -31,6 +31,7 @@ export type Action = {
   value?: string | null;
   desired_state?: boolean;
   argv?: string[];
+  within?: string;
 };
 
 function unescaped(text: string): string {
@@ -74,11 +75,6 @@ function withoutFlags(argv: readonly string[]): string[] {
   return out;
 }
 
-function typedWords(words: readonly string[]): string {
-  const scope = words.indexOf("--within", 1);
-  return (scope < 0 ? words : words.slice(0, scope)).join(" ");
-}
-
 function make(type: string, candidates: Candidate[], fingerprint: Fingerprint | null, value: string | null = null): Action {
   const ranked = sortCandidates(candidates.filter((candidate) => candidateProblem(candidate) === null)).slice(0, MAX_CANDIDATES);
   const action: Action = { type, intent: intentOf(type, fingerprint, ranked, value), candidates: ranked, fingerprint };
@@ -91,6 +87,24 @@ function make(type: string, candidates: Candidate[], fingerprint: Fingerprint | 
 export function actionFromReplay(replay: readonly string[] | null | undefined): Action | null {
   if (!replay || replay.length === 0) return null;
   const [name, ...rest] = replay as [string, ...string[]];
+  if (name === "find" || FIND_ACTIONS.has(name)) {
+    // Logged fill/type values occupy one word, even when that word is "--within".
+    const start = ["find", "fill", "type", "select"].includes(name) ? 2 : 1;
+    for (let i = start; i < rest.length; i += 1) {
+      if (rest[i] === "--name" || rest[i] === "--nth" || rest[i] === "--button") i += 1;
+      else if (rest[i] === "--within") {
+        const within = rest[i + 1];
+        if (!within?.trim()) return null;
+        rest.splice(i, 2);
+        const action = fromWords(name, rest);
+        return action && { ...action, within };
+      }
+    }
+  }
+  return fromWords(name, rest);
+}
+
+function fromWords(name: string, rest: string[]): Action | null {
   if (name === "open") return rest[0] ? { type: "open", intent: intentOf("open", null, []), candidates: [], fingerprint: null, value: rest[0] } : null;
   if (name === "find") {
     const plain = withoutFlags(rest);
@@ -120,10 +134,10 @@ export function actionFromReplay(replay: readonly string[] | null | undefined): 
     const plain = withoutFlags(rest);
     return plain[0] ? make(name, candidatesFromSelector(plain[0]), null) : null;
   }
-  if (name === "fill" || name === "type") return rest[0] ? make(name, candidatesFromSelector(rest[0]), null, typedWords(rest.slice(1))) : null;
+  if (name === "fill" || name === "type") return rest[0] ? make(name, candidatesFromSelector(rest[0]), null, rest.slice(1).join(" ")) : null;
   if (name === "select") return rest[0] ? make("select", candidatesFromSelector(rest[0]), null, rest.slice(1).join(" ")) : null;
   if ((PAGE_ACTIONS as readonly string[]).includes(name)) {
-    return { type: name, intent: name === "keyboard" ? "type at the focused field" : `${name} the page`, candidates: [], fingerprint: null, argv: [...replay].slice(0, MAX_ARGV) };
+    return { type: name, intent: name === "keyboard" ? "type at the focused field" : `${name} the page`, candidates: [], fingerprint: null, argv: [name, ...rest].slice(0, MAX_ARGV) };
   }
   return null;
 }
@@ -162,6 +176,11 @@ export function actionProblem(raw: unknown, params: ReadonlySet<string>): string
     if (typeof value !== "string" || codePoints(value).length > 2000) return "an action value that isn't text";
     for (const name of paramsIn(value)) if (!params.has(name)) return `an action that uses {{${name}}}, which isn't a param`;
   }
+  const within = action["within"];
+  if (within !== undefined) {
+    if (!FIND_ACTIONS.has(action["type"]) || typeof within !== "string" || !within.trim() || codePoints(within).length > 2000) return "an invalid --within container";
+    for (const name of paramsIn(within)) if (!params.has(name)) return `a --within container that uses {{${name}}}, which isn't a param`;
+  }
   const state = action["desired_state"];
   if (state !== undefined && typeof state !== "boolean") return "a desired_state that isn't true or false";
   const argv = action["argv"];
@@ -175,6 +194,10 @@ function stateCommand(action: Action): string {
   return action.type;
 }
 
+function scopeArgs(action: Action, values: Readonly<Record<string, string>>): string[] {
+  return action.within === undefined ? [] : ["--within", fill(action.within, values)];
+}
+
 export function candidateArgv(action: Action, candidate: Candidate, values: Readonly<Record<string, string>>): string[] {
   const value = action.value === undefined || action.value === null ? null : fill(action.value, values);
   const command = stateCommand(action);
@@ -185,8 +208,8 @@ export function candidateArgv(action: Action, candidate: Candidate, values: Read
   const selector = selectorOf(candidate);
   if (command === "submit") return ["press", selector, "Enter"];
   if (command === "press") return ["press", selector, value ?? "Enter"];
-  if (command === "fill" || command === "type" || command === "select") return [command, selector, value ?? ""];
-  return [command, selector];
+  if (command === "fill" || command === "type" || command === "select") return [command, selector, value ?? "", ...scopeArgs(action, values)];
+  return [command, selector, ...scopeArgs(action, values)];
 }
 
 export function fingerprintArgv(action: Action, fingerprint: Fingerprint | null, values: Readonly<Record<string, string>>): string[] | null {
@@ -196,7 +219,7 @@ export function fingerprintArgv(action: Action, fingerprint: Fingerprint | null,
   if (command === "submit" || command === "press") return null;
   if (!FIND_ACTIONS.has(command)) command = "click";
   const tail = command === "fill" || command === "type" || command === "select" ? [value ?? ""] : [];
-  return ["find", "role", fingerprint.role, command, ...tail, "--name", fingerprint.name, "--exact"];
+  return ["find", "role", fingerprint.role, command, ...tail, "--name", fingerprint.name, "--exact", ...scopeArgs(action, values)];
 }
 
 export function pageArgv(action: Action, values: Readonly<Record<string, string>>): string[] | null {

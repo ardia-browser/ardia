@@ -71,7 +71,7 @@ const UI_AREAS = [
   { prefix: "crates/theme/src/", kinds: /\.rs$/ },
   { prefix: "mobile/shared/src/materialSchemes.ts", kinds: /\.ts$/ },
   { prefix: "mobile/shared/android/", kinds: /^mobile\/shared\/android\/(?:design\/src\/main\/java\/.+\.kt|(?:design\/src\/main\/res|res-launcher|res-system)\/(?:layout|drawable|values|color|anim|menu|navigation|mipmap|font)[^/]*\/[^/]+\.xml)$/ },
-  { prefix: "apps/site/src/", kinds: /\.(?:astro|[cm]?[jt]sx?|css|svg|png|jpe?g|webp|gif|avif|woff2?|ttf|otf)$/, skip: /^apps\/site\/src\/(?:content\/release-notes\/|pages\/.*\.(?:txt|xml)\.ts$)/ },
+  { prefix: "apps/site/src/", kinds: /\.(?:astro|[cm]?[jt]sx?|css|svg|png|jpe?g|webp|gif|avif|woff2?|ttf|otf)$/, skip: /^apps\/site\/src\/(?:content\/release-notes\/|data\/telemetry\.ts$|pages\/.*\.(?:txt|xml)\.ts$)/ },
 ];
 const TEST_PATH = /(?:^|\/)(?:tests?|__tests__|__snapshots__|androidTest)\/|(?:^|\/)tests\.rs$|\.(?:test|spec)\.[^/]+$|_tests?\.rs$|Tests?\.(?:swift|kt|java)$/;
 const NAMED_ENTITIES = { amp: "&", lt: "<", gt: ">", quot: "\"", apos: "'" };

@@ -232,6 +232,22 @@ const LAYOUT = new RegExp("^(?:" + [
   "(?:items|justify|content|self)_(?:start|end|center|between|around|evenly|baseline|stretch|normal)",
 ].join("|") + ")$");
 
+const FOLLOWS_TAB_PATHS = [
+  ["follows_tab"],
+  ["focus_reveal", "::", "follows_tab"],
+  ["super", "::", "focus_reveal", "::", "follows_tab"],
+  ["crate", "::", "primitives", "::", "focus_reveal", "::", "follows_tab"],
+];
+
+function followsTabOpen(tokens, index) {
+  if (tokens[index - 1] === "::" || tokens[index - 1] === ".") return -1;
+  for (const parts of FOLLOWS_TAB_PATHS) {
+    if (tokens[index + parts.length] !== "(") continue;
+    if (parts.every((part, offset) => tokens[index + offset] === part)) return index + parts.length;
+  }
+  return -1;
+}
+
 function countSignals(text) {
   const counts = Object.fromEntries(COUNT_SIGNALS.map(([name, pattern]) => [name, pattern ? (text.match(pattern) || []).length : 0]));
   const tokens = text.match(/\/\/[^\n]*|'(?:\\.|[^'\\])'|(?:\\")+|::|=>|->|==|!=|\w+|\S/g) || [];
@@ -258,10 +274,12 @@ function countSignals(text) {
       i += 2;
     } else if (div && token === "." && tokens[i + 2] === "(") {
       const method = tokens[i + 1];
+      const wrap = method === "child" ? followsTabOpen(tokens, i + 3) : -1;
+      const arg = wrap !== -1 ? wrap + 1 : i + 3;
       const wrapper = (method === "child" || method === "children")
-        && (tokens[i + 3] === "div" && tokens[i + 4] === "(" && tokens[i + 5] === ")"
-          || /^(?:svg|img|gradient_fill)$/.test(tokens[i + 3]) && tokens[i + 4] === "("
-          || /^(?:IconButton|PillButton)$/.test(tokens[i + 3]) && tokens[i + 4] === "::" && tokens[i + 5] === "new" && tokens[i + 6] === "(");
+        && (tokens[arg] === "div" && tokens[arg + 1] === "(" && tokens[arg + 2] === ")"
+          || wrap === -1 && (/^(?:svg|img|gradient_fill)$/.test(tokens[i + 3]) && tokens[i + 4] === "("
+            || /^(?:IconButton|PillButton)$/.test(tokens[i + 3]) && tokens[i + 4] === "::" && tokens[i + 5] === "new" && tokens[i + 6] === "("));
       const visible = method !== "bg" && !wrapper && !LAYOUT.test(method);
       if (method === "bg" && !div.painted) counts.background++;
       if (visible && !div.visible) counts.new_element++;
@@ -270,16 +288,32 @@ function countSignals(text) {
       stack.push(div);
       div = null;
       i += 2;
-    } else if (")]}".includes(token)) div = stack.pop();
-    else {
-      if (div && token === "." && !div.visible) counts.new_element++;
-      const close = ")]}"["([{".indexOf(token)];
-      if (close) stack.push(null);
-      if (close && tokens[i - 1] === "!" && tokens[i - 2] === "matches") matches.push({ depth: stack.length, close, angles: 0 });
+    } else if (token === "," && stack.at(-1)?.wrap && !stack.at(-1).done) {
+      stack.at(-1).inner = div || { visible: true, painted: false };
+      stack.at(-1).done = true;
       div = null;
+    } else if (")]}".includes(token)) {
+      const open = stack.pop();
+      div = open?.wrap ? (open.done ? open.inner : div || { visible: true, painted: false }) : open;
+    } else {
+      const wrapOpen = followsTabOpen(tokens, i);
+      if (wrapOpen !== -1) {
+        stack.push({ wrap: true, inner: null, done: false });
+        div = null;
+        i = wrapOpen;
+      } else {
+        if (div && token === "." && !div.visible) counts.new_element++;
+        const close = ")]}"["([{".indexOf(token)];
+        if (close) stack.push(null);
+        if (close && tokens[i - 1] === "!" && tokens[i - 2] === "matches") matches.push({ depth: stack.length, close, angles: 0 });
+        div = null;
+      }
     }
   }
-  for (const open of stack) if (open && !open.visible && !open.painted) counts.new_element++;
+  for (const open of stack) {
+    const entry = open?.wrap ? open.inner : open;
+    if (entry && !entry.visible && !entry.painted) counts.new_element++;
+  }
   return counts;
 }
 

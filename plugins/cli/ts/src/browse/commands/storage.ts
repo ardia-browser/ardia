@@ -30,6 +30,7 @@ export async function cmdStorage(ctx: Ctx, argv: string[]): Promise<Result> {
   let rest = args.slice(1);
   const op = rest.length && STORAGE_OPS.includes(rest[0] as string) ? (rest[0] as string) : "get";
   if (rest.length && STORAGE_OPS.includes(rest[0] as string)) rest = rest.slice(1);
+  if (op === "clear" && rest.length > 0) throw new Usage(`storage ${kind} clear takes no key, because it empties the whole store; use storage ${kind} remove <key> for one key`);
   if (op === "set") need(rest, 2, `storage ${kind} set <key> <value>`);
   if (op === "remove") need(rest, 1, `storage ${kind} remove <key>`);
   const page = await ctx.state.page();
@@ -98,6 +99,7 @@ export async function cmdCookies(ctx: Ctx, argv: string[]): Promise<Result> {
     "--curl": "value",
   }, {}, (positionals) => opaqueSlot("cookies", positionals));
   const action = args[0] ?? "get";
+  if (action === "clear" && (args.length > 1 || Object.keys(options).length > 0)) throw new Usage("cookies clear takes no name or options, because it clears every cookie in the browser");
   const page = await ctx.state.page();
   if (action !== "get") refuseOnBorrowed(ctx, page, `${action} cookies through`);
   try {

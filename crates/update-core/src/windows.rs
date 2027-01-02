@@ -73,8 +73,16 @@ fn has_valid_path_segments(path: &str) -> bool {
     path.split('/').all(|segment| segment != ".")
 }
 
-fn is_valid_host_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')
+fn is_valid_host(host: &str) -> bool {
+    !host.is_empty()
+        && host.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+        })
 }
 
 fn contains_ascii_nightly(version: &str) -> bool {
@@ -129,11 +137,7 @@ pub fn is_valid_windows_published_under(prefix: &str) -> bool {
     let Some((host, _)) = split_authority(authority) else {
         return false;
     };
-    if host.is_empty()
-        || host.starts_with('.')
-        || host.ends_with('.')
-        || !host.bytes().all(is_valid_host_byte)
-    {
+    if !is_valid_host(host) {
         return false;
     }
     if is_http {
@@ -523,5 +527,25 @@ mod tests {
                 "{version}"
             );
         }
+    }
+
+    #[test]
+    fn windows_published_under_rejects_empty_and_hyphen_bounded_labels() {
+        assert!(!is_valid_windows_published_under(
+            "https://github..com/releases/"
+        ));
+        assert!(!is_valid_windows_published_under(
+            "https://-example.com/releases/"
+        ));
+        assert!(!is_valid_windows_published_under(
+            "https://example-.com/releases/"
+        ));
+        assert!(!is_valid_windows_published_under(
+            "https://a.-b.com/releases/"
+        ));
+        assert!(!is_valid_windows_published_under("https://-/releases/"));
+        assert!(is_valid_windows_published_under(
+            "https://my-host.example.com/releases/"
+        ));
     }
 }

@@ -1,4 +1,5 @@
 ((clearanceDp) => {
+  if (typeof window.__ardiaStopBottomWatch === 'function') window.__ardiaStopBottomWatch();
   const links = [...document.querySelectorAll('link[rel~="icon"], link[rel="apple-touch-icon"], link[rel="apple-touch-icon-precomposed"], link[rel="shortcut icon"]')];
   const scored = links.filter(l => l.href).map(l => {
     const rel = (l.getAttribute('rel') || '').toLowerCase();
@@ -17,10 +18,18 @@
     probe.remove();
     return color;
   };
-  const metas = [...document.querySelectorAll('meta[name="theme-color"]')];
-  const meta = metas.find(m => { const media = m.getAttribute('media'); return media && matchMedia(media).matches; }) || metas.find(m => !m.getAttribute('media'));
+  const readTheme = () => {
+    const metas = [...document.querySelectorAll('meta[name="theme-color" i]')];
+    const meta = metas.find(m => { const media = m.getAttribute('media'); return media && matchMedia(media).matches; }) || metas.find(m => !m.getAttribute('media'));
+    return meta?.getAttribute('content') || null;
+  };
+  let lastTheme = readTheme();
+  const resolvedTheme = resolve(lastTheme);
   const opaque = (color) => color && !/^rgba\(.*,\s*0\)$/.test(color) && color !== 'transparent' ? color : null;
-  const background = [document.body, document.documentElement].map(el => el && opaque(getComputedStyle(el).backgroundColor)).find(Boolean) || null;
+  const readBackground = () => [document.body, document.documentElement].map(el => el && opaque(getComputedStyle(el).backgroundColor)).find(Boolean) || null;
+  let lastBackground = readBackground();
+  const background = lastBackground;
+  const head = document.head;
   const body = document.body;
   const content = !!body && ((body.innerText || '').trim().length > 0 || !!body.querySelector('img,svg,video,canvas,picture,iframe'));
   const scrollRoot = document.scrollingElement || document.documentElement;
@@ -155,19 +164,62 @@
   const isViewportLocked = () => !!scrollRoot && scrollRoot.scrollHeight <= window.innerHeight + 12;
   const viewportLocked = isViewportLocked();
   if (window.ardiaPage?.postMessage && window.MutationObserver) {
-    if (typeof window.__ardiaStopBottomWatch === 'function') window.__ardiaStopBottomWatch();
     let timer = 0;
+    let themeTimer = 0;
+    const readColors = () => {
+      lastTheme = readTheme();
+      lastBackground = readBackground();
+    };
+    const checkTheme = () => {
+      window.clearTimeout(themeTimer);
+      themeTimer = 0;
+      if (head !== document.head || body !== document.body) return window.ardiaPage.postMessage('bottomControlsChanged');
+      const prevTheme = lastTheme;
+      const prevBackground = lastBackground;
+      readColors();
+      if (lastTheme === prevTheme && lastBackground === prevBackground) return;
+      window.ardiaPage.postMessage('themeChanged');
+    };
     const check = () => {
+      window.clearTimeout(timer);
       timer = 0;
       const next = measureBottom();
-      if (window.visualViewport?.scale !== scale || next.docked !== bottomBar || next.color !== current.color ||
+      if (head !== document.head || body !== document.body ||
+          window.visualViewport?.scale !== scale || next.docked !== bottomBar || next.color !== current.color ||
           (next.element && next.element !== current.element) || isViewportLocked() !== viewportLocked) {
         window.ardiaPage.postMessage('bottomControlsChanged');
+      } else if (readBackground() !== lastBackground) {
+        checkTheme();
       }
     };
     const schedule = () => {
       if (!timer) timer = window.setTimeout(check, 80);
     };
+    const scheduleTheme = () => { if (!themeTimer) themeTimer = window.setTimeout(checkTheme, 80); };
+    const themeObserver = new MutationObserver(scheduleTheme);
+    window.__ardiaReadThemeColors = () => {
+      readColors();
+      if (themeObserver.takeRecords().length) scheduleTheme();
+      const theme = resolve(lastTheme);
+      themeObserver.takeRecords();
+      return JSON.stringify({ theme, background: lastBackground });
+    };
+    themeObserver.observe(document.documentElement, { attributes: true, childList: true });
+    if (body) themeObserver.observe(body, { attributes: true });
+    if (head) themeObserver.observe(head, {
+      subtree: true, childList: true, characterData: true,
+      attributeFilter: ['name', 'content', 'media', 'href', 'rel', 'disabled', 'type'],
+    });
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    scheme.addEventListener('change', scheduleTheme);
+    const onLoad = event => {
+      if (event.target.matches?.('link[rel~="stylesheet" i]')) scheduleTheme();
+    };
+    const onTransition = event => {
+      if (event.target === body || event.target === document.documentElement) scheduleTheme();
+      schedule();
+    };
+    document.addEventListener('load', onLoad, true);
     const observer = new MutationObserver(schedule);
     const observeOpts = {
       childList: true,
@@ -185,7 +237,10 @@
     let viewport = 0;
     const onViewport = () => {
       window.clearTimeout(viewport);
-      viewport = window.setTimeout(check, 150);
+      viewport = window.setTimeout(() => {
+        checkTheme();
+        check();
+      }, 150);
     };
     const onInteract = () => {
       delete window.__ardiaDockViewport;
@@ -202,11 +257,16 @@
     document.addEventListener('scroll', schedule, true);
     const events = ['close', 'toggle'];
     for (const event of events) document.addEventListener(event, schedule, true);
-    document.addEventListener('transitionend', schedule, { capture: true });
-    document.addEventListener('animationend', schedule, { capture: true });
+    document.addEventListener('transitionend', onTransition, { capture: true });
+    document.addEventListener('animationend', onTransition, { capture: true });
     window.__ardiaStopBottomWatch = () => {
       observer.disconnect();
+      themeObserver.disconnect();
+      delete window.__ardiaReadThemeColors;
+      scheme.removeEventListener('change', scheduleTheme);
+      document.removeEventListener('load', onLoad, true);
       window.clearTimeout(timer);
+      window.clearTimeout(themeTimer);
       window.clearTimeout(settled);
       window.clearTimeout(late);
       window.clearTimeout(viewport);
@@ -216,8 +276,8 @@
       window.visualViewport?.removeEventListener?.('resize', onViewport);
       document.removeEventListener('scroll', schedule, { capture: true });
       for (const event of events) document.removeEventListener(event, schedule, { capture: true });
-      document.removeEventListener('transitionend', schedule, { capture: true });
-      document.removeEventListener('animationend', schedule, { capture: true });
+      document.removeEventListener('transitionend', onTransition, { capture: true });
+      document.removeEventListener('animationend', onTransition, { capture: true });
     };
   }
   const padId = '__ardia_bottom_pad';
@@ -297,5 +357,5 @@
     padStyle.remove();
     if (body) delete body.dataset.ardiaBasePad;
   }
-  return JSON.stringify({ icon: scored.length ? scored[0].href : null, theme: meta ? resolve(meta.getAttribute('content')) : null, background, content, bottomBar: bottomBar || needsNativeClearance, bottomBarColor });
+  return JSON.stringify({ icon: scored.length ? scored[0].href : null, theme: resolvedTheme, background, content, bottomBar: bottomBar || needsNativeClearance, bottomBarColor });
 })

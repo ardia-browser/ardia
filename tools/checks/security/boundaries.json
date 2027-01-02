@@ -2223,6 +2223,16 @@
       "detected": false
     },
     {
+      "id": "phone-page:themeChanged",
+      "source": "frame",
+      "guard": "Android accepts only the exact themeChanged signal from the current WebView's main frame. The signal supplies no color or layout values. One pending check per page re-reads only theme and background colors after 100 ms and discards stale navigation results.",
+      "checks": [
+        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#isMainFrame && web === webView && !themeCheckPending",
+        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#mutableState.value.navigationGeneration != generation"
+      ],
+      "detected": false
+    },
+    {
       "id": "phone-page:homeScreenShortcut",
       "source": "page",
       "guard": "Android's page menu Add to Home screen hands the launcher a pinned shortcut with the page's title, favicon and address. The menu shows the action only for a web address outside Incognito, and pinPageToHomeScreen refuses any address that isn't http(s). HomeScreenLabel.of takes the title only as a label: the shared core's clean_title flattens control characters and drops direction overrides, a title with nothing visible falls back to the host, and the result is cut at 80 characters without splitting one. The shortcut's intent opens the tab's address in Ardia itself.",

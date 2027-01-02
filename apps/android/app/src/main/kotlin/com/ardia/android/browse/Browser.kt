@@ -23,6 +23,7 @@ import com.ardia.browser.PageMediaPublisher
 import com.ardia.browser.PageMediaSettings
 import com.ardia.browser.PageMediaSettingsStore
 import com.ardia.browser.PageSetup
+import com.ardia.browser.PageState
 import com.ardia.browser.PopupRequest
 import com.ardia.browser.PressTarget
 import com.ardia.browser.VisitKind
@@ -979,15 +980,18 @@ class Browser(
                 var previousIcon: String? = null
                 var icon: String? = null
                 page.state
-                    .map { Triple(it.title, it.faviconUrl, it.themeColor) }
-                    .distinctUntilChanged()
-                    .collect { (title, favicon, theme) ->
+                    .distinctUntilChanged { old, new ->
+                        old.title == new.title && old.faviconUrl == new.faviconUrl &&
+                            old.themeColor == new.themeColor && old.hasPageLook == new.hasPageLook
+                    }
+                    .collect { look ->
+                        val favicon = look.faviconUrl
                         if (favicon != previousIcon) {
                             previousIcon = favicon
                             icon = storableFaviconUrl(favicon)
                             if (favicon != null && icon == null) NativeTelemetry.countPublic(Counted.FaviconsSkipped, tab(id)?.isPrivate != false)
                         }
-                        describe(id, page, title, icon, theme)
+                        describe(id, page, look, icon)
                     }
             }
         }
@@ -1005,13 +1009,13 @@ class Browser(
         }
     }
 
-    private fun describe(id: String, page: Page, title: String, icon: String?, theme: Int?) {
+    private fun describe(id: String, page: Page, look: PageState, icon: String?) {
         val url = committed[id]
         val navigation = navigations[id]
-        if (url != null && navigation != null && title.isNotBlank() && page.state.value.url == url) {
-            commit(id, page, navigation, url, title, Transition.OTHER)
+        if (url != null && navigation != null && look.title.isNotBlank() && look.url == url) {
+            commit(id, page, navigation, url, look.title, Transition.OTHER)
         }
-        val color = theme?.let { String.format("#%06X", it and 0xFFFFFF) }
+        val color = themeColorPatch(look.themeColor, look.hasPageLook)
         val last = patched[id]
         if (icon == last?.faviconUrl && color == last?.themeColor) return
         val patch = TabPatch(url = null, title = null, faviconUrl = icon, themeColor = color, snapshotFile = null, pinnedKey = null)
@@ -1038,7 +1042,7 @@ class Browser(
                 commit(id, page, navigation, event.url, event.title, transitionOf(event.kind))
                 patched.remove(id)
                 val look = page.state.value
-                describe(id, page, look.title, storableFaviconUrl(look.faviconUrl), look.themeColor)
+                describe(id, page, look, storableFaviconUrl(look.faviconUrl))
             }
             is PageEvent.OpenWindow -> openPopup(page, event.popup)
             is PageEvent.Download -> retries.ask(id, event.download)
@@ -1205,6 +1209,12 @@ class Browser(
 
 private const val LONGEST_PICTURE_WAIT_MS = 150L
 private const val LONGEST_STORED_URL_BYTES = 32 * 1024
+
+internal fun themeColorPatch(theme: Int?, hasPageLook: Boolean): String? = when {
+    theme != null -> String.format("#%06X", theme and 0xFFFFFF)
+    hasPageLook -> ""
+    else -> null
+}
 
 internal fun storableFaviconUrl(url: String?): String? {
     if (url == null || url.length !in 8..LONGEST_STORED_URL_BYTES) return null

@@ -28,6 +28,7 @@ data class PageState(
     val canGoForward: Boolean = false,
     val faviconUrl: String? = null,
     val favicon: Bitmap? = null,
+    val hasPageLook: Boolean = false,
     val themeColor: Int? = null,
     val backgroundColor: Int? = null,
     val hasBottomBar: Boolean = false,

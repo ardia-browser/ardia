@@ -211,7 +211,13 @@ fn same_extension(a: &str, b: &str) -> bool {
 fn link_opening_gated(disposition: &str) -> bool {
     !matches!(
         disposition,
-        "adopted" | "current_tab" | "current" | "peek" | "off_the_record" | "incognito"
+        "adopted"
+            | "current_tab"
+            | "current"
+            | "peek"
+            | "off_the_record"
+            | "incognito"
+            | "popup_as_tab"
     )
 }
 
@@ -1956,6 +1962,9 @@ impl AppCoordinator {
         self.bridge.lock().strip_follow.inserted(tab, now);
         if self.is_popup_tab(tab) {
             return;
+        }
+        if disposition == "popup_as_tab" {
+            telemetry::counts::count("popup_windows_moved_to_tabs");
         }
         if self.bridge.lock().pending_links.contains_key(&tab) {
             return;

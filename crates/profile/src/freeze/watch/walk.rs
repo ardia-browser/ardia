@@ -22,7 +22,9 @@ pub(in crate::platform::freeze) fn walk(
             out.push(address);
         }
     }
-    let last = stack.end.saturating_sub(FRAME_ALIGN);
+    let Some(last) = stack.end.checked_sub(FRAME_ALIGN) else {
+        return;
+    };
     let mut frame = registers.fp;
     while out.len() < MAX_FRAMES {
         if !frame.is_multiple_of(FRAME_ALIGN) || frame < stack.start || frame > last {
@@ -164,5 +166,30 @@ mod tests {
             out.addresses[MAX_FRAMES - 1],
             0x100 + (MAX_FRAMES as u64 - 2)
         );
+    }
+
+    #[test]
+    fn walk_stops_before_reading_undersized_stack_ranges() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        for range in [0..0, 0..8] {
+            let reads = AtomicUsize::new(0);
+            let mut out = RawStack::EMPTY;
+            walk(
+                &Registers {
+                    pc: 0xa1,
+                    lr: 0,
+                    fp: 0,
+                },
+                range,
+                |_| {
+                    reads.fetch_add(1, Ordering::Relaxed);
+                    Some([0x10, 0xb2])
+                },
+                &mut out,
+            );
+            assert_eq!(reads.load(Ordering::Relaxed), 0);
+            assert_eq!(out.len(), 1);
+            assert_eq!(out.addresses[0], 0xa1);
+        }
     }
 }

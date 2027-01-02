@@ -1,7 +1,8 @@
 use crate::{
-    AnyElement, AnyEntity, App, AppContext, Asset, AssetLogger, Bounds, Element, ElementId, Entity,
-    GlobalElementId, ImageAssetLoader, ImageCacheError, InspectorElementId, LayoutId,
-    ParentElement, Pixels, RenderImage, Resource, Style, StyleRefinement, Styled, Window, hash,
+    AnyElement, AnyEntity, App, AppContext, Asset, AssetLogger, Bounds, Display, Element,
+    ElementId, Entity, GlobalElementId, ImageAssetLoader, ImageCacheError, InspectorElementId,
+    LayoutId, ParentElement, Pixels, RenderImage, Resource, Style, StyleRefinement, Styled, Window,
+    hash,
 };
 
 use crate::asset_cache::CachedLoad;
@@ -131,6 +132,9 @@ impl Element for ImageCacheElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
+        if self.style.display == Some(Display::None) {
+            return;
+        }
         let image_cache = self.image_cache_provider.provide(window, cx);
         window.with_image_cache(Some(image_cache), |window| {
             for child in &mut self.children {
@@ -149,6 +153,9 @@ impl Element for ImageCacheElement {
         window: &mut Window,
         cx: &mut App,
     ) {
+        if self.style.display == Some(Display::None) {
+            return;
+        }
         let image_cache = self.image_cache_provider.provide(window, cx);
         window.with_image_cache(Some(image_cache), |window| {
             for child in &mut self.children {
@@ -403,5 +410,33 @@ impl ImageCacheProvider for RetainAllImageCacheProvider {
                 })
             })
             .into()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{IntoElement as _, TestAppContext, canvas, point, px, size};
+    use std::{cell::Cell, rc::Rc};
+
+    #[gpui::test]
+    fn hidden_image_cache_skips_its_children(cx: &mut TestAppContext) {
+        let cx = cx.add_empty_window();
+        for hidden in [false, true] {
+            let reached = Rc::new(Cell::new((false, false)));
+            let (prepainted, painted) = (reached.clone(), reached.clone());
+            cx.draw(
+                point(px(0.), px(0.)),
+                size(px(100.), px(100.)),
+                move |_, cx| {
+                    let cache = image_cache(crate::RetainAllImageCache::new(cx)).child(canvas(
+                        move |_, _, _| prepainted.set((true, prepainted.get().1)),
+                        move |_, _, _, _| painted.set((painted.get().0, true)),
+                    ));
+                    if hidden { cache.hidden() } else { cache }.into_any_element()
+                },
+            );
+            assert_eq!(reached.get(), (!hidden, !hidden));
+        }
     }
 }

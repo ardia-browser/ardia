@@ -1,6 +1,6 @@
 use crate::{
-    AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, Corners, DefiniteLength, Element,
-    ElementId, Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId,
+    AnyElement, AnyImageCache, App, Asset, AssetLogger, Bounds, Corners, DefiniteLength, Display,
+    Element, ElementId, Entity, GlobalElementId, Hitbox, Image, ImageCache, InspectorElementId,
     InteractiveElement, Interactivity, LayoutId, Length, ObjectFit, Pixels, RenderImage, Resource,
     SharedString, SharedUri, Size, Style, StyleRefinement, Styled, Task, Window, decode_gif_image,
     decode_static_image, decode_webp_image, px, relative,
@@ -1236,7 +1236,11 @@ impl Element for Img {
             Default::default(),
             window,
             cx,
-            |_, _, hitbox, window, cx| {
+            |style, _, hitbox, window, cx| {
+                if style.display == Display::None {
+                    request_layout.replacement = None;
+                    return hitbox;
+                }
                 if let Some(replacement) = &mut request_layout.replacement {
                     replacement.prepaint(window, cx);
                 }
@@ -1305,6 +1309,9 @@ impl Element for Img {
             window,
             cx,
             |style, window, cx| {
+                if style.display == Display::None {
+                    return;
+                }
                 if let ImageSource::Resource(resource) = source
                     && !has_explicit_cache
                     && window.image_cache_stack.is_empty()
@@ -1754,6 +1761,7 @@ mod tests {
     use crate::{IntoElement, ParentElement as _, TestAppContext, canvas, div, point, px, size};
     use image::{Frame, ImageBuffer, Rgba};
     use smallvec::SmallVec;
+    use std::{cell::Cell, rc::Rc};
 
     const TEST_IMG_ID: &str = "test-img";
 
@@ -1783,6 +1791,57 @@ mod tests {
                 });
             },
         )
+    }
+
+    struct HiddenImage {
+        shown_by_group: bool,
+        reached: Rc<Cell<(bool, bool)>>,
+    }
+
+    impl crate::Render for HiddenImage {
+        fn render(&mut self, _: &mut Window, _: &mut crate::Context<Self>) -> impl IntoElement {
+            let reached = self.reached.clone();
+            let image = img(|_: &mut Window, _: &mut App| {
+                Some(Err(ImageCacheError::Asset("missing".into())))
+            })
+            .hidden()
+            .with_fallback(move || {
+                let (prepainted, painted) = (reached.clone(), reached.clone());
+                canvas(
+                    move |_, _, _| prepainted.set((true, prepainted.get().1)),
+                    move |_, _, _, _| painted.set((painted.get().0, true)),
+                )
+                .into_any_element()
+            });
+            div()
+                .group("row")
+                .size(px(100.))
+                .child(if self.shown_by_group {
+                    image.group_hover("row", |style| style.flex())
+                } else {
+                    image
+                })
+        }
+    }
+
+    #[gpui::test]
+    fn hidden_image_skips_its_fallback_even_when_a_group_style_shows_it(cx: &mut TestAppContext) {
+        use crate::AppContext as _;
+        for shown_by_group in [false, true] {
+            let reached = Rc::new(Cell::new((false, false)));
+            let window = cx.add_window(|_, _| HiddenImage {
+                shown_by_group,
+                reached: reached.clone(),
+            });
+            cx.update_window(window.into(), |_, window, cx| {
+                window.draw(cx);
+                window.simulate_mouse_move(point(px(10.), px(10.)), cx);
+                window.refresh();
+                window.draw(cx);
+            })
+            .unwrap();
+            assert_eq!(reached.get(), (false, false), "{shown_by_group}");
+        }
     }
 
     #[gpui::test]

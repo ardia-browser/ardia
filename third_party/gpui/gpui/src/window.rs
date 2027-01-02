@@ -2865,7 +2865,9 @@ impl FramePacer {
         if let Some(interval) = minimum_interval
             && let Some(last_frame) = self.last_frame
         {
-            let deadline = last_frame + interval;
+            let Some(deadline) = last_frame.checked_add(interval) else {
+                return true;
+            };
             if now + FRAME_INTERVAL_TOLERANCE < deadline {
                 return true;
             }
@@ -5097,7 +5099,9 @@ impl Window {
     /// and skip the frame request when it is set.
     #[track_caller]
     pub fn request_animation_frame(&self) {
-        let entity = self.current_view();
+        let Some(entity) = self.rendered_entity_stack.last().copied() else {
+            return self.on_next_frame(|window, _| window.refresh());
+        };
         crate::fast::layers::invalidate::note_animation_frame(self, entity);
         self.on_next_frame(move |_, cx| cx.notify(entity));
     }
@@ -15211,6 +15215,58 @@ mod tests {
             assert!(pacer.should_defer(start + elapsed / 2, Some(interval)));
             assert!(!pacer.should_defer(start + elapsed, Some(interval)));
         }
+    }
+
+    #[test]
+    fn frame_throttle_defers_intervals_too_long_for_the_clock() {
+        let start = super::Instant::now();
+        for max_fps in [1e-19, 1e-20] {
+            let interval = crate::TimedTransformation::new(Duration::from_secs(1))
+                .with_max_fps(max_fps)
+                .min_frame_interval();
+            let mut pacer = super::FramePacer::default();
+            assert!(!pacer.should_defer(start, interval));
+            assert!(pacer.should_defer(start + Duration::from_secs(60 * 60), interval));
+        }
+    }
+
+    #[gpui::test]
+    fn animation_frame_requested_outside_a_view_refreshes_the_window(cx: &mut TestAppContext) {
+        struct CachedChild(Rc<Cell<usize>>);
+
+        impl Render for CachedChild {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                self.0.set(self.0.get() + 1);
+                crate::Empty
+            }
+        }
+
+        struct Root(crate::Entity<CachedChild>);
+
+        impl Render for Root {
+            fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+                crate::AnyView::from(self.0.clone()).cached(crate::StyleRefinement::default())
+            }
+        }
+
+        let renders = Rc::new(Cell::new(0));
+        let window = cx
+            .add_window(|_, cx| Root(crate::AppContext::new(cx, |_| CachedChild(renders.clone()))));
+        cx.run_until_parked();
+        let before = renders.get();
+        assert!(before > 0);
+
+        window
+            .update(cx, |_, window, _| window.request_animation_frame())
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(renders.get(), before);
+
+        window
+            .update(cx, |_, window, cx| window.simulate_next_frame(cx))
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(renders.get(), before + 1);
     }
 
     #[test]

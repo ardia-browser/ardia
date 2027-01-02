@@ -17,8 +17,8 @@ use rand::{Rng as _, SeedableRng as _, rngs::StdRng};
 
 use crate::{
     AnyElement, App, Bounds, Context, DevicePixels, Entity, Font, FontId, FontMetrics, FontRun,
-    Global, GlyphId, Hsla, InputEvent as _, IntoElement, LineLayout, ListAlignment, ListOffset,
-    ListState, MouseMoveEvent, NoopTextSystem, Pixels, PlatformTextSystem, Render,
+    Global, GlyphId, Hsla, InputEvent as _, IntoElement, KeyDownEvent, LineLayout, ListAlignment,
+    ListOffset, ListState, MouseMoveEvent, NoopTextSystem, Pixels, PlatformTextSystem, Render,
     RenderGlyphParams, Result, SharedString, Size, StyleRefinement, TestAppContext,
     TextRenderingMode, UniformListScrollHandle, Window, WindowHandle, anchored, deferred, div,
     hsla, list, point, prelude::*, px, size, uniform_list,
@@ -162,13 +162,14 @@ enum Change {
     Focus {
         panel: usize,
     },
+    Key,
     Redraw,
 }
 
 impl Change {
     fn random(rng: &mut StdRng) -> Self {
         let cell = rng.random_range(0..GRID_CELLS);
-        match rng.random_range(0..124) {
+        match rng.random_range(0..130) {
             0..20 => Change::Word {
                 cell,
                 word: rng.random_range(0..WORDS.len()),
@@ -244,6 +245,7 @@ impl Change {
             95..98 => Change::Focus {
                 panel: rng.random_range(0..=PANELS),
             },
+            124..130 => Change::Key,
             92..95 => Change::Resize {
                 width: rng.random_range(300.0..1000.0),
                 height: rng.random_range(240.0..800.0),
@@ -394,6 +396,7 @@ impl OracleView {
             }
             Change::Global { .. }
             | Change::Focus { .. }
+            | Change::Key
             | Change::MoveMouse { .. }
             | Change::Resize { .. }
             | Change::Redraw => return,
@@ -727,6 +730,8 @@ impl Render for Panel {
             .role(accesskit::Role::Group)
             .aria_label(WORDS[(self.value + shared) % WORDS.len()])
             .track_focus(&self.focus)
+            .focus(|style| style.bg(PALETTE[2]))
+            .focus_visible(|style| style.border_1().border_color(PALETTE[3]))
             .when(self.ix.is_multiple_of(2), |this| {
                 this.on_a11y_action(accesskit::Action::Increment, |_, _, _| {})
             })
@@ -888,6 +893,20 @@ fn apply(cx: &mut TestAppContext, window: WindowHandle<OracleView>, change: &Cha
             cx.simulate_window_resize(window.into(), size(px(width), px(height)));
         }
         Change::Global { value } => cx.update(|cx| cx.set_global(Accent(value))),
+        Change::Key => {
+            cx.update_window(window.into(), |_, window, cx| {
+                window.dispatch_event(
+                    KeyDownEvent {
+                        keystroke: crate::Keystroke::parse("a").unwrap(),
+                        is_held: false,
+                        prefer_character_input: false,
+                    }
+                    .to_platform_input(),
+                    cx,
+                );
+            })
+            .unwrap();
+        }
         Change::Focus { panel } => {
             cx.update_window(window.into(), |view, window, cx| {
                 let view = view.downcast::<OracleView>().unwrap();

@@ -433,6 +433,12 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
         window: &mut Window,
         cx: &mut App,
     ) -> (crate::LayoutId, Self::RequestLayoutState) {
+        let Some(last) = self.animations.len().checked_sub(1) else {
+            let element = self.element.take().expect("should only be called once");
+            let mut element = element.into_any_element();
+            return (element.request_layout(window, cx), element);
+        };
+
         window.with_element_state_mut(global_id.unwrap(), |slot, window| {
             let (now, stepped_epoch) = match STEPPED_ANIMATION_CLOCK.get() {
                 Some((epoch, ahead)) => (epoch + ahead, Some(epoch)),
@@ -452,20 +458,19 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 settled_oneshot: false,
             });
             let (animation_ix, delta, done, next_step) = if cx.reduce_motion() {
-                let animation_ix = self.animations.len() - 1;
-                let delta = if self.animations[animation_ix].oneshot {
-                    state.animation_ix = animation_ix;
+                let delta = if self.animations[last].oneshot {
+                    state.animation_ix = last;
                     state.settled_oneshot = true;
                     1.0
                 } else {
                     0.0
                 };
-                (animation_ix, delta, true, None)
-            } else if state.settled_oneshot && self.animations[self.animations.len() - 1].oneshot {
-                (self.animations.len() - 1, 1.0, true, None)
+                (last, delta, true, None)
+            } else if state.settled_oneshot && self.animations[last].oneshot {
+                (last, 1.0, true, None)
             } else {
                 // The chain can be shorter than on the render that handed off to this index.
-                state.animation_ix = state.animation_ix.min(self.animations.len() - 1);
+                state.animation_ix = state.animation_ix.min(last);
                 let animation_ix = state.animation_ix;
                 let duration = self.animations[animation_ix].duration;
 
@@ -497,7 +502,7 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 let mut done = false;
                 if finished {
                     if self.animations[animation_ix].oneshot {
-                        if animation_ix >= self.animations.len() - 1 {
+                        if animation_ix >= last {
                             done = true;
                         } else {
                             state.start = now;
@@ -527,7 +532,12 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 let handed_off = state.animation_ix != animation_ix;
                 match animation.max_fps.filter(|_| animation.steps.is_none()) {
                     Some(max_fps) if max_fps.is_finite() && max_fps > 0.0 && !handed_off => {
-                        state.render_at(now + Duration::from_secs_f32(1.0 / max_fps), window, cx)
+                        if let Some(due) = Duration::try_from_secs_f32(1.0 / max_fps)
+                            .ok()
+                            .and_then(|interval| now.checked_add(interval))
+                        {
+                            state.render_at(due, window, cx)
+                        }
                     }
                     _ => {
                         #[cfg(any(test, feature = "test-support"))]
@@ -1050,6 +1060,95 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(500));
         cx.run_until_parked();
         assert_eq!(*deltas.borrow(), [0.0, 1.0, 0.0, 0.5]);
+    }
+
+    #[gpui::test]
+    fn test_caps_too_low_for_the_clock_never_schedule_a_render(cx: &mut TestAppContext) {
+        for max_fps in [1e-19, 1e-20, f32::from_bits(1)] {
+            let capped = one_second().repeat().with_max_fps(max_fps);
+            let (deltas, window) = open_test_window_with_animations(cx, vec![capped]);
+            assert_eq!(simulate_next_frame(&window, cx), 0);
+            cx.executor().advance_clock(Duration::from_secs(60 * 60));
+            cx.run_until_parked();
+            assert_eq!(*deltas.borrow(), [0.0], "max_fps: {max_fps}");
+        }
+    }
+
+    struct EmptyAnimationsTestView {
+        animations: Vec<Animation>,
+        rendered: Rc<RefCell<Vec<(usize, f32)>>>,
+        painted: Rc<RefCell<Vec<crate::Size<Pixels>>>>,
+    }
+
+    impl Render for EmptyAnimationsTestView {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rendered = self.rendered.clone();
+            let painted = self.painted.clone();
+            div().size_full().child(
+                div()
+                    .w(px(40.))
+                    .h(px(20.))
+                    .child(
+                        crate::canvas(
+                            |bounds, _, _| bounds.size,
+                            move |_, size, _, _| painted.borrow_mut().push(size),
+                        )
+                        .size_full(),
+                    )
+                    .with_animations(
+                        "empty-animations",
+                        self.animations.clone(),
+                        move |this, ix, delta| {
+                            rendered.borrow_mut().push((ix, delta));
+                            this
+                        },
+                    ),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn test_empty_animations_render_the_element_and_restart_when_filled(cx: &mut TestAppContext) {
+        for reduce_motion in [false, true] {
+            cx.update(|cx| cx.set_reduce_motion(reduce_motion));
+            let rendered = Rc::new(RefCell::new(Vec::new()));
+            let painted = Rc::new(RefCell::new(Vec::new()));
+            let window = cx.open_window(size(px(100.), px(100.)), {
+                let (rendered, painted) = (rendered.clone(), painted.clone());
+                move |_, _| EmptyAnimationsTestView {
+                    animations: Vec::new(),
+                    rendered,
+                    painted,
+                }
+            });
+            cx.run_until_parked();
+            assert!(rendered.borrow().is_empty());
+            assert_eq!(*painted.borrow(), [size(px(40.), px(20.))]);
+            assert_eq!(simulate_next_frame(&window, cx), 0);
+
+            let set = |cx: &mut TestAppContext, animations: Vec<Animation>| {
+                window
+                    .update(cx, |view, _, cx| {
+                        view.animations = animations;
+                        cx.notify();
+                    })
+                    .unwrap();
+                cx.run_until_parked();
+            };
+            let start = if reduce_motion { 1.0 } else { 0.0 };
+            set(cx, vec![one_second().with_max_fps(2.0)]);
+            assert_eq!(*rendered.borrow(), [(0, start)]);
+
+            set(cx, Vec::new());
+            let paints = painted.borrow().len();
+            cx.executor().advance_clock(Duration::from_secs(2));
+            cx.run_until_parked();
+            assert_eq!(*rendered.borrow(), [(0, start)]);
+            assert_eq!(painted.borrow().len(), paints);
+
+            set(cx, vec![one_second()]);
+            assert_eq!(*rendered.borrow(), [(0, start), (0, start)]);
+        }
     }
 
     #[gpui::test]

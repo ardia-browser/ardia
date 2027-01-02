@@ -227,7 +227,10 @@ bitflags::bitflags! {
 /// Converts a refresh rate in hertz to the time between refreshes, rejecting
 /// the zero, negative, and non-finite rates platforms use to mean "unknown".
 pub fn refresh_interval_from_hz(hertz: f64) -> Option<Duration> {
-    (hertz.is_finite() && hertz > 0.0).then(|| Duration::from_secs_f64(1.0 / hertz))
+    if !hertz.is_finite() || hertz <= 0.0 {
+        return None;
+    }
+    Duration::try_from_secs_f64(1.0 / hertz).ok()
 }
 
 /// Controls whether the application participates in the system's foreground UI.
@@ -4672,7 +4675,7 @@ mod tests {
             refresh_interval_from_hz(120.0),
             Some(Duration::from_secs(1) / 120)
         );
-        for unknown in [0.0, -60.0, f64::NAN, f64::INFINITY] {
+        for unknown in [0.0, -60.0, f64::NAN, f64::INFINITY, 1e-20] {
             assert_eq!(refresh_interval_from_hz(unknown), None);
         }
     }

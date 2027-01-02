@@ -1696,6 +1696,13 @@ pub(crate) fn note_hover_read(window: &Window, hitbox: HitboxId) -> Option<bool>
     Some(hovered)
 }
 
+pub(crate) fn note_hover(window: &Window, hitbox: HitboxId, hovered: bool) {
+    if !window.retained_state.subtree_stack.is_empty() {
+        let mut reads = window.retained_state.hover_reads.borrow_mut();
+        reads.push((hitbox, hovered));
+    }
+}
+
 /// Marks the innermost of the retained subtrees an interaction happened
 /// in to be built again rather than reused on the next frame. Its
 /// listener notifies the view it is in, which marks the views around it

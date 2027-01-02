@@ -117,6 +117,7 @@ impl FlatFold {
                 height: entry_height(c.state, c.window.id.as_str(), child),
                 shows_extra: group.collapsed && extra,
                 holds_a_shown_tab: count > 0,
+                marks: super::marks::group_marks(c.state, c.active.map(|tab| &tab.id), group),
             };
             let gap = head_gap(children.first());
             let head = sidebar::GROUP_BORDER + sidebar::row_height() + gap;

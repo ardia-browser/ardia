@@ -25,4 +25,6 @@ fn header_bits(state: HeaderState) -> u64 {
     u64::from(state.height.to_bits())
         | (u64::from(state.shows_extra) << 32)
         | (u64::from(state.holds_a_shown_tab) << 33)
+        | (u64::from(state.marks.faded) << 34)
+        | (u64::from(state.marks.dim_title) << 35)
 }

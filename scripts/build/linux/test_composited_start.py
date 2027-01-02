@@ -86,6 +86,17 @@ class CompositedStartTest(unittest.TestCase):
             status = self.module.main([str(command)])
         return status, recorder
 
+    def run_with_exiting_compositor(self, after_launch):
+        os.mkfifo(self.launched)
+        status, recorder = self.run_wrapper(
+            ': > OWNED\nread -r pid < LAUNCHED && echo "$pid" > LAUNCHED.pid',
+            f'echo $$ > LAUNCHED\n{after_launch}',
+        )
+        receipt = self.launched.with_suffix('.pid')
+        self.assertTrue(receipt.exists(), 'the compositor exited without reading a complete launcher PID')
+        self.assertIn(int(receipt.read_text()), [pid for event, pid, _ in recorder.events if event == 'reaped'])
+        return status, recorder
+
     def test_command_and_compositor_do_not_ignore_sigpipe(self):
         compositor = self.folder / 'compositor-signals'
         probe = "sh -c 'kill -PIPE $$; exit 1'; echo $?"
@@ -101,20 +112,14 @@ class CompositedStartTest(unittest.TestCase):
         self.assertEqual(recorder.signalled_after_reaping(), [])
 
     def test_a_compositor_lost_mid_run_is_never_signalled_after_it_is_reaped(self):
-        status, recorder = self.run_wrapper(
-            ': > OWNED\nfor attempt in $(seq 1 400); do [ -s LAUNCHED ] && exit 0; sleep 0.025; done\nexit 0',
-            'echo $$ > LAUNCHED\nexec sleep 30',
-        )
+        status, recorder = self.run_with_exiting_compositor('exec sleep 30')
         self.assertEqual(status, self.module.COMPOSITOR_LOST)
         self.assertEqual(recorder.signalled_after_reaping(), [])
         self.assertIsNone(self.module.STATE.compositor)
         self.assertIsNone(self.module.STATE.child)
 
     def test_a_compositor_that_dies_as_the_command_ends_is_never_signalled_after_it_is_reaped(self):
-        status, recorder = self.run_wrapper(
-            ': > OWNED\nfor attempt in $(seq 1 400); do [ -s LAUNCHED ] && exit 0; sleep 0.025; done\nexit 0',
-            'echo $$ > LAUNCHED\nsleep 0.3',
-        )
+        status, recorder = self.run_with_exiting_compositor('exec sleep 0.3')
         self.assertIn(status, (0, self.module.COMPOSITOR_LOST))
         self.assertEqual(recorder.signalled_after_reaping(), [])
 

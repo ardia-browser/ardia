@@ -6,8 +6,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.dropWhile
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -597,6 +599,107 @@ class ContentBlockerTest {
             assertNull(afterCooldownLists.state.value.buildError)
             assertFalse(afterCooldownLists.hasUnrecoveredBuildFailure)
             assertTrue(afterCooldownBlocker.blocks("https://000491b06a.com/x", "https://news.test/", false))
+        }
+    }
+
+    @Test
+    fun replacementDownloadOverBudgetAfterCacheEvictionKeepsRetainedWorkingEngine() = runBlocking {
+        val singleCatalog = FilterListCatalog("test", listOf(Fixture.entry("easylist")))
+        Fixture(singleCatalog).use { fixture ->
+            fixture.downloader.serve("https://lists.test/easylist.txt", "||working-ad.example^\n||second-ad.example^")
+            val lists = FilterLists(
+                fixture.directory.file,
+                fixture.store,
+                fixture.downloader,
+                listOf("en-US"),
+                isMobile = true,
+                catalog = singleCatalog,
+                clock = { fixture.clock.now },
+                scope = fixture.scope,
+                budget = ListBudget(maxRulesPerList = 5),
+            )
+            lists.applyMyFilters("||my-custom-rule.example^")
+            val shouldFail = AtomicBoolean(false)
+            val blocker = ContentBlocker(
+                BlockingSettings(fixture.store),
+                lists,
+                fixture.scope,
+                engineBuilder = { sources ->
+                    if (shouldFail.get() && sources.any { it.list.id == "easylist" }) {
+                        throw RuntimeException("broken update")
+                    }
+                    FilterEngine.build(sources)
+                },
+            )
+            blocker.refreshIfDue(fixture.clock.now)
+            assertTrue(blocker.state.value is ContentBlockerState.Ready)
+            assertTrue(blocker.blocks("https://working-ad.example/ad.js", "https://news.test/", false))
+            assertTrue(blocker.blocks("https://my-custom-rule.example/ad.js", "https://news.test/", false))
+
+            shouldFail.set(true)
+            fixture.downloader.serve("https://lists.test/easylist.txt", "||broken-v2.example^")
+            blocker.refreshIfDue(fixture.clock.now, force = true)
+            assertTrue(blocker.state.value is ContentBlockerState.Failed)
+            assertFalse(lists.sourceFile("easylist").exists())
+            assertTrue(blocker.blocks("https://working-ad.example/ad.js", "https://news.test/", false))
+
+            shouldFail.set(false)
+            val oversized = (1..10).joinToString("\n") { "||oversized-$it.example^" }
+            fixture.downloader.serve("https://lists.test/easylist.txt", oversized)
+            blocker.refreshIfDue(fixture.clock.now, force = true)
+            assertEquals(FilterListState.TooLarge, lists.list("easylist")?.state)
+            assertTrue(blocker.state.value is ContentBlockerState.Failed)
+            assertTrue(blocker.blocks("https://working-ad.example/ad.js", "https://news.test/", false))
+            assertTrue(blocker.blocks("https://my-custom-rule.example/ad.js", "https://news.test/", false))
+
+            lists.setEnabled("easylist", false).join()
+            blocker.syncEngine()
+            assertTrue(blocker.state.value is ContentBlockerState.Ready)
+            assertFalse(blocker.blocks("https://working-ad.example/ad.js", "https://news.test/", false))
+            assertTrue(blocker.blocks("https://my-custom-rule.example/ad.js", "https://news.test/", false))
+        }
+    }
+
+    @Test
+    fun cancellingUpdateNowAfterBuildFailurePreservesFailureMetadataAcrossOfflineRestart() = runBlocking {
+        val singleCatalog = FilterListCatalog("test", listOf(Fixture.entry("easylist")))
+        Fixture(singleCatalog).use { fixture ->
+            fixture.downloader.serve("https://lists.test/easylist.txt", resource("easylist-sample.txt"))
+            ContentBlocker(BlockingSettings(fixture.store), fixture.lists(), fixture.scope).refreshIfDue(fixture.clock.now)
+
+            val lists = fixture.lists()
+            val failingBlocker = ContentBlocker(
+                BlockingSettings(fixture.store),
+                lists,
+                fixture.scope,
+                engineBuilder = { sources ->
+                    if (sources.any { it.list.id == "easylist" }) throw IllegalStateException("bad cached build")
+                    FilterEngine.build(sources)
+                },
+            )
+            failingBlocker.prepare()
+            assertTrue(failingBlocker.state.value is ContentBlockerState.Failed)
+            assertTrue(lists.hasUnrecoveredBuildFailure)
+
+            val downloadStarted = CompletableDeferred<Unit>()
+            fixture.downloader.beforeReply = {
+                downloadStarted.complete(Unit)
+                CompletableDeferred<Unit>().await()
+            }
+            val updateJob = launch { lists.updateNow() }
+            downloadStarted.await()
+            updateJob.cancelAndJoin()
+
+            assertTrue(lists.hasUnrecoveredBuildFailure)
+            assertEquals(FilterLists.ENGINE_BUILD_ERROR, lists.state.value.buildError)
+
+            fixture.downloader.online = false
+            val offlineLists = fixture.lists()
+            val offlineBlocker = ContentBlocker(BlockingSettings(fixture.store), offlineLists, fixture.scope)
+            offlineBlocker.prepare()
+            assertTrue(offlineBlocker.state.value is ContentBlockerState.Failed)
+            assertTrue(offlineLists.hasUnrecoveredBuildFailure)
+            assertEquals(FilterLists.ENGINE_BUILD_ERROR, offlineLists.state.value.buildError)
         }
     }
 }

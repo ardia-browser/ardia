@@ -5,6 +5,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -562,6 +563,43 @@ class FilterListsTest {
             assertEquals(FilterListError.AlreadyAdded.message, lists.addList(address))
             assertNull(first)
             assertEquals(1, fixture.lists().state.value.customListCount)
+        }
+    }
+
+    @Test
+    fun sourceSavedBeforeCancelledMultiListDownloadRebuildsOnNext304Refresh() = runBlocking {
+        val entries = listOf(Fixture.entry("alpha", updateAfter = 5), Fixture.entry("beta", updateAfter = 5))
+        Fixture(FilterListCatalog("test", entries)).use { fixture ->
+            fixture.downloader.serve("https://lists.test/alpha.txt", "||alpha-v1.example^", etag = "\"a1\"")
+            fixture.downloader.serve("https://lists.test/beta.txt", "||beta-v1.example^", etag = "\"b1\"")
+            val lists = fixture.lists()
+            lists.updateIfNeeded(fixture.clock.now)
+            val initial = FilterEngine.build(lists.compiled.value!!.sources)
+            assertTrue(initial.blocks("https://alpha-v1.example/ad.js", "https://a.test/"))
+            assertFalse(initial.blocks("https://alpha-v2.example/ad.js", "https://a.test/"))
+
+            fixture.clock.advanceDays(6.0)
+            fixture.downloader.serve("https://lists.test/alpha.txt", "||alpha-v2.example^", etag = "\"a2\"")
+            val betaStarted = CompletableDeferred<Unit>()
+            fixture.downloader.beforeReply = {
+                fixture.downloader.beforeReply = {
+                    betaStarted.complete(Unit)
+                    CompletableDeferred<Unit>().await()
+                }
+            }
+            val cancelled = launch { lists.updateIfNeeded(fixture.clock.now) }
+            betaStarted.await()
+            cancelled.cancelAndJoin()
+
+            assertEquals("||alpha-v2.example^", lists.sourceFile("alpha").readText())
+            val stillOld = FilterEngine.build(lists.compiled.value!!.sources)
+            assertTrue(stillOld.blocks("https://alpha-v1.example/ad.js", "https://a.test/"))
+            assertFalse(stillOld.blocks("https://alpha-v2.example/ad.js", "https://a.test/"))
+
+            lists.updateIfNeeded(fixture.clock.now)
+            val rebuilt = FilterEngine.build(lists.compiled.value!!.sources)
+            assertTrue(rebuilt.blocks("https://alpha-v2.example/ad.js", "https://a.test/"))
+            assertFalse(rebuilt.blocks("https://alpha-v1.example/ad.js", "https://a.test/"))
         }
     }
 }

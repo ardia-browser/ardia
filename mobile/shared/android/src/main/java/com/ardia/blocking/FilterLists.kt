@@ -170,6 +170,9 @@ class FilterLists(
     private val loaded = HashMap<String, ParsedFilterList>()
     private val loadedFingerprints = HashMap<String, SourceFingerprint>()
     private val sourceGenerations = HashMap<String, Long>()
+    private val pendingCompileIds = HashSet<String>()
+    private var clearGeneration = 0L
+    private var lastOwnerHash: String? = null
 
     var isDemo = false
         private set
@@ -224,28 +227,35 @@ class FilterLists(
     }
 
     suspend fun updateNow() = withContext(serial) {
-        val previousRecord = record
-        val previousError = buildError
-        val hadListFailure = previousRecord.buildFailures > 0 && previousRecord.failedMyFiltersHash == null
-        val hadOwnerQuarantine = previousRecord.failedMyFiltersHash != null
-        clearBuildFailures()
+        val hadOwnerQuarantine = record.failedMyFiltersHash != null
         val changed = download(enabledIds(), allowExpensive = true, force = true)
         val enabled = enabledIds()
         val hasListFiles = enabled.any { sourceFile(it).isFile }
+        val hasPendingCompile = pendingCompileIds.any { it in selection && sourceFile(it).isFile }
         val retryingOwnerOnly = hadOwnerQuarantine && myFilters.isNotBlank()
-        if (!changed && !hasListFiles && enabled.isNotEmpty() && !retryingOwnerOnly) {
-            if (hadListFailure && record.buildFailures == 0 && record.failedMyFiltersHash == null) {
+        if (!changed && !hasListFiles && !hasPendingCompile && enabled.isNotEmpty() && !retryingOwnerOnly) return@withContext
+        val previousRecord = record
+        val previousError = buildError
+        clearBuildFailures()
+        val clearMark = clearGeneration
+        try {
+            rebuildOnSerial()
+        } catch (cancelled: CancellationException) {
+            if (clearGeneration == clearMark &&
+                record.buildFailures == 0 && record.failedMyFiltersHash == null &&
+                (previousRecord.buildFailures > 0 || previousRecord.failedMyFiltersHash != null)
+            ) {
                 record = record.copy(
                     buildFailures = previousRecord.buildFailures,
                     lastBuildFailureAt = previousRecord.lastBuildFailureAt,
+                    failedMyFiltersHash = previousRecord.failedMyFiltersHash,
                 )
                 buildError = previousError
                 saveRecord()
                 publish()
             }
-            return@withContext
+            throw cancelled
         }
-        rebuildOnSerial()
     }
 
     suspend fun updateIfNeeded(now: Long = clock()) = withContext(serial) {
@@ -265,7 +275,8 @@ class FilterLists(
         val changedUrgent = download(urgent, allowExpensive = true, force = false)
         val changedDue = download(due, allowExpensive = false, force = false)
         val hasCachedFiles = enabledIds().any { sourceFile(it).isFile }
-        if (changedUrgent || changedDue || (loaded.isEmpty() && hasCachedFiles)) rebuildOnSerial()
+        val hasPendingCompile = pendingCompileIds.any { it in selection && sourceFile(it).isFile }
+        if (changedUrgent || changedDue || hasPendingCompile || (loaded.isEmpty() && hasCachedFiles)) rebuildOnSerial()
     }
 
     suspend fun addList(url: String): String? = try {
@@ -338,6 +349,7 @@ class FilterLists(
         sourceFile(id).delete()
         compiledFile(id).delete()
         bumpSourceGeneration(id)
+        pendingCompileIds.remove(id)
         loaded.remove(id)
         loadedFingerprints.remove(id)
         saveCustom()
@@ -365,6 +377,7 @@ class FilterLists(
             sourceFile(id).delete()
             compiledFile(id).delete()
             bumpSourceGeneration(id)
+            pendingCompileIds.remove(id)
             loaded.remove(id)
             loadedFingerprints.remove(id)
         }
@@ -413,6 +426,7 @@ class FilterLists(
             compiledFile(id).delete()
             sourceFile(id).delete()
             bumpSourceGeneration(id)
+            pendingCompileIds.remove(id)
             loaded.remove(id)
             loadedFingerprints.remove(id)
             updated[id]?.let { entry ->
@@ -465,6 +479,7 @@ class FilterLists(
     }
 
     private fun clearBuildFailures() {
+        clearGeneration++
         if (record.buildFailures == 0 && record.lastBuildFailureAt == null && record.failedMyFiltersHash == null && buildError != ENGINE_BUILD_ERROR) return
         val clearedOwnerQuarantine = record.failedMyFiltersHash != null
         record = record.copy(
@@ -525,8 +540,9 @@ class FilterLists(
         if (isDemo) return
         val ids = enabledIds().filter { sourceFile(it).isFile }
         val mine = activeMyFilters()
+        val pendingForBuild = ids.filterTo(HashSet()) { it in pendingCompileIds }
         val signature = buildSignature(ids, mine)
-        if (signature == record.signature && (mutableCompiled.value != null || (ids.isEmpty() && mine.isEmpty()))) {
+        if (pendingForBuild.isEmpty() && signature == record.signature && (mutableCompiled.value != null || (ids.isEmpty() && mine.isEmpty()))) {
             lastBuildStats = BuildStats(ids.size, 0, 0)
             return
         }
@@ -537,7 +553,10 @@ class FilterLists(
         val previous = HashMap(loaded)
         val previousFingerprints = HashMap(loadedFingerprints)
         val meta = captureSourceMeta(ids)
-        val output = withContext(workDispatcher) { compile(ids, mine, previous, previousFingerprints, meta) }
+        val output = withContext(workDispatcher) { compile(ids, mine, previous, previousFingerprints, meta, pendingForBuild) }
+        for (id in pendingForBuild) {
+            if ((sourceGenerations[id] ?: 0L) == (meta[id]?.generation ?: 0L)) pendingCompileIds.remove(id)
+        }
         val complete = output.failed.isEmpty() && output.tooLarge.isEmpty() && !output.mineTooLarge
         replaceLoaded(ids, output) { it.copy(signature = if (complete) signature else null, builtAt = clock()) }
         myFiltersResult = output.mine?.let { MyFiltersResult(it.convertedLines, it.skippedLines) } ?: MyFiltersResult(0, 0, output.mineTooLarge)
@@ -556,8 +575,14 @@ class FilterLists(
             output.failed.isNotEmpty() -> "Some lists couldn’t be applied. Ardia keeps the last version that worked."
             else -> null
         }
+        val ownerHash = mine.takeIf { it.isNotBlank() }?.let(::hash)
+        val droppedAllReplacements = ids.isNotEmpty() &&
+            output.lists.isEmpty() &&
+            (output.tooLarge.isNotEmpty() || output.failed.isNotEmpty()) &&
+            previous.keys.all { it in ids } &&
+            ownerHash == lastOwnerHash
         lastBuildStats = BuildStats(output.reused, output.parsed, (System.nanoTime() - started) / 1_000_000)
-        publishCompiled(ids, output.mine, mine.takeIf { it.isNotBlank() }?.let(::hash))
+        if (!droppedAllReplacements) publishCompiled(ids, output.mine, ownerHash)
         publish()
     }
 
@@ -589,8 +614,10 @@ class FilterLists(
             loadedFingerprints[id]?.let { fingerprints[id] = it }
         }
         if (mine != null) sources += EngineSource(mine, null, isOwner = true)
+        val publishedOwner = if (mine != null) ownerHash else null
+        lastOwnerHash = publishedOwner
         revision++
-        mutableCompiled.value = CompiledFilters(sources, revision, if (mine != null) ownerHash else null, fingerprints)
+        mutableCompiled.value = CompiledFilters(sources, revision, publishedOwner, fingerprints)
     }
 
     private fun bumpSourceGeneration(id: String): Long {
@@ -640,6 +667,7 @@ class FilterLists(
         previous: Map<String, ParsedFilterList>,
         previousFingerprints: Map<String, SourceFingerprint>,
         meta: Map<String, SourceMeta>,
+        pendingIds: Set<String> = emptySet(),
     ): CompileOutput {
         val lists = ArrayList<Pair<String, ParsedFilterList>>()
         val fingerprints = HashMap<String, SourceFingerprint>()
@@ -661,7 +689,7 @@ class FilterLists(
             val info = meta[id]
             val currentFingerprint = SourceFingerprint(size, modified, info?.etag, info?.lastModified, info?.generation ?: 0L)
             var fingerprint: SourceFingerprint? = null
-            var list = if (limit.maxRulesPerList > 0) CompiledListFile.read(compiledFile(id), id, size, modified, limit) else null
+            var list = if (limit.maxRulesPerList > 0 && id !in pendingIds) CompiledListFile.read(compiledFile(id), id, size, modified, limit) else null
             if (list != null) {
                 reused++
                 fingerprint = currentFingerprint
@@ -746,6 +774,7 @@ class FilterLists(
                         val nextGeneration = bumpSourceGeneration(id)
                         try {
                             writeText(sourceFile(id), fetched.text)
+                            compiledFile(id).delete()
                         } catch (error: Throwable) {
                             if (sourceGenerations[id] == nextGeneration) sourceGenerations[id] = previousGeneration
                             throw error
@@ -754,6 +783,7 @@ class FilterLists(
                         record = record.copy(
                             lists = record.lists + (id to entry.copy(etag = fetched.etag, lastModified = fetched.lastModified, downloadedAt = clock())),
                         )
+                        pendingCompileIds += id
                         changed = true
                         outcome = null
                         break

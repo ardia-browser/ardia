@@ -425,7 +425,7 @@ fn a_site_removed_from_a_list_over_the_limit_stays_gone_after_a_restart() {
     let sites: Vec<_> = (0..=10_000).map(|i| format!("s{i:05}.example")).collect();
     let text = |sites: &[String]| SettingValue::Text(serde_json::to_string(sites).unwrap());
     let mut stored = sites.clone();
-    stored.push(sites[0].clone());
+    stored.extend([sites[0].clone(), format!("WWW.{}", sites[0])]);
     let dir = tempfile::tempdir().unwrap();
     let store = store_holding(dir.path(), key, &serde_json::to_string(&stored).unwrap());
     assert_eq!(store.setting(key), text(&sites[..10_000]));

@@ -4743,11 +4743,13 @@
     {
       "id": "mobile-core:entryLists",
       "source": "phone-legacy",
-      "guard": "Imported lists of sites with blocking off, chosen filter lists and dark page choices must be a JSON array or object of at most 4 MiB. Only clean entries of the right type become active, at most 10,000 sites, 1,000 filter lists and 4,096 dark page choices. Entries that fail this stay stored as raw JSON and never reach the apps, except that a copy of an active entry is dropped.",
+      "guard": "Imported lists of sites with blocking off, chosen filter lists and dark page choices must be a JSON array or object of at most 4 MiB. Only clean entries of the right type become active, at most 10,000 sites, 1,000 filter lists and 4,096 dark page choices. Entries that fail this stay stored as raw JSON and never reach the apps, except that a copy of an active entry, or another spelling of an active site (host_key, checked against the table both phone apps use), is dropped.",
       "checks": [
         "crates/browsing/src/settings/kept_entries.rs#pub(super) fn read(",
         "crates/browsing/src/settings/kept_entries.rs#pub(super) fn load(",
         "crates/browsing/src/settings/tests.rs#fn removing_entries_drops_every_copy_and_nothing_else_from_any_short_list(",
+        "crates/browsing/src/settings/tests.rs#fn two_hosts_are_one_site_exactly_when_the_phones_say_so(",
+        "crates/browsing/src/settings/tests.rs#fn no_spelling_of_a_removed_site_comes_back_from_past_the_limit(",
         "crates/browsing/src/settings/mod.rs#pub fn can_import(",
         "crates/browsing/src/settings/tests.rs#fn hosts_and_dark_pages_past_the_limit_stay_stored(",
         "crates/mobile-store/tests/integration/sites.rs#fn an_unreadable_host_or_filter_id_hides_only_itself_and_survives_every_save("

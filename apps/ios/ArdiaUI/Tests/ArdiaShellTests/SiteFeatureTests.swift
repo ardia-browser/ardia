@@ -162,6 +162,14 @@ struct SiteStoreTests {
     #expect(SiteStore.normalize(" www.Example.org. ") == "example.org")
   }
 
+  @Test func namesSitesAsTheSharedCoreDoes() throws {
+    let root = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
+    let table = root.appending(path: "crates/browsing/tests/vectors/site-spellings.json")
+    let spellings = try JSONDecoder().decode([String: String].self, from: Data(contentsOf: table))
+    #expect(spellings.count > 15)
+    for (host, site) in spellings { #expect(SiteStore.normalize(host) == site, "\(host)") }
+  }
+
   func grant(_ host: String, _ permissions: String = #""camera""#, at time: Int = 1) -> String {
     #"{"grantedAt":\#(time),"host":"\#(host)","origin":"https://\#(host)","permissions":[\#(permissions)]}"#
   }

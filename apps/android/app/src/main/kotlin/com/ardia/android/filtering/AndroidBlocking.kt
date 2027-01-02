@@ -168,7 +168,7 @@ class AndroidBlocking(
 
         fun hostsIn(text: String): Set<String>? = runCatching {
             val array = JSONArray(text)
-            (0 until array.length()).map { array.optString(it).trim() }.filter { it.isNotEmpty() }.toSet()
+            BlockingSettings.sites((0 until array.length()).map { array.optString(it).trim() })
         }.getOrNull()
     }
 }

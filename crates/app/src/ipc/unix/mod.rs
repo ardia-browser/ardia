@@ -299,9 +299,13 @@ fn turn_away(
     };
     let stop = stop.clone();
     let streams = streams.clone();
+    let carried = crate::counted::carried();
     let _ = std::thread::Builder::new()
         .name("ardia-control-refused".into())
-        .spawn(move || told.see_out(place, &stop, &streams));
+        .spawn(move || {
+            let _counting = carried.enter();
+            told.see_out(place, &stop, &streams);
+        });
 }
 
 #[cfg(test)]

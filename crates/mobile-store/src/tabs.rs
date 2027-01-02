@@ -87,6 +87,7 @@ pub struct TabsData {
     pub privates: Vec<Tab>,
     pub selected_id: Option<String>,
     pub undo: Vec<Vec<ClosedTab>>,
+    pub openers: std::collections::HashMap<String, String>,
     pub archive: Option<Vec<Tab>>,
     pub archived_count: u64,
     pub spaces: TabSpaces,

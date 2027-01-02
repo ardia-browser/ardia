@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use omnibox::suggest::{document_key, route_of};
 use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::error::{StoreError, StoreResult};
@@ -161,6 +162,16 @@ fn newest_clean_title(conn: &Connection, url: &str) -> StoreResult<String> {
     Ok(String::new())
 }
 
+fn top_rows(pages: HashMap<String, PageTally>, limit: usize) -> Vec<HistoryRow> {
+    let mut summary: Vec<HistoryRow> = pages.into_values().map(PageTally::into_row).collect();
+    if summary.len() > limit {
+        summary.select_nth_unstable_by(limit - 1, newest_first);
+        summary.truncate(limit);
+    }
+    summary.sort_unstable_by(newest_first);
+    summary
+}
+
 pub fn summary(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>> {
     let limit = limit.min(SUMMARY_LIMIT);
     if limit <= MOST_SEEKED_SUMMARY {
@@ -212,18 +223,9 @@ fn summary_by_scan(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>
             Some(tally) => tally,
             None => pages.entry(url.to_owned()).or_default(),
         };
-        tally.count(row.get(1)?, row.get(2)?, text_at(row, 3)?);
+        tally.count(url, row.get(1)?, row.get(2)?, text_at(row, 3)?);
     }
-    let mut summary: Vec<HistoryRow> = pages
-        .into_iter()
-        .map(|(url, tally)| tally.into_row(url))
-        .collect();
-    if summary.len() > limit {
-        summary.select_nth_unstable_by(limit - 1, newest_first);
-        summary.truncate(limit);
-    }
-    summary.sort_unstable_by(newest_first);
-    Ok(summary)
+    Ok(top_rows(pages, limit))
 }
 
 pub fn summary_of(conn: &Connection, url: &str) -> StoreResult<Option<HistoryRow>> {
@@ -232,9 +234,73 @@ pub fn summary_of(conn: &Connection, url: &str) -> StoreResult<Option<HistoryRow
     let mut rows = statement.query(params![url])?;
     let mut tally = PageTally::default();
     while let Some(row) = rows.next()? {
-        tally.count(row.get(0)?, row.get(1)?, text_at(row, 2)?);
+        tally.count(url, row.get(0)?, row.get(1)?, text_at(row, 2)?);
     }
-    Ok((tally.visits() > 0).then(|| tally.into_row(url.to_owned())))
+    Ok((tally.visits() > 0).then(|| tally.into_row()))
+}
+
+const SUMMARY_OF_DOCUMENT: &str = "SELECT url, visited_ms, id, title FROM visits \
+     WHERE url IN (?1, ?1 || '/') \
+        OR (url >= ?1 || '#' AND url < ?1 || '$') \
+        OR (url >= ?1 || '/#' AND url < ?1 || '/$')";
+
+const SUMMARY_OF_ROUTE: &str = "SELECT url, visited_ms, id, title FROM visits \
+     WHERE url IN (?1 || ?2, ?1 || '/' || ?2)";
+
+pub fn page_key_summary(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>> {
+    let limit = usize::try_from(limit.min(SUMMARY_LIMIT)).unwrap_or(usize::MAX);
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut statement = conn.prepare_cached("SELECT url, visited_ms, id, title FROM visits")?;
+    let mut rows = statement.query([])?;
+    let mut pages: HashMap<String, PageTally> = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let url = text_at(row, 0)?;
+        let doc = document_key(url);
+        let route = route_of(url);
+        let tally = if route.is_empty() {
+            match pages.get_mut(doc) {
+                Some(tally) => tally,
+                None => pages.entry(doc.to_owned()).or_default(),
+            }
+        } else {
+            pages.entry(format!("{doc}{route}")).or_default()
+        };
+        tally.count(url, row.get(1)?, row.get(2)?, text_at(row, 3)?);
+    }
+    Ok(top_rows(pages, limit))
+}
+
+fn tally_matching(
+    rows: &mut rusqlite::Rows<'_>,
+    doc: &str,
+    route: &str,
+    tally: &mut PageTally,
+) -> StoreResult<()> {
+    while let Some(row) = rows.next()? {
+        let row_url = text_at(row, 0)?;
+        if document_key(row_url) == doc && route_of(row_url) == route {
+            tally.count(row_url, row.get(1)?, row.get(2)?, text_at(row, 3)?);
+        }
+    }
+    Ok(())
+}
+
+pub fn page_key_summary_of(conn: &Connection, url: &str) -> StoreResult<Option<HistoryRow>> {
+    let doc = document_key(url);
+    let route = route_of(url);
+    let mut tally = PageTally::default();
+    if route.is_empty() {
+        let mut statement = conn.prepare_cached(SUMMARY_OF_DOCUMENT)?;
+        let mut rows = statement.query(params![doc])?;
+        tally_matching(&mut rows, doc, route, &mut tally)?;
+    } else {
+        let mut statement = conn.prepare_cached(SUMMARY_OF_ROUTE)?;
+        let mut rows = statement.query(params![doc, route])?;
+        tally_matching(&mut rows, doc, route, &mut tally)?;
+    }
+    Ok((tally.visits() > 0).then(|| tally.into_row()))
 }
 
 pub fn page(

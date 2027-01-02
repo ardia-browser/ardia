@@ -679,7 +679,20 @@ function openSite(root: string, site: string, create: boolean): number | null {
   }
 }
 
-export function save(root: string, flow: Json, clearEpisodes = false): string {
+export type SaveCleanupFailure = {
+  staged: string;
+  warning: string;
+  error: unknown;
+};
+
+function stagedCleanupWarning(name: string, site: string, stagedPath: string, error: unknown): string {
+  const code = codeOf(error);
+  const message = error instanceof Error ? error.message : "";
+  const detail = message ? (code && !message.includes(code) ? `${code}: ${message}` : message) : code || String(error);
+  return `Saved flow ${name} for ${site}, but couldn't remove staged recorded runs (${stagedPath}): ${detail}`;
+}
+
+export function save(root: string, flow: Json, clearEpisodes = false, onCleanupError?: (failure: SaveCleanupFailure) => void): string {
   const valid = checkName(flow["name"]);
   const folder = openSite(root, flow["site"], true) as number;
   const name = `${valid}.json`;
@@ -692,10 +705,13 @@ export function save(root: string, flow: Json, clearEpisodes = false): string {
       "flow_too_large",
     );
   }
+  const siteDir = `${root.replace(/\/+$/u, "")}/${DIR_NAME}/${flow["site"]}`;
   const temp = `.${name}.${process.pid}.tmp`;
   const sidecar = episodesFile(valid);
   const staged = `.${sidecar}.${process.pid}.rm.tmp`;
+  const stagedPath = `${siteDir}/${staged}`;
   let stagedEpisodes = false;
+  let cleanupFailure: SaveCleanupFailure | null = null;
   try {
     const fd = openPrivateFile(temp, folder, O_WRONLY | O_CREAT | O_TRUNC);
     try {
@@ -727,11 +743,24 @@ export function save(root: string, flow: Json, clearEpisodes = false): string {
       } catch {}
       throw error;
     }
-    if (stagedEpisodes) unlinkQuietly(staged, folder);
+    if (stagedEpisodes) {
+      try {
+        unlinkQuietly(staged, folder);
+      } catch (error) {
+        if (codeOf(error) !== "ENOENT") {
+          cleanupFailure = {
+            staged: stagedPath,
+            warning: stagedCleanupWarning(valid, flow["site"], stagedPath, error),
+            error,
+          };
+        }
+      }
+    }
   } finally {
     closeFd(folder);
   }
-  return `${root.replace(/\/+$/u, "")}/${DIR_NAME}/${flow["site"]}/${name}`;
+  if (cleanupFailure !== null) onCleanupError?.(cleanupFailure);
+  return `${siteDir}/${name}`;
 }
 
 export function load(root: string, site: string, name: string): Json {
@@ -1173,7 +1202,10 @@ export async function cmdFlow(ctx: Ctx, argv: string[]): Promise<Result> {
       Boolean(options["actions"]),
     );
     validate(flow);
-    const path = save(root, flow, true);
+    let warning: string | null = null;
+    const path = save(root, flow, true, (failure) => {
+      warning = failure.warning;
+    });
     let fixture: string[] = [];
     if (options["fixture"]) fixture = saveFixture(ctx, options["fixture"] as string, flow, steps, log.knownSecrets());
     log.savedThrough = Math.max(log.savedThrough, (steps.at(-1) as Step).seq);
@@ -1184,7 +1216,12 @@ export async function cmdFlow(ctx: Ctx, argv: string[]): Promise<Result> {
     if (flow["kind"]) flag("flow_saved_actions", true);
     const text = saveText(positional[0] as string, path, flow, report, log.knownSecrets());
     const extra = fixture.length > 0 ? `\n  fixture: ${fixture.join(", ")} (offline: node --test ${fixture.find((file) => file.endsWith(".test.mjs"))})` : "";
-    return new Result({ flow: summary(flow), path, ...report, ...(fixture.length > 0 ? { fixture } : {}) }, text + extra);
+    const result = new Result(
+      { flow: summary(flow), path, ...report, ...(fixture.length > 0 ? { fixture } : {}), ...(warning ? { warning } : {}) },
+      text + extra,
+    );
+    result.notice = warning;
+    return result;
   }
   if (action === "run") {
     const [options, positional] = parse(rest, RUN_FLAGS);

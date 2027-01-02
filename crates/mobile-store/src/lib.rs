@@ -136,6 +136,9 @@ pub enum TabAction {
         id: String,
         before: Option<String>,
     },
+    Arrange {
+        ids: Vec<String>,
+    },
     RunAutoArchive {
         interval: AutoArchiveInterval,
         in_use: Vec<String>,

@@ -1,7 +1,8 @@
 use std::cell::RefCell;
-use std::cmp::Ordering;
 use std::collections::{HashMap, HashSet};
 
+pub use browsing::tab_sort::TabSortKey as SortKey;
+use browsing::tab_sort::{SortLabel, sorted_slots, undo_slots};
 use gpui::SharedString;
 use state::group_names::site_key;
 use state::windows::{ToastKind, WindowKind};
@@ -18,38 +19,17 @@ pub const UNDO_SORT_PREFIX: &str = "undoSortTabs:";
 const SORT_SYMBOL: &str = "arrow.up.arrow.down";
 const KEPT_RECORDS: usize = 8;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SortKey {
-    Site,
-    Title,
+fn key_title(key: SortKey) -> &'static str {
+    match key {
+        SortKey::Site => "By Site",
+        SortKey::Title => "By Title",
+    }
 }
 
-impl SortKey {
-    pub const ALL: [SortKey; 2] = [SortKey::Site, SortKey::Title];
-
-    pub fn arg(self) -> &'static str {
-        match self {
-            SortKey::Site => "site",
-            SortKey::Title => "title",
-        }
-    }
-
-    pub fn from_arg(arg: &str) -> Option<SortKey> {
-        SortKey::ALL.into_iter().find(|key| key.arg() == arg)
-    }
-
-    fn title(self) -> &'static str {
-        match self {
-            SortKey::Site => "By Site",
-            SortKey::Title => "By Title",
-        }
-    }
-
-    fn icon(self) -> Icon {
-        match self {
-            SortKey::Site => Icon::Globe,
-            SortKey::Title => Icon::TextFormat,
-        }
+fn key_icon(key: SortKey) -> Icon {
+    match key {
+        SortKey::Site => Icon::Globe,
+        SortKey::Title => Icon::TextFormat,
     }
 }
 
@@ -148,63 +128,30 @@ fn in_window_order(state: &BrowserState, window: &WindowId, ids: Vec<TabId>) -> 
         .unwrap_or_default()
 }
 
-fn collate(a: &str, b: &str) -> Ordering {
-    a.to_lowercase().cmp(&b.to_lowercase())
-}
-
-struct Keyed {
-    at: usize,
-    site: String,
-    title: String,
-}
-
-fn sorted_slots(
+fn entry_slots(
     state: &BrowserState,
     window: &WindowId,
     entries: &[Entry],
     key: SortKey,
 ) -> Vec<usize> {
-    let mut keyed: Vec<Keyed> = entries
+    let labels: Vec<Option<SortLabel>> = entries
         .iter()
-        .enumerate()
-        .filter(|(_, entry)| sorts(entry))
-        .map(|(at, entry)| {
-            let first = in_window_order(state, window, entry.tab_ids())
-                .into_iter()
-                .next();
-            let tab = first.and_then(|id| state.tab(id.as_str()));
-            Keyed {
-                at,
-                site: tab.map(|t| site_key(t.pin_home())).unwrap_or_default(),
-                title: tab.map(|t| t.display_title()).unwrap_or_default(),
-            }
+        .map(|entry| {
+            sorts(entry).then(|| {
+                let first = in_window_order(state, window, entry.tab_ids())
+                    .into_iter()
+                    .next();
+                first
+                    .and_then(|id| state.tab(id.as_str()))
+                    .map(|tab| SortLabel {
+                        site: site_key(tab.pin_home()),
+                        title: tab.display_title(),
+                    })
+                    .unwrap_or_default()
+            })
         })
         .collect();
-    keyed.sort_by(|a, z| {
-        let by_site = match key {
-            SortKey::Site => a
-                .site
-                .is_empty()
-                .cmp(&z.site.is_empty())
-                .then_with(|| collate(&a.site, &z.site)),
-            SortKey::Title => Ordering::Equal,
-        };
-        by_site
-            .then_with(|| collate(&a.title, &z.title))
-            .then_with(|| a.at.cmp(&z.at))
-    });
-    let mut next = keyed.into_iter();
-    entries
-        .iter()
-        .enumerate()
-        .map(|(at, entry)| {
-            if sorts(entry) {
-                next.next().map_or(at, |k| k.at)
-            } else {
-                at
-            }
-        })
-        .collect()
+    sorted_slots(&labels, key)
 }
 
 fn tab_arrangement(
@@ -237,7 +184,7 @@ pub fn sort_plan(state: &BrowserState, target: &SortTarget, key: SortKey) -> Opt
     if entries.iter().filter(|e| sorts(e)).count() < 2 {
         return None;
     }
-    let slots = sorted_slots(state, &target.window, &entries, key);
+    let slots = entry_slots(state, &target.window, &entries, key);
     if slots.iter().enumerate().all(|(at, from)| at == *from) {
         return None;
     }
@@ -268,26 +215,7 @@ pub fn can_sort(state: &BrowserState, target: &SortTarget, key: SortKey) -> bool
 fn undo_arrangement(state: &BrowserState, sorted: &Sorted) -> Option<(Vec<TabId>, Vec<TabId>)> {
     let entries = entries_of(state, &sorted.target)?;
     let now: Vec<String> = entries.iter().map(entry_key).collect();
-    let live: HashSet<&String> = now.iter().collect();
-    let was: HashSet<&String> = sorted.before.iter().collect();
-    let kept: Vec<&String> = now.iter().filter(|e| was.contains(e)).collect();
-    let back: Vec<&String> = sorted.before.iter().filter(|e| live.contains(e)).collect();
-    let sorted_now: Vec<&String> = sorted.after.iter().filter(|e| live.contains(e)).collect();
-    if kept != sorted_now || kept == back {
-        return None;
-    }
-    let mut next = back.into_iter();
-    let slots: Vec<usize> = now
-        .iter()
-        .map(|entry| {
-            let wanted = if was.contains(entry) {
-                next.next().unwrap_or(entry)
-            } else {
-                entry
-            };
-            now.iter().position(|e| e == wanted).unwrap_or(0)
-        })
-        .collect();
+    let slots = undo_slots(&now, &sorted.before, &sorted.after)?;
     Some(tab_arrangement(
         state,
         &sorted.target.window,
@@ -389,9 +317,9 @@ pub fn sort_menu(state: &BrowserState, target: &SortTarget, hints: bool) -> Menu
                 .flatten();
             MenuItem::new(
                 SharedString::from(format!("{SORT_MENU_ID}:{}", key.arg())),
-                key.title(),
+                key_title(key),
             )
-            .icon(key.icon())
+            .icon(key_icon(key))
             .enabled(can_sort(state, target, key))
             .shortcut(shortcut)
             .msg(Msg::Command(SharedString::from(command)))

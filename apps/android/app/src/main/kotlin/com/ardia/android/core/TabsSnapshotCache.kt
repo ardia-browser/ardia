@@ -112,6 +112,7 @@ internal class TabsSnapshotCache internal constructor(
                 is TabAction.Close, is TabAction.Archive, is TabAction.ClosePrivate, is TabAction.CloseAllPrivate,
                 is TabAction.CloseAll, is TabAction.ForgetAll, is TabAction.DeleteArchived, is TabAction.ClearArchive,
                 is TabAction.MoveToSpace, is TabAction.MoveTabsToSpace, is TabAction.RunAutoArchive -> true
+                is TabAction.Arrange -> action.ids.none { it in privateIds }
             }
         }
 

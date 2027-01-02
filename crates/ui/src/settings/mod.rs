@@ -1653,14 +1653,7 @@ impl SettingsWindowView {
                 self.scale_menu = false;
                 self.menu = None;
                 self.menu_active = None;
-                if self.menu_focus.is_focused(window) {
-                    let back = self
-                        .menu_return
-                        .take()
-                        .unwrap_or_else(|| self.focus.clone());
-                    window.focus(&back, cx);
-                }
-                self.menu_return = None;
+                self.return_menu_focus(window, cx);
                 self.stop_recording(cx);
                 cx.notify();
             }
@@ -2173,11 +2166,7 @@ impl SettingsWindowView {
         }
         cx.stop_propagation();
         telemetry::counts::count("settings_tab_moves");
-        if back {
-            window.focus_prev(cx);
-        } else {
-            window.focus_next(cx);
-        }
+        crate::primitives::focus_reveal::tab(None, back, window, cx);
     }
 
     fn on_dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {

@@ -402,8 +402,9 @@ export function createService({ store: rawStore, events: rawEvents, issues: rawI
 
   return async function handle(req, res) {
     const ip = String(req.headers["x-real-ip"] || req.socket.remoteAddress || "unknown");
-    const path = new URL(req.url, "http://feedback").pathname;
+    const path = URL.parse(req.url, "http://feedback")?.pathname;
     try {
+      if (path === undefined) throw new HttpError(400, "invalid_url", "invalid request target");
       let match;
       if (path === "/healthz") return sendJson(res, 200, { ok: true });
       if (path === "/api/feedback") {

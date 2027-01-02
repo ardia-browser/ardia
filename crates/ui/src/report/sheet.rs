@@ -110,6 +110,7 @@ pub struct ReportSheetView {
     synced: bool,
     player: Option<(String, gpui::NativeView)>,
     presence: Presence<Arc<ReportView>>,
+    scroll: gpui::ScrollHandle,
 }
 
 impl ReportSheetView {
@@ -194,6 +195,7 @@ impl ReportSheetView {
             synced: false,
             player: None,
             presence: Presence::default(),
+            scroll: gpui::ScrollHandle::new(),
         }
     }
 
@@ -211,6 +213,7 @@ impl ReportSheetView {
             return;
         }
         self.synced = true;
+        self.scroll = gpui::ScrollHandle::new();
         let draft = view.draft.clone();
         self.title
             .update(cx, |i, cx| i.set_text(draft.title.clone(), false, cx));
@@ -722,12 +725,17 @@ impl Render for ReportSheetView {
                 .on_dismiss(move |_, _| escape.report_command(ReportCommand::Close))
                 .child(
                     div().py(px(gutter)).child(
-                        div()
-                            .id("report-sheet-scroll")
-                            .debug_selector(|| "report-sheet-scroll".into())
-                            .max_h(px(max_height - gutter * 2.0))
-                            .overflow_y_scroll()
-                            .child(div().px(px(PAD)).py(px(border::FOCUS)).child(body)),
+                        crate::primitives::focus_reveal::follows_tab(
+                            div()
+                                .id("report-sheet-scroll")
+                                .debug_selector(|| "report-sheet-scroll".into())
+                                .max_h(px(max_height - gutter * 2.0))
+                                .overflow_y_scroll(),
+                            &self.scroll,
+                            gpui::Pixels::ZERO,
+                            gpui::Pixels::ZERO,
+                        )
+                        .child(div().px(px(PAD)).py(px(border::FOCUS)).child(body)),
                     ),
                 ),
         )

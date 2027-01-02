@@ -1,3 +1,4 @@
+use browsing::tab_sort::{TabSort, TabSortKey};
 use mobile_store::bookmarks::{Bookmark, BookmarkKind};
 use mobile_store::downloads::{
     DownloadCursor, DownloadRecord, DownloadState, DownloadsChange, StoredFile,
@@ -141,6 +142,9 @@ pub enum TabAction {
         id: String,
         before: Option<String>,
     },
+    Arrange {
+        ids: Vec<String>,
+    },
     RunAutoArchive {
         interval: AutoArchiveInterval,
         in_use: Vec<String>,
@@ -182,6 +186,21 @@ pub struct TabGroup {
 pub struct TidyOutcome {
     pub group_ids: Vec<String>,
     pub created: u32,
+    pub tabs: u32,
+}
+
+#[uniffi::remote(Enum)]
+pub enum TabSortKey {
+    Site,
+    Title,
+}
+
+#[uniffi::remote(Record)]
+pub struct TabSort {
+    pub shown: Vec<String>,
+    pub order: Vec<String>,
+    pub was: Vec<String>,
+    pub stored: Vec<String>,
     pub tabs: u32,
 }
 

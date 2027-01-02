@@ -195,8 +195,30 @@ export function settingsPage(page = "general", scroll = 0) {
   };
 }
 
+const tabKeys = (key, presses) => Array.from({ length: presses }, (_, n) => [
+  { type: "rpc", method: "input", params: inSettings([{ type: "key", key }]), label: `${key}-${n}` },
+  { type: "wait", ms: 220, label: `${key}-${n}-rest`, ...(n === presses - 1 ? { capture: key } : {}) },
+]).flat();
+
 export const SCENARIOS = Object.freeze({
   "settings-page": settingsPage(),
+  "settings-tab-keys": {
+    name: "settings-tab-keys",
+    description: "Walk the keyboard down Settings › General with Tab, then back up with Shift+Tab",
+    route: "ardia://settings/general",
+    fps: DEFAULT_FPS,
+    window: "settings",
+    seed: { sidebarOpen: true, settings: { tabLayout: "sidebar" }, env: {} },
+    actions: [
+      { type: "rpc", method: "open_url", params: { url: "ardia://settings/general" }, label: "open-page" },
+      { type: "wait", ms: 1800, label: "settle-page" },
+      ...tabKeys("tab", 24),
+      { type: "wait", ms: 800, label: "hold-below" },
+      ...tabKeys("shift-tab", 20),
+      { type: "wait", ms: 800, label: "hold-above" },
+    ],
+    keyframes: [{ label: "page", atSec: 1.5 }, { label: "tab", atSec: 7.5 }, { label: "shift-tab", atSec: 12.5 }],
+  },
   "sidebar-grain": {
     name: "sidebar-grain",
     description: "A dark profile theme with no grain, normal grain and full grain (on a Mac only with --visible)",

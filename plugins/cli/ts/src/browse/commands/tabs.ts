@@ -308,6 +308,9 @@ export async function cmdTab(ctx: Ctx, argv: string[]): Promise<Result> {
   if (action !== "clone" && CLONE_ONLY.some((key) => options[key] !== undefined)) {
     throw new Usage("--tab, --foreground and --fresh only apply to `tab clone`");
   }
+  if (args.length > (["new", "close", "focus"].includes(action) ? 2 : 1)) {
+    throw new Usage("Usage: ardia browse tab [list] | new [url] | clone [--tab <tab>] | active | focus [tab] | close [tab] | <tab>");
+  }
   const state = ctx.state;
   await state.connect();
   if (action === "list") {
@@ -445,7 +448,7 @@ export async function focusTabCmd(ctx: Ctx, which: string | undefined): Promise<
 
 export async function cmdWindow(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  if (args.length === 0 || args[0] !== "new") throw new Usage("Usage: ardia browse window new [url]");
+  if (args.length === 0 || args.length > 2 || args[0] !== "new") throw new Usage("Usage: ardia browse window new [url]");
   const page = await openingTab(ctx.state, { activate: true }, (created) => newTab(ctx, args[1] ?? null, null, true, false, created));
   return new Result({ tabId: ctx.state.tabId(page.targetId), url: page.url }, page.url || "about:blank");
 }

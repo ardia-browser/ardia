@@ -48,7 +48,7 @@ const sentBy = (source) => {
 };
 
 test("every event a program can subscribe to is sent somewhere (#12437)", () => {
-  const [advertised] = read("crates/app/src/control_events.rs").match(/pub const EVENTS: &\[&str\] = &\[[\s\S]*?\];/);
+  const [advertised] = read("crates/state/src/automation_rules/events.rs").match(/pub const AUTOMATION_EVENTS: &\[&str\] = &\[[\s\S]*?\];/);
   const names = quoted(advertised);
   assert.ok(names.length > 30, "the list of events was found");
   const sent = new Set(rust("crates/app/src").flatMap((path) => sentBy(production(read(path)))));

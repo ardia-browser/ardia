@@ -31,8 +31,16 @@ Hooks run outside Ardia as ordinary programs, so nothing you write runs inside t
 | `notification.shown` | A site shows a notification |
 | `system.sleep`, `system.wake` | The computer sleeps or wakes |
 | `user.idle`, `user.active` | You stop using the computer for the `--idle` time, then come back |
+| `bookmarks.changed` | A profile's bookmarks change |
+| `history.removed` | Pages are removed from history |
+| `download.changed` | A download starts, pauses, resumes, finishes, fails or is removed |
+| `profile.changed` | A profile is made, edited, removed or reordered |
+| `permission.prompted` | A site asks for a permission |
+| `password.prompted` | Ardia shows a password prompt, such as an offer to save one |
+| `menu.opened` | A hidden Ardia captures a page's context menu |
+| `challenge.shown`, `challenge.cleared` | A page shows a bot challenge, then it's solved or goes away |
 
-`notification.shown`, `app.activated`, `app.deactivated`, `system.sleep`, `system.wake`, `user.idle` and `user.active` come only when you name them, never by default. `tab.idle`, `tab.resumed`, `user.idle` and `user.active` need `--idle`.
+`notification.shown`, `app.activated`, `app.deactivated`, `system.sleep`, `system.wake`, `user.idle`, `user.active`, `password.prompted`, `challenge.shown` and `challenge.cleared` come only when you name them, never by default. `tab.idle`, `tab.resumed`, `user.idle` and `user.active` need `--idle`.
 
 Private windows never send events.
 

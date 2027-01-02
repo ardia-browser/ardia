@@ -3,6 +3,7 @@ import { test } from "bun:test";
 import { frontEnd, namespaceJson } from "../src/argparse-cli.ts";
 import { parseArgs } from "../src/argparse-env.ts";
 import { oracle } from "./oracle-fixtures.ts";
+import { withoutAddedEvents } from "./parity/divergences.ts";
 
 const CLEARED = ["ARDIA_CONFIG_HOME", "XDG_CONFIG_HOME", "ARDIA_DATA_DIR", "ARDIA_WS", "ARDIA_PORT"];
 
@@ -28,7 +29,8 @@ for (const platform of ["darwin", "linux"]) {
       for (const name of CLEARED) delete process.env[name];
       const failures: string[] = [];
       cases.forEach((one, index) => {
-        const ours = tsResult(one);
+        const printed = tsResult(one);
+        const ours = { ...printed, stdout: withoutAddedEvents(printed.stdout), stderr: withoutAddedEvents(printed.stderr) };
         const theirs = results[index] as Result;
         if (JSON.stringify(ours) !== JSON.stringify(theirs) && failures.length < 20) {
           failures.push(`${JSON.stringify(one)}\n  python: ${JSON.stringify(theirs)}\n  ts:     ${JSON.stringify(ours)}`);

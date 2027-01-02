@@ -1663,7 +1663,7 @@ ardia pinned [--json] [--data-dir DIR]
 
 ## ardia events
 
-Prints Ardia's events as they happen, until interrupted. Without event names, every event except `notification.shown`, `app.activated`, `app.deactivated`, `system.sleep`, `system.wake`, `user.idle` and `user.active`, which come only when named. Exits 1 for an unknown event, 2 when Ardia can't be reached or the connection dropped, 130 when interrupted. Event list: [Events](./events.md#events).
+Prints Ardia's events as they happen, until interrupted. Without event names, every event except `notification.shown`, `app.activated`, `app.deactivated`, `system.sleep`, `system.wake`, `user.idle`, `user.active`, `password.prompted`, `challenge.shown` and `challenge.cleared`, which come only when named. Exits 1 for an unknown event, 2 when Ardia can't be reached or the connection dropped, 130 when interrupted. Event list: [Events](./events.md#events).
 
 ```text
 ardia events [--data-dir DIR] [--json] [--full-urls] [--idle DURATION] [EVENT ...]

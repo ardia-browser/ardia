@@ -3284,7 +3284,9 @@ program printed and sent before comparing (the frozen outcomes are never edited)
 tag, the `remedy:` lines, a `--json` failure's `remedy` key and the `remedy_shown` and `did_you_mean` flags;
 `skill-docs` reads the shipped skill's current `SKILL.md` and `references/troubleshooting.md` as their captured
 text (`ts/tests/parity/fixtures/frozen`), drops `references/commands.md` and the marker's `hash`, and moves
-`output_chars` by the difference; `help-text` does the same for the browse overview and changed help entries.
+`output_chars` by the difference; `help-text` does the same for the browse overview and changed help entries;
+`events-added` takes the events added since the capture out of the lists that `ardia events --help` and an unknown
+event's refusal print.
 The `linux-gpui` rule covers `pinned`, `history` and `scripts uninstall` cases with a nested
 `Chromium/ArdiaControl.json` and no flat control file. When the captured Linux CLI missed that file and
 reported Ardia offline, the runner checks the complete outcome recorded for the nested profile on macOS,

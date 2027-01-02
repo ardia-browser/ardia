@@ -420,6 +420,7 @@ clipboard writes, internal pages). That is the point of it, and it is opt-in beh
 | `permission.prompted` | `windowId`, `tabId`, `id`, `origin`, `permissions`, `queued` |
 | `password.prompted` * | `windowId`, `tabId`, `origin`, `state`, `username`, `usernames` |
 | `menu.opened` | `id`, `kind` (`page`: a context menu a hidden Ardia captured), `windowId`, `tabId`, `items` (a count) |
+| `challenge.shown`, `challenge.cleared` * | `windowId`, `tabId`, `profile`, `url`, `title`, `provider`, `kind`, `state` (`spec/control-socket.md` › Seeing a bot challenge) |
 
 \* Named-only: `"*"` never includes them; a subscriber names each one. Notification text never goes into a hook's
 environment (no `ARDIA_TITLE`, no `ARDIA_URL`) and the runner never logs it.

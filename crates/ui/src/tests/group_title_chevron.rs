@@ -106,3 +106,87 @@ fn a_group_header_gives_its_title_the_row_until_the_pointer_arrives(cx: &mut Tes
         );
     }
 }
+
+#[gpui::test]
+fn group_and_new_tab_corners_follow_the_tab_corner_setting(cx: &mut TestAppContext) {
+    use theme::layout::sidebar::GROUP_INSET;
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let a = browser.new_tab(cx, "https://a.test/");
+    let b = browser.new_tab(cx, "https://b.test/");
+    browser.settle_rows(cx);
+    let id = group(&browser, cx, &[&a, &b], LONG_TOP);
+    let drawn = if cfg!(target_vendor = "apple") {
+        gpui::BorderStyle::Continuous
+    } else {
+        gpui::BorderStyle::Solid
+    };
+    for corner in [4.0_f32, 14.0] {
+        browser.patch(
+            cx,
+            state::settings::SettingsPatch::new().set("tabCornerRadius", corner as i64),
+        );
+        browser.settle_rows(cx);
+        let header = lead(&browser, cx, &id).center();
+        point_at(&browser, cx, header);
+        let new_tab = browser.drawn(cx, "new-tab-row");
+        let (quads, scale) = browser.update(cx, |_, window, _| {
+            (window.painted_quads(), window.scale_factor())
+        });
+        let reach = |radius: f32, room: f32| {
+            (radius * gpui::BorderStyle::CONTINUOUS_EXTENT).min(room) * scale
+        };
+        let near = |a: f32, b: f32| (a - b).abs() < 1.0;
+        let plus = quads
+            .iter()
+            .find(|quad| {
+                near(quad.bounds.origin.y.0, f32::from(new_tab.top()) * scale)
+                    && near(
+                        quad.bounds.size.height.0,
+                        f32::from(new_tab.size.height) * scale,
+                    )
+                    && near(
+                        quad.bounds.size.width.0,
+                        f32::from(new_tab.size.width) * scale,
+                    )
+                    && quad.corner_radii.top_left.0 > 0.0
+            })
+            .expect("New Tab paints a rounded fill");
+        let height = f32::from(new_tab.size.height);
+        let (style, radius) = if crate::sidebar::group_corners::continuous_fits(corner, height) {
+            (drawn, reach(corner, height / 2.0))
+        } else {
+            (gpui::BorderStyle::Solid, corner * scale)
+        };
+        assert_eq!(plus.border_style, style, "New Tab at {corner}");
+        assert!(
+            near(plus.corner_radii.top_left.0, radius),
+            "New Tab at {corner}: {:?}",
+            plus.corner_radii
+        );
+        let around = f32::from(header.y) * scale;
+        let frame = quads
+            .iter()
+            .find(|quad| {
+                let (top, height) = (quad.bounds.origin.y.0, quad.bounds.size.height.0);
+                top <= around
+                    && top + height >= around
+                    && height > 2.0 * f32::from(new_tab.size.height) * scale
+                    && near(
+                        quad.bounds.size.width.0,
+                        f32::from(new_tab.size.width) * scale,
+                    )
+                    && quad.border_widths.top.0 > 0.0
+            })
+            .expect("the hovered group paints its box");
+        assert_eq!(frame.border_style, drawn, "the group at {corner}");
+        assert!(
+            near(
+                frame.corner_radii.top_left.0,
+                reach(corner + GROUP_INSET, f32::MAX)
+            ),
+            "the group at {corner}: {:?}",
+            frame.corner_radii
+        );
+    }
+}

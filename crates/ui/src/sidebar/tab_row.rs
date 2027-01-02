@@ -2093,6 +2093,13 @@ pub fn new_tab_row(c: &Chrome, at_list_end: bool) -> AnyElement {
         row_look::chrome_radius(),
         &p,
         quiet,
+    )
+    .when(
+        crate::sidebar::group_corners::continuous_fits(
+            row_look::chrome_radius(),
+            sidebar::row_height(),
+        ),
+        |this| this.continuous_corners(),
     );
     let plus = if quiet {
         c.points(icon_size::S)

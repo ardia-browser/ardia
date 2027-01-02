@@ -428,14 +428,6 @@ pub mod sidebar {
         }
     }
 
-    pub fn group_radius() -> f32 {
-        crate::tokens::radius::card().min(crate::tokens::capsule(row_height()))
-    }
-
-    pub fn group_inner_radius() -> f32 {
-        crate::tokens::concentric(group_radius(), GROUP_BORDER)
-    }
-
     pub fn row_radius(height: f32) -> f32 {
         (height / 3.0).min(ROW_RADIUS)
     }

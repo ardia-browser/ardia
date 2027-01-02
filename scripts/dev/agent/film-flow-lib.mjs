@@ -697,6 +697,38 @@ export const SCENARIOS = Object.freeze({
       { label: "closed", atSec: 3.9 },
     ],
   },
+  "group-corners": {
+    name: "group-corners",
+    description: "Hover a tab group that holds the selected tab, with Tab corners at 16, so the group's corners show around the tab's and beside New Tab's",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", tabCornerRadius: 16 },
+      env: {},
+    },
+    actions: [
+      { type: "rpc", method: "new_tab", params: { url: "ardia://history", background: true }, saveAs: "first", label: "open-first-tab" },
+      { type: "rpc", method: "new_tab", params: { url: "ardia://bookmarks" }, saveAs: "second", label: "open-second-tab" },
+      {
+        type: "rpc",
+        method: "apply",
+        params: { ops: [{ op: "group.create", tabs: ["$first.tab", "$second.tab"], name: "Kitchen renovation", pinned: false }] },
+        label: "group-tabs",
+      },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }, { type: "move", x: 610, y: 320 }] }, label: "rest-pointer" },
+      { type: "wait", ms: 1200, label: "settle-resting" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 90, y: 115 }, { type: "move", x: 100, y: 115 }] }, label: "hover-header" },
+      { type: "wait", ms: 1500, label: "settle-hovered", capture: "hovered" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }, { type: "move", x: 610, y: 320 }] }, label: "leave-header" },
+      { type: "wait", ms: 900, label: "settle-left" },
+    ],
+    keyframes: [
+      { label: "hovered", atSec: 2.2 },
+      { label: "left", atSec: 3.4 },
+    ],
+  },
   peek: {
     name: "peek",
     description: "Shift-click a link near the top left to Peek it, close it, then Peek and close a link near the bottom right, so the card grows out of and folds back into each link",

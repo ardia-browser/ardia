@@ -70,7 +70,8 @@ pub(crate) fn group_frame(id: gpui::ElementId, padding: f32) -> gpui::Stateful<g
         .flex()
         .flex_col()
         .py(px(padding))
-        .rounded(px(sidebar::group_radius()))
+        .rounded(px(crate::sidebar::group_corners::group_radius()))
+        .continuous_corners()
 }
 
 pub(crate) fn member_column(sides: (f32, f32), top: f32, bottom: f32) -> gpui::Div {
@@ -88,7 +89,8 @@ pub(crate) fn group_box(fill: Hsla, stroke: Hsla, opacity: f32) -> gpui::Div {
     div()
         .absolute()
         .inset_0()
-        .rounded(px(sidebar::group_radius()))
+        .rounded(px(crate::sidebar::group_corners::group_radius()))
+        .continuous_corners()
         .bg(fill)
         .border(px(sidebar::GROUP_BORDER))
         .border_color(stroke)
@@ -307,7 +309,7 @@ fn hover_slot(c: &Chrome, group: &TabGroup, renaming: bool) -> AnyElement {
                 glyph,
                 tip,
                 c.p,
-                crate::sidebar::row_look::group_action_radius(),
+                crate::sidebar::group_corners::group_action_radius(),
             )
             .selector("group-close")
             .on_click({
@@ -457,7 +459,12 @@ impl RenderOnce for MeetingLabel {
 
 pub(crate) fn group_header(id: gpui::ElementId) -> gpui::Stateful<gpui::Div> {
     TabControl::content_inset(
-        TabControl::frame(id, sidebar::row_height(), sidebar::group_inner_radius()),
+        TabControl::frame(
+            id,
+            sidebar::row_height(),
+            crate::sidebar::group_corners::group_inner_radius(),
+        )
+        .continuous_corners(),
         sidebar::ROW_CONTENT_LEFT,
         crate::sidebar::row_look::close_inset(),
     )

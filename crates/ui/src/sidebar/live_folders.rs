@@ -1007,7 +1007,7 @@ fn header(x: &Ctx) -> AnyElement {
         });
         let over = IconButton::new(row_id("live-refresh", &folder.id), Icon::Reload, c.p)
             .glyph(icon_button::S.glyph)
-            .square(SLOT, row_look::group_action_radius())
+            .square(SLOT, crate::sidebar::group_corners::group_action_radius())
             .tooltip(tip, c.p)
             .on_click(header_action(x.sink, refresh))
             .into_any_element();
@@ -1039,8 +1039,9 @@ fn header(x: &Ctx) -> AnyElement {
             row_id("live-header", &folder.id),
             folder.name.clone(),
             sidebar::row_height(),
-            sidebar::group_inner_radius(),
-        ),
+            crate::sidebar::group_corners::group_inner_radius(),
+        )
+        .continuous_corners(),
         sidebar::ROW_CONTENT_LEFT,
         row_look::close_inset(),
     );

@@ -19,6 +19,7 @@ nonisolated struct RustCrateNotices: Decodable, Sendable {
   let crates: [Crate]
   let texts: [LicenseText]
 
+  static let core = Result { try RustCrateNotices(resource: "RustCrateNotices", bundle: .module) }
   static let phonon = Result { try RustCrateNotices(resource: "PhononCrateNotices", bundle: .module) }
 
   init(resource: String, bundle: Bundle) throws {

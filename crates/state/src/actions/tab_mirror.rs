@@ -802,6 +802,16 @@ impl Tx<'_> {
                 }
                 self.conform_list(id, profile, &spec, leaving, source_window.as_ref());
             }
+            if leaving == Leaving::Close {
+                let mut dropped: Vec<_> = sections
+                    .iter()
+                    .flat_map(|(_, section)| &section.items)
+                    .map(|item| &item.tab)
+                    .filter(|t| !self.s.tabs.contains_key(&t.id))
+                    .collect();
+                dropped.sort_by_key(|t| std::cmp::Reverse((owns_native_page(t), t.last_active_at)));
+                self.record_list_copies_replaced_by_pins(profile, dropped);
+            }
         }
         let latest = by_profile(self.s);
         self.link_list_copies(&latest);

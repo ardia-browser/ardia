@@ -216,6 +216,37 @@ impl Tx<'_> {
         self.record_pages(&lost, true);
     }
 
+    pub(in crate::actions) fn record_list_copies_replaced_by_pins(
+        &mut self,
+        profile: &ProfileId,
+        dropped: Vec<&Arc<Tab>>,
+    ) {
+        if dropped.is_empty() {
+            return;
+        }
+        let keys: HashSet<_> = dropped.iter().map(|t| t.pin_key()).collect();
+        let mut pins = HashSet::new();
+        let mut open = HashSet::new();
+        for t in self.s.tabs.values() {
+            if &t.profile_id != profile || !keys.contains(t.pin_key()) {
+                continue;
+            }
+            if self.s.in_pinned_container(t.id.as_str()) {
+                pins.insert(t.pin_key());
+            }
+            open.insert((t.pin_key(), address_form(&t.url)));
+        }
+        let lost: Vec<_> = dropped
+            .into_iter()
+            .filter(|t| pins.contains(t.pin_key()) && holds_address(t))
+            .filter(|t| {
+                open.insert((t.pin_key(), address_form(&t.url))) && !is_listed(self.s, t, self.now)
+            })
+            .cloned()
+            .collect();
+        self.record_pages(&lost, false);
+    }
+
     pub(in crate::actions) fn record_replaced_page(&mut self, was: Arc<Tab>) {
         let mut left = vec![was];
         self.keep_given_up_pages(&mut left);

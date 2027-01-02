@@ -1034,12 +1034,26 @@ fn arc_full_multi_space_import_reuses_single_main_window_and_skips_private_or_sm
         .values()
         .filter(|t| t.url.ends_with(".example/"))
         .collect();
-    assert_eq!(imported_tabs.len(), 20);
+    assert_eq!(imported_tabs.len(), 24);
     assert!(
         imported_tabs
             .iter()
             .all(|t| t.window_id == main_window && !t.profile_id.is_incognito())
     );
+    let tiles_of = |profile: &ProfileId| -> Vec<&str> {
+        imported_tabs
+            .iter()
+            .filter(|t| t.profile_id == *profile && state::pin_share::is_top_app(t))
+            .map(|t| t.url.as_str())
+            .collect()
+    };
+    let spaces = &state.profile_order;
+    for space in &spaces[..3] {
+        assert_eq!(tiles_of(space), ["https://fav-default.example/"]);
+    }
+    for space in &spaces[3..] {
+        assert_eq!(tiles_of(space), ["https://fav-work.example/"]);
+    }
 }
 
 #[test]

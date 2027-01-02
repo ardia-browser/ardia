@@ -226,7 +226,8 @@ fn arc_spaces_become_profiles_with_their_pinned_and_open_tabs() {
     assert_eq!(tabs.state, StageState::Done);
     assert!(tabs.done > 0);
 
-    let one = arc_plan(&[&ids[0]]);
+    let mut one = arc_plan(&[&ids[0]]);
+    one.kinds.push("favorites".into());
     let read = read_plan_reading(
         &one,
         Some(&home),
@@ -237,6 +238,44 @@ fn arc_spaces_become_profiles_with_their_pinned_and_open_tabs() {
     )
     .unwrap();
     assert_eq!(read[0].spaces.as_ref().unwrap().as_ref().unwrap().len(), 1);
+    let app = coordinator(|_| {});
+    apply(&app, one, read);
+    let state = app.store().snapshot();
+    assert_eq!(state.profile_order.len(), 1);
+    assert!(!state.profiles[&state.profile_order[0]].share_top_apps);
+}
+
+#[test]
+fn spaces_from_one_arc_profile_share_its_favorites() {
+    let home = fixture("home");
+    let mut plan = arc_plan(&[]);
+    plan.kinds.push("favorites".into());
+    let read = read_plan_reading(
+        &plan,
+        Some(&home),
+        &AtomicBool::new(false),
+        None,
+        false,
+        &|| None,
+    )
+    .unwrap();
+    let app = coordinator(|_| {});
+    apply(&app, plan, read);
+    let state = app.store().snapshot();
+    let spaces = &state.profile_order;
+    assert_eq!(spaces.len(), 2, "{spaces:?}");
+    assert!(
+        state::pin_share::top_apps_shared(&state, &spaces[0], &spaces[1]),
+        "Arc shows a profile's Favorites in every space of that profile"
+    );
+    for space in spaces.iter() {
+        assert!(
+            state
+                .tabs
+                .values()
+                .any(|tab| { tab.profile_id == *space && state::pin_share::is_top_app(tab) })
+        );
+    }
 }
 
 #[test]

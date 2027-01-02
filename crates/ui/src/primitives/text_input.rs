@@ -2328,6 +2328,10 @@ impl TextInput {
         );
     }
 
+    pub(crate) fn pastes_begun(&self) -> u64 {
+        self.paste.generation
+    }
+
     fn paste_clipboard(&mut self, window: &Window, cx: &mut Context<Self>) {
         let Some(engine) = cx.try_global::<EngineClipboard>().cloned() else {
             let later = cx

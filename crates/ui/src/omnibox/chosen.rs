@@ -5,9 +5,7 @@ use state::windows::Toast;
 pub const SUGGESTION_CHOSEN_EVENT: &str = "suggestion_chosen";
 
 impl super::CommandPanel {
-    pub(crate) fn highlighted_url_to_copy(
-        &self,
-    ) -> Option<(String, impl FnOnce() -> Toast + use<>)> {
+    pub(super) fn copyable_url(&self) -> Option<&str> {
         if !self.is_open() || self.typed.trim().is_empty() {
             return None;
         }
@@ -15,11 +13,15 @@ impl super::CommandPanel {
         else {
             return None;
         };
-        if url.is_empty() || super::is_bookmarklet(url) {
-            return None;
-        }
+        (!url.is_empty() && !super::is_bookmarklet(url)).then_some(url)
+    }
+
+    pub(crate) fn highlighted_url_to_copy(
+        &self,
+    ) -> Option<(String, impl FnOnce() -> Toast + use<>)> {
+        let url = self.copyable_url()?;
         let text = state::omnibox::url::clean_url(url);
-        let cleaned = text != *url;
+        let cleaned = text != url;
         let message = if cleaned {
             crate::popovers::menu_items::copied_link_message(url)
         } else {

@@ -1303,6 +1303,15 @@ mod tests {
         let iso = ShortcutMap::resolve(&sources, &iso_overrides);
         assert_eq!(window_cycle_claimed(&iso, Some('`')), (false, false));
         assert_eq!(window_cycle_claimed(&iso, Some('§')), (true, false));
+
+        for id in ["showActions", "openResultInBackground"] {
+            let mut bar_only = Default::default();
+            let keys = Shortcut::new(Key::Char('`'), Modifiers::COMMAND);
+            set_override(&mut bar_only, id, Some(&keys));
+            let bar_only = ShortcutMap::resolve(&sources, &bar_only);
+            assert_eq!(bar_only.command_for(&keys), Some(id));
+            assert_eq!(window_cycle_claimed(&bar_only, Some('`')), (false, false));
+        }
     }
 
     #[test]

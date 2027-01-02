@@ -553,10 +553,6 @@ impl BrowserWindowView {
         self.on_store(state::Topics::ALL, window, cx);
     }
 
-    pub(crate) fn run_command(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
-        self.run_command_with_modifiers(id, None, window, cx);
-    }
-
     pub(super) fn carry_out_command(
         &mut self,
         id: &str,
@@ -799,6 +795,9 @@ impl BrowserWindowView {
                 cx,
             ),
             Command::FocusCommandBar => self.open_panel_by_key(window, cx),
+            Command::ShowActions | Command::OpenResultInBackground => {
+                self.run_bar_result_command(command, window, cx)
+            }
             Command::SearchTabs => {
                 if state::strip_mode::even_strip(&self.state, self.window_id.as_str()) {
                     telemetry::counts::count("tab_strip_list_opens_from_shortcut");

@@ -14,7 +14,9 @@ use crate::shared_folders::SharedFolders;
 
 mod folders;
 mod no_thread;
+mod watch_store;
 pub(crate) use folders::start_shared_folders;
+pub(crate) use watch_store::watch_store;
 
 type Waiter = Box<dyn FnOnce(Option<Arc<SyncEngine>>) + Send>;
 
@@ -70,6 +72,7 @@ pub struct SyncInit {
     pub(crate) closed: bool,
     waiters: Vec<Waiter>,
     choices: Vec<HeldChoice>,
+    store_watch: Option<state::Subscription>,
     cold_start: Option<Arc<ColdStart>>,
     drain_save: Arc<parking_lot::Mutex<()>>,
     no_thread: no_thread::NoThread,
@@ -378,7 +381,6 @@ fn install(coordinator: &AppCoordinator, engine: Arc<SyncEngine>, shared: Arc<Sh
     }
     super::recovery_kit::remove_temporary_kits_in_background();
     start_shared_folders(coordinator, shared);
-    watch_store(coordinator, &engine);
     engine.start_loop();
     coordinator.signal.emit(HostTopics::SYNC);
     answer_waiters(coordinator, Some(engine));
@@ -490,49 +492,6 @@ fn cold_start_finished_by(
 
 pub fn shared_folders(coordinator: &AppCoordinator) -> Option<Arc<SharedFolders>> {
     coordinator.bridge.lock().shared_folders.clone()
-}
-
-fn watch_store(coordinator: &AppCoordinator, engine: &Arc<SyncEngine>) {
-    use state::actions::Topics;
-    let previous = parking_lot::Mutex::new(
-        coordinator
-            .store
-            .read(state::BrowserState::tab_diff_snapshot),
-    );
-    let weak = Arc::downgrade(engine);
-    let topics = Topics::TABS
-        | Topics::BOOKMARKS
-        | Topics::SETTINGS
-        | Topics::PROFILES
-        | Topics::GROUPS
-        | Topics::WINDOWS
-        | Topics::PINS
-        | Topics::FOCUS;
-    let subscription =
-        coordinator
-            .store
-            .subscribe(state::Interest::Topics(topics), move |update| {
-                let Some(engine) = weak.upgrade() else { return };
-                let next = update.state.tab_diff_snapshot();
-                let prev = std::mem::replace(&mut *previous.lock(), next);
-                engine.note_pin_choices(&prev, &update.state);
-                if !engine.enabled() {
-                    return;
-                }
-                let closes = super::adapters::pinned::open_tabs::closed_open_tabs(
-                    &prev,
-                    &update.state,
-                    engine.host().quitting(),
-                );
-                engine.record_open_tab_closes(&closes);
-                let edited = update.changes.topics.intersects(
-                    Topics::BOOKMARKS | Topics::SETTINGS | Topics::PROFILES | Topics::GROUPS,
-                );
-                if edited {
-                    engine.note_store_edit();
-                }
-            });
-    std::mem::forget(subscription);
 }
 
 pub(crate) fn open_tabs_sync(coordinator: &AppCoordinator) -> impl Fn(&ProfileId) -> bool {
@@ -811,7 +770,8 @@ mod deferred_choice_tests {
         store.dispatch(visit.clone()).unwrap();
         let history = || Arc::downgrade(store.snapshot().history_of(&profile).unwrap());
         let initial = history();
-        watch_store(&app, &engine);
+        app.bridge.lock().sync_engine = Some(engine);
+        watch_store(&app);
         store.dispatch(visit).unwrap();
         assert_eq!(initial.strong_count(), 0);
         store

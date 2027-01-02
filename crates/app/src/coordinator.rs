@@ -402,6 +402,9 @@ impl AppCoordinator {
                 }
             }
         }
+        if coordinator.config.data_dir.is_some() {
+            crate::sync_engine::ui_bridge::watch_store(&coordinator);
+        }
         coordinator.watch_control_writes();
         let weak = Arc::downgrade(&coordinator);
         let subscription =

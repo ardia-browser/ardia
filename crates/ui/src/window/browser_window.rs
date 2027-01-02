@@ -570,6 +570,7 @@ impl BrowserWindowView {
                 | HostTopics::MENU_BAR
                 | HostTopics::PAGE_PRESSED
                 | HostTopics::SWITCHER_KEYS
+                | HostTopics::PAGE_TEXT
                 | HostTopics::PEOPLE,
             window,
             cx,

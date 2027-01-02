@@ -240,6 +240,10 @@ impl SettingsDestination {
                 ..Self::profiles_with(profile)
             },
             "filterlists" => Self::filter_lists(),
+            "historyindex" => SettingsDestination {
+                detail: Some(Detail::HistoryIndex),
+                ..Self::pane(Pane::General)
+            },
             "crashdetails" => SettingsDestination {
                 detail: Some(Detail::CrashDetails),
                 ..Self::pane(Pane::General)

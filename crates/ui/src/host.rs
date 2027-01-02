@@ -12,10 +12,14 @@ use theme::IconTheme;
 
 pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
+pub use confirmation::{
+    Confirmation, ConfirmationPrompt, confirmation_prompt, prompt_confirmation,
+};
 pub use dispatched_new_tab::DispatchedNewTab;
 pub use extension_command::ExtensionCommand;
 pub use window_corner::WindowCorner;
 
+mod confirmation;
 mod dispatched_new_tab;
 mod extension_command;
 mod window_corner;
@@ -233,6 +237,15 @@ pub enum HostCommand {
 
 pub type ConditionalDispatch =
     Box<dyn FnOnce(Action, Box<dyn FnOnce(&state::BrowserState) -> bool>) -> bool>;
+
+pub type IndexReply<T> =
+    futures::channel::oneshot::Receiver<Result<T, state::history_index::IndexStatus>>;
+
+fn index_is_off<T>() -> IndexReply<T> {
+    let (answer, reply) = futures::channel::oneshot::channel();
+    let _ = answer.send(Err(state::history_index::IndexStatus::Off));
+    reply
+}
 
 pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static {
     fn store(&self) -> &Arc<BrowserStore>;
@@ -725,6 +738,33 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         let (answer, reply) = futures::channel::oneshot::channel();
         let _ = answer.send(false);
         reply
+    }
+
+    fn search_page_text(
+        &self,
+        profile: &ProfileId,
+        query: &str,
+        limit: usize,
+    ) -> IndexReply<Vec<state::history_index::FullTextHit>> {
+        let _ = (profile, query, limit);
+        index_is_off()
+    }
+
+    fn page_text_stats(&self) -> IndexReply<state::history_index::IndexStats> {
+        index_is_off()
+    }
+
+    fn retry_page_text(&self) -> IndexReply<state::history_index::IndexStats> {
+        self.page_text_stats()
+    }
+
+    fn page_text_revision(&self) -> u64 {
+        self.host_signal().map_or(0, HostSignal::revision)
+    }
+
+    fn delete_page_text(&self, since_ms: Option<i64>) -> IndexReply<usize> {
+        let _ = since_ms;
+        index_is_off()
     }
 
     fn clear_container_data(
@@ -1537,66 +1577,10 @@ pub struct OnboardingSystemChoice {
     pub dock: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Confirmation {
-    pub title: String,
-    pub message: String,
-    pub confirm: String,
-    pub destructive: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ConfirmationPrompt<'a> {
-    pub level: gpui::PromptLevel,
-    pub detail: Option<&'a str>,
-    pub buttons: [gpui::PromptButton; 2],
-}
-
 impl ConfirmationPrompt<'_> {
     pub fn show(&self, window: &mut Window, cx: &mut App, title: &str) -> oneshot::Receiver<usize> {
         window.prompt(self.level, title, self.detail, &self.buttons, cx)
     }
-}
-
-pub fn confirmation_prompt<'a>(
-    destructive: bool,
-    message: &'a str,
-    confirm: &str,
-    cancel: &str,
-) -> ConfirmationPrompt<'a> {
-    ConfirmationPrompt {
-        level: if destructive {
-            gpui::PromptLevel::Critical
-        } else {
-            gpui::PromptLevel::Warning
-        },
-        detail: (!message.is_empty()).then_some(message),
-        buttons: [
-            gpui::PromptButton::ok(confirm.to_owned()),
-            gpui::PromptButton::cancel(cancel.to_owned()),
-        ],
-    }
-}
-
-pub fn prompt_confirmation(
-    window: &mut Window,
-    cx: &mut App,
-    question: &Confirmation,
-) -> oneshot::Receiver<bool> {
-    let shown = confirmation_prompt(
-        question.destructive,
-        &question.message,
-        &question.confirm,
-        "Cancel",
-    );
-    let choice = shown.show(window, cx, &question.title);
-    let (answer, reply) = oneshot::channel();
-    cx.foreground_executor()
-        .spawn(async move {
-            let _ = answer.send(choice.await.is_ok_and(|chosen| chosen == 0));
-        })
-        .detach();
-    reply
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

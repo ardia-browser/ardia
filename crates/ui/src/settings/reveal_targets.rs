@@ -60,6 +60,7 @@ pub fn enabler(when: When, settings: &Settings, system: &System) -> Option<&'sta
         When::NeverCleansUp => "tabs.cleanUp",
         When::SharedDownloads | When::SeparateDownloads => "general.separateDownloadFolders",
         When::KeptSites | When::MemorySaver => "advanced.memorySaver",
+        When::HistoryIndex => "general.historyIndex",
         When::Calendar => "automations.calendarAccess",
         When::TabHoverMenu => "tabs.showTabHoverMenu",
         When::RecentTabs => "tabs.ctrlTab",

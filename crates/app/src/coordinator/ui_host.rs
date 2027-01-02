@@ -845,6 +845,38 @@ impl UiHost for AppCoordinator {
         self.clear_browsing_data_for(profile_id, request)
     }
 
+    fn search_page_text(
+        &self,
+        profile: &ProfileId,
+        query: &str,
+        limit: usize,
+    ) -> ui::host::IndexReply<Vec<state::history_index::FullTextHit>> {
+        self.search_full_text_history(profile, query, limit)
+    }
+
+    fn page_text_stats(&self) -> ui::host::IndexReply<state::history_index::IndexStats> {
+        self.history_index_stats()
+    }
+
+    fn retry_page_text(&self) -> ui::host::IndexReply<state::history_index::IndexStats> {
+        self.retry_history_index()
+    }
+
+    fn page_text_revision(&self) -> u64 {
+        self.history_index_revision()
+    }
+
+    fn delete_page_text(&self, since_ms: Option<i64>) -> ui::host::IndexReply<usize> {
+        self.delete_history_index(match since_ms {
+            None => storage::full_text::Purge::Everything,
+            Some(_) => storage::full_text::Purge::Range {
+                profile: None,
+                since_ms,
+                until_ms: i64::MAX,
+            },
+        })
+    }
+
     fn clear_container_data(
         &self,
         profile_id: ProfileId,

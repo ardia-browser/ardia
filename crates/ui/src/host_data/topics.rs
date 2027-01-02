@@ -1,7 +1,7 @@
 use std::ops::{BitOr, BitOrAssign};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct HostTopics(u16);
+pub struct HostTopics(u32);
 
 impl HostTopics {
     pub const NONE: HostTopics = HostTopics(0);
@@ -21,7 +21,9 @@ impl HostTopics {
     pub const PAGE_PRESSED: HostTopics = HostTopics(1 << 13);
     pub const APP_ICONS: HostTopics = HostTopics(1 << 14);
     pub const SWITCHER_KEYS: HostTopics = HostTopics(1 << 15);
-    pub const ALL: HostTopics = HostTopics(u16::MAX);
+    pub const PAGE_TEXT: HostTopics = HostTopics(1 << 16);
+    pub const PAGE_TEXT_STORED: HostTopics = HostTopics(1 << 17);
+    pub const ALL: HostTopics = HostTopics(u32::MAX);
 
     pub fn contains(self, other: HostTopics) -> bool {
         self.0 & other.0 == other.0

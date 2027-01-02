@@ -10,6 +10,7 @@ pub mod extras;
 pub mod fitted_menu;
 pub mod front_window;
 pub mod general_subpages;
+pub(crate) mod history_index;
 pub mod indicator_previews;
 #[cfg(test)]
 mod keyword_phrase_table;
@@ -393,6 +394,8 @@ impl SettingsWindowView {
                 | HostTopics::PLUGINS
                 | HostTopics::PEOPLE
                 | HostTopics::UPDATES
+                | HostTopics::PAGE_TEXT
+                | HostTopics::PAGE_TEXT_STORED
                 | HostTopics::SITE,
             window,
             cx,
@@ -932,6 +935,13 @@ impl SettingsWindowView {
         if topics == HostTopics::APP_ICONS {
             cx.notify();
             return;
+        }
+        let page_text = HostTopics::PAGE_TEXT | HostTopics::PAGE_TEXT_STORED;
+        if topics.intersects(page_text) {
+            history_index::follow_changes(self, cx);
+            if topics.without(page_text).is_empty() {
+                return;
+            }
         }
         let blocker = self.host.content_blocker();
         let blocker_changed = blocker != self.last_blocker;

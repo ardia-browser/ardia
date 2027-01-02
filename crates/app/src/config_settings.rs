@@ -14,6 +14,7 @@ use link_keys::keep_link_keys_apart;
 
 mod excluded;
 mod link_keys;
+mod look;
 
 const MAX_PROVIDERS: usize = 32;
 const MAX_PROVIDER_ROWS: usize = 200;
@@ -187,9 +188,6 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("omniboxProviders", "must be a list of strings"),
     ("launchActions", "must be a list of strings"),
     ("commandBarStart", "must be an object"),
-    ("pressMotion", "must be still or bounce"),
-    ("folderStyle", "must be profile or neutral"),
-    ("liveFolderIcon", "must be folder or service"),
     (
         "readerTextSize",
         "must be small, medium, large, larger or largest",
@@ -214,6 +212,7 @@ fn listed(words: &[String]) -> String {
 fn described(key: &str) -> &'static str {
     DESCRIBED
         .iter()
+        .chain(look::LOOK)
         .find(|(k, _)| *k == key)
         .map_or("has the wrong shape", |(_, d)| d)
 }

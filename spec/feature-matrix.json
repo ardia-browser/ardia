@@ -705,6 +705,13 @@
       "android": "desktop-only:liquid-glass-apple-only",
       "mobileKey": "settings.barTint"
     },
+    "groupIcon": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-toolbar-layout",
+      "android": "desktop-only:desktop-sidebar-and-toolbar-layout"
+    },
     "hideToolbarWhileScrolling": {
       "macos": "implemented",
       "windows": "tracked:#13138",

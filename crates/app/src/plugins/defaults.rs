@@ -146,6 +146,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "pressMotion",
     "folderStyle",
     "liveFolderIcon",
+    "groupIcon",
     "readerTextSize",
     "readerFont",
 ];

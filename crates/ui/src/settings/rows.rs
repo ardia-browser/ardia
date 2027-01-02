@@ -2,6 +2,7 @@ mod command_bar;
 mod link_options;
 mod little_ardia;
 mod page_frame;
+mod tab_groups;
 
 use crate::host::ProfileFlagKind as Flag;
 use crate::host::UtilityWindowKind;
@@ -478,7 +479,6 @@ pub const NEW_TABS_ACROSS: Options = &[
     ("nextToCurrent", "Next to the current tab"),
 ];
 pub const OTHER_SITE_LINKS: Options = &[("same", "Same tab"), ("peek", "Peek")];
-const TAB_HOLD: Options = &[("group", "Group, then split view"), ("split", "Split view")];
 const SLEEP_UNUSED: Options = &[
     ("never", "Never"),
     ("1h", "1 hour"),
@@ -841,9 +841,10 @@ pub const ROWS: &[Row] = &[
     row("tabs.topAppFolders", Tabs, "Tabs and Top Apps", "Make folders in Top Apps", Toggle("topAppFolders"))
         .says("Hold one Top App over another to make a folder.")
         .keys("folder folders top apps pinned tiles favorites group tile folder stack"),
-    row("tabs.tabHold", Tabs, "Tabs and Top Apps", "Holding a tab over another tab", Popup("tabHold", TAB_HOLD))
+    row("tabs.tabHold", Tabs, "Tabs and Top Apps", "Holding a tab over another tab", Popup("tabHold", tab_groups::TAB_HOLD))
         .says("Hold a dragged tab on another tab for a moment.")
         .keys("hold hover long hover rest drag drop group tab group make a group split split view side by side"),
+    tab_groups::GROUP_ICON,
     row("tabs.tabReorderHaptics", Tabs, "Tabs and Top Apps", "Haptic feedback when reordering tabs", Toggle("tabReorderHaptics"))
         .says("The trackpad ticks as a dragged tab moves to a new place or over another window.")
         .keys("haptic haptics trackpad force touch tick vibration feedback drag reorder move tabs")

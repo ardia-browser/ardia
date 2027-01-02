@@ -258,7 +258,7 @@ and `compact`. Compact shows the search field and can also show pinned tab rows.
 Settings row: plugins (github.com/ardia-browser/plugins, `nightly6-feel`) and people write them here.
 
 ```json
-"pressMotion": "bounce", "folderStyle": "neutral", "liveFolderIcon": "service"
+"pressMotion": "bounce", "folderStyle": "neutral", "liveFolderIcon": "service", "groupIcon": "site"
 ```
 
 - `pressMotion`: `"still"` (the default) or `"bounce"`. Bounce squishes what you press and springs it back about 13 %
@@ -271,11 +271,15 @@ Settings row: plugins (github.com/ardia-browser/plugins, `nightly6-feel`) and pe
   coloured group keeps its colour either way.
 - `liveFolderIcon`: `"folder"` (the default) or `"service"`. Service shows a live folder's service icon (GitHub,
   Notion, …) instead of the folder, as in 0.2.47-nightly.6 (#2250). An icon you picked for the folder wins either way.
+- `groupIcon`: `"folder"` (the default) or `"site"`. Site shows a tab group's first tab's site icon instead of the
+  folder, as before #376 gave a group without an icon the folder. An icon picked for the group wins either way. It also
+  has a Settings row: Tabs › Tabs and Top Apps › Groups without an icon show.
 - None of them is synced: they belong to this Mac. A change applies at once.
 - Code: `lib/pressMotion.ts` (the value `components/ui` reads), `useSquish` and `Squish` (`components/ui/Squish.tsx`),
   `usePressScaleMotion` and `liftSpring` (`components/ui/motion.ts`), `folderPalette` (`components/sidebar/tokens.ts`)
-  and `LiveFolderIcon`. Telemetry: `settings_snapshot` carries `setting_pressMotion`, `setting_folderStyle` and
-  `setting_liveFolderIcon` with their defaults; watch how many installs pick `bounce`, `neutral` and `service`.
+  and `LiveFolderIcon`. Telemetry: `settings_snapshot` carries `setting_pressMotion`, `setting_folderStyle`,
+  `setting_liveFolderIcon` and `setting_groupIcon` with their defaults; watch how many installs pick `bounce`,
+  `neutral`, `service` and `site`.
 
 ### When the file wins
 

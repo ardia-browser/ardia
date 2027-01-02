@@ -1620,6 +1620,19 @@
   "synced": false
  },
  {
+  "key": "groupIcon",
+  "schema": {
+   "type": "string",
+   "enum": [
+    "folder",
+    "site"
+   ]
+  },
+  "default": "folder",
+  "writable": true,
+  "synced": false
+ },
+ {
   "key": "spacesFollowAppearance",
   "schema": {
    "type": "boolean"

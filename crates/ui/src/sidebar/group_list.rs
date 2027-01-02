@@ -36,12 +36,13 @@ pub use folder_art::{FolderPalette, folder_art, folder_palette, group_tint};
 pub(crate) use chevron::CHEVRON_DRAWN;
 use chevron::Chevron;
 pub(crate) use chevron::disclosure;
-use folder_icon::ghost_folder_art;
-pub(crate) use folder_icon::{folder_or_icon, folder_or_icon_ajar, sidebar_folder};
+pub(crate) use folder_icon::{
+    folder_or_icon, group_folder_or_icon_ajar, sidebar_folder, strip_group_face,
+};
+use folder_icon::{ghost_folder_art, group_lead};
 
 use crate::msg::{MenuTarget, Msg, RenameTarget};
 use crate::primitives::fade_label::fade_label;
-use crate::primitives::favicon::favicon_of;
 use crate::primitives::icons::Icon;
 use crate::primitives::theme_bridge::hsla;
 use crate::primitives::tokens::{line_height, type_size};
@@ -551,12 +552,10 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
                         tile,
                     );
                     ghost.title = label.clone();
-                    ghost.art = ghost_folder_art(&c, &group);
-                    if let Some(icon) = group.icon.as_deref().filter(|i| has_own_icon(Some(i))) {
-                        ghost.favicon = c.resolve_favicon(
-                            favicon_of("", None, Some(icon), ""),
-                            &c.window.profile_id,
-                        );
+                    if let Some(favicon) = group_lead(&c, &group) {
+                        ghost.favicon = favicon;
+                    } else {
+                        ghost.art = ghost_folder_art(&c, &group);
                     }
                     crate::sidebar::drag::begin(
                         &key,
@@ -668,11 +667,9 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         .on_drag_move(crate::sidebar::drag::link_left_rows(c))
         .on_dropped_links(crate::sidebar::drag::folder_link_drop(c, &group.id))
         .when(into_now, |this| this.bg(p.tab_pressed))
-        .child(folder_or_icon_ajar(
+        .child(group_folder_or_icon_ajar(
             c,
-            group.id.as_str(),
-            group.icon.as_deref(),
-            group.color,
+            group,
             !collapsed || into_now,
             collapsed && holds_a_shown_tab,
         ))

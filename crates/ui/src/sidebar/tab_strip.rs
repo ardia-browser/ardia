@@ -206,24 +206,7 @@ fn strip_group_icon(c: &Chrome, id: &GroupId, open: bool, tint: Option<Hsla>) ->
             .child(face)
             .into_any_element();
     }
-    let theme = &c.look.theme;
-    let palette = group_list::folder_art::cached_palette(
-        group_list::group_tint(group.and_then(|g| g.color)),
-        c.look.dark,
-        theme.power_up_hue(),
-        c.state.settings.folder_style,
-        &theme.window_tint,
-    );
-    let shown = id.clone();
-    div()
-        .debug_selector(move || format!("strip-group-folder:{shown}:{open}"))
-        .child(group_list::folder_art(
-            row_id("strip-group-folder", id.as_str()),
-            open,
-            GROUP_ICON,
-            palette,
-        ))
-        .into_any_element()
+    group_list::strip_group_face(c, group, id, open, GROUP_ICON)
 }
 
 fn site_band(c: &Chrome, tab: &Tab) -> Option<Hsla> {

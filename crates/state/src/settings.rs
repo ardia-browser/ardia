@@ -52,6 +52,7 @@ string_enum!(CommandBarPlacement { Field = "field", Centred = "centred", Centred
 string_enum!(PressMotion { Still = "still", Bounce = "bounce" } default Still);
 string_enum!(FolderStyle { Profile = "profile", Neutral = "neutral" } default Profile);
 string_enum!(LiveFolderIcon { Folder = "folder", Service = "service" } default Folder);
+string_enum!(GroupIcon { Folder = "folder", Site = "site" } default Folder);
 string_enum!(EngineMode { Automatic = "automatic", Chromium = "chromium", Webkit = "webkit" } default Automatic);
 string_enum!(ReaderTextSize { Small = "small", Medium = "medium", Large = "large", Larger = "larger", Largest = "largest" } default Medium);
 string_enum!(ReaderFont { Serif = "serif", Sans = "sans" } default Serif);
@@ -94,19 +95,6 @@ impl UnloadProfilesAfter {
 pub const INTERFACE_SCALE_MIN: f64 = 0.8;
 pub const INTERFACE_SCALE_MAX: f64 = 1.5;
 pub const TAB_CORNERS_MAX: f64 = 20.0;
-pub const DEFAULT_PAGE_ZOOM_STOPS: [(u16, f64); 11] = [
-    (50, 0.5),
-    (67, 2.0 / 3.0),
-    (75, 0.75),
-    (80, 0.8),
-    (90, 0.9),
-    (100, 1.0),
-    (110, 1.1),
-    (125, 1.25),
-    (150, 1.5),
-    (175, 1.75),
-    (200, 2.0),
-];
 pub const MAX_LAUNCH_ACTIONS: usize = 20;
 pub const COMMAND_BAR_START_MAX_TABS: u64 = 50;
 
@@ -201,16 +189,6 @@ pub fn valid_interface_scale(v: &f64) -> bool {
     (v * 100.0 - percent).abs() < 1e-6 && (80.0..=150.0).contains(&percent) && percent % 5.0 == 0.0
 }
 
-fn page_zoom_stop(v: f64) -> Option<f64> {
-    if !v.is_finite() {
-        return None;
-    }
-    DEFAULT_PAGE_ZOOM_STOPS
-        .iter()
-        .find(|(percent, _)| (f64::from(*percent) / 100.0).to_bits() == v.to_bits())
-        .map(|(_, factor)| *factor)
-}
-
 fn touches_search_shortcuts(key: &str) -> bool {
     matches!(
         key,
@@ -218,9 +196,8 @@ fn touches_search_shortcuts(key: &str) -> bool {
     )
 }
 
-pub fn valid_default_page_zoom(v: &f64) -> bool {
-    page_zoom_stop(*v).is_some()
-}
+mod zoom;
+pub use zoom::{DEFAULT_PAGE_ZOOM_STOPS, valid_default_page_zoom};
 
 #[expect(
     clippy::trivially_copy_pass_by_ref,
@@ -483,6 +460,7 @@ settings! {
     press_motion: "pressMotion" => PressMotion = PressMotion::Still, any, false;
     folder_style: "folderStyle" => FolderStyle = FolderStyle::Profile, any, false;
     live_folder_icon: "liveFolderIcon" => LiveFolderIcon = LiveFolderIcon::Folder, any, false;
+    group_icon: "groupIcon" => GroupIcon = GroupIcon::Folder, any, false;
     spaces_follow_appearance: "spacesFollowAppearance" => bool = true, any, false;
     adapt_text_to_color: "adaptTextToColor" => bool = true, any, true;
     default_profile_id: "defaultProfileId" => String = DEFAULT_PROFILE_ID.to_owned(), any, false;
@@ -652,18 +630,6 @@ impl Settings {
         } else {
             self.split_link_modifier = SplitLinkModifier::AltShift;
         }
-    }
-
-    pub fn page_zoom(&self) -> f64 {
-        page_zoom_stop(self.default_page_zoom).unwrap_or(1.0)
-    }
-
-    pub fn page_zoom_percent(&self) -> u16 {
-        let factor = self.page_zoom();
-        DEFAULT_PAGE_ZOOM_STOPS
-            .iter()
-            .find(|(_, stop)| stop.to_bits() == factor.to_bits())
-            .map_or(100, |(percent, _)| *percent)
     }
 
     pub fn page_frame(&self) -> u8 {

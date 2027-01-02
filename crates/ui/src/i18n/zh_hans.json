@@ -1,4 +1,8 @@
 {
+ "A folder, or the site icon of the group's first tab.": "文件夹，或分组中第一个标签页的网站图标。",
+ "Folder": "文件夹",
+ "Groups without an icon show": "未设置图标的分组显示",
+ "Site icon": "网站图标",
  "Use secure DNS": "使用安全 DNS",
  "DNS provider": "DNS 提供商",
  "DNS over HTTPS URL": "DNS over HTTPS 网址",

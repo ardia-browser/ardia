@@ -131,6 +131,7 @@
   "pressMotion": "still",
   "folderStyle": "profile",
   "liveFolderIcon": "folder",
+  "groupIcon": "folder",
   "spacesFollowAppearance": true,
   "adaptTextToColor": true,
   "defaultProfileId": "default",

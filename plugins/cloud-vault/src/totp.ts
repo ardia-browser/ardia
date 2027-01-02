@@ -55,9 +55,9 @@ function algorithmOf(raw: string | null): HashName | null {
   return null;
 }
 
-function decodeComponent(text: string): string {
+function decodeComponent(text: string, plusAsSpace = false): string {
   try {
-    return decodeURIComponent(text.replace(/\+/g, " "));
+    return decodeURIComponent(plusAsSpace ? text.replace(/\+/g, " ") : text);
   } catch {
     return text;
   }
@@ -68,8 +68,8 @@ function queryOf(text: string): Map<string, string> {
   for (const pair of text.split("&")) {
     if (!pair) continue;
     const at = pair.indexOf("=");
-    const key = decodeComponent(at < 0 ? pair : pair.slice(0, at)).toLowerCase();
-    if (!out.has(key)) out.set(key, decodeComponent(at < 0 ? "" : pair.slice(at + 1)));
+    const key = decodeComponent(at < 0 ? pair : pair.slice(0, at), true).toLowerCase();
+    if (!out.has(key)) out.set(key, decodeComponent(at < 0 ? "" : pair.slice(at + 1), true));
   }
   return out;
 }

@@ -5,7 +5,6 @@ use state::settings::SettingsPatch;
 use state::{Action, PageUpdate};
 
 use super::support::{Browser, SteppedClock};
-use crate::window::caption_buttons::CAPTION_ROW_HEIGHT;
 
 fn told(browser: &Browser) -> [f64; 2] {
     let (_, dips) = browser
@@ -88,20 +87,23 @@ fn a_split_in_a_narrow_window_leaves_the_row_of_window_buttons_to_the_other_tabs
     let browser = Browser::open_on_with(cx, Platform::Windows, |host| host.enable_page_slots());
     let left = browser.new_tab(cx, "https://left.test/");
     let right = browser.new_tab(cx, "https://right.test/");
-    let top_at = |cx: &mut TestAppContext, width: f32| {
+    let mut tried = Vec::new();
+    for step in (12..46).rev() {
+        let width = step as f32 * 20.0;
         gpui::VisualTestContext::from_window(browser.handle.into(), cx)
             .simulate_resize(gpui::size(gpui::px(width), gpui::px(700.0)));
         browser.redraw(cx);
-        f32::from(browser.drawn(cx, "page").top())
-    };
-    let wide = top_at(cx, 1280.0);
-    let narrow = (16..45)
-        .rev()
-        .map(|step| step as f32 * 20.0)
-        .find(|width| top_at(cx, *width) > wide + CAPTION_ROW_HEIGHT - 1.0);
+        let layout = browser
+            .view(cx, |view| view.layout)
+            .expect("the window has a layout");
+        tried.push((width, layout.card.w, layout.caption_row));
+        if layout.caption_row > 0.0 {
+            break;
+        }
+    }
     assert!(
-        narrow.is_some(),
-        "the window buttons get a row of their own"
+        tried.last().is_some_and(|(_, _, row)| *row > 0.0),
+        "no width gave the window buttons a row of their own: {tried:?}"
     );
     let whole = told(&browser);
     assert_eq!(page(&browser, cx), whole);

@@ -101,20 +101,30 @@
   };
   const constant = (raw) => {
     switch (raw) {
-      case "undefined": return { value: undefined };
+      case "undefined": case "": return { value: undefined };
       case "false": return { value: false };
       case "true": return { value: true };
       case "null": return { value: null };
-      case "''": case "emptyStr": return { value: "" };
+      case "''": case "\"\"": case "emptyStr": return { value: "" };
       case "[]": case "emptyArr": return { value: [] };
       case "{}": case "emptyObj": return { value: {} };
       case "noopFunc": return { value: function () {} };
+      case "noopArray": return { value: function () { return []; } };
+      case "noopObject": return { value: function () { return {}; } };
       case "trueFunc": return { value: function () { return true; } };
       case "falseFunc": return { value: function () { return false; } };
+      case "throwFunc": return { value: function () { throw ""; } };
+      case "noopPromiseResolve": return { value: function () { return Promise.resolve(""); } };
+      case "noopPromiseReject": return { value: function () { return Promise.reject(); } };
+      case "NaN": return { value: NaN };
     }
     if (matches(wholeNumber, raw)) return { value: parseInt(raw, 10) };
     if (raw.startsWith("json:") || raw.startsWith("repl:") || raw.startsWith("add:") || (raw.startsWith("{") && raw.endsWith("}"))) return null;
     return { value: raw };
+  };
+  const argConstant = (raw) => {
+    if (raw === "") return { value: "" };
+    return constant(raw);
   };
   const owner = (chain) => {
     const parts = chain.split(".");
@@ -126,12 +136,93 @@
     }
     return typeof target[prop] === "function" ? { target, prop } : null;
   };
+  const parsePattern = (raw) => {
+    if (!raw) return { negated: false, regex: /.*/ };
+    const negated = raw.startsWith("!");
+    const source = negated ? raw.slice(1) : raw;
+    if (!source) return { negated, regex: /.*/ };
+    const regex = toRegExp(source);
+    return regex === null ? null : { negated, regex };
+  };
+  const matchesPattern = (compiled, text) => matches(compiled.regex, text) !== compiled.negated;
+  const fnToString = Function.prototype.toString;
+  const defineProperty = Object.defineProperty;
+  const getOwnPropertyDescriptor = Object.getOwnPropertyDescriptor;
+  let abortToken = "";
+  const getAbortToken = () => {
+    if (abortToken) return abortToken;
+    abortToken = "ardia-" + Math.random().toString(36).slice(2, 10);
+    const prev = globalThis.onerror;
+    globalThis.onerror = function (msg, ...rest) {
+      if (typeof msg === "string" && msg.includes(abortToken)) return true;
+      return typeof prev === "function" ? reflectApply(prev, this, [msg, ...rest]) : false;
+    };
+    return abortToken;
+  };
+  const trapChain = (root, parts, index, onLeaf) => {
+    const prop = parts[index];
+    if (!prop || root == null || (typeof root !== "object" && typeof root !== "function")) return;
+    if (index === parts.length - 1) {
+      onLeaf(root, prop);
+      return;
+    }
+    let current = root[prop];
+    if (current != null && (typeof current === "object" || typeof current === "function")) {
+      trapChain(current, parts, index + 1, onLeaf);
+      return;
+    }
+    const desc = getOwnPropertyDescriptor(root, prop);
+    if (desc && desc.configurable === false) return;
+    defineProperty(root, prop, {
+      configurable: true,
+      get() { return current; },
+      set(next) {
+        current = next;
+        if (next != null && (typeof next === "object" || typeof next === "function")) {
+          trapChain(next, parts, index + 1, onLeaf);
+        }
+      },
+    });
+  };
+  const defuseTimer = (fnName, needle = "", delayArg = "") => {
+    const original = globalThis[fnName];
+    if (typeof original !== "function") return;
+    const compiled = parsePattern(needle);
+    if (!compiled) return;
+    const hasDelay = delayArg !== "" && delayArg !== "*";
+    const delayNegated = hasDelay && delayArg.startsWith("!");
+    const targetDelay = hasDelay ? parseInt(delayNegated ? delayArg.slice(1) : delayArg, 10) : NaN;
+    globalThis[fnName] = new ProxyType(original, {
+      apply(fn, self, args) {
+        const cb = args[0];
+        const text = typeof cb === "function" ? reflectApply(fnToString, cb, []) : String(cb);
+        const delayMs = Number(args[1] || 0);
+        const delayMatch = !hasDelay || ((delayMs === targetDelay) !== delayNegated);
+        if (delayMatch && matchesPattern(compiled, text)) return 0;
+        return reflectApply(fn, self, args);
+      },
+    });
+  };
+  const decoyWindow = () => {
+    const noop = function () {};
+    const stub = { closed: false, focus: noop, blur: noop, close: noop, postMessage: noop, location: { href: "", replace: noop, assign: noop } };
+    return new ProxyType(stub, {
+      get(target, prop) {
+        if (prop in target) return target[prop];
+        return noop;
+      },
+      set(target, prop, value) {
+        target[prop] = value;
+        return true;
+      },
+    });
+  };
 
   const scriptlets = {
     "trusted-replace-argument": (chain = "", position = "", raw = "", ...rest) => {
       if (!chain || !matches(wholeNumber, position)) return;
       const found = owner(chain);
-      const replacement = constant(raw);
+      const replacement = argConstant(raw);
       if (!found || !replacement) return;
       const index = parseInt(position, 10);
       if (rest.length % 2 !== 0) return;
@@ -155,6 +246,74 @@
         },
         construct(fn, args, target) {
           return reflectConstruct(fn, replaced(args), target);
+        },
+      });
+    },
+    "set-constant": (chain = "", raw = "undefined") => {
+      if (!chain) return;
+      const resolved = constant(raw);
+      if (!resolved) return;
+      const parts = chain.split(".");
+      trapChain(globalThis, parts, 0, (target, prop) => {
+        const desc = getOwnPropertyDescriptor(target, prop);
+        if (desc && desc.configurable === false) return;
+        defineProperty(target, prop, {
+          configurable: true,
+          get() { return resolved.value; },
+          set() {},
+        });
+      });
+    },
+    "abort-on-property-read": (chain = "") => {
+      if (!chain) return;
+      const token = getAbortToken();
+      const abort = () => { throw new ReferenceError(token); };
+      trapChain(globalThis, chain.split("."), 0, (target, prop) => {
+        const desc = getOwnPropertyDescriptor(target, prop);
+        if (desc && desc.configurable === false) return;
+        defineProperty(target, prop, { configurable: true, get: abort, set() {} });
+      });
+    },
+    "abort-on-property-write": (chain = "") => {
+      if (!chain) return;
+      const token = getAbortToken();
+      const abort = () => { throw new ReferenceError(token); };
+      trapChain(globalThis, chain.split("."), 0, (target, prop) => {
+        const desc = getOwnPropertyDescriptor(target, prop);
+        if (desc && desc.configurable === false) return;
+        let held = target[prop];
+        defineProperty(target, prop, { configurable: true, get() { return held; }, set: abort });
+      });
+    },
+    "prevent-window-open": (pattern = "", delay = "") => {
+      const original = globalThis.open;
+      if (typeof original !== "function") return;
+      const compiled = parsePattern(pattern);
+      if (!compiled) return;
+      globalThis.open = new ProxyType(original, {
+        apply(fn, self, args) {
+          const haystack = arrayFrom(args).map((a) => (a == null ? "" : String(a))).join(" ");
+          if (!matchesPattern(compiled, haystack)) return reflectApply(fn, self, args);
+          return delay ? decoyWindow() : null;
+        },
+      });
+    },
+    "prevent-setTimeout": (needle = "", delay = "") => defuseTimer("setTimeout", needle, delay),
+    "prevent-setInterval": (needle = "", delay = "") => defuseTimer("setInterval", needle, delay),
+    "prevent-addEventListener": (typePattern = "", listenerPattern = "") => {
+      const proto = globalThis.EventTarget ? globalThis.EventTarget.prototype : globalThis;
+      const original = proto && proto.addEventListener;
+      if (typeof original !== "function") return;
+      const typeMatcher = parsePattern(typePattern);
+      const listenerMatcher = parsePattern(listenerPattern);
+      if (!typeMatcher || !listenerMatcher) return;
+      proto.addEventListener = new ProxyType(original, {
+        apply(fn, self, args) {
+          const eventType = args[0] == null ? "" : String(args[0]);
+          const listener = args[1];
+          const source = typeof listener === "function" ? reflectApply(fnToString, listener, []) : String(listener);
+          if (matchesPattern(typeMatcher, eventType) && matchesPattern(listenerMatcher, source)) return undefined;
+          return reflectApply(fn, self, args);
         },
       });
     },

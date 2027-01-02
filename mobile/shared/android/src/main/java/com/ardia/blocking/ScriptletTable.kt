@@ -18,6 +18,9 @@ class ScriptletTable {
 
     internal val hasRules: Boolean get() = hosts.isNotEmpty() || exceptions.isNotEmpty()
 
+    internal val hasTrustedRuns: Boolean
+        get() = hosts.values.any { indices -> indices.any { bodies[it].firstOrNull()?.startsWith("trusted-") == true } }
+
     private fun index(body: List<String>): Int = positions.getOrPut(body) {
         bodies += body
         bodies.size - 1
@@ -110,8 +113,40 @@ class ScriptletTable {
         internal val supported = mapOf(
             "trusted-replace-argument" to "trusted-replace-argument",
             "trusted-ra" to "trusted-replace-argument",
+            "set-constant" to "set-constant",
+            "set" to "set-constant",
+            "abort-on-property-read" to "abort-on-property-read",
+            "aopr" to "abort-on-property-read",
+            "abort-on-property-write" to "abort-on-property-write",
+            "aopw" to "abort-on-property-write",
+            "prevent-window-open" to "prevent-window-open",
+            "no-window-open-if" to "prevent-window-open",
+            "nowoif" to "prevent-window-open",
+            "window.open-defuser" to "prevent-window-open",
+            "prevent-setTimeout" to "prevent-setTimeout",
+            "no-setTimeout-if" to "prevent-setTimeout",
+            "setTimeout-defuser" to "prevent-setTimeout",
+            "nostif" to "prevent-setTimeout",
+            "std" to "prevent-setTimeout",
+            "prevent-setInterval" to "prevent-setInterval",
+            "no-setInterval-if" to "prevent-setInterval",
+            "setInterval-defuser" to "prevent-setInterval",
+            "nosiif" to "prevent-setInterval",
+            "sid" to "prevent-setInterval",
+            "prevent-addEventListener" to "prevent-addEventListener",
+            "no-addEventListener-if" to "prevent-addEventListener",
+            "addEventListener-defuser" to "prevent-addEventListener",
+            "aeld" to "prevent-addEventListener",
         )
         private val wholeNumber = Regex("-?[0-9]+")
+        private val delayMatcher = Regex("!?[0-9]+")
+        private val floatNumber = Regex("[0-9]+(?:\\.[0-9]+)?")
+        private val setConstants = setOf(
+            "undefined", "false", "true", "null", "''", "\"\"", "emptyStr", "[]", "emptyArr", "{}", "emptyObj",
+            "noopFunc", "noopArray", "noopObject", "trueFunc", "falseFunc", "throwFunc",
+            "noopPromiseResolve", "noopPromiseReject", "NaN", "",
+        )
+        private val windowDecoys = setOf("", "blank", "obj", "frame", "iframe")
         private const val EXCEPTION_MARKER = "#@#+js("
         private const val RUN_MARKER = "##+js("
 
@@ -181,14 +216,46 @@ class ScriptletTable {
             return Filter.Run(hosts, excluded, body)
         }
 
-        internal fun runs(body: List<String>): Boolean {
-            if (body.firstOrNull() != "trusted-replace-argument") return false
-            if (body.size < 3 || body[1].isEmpty() || !wholeNumber.matches(body[2])) return false
-            val value = body.getOrElse(3) { "" }
-            val extra = body.drop(4)
-            if (extra.size % 2 != 0 || extra.indices.step(2).any { extra[it] != "condition" }) return false
-            if (listOf("repl:", "add:", "json:").any { value.startsWith(it) }) return false
-            return !(value.startsWith("{") && value.endsWith("}"))
+        internal fun runs(body: List<String>): Boolean = when (body.firstOrNull()) {
+            "trusted-replace-argument" -> {
+                if (body.size < 3 || body[1].isEmpty() || !wholeNumber.matches(body[2])) {
+                    false
+                } else {
+                    val value = body.getOrElse(3) { "" }
+                    val extra = body.drop(4)
+                    val extraOk = extra.size % 2 == 0 && extra.indices.step(2).all { extra[it] == "condition" }
+                    val valueOk = listOf("repl:", "add:", "json:").none { value.startsWith(it) } && !(value.startsWith("{") && value.endsWith("}"))
+                    extraOk && valueOk
+                }
+            }
+            "set-constant" -> {
+                if (body.size !in 2..3 || body[1].isEmpty()) {
+                    false
+                } else {
+                    val raw = body.getOrElse(2) { "undefined" }
+                    raw in setConstants || (wholeNumber.matches(raw) && raw.toIntOrNull()?.let { it in -32767..32767 } == true)
+                }
+            }
+            "abort-on-property-read", "abort-on-property-write" -> body.size == 2 && body[1].isNotEmpty()
+            "prevent-window-open" -> {
+                if (body.size !in 1..4) {
+                    false
+                } else {
+                    val delay = body.getOrElse(2) { "" }
+                    val decoy = body.getOrElse(3) { "" }
+                    (delay.isEmpty() || floatNumber.matches(delay)) && decoy in windowDecoys
+                }
+            }
+            "prevent-setTimeout", "prevent-setInterval" -> {
+                if (body.size !in 1..3) {
+                    false
+                } else {
+                    val delay = body.getOrElse(2) { "" }
+                    delay.isEmpty() || delay == "*" || delayMatcher.matches(delay)
+                }
+            }
+            "prevent-addEventListener" -> body.size in 1..3
+            else -> false
         }
 
         private fun isSpace(char: Char): Boolean = char == '\t' || Character.getType(char) == Character.SPACE_SEPARATOR.toInt()

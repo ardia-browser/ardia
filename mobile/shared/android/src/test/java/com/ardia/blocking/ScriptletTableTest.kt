@@ -155,7 +155,7 @@ class ScriptletTableTest {
         assertTrue(good.isWellFormed)
         assertNotNull(ScriptletTable.restore(good.bodies, good.hosts, good.exceptions))
         assertNull(ScriptletTable.restore(good.bodies, mapOf("allrecipes.com" to listOf(7)), emptyMap()))
-        assertNull(ScriptletTable.restore(listOf(listOf("set-constant", "a", "1")), mapOf("a.example" to listOf(0)), emptyMap()))
+        assertNull(ScriptletTable.restore(listOf(listOf("unknown-scriptlet", "a", "1")), mapOf("a.example" to listOf(0)), emptyMap()))
         assertNull(ScriptletTable.restore(listOf(adShieldBody, adShieldBody), mapOf("a.example" to listOf(0)), emptyMap()))
         assertNotNull(ScriptletTable.restore(listOf(emptyList()), emptyMap(), mapOf("a.example" to listOf(0))))
     }
@@ -251,7 +251,106 @@ class ScriptletTableTest {
         }
     }
 
+    @Test
+    fun coreScriptletsParseValidateAndRunInPageContext() {
+        val rules = listOf(
+            "demo.example##+js(set, adBlockDetected, false)",
+            "demo.example##+js(set, ads.config.enabled, noopFunc)",
+            "demo.example##+js(aopr, PopAds.launch)",
+            "demo.example##+js(aopw, badWrite)",
+            "demo.example##+js(nowoif, /adsession\\.com/)",
+            "demo.example##+js(nowoif, decoy.example, 1)",
+            "demo.example##+js(nostif, popunder, 500)",
+            "demo.example##+js(nosiif, trackerTick, 1000)",
+            "demo.example##+js(aeld, click, openPopup)",
+        ).joinToString("\n")
+        val parsed = FilterParser.parse(rules, "easylist")
+        assertEquals(9, parsed.convertedLines)
+        assertEquals(0, parsed.skippedLines)
+        assertFalse(parsed.scriptlets.hasTrustedRuns)
+
+        val output = runCorePage(parsed.scriptlets, "demo.example")
+        assertFalse(output.getBoolean("adBlockDetected"))
+        assertEquals("function", output.getString("nestedType"))
+        assertTrue(output.getBoolean("aoprThrew"))
+        assertTrue(output.getBoolean("aopwThrew"))
+        assertTrue(output.getBoolean("blockedOpenNull"))
+        assertTrue(output.getBoolean("decoyNotClosed"))
+        assertEquals("allowed", output.getString("allowedOpen"))
+        assertEquals(0, output.getInt("blockedTimeout"))
+        assertTrue(output.getInt("allowedTimeout") > 0)
+        assertEquals(0, output.getInt("blockedInterval"))
+        assertEquals(1, output.getInt("listenersAdded"))
+    }
+
+    private fun runCorePage(scriptlets: ScriptletTable, host: String): JSONObject {
+        TempDirectory().use { directory ->
+            val script = File(directory.file, "core.js").apply { writeText(scriptlets.script(ScriptletTable.source)!!, Charsets.UTF_8) }
+            val driver = File(directory.file, "driver.js").apply { writeText(CORE_DRIVER, Charsets.UTF_8) }
+            val out = File(directory.file, "out.txt")
+            val process = ProcessBuilder("node", driver.path, script.path, host).redirectErrorStream(true).redirectOutput(out).start()
+            if (!process.waitFor(30, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                error("node did not finish within 30 s")
+            }
+            val text = out.readText()
+            assertEquals(text, 0, process.exitValue())
+            return JSONObject(text.trim().lines().last())
+        }
+    }
+
     private companion object {
+        val CORE_DRIVER = """
+const vm = require("vm");
+const fs = require("fs");
+const [scriptPath, hostname] = process.argv.slice(2);
+const context = { location: { hostname } };
+context.window = context;
+vm.createContext(context);
+vm.runInContext(`
+  globalThis.__listeners = [];
+  globalThis.EventTarget = class EventTarget {
+    addEventListener(type, fn) { globalThis.__listeners.push(type); }
+  };
+  globalThis.open = (url) => url;
+  globalThis.setTimeout = (fn, ms) => ms + 1;
+  globalThis.setInterval = (fn, ms) => ms + 1;
+`, context);
+vm.runInContext(fs.readFileSync(scriptPath, "utf8"), context);
+const result = vm.runInContext(`(() => {
+  globalThis.adBlockDetected = true;
+  globalThis.ads = { config: {} };
+  let aoprThrew = false;
+  try { globalThis.PopAds = {}; void globalThis.PopAds.launch; } catch (e) { aoprThrew = true; }
+  let aopwThrew = false;
+  try { globalThis.badWrite = 1; } catch (e) { aopwThrew = true; }
+  const blockedOpenNull = globalThis.open("https://adsession.com/go") === null;
+  const decoy = globalThis.open("https://decoy.example/go");
+  const decoyNotClosed = decoy !== null && decoy.closed === false;
+  const allowedOpen = globalThis.open("allowed");
+  const blockedTimeout = globalThis.setTimeout(function popunder() {}, 500);
+  const allowedTimeout = globalThis.setTimeout(function benign() {}, 500);
+  const blockedInterval = globalThis.setInterval(function trackerTick() {}, 1000);
+  const target = new EventTarget();
+  target.addEventListener("click", function openPopup() {});
+  target.addEventListener("click", function normalClick() {});
+  return {
+    adBlockDetected: globalThis.adBlockDetected,
+    nestedType: typeof globalThis.ads.config.enabled,
+    aoprThrew,
+    aopwThrew,
+    blockedOpenNull,
+    decoyNotClosed,
+    allowedOpen,
+    blockedTimeout,
+    allowedTimeout,
+    blockedInterval,
+    listenersAdded: globalThis.__listeners.length,
+  };
+})()`, context);
+console.log(JSON.stringify(result));
+""".trimIndent()
+
         val PAGE_DRIVER = """
 const vm = require("vm");
 const fs = require("fs");

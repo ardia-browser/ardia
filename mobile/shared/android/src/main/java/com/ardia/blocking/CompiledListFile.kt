@@ -15,7 +15,7 @@ import java.util.zip.CheckedOutputStream
 import kotlinx.coroutines.CancellationException
 
 internal object CompiledListFile {
-    const val FORMAT = 12
+    const val FORMAT = 13
     private const val MAGIC = 0x41524442
     private const val MAX_FILE_BYTES = 96L * 1024 * 1024
     private const val MAX_TEXT_BYTES = 1 shl 20
@@ -212,7 +212,7 @@ internal object CompiledListFile {
             repeat(badfilters.size + documentAllows.size + elemhideAllows.size + genericHideAllows.size) { spend() }
             val bodies = List(count(budget.maxRulesPerList)) { texts(MAX_TEXTS_PER_RULE).also { spend() } }
             val scriptlets = ScriptletTable.restore(bodies, indices(), indices()) ?: return null
-            if (!ScriptletTable.trusts(id) && !scriptlets.isEmpty) return null
+            if (!ScriptletTable.trusts(id) && scriptlets.hasTrustedRuns) return null
             val regexOverBudget = texts().toSet()
             repeat(regexOverBudget.size) { spend() }
             if (consumed != payloadBytes) return null

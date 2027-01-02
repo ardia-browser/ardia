@@ -21,6 +21,7 @@ pub mod new_tab;
 pub mod providers;
 pub mod readable;
 pub mod safety;
+pub mod scope_home;
 pub mod site_search;
 pub mod suggest;
 pub mod suggest_pace;

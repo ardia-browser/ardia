@@ -10,6 +10,7 @@ pub mod host;
 pub mod keys;
 pub mod links;
 pub mod local_files;
+mod location;
 pub mod oauth;
 pub mod outside;
 pub mod owner_check;
@@ -19,7 +20,9 @@ mod platform;
 pub mod policy;
 pub mod profile_sync;
 pub mod quit;
+mod remote;
 pub mod remote_tab;
+pub mod s3;
 pub mod session_marks;
 mod setting_edits;
 pub mod store;
@@ -75,7 +78,7 @@ use state::store::now_ms;
 use state::sync::SyncDoc;
 use state::sync_api::{
     FolderInfo, FolderRecreateResult, PhraseProblem, SyncState, google_drive_account,
-    google_drive_location,
+    google_drive_location, is_remote_location, s3_location_id,
 };
 use state::sync_engine::Clock;
 use state::sync_engine::scope::{
@@ -93,7 +96,7 @@ pub use keys::phrase_entropy;
 use keys::{KeyState, KeyStore};
 use outside::EngineOutside;
 pub use store::Scopes;
-use store::{CommitError, Durable, RealFs, StoreHandle};
+use store::{CommitError, Durable, Effect, RealFs, StoreHandle};
 use vault::{ChainStatus, NewFolderError, Ubiquity, Vault};
 
 pub const CYCLE_MS: u64 = 15_000;
@@ -156,6 +159,8 @@ pub struct SyncEngine {
     remote_edits: Mutex<()>,
     folder_op: AtomicBool,
     drive_sign_in: AtomicBool,
+    location_change: Mutex<()>,
+    s3_progress: Arc<Mutex<s3::Progress>>,
     quitting: Arc<AtomicBool>,
     folder_patience: Arc<FolderPatience>,
     memory: Arc<Mutex<AdapterMemory>>,
@@ -460,6 +465,8 @@ impl SyncEngine {
             remote_edits: Mutex::new(()),
             folder_op: AtomicBool::new(false),
             drive_sign_in: AtomicBool::new(false),
+            location_change: Mutex::new(()),
+            s3_progress: Arc::default(),
             folder_patience: FolderPatience::new(quitting.clone()),
             quitting,
             memory: Arc::new(Mutex::new(AdapterMemory::default())),
@@ -536,10 +543,9 @@ impl SyncEngine {
 
     pub fn folder_info(&self, path: Option<&str>) -> FolderInfo {
         let default = self.default_folder().unwrap_or_default();
-        if let Some((location, account)) =
-            path.and_then(|path| google_drive_account(path).map(|account| (path, account)))
+        if let Some((location, storage)) =
+            path.and_then(|path| self.remote_store(path).map(|storage| (path, storage)))
         {
-            let storage = drive::Drive::new(self.drive_credentials(account));
             let chains = storage.chains().ok();
             return FolderInfo {
                 path: location.to_owned(),
@@ -613,8 +619,8 @@ impl SyncEngine {
         folder: &str,
         keys: Arc<state::sync_engine::sync_core::SyncKeys>,
     ) -> Vault {
-        if let Some(account) = google_drive_account(folder) {
-            Vault::google_drive(keys, self.drive_credentials(account))
+        if let Some(store) = self.remote_store(folder) {
+            Vault::remote(keys, store)
         } else {
             Vault::new(Path::new(folder), keys, self.ubiquity.clone())
         }
@@ -722,6 +728,7 @@ impl SyncEngine {
     }
 
     pub fn prepare(&self) {
+        self.prepare_s3();
         {
             let inner = self.inner.lock();
             inner
@@ -979,7 +986,7 @@ impl SyncEngine {
         doc.enabled
             .then(|| doc.folder.clone())
             .flatten()
-            .filter(|f| !f.trim().is_empty() && google_drive_account(f).is_none())
+            .filter(|f| !f.trim().is_empty() && !is_remote_location(f))
     }
 
     pub fn note_folder_changed_paths(&self, paths: &[String]) {
@@ -1324,6 +1331,8 @@ impl SyncEngine {
                     } else {
                         drive::Problem::Unavailable.to_string()
                     }
+                } else if let Some(id) = s3_location_id(folder) {
+                    self.s3_offline_text(id)
                 } else {
                     let info = self.folder_info(Some(folder));
                     state::sync_api::unavailable_folder_error(Some(&info), COMPUTER)
@@ -1485,10 +1494,10 @@ impl SyncEngine {
         if chain == ChainStatus::Ok {
             return FolderRecreateResult::Existing;
         }
-        if google_drive_account(folder).is_some() {
-            return FolderRecreateResult::Failed(
-                "Set up a new Google Drive sync if the previous sync was deleted.".into(),
-            );
+        if let Some(storage) = remote::storage_name(folder) {
+            return FolderRecreateResult::Failed(format!(
+                "Set up a new {storage} sync if the previous sync was deleted."
+            ));
         }
         let info = self.folder_info(Some(folder));
         if info.in_icloud && !info.icloud_available {
@@ -1932,6 +1941,14 @@ impl SyncEngine {
     }
 
     fn begin(&self, folder: &str, device: &str, joining: bool) -> Result<(), String> {
+        let _changing = self.location_change.lock();
+        let selected = self.doc.lock().folder.clone();
+        if (s3_location_id(folder).is_some()
+            || selected.as_deref().and_then(s3_location_id).is_some())
+            && selected.as_deref() != Some(folder)
+        {
+            return Err("The sync location changed during setup. Try again.".to_owned());
+        }
         let keys = self
             .keys
             .keys()
@@ -1999,6 +2016,10 @@ impl SyncEngine {
                     return Err(problem.to_string());
                 }
             }
+            if recovering {
+                self.finish_s3_choice(folder);
+                let _ = std::fs::remove_file(self.data_dir.join("sync-s3-choice"));
+            }
             *doc.lock() = fresh;
             scopes.clear();
             *clock = Some(Clock::new(device, None));
@@ -2010,6 +2031,7 @@ impl SyncEngine {
                 log::warn!("[sync] the new sync mark couldn't be saved: {problem}");
             }
         }
+        drop(_changing);
         self.memory.lock().clear();
         self.publish(None);
         self.schedule(Duration::ZERO);
@@ -2017,7 +2039,7 @@ impl SyncEngine {
     }
 
     fn set_up_in(&self, folder: &str, beside_data: bool) -> Result<(), TurnOnError> {
-        if !self.policy().folder_sync_supported && google_drive_account(folder).is_none() {
+        if !self.policy().folder_sync_supported && !is_remote_location(folder) {
             return Err(TurnOnError::Folder(SYNC_FOLDERS_UNSUPPORTED.to_owned()));
         }
         self.check_location(folder, beside_data)?;
@@ -2029,25 +2051,22 @@ impl SyncEngine {
             return Err(TurnOnError::Keychain(SECRET_STORE.to_owned()));
         }
         self.keys.set(Some(&entropy[..]));
-        let ready = if google_drive_account(folder).is_some() {
+        let ready = if is_remote_location(folder) {
             Ok(())
         } else {
             std::fs::create_dir_all(folder).map_err(|e| e.to_string())
         };
         let created = ready.and_then(|_| {
-            self.vault(folder)
-                .ok_or_else(|| "locked".to_owned())?
-                .create_chain()
-                .map_err(|e| e.to_string())
+            let vault = self.vault(folder).ok_or_else(|| "locked".to_owned())?;
+            vault.create_chain().map_err(|e| e.to_string())?;
+            Ok(vault)
         });
-        if let Err(problem) = created {
+        let vault = created.map_err(|problem| {
             self.forget(&device);
-            return Err(TurnOnError::Folder(problem));
-        }
+            TurnOnError::Folder(problem)
+        })?;
         if let Err(problem) = self.begin(folder, &device, false) {
-            if let Some(vault) = self.vault(folder)
-                && let Err(left) = vault.delete_chain()
-            {
+            if let Err(left) = vault.delete_chain() {
                 log::warn!("[sync] the new sync data couldn't be removed: {left}");
             }
             self.forget(&device);
@@ -2078,8 +2097,8 @@ impl SyncEngine {
         let entropy = phrase_entropy(text)?;
         let keys = Arc::new(state::sync_engine::sync_core::SyncKeys::new(&entropy[..]));
         let probe = self.vault_with_keys(&folder, keys);
-        let matches = match probe.drive_chain_exists() {
-            Some(Err(drive::Problem::MarkerNotVisible)) => false,
+        let matches = match probe.remote_chain_exists() {
+            Some(Err(problem)) if problem.marker_not_visible() => false,
             Some(result) => result.map_err(|_| PhraseProblem::Unavailable)?,
             None => probe.local_chain_state().map_err(|_| {
                 if vault::is_dir(Path::new(&folder)) {
@@ -2090,8 +2109,8 @@ impl SyncEngine {
             })?,
         };
         if !matches {
-            let found = if let Some(account) = google_drive_account(&folder) {
-                !drive::Drive::new(self.drive_credentials(account))
+            let found = if let Some(storage) = self.remote_store(&folder) {
+                !storage
                     .chains()
                     .map_err(|_| PhraseProblem::Unavailable)?
                     .is_empty()
@@ -2162,13 +2181,8 @@ impl SyncEngine {
         let _remote_edits = self.remote_edits.lock();
         let deletion = delete_data.then(|| self.prepare_delete()).transpose()?;
         self.schedule.lock().forget_wakes();
-        let drive_account = self
-            .doc
-            .lock()
-            .folder
-            .as_deref()
-            .and_then(google_drive_account)
-            .map(str::to_owned);
+        let location = self.doc.lock().folder.clone();
+        let drive_account = location.as_deref().and_then(google_drive_account);
         if self.status().state != SyncState::Locked {
             self.run_cycle_now(true, false);
         }
@@ -2192,11 +2206,7 @@ impl SyncEngine {
                 (doc.folder.clone(), doc.types.clone())
             };
             let mut fresh = SyncDoc {
-                folder: if drive_account.is_none() {
-                    folder.clone()
-                } else {
-                    None
-                },
+                folder: folder.clone().filter(|folder| !is_remote_location(folder)),
                 types,
                 ..SyncDoc::default()
             };
@@ -2293,7 +2303,7 @@ impl SyncEngine {
         if drive_account.is_some() && self.pending_drive_cleanup().is_some() {
             Err("Sync is off. Google Drive cleanup is pending. Retry it in Settings.".into())
         } else {
-            Ok(())
+            self.s3_removal_answer(location.as_deref())
         }
     }
 
@@ -2322,6 +2332,14 @@ impl SyncEngine {
     }
 
     fn save_setting_alone(&self, op: &commits::DocOp) -> Result<(), CommitError> {
+        self.save_setting_with(op, &[])
+    }
+
+    fn save_setting_with(
+        &self,
+        op: &commits::DocOp,
+        effects: &[Effect],
+    ) -> Result<(), CommitError> {
         for attempt in 0..2 {
             let mut inner = self.inner.lock();
             inner
@@ -2335,6 +2353,7 @@ impl SyncEngine {
             } = &mut *inner;
             let step = Step {
                 doc_edit: Some(commits::DocEdit(op.clone())),
+                effects: effects.to_vec(),
                 ..Step::default()
             };
             match writer.commit(doc, scopes, Live::None, step) {
@@ -2458,20 +2477,6 @@ impl SyncEngine {
             }),
             ack,
         )
-    }
-
-    pub fn set_folder(&self, path: &str) {
-        let mut previous = None;
-        let changed = self.edit_doc(|doc, _| {
-            if doc.enabled || doc.folder.as_deref() == Some(path) {
-                return false;
-            }
-            previous = doc.folder.replace(path.to_owned());
-            true
-        });
-        if changed && let Some(account) = previous.as_deref().and_then(google_drive_account) {
-            self.drive_credentials(account).forget();
-        }
     }
 
     pub fn send_tab(&self, tab: &state::TabId, device: &str) -> bool {

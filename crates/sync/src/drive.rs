@@ -1,12 +1,13 @@
 pub(crate) mod oauth;
 mod problem;
+mod store;
 #[cfg(test)]
 mod tests;
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 use std::net::{TcpListener, TcpStream};
-use std::sync::{Arc, LazyLock};
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use md5::{Digest, Md5};
@@ -19,6 +20,8 @@ use url::Url;
 
 use crate::vault::access::Access;
 
+pub(super) use super::remote::Entry;
+use super::remote::{HTTP, RemoteError, RemoteStore};
 pub(super) use oauth::{Credentials, configured};
 pub(super) use problem::Problem;
 
@@ -35,19 +38,6 @@ fn accept_blocking_stream(listener: &TcpListener) -> io::Result<TcpStream> {
     stream.set_nonblocking(false)?;
     Ok(stream)
 }
-
-static HTTP: LazyLock<Option<(tokio::runtime::Runtime, reqwest::Client)>> = LazyLock::new(|| {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()?;
-    let client = reqwest::Client::builder()
-        .redirect_policy(reqwest::redirect::Policy::none())
-        .connect_timeout(Duration::from_secs(5))
-        .build()
-        .ok()?;
-    Some((runtime, client))
-});
 
 struct Response {
     status: StatusCode,
@@ -132,22 +122,6 @@ fn endpoint(path: &str, params: &[(&str, &str)]) -> Url {
         url.query_pairs_mut().extend_pairs(params);
     }
     url
-}
-
-#[derive(Clone, PartialEq, Eq, Hash)]
-pub(super) struct Entry {
-    pub id: String,
-    pub name: String,
-    pub size: u64,
-    modified: SystemTime,
-}
-
-impl Entry {
-    pub fn age(&self) -> i64 {
-        SystemTime::now()
-            .duration_since(self.modified)
-            .map_or(0, |age| age.as_millis().min(i64::MAX as u128) as i64)
-    }
 }
 
 #[derive(Default)]

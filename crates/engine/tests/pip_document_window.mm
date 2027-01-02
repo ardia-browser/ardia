@@ -225,6 +225,8 @@ static void CheckLittleMenu(NSWindow *preview, NSWindow *main) {
         Expect([part _isNonactivatingPanel] == (window == preview), "only Little menus inherit nonactivation");
         Expect(bool(part.collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) == (window == preview),
                "both menu windows follow the full-screen preview");
+        Expect(bool(part.collectionBehavior & NSWindowCollectionBehaviorCanJoinAllApplications) == (window == preview),
+               "only Little menus can join all applications");
       }
       Expect(![other _isNonactivatingPanel], "non-menu windows remain unchanged");
       post(NSMenuDidEndTrackingNotification);

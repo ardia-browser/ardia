@@ -30,7 +30,41 @@ pub enum SyncChoice {
     Type(String, bool),
     Profile(ProfileId, bool),
     OpenTabs(ProfileId, bool),
+    ClosedTabs(Vec<(ProfileId, String)>),
     Stop,
+}
+
+fn record_closes(doc: &mut state::sync::SyncDoc, closes: &[(ProfileId, String)]) -> bool {
+    if !doc.enabled || !doc.types.get("tabs").copied().unwrap_or(false) {
+        return false;
+    }
+    let linked: Vec<_> = closes
+        .iter()
+        .filter(|(profile, _)| {
+            doc.profiles
+                .get(profile.as_str())
+                .is_some_and(|link| link.enabled)
+        })
+        .cloned()
+        .collect();
+    super::adapters::tabs::record_open_tab_closes(doc, &linked)
+}
+
+impl super::SyncEngine {
+    pub fn record_startup_closes(self: &Arc<Self>, closes: Vec<(ProfileId, String)>) {
+        if !self.setting_edits.lock().draining {
+            record_closes(&mut self.doc.lock(), &closes);
+            return;
+        }
+        self.queue_setting_edit(
+            |_| {},
+            move |engine, _| {
+                record_closes(&mut engine.doc.lock(), &closes);
+                true
+            },
+            None,
+        );
+    }
 }
 
 pub struct WriteChoices {
@@ -169,6 +203,19 @@ pub fn write_choices_each(
                     },
                 )
             }
+            SyncChoice::ClosedTabs(closes) => {
+                if !record_closes(&mut doc, closes) {
+                    processed = at + 1;
+                    continue;
+                }
+                sync.commit(
+                    base,
+                    Txn {
+                        doc: Some(doc),
+                        ..Txn::default()
+                    },
+                )
+            }
             SyncChoice::Stop if !doc.enabled => Ok(base),
             SyncChoice::Stop => {
                 let mut off = state::sync::SyncDoc {
@@ -256,6 +303,11 @@ fn write_unmigrated(
         SyncChoice::OpenTabs(profile, on) => {
             crate::profile_sync::mark_open_tabs_synced(&mut doc, profile, *on);
         }
+        SyncChoice::ClosedTabs(closes) => {
+            if !record_closes(&mut doc, closes) {
+                return Ok(Unmigrated::DoesntApply);
+            }
+        }
         SyncChoice::Stop => {
             let off = state::sync::SyncDoc {
                 folder: doc.folder.take(),
@@ -272,4 +324,84 @@ fn write_unmigrated(
         }
     }
     super::store::migrate::patch_legacy_doc(fs, data_dir, &before, &doc).map(|_| Unmigrated::Saved)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use state::sync::{ProfileLink, SyncDoc};
+
+    #[test]
+    fn only_tabs_in_an_enabled_sync_scope_can_be_closed_during_startup() {
+        for enabled in [false, true] {
+            for tabs in [false, true] {
+                for linked in [None, Some(false), Some(true)] {
+                    for pending in [false, true] {
+                        let mut doc = SyncDoc {
+                            enabled,
+                            ..SyncDoc::default()
+                        };
+                        doc.types.insert("tabs".into(), tabs);
+                        if let Some(on) = linked {
+                            doc.profiles.insert(
+                                "first".into(),
+                                ProfileLink {
+                                    sync_id: "one".into(),
+                                    enabled: on,
+                                    extra: Default::default(),
+                                },
+                            );
+                        }
+                        let scope = crate::profile_scope("one");
+                        let outside = crate::profile_scope("other");
+                        let mut saved = json!({&outside:["keep"]});
+                        if pending {
+                            saved[&scope] = json!(["old"]);
+                        }
+                        doc.extra.insert("tabCloses".into(), saved.clone());
+                        let closes = [
+                            (ProfileId::new("first"), "new".to_owned()),
+                            (ProfileId::new("missing"), "keep".to_owned()),
+                        ];
+                        let allowed = enabled && tabs && linked == Some(true);
+                        assert_eq!(record_closes(&mut doc, &closes), allowed);
+                        assert!(!record_closes(&mut doc, &closes));
+                        if allowed {
+                            saved[&scope] = if pending {
+                                json!(["old", "new"])
+                            } else {
+                                json!(["new"])
+                            };
+                        }
+                        assert_eq!(doc.extra["tabCloses"], saved);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_startup_close_obeys_earlier_settings_even_without_a_settings_thread() {
+        use crate::tests::{mac, pstr, tmp};
+
+        let folder = tmp();
+        let local = mac("Only");
+        let engine = &local.engine;
+        engine.turn_on(&pstr(folder.path())).unwrap();
+        local.cycles(1);
+        let profile = local.store.snapshot().last_active_profile();
+        let scope = crate::profile_scope(&engine.doc.lock().profiles[profile.as_str()].sync_id);
+        engine.hooks.lock().settings_thread_refused = true;
+        engine.queue_type_synced("tabs", false);
+        engine.record_startup_closes(vec![(profile.clone(), "disabled".into())]);
+        engine.queue_type_synced("tabs", true);
+        engine.record_startup_closes(vec![(profile, "enabled".into())]);
+        engine.drain_edits_without_thread();
+        assert_eq!(
+            engine.doc.lock().extra["tabCloses"][&scope],
+            json!(["enabled"])
+        );
+        assert!(engine.shutdown());
+    }
 }

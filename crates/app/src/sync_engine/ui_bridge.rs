@@ -146,6 +146,7 @@ fn apply_choice(engine: &Arc<SyncEngine>, held: HeldChoice) {
         SyncChoice::Type(data_type, on) => engine.queue_type_synced_then(&data_type, on, ack),
         SyncChoice::Profile(profile, on) => engine.queue_profile_synced_then(&profile, on, ack),
         SyncChoice::OpenTabs(profile, on) => engine.queue_open_tabs_synced_then(&profile, on, ack),
+        SyncChoice::ClosedTabs(closes) => engine.record_startup_closes(closes),
         SyncChoice::Stop => {
             if let Some(ack) = ack {
                 ack.answer(true);
@@ -257,7 +258,7 @@ fn preview_choices(coordinator: &AppCoordinator, status: &mut SyncStatus) {
                     link.enabled = *on;
                 }
             }
-            SyncChoice::OpenTabs(..) => {}
+            SyncChoice::OpenTabs(..) | SyncChoice::ClosedTabs(..) => {}
             SyncChoice::Stop => {
                 status.enabled = false;
                 status.folder_state = SyncFolderState::Unset;

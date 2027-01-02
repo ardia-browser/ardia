@@ -27,6 +27,7 @@ impl BrowserWindowView {
                 || (self.page_focus.is_some() && self.focus.is_focused(window)))
         {
             self.switcher_took_page_focus = true;
+            window.set_leaves_keys_to_pointer(&self.focus, false, cx);
             window.focus(&self.focus, cx);
         }
     }
@@ -112,5 +113,6 @@ impl BrowserWindowView {
         if self.focus.is_focused(window) {
             self.refocus_page(window, cx);
         }
+        self.keep_keys_off_an_extension_new_tab(window, cx);
     }
 }

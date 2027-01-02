@@ -1802,8 +1802,14 @@ impl X11NativeViews {
         match id {
             Some(id) => {
                 self.view_may_return.set(true);
-                let takes = self.shows(id) && self.step(Cause::KeysWanted) == Step::Take;
-                if takes || !self.keys_are_elsewhere() {
+                if !self.shows(id) {
+                    let focus = self.input_focus_ancestors();
+                    if focus.contains(&self.window)
+                        && focus.first() != self.key_window.get().as_ref()
+                    {
+                        self.focus_key_window(x11rb::CURRENT_TIME);
+                    }
+                } else if self.step(Cause::KeysWanted) == Step::Take || !self.keys_are_elsewhere() {
                     self.focus_view(id, x11rb::CURRENT_TIME);
                 }
             }

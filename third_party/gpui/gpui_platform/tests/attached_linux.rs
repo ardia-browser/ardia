@@ -3499,8 +3499,6 @@ mod linux_host {
         let id = NativeViewId::for_test(40);
         let view = NonNull::new(page as usize as *mut c_void).unwrap();
         let attachment = unsafe { window.attach_native_view(id, view) }.expect("a page attaches");
-        window.draw(&scene_with_page(id, window.scale_factor()));
-        host.pump_until(|| is_viewable(engine, page), "the page to show");
         let other_app = create_page(engine);
         engine.map_window(other_app).unwrap();
         engine.sync().unwrap();
@@ -3509,6 +3507,14 @@ mod linux_host {
         focus_window(host, engine, xid);
         focus_window(host, engine, other_app);
         assert!(window.keys_are_elsewhere());
+        window.set_focused_native_view(Some(id));
+        assert_eq!(
+            focus(),
+            other_app,
+            "a pending page leaves the other app alone"
+        );
+        window.draw(&scene_with_page(id, window.scale_factor()));
+        host.pump_until(|| is_viewable(engine, page), "the page to show");
         window.set_focused_native_view(Some(id));
         host.pump_for(Duration::from_millis(50));
         assert_eq!(focus(), other_app, "another app keeps the keys");
@@ -3566,52 +3572,95 @@ mod linux_host {
         host.pump_until(|| is_viewable(engine, first_page), "the first page to show");
         focused.borrow_mut().clear();
 
-        let wake_ardia = || {
+        let shortcuts = Rc::new(RefCell::new(Vec::new()));
+        window.on_input(Box::new({
+            let shortcuts = shortcuts.clone();
+            move |input| {
+                if let PlatformInput::KeyDown(event) = input {
+                    shortcuts
+                        .borrow_mut()
+                        .push((event.keystroke.key, event.keystroke.modifiers.control));
+                }
+                DispatchEventResult::default()
+            }
+        }));
+        let point_at = |target| {
             engine
-                .change_property8(
-                    xproto::PropMode::REPLACE,
-                    xid,
-                    xproto::AtomEnum::WM_CLIENT_MACHINE,
-                    xproto::AtomEnum::STRING,
-                    b"localhost",
-                )
+                .warp_pointer(x11rb::NONE, target, 0, 0, 0, 0, 20, 20)
                 .unwrap();
             engine.sync().unwrap();
         };
-        window.set_focused_native_view(Some(first));
-        window.set_focused_native_view(Some(second));
-        assert_eq!(
-            engine.get_input_focus().unwrap().reply().unwrap().focus,
-            first_page,
-            "the second page isn't on screen, so the first still has the keys"
-        );
-        wake_ardia();
-        host.pump_for(Duration::from_millis(100));
-        assert!(
-            focused.borrow().is_empty(),
-            "X answered Ardia's own request, nobody chose the first page"
-        );
+        point_at(first_page);
+        const CTRL: u8 = 37;
+        const W: u8 = 25;
+        const TAB: u8 = 23;
+        const F: u8 = 41;
+        for leave_to_pointer in [None, Some(true), Some(false)] {
+            window.set_focused_native_view(Some(first));
+            if let Some(leaves) = leave_to_pointer {
+                window.leave_keys_to_pointer(leaves);
+                window.set_focused_native_view(None);
+                window.leave_keys_to_pointer(false);
+            }
+            window.set_focused_native_view(Some(second));
+            assert!(!window.keys_are_elsewhere());
+            engine_events(engine);
+            shortcuts.borrow_mut().clear();
+            for key in [W, TAB, F] {
+                for code in [CTRL, key] {
+                    fake_pointer(engine, xproto::KEY_PRESS_EVENT, code, None);
+                }
+                for code in [key, CTRL] {
+                    fake_pointer(engine, xproto::KEY_RELEASE_EVENT, code, None);
+                }
+            }
+            assert!(
+                !engine_events(engine)
+                    .iter()
+                    .any(|e| matches!(e, Event::KeyPress(_))),
+                "the outgoing page got a shortcut with leave_to_pointer={leave_to_pointer:?}"
+            );
+            host.pump_until(
+                || shortcuts.borrow().len() >= 3,
+                "the window to hear the shortcuts",
+            );
+            assert_eq!(
+                *shortcuts.borrow(),
+                ["w", "tab", "f"].map(|key| (key.to_owned(), true))
+            );
+            assert!(
+                focused.borrow().is_empty(),
+                "X answered Ardia's own request, nobody chose the first page"
+            );
+        }
         window.draw(&scene_with_page(second, scale));
         host.pump_until(
             || is_viewable(engine, second_page),
             "the second page to show",
         );
-        host.pump_for(Duration::from_millis(100));
-        assert_eq!(
-            engine.get_input_focus().unwrap().reply().unwrap().focus,
-            second_page,
-            "the second page gets the keys once it shows"
+        host.pump_until(
+            || engine.get_input_focus().unwrap().reply().unwrap().focus == second_page,
+            "the second page to get the keys once it shows",
         );
 
+        point_at(xid);
         window.set_focused_native_view(Some(first));
         window.set_focused_native_view(None);
-        host.pump_for(Duration::from_millis(100));
-        focused.borrow_mut().clear();
+        shortcuts.borrow_mut().clear();
+        press_key(engine);
+        host.pump_until(
+            || !shortcuts.borrow().is_empty(),
+            "GPUI to process the pending focus replies and the next key",
+        );
+        assert!(focused.borrow().is_empty());
         engine
             .set_input_focus(xproto::InputFocus::PARENT, second_page, x11rb::CURRENT_TIME)
             .unwrap();
         engine.sync().unwrap();
-        host.pump_for(Duration::from_millis(100));
+        host.pump_until(
+            || !focused.borrow().is_empty(),
+            "GPUI to hear the page take the keys itself",
+        );
         assert_eq!(
             *focused.borrow(),
             [second],

@@ -3036,6 +3036,7 @@ impl AppCoordinator {
         self.close_popup(window);
         self.shut_side_panel(window);
         let mut bridge = self.bridge.lock();
+        bridge.shut_side_panels.remove(window);
         bridge.app_windows.remove(window);
         bridge.engine_made.remove(window);
         bridge.placed_windows.remove(window);

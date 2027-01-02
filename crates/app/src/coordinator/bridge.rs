@@ -463,6 +463,7 @@ pub struct Bridge {
     pub opening_extension_popups: HashSet<WindowId>,
     pub(crate) page_first: crate::page_first::PageFirstWindows,
     pub side_panels: HashMap<WindowId, crate::extensions::SidePanelEntry>,
+    pub shut_side_panels: HashMap<WindowId, crate::extensions::SidePanelEntry>,
     pub pin_dialogs: HashSet<WindowId>,
     pub media: crate::media::MediaState,
     pub share: crate::screen_share::ShareState,

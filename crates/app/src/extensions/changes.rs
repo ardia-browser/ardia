@@ -56,6 +56,10 @@ impl AppCoordinator {
         for window in panels {
             self.shut_side_panel(&window);
         }
+        self.bridge
+            .lock()
+            .shut_side_panels
+            .retain(|_, panel| !matches(&panel.profile, &panel.extension_id));
     }
 
     pub(super) fn redraw_side_panels(&self, profile: &ProfileId) {

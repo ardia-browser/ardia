@@ -47,6 +47,8 @@ export class RepositoryCache {
   private nextRefresh = 0;
   private nextMaintenance = 0;
 
+  constructor(private readonly remote = `${REPOSITORY_URL}.git`) {}
+
   warm(): Promise<void> {
     if (this.refresh) return this.refresh;
     if (Date.now() >= this.nextRefresh) {
@@ -69,7 +71,7 @@ export class RepositoryCache {
         }
       }
       await git(["fetch", "--depth=1", "--no-tags", "--no-auto-maintenance",
-        `${REPOSITORY_URL}.git`, `+${REF}:${REF}`], this.directory);
+        this.remote, `+${REF}:${REF}`], this.directory);
       this.commit = (await git(["rev-parse", REF], this.directory)).trim();
       if (this.nextMaintenance && Date.now() >= this.nextMaintenance) {
         this.nextMaintenance = Date.now() + 24 * 60 * 60_000;
@@ -115,10 +117,10 @@ export class RepositoryCache {
         inputSchema: z.object({ path, start: z.number().int().min(1).max(1_000_000).default(1) }),
         execute: ({ path, start }) => lookup("read_source", async () => {
           const { commit, directory } = await this.snapshot();
+          const type = (await git(["ls-tree", "--format=%(objecttype)", commit, "--", path], directory)).trim();
+          if (!type) return { error: `Ardia's main has no file at ${path}.` };
+          if (type !== "blob") return { error: "Choose a tracked file." };
           const ref = `${commit}:${path}`;
-          if ((await git(["cat-file", "-t", ref], directory)).trim() !== "blob") {
-            return { error: "Choose a tracked file." };
-          }
           const size = Number(await git(["cat-file", "-s", ref], directory));
           if (size > 1024 * 1024) return { error: "This file exceeds the 1 MiB read limit." };
           const stdout = await git(["cat-file", "blob", ref], directory, false, 1024 * 1024);

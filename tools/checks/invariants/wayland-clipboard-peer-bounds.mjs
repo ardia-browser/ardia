@@ -15,7 +15,9 @@ function checkClipboardPeerBounds(source) {
   );
   const sendBytes = functionBody(clipboard, "send_bytes") ?? "";
   assert.match(sendBytes, /let Err\(InsertError \{ inserted, error \}\) = inserted else \{/);
+  assert.match(sendBytes, /MAX_FALLBACK_SENDS/);
   assert.match(sendBytes, /self\.background_executor\s*\.spawn\(/);
+  assert.match(sendBytes, /write_all_until\(&mut fd, &bytes, deadline\)/);
   const readBytes = functionBody(clipboard, "read_bytes") ?? "";
   assert.match(readBytes, /if Instant::now\(\) >= deadline \{\s*return None;\s*\}/);
   assert.match(readBytes, /let requested = self\.inner\.receive_data\(/);
@@ -30,10 +32,11 @@ function checkClipboardPeerBounds(source) {
   assert.match(fontMetrics, /height_of\(metrics\.x_height, 'x'\)/);
 }
 
-const changed = (target, from, to) => (path) => {
-  if (path !== target) return read(path);
-  assert.ok(read(path).includes(from), `${target} still has ${from}`);
-  return read(path).replace(from, to);
+const changed = (target, from, to) => {
+  const original = read(target);
+  assert.ok(original.includes(from), `${target} still has ${from}`);
+  const mutated = original.replace(from, to);
+  return (path) => (path === target ? mutated : read(path));
 };
 
 test("Wayland clipboard transfers stay bounded and fall back off epoll, and old OS/2 fonts measure outlines", () => {
@@ -43,6 +46,16 @@ test("Wayland clipboard transfers stay bounded and fall back off epoll, and old 
       clipboardPath,
       "        let Err(InsertError { inserted, error }) = inserted else {\n            return;\n        };",
       "        inserted.unwrap();",
+    ),
+    changed(
+      clipboardPath,
+      "(count < MAX_FALLBACK_SENDS).then_some(count + 1)",
+      "Some(count + 1)",
+    ),
+    changed(
+      clipboardPath,
+      "write_all_until(&mut fd, &bytes, deadline)",
+      "Ok(fd.write_all(&bytes)?)",
     ),
     changed(
       clipboardPath,

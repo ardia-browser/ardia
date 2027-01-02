@@ -1,7 +1,10 @@
 use std::{
     io::{ErrorKind, Write},
     os::fd::{AsRawFd, BorrowedFd, OwnedFd},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::Instant,
 };
 
@@ -19,11 +22,14 @@ use gpui::{BackgroundExecutor, ClipboardEntry, ClipboardItem, Image, ImageFormat
 
 /// Text mime types that we'll accept from other programs.
 pub(crate) const ALLOWED_TEXT_MIME_TYPES: [&str; 2] = ["text/plain;charset=utf-8", "UTF8_STRING"];
+const MAX_FALLBACK_SENDS: usize = 2;
+const FALLBACK_WRITE_CHUNK: usize = 64 * 1024;
 
 pub(crate) struct Clipboard {
     connection: Connection,
     loop_handle: LoopHandle<'static, ()>,
     background_executor: BackgroundExecutor,
+    fallback_sends: Arc<AtomicUsize>,
     self_mime: String,
 
     // Internal clipboard
@@ -160,6 +166,7 @@ impl Clipboard {
             connection,
             loop_handle,
             background_executor,
+            fallback_sends: Arc::new(AtomicUsize::new(0)),
             self_mime: format!("pid/{}", std::process::id()),
 
             contents: None,
@@ -288,20 +295,58 @@ impl Clipboard {
         let Err(InsertError { inserted, error }) = inserted else {
             return;
         };
+        if self
+            .fallback_sends
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |count| {
+                (count < MAX_FALLBACK_SENDS).then_some(count + 1)
+            })
+            .is_err()
+        {
+            log::warn!("dropping Wayland clipboard fallback write: too many concurrent transfers");
+            return;
+        }
         log::debug!("writing clipboard contents in the background: {error}");
         let mut fd = inserted.unwrap();
+        let fallback_sends = self.fallback_sends.clone();
+        let deadline = Instant::now() + PIPE_READ_TIMEOUT;
         self.background_executor
             .spawn(async move {
+                let _guard = FallbackSendGuard(fallback_sends);
                 let result = fd
                     .set_non_blocking(false)
                     .map_err(anyhow::Error::from)
-                    .and_then(|()| Ok(fd.write_all(&bytes)?));
+                    .and_then(|()| write_all_until(&mut fd, &bytes, deadline));
                 if let Err(err) = result {
                     log::error!("error writing clipboard contents: {err:?}");
                 }
             })
             .detach();
     }
+}
+
+struct FallbackSendGuard(Arc<AtomicUsize>);
+
+impl Drop for FallbackSendGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Release);
+    }
+}
+
+fn write_all_until(fd: &mut impl Write, bytes: &[u8], deadline: Instant) -> anyhow::Result<()> {
+    let mut written = 0;
+    while written < bytes.len() {
+        if Instant::now() >= deadline {
+            anyhow::bail!("timed out writing clipboard contents after {PIPE_READ_TIMEOUT:?}");
+        }
+        let end = (written + FALLBACK_WRITE_CHUNK).min(bytes.len());
+        match fd.write(&bytes[written..end]) {
+            Ok(0) => anyhow::bail!("clipboard peer closed pipe before transfer finished"),
+            Ok(n) => written += n,
+            Err(err) if err.kind() == ErrorKind::Interrupted => {}
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
 }
 
 fn write_available(fd: &mut impl Write, bytes: &[u8], written: &mut usize) -> PostAction {
@@ -330,8 +375,9 @@ mod tests {
     };
 
     use super::{
-        Clipboard, DataOffer, MAX_PIPE_READ_BYTES, PIPE_READ_TIMEOUT, ReceiveData, TEXT_MIME_TYPES,
-        read_fd_up_to, write_available,
+        Clipboard, DataOffer, FALLBACK_WRITE_CHUNK, MAX_FALLBACK_SENDS, MAX_PIPE_READ_BYTES,
+        PIPE_READ_TIMEOUT, ReceiveData, TEXT_MIME_TYPES, read_fd_up_to, write_all_until,
+        write_available,
     };
     use calloop::{EventLoop, PostAction};
     use filedescriptor::FileDescriptor;
@@ -402,6 +448,56 @@ mod tests {
         file.rewind().unwrap();
         file.read_to_end(&mut contents).unwrap();
         assert_eq!(contents, payload);
+    }
+
+    #[test]
+    fn fallback_send_respects_concurrency_cap_and_deadline() {
+        let mut expired = Vec::new();
+        assert!(write_all_until(&mut expired, b"data", Instant::now()).is_err());
+        assert!(expired.is_empty());
+
+        let payload = vec![b'x'; FALLBACK_WRITE_CHUNK + 17];
+        let mut out = Vec::new();
+        write_all_until(&mut out, &payload, Instant::now() + PIPE_READ_TIMEOUT).unwrap();
+        assert_eq!(out, payload);
+
+        let events = EventLoop::try_new().unwrap();
+        let dispatcher = Arc::new(TestDispatcher::new(0));
+        let (client, _server) = UnixStream::pair().unwrap();
+        let clipboard = Clipboard::new(
+            wayland_client::Connection::from_socket(client).unwrap(),
+            events.handle(),
+            BackgroundExecutor::new(dispatcher.clone()),
+        );
+        clipboard
+            .fallback_sends
+            .store(MAX_FALLBACK_SENDS, Ordering::SeqCst);
+        let mut dropped = tempfile::tempfile().unwrap();
+        clipboard.send_bytes(dropped.try_clone().unwrap().into(), b"dropped".to_vec());
+        dispatcher.run_until_parked();
+        let mut contents = Vec::new();
+        dropped.rewind().unwrap();
+        dropped.read_to_end(&mut contents).unwrap();
+        assert!(contents.is_empty());
+        assert_eq!(
+            clipboard.fallback_sends.load(Ordering::SeqCst),
+            MAX_FALLBACK_SENDS
+        );
+
+        clipboard
+            .fallback_sends
+            .store(MAX_FALLBACK_SENDS - 1, Ordering::SeqCst);
+        let mut written = tempfile::tempfile().unwrap();
+        clipboard.send_bytes(written.try_clone().unwrap().into(), b"accepted".to_vec());
+        dispatcher.run_until_parked();
+        let mut contents = Vec::new();
+        written.rewind().unwrap();
+        written.read_to_end(&mut contents).unwrap();
+        assert_eq!(contents, b"accepted");
+        assert_eq!(
+            clipboard.fallback_sends.load(Ordering::SeqCst),
+            MAX_FALLBACK_SENDS - 1
+        );
     }
 
     #[test]

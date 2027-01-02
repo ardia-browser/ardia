@@ -22,6 +22,7 @@ pub struct Passage {
     pub id: i64,
     pub pieces: Vec<(i64, String)>,
     pub attempt: u32,
+    pub language: Option<String>,
 }
 
 pub type Translated = (i64, Option<String>);
@@ -33,6 +34,7 @@ pub struct PageBatch {
     pub gone: bool,
     pub done: usize,
     pub total: usize,
+    pub all_skipped: bool,
 }
 
 impl PageBatch {
@@ -45,6 +47,7 @@ impl PageBatch {
             gone: object.get("gone").and_then(Value::as_bool).unwrap_or(false),
             done: object.get("done").and_then(Value::as_u64).unwrap_or(0) as usize,
             total: object.get("total").and_then(Value::as_u64).unwrap_or(0) as usize,
+            all_skipped: false,
         })
     }
 }
@@ -73,6 +76,7 @@ pub fn clean_passages(passages: &[Value]) -> Vec<Passage> {
                 id,
                 pieces,
                 attempt,
+                language: None,
             })
         })
         .collect()
@@ -103,7 +107,9 @@ pub fn packs_of(passages: Vec<Passage>) -> Vec<Vec<Passage>> {
             } else {
                 size + separator
             };
-            if !short.is_empty() && short_chars + added > PACK_CHARS {
+            if short.first().is_some_and(|first| {
+                first.language != passage.language || short_chars + added > PACK_CHARS
+            }) {
                 packs.push(std::mem::take(&mut short));
                 short.push(passage);
                 short_chars = size;
@@ -321,6 +327,9 @@ pub async fn drain_passages<P: DrainPort + 'static>(port: Rc<P>) -> Result<bool,
                 }
                 continue;
             }
+            if batch.all_skipped && batch.more {
+                continue;
+            }
         }
         if running.is_empty() && backlog.is_empty() {
             break;
@@ -362,6 +371,25 @@ mod tests {
             id,
             pieces: vec![(id * 10, text.to_owned())],
             attempt: 0,
+            language: None,
+        }
+    }
+
+    #[test]
+    fn mixed_language_packs_preserve_order_and_never_share_a_source_model() {
+        for mut sequence in 0..3_usize.pow(6) {
+            let mut passages = Vec::new();
+            for id in 0..6 {
+                let mut item = passage(id, "text");
+                item.language = Some(["de", "fr", "it"][sequence % 3].into());
+                sequence /= 3;
+                passages.push(item);
+            }
+            let packs = packs_of(passages.clone());
+            for pack in &packs {
+                assert!(pack.iter().all(|item| item.language == pack[0].language));
+            }
+            assert_eq!(packs.into_iter().flatten().collect::<Vec<_>>(), passages);
         }
     }
 
@@ -488,6 +516,33 @@ mod tests {
             holding: Cell::new(true),
             ..FakePage::default()
         })
+    }
+
+    #[test]
+    fn a_batch_with_nothing_to_translate_doesnt_end_the_pass_while_more_is_on_screen() {
+        let skipped = |more| PageBatch {
+            more,
+            all_skipped: true,
+            ..PageBatch::default()
+        };
+        let foreign = PageBatch {
+            passages: vec![passage(1, "eins")],
+            more: true,
+            ..PageBatch::default()
+        };
+        let page = Rc::new(FakePage {
+            batches: RefCell::new(VecDeque::from(vec![
+                Some(skipped(true)),
+                Some(skipped(true)),
+                Some(foreign),
+                Some(skipped(false)),
+            ])),
+            holding: Cell::new(true),
+            ..FakePage::default()
+        });
+        let done = futures::executor::block_on(drain_passages(Rc::clone(&page)));
+        assert_eq!(done, Ok(true));
+        assert_eq!(*page.applied.borrow(), [(10, Some("EINS".to_owned()))]);
     }
 
     fn long_batch(ids: std::ops::RangeInclusive<i64>, more: bool) -> PageBatch {

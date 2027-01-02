@@ -1111,6 +1111,10 @@ impl UiHost for AppCoordinator {
         self.selection_for_find_of(tab_id)
     }
 
+    fn offers_translation(&self) -> bool {
+        self.translation_available()
+    }
+
     fn translate_view(&self, tab_id: &TabId) -> ui::site::model::TranslateView {
         self.translate_view_for(tab_id)
     }

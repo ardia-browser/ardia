@@ -857,6 +857,10 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         reply
     }
 
+    fn offers_translation(&self) -> bool {
+        false
+    }
+
     fn translate_view(&self, tab_id: &TabId) -> crate::site::model::TranslateView {
         let _ = tab_id;
         crate::site::model::TranslateView::default()

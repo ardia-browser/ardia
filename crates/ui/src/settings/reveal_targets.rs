@@ -107,7 +107,10 @@ mod tests {
                         &System {
                             top_tabs: Some(top),
                             calendar_source: true,
-                            webkit: true,
+                            pages: rows::PageFeatures {
+                                translation: true,
+                                webkit: true,
+                            },
                             ..System::default()
                         },
                     );

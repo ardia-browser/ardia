@@ -25,10 +25,13 @@ mod waits;
 #[derive(Default)]
 struct Model {
     opened: Mutex<Vec<String>>,
+    sources: Mutex<Vec<String>>,
     cancelled: Mutex<Vec<String>>,
     broken: bool,
     slow: bool,
     downloading: AtomicBool,
+    missing: AtomicBool,
+    arrived: Mutex<Vec<String>>,
     prepared: AtomicU64,
     problem: Mutex<Option<Problem>>,
     asking: Mutex<Option<futures::channel::oneshot::Receiver<()>>>,
@@ -58,8 +61,12 @@ impl Translator for FakeTranslator {
     }
 
     fn detect(&self, text: &str) -> Option<String> {
-        if text.contains("Bonjour") {
+        if let Some(named) = text.strip_prefix("lang:") {
+            named.split(' ').next().map(str::to_owned)
+        } else if text.contains("Bonjour") {
             Some("fr".to_owned())
+        } else if text.contains("Guten Tag") {
+            Some("de".to_owned())
         } else {
             text.contains("Hello").then(|| "en".to_owned())
         }
@@ -68,11 +75,14 @@ impl Translator for FakeTranslator {
     fn status(&self, _source: &str, _target: &str) -> Answer<LanguageStatus> {
         let model = Arc::clone(&self.0);
         Box::pin(async move {
-            Ok(if model.downloading.load(Ordering::SeqCst) {
-                LanguageStatus::Supported
-            } else {
-                LanguageStatus::Installed
-            })
+            Ok(
+                if model.downloading.load(Ordering::SeqCst) || model.missing.load(Ordering::SeqCst)
+                {
+                    LanguageStatus::Supported
+                } else {
+                    LanguageStatus::Installed
+                },
+            )
         })
     }
 
@@ -91,24 +101,26 @@ impl Translator for FakeTranslator {
         })
     }
 
-    fn ready(&self, _source: &str, target: &str) -> Answer<bool> {
+    fn ready(&self, source: &str, target: &str) -> Answer<bool> {
         let model = Arc::clone(&self.0);
+        let source = source.to_owned();
         let released = waits::held_if_asked(&model, Some(target));
         Box::pin(async move {
             if let Some(released) = released {
                 let _ = released.await;
             }
-            Ok(!model.downloading.load(Ordering::SeqCst))
+            Ok(!model.downloading.load(Ordering::SeqCst) || model.arrived.lock().contains(&source))
         })
     }
 
     fn translate_blocks(
         &self,
-        _source: &str,
+        source: &str,
         target: &str,
         blocks: Vec<Vec<String>>,
         _owner: &str,
     ) -> Answer<Answered> {
+        self.0.sources.lock().push(source.to_owned());
         let problem = self.0.problem.lock().clone();
         let broken = self.0.broken;
         let slow = self.0.slow;
@@ -174,6 +186,8 @@ struct Page {
     active: bool,
     next_fails: bool,
     served: bool,
+    passages: Option<Value>,
+    later: std::collections::VecDeque<Value>,
     applied: Vec<(i64, Option<String>)>,
     reverted: usize,
     asked: Vec<Vec<Value>>,
@@ -260,9 +274,16 @@ impl Harness {
                     page.asked.push(args);
                     let first = !page.served;
                     page.served = true;
+                    let passages = if first {
+                        page.passages
+                            .clone()
+                            .unwrap_or_else(|| json!([[1, [[2, "Bonjour"], [3, " le monde"]], 0]]))
+                    } else {
+                        page.later.pop_front().unwrap_or_else(|| json!([]))
+                    };
                     json!({
-                        "passages": if first { json!([[1, [[2, "Bonjour"], [3, " le monde"]], 0]]) } else { json!([]) },
-                        "more": false, "gone": !page.active, "done": 1, "total": 1
+                        "passages": passages,
+                        "more": !page.later.is_empty(), "gone": !page.active, "done": 1, "total": 1
                     })
                 }
                 PageOp::Apply => {
@@ -1257,6 +1278,242 @@ fn a_page_that_never_finishes_loading_is_offered_once_it_is_the_new_page() {
     h.page.lock().born = Some(state::store::now_ms() as f64);
     pass(5000);
     assert_eq!(h.offer(&tab).as_deref(), Some("fr"));
+}
+
+#[test]
+fn always_offer_translates_foreign_passages_outside_the_sample_and_respects_exclusions() {
+    let h = Harness::new(false);
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH, ENGLISH, ENGLISH]);
+    h.page.lock().passages = Some(json!([
+        [1, [[2, ENGLISH]], 0],
+        [3, [[4, FRENCH]], 0],
+        [5, [[6, "Guten Tag"]], 0],
+        [7, [[8, "XYZ"]], 0]
+    ]));
+    h.loaded(&tab);
+    let engine_tab = h.app.engine_tab(&tab).unwrap();
+    let menu = || {
+        h.engine.simulate_context_menu(
+            engine_tab,
+            ContextMenuTarget::Page("https://lemonde.fr/".into()),
+        )
+    };
+    assert!(menu().is_empty());
+    let enable = |enabled: bool| {
+        h.app
+            .dispatch_action(Action::UpdateSettings {
+                patch: SettingsPatch::new().set("alwaysOfferTranslate", enabled),
+                from_sync: false,
+            })
+            .unwrap();
+        h.pump();
+    };
+    enable(true);
+    assert_eq!(
+        menu().first().map(|item| item.id.as_str()),
+        Some("translatePage")
+    );
+    assert!(h.app.translate_view(&tab).source.is_some());
+    excludes(&h.app, &tab, true);
+    assert!(menu().is_empty());
+    excludes(&h.app, &tab, false);
+    h.engine.emit(EngineEvent::ContextMenuCommand {
+        tab: engine_tab,
+        item: "translatePage".into(),
+        text: String::new(),
+        modifiers: json!({}),
+    });
+    h.pump();
+    assert_eq!(menu()[0].id, "showOriginal");
+    let mut applied = h.page.lock().applied.clone();
+    applied.sort();
+    assert_eq!(
+        applied,
+        [
+            (4, Some(format!("[en]{FRENCH}"))),
+            (6, Some("[en]Guten Tag".into()))
+        ]
+    );
+    let mut sources = h.model.sources.lock().clone();
+    sources.sort();
+    assert_eq!(sources, ["de", "fr"]);
+    h.app.send(HostCommand::SiteAnswer(
+        tab.clone(),
+        SiteAnswer::ToggleTranslation,
+    ));
+    h.pump();
+    enable(false);
+    assert!(!h.app.translate_view(&tab).translated);
+    assert!(h.app.translate_view(&tab).source.is_none());
+    assert!(menu().is_empty());
+}
+
+#[test]
+fn always_offer_reaches_a_foreign_reply_below_a_batch_already_in_the_target_language() {
+    let h = Harness::new(false);
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH, ENGLISH, ENGLISH]);
+    {
+        let mut page = h.page.lock();
+        page.passages = Some(json!([[1, [[2, ENGLISH]], 0]]));
+        page.later = [
+            json!([[3, [[4, ENGLISH]], 0]]),
+            json!([[5, [[6, "Guten Tag"]], 0]]),
+        ]
+        .into();
+    }
+    h.loaded(&tab);
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("alwaysOfferTranslate", true),
+            from_sync: false,
+        })
+        .unwrap();
+    h.pump();
+    h.engine.emit(EngineEvent::ContextMenuCommand {
+        tab: h.app.engine_tab(&tab).unwrap(),
+        item: "translatePage".into(),
+        text: String::new(),
+        modifiers: json!({}),
+    });
+    h.pump();
+    assert_eq!(
+        h.page.lock().applied,
+        [(6, Some("[en]Guten Tag".to_owned()))]
+    );
+    let on_screen = h
+        .page
+        .lock()
+        .asked
+        .iter()
+        .take(3)
+        .all(|args| args[3] == true);
+    assert!(
+        on_screen,
+        "the pass that can download a language finds the reply"
+    );
+}
+
+fn always_offered(h: &Harness) -> TabId {
+    let tab = h.open("https://lemonde.fr/");
+    h.shows("en", &[ENGLISH, ENGLISH, ENGLISH]);
+    h.loaded(&tab);
+    h.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("alwaysOfferTranslate", true),
+            from_sync: false,
+        })
+        .unwrap();
+    h.pump();
+    tab
+}
+
+fn choose_translate(h: &Harness, tab: &TabId) {
+    h.engine.emit(EngineEvent::ContextMenuCommand {
+        tab: h.app.engine_tab(tab).unwrap(),
+        item: "translatePage".into(),
+        text: String::new(),
+        modifiers: json!({}),
+    });
+    h.pump();
+}
+
+#[test]
+fn a_mixed_page_is_translated_again_once_a_language_has_downloaded_unless_the_original_was_chosen()
+{
+    for keeps_original in [false, true] {
+        let h = Harness::new(false);
+        let pass = h.hold_clock();
+        let tab = always_offered(&h);
+        h.page.lock().passages = Some(json!([[1, [[2, "Guten Tag"]], 0]]));
+        h.model.downloading.store(true, Ordering::SeqCst);
+        choose_translate(&h, &tab);
+        pass(GAP);
+        assert!(h.page.lock().applied.is_empty(), "still downloading");
+        assert_eq!(h.model.prepared.load(Ordering::SeqCst), 1);
+        if keeps_original {
+            h.app
+                .send(HostCommand::SiteAnswer(tab, SiteAnswer::ToggleTranslation));
+            h.pump();
+        }
+        h.page.lock().served = false;
+        h.model.downloading.store(false, Ordering::SeqCst);
+        pass(GAP);
+        let expected: &[(i64, Option<String>)] = if keeps_original {
+            &[]
+        } else {
+            &[(2, Some("[en]Guten Tag".to_owned()))]
+        };
+        assert_eq!(h.page.lock().applied, expected, "original {keeps_original}");
+    }
+}
+
+#[test]
+fn a_second_language_that_scrolled_away_is_still_waited_for_and_then_let_go() {
+    let h = Harness::new(false);
+    let pass = h.hold_clock();
+    let tab = always_offered(&h);
+    let show = |passages: Value| {
+        let mut page = h.page.lock();
+        page.served = false;
+        page.passages = Some(passages);
+    };
+    show(json!([
+        [1, [[2, "Guten Tag"]], 0],
+        [3, [[4, "Bonjour"]], 0]
+    ]));
+    h.model.downloading.store(true, Ordering::SeqCst);
+    choose_translate(&h, &tab);
+    assert_eq!(h.model.prepared.load(Ordering::SeqCst), 2);
+    show(json!([[1, [[2, "Guten Tag"]], 0]]));
+    h.model.arrived.lock().push("de".to_owned());
+    pass(GAP);
+    assert_eq!(
+        h.page.lock().applied,
+        [(2, Some("[en]Guten Tag".to_owned()))]
+    );
+    show(json!([[3, [[4, "Bonjour"]], 0]]));
+    h.model.arrived.lock().push("fr".to_owned());
+    pass(GAP);
+    assert!(
+        h.page
+            .lock()
+            .applied
+            .contains(&(4, Some("[en]Bonjour".to_owned())))
+    );
+    let passes = h.page.lock().reverted;
+    for _ in 0..5 {
+        pass(GAP);
+    }
+    assert_eq!(
+        h.page.lock().reverted,
+        passes,
+        "nothing is left to wait for"
+    );
+}
+
+#[test]
+fn one_click_asks_for_at_most_three_language_downloads() {
+    let h = Harness::new(false);
+    let tab = always_offered(&h);
+    let passages: Vec<Value> = (0..6)
+        .map(|n| json!([n * 2 + 1, [[n * 2 + 2, format!("lang:x{n} text")]], 0]))
+        .collect();
+    h.page.lock().passages = Some(json!(passages));
+    h.model.downloading.store(true, Ordering::SeqCst);
+    let pass = h.hold_clock();
+    choose_translate(&h, &tab);
+    assert_eq!(h.model.prepared.load(Ordering::SeqCst), 3);
+    h.model.downloading.store(false, Ordering::SeqCst);
+    h.model.missing.store(true, Ordering::SeqCst);
+    h.page.lock().served = false;
+    pass(GAP);
+    assert_eq!(
+        h.model.prepared.load(Ordering::SeqCst),
+        6,
+        "a finished download asks again only for the same three"
+    );
 }
 
 #[test]

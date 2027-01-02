@@ -56,6 +56,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "closedTopAppTiles",
     "topAppFolders",
     "unreadHiddenSites",
+    "alwaysOfferTranslate",
     "neverTranslateSites",
     "developerModeSites",
     "pinnedTabsReopenAtPinnedUrl",

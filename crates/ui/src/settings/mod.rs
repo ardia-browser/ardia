@@ -1028,7 +1028,10 @@ impl SettingsWindowView {
                 .calendar()
                 .is_some_and(|calendar| calendar.access.connected()),
             sync_on: self.sync_status.enabled,
-            webkit: self.host.offers_engine_choice(),
+            pages: rows::PageFeatures {
+                translation: self.host.offers_translation(),
+                webkit: self.host.offers_engine_choice(),
+            },
             updater: self.host.updater().is_some(),
             official_plugins: official
                 .as_deref()

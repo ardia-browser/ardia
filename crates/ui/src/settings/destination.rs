@@ -479,7 +479,10 @@ mod tests {
         for platform in Platform::ALL {
             let capabilities = PlatformCapabilities::for_os(platform);
             let system = System {
-                webkit: capabilities.webkit_engine_option(),
+                pages: crate::settings::rows::PageFeatures {
+                    webkit: capabilities.webkit_engine_option(),
+                    ..Default::default()
+                },
                 ..System::default()
             };
             for (n, settings) in choices.iter().enumerate() {
@@ -539,7 +542,10 @@ mod tests {
     fn every_revealing_destination_scrolls_to_a_row_on_its_own_pane() {
         let settings = state::settings::Settings::default();
         let system = crate::settings::rows::System {
-            webkit: true,
+            pages: crate::settings::rows::PageFeatures {
+                webkit: true,
+                ..Default::default()
+            },
             updater: true,
             ..Default::default()
         };

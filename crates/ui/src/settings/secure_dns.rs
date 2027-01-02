@@ -246,7 +246,7 @@ pub(super) fn section(view: &SettingsWindowView, row: &'static rows::Row) -> Any
         let enabled = config.mode != Mode::Off;
         let description = if config.managed {
             "This setting is managed by your organization or parental controls."
-        } else if view.system.webkit {
+        } else if view.system.pages.webkit {
             "Applies to Chromium tabs in all profiles and private windows. WebKit and Ardia’s own requests use system DNS."
         } else {
             "Applies to Chromium tabs in all profiles and private windows. Ardia’s own requests use system DNS."

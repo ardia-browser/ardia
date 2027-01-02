@@ -303,7 +303,7 @@ if (!window[KEY]) {
             const spaced = gap && previous !== null;
             if (spaced) previous.gapAfter = true;
             previous = { orig: node.nodeValue, applied: null, gapBefore: spaced, gapAfter: false };
-            this.byId.set(id, node);
+            this.byId.set(id, { node, rec: previous });
             this.records.set(node, previous);
             const text = preservesSpace(node.parentElement) ? node.nodeValue : node.nodeValue.replace(SPACE_RUN, " ");
             pieces.push([id, spaced ? " " + text : text]);
@@ -318,13 +318,15 @@ if (!window[KEY]) {
       const left = screen ? this.onScreen() : this.queued.size;
       return { passages, more: left > 0, gone: false, done: this.done, total: this.done + left };
     },
-    apply(token, results) {
+    apply(token, results, skipped = []) {
       if (!this.active || this.token !== token) return false;
+      for (const id of skipped) this.byId.delete(id);
       for (const [id, text] of results) {
-        const node = this.byId.get(id);
+        const asked = this.byId.get(id);
         this.byId.delete(id);
-        const rec = node && this.records.get(node);
-        if (!rec || rec.applied !== null || !node.isConnected || node.nodeValue !== rec.orig) continue;
+        if (!asked) continue;
+        const { node, rec } = asked;
+        if (this.records.get(node) !== rec || rec.applied !== null || !node.isConnected || node.nodeValue !== rec.orig) continue;
         if (typeof text !== "string") {
           this.release(node);
           continue;

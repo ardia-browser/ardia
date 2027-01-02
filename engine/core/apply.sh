@@ -88,8 +88,7 @@ PY
 
 hook "$src/chrome/browser/ui/browser_window/internal/browser_window_features.cc" "BrowserWindowFeatures' WebContentsDelegate" <<'PY'
 at = "BrowserWindowFeatures::BrowserWindowFeatures() = default;\n"
-decl = """// Ardia: ArdiaCore (engine/core) makes the WebContentsDelegate of the Browsers it hosts,
-// and its window is their ExclusiveAccessContext.
+decl = """// Ardia: ArdiaCore (engine/core) makes the WebContentsDelegate of the Browsers it hosts.
 ExclusiveAccessContext* (*g_ardia_exclusive_access_context)(
     BrowserWindow* window) = nullptr;
 std::unique_ptr<BrowserWebContentsDelegate> (

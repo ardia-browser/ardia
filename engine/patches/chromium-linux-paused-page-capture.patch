@@ -7,7 +7,10 @@ turns it off. SetPagePaused() stops a page's compositor and follows the same cou
 
 --- a/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.cc
 +++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.cc
-@@ -992,11 +992,23 @@ gfx::Rect DesktopWindowTreeHostPlatform::GetBoundsInDIP() const {
+@@ -989,29 +989,41 @@
+ }
+ 
+ gfx::Rect DesktopWindowTreeHostPlatform::GetBoundsInDIP() const {
    return platform_window()->GetBoundsInDIP();
  }
  
@@ -32,7 +35,11 @@ turns it off. SetPagePaused() stops a page's compositor and follows the same cou
      if (compositor()) {
        compositor()->SetVisible(true);
      }
-@@ -1008,7 +1020,7 @@ void DesktopWindowTreeHostPlatform::OnVideoCaptureLockDestroyed() {
+   }
+ }
+ 
+ void DesktopWindowTreeHostPlatform::OnVideoCaptureLockDestroyed() {
+   WindowTreeHostPlatform::OnVideoCaptureLockDestroyed();
    CHECK_GT(video_capture_count_, 0, base::NotFatalUntil::M163);
    --video_capture_count_;
  
@@ -41,6 +48,9 @@ turns it off. SetPagePaused() stops a page's compositor and follows the same cou
      if (compositor()) {
        compositor()->SetVisible(false);
      }
+   }
+ }
+ 
 --- a/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.h
 +++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_platform.h
 @@ -71,6 +71,8 @@ class VIEWS_EXPORT DesktopWindowTreeHostPlatform

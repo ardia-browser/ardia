@@ -765,3 +765,69 @@ fn a_page_opened_in_a_new_folder_stays_in_it_when_the_outer_one_was_ungrouped() 
         }
     }
 }
+
+#[test]
+fn a_drop_on_an_ancestor_syncs_the_direct_membership_and_keeps_local_collapse() {
+    use state::GroupPatch;
+    use state::groups::GroupColor;
+
+    let ([a, b], _folder) = two_computers();
+    let docs = tab_at(&a, DOCS);
+    group(&a, "Team", vec![docs.clone()]);
+    group(&a, "Draft", vec![docs.clone()]);
+    settle(&[&a, &b]);
+    for m in [&a, &b] {
+        assert!(pins(&m.store.snapshot()).contains(&format!("Work/Team/Draft {DOCS}")));
+    }
+    edit(
+        &b,
+        Action::UpdateGroup {
+            group: folder(&b, "Work"),
+            patch: GroupPatch {
+                collapsed: Some(true),
+                ..Default::default()
+            },
+        },
+    );
+    let work = folder(&a, "Work");
+    edit(
+        &a,
+        Action::UpdateGroup {
+            group: work.clone(),
+            patch: GroupPatch {
+                name: Some("Research".into()),
+                icon: Some(Some("🔬".into())),
+                color: Some(Some(GroupColor::Cyan)),
+                ..Default::default()
+            },
+        },
+    );
+    edit(
+        &a,
+        Action::RenameTab {
+            tab: docs.clone(),
+            title: Some("My notes".into()),
+        },
+    );
+    edit(
+        &a,
+        Action::MoveIntoFolder {
+            tab: docs,
+            group: work,
+            before: None,
+        },
+    );
+    settle(&[&a, &b]);
+    for (m, collapsed) in [(&a, false), (&b, true)] {
+        let s = m.store.snapshot();
+        assert_eq!(s.groups.len(), 1);
+        let g = &s.groups[&folder(m, "Research")];
+        assert_eq!(g.collapsed, collapsed);
+        assert_eq!(g.icon.as_deref(), Some("🔬"));
+        assert_eq!(g.color, Some(GroupColor::Cyan));
+        let docs = tab_at(m, DOCS);
+        assert_eq!(s.tabs[&docs].custom_title.as_deref(), Some("My notes"));
+        assert_eq!(s.group_of(docs.as_str()).unwrap().id, g.id);
+        assert_eq!(g.tab_ids.len(), 2);
+    }
+}

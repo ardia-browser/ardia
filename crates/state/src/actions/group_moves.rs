@@ -32,6 +32,33 @@ pub fn can_move_group(
 }
 
 impl Tx<'_> {
+    pub(super) fn lift_to_folder(&mut self, target: &TabGroup, tabs: &[TabId]) {
+        let lifting: HashSet<TabId> = tabs
+            .iter()
+            .filter(|id| {
+                target.tab_ids.contains(id)
+                    && self
+                        .s
+                        .group_of(id.as_str())
+                        .is_some_and(|g| g.id != target.id)
+            })
+            .cloned()
+            .collect();
+        if lifting.is_empty() {
+            return;
+        }
+        let mut keep: HashSet<_> = groups::ancestors(&self.s.groups, target.id.as_str())
+            .into_iter()
+            .collect();
+        keep.insert(target.id.clone());
+        self.set_groups(groups::leave_groups_keeping(
+            &self.s.groups,
+            &lifting,
+            &keep,
+        ));
+        self.reorder_window(&target.window_id);
+    }
+
     pub(super) fn move_into_folder(
         &mut self,
         tab: &TabId,

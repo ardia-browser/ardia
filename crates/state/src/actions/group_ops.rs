@@ -164,6 +164,7 @@ impl Tx<'_> {
                     })
             })
             .collect();
+        self.lift_to_folder(&g, &tabs);
         self.unpin_into(&group, &tabs);
         self.add_to_group(group, tabs)
     }

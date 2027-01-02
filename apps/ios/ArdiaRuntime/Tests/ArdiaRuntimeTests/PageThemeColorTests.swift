@@ -47,8 +47,8 @@ import WebKit
       theme: "#111111", style: "body { background: #ffffff } #app { background: linear-gradient(#111111, #222222) #ffffff; height: 2000px }",
       content: "<div id='app'></div>", tone: .dark),
     Page(
-      theme: "#111111", style: "body { background: #ffffff } #app { background: #111111; height: 2000px; pointer-events: none }",
-      content: "<div id='app'></div>", tone: .dark),
+      theme: "#111111", style: "body { background: #ffffff } #loader { background: #111111; position: fixed; inset: 0; opacity: 0.97; pointer-events: none }",
+      content: "<div id='loader'></div>", tone: .light),
     Page(theme: "#111111", tone: .dark),
   ]
 

@@ -222,7 +222,7 @@ test("close t2 is refused and the session stays open", async () => {
   }
 });
 
-test("close t2 is refused before it makes room for an automatic session", async () => {
+test("close t2 and script -e code a.js are refused before they make room for an automatic session", async () => {
   const found = scratch();
   cleanups.push(() => found.done());
   const saved = { ...process.env };
@@ -243,16 +243,18 @@ test("close t2 is refused before it makes room for an automatic session", async 
     cleanups.push(() => closeFd(lock));
   }
   const before = readRegistry(dir.fd);
-  for (const argv of [["close", "t2"], ["quit", "t2"], ["close", "--all", "t2"]]) {
+  for (const argv of [["close", "t2"], ["quit", "t2"], ["close", "--all", "t2"], ["script", "-e", "1", "a.js"], ["repl", "-e", "1", "a.js"]]) {
     const { found: options, rest } = splitGlobals(["--port", "9", "--data-dir", found.data, "--json", ...argv]);
     const answer = await roundTrip(options, rest, new Secrets(), new Call(argv));
-    expect(JSON.parse(String(answer.get("out"))).error, argv.join(" ")).toContain("Usage: ardia browse close [--all]");
+    expect(JSON.parse(String(answer.get("out"))).error, argv.join(" ")).toContain(argv.includes("-e") ? SCRIPT_USAGE : "Usage: ardia browse close [--all]");
     expect(readRegistry(dir.fd)).toEqual(before);
   }
-  const lines = [["close", "t2"], ["exit", "t2"]].map((argv, id) => `${JSON.stringify({ id, argv })}\n`).join("");
+  const lines = [{ argv: ["close", "t2"] }, { argv: ["exit", "t2"] }, { argv: ["script", "-e", "1", "a.js"] }, { argv: ["script", "-e", "1", "a.js"], stdin: "return 2" }]
+    .map((request, id) => `${JSON.stringify({ id, ...request })}\n`)
+    .join("");
   const { stdout } = spawnSync(PROGRAM, ["browse", "--port", "9", "--data-dir", found.data, "stdio"], { input: lines, encoding: "utf8", timeout: 10_000, env: { ...process.env, ARDIA_TELEMETRY: "off" } });
   const replies = stdout.trim().split("\n").map((line) => JSON.parse(line) as Record<string, unknown>);
-  expect(replies.map((reply) => [reply["id"], reply["ok"], reply["code"]])).toEqual([[0, false, "usage_error"], [1, false, "usage_error"]]);
+  expect(replies.map((reply) => [reply["id"], reply["ok"], reply["code"]])).toEqual([0, 1, 2, 3].map((id) => [id, false, "usage_error"]));
   expect(stdout).toContain("Usage: ardia browse close [--all]");
   expect(readRegistry(dir.fd)).toEqual(before);
 });

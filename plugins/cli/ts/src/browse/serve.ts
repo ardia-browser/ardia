@@ -18,7 +18,7 @@ import { truthy as argTruthy } from "./args.ts";
 import { awaitDaemon, DaemonDidNotStart, spawnDaemon } from "./daemon/spawn.ts";
 import { decodeLocale, decodeStdin, pythonStdioErrors, readStdin, stdinState } from "./stdio.ts";
 import { liveSessions, readStdinNote, readStdinUrls, runLocal, scriptSource, servesHere } from "./local.ts";
-import { refuseCloseWords } from "./commands/parse.ts";
+import { refuseCloseWords, scriptWords } from "./commands/parse.ts";
 import { canonical } from "./engine/command.ts";
 import { answerOf, checkCdpFlags, checkCdpParams, daemonErrors, expandScriptPath, localAnswer, readCdpStdin, readsNamedUrls } from "./local-answer.ts";
 import { Result } from "./daemon/render.ts";
@@ -404,8 +404,11 @@ export async function roundTrip(found: Found, rest: string[], secrets: Secrets, 
   if (command === "script" && rest.slice(1).some((arg) => arg === "--repl" || arg === "--persist") && found.flag("content_boundaries") !== true) {
     options.set("compact_boundaries", true);
   }
-  const closing = canonical(command) === "close" ? await daemonErrors(() => refuseCloseWords(rest.slice(1)), Object.fromEntries(options)) : null;
-  if (closing instanceof Map) return closing;
+  const counted = await daemonErrors(() => {
+    if (canonical(command) === "close") refuseCloseWords(rest.slice(1));
+    if (command === "script") scriptWords(rest.slice(1));
+  }, Object.fromEntries(options));
+  if (counted instanceof Map) return counted;
   const auto = autoSessionsOn(found) && (command === "session" || !servesHere(command, rest.slice(1))) ? await autoSession(root, namespace, keySource, timeout, call) : null;
   if (auto !== null) session = auto.session;
   options.set("_session", session);

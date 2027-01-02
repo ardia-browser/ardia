@@ -6,7 +6,7 @@ import { redact, type Secrets } from "../redact.ts";
 import { cachedCaller } from "../caller.ts";
 import { type Call, shareable } from "../telemetry.ts";
 import type { Found } from "./args.ts";
-import { parse, refuseCloseWords, SCRIPT_USAGE, scriptWordLimit } from "./commands/parse.ts";
+import { refuseCloseWords, scriptWords } from "./commands/parse.ts";
 import { MAX_RESPONSE, type FrameState, type OutgoingFrame } from "./exchange.ts";
 import { inlineCode, MAX_SCRIPT_SOURCE } from "./local.ts";
 import { opaqueSlot } from "./opaque.ts";
@@ -416,32 +416,11 @@ function readScriptFileBounded(rawPath: string, reqCwd: string): string {
   }
 }
 
+const SCRIPT_HELP_FLAGS = { "--help": "bool", "--help-all": "bool", "-h": "bool" } as const;
+
 function resolveStdioScriptStdin(args: string[], reqCwd: string): string {
-  const [options, positional] = parse(
-    args,
-    {
-      "--timeout": "value",
-      "--stdin": "bool",
-      "--repl": "bool",
-      "--persist": "bool",
-      "--reset": "bool",
-      "--file": "value",
-      "-f": "value",
-      "--eval": "value",
-      "-e": "value",
-      "-c": "value",
-      "--close": "bool",
-      "--keep": "multi",
-      "--ephemeral": "bool",
-      "--cleanup": "bool",
-      "--help": "bool",
-      "--help-all": "bool",
-      "-h": "bool",
-    },
-    { "-f": "--file", "-e": "--eval", "-c": "--eval", "--persist": "--repl", "--ephemeral": "--close", "--cleanup": "--close" },
-  );
+  const [options, positional] = scriptWords(args, SCRIPT_HELP_FLAGS);
   if (options["help"] || options["help_all"] || options["h"]) return "";
-  if (positional.length > scriptWordLimit(options)) throw new Error(SCRIPT_USAGE);
   const evalCode = options["eval"] as string | undefined;
   const fileArg = options["file"] as string | undefined;
   const first = positional[0];
@@ -958,9 +937,10 @@ export async function runStdio(found: Found, secrets: Secrets, call: Call): Prom
     if (argv[0] === "script" && argv.slice(1).some((arg) => arg === "--repl" || arg === "--persist") && reqOptions["content_boundaries"] !== true) {
       reqOptions["compact_boundaries"] = true;
     }
-    if (argv[0] === "script" && reqStdin === null) {
+    if (argv[0] === "script") {
       try {
-        reqStdin = resolveStdioScriptStdin(argv.slice(1), reqCwd);
+        if (reqStdin === null) reqStdin = resolveStdioScriptStdin(argv.slice(1), reqCwd);
+        else scriptWords(argv.slice(1), SCRIPT_HELP_FLAGS);
       } catch (error) {
         emitUsageError(effectiveId, error instanceof Error ? error.message : String(error));
         return null;

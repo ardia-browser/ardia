@@ -156,8 +156,32 @@ export function refuseCloseWords(argv: readonly string[]): void {
 
 export const SCRIPT_USAGE = "Usage: ardia repl [file.js | '<code>' | --file path | --eval code] [--timeout 90s] [--close] [--reset]";
 
+const SCRIPT_SOURCE_FLAGS: Flags = {
+  "--timeout": "value",
+  "--stdin": "bool",
+  "--repl": "bool",
+  "--persist": "bool",
+  "--reset": "bool",
+  "--file": "value",
+  "-f": "value",
+  "--eval": "value",
+  "-e": "value",
+  "-c": "value",
+  "--close": "bool",
+  "--keep": "multi",
+  "--ephemeral": "bool",
+  "--cleanup": "bool",
+};
+
 export function scriptWordLimit(options: Parsed): number {
+  if (options["help"] || options["help_all"] || options["h"]) return ANY_NUMBER;
   return options["eval"] === undefined && options["file"] === undefined ? 1 : 0;
+}
+
+export function scriptWords(args: readonly string[], extra: Flags = {}): [Parsed, string[]] {
+  const [options, words] = parse(args, { ...SCRIPT_SOURCE_FLAGS, ...extra }, { "-f": "--file", "-e": "--eval", "-c": "--eval", "--persist": "--repl", "--ephemeral": "--close", "--cleanup": "--close" });
+  if (words.length > scriptWordLimit(options)) throw new Usage(SCRIPT_USAGE);
+  return [options, words];
 }
 
 export function normalizeUrl(given: string): string {

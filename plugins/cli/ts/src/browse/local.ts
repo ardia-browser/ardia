@@ -4,7 +4,7 @@ import { closeSync, openSync, readSync, realpathSync, writeSync } from "node:fs"
 import { isatty } from "node:tty";
 import { dumps, type Value } from "../json.ts";
 import { MAX_NOTE, parseArgs as parseNotes, refuseApproval } from "../notes.ts";
-import { ANY_NUMBER, need, parse, SCRIPT_USAGE, scriptWordLimit } from "./commands/parse.ts";
+import { ANY_NUMBER, need, parse, scriptWords } from "./commands/parse.ts";
 import { Usage } from "./daemon-errors.ts";
 import { Result } from "./daemon/render.ts";
 import { browseDir, checkName, closeFd, listNames, lockHeld, readPrivateJson } from "./paths.ts";
@@ -177,27 +177,7 @@ export function inlineCode(text: string, repl = false): boolean {
 }
 
 export function scriptSource(args: string[], cwd: string, expand: (path: string) => string): string {
-  const [options, positional] = parse(
-    args,
-    {
-      "--timeout": "value",
-      "--stdin": "bool",
-      "--repl": "bool",
-      "--persist": "bool",
-      "--reset": "bool",
-      "--file": "value",
-      "-f": "value",
-      "--eval": "value",
-      "-e": "value",
-      "-c": "value",
-      "--close": "bool",
-      "--keep": "multi",
-      "--ephemeral": "bool",
-      "--cleanup": "bool",
-    },
-    { "-f": "--file", "-e": "--eval", "-c": "--eval", "--persist": "--repl", "--ephemeral": "--close", "--cleanup": "--close" },
-  );
-  if (positional.length > scriptWordLimit(options)) throw new Usage(SCRIPT_USAGE);
+  const [options, positional] = scriptWords(args);
   let source: string;
   const evalCode = options["eval"] as string | undefined;
   const fileArg = options["file"] as string | undefined;

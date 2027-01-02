@@ -1,6 +1,7 @@
 import ArdiaDesign
 import Testing
 import UIKit
+import WebKit
 @testable import ArdiaWeb
 
 @Suite(.serialized, .loadsPages, .timeLimit(.minutes(2))) struct PageThemeColorTests {
@@ -16,14 +17,14 @@ import UIKit
     }
   }
 
-  struct Page: Sendable {
+  nonisolated struct Page: Sendable {
     let theme: String
     var style = ""
     var content = ""
     let tone: PageTone
   }
 
-  static let pages = [
+  nonisolated static let pages = [
     Page(theme: "#111111", style: "body { background: #ffffff }", tone: .light),
     Page(theme: "#ffffff", style: "body { background: #111111 }", tone: .dark),
     Page(theme: "#111111", style: "#app { background: #111111; height: 2000px }", content: "<div id='app'></div>", tone: .dark),

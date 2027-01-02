@@ -1,5 +1,6 @@
 package com.ardia.android.core
 
+import com.ardia.android.browse.DefaultPageZoom
 import com.ardia.android.theme.SyncedLook
 import com.ardia.android.theme.appearanceOf
 import com.ardia.android.theme.appliedDark
@@ -7,6 +8,7 @@ import com.ardia.android.theme.materialYouOn
 import com.ardia.android.theme.ownThemeAt
 import com.ardia.android.ui.InterfaceStyleChange
 import com.ardia.android.ui.androidInterfaceStyleChange
+import com.ardia.browser.PageZoom
 import com.ardia.mobile.Bookmark
 import com.ardia.mobile.BookmarkKind
 import com.ardia.mobile.Core
@@ -278,6 +280,19 @@ class CoreFlowTest {
         }
         assertTrue(seen.any { it is CoreEvent.BookmarksChanged })
         assertTrue(seen.any { it is CoreEvent.TabsChanged })
+    }
+
+    @Test
+    fun theCoreKeepsEveryDefaultPageZoomTheSettingsOffer() = runBlocking {
+        val core = Core.open(config(folder.root))
+        val stored = { (core.settings().get(SettingKey.DEFAULT_PAGE_ZOOM) as SettingValue.Text).v1 }
+        assertEquals(1.0, DefaultPageZoom.of(stored()), 0.0)
+        for ((index, choice) in DefaultPageZoom.choices.withIndex()) {
+            core.settings().set(SettingKey.DEFAULT_PAGE_ZOOM, SettingValue.Text(choice.first))
+            assertEquals(PageZoom.levels[index], DefaultPageZoom.of(stored()), 0.0)
+        }
+        assertEquals("115%", DefaultPageZoom.choices[4].second)
+        assertEquals(1.0, DefaultPageZoom.of("wide"), 0.0)
     }
 
     @Test

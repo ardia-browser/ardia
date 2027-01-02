@@ -62,7 +62,7 @@ private fun homeRows(sync: AndroidSync?, canAskDefault: Boolean) = listOfNotNull
     RootEntry(SettingsPane.General, SettingsBadgeTints.blue, ArdiaSymbols.gearshapeFill, "open app links privacy clear data on exit share anonymous usage stats set up again" + if (canAskDefault) " default browser" else ""),
     RootEntry(SettingsPane.Passwords, SettingsBadgeTints.green, ArdiaSymbols.keyFill, "autofill save logins biometrics fingerprint screen lock"),
     RootEntry(SettingsPane.Tabs, SettingsBadgeTints.amber, ArdiaSymbols.squareFillOnSquareFill, "tab view grid stack archive inactive archived export open"),
-    RootEntry(SettingsPane.Appearance, SettingsBadgeTints.peach, ArdiaSymbols.circleLefthalfFilled, "color light dark mode interface style classic glass material you wallpaper dynamic colors bar tint"),
+    RootEntry(SettingsPane.Appearance, SettingsBadgeTints.peach, ArdiaSymbols.circleLefthalfFilled, "color light dark mode interface style classic glass material you wallpaper dynamic colors bar tint default page zoom text size bigger larger smaller"),
     RootEntry(SettingsPane.Search, SettingsBadgeTints.sky, ArdiaSymbols.magnifyingglass, "engine suggestions switch to open tabs first auto open launch keyboard"),
     RootEntry(SettingsPane.Incognito, SettingsBadgeTints.purple, ArdiaSymbols.eyes, "private browsing rock mode eyebrow eyes icon"),
     RootEntry(SettingsPane.AirTraffic, SettingsBadgeTints.blue, ArdiaSymbols.airplane, "links routing rules spaces incognito external apps"),

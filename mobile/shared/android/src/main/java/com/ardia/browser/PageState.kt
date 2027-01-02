@@ -2,6 +2,7 @@ package com.ardia.browser
 
 import android.graphics.Bitmap
 import android.view.View
+import kotlin.math.roundToInt
 
 enum class PageSecurity {
     None,
@@ -134,7 +135,10 @@ enum class WebsiteDataKind {
 }
 
 object PageZoom {
+    const val STANDARD = 1.0
     val levels: List<Double> = listOf(0.5, 0.75, 0.85, 1.0, 1.15, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0)
+
+    fun percent(zoom: Double): Int = (zoom * 100).roundToInt()
 
     fun clamp(zoom: Double): Double = zoom.coerceIn(levels.first(), levels.last())
 

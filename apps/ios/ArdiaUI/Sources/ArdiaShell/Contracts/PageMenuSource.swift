@@ -43,14 +43,16 @@ nonisolated public struct SiteFacts: Hashable, Sendable {
   public var offersNightShade = true
   public var nightShade: Bool
   public var zoomPercent: Int
+  public var defaultZoomPercent: Int
   public var zoomSteps: [Int]
   public var desktopSite: Bool
   public var permissions: [SitePermissionKind]
 
-  public init(host: String, nightShade: Bool = false, zoomPercent: Int = 100, zoomSteps: [Int] = SiteFacts.standardZoomSteps, desktopSite: Bool = false, permissions: [SitePermissionKind] = []) {
+  public init(host: String, nightShade: Bool = false, zoomPercent: Int = 100, defaultZoomPercent: Int = 100, zoomSteps: [Int] = SiteFacts.standardZoomSteps, desktopSite: Bool = false, permissions: [SitePermissionKind] = []) {
     self.host = host
     self.nightShade = nightShade
     self.zoomPercent = zoomPercent
+    self.defaultZoomPercent = defaultZoomPercent
     self.zoomSteps = zoomSteps
     self.desktopSite = desktopSite
     self.permissions = permissions

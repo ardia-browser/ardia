@@ -1,11 +1,5 @@
 import Foundation
 
-nonisolated public enum PageZoomChange: Hashable, Sendable {
-  case zoomIn
-  case zoomOut
-  case reset
-}
-
 nonisolated public struct PageInfo: Hashable, Sendable {
   public var tabID: String
   public var url: URL?
@@ -72,7 +66,7 @@ nonisolated public struct PageInfo: Hashable, Sendable {
   func goForward()
   func share()
   func toggleReader()
-  func zoom(_ change: PageZoomChange)
+  func setZoom(percent: Int)
   func setDesktopSite(_ enabled: Bool)
   func print()
   func summarize()

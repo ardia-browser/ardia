@@ -11,6 +11,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
   case autoArchiveInterval = "tabs.autoArchiveInterval"
   case deckGrid = "tabs.deckGrid"
   case nightShade = "browsing.nightShade"
+  case defaultPageZoom = "browsing.defaultPageZoom"
   case swipeNavigation = "browsing.swipeNavigation"
   case appLinks = "browsing.appLinks"
   case pageBorder = "browsing.pageBorder"
@@ -51,6 +52,7 @@ nonisolated public enum SettingsKey: String, CaseIterable, Sendable {
     case .autoArchiveInterval: .text(TabArchiveInterval.never.rawValue)
     case .deckGrid: .bool(false)
     case .nightShade: .text(NightShadeMode.disabled.rawValue)
+    case .defaultPageZoom: .text("100")
     case .swipeNavigation: .text(SwipeNavigation.screenEdges.rawValue)
     case .appLinks: .text(AppLinks.app.rawValue)
     case .pageBorder: .bool(true)

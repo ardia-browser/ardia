@@ -206,6 +206,7 @@ struct ArdiaApp: App {
       .onChange(of: settings.bool(.deckGrid), initial: true) { _, grid in deck.deck.layout = grid ? .grid : .stack }
       .onChange(of: mediaPreferences, initial: true) { _, preferences in WebSession.shared.mediaPreferences = preferences }
       .onChange(of: swipeNavigation, initial: true) { _, mode in WebSession.shared.swipeNavigation = mode }
+      .onChange(of: settings.defaultZoomPercent, initial: true) { _, percent in WebSession.shared.defaultZoom = PageZoom(percent: percent) }
       .onChange(of: settings.bool(.collapseBottomBar)) { _, _ in WebSession.shared.expandBars() }
       .onChange(of: live?.settings.bool(.miniPlayerEverySpace) ?? false, initial: true) { _, everySpace in model.miniPlayerEverySpace = everySpace }
     }

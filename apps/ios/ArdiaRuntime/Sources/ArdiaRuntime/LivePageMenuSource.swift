@@ -73,6 +73,8 @@ public final class LivePageMenuSource: PageMenuSource {
     return (scene?.keyWindow?.traitCollection ?? scene?.traitCollection)?.userInterfaceStyle == .dark
   }
 
+  private var zoomMemory: SiteZoomMemory { SiteZoomMemory(sites: sites, defaultZoom: web.defaultZoom) }
+
   private func liveSiteTab(_ tab: CoreTab, url: String) -> WebTab? {
     guard let current = web.existingTab(tab.id), current.isPrivate == tab.isPrivate, current.state.failure == nil,
       let host = current.pageURL?.host(), host == URL(string: url)?.host() else { return nil }
@@ -109,7 +111,8 @@ public final class LivePageMenuSource: PageMenuSource {
       site: SiteFacts(
         host: host,
         nightShade: nightShade.isOn(for: display.host, isPrivate: tab.isPrivate, dark: isDark),
-        zoomPercent: live?.state.zoom.percent ?? PageZoom(scale: entry.pageZoom).percent,
+        zoomPercent: live?.state.zoom.percent ?? zoomMemory.zoom(for: display.host, isPrivate: tab.isPrivate).percent,
+        defaultZoomPercent: web.defaultZoom.percent,
         desktopSite: live?.state.isDesktopSite ?? entry.desktopSite ?? false,
         permissions: tab.isPrivate ? [] : sites.permissions(for: display.host)
       )
@@ -148,9 +151,9 @@ public final class LivePageMenuSource: PageMenuSource {
     case .setZoom(let percent):
       guard let page = model.pageMenuContext, SiteFacts.standardZoomSteps.contains(percent) else { return }
       if let live = liveSiteTab(page.tab, url: page.url) {
-        live.zoom(percent == 100 ? .reset : percent > live.state.zoom.percent ? .zoomIn : .zoomOut)
+        live.setZoom(percent: percent)
       } else {
-        SiteZoomMemory(sites: sites).store(PageZoom(scale: Double(percent) / 100), for: page.display.host, isPrivate: page.tab.isPrivate)
+        zoomMemory.store(PageZoom(percent: percent), for: page.display.host, isPrivate: page.tab.isPrivate)
       }
     case .editAddress:
       model.editAddress(model.selectedTab?.url ?? "", incognito: model.selectedTab?.isPrivate ?? false)

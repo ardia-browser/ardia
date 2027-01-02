@@ -221,6 +221,7 @@ pub enum SettingKey {
     AutoArchiveInterval,
     NightShade,
     AdaptiveDarkSites,
+    DefaultPageZoom,
     SwipeNavigation,
     AppLinks,
     SearchSuggestions,

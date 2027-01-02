@@ -33,6 +33,23 @@ import Testing
     #expect(services.siteEntries["example.com"] == SiteEntry(desktopSite: true, nightShade: .always))
   }
 
+  @Test func savedSitesFollowTheDefaultZoomUntilTheyHaveTheirOwn() {
+    let services = DemoSettingsServices()
+    #expect(services.defaultZoomPercent == 100)
+    services.siteEntries = ["own.test": SiteEntry(pageZoom: 1.5), "dark.test": SiteEntry(nightShade: .always)]
+    services.set(.defaultPageZoom, to: .text("125"))
+    #expect(services.savedSite("dark.test", dark: false).zoomPercent == 125)
+    #expect(services.savedSite("own.test", dark: false).zoomPercent == 150)
+    #expect(services.savedSite("own.test", dark: false).defaultZoomPercent == 125)
+    services.performSavedSiteAction(.setZoom(percent: 100), host: "own.test")
+    #expect(services.siteEntries["own.test"] == SiteEntry(pageZoom: 1))
+    #expect(services.savedSite("own.test", dark: false).zoomPercent == 100)
+    services.performSavedSiteAction(.setZoom(percent: 125), host: "own.test")
+    #expect(services.siteEntries["own.test"] == nil)
+    services.set(.defaultPageZoom, to: .text("9000"))
+    #expect(services.defaultZoomPercent == 100)
+  }
+
   @Test func deletingSavedSiteClearsSettingsTrustAndPermissions() async {
     let services = DemoSettingsServices()
     services.siteEntries = [

@@ -32,6 +32,12 @@ resources (`res-launcher`, `res-system`, `res-shortcuts`) and the development ke
 The seeded Material palettes come from `mobile/shared/src/materialSchemes.ts`. The build reads nothing from
 `apps/phone`.
 
+## Page zoom
+
+Every site opens at Settings › Appearance › Default Page Zoom unless it has its own zoom, as on iPhone (#10429).
+`PhoneSitePreferences` keeps site zooms under the key the Expo app used, so those come back after the upgrade.
+The embedded Chromium preview applies neither yet.
+
 ## Shared tests
 
 Tests of Kotlin shared from `mobile/shared/android` stay in `mobile/shared/android/src/test`.

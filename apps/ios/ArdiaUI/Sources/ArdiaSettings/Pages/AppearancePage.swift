@@ -71,6 +71,17 @@ struct AppearancePage: View {
       } footer: {
         if reduceTransparency { Text("Reduce Transparency makes the bar opaque.").textRole(.tiny) }
       }
+      Section {
+        SettingPicker(.defaultPageZoom, selection: Binding(
+          get: { services.defaultZoomPercent },
+          set: { services.set(.defaultPageZoom, to: .text(String($0))) }
+        )) {
+          ForEach(SiteFacts.standardZoomSteps, id: \.self) { Text($0.formatted(.percent.scale(1))).tag($0) }
+        }
+      } footer: {
+        Text("Sites you zoom yourself keep their own zoom.")
+          .textRole(.tiny)
+      }
       if services.offers.appIcons {
         Section {
           SettingsPageLink(page: .appIcon, appIcon: services.appIcon)

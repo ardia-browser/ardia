@@ -22,16 +22,13 @@ import Testing
 }
 
 @Suite struct PageZoomTests {
-  @Test func `zoom steps clamp at both ends and reset to 100 percent`() {
-    var zoom = PageZoom.standard
-    #expect(zoom.percent == 100)
-    for _ in 0..<20 { zoom = zoom.applying(.zoomIn) }
-    #expect(!zoom.canZoomIn)
-    #expect(zoom.percent == 300)
-    for _ in 0..<20 { zoom = zoom.applying(.zoomOut) }
-    #expect(!zoom.canZoomOut)
-    #expect(zoom.percent == 50)
-    #expect(zoom.applying(.reset) == .standard)
+  @Test func `zoom steps clamp at both ends and keep every percent the settings offer`() {
+    #expect(PageZoom.standard.percent == 100)
+    #expect(PageZoom(percent: 1000).percent == 300)
+    #expect(!PageZoom(percent: 1000).canZoomIn)
+    #expect(PageZoom(percent: 1).percent == 50)
+    #expect(!PageZoom(percent: 1).canZoomOut)
+    #expect(SiteFacts.standardZoomSteps.map { PageZoom(percent: $0).percent } == SiteFacts.standardZoomSteps)
   }
 }
 
@@ -287,9 +284,9 @@ import Testing
     #expect(SitePermissionOrigin(scheme: "http", host: "example.com", port: 0) == nil)
   }
 
-  @Test func `zoom is stored per site, private zoom stays in memory, and 100 percent clears it`() {
+  @Test func `zoom is stored per site, private zoom stays in memory, and the default zoom clears it`() {
     let sites = store()
-    let memory = SiteZoomMemory(sites: sites)
+    let memory = SiteZoomMemory(sites: sites, defaultZoom: .standard)
     memory.store(PageZoom(scale: 1.5), for: "www.example.com", isPrivate: false)
     #expect(memory.zoom(for: "example.com", isPrivate: false).percent == 150)
     #expect(sites.sites["example.com"]?.pageZoom == 1.5)
@@ -299,6 +296,25 @@ import Testing
     memory.store(.standard, for: "example.com", isPrivate: false)
     #expect(sites.sites["example.com"] == nil)
     #expect(memory.zoom(for: "other.test", isPrivate: false) == .standard)
+  }
+
+  @Test func `sites follow a new default zoom unless they have their own, even at 100 percent`() {
+    let sites = store()
+    let before = SiteZoomMemory(sites: sites, defaultZoom: .standard)
+    before.store(PageZoom(percent: 150), for: "own.test", isPrivate: false)
+    let memory = SiteZoomMemory(sites: sites, defaultZoom: PageZoom(percent: 125))
+    #expect(memory.zoom(for: "own.test", isPrivate: false).percent == 150)
+    #expect(memory.zoom(for: "other.test", isPrivate: false).percent == 125)
+    #expect(memory.zoom(for: "other.test", isPrivate: true).percent == 125)
+    #expect(memory.zoom(for: nil, isPrivate: false).percent == 125)
+    memory.store(.standard, for: "other.test", isPrivate: false)
+    #expect(sites.sites["other.test"]?.pageZoom == 1)
+    #expect(memory.zoom(for: "other.test", isPrivate: false) == .standard)
+    memory.store(PageZoom(percent: 125), for: "own.test", isPrivate: true)
+    #expect(memory.zoom(for: "own.test", isPrivate: true).percent == 125)
+    #expect(memory.zoom(for: "own.test", isPrivate: false).percent == 150)
+    memory.store(PageZoom(percent: 125), for: "own.test", isPrivate: false)
+    #expect(sites.sites["own.test"] == nil)
   }
 
   @Test func `stored scales snap to the nearest zoom step`() {

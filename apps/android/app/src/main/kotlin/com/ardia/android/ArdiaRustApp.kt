@@ -9,6 +9,7 @@ import android.util.Log
 import android.view.Choreographer
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.DownloadCenter
+import com.ardia.android.browse.SitePermissions
 import com.ardia.android.browse.TabPictures
 import com.ardia.android.core.CoreStore
 import com.ardia.android.filtering.AndroidBlocking
@@ -24,6 +25,7 @@ import com.ardia.android.update.AppUpdates
 import com.ardia.browser.DevelopmentWebViewEngine
 import com.ardia.browser.WebViewWarmUp
 import com.ardia.mobile.SettingKey
+import com.ardia.phone.PhoneSitePreferences
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -101,8 +103,9 @@ class ArdiaRustApp : EngineApplication(), SyncOwner {
                     StartPreferencesStore.of(this@ArdiaRustApp).settleHistory(existingProfile = opened.flag(SettingKey.FINISHED_ONBOARDING) || opened.history.page(null, "", 1u, null).isNotEmpty())
                     Triple(opened, picturesDeferred.await(), AndroidBlocking(this@ArdiaRustApp, opened, scope))
                 }
+                val zooms = PhoneSitePreferences(getSharedPreferences(SitePermissions.PREFERENCES, MODE_PRIVATE))
                 val engine = DevelopmentWebViewEngine(
-                    this@ArdiaRustApp, AppLinkPreferences(store), bundled = bundledTabs, providerWarmUp = webViewWarmUp,
+                    this@ArdiaRustApp, AppLinkPreferences(store, zooms), bundled = bundledTabs, providerWarmUp = webViewWarmUp,
                 )
                 val downloads = DownloadCenter(this@ArdiaRustApp, store, { engine }, scope)
                 val browser = Browser(this@ArdiaRustApp, store, engine, downloads, pictures, blocking, scope)

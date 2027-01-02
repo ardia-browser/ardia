@@ -1,5 +1,6 @@
 package com.ardia.android.system
 
+import com.ardia.android.browse.DefaultPageZoom
 import com.ardia.android.browse.NightShadeController
 import com.ardia.android.core.CoreStore
 import com.ardia.browser.NightShadeMode
@@ -21,8 +22,16 @@ object AppLinks {
     fun opensInApps(store: CoreStore): Boolean = choice(store) == IN_APP
 }
 
-class AppLinkPreferences(private val store: CoreStore) : SitePreferences by SitePreferences.Defaults {
+class AppLinkPreferences(private val store: CoreStore, private val zooms: SitePreferences) : SitePreferences by SitePreferences.Defaults {
     override fun opensLinksInApps(host: String?, isPrivate: Boolean): Boolean = AppLinks.opensInApps(store)
 
     override fun nightShade(host: String?, isPrivate: Boolean): NightShadeMode = NightShadeController.of(store).mode(host, isPrivate)
+
+    override fun pageZoom(host: String?, isPrivate: Boolean): Double? = zooms.pageZoom(host, isPrivate)
+
+    override fun setPageZoom(host: String, isPrivate: Boolean, zoom: Double?) = zooms.setPageZoom(host, isPrivate, zoom)
+
+    override fun defaultPageZoom(): Double = DefaultPageZoom.of(store)
+
+    override fun endPrivateBrowsing() = zooms.endPrivateBrowsing()
 }

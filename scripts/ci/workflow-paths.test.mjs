@@ -7,6 +7,7 @@ import { dirname, join } from "node:path";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { test } from "node:test";
 import { chooseShards } from "./select-root-tests.mjs";
+import { STUCK } from "../lib/stuck.mjs";
 import { jobs, readYaml, workflows } from "./workflows.mjs";
 
 const platforms = ["macos", "linux", "windows"];
@@ -686,6 +687,97 @@ test("Windows verifies signatures in CI and checks the release installer hash be
   assert.equal(test.env.CHECK_SHARD, "${{ matrix.shard }}");
   const run = test.steps.map((step) => step.run).join("\n");
   assert.match(run, /Get-FileHash .* -Algorithm SHA256[\s\S]*-cne .*throw[\s\S]*installer-check\.ps1 .* -Shard \(\$env:CHECK_SHARD -split ","\)/);
+});
+
+test("every platform job that restores uBlock Origin seeds and conditionally saves its cache", () => {
+  const checked = [];
+  for (const name of ["_os-linux", "_os-windows", "_os-macos"]) {
+    for (const [id, job] of Object.entries(workflows[name].jobs)) {
+      const ubo = job.steps.findIndex((step) => step.uses === "./.github/actions/ubo");
+      if (ubo < 0) continue;
+      checked.push(`${name}/${id}`);
+      const seed = job.steps.findIndex((step, index) => index > ubo && step.uses === "./.github/actions/ubo-seed");
+      assert.ok(seed > ubo, `${name}/${id} must run ubo-seed after ubo`);
+      const save = String(job.steps[seed].with?.save ?? "");
+      assert.ok(save.includes("steps.ubo.outputs.cache_hit != 'true'"), `${name}/${id} must save ubo-seed on cache miss`);
+      if (id === "test") {
+        assert.ok(
+          save.includes("github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"),
+          `${name}/${id} must gate ubo-seed cache saves to main pushes`,
+        );
+      }
+    }
+  }
+  assert.deepEqual(checked.sort(), ["_os-linux/package", "_os-linux/test", "_os-macos/ubo-seed", "_os-windows/package", "_os-windows/test"]);
+});
+
+test("Linux CI fetches the engine and installs runtime packages concurrently and waits for both", { skip: process.platform === "win32" && "drives bash scripts" }, (t) => {
+  const step = workflows["_os-linux"].jobs.test.steps.find((s) => s.id === "linux-engine");
+  assert.ok(step);
+  const dir = mkdtempSync(join(tmpdir(), "linux-engine-overlap-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const binDir = join(dir, "scripts/build/linux");
+  mkdirSync(binDir, { recursive: true });
+  writeFileSync(join(binDir, "fetch-engine.sh"), `#!/bin/bash
+set -euo pipefail
+echo "fetch started" > "$STATE_DIR/fetch.here"
+echo "$FETCH_ERR" >&2
+if [ "$CHECK_OVERLAP" = 1 ]; then
+  i=0
+  while [ ! -e "$STATE_DIR/apt.here" ] && [ "$i" -lt 200 ]; do
+    i=$((i + 1))
+    sleep 0.05
+  done
+  [ -e "$STATE_DIR/apt.here" ] || { echo "fetch ran alone" >&2; exit 3; }
+fi
+if [ "$APT_FAIL_WAIT" = 1 ]; then
+  i=0
+  while [ ! -e "$STATE_DIR/apt.done" ] && [ "$i" -lt 200 ]; do
+    i=$((i + 1))
+    sleep 0.05
+  done
+  [ -e "$STATE_DIR/apt.done" ] || exit 4
+  echo "waited" > "$STATE_DIR/fetch.done"
+fi
+printf '%s' "$FETCH_OUT"
+exit "$FETCH_RC"
+`, { mode: 0o755 });
+  writeFileSync(join(binDir, "apt-install.sh"), `#!/bin/bash
+set -euo pipefail
+echo "apt started" > "$STATE_DIR/apt.here"
+if [ "$CHECK_OVERLAP" = 1 ]; then
+  i=0
+  while [ ! -e "$STATE_DIR/fetch.here" ] && [ "$i" -lt 200 ]; do
+    i=$((i + 1))
+    sleep 0.05
+  done
+  [ -e "$STATE_DIR/fetch.here" ] || { echo "apt ran alone" >&2; exit 5; }
+fi
+echo "done" > "$STATE_DIR/apt.done"
+exit "$APT_RC"
+`, { mode: 0o755 });
+  const cases = [
+    { name: "success", env: { CHECK_OVERLAP: "1", APT_FAIL_WAIT: "0", FETCH_OUT: "/engine path\n", FETCH_ERR: "fetch note", FETCH_RC: "0", APT_RC: "0" }, ok: true, output: "dir=/engine path\n", errMatch: /fetch note/ },
+    { name: "apt fails", env: { CHECK_OVERLAP: "0", APT_FAIL_WAIT: "1", FETCH_OUT: "/engine path\n", FETCH_ERR: "fetch stderr line", FETCH_RC: "0", APT_RC: "7" }, ok: false, output: "", errMatch: /fetch stderr line/, waited: true },
+    { name: "fetch fails", env: { CHECK_OVERLAP: "0", APT_FAIL_WAIT: "0", FETCH_OUT: "/partial\n", FETCH_ERR: "fetch broke", FETCH_RC: "9", APT_RC: "0" }, ok: false, output: "", errMatch: /fetch broke/ },
+    { name: "fetch empty", env: { CHECK_OVERLAP: "0", APT_FAIL_WAIT: "0", FETCH_OUT: "", FETCH_ERR: "empty note", FETCH_RC: "0", APT_RC: "0" }, ok: false, output: "", errMatch: /empty note/ },
+  ];
+  for (const c of cases) {
+    const stateDir = join(dir, c.name.replaceAll(" ", "-"));
+    mkdirSync(stateDir, { recursive: true });
+    const output = join(stateDir, "output");
+    writeFileSync(output, "");
+    const run = spawnSync("bash", ["-ec", step.run], {
+      cwd: dir,
+      encoding: "utf8",
+      timeout: STUCK,
+      env: { ...process.env, CPU: "x64", RUNNER_TEMP: stateDir, STATE_DIR: stateDir, GITHUB_OUTPUT: output, ...c.env },
+    });
+    assert.equal(run.status === 0, c.ok, `${c.name}: status=${run.status} stderr=${run.stderr}`);
+    assert.equal(readFileSync(output, "utf8"), c.output, c.name);
+    assert.match(run.stderr, c.errMatch, c.name);
+    if (c.waited) assert.ok(existsSync(join(stateDir, "fetch.done")), `${c.name} must wait for background fetch`);
+  }
 });
 
 test("old and new agent clients dispatch the same command and find its run by commit and nonce", () => {

@@ -279,6 +279,7 @@ jobs:
         with:
           chrome: ${{ github.workspace }}/engine-x64/chrome.exe
           out_dir: ${{ runner.temp }}/ubo
+          save: ${{ steps.ubo.outputs.cache_hit != 'true' }}
       - name: Assemble and create installers
         env:
           UBO: ${{ steps.ubo.outputs.ext_dir }}
@@ -580,6 +581,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: pwsh
         run: scripts/build/windows/fetch-engine.ps1 -Cpu $env:CPU -Out runtime
+      - if: inputs.mode == 'ci' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        uses: ./.github/actions/ubo-seed
+        with:
+          chrome: ${{ github.workspace }}/runtime/chrome.exe
+          out_dir: ${{ runner.temp }}/ubo
+          save: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.ubo.outputs.cache_hit != 'true' }}
       - name: Windows smoke
         shell: pwsh
         if: inputs.mode == 'ci' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)

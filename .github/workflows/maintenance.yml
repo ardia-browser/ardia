@@ -122,7 +122,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DRY_RUN: ${{ inputs.dry_run && '--dry-run' || '' }}
         shell: bash
-        run: node prune-caches.mjs ${DRY_RUN:+"$DRY_RUN"} --max-total-gb 7.5 --reserve-largest --prefer-main workspace-
+        run: node prune-caches.mjs ${DRY_RUN:+"$DRY_RUN"} --max-total-gb 7.5 --reserve-largest --prefer-main workspace- --prefer-main desktop-ubo- --newest-only desktop-ubo-v2- --newest-only desktop-ubo-win-v2-
     if: ((github.event_name == 'workflow_dispatch' && inputs.task == 'caches') || github.event.schedule == '*/15 * * * *')
     concurrency:
       group: caches

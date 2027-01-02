@@ -1,3 +1,4 @@
+use crate::bangs::is_bang_trigger;
 use crate::site_search::{CustomSiteSearch, same_shortcut};
 use crate::url::{host_of, search_url_for};
 use serde::{Deserialize, Deserializer, Serialize};
@@ -529,7 +530,7 @@ pub fn validate_custom_engine(
     let unchanged = engines
         .iter()
         .any(|e| Some(e.id.as_str()) == ignore_id && e.keyword.trim().to_lowercase() == *keyword);
-    if keyword.contains('!') && !unchanged {
+    if !is_bang_trigger(keyword) && !unchanged {
         return Err("The shortcut can't contain !.".into());
     }
     Ok(engine)

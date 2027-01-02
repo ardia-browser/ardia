@@ -12,6 +12,10 @@ pub const MAX_BANG_LIST_BYTES: usize = 4_000_000;
 const REQUIRED_TRIGGERS: [&str; 3] = ["gh", "w", "yt"];
 const DOCUMENT_MAGIC: &str = "ardia-bangs 1";
 
+pub fn is_bang_trigger(word: &str) -> bool {
+    !word.is_empty() && !word.contains(|c: char| c == '!' || c.is_whitespace())
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Bang {
     pub trigger: String,
@@ -123,11 +127,7 @@ impl BangTable {
             else {
                 return None;
             };
-            let triggers_ok = !triggers.is_empty()
-                && triggers.split(' ').all(|t| {
-                    !t.is_empty() && !t.contains('!') && !t.chars().any(char::is_whitespace)
-                });
-            if !triggers_ok
+            if !triggers.split(' ').all(is_bang_trigger)
                 || name.is_empty()
                 || stored.is_empty()
                 || !valid_template(&expand(stored))
@@ -147,19 +147,18 @@ impl BangTable {
             .filter_map(|e| {
                 let trigger = e.keyword.trim().to_lowercase();
                 let template = e.url.replace("%s", PLACEHOLDER);
-                (!trigger.is_empty() && !trigger.contains(['!', ' ']) && valid_template(&template))
-                    .then(|| {
-                        let home = home_of(&template);
-                        (
-                            trigger.clone(),
-                            Bang {
-                                trigger,
-                                name: e.name.clone(),
-                                template,
-                                home,
-                            },
-                        )
-                    })
+                (is_bang_trigger(&trigger) && valid_template(&template)).then(|| {
+                    let home = home_of(&template);
+                    (
+                        trigger.clone(),
+                        Bang {
+                            trigger,
+                            name: e.name.clone(),
+                            template,
+                            home,
+                        },
+                    )
+                })
             })
             .collect();
         BangTable(Arc::new(Source::Custom(bangs)))

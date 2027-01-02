@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use serde_json::Value;
+use state::omnibox::bangs::is_bang_trigger;
 use state::omnibox::engines::{SearchEngine, built_in_engines, validate_engine};
 use state::omnibox::url::host_of;
 
@@ -205,7 +206,7 @@ pub fn match_engine(
     let valid = |listed: &[SearchEngine]| {
         candidates
             .iter()
-            .filter(|candidate| !candidate.contains('!'))
+            .filter(|candidate| is_bang_trigger(candidate))
             .find(|candidate| validate_engine(&name, candidate, &url, listed, None).is_ok())
     };
     let keyword = valid(engines).or_else(|| valid(&[]))?.clone();

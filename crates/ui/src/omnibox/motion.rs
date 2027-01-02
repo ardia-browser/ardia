@@ -78,6 +78,15 @@ pub const MORPH: Spec = Spec {
     ..CURRENT
 };
 
+pub const FLOATING: Spec = Spec {
+    open: Drive::timed(theme::motion::FAST_MS),
+    close: Drive::over(theme::motion::duration::MICRO),
+    from_edge: true,
+    resize: Drive::timed(theme::motion::FAST_MS),
+    rows_out_ms: theme::motion::FAST_MS,
+    ..CURRENT
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Surface {
     Bar,
@@ -92,20 +101,10 @@ pub fn surface_of(variant: Variant) -> Surface {
 }
 
 pub fn spec_of(variant: Variant) -> Spec {
-    if variant == Variant::Floating {
-        return CURRENT;
+    if matches!(variant, Variant::Floating | Variant::Hero) {
+        return FLOATING;
     }
-    let spec = spec_for(surface_of(variant));
-    if variant.hero() {
-        Spec {
-            resize: spec.resize,
-            rows_in_ms: spec.rows_in_ms,
-            rows_out_ms: spec.rows_out_ms,
-            ..CURRENT
-        }
-    } else {
-        spec
-    }
+    spec_for(surface_of(variant))
 }
 
 crate::window::forget::window_state! {
@@ -319,11 +318,27 @@ pub fn pose(
     c: &Chrome,
     spec: Spec,
     variant: Variant,
-    (shown, field_fade_end): (f32, f32),
+    presence: (f32, f32),
     list_height: f32,
 ) -> Pose {
     let frame = view::panel_frame(c, variant, list_height > 0.0);
-    let height = view::panel_height(c, variant, list_height);
+    pose_for_frame(c, spec, variant, frame, presence, list_height, false)
+}
+
+fn pose_for_frame(
+    c: &Chrome,
+    spec: Spec,
+    variant: Variant,
+    frame: Frame,
+    (shown, field_fade_end): (f32, f32),
+    list_height: f32,
+    compact: bool,
+) -> Pose {
+    let height = if compact {
+        view::field_height(c, variant) + list_height
+    } else {
+        view::panel_height(c, variant, list_height)
+    };
     let full = Rect::new(frame.left, frame.top, frame.width, height);
     let scale = spec.shrunk + (1.0 - spec.shrunk) * shown;
     let trailing = variant == Variant::Dropdown && c.layout.trailing;
@@ -560,7 +575,16 @@ pub(crate) fn panel_layer_with_owner(
     if !open && shown <= 0.0 {
         return None;
     }
-    let pose = pose(c, spec, variant, (shown, field_fade_end), look_list.height);
+    let frame = view::resolved_frame(c, shown_panel, look_list.height > 0.0);
+    let pose = pose_for_frame(
+        c,
+        spec,
+        variant,
+        frame,
+        (shown, field_fade_end),
+        look_list.height,
+        shown_panel.compact_at_start(&c.state.settings),
+    );
     LOOK.with(|l| {
         *l.borrow_mut() = Some(Look {
             pose,
@@ -583,6 +607,36 @@ pub(crate) fn panel_layer_with_owner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn compact_opening_never_exceeds_the_settled_panel_height(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::{Browser, SteppedClock};
+        use state::settings::SettingsPatch;
+
+        let _clock = SteppedClock::start();
+        let browser = Browser::open(cx);
+        browser.new_tab(cx, "https://active.example");
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("newTabOpens", "commandBar")
+                .set("newTabCommandBar", "compact")
+                .set("commandBarShowPinned", false),
+        );
+        browser.keys(cx, "cmd-t");
+        browser.redraw(cx);
+        motion_clock::advance(Duration::from_millis(80));
+        browser.redraw(cx);
+        let opening = browser.drawn(cx, "command-panel");
+        motion_clock::advance(Duration::from_secs(1));
+        browser.redraw(cx);
+        let settled = browser.drawn(cx, "command-panel");
+        assert!(
+            opening.size.height <= settled.size.height,
+            "{opening:?} > {settled:?}"
+        );
+        assert!(browser.bounds(cx, "command-go").is_none());
+    }
 
     #[gpui::test]
     fn closing_panel_reuses_unchanged_results_and_tracks_selection(cx: &mut gpui::TestAppContext) {
@@ -651,14 +705,21 @@ mod tests {
     }
 
     #[test]
-    fn the_floating_command_bar_opens_at_full_size() {
-        assert_eq!(spec_of(Variant::Floating), CURRENT);
+    fn the_floating_command_bar_opens_from_top_edge_and_animates_candidates() {
+        let spec = spec_of(Variant::Floating);
+        assert!(spec.from_edge);
+        assert!(!spec.from_field);
+        assert_eq!(spec.shrunk, 1.0);
+        assert!(!spec.open.instant());
+        assert!(!spec.close.instant());
+        assert_eq!(spec.resize, MORPH.resize);
+        assert_eq!(spec.rows_in_ms, MORPH.rows_in_ms);
+        assert_eq!(spec.rows_out_ms, MORPH.rows_out_ms);
     }
 
     #[test]
     fn the_variants_are_fast_and_close_faster_than_they_open() {
-        {
-            let spec = MORPH;
+        for spec in [MORPH, FLOATING] {
             assert!(spec.close.ms <= 100);
             if spec.open.spring.is_none() && !spec.open.instant() {
                 assert!(spec.open.ms > spec.close.ms);

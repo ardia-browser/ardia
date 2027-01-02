@@ -124,73 +124,154 @@ function arms(body) {
   });
 }
 
-const POSTFIX_CALL = /^\.\s*(or|or_else|xor|and|and_then|unwrap_or\w*|map_or\w*|is_\w+|filter)\b/;
+const POSTFIX_CALL = /^\.\s*(or|or_else|xor|and|and_then|unwrap_or\w*|map_or\w*|map|is_\w+|filter)\b/;
 
-function argState(suffix, at, position = 0) {
+const UNKNOWN = { some: true, none: true };
+
+function mergePayloads(sources) {
+  if (!sources.length) return undefined;
+  return {
+    some: sources.some((p) => (p ?? UNKNOWN).some),
+    none: sources.some((p) => (p ?? UNKNOWN).none),
+  };
+}
+
+function argInfo(suffix, at, position = 0) {
   const open = suffix.indexOf("(", at);
   const close = open >= 0 ? findTopLevel(suffix, ")", open) : -1;
-  if (close < 0) return { some: true, none: true };
-  const fallback = callArgs(suffix.slice(open, close + 1))[position] ?? "";
-  const paths = outcomes(fallback.replace(/^(?:async\s+)?(?:move\s+)?\|[^|]*\|\s*(?:->[^{]*)?/, "").trim());
-  return { some: paths.some((path) => path.some), none: paths.some((path) => path.none) };
+  if (close < 0) return { some: true, none: true, payload: UNKNOWN, exits: [], reaches: true };
+  const raw = callArgs(suffix.slice(open, close + 1))[position] ?? "";
+  const closure = /^(?:async\s+)?(?:move\s+)?\|[^|]*\|\s*(?:->[^{]*)?/.exec(raw);
+  const paths = outcomes((closure ? raw.slice(closure[0].length) : raw).trim());
+  const exits = closure ? [] : paths.filter((path) => path.exits);
+  const valuePaths = closure ? paths : paths.filter((path) => !path.exits);
+  const somePaths = valuePaths.filter((path) => path.some);
+  return {
+    some: somePaths.length > 0,
+    none: valuePaths.some((path) => path.none),
+    payload: mergePayloads(somePaths.map((path) => path.payload)),
+    exits,
+    reaches: valuePaths.length > 0,
+  };
 }
 
 function withPostfix(paths, suffix) {
   for (const at of topLevel(suffix)) {
-    if (suffix[at] === "?") paths = paths.map((path) => !path.some ? { ...path, exits: true } : { ...path, none: true });
+    if (suffix[at] === "?") {
+      paths = paths.flatMap((path) => {
+        if (path.exits) return [path];
+        if (!path.some) return [{ exits: true, some: false, none: true }];
+        const inner = path.payload ?? UNKNOWN;
+        const unwrapped = { exits: false, some: inner.some, none: inner.none };
+        return path.none ? [{ exits: true, some: false, none: true }, unwrapped] : [unwrapped];
+      });
+    }
     if (suffix[at] !== ".") continue;
+    if (!paths.some((path) => !path.exits)) continue;
     const method = POSTFIX_CALL.exec(suffix.slice(at))?.[1];
     if (!method) continue;
     if (method.startsWith("is_")) {
-      paths = paths.map((path) => path.exits ? path : { ...path, some: true, none: false });
+      paths = paths.map((path) => path.exits ? path : { ...path, some: true, none: false, payload: undefined });
       continue;
     }
     if (method === "filter") {
       paths = paths.map((path) => path.exits ? path : { ...path, none: true });
       continue;
     }
-    const b = argState(suffix, at);
-    const f = method.startsWith("map_or") ? argState(suffix, at, 1) : null;
+    const b = argInfo(suffix, at);
+    const f = method.startsWith("map_or") ? argInfo(suffix, at, 1) : null;
+    if (!b.reaches) {
+      paths = [...paths.filter((path) => path.exits), ...b.exits];
+      continue;
+    }
+    if (f && !f.reaches) {
+      paths = [...paths.filter((path) => path.exits), ...b.exits, ...f.exits];
+      continue;
+    }
     paths = paths.map((path) => {
       if (path.exits) return path;
-      if (method === "xor") return { ...path, some: (path.some && b.none) || (path.none && b.some), none: (path.some && b.some) || (path.none && b.none) };
-      if (method === "and" || method === "and_then") return { ...path, some: path.some && b.some, none: path.none || (path.some && b.none) };
-      if (f) return { ...path, some: (path.none && b.some) || (path.some && f.some), none: (path.none && b.none) || (path.some && f.none) };
-      return { ...path, some: path.some || (path.none && b.some), none: path.none && b.none };
+      const ap = path.payload ?? UNKNOWN;
+      const bp = b.payload ?? UNKNOWN;
+      if (method === "map") return { ...path, payload: path.some ? { some: b.some, none: b.none } : undefined };
+      if (method === "xor") {
+        const keepA = path.some && b.none;
+        const keepB = path.none && b.some;
+        return {
+          ...path,
+          some: keepA || keepB,
+          none: (path.some && b.some) || (path.none && b.none),
+          payload: mergePayloads([...(keepA ? [ap] : []), ...(keepB ? [bp] : [])]),
+        };
+      }
+      if (method === "and" || method === "and_then") {
+        return { ...path, some: path.some && b.some, none: path.none || (path.some && b.none), payload: path.some && b.some ? bp : undefined };
+      }
+      if (f) {
+        const keepB = path.none && b.some;
+        const keepF = path.some && f.some;
+        return {
+          ...path,
+          some: keepB || keepF,
+          none: (path.none && b.none) || (path.some && f.none),
+          payload: mergePayloads([...(keepB ? [bp] : []), ...(keepF ? [f.payload ?? UNKNOWN] : [])]),
+        };
+      }
+      if (method.startsWith("unwrap_or")) {
+        return {
+          ...path,
+          some: (path.some && ap.some) || (path.none && b.some),
+          none: (path.some && ap.none) || (path.none && b.none),
+          payload: path.none && b.some ? b.payload : undefined,
+        };
+      }
+      const keepB = path.none && b.some;
+      return {
+        ...path,
+        some: path.some || keepB,
+        none: path.none && b.none,
+        payload: mergePayloads([...(path.some ? [ap] : []), ...(keepB ? [bp] : [])]),
+      };
     });
+    if (b.exits.length || f?.exits.length) paths.push(...b.exits, ...(f?.exits ?? []));
   }
   return paths;
+}
+
+function splitLet(expr) {
+  const code = maskLiterals(expr);
+  let eq = -1;
+  for (const at of topLevel(code)) {
+    if (code[at] === "=" && code[at + 1] !== "=" && code[at + 1] !== ">" && !/[=!<>]/.test(code[at - 1] ?? "")) {
+      eq = at;
+      break;
+    }
+  }
+  if (eq < 0) return null;
+  const rhs = expr.slice(eq + 1).trim();
+  const rhsCode = maskLiterals(rhs);
+  let init = rhs;
+  let diverge = "";
+  if (!/^if\b/.test(rhs)) {
+    for (const at of topLevel(rhsCode)) {
+      if (/^else\b/.test(rhsCode.slice(at)) && !/[\w$]/.test(rhsCode[at - 1] ?? "")) {
+        init = rhs.slice(0, at).trim();
+        diverge = rhs.slice(at + 4).trim();
+        break;
+      }
+    }
+  }
+  return { init, diverge };
 }
 
 function outcomes(expr) {
   expr = expr.trim();
   if (/^let\b/.test(expr)) {
-    const code = maskLiterals(expr);
-    let eq = -1;
-    for (const at of topLevel(code)) {
-      if (code[at] === "=" && code[at + 1] !== "=" && code[at + 1] !== ">" && !/[=!<>]/.test(code[at - 1] ?? "")) {
-        eq = at;
-        break;
-      }
-    }
-    if (eq < 0) return [{ exits: false, some: true, none: true }];
-    const rhs = expr.slice(eq + 1).trim();
-    const rhsCode = maskLiterals(rhs);
-    let init = rhs;
-    let diverge = "";
-    if (!/^if\b/.test(rhs)) {
-      for (const at of topLevel(rhsCode)) {
-        if (/^else\b/.test(rhsCode.slice(at)) && !/[\w$]/.test(rhsCode[at - 1] ?? "")) {
-          init = rhs.slice(0, at).trim();
-          diverge = rhs.slice(at + 4).trim();
-          break;
-        }
-      }
-    }
-    const initPaths = outcomes(init);
+    const parts = splitLet(expr);
+    if (!parts) return [{ exits: false, some: true, none: true }];
+    const initPaths = outcomes(parts.init);
     if (initPaths.every((path) => path.exits)) return initPaths;
     const exits = initPaths.filter((path) => path.exits);
-    if (diverge) exits.push(...outcomes(diverge).filter((path) => path.exits));
+    if (parts.diverge) exits.push(...outcomes(parts.diverge).filter((path) => path.exits));
     return [...exits, { exits: false, some: true, none: true }];
   }
   if (/^return\b/.test(expr)) {
@@ -205,7 +286,9 @@ function outcomes(expr) {
     if (close >= 0) {
       const inner = outcomes(expr.slice(some[0].length, close));
       if (inner.every((path) => path.exits)) return inner;
-      return [...inner.filter((path) => path.exits), ...withPostfix([{ exits: false, some: true, none: false }], code.slice(close + 1))];
+      const innerValue = inner.filter((path) => !path.exits);
+      const payload = { some: innerValue.some((path) => path.some), none: innerValue.some((path) => path.none) };
+      return [...inner.filter((path) => path.exits), ...withPostfix([{ exits: false, some: true, none: false, payload }], code.slice(close + 1))];
     }
   }
   const label = /^'\w+\s*:\s*/.exec(expr);
@@ -274,38 +357,143 @@ function branchOutcomes(expr) {
 
 const STATE_LOCK = /\bself\s*\.\s*state\s*\.\s*(?:try_)?lock\s*\(/;
 
-function handlers(body) {
-  const found = [];
-  const statements = splitTopLevel(body.slice(1, -1), ";");
-  let locked = false;
-  for (const [i, statement] of statements.entries()) {
-    const code = maskLiterals(statement);
-    const head = /^(?:let\b[^=]*=\s*|return\s+)?(?:Some\s*\(\s*)?match\b/.exec(code);
-    const header = head ? branchHeader(code, head[0].length - 5) : null;
-    const open = header?.open ?? -1;
-    const lock = code.search(STATE_LOCK);
-    const beforeLock = !locked && (lock < 0 || lock > open);
-    locked ||= lock >= 0;
-    if (open < 0) continue;
-    const close = closingBrace(code, open);
-    const tail = i === statements.length - 1 && !/;\s*}$/.test(body);
-    const returned = !code.startsWith("let") && (tail || code.startsWith("return")) && !STATE_LOCK.test(code.slice(close + 1));
-    let guardLocked = false;
-    for (const { pattern, value } of arms(statement.slice(open + 1, close))) {
-      const maskedPattern = maskLiterals(pattern);
-      if (/\bif\b/.test(maskedPattern)) {
-        guardLocked ||= STATE_LOCK.test(maskedPattern);
-        continue;
-      }
-      const names = matches(pattern, /"(\w+)"/g);
-      if (!names.length) continue;
-      const paths = outcomes(value);
-      const refuses = paths.every((path) => !path.some);
-      const exits = returned || paths.every((path) => path.exits);
-      const early = beforeLock && !guardLocked && exits && !STATE_LOCK.test(maskLiterals(value));
-      for (const name of names) found.push({ name, refuses, early });
+function splitGuard(pattern) {
+  const masked = maskLiterals(pattern);
+  for (const at of topLevel(masked)) {
+    if (/^if\b/.test(masked.slice(at)) && !/[\w#]/.test(masked[at - 1] ?? "")) {
+      return { head: pattern.slice(0, at).trim(), guard: masked.slice(at + 2) };
     }
   }
+  return { head: pattern.trim(), guard: "" };
+}
+
+function patternCanMatch(head, name) {
+  head = head.trim().replace(/^\|\s*/, "");
+  const masked = maskLiterals(head);
+  const parts = [];
+  let from = 0;
+  for (const at of topLevel(masked)) {
+    if (masked[at] !== "|") continue;
+    parts.push(head.slice(from, at).trim());
+    from = at + 1;
+  }
+  parts.push(head.slice(from).trim());
+  if (parts.length > 1) return parts.filter(Boolean).some((part) => patternCanMatch(part, name));
+  head = head.replace(/^(?:ref\s+)?(?:mut\s+)?\w+\s*@\s*/, "");
+  const unwrapped = /^(?:(?:Option::)?Some)?\s*\(([\s\S]*)\)$/.exec(head);
+  if (unwrapped && findTopLevel(maskLiterals(head), ")", head.indexOf("(")) === head.length - 1) {
+    return patternCanMatch(unwrapped[1], name);
+  }
+  if (/^(?:Option::)?None$/.test(head)) return false;
+  const literal = /^"(\w+)"$/.exec(head);
+  if (literal) return literal[1] === name;
+  return true;
+}
+
+function bindingReachesReturn(ident, rest, hasTail, inReturnPos) {
+  if (!ident || ident.startsWith("_")) return false;
+  for (const [j, stmt] of rest.entries()) {
+    const code = maskLiterals(stmt);
+    const isTail = j === rest.length - 1 && hasTail && inReturnPos;
+    const returned = isTail || /^return\b/.test(code);
+    if (returned && [...code.matchAll(/(?<![.\w$])([A-Za-z_]\w*)\b/g)].some((m) => m[1] === ident)) {
+      if (outcomes(stmt).some((path) => path.some)) return true;
+    }
+    if (/^let\s+(?:mut\s+)?([A-Za-z_]\w*)\b/.exec(code)?.[1] === ident) return false;
+  }
+  return false;
+}
+
+function handlers(body) {
+  const found = [];
+  function scanMatch(stmt, code, matchStart, lockedBefore, valueReachesReturn, allowEarlyReturn, conditional) {
+    const header = branchHeader(code, matchStart);
+    const open = header?.open ?? -1;
+    if (open < 0) return;
+    const close = closingBrace(code, open);
+    const lock = code.search(STATE_LOCK);
+    const beforeLock = !lockedBefore && (lock < 0 || lock > open);
+    const returned = allowEarlyReturn && !STATE_LOCK.test(code.slice(close + 1));
+    const lockedGuards = [];
+    for (const { pattern, value } of arms(stmt.slice(open + 1, close))) {
+      const { head, guard } = splitGuard(pattern);
+      if (guard) {
+        if (STATE_LOCK.test(guard)) lockedGuards.push(head);
+        continue;
+      }
+      const names = matches(head, /"(\w+)"/g);
+      if (!names.length) continue;
+      const paths = outcomes(value);
+      const refuses = !paths.some((path) => path.some && (valueReachesReturn || path.exits));
+      const exits = returned || paths.every((path) => path.exits);
+      const valueLocks = STATE_LOCK.test(maskLiterals(value));
+      for (const name of names) {
+        const guardLocked = lockedGuards.some((guardHead) => patternCanMatch(guardHead, name));
+        const early = !conditional && beforeLock && !guardLocked && exits && !valueLocks;
+        found.push({ name, refuses, early });
+      }
+    }
+  }
+  function scanExpr(expr, lockedBefore, inReturnPos, allowEarlyReturn, conditional) {
+    expr = expr.trim();
+    const code = maskLiterals(expr);
+    if (/^return\b/.test(code)) {
+      scanExpr(expr.slice(6), lockedBefore, true, true, conditional);
+      return;
+    }
+    const some = /^(?:Option(?:::<[^>]*>)?::)?Some\s*\(/.exec(code);
+    if (some) {
+      const close = findTopLevel(code, ")", some[0].length - 1);
+      if (close >= 0) {
+        scanExpr(expr.slice(some[0].length, close), lockedBefore, inReturnPos, allowEarlyReturn && !STATE_LOCK.test(code.slice(close + 1)), conditional);
+        return;
+      }
+    }
+    if (/^(?:unsafe|const)\s*(?=\{)/.test(code)) {
+      scanExpr(expr.replace(/^(?:unsafe|const)\s*/, ""), lockedBefore, inReturnPos, allowEarlyReturn, conditional);
+      return;
+    }
+    if (code.startsWith("{")) {
+      const close = closingBrace(code, 0);
+      scanBlock(expr.slice(0, close + 1), lockedBefore, inReturnPos, allowEarlyReturn && !STATE_LOCK.test(code.slice(close + 1)), conditional);
+      return;
+    }
+    if (/^match\b/.test(code)) {
+      scanMatch(expr, code, 0, lockedBefore, inReturnPos, allowEarlyReturn, conditional);
+      return;
+    }
+    if (/^if\b/.test(code)) {
+      const header = branchHeader(code);
+      if (!header) return;
+      const condLocks = STATE_LOCK.test(code.slice(0, header.open));
+      const close = closingBrace(code, header.open);
+      scanBlock(expr.slice(header.open, close + 1), lockedBefore || condLocks, inReturnPos, false, true);
+      const otherwise = expr.slice(close + 1).trim().replace(/^else\s*/, "");
+      if (otherwise) scanExpr(otherwise, lockedBefore || condLocks, inReturnPos, false, true);
+    }
+  }
+  function scanBlock(block, lockedBefore, inReturnPos, allowEarlyReturn, conditional) {
+    const statements = splitTopLevel(block.slice(1, -1), ";");
+    const hasTail = !/;\s*}$/.test(block);
+    let locked = lockedBefore;
+    for (const [i, stmt] of statements.entries()) {
+      const code = maskLiterals(stmt);
+      const isTail = i === statements.length - 1 && hasTail;
+      if (/^let\b/.test(code)) {
+        const parts = splitLet(stmt);
+        if (parts) {
+          const ident = /^let\s+(?:mut\s+)?([A-Za-z_]\w*)\b/.exec(code)?.[1] ?? null;
+          const reached = bindingReachesReturn(ident, statements.slice(i + 1), hasTail, inReturnPos);
+          scanExpr(parts.init, locked, reached, false, conditional);
+          if (parts.diverge) scanExpr(parts.diverge, locked || STATE_LOCK.test(maskLiterals(parts.init)), false, false, true);
+        }
+      } else {
+        scanExpr(stmt, locked, isTail && inReturnPos, isTail && allowEarlyReturn, conditional);
+      }
+      locked ||= STATE_LOCK.test(code);
+    }
+  }
+  scanBlock(body, false, true, true, false);
   return found;
 }
 
@@ -370,6 +558,17 @@ test("the question check notices one that is refused or unknown, wherever it wou
   const localDecide = decideFn.replace("Some(match question", "let decision = match question").replace(/\n    \}\)\n\}$/, "\n    };\n    Some(decision)\n}");
   assert.notEqual(localDecide, decideFn);
   assert.deepEqual(unanswered(["handleKey", "preHandleKey", "swipeBack"], { ...code, policy: code.policy.replace(decideFn, localDecide) }), []);
+  const ifLetDecide = decideFn
+    .replace('Some(match question.get("question")?.as_str()? {', 'if let Some(name) = question.get("question").and_then(Value::as_str) {\n        Some(match name {')
+    .replace(/\n    \}\)\n\}$/, "\n        })\n    } else {\n        None\n    }\n}");
+  assert.notEqual(ifLetDecide, decideFn);
+  assert.deepEqual(unanswered(["handleKey", "preHandleKey", "swipeBack"], { ...code, policy: code.policy.replace(decideFn, ifLetDecide) }), []);
+  const blockDecide = decideFn.replace("Some(match question", "Some({ match question").replace(/\n    \}\)\n\}$/, "\n    } })\n}");
+  assert.notEqual(blockDecide, decideFn);
+  assert.deepEqual(unanswered(["handleKey", "preHandleKey", "swipeBack"], { ...code, policy: code.policy.replace(decideFn, blockDecide) }), []);
+  assert.deepEqual(unanswered(["handleKey"], { policy: 'fn decide() { { match name { "handleKey" => Some(false), _ => None } } }', desktop: "" }), []);
+  assert.deepEqual(unanswered(["handleKey"], { policy: 'fn decide() { let _decision = match name { "handleKey" => Some(false), _ => None }; None }', desktop: "" }), ["handleKey"]);
+  assert.deepEqual(unanswered(["handleKey"], { policy: 'fn decide() { let decision = match name { "handleKey" => Some(false), _ => None }; None }', desktop: "" }), ["handleKey"]);
 });
 
 test("a question is refused only when every match arm refuses, including braced arms (#18793)", () => {
@@ -380,6 +579,9 @@ test("a question is refused only when every match arm refuses, including braced 
   for (const refusal of [
     "match listening() { true => None, false => None }.or(None)?",
     "match listening() { true => None, false => None }.or_else(|| { None })?",
+    "None.or(Some(None::<bool>))?",
+    "{ None.or_else(|| { return Some(false); }); return None; }",
+    "{ None.or_else(|| { return None; })?; return Some(true); }",
     "{ None }.xor(Option::None)?",
     "None.xor(Some(false)).xor(Some(true))?",
     "None.or(Some(false)).xor(Some(true))?",
@@ -415,6 +617,8 @@ test("a question is refused only when every match arm refuses, including braced 
     "match listening() { true => None, false => None }.or_else(|| { Some(false) })?",
     "{ None }.or(None).unwrap_or(false)",
     "None.or(Some(false))?",
+    "None.or(Some(Some(false)))?",
+    "Some(false).xor({ if ready { return Some(true); } Some(true) })",
     "None.or(Some(false)).xor(None)?",
     "None.xor(Some(false))?",
     "None.map_or(a < b, |_| c > d)",
@@ -484,6 +688,7 @@ test("holdsTerminate must return before the desktop tries to lock state (#18793)
     wrapped.replace(" })", " }).map(Value::Bool)"),
     `${mapped.replace("Some(held())", "return Some(held())")}.or_else(|| self.state.try_lock())`,
     'match { name } { Some("holdsTerminate") => return Some(held()), _ => None }',
+    'match name { Some("dialogParent") if self.state.try_lock().is_none() => return None, Some("holdsTerminate") => return Some(held()), _ => {} }',
     'match name { Some("holdsTerminate") => return Some(held()), _ if self.state.try_lock().is_none() => return None, _ => {} }',
   ]) assert.deepEqual(check(early), [], early);
   for (const late of [
@@ -494,6 +699,7 @@ test("holdsTerminate must return before the desktop tries to lock state (#18793)
     'let decision = match name { Some("holdsTerminate") => Some(held()), _ => None }; let state = self.state.try_lock()?; decision',
     'match { let _s = self.state.try_lock()?; name } { Some("holdsTerminate") => return Some(held()), _ => None }',
     'match name { _ if self.state.try_lock().is_none() => return None, Some("holdsTerminate") => return Some(held()), _ => {} }',
+    'match name { Some("dialogParent") | _ if self.state.try_lock().is_none() => return None, Some("holdsTerminate") => return Some(held()), _ => {} }',
     `${lock} ${dispatch(answer)}`,
     `${dispatch(answer).replace("=>", "if ready =>")} ${lock}`,
     dispatch(`${lock} ${answer}`),

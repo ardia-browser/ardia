@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { changedFiles, plan } from "./plan.mjs";
+import { macTestFiles, testSource } from "./select-root-tests.mjs";
 import "../lib/scratch-git.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
@@ -26,7 +27,7 @@ for (const [files, expected] of [
   [[".config/sgconfig.yml", "crates/ui/src/lib.rs", "crates/shell-migration/src/lib.rs", "engine/desktop/a.cc", "packaging/cli/a.sh"], desktop],
   [["engine/linux/a.cc", "packaging/nix/packages.json"], ["linux"]],
   [["packaging/windows/a.ps1", "engine/windows/a.cc"], ["windows"]],
-  [["packaging/macos/build.sh", ".github/workflows/_os-macos.yml", "scripts/dev/agent/build-folders-lib.mjs", "scripts/perf/desktop/acmark.test.mjs", "scripts/native-popover.test.mjs", "tools/checks/invariants.test.mjs", "tools/checks/ux-invariants.test.mjs"], ["macos"]],
+  [["packaging/macos/build.sh", ".github/workflows/_os-macos.yml"], ["macos"]],
   [["apps/site/server/feedback.ts", "apps/docs/a", "apps/bot/a", "apps/dashboard/a", "apps/vault/a", "infra/lib.sh", "integrations/raycast/a"], ["web"]],
   [["spec/data/tlds.ts", "spec/data/bangList.json"], [...desktop, "mobile", "web"]],
   [["Cargo.toml", "Cargo.lock", "rust-toolchain.toml"], [...desktop, "mobile"]],
@@ -35,6 +36,53 @@ for (const [files, expected] of [
 ]) {
   for (const file of files) test(file, () => assert.deepEqual(lanes([file]), expected));
 }
+
+test("script-only Mac paths select macos_scripts without triggering native macOS build or Clippy", () => {
+  for (const file of [
+    "scripts/dev/agent/build-folders-lib.mjs",
+    "scripts/perf/desktop/acmark.test.mjs",
+    "scripts/native-popover.test.mjs",
+    "tools/checks/ux-invariants.test.mjs",
+  ]) {
+    const result = plan([file]);
+    assert.equal(result.macos, false, file);
+    assert.equal(result.macos_scripts, true, file);
+    assert.deepEqual(lanes([file]), [], file);
+    assert.equal(plan([file], { draft: true }).macos_scripts, false, `${file} (draft)`);
+  }
+  for (const file of ["scripts/mobile/build-android-core.sh", "scripts/mobile/build-android-core.test.mjs"]) {
+    const result = plan([file]);
+    assert.equal(result.macos, false, file);
+    assert.equal(result.macos_scripts, true, file);
+    assert.equal(result.mobile, true, file);
+  }
+});
+
+test("invariant checks and every macOS script test stay aligned with macos_scripts", () => {
+  const trackedTests = execFileSync("git", ["-C", root, "ls-tree", "-r", "--name-only", "HEAD"], { encoding: "utf8" })
+    .split("\n")
+    .filter((file) => /\.test\.mjs$/.test(file));
+  const sources = new Map(trackedTests.map((file) => [file, testSource(file)]));
+  const invariantFiles = [
+    "tools/checks/invariants.test.mjs",
+    ...readdirSync(join(root, "tools/checks/invariants"))
+      .filter((name) => name.endsWith(".mjs"))
+      .map((name) => `tools/checks/invariants/${name}`),
+  ];
+  for (const file of invariantFiles) {
+    for (const files of [[file], [file, "plugins/cli/ts/src/browse/commands/wait.ts"]]) {
+      const result = plan(files);
+      assert.equal(result.macos, false, files.join(", "));
+      assert.equal(result.macos_scripts, false, files.join(", "));
+    }
+    assert.deepEqual(macTestFiles({ changedFiles: [file], sources }), [], file);
+  }
+  const allMacTests = macTestFiles({ changedFiles: null, sources });
+  assert.ok(allMacTests.length > 0);
+  for (const file of allMacTests) {
+    assert.equal(plan([file]).macos_scripts, true, file);
+  }
+});
 
 test("every crate in MOBILE_ROOT_CRATES selects both iOS and Android", () => {
   assert.ok(mobileRootCrates.length > 0);
@@ -186,7 +234,7 @@ exit "$STATUS"
   ]) {
     await t.test(reason, () => {
       const result = run(sha, status);
-      for (const key of ["macos", "windows", "linux", "ios", "android", "mobile", "web", "cli", "rust", "deny", "arm64"]) {
+      for (const key of ["macos", "macos_scripts", "windows", "linux", "ios", "android", "mobile", "web", "cli", "rust", "deny", "arm64"]) {
         assert.equal(result[key], "true", key);
       }
       assert.equal(result.base_sha, "");

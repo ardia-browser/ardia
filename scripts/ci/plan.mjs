@@ -13,8 +13,11 @@ export function plan(files, { full = false, draft = false, main = false } = {}) 
   const both = full || touches(/^(mobile\/|scripts\/mobile\/|\.github\/workflows\/_mobile\.yml$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|spec\/data\/(bangList\.json|tlds\.ts)$|crates\/(mobile[^/]*|uniffi-bindgen|import-ffi|import-core|engine-ffi|omnibox|browsing|content-rules|crypto|flight-recorder|sync-core|sync-merge|sync-protocol|theme)\/)/);
   const ios = both || touches(/^apps\/ios\//);
   const android = both || touches(/^apps\/android\//);
+  const macos = affected("macos");
+  const macos_scripts = macos || (ready && touches(/^(scripts\/(?:dev|perf)\/|scripts\/native-popover\.test\.mjs$|scripts\/mobile\/build-android-core\.(?:sh|test\.mjs)$|tools\/checks\/ux-invariants)/));
   return {
-    macos: affected("macos") || (ready && touches(/^(scripts\/(?:dev|perf)\/|scripts\/native-popover\.test\.mjs$|tools\/checks\/(?:invariants|ux-invariants))/)),
+    macos,
+    macos_scripts,
     linux: affected("linux") || (ready && touches(/^packaging\/nix\//)),
     windows: affected("windows"),
     parity: touches(/^(spec\/(feature-matrix\.json$|desktop-stubs\/)|engine\/desktop-unsupported-ops\.json$)/),

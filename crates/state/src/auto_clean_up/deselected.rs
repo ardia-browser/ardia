@@ -3,8 +3,7 @@ use crate::TabId;
 use crate::model::Millis;
 use crate::state::{BrowserState, TabMap};
 use crate::tab_share::family_key;
-use crate::tabs::Tab;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 const SHARDS: usize = 64;
@@ -25,109 +24,109 @@ impl PartialEq for Deselected {
 #[derive(Debug)]
 struct Families {
     tabs: TabMap,
-    members: Arc<HashMap<String, Vec<TabId>>>,
-}
-
-fn family_of(t: &Tab) -> (&str, &str) {
-    (t.profile_id.as_str(), t.pin_key())
+    pinned: Arc<HashMap<String, Vec<TabId>>>,
 }
 
 impl Families {
     fn of(tabs: &TabMap) -> Families {
-        let mut members: HashMap<String, Vec<TabId>> = HashMap::with_capacity(tabs.len());
-        for t in tabs.values() {
-            members.entry(family_key(t)).or_default().push(t.id.clone());
+        let mut pinned: HashMap<String, Vec<TabId>> = HashMap::new();
+        for t in tabs.values().filter(|t| t.pin_key.is_some()) {
+            pinned.entry(family_key(t)).or_default().push(t.id.clone());
         }
         Families {
             tabs: tabs.clone(),
-            members: Arc::new(members),
+            pinned: Arc::new(pinned),
         }
     }
 
-    fn fit(&self, tabs: &TabMap) -> bool {
-        tabs.same_ids(&self.tabs)
-            && tabs.changed_ids(&self.tabs).iter().all(|id| {
-                match (tabs.get(id), self.tabs.get(id)) {
-                    (Some(now), Some(was)) => family_of(now) == family_of(was),
-                    _ => false,
-                }
+    fn members<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
+        key.match_indices('\u{1}')
+            .filter_map(move |(split, _)| {
+                let t = self.tabs.get(&key[split + 1..])?;
+                (t.pin_key.is_none() && t.profile_id.as_str() == &key[..split])
+                    .then_some(t.id.as_str())
             })
+            .chain(
+                self.pinned
+                    .get(key)
+                    .into_iter()
+                    .flatten()
+                    .map(TabId::as_str),
+            )
     }
 
-    fn refreshed(&self, tabs: &TabMap) -> Families {
-        Families {
-            tabs: tabs.clone(),
-            members: Arc::clone(&self.members),
+    fn holds(&self, key: &str) -> bool {
+        self.tabs.contains_key(key) || self.members(key).next().is_some()
+    }
+
+    fn follow(&self, tabs: &TabMap) -> (Families, Vec<String>) {
+        let mut pinned = Arc::clone(&self.pinned);
+        let mut left = Vec::new();
+        for id in tabs.changed_ids(&self.tabs) {
+            let was = self.tabs.get(&id);
+            let now = tabs.get(&id);
+            if was.map(|t| (t.profile_id.as_str(), t.pin_key.as_deref()))
+                == now.map(|t| (t.profile_id.as_str(), t.pin_key.as_deref()))
+            {
+                continue;
+            }
+            if let Some(was) = was {
+                let key = family_key(was);
+                if was.pin_key.is_some() {
+                    let members = Arc::make_mut(&mut pinned);
+                    if let Some(ids) = members.get_mut(&key) {
+                        ids.retain(|member| *member != id);
+                        if ids.is_empty() {
+                            members.remove(&key);
+                        }
+                    }
+                }
+                left.push(key);
+                if now.is_none() {
+                    left.push(id.as_str().to_owned());
+                }
+            }
+            if let Some(now) = now.filter(|t| t.pin_key.is_some()) {
+                Arc::make_mut(&mut pinned)
+                    .entry(family_key(now))
+                    .or_default()
+                    .push(id.clone());
+            }
         }
+        (
+            Families {
+                tabs: tabs.clone(),
+                pinned,
+            },
+            left,
+        )
     }
 }
 
 impl Deselected {
     pub fn note(&mut self, s: &BrowserState, ids: &[TabId], at: Millis) {
-        match self
-            .families
-            .take()
-            .filter(|families| families.fit(&s.tabs))
-        {
-            Some(families) => self.note_within(Arc::new(families.refreshed(&s.tabs)), s, ids, at),
-            None => self.note_fully(s, ids, at),
-        }
-    }
-
-    fn note_fully(&mut self, s: &BrowserState, ids: &[TabId], at: Millis) {
-        if s.tabs
-            .values()
-            .any(|t| t.profile_id.as_str().contains('\u{1}'))
-        {
-            self.note_by_encoded_keys(s, ids, at);
-            return;
-        }
-        let families = Arc::new(Families::of(&s.tabs));
-        self.at
-            .retain(|key| s.tabs.contains_key(&**key) || families.members.contains_key(&**key));
-        self.note_within(families, s, ids, at);
-    }
-
-    fn note_within(
-        &mut self,
-        families: Arc<Families>,
-        s: &BrowserState,
-        ids: &[TabId],
-        at: Millis,
-    ) {
+        let families = match self.families.take() {
+            Some(was) => {
+                let (families, left) = was.follow(&s.tabs);
+                for key in left.iter().filter(|key| !families.holds(key)) {
+                    self.at.remove(key.as_str());
+                }
+                families
+            }
+            None => {
+                let families = Families::of(&s.tabs);
+                self.at.retain(|key| families.holds(key));
+                families
+            }
+        };
         for t in ids.iter().filter_map(|id| s.tabs.get(id)) {
             let key = family_key(t);
-            for member in families.members.get(&key).into_iter().flatten() {
-                self.at.insert(Arc::from(member.as_str()), at);
+            for member in families.members(&key) {
+                self.at.insert(Arc::from(member), at);
             }
             self.at.insert(Arc::from(key), at);
         }
-        self.families = Some(families);
-    }
-
-    fn note_by_encoded_keys(&mut self, s: &BrowserState, ids: &[TabId], at: Millis) {
-        let open: HashSet<String> = s
-            .tabs
-            .values()
-            .flat_map(|t| [t.id.as_str().to_owned(), family_key(t)])
-            .collect();
-        self.at.retain(|key| open.contains(&**key));
-        let left: HashSet<String> = ids
-            .iter()
-            .filter_map(|id| s.tabs.get(id))
-            .map(|t| family_key(t))
-            .collect();
-        if left.is_empty() {
-            return;
-        }
-        for key in &left {
-            self.at.insert(Arc::from(key.as_str()), at);
-        }
-        for t in s.tabs.values() {
-            if left.contains(&family_key(t)) {
-                self.at.insert(Arc::from(t.id.as_str()), at);
-            }
-        }
+        self.families = Some(Arc::new(families));
     }
 
     pub(super) fn of(&self, key: &str) -> Millis {

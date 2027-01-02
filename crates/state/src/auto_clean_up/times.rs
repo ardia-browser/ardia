@@ -52,6 +52,19 @@ impl<K: Ord + Hash + Clone, const SHARDS: usize> Times<K, SHARDS> {
         );
     }
 
+    pub(crate) fn remove<Q>(&mut self, key: &Q)
+    where
+        K: Borrow<Q>,
+        Q: ?Sized + Ord + Hash,
+    {
+        let Some(shard) = self.shards.get_mut(shard_of(key, SHARDS)) else {
+            return;
+        };
+        if let Ok(found) = shard.binary_search_by(|(k, _)| k.borrow().cmp(key)) {
+            Arc::make_mut(shard).remove(found);
+        }
+    }
+
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&K) -> bool) {
         for shard in &mut self.shards {
             if !shard.iter().all(|(k, _)| keep(k)) {
@@ -86,6 +99,7 @@ mod tests {
     #[derive(Clone, Copy, Debug)]
     enum Step {
         Insert(u8, i64),
+        Remove(u8),
         Retain(u8),
     }
 
@@ -94,6 +108,7 @@ mod tests {
             .map(|key| Step::Insert(key, i64::from(key) + 1))
             .collect();
         steps.extend([Step::Insert(0, -7), Step::Insert(KEYS - 1, -7)]);
+        steps.extend([0, 2, KEYS - 1].map(Step::Remove));
         steps.extend([0b00_0000, 0b01_0101, 0b11_1110, 0b11_1111].map(Step::Retain));
         steps
     }
@@ -114,6 +129,10 @@ mod tests {
                 Step::Insert(key, at) => {
                     next.insert(key, at);
                     next_table[key as usize] = Some(at);
+                }
+                Step::Remove(key) => {
+                    next.remove(&key);
+                    next_table[key as usize] = None;
                 }
                 Step::Retain(kept) => {
                     next.retain(|key| kept & (1 << key) != 0);
@@ -148,7 +167,7 @@ mod tests {
     }
 
     #[test]
-    fn every_short_run_of_inserts_and_retains_reads_like_a_table_and_leaves_copies_alone() {
+    fn every_short_run_of_inserts_removes_and_retains_reads_like_a_table_and_leaves_copies_alone() {
         let routes: Vec<usize> = (0..KEYS).map(|key| super::shard_of(&key, 2)).collect();
         assert!(
             routes.contains(&0) && routes.contains(&1),

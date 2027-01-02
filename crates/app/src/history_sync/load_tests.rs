@@ -131,6 +131,12 @@ fn a_shared_folder_loads_once_even_across_reload_and_late_binding() {
             app.reload_engine_history(&work);
             assert!(!app.history_ready(&work) && !app.history_ready(&side));
             assert!(app.history_ready(&home));
+            app.load_engine_history();
+            assert!(engine.gate().release(only_query(&engine, "work")));
+            app.poll_parked();
+            assert!(app.history_ready(&work) && app.history_ready(&side));
+            app.load_engine_history();
+            assert!(engine.gate().held().is_empty());
         }
     }
 }
@@ -233,4 +239,84 @@ fn visibility_is_checked_between_queries_and_shutdown_stops_the_queue() {
     app.poll_parked();
     assert!(!app.history_ready(&home));
     assert!(engine.gate().held().is_empty());
+}
+
+#[test]
+fn shown_profiles_follow_focus_recency_even_with_multiple_windows() {
+    for order in [
+        [0, 1, 2],
+        [0, 2, 1],
+        [1, 0, 2],
+        [1, 2, 0],
+        [2, 0, 1],
+        [2, 1, 0],
+    ] {
+        let (app, engine, profiles) = setup(false);
+        for i in order {
+            app.store
+                .dispatch(Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: Some(profiles[i].clone()),
+                    url: None,
+                    frame: None,
+                })
+                .unwrap();
+        }
+        app.load_engine_history();
+        for i in order.into_iter().rev() {
+            assert!(
+                engine
+                    .gate()
+                    .release(only_query(&engine, ["Default", "work", "side"][i]))
+            );
+            app.poll_parked();
+        }
+        assert!(engine.gate().held().is_empty());
+    }
+}
+
+#[test]
+fn unavailable_directory_backs_off_without_blocking_other_folders() {
+    for shared in [false, true] {
+        let (app, engine, [home, work, side]) = setup(shared);
+        let now = Instant::now();
+        app.set_clock(move || now);
+        let handle = app.engine_profile(&side).unwrap();
+        engine.fail_profile_info(handle, Some(engine::EngineError::failed("busy")));
+        app.load_engine_history();
+        engine.fail_profile_info(handle, None);
+        if !shared {
+            assert!(engine.gate().release(only_query(&engine, "work")));
+            app.poll_parked();
+        }
+        assert!(engine.gate().release(only_query(&engine, "Default")));
+        app.poll_parked();
+        app.load_engine_history();
+        assert!(app.history_ready(&home));
+        assert!(engine.gate().held().is_empty());
+        app.set_clock(move || now + Duration::from_secs(5));
+        app.load_engine_history();
+        assert!(
+            engine
+                .gate()
+                .release(only_query(&engine, if shared { "work" } else { "side" }))
+        );
+        app.poll_parked();
+        assert!(app.history_ready(&side) && app.history_ready(&work));
+        assert!(engine.gate().held().is_empty());
+    }
+}
+
+#[test]
+fn forgetting_a_binding_waits_for_its_outstanding_query() {
+    let (app, engine, [_, _, side]) = setup(false);
+    app.load_engine_history();
+    let first = only_query(&engine, "side");
+    app.forget_profile_binding(&side);
+    app.load_engine_history();
+    assert_eq!(only_query(&engine, "side"), first);
+    assert!(engine.gate().release(first));
+    app.poll_parked();
+    assert!(!app.history_ready(&side));
+    only_query(&engine, "work");
 }

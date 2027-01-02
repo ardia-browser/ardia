@@ -1,9 +1,8 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use engine::Services;
 use state::history::{MAX_ENTRIES, MAX_VISIT_TIMES};
-use state::store::ReplaceLibraryOutcome;
 use state::{BrowserState, ProfileId};
 
 use super::{HistoryLoad, HistoryLoadState, build_history};
@@ -35,6 +34,7 @@ impl AppCoordinator {
             .filter(|profile| {
                 !profile.is_incognito()
                     && HistoryLoad::can_start(self, bridge.history_loaded.get(*profile))
+                    && state.profiles.contains_key(*profile)
                     && bridge.profiles.engine_of(profile).is_some()
             })
             .collect();
@@ -68,16 +68,18 @@ impl AppCoordinator {
         drop(bridge);
         if waiting.len() > 1 {
             let shown = self.shown_state();
-            let focused =
-                crate::menu_bridge::focused_window(&shown).and_then(|id| shown.window(id.as_str()));
-            waiting.sort_by_key(|profile| {
-                let active = focused.is_some_and(|window| window.profile_id == **profile);
-                let visible = shown
-                    .windows
-                    .values()
-                    .any(|window| window.kind.has_tabs() && window.profile_id == **profile);
-                (!active, !visible)
-            });
+            let mut priority = HashMap::new();
+            for (rank, window) in shown
+                .focus_order
+                .iter()
+                .chain(shown.window_order.iter().rev())
+                .filter_map(|id| shown.windows.get(id))
+                .filter(|window| window.kind.has_tabs())
+                .enumerate()
+            {
+                priority.entry(&window.profile_id).or_insert(rank);
+            }
+            waiting.sort_by_key(|profile| priority.get(profile).copied().unwrap_or(usize::MAX));
         }
         waiting
     }
@@ -103,15 +105,22 @@ impl AppCoordinator {
             return None;
         }
         let state = self.store.snapshot();
+        let mut unavailable = HashSet::new();
         for profile in self.waiting_history_profiles(&state) {
+            if !unavailable.is_empty() && unavailable.contains(&state.engine_profile(profile)) {
+                continue;
+            }
+            let engine = self.engine()?;
             let Some(load) = HistoryLoad::begin(self, &state, profile) else {
                 continue;
             };
             self.bridge.lock().history_query = Arc::downgrade(&load.ticket);
-            let (Some(engine), Some(profile_dir)) =
-                (self.engine(), self.service_profile_dir(profile))
-            else {
-                load.finish(self, Ok(ReplaceLibraryOutcome::MissingProfile));
+            let Some(profile_dir) = self.service_profile_dir(profile) else {
+                unavailable.insert(load.engine.clone());
+                load.finish(
+                    self,
+                    Err(engine::EngineError::failed("history directory unavailable")),
+                );
                 continue;
             };
             let expected = state.history_of(profile).cloned();

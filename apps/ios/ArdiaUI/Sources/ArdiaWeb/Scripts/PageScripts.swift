@@ -29,6 +29,8 @@ nonisolated public enum PageScripts {
     let last = 0;
     const heard = new WeakSet();
     let heardVideo = false;
+    let silentFloater = null;
+    const audible = (element) => !element.muted && element.volume > 0;
     const floating = (element) => {
       try { return element.webkitPresentationMode === 'picture-in-picture' || document.pictureInPictureElement === element; } catch (error) { return false; }
     };
@@ -36,21 +38,27 @@ nonisolated public enum PageScripts {
       (element.webkitSupportsPresentationMode?.('picture-in-picture') ||
        (document.pictureInPictureEnabled && typeof element.requestPictureInPicture === 'function'));
     const report = (target, given, force) => {
-      if (!target.muted && target.volume > 0) {
+      if (audible(target)) {
         heard.add(target);
         if (target instanceof HTMLVideoElement) heardVideo = true;
       }
-      if (!heardVideo && !heard.has(target)) return;
+      if (!heardVideo && !silentFloater && !heard.has(target) && !floating(target)) return;
       const now = Date.now();
       if (!force && now - last < 1000) return;
-      const floater = !heardVideo || floating(target) ? null :
-        Array.prototype.find.call(document.getElementsByTagName('video'), (one) => heard.has(one) && floating(one));
+      const floater = (!heardVideo && !silentFloater) || floating(target) ? null :
+        Array.prototype.find.call(document.getElementsByTagName('video'), floating);
       const element = floater || target;
-      const state = floater ? (floater.paused ? 'paused' : 'playing') : given;
-      if (!heard.has(element)) { return; }
-      last = now;
-      reported = state === 'ended' ? null : element;
       const pip = floating(element);
+      const leaving = element === silentFloater && !pip;
+      if (!heard.has(element) && !pip && !leaving) { return; }
+      const other = !audible(element) && (pip || leaving) &&
+        Array.prototype.find.call(document.querySelectorAll('video, audio'), one =>
+          heard.has(one) && !one.paused && !one.ended && audible(one));
+      const source = other || element;
+      const state = other ? 'playing' : floater ? (floater.paused ? 'paused' : 'playing') : given;
+      silentFloater = pip && !heard.has(element) ? element : null;
+      last = now;
+      reported = state === 'ended' || (!pip && !heard.has(source)) ? null : source;
       const request = window.__ardiaAutoPiP;
       if (request?.video === element) {
         if (pip) { request.entered = true; }
@@ -61,11 +69,13 @@ nonisolated public enum PageScripts {
         state,
         title: String((session && session.title) || document.title || '').slice(0, 300),
         artist: String((session && session.artist) || '').slice(0, 300),
-        duration: Number.isFinite(element.duration) ? element.duration : 0,
-        position: Number.isFinite(element.currentTime) ? element.currentTime : 0,
-        rate: Number.isFinite(element.playbackRate) ? element.playbackRate : 1,
-        video: element instanceof HTMLVideoElement,
+        duration: Number.isFinite(source.duration) ? source.duration : 0,
+        position: Number.isFinite(source.currentTime) ? source.currentTime : 0,
+        rate: Number.isFinite(source.playbackRate) ? source.playbackRate : 1,
+        video: source instanceof HTMLVideoElement,
         pip,
+        sound: pip ? audible(source) : heard.has(source),
+        videoPlayingOnExit: leaving ? given === 'playing' : null,
         canPip: !!supportsPiP(element),
         autoPip: pip && request?.video === element ? request.id : null
       });
@@ -197,7 +207,8 @@ nonisolated public enum PageScripts {
     const pool = \(command.needsVideo) ? elements.filter((one) => one instanceof HTMLVideoElement) : elements;
     const reported = window.__ardiaMediaReporter?.();
     const video = reported instanceof HTMLVideoElement && reported.isConnected !== false ? reported : null;
-    const element = \(command.needsVideo) ? (pool.find(floating) || video || pool.find((one) => !one.paused) || pool[0]) : (video || pool.find((one) => !one.paused) || pool.find(floating) || pool[0]);
+    const playing = reported && !reported.paused && reported.isConnected !== false ? reported : null;
+    const element = \(command.needsVideo) ? (pool.find(floating) || video || pool.find((one) => !one.paused) || pool[0]) : (video || playing || pool.find((one) => !one.paused) || pool.find(floating) || pool[0]);
     if (!element) { return false; }
     let accepted = true;
     const enter = () => {

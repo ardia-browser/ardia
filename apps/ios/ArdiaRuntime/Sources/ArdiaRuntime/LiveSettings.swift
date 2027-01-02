@@ -57,7 +57,7 @@ public final class LiveSettings: SettingsServices {
 
   public init(
     runtime: CoreRuntime, sync: SyncCoordinator, vault: LiveLoginVault, bundledLists: [String], offers: SettingsOffers,
-    customLists: CustomFilterLists = .standard(), sites: SiteStore = SiteStore()
+    customLists: CustomFilterLists = .standard(), sites: SiteStore = SiteStore(storedEntries: storedListEntries(text:))
   ) {
     self.runtime = runtime
     coordinator = sync
@@ -279,6 +279,12 @@ public final class LiveSettings: SettingsServices {
     let before = sites.entry(for: host, isPrivate: false)
     sites.update(host, isPrivate: false, change)
     if sites.entry(for: host, isPrivate: false).nightShade != before.nightShade { hooks.nightShadeChanged() }
+  }
+
+  public func deleteSite(_ host: String) {
+    let before = sites.entry(for: host, isPrivate: false)
+    sites.delete(host)
+    if before.nightShade != nil { hooks.nightShadeChanged() }
   }
 
   public var sitePermissions: [SitePermissionRow] {

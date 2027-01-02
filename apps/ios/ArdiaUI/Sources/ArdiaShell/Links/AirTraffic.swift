@@ -142,7 +142,7 @@ public nonisolated struct SimpleAirTrafficMatcher: AirTrafficMatching {
     guard !text.allSatisfy(\.isWhitespace) else { return [] }
     let list = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [Any] ?? [text]
     return list.compactMap { entry in
-      (try? JSONSerialization.data(withJSONObject: entry, options: [.fragmentsAllowed, .sortedKeys])).map { String(decoding: $0, as: UTF8.self) }
+      (try? JSONSerialization.data(withJSONObject: entry, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) }
     }
   }
 

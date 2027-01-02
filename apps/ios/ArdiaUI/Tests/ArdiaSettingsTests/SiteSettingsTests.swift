@@ -110,6 +110,7 @@ private final class FailingTrustSettingsServices: SettingsServices {
   func value(_ key: SettingsKey) -> SettingsValue { inner.value(key) }
   func set(_ key: SettingsKey, to value: SettingsValue) { inner.set(key, to: value) }
   func updateSite(_ host: String, _ change: (inout SiteEntry) -> Void) { inner.updateSite(host, change) }
+  func deleteSite(_ host: String) { inner.deleteSite(host) }
   func setTrustedHosts(_ hosts: [String]) -> Bool { false }
   func checkPhrase(_ text: String) -> PhraseStatus { inner.checkPhrase(text) }
   func run(_ command: SettingsCommand) async -> Bool { await inner.run(command) }

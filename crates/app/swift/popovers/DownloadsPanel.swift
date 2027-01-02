@@ -329,13 +329,11 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     let name = makeLabel(
       item.name, size: 13, weight: .medium, color: item.exists ? .labelColor : .secondaryLabelColor)
     if !item.exists {
-      name.attributedStringValue = NSAttributedString(
-        string: item.name,
-        attributes: [
-          .font: NSFont.systemFont(ofSize: 13, weight: .medium),
-          .foregroundColor: NSColor.secondaryLabelColor,
-          .strikethroughStyle: NSUnderlineStyle.single.rawValue,
-        ])
+      let struck = NSMutableAttributedString(attributedString: name.attributedStringValue)
+      struck.addAttribute(
+        .strikethroughStyle, value: NSUnderlineStyle.single.rawValue,
+        range: NSRange(location: 0, length: struck.length))
+      name.attributedStringValue = struck
     }
     let status = makeLabel(
       item.status, size: 11, color: item.blocked ? .systemRed : .secondaryLabelColor)

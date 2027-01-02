@@ -286,3 +286,37 @@ fn a_slept_row_split_in_its_own_window_keeps_its_native_tab() {
     assert!(s.w.state.split_of(live.as_str()).is_some());
     check_invariants(&s.w.state);
 }
+
+#[test]
+fn a_shared_background_row_requests_engine_sleep_even_in_one_window() {
+    for second_window in [false, true] {
+        let mut w = World::new();
+        let window = w.open();
+        if second_window {
+            w.open();
+        }
+        w.set_setting("shareTabsAcrossWindows", true);
+        let hidden = w.open_tab(&window, X);
+        let front = w.open_tab(&window, Y);
+        assert!(w.state.tabs[&hidden].page.has_page());
+        w.act(Action::SleepTabs {
+            tabs: vec![hidden.clone(), front.clone()],
+        });
+        let tab = &w.state.tabs[&hidden];
+        assert!(tab.live.discarded);
+        assert!(
+            tab.page.is_asleep(),
+            "mirror lost the engine sleep request: {:?}",
+            tab.page.kind
+        );
+        assert!(w.state.tabs[&front].page.has_page());
+        assert!(!w.state.tabs[&front].live.discarded);
+        check_invariants(&w.state);
+        w.act(Action::ActivateTab {
+            tab: hidden.clone(),
+        });
+        assert!(!w.state.tabs[&hidden].page.is_asleep());
+        assert!(!w.state.tabs[&hidden].live.discarded);
+        check_invariants(&w.state);
+    }
+}

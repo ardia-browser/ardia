@@ -258,11 +258,17 @@ function makeRecordState(root: string): State {
   return state;
 }
 
+function flowPath(root: string, file: string): string {
+  return `${root.replace(/\/+$/u, "")}/Flows/example.com/${file}`;
+}
+
 test("save succeeds and reports post-commit staged-episodes EIO without restoring stale episodes", () => {
   const root = scratchDir();
   const folder = path.join(root, "Flows", "example.com");
   const stagedName = `.find.episodes.json.${process.pid}.rm.tmp`;
-  const stagedPath = path.join(folder, stagedName);
+  const stagedFsPath = path.join(folder, stagedName);
+  const expectedFlowPath = flowPath(root, "find.json");
+  const expectedStagedPath = flowPath(root, stagedName);
   const episode = failedEpisode("find");
   save(root, makeFlow("find", PAGE, "original"));
   addEpisodes(root, "example.com", "find", [episode]);
@@ -271,29 +277,34 @@ test("save succeeds and reports post-commit staged-episodes EIO without restorin
   const failures: SaveCleanupFailure[] = [];
   const savedPath = save(root, makeFlow("find", PAGE, "replacement"), true, (failure) => failures.push(failure));
   expect(injected.calls()).toBe(1);
-  expect(savedPath).toBe(path.join(folder, "find.json"));
+  expect(savedPath).toBe(expectedFlowPath);
   expect(load(root, "example.com", "find")["description"]).toBe("replacement");
   expect(fs.existsSync(path.join(folder, "find.episodes.json"))).toBe(false);
   expect(loadEpisodes(root, "example.com", "find")).toEqual([]);
-  expect(JSON.parse(fs.readFileSync(stagedPath, "utf8"))).toEqual([episode]);
+  expect(JSON.parse(fs.readFileSync(stagedFsPath, "utf8"))).toEqual([episode]);
   expect(failures).toHaveLength(1);
-  expect(failures[0]?.staged).toBe(stagedPath);
+  expect(failures[0]?.staged).toBe(expectedStagedPath);
   expect(failures[0]?.warning).toContain("Saved flow find for example.com");
-  expect(failures[0]?.warning).toContain(stagedPath);
+  expect(failures[0]?.warning).toContain(expectedStagedPath);
   expect(failures[0]?.warning).toContain("EIO");
   expect((failures[0]?.error as NodeJS.ErrnoException).code).toBe("EIO");
 
+  const secondEpisode: Episode = { ...failedEpisode("find"), snapshot: "button Retry" };
+  addEpisodes(root, "example.com", "find", [secondEpisode]);
   const secondPath = save(root, makeFlow("find", PAGE, "replacement2"), true);
-  expect(secondPath).toBe(path.join(folder, "find.json"));
+  expect(injected.calls()).toBe(2);
+  expect(secondPath).toBe(expectedFlowPath);
   expect(load(root, "example.com", "find")["description"]).toBe("replacement2");
   expect(fs.existsSync(path.join(folder, "find.episodes.json"))).toBe(false);
-  expect(JSON.parse(fs.readFileSync(stagedPath, "utf8"))).toEqual([episode]);
+  expect(JSON.parse(fs.readFileSync(stagedFsPath, "utf8"))).toEqual([secondEpisode]);
+  expect(failures).toHaveLength(1);
 });
 
 test("save ignores ENOENT when post-commit staged episodes disappear before unlink", () => {
   const root = scratchDir();
   const folder = path.join(root, "Flows", "example.com");
   const stagedName = `.find.episodes.json.${process.pid}.rm.tmp`;
+  const expectedFlowPath = flowPath(root, "find.json");
   save(root, makeFlow("find", PAGE, "original"));
   addEpisodes(root, "example.com", "find", [failedEpisode("find")]);
 
@@ -301,7 +312,7 @@ test("save ignores ENOENT when post-commit staged episodes disappear before unli
   const failures: SaveCleanupFailure[] = [];
   const savedPath = save(root, makeFlow("find", PAGE, "replacement"), true, (failure) => failures.push(failure));
   expect(injected.calls()).toBe(1);
-  expect(savedPath).toBe(path.join(folder, "find.json"));
+  expect(savedPath).toBe(expectedFlowPath);
   expect(failures).toEqual([]);
   expect(load(root, "example.com", "find")["description"]).toBe("replacement");
   expect(fs.existsSync(path.join(folder, "find.episodes.json"))).toBe(false);
@@ -311,7 +322,9 @@ test("cmdFlow save reports post-commit staged-episodes EIO as a warning without 
   const root = scratchDir();
   const folder = path.join(root, "Flows", "example.com");
   const stagedName = `.find.episodes.json.${process.pid}.rm.tmp`;
-  const stagedPath = path.join(folder, stagedName);
+  const stagedFsPath = path.join(folder, stagedName);
+  const expectedFlowPath = flowPath(root, "find.json");
+  const expectedStagedPath = flowPath(root, stagedName);
   const episode = failedEpisode("find");
   save(root, makeFlow("find", PAGE, "original"));
   addEpisodes(root, "example.com", "find", [episode]);
@@ -330,14 +343,14 @@ test("cmdFlow save reports post-commit staged-episodes EIO as a warning without 
   expect(log.savedThrough).toBe(2);
   expect(load(root, "example.com", "find")["description"]).toBe("updated");
   expect(fs.existsSync(path.join(folder, "find.episodes.json"))).toBe(false);
-  expect(JSON.parse(fs.readFileSync(stagedPath, "utf8"))).toEqual([episode]);
+  expect(JSON.parse(fs.readFileSync(stagedFsPath, "utf8"))).toEqual([episode]);
   expect(res.text).toContain("✓ Saved flow find for example.com");
   expect(res.notice).toContain("Saved flow find for example.com");
-  expect(res.notice).toContain(stagedPath);
+  expect(res.notice).toContain(expectedStagedPath);
   expect(res.notice).toContain("EIO");
   const data = res.data as Record<string, unknown>;
   expect(data["warning"]).toBe(res.notice);
-  expect(data["path"]).toBe(path.join(folder, "find.json"));
+  expect(data["path"]).toBe(expectedFlowPath);
 
   const [plainCode, plainOut, plainErr] = renderPlain({}, res, null);
   expect(plainCode).toBe(0);
@@ -350,11 +363,11 @@ test("cmdFlow save reports post-commit staged-episodes EIO as a warning without 
   expect(JSON.parse(jsonOut)).toMatchObject({
     success: true,
     error: null,
-    data: { path: path.join(folder, "find.json"), warning: res.notice },
+    data: { path: expectedFlowPath, warning: res.notice },
   });
 
   spies.splice(0).reverse().forEach((spy) => spy.mockRestore());
-  fs.unlinkSync(stagedPath);
+  fs.unlinkSync(stagedFsPath);
   const clean = await cmdFlow(ctx, ["save", "find", "--actions", "--from", "1", "--to", "2", "--description", "clean"]);
   expect(clean.notice).toBeNull();
   expect("warning" in (clean.data as Record<string, unknown>)).toBe(false);
@@ -364,7 +377,9 @@ test("recordInteractions --save reports post-commit staged-episodes EIO as a war
   const root = scratchDir();
   const folder = path.join(root, "Flows", "example.com");
   const stagedName = `.find.episodes.json.${process.pid}.rm.tmp`;
-  const stagedPath = path.join(folder, stagedName);
+  const stagedFsPath = path.join(folder, stagedName);
+  const expectedFlowPath = flowPath(root, "find.json");
+  const expectedStagedPath = flowPath(root, stagedName);
   const episode = failedEpisode("find");
   save(root, makeFlow("find", PAGE, "original"));
   addEpisodes(root, "example.com", "find", [episode]);
@@ -377,14 +392,14 @@ test("recordInteractions --save reports post-commit staged-episodes EIO as a war
   expect(injected.calls()).toBe(1);
   expect(load(root, "example.com", "find")["description"]).toBe("recorded");
   expect(fs.existsSync(path.join(folder, "find.episodes.json"))).toBe(false);
-  expect(JSON.parse(fs.readFileSync(stagedPath, "utf8"))).toEqual([episode]);
+  expect(JSON.parse(fs.readFileSync(stagedFsPath, "utf8"))).toEqual([episode]);
   expect(res.text).toContain("✓ Saved flow find for example.com");
   expect(res.notice).toContain("Saved flow find for example.com");
-  expect(res.notice).toContain(stagedPath);
+  expect(res.notice).toContain(expectedStagedPath);
   expect(res.notice).toContain("EIO");
   const data = res.data as Record<string, unknown>;
   expect(data["warning"]).toBe(res.notice);
-  expect(data["path"]).toBe(path.join(folder, "find.json"));
+  expect(data["path"]).toBe(expectedFlowPath);
 
   const [plainCode, plainOut, plainErr] = renderPlain({}, res, null);
   expect(plainCode).toBe(0);
@@ -397,11 +412,11 @@ test("recordInteractions --save reports post-commit staged-episodes EIO as a war
   expect(JSON.parse(jsonOut)).toMatchObject({
     success: true,
     error: null,
-    data: { path: path.join(folder, "find.json"), warning: res.notice },
+    data: { path: expectedFlowPath, warning: res.notice },
   });
 
   spies.splice(0).reverse().forEach((spy) => spy.mockRestore());
-  fs.unlinkSync(stagedPath);
+  fs.unlinkSync(stagedFsPath);
   const clean = await recordInteractions(
     new Ctx(makeRecordState(root), {}, root, {}, null, "record"),
     ["--save", "find", "--here", "--idle", "1ms", "--timeout", "2s", "--description", "clean"],

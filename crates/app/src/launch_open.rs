@@ -146,21 +146,6 @@ pub(crate) const PROFILE_CHANGED: &str = "profile_changed";
 pub(crate) const WINDOW_CLOSED: &str = "window_closed";
 
 impl LaunchProgress {
-    fn check_destination(&self, app: &AppCoordinator) -> Result<(), ControlError> {
-        if let Some(id) = &self.window {
-            let state = app.store().snapshot();
-            let window = state
-                .window(id.as_str())
-                .ok_or_else(|| ControlError::new("no_window", "The launch window closed."))?;
-            if window.kind != WindowKind::Incognito
-                && Some(&window.profile_id) != self.profile.as_ref()
-            {
-                return Err(ControlError::new(PROFILE_CHANGED, NewTab::PROFILE_MOVED));
-            }
-        }
-        Ok(())
-    }
-
     fn open_decided(
         &mut self,
         app: &AppCoordinator,
@@ -172,6 +157,7 @@ impl LaunchProgress {
         if app.is_shutting_down() {
             return Err(ControlError::new("failed", QUITTING));
         }
+        self.check_destination(app, private)?;
         if url.as_deref().is_some_and(|url| {
             app.opened_as_settings(url, self.activation != engine::LinkActivation::Background)
         }) {
@@ -183,15 +169,6 @@ impl LaunchProgress {
         } else {
             WindowKind::Main
         };
-        if let Some(id) = &self.window
-            && app
-                .store()
-                .snapshot()
-                .window(id.as_str())
-                .is_none_or(|w| w.kind != kind)
-        {
-            return Err(ControlError::new("no_window", "The launch window closed."));
-        }
         let has_link = url.is_some();
         let action = match &self.window {
             None if self.activation == engine::LinkActivation::Background => {
@@ -218,8 +195,17 @@ impl LaunchProgress {
                 },
             },
         };
-        let opened = crate::control_decide::passing_gate(|| app.dispatch_action(action))
-            .map_err(|problem| ControlError::new("failed", problem.to_string()))?;
+        let opened = crate::control_decide::passing_gate(|| app.dispatch_action(action)).map_err(
+            |problem| match problem {
+                state::actions::ActionError::Invalid(NewTab::PROFILE_MOVED) => {
+                    ControlError::new(PROFILE_CHANGED, NewTab::PROFILE_MOVED)
+                }
+                state::actions::ActionError::NoWindow(_) => {
+                    ControlError::new("no_window", "The launch window closed.")
+                }
+                problem => ControlError::new("failed", problem.to_string()),
+            },
+        )?;
         if self.window.is_none() {
             let window = opened
                 .window
@@ -273,7 +259,7 @@ impl LaunchProgress {
         let (send, receive) = futures::channel::oneshot::channel();
         let require_profile = {
             let app = app()?;
-            self.check_destination(&app)?;
+            self.check_destination(&app, false)?;
             let ask = OpeningAsk {
                 url: url.clone(),
                 via: if self.window.is_some() {
@@ -294,7 +280,7 @@ impl LaunchProgress {
         let verdict = receive
             .await
             .map_err(|_| ControlError::new("failed", QUITTING))?;
-        self.check_destination(app()?.as_ref())?;
+        self.check_destination(app()?.as_ref(), false)?;
         if let Some(url) = admitted_link(url, verdict) {
             let settings = matches!(
                 crate::links::app_link_action(&url),
@@ -302,7 +288,7 @@ impl LaunchProgress {
             );
             let allowed = settings || handoff::allows_link(app()?.as_ref(), &url).await?;
             let app = app()?;
-            self.check_destination(&app)?;
+            self.check_destination(&app, false)?;
             if allowed {
                 self.open_decided(&app, false, Some(url), require_profile, counters)?;
             }
@@ -336,6 +322,9 @@ impl LaunchProgress {
                     && matches!(error.code, PROFILE_CHANGED | "no_window")
                 {
                     break;
+                }
+                if legacy_reply && error.code == PROFILE_CHANGED {
+                    return Err(ControlError::new("failed", error.message));
                 }
                 return Err(error);
             }
@@ -1308,22 +1297,36 @@ pub(crate) mod tests {
         }
 
         fn asked(&self, url: &str) -> serde_json::Value {
+            self.asked_event("tab.opening", url)
+        }
+
+        fn asked_event(&self, event: &str, url: &str) -> serde_json::Value {
             for _ in 0..200 {
                 let found = String::from_utf8(self.lines.lock().clone())
                     .expect("utf-8")
                     .lines()
                     .filter_map(|line| serde_json::from_str::<serde_json::Value>(line).ok())
-                    .find(|line| line["event"] == "tab.opening" && line["data"]["url"] == url);
+                    .find(|line| line["event"] == event && line["data"]["url"] == url);
                 if let Some(found) = found {
                     return found;
                 }
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            panic!("the program was never asked about {url}");
+            panic!("the program was never asked about {url} for {event}");
         }
 
         fn answer(&self, app: &AppCoordinator, url: &str, answer: serde_json::Value) {
-            let asked = self.asked(url);
+            self.answer_event(app, "tab.opening", url, answer);
+        }
+
+        fn answer_event(
+            &self,
+            app: &AppCoordinator,
+            event: &str,
+            url: &str,
+            answer: serde_json::Value,
+        ) {
+            let asked = self.asked_event(event, url);
             crate::control_decide::answer(
                 self.connection,
                 &json!({ "decide": asked["decide"], "answer": answer }),
@@ -2048,6 +2051,356 @@ pub(crate) mod tests {
             );
             assert!(incognito_urls(&app).is_empty());
             assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
+        }
+    }
+
+    #[test]
+    fn destination_stop_exhaustive_state_space() {
+        use super::handoff::{DestinationStop, destination_stop};
+        let personal = state::ProfileId::new("personal");
+        let work = state::ProfileId::new("work");
+        let remembered_choices = [None, Some(&personal), Some(&work)];
+        let windows = [
+            None,
+            Some((WindowKind::Main, &personal)),
+            Some((WindowKind::Main, &work)),
+            Some((WindowKind::Incognito, &personal)),
+            Some((WindowKind::Incognito, &work)),
+            Some((WindowKind::LittleArdia, &personal)),
+        ];
+        for private in [false, true] {
+            for remembered in remembered_choices {
+                for window in windows {
+                    let expected = match (private, window) {
+                        (_, None) => Some(DestinationStop::WindowClosed),
+                        (true, Some((kind, _))) if kind != WindowKind::Incognito => {
+                            Some(DestinationStop::WindowClosed)
+                        }
+                        (false, Some((kind, _))) if kind != WindowKind::Main => {
+                            Some(DestinationStop::WindowClosed)
+                        }
+                        (false, Some((_, current))) if remembered != Some(current) => {
+                            Some(DestinationStop::ProfileChanged)
+                        }
+                        _ => None,
+                    };
+                    assert_eq!(
+                        destination_stop(private, remembered, window),
+                        expected,
+                        "private={private} remembered={remembered:?} window={window:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn stateful_handoff_profile_and_close_invariants() {
+        use crate::coordinator::ShellEffect;
+        use state::actions::Action;
+
+        for input in ["https://b.test/", "ardia://settings", ""] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(links_first());
+            let work = app
+                .dispatch_action(Action::CreateProfile {
+                    name: "Work".into(),
+                    color: None,
+                    icon: None,
+                })
+                .unwrap()
+                .profile
+                .unwrap();
+            let first = forwarded(
+                &app,
+                json!({"private":false,"more":true,"urls":["https://a.test/"]}),
+            )
+            .unwrap();
+            let window = app.store().snapshot().window_order.last().unwrap().clone();
+            app.dispatch_action(Action::SwitchProfile {
+                window,
+                profile: work.clone(),
+            })
+            .unwrap();
+            let work_tabs_before = app
+                .store()
+                .snapshot()
+                .tabs
+                .values()
+                .filter(|tab| tab.profile_id == work)
+                .count();
+            app.take_effects();
+            let next = json!({"private":false,"more":true,"continuation":first["continuation"],"urls":[input]});
+            let reply = forwarded(&app, next.clone()).unwrap();
+            assert_eq!(
+                reply,
+                json!({"accepted":[],"stopped":"profile_changed"}),
+                "{input}"
+            );
+            assert!(reply.get("continuation").is_none(), "{input}");
+            assert!(forwarded(&app, next).is_err(), "{input}");
+            let state = app.store().snapshot();
+            assert_eq!(
+                state
+                    .tabs
+                    .values()
+                    .filter(|tab| tab.profile_id == work)
+                    .count(),
+                work_tabs_before,
+                "{input}"
+            );
+            assert!(
+                !app.take_effects()
+                    .iter()
+                    .any(|effect| matches!(effect, ShellEffect::OpenSettings { .. })),
+                "{input}"
+            );
+        }
+
+        {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(links_first());
+            let work = app
+                .dispatch_action(Action::CreateProfile {
+                    name: "Work".into(),
+                    color: None,
+                    icon: None,
+                })
+                .unwrap()
+                .profile
+                .unwrap();
+            let first = forwarded(
+                &app,
+                json!({"private":false,"more":true,"urls":["https://a.test/"]}),
+            )
+            .unwrap();
+            let window = app.store().snapshot().window_order.last().unwrap().clone();
+            let personal = app
+                .store()
+                .snapshot()
+                .window(window.as_str())
+                .unwrap()
+                .profile_id
+                .clone();
+            app.dispatch_action(Action::SwitchProfile {
+                window: window.clone(),
+                profile: work.clone(),
+            })
+            .unwrap();
+            app.dispatch_action(Action::SwitchProfile {
+                window: window.clone(),
+                profile: personal.clone(),
+            })
+            .unwrap();
+            let reply = forwarded(
+                &app,
+                json!({"private":false,"more":false,"continuation":first["continuation"],"urls":["https://b.test/"]}),
+            )
+            .unwrap();
+            assert_eq!(reply, json!({"accepted":[0]}));
+            let state = app.store().snapshot();
+            let tabs = &state.window(window.as_str()).unwrap().tab_ids;
+            let personal_urls: Vec<_> = tabs
+                .iter()
+                .filter(|id| state.tabs[*id].profile_id == personal)
+                .map(|id| state.tabs[id].url.as_str())
+                .collect();
+            assert_eq!(personal_urls, ["https://a.test/", "https://b.test/"]);
+            assert!(
+                !tabs.iter().any(|id| state.tabs[id].profile_id == work
+                    && state.tabs[id].url == "https://b.test/")
+            );
+        }
+
+        for input in ["", "ardia://settings"] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let app = app(links_first());
+            let first = forwarded(
+                &app,
+                json!({"private":true,"more":true,"urls":["https://a.test/"]}),
+            )
+            .unwrap();
+            let window = app.store().snapshot().window_order.last().unwrap().clone();
+            app.dispatch_action(Action::CloseWindow { window }).unwrap();
+            settle(&app);
+            app.take_effects();
+            let reply = forwarded(
+                &app,
+                json!({"private":true,"more":true,"continuation":first["continuation"],"urls":[input]}),
+            )
+            .unwrap();
+            assert_eq!(
+                reply,
+                json!({"accepted":[],"stopped":"window_closed"}),
+                "{input}"
+            );
+            assert!(reply.get("continuation").is_none(), "{input}");
+            assert!(
+                !app.take_effects()
+                    .iter()
+                    .any(|effect| matches!(effect, ShellEffect::OpenSettings { .. })),
+                "{input}"
+            );
+        }
+    }
+
+    #[test]
+    fn profile_switch_during_link_opening_stops_and_preserves_accepted() {
+        use state::actions::Action;
+
+        for (index, answer) in [json!({}), json!({"drop": true})].into_iter().enumerate() {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let dir = tempfile::tempdir().unwrap();
+            let hooks = json!({"hooks":[{"name":"AskLink","on":"link.opening","match":["*://b.test/*"],"run":["/bin/cat"]}]});
+            let app = app_with_hooks(dir.path(), hooks.clone());
+            let runner = Runner::serve(&app, &hooks, 9389010 + index as u64);
+            let work = app
+                .dispatch_action(Action::CreateProfile {
+                    name: "Work".into(),
+                    color: None,
+                    icon: None,
+                })
+                .unwrap()
+                .profile
+                .unwrap();
+            let first = forwarded(
+                &app,
+                json!({"private":false,"more":true,"urls":["https://a.test/"]}),
+            )
+            .unwrap();
+            let window = app.store().snapshot().window_order.last().unwrap().clone();
+            let (tx, rx) = std::sync::mpsc::channel();
+            super::handoff::receive(
+                &app,
+                0,
+                json!({"private":false,"more":true,"continuation":first["continuation"],
+                    "urls":["https://kept.test/","https://b.test/","https://later.test/"]}),
+                Box::new(move |reply| tx.send(reply).unwrap()),
+            );
+            settle(&app);
+            runner.asked_event("link.opening", "https://b.test/");
+            app.dispatch_action(Action::SwitchProfile {
+                window,
+                profile: work,
+            })
+            .unwrap();
+            runner.answer_event(&app, "link.opening", "https://b.test/", answer);
+            let reply = rx.try_recv().unwrap().unwrap();
+            assert_eq!(reply, json!({"accepted":[0],"stopped":"profile_changed"}));
+            assert!(reply.get("continuation").is_none());
+            assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
+            assert!(!main_urls(&app).contains(&"https://later.test/".to_owned()));
+        }
+    }
+
+    #[test]
+    fn profile_switch_during_settings_rewrite_does_not_open_settings() {
+        use crate::coordinator::ShellEffect;
+        use state::actions::Action;
+
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let dir = tempfile::tempdir().unwrap();
+        let hooks = json!({"hooks":[{"name":"Rewrite","on":"tab.opening","match":["*://b.test/*"],"run":["/bin/cat"]}]});
+        let app = app_with_hooks(dir.path(), hooks.clone());
+        let runner = Runner::serve(&app, &hooks, 9389012);
+        let work = app
+            .dispatch_action(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let first = forwarded(
+            &app,
+            json!({"private":false,"more":true,"urls":["https://a.test/"]}),
+        )
+        .unwrap();
+        let window = app.store().snapshot().window_order.last().unwrap().clone();
+        app.take_effects();
+        let (tx, rx) = std::sync::mpsc::channel();
+        super::handoff::receive(
+            &app,
+            0,
+            json!({"private":false,"more":true,"continuation":first["continuation"],
+                "urls":["https://kept.test/","https://b.test/"]}),
+            Box::new(move |reply| tx.send(reply).unwrap()),
+        );
+        settle(&app);
+        runner.asked("https://b.test/");
+        app.dispatch_action(Action::SwitchProfile {
+            window,
+            profile: work,
+        })
+        .unwrap();
+        runner.answer(&app, "https://b.test/", json!({"url":"ardia://settings"}));
+        let reply = rx.try_recv().unwrap().unwrap();
+        assert_eq!(reply, json!({"accepted":[0],"stopped":"profile_changed"}));
+        assert!(reply.get("continuation").is_none());
+        assert!(
+            !app.take_effects()
+                .iter()
+                .any(|effect| matches!(effect, ShellEffect::OpenSettings { .. }))
+        );
+    }
+
+    #[test]
+    fn in_process_and_legacy_launch_stop_on_profile_switch_during_link_opening() {
+        use state::actions::Action;
+
+        for legacy in [false, true] {
+            let _scope = crate::control_scope::ControlScope::isolated();
+            let dir = tempfile::tempdir().unwrap();
+            let hooks = json!({"hooks":[{"name":"AskLink","on":"link.opening","match":["*://b.test/*"],"run":["/bin/cat"]}]});
+            let app = app_with_hooks(dir.path(), hooks.clone());
+            let runner = Runner::serve(&app, &hooks, 9389013 + u64::from(legacy));
+            let work = app
+                .dispatch_action(Action::CreateProfile {
+                    name: "Work".into(),
+                    color: None,
+                    icon: None,
+                })
+                .unwrap()
+                .profile
+                .unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let done = move |reply| tx.send(reply).unwrap();
+            if legacy {
+                app.open_launch_window_then(
+                    &json!({"private":false,"urls":["https://a.test/","https://b.test/","https://c.test/"]}),
+                    done,
+                );
+            } else {
+                app.start_launch_window(
+                    false,
+                    vec![
+                        "https://a.test/".into(),
+                        "https://b.test/".into(),
+                        "https://c.test/".into(),
+                    ],
+                    &[super::SWITCH_WINDOWS_OPENED],
+                    super::LaunchSource::InProcess(engine::LinkActivation::Normal),
+                    done,
+                );
+            }
+            settle(&app);
+            runner.asked_event("link.opening", "https://b.test/");
+            let window = app.store().snapshot().window_order.last().unwrap().clone();
+            app.dispatch_action(Action::SwitchProfile {
+                window,
+                profile: work,
+            })
+            .unwrap();
+            runner.answer_event(&app, "link.opening", "https://b.test/", json!({}));
+            let outcome = rx.try_recv().unwrap();
+            if legacy {
+                assert_eq!(outcome.unwrap(), json!({"opened":true,"links":1}));
+            } else {
+                assert_eq!(outcome.unwrap_err().code, super::PROFILE_CHANGED);
+            }
+            assert!(!main_urls(&app).contains(&"https://b.test/".to_owned()));
+            assert!(!main_urls(&app).contains(&"https://c.test/".to_owned()));
         }
     }
 }

@@ -25,7 +25,7 @@ public final class DeckController {
     if case .landingInDeck = transition.phase {
       deck.enter(focusing: transition.tabID)
     } else {
-      deck.enter(focusing: deck.app.tabs.selectedId)
+      deck.enter(focusing: deck.returningID)
     }
     deck.app.followMode(incognito: deck.side.isIncognito)
   }

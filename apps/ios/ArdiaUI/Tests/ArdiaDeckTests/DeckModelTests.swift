@@ -1361,12 +1361,71 @@ struct DeckModelTests {
     #expect(app.isIncognito == incognito)
   }
 
-  @Test func `only the deck's Incognito switch sets the mode itself`() throws {
+  @Test(arguments: [false, true])
+  func `turning Incognito off with no regular tabs goes to the start page and keeps the Incognito tabs`(reduceMotion: Bool) {
+    let secrets = ["p1", "p2", "p3"].map { CoreTab(id: $0, url: "https://secret.example/\($0)", title: "Secret", isPrivate: true, lastActiveMs: 1) }
+    let app = AppModel(core: PreviewCoreServices(tabs: secrets, selectedId: "p2"), haptics: Haptics(recordsPlayed: true))
+    let controller = DeckController(app: app)
+    let keys = BrowserKeyCommands(controller: controller)
+    app.send(.openDeck)
+    controller.enter()
+    #expect(controller.deck.side == .incognito && app.isIncognito)
+
+    controller.deck.toggleIncognito(reduceMotion: reduceMotion)
+    #expect(app.shell.surface == .start)
+    #expect(!app.isIncognito && !app.isShowingPrivate)
+    #expect(app.selectedTab == nil)
+    #expect(app.shell.search == nil && !app.startOpensSearch)
+    #expect(!keys.isEnabled(.closeTab) && !keys.isEnabled(.showTab(1)))
+
+    app.restore(app.restoration)
+    #expect(app.shell.surface == .start && !app.isIncognito)
+
+    keys.perform(.newIncognitoTab)
+    app.send(.closeSearch)
+    keys.perform(.closeTab)
+    #expect(app.tabs.tabs.map(\.id) == ["p1", "p2", "p3"])
+
+    app.send(.openDeck)
+    controller.enter()
+    #expect(controller.deck.side == .incognito && app.isIncognito)
+    #expect(controller.deck.tabs.map(\.id) == ["p1", "p2", "p3"])
+    #expect(controller.deck.focusedTab?.id == "p2")
+
+    controller.deck.toggleIncognito(reduceMotion: reduceMotion)
+    app.send(.openDeck)
+    controller.enter()
+    #expect(controller.deck.focusedTab?.id == "p2")
+  }
+
+  @Test func `Tabs from the start page shows the Incognito tabs when no others are open`() {
+    let tabs = [("t1", false), ("p1", true), ("p2", true)].map { CoreTab(id: $0, url: "https://example.com/\($0)", title: $0, isPrivate: $1, lastActiveMs: 1) }
+    let app = AppModel(core: PreviewCoreServices(tabs: tabs, selectedId: "t1"), haptics: Haptics(recordsPlayed: true))
+    let controller = DeckController(app: app)
+    app.send(.showSelectedTab(hasPage: true))
+    app.closeTab(id: "t1")
+    #expect(app.shell.surface == .start && app.selectedTab == nil)
+    app.send(.openDeck)
+    controller.enter()
+    #expect(controller.deck.side == .incognito && app.isIncognito)
+    #expect(controller.deck.focusedTab?.id == "p2")
+  }
+
+  @Test func `turning Incognito off stays in Tabs while any Space has a regular tab`() {
+    app.send(.openDeck)
+    deck.selectSpace(Self.work)
+    #expect(deck.sideTabCount == 0)
+    deck.toggleIncognito(reduceMotion: true)
+    #expect(deck.side == .incognito && app.isIncognito)
+    deck.toggleIncognito(reduceMotion: true)
+    #expect(app.shell.surface == .deck)
+    #expect(deck.side == .normal && !app.isIncognito)
+    #expect(app.tabs.selectedId == "t3")
+  }
+
+  @Test func `the deck's views leave the Incognito mode to the model`() throws {
     let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/ArdiaDeck/Views/DeckRoot.swift").standardizedFileURL
-    var text = try String(contentsOf: root, encoding: .utf8)
-    let start = try #require(text.range(of: "func toggleSide() {"))
-    let end = try #require(text.range(of: "\n  }\n", range: start.upperBound..<text.endIndex))
-    text.removeSubrange(start.lowerBound..<end.upperBound)
+    let text = try String(contentsOf: root, encoding: .utf8)
     #expect(text.contains(".onAppear { controller.enter() }"))
     #expect(!text.contains("isIncognito"))
   }

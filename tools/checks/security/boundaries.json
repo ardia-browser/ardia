@@ -586,7 +586,11 @@
     {
       "id": "page-script-listener:currententrychange",
       "source": "page",
-      "guard": "can only cancel a pending protected-video report, or forget one from another address; sends nothing"
+      "guard": "Rechecks location.href to retire a play request and pause recent unrequested media, or clear a stale protected-video report. The event cannot grant playback. Only the bounded autoplayBlocked count is reported.",
+      "checks": [
+        "crates/engine/tests/page_script.test.mjs#a link that opens a video inside the page",
+        "crates/engine/tests/page_script.test.mjs#native controls keep the requested video playing"
+      ]
     },
     {
       "id": "page-script-listener:dragend",
@@ -951,7 +955,7 @@
       "id": "page-script-listener-count:crates/engine/src/page_script.js",
       "source": "page",
       "guard": "The script the Mac app injects. Listener calls excluding aliases supplied through object arguments. Each event type has its own row",
-      "count": 82,
+      "count": 83,
       "checks": [
         "crates/engine/src/page_script.js"
       ]

@@ -999,3 +999,6 @@ mod deferred_choice_tests {
         assert_eq!(saved["profiles"]["p:2"]["enabled"], true);
     }
 }
+
+#[cfg(test)]
+mod early_close_tests;

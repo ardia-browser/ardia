@@ -117,22 +117,6 @@ test("only the owner's ARDIA_ALLOW_PUSH_TO_MAIN=1 lets another branch push to ma
   assert.equal(readFileSync(log, "utf8").trim().split("\n").length, 1);
 });
 
-test("with the hook installed, a real bare git push from a branch tracking main leaves origin's main alone", () => {
-  const { tree, side, origin } = trackingMainFixture();
-  const enabled = launch(tree, ["--enable"], { extra: guardsOff });
-  assert.equal(enabled.status, 0, enabled.stderr);
-  const before = execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim();
-  const pushed = gitResult(side, ["push"], guardsOff);
-  assert.notEqual(pushed.status, 0);
-  assert.match(pushed.stderr, /Blocked: this push would update origin's main from branch feat\/test/);
-  assert.match(pushed.stderr, mainHint);
-  assert.equal(execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim(), before);
-  rustGit(side, "branch", "--unset-upstream");
-  const own = gitResult(side, ["push", "-q", "-u", "origin", "HEAD:feat/test"], guardsOff);
-  assert.equal(own.status, 0, own.stderr);
-  assert.equal(execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim(), before);
-});
-
 test("an installed pre-push hook still blocks pushing another branch to main when ardia.agentGuards is off", () => {
   const { tree, side, origin } = trackingMainFixture();
   const head = rustGit(side, "rev-parse", "HEAD");
@@ -147,19 +131,23 @@ test("an installed pre-push hook still blocks pushing another branch to main whe
 
   const enabled = launch(tree, ["--enable"], { extra: guardsOff });
   assert.equal(enabled.status, 0, enabled.stderr);
-  rustGit(tree, "config", "--unset-all", "ardia.agentGuards");
-  assert.equal(gitResult(tree, ["config", "--get", "ardia.agentGuards"]).status, 1);
-
-  const before = execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim();
-  for (const args of [["push"], ["push", "-u", "origin", "feat/test"]]) {
+  const originMain = () => execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim();
+  const before = originMain();
+  const blocks = (...args) => {
     const pushed = gitResult(side, args, guardsOff);
     assert.notEqual(pushed.status, 0, `git ${args.join(" ")}`);
     assert.match(pushed.stderr, /Blocked: this push would update origin's main from branch feat\/test/, `git ${args.join(" ")}`);
-    assert.equal(execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim(), before);
-  }
+    assert.match(pushed.stderr, mainHint, `git ${args.join(" ")}`);
+    assert.equal(originMain(), before);
+  };
+  blocks("push");
+  rustGit(tree, "config", "--unset-all", "ardia.agentGuards");
+  assert.equal(gitResult(tree, ["config", "--get", "ardia.agentGuards"]).status, 1);
+  blocks("push");
+  blocks("push", "-u", "origin", "feat/test");
   const own = gitResult(side, ["push", "-q", "-u", "origin", "HEAD:feat/test"], guardsOff);
   assert.equal(own.status, 0, own.stderr);
-  assert.equal(execFileSync("git", ["--git-dir", origin, "rev-parse", "main"], { encoding: "utf8", env: quietEnv() }).trim(), before);
+  assert.equal(originMain(), before);
 });
 
 test("the launcher runs origin/main's guard, and falls back to the checkout's own copy", () => {

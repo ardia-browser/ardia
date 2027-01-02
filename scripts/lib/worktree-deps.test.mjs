@@ -68,13 +68,7 @@ const write = (file, text = "") => {
 let serial = 0;
 const fresh = (name) => path.join(root, `${name}-${serial++}`);
 const quiet = () => {};
-const lstatOrNullForTest = (file) => {
-  try {
-    return fs.lstatSync(file);
-  } catch {
-    return null;
-  }
-};
+const LATER = () => Date.now() + 10 * 24 * 60 * 60 * 1000;
 
 function makeWorktree({ patch = "patch v1\n" } = {}) {
   const dir = fresh("worktree");
@@ -103,6 +97,8 @@ function fakeInstall(dir) {
   fs.symlinkSync("../../../../packages/base", path.join(dir, "apps", "web", "node_modules", "@ardia", "base"));
 }
 
+const buildWith = (install) => ({ worktree, cacheRoot, runtime }) => buildCache({ worktree, cacheRoot, runtime, install });
+
 function harness() {
   const cacheRoot = fresh("cache");
   const installs = [];
@@ -110,11 +106,16 @@ function harness() {
     installs.push(staging);
     fakeInstall(staging);
   };
-  const build = ({ worktree, cacheRoot: cache, runtime }) => buildCache({ worktree, cacheRoot: cache, runtime, install });
+  const build = buildWith(install);
   const home = fresh("home");
   const setup = (worktree, extra = {}) => setupWorktree(worktree, { cacheRoot, build, runtime: RUNTIME, log: quiet, home, ownInstalls: [], ...extra });
-  return { cacheRoot, installs, setup };
+  return { cacheRoot, installs, setup, worktree: makeWorktree() };
 }
+
+const claims = (cacheRoot) => {
+  const dir = path.join(cacheRoot, USERS_DIR);
+  return fs.readdirSync(dir).map((name) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")));
+};
 
 const snapshot = (dir) =>
   fs
@@ -285,8 +286,7 @@ test("a relative --cache works", () => {
 });
 
 test("setup refuses someone else's pnpmfile before changing anything, and undo keeps a pnpmfile it didn't write", () => {
-  const { cacheRoot, installs, setup } = harness();
-  const worktree = makeWorktree();
+  const { cacheRoot, installs, setup, worktree } = harness();
   write(path.join(worktree, GUARD_FILE), "module.exports = { hooks: {} };\n");
   assert.throws(() => setup(worktree), /someone else's pnpmfile/);
   assert.equal(installs.length, 0);
@@ -302,8 +302,7 @@ test("setup refuses someone else's pnpmfile before changing anything, and undo k
 });
 
 test("setup refuses a worktree's own node_modules unless --replace, and reruns in place", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   write(path.join(worktree, "node_modules", "real-install", "index.js"), "x");
   assert.throws(() => setup(worktree), /its own install; pass --replace/);
   const elsewhere = fresh("whole-tree");
@@ -329,8 +328,7 @@ test("setup refuses a worktree's own node_modules unless --replace, and reruns i
 });
 
 test("the marker names every managed folder before the first link, so undo cleans an interrupted setup", (t) => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   setup(makeWorktree());
   const realSymlink = fs.symlinkSync;
   let seen = null;
@@ -349,8 +347,7 @@ test("the marker names every managed folder before the first link, so undo clean
 });
 
 test("re-setup removes the links of a project the workspace no longer lists", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   assert.deepEqual(setup(worktree).projects, ["", "apps/web"]);
   write(path.join(worktree, "pnpm-workspace.yaml"), WORKSPACE.replace('"!apps/guide"', '"!apps/guide"\n  - "!apps/web"'));
   const result = setup(worktree);
@@ -360,8 +357,7 @@ test("re-setup removes the links of a project the workspace no longer lists", ()
 });
 
 test("status notices changed inputs, and undo removes the worktree's links and record but not the tree", () => {
-  const { cacheRoot, setup } = harness();
-  const worktree = makeWorktree();
+  const { cacheRoot, setup, worktree } = harness();
   const result = setup(worktree);
   write(path.join(worktree, ".npmrc"), "save-exact=true\n");
   assert.match(worktreeStatus(worktree, { runtime: RUNTIME }).problems.join("\n"), /install inputs changed/);
@@ -384,9 +380,8 @@ test("prune keeps a cache any recorded worktree or scratch export still links, g
   const movedKey = setup(moved).key;
   undoWorktree(moved, { log: quiet });
   setup(moved, { replace: true });
-  const later = Date.now() + 10 * 24 * 60 * 60 * 1000;
   assert.deepEqual(pruneCaches({ cacheRoot, now: Date.now(), log: quiet }), []);
-  const removed = pruneCaches({ cacheRoot, now: later, log: quiet });
+  const removed = pruneCaches({ cacheRoot, now: LATER(), log: quiet });
   assert.deepEqual(removed, [path.join(cacheRoot, idleKey)]);
   assert.ok(fs.existsSync(path.join(cacheRoot, exportKey, CACHE_STAMP)));
   assert.ok(fs.existsSync(path.join(cacheRoot, movedKey, CACHE_STAMP)));
@@ -445,19 +440,16 @@ test("the kernel lock is free the moment it returns", { skip: process.platform !
 });
 
 test("a failed re-setup keeps its old cache claimed, so prune never deletes what the worktree still links", () => {
-  const { cacheRoot, setup } = harness();
-  const worktree = makeWorktree();
+  const { cacheRoot, setup, worktree } = harness();
   const first = setup(worktree);
   write(path.join(worktree, "patches", "left-pad@1.0.0.patch"), "patch v2\n");
   assert.throws(() => setup(worktree, { build: () => { throw new Error("build failed"); } }), /build failed/);
-  const later = Date.now() + 10 * 24 * 60 * 60 * 1000;
-  assert.deepEqual(pruneCaches({ cacheRoot, now: later, log: quiet }), []);
+  assert.deepEqual(pruneCaches({ cacheRoot, now: LATER(), log: quiet }), []);
   assert.ok(fs.existsSync(path.join(worktree, "node_modules", "react", "index.js")));
   const second = setup(worktree);
   assert.notEqual(second.key, first.key);
-  const record = JSON.parse(fs.readFileSync(path.join(cacheRoot, USERS_DIR, fs.readdirSync(path.join(cacheRoot, USERS_DIR))[0]), "utf8"));
-  assert.deepEqual(record.keys, [second.key], "the old claim goes once the marker names the new cache");
-  assert.deepEqual(pruneCaches({ cacheRoot, now: later, log: quiet }), [path.join(cacheRoot, first.key)]);
+  assert.deepEqual(claims(cacheRoot)[0].keys, [second.key], "the old claim goes once the marker names the new cache");
+  assert.deepEqual(pruneCaches({ cacheRoot, now: LATER(), log: quiet }), [path.join(cacheRoot, first.key)]);
 });
 
 test("prune holds the registry lock throughout, a claim needs the cache to still be there, and a vanished record is skipped", (t) => {
@@ -490,47 +482,21 @@ test("prune holds the registry lock throughout, a claim needs the cache to still
   assert.ok(fs.existsSync(path.join(cacheRoot, result.key, CACHE_STAMP)));
 });
 
-test("setup holds the registry lock from its claim until the marker names the new cache", (t) => {
-  const { cacheRoot, setup } = harness();
-  const worktree = makeWorktree();
+test("setup holds the registry lock from its claim until the marker names the new cache, with the pnpm guard in place before the first link", (t) => {
+  const { cacheRoot, setup, worktree } = harness();
   const realSymlink = fs.symlinkSync;
   let checked = 0;
   t.mock.method(fs, "symlinkSync", (...args) => {
-    if (String(args[1]).startsWith(worktree) && checked++ === 0) assert.throws(() => withKernelLock(path.join(cacheRoot, ".registry.lock"), () => 0, { waitSeconds: 0 }), /still held/);
+    if (String(args[1]).startsWith(worktree) && checked++ === 0) {
+      assert.throws(() => withKernelLock(path.join(cacheRoot, ".registry.lock"), () => 0, { waitSeconds: 0 }), /still held/);
+      assert.ok(fs.existsSync(path.join(worktree, GUARD_FILE)));
+    }
     return realSymlink(...args);
   });
   setup(worktree);
   t.mock.restoreAll();
   assert.ok(checked > 0);
   assert.equal(withKernelLock(path.join(cacheRoot, ".registry.lock"), () => "free", { waitSeconds: 0 }), "free");
-});
-
-test("a git worktree's claim follows it through git worktree move, even when another worktree takes its old path", () => {
-  const { cacheRoot, setup } = harness();
-  const repo = fresh("repo");
-  fs.mkdirSync(repo);
-  const git = (...args) => spawnSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" });
-  git("init", "-q");
-  const scratch = makeWorktree();
-  for (const name of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml", "patches"]) fs.cpSync(path.join(scratch, name), path.join(repo, name), { recursive: true });
-  git("add", ".");
-  git("commit", "-q", "-m", "init");
-  const place = path.join(fresh("wt"), "place");
-  git("worktree", "add", "-q", "-b", "a", place);
-  const a = setup(place);
-  const moved = path.join(path.dirname(place), "moved");
-  assert.equal(git("worktree", "move", place, moved).status, 0);
-  git("worktree", "add", "-q", "-b", "b", place);
-  write(path.join(place, "patches", "left-pad@1.0.0.patch"), "b's own patch\n");
-  const b = setup(place);
-  assert.notEqual(a.key, b.key);
-  const later = Date.now() + 10 * 24 * 60 * 60 * 1000;
-  assert.deepEqual(pruneCaches({ cacheRoot, now: later, log: quiet }), []);
-  assert.ok(fs.existsSync(path.join(moved, "node_modules", "react", "index.js")));
-  assert.ok(fs.existsSync(path.join(place, "node_modules", "react", "index.js")));
-  const records = fs.readdirSync(path.join(cacheRoot, USERS_DIR)).map((name) => JSON.parse(fs.readFileSync(path.join(cacheRoot, USERS_DIR, name), "utf8")));
-  assert.equal(records.length, 2);
-  for (const record of records) assert.ok(fs.existsSync(record.gitDir), "each record names its worktree's own git dir");
 });
 
 const gitIn = (cwd, ...args) => spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "protocol.file.allow=always", ...args], { encoding: "utf8" });
@@ -543,7 +509,26 @@ function gitRepo(dir) {
   gitIn(dir, "commit", "-q", "-m", "init");
   return dir;
 }
-const LATER = () => Date.now() + 10 * 24 * 60 * 60 * 1000;
+
+test("a git worktree's claim follows it through git worktree move, even when another worktree takes its old path", () => {
+  const { cacheRoot, setup } = harness();
+  const repo = gitRepo(fresh("repo"));
+  const place = path.join(fresh("wt"), "place");
+  gitIn(repo, "worktree", "add", "-q", "-b", "a", place);
+  const a = setup(place);
+  const moved = path.join(path.dirname(place), "moved");
+  assert.equal(gitIn(repo, "worktree", "move", place, moved).status, 0);
+  gitIn(repo, "worktree", "add", "-q", "-b", "b", place);
+  write(path.join(place, "patches", "left-pad@1.0.0.patch"), "b's own patch\n");
+  const b = setup(place);
+  assert.notEqual(a.key, b.key);
+  assert.deepEqual(pruneCaches({ cacheRoot, now: LATER(), log: quiet }), []);
+  assert.ok(fs.existsSync(path.join(moved, "node_modules", "react", "index.js")));
+  assert.ok(fs.existsSync(path.join(place, "node_modules", "react", "index.js")));
+  const records = claims(cacheRoot);
+  assert.equal(records.length, 2);
+  for (const record of records) assert.ok(fs.existsSync(record.gitDir), "each record names its worktree's own git dir");
+});
 
 test("a git worktree moved while prune runs keeps its cache", (t) => {
   const { cacheRoot, setup } = harness();
@@ -592,8 +577,7 @@ test("a submodule and a --separate-git-dir checkout keep their caches while thei
 });
 
 test("prune keeps a cache whose claim it can't judge and stops on a record it can't read", () => {
-  const { cacheRoot, setup } = harness();
-  const worktree = makeWorktree();
+  const { cacheRoot, setup, worktree } = harness();
   const { key } = setup(worktree);
   fs.writeFileSync(path.join(worktree, "node_modules", MARKER), "{ not json");
   assert.deepEqual(markerState(worktree), { unknown: true });
@@ -623,8 +607,7 @@ test("a marker that parses but isn't valid keeps every claim; a valid marker nam
 });
 
 test("--replace keeps the worktree's own install until the replacement cache is built", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   write(path.join(worktree, "node_modules", "real-install", "index.js"), "mine");
   write(path.join(worktree, "apps", "web", "node_modules", "local", "index.js"), "mine too");
   assert.throws(() => setup(worktree, { replace: true, build: () => { throw new Error("build failed"); } }), /build failed/);
@@ -637,32 +620,25 @@ test("--replace keeps the worktree's own install until the replacement cache is 
   assert.ok(fs.lstatSync(path.join(worktree, "node_modules", "react")).isSymbolicLink());
 });
 
-test("git output loses exactly one final newline, so a path ending in a carriage return works", () => {
+test("git output loses exactly one final newline, so a checkout whose path ends in a carriage return or a space works", () => {
   assert.equal(gitLine("/a/b\n"), "/a/b");
   assert.equal(gitLine("/a/b\r\n"), "/a/b\r");
   assert.equal(gitLine("/a/b \n"), "/a/b ");
   assert.equal(gitLine("/a/b"), "/a/b");
-  const { cacheRoot, setup } = harness();
-  const repo = gitRepo(path.join(fresh("cr"), "repo\r"));
-  setup(repo);
-  const [record] = fs.readdirSync(path.join(cacheRoot, USERS_DIR)).map((name) => JSON.parse(fs.readFileSync(path.join(cacheRoot, USERS_DIR, name), "utf8")));
-  assert.equal(record.gitDir, path.join(fs.realpathSync(repo), ".git"));
-});
-
-test("a checkout whose path ends in a space is set up as a git worktree", () => {
-  const { cacheRoot, setup } = harness();
-  const repo = gitRepo(path.join(fresh("spaced"), "repo "));
-  setup(repo);
-  const [record] = fs.readdirSync(path.join(cacheRoot, USERS_DIR)).map((name) => JSON.parse(fs.readFileSync(path.join(cacheRoot, USERS_DIR, name), "utf8")));
-  assert.equal(record.gitDir, path.join(fs.realpathSync(repo), ".git"));
-  assert.ok(fs.existsSync(path.join(repo, "node_modules", "react", "index.js")));
+  for (const name of ["repo\r", "repo "]) {
+    const { cacheRoot, setup } = harness();
+    const repo = gitRepo(path.join(fresh("odd-name"), name));
+    setup(repo);
+    assert.equal(claims(cacheRoot)[0].gitDir, path.join(fs.realpathSync(repo), ".git"));
+    assert.ok(fs.existsSync(path.join(repo, "node_modules", "react", "index.js")));
+  }
 });
 
 test("a scratch export is recorded by its path", () => {
   const { cacheRoot, setup } = harness();
   const exported = makeWorktree();
   setup(exported);
-  const [record] = fs.readdirSync(path.join(cacheRoot, USERS_DIR)).map((name) => JSON.parse(fs.readFileSync(path.join(cacheRoot, USERS_DIR, name), "utf8")));
+  const [record] = claims(cacheRoot);
   assert.equal(record.gitDir, null);
   assert.equal(record.worktree, exported);
   assert.equal(record.id, `path:${exported}`);
@@ -680,21 +656,14 @@ test("raw patch bytes key and stage exactly", () => {
 });
 
 test("every workspace project's node_modules is made read-only, literal and deeper ones too", () => {
-  const { cacheRoot } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   write(path.join(worktree, "pnpm-workspace.yaml"), WORKSPACE.replace("packages:\n", "packages:\n  - tools/deep/gen\n"));
   write(path.join(worktree, "tools", "deep", "gen", "package.json"), '{"name":"@ardia/gen"}');
-  const result = setupWorktree(worktree, {
-    cacheRoot,
-    runtime: RUNTIME,
-    log: quiet,
-    home: fresh("home"),
-    build: ({ worktree: from, cacheRoot: cache, runtime }) =>
-      buildCache({ worktree: from, cacheRoot: cache, runtime, install: (staging) => {
-        fakeInstall(staging);
-        write(path.join(staging, "tools", "deep", "gen", "node_modules", "esbuild", "index.js"), "x");
-      } }),
-  });
+  const install = (staging) => {
+    fakeInstall(staging);
+    write(path.join(staging, "tools", "deep", "gen", "node_modules", "esbuild", "index.js"), "x");
+  };
+  const result = setup(worktree, { build: buildWith(install) });
   assert.ok(result.projects.includes("tools/deep/gen"));
   if (process.getuid?.() !== 0) assert.throws(() => fs.mkdirSync(path.join(result.sourceRoot, "tools", "deep", "gen", "node_modules", "new")), { code: "EACCES" });
 });
@@ -706,15 +675,14 @@ test("prune leaves staging folders alone; a build, under the pod lock, clears le
   write(path.join(leftover, "node_modules", "x"), "x");
   const old = new Date(Date.now() - 3 * 24 * 60 * 60 * 1000);
   fs.utimesSync(leftover, old, old);
-  pruneCaches({ cacheRoot, now: Date.now() + 10 * 24 * 60 * 60 * 1000, log: quiet });
+  pruneCaches({ cacheRoot, now: LATER(), log: quiet });
   assert.ok(fs.existsSync(leftover));
   setup(makeWorktree({ patch: "new key\n" }));
   assert.ok(!fs.existsSync(leftover));
 });
 
 test("the cache is installed from the exact bytes its key was computed from", (t) => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   const realWrite = fs.writeFileSync;
   t.mock.method(fs, "writeFileSync", (file, ...rest) => {
     if (String(file).includes(".staging-") && String(file).endsWith(".patch")) realWrite(path.join(worktree, "patches", "left-pad@1.0.0.patch"), "edited after hashing\n");
@@ -726,28 +694,39 @@ test("the cache is installed from the exact bytes its key was computed from", (t
   assert.equal(dependencyKey(installInputs(result.sourceRoot, RUNTIME)), result.key);
 });
 
+function fakePnpm(name, script) {
+  const dir = fresh(name);
+  const pnpm = path.join(dir, "bin", "pnpm");
+  write(pnpm, `#!/bin/sh\nmkdir -p node_modules/.pnpm node_modules/x && cp pnpm-lock.yaml node_modules/.pnpm/lock.yaml && echo 1 > node_modules/x/index.js\n${script(dir)}`);
+  fs.chmodSync(pnpm, 0o755);
+  fs.mkdirSync(path.join(dir, "locks"));
+  fs.mkdirSync(path.join(dir, "home"));
+  const env = { ...process.env, HOME: path.join(dir, "home"), PATH: `${path.dirname(pnpm)}${path.delimiter}${process.env.PATH}`, AC_LOCK_ROOT: path.join(dir, "locks") };
+  return { dir, env };
+}
+
+function emptyWorkspace(dir) {
+  write(path.join(dir, "package.json"), "{}");
+  write(path.join(dir, "pnpm-lock.yaml"), LOCKFILE);
+  write(path.join(dir, "pnpm-workspace.yaml"), "packages: []\n");
+}
+
+const SETUP_CLI = path.join(here, "..", "dev", "agent", "worktree-setup");
 const hasLock = spawnSync("sh", ["-c", "command -v lockf || command -v flock"]).status === 0;
 
 test("concurrent setups on one new key build it once under the pod lock, and exclude rules aren't duplicated", { skip: !hasLock && "no lockf or flock" }, async () => {
-  const dir = fresh("concurrent");
-  const bin = path.join(dir, "bin");
-  write(path.join(bin, "pnpm"), `#!/bin/sh\necho install >> "${dir}/installs"\nmkdir -p node_modules/.pnpm node_modules/x && cp pnpm-lock.yaml node_modules/.pnpm/lock.yaml && echo 1 > node_modules/x/index.js\nsleep 1\n`);
-  fs.chmodSync(path.join(bin, "pnpm"), 0o755);
-  fs.mkdirSync(path.join(dir, "locks"));
+  const { dir, env } = fakePnpm("concurrent", (at) => `echo install >> "${at}/installs"\nsleep 1\n`);
   const repo = path.join(dir, "repo");
   spawnSync("git", ["init", "-q", repo]);
   const worktrees = [0, 1, 2].map((n) => {
     const worktree = path.join(repo, `w${n}`);
-    for (const file of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) write(path.join(worktree, file), file === "pnpm-lock.yaml" ? LOCKFILE : file === "package.json" ? "{}" : "packages: []\n");
+    emptyWorkspace(worktree);
     return worktree;
   });
-  fs.mkdirSync(path.join(dir, "home"));
-  const env = { ...process.env, HOME: path.join(dir, "home"), PATH: `${bin}${path.delimiter}${process.env.PATH}`, AC_LOCK_ROOT: path.join(dir, "locks") };
-  const cli = path.join(here, "..", "dev", "agent", "worktree-setup");
   const runs = worktrees.map(
     (worktree) =>
       new Promise((resolve) => {
-        const child = spawn(cli, [worktree, "--cache", path.join(dir, "cache")], { env, stdio: ["ignore", "pipe", "pipe"] });
+        const child = spawn(SETUP_CLI, [worktree, "--cache", path.join(dir, "cache")], { env, stdio: ["ignore", "pipe", "pipe"] });
         let out = "";
         child.stdout.on("data", (d) => (out += d));
         child.stderr.on("data", (d) => (out += d));
@@ -763,13 +742,8 @@ test("concurrent setups on one new key build it once under the pod lock, and exc
 });
 
 test("worktree-setup gives a linked worktree same-name pushes and drops a main upstream", { skip: !hasLock && "no lockf or flock" }, () => {
-  const dir = fresh("push-safety");
-  const bin = path.join(dir, "bin");
-  write(path.join(bin, "pnpm"), "#!/bin/sh\nmkdir -p node_modules/.pnpm node_modules/x && cp pnpm-lock.yaml node_modules/.pnpm/lock.yaml && echo 1 > node_modules/x/index.js\n");
-  fs.chmodSync(path.join(bin, "pnpm"), 0o755);
-  fs.mkdirSync(path.join(dir, "locks"));
-  fs.mkdirSync(path.join(dir, "home"));
-  const env = { ...process.env, HOME: path.join(dir, "home"), PATH: `${bin}${path.delimiter}${process.env.PATH}`, AC_LOCK_ROOT: path.join(dir, "locks"), GIT_CONFIG_GLOBAL: SCRATCH_GIT_CONFIG, GIT_CONFIG_NOSYSTEM: "1" };
+  const { dir, env } = fakePnpm("push-safety", () => "");
+  Object.assign(env, { GIT_CONFIG_GLOBAL: SCRATCH_GIT_CONFIG, GIT_CONFIG_NOSYSTEM: "1" });
   delete env.ARDIA_AGENT_GUARDS;
   const git = (cwd, ...args) => {
     const result = spawnSync("git", ["-C", cwd, "-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgSign=false", ...args], { encoding: "utf8", env });
@@ -781,7 +755,7 @@ test("worktree-setup gives a linked worktree same-name pushes and drops a main u
   const linked = path.join(dir, "linked");
   git(dir, "init", "-q", "--bare", "-b", "main", origin);
   git(dir, "init", "-q", "-b", "main", main);
-  for (const file of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) write(path.join(main, file), file === "pnpm-lock.yaml" ? LOCKFILE : file === "package.json" ? "{}" : "packages: []\n");
+  emptyWorkspace(main);
   git(main, "add", ".");
   git(main, "commit", "-q", "-m", "init");
   git(main, "remote", "add", "origin", origin);
@@ -791,8 +765,7 @@ test("worktree-setup gives a linked worktree same-name pushes and drops a main u
   git(linked, "checkout", "-q", "-B", "feat/test", "origin/main");
   assert.equal(git(linked, "config", "--get", "branch.feat/test.merge"), "refs/heads/main");
 
-  const cli = path.join(here, "..", "dev", "agent", "worktree-setup");
-  const run = spawnSync(cli, [linked, "--cache", path.join(dir, "cache")], { encoding: "utf8", env });
+  const run = spawnSync(SETUP_CLI, [linked, "--cache", path.join(dir, "cache")], { encoding: "utf8", env });
   assert.equal(run.status, 0, run.stdout + run.stderr);
   assert.match(run.stdout, /feat\/test tracked origin\/main, so a bare git push would land on main; unset its upstream/);
   assert.ok(fs.existsSync(path.join(linked, "node_modules", "x", "index.js")));
@@ -808,8 +781,7 @@ test("worktree-setup gives a linked worktree same-name pushes and drops a main u
 });
 
 test("pnpm install fails loudly in a linked worktree and leaves its links alone", { skip: spawnSync("pnpm", ["--version"]).status !== 0 && "pnpm isn't installed" }, () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   const result = setup(worktree);
   fs.writeFileSync(path.join(worktree, "package.json"), '{"name":"ardia","private":true,"dependencies":{"react":"19.1.4"}}');
   fs.rmSync(path.join(worktree, "pnpm-lock.yaml"));
@@ -822,12 +794,17 @@ test("pnpm install fails loudly in a linked worktree and leaves its links alone"
   assert.equal(snapshot(result.sourceRoot), treeBefore);
 });
 
-test("CR1: an unsupported workspace pattern fails setup instead of matching nothing", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
-  write(path.join(worktree, "pnpm-workspace.yaml"), "packages:\n  - packages/**\n");
-  assert.throws(() => setup(worktree), /unsupported workspace pattern "packages\/\*\*"/);
-  assert.ok(!fs.existsSync(path.join(worktree, "node_modules")));
+test("CR1/CR24/CR25: workspace forms setup can't read fail it loudly instead of matching nothing", () => {
+  const { setup, worktree } = harness();
+  for (const [workspace, error] of [
+    ["packages:\n  - packages/**\n", /unsupported workspace pattern "packages\/\*\*"/],
+    ["packages: [apps/*, packages/*]\n", /inline packages list/],
+    ['packages:\n  - apps/*\n  - "!apps/*"\n', /unsupported workspace pattern "!apps\/\*"/],
+  ]) {
+    write(path.join(worktree, "pnpm-workspace.yaml"), workspace);
+    assert.throws(() => setup(worktree), error);
+    assert.ok(!fs.existsSync(path.join(worktree, "node_modules")));
+  }
 });
 
 test("CR2: a workspace project outside the worktree fails setup before anything is read or written", () => {
@@ -860,8 +837,7 @@ test("CR3: undo refuses a marker whose inventory leaves the worktree, before cha
 });
 
 test("CR4: re-setup needs --replace before it removes a newly managed project's own install", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   setup(worktree);
   write(path.join(worktree, "packages", "kit", "node_modules", "own", "index.js"), "mine");
   write(path.join(worktree, "packages", "kit", "package.json"), '{"name":"@ardia/kit","dependencies":{"left-pad":"1"}}');
@@ -869,7 +845,7 @@ test("CR4: re-setup needs --replace before it removes a newly managed project's 
     fakeInstall(staging);
     write(path.join(staging, "packages", "kit", "node_modules", "left-pad", "index.js"), "x");
   };
-  const build = ({ worktree: from, cacheRoot, runtime }) => buildCache({ worktree: from, cacheRoot, runtime, install });
+  const build = buildWith(install);
   assert.throws(() => setup(worktree, { build }), /packages\/kit\/node_modules is its own install; pass --replace/);
   assert.equal(fs.readFileSync(path.join(worktree, "packages", "kit", "node_modules", "own", "index.js"), "utf8"), "mine");
   setup(worktree, { build, replace: true });
@@ -877,8 +853,7 @@ test("CR4: re-setup needs --replace before it removes a newly managed project's 
 });
 
 test("CR5: a failed cleanup during re-setup keeps the old marker, so undo still works", (t) => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   setup(worktree);
   write(path.join(worktree, "packages", "base", "package.json"), '{"name":"@ardia/base","version":"2"}');
   const realRm = fs.rmSync;
@@ -894,8 +869,7 @@ test("CR5: a failed cleanup during re-setup keeps the old marker, so undo still 
 });
 
 test("CR6: a pnpmfile symlink, dangling or not, is refused and never written through", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   const target = path.join(fresh("outside"), "pnpmfile.cjs");
   fs.mkdirSync(path.dirname(target), { recursive: true });
   fs.symlinkSync(target, path.join(worktree, GUARD_FILE));
@@ -906,28 +880,20 @@ test("CR6: a pnpmfile symlink, dangling or not, is refused and never written thr
 });
 
 test("CR7: the staged .npmrc is private while installing and gone from the published cache", () => {
-  const { cacheRoot } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   write(path.join(worktree, ".npmrc"), "//registry.example/:_authToken=secret\n");
   let mode = null;
-  const result = setupWorktree(worktree, {
-    cacheRoot,
-    runtime: RUNTIME,
-    log: quiet,
-    home: fresh("home"),
-    build: ({ worktree: from, cacheRoot: cache, runtime }) =>
-      buildCache({ worktree: from, cacheRoot: cache, runtime, install: (staging) => {
-        mode = fs.statSync(path.join(staging, ".npmrc")).mode & 0o777;
-        fakeInstall(staging);
-      } }),
-  });
+  const install = (staging) => {
+    mode = fs.statSync(path.join(staging, ".npmrc")).mode & 0o777;
+    fakeInstall(staging);
+  };
+  const result = setup(worktree, { build: buildWith(install) });
   assert.equal(mode, 0o600);
   assert.ok(!fs.existsSync(path.join(result.sourceRoot, ".npmrc")));
 });
 
 test("CR10: --status reports a missing or changed dependency link", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   setup(worktree);
   assert.deepEqual(worktreeStatus(worktree, { runtime: RUNTIME }).problems, []);
   fs.rmSync(path.join(worktree, "node_modules", "react"));
@@ -958,57 +924,43 @@ test("CR14: exclude rules are written relative to the git top level, so they hid
   assert.equal(gitIn(repo, "check-ignore", "-q", "exports/w0/.metadata_never_index").status, 0);
 });
 
-test("CR15: --replace keeps the own install if the cache vanishes before the locked check", () => {
+test("CR15: --replace keeps the own install if the cache vanishes before the locked check", (t) => {
   const { cacheRoot, setup } = harness();
   setup(makeWorktree());
   const worktree = makeWorktree();
   write(path.join(worktree, "node_modules", "real-install", "index.js"), "mine");
-  const realRealpath = fs.realpathSync;
-  let pruned = false;
-  const { key } = { key: dependencyKey(installInputs(worktree, RUNTIME)) };
-  const stamp = path.join(cacheRoot, key, CACHE_STAMP);
+  const cache = path.join(cacheRoot, dependencyKey(installInputs(worktree, RUNTIME)));
   const realExists = fs.existsSync;
   let checks = 0;
-  const restore = () => {
-    fs.existsSync = realExists;
-    fs.realpathSync = realRealpath;
-  };
-  fs.existsSync = (file) => {
-    if (file === stamp && ++checks === 3 && !pruned) {
-      pruned = true;
-      removeTree(path.join(cacheRoot, key));
-    }
+  t.mock.method(fs, "existsSync", (file) => {
+    if (file === path.join(cache, CACHE_STAMP) && ++checks === 3) removeTree(cache);
     return realExists(file);
-  };
-  try {
-    assert.throws(() => setup(worktree, { replace: true }), /isn't built \(or was just pruned\)/);
-  } finally {
-    restore();
-  }
-  assert.ok(pruned);
+  });
+  assert.throws(() => setup(worktree, { replace: true }), /isn't built \(or was just pruned\)/);
+  t.mock.restoreAll();
+  assert.ok(checks >= 3);
   assert.equal(fs.readFileSync(path.join(worktree, "node_modules", "real-install", "index.js"), "utf8"), "mine");
 });
 
 test("CR16: cleanup uses the inventory read under the registry lock, not the one read before the build", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   setup(worktree);
   write(path.join(worktree, "patches", "left-pad@1.0.0.patch"), "patch v2\n");
-  const build = ({ worktree: from, cacheRoot, runtime }) => {
+  const build = (options) => {
+    const from = options.worktree;
     const markerFile = path.join(from, "node_modules", MARKER);
     const marker = JSON.parse(fs.readFileSync(markerFile, "utf8"));
     fs.writeFileSync(markerFile, JSON.stringify({ ...marker, projects: [...marker.projects, "packages/kit"] }));
     fs.mkdirSync(path.join(from, "packages", "kit", "node_modules"), { recursive: true });
     fs.symlinkSync("/gone", path.join(from, "packages", "kit", "node_modules", "stale-link"));
-    return buildCache({ worktree: from, cacheRoot, runtime, install: fakeInstall });
+    return buildWith(fakeInstall)(options);
   };
   setup(worktree, { build });
-  assert.equal(lstatOrNullForTest(path.join(worktree, "packages", "kit", "node_modules", "stale-link")), null, "the concurrently managed folder was cleaned");
+  assert.throws(() => fs.lstatSync(path.join(worktree, "packages", "kit", "node_modules", "stale-link")), { code: "ENOENT" }, "the concurrently managed folder was cleaned");
 });
 
 test("CR17: undo releases the claim before removing anything, so a lock failure leaves it retryable", () => {
-  const { cacheRoot, setup } = harness();
-  const worktree = makeWorktree();
+  const { cacheRoot, setup, worktree } = harness();
   setup(worktree);
   const lockFile = path.join(cacheRoot, ".registry.lock");
   fs.rmSync(lockFile, { force: true });
@@ -1023,8 +975,7 @@ test("CR17: undo releases the claim before removing anything, so a lock failure 
 });
 
 test("CR18: an age that isn't a finite, non-negative number is refused before prune scans", () => {
-  const { cacheRoot, setup } = harness();
-  const worktree = makeWorktree();
+  const { cacheRoot, setup, worktree } = harness();
   const { key } = setup(worktree);
   undoWorktree(worktree, { log: quiet });
   for (const age of [NaN, -1, Infinity]) assert.throws(() => pruneCaches({ cacheRoot, olderThanDays: age, log: quiet }), /--older-than/);
@@ -1042,58 +993,41 @@ test("a cache hit removes a stray .npmrc left by a build from before it was drop
   assert.ok(!fs.existsSync(path.join(sourceRoot, ".npmrc")));
 });
 
-test("an unreadable .pnpmfile.cjs fails setup instead of being replaced", { skip: process.getuid?.() === 0 && "root reads anything" }, () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
-  const file = path.join(worktree, GUARD_FILE);
-  fs.writeFileSync(file, "module.exports = { hooks: {} };\n");
-  fs.chmodSync(file, 0o000);
-  try {
-    assert.throws(() => setup(worktree), /can't read .*\.pnpmfile\.cjs/);
-  } finally {
-    fs.chmodSync(file, 0o644);
-  }
-  assert.equal(fs.readFileSync(file, "utf8"), "module.exports = { hooks: {} };\n");
-});
+for (const { title, name, text, error } of [
+  { title: "an unreadable .pnpmfile.cjs fails setup instead of being replaced", name: GUARD_FILE, text: "module.exports = { hooks: {} };\n", error: /can't read .*\.pnpmfile\.cjs/ },
+  { title: "CR21: an install input that exists but can't be read fails setup", name: ".npmrc", text: "//registry.example/:_authToken=secret\n", error: /can't read .*\.npmrc/ },
+  { title: "CR29: an unreadable workspace folder fails setup instead of dropping its manifests", name: "packages", error: /can't read .*packages/ },
+]) {
+  test(title, { skip: process.getuid?.() === 0 && "root reads anything" }, () => {
+    const { setup, worktree } = harness();
+    const file = path.join(worktree, name);
+    if (text) fs.writeFileSync(file, text);
+    fs.chmodSync(file, 0o000);
+    try {
+      assert.throws(() => setup(worktree), error);
+    } finally {
+      fs.chmodSync(file, 0o755);
+    }
+    if (text) assert.equal(fs.readFileSync(file, "utf8"), text);
+    assert.ok(!fs.existsSync(path.join(worktree, "node_modules")));
+  });
+}
 
-test("CR20: a corrupt or invalid marker stops setup and undo before anything is deleted", () => {
+test("CR20/CR28: a corrupt, invalid or unsupported marker stops setup and undo before anything is deleted", () => {
   const { setup } = harness();
-  for (const bad of ["{ not json", "{}", '{"key":"0123456789abcdef"}']) {
+  const changed = (change) => (marker) => JSON.stringify({ ...marker, ...change });
+  for (const bad of [() => "{ not json", () => "{}", () => '{"key":"0123456789abcdef"}', changed({ version: 99 }), changed({ state: "done" }), changed({ version: undefined })]) {
     const worktree = makeWorktree();
     setup(worktree);
-    fs.writeFileSync(path.join(worktree, "node_modules", MARKER), bad);
+    const markerFile = path.join(worktree, "node_modules", MARKER);
+    const text = bad(JSON.parse(fs.readFileSync(markerFile, "utf8")));
+    fs.writeFileSync(markerFile, text);
     const before = snapshot(path.join(worktree, "node_modules"));
-    assert.throws(() => setup(worktree, { replace: true }), /marker .* (is corrupt|isn't valid)/, bad);
-    assert.throws(() => undoWorktree(worktree, { log: quiet }), /marker .* (is corrupt|isn't valid)/, bad);
-    assert.equal(snapshot(path.join(worktree, "node_modules")), before, bad);
+    assert.deepEqual(markerState(worktree), { unknown: true }, text);
+    assert.throws(() => setup(worktree, { replace: true }), /marker .* is corrupt or isn't valid/, text);
+    assert.throws(() => undoWorktree(worktree, { log: quiet }), /marker .* is corrupt or isn't valid/, text);
+    assert.equal(snapshot(path.join(worktree, "node_modules")), before, text);
   }
-});
-
-test("CR21: an install input that exists but can't be read fails setup", { skip: process.getuid?.() === 0 && "root reads anything" }, () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
-  write(path.join(worktree, ".npmrc"), "//registry.example/:_authToken=secret\n");
-  fs.chmodSync(path.join(worktree, ".npmrc"), 0o000);
-  try {
-    assert.throws(() => setup(worktree), /can't read .*\.npmrc/);
-  } finally {
-    fs.chmodSync(path.join(worktree, ".npmrc"), 0o600);
-  }
-  assert.ok(!fs.existsSync(path.join(worktree, "node_modules")));
-});
-
-test("CR22: the pnpm guard is in place before the first dependency link appears", (t) => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
-  const realSymlink = fs.symlinkSync;
-  let guarded = null;
-  t.mock.method(fs, "symlinkSync", (target, file) => {
-    if (guarded === null && String(file).startsWith(worktree)) guarded = fs.existsSync(path.join(worktree, GUARD_FILE));
-    return realSymlink(target, file);
-  });
-  setup(worktree);
-  t.mock.restoreAll();
-  assert.equal(guarded, true);
 });
 
 test("CR23: --build-cache refuses to run outside scripts/dev/agent/locked pod", () => {
@@ -1105,18 +1039,8 @@ test("CR23: --build-cache refuses to run outside scripts/dev/agent/locked pod", 
   assert.match(run.stderr, /--build-cache runs only under scripts\/dev\/agent\/locked pod/);
 });
 
-test("CR24/CR25: workspace forms setup can't read fail loudly instead of matching nothing", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
-  write(path.join(worktree, "pnpm-workspace.yaml"), "packages: [apps/*, packages/*]\n");
-  assert.throws(() => setup(worktree), /inline packages list/);
-  write(path.join(worktree, "pnpm-workspace.yaml"), 'packages:\n  - apps/*\n  - "!apps/*"\n');
-  assert.throws(() => setup(worktree), /unsupported workspace pattern "!apps\/\*"/);
-});
-
 test("CR27: prune deletes only folders it can prove are its own caches", () => {
-  const { cacheRoot, setup } = harness();
-  const worktree = makeWorktree();
+  const { cacheRoot, setup, worktree } = harness();
   const { key } = setup(worktree);
   undoWorktree(worktree, { log: quiet });
   write(path.join(cacheRoot, "reports", CACHE_STAMP), "{}");
@@ -1126,32 +1050,6 @@ test("CR27: prune deletes only folders it can prove are its own caches", () => {
   assert.deepEqual(pruneCaches({ cacheRoot, now: LATER(), log: quiet }), [path.join(cacheRoot, key)]);
   assert.ok(fs.existsSync(path.join(cacheRoot, "reports", CACHE_STAMP)));
   assert.ok(fs.existsSync(path.join(cacheRoot, "fedcba9876543210", CACHE_STAMP)));
-});
-
-test("CR28: a marker with an unsupported version or state stops setup and undo", () => {
-  const { setup } = harness();
-  for (const change of [{ version: 99 }, { state: "done" }, { version: undefined }]) {
-    const worktree = makeWorktree();
-    setup(worktree);
-    const markerFile = path.join(worktree, "node_modules", MARKER);
-    fs.writeFileSync(markerFile, JSON.stringify({ ...JSON.parse(fs.readFileSync(markerFile, "utf8")), ...change }));
-    const before = snapshot(path.join(worktree, "node_modules"));
-    assert.deepEqual(markerState(worktree), { unknown: true }, JSON.stringify(change));
-    assert.throws(() => undoWorktree(worktree, { log: quiet }), /is corrupt or isn't valid/);
-    assert.throws(() => setup(worktree, { replace: true }), /is corrupt or isn't valid/);
-    assert.equal(snapshot(path.join(worktree, "node_modules")), before);
-  }
-});
-
-test("CR29: an unreadable workspace folder fails setup instead of dropping its manifests", { skip: process.getuid?.() === 0 && "root reads anything" }, () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
-  fs.chmodSync(path.join(worktree, "packages"), 0o000);
-  try {
-    assert.throws(() => setup(worktree), /can't read .*packages/);
-  } finally {
-    fs.chmodSync(path.join(worktree, "packages"), 0o755);
-  }
 });
 
 test("CR30: a first setup that fails after publishing the guard says how to recover", () => {
@@ -1182,8 +1080,7 @@ function fakeOwnInstall(log) {
 }
 
 test("a folder with its own lockfile gets a real install of its own, once per lockfile, and status checks it", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   addOwnWorkspace(worktree);
   const installs = [];
   const options = { ownInstalls: ["apps/guide", "apps/none"], installInPlace: fakeOwnInstall(installs) };
@@ -1191,7 +1088,7 @@ test("a folder with its own lockfile gets a real install of its own, once per lo
   const first = setup(worktree, options);
   assert.deepEqual(first.ownInstalls, [{ dir: "apps/guide", installed: true }]);
   assert.deepEqual(installs, [path.join(worktree, "apps", "guide")]);
-  assert.ok(!lstatOrNullForTest(path.join(worktree, "apps", "guide", "node_modules")).isSymbolicLink());
+  assert.ok(!fs.lstatSync(path.join(worktree, "apps", "guide", "node_modules")).isSymbolicLink());
   assert.ok(fs.lstatSync(path.join(worktree, "apps", "guide", "node_modules", "expo")).isDirectory(), "its packages are real folders, not links into a shared tree");
   assert.deepEqual(worktreeStatus(worktree, { runtime: RUNTIME, ownInstalls: options.ownInstalls }).problems, []);
   assert.deepEqual(setup(worktree, options).ownInstalls, [{ dir: "apps/guide", installed: false }]);
@@ -1204,8 +1101,7 @@ test("a folder with its own lockfile gets a real install of its own, once per lo
 });
 
 test("an own install that leaves no matching lockfile fails setup loudly", () => {
-  const { setup } = harness();
-  const worktree = makeWorktree();
+  const { setup, worktree } = harness();
   addOwnWorkspace(worktree);
   assert.throws(() => setup(worktree, { ownInstalls: ["apps/guide"], installInPlace: () => {} }), /didn't leave a node_modules matching its pnpm-lock.yaml/);
 });
@@ -1299,7 +1195,7 @@ test("--if-missing --install builds the cached tree when nothing matches, only i
   const { main, worktree } = mainWithWorktree();
   const cacheRoot = fresh("installed-cache");
   const builds = [];
-  const options = { env: {}, cacheRoot, runtime: RUNTIME, log: quiet, mainInstall: () => null, ownInstalls: [], home: fresh("home"), build: ({ worktree: from, cacheRoot: cache, runtime }) => builds.push(from) && buildCache({ worktree: from, cacheRoot: cache, runtime, install: fakeInstall }) };
+  const options = { env: {}, cacheRoot, runtime: RUNTIME, log: quiet, mainInstall: () => null, ownInstalls: [], home: fresh("home"), build: (from) => builds.push(from.worktree) && buildWith(fakeInstall)(from) };
   assert.match(linkIfMissing(worktree, options).reason, /no cached install/);
   fs.rmSync(path.join(main, "node_modules"), { recursive: true });
   assert.match(linkIfMissing(main, { ...options, install: true }).reason, /no cached install/);

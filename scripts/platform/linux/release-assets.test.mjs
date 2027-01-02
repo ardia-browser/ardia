@@ -181,6 +181,10 @@ function build(t, provenance = `engine key ${key} (exact, this commit's ${key})\
   return dir;
 }
 
+function swapSignature(dir) {
+  writeFileSync(join(dir, "ardia-rpm-repodata-repomd.xml.asc"), signature("another repomd.xml"));
+}
+
 function withoutLines(dir, prefix) {
   const provenance = join(dir, "provenance.txt");
   writeFileSync(provenance, readFileSync(provenance, "utf8").split(/(?<=\n)/).filter((line) => !line.startsWith(prefix)).join(""));
@@ -192,6 +196,22 @@ function clearRepodata(dir) {
 
 function check(dir, v = version) {
   return spawnSync("bash", [join(root, "scripts/platform/linux/release-assets.sh"), dir, v], { encoding: "utf8" });
+}
+
+function assertRefused(dir, message) {
+  const run = check(dir);
+  assert.notEqual(run.status, 0);
+  assert.ok(run.stderr.includes(message), run.stderr);
+  return run;
+}
+
+function addProvenance(dir, line) {
+  writeFileSync(join(dir, "provenance.txt"), line, { flag: "a" });
+}
+
+function removePackage(dir, name) {
+  unlinkSync(join(dir, name));
+  unlinkSync(join(dir, `${name}.sha256`));
 }
 
 function listed(run) {
@@ -209,23 +229,16 @@ test("a complete exact build lists every package, its checksum and a stable's re
 
 test("a package missing with its checksum stops the release before the tag", (t) => {
   const dir = build(t);
-  unlinkSync(join(dir, `Ardia-${version}-linux-x64.deb`));
-  unlinkSync(join(dir, `Ardia-${version}-linux-x64.deb.sha256`));
-  const run = check(dir);
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /has no Ardia-0\.2\.50-linux-x64\.deb/);
-  assert.equal(run.stdout, "");
+  removePackage(dir, `Ardia-${version}-linux-x64.deb`);
+  assert.equal(assertRefused(dir, "has no Ardia-0.2.50-linux-x64.deb").stdout, "");
 });
 
 test("a format the build dropped is left out, and a changed file fails its checksum", (t) => {
   const dir = build(t, `engine key ${key} (exact, this commit's ${key})\nrpm dropped: it failed its install test\n`);
-  unlinkSync(join(dir, rpm()));
-  unlinkSync(join(dir, `${rpm()}.sha256`));
+  removePackage(dir, rpm());
   assert.equal(check(dir).status, 0);
   writeFileSync(join(dir, `Ardia-${version}-linux-x64.AppImage`), "changed");
-  const run = check(dir);
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /don't match their \.sha256 files/);
+  assertRefused(dir, "don't match their .sha256 files");
 });
 
 test("a test build or one without provenance is never a release", (t) => {
@@ -240,9 +253,7 @@ test("a sidecar copied from another package fails even when it checks out", (t) 
   const dir = build(t);
   const appImage = `Ardia-${version}-linux-x64.AppImage`;
   writeFileSync(join(dir, `${appImage}.sha256`), readFileSync(join(dir, `ardia-cli-${version}-linux-x64.tar.gz.sha256`)));
-  const run = check(dir);
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /AppImage\.sha256 isn't one checksum line naming/);
+  assertRefused(dir, "AppImage.sha256 isn't one checksum line naming");
 });
 
 test("a sidecar with a blank line beside its checksum is refused", (t) => {
@@ -250,17 +261,13 @@ test("a sidecar with a blank line beside its checksum is refused", (t) => {
   const tarball = `Ardia-${version}-linux-x64.tar.xz`;
   const sidecar = join(dir, `${tarball}.sha256`);
   writeFileSync(sidecar, `${readFileSync(sidecar, "utf8")}\n`);
-  const run = check(dir);
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /tar\.xz\.sha256 isn't one checksum line naming/);
+  assertRefused(dir, "tar.xz.sha256 isn't one checksum line naming");
 });
 
 test("an unsigned .rpm never ships", (t) => {
   const dir = build(t);
   withoutLines(dir, "rpm signed");
-  const run = check(dir);
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /isn't signed/);
+  const run = assertRefused(dir, "isn't signed");
   assert.match(run.stderr, /packaging\/linux\/rpm\/sign-release\.sh/);
   assert.equal(run.stdout, "");
 });
@@ -269,56 +276,48 @@ test("an .rpm rebuilt after signing never ships, even with a matching .sha256", 
   const dir = build(t);
   writeFileSync(join(dir, rpm()), "rebuilt");
   writeFileSync(join(dir, `${rpm()}.sha256`), `${sha256("rebuilt")}  ${rpm()}\n`);
-  const run = check(dir);
-  assert.notEqual(run.status, 0);
-  assert.match(run.stderr, /isn't the \.rpm that was signed/);
+  assertRefused(dir, "isn't the .rpm that was signed");
 });
 
+function refused(t, name, change, message, options = {}) {
+  return t.test(name, options, (t) => {
+    const dir = build(t);
+    change(dir);
+    assertRefused(dir, message);
+  });
+}
+
 test("a stable needs the whole repository of its signed .rpm", async (t) => {
-  const refused = async (name, change, message) =>
-    t.test(name, (t) => {
-      const dir = build(t);
-      change(dir);
-      const run = check(dir);
-      assert.notEqual(run.status, 0);
-      assert.ok(run.stderr.includes(message), run.stderr);
-    });
-  await refused("metadata for another .rpm", (dir) => (clearRepodata(dir), repodata(dir, version, "ef".repeat(32))), `not ${sha256(rpm())}, the signed one`);
-  await refused("metadata for an older version", (dir) => (clearRepodata(dir), repodata(dir, previous, sha256(rpm()))), `offers Ardia ${previous}, not ${version}`);
+  await refused(t, "metadata for another .rpm", (dir) => (clearRepodata(dir), repodata(dir, version, "ef".repeat(32))), `not ${sha256(rpm())}, the signed one`);
+  await refused(t, "metadata for an older version", (dir) => (clearRepodata(dir), repodata(dir, previous, sha256(rpm()))), `offers Ardia ${previous}, not ${version}`);
   await refused(
+    t,
     "a metadata file changed",
     (dir) => writeFileSync(join(dir, [...repodataNames(dir)].find((name) => name.endsWith("-other.xml.gz"))), gzipSync(Buffer.from("<otherdata/>"))),
     "does not match the checksum repomd.xml lists",
   );
-  await refused("a metadata file missing", (dir) => unlinkSync(join(dir, [...repodataNames(dir)].find((name) => name.endsWith("-filelists.xml.gz")))), "there is no ardia-rpm-repodata-");
-  await refused("no signature", (dir) => unlinkSync(join(dir, "ardia-rpm-repodata-repomd.xml.asc")), "there is no ardia-rpm-repodata-repomd.xml.asc");
+  await refused(t, "a metadata file missing", (dir) => unlinkSync(join(dir, [...repodataNames(dir)].find((name) => name.endsWith("-filelists.xml.gz")))), "there is no ardia-rpm-repodata-");
+  await refused(t, "no signature", (dir) => unlinkSync(join(dir, "ardia-rpm-repodata-repomd.xml.asc")), "there is no ardia-rpm-repodata-repomd.xml.asc");
 });
 
 test("a stable ships only the repomd.xml and .asc pair sign-release.sh verified", async (t) => {
-  const refused = async (name, change, message, options = {}) =>
-    t.test(name, options, (t) => {
-      const dir = build(t);
-      change(dir);
-      const run = check(dir);
-      assert.notEqual(run.status, 0);
-      assert.ok(run.stderr.includes(message), run.stderr);
-    });
-  const swapSignature = (dir) => writeFileSync(join(dir, "ardia-rpm-repodata-repomd.xml.asc"), signature("another repomd.xml"));
   await refused(
+    t,
     "a pair other than the one recorded",
     (dir) => {
       withoutLines(dir, "rpm repo ");
-      writeFileSync(join(dir, "provenance.txt"), `${readFileSync(join(dir, "provenance.txt"), "utf8")}rpm repo ${"1".repeat(64)} ${"2".repeat(64)}\n`);
+      addProvenance(dir, `rpm repo ${"1".repeat(64)} ${"2".repeat(64)}\n`);
     },
     "aren't the pair sign-release.sh verified",
   );
-  await refused("no rpm repo line", (dir) => withoutLines(dir, "rpm repo "), 'has no "rpm repo <sha256> <sha256>" line');
+  await refused(t, "no rpm repo line", (dir) => withoutLines(dir, "rpm repo "), 'has no "rpm repo <sha256> <sha256>" line');
   await refused(
+    t,
     "a recorded signature that doesn't verify",
     (dir) => {
       swapSignature(dir);
       withoutLines(dir, "rpm repo ");
-      writeFileSync(join(dir, "provenance.txt"), readFileSync(join(dir, "provenance.txt"), "utf8") + repoLine(dir));
+      addProvenance(dir, repoLine(dir));
     },
     "repomd.xml.asc doesn't verify",
     { skip: !hasGpg && "gpg" },
@@ -335,8 +334,7 @@ test("a nightly ships its signed .rpm without a repository", (t) => {
 
 test("a dropped .rpm ships no repository", (t) => {
   const dir = build(t, `engine key ${key} (exact, this commit's ${key})\nrpm dropped: the linux-rpm-sign job ended failure, so it isn't signed\n`);
-  unlinkSync(join(dir, rpm()));
-  unlinkSync(join(dir, `${rpm()}.sha256`));
+  removePackage(dir, rpm());
   const run = check(dir);
   assert.equal(run.status, 0, run.stderr);
   assert.equal(listed(run).filter((path) => path.includes("ardia-rpm-repodata-") || path.endsWith(".rpm")).length, 0);
@@ -393,7 +391,7 @@ test("without gpg a carried repository is checked against the release's asset di
 
 test("a carried repository whose signature fails is left behind without stopping the release", { skip: !hasGpg && "gpg" }, (t) => {
   const { folder, tag } = releases(t);
-  writeFileSync(join(tag, "ardia-rpm-repodata-repomd.xml.asc"), signature("another repomd.xml"));
+  swapSignature(tag);
   assertNotCarried(carry(t, folder), "aren't a whole repository signed with packaging/linux/rpm/ardia.asc");
 });
 
@@ -485,20 +483,18 @@ test("a build whose provenance names the app library's symbols ships them, and r
   const symbols = `Ardia-${version}-linux-x64-symbols.tar.xz`;
   writeFileSync(join(dir, symbols), symbols);
   writeFileSync(join(dir, `${symbols}.sha256`), `${sha256(symbols)}  ${symbols}\n`);
-  writeFileSync(join(dir, "provenance.txt"), `${readFileSync(join(dir, "provenance.txt"), "utf8")}symbols ${sha256(symbols)}  ${symbols}\n`);
+  addProvenance(dir, `symbols ${sha256(symbols)}  ${symbols}\n`);
   const run = check(dir);
   assert.equal(run.status, 0, run.stderr);
   assert.ok(listed(run).includes(join(dir, symbols)));
   assert.ok(listed(run).includes(join(dir, `${symbols}.sha256`)));
   unlinkSync(join(dir, symbols));
-  const missing = check(dir);
-  assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /has no Ardia-0\.2\.50-linux-x64-symbols\.tar\.xz/);
+  assertRefused(dir, "has no Ardia-0.2.50-linux-x64-symbols.tar.xz");
 });
 
 test("a build that dropped the app library's symbols says so and ships the rest", (t) => {
   const dir = build(t);
-  writeFileSync(join(dir, "provenance.txt"), `${readFileSync(join(dir, "provenance.txt"), "utf8")}symbols dropped: no app.debug beside the app library\n`);
+  addProvenance(dir, "symbols dropped: no app.debug beside the app library\n");
   const run = check(dir);
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stderr, /ships without the app library's symbols/);

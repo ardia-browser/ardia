@@ -15,7 +15,8 @@ const exits = (pid) =>
 const stopped = (pid) => exits(pid) || (process.kill(pid, "SIGKILL"), false);
 
 const shellQuoted = (text) => `'${text.replaceAll("'", `'\\''`)}'`;
-const helperScript = (pidFile) => `sleep 600 & echo $! > ${shellQuoted(pidFile)}; ${"$"}{EXIT_AFTER:-sleep 600}`;
+const helperThen = (last) => (pidFile) => `sleep 600 & echo $! > ${pidFile}; ${last}`;
+const ownGroupHelperThen = (last) => (pidFile) => `perl -e 'setpgrp(0, 0); sleep 600' & echo $! > ${pidFile}; ${last}`;
 
 const realSleep = spawnSync("bash", ["-c", "command -v sleep"], { encoding: "utf8" }).stdout.trim();
 const recordedStopWaits = (name, wait = `exec ${shellQuoted(realSleep)} "$@"`) => {
@@ -29,30 +30,27 @@ const recordedStopWaits = (name, wait = `exec ${shellQuoted(realSleep)} "$@"`) =
   };
 };
 
-test("at the deadline the command and the helpers it left behind are stopped, with exit 124", () => {
-  const pidFile = join(scratch, "deadline.pid");
-  const run = spawnSync(deadline, ["--timeout", "1", "--", "bash", "-c", helperScript(pidFile)], { encoding: "utf8", timeout: 25000 });
+function endsWithHelper(name, args, script, status, options = {}) {
+  const pidFile = join(scratch, name);
+  const run = spawnSync(deadline, [...args, "--", "bash", "-c", script(shellQuoted(pidFile))], { encoding: "utf8", timeout: 25000, ...options });
   assert.ifError(run.error);
-  assert.equal(run.status, 124);
+  assert.equal(run.status, status);
+  assert.ok(stopped(Number(readFileSync(pidFile, "utf8"))));
+  return run;
+}
+
+test("at the deadline the command and the helpers it left behind are stopped, with exit 124", () => {
+  const run = endsWithHelper("deadline.pid", ["--timeout", "1"], helperThen("sleep 600"), 124);
   assert.match(run.stderr, /stopped bash and everything it started at the 1 s deadline/);
   assert.match(run.stderr, /still running after 1 s \(pid, age, CPU time, state, command\):\n(  .*\n)*  +\d+ .*sleep 600\n/, "it says what hung");
-  assert.ok(stopped(Number(readFileSync(pidFile, "utf8"))));
 });
 
 test("at the deadline a helper that moved to its own process group, as swiftpm-testing-helper does, is stopped too", () => {
-  const pidFile = join(scratch, "own-group.pid");
-  const run = spawnSync(deadline, ["--timeout", "1", "--", "bash", "-c", `perl -e 'setpgrp(0, 0); sleep 600' & echo $! > ${shellQuoted(pidFile)}; sleep 600`], { encoding: "utf8", timeout: 25000 });
-  assert.ifError(run.error);
-  assert.equal(run.status, 124);
-  assert.ok(stopped(Number(readFileSync(pidFile, "utf8"))));
+  endsWithHelper("own-group.pid", ["--timeout", "1"], ownGroupHelperThen("sleep 600"), 124);
 });
 
 test("a helper in its own process group is stopped when its parent exits on its own", () => {
-  const pidFile = join(scratch, "own-group-exit.pid");
-  const run = spawnSync(deadline, ["--timeout", "60", "--", "bash", "-c", `perl -e 'setpgrp(0, 0); sleep 600' & echo $! > ${shellQuoted(pidFile)}; exit 5`], { encoding: "utf8", timeout: 25000 });
-  assert.ifError(run.error);
-  assert.equal(run.status, 5);
-  assert.ok(stopped(Number(readFileSync(pidFile, "utf8"))));
+  endsWithHelper("own-group-exit.pid", ["--timeout", "60"], ownGroupHelperThen("exit 5"), 5);
 });
 
 test("a helper started in a new session that closed every inherited descriptor is stopped when its parent exits", () => {
@@ -102,11 +100,7 @@ for (const step of ["leader=$!", "watcher=$!"]) {
 }
 
 test("a command that exits on its own keeps its status and its helpers are stopped too", () => {
-  const pidFile = join(scratch, "exit.pid");
-  const run = spawnSync(deadline, ["--", "bash", "-c", helperScript(pidFile)], { stdio: "ignore", env: { ...process.env, EXIT_AFTER: "exit 3" }, timeout: 25000 });
-  assert.ifError(run.error);
-  assert.equal(run.status, 3);
-  assert.ok(stopped(Number(readFileSync(pidFile, "utf8"))));
+  endsWithHelper("exit.pid", [], helperThen("exit 3"), 3, { stdio: "ignore" });
 });
 
 test("helpers left as zombies that nobody reaps don't hold the command's exit", { skip: process.platform !== "linux" && "subreapers are Linux-only" }, () => {

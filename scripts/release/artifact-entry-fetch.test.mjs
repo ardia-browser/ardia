@@ -3,8 +3,10 @@ import { spawn, spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { createHash } from "node:crypto";
+import { once } from "node:events";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { text } from "node:stream/consumers";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { crc32 } from "node:zlib";
@@ -140,9 +142,20 @@ const DEFLATED = pythonZip("deflated.zip", { method: "deflate" });
 const COMMENTED = pythonZip("commented.zip", { method: "store", comment: `release PK\x05\x06${"\0".repeat(18)} tail` });
 const ZIP64 = zip64([{ name: "Ardia-0.2.51-nightly.6.zip", data: SPARKLE }, { name: DMG_NAME, data: DMG }, { name: "symbols/Ardia.dSYM.zip", data: SYMBOLS }]);
 
-function serve(data, options = {}) {
+async function listen(t, handler) {
+  const server = http.createServer(handler);
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  t.after(() => new Promise((done) => {
+    server.closeAllConnections();
+    server.close(done);
+  }));
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+async function serve(t, data, options = {}) {
   const state = { requests: [], token: "a", served: 0, cut: new Set(), ...options };
-  const server = http.createServer((req, res) => {
+  state.base = await listen(t, (req, res) => {
     const url = new URL(req.url, "http://x");
     state.requests.push({ path: url.pathname, token: url.searchParams.get("t"), range: req.headers.range ?? null });
     if (state.rotateAfter && state.requests.length === state.rotateAfter) state.token = "b";
@@ -175,18 +188,14 @@ function serve(data, options = {}) {
     state.served += body.length;
     res.end(body);
   });
-  return new Promise((resolve) => server.listen(0, "127.0.0.1", () => {
-    state.base = `http://127.0.0.1:${server.address().port}`;
-    state.url = () => `${state.base}/artifact.zip?t=${state.token}`;
-    state.close = () => new Promise((done) => { server.closeAllConnections(); server.close(done); });
-    resolve(state);
-  }));
+  state.url = () => `${state.base}/artifact.zip?t=${state.token}`;
+  return state;
 }
 
 const quick = { streams: 8, chunkSize: 256 * 1024, retries: 4, backoffMs: 1, sleep: async () => {} };
 
-async function fetchFrom(zip, options = {}, fetchOptions = {}) {
-  const server = await serve(zip, options);
+async function fetchFrom(t, zip, options = {}, fetchOptions = {}) {
+  const server = await serve(t, zip, options);
   const outDir = mkdtempSync(join(work, "out-"));
   let resolutions = 0;
   const source = new RangeSource({ resolveUrl: () => { resolutions++; return server.url(); }, backoffMs: 1, sleep: async () => {} });
@@ -195,16 +204,19 @@ async function fetchFrom(zip, options = {}, fetchOptions = {}) {
     return { result, server, outDir, resolutions };
   } catch (error) {
     return { error, server, outDir, resolutions };
-  } finally {
-    await server.close();
   }
 }
 
-test("a stored DMG comes out byte for byte from its exact range, and nothing else in the zip is downloaded", async () => {
-  const { result, server, outDir, error } = await fetchFrom(STORED);
-  assert.equal(error, undefined, error?.stack);
+async function fetchesDmg(t, zip, options) {
+  const fetched = await fetchFrom(t, zip, options);
+  assert.equal(fetched.error, undefined, fetched.error?.stack);
+  assert.ok(readFileSync(fetched.result.path).equals(DMG));
+  return fetched;
+}
+
+test("a stored DMG comes out byte for byte from its exact range, and nothing else in the zip is downloaded", async (t) => {
+  const { result, server, outDir } = await fetchesDmg(t, STORED);
   assert.equal(result.path, join(outDir, DMG_NAME));
-  assert.ok(readFileSync(result.path).equals(DMG));
   assert.deepEqual(readdirSync(outDir), [DMG_NAME]);
   const at = STORED.indexOf(DMG.subarray(0, 64));
   assert.equal(result.entry.dataStart, at);
@@ -216,35 +228,29 @@ test("a stored DMG comes out byte for byte from its exact range, and nothing els
   assert.equal(dataRanges.length, Math.ceil(DMG.length / quick.chunkSize));
 });
 
-test("parallel whole-artifact downloads verify every byte before exposing the archive", async () => {
+test("parallel whole-artifact downloads verify every byte before exposing the archive", async (t) => {
   const digest = createHash("sha256").update(STORED).digest("hex");
   for (const options of [{}, { corruptAt: STORED.length - 1 }, { ignoreRange: true }]) {
-    const server = await serve(STORED, options);
+    const server = await serve(t, STORED, options);
     const dir = mkdtempSync(join(work, "verified-"));
     const path = join(dir, "artifact.zip");
     const source = new RangeSource({ resolveUrl: server.url });
-    try {
-      const fetch = (hash) => fetchVerifiedArtifact(source, path, hash, quick);
-      await assert.rejects(fetch(""), /missing artifact SHA-256/);
-      if (options.ignoreRange) await assert.rejects(fetch(digest), FallbackError);
-      else if (options.corruptAt) await assert.rejects(fetch(digest), /SHA-256 mismatch/);
-      else {
-        await fetch("sha256:" + digest);
-        assert.deepEqual(readFileSync(path), STORED);
-        assert.ok(server.requests.length > 2);
-        continue;
-      }
-      assert.deepEqual(readdirSync(dir), []);
-    } finally {
-      await server.close();
+    const fetch = (hash) => fetchVerifiedArtifact(source, path, hash, quick);
+    await assert.rejects(fetch(""), /missing artifact SHA-256/);
+    if (options.ignoreRange) await assert.rejects(fetch(digest), FallbackError);
+    else if (options.corruptAt) await assert.rejects(fetch(digest), /SHA-256 mismatch/);
+    else {
+      await fetch("sha256:" + digest);
+      assert.deepEqual(readFileSync(path), STORED);
+      assert.ok(server.requests.length > 2);
+      continue;
     }
+    assert.deepEqual(readdirSync(dir), []);
   }
 });
 
-test("parallel streams resume each broken chunk where it stopped instead of starting it over", async () => {
-  const { result, server, error } = await fetchFrom(STORED, { cutLargerThan: 64 * 1024 });
-  assert.equal(error, undefined, error?.stack);
-  assert.ok(readFileSync(result.path).equals(DMG));
+test("parallel streams resume each broken chunk where it stopped instead of starting it over", async (t) => {
+  const { result, server } = await fetchesDmg(t, STORED, { cutLargerThan: 64 * 1024 });
   const at = result.entry.dataStart;
   const starts = server.requests.map((entry) => Number(/bytes=(\d+)/.exec(entry.range ?? "bytes=0")[1]) - at).filter((offset) => offset >= 0 && offset < DMG.length);
   const midChunk = starts.filter((offset) => offset % quick.chunkSize !== 0);
@@ -252,56 +258,44 @@ test("parallel streams resume each broken chunk where it stopped instead of star
   assert.ok(server.served - DMG.length < 140 * 1024, `re-fetched ${server.served - DMG.length} bytes`);
 });
 
-test("a byte flipped in transit fails the CRC32 check and leaves no file behind", async () => {
+test("a byte flipped in transit fails the CRC32 check and leaves no file behind", async (t) => {
   const at = STORED.indexOf(DMG.subarray(0, 64));
-  const { error, outDir } = await fetchFrom(STORED, { corruptAt: at + 1_000_000 });
+  const { error, outDir } = await fetchFrom(t, STORED, { corruptAt: at + 1_000_000 });
   assert.match(error?.message ?? "", /CRC32 is [0-9a-f]{8}, the zip says [0-9a-f]{8}/);
   assert.ok(!(error instanceof FallbackError));
   assert.deepEqual(readdirSync(outDir), []);
 });
 
-test("an expired signed URL is resolved again once, not once per stream", async () => {
-  const { result, error, resolutions } = await fetchFrom(STORED, { rotateAfter: 4 });
-  assert.equal(error, undefined, error?.stack);
-  assert.ok(readFileSync(result.path).equals(DMG));
+test("an expired signed URL is resolved again once, not once per stream", async (t) => {
+  const { result, resolutions } = await fetchesDmg(t, STORED, { rotateAfter: 4 });
   assert.equal(resolutions, 2);
 });
 
-test("a compressed DMG asks for the whole-artifact fallback before downloading any of it", async () => {
-  const { error, server, outDir } = await fetchFrom(DEFLATED);
-  assert.ok(error instanceof FallbackError, error?.stack);
-  assert.match(error.message, /Ardia-0\.2\.51-nightly\.6\.dmg is compressed \(method 8\), not stored/);
-  assert.ok(server.served < 70 * 1024, `fetched ${server.served} bytes`);
-  assert.deepEqual(readdirSync(outDir), []);
-});
+for (const [what, zip, options, fetchOptions, why] of [
+  ["a compressed DMG", DEFLATED, {}, {}, /Ardia-0\.2\.51-nightly\.6\.dmg is compressed \(method 8\), not stored/],
+  ["a server that ignores Range", STORED, { ignoreRange: true }, {}, /ignores Range requests/],
+  ["a zip with no matching entry", STORED, {}, { glob: "Ardia-*.pkg" }, /no entry matches Ardia-\*\.pkg/],
+]) {
+  test(`${what} asks for the whole-artifact fallback and leaves no file behind`, async (t) => {
+    const { error, server, outDir } = await fetchFrom(t, zip, options, fetchOptions);
+    assert.ok(error instanceof FallbackError, error?.stack);
+    assert.match(error.message, why);
+    assert.ok(server.served < 70 * 1024, `fetched ${server.served} bytes`);
+    assert.deepEqual(readdirSync(outDir), []);
+  });
+}
 
-test("a server that ignores Range asks for the fallback", async () => {
-  const { error } = await fetchFrom(STORED, { ignoreRange: true });
-  assert.ok(error instanceof FallbackError, error?.stack);
-  assert.match(error.message, /ignores Range requests/);
-});
-
-test("a zip with no matching entry asks for the fallback", async () => {
-  const { error } = await fetchFrom(STORED, {}, { glob: "Ardia-*.pkg" });
-  assert.ok(error instanceof FallbackError, error?.stack);
-  assert.match(error.message, /no entry matches Ardia-\*\.pkg/);
-});
-
-test("ZIP64 sizes, offsets and end records are read from their extra fields and records", async () => {
+test("ZIP64 sizes, offsets and end records are read from their extra fields and records", async (t) => {
   writeFileSync(join(work, "zip64.zip"), ZIP64);
   const reread = spawnSync("python3", ["-I", "-c", "import sys, zipfile; z = zipfile.ZipFile(sys.argv[1]); assert z.testzip() is None; print(len(z.read(sys.argv[2])))", join(work, "zip64.zip"), DMG_NAME], { encoding: "utf8" });
   assert.equal(reread.status, 0, reread.stderr);
   assert.equal(reread.stdout.trim(), String(DMG.length));
-  const { result, error } = await fetchFrom(ZIP64);
-  assert.equal(error, undefined, error?.stack);
-  assert.ok(readFileSync(result.path).equals(DMG));
+  const { result } = await fetchesDmg(t, ZIP64);
   assert.equal(result.entry.localHeaderOffset, 30 + "Ardia-0.2.51-nightly.6.zip".length + 20 + SPARKLE.length);
 });
 
-test("an end-record signature inside the archive comment isn't mistaken for the real one", async () => {
-  const { result, error } = await fetchFrom(COMMENTED);
-  assert.equal(error, undefined, error?.stack);
-  assert.ok(readFileSync(result.path).equals(DMG));
+test("an end-record signature inside the archive comment isn't mistaken for the real one", async (t) => {
+  await fetchesDmg(t, COMMENTED);
 });
 
 test("zip structure that doesn't add up is refused instead of read past", () => {
@@ -321,18 +315,14 @@ test("zip structure that doesn't add up is refused instead of read past", () => 
   assert.throws(() => parseCentralDirectory(truncated), /runs past its end/);
 });
 
-test("a zip whose central directory sits beyond the tail is read with one extra range", async () => {
+test("a zip whose central directory sits beyond the tail is read with one extra range", async (t) => {
   const entries = Array.from({ length: 1500 }, (_, index) => ({ name: `deltas/${"d".repeat(40)}-${index}.delta`, data: Buffer.from([index & 0xff]) }));
   const big = zip64([...entries, { name: DMG_NAME, data: DMG }]);
-  const server = await serve(big);
-  try {
-    const entry = await locateEntry(new RangeSource({ resolveUrl: server.url }), "Ardia-*.dmg");
-    assert.equal(entry.name, DMG_NAME);
-    assert.equal(entry.size, DMG.length);
-    assert.equal(server.requests.length, 4);
-  } finally {
-    await server.close();
-  }
+  const server = await serve(t, big);
+  const entry = await locateEntry(new RangeSource({ resolveUrl: server.url }), "Ardia-*.dmg");
+  assert.equal(entry.name, DMG_NAME);
+  assert.equal(entry.size, DMG.length);
+  assert.equal(server.requests.length, 4);
 });
 
 test("the small helpers read ranges, globs, chunk plans and arguments exactly", () => {
@@ -352,32 +342,19 @@ test("the small helpers read ranges, globs, chunk plans and arguments exactly", 
   assert.throws(() => parseArgs(["--bogus"]), /unknown or incomplete option --bogus/);
 });
 
-function runNode(args, env) {
-  return new Promise((resolve) => {
-    const child = spawn(process.execPath, ["--no-warnings", script, ...args], { env: { ...process.env, ...env } });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (part) => { stdout += part; });
-    child.stderr.on("data", (part) => { stderr += part; });
-    child.on("close", (status) => resolve({ status, stdout, stderr }));
-  });
+async function runScript(command, args, env) {
+  const child = spawn(command, args, { env: { ...process.env, ...env } });
+  const [stdout, stderr, [status]] = await Promise.all([text(child.stdout), text(child.stderr), once(child, "close")]);
+  return { status, stdout, stderr };
 }
 
-function runBash(args, env) {
-  return new Promise((resolve) => {
-    const child = spawn("bash", [candidate, ...args], { env: { ...process.env, ...env } });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (part) => { stdout += part; });
-    child.stderr.on("data", (part) => { stderr += part; });
-    child.on("close", (status) => resolve({ status, stdout, stderr }));
-  });
-}
+const runNode = (args, env) => runScript(process.execPath, ["--no-warnings", script, ...args], env);
+const runBash = (args, env) => runScript("bash", [candidate, ...args], env);
 
-async function fakeGitHub(zipServer, { failFirst = 0, zipFailures = [], listed = "release" } = {}) {
+async function fakeGitHub(t, zipServer, { failFirst = 0, zipFailures = [], listed = "release" } = {}) {
   const seen = [];
   const zipAnswers = [...zipFailures];
-  const server = http.createServer((req, res) => {
+  const api = await listen(t, (req, res) => {
     seen.push({ url: req.url, auth: req.headers.authorization });
     if (seen.length <= failFirst) return res.writeHead(502).end();
     if (req.url.endsWith("/zip") && zipAnswers.length) return res.writeHead(zipAnswers.shift()).end();
@@ -389,86 +366,64 @@ async function fakeGitHub(zipServer, { failFirst = 0, zipFailures = [], listed =
     if (req.url === "/repos/o/r/actions/artifacts/5/zip") return res.writeHead(302, { location: zipServer.url() }).end();
     res.writeHead(404).end();
   });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  return { api: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise((done) => { server.closeAllConnections(); server.close(done); }) };
+  return { api, seen };
 }
 
 test("the signed artifact ID goes directly to the authenticated redirect", async (t) => {
-  const github = await fakeGitHub({ url: () => "https://example.org/zip" });
-  t.after(github.close);
+  const github = await fakeGitHub(t, { url: () => "https://example.org/zip" });
   const resolve = artifactResolver({ repo: "o/r", run: "77", artifact: "release", id: "5", env: { GITHUB_API_URL: github.api, GH_TOKEN: "test-token" } });
   assert.equal(await resolve(), "https://example.org/zip");
   assert.deepEqual(github.seen, [{ url: "/repos/o/r/actions/artifacts/5/zip", auth: "Bearer test-token" }]);
 });
 
-test("the CLI resolves the live artifact's signed redirect through the API, past a GitHub blip, and fetches only the DMG", async () => {
-  const zipServer = await serve(STORED);
-  const github = await fakeGitHub(zipServer, { failFirst: 1 });
+test("the CLI resolves the live artifact's signed redirect through the API, past a GitHub blip, and fetches only the DMG", async (t) => {
+  const zipServer = await serve(t, STORED);
+  const github = await fakeGitHub(t, zipServer, { failFirst: 1 });
   const out = join(work, "cli-out");
-  try {
-    const run = await runNode(["--run", "77", "--repo", "o/r", "--out", out, "--match", "Ardia-*.dmg", "--chunk-mb", "1", "--streams", "4"], { GITHUB_API_URL: github.api, GH_TOKEN: "test-token" });
-    assert.equal(run.status, 0, run.stderr);
-    assert.equal(run.stdout.trim(), join(out, DMG_NAME));
-    assert.ok(readFileSync(join(out, DMG_NAME)).equals(DMG));
-    assert.match(run.stderr, /Ardia-0\.2\.51-nightly\.6\.dmg: 3\.2 of the zip's \d+\.\d MB in [\d.]+ s \([\d.]+ MB\/s, 4 streams\), CRC32 [0-9a-f]{8} matches/);
-    assert.ok(github.seen.some((entry) => entry.url === "/repos/o/r/actions/artifacts/5/zip"));
-    assert.equal(github.seen.filter((entry) => entry.url.includes("/runs/77/artifacts")).length, 2);
-  } finally {
-    await github.close();
-    await zipServer.close();
-  }
+  const run = await runNode(["--run", "77", "--repo", "o/r", "--out", out, "--match", "Ardia-*.dmg", "--chunk-mb", "1", "--streams", "4"], { GITHUB_API_URL: github.api, GH_TOKEN: "test-token" });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), join(out, DMG_NAME));
+  assert.ok(readFileSync(join(out, DMG_NAME)).equals(DMG));
+  assert.match(run.stderr, /Ardia-0\.2\.51-nightly\.6\.dmg: 3\.2 of the zip's \d+\.\d MB in [\d.]+ s \([\d.]+ MB\/s, 4 streams\), CRC32 [0-9a-f]{8} matches/);
+  assert.ok(github.seen.some((entry) => entry.url === "/repos/o/r/actions/artifacts/5/zip"));
+  assert.equal(github.seen.filter((entry) => entry.url.includes("/runs/77/artifacts")).length, 2);
 });
 
-test("a temporary failure of the artifact's redirect is retried, while a lasting refusal asks for the fallback", async () => {
-  const zipServer = await serve(STORED);
-  const flaky = await fakeGitHub(zipServer, { zipFailures: [502, 503] });
-  const refused = await fakeGitHub(zipServer, { zipFailures: [404, 404, 404] });
-  try {
-    const retried = await runNode(["--run", "77", "--repo", "o/r", "--out", join(work, "zip-flaky"), "--match", "Ardia-*.dmg"], { GITHUB_API_URL: flaky.api, GH_TOKEN: "test-token" });
-    assert.equal(retried.status, 0, retried.stderr);
-    assert.ok(readFileSync(join(work, "zip-flaky", DMG_NAME)).equals(DMG));
-    assert.equal(flaky.seen.filter((entry) => entry.url.endsWith("/zip")).length, 3);
-    const fallback = await runNode(["--run", "77", "--repo", "o/r", "--out", join(work, "zip-refused"), "--match", "Ardia-*.dmg"], { GITHUB_API_URL: refused.api, GH_TOKEN: "test-token" });
-    assert.equal(fallback.status, EXIT_FALLBACK, fallback.stderr);
-    assert.match(fallback.stderr, /the artifact download answered 404 without a redirect/);
-    assert.equal(refused.seen.filter((entry) => entry.url.endsWith("/zip")).length, 1);
-  } finally {
-    await flaky.close();
-    await refused.close();
-    await zipServer.close();
-  }
+test("a temporary failure of the artifact's redirect is retried, while a lasting refusal asks for the fallback", async (t) => {
+  const zipServer = await serve(t, STORED);
+  const flaky = await fakeGitHub(t, zipServer, { zipFailures: [502, 503] });
+  const refused = await fakeGitHub(t, zipServer, { zipFailures: [404, 404, 404] });
+  const retried = await runNode(["--run", "77", "--repo", "o/r", "--out", join(work, "zip-flaky"), "--match", "Ardia-*.dmg"], { GITHUB_API_URL: flaky.api, GH_TOKEN: "test-token" });
+  assert.equal(retried.status, 0, retried.stderr);
+  assert.ok(readFileSync(join(work, "zip-flaky", DMG_NAME)).equals(DMG));
+  assert.equal(flaky.seen.filter((entry) => entry.url.endsWith("/zip")).length, 3);
+  const fallback = await runNode(["--run", "77", "--repo", "o/r", "--out", join(work, "zip-refused"), "--match", "Ardia-*.dmg"], { GITHUB_API_URL: refused.api, GH_TOKEN: "test-token" });
+  assert.equal(fallback.status, EXIT_FALLBACK, fallback.stderr);
+  assert.match(fallback.stderr, /the artifact download answered 404 without a redirect/);
+  assert.equal(refused.seen.filter((entry) => entry.url.endsWith("/zip")).length, 1);
 });
 
-test("two overlapping fetches into one folder each write their own unfinished file and both finish whole", async () => {
-  const server = await serve(STORED);
+test("two overlapping fetches into one folder each write their own unfinished file and both finish whole", async (t) => {
+  const server = await serve(t, STORED);
   const outDir = mkdtempSync(join(work, "overlap-"));
   const fetchOnce = () => fetchEntry(new RangeSource({ resolveUrl: server.url, backoffMs: 1, sleep: async () => {} }), { glob: "Ardia-*.dmg", outDir, ...quick });
-  try {
-    const results = await Promise.allSettled([fetchOnce(), fetchOnce()]);
-    assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled"], results.map((result) => result.reason?.message).join("; "));
-    assert.ok(readFileSync(join(outDir, DMG_NAME)).equals(DMG));
-    assert.deepEqual(readdirSync(outDir), [DMG_NAME]);
-  } finally {
-    await server.close();
-  }
+  const results = await Promise.allSettled([fetchOnce(), fetchOnce()]);
+  assert.deepEqual(results.map((result) => result.status), ["fulfilled", "fulfilled"], results.map((result) => result.reason?.message).join("; "));
+  assert.ok(readFileSync(join(outDir, DMG_NAME)).equals(DMG));
+  assert.deepEqual(readdirSync(outDir), [DMG_NAME]);
 });
 
-test("the CLI exits 3 for the fallback cases and 1 for a corrupt download", async () => {
-  const deflated = await serve(DEFLATED);
-  const corrupt = await serve(STORED, { corruptAt: STORED.indexOf(DMG.subarray(0, 64)) + 10 });
-  try {
-    const fallback = await runNode(["--url", deflated.url(), "--out", join(work, "cli-deflated"), "--match", "Ardia-*.dmg"], {});
-    assert.equal(fallback.status, EXIT_FALLBACK, fallback.stderr);
-    assert.match(fallback.stderr, /compressed \(method 8\)/);
-    const broken = await runNode(["--url", corrupt.url(), "--out", join(work, "cli-corrupt"), "--match", "Ardia-*.dmg", "--retries", "0"], {});
-    assert.equal(broken.status, 1, broken.stderr);
-    assert.match(broken.stderr, /CRC32/);
-    const usage = await runNode(["--out", "x"], {});
-    assert.equal(usage.status, 64);
-  } finally {
-    await deflated.close();
-    await corrupt.close();
-  }
+test("the CLI exits 3 for the fallback cases and 1 for a corrupt download", async (t) => {
+  const deflated = await serve(t, DEFLATED);
+  const corrupt = await serve(t, STORED, { corruptAt: STORED.indexOf(DMG.subarray(0, 64)) + 10 });
+  const fallback = await runNode(["--url", deflated.url(), "--out", join(work, "cli-deflated"), "--match", "Ardia-*.dmg"], {});
+  assert.equal(fallback.status, EXIT_FALLBACK, fallback.stderr);
+  assert.match(fallback.stderr, /compressed \(method 8\)/);
+  const broken = await runNode(["--url", corrupt.url(), "--out", join(work, "cli-corrupt"), "--match", "Ardia-*.dmg", "--retries", "0"], {});
+  assert.equal(broken.status, 1, broken.stderr);
+  assert.match(broken.stderr, /CRC32/);
+  const usage = await runNode(["--out", "x"], {});
+  assert.equal(usage.status, 64);
 });
 
 function ghStub(dir, listed) {
@@ -479,7 +434,7 @@ function ghStub(dir, listed) {
   return bin;
 }
 
-test("candidate-dmg.sh takes the range path when it applies and falls back to gh run download when it doesn't", async () => {
+test("candidate-dmg.sh takes the range path when it applies and falls back to gh run download when it doesn't", async (t) => {
   for (const listed of ["macos-arm64", "release-dmg", "release"]) {
     for (const [method, zip, expectGh] of [["stored", STORED, false], ["deflated", DEFLATED, true]]) {
       const label = `${listed} ${method}`;
@@ -487,29 +442,24 @@ test("candidate-dmg.sh takes the range path when it applies and falls back to gh
       const bin = ghStub(dir, listed);
       mkdirSync(join(dir, "artifact"));
       writeFileSync(join(dir, "artifact", DMG_NAME), "stale from an earlier attempt");
-      const zipServer = await serve(zip);
-      const github = await fakeGitHub(zipServer, { listed });
-      try {
-        const run = await runBash(["77", join(dir, "artifact"), "--repo", "o/r"], { PATH: `${bin}:${process.env.PATH}`, GITHUB_API_URL: github.api, GH_TOKEN: "test-token" });
-        assert.equal(run.status, 0, `${label}: ${run.stderr}`);
-        assert.equal(run.stdout.trim(), join(dir, "artifact", DMG_NAME), label);
-        const lookups = github.seen.filter((entry) => entry.url.includes("/runs/77/artifacts?")).map((entry) => new URL(entry.url, "http://x").searchParams.get("name"));
-        assert.equal(lookups[0], "macos-arm64", label);
-        if (listed === "release") assert.match(run.stderr, /range fetch from run 77's release-dmg artifact didn't apply \(exit 3\)/, label);
-        const calls = existsSync(join(dir, "gh-calls")) ? readFileSync(join(dir, "gh-calls"), "utf8") : "";
-        if (expectGh) {
-          const names = [...calls.matchAll(/^run download 77 -R o\/r -n (\S+) -D .*artifact\/whole\.\w+\/\1$/gm)].map((match) => match[1]);
-          assert.deepEqual(names, lookups.slice(0, lookups.indexOf(listed) + 1), label);
-          assert.match(run.stderr, new RegExp(`range fetch from run 77's ${listed} artifact didn't apply \\(exit 3\\)`), label);
-          assert.equal(readFileSync(run.stdout.trim(), "utf8"), "whole");
-          assert.deepEqual(readdirSync(join(dir, "artifact")), [DMG_NAME]);
-        } else {
-          assert.equal(calls, "", label);
-          assert.ok(readFileSync(run.stdout.trim()).equals(DMG), label);
-        }
-      } finally {
-        await github.close();
-        await zipServer.close();
+      const zipServer = await serve(t, zip);
+      const github = await fakeGitHub(t, zipServer, { listed });
+      const run = await runBash(["77", join(dir, "artifact"), "--repo", "o/r"], { PATH: `${bin}:${process.env.PATH}`, GITHUB_API_URL: github.api, GH_TOKEN: "test-token" });
+      assert.equal(run.status, 0, `${label}: ${run.stderr}`);
+      assert.equal(run.stdout.trim(), join(dir, "artifact", DMG_NAME), label);
+      const lookups = github.seen.filter((entry) => entry.url.includes("/runs/77/artifacts?")).map((entry) => new URL(entry.url, "http://x").searchParams.get("name"));
+      assert.equal(lookups[0], "macos-arm64", label);
+      if (listed === "release") assert.match(run.stderr, /range fetch from run 77's release-dmg artifact didn't apply \(exit 3\)/, label);
+      const calls = existsSync(join(dir, "gh-calls")) ? readFileSync(join(dir, "gh-calls"), "utf8") : "";
+      if (expectGh) {
+        const names = [...calls.matchAll(/^run download 77 -R o\/r -n (\S+) -D .*artifact\/whole\.\w+\/\1$/gm)].map((match) => match[1]);
+        assert.deepEqual(names, lookups.slice(0, lookups.indexOf(listed) + 1), label);
+        assert.match(run.stderr, new RegExp(`range fetch from run 77's ${listed} artifact didn't apply \\(exit 3\\)`), label);
+        assert.equal(readFileSync(run.stdout.trim(), "utf8"), "whole");
+        assert.deepEqual(readdirSync(join(dir, "artifact")), [DMG_NAME]);
+      } else {
+        assert.equal(calls, "", label);
+        assert.ok(readFileSync(run.stdout.trim()).equals(DMG), label);
       }
     }
   }

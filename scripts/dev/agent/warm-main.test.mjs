@@ -147,32 +147,29 @@ test("--seed is a no-op when the target already holds files, no snapshot exists,
   const base = fresh("noop");
   const env = envFor(base);
   const dest = path.join(base, "wt", "target");
-  const none = seedTarget({ dest, env, home: base, platform: "darwin" });
-  assert.equal(none.seeded, false);
-  assert.match(none.reason, /no warm test snapshot/);
+  const refusal = (options = {}) => {
+    const result = seedTarget({ dest, env, home: base, platform: "darwin", ...options });
+    assert.equal(result.seeded, false);
+    return result.reason;
+  };
+  assert.match(refusal(), /no warm test snapshot/);
   assert.equal(fs.existsSync(dest), false);
 
   makeSnapshot(env.ARDIA_WARM_ROOT);
-  const linux = seedTarget({ dest, env, home: base, platform: "linux" });
-  assert.equal(linux.seeded, false);
-  assert.match(linux.reason, /need macOS/);
-
+  assert.match(refusal({ platform: "linux" }), /need macOS/);
   let devices = 0;
-  const otherVolume = seedTarget({ dest, env, home: base, platform: "darwin", device: () => ++devices });
-  assert.equal(otherVolume.seeded, false);
-  assert.match(otherVolume.reason, /another volume/);
+  assert.match(refusal({ device: () => ++devices }), /another volume/);
 
   write(path.join(dest, "debug", "own-build"), "mine");
   let cloned = false;
-  const busy = seedTarget({ dest, env, home: base, platform: "darwin", clone: () => (cloned = true) && { ok: true } });
-  assert.equal(busy.seeded, false);
-  assert.match(busy.reason, /already holds files/);
+  assert.match(refusal({ clone: () => {
+    cloned = true;
+    return { ok: true };
+  } }), /already holds files/);
   assert.equal(cloned, false);
   assert.equal(fs.readFileSync(path.join(dest, "debug", "own-build"), "utf8"), "mine");
 
-  const inside = seedTarget({ dest: path.join(env.ARDIA_WARM_ROOT, "test", "nested"), env, home: base, platform: "darwin" });
-  assert.equal(inside.seeded, false);
-  assert.match(inside.reason, /overlaps the warm snapshots/);
+  assert.match(refusal({ dest: path.join(env.ARDIA_WARM_ROOT, "test", "nested") }), /overlaps the warm snapshots/);
 });
 
 test("a failed or interrupted clone never leaves a partial target behind", () => {
@@ -254,6 +251,11 @@ function makeCargoRepo(base) {
   return { origin, main };
 }
 
+function warmRepo(base, extra = {}) {
+  const { origin, main } = makeCargoRepo(base);
+  return { base, env: { ...envFor(base), ...extra }, origin, main, sha: git(main, "rev-parse", "origin/main") };
+}
+
 function cargo(cwd, target, args) {
   const result = spawnSync("cargo", args, { cwd, encoding: "utf8", env: { ...process.env, CARGO_TARGET_DIR: target, RUSTC_WRAPPER: "", CARGO_TERM_COLOR: "never" } });
   assert.equal(result.status, 0, result.stderr);
@@ -265,9 +267,7 @@ const cargoBuild = (cwd, target) => cargo(cwd, target, ["build", "-v", "--offlin
 const status = (log, name) => (new RegExp(`Fresh ${name} v`).test(log) ? "fresh" : new RegExp(`Compiling ${name} v`).test(log) ? "compiled" : "absent");
 
 test("sync builds a snapshot from origin/main, and a seeded worktree rebuilds only the crates it changed", { skip: (!onMac && "APFS clones need macOS") || (!hasCargo && "needs cargo") }, () => {
-  const base = fresh("cargo");
-  const env = { ...envFor(base), ARDIA_WARM_SEED: "0" };
-  const { main } = makeCargoRepo(base);
+  const { base, env, main, sha } = warmRepo(fresh("cargo"), { ARDIA_WARM_SEED: "0" });
   const commands = [];
   const sync = () =>
     syncWarm({
@@ -284,7 +284,6 @@ test("sync builds a snapshot from origin/main, and a seeded worktree rebuilds on
       log: quiet,
     });
   const first = sync();
-  const sha = git(main, "rev-parse", "origin/main");
   assert.equal(first.sha, sha);
   assert.deepEqual(first.built, ["test"]);
   const snapshot = path.join(env.ARDIA_WARM_ROOT, "test");
@@ -387,10 +386,7 @@ test("main.app reuse needs a stamp that matches the wanted SHA", () => {
 });
 
 test("sync with --app stamps main.app only after the release build lands it", { skip: !onMac && "APFS clones need macOS" }, () => {
-  const base = fresh("sync-app");
-  const env = { ...envFor(base), ARDIA_WARM_SEED: "0" };
-  const { main } = makeCargoRepo(base);
-  const sha = git(main, "rev-parse", "origin/main");
+  const { base, env, main, sha } = warmRepo(fresh("sync-app"), { ARDIA_WARM_SEED: "0" });
   const result = syncWarm({
     repo: main,
     profiles: ["test"],
@@ -598,10 +594,7 @@ test("a snapshot swapped for a newer one around the clone is never seeded under 
 });
 
 test("sync --app copies main.app when its destination is on another volume, then swaps it in atomically", { skip: !onMac && "APFS clones need macOS" }, () => {
-  const base = fresh("exdev");
-  const env = { ...envFor(base), ARDIA_WARM_SEED: "0" };
-  const { main } = makeCargoRepo(base);
-  const sha = git(main, "rev-parse", "origin/main");
+  const { base, env, main, sha } = warmRepo(fresh("exdev"), { ARDIA_WARM_SEED: "0" });
   const crossings = [];
   const result = syncWarm({
     repo: main,
@@ -638,9 +631,7 @@ test("sync --app copies main.app when its destination is on another volume, then
 });
 
 test("sync refuses an ARDIA_WARM_WORKTREE that is the main checkout or any folder it didn't make, and reuses its own", () => {
-  const base = fresh("guard");
-  const { main } = makeCargoRepo(base);
-  const sha = git(main, "rev-parse", "origin/main");
+  const { base, main, sha } = warmRepo(fresh("guard"));
   const branch = git(main, "rev-parse", "--abbrev-ref", "HEAD");
   write(path.join(main, "crates", "core", "src", "lib.rs"), "pub fn answer() -> u32 {\n    7\n}\n");
   const run = (command, { cwd }) => {
@@ -739,10 +730,7 @@ test("runtime shaders follow scripts/lib/runtime-shaders.sh: a failing xcrun met
 });
 
 test("on a Mac without the Metal compiler, sync builds every snapshot with runtime_shaders and records it", { skip: !onMac && "APFS clones need macOS" }, () => {
-  const base = fresh("sync-shaders");
-  const env = { ...envFor(base), ARDIA_WARM_SEED: "0" };
-  const { main } = makeCargoRepo(base);
-  const sha = git(main, "rev-parse", "origin/main");
+  const { base, env, main, sha } = warmRepo(fresh("sync-shaders"), { ARDIA_WARM_SEED: "0" });
   const sync = (needed) => {
     const commands = [];
     const result = syncWarm({
@@ -787,9 +775,7 @@ test("on a Mac without the Metal compiler, sync builds every snapshot with runti
 const GIB = 1024 ** 3;
 
 function lowDiskSync(base, { freeBytes, minFreeGiB = null, envExtra = {}, alive = () => false, profiles = ["test"] }) {
-  const env = { ...envFor(base), ARDIA_WARM_SEED: "0", ...envExtra };
-  const { main } = makeCargoRepo(base);
-  const sha = git(main, "rev-parse", "origin/main");
+  const { env, main, sha } = warmRepo(base, { ARDIA_WARM_SEED: "0", ...envExtra });
   makeSnapshot(env.ARDIA_WARM_ROOT, "test");
   const builds = [];
   const logs = [];
@@ -907,9 +893,7 @@ test("sync removes staging folders of dead syncs before it measures free space, 
 });
 
 test("--sync on a volume below --min-free-gb exits 0 with one reason line and stages nothing", { skip: !canLock && "needs lockf or flock" }, () => {
-  const base = fresh("cli-low-disk");
-  const env = { ...envFor(base), ARDIA_WARM_MIN_FREE_GB: "0" };
-  const { main } = makeCargoRepo(base);
+  const { env, main } = warmRepo(fresh("cli-low-disk"));
   makeSnapshot(env.ARDIA_WARM_ROOT, "test");
   const run = spawnSync(process.execPath, [cli, "--sync", "--no-fetch", "--profiles", "test", "--min-free-gb", "1000000000"], { cwd: main, env, encoding: "utf8", timeout: 60_000 });
   assert.equal(run.status, 0, run.stderr);
@@ -963,10 +947,7 @@ test("a focused build with test-features compiles nothing again that the workspa
 });
 
 test("a list of relocated units that an older sync carried over from another build is ignored for that build's own list", { skip: !onMac && "APFS clones need macOS" }, () => {
-  const base = fresh("carried-over");
-  const env = envFor(base);
-  const { main } = makeCargoRepo(base);
-  const sha = git(main, "rev-parse", "origin/main");
+  const { base, env, main, sha } = warmRepo(fresh("carried-over"));
   const snapshot = makeSnapshot(env.ARDIA_WARM_ROOT, "test", { sha, builtAtMs: Date.now() + 60_000 });
   const source = "crates/core/src/lib.rs";
   write(path.join(snapshot, SOURCES), JSON.stringify({ [source]: String(1_000_000n * 1_000_000_000n) }));
@@ -987,8 +968,7 @@ test("a list of relocated units that an older sync carried over from another bui
 });
 
 function guardedSync(base, { command, floorGiB = 0, freeBytes = () => 500 * GIB, run = defaultRun, ...extra }) {
-  const env = envFor(base);
-  const { main } = makeCargoRepo(base);
+  const { env, main } = warmRepo(base);
   makeSnapshot(env.ARDIA_WARM_ROOT, "test");
   const logs = [];
   const sync = () => syncWarm({ repo: main, fetch: false, env, home: base, commandsFor: () => [command], run, available: () => true, shadersNeeded: () => false, floorGiB, freeBytes, log: (line) => logs.push(line), ...extra });
@@ -1041,9 +1021,7 @@ const until = async (check, what) => {
 };
 
 test("killing a sync outright stops its build and removes its temporary folders, and the snapshot stays", { skip: process.platform === "win32" && "needs process groups" }, async (t) => {
-  const base = fresh("killed");
-  const env = envFor(base);
-  const { main } = makeCargoRepo(base);
+  const { base, env, main } = warmRepo(fresh("killed"));
   makeSnapshot(env.ARDIA_WARM_ROOT, "test");
   const pidFile = path.join(base, "builder.pid");
   const build = ["bash", "-c", 'echo $$ >"$0.part"; mv "$0.part" "$0"; while [ $SECONDS -lt 60 ]; do echo x >>"$CARGO_TARGET_DIR/grow"; sleep 0.05; done', pidFile];
@@ -1063,9 +1041,7 @@ test("killing a sync outright stops its build and removes its temporary folders,
 
 test("a sync killed while it clones the snapshot leaves a staging folder the next one removes", { skip: process.platform === "win32" && "needs process groups" }, () => {
   for (const entries of [1, 2]) {
-    const base = fresh("killed-cloning");
-    const env = envFor(base);
-    const { main } = makeCargoRepo(base);
+    const { env, main } = warmRepo(fresh("killed-cloning"));
     makeSnapshot(env.ARDIA_WARM_ROOT, "test");
     const script = `import fs from "node:fs"; import { syncWarm } from ${JSON.stringify(path.join(here, "warm-main-lib.mjs"))}; let left = ${entries}; const clone = (source, to) => { fs.cpSync(source, to, { recursive: true }); if (--left === 0) process.kill(process.pid, "SIGKILL"); return { ok: true }; }; syncWarm({ repo: ${JSON.stringify(main)}, fetch: false, clone, available: () => true, shadersNeeded: () => false });`;
     const sync = spawnSync(process.execPath, ["--input-type=module", "-e", script], { env, encoding: "utf8", timeout: 30_000 });
@@ -1080,9 +1056,7 @@ test("a sync killed while it clones the snapshot leaves a staging folder the nex
 });
 
 test("a second --sync exits 0 and touches nothing while one holds the lock", { skip: !canLock && "needs lockf or flock" }, () => {
-  const base = fresh("two-syncs");
-  const env = envFor(base);
-  const { main } = makeCargoRepo(base);
+  const { env, main } = warmRepo(fresh("two-syncs"));
   makeSnapshot(env.ARDIA_WARM_ROOT, "test");
   write(path.join(env.ARDIA_WARM_ROOT, ".test.building-999991", "theirs"), "x");
   const second = withKernelLock(path.join(env.ARDIA_WARM_ROOT, ".sync.lock"), () => spawnSync(process.execPath, [cli, "--sync", "--no-fetch"], { cwd: main, env, encoding: "utf8", timeout: 60_000 }));
@@ -1146,21 +1120,20 @@ test("a failed publish is an error even on a full disk, says what changed, and l
   assert.equal(readMeta(snapshot).sha, SHA, "the next sync puts it back");
 });
 
+const runAppBuild = (command, options) => {
+  if (command[0] === "git") return defaultRun(command, { ...options, guard: null });
+  write(path.join(options.guard.cleanup[1], "Ardia.app", "Contents", "Info.plist"), "new");
+};
+
 test("a stamp that can't be written fails the sync and names the snapshot and app that did change", { skip: !onMac && "APFS clones need macOS" }, () => {
-  const base = fresh("stamp-fails");
-  const env = envFor(base);
-  const { main } = makeCargoRepo(base);
+  const { base, env, main } = warmRepo(fresh("stamp-fails"));
   const stamp = `${env.ARDIA_WARM_MAIN_APP}.sha`;
-  const run = (command, options) => {
-    if (command[0] === "git") return defaultRun(command, { ...options, guard: null });
-    write(path.join(options.guard.cleanup[1], "Ardia.app", "Contents", "Info.plist"), "new");
-  };
   const rename = (from, to) => {
     fs.renameSync(from, to);
     if (to.includes("main.app.partial")) write(path.join(stamp, "in", "the", "way"));
   };
   const remove = fs.rmSync;
-  const sync = () => syncWarm({ repo: main, profiles: ["release"], app: true, fetch: false, env, home: base, commandsFor: () => [["build"]], run, rename, available: () => true, shadersNeeded: () => false, floorGiB: 20, minFreeGiB: 0, freeBytes: () => 1 * GIB, log: quiet });
+  const sync = () => syncWarm({ repo: main, profiles: ["release"], app: true, fetch: false, env, home: base, commandsFor: () => [["build"]], run: runAppBuild, rename, available: () => true, shadersNeeded: () => false, floorGiB: 20, minFreeGiB: 0, freeBytes: () => 1 * GIB, log: quiet });
   fs.rmSync = (target, options) => (target === stamp ? undefined : remove(target, options));
   try {
     assert.throws(sync, (error) => /couldn't publish release: EISDIR/.test(error.message) && /already changed: the release snapshot is now .+main\.app has no stamp, .+main\.app is the new app/.test(error.message));
@@ -1208,22 +1181,15 @@ test("a .temporary that links elsewhere is refused before anything is written or
 });
 
 test("a release sync removes the app copy it made when the swap fails, and stops for one it didn't make", { skip: !onMac && "APFS clones need macOS" }, () => {
-  const base = fresh("partial-app");
-  const env = envFor(base);
-  const { main } = makeCargoRepo(base);
+  const { base, env, main } = warmRepo(fresh("partial-app"));
   const partial = `${env.ARDIA_WARM_MAIN_APP}.partial-${process.pid}`;
-  const run = (command, options) => {
-    if (command[0] === "git") return defaultRun(command, { ...options, guard: null });
-    write(path.join(options.guard.cleanup[1], "Ardia.app", "Contents", "Info.plist"), "new");
-  };
   let copied = 0;
   const rename = (from, to) => {
     fs.renameSync(from, to);
-    if (to !== partial) return;
-    copied++;
+    if (to === partial) copied++;
   };
   const swapFails = fs.renameSync;
-  const sync = () => syncWarm({ repo: main, profiles: ["release"], app: true, fetch: false, env, home: base, commandsFor: () => [["build"]], run, rename, available: () => true, shadersNeeded: () => false, log: quiet });
+  const sync = () => syncWarm({ repo: main, profiles: ["release"], app: true, fetch: false, env, home: base, commandsFor: () => [["build"]], run: runAppBuild, rename, available: () => true, shadersNeeded: () => false, log: quiet });
   fs.renameSync = (from, to) => {
     if (from === partial) throw new Error("swap failed");
     return swapFails(from, to);
@@ -1270,10 +1236,7 @@ test("a sync won't build over a folder it didn't make, and leaves no record behi
 });
 
 test("--sync --latest runs origin/main's copy from the warm worktree, not the stale one it was started from", { skip: !canLock && "needs lockf or flock" }, () => {
-  const base = fresh("latest");
-  const env = envFor(base);
-  const { origin, main } = makeCargoRepo(base);
-  const stale = git(main, "rev-parse", "HEAD");
+  const { base, env, origin, main, sha: stale } = warmRepo(fresh("latest"));
   const newer = path.join(base, "newer");
   git(base, "clone", "-q", origin, newer);
   write(path.join(newer, "scripts/dev/agent", "warm-main"), "console.log(`NEWEST ${process.argv.slice(2).join(' ')}`);\nprocess.exit(7);\n");
@@ -1296,9 +1259,7 @@ test("--sync --latest runs origin/main's copy from the warm worktree, not the st
 });
 
 test("--sync --latest refuses a warm worktree it didn't make, and fails when it can't fetch", { skip: !canLock && "needs lockf or flock" }, () => {
-  const base = fresh("latest-refuses");
-  const env = envFor(base);
-  const { origin, main } = makeCargoRepo(base);
+  const { env, origin, main } = warmRepo(fresh("latest-refuses"));
   const latest = () => spawnSync(process.execPath, [cli, "--sync", "--latest"], { cwd: main, env, encoding: "utf8", timeout: 60_000 });
   write(path.join(env.ARDIA_WARM_WORKTREE, "thesis.md"), "mine");
   const refused = latest();

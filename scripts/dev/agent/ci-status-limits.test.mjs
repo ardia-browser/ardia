@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
-import { spawn } from "node:child_process";
 import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { cacheOf, writeJson, pr, fixture } from "./ci-status-fixtures.mjs";
+import { holdLock, cacheOf, writeJson, pr, fixture } from "./ci-status-fixtures.mjs";
 
 test("while GitHub's API limit is spent, a wait keeps waiting instead of falling back, and a plain read says when to retry", (t) => {
   const { run, calls } = fixture(t);
@@ -42,9 +41,7 @@ test("an answer to a request sent before the wait began doesn't count as fetched
   const { env, run } = fixture(t);
   const cache = cacheOf(env);
   mkdirSync(cache, { recursive: true });
-  const holder = spawn("python3", ["-c", "import fcntl, sys, time; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(30)", join(cache, "poller.lock")], { stdio: ["ignore", "pipe", "ignore"] });
-  t.after(() => holder.kill("SIGKILL"));
-  await new Promise((resolve) => holder.stdout.once("data", resolve));
+  await holdLock(t, join(cache, "poller.lock"));
   const later = Date.now() / 1000 + 1;
   const old = { number: 7, branch: "branch-7", cross_repo: false, head: pr(7).headRefOid, rollup: "SUCCESS", counts: { success: 1 }, checks: [{ workflow: "CI", name: "build", state: "SUCCESS", at: "" }], head_seen_at: later - 600, requested_at: later - 600, detailed_at: later, fetched_at: later };
   writeJson(join(cache, "status.json"), { repo: "example/repo", fetched_at: later, errors: [], failed: [], poll: 1, runs: {}, prs: { 7: old } });

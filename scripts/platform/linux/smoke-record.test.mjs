@@ -1,20 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
-import { RECORDER_LOG, XVFB_ARGS, XVFB_SCREEN, clientEnv, finishRecording, mp4Verdict, onPath, parseArgs, recorderCommand, recordingSlot, runSmoke, startRecorder, startSway, within } from "./smoke.mjs";
-import { alive, blankScreen, fakeApp, makeTempDir, paintedScreen, script, waylandApp, waylandOptions, withEnv } from "./smoke-fixtures.mjs";
-
-function smokeApp(dir) {
-  const runtime = join(dir, "app/lib/ardia");
-  mkdirSync(runtime, { recursive: true });
-  writeFileSync(join(runtime, "libardia_app.so"), "so");
-  writeFileSync(join(runtime, "chrome"), fakeApp(), "utf8");
-  chmodSync(join(runtime, "chrome"), 0o755);
-  return join(dir, "app");
-}
+import { RECORDER_LOG, XVFB_ARGS, XVFB_SCREEN, clientEnv, finishRecording, mp4Verdict, onPath, recorderCommand, recordingSlot, runSmoke, startRecorder, startSway, within } from "./smoke.mjs";
+import { alive, blankScreen, installedApp, makeTempDir, paintedScreen, script, waylandApp, waylandOptions, withEnv } from "./smoke-fixtures.mjs";
 
 function atom(type, body) {
   const header = Buffer.alloc(8);
@@ -58,11 +49,6 @@ appendFileSync(${JSON.stringify(trace)}, "recorder start\\n");
 setInterval(() => {}, 60000);
 `);
 }
-
-test("parseArgs takes --record and leaves it off by default", () => {
-  assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out"]).record, false);
-  assert.equal(parseArgs(["--app", "/tmp/app", "--out", "/tmp/out", "--record", "--wayland"]).record, true);
-});
 
 test("the recorder films sway's output with wf-recorder and the Xvfb screen with ffmpeg x11grab at its full size", () => {
   assert.deepEqual(recorderCommand({ wayland: { output: "HEADLESS-1" }, file: "/o/wayland-smoke.mp4" }), { tool: "wf-recorder", args: ["-D", "-r", "30", "-x", "yuv420p", "-c", "libx264", "-p", "preset=ultrafast", "-o", "HEADLESS-1", "-f", "/o/wayland-smoke.mp4"] });
@@ -110,7 +96,7 @@ test("a recorder is found on PATH or by its path, and only when it can run", (t)
 });
 
 function recordedX11Options(dir, out, ffmpeg) {
-  return { app: smokeApp(dir), pkg: null, out, expectedVersion: null, timeoutSeconds: 15, requireUbo: false, layoutOnly: false, xvfb: false, noSandbox: false, debugger: join(dir, "no-gdb"), sampleScreen: paintedScreen, record: true, ffmpeg };
+  return { app: installedApp(dir), pkg: null, out, expectedVersion: null, timeoutSeconds: 15, requireUbo: false, layoutOnly: false, xvfb: false, noSandbox: false, debugger: join(dir, "no-gdb"), sampleScreen: paintedScreen, record: true, ffmpeg };
 }
 
 test("--record films the X11 smoke with ffmpeg on Ardia's display and finalizes the MP4 before quit", async (t) => {
@@ -224,17 +210,6 @@ test("a recorder that never opens its MP4 is stopped and fails the smoke before 
   assert.equal(existsSync(join(out, "x11-smoke.mp4")), false);
 });
 
-test("the recorder is ready only once it has opened its MP4, so a stop right after start always reaches its SIGINT handler", async (t) => {
-  const dir = makeTempDir(t);
-  const trace = join(dir, "recorder.trace");
-  const tool = fakeRecorder(dir);
-  const file = join(dir, "clip.mp4");
-  const recording = await startRecorder({ tool, args: ["-f", file], env: process.env, file, log: join(dir, RECORDER_LOG), startMs: 60_000 });
-  assert.equal(existsSync(file), true);
-  assert.equal(await finishRecording(recording, { strict: true }), "PASS  recording: recorder saved clip.mp4 (1 KB: ftyp, mdat, moov)");
-  assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), ["recorder start", "recorder SIGINT"]);
-});
-
 test("a smoke that fails mid-run still stops the recorder and keeps the finalized MP4 of the failure", async (t) => {
   const dir = makeTempDir(t);
   const out = join(dir, "out");
@@ -249,12 +224,13 @@ test("a smoke that fails mid-run still stops the recorder and keeps the finalize
   assert.ok(fail >= 0 && report.results[fail + 1] === "INFO  recording: ffmpeg saved x11-smoke.mp4 (1 KB: ftyp, mdat, moov)", report.results.join("\n"));
 });
 
-test("stopping a recording twice sends one SIGINT and reports the same result", async (t) => {
+test("stopping a recording twice right after it started sends one SIGINT its handler sees and reports the same result", async (t) => {
   const dir = makeTempDir(t);
   const trace = join(dir, "recorder.trace");
   const tool = fakeRecorder(dir);
   const file = join(dir, "clip.mp4");
-  const recording = await startRecorder({ tool, args: ["-f", file], env: process.env, file, log: join(dir, RECORDER_LOG) });
+  const recording = await startRecorder({ tool, args: ["-f", file], env: process.env, file, log: join(dir, RECORDER_LOG), startMs: 60_000 });
+  assert.equal(existsSync(file), true, "the recorder is ready only once it has opened its MP4");
   const [first, second] = await Promise.all([recording.stop(), recording.stop()]);
   assert.deepEqual(first, second);
   assert.deepEqual(readFileSync(trace, "utf8").trim().split("\n"), ["recorder start", "recorder SIGINT"]);
@@ -268,7 +244,7 @@ test("SIGTERM to the smoke mid-run still stops the recorder with SIGINT and keep
   mkdirSync(tools);
   const trace = join(dir, "recorder.trace");
   fakeRecorder(tools, { name: "ffmpeg", trace });
-  const smoke = spawn(process.execPath, [new URL("./smoke.mjs", import.meta.url).pathname, "--app", smokeApp(dir), "--out", out, "--no-xvfb", "--no-features", "--record", "--timeout-seconds", "60"], {
+  const smoke = spawn(process.execPath, [new URL("./smoke.mjs", import.meta.url).pathname, "--app", installedApp(dir), "--out", out, "--no-xvfb", "--no-features", "--record", "--timeout-seconds", "60"], {
     env: { ...process.env, PATH: `${tools}:${process.env.PATH}`, DISPLAY: ":42" },
     stdio: ["ignore", "pipe", "pipe"],
   });

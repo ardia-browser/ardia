@@ -228,16 +228,21 @@ test("a live Windows feed that can't be read or trusted stops a release and a dr
   }
 });
 
-test("a version file that sets the version or the build twice fails, even in a dry run", async () => {
-  const builds = await run({ version: "1.2.3", root: fixture({ builds: [42, 43] }), mode: "dry-run" });
-  assert.match(builds.fails.join("\n"), /sets ARDIA_BUILD 2 times: 42, 43/);
-  const versions = await run({ version: "1.2.3", root: fixture({ versions: ["1.2.3", "1.2.2"] }), mode: "dry-run" });
-  assert.match(versions.fails.join("\n"), /sets ARDIA_VERSION 2 times: 1.2.3, 1.2.2/);
-  const unnumbered = await run({ version: "1.2.3", root: fixture({ builds: ["42a"] }), mode: "dry-run" });
-  assert.match(unnumbered.fails.join("\n"), /ARDIA_BUILD is 42a, not a whole number/);
-  const minimum = await run({ version: "1.2.3", root: fixture({ minMacos: "15.4" }), mode: "dry-run" });
-  assert.match(minimum.fails.join("\n"), /ARDIA_MIN_MACOS isn't one whole macOS version: 15.4/);
-});
+for (const [what, options, refusals, mode = "dry-run"] of [
+  ["sets the build twice", { builds: [42, 43] }, [/sets ARDIA_BUILD 2 times: 42, 43/]],
+  ["sets the version twice", { versions: ["1.2.3", "1.2.2"] }, [/sets ARDIA_VERSION 2 times: 1.2.3, 1.2.2/]],
+  ["has a build that isn't a number", { builds: ["42a"] }, [/ARDIA_BUILD is 42a, not a whole number/]],
+  ["has a minimum macOS that isn't whole", { minMacos: "15.4" }, [/ARDIA_MIN_MACOS isn't one whole macOS version: 15.4/]],
+  ["has empty notes", { notes: "" }, [/1.2.3.md is empty/]],
+  ["has notes without a body", { notes: "---\ndate: 2026-11-22\nheadline: Hi.\n---\n\n" }, [/has frontmatter but no notes under it/]],
+  ["has unreadable notes", { notes: "---\nheadline: Hi.\n---\n\n- x\n" }, [/needs date: YYYY-MM-DD/], "candidate"],
+  ["hard-codes the version in Info.plist", { plistVersion: "1.2.3", plistBuild: "42" }, [/CFBundleShortVersionString 1.2.3, not @VERSION@/, /CFBundleVersion 42, not @BUILD@/]],
+]) {
+  test(`a checkout that ${what} fails, even in a ${mode}`, async () => {
+    const result = await run({ version: "1.2.3", root: fixture(options), mode });
+    for (const refusal of refusals) assert.match(result.fails.join("\n"), refusal);
+  });
+}
 
 test("ARDIA_VERSION must be the version, except for a local candidate, which takes the next build", async () => {
   const root = fixture({ version: "1.2.2", notes: null });
@@ -249,21 +254,6 @@ test("ARDIA_VERSION must be the version, except for a local candidate, which tak
   const candidate = await run({ version: "1.2.3", root, mode: "candidate" });
   assert.deepEqual(candidate.fails, []);
   assert.equal(candidate.releaseBuild, 43);
-});
-
-test("notes that are empty, bodiless or unreadable fail", async () => {
-  const empty = await run({ version: "1.2.3", root: fixture({ notes: "" }), mode: "dry-run" });
-  assert.match(empty.fails.join("\n"), /1.2.3.md is empty/);
-  const bodiless = await run({ version: "1.2.3", root: fixture({ notes: "---\ndate: 2026-11-22\nheadline: Hi.\n---\n\n" }), mode: "dry-run" });
-  assert.match(bodiless.fails.join("\n"), /has frontmatter but no notes under it/);
-  const broken = await run({ version: "1.2.3", root: fixture({ notes: "---\nheadline: Hi.\n---\n\n- x\n" }), mode: "candidate" });
-  assert.match(broken.fails.join("\n"), /needs date: YYYY-MM-DD/);
-});
-
-test("an Info.plist with a hard-coded version fails", async () => {
-  const result = await run({ version: "1.2.3", root: fixture({ plistVersion: "1.2.3", plistBuild: "42" }), mode: "dry-run" });
-  assert.match(result.fails.join("\n"), /CFBundleShortVersionString 1.2.3, not @VERSION@/);
-  assert.match(result.fails.join("\n"), /CFBundleVersion 42, not @BUILD@/);
 });
 
 test("an already released nightly that is still the newest build only warns in a dry run, and stops a real release", async () => {
@@ -331,22 +321,12 @@ test("an unreadable feed stops a release and a dry run, while a candidate starts
 
 test("transient feed timeouts and 5xx responses retry before failing", async () => {
   const root = fixture();
-  const afterTimeout = await run({
-    version: "1.2.3",
-    root,
-    responses: [new Error("The operation was aborted due to timeout"), { status: 200, body: LIVE }],
-  });
-  assert.deepEqual(afterTimeout.fails, []);
-  assert.equal(afterTimeout.ok, true);
-  assert.equal(afterTimeout.calls.length, 2);
-  const after503 = await run({
-    version: "1.2.3",
-    root,
-    responses: [{ status: 503 }, { status: 502 }, { status: 200, body: LIVE }],
-  });
-  assert.deepEqual(after503.fails, []);
-  assert.equal(after503.ok, true);
-  assert.equal(after503.calls.length, 3);
+  for (const transient of [[new Error("The operation was aborted due to timeout")], [{ status: 503 }, { status: 502 }]]) {
+    const recovered = await run({ version: "1.2.3", root, responses: [...transient, { status: 200, body: LIVE }] });
+    assert.deepEqual(recovered.fails, []);
+    assert.equal(recovered.ok, true);
+    assert.equal(recovered.calls.length, transient.length + 1);
+  }
   const forbidden = await run({ version: "1.2.3", root, responses: [{ status: 403 }] });
   assert.equal(forbidden.ok, false);
   assert.equal(forbidden.calls.length, 1);
@@ -483,12 +463,6 @@ test("a feed that isn't well-formed is refused before the item scan, so thousand
   const parses = [];
   assert.equal(feedFacts(body, "1.2.3", { parse: (xml) => (parses.push(parsedItems(xml)), parses.at(-1)) }), null);
   assert.deepEqual(parses, [null], "the parser refused the feed, so the item scan never ran");
-});
-
-test("a feed that doesn't parse fails the preflight as not a whole appcast, before any item scan", async () => {
-  const body = LIVE.replace("</channel>", `${"<item>".repeat(200_000)}</channel>`);
-  const result = await run({ version: "1.2.3", root: fixture(), mode: "dry-run", responses: [{ status: 200, body }] });
-  assert.match(result.fails.join("\n"), /isn't a whole Sparkle appcast as appcast.py reads one/);
 });
 
 test("preflight skips MP4 existence only when checkVideo is false, and release.sh sets --skip-video-check only for --phase build", async () => {

@@ -182,9 +182,18 @@ test("only ntp-whats-sent seeds an undecided sharing choice so the New Tab ask s
   }
 });
 
-function makeShortFixtureHome() {
-  const base = existsSync("/tmp") ? "/tmp" : tmpdir();
-  return realpathSync(mkdtempSync(join(base, "ffh-")));
+function scratchFolder(t, base = tmpdir()) {
+  const dir = realpathSync(mkdtempSync(join(base, "ff-test-")));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+function makeShortFixtureHome(t) {
+  return scratchFolder(t, existsSync("/tmp") ? "/tmp" : tmpdir());
+}
+
+function dryRunArgs(scenario, ...extra) {
+  return ["--scenario", scenario, "--before", "/tmp/builds/before/Ardia.app", "--after", "/tmp/builds/after/Ardia.app", "--out", "/tmp/proof/out.mp4", "--dry-run", ...extra];
 }
 
 function runCliProc(args, env = {}) {
@@ -206,7 +215,6 @@ function makeFakeLsRegister(dir) {
       "#!/usr/bin/env bash",
       `printf '%s\\0' "$*" >> ${JSON.stringify(log)}`,
       '[ "$1" = -u ] && [ -n "${ARDIA_TEST_FAIL_UNREGISTER:-}" ] && exit 1',
-      '[ "$1" = -f ] && [ -n "${ARDIA_TEST_FAIL_REGISTER:-}" ] && exit 1',
       "exit 0",
       "",
     ].join("\n"),
@@ -232,6 +240,64 @@ function createFakeApp(appPath) {
   return appPath;
 }
 
+function forgetWith(ls, env = {}) {
+  return (paths, helperPath) =>
+    spawnSync("bash", [helperPath, "forget", "--strict", ...paths], {
+      encoding: "utf8",
+      env: { ...process.env, ARDIA_LSREGISTER: ls.tool, ARDIA_INSTALLED_APP: ls.installed, ...env },
+    });
+}
+
+function prepareFilm(t, scenario, ...extra) {
+  const home = makeShortFixtureHome(t);
+  const work = scratchFolder(t);
+  const scratchBase = join(home, "sc");
+  const outMp4 = join(work, "out/film.mp4");
+  mkdirSync(scratchBase);
+  const args = [
+    "--scenario", scenario,
+    "--before", createFakeApp(join(work, "src/before/Ardia.app")),
+    "--after", createFakeApp(join(work, "src/after/Ardia.app")),
+    "--out", outMp4,
+    "--scratch-root", scratchBase,
+    ...extra,
+  ];
+  const plan = buildPlan(parseArgs(args), { runId: "run1", home });
+  return { home, work, scratchBase, outMp4, args, plan, ls: makeFakeLsRegister(work) };
+}
+
+function filmDeps({ onLaunch = () => {}, onRequest = () => {}, ...changes } = {}) {
+  let clock = 1000;
+  return {
+    now: () => clock,
+    waitMs: async (ms) => {
+      clock += ms;
+    },
+    prepareAppCopy: (_sourceApp, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
+    launchApp: async (launch) => {
+      writeFileSync(join(launch.env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
+      mkdirSync(launch.env.ARDIA_FRAME_TAP, { recursive: true });
+      writeFileSync(join(launch.env.ARDIA_FRAME_TAP, "window-0-0.mp4"), "ftypmp42mock");
+      onLaunch(launch);
+    },
+    connectSocket: async () => ({
+      request: async (_id, method, params) => {
+        const answer = onRequest(method, params);
+        if (answer) return answer;
+        if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
+        if (method === "status") return { started: true, windows: 1 };
+        return { ok: true };
+      },
+      close: () => {},
+    }),
+    listPids: () => [],
+    inspectFootage: () => ({ frames: 1, moves: true }),
+    runFfmpeg: writeFfmpegTarget,
+    forgetLaunchServices: () => ({ status: 0 }),
+    ...changes,
+  };
+}
+
 test("--list and --list --json expose the declarative scenario catalog at 60fps, and at 120fps for the tab fork", () => {
   const textRes = runCliProc(["--list"]);
   assert.equal(textRes.status, 0, textRes.stderr);
@@ -254,519 +320,271 @@ test("--list and --list --json expose the declarative scenario catalog at 60fps,
   }
 });
 
-test("settings-page films the page named by --page, from another page and down by --scroll", () => {
-  const fixtureHome = makeShortFixtureHome();
-  try {
-    const sides = ["--before", "/tmp/before/Ardia.app", "--after", "/tmp/after/Ardia.app", "--out", "/tmp/out.mp4", "--dry-run", "--json"];
-    const film = (...args) => runCliProc(["--scenario", ...args, ...sides], { HOME: fixtureHome });
-    const planned = (...args) => {
-      const result = film("settings-page", ...args);
-      assert.equal(result.status, 0, result.stderr);
-      return JSON.parse(result.stdout);
-    };
-    const steps = (plan) => plan.passes[0].actions.filter((action) => action.type === "rpc").map((action) => action.params.url ?? action.params.actions[0].dy);
-    const engine = planned("--page", "webEngine", "--scroll", "600");
-    assert.equal(engine.scenario.window, "settings");
-    assert.equal(engine.scenario.route, "ardia://settings/webEngine");
-    assert.deepEqual(steps(engine), ["ardia://settings/general", "ardia://settings/webEngine", -600]);
-    assert.equal(engine.passes[0].syncAnchor.label, "open-page");
-    assert.equal(engine.passes[0].sideBySide.holdSec, 2);
-    assert.deepEqual(engine.passes[0].keyframes.map((kf) => kf.label), ["another-page", "page", "scrolled"]);
-    assert.deepEqual(steps(planned("--page", "General")), ["ardia://settings/tabs", "ardia://settings/General"]);
+test("settings-page films the page named by --page, from another page and down by --scroll", (t) => {
+  const fixtureHome = makeShortFixtureHome(t);
+  const film = (...args) => runCliProc(dryRunArgs(...args, "--json"), { HOME: fixtureHome });
+  const planned = (...args) => {
+    const result = film("settings-page", ...args);
+    assert.equal(result.status, 0, result.stderr);
+    return JSON.parse(result.stdout);
+  };
+  const steps = (plan) => plan.passes[0].actions.filter((action) => action.type === "rpc").map((action) => action.params.url ?? action.params.actions[0].dy);
+  const engine = planned("--page", "webEngine", "--scroll", "600");
+  assert.equal(engine.scenario.window, "settings");
+  assert.equal(engine.scenario.route, "ardia://settings/webEngine");
+  assert.deepEqual(steps(engine), ["ardia://settings/general", "ardia://settings/webEngine", -600]);
+  assert.equal(engine.passes[0].syncAnchor.label, "open-page");
+  assert.equal(engine.passes[0].sideBySide.holdSec, 2);
+  assert.deepEqual(engine.passes[0].keyframes.map((kf) => kf.label), ["another-page", "page", "scrolled"]);
+  assert.deepEqual(steps(planned("--page", "General")), ["ardia://settings/tabs", "ardia://settings/General"]);
 
-    for (const [args, says] of [
-      [["settings-page"], /needs --page <name>/],
-      [["settings-page", "--page", "../newtab"], /--page is a name such as/],
-      [["settings-page", "--page", "tabs", "--scroll", "0"], /--scroll must be a whole number/],
-      [["settings-page", "--page", "tabs", "--scroll", "far"], /--scroll must be a whole number/],
-      [["omnibox", "--page", "tabs"], /are for scenario "settings-page", not "omnibox"/],
-      [["omnibox", "--scroll", "5"], /are for scenario "settings-page", not "omnibox"/],
-    ]) {
-      const refused = film(...args);
-      assert.equal(refused.status, 64, args.join(" "));
-      assert.match(refused.stderr, says);
-    }
-  } finally {
-    rmSync(fixtureHome, { recursive: true, force: true });
+  for (const [args, says] of [
+    [["settings-page"], /needs --page <name>/],
+    [["settings-page", "--page", "../newtab"], /--page is a name such as/],
+    [["settings-page", "--page", "tabs", "--scroll", "0"], /--scroll must be a whole number/],
+    [["settings-page", "--page", "tabs", "--scroll", "far"], /--scroll must be a whole number/],
+    [["omnibox", "--page", "tabs"], /are for scenario "settings-page", not "omnibox"/],
+    [["omnibox", "--scroll", "5"], /are for scenario "settings-page", not "omnibox"/],
+  ]) {
+    const refused = film(...args);
+    assert.equal(refused.status, 64, args.join(" "));
+    assert.match(refused.stderr, says);
   }
 });
 
-test("--help exits 0 and invalid CLI arguments, unknown scenarios, and prototype names exit with usage error", () => {
-  const fixtureHome = makeShortFixtureHome();
-  try {
-    const help = runCliProc(["--help"], { HOME: fixtureHome });
-    assert.equal(help.status, 0, help.stderr);
-    assert.match(help.stdout, /scripts\/dev\/agent\/film-flow --list/);
-    const scenarios = help.stdout.match(/^Scenarios: (.+)\.$/m);
-    assert.deepEqual(scenarios?.[1].split(", ").sort(), [...EXPECTED_SCENARIOS].sort());
+test("--help exits 0 and invalid CLI arguments, unknown scenarios, and prototype names exit with usage error", (t) => {
+  const env = { HOME: makeShortFixtureHome(t) };
+  const help = runCliProc(["--help"], env);
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /scripts\/dev\/agent\/film-flow --list/);
+  const scenarios = help.stdout.match(/^Scenarios: (.+)\.$/m);
+  assert.deepEqual(scenarios?.[1].split(", ").sort(), [...EXPECTED_SCENARIOS].sort());
 
-    const unknown = runCliProc(
-      [
-        "--scenario",
-        "nonexistent-flow",
-        "--before",
-        "/tmp/before/Ardia.app",
-        "--after",
-        "/tmp/after/Ardia.app",
-        "--out",
-        "/tmp/out.mp4",
-        "--dry-run",
-      ],
-      { HOME: fixtureHome },
-    );
-    assert.equal(unknown.status, 64);
-    assert.match(unknown.stderr, /unknown scenario "nonexistent-flow"/);
+  const protoNames = ["constructor", "toString", "__proto__", "valueOf"];
+  for (const name of protoNames) assert.throws(() => getScenario(name), UsageError);
+  for (const [args, says] of [
+    ...["nonexistent-flow", ...protoNames].map((name) => [dryRunArgs(name), new RegExp(`unknown scenario "${name}"`)]),
+    [["--scenario", "omnibox", "--dry-run"], /--before, --after, and --out are required/],
+    [dryRunArgs("omnibox", "--mode", "sepia"), /--mode must be one of dark\|light\|both/],
+    [dryRunArgs("omnibox", "--before", "/Applications/Ardia.app"), /refusing installed app bundle/],
+  ]) {
+    const refused = runCliProc(args, env);
+    assert.equal(refused.status, 64, args.join(" "));
+    assert.match(refused.stderr, says);
+  }
+});
 
-    for (const protoName of ["constructor", "toString", "__proto__", "valueOf"]) {
-      assert.throws(() => getScenario(protoName), UsageError);
-      const protoRes = runCliProc(
-        [
-          "--scenario",
-          protoName,
-          "--before",
-          "/tmp/before/Ardia.app",
-          "--after",
-          "/tmp/after/Ardia.app",
-          "--out",
-          "/tmp/out.mp4",
-          "--dry-run",
-        ],
-        { HOME: fixtureHome },
+test("--dry-run --json resolves hidden launch env, ffmpeg side-by-side filter graph, and strict LaunchServices cleanup under a short fixture HOME", (t) => {
+  const fixtureHome = makeShortFixtureHome(t);
+  const res = runCliProc(dryRunArgs("update-button", "--mode", "both", "--json"), { HOME: fixtureHome });
+  assert.equal(res.status, 0, res.stderr);
+  const plan = JSON.parse(res.stdout);
+
+  assert.equal(plan.scenario.name, "update-button");
+  assert.equal(plan.scenario.fps, 60);
+  assert.deepEqual(plan.modes, ["dark", "light"]);
+  assert.equal(plan.passes.length, 2);
+  assert.ok(plan.concat, "mode=both emits concat step");
+  assert.equal(plan.concat.outPath, resolve("/tmp/proof/out.mp4"));
+
+  for (const pass of plan.passes) {
+    for (const side of [pass.before, pass.after]) {
+      assert.deepEqual(side.openCommand.slice(0, 3), ["open", "-g", "-n"]);
+      assert.deepEqual(side.openCommand.slice(-2), ["--args", "--disable-features=MediaRouter"]);
+      assert.equal(side.env.ARDIA_BACKGROUND, "1");
+      assert.equal(side.env.ARDIA_TEST_INPUT, "1");
+      assert.equal(side.env.ARDIA_TEST_PENDING_UPDATE, "99.0.0");
+      assert.ok(side.env.ARDIA_FRAME_TAP.startsWith(side.env.ARDIA_DATA_DIR));
+      assert.ok(side.env.ARDIA_DATA_DIR.startsWith(`${fixtureHome}/`), `data dir under fixture home: ${side.env.ARDIA_DATA_DIR}`);
+      assert.ok(
+        Buffer.byteLength(side.env.ARDIA_DATA_DIR) <= MAX_DATA_DIR_BYTES,
+        `data dir <= ${MAX_DATA_DIR_BYTES} bytes: ${side.env.ARDIA_DATA_DIR}`,
       );
-      assert.equal(protoRes.status, 64, `${protoName} should exit 64`);
-      assert.match(protoRes.stderr, new RegExp(`unknown scenario "${protoName}"`));
+      assert.equal(side.sessionSeed.settings.appearance, pass.mode);
+      assert.equal(side.sessionSeed.settings.cliControl, true);
     }
+    for (const part of [/setpts=PTS-STARTPTS/, /scale2ref=/, /fps=60/, /hstack=inputs=2/, /overlay=/]) {
+      assert.match(pass.sideBySide.filterGraph, part);
+    }
+    assert.doesNotMatch(pass.sideBySide.filterGraph, /drawtext/);
+    assert.equal(pass.keyframes.length, SCENARIOS["update-button"].keyframes.length);
+  }
 
-    const missing = runCliProc(["--scenario", "omnibox", "--dry-run"], { HOME: fixtureHome });
-    assert.equal(missing.status, 64);
-    assert.match(missing.stderr, /--before, --after, and --out are required/);
+  assert.equal(plan.cleanup.launchServices.command, "bash");
+  assert.deepEqual(plan.cleanup.launchServices.args.slice(0, 3), [LAUNCHSERVICES_HELPER, "forget", "--strict"]);
+  assert.equal(plan.cleanup.launchServices.args.slice(3).length, 4);
 
-    const badMode = runCliProc(
-      [
-        "--scenario",
-        "omnibox",
-        "--before",
-        "/tmp/before/Ardia.app",
-        "--after",
-        "/tmp/after/Ardia.app",
-        "--out",
-        "/tmp/out.mp4",
-        "--mode",
-        "sepia",
-        "--dry-run",
-      ],
-      { HOME: fixtureHome },
-    );
-    assert.equal(badMode.status, 64);
-    assert.match(badMode.stderr, /--mode must be one of dark\|light\|both/);
-
-    const installed = runCliProc(
-      [
-        "--scenario",
-        "omnibox",
-        "--before",
-        "/Applications/Ardia.app",
-        "--after",
-        "/tmp/after/Ardia.app",
-        "--out",
-        "/tmp/out.mp4",
-        "--dry-run",
-      ],
-      { HOME: fixtureHome },
-    );
-    assert.equal(installed.status, 64);
-    assert.match(installed.stderr, /refusing installed app bundle/);
-  } finally {
-    rmSync(fixtureHome, { recursive: true, force: true });
+  const humanDryRun = runCliProc(dryRunArgs("omnibox"), { HOME: fixtureHome });
+  assert.equal(humanDryRun.status, 0, humanDryRun.stderr);
+  for (const part of [/ARDIA_BACKGROUND=1/, /ARDIA_TEST_INPUT=1/, /ARDIA_FRAME_TAP/, /launchservices\.sh forget --strict/]) {
+    assert.match(humanDryRun.stdout, part);
   }
 });
 
-test("--dry-run --json resolves hidden launch env, ffmpeg side-by-side filter graph, and strict LaunchServices cleanup under a short fixture HOME", () => {
-  const fixtureHome = makeShortFixtureHome();
-  try {
-    const res = runCliProc(
-      [
-        "--scenario",
-        "update-button",
-        "--before",
-        "/tmp/builds/before/Ardia.app",
-        "--after",
-        "/tmp/builds/after/Ardia.app",
-        "--out",
-        "/tmp/proof/update-button.mp4",
-        "--mode",
-        "both",
-        "--dry-run",
-        "--json",
-      ],
-      { HOME: fixtureHome },
-    );
-    assert.equal(res.status, 0, res.stderr);
-    const plan = JSON.parse(res.stdout);
-
-    assert.equal(plan.scenario.name, "update-button");
-    assert.equal(plan.scenario.fps, 60);
-    assert.deepEqual(plan.modes, ["dark", "light"]);
-    assert.equal(plan.passes.length, 2);
-    assert.ok(plan.concat, "mode=both emits concat step");
-    assert.equal(plan.concat.outPath, resolve("/tmp/proof/update-button.mp4"));
-
-    for (const pass of plan.passes) {
-      for (const side of [pass.before, pass.after]) {
-        assert.equal(side.openCommand[0], "open");
-        assert.equal(side.openCommand[1], "-g");
-        assert.deepEqual(side.openCommand.slice(-2), ["--args", "--disable-features=MediaRouter"]);
-        assert.equal(side.openCommand[2], "-n");
-        assert.equal(side.env.ARDIA_BACKGROUND, "1");
-        assert.equal(side.env.ARDIA_TEST_INPUT, "1");
-        assert.equal(side.env.ARDIA_TEST_PENDING_UPDATE, "99.0.0");
-        assert.ok(side.env.ARDIA_FRAME_TAP.startsWith(side.env.ARDIA_DATA_DIR));
-        assert.ok(side.env.ARDIA_DATA_DIR.startsWith(`${fixtureHome}/`), `data dir under fixture home: ${side.env.ARDIA_DATA_DIR}`);
-        assert.ok(
-          Buffer.byteLength(side.env.ARDIA_DATA_DIR) <= MAX_DATA_DIR_BYTES,
-          `data dir <= ${MAX_DATA_DIR_BYTES} bytes: ${side.env.ARDIA_DATA_DIR}`,
-        );
-        assert.equal(side.sessionSeed.settings.appearance, pass.mode);
-        assert.equal(side.sessionSeed.settings.cliControl, true);
-      }
-      assert.match(pass.sideBySide.filterGraph, /setpts=PTS-STARTPTS/);
-      assert.match(pass.sideBySide.filterGraph, /scale2ref=/);
-      assert.match(pass.sideBySide.filterGraph, /fps=60/);
-      assert.match(pass.sideBySide.filterGraph, /hstack=inputs=2/);
-      assert.match(pass.sideBySide.filterGraph, /overlay=/);
-      assert.doesNotMatch(pass.sideBySide.filterGraph, /drawtext/);
-      assert.equal(pass.keyframes.length, SCENARIOS["update-button"].keyframes.length);
-    }
-
-    assert.equal(plan.cleanup.launchServices.command, "bash");
-    assert.equal(plan.cleanup.launchServices.args[0], LAUNCHSERVICES_HELPER);
-    assert.equal(plan.cleanup.launchServices.args[1], "forget");
-    assert.equal(plan.cleanup.launchServices.args[2], "--strict");
-    assert.equal(plan.cleanup.launchServices.args.slice(3).length, 4);
-
-    const humanDryRun = runCliProc(
-      [
-        "--scenario",
-        "omnibox",
-        "--before",
-        "/tmp/builds/before/Ardia.app",
-        "--after",
-        "/tmp/builds/after/Ardia.app",
-        "--out",
-        "/tmp/proof/omnibox.mp4",
-        "--dry-run",
-      ],
-      { HOME: fixtureHome },
-    );
-    assert.equal(humanDryRun.status, 0, humanDryRun.stderr);
-    assert.match(humanDryRun.stdout, /ARDIA_BACKGROUND=1/);
-    assert.match(humanDryRun.stdout, /ARDIA_TEST_INPUT=1/);
-    assert.match(humanDryRun.stdout, /ARDIA_FRAME_TAP/);
-    assert.match(humanDryRun.stdout, /launchservices\.sh forget --strict/);
-  } finally {
-    rmSync(fixtureHome, { recursive: true, force: true });
-  }
-});
-
-test("long HOME exceeding the 82-byte socket-path boundary is rejected with a clear error", () => {
-  const base = existsSync("/tmp") ? "/tmp" : tmpdir();
-  const root = realpathSync(mkdtempSync(join(base, "ffl-")));
+test("long HOME exceeding the 82-byte socket-path boundary is rejected with a clear error", (t) => {
+  const root = makeShortFixtureHome(t);
   const padLen = Math.max(10, 80 - Buffer.byteLength(root) - 1);
   const longHome = join(root, "h".repeat(padLen));
   mkdirSync(longHome, { recursive: true });
-  try {
-    assert.ok(Buffer.byteLength(longHome) >= 80);
-    const res = runCliProc(
-      [
-        "--scenario",
-        "omnibox",
-        "--before",
-        "/tmp/builds/before/Ardia.app",
-        "--after",
-        "/tmp/builds/after/Ardia.app",
-        "--out",
-        "/tmp/proof/omnibox.mp4",
-        "--dry-run",
-      ],
-      { HOME: longHome },
-    );
-    assert.notEqual(res.status, 0);
-    assert.match(res.stderr, new RegExp(`<= ${MAX_DATA_DIR_BYTES} bytes`));
-  } finally {
-    rmSync(root, { recursive: true, force: true });
-  }
+  assert.ok(Buffer.byteLength(longHome) >= 80);
+  const res = runCliProc(dryRunArgs("omnibox"), { HOME: longHome });
+  assert.notEqual(res.status, 0);
+  assert.match(res.stderr, new RegExp(`<= ${MAX_DATA_DIR_BYTES} bytes`));
 });
 
-test("executePlan drives split-view end-to-end, omits deleted scratch paths from output, preserves existing --scratch-root, and cleans up only its run subdir", async () => {
-  const fixtureHome = makeShortFixtureHome();
-  const work = realpathSync(mkdtempSync(join(tmpdir(), "ff-e2e-")));
-  const scratchBase = join(fixtureHome, "sc");
-  mkdirSync(join(scratchBase, "existing-dir"), { recursive: true });
+test("executePlan drives split-view end-to-end, omits deleted scratch paths from output, preserves existing --scratch-root, and cleans up only its run subdir", async (t) => {
+  const { scratchBase, args, home, ls } = prepareFilm(t, "split-view", "--mode", "dark");
+  const outMp4 = join(scratchBase, "split-proof.mp4");
+  const plan = buildPlan(parseArgs([...args, "--out", outMp4]), { runId: "e2e1", home });
+  mkdirSync(join(scratchBase, "existing-dir"));
   writeFileSync(join(scratchBase, "keep.txt"), "do-not-delete");
   writeFileSync(join(scratchBase, "existing-dir/nested.txt"), "still-here");
-  const outMp4 = join(scratchBase, "split-proof.mp4");
-  const beforeSrc = createFakeApp(join(work, "src/before/Ardia.app"));
-  const afterSrc = createFakeApp(join(work, "src/after/Ardia.app"));
-  const ls = makeFakeLsRegister(work);
 
-  try {
-    const options = parseArgs([
-      "--scenario",
-      "split-view",
-      "--before",
-      beforeSrc,
-      "--after",
-      afterSrc,
-      "--out",
-      outMp4,
-      "--mode",
-      "dark",
-      "--scratch-root",
-      scratchBase,
-    ]);
-    const plan = buildPlan(options, { runId: "e2e1", home: fixtureHome });
+  const launched = [];
+  const rpcLog = [];
+  const ffmpegCalls = [];
+  const order = [];
+  const removedDirs = [];
+  let tabSeq = 0;
 
-    const launched = [];
-    const rpcLog = [];
-    const ffmpegCalls = [];
-    const order = [];
-    const removedDirs = [];
-    let tick = 1000;
+  const result = await executePlan(plan, filmDeps({
+    closeScreen: async () => order.push("screen"),
+    onLaunch: (launch) => {
+      launched.push(launch);
+      tabSeq = 0;
+    },
+    onRequest: (method, params) => {
+      rpcLog.push({ method, params });
+      if (method === "new_tab") return { tab: `tab-${++tabSeq}`, window: "w1" };
+      if (method === "splits.create") return { id: "split-1", tabs: params.tabs };
+    },
+    runFfmpeg: (args) => {
+      ffmpegCalls.push(args);
+      return writeFfmpegTarget(args);
+    },
+    forgetLaunchServices: (paths, helperPath) => {
+      order.push("forget");
+      for (const p of paths) assert.equal(existsSync(p), true, `bundle must still exist during forget: ${p}`);
+      const res = forgetWith(ls)(paths, helperPath);
+      assert.equal(res.status, 0, res.stderr);
+      return res;
+    },
+    removeDir: (dir) => {
+      order.push("remove");
+      removedDirs.push(dir);
+      rmSync(dir, { recursive: true, force: true });
+    },
+  }));
 
-    const result = await executePlan(plan, {
-      closeScreen: async () => order.push("screen"),
-      now: () => (tick += 50),
-      waitMs: async () => {},
-      prepareAppCopy: (_sourceApp, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
-      launchApp: async ({ appCopy, env }) => {
-        launched.push({ appCopy, env });
-        writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
-        mkdirSync(env.ARDIA_FRAME_TAP, { recursive: true });
-        writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), Buffer.from("ftypmp42mockvideo"));
+  assert.equal(launched.length, 2);
+  for (const run of launched) {
+    assert.equal(run.env.ARDIA_BACKGROUND, "1");
+    assert.equal(run.env.ARDIA_TEST_INPUT, "1");
+    assert.ok(run.env.ARDIA_FRAME_TAP.endsWith("/tap"));
+  }
+
+  const splitCreateCalls = rpcLog.filter((entry) => entry.method === "splits.create");
+  assert.equal(splitCreateCalls.length, 2);
+  assert.deepEqual(splitCreateCalls[0].params, { tabs: ["tab-1", "tab-2"], orientation: "horizontal" });
+  const splitResizeCalls = rpcLog.filter((entry) => entry.method === "splits.resize");
+  assert.equal(splitResizeCalls.length, 2);
+  assert.deepEqual(splitResizeCalls[0].params, { split: "split-1", sizes: [0.65, 0.35] });
+
+  assert.equal(ffmpegCalls.length, 1 + SCENARIOS["split-view"].keyframes.length);
+  const sideBySideCall = ffmpegCalls[0];
+  assert.ok(sideBySideCall.includes("-filter_complex"));
+  assert.ok(sideBySideCall.some((arg) => arg.includes("hstack=inputs=2")));
+  assert.equal(sideBySideCall.at(-1), outMp4);
+
+  assert.equal(result.videos.length, 1);
+  assert.equal("beforeVideo" in result.videos[0], false);
+  assert.equal("afterVideo" in result.videos[0], false);
+  assert.equal(result.videos[0].path, outMp4);
+  assert.equal(existsSync(outMp4), true);
+
+  assert.equal(result.keyframes.length, SCENARIOS["split-view"].keyframes.length);
+  for (const kf of result.keyframes) {
+    assert.equal(existsSync(kf.path), true);
+  }
+
+  assert.deepEqual(order, ["forget", "remove", "screen"]);
+  assert.equal(removedDirs.length, 1);
+  assert.ok(removedDirs[0].startsWith(`${scratchBase}/ff-`));
+  assert.equal(readFileSync(join(scratchBase, "keep.txt"), "utf8"), "do-not-delete");
+  assert.equal(readFileSync(join(scratchBase, "existing-dir/nested.txt"), "utf8"), "still-here");
+  assert.equal(readdirSync(scratchBase).some((name) => name.startsWith("ff-")), false);
+
+  const lsCalls = ls.calls();
+  assert.equal(lsCalls.filter((line) => line.startsWith("-u ")).length, 2);
+  assert.equal(lsCalls.at(-1), `-f ${ls.installed}`);
+});
+
+test("existing --scratch-root is never deleted when execution fails before or after mkdtemp", async (t) => {
+  const { scratchBase, plan } = prepareFilm(t, "omnibox");
+  writeFileSync(join(scratchBase, "precious.txt"), "keep-me");
+
+  const removedBefore = [];
+  await assert.rejects(
+    executePlan(plan, {
+      mkdtemp: () => {
+        throw new Error("simulated mkdtemp failure");
       },
-      connectSocket: async (socketPath) => {
-        let tabSeq = 0;
-        return {
-          request: async (_id, method, params) => {
-            rpcLog.push({ socketPath, method, params });
-            if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
-            if (method === "status") return { started: true, windows: 1, engine: "chromium" };
-            if (method === "new_tab") return { tab: `tab-${++tabSeq}`, window: "w1" };
-            if (method === "splits.create") return { id: "split-1", tabs: params.tabs };
-            if (method === "splits.resize") return { id: params.split, sizes: params.sizes };
-            if (method === "quit") return { quitting: true };
-            return { ok: true };
-          },
-          close: () => {},
-        };
+      removeDir: (dir) => removedBefore.push(dir),
+    }),
+    /simulated mkdtemp failure/,
+  );
+  assert.deepEqual(removedBefore, []);
+  assert.equal(readFileSync(join(scratchBase, "precious.txt"), "utf8"), "keep-me");
+
+  const removedAfter = [];
+  const problems = [];
+  await assert.rejects(
+    executePlan(plan, {
+      closeScreen: async () => {
+        throw new Error("it hangs");
       },
-      listPids: () => [],
-      inspectFootage: () => ({ frames: 1, moves: true }),
-      runFfmpeg: (args) => {
-        ffmpegCalls.push(args);
-        const target = args.at(-1);
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, Buffer.from("mock-ffmpeg-output"));
-        return { status: 0 };
-      },
-      forgetLaunchServices: (paths, helperPath) => {
-        order.push("forget");
-        for (const p of paths) assert.equal(existsSync(p), true, `bundle must still exist during forget: ${p}`);
-        const res = spawnSync("bash", [helperPath, "forget", "--strict", ...paths], {
-          encoding: "utf8",
-          env: { ...process.env, ARDIA_LSREGISTER: ls.tool, ARDIA_INSTALLED_APP: ls.installed },
-        });
-        assert.equal(res.status, 0, res.stderr);
-        return res;
+      reportCleanupError: (error) => problems.push(error.message),
+      prepareAppCopy: () => {
+        throw new Error("failed before first app launch");
       },
       removeDir: (dir) => {
-        order.push("remove");
-        removedDirs.push(dir);
+        removedAfter.push(dir);
         rmSync(dir, { recursive: true, force: true });
       },
-    });
-
-    assert.equal(launched.length, 2);
-    for (const run of launched) {
-      assert.equal(run.env.ARDIA_BACKGROUND, "1");
-      assert.equal(run.env.ARDIA_TEST_INPUT, "1");
-      assert.ok(run.env.ARDIA_FRAME_TAP.endsWith("/tap"));
-    }
-
-    const splitCreateCalls = rpcLog.filter((entry) => entry.method === "splits.create");
-    assert.equal(splitCreateCalls.length, 2);
-    assert.deepEqual(splitCreateCalls[0].params, { tabs: ["tab-1", "tab-2"], orientation: "horizontal" });
-    const splitResizeCalls = rpcLog.filter((entry) => entry.method === "splits.resize");
-    assert.equal(splitResizeCalls.length, 2);
-    assert.deepEqual(splitResizeCalls[0].params, { split: "split-1", sizes: [0.65, 0.35] });
-
-    assert.equal(ffmpegCalls.length, 1 + SCENARIOS["split-view"].keyframes.length);
-    const sideBySideCall = ffmpegCalls[0];
-    assert.ok(sideBySideCall.includes("-filter_complex"));
-    assert.ok(sideBySideCall.some((arg) => arg.includes("hstack=inputs=2")));
-    assert.equal(sideBySideCall.at(-1), outMp4);
-    assert.equal(existsSync(outMp4), true);
-
-    assert.equal(result.videos.length, 1);
-    assert.equal("beforeVideo" in result.videos[0], false);
-    assert.equal("afterVideo" in result.videos[0], false);
-    assert.equal(result.videos[0].path, outMp4);
-    assert.equal(existsSync(result.videos[0].path), true);
-
-    assert.equal(result.keyframes.length, SCENARIOS["split-view"].keyframes.length);
-    for (const kf of result.keyframes) {
-      assert.equal(existsSync(kf.path), true);
-    }
-
-    assert.deepEqual(order, ["forget", "remove", "screen"]);
-    assert.equal(removedDirs.length, 1);
-    assert.notEqual(removedDirs[0], scratchBase);
-    assert.ok(removedDirs[0].startsWith(`${scratchBase}/ff-`));
-    assert.equal(existsSync(removedDirs[0]), false);
-    assert.equal(existsSync(scratchBase), true);
-    assert.equal(readFileSync(join(scratchBase, "keep.txt"), "utf8"), "do-not-delete");
-    assert.equal(readFileSync(join(scratchBase, "existing-dir/nested.txt"), "utf8"), "still-here");
-    assert.equal(readdirSync(scratchBase).some((name) => name.startsWith("ff-")), false);
-
-    const lsCalls = ls.calls();
-    assert.equal(lsCalls.filter((line) => line.startsWith("-u ")).length, 2);
-    assert.equal(lsCalls.at(-1), `-f ${ls.installed}`);
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-    rmSync(fixtureHome, { recursive: true, force: true });
-  }
+    }),
+    /failed before first app launch/,
+  );
+  assert.deepEqual(problems, ["the 2x screen didn't go away: it hangs"], "a failed film closes the screen too");
+  assert.equal(removedAfter.length, 1);
+  assert.ok(removedAfter[0].startsWith(`${scratchBase}/ff-`));
+  assert.equal(existsSync(removedAfter[0]), false);
+  assert.equal(readFileSync(join(scratchBase, "precious.txt"), "utf8"), "keep-me");
 });
 
-test("existing --scratch-root is never deleted when execution fails before or after mkdtemp", async () => {
-  const fixtureHome = makeShortFixtureHome();
-  const work = realpathSync(mkdtempSync(join(tmpdir(), "ff-own-")));
-  const scratchBase = join(fixtureHome, "sc");
-  mkdirSync(scratchBase, { recursive: true });
-  writeFileSync(join(scratchBase, "precious.txt"), "keep-me");
-  const beforeSrc = createFakeApp(join(work, "src/before/Ardia.app"));
-  const afterSrc = createFakeApp(join(work, "src/after/Ardia.app"));
+test("output paths and keyframe paths inside the run scratch directory are rejected before capture", async (t) => {
+  const { home, work, scratchBase, args, plan } = prepareFilm(t, "omnibox");
+  const insidePlanned = parseArgs([...args, "--out", join(scratchBase, "ff-out1/proof.mp4")]);
+  assert.throws(() => buildPlan(insidePlanned, { runId: "out1", home }), UsageError);
 
-  try {
-    const options = parseArgs([
-      "--scenario",
-      "omnibox",
-      "--before",
-      beforeSrc,
-      "--after",
-      afterSrc,
-      "--out",
-      join(work, "out/omnibox.mp4"),
-      "--scratch-root",
-      scratchBase,
-    ]);
-    const plan = buildPlan(options, { runId: "own1", home: fixtureHome });
+  const createdRunDir = mkdtempSync(join(scratchBase, "ff-"));
+  const linkToRunDir = join(work, "sneaky-link");
+  symlinkSync(createdRunDir, linkToRunDir);
+  plan.passes[0].keyframes[0].outPath = join(linkToRunDir, "kf.png");
 
-    const removedBefore = [];
-    await assert.rejects(
-      () =>
-        executePlan(plan, {
-          mkdtemp: () => {
-            throw new Error("simulated mkdtemp failure");
-          },
-          removeDir: (dir) => removedBefore.push(dir),
-        }),
-      /simulated mkdtemp failure/,
-    );
-    assert.deepEqual(removedBefore, []);
-    assert.equal(readFileSync(join(scratchBase, "precious.txt"), "utf8"), "keep-me");
-
-    const removedAfter = [];
-    const problems = [];
-    await assert.rejects(
-      () =>
-        executePlan(plan, {
-          closeScreen: async () => {
-            throw new Error("it hangs");
-          },
-          reportCleanupError: (error) => problems.push(error.message),
-          prepareAppCopy: () => {
-            throw new Error("failed before first app launch");
-          },
-          removeDir: (dir) => {
-            removedAfter.push(dir);
-            rmSync(dir, { recursive: true, force: true });
-          },
-        }),
-      /failed before first app launch/,
-    );
-    assert.deepEqual(problems, ["the 2x screen didn't go away: it hangs"], "a failed film closes the screen too");
-    assert.equal(removedAfter.length, 1);
-    assert.ok(removedAfter[0].startsWith(`${scratchBase}/ff-`));
-    assert.equal(existsSync(removedAfter[0]), false);
-    assert.equal(readFileSync(join(scratchBase, "precious.txt"), "utf8"), "keep-me");
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-    rmSync(fixtureHome, { recursive: true, force: true });
-  }
-});
-
-test("output paths and keyframe paths inside the run scratch directory are rejected before capture", async () => {
-  const fixtureHome = makeShortFixtureHome();
-  const work = realpathSync(mkdtempSync(join(tmpdir(), "ff-out-")));
-  const scratchBase = join(fixtureHome, "sc");
-  mkdirSync(scratchBase, { recursive: true });
-  const beforeSrc = createFakeApp(join(work, "src/before/Ardia.app"));
-  const afterSrc = createFakeApp(join(work, "src/after/Ardia.app"));
-
-  try {
-    const insidePlanned = parseArgs([
-      "--scenario",
-      "omnibox",
-      "--before",
-      beforeSrc,
-      "--after",
-      afterSrc,
-      "--out",
-      join(scratchBase, "ff-out1/proof.mp4"),
-      "--scratch-root",
-      scratchBase,
-    ]);
-    assert.throws(() => buildPlan(insidePlanned, { runId: "out1", home: fixtureHome }), UsageError);
-
-    const safeOptions = parseArgs([
-      "--scenario",
-      "omnibox",
-      "--before",
-      beforeSrc,
-      "--after",
-      afterSrc,
-      "--out",
-      join(work, "out/proof.mp4"),
-      "--scratch-root",
-      scratchBase,
-    ]);
-    const plan = buildPlan(safeOptions, { runId: "out2", home: fixtureHome });
-
-    const createdRunDir = mkdtempSync(join(scratchBase, "ff-"));
-    const linkToRunDir = join(work, "sneaky-link");
-    symlinkSync(createdRunDir, linkToRunDir);
-    const badKeyframePlan = structuredClone(plan);
-    badKeyframePlan.passes[0].keyframes[0].outPath = join(linkToRunDir, "kf.png");
-
-    let launched = false;
-    await assert.rejects(
-      () =>
-        executePlan(badKeyframePlan, {
-          mkdtemp: () => realpathSync(createdRunDir),
-          prepareAppCopy: () => {
-            launched = true;
-            return "";
-          },
-        }),
-      (err) => err instanceof UsageError && /must not be inside scratch run directory/.test(err.message),
-    );
-    assert.equal(launched, false);
-    assert.equal(existsSync(createdRunDir), false);
-    assert.equal(existsSync(scratchBase), true);
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-    rmSync(fixtureHome, { recursive: true, force: true });
-  }
+  let launched = false;
+  await assert.rejects(
+    executePlan(plan, {
+      mkdtemp: () => realpathSync(createdRunDir),
+      prepareAppCopy: () => {
+        launched = true;
+        return "";
+      },
+    }),
+    (err) => err instanceof UsageError && /must not be inside scratch run directory/.test(err.message),
+  );
+  assert.equal(launched, false);
+  assert.equal(existsSync(createdRunDir), false);
+  assert.equal(existsSync(scratchBase), true);
 });
 
 test("motion coverage rejects sparse sources and local stalls even in otherwise dense captures", () => {
@@ -787,18 +605,14 @@ test("motion coverage permits idle holds before, between and after actions and s
   assert.deepEqual(assertMotionCoverage("static.mov", [], { probe: assert.fail }), []);
 });
 
-test("motion coverage uses distinct source slots before frame tap pads a constant-rate movie", () => {
-  const dir = makeShortFixtureHome();
-  try {
-    const video = join(dir, "window-0-0.mp4");
-    const log = join(dir, "window-0-0.frames.txt");
-    const probe = () => Array.from({ length: 60 }, (_, i) => i / 60);
-    const slots = probe().map((time, i) => `${(time * 1000).toFixed(3)} slot ${i - i % 3} dropped 0`);
-    writeFileSync(log, slots.join("\n"));
-    assert.throws(() => assertMotionCoverage(video, [{ startSec: 0, endSec: 1 }], { probe }), /frames\.txt .*20 frames .*minimum 30/);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("motion coverage uses distinct source slots before frame tap pads a constant-rate movie", (t) => {
+  const dir = makeShortFixtureHome(t);
+  const video = join(dir, "window-0-0.mp4");
+  const log = join(dir, "window-0-0.frames.txt");
+  const probe = () => Array.from({ length: 60 }, (_, i) => i / 60);
+  const slots = probe().map((time, i) => `${(time * 1000).toFixed(3)} slot ${i - i % 3} dropped 0`);
+  writeFileSync(log, slots.join("\n"));
+  assert.throws(() => assertMotionCoverage(video, [{ startSec: 0, endSec: 1 }], { probe }), /frames\.txt .*20 frames .*minimum 30/);
 });
 
 test("late redraws cannot stand in for a missing sidebar transition", () => {
@@ -809,11 +623,7 @@ test("late redraws cannot stand in for a missing sidebar transition", () => {
   assert.throws(() => motionIntervals("0 slot 0 dropped 0\n400 slot 24 dropped 0", motions, 0.35), /Ambiguous legacy/);
 });
 
-for (const pattern of ["matching bursts", "continuous redraws", "extra burst"]) {
-  test(`sidebar compares timestamped frames with legacy ${pattern}`, () => checkSidebarComparison(pattern));
-}
-
-async function checkSidebarComparison(pattern) {
+test("computeSyncOffsets trims both sides to the same lead-in, and never before a recording starts", () => {
   assert.deepEqual(computeSyncOffsets({ beforeAnchorSec: 1.05, afterAnchorSec: 2.45, leadInSec: 0.35 }), {
     beforeTrimSec: 0.7,
     afterTrimSec: 2.1,
@@ -824,198 +634,137 @@ async function checkSidebarComparison(pattern) {
     afterTrimSec: 0,
     anchorOutputSec: 0.2,
   });
+});
 
-  const fixtureHome = makeShortFixtureHome();
-  const work = realpathSync(mkdtempSync(join(tmpdir(), "ff-sync-")));
-  const scratchBase = join(fixtureHome, "sc");
-  const outMp4 = join(work, "out/sidebar-sync.mp4");
-  const beforeSrc = createFakeApp(join(work, "src/before/Ardia.app"));
-  const afterSrc = createFakeApp(join(work, "src/after/Ardia.app"));
-  const ls = makeFakeLsRegister(work);
+test("a missing frame probe stops the film before an app is copied", async (t) => {
+  const { plan } = prepareFilm(t, "sidebar");
+  await assert.rejects(executePlan(plan, {
+    prefersReducedMotion: () => false,
+    checkFrameProbe: () => { throw new Error("missing ffprobe"); },
+    prepareAppCopy: assert.fail,
+  }), /missing ffprobe/);
+});
 
-  try {
-    const options = parseArgs([
-      "--scenario",
-      "sidebar",
-      "--before",
-      beforeSrc,
-      "--after",
-      afterSrc,
-      "--out",
-      outMp4,
-      "--scratch-root",
-      scratchBase,
-    ]);
-    const plan = buildPlan(options, { runId: "sync1", home: fixtureHome });
-    await assert.rejects(executePlan(plan, {
-      prefersReducedMotion: () => false,
-      checkFrameProbe: () => { throw new Error("missing ffprobe"); },
-      prepareAppCopy: assert.fail,
-    }), /missing ffprobe/);
-
-    let clockMs = 1_700_000_000_000;
-    let sideIndex = 0;
-    const statusPolls = [3, 8];
-    let currentPolls = 0;
-    const sideFramesLogs = [];
-    const ffmpegCalls = [];
-    const motions = [];
-    let checks = 0;
-
-    const result = await executePlan(plan, {
-      prefersReducedMotion: () => false,
-      checkFrameProbe: () => { checks += 1; },
-      assertMotionCoverage: (video, intervals) => {
-        assert.equal(ffmpegCalls.length, 0);
-        assert.equal(video, sideFramesLogs.at(-1).logPath.replace(".frames.txt", ".mp4"));
-        assertMotionCoverage(video, intervals, { probe: () => Array.from({ length: 180 }, (_, i) => i / DEFAULT_FPS) });
-        motions.push(intervals.map(({ label, startSec, endSec }) => [label, Math.round(startSec * 1000), Math.round(endSec * 1000)]));
-      },
-      now: () => clockMs,
-      waitMs: async (ms) => {
-        clockMs += ms;
-      },
-      prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
-      launchApp: async ({ env }) => {
-        assert.equal(checks, 1);
-        sideIndex += 1;
-        currentPolls = 0;
-        const firstFrameWallMs = clockMs + 100;
-        writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
-        mkdirSync(env.ARDIA_FRAME_TAP, { recursive: true });
-        writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), Buffer.from("ftypmp42mock"));
-        sideFramesLogs.push({
-          logPath: join(env.ARDIA_FRAME_TAP, "window-0-0.frames.txt"),
-          firstFrameWallMs,
-          inputSlots: [],
-        });
-        const stamp = sideIndex === 2 ? ` capture_unix_ms ${firstFrameWallMs}` : "";
-        writeFileSync(sideFramesLogs.at(-1).logPath, `0.000 slot 0 dropped 0${stamp}\n`);
-      },
-      connectSocket: async () => ({
-        request: async (_id, method) => {
-          if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
-          if (method === "status") {
-            currentPolls += 1;
-            const needed = statusPolls[sideIndex - 1];
-            return currentPolls >= needed ? { started: true, windows: 1 } : { started: false, windows: 0 };
-          }
-          const info = sideFramesLogs[sideIndex - 1];
-          const currentSlot = Math.round((clockMs - info.firstFrameWallMs) * DEFAULT_FPS / 1000);
-          if (method === "input") {
-            if (!info.inputSlots.length) info.inputSlots.push(12);
-            const delay = sideIndex === 2 ? 8 : 0;
-            info.inputSlots.push(...Array.from({ length: 9 }, (_, i) => currentSlot + delay + i));
-          }
-          if (method === "input" || method === "quit") {
-            const timestamped = sideIndex === 2;
-            let slots = [0, ...info.inputSlots, ...(method === "quit" ? [currentSlot] : [])];
-            if (!timestamped && method === "quit") {
-              if (pattern === "continuous redraws") slots = Array.from({ length: currentSlot + 1 }, (_, i) => i);
-              if (pattern === "extra burst") slots.splice(-1, 0, currentSlot - 12, currentSlot - 11);
-            }
-            const lines = slots.map((slot) => {
-              const ms = slot * 1000 / DEFAULT_FPS;
-              const stamp = timestamped ? ` capture_unix_ms ${info.firstFrameWallMs + Math.floor(ms)}` : "";
-              return `${ms.toFixed(3)} slot ${slot} dropped 0${stamp}\n`;
-            });
-            writeFileSync(info.logPath, lines.join(""));
-            const mtimeSec = (clockMs + 200) / 1000;
-            utimesSync(info.logPath, mtimeSec, mtimeSec);
-            return { quitting: true };
-          }
-          return { ok: true };
-        },
-        close: () => {},
-      }),
-      listPids: () => [],
-      inspectFootage: () => ({ frames: 1, moves: true }),
-      runFfmpeg: (args) => {
-        ffmpegCalls.push(args);
-        const target = args.at(-1);
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, Buffer.from("mock-ffmpeg"));
-        return { status: 0 };
-      },
-      forgetLaunchServices: (paths, helperPath) =>
-        spawnSync("bash", [helperPath, "forget", "--strict", ...paths], {
-          encoding: "utf8",
-          env: { ...process.env, ARDIA_LSREGISTER: ls.tool, ARDIA_INSTALLED_APP: ls.installed },
-        }),
-    });
-
-    const matched = pattern === "matching bursts";
-    assert.deepEqual(motions, [
-      [["collapse-sidebar", 550, 700], ["expand-sidebar", 1050, 1200]],
-      [["collapse-sidebar", 1433, 1583], ["expand-sidebar", 1933, 2083]],
-    ].slice(matched ? 0 : 1));
-    const sync = result.videos[0].sync;
-    assert.equal(sync.anchorAction, "collapse-sidebar");
-    assert.equal(sync.anchorOutputSec, 0.35);
-    assert.equal(sync.beforeTrimSec, 0.2);
-    assert.equal(sync.afterTrimSec, 1.083);
-    assert.deepEqual(result.videos[0].motion.before.map((m) => m.firstCaptureAfterRequestMs), [null, null]);
-    assert.ok(result.videos[0].motion.before.every((m) => m.inferred));
-    assert.ok(result.videos[0].motion.before.every((m) => m.coverage === (matched ? "inferred" : "unverified")));
-    if (!matched) assert.ok(result.videos[0].motion.before.every((m) => m.startSec === null && m.endSec === null));
-    assert.ok(result.videos[0].motion.after.every((m) => m.coverage === "verified"));
-    assert.deepEqual(result.videos[0].motion.after.map((m) => m.firstCaptureAfterRequestMs), [133, 133]);
-
-    const filterIdx = ffmpegCalls[0].indexOf("-filter_complex");
-    const filterGraph = ffmpegCalls[0][filterIdx + 1];
-    assert.match(filterGraph, /^\[0:v\]trim=start=0\.2,setpts=PTS-STARTPTS,fps=60,setsar=1\[left_t\];\[1:v\]trim=start=1\.083,setpts=PTS-STARTPTS,fps=60,setsar=1\[right_t\];/);
-    assert.ok(filterGraph.indexOf("trim=start=1.083") < filterGraph.indexOf("scale2ref="));
-    assert.ok(filterGraph.indexOf("scale2ref=") < filterGraph.indexOf("hstack=inputs=2:shortest=1"));
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-    rmSync(fixtureHome, { recursive: true, force: true });
-  }
+for (const pattern of ["matching bursts", "continuous redraws", "extra burst"]) {
+  test(`sidebar compares timestamped frames with legacy ${pattern}`, (t) => checkSidebarComparison(t, pattern));
 }
 
-test("page overlay keyframes follow both recordings' actions despite unequal RPC delays", async () => {
-  const home = makeShortFixtureHome();
-  try {
-    const options = parseArgs([
-      "--scenario", "page-overlays",
-      "--before", createFakeApp(join(home, "before/Ardia.app")),
-      "--after", createFakeApp(join(home, "after/Ardia.app")),
-      "--out", join(home, "overlays.mp4"),
-      "--scratch-root", join(home, "sc"),
-    ]);
-    const plan = buildPlan(options, { runId: "overlays", home });
-    let clock = 0;
-    let latency = 0;
-    const result = await executePlan(plan, {
-      now: () => clock,
-      waitMs: async (ms) => { clock += ms; },
-      prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
-      launchApp: async ({ env }) => {
-        latency += 50;
-        writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
-        writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), "mock");
-      },
-      connectSocket: async () => ({
-        request: async (_id, method) => {
-          if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
-          if (method === "status") return { started: true, windows: 1 };
-          if (method === "input" || method === "new_tab") clock += latency;
-          return {};
-        },
-        close: () => {},
-      }),
-      listPids: () => [],
-      inspectFootage: () => ({ frames: 1, moves: true }),
-      runFfmpeg: writeFfmpegTarget,
-      forgetLaunchServices: () => ({ status: 0 }),
-    });
-    const times = Object.fromEntries(result.keyframes.map(({ label, atSec }) => [label, atSec]));
-    assert.ok(times.find > 2 && times.find < 2.4);
-    assert.ok(times.zoom > 2.6 && times.zoom < 3.15);
-    assert.ok(times.toast > 3.4 && times.toast < 4.1);
-    assert.ok(times["find-closed"] > 4.4 && times["find-closed"] < 5.35);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+async function checkSidebarComparison(t, pattern) {
+  const { plan, ls } = prepareFilm(t, "sidebar");
+  let clockMs = 1_700_000_000_000;
+  let sideIndex = 0;
+  const statusPolls = [3, 8];
+  let currentPolls = 0;
+  const sideFramesLogs = [];
+  const ffmpegCalls = [];
+  const motions = [];
+  let checks = 0;
+
+  const result = await executePlan(plan, filmDeps({
+    prefersReducedMotion: () => false,
+    checkFrameProbe: () => { checks += 1; },
+    assertMotionCoverage: (video, intervals) => {
+      assert.equal(ffmpegCalls.length, 0);
+      assert.equal(video, sideFramesLogs.at(-1).logPath.replace(".frames.txt", ".mp4"));
+      assertMotionCoverage(video, intervals, { probe: () => Array.from({ length: 180 }, (_, i) => i / DEFAULT_FPS) });
+      motions.push(intervals.map(({ label, startSec, endSec }) => [label, Math.round(startSec * 1000), Math.round(endSec * 1000)]));
+    },
+    now: () => clockMs,
+    waitMs: async (ms) => {
+      clockMs += ms;
+    },
+    onLaunch: ({ env }) => {
+      assert.equal(checks, 1);
+      sideIndex += 1;
+      currentPolls = 0;
+      const firstFrameWallMs = clockMs + 100;
+      sideFramesLogs.push({
+        logPath: join(env.ARDIA_FRAME_TAP, "window-0-0.frames.txt"),
+        firstFrameWallMs,
+        inputSlots: [],
+      });
+      const stamp = sideIndex === 2 ? ` capture_unix_ms ${firstFrameWallMs}` : "";
+      writeFileSync(sideFramesLogs.at(-1).logPath, `0.000 slot 0 dropped 0${stamp}\n`);
+    },
+    onRequest: (method) => {
+      if (method === "status") {
+        currentPolls += 1;
+        const needed = statusPolls[sideIndex - 1];
+        return currentPolls >= needed ? { started: true, windows: 1 } : { started: false, windows: 0 };
+      }
+      const info = sideFramesLogs[sideIndex - 1];
+      const currentSlot = Math.round((clockMs - info.firstFrameWallMs) * DEFAULT_FPS / 1000);
+      if (method === "input") {
+        if (!info.inputSlots.length) info.inputSlots.push(12);
+        const delay = sideIndex === 2 ? 8 : 0;
+        info.inputSlots.push(...Array.from({ length: 9 }, (_, i) => currentSlot + delay + i));
+      }
+      if (method === "input" || method === "quit") {
+        const timestamped = sideIndex === 2;
+        let slots = [0, ...info.inputSlots, ...(method === "quit" ? [currentSlot] : [])];
+        if (!timestamped && method === "quit") {
+          if (pattern === "continuous redraws") slots = Array.from({ length: currentSlot + 1 }, (_, i) => i);
+          if (pattern === "extra burst") slots.splice(-1, 0, currentSlot - 12, currentSlot - 11);
+        }
+        const lines = slots.map((slot) => {
+          const ms = slot * 1000 / DEFAULT_FPS;
+          const stamp = timestamped ? ` capture_unix_ms ${info.firstFrameWallMs + Math.floor(ms)}` : "";
+          return `${ms.toFixed(3)} slot ${slot} dropped 0${stamp}\n`;
+        });
+        writeFileSync(info.logPath, lines.join(""));
+        const mtimeSec = (clockMs + 200) / 1000;
+        utimesSync(info.logPath, mtimeSec, mtimeSec);
+        return { quitting: true };
+      }
+    },
+    runFfmpeg: (args) => {
+      ffmpegCalls.push(args);
+      return writeFfmpegTarget(args);
+    },
+    forgetLaunchServices: forgetWith(ls),
+  }));
+
+  const matched = pattern === "matching bursts";
+  assert.deepEqual(motions, [
+    [["collapse-sidebar", 550, 700], ["expand-sidebar", 1050, 1200]],
+    [["collapse-sidebar", 1433, 1583], ["expand-sidebar", 1933, 2083]],
+  ].slice(matched ? 0 : 1));
+  const { sync, motion } = result.videos[0];
+  assert.equal(sync.anchorAction, "collapse-sidebar");
+  assert.equal(sync.anchorOutputSec, 0.35);
+  assert.equal(sync.beforeTrimSec, 0.2);
+  assert.equal(sync.afterTrimSec, 1.083);
+  assert.deepEqual(motion.before.map((m) => m.firstCaptureAfterRequestMs), [null, null]);
+  assert.ok(motion.before.every((m) => m.inferred));
+  assert.ok(motion.before.every((m) => m.coverage === (matched ? "inferred" : "unverified")));
+  if (!matched) assert.ok(motion.before.every((m) => m.startSec === null && m.endSec === null));
+  assert.ok(motion.after.every((m) => m.coverage === "verified"));
+  assert.deepEqual(motion.after.map((m) => m.firstCaptureAfterRequestMs), [133, 133]);
+
+  const filterIdx = ffmpegCalls[0].indexOf("-filter_complex");
+  const filterGraph = ffmpegCalls[0][filterIdx + 1];
+  assert.match(filterGraph, /^\[0:v\]trim=start=0\.2,setpts=PTS-STARTPTS,fps=60,setsar=1\[left_t\];\[1:v\]trim=start=1\.083,setpts=PTS-STARTPTS,fps=60,setsar=1\[right_t\];/);
+  assert.ok(filterGraph.indexOf("trim=start=1.083") < filterGraph.indexOf("scale2ref="));
+  assert.ok(filterGraph.indexOf("scale2ref=") < filterGraph.indexOf("hstack=inputs=2:shortest=1"));
+}
+
+test("page overlay keyframes follow both recordings' actions despite unequal RPC delays", async (t) => {
+  const { plan } = prepareFilm(t, "page-overlays");
+  let clock = 0;
+  let latency = 0;
+  const result = await executePlan(plan, filmDeps({
+    now: () => clock,
+    waitMs: async (ms) => { clock += ms; },
+    onLaunch: () => { latency += 50; },
+    onRequest: (method) => {
+      if (method === "input" || method === "new_tab") clock += latency;
+    },
+  }));
+  const times = Object.fromEntries(result.keyframes.map(({ label, atSec }) => [label, atSec]));
+  assert.ok(times.find > 2 && times.find < 2.4);
+  assert.ok(times.zoom > 2.6 && times.zoom < 3.15);
+  assert.ok(times.toast > 3.4 && times.toast < 4.1);
+  assert.ok(times["find-closed"] > 4.4 && times["find-closed"] < 5.35);
 });
 
 test("the slow page holds its headers, then streams its body in chunks, so a load lasts long enough to film", async (t) => {
@@ -1071,390 +820,179 @@ test("the bursty page announces every stylesheet at once and sends each piece at
   }
 });
 
-test("page-loading opens the slow page it serves for each side and closes it afterwards", async () => {
-  const home = makeShortFixtureHome();
-  try {
-    const options = parseArgs([
-      "--scenario", "page-loading",
-      "--before", createFakeApp(join(home, "before/Ardia.app")),
-      "--after", createFakeApp(join(home, "after/Ardia.app")),
-      "--out", join(home, "loading.mp4"),
-      "--scratch-root", join(home, "sc"),
-    ]);
-    const plan = buildPlan(options, { runId: "loading", home });
-    let clock = 0;
-    const started = [];
-    const opened = [];
-    let open = 0;
-    await executePlan(plan, {
-      now: () => clock,
-      waitMs: async (ms) => { clock += ms; },
-      startFixture: async (name) => {
-        started.push(name);
-        open += 1;
-        const url = `http://127.0.0.1:${4000 + started.length}/`;
-        return { url, close: () => { open -= 1; } };
-      },
-      prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
-      launchApp: async ({ env }) => {
-        writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
-        writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), "mock");
-      },
-      connectSocket: async () => ({
-        request: async (_id, method, params) => {
-          if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
-          if (method === "status") return { started: true, windows: 1 };
-          if (method === "new_tab") opened.push(params);
-          return {};
-        },
-        close: () => {},
-      }),
-      listPids: () => [],
-      inspectFootage: () => ({ frames: 1, moves: true }),
-      runFfmpeg: writeFfmpegTarget,
-      forgetLaunchServices: () => ({ status: 0 }),
-    });
-    assert.deepEqual(started, ["slow-page", "slow-page"]);
-    assert.deepEqual(opened, [
-      { url: "http://127.0.0.1:4001/", background: false },
-      { url: "http://127.0.0.1:4002/", background: false },
-    ]);
-    assert.equal(open, 0, "every side closes the page it served");
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+test("page-loading opens the slow page it serves for each side and closes it afterwards", async (t) => {
+  const { plan } = prepareFilm(t, "page-loading");
+  const started = [];
+  const opened = [];
+  let open = 0;
+  await executePlan(plan, filmDeps({
+    startFixture: async (name) => {
+      started.push(name);
+      open += 1;
+      const url = `http://127.0.0.1:${4000 + started.length}/`;
+      return { url, close: () => { open -= 1; } };
+    },
+    onRequest: (method, params) => {
+      if (method === "new_tab") opened.push(params);
+    },
+  }));
+  assert.deepEqual(started, ["slow-page", "slow-page"]);
+  assert.deepEqual(opened, [
+    { url: "http://127.0.0.1:4001/", background: false },
+    { url: "http://127.0.0.1:4002/", background: false },
+  ]);
+  assert.equal(open, 0, "every side closes the page it served");
 });
 
-test("executePlan surfaces LaunchServices cleanup failures, retains bundles for unregister, and preserves capture errors separately", async () => {
-  const fixtureHome = makeShortFixtureHome();
-  const work = realpathSync(mkdtempSync(join(tmpdir(), "ff-lsfail-")));
-  const scratchBase = join(fixtureHome, "sc");
-  const beforeSrc = createFakeApp(join(work, "src/before/Ardia.app"));
-  const afterSrc = createFakeApp(join(work, "src/after/Ardia.app"));
-  const ls = makeFakeLsRegister(work);
+test("executePlan surfaces LaunchServices cleanup failures, retains bundles for unregister, and preserves capture errors separately", async (t) => {
+  const { plan, ls } = prepareFilm(t, "omnibox");
   const retainedDirs = [];
-
-  try {
-    const options = parseArgs([
-      "--scenario",
-      "omnibox",
-      "--before",
-      beforeSrc,
-      "--after",
-      afterSrc,
-      "--out",
-      join(work, "out/omnibox.mp4"),
-      "--scratch-root",
-      scratchBase,
-    ]);
-    const plan = buildPlan(options, { runId: "lsf1", home: fixtureHome });
-
-    const baseMocks = () => {
-      let tick = 1000;
-      return {
-        now: () => (tick += 50),
-        waitMs: async () => {},
-        prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
-        launchApp: async ({ env }) => {
-          writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
-          mkdirSync(env.ARDIA_FRAME_TAP, { recursive: true });
-          writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), Buffer.from("ftypmp42mock"));
-        },
-        connectSocket: async () => ({
-          request: async (_id, method) => {
-            if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
-            if (method === "status") return { started: true, windows: 1 };
-            return { ok: true, quitting: true };
-          },
-          close: () => {},
-        }),
-        listPids: () => [],
-        inspectFootage: () => ({ frames: 1, moves: true }),
-        runFfmpeg: (args) => {
-          const target = args.at(-1);
-          mkdirSync(dirname(target), { recursive: true });
-          writeFileSync(target, Buffer.from("mock-ffmpeg"));
-          return { status: 0 };
-        },
-      };
-    };
-
-    let removedOnFail = false;
-    await assert.rejects(
-      () =>
-        executePlan(plan, {
-          ...baseMocks(),
-          forgetLaunchServices: (paths, helperPath) => {
-            retainedDirs.push(...paths);
-            return spawnSync("bash", [helperPath, "forget", "--strict", ...paths], {
-              encoding: "utf8",
-              env: {
-                ...process.env,
-                ARDIA_LSREGISTER: ls.tool,
-                ARDIA_INSTALLED_APP: ls.installed,
-                ARDIA_TEST_FAIL_UNREGISTER: "1",
-              },
-            });
-          },
-          removeDir: () => {
-            removedOnFail = true;
-          },
-        }),
-      /LaunchServices cleanup failed/,
-    );
-    assert.equal(removedOnFail, false);
-    for (const copy of retainedDirs) {
-      assert.equal(existsSync(copy), true, `bundle retained on unregister failure: ${copy}`);
-    }
-
-    for (const badLs of [
-      () => ({ status: null, error: new Error("spawn bash ENOENT") }),
-      () => ({ status: null, signal: "SIGTERM" }),
-      () => {
-        throw new Error("helper crashed");
+  let removedOnFail = false;
+  await assert.rejects(
+    executePlan(plan, filmDeps({
+      forgetLaunchServices: (paths, helperPath) => {
+        retainedDirs.push(...paths);
+        return forgetWith(ls, { ARDIA_TEST_FAIL_UNREGISTER: "1" })(paths, helperPath);
       },
-    ]) {
-      await assert.rejects(
-        () =>
-          executePlan(plan, {
-            ...baseMocks(),
-            forgetLaunchServices: badLs,
-          }),
-        /LaunchServices cleanup failed/,
-      );
-    }
-
-    const reportedCleanupErrors = [];
-    let thrownError = null;
-    try {
-      await executePlan(plan, {
-        ...baseMocks(),
-        connectSocket: async () => ({
-          request: async (_id, method) => {
-            if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
-            if (method === "status") return { started: true, windows: 1 };
-            if (method === "input") throw new Error("primary capture failure");
-            return { ok: true, quitting: true };
-          },
-          close: () => {},
-        }),
-        forgetLaunchServices: () => ({ status: 1, stderr: "unregister denied" }),
-        reportCleanupError: (err) => reportedCleanupErrors.push(err),
-      });
-    } catch (error) {
-      thrownError = error;
-    }
-    assert.ok(thrownError, "must reject with capture error");
-    assert.match(thrownError.message, /primary capture failure/);
-    assert.ok(thrownError.cleanupError instanceof Error);
-    assert.match(thrownError.cleanupError.message, /LaunchServices cleanup failed/);
-    assert.equal(reportedCleanupErrors.length, 1);
-    assert.match(reportedCleanupErrors[0].message, /unregister denied/);
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-    rmSync(fixtureHome, { recursive: true, force: true });
+      removeDir: () => {
+        removedOnFail = true;
+      },
+    })),
+    /LaunchServices cleanup failed/,
+  );
+  assert.equal(removedOnFail, false);
+  assert.equal(retainedDirs.length, 2);
+  for (const copy of retainedDirs) {
+    assert.equal(existsSync(copy), true, `bundle retained on unregister failure: ${copy}`);
   }
+
+  for (const forgetLaunchServices of [
+    () => ({ status: null, error: new Error("spawn bash ENOENT") }),
+    () => ({ status: null, signal: "SIGTERM" }),
+    () => {
+      throw new Error("helper crashed");
+    },
+  ]) {
+    await assert.rejects(executePlan(plan, filmDeps({ forgetLaunchServices })), /LaunchServices cleanup failed/);
+  }
+
+  const reportedCleanupErrors = [];
+  await assert.rejects(
+    executePlan(plan, filmDeps({
+      onRequest: (method) => {
+        if (method === "input") throw new Error("primary capture failure");
+      },
+      forgetLaunchServices: () => ({ status: 1, stderr: "unregister denied" }),
+      reportCleanupError: (err) => reportedCleanupErrors.push(err),
+    })),
+    (error) => {
+      assert.match(error.message, /primary capture failure/);
+      assert.ok(error.cleanupError instanceof Error);
+      assert.match(error.cleanupError.message, /LaunchServices cleanup failed/);
+      return true;
+    },
+  );
+  assert.equal(reportedCleanupErrors.length, 1);
+  assert.match(reportedCleanupErrors[0].message, /unregister denied/);
 });
 
-test("executePlan still forgets LaunchServices and deletes scratch run subdir when a step fails", async () => {
-  const fixtureHome = makeShortFixtureHome();
-  const work = realpathSync(mkdtempSync(join(tmpdir(), "ff-fail-")));
-  const scratchBase = join(fixtureHome, "sc");
-  const beforeSrc = createFakeApp(join(work, "src/before/Ardia.app"));
-  const afterSrc = createFakeApp(join(work, "src/after/Ardia.app"));
-  const ls = makeFakeLsRegister(work);
+test("executePlan still forgets LaunchServices and deletes scratch run subdir when a step fails", async (t) => {
+  const { plan, ls, scratchBase } = prepareFilm(t, "omnibox", "--mode", "dark");
+  let launchCount = 0;
+  const killed = [];
+  const cleanupOrder = [];
+  const removedDirs = [];
 
-  try {
-    const options = parseArgs([
-      "--scenario",
-      "omnibox",
-      "--before",
-      beforeSrc,
-      "--after",
-      afterSrc,
-      "--out",
-      join(work, "out/omnibox.mp4"),
-      "--mode",
-      "dark",
-      "--scratch-root",
-      scratchBase,
-    ]);
-    const plan = buildPlan(options, { runId: "fail1", home: fixtureHome });
-    let launchCount = 0;
-    const killed = [];
-    const cleanupOrder = [];
-    const removedDirs = [];
-    let tick = 1000;
+  await assert.rejects(
+    executePlan(plan, filmDeps({
+      onLaunch: () => {
+        launchCount += 1;
+      },
+      onRequest: (method) => {
+        if (launchCount === 2 && method === "input") throw new Error("injected synthetic input failure");
+      },
+      listPids: () => (launchCount === 2 ? [999991] : []),
+      isAlive: (pid) => pid === 999991 && !killed.includes(pid),
+      killPid: (pid) => killed.push(pid),
+      forgetLaunchServices: (paths, helperPath) => {
+        cleanupOrder.push("forget");
+        assert.equal(paths.length, 2, "both before and after copies must be unregistered");
+        for (const p of paths) assert.equal(existsSync(p), true, `copy must exist before forget: ${p}`);
+        return forgetWith(ls)(paths, helperPath);
+      },
+      removeDir: (dir) => {
+        cleanupOrder.push("remove");
+        removedDirs.push(dir);
+        rmSync(dir, { recursive: true, force: true });
+      },
+    })),
+    /injected synthetic input failure/,
+  );
 
-    await assert.rejects(
-      () =>
-        executePlan(plan, {
-          now: () => (tick += 50),
-          waitMs: async () => {},
-          prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
-          launchApp: async ({ env }) => {
-            launchCount += 1;
-            writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
-            mkdirSync(env.ARDIA_FRAME_TAP, { recursive: true });
-            writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), Buffer.from("ftypmp42mock"));
-          },
-          connectSocket: async () => {
-            const side = launchCount;
-            return {
-              request: async (_id, method) => {
-                if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
-                if (method === "status") return { started: true, windows: 1 };
-                if (side === 2 && method === "input") throw new Error("injected synthetic input failure");
-                return { ok: true, quitting: true };
-              },
-              close: () => {},
-            };
-          },
-          listPids: () => (launchCount === 2 ? [999991] : []),
-          isAlive: (pid) => pid === 999991 && !killed.includes(pid),
-          killPid: (pid) => killed.push(pid),
-          forgetLaunchServices: (paths, helperPath) => {
-            cleanupOrder.push("forget");
-            assert.equal(paths.length, 2, "both before and after copies must be unregistered");
-            for (const p of paths) assert.equal(existsSync(p), true, `copy must exist before forget: ${p}`);
-            return spawnSync("bash", [helperPath, "forget", "--strict", ...paths], {
-              encoding: "utf8",
-              env: { ...process.env, ARDIA_LSREGISTER: ls.tool, ARDIA_INSTALLED_APP: ls.installed },
-            });
-          },
-          removeDir: (dir) => {
-            cleanupOrder.push("remove");
-            removedDirs.push(dir);
-            rmSync(dir, { recursive: true, force: true });
-          },
-        }),
-      /injected synthetic input failure/,
-    );
-
-    assert.deepEqual(cleanupOrder, ["forget", "remove"]);
-    assert.equal(removedDirs.length, 1);
-    assert.equal(existsSync(removedDirs[0]), false);
-    assert.equal(existsSync(scratchBase), true);
-    assert.ok(killed.includes(999991), "lingering pid terminated on failure");
-    const lsCalls = ls.calls();
-    assert.equal(lsCalls.filter((line) => line.startsWith("-u ")).length, 2);
-    assert.equal(lsCalls.at(-1), `-f ${ls.installed}`);
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-    rmSync(fixtureHome, { recursive: true, force: true });
-  }
+  assert.deepEqual(cleanupOrder, ["forget", "remove"]);
+  assert.equal(removedDirs.length, 1);
+  assert.equal(existsSync(removedDirs[0]), false);
+  assert.equal(existsSync(scratchBase), true);
+  assert.ok(killed.includes(999991), "lingering pid terminated on failure");
+  const lsCalls = ls.calls();
+  assert.equal(lsCalls.filter((line) => line.startsWith("-u ")).length, 2);
+  assert.equal(lsCalls.at(-1), `-f ${ls.installed}`);
 });
 
-test("executePlan supports --mode both by running dark and light passes, concatenating into --out, and forgetting all copies", async () => {
-  const fixtureHome = makeShortFixtureHome();
-  const work = realpathSync(mkdtempSync(join(tmpdir(), "ff-both-")));
-  const scratchBase = join(fixtureHome, "sc");
-  const outMp4 = join(work, "out/sidebar-both.mp4");
-  const beforeSrc = createFakeApp(join(work, "src/before/Ardia.app"));
-  const afterSrc = createFakeApp(join(work, "src/after/Ardia.app"));
-  const ls = makeFakeLsRegister(work);
+test("executePlan supports --mode both by running dark and light passes, concatenating into --out, and forgetting all copies", async (t) => {
+  const { plan, ls, scratchBase, outMp4 } = prepareFilm(t, "sidebar", "--mode", "both");
+  const ffmpegCalls = [];
+  const seededAppearances = [];
 
-  try {
-    const options = parseArgs([
-      "--scenario",
-      "sidebar",
-      "--before",
-      beforeSrc,
-      "--after",
-      afterSrc,
-      "--out",
-      outMp4,
-      "--mode",
-      "both",
-      "--scratch-root",
-      scratchBase,
-    ]);
-    const plan = buildPlan(options, { runId: "both1", home: fixtureHome });
-    const ffmpegCalls = [];
-    const seededAppearances = [];
-    let tick = 1000;
+  const result = await executePlan(plan, filmDeps({
+    prefersReducedMotion: () => true,
+    checkFrameProbe: assert.fail,
+    assertMotionCoverage: assert.fail,
+    onLaunch: ({ env }) => {
+      const seeded = JSON.parse(readFileSync(join(env.ARDIA_DATA_DIR, "session.json"), "utf8"));
+      seededAppearances.push(seeded.settings.appearance);
+    },
+    runFfmpeg: (args) => {
+      ffmpegCalls.push(args);
+      return writeFfmpegTarget(args);
+    },
+    forgetLaunchServices: forgetWith(ls),
+  }));
 
-    const result = await executePlan(plan, {
-      now: () => (tick += 50),
-      waitMs: async () => {},
-      prefersReducedMotion: () => true,
-      checkFrameProbe: assert.fail,
-      assertMotionCoverage: assert.fail,
-      prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
-      launchApp: async ({ env }) => {
-        const seeded = JSON.parse(readFileSync(join(env.ARDIA_DATA_DIR, "session.json"), "utf8"));
-        seededAppearances.push(seeded.settings.appearance);
-        writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
-        mkdirSync(env.ARDIA_FRAME_TAP, { recursive: true });
-        writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), Buffer.from("ftypmp42mock"));
-      },
-      connectSocket: async () => ({
-        request: async (_id, method) => {
-          if (method === "hello") return { app: "Ardia", version: "0.2.99", protocol: CONTROL_PROTOCOL };
-          if (method === "status") return { started: true, windows: 1 };
-          return { ok: true, quitting: true };
-        },
-        close: () => {},
-      }),
-      listPids: () => [],
-      inspectFootage: () => ({ frames: 1, moves: true }),
-      runFfmpeg: (args) => {
-        ffmpegCalls.push(args);
-        const target = args.at(-1);
-        mkdirSync(dirname(target), { recursive: true });
-        writeFileSync(target, Buffer.from("mock-ffmpeg-output"));
-        return { status: 0 };
-      },
-      forgetLaunchServices: (paths, helperPath) =>
-        spawnSync("bash", [helperPath, "forget", "--strict", ...paths], {
-          encoding: "utf8",
-          env: { ...process.env, ARDIA_LSREGISTER: ls.tool, ARDIA_INSTALLED_APP: ls.installed },
-        }),
-    });
-
-    assert.deepEqual(seededAppearances, ["dark", "dark", "light", "light"]);
-    assert.equal(result.videos.length, 2);
-    for (const video of result.videos) {
-      assert.equal("beforeVideo" in video, false);
-      assert.equal("afterVideo" in video, false);
-      assert.equal(existsSync(video.path), true);
-    }
-    assert.equal(result.keyframes.length, SCENARIOS.sidebar.keyframes.length * 2);
-    assert.equal(ffmpegCalls.at(-1).includes("concat"), true);
-    assert.equal(ffmpegCalls.at(-1).at(-1), outMp4);
-    assert.equal(existsSync(outMp4), true);
-    assert.equal(existsSync(scratchBase), true);
-    assert.equal(readdirSync(scratchBase).some((name) => name.startsWith("ff-")), false);
-    assert.equal(ls.calls().filter((line) => line.startsWith("-u ")).length, 4);
-    assert.equal(ls.calls().at(-1), `-f ${ls.installed}`);
-  } finally {
-    rmSync(work, { recursive: true, force: true });
-    rmSync(fixtureHome, { recursive: true, force: true });
+  assert.deepEqual(seededAppearances, ["dark", "dark", "light", "light"]);
+  assert.equal(result.videos.length, 2);
+  for (const video of result.videos) {
+    assert.equal("beforeVideo" in video, false);
+    assert.equal("afterVideo" in video, false);
+    assert.equal(existsSync(video.path), true);
   }
+  assert.equal(result.keyframes.length, SCENARIOS.sidebar.keyframes.length * 2);
+  assert.equal(ffmpegCalls.at(-1).includes("concat"), true);
+  assert.equal(ffmpegCalls.at(-1).at(-1), outMp4);
+  assert.equal(existsSync(outMp4), true);
+  assert.equal(readdirSync(scratchBase).some((name) => name.startsWith("ff-")), false);
+  assert.equal(ls.calls().filter((line) => line.startsWith("-u ")).length, 4);
+  assert.equal(ls.calls().at(-1), `-f ${ls.installed}`);
 });
 
-test("pickTapVideo selects settings vs main window streams and makeBadgePng produces a valid PNG", () => {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ff-tap-")));
-  try {
-    writeFileSync(join(dir, "window-0-0.mp4"), Buffer.from("main0"));
-    writeFileSync(join(dir, "window-0-1.mp4"), Buffer.from("main1-longer"));
-    writeFileSync(join(dir, "window-1-0.mp4"), Buffer.from("settings0"));
-    assert.equal(pickTapVideo(dir, "main"), join(dir, "window-0-1.mp4"));
-    assert.equal(pickTapVideo(dir, "settings"), join(dir, "window-1-0.mp4"));
-    assert.equal(pickTapVideo(dir, "little"), join(dir, "window-1-0.mp4"));
-    rmSync(join(dir, "window-1-0.mp4"));
-    for (const kind of ["settings", "little"]) {
-      assert.throws(() => pickTapVideo(dir, kind), new RegExp(`the ${kind} window was never drawn; .* has only window-0-0.mp4, window-0-1.mp4`), "the browser window never stands in for another one");
-    }
-
-    const png = makeBadgePng("BEFORE DARK");
-    assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
-    assert.equal(png.subarray(12, 16).toString("ascii"), "IHDR");
-    assert.ok(png.includes(Buffer.from("IDAT", "ascii")));
-    assert.ok(png.includes(Buffer.from("IEND", "ascii")));
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+test("pickTapVideo selects settings vs main window streams and makeBadgePng produces a valid PNG", (t) => {
+  const dir = scratchFolder(t);
+  writeFileSync(join(dir, "window-0-0.mp4"), "main0");
+  writeFileSync(join(dir, "window-0-1.mp4"), "main1-longer");
+  writeFileSync(join(dir, "window-1-0.mp4"), "settings0");
+  assert.equal(pickTapVideo(dir, "main"), join(dir, "window-0-1.mp4"));
+  assert.equal(pickTapVideo(dir, "settings"), join(dir, "window-1-0.mp4"));
+  assert.equal(pickTapVideo(dir, "little"), join(dir, "window-1-0.mp4"));
+  rmSync(join(dir, "window-1-0.mp4"));
+  for (const kind of ["settings", "little"]) {
+    assert.throws(() => pickTapVideo(dir, kind), new RegExp(`the ${kind} window was never drawn; .* has only window-0-0.mp4, window-0-1.mp4`), "the browser window never stands in for another one");
   }
+
+  const png = makeBadgePng("BEFORE DARK");
+  assert.deepEqual([...png.subarray(0, 8)], [137, 80, 78, 71, 13, 10, 26, 10]);
+  assert.equal(png.subarray(12, 16).toString("ascii"), "IHDR");
+  assert.ok(png.includes(Buffer.from("IDAT", "ascii")));
+  assert.ok(png.includes(Buffer.from("IEND", "ascii")));
 });
 
 test("little-ardia sends every key to the window it opened, and films that window", () => {
@@ -1467,93 +1005,39 @@ test("little-ardia sends every key to the window it opened, and films that windo
   assert.ok(!actions.some((step) => /close|toMain/.test(step.method ?? "")), "--visible finds the window by what is open at the end");
 });
 
-test("a keyframe timed past the last written frame of a static ending is taken from that frame, never dropped", async () => {
-  const home = makeShortFixtureHome();
-  try {
-    const options = parseArgs([
-      "--scenario", "page-overlays",
-      "--before", createFakeApp(join(home, "before/Ardia.app")),
-      "--after", createFakeApp(join(home, "after/Ardia.app")),
-      "--out", join(home, "static.mp4"),
-      "--scratch-root", join(home, "sc"),
-    ]);
-    const plan = buildPlan(options, { runId: "static", home });
-    const lastFrameSec = 2.5004;
-    const seeks = [];
-    let clock = 0;
-    const result = await executePlan(plan, {
-      now: () => clock,
-      waitMs: async (ms) => { clock += ms; },
-      prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
-      launchApp: async ({ env }) => {
-        writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
-        writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), "mock");
-      },
-      connectSocket: async () => ({
-        request: async (_id, method) => ({ hello: { app: "Ardia" }, status: { started: true, windows: 1 } })[method] ?? {},
-        close: () => {},
-      }),
-      listPids: () => [],
-      lastFrameSec: () => lastFrameSec,
-      inspectFootage: () => ({ frames: 1, moves: true }),
-      runFfmpeg: (args) => {
-        const seek = args.indexOf("-ss");
-        if (seek >= 0) {
-          seeks.push(Number(args[seek + 1]));
-          if (Number(args[seek + 1]) > lastFrameSec) return { status: 0 };
-        }
-        return writeFfmpegTarget(args);
-      },
-      forgetLaunchServices: () => ({ status: 0 }),
-    });
-    assert.equal(result.keyframes.length, SCENARIOS["page-overlays"].keyframes.length);
-    for (const kf of result.keyframes) {
-      assert.equal(existsSync(kf.path), true, `${kf.label} keyframe PNG`);
-      assert.ok(kf.atSec <= lastFrameSec, `${kf.label} at ${kf.atSec}s stays within the video`);
-    }
-    assert.equal(result.keyframes.at(-1).atSec, 2.5);
-    assert.ok(seeks.every((sec) => sec <= lastFrameSec));
-  } finally {
-    rmSync(home, { recursive: true, force: true });
+test("a keyframe timed past the last written frame of a static ending is taken from that frame, never dropped", async (t) => {
+  const { plan } = prepareFilm(t, "page-overlays");
+  const lastFrameSec = 2.5004;
+  const seeks = [];
+  const result = await executePlan(plan, filmDeps({
+    lastFrameSec: () => lastFrameSec,
+    runFfmpeg: (args) => {
+      const seek = args.indexOf("-ss");
+      if (seek >= 0) {
+        seeks.push(Number(args[seek + 1]));
+        if (Number(args[seek + 1]) > lastFrameSec) return { status: 0 };
+      }
+      return writeFfmpegTarget(args);
+    },
+  }));
+  assert.equal(result.keyframes.length, SCENARIOS["page-overlays"].keyframes.length);
+  for (const kf of result.keyframes) {
+    assert.equal(existsSync(kf.path), true, `${kf.label} keyframe PNG`);
+    assert.ok(kf.atSec <= lastFrameSec, `${kf.label} at ${kf.atSec}s stays within the video`);
   }
+  assert.equal(result.keyframes.at(-1).atSec, 2.5);
+  assert.ok(seeks.every((sec) => sec <= lastFrameSec));
 });
 
-test("executePlan fails loudly when ffmpeg writes no keyframe instead of reporting a missing PNG", async () => {
-  const home = makeShortFixtureHome();
-  try {
-    const options = parseArgs([
-      "--scenario", "page-overlays",
-      "--before", createFakeApp(join(home, "before/Ardia.app")),
-      "--after", createFakeApp(join(home, "after/Ardia.app")),
-      "--out", join(home, "lost.mp4"),
-      "--scratch-root", join(home, "sc"),
-    ]);
-    const plan = buildPlan(options, { runId: "lost", home });
-    let clock = 0;
-    await assert.rejects(
-      executePlan(plan, {
-        now: () => clock,
-        waitMs: async (ms) => { clock += ms; },
-        prepareAppCopy: (_src, copyDir) => createFakeApp(join(copyDir, "Ardia.app")),
-        launchApp: async ({ env }) => {
-          writeFileSync(join(env.ARDIA_DATA_DIR, "ArdiaControl.sock"), "mock");
-          writeFileSync(join(env.ARDIA_FRAME_TAP, "window-0-0.mp4"), "mock");
-        },
-        connectSocket: async () => ({
-          request: async (_id, method) => ({ hello: { app: "Ardia" }, status: { started: true, windows: 1 } })[method] ?? {},
-          close: () => {},
-        }),
-        listPids: () => [],
-        lastFrameSec: () => null,
-        inspectFootage: () => ({ frames: 1, moves: true }),
-        runFfmpeg: (args) => (args.includes("-ss") ? { status: 0 } : writeFfmpegTarget(args)),
-        forgetLaunchServices: () => ({ status: 0 }),
-      }),
-      /ffmpeg wrote no page keyframe at 0.2s/,
-    );
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+test("executePlan fails loudly when ffmpeg writes no keyframe instead of reporting a missing PNG", async (t) => {
+  const { plan } = prepareFilm(t, "page-overlays");
+  await assert.rejects(
+    executePlan(plan, filmDeps({
+      lastFrameSec: () => null,
+      runFfmpeg: (args) => (args.includes("-ss") ? { status: 0 } : writeFfmpegTarget(args)),
+    })),
+    /ffmpeg wrote no page keyframe at 0.2s/,
+  );
 });
 
 test("clampKeyframeSec keeps in-range times, clamps past-the-end times to the last frame, and ignores a failed probe", () => {
@@ -1564,38 +1048,36 @@ test("clampKeyframeSec keeps in-range times, clamps past-the-end times to the la
   assert.equal(clampKeyframeSec(5.2, Number.NaN), 5.2);
 });
 
-test("--before main reuses the prebuilt main.app only when its stamped SHA matches --base", () => {
-  const home = makeShortFixtureHome();
+test("--before main reuses the prebuilt main.app only when its stamped SHA matches --base", (t) => {
+  const home = makeShortFixtureHome(t);
   const saved = process.env.ARDIA_WARM_MAIN_APP;
-  const sha = "a".repeat(40);
-  try {
-    const warmApp = createFakeApp(join(home, "warm/main.app"));
-    const after = createFakeApp(join(home, "after/Ardia.app"));
-    process.env.ARDIA_WARM_MAIN_APP = warmApp;
-    const args = (base) => ["--scenario", "sidebar", "--before", "main", "--base", base, "--after", after, "--out", join(home, "o.mp4")];
-
-    assert.throws(() => parseArgs(args(sha)), (error) => error instanceof UsageError && /is stamped with nothing/.test(error.message));
-
-    writeFileSync(`${warmApp}.sha`, `${sha}\n`);
-    assert.equal(parseArgs(args(sha)).before, realpathSync(warmApp));
-    assert.equal(resolveWarmBefore(sha, { env: process.env, home }), warmApp);
-
-    assert.throws(
-      () => parseArgs(args("b".repeat(40))),
-      (error) => error instanceof UsageError && /is stamped a{40}/.test(error.message) && /warm-main --sync --app/.test(error.message),
-    );
-
-    rmSync(warmApp, { recursive: true, force: true });
-    assert.throws(() => parseArgs(args(sha)), /doesn't exist/);
-
-    const cliRes = runCliProc(["--scenario", "sidebar", "--before", "main", "--base", sha, "--after", after, "--out", join(home, "o.mp4"), "--dry-run"], { ARDIA_WARM_MAIN_APP: warmApp });
-    assert.equal(cliRes.status, 64, cliRes.stderr);
-    assert.match(cliRes.stderr, /warm-main --sync --app/);
-  } finally {
+  t.after(() => {
     if (saved === undefined) delete process.env.ARDIA_WARM_MAIN_APP;
     else process.env.ARDIA_WARM_MAIN_APP = saved;
-    rmSync(home, { recursive: true, force: true });
-  }
+  });
+  const sha = "a".repeat(40);
+  const warmApp = createFakeApp(join(home, "warm/main.app"));
+  const after = createFakeApp(join(home, "after/Ardia.app"));
+  process.env.ARDIA_WARM_MAIN_APP = warmApp;
+  const args = (base) => ["--scenario", "sidebar", "--before", "main", "--base", base, "--after", after, "--out", join(home, "o.mp4")];
+
+  assert.throws(() => parseArgs(args(sha)), (error) => error instanceof UsageError && /is stamped with nothing/.test(error.message));
+
+  writeFileSync(`${warmApp}.sha`, `${sha}\n`);
+  assert.equal(parseArgs(args(sha)).before, realpathSync(warmApp));
+  assert.equal(resolveWarmBefore(sha, { env: process.env, home }), warmApp);
+
+  assert.throws(
+    () => parseArgs(args("b".repeat(40))),
+    (error) => error instanceof UsageError && /is stamped a{40}/.test(error.message) && /warm-main --sync --app/.test(error.message),
+  );
+
+  rmSync(warmApp, { recursive: true, force: true });
+  assert.throws(() => parseArgs(args(sha)), /doesn't exist/);
+
+  const cliRes = runCliProc([...args(sha), "--dry-run"], { ARDIA_WARM_MAIN_APP: warmApp });
+  assert.equal(cliRes.status, 64, cliRes.stderr);
+  assert.match(cliRes.stderr, /warm-main --sync --app/);
 });
 
 test("a step marked windowMayClose is skipped once the window it drives has closed, and any other failure still stops the film", async () => {

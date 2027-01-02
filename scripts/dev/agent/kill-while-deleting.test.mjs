@@ -21,17 +21,27 @@ function appIn(home, ...beside) {
   return app;
 }
 
-async function run(fault, ...more) {
+function homeFor(t) {
   const home = mkdtempSync("/tmp/kd-");
-  try {
-    const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), "--app", appIn(home, "libardia_app.so"), "--jobs", "4", "--report", join(home, "report.json"), ...more], { env: { ...process.env, HOME: home, FAKE_ARDIA: fault, KILL_WHILE_DELETING_PACE: "0.25" } });
-    let said = "";
-    for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => { said += chunk; });
-    const status = await new Promise((done) => { child.once("close", done); });
-    return { status, said, report: JSON.parse(readFileSync(join(home, "report.json"), "utf8")), kept: readdirSync(home).filter((name) => name.startsWith(".ardia-kill-")), cases: readdirSync(home).filter((name) => name.startsWith(".ardia-kill-")).flatMap((name) => readdirSync(join(home, name))).filter((name) => /^c\d+$/.test(name)) };
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+  t.after(() => rmSync(home, { recursive: true, force: true }));
+  return home;
+}
+
+async function script(args, env = {}) {
+  const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), ...args], { env: { ...process.env, ...env } });
+  let [said, warned] = ["", ""];
+  for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => { said += chunk; });
+  child.stderr.on("data", (chunk) => { warned += chunk; });
+  const status = await new Promise((done) => { child.once("close", done); });
+  return { status, said, warned };
+}
+
+async function run(t, fault, ...more) {
+  const home = homeFor(t);
+  const report = join(home, "report.json");
+  const ended = await script(["--app", appIn(home, "libardia_app.so"), "--jobs", "4", "--report", report, ...more], { HOME: home, FAKE_ARDIA: fault, KILL_WHILE_DELETING_PACE: "0.25" });
+  const kept = readdirSync(home).filter((name) => name.startsWith(".ardia-kill-"));
+  return { ...ended, report: JSON.parse(readFileSync(report, "utf8")), kept, cases: kept.flatMap((name) => readdirSync(join(home, name))).filter((name) => /^c\d+$/.test(name)) };
 }
 
 test("where a kill landed is read from what it left on disk", () => {
@@ -64,8 +74,8 @@ test("kills of the app", unix, async (t) => {
     ["saves-first", 2, /NOT REACHED {2}own: no kill landed before the save\nNOT REACHED {2}shared: no kill landed before the save/, ["--only", "confirmed+0ms"]],
     ["loses-container", 1, /guest came back without its container/, ["--only", "shared confirmed+0ms"]],
   ];
-  await Promise.all(cases.map(([fault, status, said, more]) => t.test(fault || "an app that finishes noted deletions passes", async () => {
-    const result = await run(fault, ...more);
+  await Promise.all(cases.map(([fault, status, said, more]) => t.test(fault || "an app that finishes noted deletions passes", async (t) => {
+    const result = await run(t, fault, ...more);
     assert.equal(result.status, status, result.said);
     assert.match(result.said, said);
     assert.equal(result.kept.length, status === 1 ? 1 : 0, "the throwaway folder is kept only after a failure");
@@ -77,28 +87,22 @@ test("kills of the app", unix, async (t) => {
   })));
 });
 
-test("a build that could open the real profile is refused before anything starts", { skip: unix.skip }, async () => {
-  const home = mkdtempSync("/tmp/kd-");
-  try {
-    const app = appIn(home);
-    assert.match(whyNotSafe(app, "linux"), /no libardia_app\.so beside it/);
-    writeFileSync(join(home, "app", "ui"), "");
-    assert.match(whyNotSafe(app, "linux"), /no libardia_app\.so beside it/);
-    writeFileSync(join(home, "app", "libardia_app.so"), "");
-    assert.match(whyNotSafe(app, "linux"), /comes with ui/);
-    rmSync(join(home, "app", "ui"));
-    assert.equal(whyNotSafe(app, "linux"), null);
-    if (process.platform !== "linux") return;
-    rmSync(join(home, "app", "libardia_app.so"));
-    const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), "--app", app], { env: { ...process.env, HOME: home } });
-    let said = "";
-    child.stderr.on("data", (chunk) => { said += chunk; });
-    assert.equal(await new Promise((done) => { child.once("close", done); }), 64);
-    assert.match(said, /Nothing was started/);
-    assert.deepEqual(readdirSync(home), ["app"]);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+test("a build that could open the real profile is refused before anything starts", { skip: unix.skip }, async (t) => {
+  const home = homeFor(t);
+  const app = appIn(home);
+  assert.match(whyNotSafe(app, "linux"), /no libardia_app\.so beside it/);
+  writeFileSync(join(home, "app", "ui"), "");
+  assert.match(whyNotSafe(app, "linux"), /no libardia_app\.so beside it/);
+  writeFileSync(join(home, "app", "libardia_app.so"), "");
+  assert.match(whyNotSafe(app, "linux"), /comes with ui/);
+  rmSync(join(home, "app", "ui"));
+  assert.equal(whyNotSafe(app, "linux"), null);
+  if (process.platform !== "linux") return;
+  rmSync(join(home, "app", "libardia_app.so"));
+  const refused = await script(["--app", app], { HOME: home });
+  assert.equal(refused.status, 64);
+  assert.match(refused.warned, /Nothing was started/);
+  assert.deepEqual(readdirSync(home), ["app"]);
 });
 
 test("the app gets none of the person's own Ardia settings or folders", () => {
@@ -109,49 +113,37 @@ test("the app gets none of the person's own Ardia settings or folders", () => {
   assert.deepEqual(Object.entries(env).filter(([, value]) => value.includes("/home/me")), []);
 });
 
-test("a home folder too long for the control socket is refused before the app starts", { skip: unix.skip }, async () => {
-  const home = mkdtempSync("/tmp/kd-");
-  try {
-    const long = join(home, "a-home-folder-with-a-name-that-is-far-too-long");
-    mkdirSync(long);
-    const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), "--app", appIn(home, "libardia_app.so")], { env: { ...process.env, HOME: long } });
-    let said = "";
-    child.stderr.on("data", (chunk) => { said += chunk; });
-    assert.notEqual(await new Promise((done) => { child.once("close", done); }), 0);
-    assert.match(said, /too long for Ardia's control socket/);
-    assert.deepEqual(readdirSync(long), []);
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+test("a home folder too long for the control socket is refused before the app starts", { skip: unix.skip }, async (t) => {
+  const home = homeFor(t);
+  const long = join(home, "a-home-folder-with-a-name-that-is-far-too-long");
+  mkdirSync(long);
+  const refused = await script(["--app", appIn(home, "libardia_app.so")], { HOME: long });
+  assert.notEqual(refused.status, 0);
+  assert.match(refused.warned, /too long for Ardia's control socket/);
+  assert.deepEqual(readdirSync(long), []);
 });
 
-test("--keep keeps the folder of a case that passed", unix, async () => {
-  const kept = await run("", "--only", "own confirmed+0ms", "--keep");
+test("--keep keeps the folder of a case that passed", unix, async (t) => {
+  const kept = await run(t, "", "--only", "own confirmed+0ms", "--keep");
   assert.equal(kept.status, 0, kept.said);
   assert.deepEqual(kept.cases, ["c1"]);
 });
 
-test("a stopped run leaves no app behind", { skip: unix.skip }, async () => {
-  const home = mkdtempSync("/tmp/kd-");
-  try {
-    const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), "--app", appIn(home, "libardia_app.so"), "--only", "own confirmed"], { env: { ...process.env, HOME: home, KILL_WHILE_DELETING_PACE: "1" }, stdio: ["ignore", "pipe", "inherit"] });
-    const apps = () => execFileSync("ps", ["-axww", "-o", "pid=,ppid=,args="], { encoding: "utf8" }).split("\n").map((line) => line.trim().split(/\s+/))
-      .filter(([, parent, ...args]) => Number(parent) === child.pid && args.some((one) => one.endsWith(FAKE))).map(([pid]) => Number(pid));
-    await new Promise((done) => { child.stdout.once("data", done); });
-    const started = await until(() => { const found = apps(); return found.length > 0 && found; }, 20, "a running app");
-    child.kill("SIGTERM");
-    assert.equal(await new Promise((done) => { child.once("exit", done); }), 143);
-    const ended = (pid) => { try { process.kill(pid, 0); return false; } catch (problem) { return problem.code === "ESRCH"; } };
-    await until(() => started.every(ended), 5, "the end of the stopped run's apps");
-  } finally {
-    rmSync(home, { recursive: true, force: true });
-  }
+test("a stopped run leaves no app behind", { skip: unix.skip }, async (t) => {
+  const home = homeFor(t);
+  const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), "--app", appIn(home, "libardia_app.so"), "--only", "own confirmed"], { env: { ...process.env, HOME: home, KILL_WHILE_DELETING_PACE: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+  const apps = () => execFileSync("ps", ["-axww", "-o", "pid=,ppid=,args="], { encoding: "utf8" }).split("\n").map((line) => line.trim().split(/\s+/))
+    .filter(([, parent, ...args]) => Number(parent) === child.pid && args.some((one) => one.endsWith(FAKE))).map(([pid]) => Number(pid));
+  await new Promise((done) => { child.stdout.once("data", done); });
+  const started = await until(() => { const found = apps(); return found.length > 0 && found; }, 20, "a running app");
+  child.kill("SIGTERM");
+  assert.equal(await new Promise((done) => { child.once("exit", done); }), 143);
+  const ended = (pid) => { try { process.kill(pid, 0); return false; } catch (problem) { return problem.code === "ESRCH"; } };
+  await until(() => started.every(ended), 5, "the end of the stopped run's apps");
 });
 
 test("wrong usage says how to use it and starts nothing", async () => {
-  const child = spawn(process.execPath, [here("kill-while-deleting.mjs"), "--app", "/nowhere"]);
-  let said = "";
-  child.stderr.on("data", (chunk) => { said += chunk; });
-  assert.equal(await new Promise((done) => { child.once("close", done); }), 64);
-  assert.match(said, /usage: node scripts\/dev\/agent\/kill-while-deleting\.mjs/);
+  const refused = await script(["--app", "/nowhere"]);
+  assert.equal(refused.status, 64);
+  assert.match(refused.warned, /usage: node scripts\/dev\/agent\/kill-while-deleting\.mjs/);
 });

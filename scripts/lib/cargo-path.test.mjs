@@ -53,6 +53,13 @@ function ended(result, status, stderr = null) {
   return result;
 }
 
+const CARGO_TREE = '[ "$1" = tree ] && echo "mobile v0.1.0 ($PWD/crates/mobile)"';
+
+function writeTool(dir, tool, body) {
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, tool), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
+}
+
 function sandbox(name, { rustIn = "brew", overrides } = {}) {
   const base = fresh(name);
   const home = path.join(base, "home");
@@ -85,6 +92,8 @@ test("a fake host tool drains the pipe it reads, so a script's pipefail pipeline
   ended(bare, 0);
 });
 
+const helperShell = (script, env) => spawnSync("/bin/bash", ["-c", script, "bash", lib], { env, encoding: "utf8" });
+
 test("ardia_cargo_on_path adds Homebrew's keg-only rustup for each tool PATH lacks, and leaves a PATH that has them alone", () => {
   const { env, rust } = sandbox("helper");
   const probe = (wanted, extra = {}) => spawnSync("/bin/bash", ["-c", '. "$1"; shift; ardia_cargo_on_path "$@"; printf %s "$PATH"', "bash", lib, ...wanted], { env: { ...env, ...extra }, encoding: "utf8" }).stdout;
@@ -93,33 +102,25 @@ test("ardia_cargo_on_path adds Homebrew's keg-only rustup for each tool PATH lac
   assert.equal(probe(["cargo", "rustc", "rustup"]), `${env.PATH}:${rust}`, "one folder is added once");
   const own = fakeRust(path.join(path.dirname(env.PATH), "own-bin"));
   assert.equal(probe(["cargo", "rustup"], { PATH: `${own}:${env.PATH}` }), `${own}:${env.PATH}`);
-  const dirs = spawnSync("/bin/bash", ["-c", '. "$1" && rust_tool_dirs rustc', "bash", lib], { env, encoding: "utf8" }).stdout.trim().split("\n");
+  const dirs = helperShell('. "$1" && rust_tool_dirs rustc', env).stdout.trim().split("\n");
   assert.equal(dirs[0], rust);
 });
 
 test("a cargo already on PATH keeps winning when only rustup comes from a fallback folder", () => {
   const { env, rust } = sandbox("mixed", { rustIn: "cargo-home" });
   const custom = path.join(path.dirname(env.PATH), "custom-bin");
-  fs.mkdirSync(custom, { recursive: true });
-  fs.writeFileSync(path.join(custom, "cargo"), "#!/bin/bash\necho custom-cargo\n", { mode: 0o755 });
-  const result = spawnSync("/bin/bash", ["-c", '. "$1" && ardia_cargo_on_path cargo rustup && command -v cargo rustup', "bash", lib], { env: { ...env, PATH: `${custom}:${env.PATH}` }, encoding: "utf8" });
+  writeTool(custom, "cargo", "echo custom-cargo");
+  const result = helperShell('. "$1" && ardia_cargo_on_path cargo rustup && command -v cargo rustup', { ...env, PATH: `${custom}:${env.PATH}` });
   assert.deepEqual(result.stdout.trim().split("\n"), [path.join(custom, "cargo"), path.join(rust, "rustup")]);
 });
 
-test("ardia_cargo_on_path takes cargo from a custom CARGO_HOME before Homebrew", () => {
-  const { env, rust } = sandbox("custom", { rustIn: "cargo-home" });
-  fakeRust(path.join(env.HOMEBREW_PREFIX, "opt", "rustup", "bin"));
-  const out = spawnSync("/bin/bash", ["-c", '. "$1" && ardia_cargo_on_path cargo rustup && command -v cargo rustup', "bash", lib], { env, encoding: "utf8" }).stdout.trim().split("\n");
-  assert.deepEqual(out, [path.join(rust, "cargo"), path.join(rust, "rustup")]);
-});
-
-test("ardia_cargo_on_path survives set -euo pipefail with several candidate folders", () => {
+test("ardia_cargo_on_path takes a custom CARGO_HOME before ~/.cargo and Homebrew, and survives set -euo pipefail", () => {
   const { env, rust } = sandbox("strict", { rustIn: "cargo-home" });
   fakeRust(path.join(env.HOME, ".cargo", "bin"));
   fakeRust(path.join(env.HOMEBREW_PREFIX, "opt", "rustup", "bin"));
-  const result = spawnSync("/bin/bash", ["-c", 'set -euo pipefail; . "$1"; ardia_cargo_on_path cargo rustc rustup; command -v cargo', "bash", lib], { env, encoding: "utf8" });
-  assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout.trim(), path.join(rust, "cargo"));
+  const result = helperShell('set -euo pipefail; . "$1"; ardia_cargo_on_path cargo rustc rustup; command -v cargo rustup', env);
+  ended(result, 0);
+  assert.deepEqual(result.stdout.trim().split("\n"), [path.join(rust, "cargo"), path.join(rust, "rustup")]);
 });
 
 for (const rustIn of ["brew", "cargo-home"]) {
@@ -156,6 +157,21 @@ for (const rustIn of ["brew", "cargo-home"]) {
     assert.match(calls(), /^cargo tree --locked -p mobile/m);
   });
 
+}
+
+function scriptOffenders(find, known = new Set()) {
+  const dirs = ["scripts", ...["apps", "crates", "plugins"].flatMap((top) => fs.readdirSync(path.join(repo, top)).map((name) => `${top}/${name}/scripts`))].filter((dir) => fs.existsSync(path.join(repo, dir)));
+  const offenders = [];
+  for (const dir of dirs) {
+    for (const entry of fs.readdirSync(path.join(repo, dir), { recursive: true }).map(String)) {
+      const name = `${dir}/${entry}`;
+      if (/(?:^|\/)node_modules\//.test(name) || /\.test\.(?:[cm]?[jt]s|ps1)$/.test(name) || known.has(name)) continue;
+      const file = path.join(repo, name);
+      if (!fs.statSync(file).isFile()) continue;
+      offenders.push(...find(name, fs.readFileSync(file, "utf8")));
+    }
+  }
+  return offenders;
 }
 
 function homeOnlyCargoLookups(name, text) {
@@ -195,19 +211,8 @@ test("the lookup checker flags every way a script reached for ~/.cargo/bin alone
 
 test("scripts find cargo and rustup through their shared helper, never in one home folder alone", () => {
   const known = new Set(["scripts/ci/rustup.sh"]);
-  const dirs = ["scripts", ...["apps", "crates", "plugins"].flatMap((top) => fs.readdirSync(path.join(repo, top)).map((name) => `${top}/${name}/scripts`))].filter((dir) => fs.existsSync(path.join(repo, dir)));
-  const offenders = [];
-  for (const dir of dirs) {
-    for (const entry of fs.readdirSync(path.join(repo, dir), { recursive: true }).map(String)) {
-      const name = `${dir}/${entry}`;
-      if (/(?:^|\/)node_modules\//.test(name) || /\.test\.(?:[cm]?[jt]s|ps1)$/.test(name) || known.has(name)) continue;
-      const file = path.join(repo, name);
-      if (!fs.statSync(file).isFile()) continue;
-      offenders.push(...homeOnlyCargoLookups(name, fs.readFileSync(file, "utf8")));
-    }
-  }
   for (const name of known) assert.ok(fs.existsSync(path.join(repo, name)), `${name} is gone; drop it from the baseline`);
-  assert.deepEqual(offenders, [], "source scripts/lib/cargo-path.sh and call ardia_cargo_on_path with the tools the script needs");
+  assert.deepEqual(scriptOffenders(homeOnlyCargoLookups, known), [], "source scripts/lib/cargo-path.sh and call ardia_cargo_on_path with the tools the script needs");
 });
 
 const GIT_ID = ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false"];
@@ -239,6 +244,18 @@ function runIn(dir, script, args, env) {
   return spawnSync(path.join(dir, script), args, { cwd: dir, env, encoding: "utf8", timeout: 60_000 });
 }
 
+function printedHash(dir, script, env) {
+  const result = ended(runIn(dir, script, ["--print-hash"], env), 0);
+  assert.match(result.stdout.trim(), /^[0-9a-f]{64}$/);
+  return result.stdout.trim();
+}
+
+const androidTree = (name) => miniRepo(name, {
+  git: false,
+  copy: ["scripts/platform/mobile/build-android-core.sh", "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "mobile/core/android/core.properties", "mobile/core/android/uniffi.toml"],
+  write: { "Cargo.toml": "", "Cargo.lock": "", "rust-toolchain.toml": "", "crates/mobile/src/lib.rs": "" },
+});
+
 test("apps/ios/scripts/release-ios refuses to archive while scripts/lib/cargo-path.sh has uncommitted changes", () => {
   const { env } = sandbox("release-ios", { overrides: { uname: "echo Darwin", xcodebuild: "exit 0" } });
   const dir = miniRepo("release-ios-tree", { copy: ["apps/ios/scripts/release-ios", "scripts/lib/releases.sh", "scripts/lib/cargo-path.sh", "version.env"] });
@@ -265,12 +282,7 @@ test("scripts/platform/linux/release.sh refuses a release while scripts/lib/carg
 test("scripts/platform/mobile/build-core.sh's inputs hash changes when scripts/lib/cargo-path.sh changes, committed or not", () => {
   const { env } = sandbox("build-core-digest");
   const dir = miniRepo("build-core-tree", { copy: ["scripts/platform/mobile/build-core.sh", "scripts/lib/cargo-path.sh"] });
-  const hash = () => {
-    const result = runIn(dir, "scripts/platform/mobile/build-core.sh", ["--print-hash"], env);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout.trim(), /^[0-9a-f]{64}$/);
-    return result.stdout.trim();
-  };
+  const hash = () => printedHash(dir, "scripts/platform/mobile/build-core.sh", env);
   const clean = hash();
   touchHelper(dir);
   const edited = hash();
@@ -281,64 +293,58 @@ test("scripts/platform/mobile/build-core.sh's inputs hash changes when scripts/l
 
 test("scripts/platform/mobile/build-android-core.sh's source hash changes when scripts/lib/cargo-path.sh changes", () => {
   const { env, rust } = sandbox("android-digest");
-  fs.writeFileSync(path.join(rust, "cargo"), '#!/bin/bash\n[ "$1" = tree ] && echo "mobile v0.1.0 ($PWD/crates/mobile)"\nexit 0\n', { mode: 0o755 });
-  const dir = miniRepo("android-tree", {
-    git: false,
-    copy: ["scripts/platform/mobile/build-android-core.sh", "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "mobile/core/android/core.properties", "mobile/core/android/uniffi.toml"],
-    write: { "Cargo.toml": "", "Cargo.lock": "", "rust-toolchain.toml": "", "crates/mobile/src/lib.rs": "" },
-  });
-  const hash = () => {
-    const result = runIn(dir, "scripts/platform/mobile/build-android-core.sh", ["--print-hash"], env);
-    assert.equal(result.status, 0, result.stderr);
-    assert.match(result.stdout.trim(), /^[0-9a-f]{64}$/);
-    return result.stdout.trim();
-  };
+  writeTool(rust, "cargo", `${CARGO_TREE}\nexit 0`);
+  const dir = androidTree("android-tree");
+  const hash = () => printedHash(dir, "scripts/platform/mobile/build-android-core.sh", env);
   const clean = hash();
   touchHelper(dir);
   assert.notEqual(hash(), clean);
 });
 
-const MISSING_RUSTC_SCRIPTS = [
-  { script: "scripts/platform/mobile/build-core.sh", args: [["--print-hash"], []] },
-  { script: "scripts/platform/mobile/build-android-core.sh", args: [["--print-hash"], ["--check", "--abi", "arm64-v8a"]] },
-];
-
-test("the mobile core scripts stop with a clear error instead of hashing a rustc --version that failed", () => {
-  for (const { script, args } of MISSING_RUSTC_SCRIPTS) {
-    for (const argv of args) {
-      const { env, rust } = sandbox("broken-rustc");
-      fs.writeFileSync(path.join(rust, "rustc"), "#!/bin/bash\nexit 1\n", { mode: 0o755 });
-      fs.writeFileSync(path.join(rust, "cargo"), '#!/bin/bash\n[ "$1" = tree ] && echo "mobile v0.1.0 ($PWD/crates/mobile)"\nexit 0\n', { mode: 0o755 });
-      const result = run(script, argv, env);
-      assert.notEqual(result.status, 0, `${script} ${argv.join(" ")}`);
-      assert.equal(result.stdout.match(/[0-9a-f]{64}/), null, `${script} ${argv.join(" ")} printed a hash`);
-      assert.match(result.stderr, /rustc --version failed/, `${script} ${argv.join(" ")}`);
-    }
-  }
-});
-
 const FALLBACK_RUSTC = ["/opt/homebrew/opt/rustup/bin/rustc", "/usr/local/opt/rustup/bin/rustc"].find((file) => fs.existsSync(file));
 
-test("the mobile core scripts stop with a clear error when no rustc can be found", { skip: FALLBACK_RUSTC && `${FALLBACK_RUSTC} is a fallback the helper always searches` }, () => {
-  for (const { script, args } of MISSING_RUSTC_SCRIPTS) {
-    for (const argv of args) {
-      const { env, base } = sandbox("missing-rustc", { rustIn: "none" });
+for (const { title, skip, rustIn, setup, stderr } of [
+  {
+    title: "the mobile core scripts stop with a clear error instead of hashing a rustc --version that failed",
+    rustIn: "brew",
+    setup: ({ env, rust }) => {
+      writeTool(rust, "rustc", "exit 1");
+      writeTool(rust, "cargo", `${CARGO_TREE}\nexit 0`);
+      return env;
+    },
+    stderr: /rustc --version failed/,
+  },
+  {
+    title: "the mobile core scripts stop with a clear error when no rustc can be found",
+    skip: FALLBACK_RUSTC && `${FALLBACK_RUSTC} is a fallback the helper always searches`,
+    rustIn: "none",
+    setup: ({ env, base }) => {
       const cargoOnly = path.join(base, "cargo-only");
-      fs.mkdirSync(cargoOnly);
-      fs.writeFileSync(path.join(cargoOnly, "cargo"), '#!/bin/bash\n[ "$1" = tree ] && echo "mobile v0.1.0 ($PWD/crates/mobile)"\nexit 0\n', { mode: 0o755 });
-      const result = run(script, argv, { ...env, PATH: `${env.PATH}:${cargoOnly}` });
+      writeTool(cargoOnly, "cargo", `${CARGO_TREE}\nexit 0`);
+      return { ...env, PATH: `${env.PATH}:${cargoOnly}` };
+    },
+    stderr: /rustc isn't on PATH/,
+  },
+]) {
+  test(title, { skip }, () => {
+    for (const [script, ...argv] of [
+      ["scripts/platform/mobile/build-core.sh", "--print-hash"],
+      ["scripts/platform/mobile/build-core.sh"],
+      ["scripts/platform/mobile/build-android-core.sh", "--print-hash"],
+      ["scripts/platform/mobile/build-android-core.sh", "--check", "--abi", "arm64-v8a"],
+    ]) {
+      const result = run(script, argv, setup(sandbox("no-rustc", { rustIn })));
       assert.notEqual(result.status, 0, `${script} ${argv.join(" ")}`);
       assert.equal(result.stdout.match(/[0-9a-f]{64}/), null, `${script} ${argv.join(" ")} printed a hash`);
-      assert.match(result.stderr, /rustc isn't on PATH/, `${script} ${argv.join(" ")}`);
+      assert.match(result.stderr, stderr, `${script} ${argv.join(" ")}`);
     }
-  }
-});
+  });
+}
 
 function standaloneAhead(env, base) {
   const standalone = path.join(base, "standalone-bin");
-  fs.mkdirSync(standalone, { recursive: true });
   for (const tool of ["cargo", "rustc"]) {
-    fs.writeFileSync(path.join(standalone, tool), `#!/bin/bash\nprintf '%s %s\\n' standalone:${tool} "$*" >>"$RUST_LOG"\n[ "$1" = --version ] && echo "${tool} 0.0.0 (standalone)"\nexit 0\n`, { mode: 0o755 });
+    writeTool(standalone, tool, `printf '%s %s\\n' standalone:${tool} "$*" >>"$RUST_LOG"\n[ "$1" = --version ] && echo "${tool} 0.0.0 (standalone)"\nexit 0`);
   }
   return `${standalone}:${env.PATH}`;
 }
@@ -346,25 +352,20 @@ function standaloneAhead(env, base) {
 function pinnedToolchain(base) {
   const bin = fakeRust(path.join(base, "rustup-home", "toolchains", "pinned", "bin"), "toolchain:");
   fs.rmSync(path.join(bin, "rustup"));
-  fs.writeFileSync(path.join(bin, "cargo"), `#!/bin/bash\nprintf '%s %s\\n' toolchain:cargo "$*" >>"$RUST_LOG"\n[ "$1" = tree ] && echo "mobile v0.1.0 ($PWD/crates/mobile)"\nexit 0\n`, { mode: 0o755 });
+  writeTool(bin, "cargo", `printf '%s %s\\n' toolchain:cargo "$*" >>"$RUST_LOG"\n${CARGO_TREE}\nexit 0`);
   return bin;
 }
 
 function fakeNdk(dir, version, hostTag) {
-  fs.mkdirSync(path.join(dir, "toolchains", "llvm", "prebuilt", hostTag, "bin"), { recursive: true });
+  writeTool(path.join(dir, "toolchains", "llvm", "prebuilt", hostTag, "bin"), "clang", "exit 0");
   fs.writeFileSync(path.join(dir, "source.properties"), `Pkg.Revision = ${version}\n`);
-  fs.writeFileSync(path.join(dir, "toolchains", "llvm", "prebuilt", hostTag, "bin", "clang"), "#!/bin/bash\nexit 0\n", { mode: 0o755 });
   return dir;
 }
 
 test("scripts/platform/mobile/build-android-core.sh hashes and builds with the pinned rustup toolchain over a standalone cargo earlier on PATH", () => {
   const { env, base, calls } = sandbox("android-pinned");
   const toolchain = pinnedToolchain(base);
-  const dir = miniRepo("android-pinned-tree", {
-    git: false,
-    copy: ["scripts/platform/mobile/build-android-core.sh", "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "mobile/core/android/core.properties", "mobile/core/android/uniffi.toml"],
-    write: { "Cargo.toml": "", "Cargo.lock": "", "rust-toolchain.toml": "", "crates/mobile/src/lib.rs": "" },
-  });
+  const dir = androidTree("android-pinned-tree");
   const ndkVersion = fs.readFileSync(path.join(dir, "mobile/core/android/core.properties"), "utf8").match(/^ndkVersion=(.+)$/m)[1];
   const ndk = fakeNdk(path.join(base, "ndk", ndkVersion), ndkVersion, process.platform === "darwin" ? "darwin-x86_64" : "linux-x86_64");
   const runEnv = { ...env, PATH: standaloneAhead(env, base), FAKE_TOOLCHAIN_BIN: toolchain, CARGO_TARGET_DIR: path.join(base, "target"), RUST_TOOLCHAIN_RETRY_DELAYS: "" };
@@ -419,12 +420,8 @@ test("scripts/platform/mobile/phonon/build-phonon-android builds with Rust's pin
 const LINUX_X64 = 'case "$1" in -s) echo Linux ;; -m) echo x86_64 ;; *) echo "Linux x86_64" ;; esac';
 
 function fakeZigbuild(cache) {
-  const zig = path.join(cache, "ardia-zigbuild", "zig-0.14.1");
-  const zigbuild = path.join(cache, "ardia-zigbuild", "cargo-zigbuild-0.24.1", "bin");
-  fs.mkdirSync(zig, { recursive: true });
-  fs.mkdirSync(zigbuild, { recursive: true });
-  fs.writeFileSync(path.join(zig, "zig"), "#!/bin/bash\necho 0.14.1\n", { mode: 0o755 });
-  fs.writeFileSync(path.join(zigbuild, "cargo-zigbuild"), `#!/bin/bash\n[ "$1" = --version ] && { echo "cargo-zigbuild 0.24.1"; exit 0; }\nprintf 'zigbuild %s with %s\\n' "$*" "$(command -v cargo)" >>"$RUST_LOG"\nexit 0\n`, { mode: 0o755 });
+  writeTool(path.join(cache, "ardia-zigbuild", "zig-0.14.1"), "zig", "echo 0.14.1");
+  writeTool(path.join(cache, "ardia-zigbuild", "cargo-zigbuild-0.24.1", "bin"), "cargo-zigbuild", `[ "$1" = --version ] && { echo "cargo-zigbuild 0.24.1"; exit 0; }\nprintf 'zigbuild %s with %s\\n' "$*" "$(command -v cargo)" >>"$RUST_LOG"\nexit 0`);
 }
 
 for (const native of [true, false]) {
@@ -532,18 +529,7 @@ test("the pin checker flags a script that adds a rustup target and runs a cargo 
 });
 
 test("scripts that run rustup target add build with the pinned rustup cargo through ardia_use_rustup_toolchain", () => {
-  const dirs = ["scripts", ...["apps", "crates", "plugins"].flatMap((top) => fs.readdirSync(path.join(repo, top)).map((name) => `${top}/${name}/scripts`))].filter((dir) => fs.existsSync(path.join(repo, dir)));
-  const offenders = [];
-  for (const dir of dirs) {
-    for (const entry of fs.readdirSync(path.join(repo, dir), { recursive: true }).map(String)) {
-      const name = `${dir}/${entry}`;
-      if (/(?:^|\/)node_modules\//.test(name) || /\.test\.(?:[cm]?[jt]s|ps1)$/.test(name)) continue;
-      const file = path.join(repo, name);
-      if (!fs.statSync(file).isFile()) continue;
-      offenders.push(...unpinnedTargetAdds(name, fs.readFileSync(file, "utf8")));
-    }
-  }
-  assert.deepEqual(offenders, [], "source scripts/lib/cargo-path.sh and call ardia_use_rustup_toolchain before the first cargo, or a standalone cargo earlier on PATH builds without the target rustup just added");
+  assert.deepEqual(scriptOffenders(unpinnedTargetAdds), [], "source scripts/lib/cargo-path.sh and call ardia_use_rustup_toolchain before the first cargo, or a standalone cargo earlier on PATH builds without the target rustup just added");
 });
 
 test("ardia_use_rustup_toolchain refuses a rustup that names no executable cargo", () => {

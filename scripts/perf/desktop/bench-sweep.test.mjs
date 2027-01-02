@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as sweep from "./bench-sweep.mjs";
 
-const { environmentOf, exited, findMarked, insideAny, markedBy, markerProblem, parentOf, stopMarked } = sweep;
+const { canonical, environmentOf, exited, findMarked, insideAny, markedBy, markerProblem, parentOf, stopMarked } = sweep;
 
 const alive = (pid) => pid > 0 && !exited(pid);
 
@@ -172,9 +172,7 @@ test("stop signals only marked processes: the owner's Ardia (same executable, it
   assert.deepEqual(owner.signals(), []);
 }));
 
-test("a data dir spelled through a symlink still matches its marker, and a sibling of the marker never does", withDir(async (dir) => {
-  const { symlinkSync } = await import("node:fs");
-  const { canonical } = await import("./bench-sweep.mjs");
+test("a data dir spelled through a symlink still matches its marker, and a sibling of the marker never does", withDir((dir) => {
   mkdirSync(join(dir, "real", "gate", "prep"), { recursive: true });
   symlinkSync(join(dir, "real"), join(dir, "alias"));
   const marker = join(dir, "real", "gate", "prep");
@@ -185,26 +183,12 @@ test("a data dir spelled through a symlink still matches its marker, and a sibli
   assert.equal(markedBy({ ARDIA_DATA_DIR: "relative/path" }, [canonical(marker)]), false);
 }));
 
-test("an instance whose data dir holds a space is found by its folder, and never by the part before the space", withDir(async (dir, started) => {
+const findsAndStopsSpaced = (asPlatform) => withDir(async (dir, started) => {
   const spaced = join(dir, "qg test");
   const data = join(spaced, "round1", "data");
   mkdirSync(spaced);
   const app = launchLikeOpen(dir, "spaced", { ARDIA_DATA_DIR: data }, "plain", started);
-  assert.equal(environmentOf(app.pid)?.ARDIA_DATA_DIR, data);
-  assert.ok(findMarked([spaced]).includes(app.pid));
-  assert.ok(!findMarked([join(dir, "qg")]).includes(app.pid));
-  const r = await stopMarked([spaced], { quitSecs: 1, killSecs: 3 });
-  assert.ok(r.found.includes(app.pid), `stop found ${JSON.stringify(r.found)}, not ${app.pid}`);
-  assert.deepEqual(r.left, []);
-  assert.equal(alive(app.pid), false);
-}));
-
-test("on a Mac, where ps joins the environment into one line, an instance under a folder with a space is still found and stopped", { skip: process.platform !== "linux" && "stands in for macOS through /proc" }, withDir(async (dir, started) => {
-  const spaced = join(dir, "qg test");
-  const data = join(spaced, "round1", "data");
-  mkdirSync(spaced);
-  const app = launchLikeOpen(dir, "spaced", { ARDIA_DATA_DIR: data }, "plain", started);
-  const seen = await asMac(dir, async () => ({
+  const seen = await asPlatform(dir, () => ({
     data: environmentOf(app.pid)?.ARDIA_DATA_DIR,
     found: findMarked([spaced]),
     sibling: findMarked([join(dir, "qg")]),
@@ -212,11 +196,15 @@ test("on a Mac, where ps joins the environment into one line, an instance under 
   assert.ok(seen.found.includes(app.pid), `found ${JSON.stringify(seen.found)}, not ${app.pid}: --under '${spaced}' matched nothing, read ARDIA_DATA_DIR=${seen.data}`);
   assert.ok(!seen.sibling.includes(app.pid), "the folder before the space must not match");
   assert.equal(seen.data, data);
-  const r = await asMac(dir, () => stopMarked([spaced], { quitSecs: 1, killSecs: 3 }));
+  const r = await asPlatform(dir, () => stopMarked([spaced], { quitSecs: 1, killSecs: 3 }));
   assert.ok(r.found.includes(app.pid), `stop found ${JSON.stringify(r.found)}, not ${app.pid}`);
   assert.deepEqual(r.left, []);
   assert.equal(alive(app.pid), false);
-}));
+});
+
+test("an instance whose data dir holds a space is found by its folder, and never by the part before the space", findsAndStopsSpaced((_, run) => run()));
+
+test("on a Mac, where ps joins the environment into one line, an instance under a folder with a space is still found and stopped", { skip: process.platform !== "linux" && "stands in for macOS through /proc" }, findsAndStopsSpaced(asMac));
 
 test("a process's procargs2 decodes to its environment: spaces stay in values, argv and apple strings are never environment", () => {
   const spaced = "/Users/perf/qg test/round1/data";

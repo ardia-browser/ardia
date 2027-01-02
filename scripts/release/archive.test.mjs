@@ -30,6 +30,15 @@ function fakePort() {
   return tree;
 }
 
+function runArchive(tree, dist, [version, build, channel], { env, ...opts } = {}) {
+  return spawnSync("bash", [archive, dist, "/nonexistent/Chromium Framework.framework", join(dist, "target"), version, build, channel, "14.0"], {
+    cwd: root,
+    encoding: "utf8",
+    env: { ...process.env, GPUI_TREE: tree, ...env },
+    ...opts,
+  });
+}
+
 function runTool(cmd, args, opts = {}) {
   const result = spawnSync(cmd, args, { encoding: "utf8", ...opts });
   assert.equal(result.status, 0, `${cmd} ${args.join(" ")} failed:\n${result.stderr}\n${result.stdout}`);
@@ -47,12 +56,7 @@ function compileMachO(dir, name, source, extraFlags = []) {
 
 test("the port is built from its own checkout, where rustup reads its toolchain pin, and a failure shows the compiler's error", () => {
   const tree = fakePort();
-  const dist = testFolder("archive-dist-");
-  const result = spawnSync("bash", [archive, dist, "/nonexistent/Chromium Framework.framework", join(dist, "target"), "0.2.50-nightly.1", "142", "nightly", "14.0"], {
-    cwd: root,
-    encoding: "utf8",
-    env: { ...process.env, GPUI_TREE: tree },
-  });
+  const result = runArchive(tree, testFolder("archive-dist-"), ["0.2.50-nightly.1", "142", "nightly"]);
   assert.notEqual(result.status, 0);
   assert.equal(readFileSync(join(tree, "built-from"), "utf8").trim(), tree, result.stderr);
   assert.match(result.stderr, /error\[E0658\]: the reason the build failed/);
@@ -63,10 +67,7 @@ test("a failed Metal install stops the release before the port bundler runs", ()
   const tree = fakePort();
   mkdirSync(join(tree, "prep"));
   writeFileSync(join(tree, "prep/metal.rc"), "1");
-  const result = spawnSync("bash", [archive, tree, "/unused", join(tree, "target"), "0.2.50", "143", "stable", "14.0"], {
-    cwd: root, encoding: "utf8", timeout: 5000,
-    env: { ...process.env, GPUI_TREE: tree, RUNNER_TEMP: tree, ARDIA_WAIT_FOR_METAL: "1" },
-  });
+  const result = runArchive(tree, tree, ["0.2.50", "143", "stable"], { timeout: 5000, env: { RUNNER_TEMP: tree, ARDIA_WAIT_FOR_METAL: "1" } });
   assert.equal(result.status, 1);
   assert.match(result.stdout, /metal failed/);
   assert.throws(() => statSync(join(tree, "built-from")), { code: "ENOENT" });
@@ -74,12 +75,7 @@ test("a failed Metal install stops the release before the port bundler runs", ()
 
 test("release archives build the port with release branding, never the dev build's name and icon", () => {
   const tree = fakePort();
-  const dist = testFolder("archive-dist-");
-  spawnSync("bash", [archive, dist, "/nonexistent/Chromium Framework.framework", join(dist, "target"), "0.2.50", "143", "stable", "14.0"], {
-    cwd: root,
-    encoding: "utf8",
-    env: { ...process.env, GPUI_TREE: tree },
-  });
+  runArchive(tree, testFolder("archive-dist-"), ["0.2.50", "143", "stable"]);
   const args = readFileSync(join(tree, "built-with"), "utf8").trim().split("\n");
   const brand = args.indexOf("--brand");
   assert.ok(brand >= 0, `the bundler ran with ${args.join(" ")}`);
@@ -88,7 +84,6 @@ test("release archives build the port with release branding, never the dev build
 
 test("a release missing a downloaded resource shows why the download failed, not just that the resource is missing", () => {
   const tree = fakePort();
-  const dist = testFolder("archive-dist-");
   writeFileSync(
     join(tree, "scripts/platform/macos.sh"),
     `#!/usr/bin/env bash
@@ -105,11 +100,7 @@ echo "error: no source served Chromium's HSTS preload list at 158.0.8127.36 matc
 echo "macos: warning: the HSTS preload list could not be built; WebKit tabs upgrade only known hosts"
 `,
   );
-  const result = spawnSync("bash", [archive, dist, "/nonexistent/Chromium Framework.framework", join(dist, "target"), "0.2.52-nightly.2", "157", "nightly", "14.0"], {
-    cwd: root,
-    encoding: "utf8",
-    env: { ...process.env, GPUI_TREE: tree },
-  });
+  const result = runArchive(tree, testFolder("archive-dist-"), ["0.2.52-nightly.2", "157", "nightly"]);
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /curl: \(56\) The requested URL returned error: 503/);
   assert.match(result.stderr, /error: no source served Chromium's HSTS preload list/);

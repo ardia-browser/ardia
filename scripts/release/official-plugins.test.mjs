@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { dirname, join } from "node:path";
+import { text } from "node:stream/consumers";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import "../lib/scratch-git.mjs";
@@ -13,39 +15,39 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const tool = join(root, "scripts/release/official-plugins.py");
 const realPin = JSON.parse(readFileSync(join(root, "spec/data/official-plugins.json"), "utf8"));
 
-function run(args, { ok = true } = {}) {
-  const result = spawnSync("python3", ["-I", tool, ...args], { encoding: "utf8" });
-  if (ok) assert.equal(result.status, 0, result.stderr);
-  else assert.notEqual(result.status, 0, `expected a refusal, got: ${result.stdout}`);
-  return result.stdout + result.stderr;
+function outcome({ status, stdout, stderr }, ok) {
+  if (ok) assert.equal(status, 0, stderr);
+  else assert.notEqual(status, 0, `expected a refusal, got: ${stdout}`);
+  return stdout + stderr;
 }
 
-function runAsync(args, { ok = true } = {}) {
-  return new Promise((resolve, reject) => {
-    const started = performance.now();
-    const child = spawn("python3", ["-I", tool, ...args], { stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.setEncoding("utf8");
-    child.stderr.setEncoding("utf8");
-    child.stdout.on("data", (chunk) => (stdout += chunk));
-    child.stderr.on("data", (chunk) => (stderr += chunk));
-    child.on("error", reject);
-    child.on("close", (status) => {
-      try {
-        if (ok) assert.equal(status, 0, stderr);
-        else assert.notEqual(status, 0, `expected a refusal, got: ${stdout}`);
-        resolve({ output: stdout + stderr, elapsedMs: performance.now() - started });
-      } catch (error) {
-        reject(error);
-      }
-    });
-  });
+function run(args, { ok = true } = {}) {
+  return outcome(spawnSync("python3", ["-I", tool, ...args], { encoding: "utf8" }), ok);
+}
+
+async function runAsync(args, { ok = true } = {}) {
+  const child = spawn("python3", ["-I", tool, ...args], { stdio: ["ignore", "pipe", "pipe"] });
+  const [stdout, stderr, [status]] = await Promise.all([text(child.stdout), text(child.stderr), once(child, "close")]);
+  return outcome({ status, stdout, stderr }, ok);
 }
 
 function startFixtureServer(artifactsDir, handler) {
   return new Promise((resolve, reject) => {
-    const server = createServer((req, res) => handler(req, res, artifactsDir));
+    const server = createServer((req, res) => {
+      const name = req.url.replace(/^\/+/, "");
+      const send = (headers = {}) => {
+        const path = join(artifactsDir, name);
+        if (!existsSync(path)) {
+          res.writeHead(404);
+          res.end("missing");
+          return;
+        }
+        const body = readFileSync(path);
+        res.writeHead(200, { "Content-Length": String(body.length), ...headers });
+        res.end(body);
+      };
+      handler(name, res, send);
+    });
     server.on("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
@@ -61,23 +63,29 @@ function startFixtureServer(artifactsDir, handler) {
   });
 }
 
-function tarball(dir, name, top, files, extra = () => {}) {
+function tarball(dir, name, top, files) {
   const work = testFolder("ac-pin-src-");
   for (const [path, body] of Object.entries(files)) {
     mkdirSync(join(work, top, path, ".."), { recursive: true });
     writeFileSync(join(work, top, path), body);
   }
   for (const program of ["bin/ardia", "bin/ardia.exe"]) if (existsSync(join(work, top, program))) chmodSync(join(work, top, program), 0o755);
-  extra(join(work, top));
   execFileSync("tar", ["-czf", join(dir, name), "-C", work, top], { env: { ...process.env, COPYFILE_DISABLE: "1" } });
 }
 
-function scratch({ pluginVersion = "0.3.0", link = false } = {}) {
+function pluginJson(path = "bin/ardia", programs = [{ name: "ardia", path, claim: true }]) {
+  return JSON.stringify({ manifest: 3, id: "cli", version: "0.3.0", contributes: { programs } });
+}
+
+function sha256Of(path) {
+  return createHash("sha256").update(readFileSync(path)).digest("hex");
+}
+
+function scratch() {
   const dir = testFolder("ac-pin-");
   const artifacts = join(dir, "artifacts");
   mkdirSync(artifacts);
-  tarball(artifacts, "cli-plugin-0.3.0-macos-arm64.tar.gz", "cli", { "plugin.json": JSON.stringify({ manifest: 3, id: "cli", version: pluginVersion, contributes: { programs: [{ name: "ardia", path: "bin/ardia", claim: true }] } }), "bin/ardia": "#!/bin/sh\necho ardia 0.3.0\n" }, link ? (top) => symlinkSync("/etc/passwd", join(top, "bin/evil")) : undefined);
-  tarball(artifacts, "cli-plugin-0.3.0-linux-x64.tar.gz", "cli", { "plugin.json": JSON.stringify({ manifest: 3, id: "cli", version: "0.3.0", contributes: { programs: [{ name: "ardia", path: "bin/ardia", claim: true }] } }), "bin/ardia": "#!/bin/sh\necho ardia 0.3.0\n" });
+  for (const platform of ["macos-arm64", "linux-x64"]) tarball(artifacts, `cli-plugin-0.3.0-${platform}.tar.gz`, "cli", { "plugin.json": pluginJson(), "bin/ardia": "#!/bin/sh\necho ardia 0.3.0\n" });
   tarball(artifacts, "ardia-cli-0.3.0-linux-x64.tar.gz", "ardia-cli-0.3.0", { "bin/ardia": "#!/bin/sh\necho ardia 0.3.0\n", "python/README": "python" });
   writeFileSync(join(artifacts, "install.sh"), readFileSync(join(root, "packaging/cli/install.sh")));
   const pin = join(dir, "pin.json");
@@ -94,7 +102,16 @@ function scratch({ pluginVersion = "0.3.0", link = false } = {}) {
     },
   });
   writeFileSync(pin, JSON.stringify(unpublished));
-  return { dir, artifacts, pin };
+  const args = ["--pin", pin, "--from", artifacts];
+  return {
+    dir,
+    artifacts,
+    pin,
+    args,
+    pinCli: () => run([...args, "pin", "cli", "0.3.0"]),
+    works: (...rest) => run([...args, ...rest]),
+    refuses: (...rest) => run([...args, ...rest], { ok: false }),
+  };
 }
 
 test("the checked-in pin is well formed and packaging/cli/install.sh is its installer", () => {
@@ -102,40 +119,40 @@ test("the checked-in pin is well formed and packaging/cli/install.sh is its inst
 });
 
 test("an artifact that isn't published yet is refused with what to do", () => {
-  const { dir, artifacts, pin } = scratch();
-  const out = run(["--pin", pin, "--from", artifacts, "fetch", "cli", "macos-arm64", join(dir, "cli.tar.gz")], { ok: false });
+  const { dir, refuses } = scratch();
+  const out = refuses("fetch", "cli", "macos-arm64", join(dir, "cli.tar.gz"));
   assert.match(out, /has no SHA-256 for cli-plugin-0\.3\.0-macos-arm64\.tar\.gz: publish it from its repo, then run official-plugins\.py pin cli 0\.3\.0/);
 });
 
 test("pinned and verified: the local copy the release smoke installs from, and the pin Info.plist carries", () => {
-  const { dir, artifacts, pin } = scratch();
-  run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
+  const { dir, pin, pinCli, works } = scratch();
+  pinCli();
   const pinned = JSON.parse(readFileSync(pin, "utf8")).plugins[0];
   assert.match(pinned.artifacts["macos-arm64"].sha256, /^[0-9a-f]{64}$/);
   assert.equal(pinned.release, "https://github.com/ardia-browser/ardia/releases/download/cli-v0.3.0", "releases come from this repo, whatever repo the last pin named");
-  run(["--pin", pin, "--from", artifacts, "fixtures", join(dir, "fixtures")]);
+  works("fixtures", join(dir, "fixtures"));
   assert.deepEqual(readdirSync(join(dir, "fixtures")), ["cli-plugin-0.3.0-macos-arm64.tar.gz"]);
   const signed = JSON.parse(run(["--pin", pin, "signed-pin"]));
   assert.deepEqual(signed.plugins[0].artifacts["macos-arm64"], pinned.artifacts["macos-arm64"]);
-  const half = structuredClone(JSON.parse(readFileSync(pin, "utf8")));
+  const half = JSON.parse(readFileSync(pin, "utf8"));
   half.plugins[0].artifacts["linux-x64"].sha256 = null;
   writeFileSync(pin, JSON.stringify(half));
   assert.equal(JSON.parse(run(["--pin", pin, "signed-pin"])).plugins[0].artifacts["linux-x64"], undefined, "Info.plist holds no null: an unpublished artifact is left out");
 });
 
 test("a changed artifact is refused", () => {
-  const changed = scratch();
-  run(["--pin", changed.pin, "--from", changed.artifacts, "pin", "cli", "0.3.0"]);
-  writeFileSync(join(changed.artifacts, "cli-plugin-0.3.0-macos-arm64.tar.gz"), "swapped");
-  assert.match(run(["--pin", changed.pin, "--from", changed.artifacts, "fixtures", join(changed.dir, "fixtures")], { ok: false }), /not the pinned/);
-  assert.equal(existsSync(join(changed.dir, "fixtures", "cli-plugin-0.3.0-macos-arm64.tar.gz")), false);
+  const { dir, artifacts, pinCli, refuses } = scratch();
+  pinCli();
+  writeFileSync(join(artifacts, "cli-plugin-0.3.0-macos-arm64.tar.gz"), "swapped");
+  assert.match(refuses("fixtures", join(dir, "fixtures")), /not the pinned/);
+  assert.equal(existsSync(join(dir, "fixtures", "cli-plugin-0.3.0-macos-arm64.tar.gz")), false);
 });
 
 test("Linux gets the pinned command under the app's version, the name its engine's installer expects", () => {
-  const { dir, artifacts, pin } = scratch();
-  run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
+  const { dir, pinCli, works } = scratch();
+  pinCli();
   const out = join(dir, "ardia-cli-0.2.48-linux-x64.tar.gz");
-  run(["--pin", pin, "--from", artifacts, "linux-cli", "0.2.48", out]);
+  works("linux-cli", "0.2.48", out);
   const names = execFileSync("tar", ["-tzf", out], { encoding: "utf8" }).trim().split("\n").sort();
   assert.ok(names.includes("ardia-cli-0.2.48/bin/ardia"), names.join(" "));
   assert.ok(names.every((n) => n.startsWith("ardia-cli-0.2.48")), names.join(" "));
@@ -155,9 +172,9 @@ test("each CLI platform pins separate plugin and standalone archives for the sam
 });
 
 test("plugin and standalone downloads are checked for their own layout", () => {
-  const { dir, artifacts, pin } = scratch();
-  run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
-  run(["--pin", pin, "--from", artifacts, "fetch", "cli", "linux-x64", join(dir, "plugin.tar.gz")]);
+  const { dir, pin, pinCli, works, refuses } = scratch();
+  pinCli();
+  works("fetch", "cli", "linux-x64", join(dir, "plugin.tar.gz"));
   const names = execFileSync("tar", ["-tzf", join(dir, "plugin.tar.gz")], { encoding: "utf8" }).trim().split("\n");
   assert.ok(names.includes("cli/plugin.json"), names.join(" "));
   const swapped = JSON.parse(readFileSync(pin, "utf8"));
@@ -165,27 +182,27 @@ test("plugin and standalone downloads are checked for their own layout", () => {
   swapped.plugins[0].artifacts["linux-x64"] = standalone;
   swapped.plugins[0].artifacts["linux-x64-standalone"] = plugin;
   writeFileSync(pin, JSON.stringify(swapped));
-  assert.match(run(["--pin", pin, "--from", artifacts, "fetch", "cli", "linux-x64", join(dir, "swapped.tar.gz")], { ok: false }), /ardia-cli-0\.3\.0-linux-x64\.tar\.gz, pinned as cli's linux-x64 .* has 'ardia-cli-0\.3\.0' outside cli\//);
-  assert.match(run(["--pin", pin, "--from", artifacts, "linux-cli", "0.2.48", join(dir, "ardia-cli-0.2.48-linux-x64.tar.gz")], { ok: false }), /cli-plugin-0\.3\.0-linux-x64\.tar\.gz, pinned as cli's linux-x64-standalone .* has 'cli' outside ardia-cli-0\.3\.0\//);
+  assert.match(refuses("fetch", "cli", "linux-x64", join(dir, "swapped.tar.gz")), /ardia-cli-0\.3\.0-linux-x64\.tar\.gz, pinned as cli's linux-x64 .* has 'ardia-cli-0\.3\.0' outside cli\//);
+  assert.match(refuses("linux-cli", "0.2.48", join(dir, "ardia-cli-0.2.48-linux-x64.tar.gz")), /cli-plugin-0\.3\.0-linux-x64\.tar\.gz, pinned as cli's linux-x64-standalone .* has 'cli' outside ardia-cli-0\.3\.0\//);
   assert.equal(existsSync(join(dir, "swapped.tar.gz")), false);
   assert.equal(existsSync(join(dir, "ardia-cli-0.2.48-linux-x64.tar.gz")), false);
 });
 
 test("a plugin folder with a .. member, or a plugin.json that's missing, older than the pin or another plugin's, is refused", () => {
-  const { dir, artifacts, pin } = scratch();
-  tarball(artifacts, "cli-plugin-0.3.0-linux-x64.tar.gz", "cli", { "README": "no manifest", "bin/ardia": "#!/bin/sh\n" });
-  run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
-  assert.match(run(["--pin", pin, "--from", artifacts, "fetch", "cli", "linux-x64", join(dir, "a.tar.gz")], { ok: false }), /has no cli\/plugin\.json/);
-  tarball(artifacts, "cli-plugin-0.3.0-linux-x64.tar.gz", "cli", { "plugin.json": JSON.stringify({ manifest: 3, id: "cli", version: "9.9.9" }), "bin/ardia": "#!/bin/sh\n" });
-  run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
-  assert.match(run(["--pin", pin, "--from", artifacts, "fetch", "cli", "linux-x64", join(dir, "b.tar.gz")], { ok: false }), /plugin\.json that isn't cli 0\.3\.0/);
-  tarball(artifacts, "cli-plugin-0.3.0-linux-x64.tar.gz", "cli", { "plugin.json": JSON.stringify({ manifest: 1, name: "cli", version: "0.3.0" }), "bin/ardia": "#!/bin/sh\n" });
-  run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
-  assert.match(run(["--pin", pin, "--from", artifacts, "fetch", "cli", "linux-x64", join(dir, "c.tar.gz")], { ok: false }), /isn't manifest 3 with an id, as the pin says/);
+  const { dir, artifacts, pinCli, refuses } = scratch();
+  const archive = "cli-plugin-0.3.0-linux-x64.tar.gz";
   const packer = "import io, json, sys, tarfile\nwith tarfile.open(sys.argv[1], 'w:gz') as t:\n  for name, body in (('cli/plugin.json', json.dumps({'manifest': 3, 'id': 'cli', 'version': '0.3.0'}).encode()), ('cli/../outside', b'x')):\n    info = tarfile.TarInfo(name); info.size = len(body); t.addfile(info, io.BytesIO(body))\n";
-  execFileSync("python3", ["-I", "-c", packer, join(artifacts, "cli-plugin-0.3.0-linux-x64.tar.gz")]);
-  run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
-  assert.match(run(["--pin", pin, "--from", artifacts, "fetch", "cli", "linux-x64", join(dir, "d.tar.gz")], { ok: false }), /has 'cli\/\.\.\/outside' outside cli\//);
+  const folder = (files) => () => tarball(artifacts, archive, "cli", { ...files, "bin/ardia": "#!/bin/sh\n" });
+  for (const [pack, why] of [
+    [folder({ README: "no manifest" }), /has no cli\/plugin\.json/],
+    [folder({ "plugin.json": JSON.stringify({ manifest: 3, id: "cli", version: "9.9.9" }) }), /plugin\.json that isn't cli 0\.3\.0/],
+    [folder({ "plugin.json": JSON.stringify({ manifest: 1, name: "cli", version: "0.3.0" }) }), /isn't manifest 3 with an id, as the pin says/],
+    [() => execFileSync("python3", ["-I", "-c", packer, join(artifacts, archive)]), /has 'cli\/\.\.\/outside' outside cli\//],
+  ]) {
+    pack();
+    pinCli();
+    assert.match(refuses("fetch", "cli", "linux-x64", join(dir, "out.tar.gz")), why);
+  }
 });
 
 test("the program registry is the pin's reservations and legacy installs, with or without anything installed", () => {
@@ -250,74 +267,69 @@ test("a history missing a pinned release fails the check, and a malformed one is
 });
 
 test("arm64 Linux requires its own standalone command pin", () => {
-  const { dir, artifacts, pin } = scratch();
+  const { dir, artifacts, pin, pinCli, works, refuses } = scratch();
   const out = join(dir, "ardia-cli-0.2.48-linux-arm64.tar.gz");
-  const args = ["--pin", pin, "--from", artifacts];
-  run([...args, "pin", "cli", "0.3.0"]);
-  run([...args, "linux-cli", "--cpu", "arm64", "0.2.48", out], { ok: false });
+  pinCli();
+  refuses("linux-cli", "--cpu", "arm64", "0.2.48", out);
   assert.equal(existsSync(out), false);
   tarball(artifacts, "ardia-cli-0.3.0-linux-arm64.tar.gz", "ardia-cli-0.3.0", { "bin/ardia": "arm64" });
   tarball(artifacts, "cli-plugin-0.3.0-linux-arm64.tar.gz", "cli", { "bin/ardia": "arm64" });
-  run([...args, "pin", "cli", "0.3.0"]);
+  pinCli();
   assert.match(JSON.parse(readFileSync(pin)).plugins[0].artifacts["linux-arm64"].sha256, /^[0-9a-f]{64}$/);
-  run([...args, "linux-cli", "--cpu", "arm64", "0.2.48", out]);
+  works("linux-cli", "--cpu", "arm64", "0.2.48", out);
   assert.equal(readFileSync(out).readUInt32LE(4), 0, "the two release lanes need identical CLI archives regardless of build time");
   assert.equal(execFileSync("tar", ["-xOzf", out, "ardia-cli-0.2.48/bin/ardia"], { encoding: "utf8" }), "arm64");
 });
 
-function windowsRelease(artifacts, platform, { path = "bin/ardia.exe", files = { "bin/ardia.exe": "MZ" }, programs = [{ name: "ardia", path, claim: true }] } = {}) {
-  const manifest = { manifest: 3, id: "cli", version: "0.3.0", contributes: { programs } };
-  tarball(artifacts, `cli-plugin-0.3.0-${platform}.tar.gz`, "cli", { "plugin.json": JSON.stringify(manifest), ...files });
+function windowsRelease(artifacts, platform, { path = "bin/ardia.exe", files = { "bin/ardia.exe": "MZ" }, programs } = {}) {
+  tarball(artifacts, `cli-plugin-0.3.0-${platform}.tar.gz`, "cli", { "plugin.json": pluginJson(path, programs), ...files });
   tarball(artifacts, `ardia-cli-0.3.0-${platform}.tar.gz`, "ardia-cli-0.3.0", { "bin/ardia.exe": "MZ" });
 }
 
 test("pin picks up the Windows x64 and arm64 plugin folders and commands once a release has them, then requires them", () => {
-  const { dir, artifacts, pin } = scratch();
-  const args = ["--pin", pin, "--from", artifacts];
-  run([...args, "pin", "cli", "0.3.0"]);
+  const { dir, artifacts, pin, pinCli, works, refuses } = scratch();
+  pinCli();
   const before = JSON.parse(readFileSync(pin, "utf8")).plugins[0].artifacts;
   for (const key of ["windows-x64", "windows-x64-standalone", "windows-arm64", "windows-arm64-standalone"]) assert.equal(before[key], undefined, `${key} isn't released yet, so it isn't pinned`);
-  run([...args, "fetch", "cli", "windows-x64", join(dir, "none.tar.gz")], { ok: false });
+  refuses("fetch", "cli", "windows-x64", join(dir, "none.tar.gz"));
   for (const platform of ["windows-x64", "windows-arm64"]) windowsRelease(artifacts, platform);
-  run([...args, "pin", "cli", "0.3.0"]);
+  pinCli();
   const pinned = JSON.parse(readFileSync(pin, "utf8")).plugins[0].artifacts;
   for (const platform of ["windows-x64", "windows-arm64"]) {
     assert.equal(pinned[platform].file, `cli-plugin-0.3.0-${platform}.tar.gz`);
     assert.equal(pinned[`${platform}-standalone`].file, `ardia-cli-0.3.0-${platform}.tar.gz`);
     for (const key of [platform, `${platform}-standalone`]) {
-      assert.equal(pinned[key].sha256, createHash("sha256").update(readFileSync(join(artifacts, pinned[key].file))).digest("hex"));
+      assert.equal(pinned[key].sha256, sha256Of(join(artifacts, pinned[key].file)));
     }
-    run([...args, "fetch", "cli", platform, join(dir, `${platform}.tar.gz`)]);
-    run([...args, "fetch", "cli", `${platform}-standalone`, join(dir, `${platform}-standalone.tar.gz`)]);
+    works("fetch", "cli", platform, join(dir, `${platform}.tar.gz`));
+    works("fetch", "cli", `${platform}-standalone`, join(dir, `${platform}-standalone.tar.gz`));
     assert.equal(execFileSync("tar", ["-xOzf", join(dir, `${platform}.tar.gz`), "cli/bin/ardia.exe"], { encoding: "utf8" }), "MZ");
   }
-  run([...args, "published", "cli", "windows-x64"]);
-  assert.deepEqual(JSON.parse(run([...args, "signed-pin"])).plugins[0].artifacts["windows-arm64"], pinned["windows-arm64"]);
+  works("published", "cli", "windows-x64");
+  assert.deepEqual(JSON.parse(works("signed-pin")).plugins[0].artifacts["windows-arm64"], pinned["windows-arm64"]);
   rmSync(join(artifacts, "cli-plugin-0.3.0-windows-arm64.tar.gz"));
   const kept = readFileSync(pin, "utf8");
-  assert.match(run([...args, "pin", "cli", "0.3.0"], { ok: false }), /cli-plugin-0\.3\.0-windows-arm64\.tar\.gz/);
+  assert.match(refuses("pin", "cli", "0.3.0"), /cli-plugin-0\.3\.0-windows-arm64\.tar\.gz/);
   assert.equal(readFileSync(pin, "utf8"), kept, "a release that drops a pinned Windows build leaves the pin as it was");
 });
 
 test("a Windows plugin folder whose program Windows can't run, or that lacks it, is refused", () => {
-  const { dir, artifacts, pin } = scratch();
-  const args = ["--pin", pin, "--from", artifacts];
-  windowsRelease(artifacts, "windows-x64", { path: "bin/ardia", files: { "bin/ardia": "#!/bin/sh\n" } });
-  run([...args, "pin", "cli", "0.3.0"]);
-  assert.match(run([...args, "fetch", "cli", "windows-x64", join(dir, "a.tar.gz")], { ok: false }), /declares the program 'bin\/ardia' in cli\/plugin\.json, which Windows can't run: it must end in \.exe/);
-  windowsRelease(artifacts, "windows-x64", { files: { "bin/ardia": "#!/bin/sh\n" } });
-  run([...args, "pin", "cli", "0.3.0"]);
-  assert.match(run([...args, "fetch", "cli", "windows-x64", join(dir, "b.tar.gz")], { ok: false }), /declares the program 'bin\/ardia\.exe' in cli\/plugin\.json, and cli\/bin\/ardia\.exe isn't in it/);
-  for (const programs of [{ name: "ardia", path: "bin/ardia.exe" }, "bin/ardia.exe", null]) {
-    windowsRelease(artifacts, "windows-x64", { programs });
-    run([...args, "pin", "cli", "0.3.0"]);
-    assert.match(run([...args, "fetch", "cli", "windows-x64", join(dir, "b.tar.gz")], { ok: false }), /has a contributes\.programs in cli\/plugin\.json that isn't a list/);
+  const { dir, artifacts, pinCli, works, refuses } = scratch();
+  const refused = join(dir, "refused.tar.gz");
+  for (const [release, why] of [
+    [{ path: "bin/ardia", files: { "bin/ardia": "#!/bin/sh\n" } }, /declares the program 'bin\/ardia' in cli\/plugin\.json, which Windows can't run: it must end in \.exe/],
+    [{ files: { "bin/ardia": "#!/bin/sh\n" } }, /declares the program 'bin\/ardia\.exe' in cli\/plugin\.json, and cli\/bin\/ardia\.exe isn't in it/],
+    ...[{ name: "ardia", path: "bin/ardia.exe" }, "bin/ardia.exe", null].map((programs) => [{ programs }, /has a contributes\.programs in cli\/plugin\.json that isn't a list/]),
+  ]) {
+    windowsRelease(artifacts, "windows-x64", release);
+    pinCli();
+    assert.match(refuses("fetch", "cli", "windows-x64", refused), why);
+    assert.equal(existsSync(refused), false);
   }
-  assert.equal(existsSync(join(dir, "a.tar.gz")) || existsSync(join(dir, "b.tar.gz")), false);
   windowsRelease(artifacts, "windows-x64");
-  run([...args, "pin", "cli", "0.3.0"]);
-  run([...args, "fetch", "cli", "windows-x64", join(dir, "c.tar.gz")]);
-  run([...args, "fetch", "cli", "linux-x64", join(dir, "linux.tar.gz")]);
+  pinCli();
+  works("fetch", "cli", "windows-x64", join(dir, "c.tar.gz"));
+  works("fetch", "cli", "linux-x64", join(dir, "linux.tar.gz"));
 });
 
 function loadingElf({ align = 0x10000, machine = "EM_AARCH64" } = {}) {
@@ -326,28 +338,22 @@ function loadingElf({ align = 0x10000, machine = "EM_AARCH64" } = {}) {
 }
 
 function linuxRelease(artifacts, platform, files) {
-  const manifest = { manifest: 3, id: "cli", version: "0.3.0", contributes: { programs: [{ name: "ardia", path: "bin/ardia", claim: true }] } };
-  tarball(artifacts, `cli-plugin-0.3.0-${platform}.tar.gz`, "cli", { "plugin.json": JSON.stringify(manifest), "bin/ardia-launcher.sh": "#!/bin/sh\n", ...files });
+  tarball(artifacts, `cli-plugin-0.3.0-${platform}.tar.gz`, "cli", { "plugin.json": pluginJson(), "bin/ardia-launcher.sh": "#!/bin/sh\n", ...files });
   tarball(artifacts, `ardia-cli-0.3.0-${platform}.tar.gz`, "ardia-cli-0.3.0", { "bin/ardia-launcher.sh": "#!/bin/sh\n", ...files });
 }
 
-function sha256Of(path) {
-  return createHash("sha256").update(readFileSync(path)).digest("hex");
-}
-
 test("a linux-arm64 plugin folder or command with an ELF built for 4K or 16K pages is refused by pin, fetch and linux-cli, naming the linker fix", () => {
-  const { dir, artifacts, pin } = scratch();
-  const args = ["--pin", pin, "--from", artifacts];
+  const { dir, artifacts, pin, pinCli, works, refuses } = scratch();
   const aligned = { "bin/ardia": loadingElf(), "bin/ardia-core": loadingElf(), "bin/ardia-libc.so": loadingElf(), "libexec/esbuild": loadingElf() };
   linuxRelease(artifacts, "linux-arm64", aligned);
   linuxRelease(artifacts, "linux-x64", { "bin/ardia": loadingElf({ align: 0x1000, machine: "EM_X86_64" }) });
-  run([...args, "pin", "cli", "0.3.0"]);
-  for (const key of ["linux-arm64", "linux-arm64-standalone", "linux-x64", "linux-x64-standalone"]) run([...args, "fetch", "cli", key, join(dir, `${key}.tar.gz`)]);
-  run([...args, "linux-cli", "--cpu", "arm64", "0.2.48", join(dir, "ardia-cli-0.2.48-linux-arm64.tar.gz")]);
+  pinCli();
+  for (const key of ["linux-arm64", "linux-arm64-standalone", "linux-x64", "linux-x64-standalone"]) works("fetch", "cli", key, join(dir, `${key}.tar.gz`));
+  works("linux-cli", "--cpu", "arm64", "0.2.48", join(dir, "ardia-cli-0.2.48-linux-arm64.tar.gz"));
   const good = readFileSync(pin, "utf8");
 
   linuxRelease(artifacts, "linux-arm64", { ...aligned, "libexec/esbuild": loadingElf({ align: 0x1000 }), "bin/ardia-libc.so": loadingElf({ align: 0x4000 }) });
-  const refused = run([...args, "pin", "cli", "0.3.0"], { ok: false });
+  const refused = refuses("pin", "cli", "0.3.0");
   assert.match(refused, /cli-plugin-0\.3\.0-linux-arm64\.tar\.gz, cli 0\.3\.0's linux-arm64 \(the Linux arm64 plugin folder\), has ELFs built for smaller pages/);
   assert.match(refused, /would not load on arm64 kernels with 64K pages; link them with -z max-page-size=0x10000/);
   assert.match(refused, /cli\/libexec\/esbuild aligns a loadable segment to 0x1000 bytes/);
@@ -359,21 +365,21 @@ test("a linux-arm64 plugin folder or command with an ELF built for 4K or 16K pag
   for (const key of ["linux-arm64", "linux-arm64-standalone"]) forced.plugins[0].artifacts[key].sha256 = sha256Of(join(artifacts, forced.plugins[0].artifacts[key].file));
   writeFileSync(pin, JSON.stringify(forced));
   const plugin = join(dir, "refused-plugin.tar.gz");
-  const fetched = run([...args, "fetch", "cli", "linux-arm64", plugin], { ok: false });
+  const fetched = refuses("fetch", "cli", "linux-arm64", plugin);
   assert.match(fetched, /pinned as cli's linux-arm64 \(the Linux arm64 plugin folder\), has ELFs built for smaller pages: .*-z max-page-size=0x10000: /);
   assert.match(fetched, /cli\/bin\/ardia-libc\.so aligns a loadable segment to 0x4000 bytes/);
   assert.match(fetched, /cli\/libexec\/esbuild aligns a loadable segment to 0x1000 bytes/);
-  assert.match(run([...args, "fetch", "cli", "linux-arm64-standalone", join(dir, "refused-standalone.tar.gz")], { ok: false }), /ardia-cli-0\.3\.0\/libexec\/esbuild aligns a loadable segment to 0x1000 bytes/);
+  assert.match(refuses("fetch", "cli", "linux-arm64-standalone", join(dir, "refused-standalone.tar.gz")), /ardia-cli-0\.3\.0\/libexec\/esbuild aligns a loadable segment to 0x1000 bytes/);
   const cli = join(dir, "ardia-cli-0.2.49-linux-arm64.tar.gz");
-  assert.match(run([...args, "linux-cli", "--cpu", "arm64", "0.2.49", cli], { ok: false }), /-z max-page-size=0x10000/);
+  assert.match(refuses("linux-cli", "--cpu", "arm64", "0.2.49", cli), /-z max-page-size=0x10000/);
   for (const path of [plugin, `${plugin}.partial`, join(dir, "refused-standalone.tar.gz"), cli]) assert.equal(existsSync(path), false, `${path} is left behind`);
-  run([...args, "fetch", "cli", "linux-x64", join(dir, "x64-again.tar.gz")]);
-  run([...args, "fetch", "cli", "macos-arm64", join(dir, "macos.tar.gz")]);
+  works("fetch", "cli", "linux-x64", join(dir, "x64-again.tar.gz"));
+  works("fetch", "cli", "macos-arm64", join(dir, "macos.tar.gz"));
 });
 
 test("a macOS release checkout without scripts/platform/linux still signs, verifies and fetches non-Linux artifacts, and a Linux check names the missing folder", () => {
-  const { dir, artifacts, pin } = scratch();
-  run(["--pin", pin, "--from", artifacts, "pin", "cli", "0.3.0"]);
+  const { dir, args, pinCli } = scratch();
+  pinCli();
   const sparse = join(dir, "sparse");
   for (const path of ["scripts/release/official-plugins.py", "spec/data/official-plugins.json", "spec/data/official-plugins-history.json", "packaging/cli/install.sh"]) {
     mkdirSync(dirname(join(sparse, path)), { recursive: true });
@@ -398,7 +404,6 @@ test("a macOS release checkout without scripts/platform/linux still signs, verif
   history.plugins[name].push({ release: upcoming, version, artifact: pinned["macos-arm64"].sha256 });
   writeFileSync(join(sparse, "spec/data/official-plugins-history.json"), JSON.stringify(history));
   assert.match(sparseRun(["history-check", "--upcoming", upcoming]), /matches the pinned plugins/);
-  const args = ["--pin", pin, "--from", artifacts];
   sparseRun([...args, "fetch", "cli", "macos-arm64", join(dir, "macos.tar.gz")]);
   sparseRun([...args, "fetch", "cli", "installer", join(dir, "install.sh")]);
   sparseRun([...args, "fixtures", join(dir, "fixtures")]);
@@ -408,11 +413,9 @@ test("a macOS release checkout without scripts/platform/linux still signs, verif
 
 test("pin fetches artifacts concurrently, preserves deterministic key order and SHA-256s, and retries transient HTTP errors", async () => {
   const { dir, artifacts, pin } = scratch();
-  tarball(artifacts, "ardia-cli-0.3.0-linux-arm64.tar.gz", "ardia-cli-0.3.0", { "bin/ardia": "#!/bin/sh\necho arm64\n" });
-  tarball(artifacts, "cli-plugin-0.3.0-linux-arm64.tar.gz", "cli", { "plugin.json": JSON.stringify({ manifest: 3, id: "cli", version: "0.3.0" }), "bin/ardia": "#!/bin/sh\necho arm64\n" });
-  const originalPin = readFileSync(pin, "utf8");
+  linuxRelease(artifacts, "linux-arm64", { "bin/ardia": "#!/bin/sh\necho arm64\n" });
   const sequentialPin = join(dir, "pin-seq.json");
-  writeFileSync(sequentialPin, originalPin);
+  writeFileSync(sequentialPin, readFileSync(pin));
 
   let inFlight = 0;
   let maxConcurrent = 0;
@@ -435,20 +438,7 @@ test("pin fetches artifacts concurrently, preserves deterministic key order and 
     }
   };
 
-  const serveFile = (name, res) => {
-    const filePath = join(artifacts, name);
-    if (!existsSync(filePath)) {
-      res.writeHead(404);
-      res.end("missing");
-      return;
-    }
-    const body = readFileSync(filePath);
-    res.writeHead(200, { "Content-Length": String(body.length) });
-    res.end(body);
-  };
-
-  const server = await startFixtureServer(artifacts, (req, res) => {
-    const name = req.url.replace(/^\/+/, "");
+  const server = await startFixtureServer(artifacts, (name, res, send) => {
     hits.set(name, (hits.get(name) ?? 0) + 1);
     if (retryOnce && name === "cli-plugin-0.3.0-macos-arm64.tar.gz") {
       retryOnce = false;
@@ -460,7 +450,7 @@ test("pin fetches artifacts concurrently, preserves deterministic key order and 
     maxConcurrent = Math.max(maxConcurrent, inFlight);
     const finish = () => {
       inFlight -= 1;
-      serveFile(name, res);
+      send();
     };
     if (!barrierReleased) {
       barrierWaiters.push({ name, finish });
@@ -481,8 +471,8 @@ test("pin fetches artifacts concurrently, preserves deterministic key order and 
     barrierReleased = true;
     const sequentialRun = await runAsync(["--pin", sequentialPin, "--from", server.url, "pin", "--jobs", "1", "cli", "0.3.0"]);
     assert.equal(maxConcurrent, 1, "expected sequential mode to run 1 fetch at a time");
-    assert.ok(parallelRun.output.includes("pinned cli 0.3.0"));
-    assert.ok(sequentialRun.output.includes("pinned cli 0.3.0"));
+    assert.ok(parallelRun.includes("pinned cli 0.3.0"));
+    assert.ok(sequentialRun.includes("pinned cli 0.3.0"));
 
     const parallelJson = readFileSync(pin, "utf8");
     const sequentialJson = readFileSync(sequentialPin, "utf8");
@@ -497,8 +487,7 @@ test("pin fetches artifacts concurrently, preserves deterministic key order and 
       "linux-arm64-standalone",
     ]);
     for (const artifact of Object.values(parsed.artifacts)) {
-      const expectedSha = createHash("sha256").update(readFileSync(join(artifacts, artifact.file))).digest("hex");
-      assert.equal(artifact.sha256, expectedSha);
+      assert.equal(artifact.sha256, sha256Of(join(artifacts, artifact.file)));
     }
   } finally {
     await server.close();
@@ -509,23 +498,14 @@ test("pin --write-installer writes the verified installer once with mode 0755 an
   const { dir, artifacts, pin } = scratch();
   const hits = new Map();
   let failLinux = false;
-  const server = await startFixtureServer(artifacts, (req, res) => {
-    const name = req.url.replace(/^\/+/, "");
+  const server = await startFixtureServer(artifacts, (name, res, send) => {
     hits.set(name, (hits.get(name) ?? 0) + 1);
     if (failLinux && name === "cli-plugin-0.3.0-linux-x64.tar.gz") {
       res.writeHead(404);
       res.end("gone");
       return;
     }
-    const filePath = join(artifacts, name);
-    if (!existsSync(filePath)) {
-      res.writeHead(404);
-      res.end("missing");
-      return;
-    }
-    const body = readFileSync(filePath);
-    res.writeHead(200, { "Content-Length": String(body.length) });
-    res.end(body);
+    send();
   });
 
   try {
@@ -535,7 +515,7 @@ test("pin --write-installer writes the verified installer once with mode 0755 an
     assert.deepEqual(readFileSync(installerOut), readFileSync(join(artifacts, "install.sh")));
     assert.equal(statSync(installerOut).mode & 0o777, 0o755);
     const pinnedInstallerSha = JSON.parse(readFileSync(pin, "utf8")).plugins[0].artifacts.installer.sha256;
-    assert.equal(createHash("sha256").update(readFileSync(installerOut)).digest("hex"), pinnedInstallerSha);
+    assert.equal(sha256Of(installerOut), pinnedInstallerSha);
     assert.deepEqual(readdirSync(dirname(installerOut)), ["install.sh"]);
     assert.equal(readdirSync(dirname(pin)).some((f) => f.endsWith(".partial")), false);
 
@@ -547,17 +527,17 @@ test("pin --write-installer writes the verified installer once with mode 0755 an
     const beforePin = readFileSync(pin, "utf8");
     writeFileSync(installerOut, "keep-previous");
     const failed = await runAsync(["--pin", pin, "--from", server.url, "pin", "--write-installer", installerOut, "cli", "0.3.0"], { ok: false });
-    assert.match(failed.output, /cli-plugin-0\.3\.0-linux-x64\.tar\.gz/);
+    assert.match(failed, /cli-plugin-0\.3\.0-linux-x64\.tar\.gz/);
     assert.equal(readFileSync(pin, "utf8"), beforePin, "failed pin must not modify pin file");
     assert.equal(readFileSync(installerOut, "utf8"), "keep-previous", "failed pin must not overwrite installer");
     assert.deepEqual(readdirSync(dirname(installerOut)), ["install.sh"]);
     assert.equal(readdirSync(dirname(pin)).some((f) => f.endsWith(".partial")), false);
 
     const sameAsPin = await runAsync(["--pin", pin, "--from", server.url, "pin", "--write-installer", pin, "cli", "0.3.0"], { ok: false });
-    assert.match(sameAsPin.output, /--write-installer cannot target the pin file/);
+    assert.match(sameAsPin, /--write-installer cannot target the pin file/);
 
     const insecure = await runAsync(["--pin", pin, "--from", "http://example.com", "pin", "cli", "0.3.0"], { ok: false });
-    assert.match(insecure.output, /--from URL must use https:\/\/ or loopback http:\/\//);
+    assert.match(insecure, /--from URL must use https:\/\/ or loopback http:\/\//);
   } finally {
     await server.close();
   }
@@ -566,28 +546,19 @@ test("pin --write-installer writes the verified installer once with mode 0755 an
 test("pin retries truncated Content-Length responses even when Content-Encoding is set", async () => {
   const { dir, artifacts, pin } = scratch();
   let installerHits = 0;
-  const server = await startFixtureServer(artifacts, (req, res) => {
-    const name = req.url.replace(/^\/+/, "");
-    const file = join(artifacts, name);
-    if (!existsSync(file)) {
-      res.writeHead(404);
-      res.end("missing");
+  const server = await startFixtureServer(artifacts, (name, res, send) => {
+    if (name !== "install.sh") {
+      send();
       return;
     }
-    const body = readFileSync(file);
-    if (name === "install.sh") {
-      installerHits += 1;
-      if (installerHits === 1) {
-        res.writeHead(200, { "Content-Length": String(body.length), "Content-Encoding": "identity" });
-        res.write(body.subarray(0, 3), () => res.socket.destroy());
-        return;
-      }
-      res.writeHead(200, { "Content-Length": String(body.length), "Content-Encoding": "identity" });
-      res.end(body);
+    installerHits += 1;
+    if (installerHits > 1) {
+      send({ "Content-Encoding": "identity" });
       return;
     }
-    res.writeHead(200, { "Content-Length": String(body.length) });
-    res.end(body);
+    const body = readFileSync(join(artifacts, name));
+    res.writeHead(200, { "Content-Length": String(body.length), "Content-Encoding": "identity" });
+    res.write(body.subarray(0, 3), () => res.socket.destroy());
   });
 
   try {

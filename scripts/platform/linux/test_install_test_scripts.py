@@ -88,13 +88,22 @@ SCRIPTS = {
 }
 
 
+def executable(path, body):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding='utf-8')
+    path.chmod(0o755)
+
+
+def run_bash(script, *args, **options):
+    return subprocess.run([shutil.which('bash'), '-c', script, *args], capture_output=True, text=True, timeout=30, **options)
+
+
 def add_timeout_tool(tools):
     found = shutil.which('timeout')
     if found:
         (tools / 'timeout').symlink_to(found)
         return
-    (tools / 'timeout').write_text(f'#!{shutil.which("bash")}\nshift 3\nexec "$@"\n')
-    (tools / 'timeout').chmod(0o755)
+    executable(tools / 'timeout', f'#!{shutil.which("bash")}\nshift 3\nexec "$@"\n')
 
 
 def run_with_stub_engine(script, package, root, repo=False, images=(), **env):
@@ -103,9 +112,7 @@ def run_with_stub_engine(script, package, root, repo=False, images=(), **env):
     for name in HOST_TOOLS:
         (tools / name).symlink_to(shutil.which(name))
     add_timeout_tool(tools)
-    engine = tools / 'docker'
-    engine.write_text(CONTAINER_ENGINE.format(bash=shutil.which('bash')))
-    engine.chmod(0o755)
+    executable(tools / 'docker', CONTAINER_ENGINE.format(bash=shutil.which('bash')))
     if repo:
         (root / package / 'objects').mkdir(parents=True)
         (root / package / 'refs/heads/app/dev.ardia.Ardia/x86_64').mkdir(parents=True)
@@ -155,8 +162,7 @@ def deb_alive(stat, vanish_on_read=False):
             f'cut() {{ {vanish}command cut "$@"; }}',
             'if alive 2517; then echo alive; else echo dead; fi',
         ])
-        result = subprocess.run([shutil.which('bash'), '-c', script], env={'PATH': os.environ['PATH'], 'VANISH': str(proc / '2517/stat')},
-                                capture_output=True, text=True, timeout=30)
+        result = run_bash(script, env={'PATH': os.environ['PATH'], 'VANISH': str(proc / '2517/stat')})
         assert result.returncode == 0, result.stdout + result.stderr
         return result.stdout.strip()
 
@@ -189,19 +195,14 @@ install which
         ):
             with self.subTest(hit=hit, offline=offline, online=online), tempfile.TemporaryDirectory() as scratch:
                 env = dict(PATH=scratch, ARDIA_TOOLS_READY='1', ARDIA_DNF_CACHE_HIT=hit, offline=str(offline), online=str(online))
-                result = subprocess.run([shutil.which('bash'), '-c', command, 'test', HERE / 'install-test-deps.sh'],
-                                        cwd=scratch, env=env, capture_output=True, text=True)
+                result = run_bash(command, 'test', HERE / 'install-test-deps.sh', cwd=scratch, env=env)
                 self.assertEqual(result.returncode, 42 if online == 42 else 0, result.stderr)
                 calls = (pathlib.Path(scratch) / 'calls').read_text().splitlines()
                 self.assertEqual([next((arg for arg in line.split() if arg in ('--cacheonly', '--refresh')), 'online')
                                   for line in calls], modes)
                 for line in calls:
-                    self.assertIn('--setopt=tsflags=nodocs', line)
-                    self.assertIn('--setopt=keepcache=True', line)
-                    self.assertIn('--setopt=install_weak_deps=False', line)
-                    self.assertIn('--setopt=max_parallel_downloads=20', line)
-                    self.assertIn('--setopt=timeout=10', line)
-                    self.assertIn('--setopt=minrate=16384', line)
+                    for option in ('tsflags=nodocs', 'keepcache=True', 'install_weak_deps=False', 'max_parallel_downloads=20', 'timeout=10', 'minrate=16384'):
+                        self.assertIn(f'--setopt={option}', line)
                     self.assertTrue(line.endswith((' install findutils', ' install which')))
 
     def run_install(self, scratch, stubs, *packages, **env):
@@ -213,11 +214,19 @@ status=0
 install "${@:2}" || status=$?
 echo "status=$status failure=$install_failure"
 """
-        result = subprocess.run([shutil.which('bash'), '-c', command, 'test', HERE / 'install-test-deps.sh', *packages],
-                                cwd=scratch, env=dict(PATH=scratch, ARDIA_TOOLS_READY='1', **env), capture_output=True, text=True, timeout=30)
+        result = run_bash(command, 'test', HERE / 'install-test-deps.sh', *packages, cwd=scratch, env=dict(PATH=scratch, ARDIA_TOOLS_READY='1', **env))
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = pathlib.Path(scratch) / 'calls'
         return result.stdout, calls.read_text().splitlines() if calls.exists() else []
+
+    def check_rpm_dependencies(self, stubs, **env):
+        script = (PACKAGING / 'rpm/install-check.sh').read_text()
+        block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
+        command = 'set -euo pipefail\nfail() { echo "FAIL $*"; exit 1; }\n' + stubs + block.replace('/tmp/deps.log', 'deps.log')
+        with tempfile.TemporaryDirectory() as scratch:
+            result = run_bash(command, cwd=scratch, env=dict(PATH=os.environ['PATH'], **env))
+            calls = pathlib.Path(scratch) / 'calls'
+            return result, calls.read_text().splitlines() if calls.exists() else []
 
     def test_dnf_retries_only_failed_downloads(self):
         dnf = """
@@ -263,8 +272,6 @@ dnf() {
             self.assertIn(' zchunk=False ', settings[0], name)
 
     def test_the_rpm_check_says_why_dependencies_were_not_installed(self):
-        script = (PACKAGING / 'rpm/install-check.sh').read_text()
-        block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
         for failing, kind, installs, message in (
             ('libneeded', 'network', 1, "FAIL dnf could not download from the distribution's repositories, so the dependencies were not checked"),
             ('libneeded', 'disk', 1, 'FAIL dnf ran out of disk space, so the dependencies were not checked'),
@@ -272,53 +279,39 @@ dnf() {
             ('libwanted', 'network', 2, "FAIL dnf could not download from the distribution's repositories, so the dependencies were not checked"),
             ('libwanted', 'dependencies', 4, 'FAIL the recommended dependency libwanted does not resolve on dnf'),
         ):
-            with self.subTest(failing=failing, kind=kind), tempfile.TemporaryDirectory() as scratch:
-                command = """
-set -euo pipefail
-fail() { echo "FAIL $*"; exit 1; }
+            with self.subTest(failing=failing, kind=kind):
+                result, calls = self.check_rpm_dependencies("""
 install() {
   echo "$*" >> calls
   case " $* " in *" $failing "*) install_failure=$kind; echo 'dnf output'; return 1 ;; esac
 }
 family=dnf requires=(libneeded) recommends=(libother libwanted) install_failure=""
-""" + block.replace('/tmp/deps.log', 'deps.log')
-                result = subprocess.run([shutil.which('bash'), '-c', command], cwd=scratch, env=dict(PATH=os.environ['PATH'], failing=failing, kind=kind),
-                                        capture_output=True, text=True, timeout=30)
+""", failing=failing, kind=kind)
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertEqual(result.stdout.splitlines(), ['dnf output', message])
-                self.assertEqual(len((pathlib.Path(scratch) / 'calls').read_text().splitlines()), installs)
+                self.assertEqual(len(calls), installs)
 
     def test_the_rpm_check_tries_each_recommended_package_when_zypper_cannot_download_them_together(self):
-        script = (PACKAGING / 'rpm/install-check.sh').read_text()
-        block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
         for family, kind, status, installs in (('zypper', 'network', 0, 4), ('zypper', 'disk', 1, 2), ('dnf', 'network', 1, 2)):
-            with self.subTest(family=family, kind=kind), tempfile.TemporaryDirectory() as scratch:
-                command = """
-set -euo pipefail
-fail() { echo "FAIL $*"; exit 1; }
+            with self.subTest(family=family, kind=kind):
+                result, calls = self.check_rpm_dependencies("""
 install() {
   echo "$*" >> calls
   if [ $# = 2 ]; then install_failure=$kind; return 1; fi
 }
 requires=(libneeded) recommends=(libother libwanted) install_failure=""
-""" + block.replace('/tmp/deps.log', 'deps.log')
-                result = subprocess.run([shutil.which('bash'), '-c', command], cwd=scratch, env=dict(PATH=os.environ['PATH'], family=family, kind=kind),
-                                        capture_output=True, text=True, timeout=30)
+""", family=family, kind=kind)
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
-                self.assertEqual(len((pathlib.Path(scratch) / 'calls').read_text().splitlines()), installs)
+                self.assertEqual(len(calls), installs)
 
     def test_the_rpm_check_skips_the_optional_vulkan_driver_on_arm_only_when_it_is_missing(self):
-        script = (PACKAGING / 'rpm/install-check.sh').read_text()
-        block = script[script.index('unresolved() {\n'):script.index('echo "ok   dependencies resolve')]
         for kind, status, last_line in (
             ('dependencies', 0, 'note (libvulkan_lvp or mesa-vulkan-drivers) is unavailable on this aarch64 distro; continuing without optional Vulkan ICD'),
             ('network', 1, "FAIL dnf could not download from the distribution's repositories, so the dependencies were not checked"),
             ('disk', 1, 'FAIL dnf ran out of disk space, so the dependencies were not checked'),
         ):
-            with self.subTest(kind=kind), tempfile.TemporaryDirectory() as scratch:
-                command = """
-set -euo pipefail
-fail() { echo "FAIL $*"; exit 1; }
+            with self.subTest(kind=kind):
+                result, _ = self.check_rpm_dependencies("""
 uname() { echo aarch64; }
 install() {
   case "$*" in
@@ -329,9 +322,7 @@ install() {
   esac
 }
 family=dnf requires=(libneeded) recommends=("(libvulkan_lvp or mesa-vulkan-drivers)" libother) install_failure=""
-""" + block.replace('/tmp/deps.log', 'deps.log')
-                result = subprocess.run([shutil.which('bash'), '-c', command], cwd=scratch, env=dict(PATH=os.environ['PATH'], kind=kind),
-                                        capture_output=True, text=True, timeout=30)
+""", kind=kind)
                 self.assertEqual(result.returncode, status, result.stdout + result.stderr)
                 self.assertEqual(result.stdout.splitlines()[-1], last_line)
 
@@ -420,8 +411,7 @@ dnf5() { :; }
 dnf() { echo "$*"; }
 install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
 """
-            result = subprocess.run([shutil.which('bash'), '-c', command, 'test', HERE / 'install-test-deps.sh'],
-                                    env=dict(PATH=scratch, ARDIA_TOOLS_READY='1'), capture_output=True, text=True, check=True)
+            result = run_bash(command, 'test', HERE / 'install-test-deps.sh', env=dict(PATH=scratch, ARDIA_TOOLS_READY='1'), check=True)
             self.assertIn('--setopt=max_parallel_downloads=10', result.stdout)
             self.assertNotIn('--setopt=timeout=', result.stdout)
             self.assertNotIn('--setopt=minrate=', result.stdout)
@@ -479,26 +469,15 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
             stub_bin = root / 'bin'
-            stub_bin.mkdir()
             calls = root / 'calls.log'
-            for name, body in {
-                'rpm': '#!/usr/bin/env bash\nif [ "$3" = "%{ARCH}" ]; then echo x86_64; else echo 0.2.53~nightly.2; fi\n',
-            }.items():
-                p = stub_bin / name
-                p.write_text(body, encoding='utf-8')
-                p.chmod(0o755)
+            executable(stub_bin / 'rpm', '#!/usr/bin/env bash\nif [ "$3" = "%{ARCH}" ]; then echo x86_64; else echo 0.2.53~nightly.2; fi\n')
             rpm_dir = root / 'rpm'
             rpm_dir.mkdir()
             shutil.copy2(PACKAGING / 'rpm/test-repo-build.sh', rpm_dir / 'test-repo-build.sh')
             for name in ('ardia.repo', 'ardia-zypper.repo'):
                 (rpm_dir / name).write_text('[ardia]\n', encoding='utf-8')
-            for name, body in {
-                'new-signing-key.sh': f'#!/usr/bin/env bash\necho "keygen $*" >> "{calls}"\ntouch "$2" "$4"\n',
-                'sign-release.sh': f'#!/usr/bin/env bash\necho "sign $*" >> "{calls}"\n',
-            }.items():
-                p = rpm_dir / name
-                p.write_text(body, encoding='utf-8')
-                p.chmod(0o755)
+            executable(rpm_dir / 'new-signing-key.sh', f'#!/usr/bin/env bash\necho "keygen $*" >> "{calls}"\ntouch "$2" "$4"\n')
+            executable(rpm_dir / 'sign-release.sh', f'#!/usr/bin/env bash\necho "sign $*" >> "{calls}"\n')
             older_status = root / 'older.status'
             older_status.write_text('1\n', encoding='utf-8')
             (root / 'new.rpm').write_text('rpm', encoding='utf-8')
@@ -561,22 +540,16 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
         with tempfile.TemporaryDirectory() as scratch:
             root = pathlib.Path(scratch)
             stub_bin = root / 'bin'
-            stub_bin.mkdir()
             packaged = root / 'packaged'
-            for name, body in {
-                'rpm': '#!/usr/bin/env bash\necho 0.2.53~nightly.2\n',
-                'rpm2cpio': '#!/usr/bin/env bash\nexit 42\n',
-                'cpio': (
-                    '#!/usr/bin/env bash\n'
-                    'mkdir -p usr/lib/ardia usr/share/ardia/apparmor\n'
-                    'printf bin > usr/lib/ardia/ardia\n'
-                    'printf "profile ardia /usr/lib/ardia/ardia {}\\n" > usr/share/ardia/apparmor/ardia\n'
-                ),
-                'python3': f'#!/usr/bin/env bash\ntouch "{packaged}"\n',
-            }.items():
-                p = stub_bin / name
-                p.write_text(body, encoding='utf-8')
-                p.chmod(0o755)
+            executable(stub_bin / 'rpm', '#!/usr/bin/env bash\necho 0.2.53~nightly.2\n')
+            executable(stub_bin / 'rpm2cpio', '#!/usr/bin/env bash\nexit 42\n')
+            executable(stub_bin / 'cpio', (
+                '#!/usr/bin/env bash\n'
+                'mkdir -p usr/lib/ardia usr/share/ardia/apparmor\n'
+                'printf bin > usr/lib/ardia/ardia\n'
+                'printf "profile ardia /usr/lib/ardia/ardia {}\\n" > usr/share/ardia/apparmor/ardia\n'
+            ))
+            executable(stub_bin / 'python3', f'#!/usr/bin/env bash\ntouch "{packaged}"\n')
             work = root / 'work'
             work.mkdir()
             script = (
@@ -588,7 +561,7 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
                 'echo "$rc"\n'
             )
             env = {**os.environ, 'PATH': f'{stub_bin}:{os.environ["PATH"]}'}
-            result = subprocess.run([shutil.which('bash'), '-c', script], capture_output=True, text=True, env=env, timeout=30)
+            result = run_bash(script, env=env)
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(result.stdout.strip().splitlines()[-1], '42', result.stdout + result.stderr)
             self.assertFalse(packaged.exists())
@@ -636,7 +609,7 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
             'stop_browser 2517 /dev/null',
             'echo "stopped after $checks check"',
         ])
-        result = subprocess.run([shutil.which('bash'), '-c', script], capture_output=True, text=True, timeout=30)
+        result = run_bash(script)
         self.assertEqual((result.returncode, result.stdout.strip()), (0, 'stopped after 1 check'), result.stdout + result.stderr)
 
     def test_no_shell_script_checks_a_process_proc_file_before_reading_it(self):
@@ -672,7 +645,7 @@ install 'libgtk-3.so.0()(64bit)' '(curl or curl-minimal)'
             'alive "$child" && fail "still alive"',
             'echo stopped',
         ])
-        result = subprocess.run([shutil.which('bash'), '-c', script], capture_output=True, text=True, timeout=30)
+        result = run_bash(script)
         self.assertEqual((result.returncode, result.stdout.strip()), (0, 'stopped'), result.stdout + result.stderr)
 
     @unittest.skipIf([name for name in ('sha256sum', 'timeout') if shutil.which(name) is None] and not TOOLS_REQUIRED,
@@ -787,7 +760,10 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
             process(40, 1, ['/app/lib/ardia/ardia', '--ozone-platform=x11'], [(40, 'ardia', 'S', 'futex_wait_queue'), (52, 'Chrome_IOThread', 'D', 'do_epoll_wait')])
             process(61, 40, ['/app/bin/zypak-helper', 'child', '/app/lib/ardia/ardia', '--type=zygote'], [(61, 'zypak-helper', 'S', 'do_wait')])
             process(77, 1, ['/usr/bin/Xvfb', ':99'], [(77, 'Xvfb', 'S', 'ep_poll')])
-            result = subprocess.run(['bash', str(HERE / 'quit-hang-report.sh')], env={**os.environ, 'PROC_ROOT': str(proc)}, capture_output=True, text=True, timeout=30)
+            def report():
+                return subprocess.run(['bash', str(HERE / 'quit-hang-report.sh')], env={**os.environ, 'PROC_ROOT': str(proc)}, capture_output=True, text=True, timeout=30)
+
+            result = report()
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn('process 40 parent 1 state S threads 2: /app/lib/ardia/ardia --ozone-platform=x11', result.stdout)
             self.assertIn('  thread 52 Chrome_IOThread state D waits in do_epoll_wait', result.stdout)
@@ -795,8 +771,7 @@ sys.exit(int(os.environ['FAIL'] == 'bundle'))
             self.assertNotIn('Xvfb', result.stdout)
             for folder in (40, 61):
                 shutil.rmtree(proc / str(folder))
-            result = subprocess.run(['bash', str(HERE / 'quit-hang-report.sh')], env={**os.environ, 'PROC_ROOT': str(proc)}, capture_output=True, text=True, timeout=30)
-            self.assertIn('no process matches', result.stdout)
+            self.assertIn('no process matches', report().stdout)
 
     def test_the_flatpak_test_refuses_a_folder_without_the_stable_app_ref(self):
         with tempfile.TemporaryDirectory() as scratch:

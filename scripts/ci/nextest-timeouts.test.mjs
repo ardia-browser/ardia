@@ -191,37 +191,12 @@ test("triggersOn accepts any ungated disjunctive paths-filter branch and rejects
     },
   });
   const job = { if: "needs.changes.outputs.rust == 'true'" };
-  assert.deepEqual(
-    triggersOn(
-      makeWorkflow("${{ steps.filter.outcome != 'success' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.rust_checks_only == 'true' }}", {
-        rust: ["crates/**"],
-        rust_checks_only: [CONFIG],
-      }),
-      job,
-      CONFIG,
-    ),
-    [],
-  );
-  assert.deepEqual(
-    triggersOn(
-      makeWorkflow("${{ steps.filter.outputs.rust == 'true' || steps.filter.outputs.rust_checks_only == 'true' }}", {
-        rust: ["crates/**"],
-        rust_checks_only: ["other.toml"],
-      }),
-      job,
-      CONFIG,
-    ),
-    ["changes filter rust or rust_checks_only"],
-  );
-  assert.deepEqual(
-    triggersOn(
-      makeWorkflow("${{ steps.filter.outputs.rust == 'true' && steps.filter.outputs.rust_checks_only == 'true' }}", {
-        rust: ["crates/**"],
-        rust_checks_only: [CONFIG],
-      }),
-      job,
-      CONFIG,
-    ),
-    ["changes filter rust"],
-  );
+  for (const [expression, checksOnly, missing] of [
+    ["steps.filter.outcome != 'success' || steps.filter.outputs.rust == 'true' || steps.filter.outputs.rust_checks_only == 'true'", CONFIG, []],
+    ["steps.filter.outputs.rust == 'true' || steps.filter.outputs.rust_checks_only == 'true'", "other.toml", ["changes filter rust or rust_checks_only"]],
+    ["steps.filter.outputs.rust == 'true' && steps.filter.outputs.rust_checks_only == 'true'", CONFIG, ["changes filter rust"]],
+  ]) {
+    const workflow = makeWorkflow(`\${{ ${expression} }}`, { rust: ["crates/**"], rust_checks_only: [checksOnly] });
+    assert.deepEqual(triggersOn(workflow, job, CONFIG), missing, expression);
+  }
 });

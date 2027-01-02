@@ -120,7 +120,7 @@ echo "${dir}/target/built.so"
   };
   const built = () => (existsSync(join(dir, "builds")) ? readFileSync(join(dir, "builds"), "utf8").trim().split("\n") : []);
   const library = (out) => readFileSync(join(out, "libardia_app_host.so"), "utf8");
-  return { dir, repo, base, next, head, run, built, library, out: join(dir, "out"), name: (sha) => nameOf(sha, file) };
+  return { dir, repo, git, file, base, next, head, run, built, library, out: join(dir, "out"), name: (sha) => nameOf(sha, file) };
 }
 
 function keepFirst(films) {
@@ -361,10 +361,7 @@ test("a build that hangs is stopped with everything it started, says what was ru
   const films = lab(t);
   const pid = join(films.dir, "helper.pid");
   writeFileSync(join(films.repo, "scripts/platform/linux/build.sh"), `#!/bin/bash\nsleep 600 & echo $! > "${pid}"\nwait\n`, { mode: 0o755 });
-  const hung = python(`film.system = lambda: tuple(${JSON.stringify(UBUNTU)})\nfilm.LONGEST_STEP = 2\nsys.argv = ["film-linux-app", "after", "--out", ${JSON.stringify(films.out)}]\nsys.exit(film.main())`, {
-    file: join(films.repo, "scripts/dev/agent/film-linux-app"),
-    env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: films.dir, AGENT_DOWNLOADS: join(films.dir, "downloads"), CARGO_TARGET_DIR: join(films.dir, "target") },
-  });
+  const hung = films.run(["after", "--out", films.out], { setup: "film.LONGEST_STEP = 2" });
   assert.equal(hung.status, 1, hung.stderr);
   assert.match(hung.stderr, /still running after 2 s[^]*sleep 600/);
   assert.match(hung.stderr, /film-linux-app: scripts\/platform\/linux\/build\.sh app-lib --cpu was stopped after 2 seconds/);
@@ -374,12 +371,11 @@ test("a build that hangs is stopped with everything it started, says what was ru
 
 function afterLab(t, read = (films) => join(films.repo, "source")) {
   const films = lab(t);
-  const git = (...args) => execFileSync("git", ["-C", films.repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
+  const { git, file } = films;
   const write = (path, text) => {
     mkdirSync(join(films.repo, path, ".."), { recursive: true });
     writeFileSync(join(films.repo, path), text);
   };
-  const file = join(films.repo, "scripts/dev/agent/film-linux-app");
   const commit = () => (git("add", "-A"), git("commit", "-q", "--allow-empty", "-m", "change"));
   const film = (runner) => films.run(["after", "--out", films.out], { runner });
   const name = () => answer('print(json.dumps(film.after_name("HEAD")))', { file });
@@ -387,7 +383,7 @@ function afterLab(t, read = (films) => join(films.repo, "source")) {
   const keptBy = (runner) => existsSync(join(films.dir, runner, "film-linux-app"));
   const download = (runner) => cpSync(join(films.dir, runner, "film-linux-app"), join(films.dir, "downloads/9"), { recursive: true });
   writeFileSync(join(films.dir, "read"), read(films));
-  return { ...films, git, write, commit, film, afterName: name, planned, keptBy, download };
+  return { ...films, write, commit, film, afterName: name, planned, keptBy, download };
 }
 
 test("an after build is reused while only the film changes, and never once a source did", (t) => {

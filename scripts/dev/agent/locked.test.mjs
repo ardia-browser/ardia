@@ -151,6 +151,11 @@ async function abandonCommand(holder, holderFile) {
   return command;
 }
 
+function breakHold(root, holderFile) {
+  const script = `sed -n '/^own_record()/p; /^break_hold()/,/^}/p' "$1" > "$3"; . "$3"; break_hold perflab "$2" 999999; echo "rc=$?"`;
+  return runCmd("bash", ["-c", script, "_", locked, holderFile, join(root, "functions.sh")], { timeout: 20_000 });
+}
+
 function cargoEnv(env) {
   const out = { ...env, AC_CARGO_BUILD_SLOTS: "2", AC_CARGO_CHECK_SLOTS: "1", RUSTC_WRAPPER: "", ARDIA_WARM_SEED: "0", ARDIA_TIDY_TARGET: "0", AC_OWNER_MAC_MARKER: join(tmpdir(), "no-owner-mac-marker-here"), AC_CARGO_CAP_FILE: join(tmpdir(), "no-cargo-cap-here") };
   for (const name of ["AC_LOCKED_CARGO_SLOT", "AC_LOCKED_STARTED", "AC_LOCKED_QUIET_BUSY", "AC_CARGO_FLOOR_GB", "ARDIA_DISK_GUARDED", "CI"]) delete out[name];
@@ -179,9 +184,10 @@ async function lanes(env) {
   return Object.fromEntries([...who.stdout.matchAll(/^(cargo-\S+)\s+(\d+) jobs/gm)].map(([, slot, jobs]) => [slot, Number(jobs)]));
 }
 
-function recordlessDir(root, name, ageSeconds) {
+function recordlessDir(root, name, ageSeconds, files = {}) {
   const dir = join(root, `ac-${name}.lock`);
   mkdirSync(dir);
+  for (const [file, text] of Object.entries(files)) writeFileSync(join(dir, file), text);
   const born = Math.floor(Date.now() / 1000) - ageSeconds;
   utimesSync(dir, born, born);
   return dir;
@@ -547,11 +553,7 @@ describe("locked", { concurrency }, () => {
     sleepingHolder("perflab", env, cleanup);
     await until(() => existsSync(holderFile) && /^pid \d+/.test(readFileSync(holderFile, "utf8")), 10_000, "the holder to record its command");
     const live = Number(readFileSync(holderFile, "utf8").split(" ")[1]);
-    const result = await runCmd(
-      "bash",
-      ["-c", `sed -n '/^own_record()/p; /^break_hold()/,/^}/p' "$1" > "$3"; . "$3"; break_hold perflab "$2" 999999; echo "rc=$?"`, "_", locked, holderFile, join(root, "functions.sh")],
-      { timeout: 20_000 },
-    );
+    const result = await breakHold(root, holderFile);
     assert.match(result.stdout, /^rc=1$/m, "a keeper line naming another command is not stopped");
     assert.equal((await runCmd("kill", ["-0", String(live)])).status, 0, "the live holder's command still runs");
   });
@@ -565,11 +567,7 @@ describe("locked", { concurrency }, () => {
     writeFileSync(real, `pid 999999 since 00:00:00 in /: gone\nkeeper 999999 ${decoy.pid} 1\n`);
     const linked = join(root, "ac-perflab.holder");
     symlinkSync(real, linked);
-    const result = await runCmd(
-      "bash",
-      ["-c", `sed -n '/^own_record()/p; /^break_hold()/,/^}/p' "$1" > "$3"; . "$3"; break_hold perflab "$2" 999999; echo "rc=$?"`, "_", locked, linked, join(root, "functions.sh")],
-      { timeout: 20_000 },
-    );
+    const result = await breakHold(root, linked);
     assert.match(result.stdout, /^rc=1$/m);
     const state = (await runCmd("ps", ["-o", "stat=", "-p", String(decoy.pid)])).stdout.trim();
     assert.ok(state && !hasEnded(state), `the process the planted record names is untouched (state ${state || "gone"})`);
@@ -616,11 +614,7 @@ describe("locked", { concurrency }, () => {
 
   test("an old lock dir with no holder record that has files in it is never removed", { skip: !canLock && "needs lockf or flock" }, async (t) => {
     const { root, env } = lockRoot(t);
-    const dir = join(root, "ac-perflab.lock");
-    mkdirSync(dir);
-    writeFileSync(join(dir, "owner"), "someone\n");
-    const born = Math.floor(Date.now() / 1000) - 3600;
-    utimesSync(dir, born, born);
+    const dir = recordlessDir(root, "perflab", 3600, { owner: "someone\n" });
     const result = await runCmd(locked, ["perflab", "--wait", "0", "--", "echo", "GOT-IT"], { env, timeout: 20_000 });
     assert.equal(result.status, 75, result.stderr);
     assert.doesNotMatch(result.stdout, /GOT-IT/);
@@ -681,7 +675,7 @@ describe("locked", { concurrency }, () => {
     assert.equal(build.status, 0, build.stderr);
     assert.equal(build.stdout.trim(), "cargo-build-1");
     assert.match((await runCmd(locked, ["cargo", "--who"], { env: slotEnv, timeout: 20_000 })).stdout, /cargo-build-1 .* free/);
-    writeFileSync(join(recordlessDir(root, "cargo-build-1", 120), "owner"), "someone\n");
+    recordlessDir(root, "cargo-build-1", 120, { owner: "someone\n" });
     const full = await runCmd(locked, ["cargo", "--who"], { env: slotEnv, timeout: 20_000 });
     assert.match(full.stdout, /cargo-build-1 .* which has no holder record and has files in it; if nothing is building, the owner can remove it/);
     assert.doesNotMatch(full.stdout, /the next caller removes it/);

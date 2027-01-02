@@ -1,7 +1,10 @@
+from contextlib import redirect_stdout
 import functools
 import importlib.util
-from pathlib import Path
+import io
 import json
+import os
+from pathlib import Path
 import re
 import subprocess
 import sys
@@ -17,6 +20,8 @@ planner = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(planner)
 workspace_packages = functools.cache(planner.cargo_packages)
 head_tree = functools.cache(functools.partial(planner.git_tree, "HEAD"))
+JOBS = ("run_lint", "run_linux_clippy", "run_linux_portable", "run_linux_os", "run_macos", "run_macos_lint",
+        "run_macos_bundle", "run_windows_lint", "run_windows_tests")
 
 
 @functools.cache
@@ -31,6 +36,10 @@ class MacosLintTest(unittest.TestCase):
             for name in ("app", "engine", "hotpatch", "webkit", "ui")
         }
         self.packages["crates/app"]["dependencies"].append({"path": str(planner.ROOT / "crates/ui")})
+
+    def assert_jobs(self, scope, expected, message=None):
+        self.assertFalse(scope["full"], message)
+        self.assertEqual({job for job in JOBS if scope[job]}, set(expected), message)
 
     def test_only_warm_app_scopes_use_the_clippy_feature_unifier(self):
         packages = workspace_packages()
@@ -58,12 +67,9 @@ class MacosLintTest(unittest.TestCase):
             self.assertTrue(planner.plan(self.packages, [f"scripts/ci/{runtime}"])["full"])
         for extra in ([], ["crates/app/src/lib.rs"]):
             rustdoc = planner.plan(self.packages, ["scripts/ci/rustdoc.rs", *extra])
-            self.assertFalse(rustdoc["full"])
-            self.assertTrue(rustdoc["run_linux_portable"] and rustdoc["run_windows_tests"])
-            self.assertFalse(rustdoc["run_macos"] or rustdoc["run_macos_lint"] or rustdoc["run_macos_bundle"])
-            self.assertFalse(rustdoc["run_windows_lint"] or rustdoc["run_linux_os"])
-            self.assertEqual(rustdoc["linux_crates_csv"].split(","), sorted(p["name"] for p in self.packages.values()))
-            self.assertEqual(rustdoc["windows_test_crates_csv"].split(","), sorted(p["name"] for p in self.packages.values()))
+            self.assert_jobs(rustdoc, {"run_lint", "run_linux_clippy", "run_linux_portable", "run_windows_tests"})
+            for key in ("linux_crates_csv", "windows_test_crates_csv"):
+                self.assertEqual(rustdoc[key].split(","), sorted(p["name"] for p in self.packages.values()), key)
 
     def test_proofs_and_markdown_do_not_trigger_macos_builds_or_visual_tests(self):
         for path in (
@@ -76,9 +82,8 @@ class MacosLintTest(unittest.TestCase):
         ):
             for land in (False, True):
                 scope = planner.plan(self.packages, [path], land=land)
-                self.assertFalse(scope["run_macos"], (path, land))
-                self.assertFalse(scope["run_macos_lint"], (path, land))
-                self.assertFalse(scope["macos_visual"], (path, land))
+                for flag in ("run_macos", "run_macos_lint", "macos_visual"):
+                    self.assertFalse(scope[flag], (path, land, flag))
         mixed = planner.plan(self.packages, ["crates/app/src/view_mac.rs", "crates/ui/proofs/src/lib.rs"], land=True)
         self.assertTrue(mixed["run_macos"])
         self.assertFalse(mixed["macos_visual"])
@@ -90,10 +95,7 @@ class MacosLintTest(unittest.TestCase):
             for land in (False, True):
                 self.assertTrue(planner.plan(self.packages, [path], land=land)["run_lint"], (path, land))
         for path in ("third_party/gpui/gpui_macos/proofs/first_responder.rs", "scripts/format_probe.rs", "apps/site/probe.rs"):
-            scope = planner.plan(self.packages, [path], land=True)
-            for flag in ("full", "run_linux_clippy", "run_linux_portable", "run_linux_os", "run_macos", "run_macos_lint",
-                         "run_macos_bundle", "run_windows_lint", "run_windows_tests"):
-                self.assertFalse(scope[flag], (path, flag))
+            self.assert_jobs(planner.plan(self.packages, [path], land=True), {"run_lint"}, path)
         self.assertTrue(planner.plan(self.packages, ["crates/engine-ffi/src/lib.rs"], land=True)["run_lint"])
         for path in ("crates/mobile/src/lib.rs",
                      "plugins/pdf-viewer/engine/daemon/src/main.rs"):
@@ -170,11 +172,13 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
             path for path in tree
             if path.startswith(("crates/", "third_party/")) and path.endswith("_windows.rs")
         )
-        self.assertIn("crates/engine/src/desktop/hidden_windows.rs", tracked_windows_rs)
-        self.assertIn("crates/app/src/held_windows.rs", tracked_windows_rs)
-        self.assertIn("crates/app/src/extension_windows.rs", tracked_windows_rs)
-        self.assertIn("crates/fs/src/beneath_windows.rs", tracked_windows_rs)
-        self.assertIn("crates/app/src/plugins/v3/host/process_windows.rs", tracked_windows_rs)
+        self.assertLessEqual({
+            "crates/engine/src/desktop/hidden_windows.rs",
+            "crates/app/src/held_windows.rs",
+            "crates/app/src/extension_windows.rs",
+            "crates/fs/src/beneath_windows.rs",
+            "crates/app/src/plugins/v3/host/process_windows.rs",
+        }, set(tracked_windows_rs))
         allowed_by_crate = {}
         for path in tracked_windows_rs:
             crate_dir = planner.crate_dir_for(path, tree)
@@ -196,55 +200,56 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
         self.assertTrue(scope["run_linux_portable"] and scope["run_linux_os"])
         self.assertFalse(scope["run_windows_tests"] or scope["run_windows_lint"])
 
-    def test_narrowed_package_triggers_drop_sole_cause_false_positives(self):
-        for path in (
-            ".github/actions/rust-env/action.yml",
-            ".github/actions/rust-cache-save/action.yml",
+    def test_package_triggers_are_ignored_narrowed_or_kept_per_platform(self):
+        ignored, built, released = (False, False), (False, True), (True, True)
+        unshipped = (
+            "crates/engine/README.md", "crates/engine/proofs/src/lib.rs",
+            "scripts/platform/linux/smoke-webui.test.mjs", "scripts/platform/windows/check.test.ps1",
+            "scripts/platform/linux/test_package.py", "test_top.py",
+        )
+        shared_engine = (
             ".github/actions/rust-env/install-nextest/action.yml",
             "engine/chromium/src/chrome/browser/ardia/ac_downloads.cc",
             "engine/core/src/ardia/core/ac_tab.cc",
             "engine/patches/mac.patch",
+        )
+        favicon = "engine/desktop/src/ardia/desktop/renderer/favicon_links.js"
+        logo = "engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png"
+        for platform, push, expected, paths in (
+            ("linux", True, ignored, (
+                *unshipped, "engine/prebuilt/prebuilt-engines-mac.tsv",
+                "engine/prebuilt/prebuilt-engines-windows.tsv", "engine/README.md",
+            )),
+            ("linux", False, ignored, (
+                *shared_engine, ".github/actions/rust-env/action.yml", ".github/actions/rust-cache-save/action.yml",
+                "scripts/ci/test-runner.py",
+            )),
+            ("linux", True, built, (
+                "scripts/ci/test-runner.py", "engine/prebuilt/linux-x64.tsv", "engine/prebuilt/linux-arm64.tsv",
+                "engine/scripts/fetch-engine.sh",
+            )),
+            ("linux", False, built, (favicon,)),
+            ("linux", False, released, (
+                logo, "packaging/linux/arch/PKGBUILD", "packaging/linux/deb/postinst", "packaging/linux/rpm/post",
+                "packaging/linux/flathub/zypak-bus-wait.patch",
+            )),
+            ("windows", True, ignored, unshipped),
+            ("windows", False, ignored, (
+                *shared_engine, logo, "engine/windows/05-build.sh", "engine/windows/patches/sample.patch",
+                "scripts/dev/film-windows.ps1", "scripts/platform/windows/keep-in-front.ps1",
+                "scripts/platform/windows/second-display.ps1",
+            )),
+            ("windows", False, built, (
+                favicon, ".github/actions/rust-env/action.yml", ".github/actions/rust-env/windows-cache.sh",
+                ".github/actions/rust-cache-save/action.yml",
+            )),
+            ("windows", False, released, (
+                "engine/windows/prebuilt.json", "engine/windows/inputs/Ardia.ico", "scripts/platform/windows/assemble.ps1",
+            )),
         ):
-            depth = planner.package_depth("linux", [path], push=False)
-            self.assertFalse(depth["build"], f"linux: {path}")
-            self.assertFalse(depth["full"], f"linux: {path}")
-        self.assertFalse(planner.package_depth("linux", ["scripts/ci/test-runner.py"], push=False)["build"])
-        self.assertTrue(planner.package_depth("linux", ["scripts/ci/test-runner.py"], push=True)["build"])
-        for path in (
-            ".github/actions/rust-env/install-nextest/action.yml",
-            "engine/chromium/src/chrome/browser/ardia/ac_downloads.cc",
-            "engine/core/src/ardia/core/ac_tab.cc",
-            "engine/patches/mac.patch",
-            "engine/windows/05-build.sh",
-            "engine/windows/patches/sample.patch",
-            "scripts/dev/film-windows.ps1",
-            "scripts/platform/windows/keep-in-front.ps1",
-            "scripts/platform/windows/second-display.ps1",
-        ):
-            depth = planner.package_depth("windows", [path], push=False)
-            self.assertFalse(depth["build"], f"windows: {path}")
-            self.assertFalse(depth["full"], f"windows: {path}")
-        for path in (
-            ".github/actions/rust-env/action.yml",
-            ".github/actions/rust-env/windows-cache.sh",
-            ".github/actions/rust-cache-save/action.yml",
-            "engine/desktop/src/ardia/desktop/renderer/favicon_links.js",
-        ):
-            self.assertTrue(planner.package_depth("windows", [path], push=False)["build"], path)
-        self.assertTrue(planner.package_depth("linux", ["engine/desktop/src/ardia/desktop/renderer/favicon_links.js"], push=False)["build"])
-        for path in ("packaging/linux/arch/PKGBUILD", "packaging/linux/deb/postinst", "packaging/linux/rpm/post", "packaging/linux/flathub/zypak-bus-wait.patch"):
-            depth = planner.package_depth("linux", [path], push=False)
-            self.assertTrue(depth["full"] and depth["build"], path)
-        linux_icon = planner.package_depth("linux", ["engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png"], push=False)
-        self.assertTrue(linux_icon["full"] and linux_icon["build"])
-        self.assertFalse(planner.package_depth("windows", ["engine/chromium/src/chrome/app/theme/chromium/product_logo_256.png"], push=False)["build"])
-        for path in (
-            "engine/windows/prebuilt.json",
-            "engine/windows/inputs/Ardia.ico",
-            "scripts/platform/windows/assemble.ps1",
-        ):
-            depth = planner.package_depth("windows", [path], push=False)
-            self.assertTrue(depth["full"] and depth["build"], path)
+            for path in paths:
+                depth = planner.package_depth(platform, [path], push=push)
+                self.assertEqual((depth["full"], depth["build"]), expected, (platform, push, path))
 
     def test_full_scope_lints_only_native_clippy_crates(self):
         scope = planner.plan(workspace_packages(), [], full=True)
@@ -324,13 +329,6 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
             self.assertIn("app-host", scope[key].split(","), key)
             self.assertNotIn("dev-dylib", scope[key].split(","), key)
 
-    def test_app_only_lint_can_reuse_the_main_package_set_without_expanding_tests(self):
-        scope = planner.plan(self.packages, ["crates/app/src/view_mac.rs"])
-        self.assertEqual(scope["macos_lint_crates_csv"], "app")
-        self.assertEqual(scope["macos_crates_csv"], "app")
-        self.assertEqual(scope["main_macos_lint_crates_csv"], "app,engine,hotpatch,webkit")
-        self.assertEqual(scope["warm_macos_lint_crates_csv"], scope["main_macos_lint_crates_csv"])
-
     def test_warm_macos_lint_matches_main_cache_and_never_adds_test_features(self):
         packages = workspace_packages()
         for path in (
@@ -341,6 +339,7 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
         ):
             scope = planner.plan(packages, [path], changes={path: {"macos"}})
             self.assertTrue(scope["run_macos_lint"], path)
+            self.assertEqual(scope["main_macos_lint_crates_csv"], "app,engine,hotpatch,webkit", path)
             self.assertEqual(scope["warm_macos_lint_crates_csv"], scope["main_macos_lint_crates_csv"], path)
             self.assertNotIn("test-features", scope["warm_macos_lint_crates_csv"].split(","), path)
         empty = planner.plan(packages, ["crates/omnibox/src/lib.rs"])
@@ -357,6 +356,7 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
     def test_lint_follows_native_selection_including_reverse_dependencies(self):
         for paths, land, expected in (
             (["crates/engine/src/macos/view.mm"], False, "engine"),
+            (["crates/app/src/view_mac.rs"], False, "app"),
             (["crates/ui/src/window_mac.rs"], False, "app"),
             (["crates/engine/src/lib.rs"], False, "none"),
             (["crates/engine/src/lib.rs"], True, "engine"),
@@ -369,12 +369,11 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
                 self.assertEqual(scope["run_macos_lint"], expected != "none")
 
     def test_macos_dispatcher_and_cases_only_select_the_native_app(self):
-        for name in ("main.rs", "native_popover_size.rs", "webkit_native.rs"):
-            scope = planner.plan(self.packages, [f"crates/app/tests/macos_harnesses/{name}"])
-            self.assertTrue(scope["run_macos"])
-            self.assertEqual(scope["macos_crates_csv"], "app")
-            self.assertFalse(scope["run_linux_portable"] or scope["run_linux_os"])
-            self.assertFalse(scope["run_windows_lint"] or scope["run_windows_tests"])
+        harnesses = [f"crates/app/tests/macos_harnesses/{name}" for name in ("main.rs", "native_popover_size.rs", "webkit_native.rs")]
+        for path in (*harnesses, "crates/app/src/view_mac.rs"):
+            scope = planner.plan(self.packages, [path])
+            self.assert_jobs(scope, {"run_lint", "run_macos", "run_macos_lint"}, path)
+            self.assertEqual(scope["macos_crates_csv"], "app", path)
 
     def test_the_published_engine_is_driven_only_when_an_end_of_its_channel_changes(self):
         packages = workspace_packages()
@@ -412,95 +411,22 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
             "scripts/ci/metal-inputs.test.py",
         ]
         empty = planner.plan(packages, non_gpui)
-        self.assertFalse(empty["full"])
-        for flag in ("run_lint", "run_linux_clippy", "run_linux_portable", "run_linux_os",
-                     "run_macos", "run_macos_lint", "run_macos_bundle", "run_windows_lint", "run_windows_tests"):
-            self.assertFalse(empty[flag], flag)
+        self.assert_jobs(empty, set())
         self.assertEqual(empty["crates"], [])
         self.assertEqual(empty["windows_tests"], "none")
 
         mac_plus_docs = planner.plan(packages, ["crates/app/src/view_mac.rs", "README.md", "apps/ios/Ardia/App.swift"])
-        self.assertTrue(mac_plus_docs["run_macos"] and mac_plus_docs["run_macos_lint"] and mac_plus_docs["run_lint"])
-        self.assertFalse(mac_plus_docs["run_linux_portable"] or mac_plus_docs["run_linux_clippy"] or mac_plus_docs["run_windows_tests"])
+        self.assert_jobs(mac_plus_docs, {"run_lint", "run_macos", "run_macos_lint"})
         self.assertEqual(mac_plus_docs["crates"], ["app", "app-host"])
 
         win_plus_docs = planner.plan(packages, ["crates/app/src/windows/view.rs", "README.md", "spec/config.md"])
-        self.assertTrue(win_plus_docs["run_windows_tests"] and win_plus_docs["run_windows_lint"] and win_plus_docs["run_lint"])
-        self.assertFalse(win_plus_docs["run_linux_portable"] or win_plus_docs["run_linux_clippy"] or win_plus_docs["run_macos"])
+        self.assert_jobs(win_plus_docs, {"run_lint", "run_windows_lint", "run_windows_tests"})
 
     def test_lint_and_windows_action_files_do_not_trigger_full_three_os_builds(self):
         packages = workspace_packages()
-        for path in ("rustfmt.toml", "tools/lint-rules/sample.yml", ".config/sgconfig.yml",
-                     "tools/checks/lint-patterns.sh", "tools/checks/lint-render-reach.mjs"):
-            scope = planner.plan(packages, [path])
-            self.assertFalse(scope["full"], path)
-            self.assertTrue(scope["run_lint"], path)
-            self.assertFalse(scope["run_linux_clippy"], path)
-            for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_lint",
-                         "run_macos_bundle", "run_windows_lint", "run_windows_tests"):
-                self.assertFalse(scope[flag], (path, flag))
-
-        clippy = planner.plan(packages, ["clippy.toml"])
-        self.assertFalse(clippy["full"])
-        self.assertTrue(clippy["run_lint"] and clippy["run_linux_clippy"])
-        self.assertTrue(clippy["run_macos_lint"] and clippy["run_windows_lint"])
-        self.assertEqual(clippy["crates_csv"], clippy["main_lint_crates_csv"])
-        self.assertEqual(clippy["macos_lint_crates_csv"], clippy["main_macos_lint_crates_csv"])
-        self.assertEqual(clippy["windows_lint_crates_csv"], clippy["main_lint_crates_csv"])
-        for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle", "run_windows_tests"):
-            self.assertFalse(clippy[flag], flag)
-
-        for path in ("rustfmt.toml", "tools/lint-rules/sample.yml", ".config/sgconfig.yml",
-                     "tools/checks/lint-patterns.sh", "tools/checks/lint-render-reach.mjs"):
-            pushed = planner.plan(packages, [path], land=True)
-            self.assertFalse(pushed["full"], path)
-            self.assertTrue(pushed["run_lint"], path)
-            self.assertFalse(pushed["run_linux_clippy"], path)
-            for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_lint",
-                         "run_macos_bundle", "run_windows_lint", "run_windows_tests"):
-                self.assertFalse(pushed[flag], (path, flag))
-
-        pushed_clippy = planner.plan(packages, ["clippy.toml"], land=True)
-        self.assertFalse(pushed_clippy["full"])
-        self.assertTrue(pushed_clippy["run_lint"] and pushed_clippy["run_linux_clippy"])
-        self.assertTrue(pushed_clippy["run_macos_lint"] and pushed_clippy["run_windows_lint"])
-        for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle", "run_windows_tests"):
-            self.assertFalse(pushed_clippy[flag], flag)
-
-        for path in ("scripts/check/check.sh", "scripts/lib/runtime-shaders.sh"):
-            pr_checks = planner.plan(packages, [path])
-            self.assertFalse(pr_checks["full"], path)
-            self.assertTrue(pr_checks["run_lint"] and pr_checks["run_linux_clippy"] and pr_checks["run_macos_lint"], path)
-            self.assertEqual(pr_checks["crates_csv"], pr_checks["main_lint_crates_csv"], path)
-            self.assertEqual(pr_checks["macos_lint_crates_csv"], pr_checks["main_macos_lint_crates_csv"], path)
-            for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle",
-                         "run_windows_lint", "run_windows_tests"):
-                self.assertFalse(pr_checks[flag], (path, flag))
-
-            land_checks = planner.plan(packages, [path], land=True)
-            self.assertFalse(land_checks["full"], path)
-            self.assertTrue(
-                land_checks["run_lint"] and land_checks["run_linux_clippy"]
-                and land_checks["run_macos_lint"] and land_checks["run_macos_bundle"],
-                path,
-            )
-            for flag in ("run_linux_portable", "run_linux_os", "run_macos",
-                         "run_windows_lint", "run_windows_tests"):
-                self.assertFalse(land_checks[flag], (path, flag))
-
-        mixed_checks = planner.plan(packages, ["scripts/check/check.sh", "crates/state/src/lib.rs"])
-        self.assertFalse(mixed_checks["full"])
-        self.assertTrue(
-            mixed_checks["run_lint"] and mixed_checks["run_linux_clippy"]
-            and mixed_checks["run_linux_portable"] and mixed_checks["run_macos_lint"],
-        )
-        self.assertEqual(mixed_checks["crates_csv"], mixed_checks["main_lint_crates_csv"])
-        self.assertEqual(mixed_checks["macos_lint_crates_csv"], mixed_checks["main_macos_lint_crates_csv"])
-        self.assertIn("state", mixed_checks["linux_crates_csv"].split(","))
-        for flag in ("run_linux_os", "run_macos", "run_macos_bundle", "run_windows_lint", "run_windows_tests"):
-            self.assertFalse(mixed_checks[flag], flag)
-
-        for path in (
+        linters = {"run_lint", "run_linux_clippy", "run_macos_lint"}
+        windows = {"run_lint", "run_windows_lint", "run_windows_tests"}
+        unrelated = (
             "scripts/platform/macos.test.mjs",
             "scripts/platform/macos-engine-fallback.test.mjs",
             "scripts/release/archive.sh",
@@ -512,60 +438,44 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
             "scripts/ci/linux-fixture-scope.test.mjs",
             ".github/workflows/agent-check.yml",
             "scripts/ci/film-tools.sh",
+        )
+        for paths, on_pull_request, on_land in (
+            (("rustfmt.toml", "tools/lint-rules/sample.yml", ".config/sgconfig.yml", "tools/checks/lint-patterns.sh",
+              "tools/checks/lint-render-reach.mjs"), {"run_lint"}, {"run_lint"}),
+            (("clippy.toml",), linters | {"run_windows_lint"}, linters | {"run_windows_lint"}),
+            (("scripts/check/check.sh", "scripts/lib/runtime-shaders.sh", "scripts/lib/current-copy.sh",
+              "scripts/lib/rust-format.sh", "scripts/dev/agent/deadline"), linters, linters | {"run_macos_bundle"}),
+            (("scripts/release/premain-dylibs.mjs",), set(), {"run_macos_bundle"}),
+            (("scripts/ci/linux-node24.sh",), *[{"run_lint", "run_linux_clippy", "run_linux_portable", "run_linux_os"}] * 2),
+            ((".github/actions/rust-env/windows/zstd", ".github/actions/rust-env/windows-cache.sh",
+              ".github/actions/rust-cache-save/windows/zstd"), windows, windows),
+            (unrelated, set(), set()),
         ):
+            for path in paths:
+                self.assert_jobs(planner.plan(packages, [path]), on_pull_request, path)
+                self.assert_jobs(planner.plan(packages, [path], land=True), on_land, (path, "land"))
+        for path in unrelated:
             self.assertFalse(planner.is_gpui_input(packages, path), path)
-            unrelated = planner.plan(packages, [path], land=True)
-            for flag in ("run_lint", "run_linux_clippy", "run_linux_portable", "run_linux_os",
-                         "run_macos", "run_macos_lint", "run_macos_bundle",
-                         "run_windows_lint", "run_windows_tests"):
-                self.assertFalse(unrelated[flag], (path, flag))
 
-        premain_pr = planner.plan(packages, ["scripts/release/premain-dylibs.mjs"])
-        for flag in ("run_lint", "run_linux_clippy", "run_linux_portable", "run_linux_os",
-                     "run_macos", "run_macos_lint", "run_macos_bundle",
-                     "run_windows_lint", "run_windows_tests"):
-            self.assertFalse(premain_pr[flag], flag)
+        mixed = ["scripts/check/check.sh", "crates/state/src/lib.rs"]
+        for paths in (["clippy.toml"], ["scripts/check/check.sh"], ["scripts/lib/runtime-shaders.sh"], mixed):
+            scope = planner.plan(packages, paths)
+            self.assertEqual(scope["crates_csv"], scope["main_lint_crates_csv"], paths)
+            self.assertEqual(scope["macos_lint_crates_csv"], scope["main_macos_lint_crates_csv"], paths)
+        self.assert_jobs(scope, linters | {"run_linux_portable"})
+        self.assertIn("state", scope["linux_crates_csv"].split(","))
+        clippy = planner.plan(packages, ["clippy.toml"])
+        self.assertEqual(clippy["windows_lint_crates_csv"], clippy["main_lint_crates_csv"])
 
-        premain = planner.plan(packages, ["scripts/release/premain-dylibs.mjs"], land=True)
-        self.assertTrue(premain["run_macos_bundle"])
-        for flag in ("run_lint", "run_linux_clippy", "run_linux_portable", "run_linux_os",
-                     "run_macos", "run_macos_lint", "run_windows_lint", "run_windows_tests"):
-            self.assertFalse(premain[flag], flag)
-
-        for helper in ("scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh", "scripts/dev/agent/deadline"):
-            helper_pr = planner.plan(packages, [helper])
-            self.assertTrue(helper_pr["run_lint"] and helper_pr["run_linux_clippy"] and helper_pr["run_macos_lint"])
-            for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle",
-                         "run_windows_lint", "run_windows_tests"):
-                self.assertFalse(helper_pr[flag], (helper, flag))
-            helper_land = planner.plan(packages, [helper], land=True)
-            self.assertTrue(helper_land["run_macos_bundle"], helper)
-            for flag in ("run_linux_portable", "run_linux_os", "run_macos",
-                         "run_windows_lint", "run_windows_tests"):
-                self.assertFalse(helper_land[flag], (helper, flag))
-
-        node24 = planner.plan(packages, ["scripts/ci/linux-node24.sh"])
-        self.assertTrue(node24["run_linux_portable"] and node24["run_linux_os"])
-        for flag in ("run_macos", "run_macos_lint", "run_macos_bundle", "run_windows_lint", "run_windows_tests"):
-            self.assertFalse(node24[flag], flag)
-
+        non_mac = "crates/app/src/hosted_desktop/mod.rs"
         non_mac_with_rule = planner.plan(
             packages,
-            ["crates/app/src/hosted_desktop/mod.rs", "tools/lint-rules/rules/drain-without-watchdog.yml"],
-            changes={"crates/app/src/hosted_desktop/mod.rs": {"linux", "windows"}},
+            [non_mac, "tools/lint-rules/rules/drain-without-watchdog.yml"],
+            changes={non_mac: {"linux", "windows"}},
             land=True,
         )
-        self.assertFalse(non_mac_with_rule["full"])
-        self.assertTrue(non_mac_with_rule["run_lint"] and non_mac_with_rule["run_linux_portable"] and non_mac_with_rule["run_linux_os"])
-        self.assertTrue(non_mac_with_rule["run_windows_lint"] and non_mac_with_rule["run_windows_tests"])
-        for flag in ("run_macos", "run_macos_lint", "run_macos_bundle", "macos_attached", "macos_visual"):
-            self.assertFalse(non_mac_with_rule[flag], flag)
-
-        import io
-        import json
-        import os
-        from contextlib import redirect_stdout
-        from unittest.mock import patch
+        self.assert_jobs(non_mac_with_rule, windows | {"run_linux_clippy", "run_linux_portable", "run_linux_os"})
+        self.assertFalse(non_mac_with_rule["macos_attached"] or non_mac_with_rule["macos_visual"])
 
         buf = io.StringIO()
         with patch.object(planner, "base_commit_exists", return_value=True), \
@@ -576,52 +486,20 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
                 patch.object(sys, "argv", ["plan.py", "--base", "deadbeef", "--land", "--push"]), \
                 redirect_stdout(buf):
             planner.main()
-        pushed_cli = json.loads(buf.getvalue())
-        self.assertFalse(pushed_cli["full"])
-        self.assertTrue(pushed_cli["run_lint"])
-        self.assertFalse(pushed_cli["run_macos"] or pushed_cli["run_windows_tests"] or pushed_cli["run_linux_portable"])
-
-        for path in (".github/actions/rust-env/windows/zstd", ".github/actions/rust-env/windows-cache.sh",
-                     ".github/actions/rust-cache-save/windows/zstd"):
-            scope = planner.plan(packages, [path])
-            self.assertFalse(scope["full"], path)
-            self.assertTrue(scope["run_windows_tests"] and scope["run_windows_lint"], path)
-            self.assertFalse(scope["run_linux_portable"] or scope["run_macos"], path)
-
-    def test_package_ignored_and_linux_ardiacore_narrowing(self):
-        for path in ("crates/engine/README.md", "crates/engine/proofs/src/lib.rs",
-                     "scripts/platform/linux/smoke-webui.test.mjs", "scripts/platform/windows/check.test.ps1",
-                     "scripts/platform/linux/test_package.py", "test_top.py"):
-            for platform in ("linux", "windows"):
-                self.assertFalse(planner.package_depth(platform, [path])["build"], (platform, path))
-        for path in ("engine/prebuilt/prebuilt-engines-mac.tsv", "engine/prebuilt/prebuilt-engines-windows.tsv",
-                     "engine/README.md"):
-            self.assertFalse(planner.package_depth("linux", [path])["build"], path)
-        for path in ("engine/prebuilt/linux-x64.tsv",
-                     "engine/prebuilt/linux-arm64.tsv",
-                     "engine/scripts/fetch-engine.sh"):
-            self.assertTrue(planner.package_depth("linux", [path])["build"], path)
-
+        self.assert_jobs(json.loads(buf.getvalue()), {"run_lint"})
 
     def test_single_os_module_files_stay_isolated_from_other_platforms(self):
         packages = workspace_packages()
-        mac_file = "crates/app/src/folder_watch/macos.rs"
-        win_file = "crates/app/src/folder_watch/windows.rs"
+        for os_name, jobs in (
+            ("macos", {"run_lint", "run_macos", "run_macos_lint"}),
+            ("windows", {"run_lint", "run_windows_lint", "run_windows_tests"}),
+        ):
+            path = f"crates/app/src/folder_watch/{os_name}.rs"
+            scope = planner.plan(packages, [path], changes={path: {os_name}}, file_only={path: os_name})
+            self.assert_jobs(scope, jobs, path)
+            self.assertFalse(scope["macos_all_tests"], path)
+
         win_ui = "crates/ui/src/platform/windows.rs"
-        mac_scope = planner.plan(
-            packages, [mac_file], changes={mac_file: {"macos"}}, file_only={mac_file: "macos"},
-        )
-        self.assertTrue(mac_scope["run_macos"])
-        self.assertFalse(mac_scope["run_linux_portable"] or mac_scope["run_linux_clippy"] or mac_scope["run_linux_os"])
-        self.assertFalse(mac_scope["run_windows_tests"] or mac_scope["run_windows_lint"])
-        self.assertFalse(mac_scope["macos_all_tests"])
-
-        win_scope = planner.plan(
-            packages, [win_file], changes={win_file: {"windows"}}, file_only={win_file: "windows"},
-        )
-        self.assertTrue(win_scope["run_windows_tests"] and win_scope["run_windows_lint"])
-        self.assertFalse(win_scope["run_linux_portable"] or win_scope["run_linux_clippy"] or win_scope["run_macos"])
-
         mixed = planner.plan(
             packages,
             [win_ui, "crates/app/src/view_mac.rs"],
@@ -634,72 +512,38 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
         self.assertEqual(mixed["macos_crates_csv"], "app")
 
     def test_code_analysis_promotes_only_strict_single_os_modules(self):
-        import subprocess
-        import tempfile
-        from pathlib import Path
-        from unittest.mock import patch
+        source = "crates/demo/src"
 
-        with tempfile.TemporaryDirectory() as td:
-            repo = Path(td)
-            git = lambda *args: subprocess.check_output(["git", "-c", "commit.gpgsign=false", *args], cwd=repo, text=True).strip()
-            git("init", "-q")
-            git("config", "user.email", "ci@example.com")
-            git("config", "user.name", "CI")
-            (repo / "crates/demo/src").mkdir(parents=True)
-            (repo / "crates/demo/Cargo.toml").write_text('[package]\nname = "demo"\nversion = "0.1.0"\n')
-            (repo / "crates/demo/src/lib.rs").write_text(
-                '#[cfg(target_os = "macos")]\nmod macos;\n'
-                '#[cfg(any(target_os = "macos", test))]\nmod shared_test;\n'
-                '#[cfg(unix)]\nmod unix_only;\n'
-                'mod moved;\n'
-                'mod nested_inner;\n'
-                'mod leading_inner;\n'
-            )
-            for name in ("macos.rs", "shared_test.rs", "unix_only.rs", "moved.rs"):
-                (repo / "crates/demo/src" / name).write_text("pub fn v() -> u8 { 1 }\n")
-            (repo / "crates/demo/src/nested_inner.rs").write_text(
-                'pub fn portable() -> u8 { 1 }\nmod native {\n    #![cfg(target_os = "macos")]\n}\n'
-            )
-            (repo / "crates/demo/src/leading_inner.rs").write_text(
-                '#![allow(dead_code)]\n#![cfg(target_os = "macos")]\npub fn v() -> u8 { 1 }\n'
-            )
-            git("add", ".")
-            git("commit", "-q", "-m", "base")
-            base = git("rev-parse", "HEAD")
+        def modules(version, moved):
+            value = f"pub fn v() -> u8 {{ {version} }}\n"
+            return {
+                f"{source}/lib.rs": (
+                    '#[cfg(target_os = "macos")]\nmod macos;\n'
+                    '#[cfg(any(target_os = "macos", test))]\nmod shared_test;\n'
+                    '#[cfg(unix)]\nmod unix_only;\n'
+                    f'{moved}mod moved;\n'
+                    'mod nested_inner;\n'
+                    'mod leading_inner;\n'
+                ),
+                **{f"{source}/{name}.rs": value for name in ("macos", "shared_test", "unix_only", "moved")},
+                f"{source}/nested_inner.rs": (
+                    f'pub fn portable() -> u8 {{ {version} }}\nmod native {{\n    #![cfg(target_os = "macos")]\n}}\n'
+                ),
+                f"{source}/leading_inner.rs": f'#![allow(dead_code)]\n#![cfg(target_os = "macos")]\n{value}',
+            }
 
-            (repo / "crates/demo/src/lib.rs").write_text(
-                '#[cfg(target_os = "macos")]\nmod macos;\n'
-                '#[cfg(any(target_os = "macos", test))]\nmod shared_test;\n'
-                '#[cfg(unix)]\nmod unix_only;\n'
-                '#[cfg(target_os = "macos")]\nmod moved;\n'
-                'mod nested_inner;\n'
-                'mod leading_inner;\n'
-            )
-            for name in ("macos.rs", "shared_test.rs", "unix_only.rs", "moved.rs"):
-                (repo / "crates/demo/src" / name).write_text("pub fn v() -> u8 { 2 }\n")
-            (repo / "crates/demo/src/nested_inner.rs").write_text(
-                'pub fn portable() -> u8 { 2 }\nmod native {\n    #![cfg(target_os = "macos")]\n}\n'
-            )
-            (repo / "crates/demo/src/leading_inner.rs").write_text(
-                '#![allow(dead_code)]\n#![cfg(target_os = "macos")]\npub fn v() -> u8 { 2 }\n'
-            )
-            git("add", ".")
-            git("commit", "-q", "-m", "head")
-
-            paths = [
-                f"crates/demo/src/{name}"
-                for name in ("macos.rs", "shared_test.rs", "unix_only.rs", "moved.rs", "nested_inner.rs", "leading_inner.rs")
-            ]
-            with patch.object(planner, "ROOT", repo):
-                changes, file_only, test_builds = planner.code_analysis(base, paths)
-            self.assertEqual(
-                file_only,
-                {"crates/demo/src/macos.rs": "macos", "crates/demo/src/leading_inner.rs": "macos"},
-            )
-            self.assertEqual(changes["crates/demo/src/macos.rs"], {"macos"})
-            self.assertEqual(changes["crates/demo/src/unix_only.rs"], {"linux", "macos"})
-            self.assertNotIn("crates/demo/src/nested_inner.rs", changes)
-            self.assertEqual(test_builds, {"crates/demo/src/shared_test.rs": {"linux", "windows"}})
+        with tempfile.TemporaryDirectory() as directory, patch.object(planner, "ROOT", Path(directory)):
+            self.commit_files(Path(directory), {
+                "crates/demo/Cargo.toml": '[package]\nname = "demo"\nversion = "0.1.0"\n', **modules(1, ""),
+            })
+            head = modules(2, '#[cfg(target_os = "macos")]\n')
+            self.commit_files(Path(directory), head)
+            changes, file_only, test_builds = planner.code_analysis("HEAD^", [path for path in head if path != f"{source}/lib.rs"])
+        self.assertEqual(file_only, {f"{source}/macos.rs": "macos", f"{source}/leading_inner.rs": "macos"})
+        self.assertEqual(changes[f"{source}/macos.rs"], {"macos"})
+        self.assertEqual(changes[f"{source}/unix_only.rs"], {"linux", "macos"})
+        self.assertNotIn(f"{source}/nested_inner.rs", changes)
+        self.assertEqual(test_builds, {f"{source}/shared_test.rs": {"linux", "windows"}})
 
     def commit_files(self, repo, files):
         for path, text in files.items():

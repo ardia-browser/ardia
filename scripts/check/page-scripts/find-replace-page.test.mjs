@@ -56,25 +56,17 @@ const OUTCOMES = {
 const ALONE = {
   "clicking into another field moves the replacement there": {
     html: `<textarea id="a">${TEXT}</textarea><textarea id="b">${TEXT}</textarea>`,
-    run({ call, blur }) {
-      const [a, b] = ["a", "b"].map((id) => document.getElementById(id));
-      a.focus();
-      call("remember");
-      blur();
-      b.focus();
-      call("remember");
-      blur();
+    run({ call, remember }) {
+      const [a, b] = ["a", "b"].map(remember);
       return [call("replace", "away", "here", true), a.value, b.value];
     },
     gives: [{ field: true, count: 2 }, TEXT, HERE],
   },
   "clicking into a frame Ardia can't reach stops the replacement": {
     html: `<textarea id="a">${TEXT}</textarea><iframe id="b" sandbox srcdoc="<textarea>away</textarea>"></iframe>`,
-    run({ call, blur }) {
-      const [a, b] = ["a", "b"].map((id) => document.getElementById(id));
-      a.focus();
-      call("remember");
-      blur();
+    run({ call, remember }) {
+      const a = remember("a");
+      const b = document.getElementById("b");
       b.focus();
       const inside = call("replace", "away", "here", true);
       b.blur();
@@ -84,23 +76,19 @@ const ALONE = {
   },
   "closing the bar forgets the field": {
     html: `<textarea id="a">${TEXT}</textarea>`,
-    run({ call, blur }) {
-      document.getElementById("a").focus();
-      call("remember");
-      blur();
+    run({ call, remember }) {
+      const a = remember("a");
       call("forget");
       call("remember");
-      return [call("replace", "away", "here", true), document.getElementById("a").value];
+      return [call("replace", "away", "here", true), a.value];
     },
     gives: [{ field: false, count: 0 }, TEXT],
   },
   "clicking into a read-only field stops the replacement": {
     html: `<textarea id="a">${TEXT}</textarea><textarea id="b" readonly>${TEXT}</textarea>`,
-    run({ call, blur }) {
-      const [a, b] = ["a", "b"].map((id) => document.getElementById(id));
-      a.focus();
-      call("remember");
-      blur();
+    run({ call, remember }) {
+      const a = remember("a");
+      const b = document.getElementById("b");
       b.focus();
       return [call("replace", "away", "here", true), a.value, b.value];
     },
@@ -128,11 +116,8 @@ const ALONE = {
   },
   "a field that became read-only is left alone": {
     html: `<textarea id="a">${TEXT}</textarea>`,
-    run({ call, blur }) {
-      const a = document.getElementById("a");
-      a.focus();
-      call("remember");
-      blur();
+    run({ call, remember }) {
+      const a = remember("a");
       a.readOnly = true;
       return [call("replace", "away", "here", true), a.value];
     },
@@ -140,11 +125,8 @@ const ALONE = {
   },
   "a field in a group that became disabled is left alone": {
     html: `<fieldset id="group"><textarea id="a">${TEXT}</textarea></fieldset>`,
-    run({ call, blur }) {
-      const a = document.getElementById("a");
-      a.focus();
-      call("remember");
-      blur();
+    run({ call, remember }) {
+      const a = remember("a");
       document.getElementById("group").disabled = true;
       return [call("replace", "away", "here", true), a.value];
     },
@@ -152,11 +134,8 @@ const ALONE = {
   },
   "a focused form with a field named matches doesn't stop the replacement": {
     html: `<form id="form" tabindex="0"><textarea id="a">${TEXT}</textarea><input name="matches"></form>`,
-    run({ call, blur }) {
-      const a = document.getElementById("a");
-      a.focus();
-      call("remember");
-      blur();
+    run({ call, remember }) {
+      const a = remember("a");
       document.getElementById("form").focus();
       return [call("replace", "away", "here", true), a.value];
     },
@@ -164,22 +143,16 @@ const ALONE = {
   },
   "a field in the legend of a disabled group still works": {
     html: `<fieldset disabled><legend><input id="a" value="${TEXT}"></legend></fieldset>`,
-    run({ call, blur }) {
-      const a = document.getElementById("a");
-      a.focus();
-      call("remember");
-      blur();
+    run({ call, remember }) {
+      const a = remember("a");
       return [call("replace", "away", "here", true), a.value];
     },
     gives: [{ field: true, count: 2 }, HERE],
   },
   "an email field, which has no text selection, is replaced too": {
     html: `<input id="a" type="email" value="away@away.example">`,
-    run({ call, blur }) {
-      const a = document.getElementById("a");
-      a.focus();
-      call("remember");
-      blur();
+    run({ call, remember }) {
+      const a = remember("a");
       const one = [call("replace", "away", "here", false), a.value];
       return [one, call("replace", "away", "here", true), a.value];
     },
@@ -187,13 +160,11 @@ const ALONE = {
   },
   "the page hears about the change once": {
     html: `<textarea id="a">${TEXT}</textarea>`,
-    run({ call, blur }) {
+    run({ call, remember }) {
       const a = document.getElementById("a");
       let heard = 0;
       a.addEventListener("input", () => (heard += 1));
-      a.focus();
-      call("remember");
-      blur();
+      remember("a");
       call("replace", "away", "here", true);
       return heard;
     },
@@ -216,13 +187,20 @@ function helpers(page, field) {
       el = inner;
     }
   };
+  const remember = (id) => {
+    const el = document.getElementById(id);
+    el.focus();
+    call("remember");
+    blur();
+    return el;
+  };
   const find = (first = true) => {
     if (first) field().focus();
     call("remember");
     blur();
   };
   const text = (el = field()) => el.value ?? el.textContent;
-  return { call, blur, find, text, field };
+  return { call, blur, remember, find, text, field };
 }
 
 async function outcome({ html, field, run }) {

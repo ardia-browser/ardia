@@ -108,34 +108,27 @@ fi
         self.assertIn("isn't cargo-zigbuild 0.24.1", result.stderr)
         self.assertFalse(self.downloads.exists())
 
-    def test_every_build_links_a_build_id_and_ships_the_split_library(self):
+    def fast_ci_build(self, **overrides):
         executable(self.root / 'cargo', '''
 echo "rustflags=$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS strip=$CARGO_PROFILE_CI_PACKAGE_STRIP" > "$XDG_CACHE_HOME/cargo-env"
 out="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/ci-package"
 mkdir -p "$out"
 touch "$out/libardia_app_host.so"
 ''')
-        result = self.build('x64', FAST_CI='1')
+        result = self.build('x64', FAST_CI='1', **overrides)
         self.assertEqual(result.returncode, 0, result.stderr)
-        built = self.root / 'target/x86_64-unknown-linux-gnu/ci-package/libardia_app_host.so'
-        self.assertEqual(result.stdout.strip(), str(built.parent / 'shipped' / built.name))
         self.assertIn('-C link-arg=-Wl,--build-id=sha1', (self.root / 'cargo-env').read_text())
         self.assertIn('strip=none', (self.root / 'cargo-env').read_text())
+        return result.stdout.strip(), self.root / 'target/x86_64-unknown-linux-gnu/ci-package/libardia_app_host.so'
+
+    def test_every_build_links_a_build_id_and_ships_the_split_library(self):
+        shipped, built = self.fast_ci_build()
+        self.assertEqual(shipped, str(built.parent / 'shipped' / built.name))
         self.assertIn(f'app_symbols.py split {built} {built.parent / "shipped"}', (self.root / 'python3-calls').read_text())
 
     def test_skip_symbols_returns_built_library_without_invoking_app_symbols(self):
-        executable(self.root / 'cargo', '''
-echo "rustflags=$CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS strip=$CARGO_PROFILE_CI_PACKAGE_STRIP" > "$XDG_CACHE_HOME/cargo-env"
-out="$CARGO_TARGET_DIR/x86_64-unknown-linux-gnu/ci-package"
-mkdir -p "$out"
-touch "$out/libardia_app_host.so"
-''')
-        result = self.build('x64', FAST_CI='1', ARDIA_SKIP_SYMBOLS='1')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        built = self.root / 'target/x86_64-unknown-linux-gnu/ci-package/libardia_app_host.so'
-        self.assertEqual(result.stdout.strip(), str(built))
-        self.assertIn('-C link-arg=-Wl,--build-id=sha1', (self.root / 'cargo-env').read_text())
-        self.assertIn('strip=none', (self.root / 'cargo-env').read_text())
+        shipped, built = self.fast_ci_build(ARDIA_SKIP_SYMBOLS='1')
+        self.assertEqual(shipped, str(built))
         self.assertFalse((self.root / 'python3-calls').exists())
 
     def test_zigbuild_links_a_build_id_too(self):

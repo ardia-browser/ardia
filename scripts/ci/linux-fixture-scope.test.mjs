@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { closeSync, copyFileSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
@@ -36,30 +36,32 @@ const fakeGlobs = [
 ];
 
 test("a change whose only fixture inputs are crate sources, suite test entries, or allowlisted text-read files runs just those fixture modules", () => {
-  assert.deepEqual(scope(["crates/ui/src/keybindings.rs", "crates/ui/src/unread.rs", "spec/notes.md", "third_party/gpui/gpui/src/app.rs"], fake, fakeGlobs), ["engine/linux/tests/test_keys.py"], "paths that don't start the workflow can't change a fixture");
-  assert.deepEqual(scope(["crates/state/src/live/new_file.rs"], fake, fakeGlobs), ["engine/linux/tests/test_live.py"]);
-  assert.deepEqual(scope(["crates/app/src/content_blocker/scripts.rs"], fake, fakeGlobs), ["engine/linux/tests/test_blocker.py"], "a helper's reader is the module that runs it");
-  const fakeWithTests = [...fakeGlobs, "engine/linux/**"];
-  assert.deepEqual(scope(["engine/linux/tests/test_keys.py"], fake, fakeWithTests), ["engine/linux/tests/test_keys.py"]);
-  assert.deepEqual(scope(["engine/patches/build/tests/test_docs.py"], fake, fakeWithTests), ["engine/patches/build/tests/test_docs.py"]);
-  assert.deepEqual(scope(["engine/chromium/src/chrome/browser/ardia/tests/test_chromium_unit.py"], fake, fakeWithTests), ["engine/chromium/src/chrome/browser/ardia/tests/test_chromium_unit.py"]);
-  assert.deepEqual(scope(["engine/desktop/tests/test_desktop_unit.py"], fake, fakeWithTests), ["engine/desktop/tests/test_desktop_unit.py"]);
-  assert.deepEqual(
-    scope(["engine/patches/build/tests/test_imported.py"], fake, fakeWithTests),
-    ["engine/patches/build/tests/test_imported.py", "engine/patches/build/tests/test_importer.py"],
-    "sibling suite entries that import a test entry run alongside it",
-  );
-  assert.equal(scope(["engine/patches/build/tests/test_orphan_imported.py"], fake, fakeWithTests), null, "an orphan helper importing a test entry runs every fixture");
-  assert.deepEqual(scope(["spec/engine/build.md"], fake, fakeWithTests), ["engine/patches/build/tests/test_docs.py"]);
-  assert.equal(scope(["infra/site/nginx.conf"], fake, fakeWithTests), null, "an allowlisted text-read file with no reader runs every fixture");
-  assert.equal(scope(["crates/ui/src/keybindings.rs", "infra/site/nginx.conf"], fake, fakeWithTests), null, "an unreadable allowlisted file fails closed even alongside a scoped crate");
-  assert.deepEqual(
-    scope(["crates/state/src/live/new_file.rs", "engine/linux/tests/test_keys.py", "spec/engine/build.md"], fake, fakeWithTests),
-    ["engine/linux/tests/test_keys.py", "engine/linux/tests/test_live.py", "engine/patches/build/tests/test_docs.py"],
-  );
-  assert.equal(scope(["engine/linux/tests/orphan.mjs"], fake, fakeWithTests), null, "a non-entry helper file runs every fixture");
-  assert.equal(scope(["engine/linux/tests/test_deleted.py"], fake, fakeWithTests), null, "a deleted test file runs every fixture");
-  assert.equal(scope(["engine/patches/build/tests/test_deleted.py"], fake, fakeWithTests), null, "a deleted test file in any suite runs every fixture");
+  const keys = "engine/linux/tests/test_keys.py";
+  const live = "engine/linux/tests/test_live.py";
+  const docs = "engine/patches/build/tests/test_docs.py";
+  const chromium = "engine/chromium/src/chrome/browser/ardia/tests/test_chromium_unit.py";
+  const desktop = "engine/desktop/tests/test_desktop_unit.py";
+  const imported = "engine/patches/build/tests/test_imported.py";
+  for (const [changed, expected, why] of [
+    [["crates/ui/src/keybindings.rs", "crates/ui/src/unread.rs", "spec/notes.md", "third_party/gpui/gpui/src/app.rs"], [keys], "paths that don't start the workflow can't change a fixture"],
+    [["crates/state/src/live/new_file.rs"], [live]],
+    [["crates/app/src/content_blocker/scripts.rs"], ["engine/linux/tests/test_blocker.py"], "a helper's reader is the module that runs it"],
+    [[keys], [keys]],
+    [[docs], [docs]],
+    [[chromium], [chromium]],
+    [[desktop], [desktop]],
+    [[imported], [imported, "engine/patches/build/tests/test_importer.py"], "sibling suite entries that import a test entry run alongside it"],
+    [["engine/patches/build/tests/test_orphan_imported.py"], null, "an orphan helper importing a test entry runs every fixture"],
+    [["spec/engine/build.md"], [docs]],
+    [["infra/site/nginx.conf"], null, "an allowlisted text-read file with no reader runs every fixture"],
+    [["crates/ui/src/keybindings.rs", "infra/site/nginx.conf"], null, "an unreadable allowlisted file fails closed even alongside a scoped crate"],
+    [["crates/state/src/live/new_file.rs", keys, "spec/engine/build.md"], [keys, live, docs]],
+    [["engine/linux/tests/orphan.mjs"], null, "a non-entry helper file runs every fixture"],
+    [["engine/linux/tests/test_deleted.py"], null, "a deleted test file runs every fixture"],
+    [["engine/patches/build/tests/test_deleted.py"], null, "a deleted test file in any suite runs every fixture"],
+  ]) {
+    assert.deepEqual(scope(changed, fake, [...fakeGlobs, "engine/linux/**"]), expected, `${changed}: ${why ?? "runs just its own modules"}`);
+  }
 });
 
 test("a path the workflow leaves out can't widen a scoped change", () => {
@@ -101,15 +103,20 @@ function assertOverlap(events, names) {
   assert.deepEqual(events.slice(names.length).sort(), names.map((name) => `end ${name}`));
 }
 
-function runner(t) {
+function fixtureRoot(t) {
   const root = mkdtempSync(join(tmpdir(), "linux-fixtures-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, "engine/scripts"), { recursive: true });
-  copyFileSync(join(REPO, "engine/scripts/linux-fixtures.sh"), join(root, "engine/scripts/linux-fixtures.sh"));
   const put = (path, text) => {
     mkdirSync(dirname(join(root, path)), { recursive: true });
     writeFileSync(join(root, path), text);
   };
+  put("engine/scripts/linux-fixtures.sh", readFileSync(join(REPO, "engine/scripts/linux-fixtures.sh")));
+  const start = (args, options) => spawnSync("bash", [join(root, "engine/scripts/linux-fixtures.sh"), ...args], { encoding: "utf8", ...options });
+  return { root, put, start };
+}
+
+function runner(t) {
+  const { root, put, start } = fixtureRoot(t);
   put("engine/linux/tests/helper.py", "VALUE = 1\n");
   put("engine/linux/tests/test_ok.py", "import unittest\nimport helper\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertEqual(helper.VALUE, 1)\n");
   put("engine/desktop/tests/desktop_helper.py", "VALUE = 2\n");
@@ -124,8 +131,7 @@ function runner(t) {
     const events = join(root, `events-${++runs}`);
     const fd = openSync(events, "a");
     try {
-      const run = spawnSync("bash", [join(root, "engine/scripts/linux-fixtures.sh"), "--jobs", String(jobs), "--logs", join(root, `logs-${runs}`), "--only", only], {
-        encoding: "utf8",
+      const run = start(["--jobs", String(jobs), "--logs", join(root, `logs-${runs}`), "--only", only], {
         env: { ...process.env, FIXTURE_PROBE: events, FIXTURE_MEET: String(jobs) },
         stdio: ["ignore", fd, "pipe"],
       });
@@ -165,14 +171,7 @@ test("linux-fixtures.sh --only never runs more modules at once than --jobs allow
 });
 
 function fullRunner(t) {
-  const root = mkdtempSync(join(tmpdir(), "linux-fixtures-full-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, "engine/scripts"), { recursive: true });
-  copyFileSync(join(REPO, "engine/scripts/linux-fixtures.sh"), join(root, "engine/scripts/linux-fixtures.sh"));
-  const put = (path, text) => {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  };
+  const { root, put, start } = fixtureRoot(t);
   put("engine/chromium/src/chrome/browser/ardia/tests/test_chromium.py", probe("chromium"));
   put("engine/linux/tests/test_module.py", probe("module"));
   put("engine/linux/tests/test_broken.py", "import os, unittest\nclass T(unittest.TestCase):\n    def test_it(self):\n        self.assertNotEqual(os.environ.get('FIXTURE_BREAK'), '1')\n");
@@ -187,8 +186,7 @@ PATH="$ORIGINAL_PATH" exec xargs "$@"
   let runs = 0;
   return (jobs, env = {}) => {
     const log = join(root, `probe-${++runs}.log`);
-    const run = spawnSync("bash", [join(root, "engine/scripts/linux-fixtures.sh"), "--jobs", String(jobs), "--logs", join(root, `logs-${runs}`)], {
-      encoding: "utf8",
+    const run = start(["--jobs", String(jobs), "--logs", join(root, `logs-${runs}`)], {
       env: {
         ...process.env,
         ORIGINAL_PATH: process.env.PATH,
@@ -221,19 +219,11 @@ test("linux-fixtures.sh runs the Chromium suite and the ardiacore-linux modules 
 });
 
 test("linux-fixtures.sh runs chromium-ardia-tests modules in parallel across the unified pool", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "linux-fixtures-chromium-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, "engine/scripts"), { recursive: true });
-  copyFileSync(join(REPO, "engine/scripts/linux-fixtures.sh"), join(root, "engine/scripts/linux-fixtures.sh"));
-  const put = (path, text) => {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  };
+  const { root, put, start } = fixtureRoot(t);
   for (const name of ["a", "b"]) {
     put(`engine/chromium/src/chrome/browser/ardia/tests/test_${name}.py`, probe(name));
   }
-  const result = spawnSync("bash", [join(root, "engine/scripts/linux-fixtures.sh"), "--jobs", "2", "--logs", join(root, "logs")], {
-    encoding: "utf8",
+  const result = start(["--jobs", "2", "--logs", join(root, "logs")], {
     env: { ...process.env, FIXTURE_PROBE: join(root, "events"), FIXTURE_MEET: "2" },
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
@@ -262,14 +252,7 @@ test("linux-fixtures.sh fails a full run when a task's runner dies before it rep
 });
 
 test("linux-fixtures.sh does not print ok for chromium-ardia-tests when a Chromium runner dies before reporting", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "linux-fixtures-chromium-vanish-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, "engine/scripts"), { recursive: true });
-  copyFileSync(join(REPO, "engine/scripts/linux-fixtures.sh"), join(root, "engine/scripts/linux-fixtures.sh"));
-  const put = (path, text) => {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  };
+  const { root, put, start } = fixtureRoot(t);
   put(
     "engine/chromium/src/chrome/browser/ardia/tests/test_ok.py",
     "import unittest\nclass T(unittest.TestCase):\n    def test_ok(self): self.assertTrue(True)\n",
@@ -278,7 +261,7 @@ test("linux-fixtures.sh does not print ok for chromium-ardia-tests when a Chromi
     "engine/chromium/src/chrome/browser/ardia/tests/test_vanish.py",
     "import os, signal, subprocess, unittest\nclass T(unittest.TestCase):\n    def test_vanish(self):\n        wrapper = int(subprocess.check_output(['ps', '-o', 'ppid=', '-p', str(os.getppid())]).strip())\n        os.kill(wrapper, signal.SIGKILL)\n",
   );
-  const result = spawnSync("bash", [join(root, "engine/scripts/linux-fixtures.sh"), "--jobs", "2", "--logs", join(root, "logs")], { encoding: "utf8" });
+  const result = start(["--jobs", "2", "--logs", join(root, "logs")]);
   assert.equal(result.status, 1, result.stdout + result.stderr);
   assert.match(result.stdout, /^FAIL  chromium-ardia-test_vanish reported no result, so it never ran or its runner died /m);
   assert.doesNotMatch(result.stdout, /^ok    \d+s  chromium-ardia-tests$/m);
@@ -286,14 +269,7 @@ test("linux-fixtures.sh does not print ok for chromium-ardia-tests when a Chromi
 });
 
 test("linux-fixtures.sh splits patches-build-tests per file, ardiacore-desktop-tests per class, shards bootstrap.test.mjs to shard 1, and supports --list", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "linux-fixtures-split-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, "engine/scripts"), { recursive: true });
-  copyFileSync(join(REPO, "engine/scripts/linux-fixtures.sh"), join(root, "engine/scripts/linux-fixtures.sh"));
-  const put = (path, text) => {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  };
+  const { root, put, start } = fixtureRoot(t);
   put("engine/patches/build/tests/test_a.py", "import unittest\nclass A(unittest.TestCase):\n    def test_a(self): pass\n");
   put("engine/patches/build/tests/test_b.py", "import unittest\nclass B(unittest.TestCase):\n    def test_b(self): pass\n");
   put(
@@ -301,8 +277,8 @@ test("linux-fixtures.sh splits patches-build-tests per file, ardiacore-desktop-t
     "import unittest\nclass AlphaTests(unittest.TestCase):\n    def test_a(self): pass\nclass BetaTests(unittest.TestCase):\n    def test_b(self): pass\n",
   );
   put("engine/linux/tests/bootstrap.test.mjs", "import test from 'node:test';\ntest('ok', () => {});\n");
-  const list1 = spawnSync("bash", [join(root, "engine/scripts/linux-fixtures.sh"), "--list", "--shard", "1/2"], { encoding: "utf8" });
-  const list2 = spawnSync("bash", [join(root, "engine/scripts/linux-fixtures.sh"), "--list", "--shard", "2/2"], { encoding: "utf8" });
+  const list1 = start(["--list", "--shard", "1/2"]);
+  const list2 = start(["--list", "--shard", "2/2"]);
   assert.equal(list1.status, 0, list1.stderr);
   assert.equal(list2.status, 0, list2.stderr);
   assert.match(list1.stdout, /^patches patches-build-test_a test_a\.py$/m);
@@ -311,7 +287,7 @@ test("linux-fixtures.sh splits patches-build-tests per file, ardiacore-desktop-t
   assert.match(list2.stdout, /^desktop ardiacore-desktop-test_desktop_layer-BetaTests test_desktop_layer\.BetaTests$/m);
   assert.match(list1.stdout, /^node ardiacore-linux-bootstrap /m);
   assert.doesNotMatch(list2.stdout, /^node ardiacore-linux-bootstrap /m);
-  const run2 = spawnSync("bash", [join(root, "engine/scripts/linux-fixtures.sh"), "--jobs", "2", "--shard", "2/2", "--logs", join(root, "logs2")], { encoding: "utf8" });
+  const run2 = start(["--jobs", "2", "--shard", "2/2", "--logs", join(root, "logs2")]);
   assert.equal(run2.status, 0, run2.stdout + run2.stderr);
   assert.match(run2.stdout, /^ok    \d+s  patches-build-tests$/m);
   assert.match(run2.stdout, /^ok    \d+s  ardiacore-desktop-tests$/m);
@@ -319,15 +295,9 @@ test("linux-fixtures.sh splits patches-build-tests per file, ardiacore-desktop-t
 });
 
 test("batched Linux fixtures run every listed method once and reuse class setup", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "linux-fixture-methods-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const dir = join(root, "engine/linux/tests");
-  mkdirSync(dir, { recursive: true });
-  mkdirSync(join(root, "engine/scripts"), { recursive: true });
-  const script = join(root, "engine/scripts/linux-fixtures.sh");
-  copyFileSync(join(REPO, "engine/scripts/linux-fixtures.sh"), script);
+  const { root, put, start } = fixtureRoot(t);
   for (const name of ["test_import", "test_page_state"]) {
-    writeFileSync(join(dir, `${name}.py`), `import unittest
+    put(`engine/linux/tests/${name}.py`, `import unittest
 class Cases(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -342,9 +312,9 @@ class Cases(unittest.TestCase):
     def test_d(self): pass
 `);
   }
-  const run = spawnSync("bash", [script, "--jobs", "2", "--logs", join(root, "logs")], { encoding: "utf8" });
+  const run = start(["--jobs", "2", "--logs", join(root, "logs")]);
   assert.equal(run.status, 0, run.stdout + run.stderr);
-  const calls = readFileSync(join(dir, "calls"), "utf8").trim().split("\n");
+  const calls = readFileSync(join(root, "engine/linux/tests/calls"), "utf8").trim().split("\n");
   const expected = ["test_import", "test_import", "test_page_state"];
   for (const name of ["test_import", "test_page_state"]) {
     for (const method of "abcd") expected.push(`${name}.Cases.test_${method}`);
@@ -428,14 +398,7 @@ assert expected and expected == actual, (expected, actual)
 });
 
 test("linux-fixtures.sh --pure-python passes only for AST-verified pure-Python text tests in the Linux test job", (t) => {
-  const root = mkdtempSync(join(tmpdir(), "linux-fixtures-pure-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  mkdirSync(join(root, "engine/scripts"), { recursive: true });
-  copyFileSync(join(REPO, "engine/scripts/linux-fixtures.sh"), join(root, "engine/scripts/linux-fixtures.sh"));
-  const put = (path, text) => {
-    mkdirSync(dirname(join(root, path)), { recursive: true });
-    writeFileSync(join(root, path), text);
-  };
+  const { root, put } = fixtureRoot(t);
   put("engine/linux/tests/test_text_a.py", "import pathlib, re, unittest\nfrom support import LINUX, between\nclass T(unittest.TestCase):\n    def test_a(self): pass\n");
   put("engine/linux/tests/test_text_b.py", "import json, unittest\nclass T(unittest.TestCase):\n    def test_b(self): pass\n");
   put("engine/linux/tests/test_subproc.py", "import subprocess, unittest\nclass T(unittest.TestCase):\n    def test_s(self): pass\n");

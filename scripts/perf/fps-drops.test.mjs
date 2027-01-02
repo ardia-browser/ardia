@@ -19,14 +19,20 @@ function record(at, props = {}) {
   }) + "\n";
 }
 
-function fixture(t) {
+function fixture(t, { missing = false } = {}) {
   const root = mkdtempSync(join(tmpdir(), "ardia-fps-"));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   const dir = join(root, "local");
+  if (!missing) mkdirSync(dir);
+  const file = join(dir, "2026-12-18.jsonl");
   const lines = [];
   let now = start;
   return {
-    dir, file: join(dir, "2026-12-18.jsonl"), lines,
+    dir, file, lines,
+    replace: (rows, target = file) => {
+      writeFileSync(target + ".tmp", rows);
+      renameSync(target + ".tmp", target);
+    },
     reader: () => localReader(dir, (line) => lines.push(line), () => now),
     advance: (ms) => { now += ms; },
   };
@@ -70,7 +76,7 @@ test("--prod rejects insecure remote endpoints before sending a query", (t) => {
 });
 
 test("a missing directory is never created and an incomplete first event waits for its newline", (t) => {
-  const { dir, file, reader, lines } = fixture(t);
+  const { dir, file, reader, lines } = fixture(t, { missing: true });
   const scan = reader();
   assert.equal(existsSync(dir), false);
   mkdirSync(dir);
@@ -86,8 +92,7 @@ test("a missing directory is never created and an incomplete first event waits f
 });
 
 test("the initial scan delivers events written after startup without replaying them on retention", (t) => {
-  const { dir, file, lines } = fixture(t);
-  mkdirSync(dir);
+  const { dir, file, lines, replace } = fixture(t);
   const history = record(start - 1) + record(start);
   const fresh = record(start + 1, { activity: "tab_drag" });
   writeFileSync(file, history);
@@ -99,8 +104,7 @@ test("the initial scan delivers events written after startup without replaying t
   });
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^23:59:59\.001Z  tab_drag/);
-  writeFileSync(file + ".tmp", history + fresh + record(start + 1, { activity: "scroll" }));
-  renameSync(file + ".tmp", file);
+  replace(history + fresh + record(start + 1, { activity: "scroll" }));
   scan();
   assert.equal(lines.length, 2);
   assert.match(lines[1], /^23:59:59\.001Z  scroll/);
@@ -108,8 +112,7 @@ test("the initial scan delivers events written after startup without replaying t
 });
 
 test("a trailing partial record at startup is read once after its newline arrives", (t) => {
-  const { dir, file, reader, lines } = fixture(t);
-  mkdirSync(dir);
+  const { file, reader, lines } = fixture(t);
   const pending = record(start, { activity: "gesture" });
   writeFileSync(file, record(start) + pending.slice(0, -10));
   const scan = reader();
@@ -124,8 +127,7 @@ test("a trailing partial record at startup is read once after its newline arrive
 });
 
 test("local reads skip history, malformed rows and arbitrary context while keeping same-time drops", (t) => {
-  const { dir, file, reader, lines } = fixture(t);
-  mkdirSync(dir);
+  const { file, reader, lines } = fixture(t);
   writeFileSync(file, record(start));
   const scan = reader();
   appendFileSync(file, 'null\n{"event":"app_fps_drop"\n' + record(start).replace("app_fps_drop", "app_freeze"));
@@ -142,8 +144,7 @@ test("local reads skip history, malformed rows and arbitrary context while keepi
 });
 
 test("drops show the wait before the draw only when it fits inside the gap", (t) => {
-  const { dir, file, reader, lines } = fixture(t);
-  mkdirSync(dir);
+  const { file, reader, lines } = fixture(t);
   const scan = reader();
   writeFileSync(file, record(start + 1, { frame_gap_us: 25000, work_us: 9440, pre_draw_wait_us: 15560, between_frames_us: 14000 })
     + record(start + 1, { activity: "scroll", pre_draw_wait_us: 99999, between_frames_us: 1 })
@@ -156,8 +157,7 @@ test("drops show the wait before the draw only when it fits inside the gap", (t)
 });
 
 test("retention delivers only fresh records at the last millisecond, including identical diagnostics", (t) => {
-  const { dir, file, reader, lines } = fixture(t);
-  mkdirSync(dir);
+  const { file, reader, lines, replace } = fixture(t);
   const first = record(start);
   const history = first.replace("secret-id", "secret-history");
   const second = first.replace("secret-id", "secret-other");
@@ -165,44 +165,40 @@ test("retention delivers only fresh records at the last millisecond, including i
   const scan = reader();
   appendFileSync(file, first);
   scan();
-  const replace = (rows) => {
-    writeFileSync(file + ".tmp", rows);
-    renameSync(file + ".tmp", file);
-    scan();
-  };
   replace(history + first + slow() + dead());
+  scan();
   assert.equal(lines.length, 3);
   assert.match(lines[1], /slow frame/);
   assert.match(lines[2], /suspected dead click/);
   replace(slow() + dead() + second);
+  scan();
   assert.equal(lines.length, 4);
   assert.equal(lines[3], lines[0]);
-  replace(slow() + dead() + second + second);
-  replace(slow() + dead() + second + second);
+  for (let i = 0; i < 2; i++) {
+    replace(slow() + dead() + second + second);
+    scan();
+  }
   assert.equal(lines.length, 5);
   assert.doesNotMatch(lines.join(" "), /secret|private|https/);
 });
 
 test("retention delivers a late earlier timestamp once even after seeing a newer one", (t) => {
-  const { dir, file, reader, lines, advance } = fixture(t);
+  const { file, reader, lines, advance, replace } = fixture(t);
   const scan = reader();
-  mkdirSync(dir);
   advance(2);
   const newer = record(start + 2);
   const delayed = record(start + 1, { activity: "scroll" });
   writeFileSync(file, record(start) + newer);
   scan();
   for (const rows of [newer + delayed, newer + delayed, delayed + delayed]) {
-    writeFileSync(file + ".tmp", rows);
-    renameSync(file + ".tmp", file);
+    replace(rows);
     scan();
   }
   assert.deepEqual(lines.map((s) => s.slice(0, 13)), ["23:59:59.000Z", "23:59:59.002Z", "23:59:59.001Z", "23:59:59.001Z"]);
 });
 
 test("clock rollback delivers earlier appends and replacements without replaying startup rows", (t) => {
-  const { dir, file, reader, lines, advance } = fixture(t);
-  mkdirSync(dir);
+  const { file, reader, lines, advance, replace } = fixture(t);
   const history = record(start - 2000) + record(start);
   const fresh = record(start - 1000, { activity: "gesture" });
   writeFileSync(file, history);
@@ -211,19 +207,16 @@ test("clock rollback delivers earlier appends and replacements without replaying
   appendFileSync(file, record(Number.MIN_SAFE_INTEGER) + record(Number.MAX_SAFE_INTEGER) + fresh);
   scan();
   assert.equal(lines.length, 1);
-  writeFileSync(file + ".tmp", history + fresh + record(start - 1500, { activity: "scroll" }));
-  renameSync(file + ".tmp", file);
+  replace(history + fresh + record(start - 1500, { activity: "scroll" }));
   scan();
   advance(1000);
-  writeFileSync(file + ".tmp", readFileSync(file));
-  renameSync(file + ".tmp", file);
+  replace(readFileSync(file));
   scan();
   assert.deepEqual(lines.map((s) => s.slice(0, 13)), ["23:59:58.000Z", "23:59:57.500Z"]);
 });
 
 test("crossing UTC midnight backwards follows yesterday without replaying either day", (t) => {
   const { dir, file, reader, lines, advance } = fixture(t);
-  mkdirSync(dir);
   const next = join(dir, "2026-12-19.jsonl");
   writeFileSync(join(dir, "2026-12-17.jsonl"), record(start - 86400000));
   writeFileSync(file, record(start - 1));
@@ -241,8 +234,7 @@ test("crossing UTC midnight backwards follows yesterday without replaying either
 });
 
 test("revisiting days after a clock correction preserves cursors and retained record identities", (t) => {
-  const { dir, reader, lines, advance } = fixture(t);
-  mkdirSync(dir);
+  const { dir, reader, lines, advance, replace } = fixture(t);
   const twoDays = 2 * 86400000;
   const now = start + 5000;
   const current = join(dir, "2026-12-19.jsonl");
@@ -263,8 +255,7 @@ test("revisiting days after a clock correction preserves cursors and retained re
   appendFileSync(older, record(now - twoDays - 1, { activity: "scroll" }));
   advance(-twoDays);
   scan();
-  writeFileSync(current + ".tmp", history + pending + record(now - 2, { activity: "drag" }));
-  renameSync(current + ".tmp", current);
+  replace(history + pending + record(now - 2, { activity: "drag" }), current);
   advance(twoDays);
   scan();
   scan();
@@ -272,8 +263,7 @@ test("revisiting days after a clock correction preserves cursors and retained re
 });
 
 test("an evicted log becomes the baseline on return and accepts subsequent earlier records", (t) => {
-  const { dir, file, reader, lines, advance } = fixture(t);
-  mkdirSync(dir);
+  const { file, reader, lines, advance } = fixture(t);
   writeFileSync(file, record(start));
   const scan = reader();
   for (let i = 0; i < 10; i++) {
@@ -290,8 +280,7 @@ test("an evicted log becomes the baseline on return and accepts subsequent earli
 });
 
 test("a record completed across a clock correction is delivered once", (t) => {
-  const { dir, file, reader, lines, advance } = fixture(t);
-  mkdirSync(dir);
+  const { file, reader, lines, advance, replace } = fixture(t);
   const pending = record(start, { activity: "keyboard" });
   writeFileSync(file, pending.slice(0, -1));
   const scan = reader();
@@ -300,22 +289,19 @@ test("a record completed across a clock correction is delivered once", (t) => {
   scan();
   assert.equal(lines.length, 1);
   advance(2500);
-  writeFileSync(file + ".tmp", pending);
-  renameSync(file + ".tmp", file);
+  replace(pending);
   scan();
   assert.equal(lines.length, 1);
   assert.match(lines[0], /^23:59:59\.000Z  keyboard/);
 });
 
 test("atomic retention, in-place truncation and a UTC rollover deliver new drops once", (t) => {
-  const { dir, file, reader, lines, advance } = fixture(t);
+  const { dir, file, reader, lines, advance, replace } = fixture(t);
   const scan = reader();
-  mkdirSync(dir);
   writeFileSync(file, record(start));
   scan();
   advance(1);
-  writeFileSync(file + ".tmp", record(start) + record(start + 1));
-  renameSync(file + ".tmp", file);
+  replace(record(start) + record(start + 1));
   scan();
   advance(1);
   writeFileSync(file, record(start + 2));
@@ -343,9 +329,8 @@ function dead(props = {}) {
 }
 
 test("all frame activities and component labels are accepted without inventing FPS for a slow frame", (t) => {
-  const { dir, file, reader, lines } = fixture(t);
+  const { file, reader, lines } = fixture(t);
   const scan = reader();
-  mkdirSync(dir);
   const activities = ["profile_swipe", "tab_drag", "scroll", "animation", "keyboard", "click", "pointer", "gesture", "drag", "redraw"];
   const sites = [
     "sidebar", "window", "settings", "omnibox", "onboarding", "plugins", "primitives", "bookmarks_bar",
@@ -367,9 +352,8 @@ test("all frame activities and component labels are accepted without inventing F
 });
 
 test("dead click output accepts only the bounded control, window, reason and counters", (t) => {
-  const { dir, file, reader, lines } = fixture(t);
+  const { file, reader, lines } = fixture(t);
   const scan = reader();
-  mkdirSync(dir);
   const controls = [
     "control", "button", "tab", "menu_item", "toggle", "link", "icon_button", "tab_close", "new_tab", "profile_switch",
     "group_toggle", "pinned_fold", "settings_toggle", "sidebar_toggle", "find_close", "downloads", "site_controls", "extensions",
@@ -391,9 +375,8 @@ test("dead click output accepts only the bounded control, window, reason and cou
 });
 
 test("untrusted labels, misleading numeric strings and terminal escapes cannot reach the reporter", (t) => {
-  const { dir, file, reader, lines } = fixture(t);
+  const { file, reader, lines } = fixture(t);
   const scan = reader();
-  mkdirSync(dir);
   const secret = "\u001b[31msecret\nhttps://private.example";
   for (const props of [
     { component: secret, request_line: 1 }, { component: "sidebar", request_line: secret },
@@ -420,27 +403,17 @@ test("the limits named in the help are the ones the app reports by", () => {
   assert.equal(constant("PER_WINDOW"), 6);
 });
 
-test("a report says how many the per-minute limit left out before it", (t) => {
-  const { dir, file, reader, lines } = fixture(t);
-  mkdirSync(dir);
+test("a report shows a long burst's count in full and says how many the per-minute limit left out before it", (t) => {
+  const { file, reader, lines } = fixture(t);
   const scan = reader();
   writeFileSync(file, record(start + 1, { skipped_reports: 4 }) + slow({ skipped_reports: 2 })
-    + record(start + 1, { activity: "drag", skipped_reports: "secret" }));
+    + record(start + 1, { activity: "drag", skipped_reports: "secret" }) + record(start + 1, { missed_refreshes: 2002 }));
   scan();
-  assert.equal(lines.length, 3);
+  assert.equal(lines.length, 4);
   assert.match(lines[0], /missed 1  after 4 left out$/);
   assert.match(lines[1], /120 Hz  after 2 left out$/);
   assert.doesNotMatch(lines[2], /left out|secret/);
-});
-
-test("a long burst's running count is shown in full", (t) => {
-  const { dir, file, reader, lines } = fixture(t);
-  mkdirSync(dir);
-  const scan = reader();
-  writeFileSync(file, record(start + 1, { missed_refreshes: 2002 }));
-  scan();
-  assert.equal(lines.length, 1);
-  assert.match(lines[0], /missed 2002$/);
+  assert.match(lines[3], /missed 2002$/);
 });
 
 test("production uses one bounded aggregate query and displays only validated metrics", async () => {

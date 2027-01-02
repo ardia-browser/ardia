@@ -114,6 +114,7 @@ const project = (name) => {
   for (const file of ["end-group.mjs", "pid.mjs"]) cpSync(join(here, "../../lib", file), join(repo, "scripts/lib", file));
   writeFileSync(join(repo, TESTS), SOURCE);
   const says = (lines) => writeFileSync(join(repo, "crates/state/says"), lines.map((line, at) => `${at} ${line}\n`).join(""));
+  says(INPUTS.map(() => "fine"));
   const exe = join(bin, "integration-1a2b");
   writeFileSync(exe, `#!/bin/bash
 [[ "$2" == --exact ]] || exit 3
@@ -156,8 +157,9 @@ echo '${JSON.stringify({ target: { name: "integration" }, executable: exe })}'
     leftNothing();
     return run;
   };
+  const needs = (condition) => writeFileSync(join(bin, "cargo"), readFileSync(join(bin, "cargo"), "utf8").replace("[ ! -e", `${condition} || exit 101\n[ ! -e`));
   const start = () => spawn(command[0], command[1], { cwd: repo, env, stdio: ["ignore", "ignore", "pipe"] });
-  return { repo, bin, says, commit, replay, start, leftNothing };
+  return { repo, bin, says, commit, replay, needs, start, leftNothing };
 };
 
 test("a replay says what a change that isn't committed yet fixes, and leaves the checkout alone", () => {
@@ -185,14 +187,12 @@ test("a replay says what a change that isn't committed yet fixes, and leaves the
 });
 
 test("a file that is ignored but staged is part of the checkout", () => {
-  const { repo, bin, says, commit, replay } = project("staged");
-  says(["fine", "fine", "fine", "fine", "fine"]);
+  const { repo, commit, replay, needs } = project("staged");
   commit();
   writeFileSync(join(repo, ".git/info/exclude"), "target/\n*.new\n");
   writeFileSync(join(repo, "crates/state/staged.new"), "");
   git(repo, "add", "-f", "crates/state/staged.new");
-  const cargo = readFileSync(join(bin, "cargo"), "utf8");
-  writeFileSync(join(bin, "cargo"), cargo.replace("[ ! -e", "[ -e crates/state/staged.new ] || exit 101\n[ ! -e"));
+  needs("[ -e crates/state/staged.new ]");
   const run = replay();
   assert.equal(run.status, 0, run.stderr);
   assert.match(run.stdout, /0 of 5 inputs fail here/);
@@ -201,8 +201,7 @@ test("a file that is ignored but staged is part of the checkout", () => {
 
 test("a changed file counts even if git was told not to look at it", () => {
   for (const flag of ["assume-unchanged", "skip-worktree"]) {
-    const { repo, bin, says, commit, replay } = project(flag);
-    says(["fine", "fine", "fine", "fine", "fine"]);
+    const { repo, says, commit, replay, needs } = project(flag);
     writeFileSync(join(repo, "crates/state/not on disk"), "");
     commit();
     git(repo, "update-index", "--skip-worktree", "crates/state/not on disk");
@@ -210,8 +209,7 @@ test("a changed file counts even if git was told not to look at it", () => {
     git(repo, "update-index", `--${flag}`, "crates/state/says");
     says(["lost a", "fine", "fine", "fine", "fine"]);
     const flags = git(repo, "ls-files", "-v");
-    const cargo = readFileSync(join(bin, "cargo"), "utf8");
-    writeFileSync(join(bin, "cargo"), cargo.replace("[ ! -e", "[ -e 'crates/state/not on disk' ] || exit 101\n[ ! -e"));
+    needs("[ -e 'crates/state/not on disk' ]");
     const run = replay();
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, /1 of 5 inputs fail here/, flag);
@@ -220,8 +218,7 @@ test("a changed file counts even if git was told not to look at it", () => {
 });
 
 test("replay sees deleted assume-unchanged files and dangling links but keeps missing sparse files", () => {
-  const { repo, bin, says, commit, replay } = project("deleted");
-  says(INPUTS.map(() => "fine"));
+  const { repo, commit, replay, needs } = project("deleted");
   mkdirSync(join(repo, "dir"));
   for (const file of ["gone", "both", "dir/nested"]) writeFileSync(join(repo, file), "");
   for (const link of ["assumed", "skipped"]) symlinkSync("gone", join(repo, link));
@@ -232,10 +229,7 @@ test("replay sees deleted assume-unchanged files and dangling links but keeps mi
   writeFileSync(join(repo, "dir"), "file now");
   for (const link of ["assumed", "skipped"]) symlinkSync("missing", join(repo, link));
   const flags = git(repo, "ls-files", "-v");
-  const cargo = join(bin, "cargo");
-  writeFileSync(cargo, readFileSync(cargo, "utf8").replace("[ ! -e", `[[ ! -e gone && -e both && -f dir ]] || exit 101
-[[ $(readlink assumed) == missing && $(readlink skipped) == missing ]] || exit 101
-[ ! -e`));
+  needs("[[ ! -e gone && -e both && -f dir && $(readlink assumed) == missing && $(readlink skipped) == missing ]]");
   const run = replay();
   assert.equal(run.status, 0, run.stderr);
   assert.equal(git(repo, "ls-files", "-v"), flags);
@@ -244,20 +238,18 @@ test("replay sees deleted assume-unchanged files and dangling links but keeps mi
 const STAYS = `mkdir "$HERE/first" 2>/dev/null && { echo "running 1 test"; touch "$HERE/stays"; exec perl -e 'sleep 30; open my $done, ">", $ARGV[0]' "$HERE/waited"; }`;
 
 test("a test program that can't start stops the ones still running", () => {
-  const { bin, says, commit, replay } = project("stuck");
-  says(["fine", "fine", "fine", "fine", "fine"]);
+  const { bin, commit, replay } = project("stuck");
   commit();
   writeFileSync(join(bin, "integration-1a2b"), `#!/bin/bash\nHERE="${bin}"\n${STAYS}\nfor _ in $(seq 600); do [ ! -e "$HERE/stays" ] || break; sleep 0.05; done\necho 'cannot open shared object file' >&2\nexit 127\n`);
   const run = replay();
   assert.equal(run.status, 1);
-  assert.match(run.stderr, /the test program ended before its test started: cannot open shared object file/);
+  assert.match(run.stderr, /state-hunt: the test program ended before its test started: cannot open shared object file; exited with code 127/);
   assert.ok(existsSync(join(bin, "stays")) && !existsSync(join(bin, "waited")), "the replay didn't wait for the one still running");
 });
 
 test("a replay that is interrupted stops its tests and removes its copy", async () => {
   for (const [signal, status] of [["SIGINT", 130], ["SIGTERM", 143]]) {
-    const { bin, says, commit, start, leftNothing } = project(signal);
-    says(["fine", "fine", "fine", "fine", "fine"]);
+    const { bin, commit, start, leftNothing } = project(signal);
     commit();
     writeFileSync(join(bin, "integration-1a2b"), `#!/bin/bash\nHERE="${bin}"\n${STAYS}\necho "test result: ok. 1 passed; 0 failed"\n`);
     const watcher = watch(bin);
@@ -332,16 +324,6 @@ test("another replay that builds in the same folder can't change what this one r
   assert.match(readFileSync(exe, "utf8"), /^#!\/bin\/bash\necho "test result: ok/, "the shared program was replaced meanwhile");
 });
 
-test("a test program that ends before its test starts stops the replay", () => {
-  const { bin, says, commit, replay } = project("unstarted");
-  says(["fine", "fine", "fine", "fine", "fine"]);
-  commit();
-  writeFileSync(join(bin, "integration-1a2b"), "#!/bin/bash\necho 'cannot open shared object file' >&2\nexit 127\n");
-  const run = replay();
-  assert.equal(run.status, 1);
-  assert.match(run.stderr, /state-hunt: the test program ended before its test started: cannot open shared object file; exited with code 127/);
-});
-
 test("without --before a replay lists what fails here", () => {
   const { says, commit, replay } = project("alone");
   says(["lost a", "fine", "lost a", "fine", "fine"]);
@@ -352,8 +334,7 @@ test("without --before a replay lists what fails here", () => {
 });
 
 test("a test program from another build is refused, not believed", () => {
-  const { repo, bin, says, commit, replay } = project("stale");
-  says(["fine", "fine", "fine", "fine", "fine"]);
+  const { repo, bin, commit, replay } = project("stale");
   commit();
   const cargo = readFileSync(join(bin, "cargo"), "utf8");
   writeFileSync(join(bin, "cargo"), cargo.replace("echo '", `sed -i.bak 's/fn state_hunt_replay_/fn older_/' ${TESTS}\necho '`));
@@ -364,8 +345,7 @@ test("a test program from another build is refused, not believed", () => {
 });
 
 test("a replay that can't run fails and says why", () => {
-  const { repo, says, commit, replay } = project("refused");
-  says(["fine", "fine", "fine", "fine", "fine"]);
+  const { repo, commit, replay } = project("refused");
   writeFileSync(join(repo, "crates/state/broken"), "");
   const broken = commit();
   assert.match(replay().stderr, /state-hunt: the inputs didn't build here/);

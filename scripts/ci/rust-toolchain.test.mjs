@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { requirePackage } from "../lib/packages.cjs";
@@ -16,6 +16,7 @@ const SCRIPT = join(REPO, ".github/actions/rust-env/toolchain.sh");
 const HELPER = join(REPO, "scripts/ci/rustup.sh");
 const ACTION = readFileSync(join(REPO, ".github/actions/rust-env/action.yml"), "utf8").replace(/\r\n/g, "\n");
 const HOST = "aarch64-apple-darwin";
+const ALL_COMPONENTS = [`cargo-${HOST}`, `clippy-${HOST}`, `rustc-${HOST}`, `rust-std-${HOST}`, `rustfmt-${HOST}`];
 const PINNED_TOML = '[toolchain]\nchannel = "1.100.0"\ncomponents = ["rustfmt", "clippy"]\nprofile = "minimal"\n';
 
 const FAKE_RUSTUP = `#!/bin/bash
@@ -70,34 +71,59 @@ function writeExecutable(path, body) {
   chmodSync(path, 0o755);
 }
 
-function run({ env = {}, toml = PINNED_TOML, withRustup = true, installed = false, components = [], targets = [], fails = {} } = {}) {
+function scratch(t, prefix = "rust-toolchain-") {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const gitIn = (cwd) => (...args) => {
+  const result = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+};
+
+const outputsIn = (path) => Object.fromEntries(readFileSync(path, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)));
+
+function withFakes({ withRustup = true, fails = {} }, use) {
   const dir = mkdtempSync(join(tmpdir(), "rust-toolchain-"));
   try {
-    const bin = join(dir, "bin");
-    const state = join(dir, "state");
-    const home = join(dir, "home");
-    const work = join(dir, "work");
-    for (const path of [bin, state, home, work]) mkdirSync(path);
+    const [bin, state, home] = ["bin", "state", "home"].map((name) => join(dir, name));
+    for (const path of [bin, state, home]) mkdirSync(path);
     writeFileSync(join(state, "rustup-source"), FAKE_RUSTUP);
     if (withRustup) writeExecutable(join(bin, "rustup"), FAKE_RUSTUP);
     writeExecutable(join(bin, "curl"), FAKE_CURL);
-    if (toml !== null) writeFileSync(join(work, "rust-toolchain.toml"), toml);
-    if (installed) writeFileSync(join(state, "installed"), "");
-    writeFileSync(join(state, "components"), components.map((name) => `${name}\n`).join(""));
-    writeFileSync(join(state, "targets"), targets.map((name) => `${name}\n`).join(""));
     for (const [what, count] of Object.entries(fails)) writeFileSync(join(state, `${what}.fails`), String(count));
-    const log = join(dir, "rust-toolchain.log");
-    const status = join(dir, "rust-toolchain.status");
-    const started = Date.now();
+    return use({
+      dir, bin, state, home,
+      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, RUNNER_TEMP: dir, FAKE_STATE: state },
+      calls: () => (existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8").trim().split("\n").filter(Boolean) : []),
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+function run({ env = {}, toml = PINNED_TOML, installed = false, components = [], targets = [], ...fakes } = {}) {
+  return withFakes(fakes, (fake) => {
+    const work = join(fake.dir, "work");
+    mkdirSync(work);
+    if (toml !== null) writeFileSync(join(work, "rust-toolchain.toml"), toml);
+    if (installed) writeFileSync(join(fake.state, "installed"), "");
+    writeFileSync(join(fake.state, "components"), components.map((name) => `${name}\n`).join(""));
+    writeFileSync(join(fake.state, "targets"), targets.map((name) => `${name}\n`).join(""));
+    const log = join(fake.dir, "rust-toolchain.log");
+    const status = join(fake.dir, "rust-toolchain.status");
     const result = spawnSync("bash", [SCRIPT], {
       cwd: work,
       encoding: "utf8",
       timeout: STUCK,
       env: {
-        PATH: `${bin}:/usr/bin:/bin`,
-        HOME: home,
-        RUNNER_TEMP: dir,
-        FAKE_STATE: state,
+        ...fake.env,
         RUST_TOOLCHAIN_LOG: log,
         RUST_TOOLCHAIN_STATUS: status,
         RUST_TOOLCHAIN_RETRY_DELAYS: "0 0",
@@ -107,19 +133,15 @@ function run({ env = {}, toml = PINNED_TOML, withRustup = true, installed = fals
         ...env,
       },
     });
-    const calls = existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8").trim().split("\n").filter(Boolean) : [];
+    const calls = fake.calls();
     return {
-      exit: result.status,
       signal: result.signal,
-      seconds: (Date.now() - started) / 1000,
       status: existsSync(status) ? readFileSync(status, "utf8").trim() : null,
       log: existsSync(log) ? readFileSync(log, "utf8") : "",
       calls,
       installs: calls.filter((call) => call.startsWith("toolchain install")).length,
     };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  });
 }
 
 test("a static.rust-lang.org timeout on the first toolchain install is retried and the job carries on", () => {
@@ -153,7 +175,7 @@ test("a runner without rustup retries the sh.rustup.rs bootstrap", () => {
 });
 
 test("a toolchain restored from main's cache with every requested component skips static.rust-lang.org", () => {
-  const outcome = run({ installed: true, env: { COMPONENTS: "clippy" }, components: [`cargo-${HOST}`, `clippy-${HOST}`, `rustc-${HOST}`, `rust-std-${HOST}`, `rustfmt-${HOST}`] });
+  const outcome = run({ installed: true, env: { COMPONENTS: "clippy" }, components: ALL_COMPONENTS });
   assert.equal(outcome.status, "0", outcome.log);
   assert.equal(outcome.installs, 0, outcome.calls.join("\n"));
   assert.deepEqual(outcome.calls.filter((call) => /\badd\b/.test(call)), []);
@@ -168,11 +190,10 @@ test("a cached toolchain pinned through the toolchain input keeps its override a
 });
 
 test("a cached toolchain missing a requested component, toml component or target still installs it", () => {
-  const all = [`cargo-${HOST}`, `clippy-${HOST}`, `rustc-${HOST}`, `rust-std-${HOST}`, `rustfmt-${HOST}`];
   for (const [why, options] of Object.entries({
-    "input component": { env: { COMPONENTS: "llvm-tools" }, components: all },
+    "input component": { env: { COMPONENTS: "llvm-tools" }, components: ALL_COMPONENTS },
     "toml component": { components: [`cargo-${HOST}`, `clippy-${HOST}`, `rustc-${HOST}`] },
-    target: { env: { TARGET: "x86_64-apple-darwin" }, components: all, targets: [HOST] },
+    target: { env: { TARGET: "x86_64-apple-darwin" }, components: ALL_COMPONENTS, targets: [HOST] },
   })) {
     const outcome = run({ installed: true, ...options });
     assert.equal(outcome.status, "0", `${why}: ${outcome.log}`);
@@ -230,7 +251,7 @@ function keyOutputs(env, toml = PINNED_TOML, installed) {
         assert.match(calls, /run .* rustc -vV\ncomponent list --installed .*\ntarget list --installed /);
       }
     }
-    return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)));
+    return outputsIn(out);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -259,7 +280,7 @@ test("rust-env skips cache I/O only for a verifiable pin with every requested co
   assert.match(step(/name: Metal toolchain\n/).text, /sleep 0\.2/);
 });
 
-test("the toolchain cache key names the runner, the pinned channel and the target, and jobs that differ only in components share it", () => {
+test("the toolchain cache key names the runner, the pinned channel and the target, and jobs that differ only in components share it", (t) => {
   assert.deepEqual(keyOutputs({ COMPONENTS: "clippy  rustfmt" }), {
     enabled: "true",
     path: "~/.rustup/toolchains/1.100.0-*",
@@ -270,23 +291,18 @@ test("the toolchain cache key names the runner, the pinned channel and the targe
   assert.equal(cross.path, "/opt/rustup/toolchains/1.99.0-*");
   assert.equal(cross.key, "rust-toolchain-v2-macOS-ARM64-aarch64-pc-windows-msvc-1.99.0");
   assert.match(step(/- id: rustup-cache\n/).text, /key: \$\{\{ steps\.rustup-key\.outputs\.key \}\}-\$\{\{ hashFiles\('rust-toolchain\.toml'\) \}\}/, "a rust-toolchain.toml change starts a new cache");
-  const fakeBin = mkdtempSync(join(tmpdir(), "rust-toolchain-cygpath-"));
-  try {
-    writeExecutable(join(fakeBin, "cygpath"), '#!/bin/bash\n[ "$1" = -m ] && printf "%s\\n" "$2" | tr "\\\\" /\n');
-    const windows = keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "X64", RUSTUP_HOME: "C:\\Users\\runneradmin\\.rustup", TARGET: "x86_64-pc-windows-msvc", PATH: `${fakeBin}:/usr/bin:/bin` });
-    assert.equal(windows.path, "C:/Users/runneradmin/.rustup/toolchains/1.100.0-*", "actions/cache gets a Windows path, not an MSYS one");
-    assert.equal(windows.key, "rust-toolchain-v2-Windows-X64-host-1.100.0", "the native target uses the Windows host cache");
-    assert.equal(keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "ARM64", TARGET: "aarch64-pc-windows-msvc" }).key, "rust-toolchain-v2-Windows-ARM64-host-1.100.0");
-    assert.equal(keyOutputs({ RUNNER_OS: "Linux", RUNNER_ARCH: "X64", TARGET: "x86_64-unknown-linux-musl" }).key, "rust-toolchain-v2-Linux-X64-x86_64-unknown-linux-musl-1.100.0", "a cross target keeps its own cache");
-  } finally {
-    rmSync(fakeBin, { recursive: true, force: true });
-  }
+  const fakeBin = scratch(t);
+  writeExecutable(join(fakeBin, "cygpath"), '#!/bin/bash\n[ "$1" = -m ] && printf "%s\\n" "$2" | tr "\\\\" /\n');
+  const windows = keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "X64", RUSTUP_HOME: "C:\\Users\\runneradmin\\.rustup", TARGET: "x86_64-pc-windows-msvc", PATH: `${fakeBin}:/usr/bin:/bin` });
+  assert.equal(windows.path, "C:/Users/runneradmin/.rustup/toolchains/1.100.0-*", "actions/cache gets a Windows path, not an MSYS one");
+  assert.equal(windows.key, "rust-toolchain-v2-Windows-X64-host-1.100.0", "the native target uses the Windows host cache");
+  assert.equal(keyOutputs({ RUNNER_OS: "Windows", RUNNER_ARCH: "ARM64", TARGET: "aarch64-pc-windows-msvc" }).key, "rust-toolchain-v2-Windows-ARM64-host-1.100.0");
+  assert.equal(keyOutputs({ RUNNER_OS: "Linux", RUNNER_ARCH: "X64", TARGET: "x86_64-unknown-linux-musl" }).key, "rust-toolchain-v2-Linux-X64-x86_64-unknown-linux-musl-1.100.0", "a cross target keeps its own cache");
   assert.deepEqual(keyOutputs({}, '[toolchain]\nchannel = "stable"\n'), { enabled: "false" });
 });
 
 test("the Windows launch step releases its pipes before rustup can finish and publishes the worker result", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "rust worker-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = scratch(t, "rust worker-");
   const status = join(dir, "rust-toolchain.status");
   writeFileSync(status, "stale");
   writeExecutable(join(dir, "rustup"), `#!/bin/bash
@@ -316,8 +332,7 @@ exit 42
 });
 
 test("rust-env skips waiting on a background worker when rustup-key already verified the toolchain", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "rust-ready-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = scratch(t);
   const bin = join(dir, "bin");
   mkdirSync(bin);
   writeExecutable(join(bin, "rustc"), '#!/bin/bash\necho "rustc 1.100.0 (ready)"\n');
@@ -406,45 +421,41 @@ test("workflows, actions and the build scripts they run install Rust only throug
   assert.deepEqual(rawRustupInstalls(REPO), [], "run scripts/ci/rustup.sh <rustup args> or use .github/actions/rust-env: a raw rustup download fails the job on the first static.rust-lang.org timeout");
 });
 
-test("the checker catches each way a workflow can download Rust without retries", () => {
-  const dir = mkdtempSync(join(tmpdir(), "rust-toolchain-scan-"));
-  try {
-    mkdirSync(join(dir, ".github/workflows"), { recursive: true });
-    mkdirSync(join(dir, ".github/actions/setup"), { recursive: true });
-    const raw = [
-      "rustup toolchain install --profile minimal",
-      "rustup component add clippy rustfmt",
-      "(cd crates/crypto && rustup target add x86_64-unknown-linux-musl)",
-      'curl -fsSLo "$init" "https://static.rust-lang.org/rustup/dist/$HOST/rustup-init.exe"',
-      "curl -fsSL https://sh.rustup.rs | sh -s -- -y",
-      "rustup install stable",
-      "rustup update",
-    ];
-    const retried = [
-      "scripts/ci/rustup.sh toolchain install --profile minimal",
-      "../../scripts/ci/rustup.sh component add llvm-tools",
-      '"$GITHUB_WORKSPACE/scripts/ci/rustup.sh" target add x86_64-apple-darwin',
-      'RUSTUP_INIT_HOST="$AGENT_RUST_HOST" .agent-check-tools/scripts/ci/rustup.sh',
-      "rustup show active-toolchain",
-      "rustup set default-host x86_64-pc-windows-msvc",
-      "uses: ./.github/actions/rust-env",
-      'with_retries rustup toolchain install "$TOOLCHAIN" --profile minimal',
-    ];
-    writeFileSync(join(dir, ".github/workflows/ci.yml"), `jobs:\n  build:\n    steps:\n${[...raw, ...retried].map((line) => `      - run: ${line}`).join("\n")}\n`);
-    writeFileSync(join(dir, ".github/actions/setup/action.yml"), "runs:\n  steps:\n    - run: rustup target add wasm32-unknown-unknown\n");
-    writeFileSync(join(dir, ".github/actions/setup/install.sh"), "with_retries rustup component add clippy\ncurl https://sh.rustup.rs | sh\n");
-    mkdirSync(join(dir, "scripts/platform/mobile"), { recursive: true });
-    writeFileSync(join(dir, "scripts/platform/mobile/build-core.sh"), 'rustup target add "${missing[@]}"\n');
-    const found = rawRustupInstalls(dir);
-    assert.deepEqual(found.map((hit) => hit.split(":").slice(0, 2).join(":")), [
-      ...raw.map((_, index) => `.github/workflows/ci.yml:${index + 4}`),
-      ".github/actions/setup/action.yml:3",
-      ".github/actions/setup/install.sh:2",
-      "scripts/platform/mobile/build-core.sh:1",
-    ]);
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+test("the checker catches each way a workflow can download Rust without retries", (t) => {
+  const dir = scratch(t);
+  mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+  mkdirSync(join(dir, ".github/actions/setup"), { recursive: true });
+  const raw = [
+    "rustup toolchain install --profile minimal",
+    "rustup component add clippy rustfmt",
+    "(cd crates/crypto && rustup target add x86_64-unknown-linux-musl)",
+    'curl -fsSLo "$init" "https://static.rust-lang.org/rustup/dist/$HOST/rustup-init.exe"',
+    "curl -fsSL https://sh.rustup.rs | sh -s -- -y",
+    "rustup install stable",
+    "rustup update",
+  ];
+  const retried = [
+    "scripts/ci/rustup.sh toolchain install --profile minimal",
+    "../../scripts/ci/rustup.sh component add llvm-tools",
+    '"$GITHUB_WORKSPACE/scripts/ci/rustup.sh" target add x86_64-apple-darwin',
+    'RUSTUP_INIT_HOST="$AGENT_RUST_HOST" .agent-check-tools/scripts/ci/rustup.sh',
+    "rustup show active-toolchain",
+    "rustup set default-host x86_64-pc-windows-msvc",
+    "uses: ./.github/actions/rust-env",
+    'with_retries rustup toolchain install "$TOOLCHAIN" --profile minimal',
+  ];
+  writeFileSync(join(dir, ".github/workflows/ci.yml"), `jobs:\n  build:\n    steps:\n${[...raw, ...retried].map((line) => `      - run: ${line}`).join("\n")}\n`);
+  writeFileSync(join(dir, ".github/actions/setup/action.yml"), "runs:\n  steps:\n    - run: rustup target add wasm32-unknown-unknown\n");
+  writeFileSync(join(dir, ".github/actions/setup/install.sh"), "with_retries rustup component add clippy\ncurl https://sh.rustup.rs | sh\n");
+  mkdirSync(join(dir, "scripts/platform/mobile"), { recursive: true });
+  writeFileSync(join(dir, "scripts/platform/mobile/build-core.sh"), 'rustup target add "${missing[@]}"\n');
+  const found = rawRustupInstalls(dir);
+  assert.deepEqual(found.map((hit) => hit.split(":").slice(0, 2).join(":")), [
+    ...raw.map((_, index) => `.github/workflows/ci.yml:${index + 4}`),
+    ".github/actions/setup/action.yml:3",
+    ".github/actions/setup/install.sh:2",
+    "scripts/platform/mobile/build-core.sh:1",
+  ]);
 });
 
 test("Phonon's Android build falls back to rustup when the helper script is absent", () => {
@@ -452,30 +463,18 @@ test("Phonon's Android build falls back to rustup when the helper script is abse
   assert.match(phonon, /^\[ -x "\$retriedRustup" \] \|\| retriedRustup=rustup$/m, "an older tools archive without the helper still builds");
 });
 
-function runHelper(args, { withRustup = true, env = {}, fails = {} } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), "rustup-helper-"));
-  try {
-    const bin = join(dir, "bin");
-    const state = join(dir, "state");
-    const home = join(dir, "home");
-    for (const path of [bin, state, home]) mkdirSync(path);
-    writeFileSync(join(state, "rustup-source"), FAKE_RUSTUP);
-    if (withRustup) writeExecutable(join(bin, "rustup"), FAKE_RUSTUP);
-    writeExecutable(join(bin, "curl"), FAKE_CURL);
-    writeExecutable(join(bin, "sleep"), '#!/bin/bash\nprintf \'sleep %s\\n\' "$1" >>"$FAKE_STATE/calls"\n');
-    for (const [what, count] of Object.entries(fails)) writeFileSync(join(state, `${what}.fails`), String(count));
-    const githubPath = join(dir, "github-path");
+function runHelper(args, { env = {}, ...fakes } = {}) {
+  return withFakes(fakes, (fake) => {
+    writeExecutable(join(fake.bin, "sleep"), '#!/bin/bash\nprintf \'sleep %s\\n\' "$1" >>"$FAKE_STATE/calls"\n');
+    const githubPath = join(fake.dir, "github-path");
     writeFileSync(githubPath, "");
     const result = spawnSync("bash", [HELPER, ...args], {
       encoding: "utf8",
       timeout: STUCK,
-      env: { PATH: `${bin}:/usr/bin:/bin`, HOME: home, RUNNER_TEMP: dir, FAKE_STATE: state, GITHUB_PATH: githubPath, ...env },
+      env: { ...fake.env, GITHUB_PATH: githubPath, ...env },
     });
-    const calls = existsSync(join(state, "calls")) ? readFileSync(join(state, "calls"), "utf8").trim().split("\n").filter(Boolean) : [];
-    return { ...result, calls, githubPath: readFileSync(githubPath, "utf8"), home };
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+    return { ...result, calls: fake.calls(), githubPath: readFileSync(githubPath, "utf8"), home: fake.home };
+  });
 }
 
 test("scripts/ci/rustup.sh retries a rustup download 5 and 15 seconds apart and fails after three attempts", () => {
@@ -524,108 +523,92 @@ function mainScopeOutputs(dir, env) {
     env: { PATH: process.env.PATH, GITHUB_OUTPUT: out, PREFIX: "gpui-linux-v3", XCODE: "", LOCK: "deadbeef", TOOLCHAIN: "", ...env },
   });
   assert.equal(result.status, 0, result.stderr);
-  return Object.fromEntries(readFileSync(out, "utf8").trim().split("\n").map((line) => line.split(/=(.*)/s).slice(0, 2)));
+  return outputsIn(out);
 }
 
-test("GitHub-hosted main keys rotate at UTC window boundaries and default to daily", () => {
-  const dir = mkdtempSync(join(tmpdir(), "rust-env-utc-"));
-  try {
-    const action = YAML.parse(ACTION);
-    assert.equal(action.inputs.cache_window_hours.default, "");
-    assert.equal(action.runs.steps.find((step) => step.id === "key").env.CACHE_WINDOW_HOURS, "${{ inputs.cache_window_hours }}");
-    writeFileSync(join(dir, "date"), `#!/bin/bash
+test("GitHub-hosted main keys rotate at UTC window boundaries and default to daily", (t) => {
+  const dir = scratch(t);
+  const action = YAML.parse(ACTION);
+  const key = action.runs.steps.find((step) => step.id === "key");
+  assert.equal(action.inputs.cache_window_hours.default, "");
+  assert.equal(key.env.CACHE_WINDOW_HOURS, "${{ inputs.cache_window_hours }}");
+  assert.doesNotMatch(key.run, /clippy/, "a job's components never change its cache window");
+  writeFileSync(join(dir, "date"), `#!/bin/bash
 [ "$*" = "-u +%Y%m%d%H" ] || exit 2
 echo "$STAMP"
 `, { mode: 0o755 });
-    const scope = (stamp, hours = action.inputs.cache_window_hours.default, environment = "github-hosted", components = "") => mainScopeOutputs(dir, {
-      RUNNER_ENVIRONMENT: environment, COMPONENTS: components, CACHE_WINDOW_HOURS: hours, STAMP: stamp, PATH: dir + ":" + process.env.PATH,
-    }).main_scope;
-    for (const [stamp, bucket] of [["2026121908", "08"], ["2026121909", "08"], ["2026121910", "10"], ["2026121923", "22"], ["2026122000", "00"]]) {
-      const daily = "main-deadbeef-" + stamp.slice(0, 8);
-      assert.equal(scope(stamp), daily);
-      assert.equal(scope(stamp, "2", "github-hosted", "clippy"), daily + "-" + bucket);
-      assert.equal(scope(stamp, "2", "self-hosted"), daily + "-" + bucket);
+  const scope = (stamp, hours = action.inputs.cache_window_hours.default, environment = "github-hosted", components = "") => mainScopeOutputs(dir, {
+    RUNNER_ENVIRONMENT: environment, COMPONENTS: components, CACHE_WINDOW_HOURS: hours, STAMP: stamp, PATH: dir + ":" + process.env.PATH,
+  }).main_scope;
+  for (const [stamp, bucket] of [["2026121908", "08"], ["2026121909", "08"], ["2026121910", "10"], ["2026121923", "22"], ["2026122000", "00"]]) {
+    const daily = "main-deadbeef-" + stamp.slice(0, 8);
+    assert.equal(scope(stamp), daily);
+    assert.equal(scope(stamp, "2", "github-hosted", "clippy"), daily + "-" + bucket);
+    assert.equal(scope(stamp, "2", "self-hosted"), daily + "-" + bucket);
+  }
+  assert.equal(scope("2026122305", "4", "self-hosted", "clippy"), "main-deadbeef-20261223-04");
+  for (const environment of ["github-hosted", "self-hosted"]) {
+    for (const invalid of ["0", "-1", "5", "25", "02", "1+1"]) {
+      assert.throws(() => scope("2026121909", invalid, environment), /positive divisor of 24/);
     }
-    for (const environment of ["github-hosted", "self-hosted"]) {
-      for (const invalid of ["0", "-1", "5", "25", "02", "1+1"]) {
-        assert.throws(() => scope("2026121909", invalid, environment), /positive divisor of 24/);
-      }
-    }
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("rust-env rotates default Blacksmith main keys with the Rust workspace and honors UTC windows for hosted Clippy", () => {
-  const dir = mkdtempSync(join(tmpdir(), "rust-env-scope-"));
-  try {
-    const git = (...args) => {
-      const res = spawnSync("git", args, {
-        cwd: dir,
-        encoding: "utf8",
-        env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
-      });
-      assert.equal(res.status, 0, res.stderr);
-    };
-    writeFileSync(join(dir, "rust-toolchain.toml"), PINNED_TOML);
-    const fallback = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted" });
-    assert.match(fallback.main_scope, /^main-deadbeef-\d{8}-[0-3]$/, "falls back to 6-hour bucket outside a git repo");
-    const ghHosted = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "github-hosted" });
-    assert.match(ghHosted.main_scope, /^main-deadbeef-\d{8}$/, "github-hosted keeps daily scope");
+test("rust-env rotates default Blacksmith main keys with the Rust workspace and honors UTC windows for hosted Clippy", (t) => {
+  const dir = scratch(t);
+  const git = gitIn(dir);
+  const write = (path, text) => {
+    mkdirSync(dirname(join(dir, path)), { recursive: true });
+    writeFileSync(join(dir, path), text);
+  };
+  const scope = (env) => mainScopeOutputs(dir, env).main_scope;
+  write("rust-toolchain.toml", PINNED_TOML);
+  assert.match(scope({ RUNNER_ENVIRONMENT: "self-hosted" }), /^main-deadbeef-\d{8}-[0-3]$/, "falls back to 6-hour bucket outside a git repo");
 
-    mkdirSync(join(dir, "crates/demo"), { recursive: true });
-    mkdirSync(join(dir, "apps/site"), { recursive: true });
-    writeFileSync(join(dir, "Cargo.toml"), "[workspace]\n");
-    writeFileSync(join(dir, "crates/demo/lib.rs"), "pub fn a() {}\n");
-    writeFileSync(join(dir, "apps/site/index.html"), "v1\n");
-    git("init", "-q");
-    git("add", "rust-toolchain.toml", "Cargo.toml", "crates/demo/lib.rs", "apps/site/index.html");
-    git("commit", "-qm", "initial");
+  write("Cargo.toml", "[workspace]\n");
+  write("crates/demo/lib.rs", "pub fn a() {}\n");
+  write("apps/site/index.html", "v1\n");
+  git("init", "-q");
+  git("add", "rust-toolchain.toml", "Cargo.toml", "crates/demo/lib.rs", "apps/site/index.html");
+  git("commit", "-qm", "initial");
 
-    const clippyWindowed = ["clippy", "clippy rustfmt"].map((COMPONENTS) => mainScopeOutputs(dir, {
-      RUNNER_ENVIRONMENT: "github-hosted", COMPONENTS, CACHE_WINDOW_HOURS: "2",
-    }).main_scope);
-    for (const scope of clippyWindowed) assert.match(scope, /^main-deadbeef-\d{8}-\d{2}$/, "explicit cache_window_hours wins over clippy inside a git repo");
-    const clippyDaily = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "github-hosted", COMPONENTS: "rustfmt clippy" });
-    assert.match(clippyDaily.main_scope, /^main-deadbeef-\d{8}$/, "github-hosted clippy defaults to daily UTC window");
-    const windowedSelfHosted = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "self-hosted", CACHE_WINDOW_HOURS: "2" });
-    assert.match(windowedSelfHosted.main_scope, /^main-deadbeef-\d{8}-\d{2}$/, "explicit cache_window_hours throttles Blacksmith inside a git repo");
-    const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/_os-macos.yml"), "utf8"));
-    const native = jobs.build.steps.find((step) => step.id === "rust").with;
-    const nativeScope = () => mainScopeOutputs(dir, {
-      RUNNER_ENVIRONMENT: "self-hosted", PREFIX: native.cache_prefix,
-      CACHE_WINDOW_HOURS: native.cache_window_hours ?? YAML.parse(ACTION).inputs.cache_window_hours.default,
-    });
-    const first = nativeScope();
-    assert.match(first.main_scope, /^main-deadbeef-[0-9a-f]{12}$/, "Blacksmith hashes git tree/blob OIDs into a 12-char hex suffix");
-    const ghInRepo = mainScopeOutputs(dir, { RUNNER_ENVIRONMENT: "github-hosted" });
-    assert.match(ghInRepo.main_scope, /^main-deadbeef-\d{8}$/, "github-hosted still uses daily scope in a git repo");
-
-    writeFileSync(join(dir, "apps/site/index.html"), "v2\n");
-    git("add", "apps/site/index.html");
-    git("commit", "-qm", "site only");
-    const afterSite = nativeScope();
-    assert.equal(afterSite.main_scope, first.main_scope, "unrelated changes outside Rust workspace inputs keep the same scope");
-
-    git("sparse-checkout", "init", "--cone");
-    git("sparse-checkout", "set", "crates");
-    const sparse = nativeScope();
-    assert.equal(sparse.main_scope, first.main_scope, "sparse checkouts resolve the same HEAD:<path> OIDs");
-
-    writeFileSync(join(dir, "crates/demo/lib.rs"), "pub fn b() {}\n");
-    git("add", "crates/demo/lib.rs");
-    git("commit", "-qm", "crate change");
-    const afterCrate = nativeScope();
-    assert.match(afterCrate.main_scope, /^main-deadbeef-[0-9a-f]{12}$/);
-    assert.notEqual(afterCrate.main_scope, first.main_scope, "a crate change immediately rotates Blacksmith main_scope");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
+  for (const [env, pattern, why] of [
+    [{ RUNNER_ENVIRONMENT: "github-hosted", COMPONENTS: "clippy rustfmt", CACHE_WINDOW_HOURS: "2" }, /^main-deadbeef-\d{8}-\d{2}$/, "explicit cache_window_hours wins over clippy inside a git repo"],
+    [{ RUNNER_ENVIRONMENT: "github-hosted", COMPONENTS: "rustfmt clippy" }, /^main-deadbeef-\d{8}$/, "github-hosted clippy defaults to daily UTC window"],
+    [{ RUNNER_ENVIRONMENT: "github-hosted" }, /^main-deadbeef-\d{8}$/, "github-hosted still uses daily scope in a git repo"],
+    [{ RUNNER_ENVIRONMENT: "self-hosted", COMPONENTS: "clippy" }, /^main-deadbeef-[0-9a-f]{12}$/, "Blacksmith clippy without a window hashes the tree"],
+    [{ RUNNER_ENVIRONMENT: "self-hosted", CACHE_WINDOW_HOURS: "2" }, /^main-deadbeef-\d{8}-\d{2}$/, "explicit cache_window_hours throttles Blacksmith inside a git repo"],
+  ]) {
+    assert.match(scope(env), pattern, why);
   }
+  const { jobs } = YAML.parse(readFileSync(join(REPO, ".github/workflows/_os-macos.yml"), "utf8"));
+  const native = jobs.build.steps.find((step) => step.id === "rust").with;
+  const nativeScope = () => scope({
+    RUNNER_ENVIRONMENT: "self-hosted", PREFIX: native.cache_prefix,
+    CACHE_WINDOW_HOURS: native.cache_window_hours ?? YAML.parse(ACTION).inputs.cache_window_hours.default,
+  });
+  const first = nativeScope();
+  assert.match(first, /^main-deadbeef-[0-9a-f]{12}$/, "Blacksmith hashes git tree/blob OIDs into a 12-char hex suffix");
+
+  write("apps/site/index.html", "v2\n");
+  git("add", "apps/site/index.html");
+  git("commit", "-qm", "site only");
+  assert.equal(nativeScope(), first, "unrelated changes outside Rust workspace inputs keep the same scope");
+
+  git("sparse-checkout", "init", "--cone");
+  git("sparse-checkout", "set", "crates");
+  assert.equal(nativeScope(), first, "sparse checkouts resolve the same HEAD:<path> OIDs");
+
+  write("crates/demo/lib.rs", "pub fn b() {}\n");
+  git("add", "crates/demo/lib.rs");
+  git("commit", "-qm", "crate change");
+  const afterCrate = nativeScope();
+  assert.match(afterCrate, /^main-deadbeef-[0-9a-f]{12}$/);
+  assert.notEqual(afterCrate, first, "a crate change immediately rotates Blacksmith main_scope");
 });
 
 test("rust-env reports the Windows linker and prefers PATH, LLVM, then bundled LLD", (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "windows linker "));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dir = scratch(t, "windows linker ");
   const llvm = join(dir, "Program Files/LLVM/bin");
   const bin = join(dir, "bin");
   for (const path of [llvm, bin, join(dir, "lib")]) mkdirSync(path, { recursive: true });
@@ -664,52 +647,41 @@ test("rust-env defaults to native PowerShell for Defender on hosted and self-hos
   assert.doesNotMatch(defender.text, /^ {6}shell: pwsh$/m);
 });
 
-test("cache-times.py records and restores timestamps cleanly under sparse checkout", () => {
-  const dir = mkdtempSync(join(tmpdir(), "gpui-cache-times-sparse-"));
-  try {
-    const repo = join(dir, "repo");
-    mkdirSync(join(repo, "crates/demo"), { recursive: true });
-    mkdirSync(join(repo, "apps/site"), { recursive: true });
-    writeFileSync(join(repo, "crates/demo/lib.rs"), "pub fn x() {}\n");
-    writeFileSync(join(repo, "apps/site/index.html"), "site\n");
-    const git = (...args) => {
-      const res = spawnSync("git", args, {
-        cwd: repo,
-        encoding: "utf8",
-        env: { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" },
-      });
-      assert.equal(res.status, 0, res.stderr);
-      return res.stdout.trim();
-    };
-    git("init", "-q");
-    git("add", "-A");
-    git("commit", "-qm", "init");
-    const sha = git("rev-parse", "HEAD");
-    const script = join(REPO, "scripts/ci/cache-times.py");
-    const fullReceipt = join(dir, "full.json");
-    const sparseReceipt = join(dir, "sparse.json");
-    const targetTime = 1_700_000_000;
-    utimesSync(join(repo, "crates/demo/lib.rs"), targetTime, targetTime);
+test("cache-times.py records and restores timestamps cleanly under sparse checkout", (t) => {
+  const dir = scratch(t);
+  const repo = join(dir, "repo");
+  const crate = join(repo, "crates/demo/lib.rs");
+  const site = join(repo, "apps/site/index.html");
+  for (const path of [crate, site]) mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(crate, "pub fn x() {}\n");
+  writeFileSync(site, "site\n");
+  const git = gitIn(repo);
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "init");
+  const sha = git("rev-parse", "HEAD");
+  const fullReceipt = join(dir, "full.json");
+  const sparseReceipt = join(dir, "sparse.json");
+  const times = (mode, receipt) => {
+    const result = spawnSync("python3", ["-I", join(REPO, "scripts/ci/cache-times.py"), mode, sha, receipt], { cwd: repo, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  const targetTime = 1_700_000_000;
+  utimesSync(crate, targetTime, targetTime);
 
-    const recFull = spawnSync("python3", ["-I", script, "record", sha, fullReceipt], { cwd: repo, encoding: "utf8" });
-    assert.equal(recFull.status, 0, recFull.stderr);
-    assert.ok(JSON.parse(readFileSync(fullReceipt, "utf8"))["apps/site/index.html"], "full receipt includes apps/site");
+  times("record", fullReceipt);
+  assert.ok(JSON.parse(readFileSync(fullReceipt, "utf8"))["apps/site/index.html"], "full receipt includes apps/site");
 
-    git("sparse-checkout", "init", "--cone");
-    git("sparse-checkout", "set", "crates");
-    assert.equal(existsSync(join(repo, "apps/site/index.html")), false, "sparse checkout excludes apps/site");
+  git("sparse-checkout", "init", "--cone");
+  git("sparse-checkout", "set", "crates");
+  assert.equal(existsSync(site), false, "sparse checkout excludes apps/site");
 
-    const recSparse = spawnSync("python3", ["-I", script, "record", sha, sparseReceipt], { cwd: repo, encoding: "utf8" });
-    assert.equal(recSparse.status, 0, recSparse.stderr);
-    const sparseData = JSON.parse(readFileSync(sparseReceipt, "utf8"));
-    assert.ok(sparseData["crates/demo/lib.rs"], "sparse receipt records materialized files");
-    assert.equal(sparseData["apps/site/index.html"], undefined, "sparse receipt skips non-materialized files");
+  times("record", sparseReceipt);
+  const sparseData = JSON.parse(readFileSync(sparseReceipt, "utf8"));
+  assert.ok(sparseData["crates/demo/lib.rs"], "sparse receipt records materialized files");
+  assert.equal(sparseData["apps/site/index.html"], undefined, "sparse receipt skips non-materialized files");
 
-    utimesSync(join(repo, "crates/demo/lib.rs"), targetTime + 500, targetTime + 500);
-    const restoreFullIntoSparse = spawnSync("python3", ["-I", script, "restore", sha, fullReceipt], { cwd: repo, encoding: "utf8" });
-    assert.equal(restoreFullIntoSparse.status, 0, restoreFullIntoSparse.stderr);
-    assert.equal(Math.floor(statSync(join(repo, "crates/demo/lib.rs")).mtimeMs / 1000), targetTime, "restoring a full receipt into a sparse checkout restores materialized files and skips missing ones");
-  } finally {
-    rmSync(dir, { recursive: true, force: true });
-  }
+  utimesSync(crate, targetTime + 500, targetTime + 500);
+  times("restore", fullReceipt);
+  assert.equal(Math.floor(statSync(crate).mtimeMs / 1000), targetTime, "restoring a full receipt into a sparse checkout restores materialized files and skips missing ones");
 });

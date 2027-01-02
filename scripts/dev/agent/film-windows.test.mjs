@@ -32,22 +32,16 @@ const scratch = (t) => {
 const TRUSTED = "trusted engine-dev-win-x64 extension.tar.gz film-windows/long/ second-display.ps1";
 const windows = process.platform === "win32";
 const MANIFEST = JSON.stringify({ manifest_version: 3, name: "Probe", version: "1.0" });
-const parse = (scenario) => {
-  const code = `
-import importlib.machinery, importlib.util, json, sys
-sys.dont_write_bytecode = True
-loader = importlib.machinery.SourceFileLoader("film", ${JSON.stringify(script)})
-film = importlib.util.module_from_spec(importlib.util.spec_from_loader("film", loader))
-loader.exec_module(film)
-if sys.argv[1:] == ["verbs"]:
+const parse = (...scenario) => {
+  const done = python(`
+if not sys.argv[1:]:
     print(json.dumps(sorted(film.VALUES)))
 else:
     try:
-        print(json.dumps(film.parse_scenario(sys.stdin.read())))
+        print(json.dumps(film.parse_scenario(sys.argv[1])))
     except ValueError as problem:
         print(json.dumps(str(problem)))
-`;
-  const done = spawnSync("python3", ["-c", code, ...(scenario === undefined ? ["verbs"] : [])], { encoding: "utf8", input: scenario ?? "" });
+`, ...scenario);
   assert.equal(done.status, 0, done.stderr);
   return JSON.parse(done.stdout);
 };
@@ -115,6 +109,11 @@ loader.exec_module(film)
 engine, long, displays = (word in sys.argv for word in ("engine", "long", "displays"))
 print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {"engine": {}} if engine else {}}, b"" if engine or long or displays else b"\\x1f\\x8b\\r\\n\\x00\\xff", 120 if long else None, None, 2 if displays else None))
 `, ...asked], clone);
+  const land = (message) => {
+    git(clone, "add", ".");
+    git(clone, "commit", "-qm", message);
+    git(clone, "push", "-q", "origin", "main");
+  };
   git(root, "init", "-q", "--bare", "-b", "main", origin);
   git(root, "init", "-q", "-b", "main", clone);
   for (const folder of [".github/workflows", "scripts/platform/windows", "scripts/dev/agent"]) mkdirSync(join(clone, folder), { recursive: true });
@@ -122,22 +121,16 @@ print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {"engine": {}} if
   mkdirSync(join(clone, "scripts/lib"), { recursive: true });
   copyFileSync(fileURLToPath(new URL("../../lib/git-fetch", import.meta.url)), join(clone, "scripts/lib/git-fetch"));
   git(clone, "remote", "add", "origin", origin);
-  git(clone, "add", ".");
-  git(clone, "commit", "-qm", "main without a recorder");
-  git(clone, "push", "-q", "origin", "main");
+  land("main without a recorder");
   assert.match(commit().stderr, /main has no \.github\/workflows\/maintenance\.yml yet/);
   write("an older recorder");
-  git(clone, "add", ".");
-  git(clone, "commit", "-qm", "main with an older recorder");
-  git(clone, "push", "-q", "origin", "main");
+  land("main with an older recorder");
   assert.match(commit().stderr, /can't take another extension yet.*nothing was pushed/);
   assert.match(commit("engine").stderr, /can't take another engine yet.*nothing was pushed/);
   assert.match(commit("long").stderr, /can't take a long film yet.*nothing was pushed/);
   assert.match(commit("displays").stderr, /can't take two displays yet.*nothing was pushed/);
   write(TRUSTED);
-  git(clone, "add", ".");
-  git(clone, "commit", "-qm", "main");
-  git(clone, "push", "-q", "origin", "main");
+  land("main");
   git(clone, "checkout", "-qb", "someone-elses-pr");
   write("untrusted");
   git(clone, "commit", "-qam", "pr");
@@ -148,10 +141,8 @@ print(film.scratch_commit("wait 1\\n", {"before": {}, "after": {"engine": {}} if
   assert.equal(git(clone, "show", `${filmed}:film-windows/scenario.txt`), "wait 1");
   assert.equal(spawnSync("git", ["show", `${filmed}:film-windows/extension.tar.gz`], { cwd: clone }).stdout.toString("hex"), "1f8b0d0a00ff", "the extension arrives byte for byte");
   assert.equal(git(clone, "rev-parse", `${filmed}^`), git(clone, "rev-parse", "main"));
-  const minutesOf = (made) => JSON.parse(git(clone, "show", `${made}:film-windows/plan.json`)).minutes;
-  assert.deepEqual([minutesOf(filmed), minutesOf(commit("long").stdout.trim())], [undefined, 120]);
   const planOf = (made) => JSON.parse(git(clone, "show", `${made}:film-windows/plan.json`));
-  assert.deepEqual([planOf(filmed), planOf(commit("displays").stdout.trim())], [{ before: {}, after: {} }, { before: {}, after: {}, displays: 2 }]);
+  assert.deepEqual([filmed, commit("long").stdout.trim(), commit("displays").stdout.trim()].map(planOf), [{ before: {}, after: {} }, { before: {}, after: {}, minutes: 120 }, { before: {}, after: {}, displays: 2 }]);
 });
 
 const film = (t, scenario, ...flags) => {

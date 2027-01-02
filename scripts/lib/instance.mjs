@@ -1,5 +1,4 @@
 import { execFile, execFileSync, spawnSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { basename, dirname, join, resolve } from "node:path";
@@ -124,9 +123,6 @@ export const appEnv = (app, env) => {
   const legacy = Object.fromEntries(Object.entries(forThisBuild).filter(([k]) => k.startsWith("ARDIA_")).map(([k, v]) => [`NETNYAHOO_${k.slice("ARDIA_".length)}`, v]));
   return { ...forThisBuild, ...legacy };
 };
-export const onScreenWindows = (pid) => JSON.parse(execFileSync("osascript", ["-l", "JavaScript", "-e",
-  `ObjC.import("CoreGraphics"); JSON.stringify(ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)))
-     .filter((w) => w.kCGWindowOwnerPID === ${pid} && w.kCGWindowLayer <= 0 && w.kCGWindowLayer > -2000000).map((w) => w.kCGWindowNumber))`], { timeout: 20000 }).toString());
 
 const profileColors = ["plum", "blue", "green", "orange", "red"];
 export function session({ profiles = ["Personal"], windows = [{}], tabs = [], ...rest } = {}) {
@@ -283,7 +279,6 @@ class Instance {
     }
   }
   browser(options) { return browserAt(this.port, options); }
-  windows() { return onScreenWindows(this.pid); }
 
   async quit({ timeout = 15000, graceful = true } = {}) {
     const gone = async (ms) => {
@@ -310,21 +305,6 @@ class Instance {
 export const UBO_ID = "blockjmkbacgjkknlgpkjjiijinjdanf";
 export const LEGACY_UBO_ID = "fajbdaomknpkicfjcpipdmcpoamdmilh";
 export const UBO_IDS = [UBO_ID, LEGACY_UBO_ID];
-
-export function uboIdOf(app) {
-  try {
-    const manifest = JSON.parse(readFileSync(join(app, "Contents/Resources/Extensions/ublock/manifest.json"), "utf8"));
-    if (typeof manifest.key === "string" && manifest.key) {
-      const digest = createHash("sha256").update(Buffer.from(manifest.key, "base64")).digest();
-      let id = "";
-      for (let i = 0; i < 16; i += 1) {
-        id += String.fromCharCode(97 + (digest[i] >> 4)) + String.fromCharCode(97 + (digest[i] & 0xf));
-      }
-      return id;
-    }
-  } catch {}
-  return UBO_ID;
-}
 
 export async function uboReady(port, { seconds = 90, until = Date.now() + seconds * 1000, onStarted, onTiming } = {}) {
   const left = () => Math.max(1, until - Date.now());

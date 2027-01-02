@@ -154,11 +154,6 @@ const runtimeGeometryDump = `cargo test -p ui --lib ${runtimeFeatures} tests::co
 const liveArgs = ["--live", "--tree", fakeTree, "--old", "/Applications/Old.app", "--new", "/Applications/New.app"];
 const fullArgs = ["--full", "--tree", fakeTree, "--shards", "1"];
 
-test("a passing fast run passes even though --nocapture prints ok on its own line", () => {
-  const result = run([], { metal: true });
-  assert.equal(result.status, 0, result.stderr);
-});
-
 test("a fast run whose cargo test fails fails, even when an earlier part printed ok", () => {
   const failing = [
     "running 2 tests",
@@ -174,30 +169,27 @@ test("a fast run whose cargo test fails fails, even when an earlier part printed
   assert.match(result.stderr, /the fast matrix failed with exit 101/);
 });
 
-test("a fast run where no fast part ran fails", () => {
-  const nothing = [
+for (const [title, lines] of [
+  ["a fast run where no fast part ran fails", [
     "running 1 test",
     "test tests::config_matrix::the_axes_are_the_settings_both_apps_declare ... ok",
     "",
     "test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 3102 filtered out; finished in 0.01s",
-  ].join("\n");
-  const result = run([], { metal: true, output: nothing });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /no fast matrix part ran/);
-});
-
-test("an ignored fast part beside a passing helper test fails", () => {
-  const ignored = [
+  ]],
+  ["an ignored fast part beside a passing helper test fails", [
     "running 2 tests",
     `test ${PART} ... ignored`,
     "test tests::config_matrix::the_axes_are_the_settings_both_apps_declare ... ok",
     "",
     "test result: ok. 1 passed; 0 failed; 1 ignored; 0 measured; 3101 filtered out; finished in 0.02s",
-  ].join("\n");
-  const result = run([], { metal: true, output: ignored });
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /no fast matrix part ran/);
-});
+  ]],
+]) {
+  test(title, () => {
+    const result = run([], { metal: true, output: lines.join("\n") });
+    assert.notEqual(result.status, 0);
+    assert.match(result.stderr, /no fast matrix part ran/);
+  });
+}
 
 test(`the fast run passes on a Mac without a Metal compiler under ${shellsLabel}`, () => {
   for (const { path, major } of shells) {

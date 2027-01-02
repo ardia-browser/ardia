@@ -3,15 +3,20 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import test from "node:test";
-import { ciStatus, cacheOf, writeJson, pr, fixture, until } from "./ci-status-fixtures.mjs";
+import { holdLock, ciStatus, cacheOf, writeJson, pr, fixture, until } from "./ci-status-fixtures.mjs";
 
-test("a wait on the PR checked out here waits for this checkout's HEAD, never the previous head's result", async (t) => {
-  const { env, dir, setPrs, run } = fixture(t);
+function checkoutOn(dir, branch) {
   const checkout = join(dir, "checkout");
   mkdirSync(checkout);
   const git = (...args) => spawnSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).stdout.trim();
-  git("init", "-q", "-b", "branch-7");
-  git("commit", "-q", "--allow-empty", "-m", "pushed");
+  git("init", "-q", "-b", branch);
+  git("commit", "-q", "--allow-empty", "-m", "local");
+  return { checkout, git };
+}
+
+test("a wait on the PR checked out here waits for this checkout's HEAD, never the previous head's result", async (t) => {
+  const { env, dir, setPrs, run } = fixture(t);
+  const { checkout, git } = checkoutOn(dir, "branch-7");
   const pushed = git("rev-parse", "HEAD");
   setPrs(pr(7, { state: "SUCCESS", checks: [["build", "COMPLETED", "SUCCESS"]] }));
   const cached = run(["7"], {}, checkout);
@@ -32,11 +37,7 @@ test("a wait on the PR checked out here waits for this checkout's HEAD, never th
 
 test("a fork PR with the same branch name, or a checkout tracking a local branch, picks the right head", (t) => {
   const { dir, setPrs, run } = fixture(t);
-  const checkout = join(dir, "checkout");
-  mkdirSync(checkout);
-  const git = (...args) => spawnSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).stdout.trim();
-  git("init", "-q", "-b", "main");
-  git("commit", "-q", "--allow-empty", "-m", "local");
+  const { checkout, git } = checkoutOn(dir, "main");
   setPrs(pr(7, { state: "SUCCESS", fork: true, branch: "main", checks: [["build", "COMPLETED", "SUCCESS"]] }));
   const fork = run(["--wait", "7", "--until", "green", "--deadline", "20"], {}, checkout);
   assert.equal(fork.status, 0, `a fork's main isn't this checkout's main: ${fork.stderr}`);
@@ -56,11 +57,7 @@ test("an older poller's records: first sight counts from the reader's first look
   const { env, dir, run } = fixture(t);
   const cache = cacheOf(env);
   mkdirSync(cache, { recursive: true });
-  const checkout = join(dir, "checkout");
-  mkdirSync(checkout);
-  const git = (...args) => spawnSync("git", ["-C", checkout, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).stdout.trim();
-  git("init", "-q", "-b", "branch-7");
-  git("commit", "-q", "--allow-empty", "-m", "local");
+  const { checkout } = checkoutOn(dir, "branch-7");
   const holder = spawn(
     "python3",
     [
@@ -115,9 +112,7 @@ test("checks fetched before the settle period ends, or from a poller that doesn'
   mkdirSync(cache, { recursive: true });
   const now = Date.now() / 1000;
   const entry = (extra) => ({ number: 7, branch: "branch-7", head: pr(7).headRefOid, rollup: "SUCCESS", counts: { success: 1 }, checks: [{ workflow: "CI", name: "build", state: "SUCCESS", at: "" }], ...extra });
-  const holder = spawn("python3", ["-c", "import fcntl, sys, time; f = open(sys.argv[1], 'a'); fcntl.flock(f, fcntl.LOCK_EX); print('held', flush=True); time.sleep(30)", join(cache, "poller.lock")], { stdio: ["ignore", "pipe", "ignore"] });
-  t.after(() => holder.kill("SIGKILL"));
-  await new Promise((resolve) => holder.stdout.once("data", resolve));
+  await holdLock(t, join(cache, "poller.lock"));
   for (const [label, prs] of [
     ["fetched 60 s after first sight", { 7: entry({ head_seen_at: now - 200, detailed_at: now - 140, fetched_at: now - 1 }) }],
     ["no first-sight record", { 7: entry({ detailed_at: now - 1, fetched_at: now - 1 }) }],

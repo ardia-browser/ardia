@@ -75,6 +75,15 @@ function checks(directory, args, { log } = {}) {
   return spawnSync(join(directory, "scripts/check/check.sh"), args, { cwd: directory, encoding: "utf8", env: quietEnv(extra) });
 }
 
+function printTouched(directory, extra = {}) {
+  return spawnSync(join(directory, "scripts/check/check.sh"), ["--print-touched"], { cwd: directory, encoding: "utf8", env: quietEnv(extra) });
+}
+
+function newCheck(directory, line, message) {
+  appendFileSync(join(directory, "scripts/check/check.sh"), line);
+  rustGit(directory, "commit", "-q", "-am", message);
+}
+
 function scopeOf(directory) {
   const result = checks(directory, ["--print-touched"]);
   assert.equal(result.status, 0, result.stderr);
@@ -87,8 +96,7 @@ function fixtureWithNewerChecksOnMain() {
   const old = join(base, "old");
   rustGit(tree, "worktree", "add", "-q", "-b", "old-branch", old, "origin/main");
   rustGit(tree, "switch", "-q", "main");
-  appendFileSync(join(tree, "scripts/check/check.sh"), ":\n");
-  rustGit(tree, "commit", "-q", "-am", "newer check");
+  newCheck(tree, ":\n", "newer check");
   rustGit(tree, "push", "-q", "origin", "main");
   rustGit(tree, "switch", "-q", "topic");
   rustGit(tree, "merge", "-q", "--no-edit", "main");
@@ -204,13 +212,11 @@ test("a manifest change among thousands of crate changes still tests every crate
 
 test("an old copy refuses to run by itself, outside CI", () => {
   const { tree, old } = fixtureWithNewerChecksOnMain();
-  const run = (directory, extra = {}) =>
-    spawnSync(join(directory, "scripts/check/check.sh"), ["--print-touched"], { cwd: directory, encoding: "utf8", env: quietEnv(extra) });
-  const refused = run(old);
+  const refused = printTouched(old);
   assert.equal(refused.status, 65);
   assert.match(refused.stderr, /scripts\/check\/check\.sh: this is an old copy; origin\/main has a newer one/);
-  assert.equal(run(old, { CI: "true" }).status, 0);
-  assert.equal(run(tree).status, 0);
+  assert.equal(printTouched(old, { CI: "true" }).status, 0);
+  assert.equal(printTouched(tree).status, 0);
 });
 
 test("an old copy still refuses when SDKROOT or DEVELOPER_DIR names a missing path, without passing them to git", () => {
@@ -235,15 +241,11 @@ test("an old copy still refuses when SDKROOT or DEVELOPER_DIR names a missing pa
     ].join("\n"),
   );
   chmodSync(join(guardBin, "git"), 0o755);
-  const refused = spawnSync(join(old, "scripts/check/check.sh"), ["--print-touched"], {
-    cwd: old,
-    encoding: "utf8",
-    env: quietEnv({
-      PATH: `${guardBin}:${process.env.PATH}`,
-      SDKROOT: "/sdk/MacOSX.sdk",
-      DEVELOPER_DIR: "/no/such/Developer",
-      TOOLCHAINS: "com.example.missing",
-    }),
+  const refused = printTouched(old, {
+    PATH: `${guardBin}:${process.env.PATH}`,
+    SDKROOT: "/sdk/MacOSX.sdk",
+    DEVELOPER_DIR: "/no/such/Developer",
+    TOOLCHAINS: "com.example.missing",
   });
   assert.equal(existsSync(leaked), false, "git must never receive SDKROOT, DEVELOPER_DIR, or TOOLCHAINS");
   assert.equal(refused.status, 65, refused.stderr);
@@ -255,19 +257,17 @@ test("an old copy is still recognised when a merge took another branch's version
   const { base, tree } = fixture;
   const initial = rustGit(tree, "rev-parse", "HEAD");
   rustGit(tree, "switch", "-q", "main");
-  appendFileSync(join(tree, "scripts/check/check.sh"), ":\n");
-  rustGit(tree, "commit", "-q", "-am", "version B on main");
+  newCheck(tree, ":\n", "version B on main");
   const onB = join(base, "on-b");
   rustGit(tree, "worktree", "add", "-q", "--detach", onB, "HEAD");
   rustGit(tree, "switch", "-q", "-c", "side", initial);
-  appendFileSync(join(tree, "scripts/check/check.sh"), "true\n");
-  rustGit(tree, "commit", "-q", "-am", "version C on a side branch");
+  newCheck(tree, "true\n", "version C on a side branch");
   rustGit(tree, "switch", "-q", "main");
   gitResult(tree, ["merge", "-q", "--no-edit", "side"]);
   rustGit(tree, "checkout", "side", "--", "scripts/check/check.sh");
   rustGit(tree, "commit", "-q", "-am", "merge side, keeping C");
   rustGit(tree, "push", "-q", "origin", "main");
-  const refused = spawnSync(join(onB, "scripts/check/check.sh"), ["--print-touched"], { cwd: onB, encoding: "utf8", env: quietEnv() });
+  const refused = printTouched(onB);
   assert.equal(refused.status, 65, refused.stderr);
 });
 
@@ -276,11 +276,9 @@ test("an old copy is recognised when its version only ever existed as a merge re
   const { base, tree } = fixture;
   const initial = rustGit(tree, "rev-parse", "HEAD");
   rustGit(tree, "switch", "-q", "main");
-  appendFileSync(join(tree, "scripts/check/check.sh"), ":\n");
-  rustGit(tree, "commit", "-q", "-am", "version B on main");
+  newCheck(tree, ":\n", "version B on main");
   rustGit(tree, "switch", "-q", "-c", "side", initial);
-  appendFileSync(join(tree, "scripts/check/check.sh"), "true\n");
-  rustGit(tree, "commit", "-q", "-am", "version C on a side branch");
+  newCheck(tree, "true\n", "version C on a side branch");
   rustGit(tree, "switch", "-q", "main");
   gitResult(tree, ["merge", "-q", "--no-edit", "side"]);
   appendFileSync(join(tree, "scripts/check/check.sh"), "true\n");
@@ -289,13 +287,12 @@ test("an old copy is recognised when its version only ever existed as a merge re
   const onResolution = join(base, "on-resolution");
   rustGit(tree, "worktree", "add", "-q", "--detach", onResolution, "HEAD");
   rustGit(tree, "switch", "-q", "-c", "replacement", initial);
-  appendFileSync(join(tree, "scripts/check/check.sh"), "false || true\n");
-  rustGit(tree, "commit", "-q", "-am", "version F on another branch");
+  newCheck(tree, "false || true\n", "version F on another branch");
   rustGit(tree, "switch", "-q", "main");
   gitResult(tree, ["merge", "-q", "--no-edit", "replacement"]);
   rustGit(tree, "checkout", "replacement", "--", "scripts/check/check.sh");
   rustGit(tree, "commit", "-q", "-am", "merge the replacement, keeping F");
   rustGit(tree, "push", "-q", "origin", "main");
-  const refused = spawnSync(join(onResolution, "scripts/check/check.sh"), ["--print-touched"], { cwd: onResolution, encoding: "utf8", env: quietEnv() });
+  const refused = printTouched(onResolution);
   assert.equal(refused.status, 65, refused.stderr);
 });

@@ -84,8 +84,6 @@ mac_feed_url() { echo "${1%/appcast.xml}/$(mac_feed_name "${2:-}")"; }
 mac_nightly_dmg_name() { echo "Ardia-Nightly$(mac_arch_suffix "${1:-}").dmg"; }
 app_symbols_name() { echo "$(mac_asset_stem "$1" "${2:-}")-symbols.tar.xz"; }
 app_uuids_name() { echo "$(mac_asset_stem "$1" "${2:-}")-uuids.txt"; }
-release_symbols_name() { case "$1" in engine-*) engine_symbols_name "$1" ;; *) app_symbols_name "$1" ;; esac; }
-release_uuids_name() { case "$1" in engine-*) engine_uuids_name "$1" ;; *) app_uuids_name "$1" ;; esac; }
 
 latest_stable_tag() {
   local tag

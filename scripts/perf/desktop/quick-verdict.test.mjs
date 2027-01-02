@@ -21,6 +21,10 @@ const results = (overrides = {}, launchMs = 420) => ({
   windows: [],
   quick: [quickRun(overrides)],
 });
+const round = (control, candidate) => ({ control: summary(control), candidate: summary(candidate) });
+const quickVerdict = (...rounds) => gateVerdict(rounds, { rows: QUICK_GATE_ROWS });
+const watts = (milliwatts) => ({ total: { cpu: 1, wakeups: 10, milliwatts }, kinds: {}, framesPerSec: 0 });
+const measured = { display: { asleep: false, locked: false }, videoPlaying: true };
 
 test("a complete quick round has no problems, and the summary names all seven judged rows", () => {
   assert.deepEqual(quickRoundProblems(results()), []);
@@ -43,16 +47,14 @@ test("a quick round is invalid when a swipe didn't switch the profile, a sample 
 });
 
 test("the quick verdict judges only its seven rows and fails the one that got worse in both rounds", () => {
-  const round = (candidate) => ({ control: summary(results()), candidate: summary(candidate) });
-  const v = gateVerdict([round(results({ wakeups: 9 })), round(results({ wakeups: 9.5 }))], { rows: QUICK_GATE_ROWS });
+  const v = quickVerdict(round(results(), results({ wakeups: 9 })), round(results(), results({ wakeups: 9.5 })));
   assert.deepEqual(v.rows.map((r) => r.label), QUICK_GATE_ROWS.map(([label]) => label));
   assert.deepEqual(v.fails, ["idle wakeups 1 tab, browser"]);
   assert.equal(v.rows.find((r) => r.name === QUICK_ROW_NAMES.swipeTurnP99).fail, false);
 });
 
 test("a profile swipe that shows its page later fails its own row, and a missing page time makes the round invalid", () => {
-  const round = (candidate) => ({ control: summary(results()), candidate: summary(candidate) });
-  const judged = (slower) => gateVerdict([round(results(slower)), round(results(slower))], { rows: QUICK_GATE_ROWS }).fails;
+  const judged = (slower) => quickVerdict(round(results(), results(slower)), round(results(), results(slower))).fails;
   assert.deepEqual(judged({ unopened: 730 }), ["swipe to an unopened profile → page"]);
   assert.deepEqual(judged({ unopened: 700 }), []);
   assert.deepEqual(judged({ opened: 55 }), ["swipe to an opened profile → page"]);
@@ -64,8 +66,7 @@ test("a profile swipe that shows its page later fails its own row, and a missing
 });
 
 test("the same build on both sides passes: a few ms worse in both rounds is inside the row's limit", () => {
-  const round = (control, candidate) => ({ control: summary(control), candidate: summary(candidate) });
-  const v = gateVerdict([round(results({}, 441), results({}, 449)), round(results({}, 438), results({}, 463))], { rows: QUICK_GATE_ROWS });
+  const v = quickVerdict(round(results({}, 441), results({}, 449)), round(results({}, 438), results({}, 463)));
   const launch = v.rows.find((r) => r.label === "launch → with content");
   assert.equal(launch.worseEveryRound, true);
   assert.equal(launch.fail, false);
@@ -80,20 +81,18 @@ test("energy rows are judged only from runs on an awake, unlocked screen, and a 
     video: { total: { cpu: 5, wakeups: 100, milliwatts: mW * 10 }, kinds: {}, framesPerSec: 30 },
   });
   const withEnergy = (mW, display) => ({ ...results(), energy: [energy(mW, display)] });
-  const round = (control, candidate) => ({ control: summary(control), candidate: summary(candidate) });
-  const locked = gateVerdict([round(withEnergy(100, { locked: true }), withEnergy(400, { locked: true })), round(withEnergy(100, { locked: true }), withEnergy(400, { locked: true }))], { rows: QUICK_GATE_ROWS });
+  const locked = quickVerdict(round(withEnergy(100, { locked: true }), withEnergy(400, { locked: true })), round(withEnergy(100, { locked: true }), withEnergy(400, { locked: true })));
   assert.deepEqual(locked.problems, []);
   assert.equal(locked.rows.find((r) => r.label === "idle power, visible window").missing, true);
-  const awake = gateVerdict([round(withEnergy(100), withEnergy(400)), round(withEnergy(110), withEnergy(420))], { rows: QUICK_GATE_ROWS });
+  const awake = quickVerdict(round(withEnergy(100), withEnergy(400)), round(withEnergy(110), withEnergy(420)));
   assert.ok(awake.fails.includes("idle power, visible window"));
 });
 
 test("the power limits let through what the same Mac reads for one build, and stop a build that uses more", () => {
   const readings = [[0.061, 6.189, 0.069, 6.191], [0.106, 6.21, 0.163, 6.173], [0.137, 13.794, 0.279, 6.286], [0.058, 6.165, 0.058, 6.2], [0.057, 6.217, 0.058, 6.172], [0.132, 14.023, 0.058, 13.809]];
-  const watts = (milliwatts) => ({ total: { cpu: 1, wakeups: 10, milliwatts }, kinds: {}, framesPerSec: 30 });
-  const side = (idle, video) => ({ ...results(), energy: [{ display: { asleep: false, locked: false }, videoPlaying: true, idle: watts(idle), video: watts(video) }] });
+  const side = (idle, video) => ({ ...results(), energy: [{ ...measured, idle: watts(idle), video: watts(video) }] });
   const pairs = readings.flatMap(([a, b, c, d]) => [[a, b, c, d], [c, d, a, b]]);
-  const fails = (one, two, idle = 0, video = 1) => gateVerdict([one, two].map(([a, b, c, d]) => ({ control: summary(side(a, b)), candidate: summary(side(c + idle, d * video)) })), { rows: QUICK_GATE_ROWS }).fails;
+  const fails = (one, two, idle = 0, video = 1) => quickVerdict(...[one, two].map(([a, b, c, d]) => round(side(a, b), side(c + idle, d * video)))).fails;
   for (const one of pairs) for (const two of pairs) {
     const candidateSlow = [one, two].every(([, b, , d]) => d > b * 1.5);
     if (!candidateSlow) assert.deepEqual(fails(one, two), [], JSON.stringify([one, two]));
@@ -104,13 +103,11 @@ test("the power limits let through what the same Mac reads for one build, and st
 });
 
 test("a power row that wasn't measured says why, never shows a number and is named beside the pass", () => {
-  const watts = (milliwatts) => ({ total: { cpu: 1, wakeups: 10, milliwatts }, kinds: {}, framesPerSec: 0 });
-  const awake = { asleep: false, locked: false };
-  const full = { display: awake, videoPlaying: true, idle: watts(100), video: watts(900) };
+  const full = { ...measured, idle: watts(100), video: watts(900) };
   const judge = (energy, rows = QUICK_GATE_ROWS) => {
     const side = { ...results(), energy };
     const raw = [{ control: side, candidate: side }, { control: side, candidate: side }];
-    const v = gateVerdict(raw.map((r) => ({ control: summary(r.control), candidate: summary(r.candidate) })), { rows, unmeasured: unmeasuredPower(raw) });
+    const v = gateVerdict(raw.map((r) => round(r.control, r.candidate)), { rows, unmeasured: unmeasuredPower(raw) });
     return { v, table: verdictTable(v, ["control", "candidate"], "limit"), said: notMeasured(v) };
   };
   assert.doesNotMatch(judge([full]).table, /power.*NOT MEASURED/);
@@ -135,12 +132,11 @@ test("a power row that wasn't measured says why, never shows a number and is nam
 });
 
 test("a stable's gate is invalid when only one of a round's two power runs was measured", () => {
-  const watts = (milliwatts) => ({ total: { cpu: 1, wakeups: 10, milliwatts }, kinds: {}, framesPerSec: 0 });
-  const full = { display: { asleep: false, locked: false }, videoPlaying: true, idle: watts(0.1), video: watts(6.2) };
+  const full = { ...measured, idle: watts(0.1), video: watts(6.2) };
   const judge = (last) => {
     const side = (energy) => ({ ...results(), energy });
     const raw = [{ control: side([full, full]), candidate: side([full, full]) }, { control: side([full, full]), candidate: side(last ? [full, last] : [full]) }];
-    return gateVerdict(raw.map((r) => ({ control: summary(r.control), candidate: summary(r.candidate) })), { rows: GATE_ROWS.filter(([label]) => /power/.test(label)), unmeasured: unmeasuredPower(raw, 2) }).problems.join("; ");
+    return gateVerdict(raw.map((r) => round(r.control, r.candidate)), { rows: GATE_ROWS.filter(([label]) => /power/.test(label)), unmeasured: unmeasuredPower(raw, 2) }).problems.join("; ");
   };
   assert.equal(judge(full), "");
   assert.match(judge({ ...full, display: { asleep: false, locked: true } }), /power.*lacks a sample \(the screen was locked\)/);
@@ -159,8 +155,7 @@ test("the energy count is the process's own, which Apple silicon fills in, and a
 });
 
 test("a quick verdict with fewer than two rounds is invalid", () => {
-  const round = { control: summary(results()), candidate: summary(results({ wakeups: 99 })) };
-  const v = gateVerdict([round], { rows: QUICK_GATE_ROWS });
+  const v = quickVerdict(round(results(), results({ wakeups: 99 })));
   assert.match(v.problems.join(), /at least 2 rounds/);
 });
 
@@ -170,14 +165,13 @@ test("a library pulled into pre-main loading fails launch → before main(), and
     r.launch = r.launch.map((l) => ({ ...l, premain, premainOffCpu: premain / 2 }));
     return r;
   };
-  const round = (control, candidate) => ({ control: summary(control), candidate: summary(candidate) });
   const label = "launch → before main()";
-  const stall = gateVerdict([round(withPremain(30), withPremain(1900)), round(withPremain(32), withPremain(2400))], { rows: QUICK_GATE_ROWS });
+  const stall = quickVerdict(round(withPremain(30), withPremain(1900)), round(withPremain(32), withPremain(2400)));
   assert.deepEqual(stall.fails, [label]);
-  const noise = gateVerdict([round(withPremain(30), withPremain(45)), round(withPremain(32), withPremain(60))], { rows: QUICK_GATE_ROWS });
+  const noise = quickVerdict(round(withPremain(30), withPremain(45)), round(withPremain(32), withPremain(60)));
   assert.equal(noise.rows.find((r) => r.label === label).worseEveryRound, true);
   assert.deepEqual(noise.fails, []);
-  const unmarked = gateVerdict([round(results(), results()), round(results(), results())], { rows: QUICK_GATE_ROWS });
+  const unmarked = quickVerdict(round(results(), results()), round(results(), results()));
   assert.deepEqual(unmarked.problems, []);
   const row = unmarked.rows.find((r) => r.name === PREMAIN_ROW_NAMES.premain);
   assert.equal(row.missing, true);

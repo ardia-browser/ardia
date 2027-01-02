@@ -13,22 +13,14 @@ test.after(() => rmSync(root, { recursive: true, force: true }));
 
 const tree = join(root, "tree");
 const bin = join(root, "bin");
-mkdirSync(join(tree, "scripts/platform"), { recursive: true });
-mkdirSync(join(tree, "scripts/check"), { recursive: true });
-mkdirSync(join(tree, "tools/checks"), { recursive: true });
-mkdirSync(join(tree, "scripts", "lib"), { recursive: true });
-mkdirSync(join(tree, "scripts/dev/agent"), { recursive: true });
-mkdirSync(bin, { recursive: true });
-mkdirSync(join(tree, "scripts", "ci"), { recursive: true });
-mkdirSync(join(tree, "crates", "app"), { recursive: true });
-copyFileSync(join(repo, "scripts", "ci", "test-runner.py"), join(tree, "scripts", "ci", "test-runner.py"));
-copyFileSync(join(repo, "scripts/check/check.sh"), join(tree, "scripts/check/check.sh"));
-copyFileSync(join(repo, "scripts", "lib", "current-copy.sh"), join(tree, "scripts", "lib", "current-copy.sh"));
-copyFileSync(join(repo, "scripts", "lib", "runtime-shaders.sh"), join(tree, "scripts", "lib", "runtime-shaders.sh"));
-copyFileSync(join(repo, "scripts", "lib", "rust-format.sh"), join(tree, "scripts", "lib", "rust-format.sh"));
-copyFileSync(join(repo, "scripts/dev/agent", "deadline"), join(tree, "scripts/dev/agent", "deadline"));
+for (const dir of ["scripts/platform", "tools/checks", "crates/app"]) mkdirSync(join(tree, dir), { recursive: true });
+mkdirSync(bin);
+for (const path of ["scripts/check/check.sh", "scripts/ci/test-runner.py", "scripts/lib/current-copy.sh", "scripts/lib/runtime-shaders.sh", "scripts/lib/rust-format.sh", "scripts/dev/agent/deadline"]) {
+  mkdirSync(dirname(join(tree, path)), { recursive: true });
+  copyFileSync(join(repo, path), join(tree, path));
+}
 chmodSync(join(tree, "scripts/check/check.sh"), 0o755);
-chmodSync(join(tree, "scripts/dev/agent", "deadline"), 0o755);
+chmodSync(join(tree, "scripts/dev/agent/deadline"), 0o755);
 execFileSync("git", ["init", "-q", tree]);
 
 const dependency = (name, extra = {}) => ({ name, rename: null, kind: null, target: null, optional: false, ...extra });
@@ -141,11 +133,7 @@ test("a Mac without a Metal compiler builds Metal crates with gpui_macos runtime
   const workspace = onlyCall(run(["check"]), "cargo check");
   assert.equal(workspace, "cargo check --locked --workspace --all-targets --features gpui_apple/runtime_shaders,gpui_macos/runtime_shaders,gpui_platform/runtime_shaders,mac_backend/runtime_shaders");
   const all = onlyCall(run(["clippy"]), "cargo clippy");
-  assert.match(all, /-p import-readers\b/);
-  assert.match(all, /-p fs\b/);
-  assert.match(all, /-p platform\b/);
-  assert.match(all, /-p sync\b/);
-  assert.match(all, /-p webkit\b/);
+  for (const crate of ["import-readers", "fs", "platform", "sync", "webkit"]) assert.match(all, new RegExp(`-p ${crate}\\b`));
   assert.deepEqual(featuresOf(all), ["gpui_macos/runtime_shaders", "gpui_platform/runtime_shaders"]);
 });
 

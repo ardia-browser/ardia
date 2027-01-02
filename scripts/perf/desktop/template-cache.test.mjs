@@ -34,6 +34,11 @@ function fakeTemplate(dir, { storeMB = 34, blobsMB = 21 } = {}) {
   return { sizes: { uboStoreMB: storeMB + 1 / MB, uboBlobsMB: blobsMB, uboLogMB: 1 / MB }, components };
 }
 
+function madeTemplate(dir) {
+  const made = join(dir, "made");
+  return { cache: join(dir, "cache"), made, record: fakeTemplate(made) };
+}
+
 test("the key covers the app build, its code and uBO, the bench bundle and the page port, and any change gives another id", () => {
   assert.deepEqual(Object.keys(key).sort(), ["build", "bundleSha", "cdhash", "pagePort", "recipe", "revision", "ubo", "version"]);
   const ids = new Set([key, { ...key, build: "140" }, { ...key, cdhash: "cd34" }, { ...key, ubo: "1.63.0" }, { ...key, bundleSha: "f00d" }, { ...key, pagePort: 9477 }, { ...key, recipe: "quick" }, { ...key, revision: key.revision + 1 }].map(keyId));
@@ -74,9 +79,7 @@ test("a cached template of an app that ships uBO's compiled engine passes at its
 });
 
 test("store then look up: a hit copies the very template back, and a new build, a stale entry or an edited file misses", withDir((dir) => {
-  const cache = join(dir, "cache");
-  const made = join(dir, "made");
-  const record = fakeTemplate(made);
+  const { cache, made, record } = madeTemplate(dir);
   const now = Date.now();
   storeTemplate(cache, key, made, record, { now: now - HOUR });
   const hit = lookupTemplate(cache, key, { now });
@@ -159,9 +162,7 @@ test("a stored generation is never changed: a reader copies the one it checked e
 }));
 
 test("a hit re-reads the installed startup components, before the copy and on the copy", withDir((dir) => {
-  const cache = join(dir, "cache");
-  const made = join(dir, "made");
-  const record = fakeTemplate(made);
+  const { cache, made, record } = madeTemplate(dir);
   installAll(made);
   storeTemplate(cache, key, made, record);
   const hit = lookupTemplate(cache, key, installed);
@@ -172,13 +173,6 @@ test("a hit re-reads the installed startup components, before the copy and on th
   assert.equal(copied.ok, false);
   assert.match(copied.problems.join(), /PKIMetadata is missing/);
   assert.deepEqual(componentDrift(components, { CertificateRevocation: { version: "10918" }, PKIMetadata: { version: "1840" } }), ["component PKIMetadata is 1840, recorded 1839"]);
-}));
-
-test("each side's entry remembers the pair it was made with", withDir((dir) => {
-  const made = join(dir, "made");
-  const record = fakeTemplate(made);
-  storeTemplate(join(dir, "cache"), key, made, record, { pair: "p1" });
-  assert.equal(lookupTemplate(join(dir, "cache"), key).entry.pair, "p1");
 }));
 
 test("the clone works where cp has no -c (GNU cp on Linux CI)", withDir((dir) => {
@@ -195,10 +189,9 @@ test("prepared copies made from an older build of the same path are refused, so 
 });
 
 test("a generation removed before or during the copy is a miss, not an abort", withDir((dir) => {
-  const made = join(dir, "made");
-  const record = fakeTemplate(made);
-  storeTemplate(join(dir, "cache"), key, made, record);
-  const hit = lookupTemplate(join(dir, "cache"), key);
+  const { cache, made, record } = madeTemplate(dir);
+  storeTemplate(cache, key, made, record);
+  const hit = lookupTemplate(cache, key);
   rmSync(hit.dir, { recursive: true, force: true });
   const copied = copyCachedTemplate(hit, join(dir, "dest"));
   assert.equal(copied.ok, false);
@@ -206,9 +199,7 @@ test("a generation removed before or during the copy is a miss, not an abort", w
 }));
 
 test("storing prunes expired generations of every key and abandoned staging folders, and keeps fresh ones", withDir((dir) => {
-  const cache = join(dir, "cache");
-  const made = join(dir, "made");
-  const record = fakeTemplate(made);
+  const { cache, made, record } = madeTemplate(dir);
   const now = Date.now();
   const other = { ...key, build: "140" };
   const old = storeTemplate(cache, other, made, record, { now: now - 25 * HOUR });
@@ -230,13 +221,12 @@ test("a store that fails partway leaves no staging folder behind", withDir((dir)
 }));
 
 test("a pair that fails the joint check is never cached; a matching pair is stored together", withDir((dir) => {
-  const made = join(dir, "made");
-  const record = fakeTemplate(made);
-  const entries = [key, { ...key, build: "127" }].map((k) => ({ cacheDir: join(dir, "cache"), key: k, templateDir: made, record }));
+  const { cache, made, record } = madeTemplate(dir);
+  const entries = [key, { ...key, build: "127" }].map((k) => ({ cacheDir: cache, key: k, templateDir: made, record }));
   const mismatched = jointProblems([{ ...record, components }, { ...record, components: { ...components, PKIMetadata: { version: "1840" } } }]);
   assert.match(mismatched.join(), /component PKIMetadata differs/);
   assert.deepEqual(storePair(entries, mismatched), []);
-  assert.equal(existsSync(join(dir, "cache")), false);
+  assert.equal(existsSync(cache), false);
   const stored = storePair(entries, jointProblems([record, record]));
   assert.equal(stored.length, 2);
   const pairs = entries.map((e) => lookupTemplate(e.cacheDir, e.key).entry.pair);
@@ -270,9 +260,7 @@ test("sides bundling different uBO versions skip the cross-side store ratio, but
 });
 
 test("pruning renames a generation out of the lookup path before deleting it, so a reader can't take a half-deleted one", withDir((dir) => {
-  const cache = join(dir, "cache");
-  const made = join(dir, "made");
-  const record = fakeTemplate(made);
+  const { cache, made, record } = madeTemplate(dir);
   const now = Date.now();
   const old = storeTemplate(cache, key, made, record, { now: now - 25 * HOUR });
   const keyDir = join(cache, keyId(key));

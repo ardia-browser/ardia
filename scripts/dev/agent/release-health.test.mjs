@@ -31,6 +31,11 @@ function formatMockSections(sections) {
     .join("\n\n");
 }
 
+const answers = (...sections) => async () => formatMockSections(sections);
+
+const METRICS = { optedInUsers: 400, launches: 449, crashes: 9, crashAffectedUsers: 9, topCrashes: [], freezes: 0, freezeAffectedUsers: 0 };
+const OPTIONS = { version: "0.2.52-nightly.4", sinceHours: 24, maxCrashRatePct: 2, maxFreezeRatePct: 10, minLaunches: 10, strict: false };
+
 function captureCli(argv, runner) {
   const out = [];
   const err = [];
@@ -105,19 +110,8 @@ test("buildQueries always filters telemetry.events on event, desktop app source,
 });
 
 test("parseTelemetrySqlOutput handles multi-section output including empty sections and catches truncation", () => {
-  const stdout = formatMockSections([
-    [["43", "46"]],
-    [["0", "0"]],
-    [],
-    [["1", "1"]],
-  ]);
-  const parsed = parseTelemetrySqlOutput(stdout, 4);
-  assert.deepEqual(parsed, [
-    [["43", "46"]],
-    [["0", "0"]],
-    [],
-    [["1", "1"]],
-  ]);
+  const sections = [[["43", "46"]], [["0", "0"]], [], [["1", "1"]]];
+  assert.deepEqual(parseTelemetrySqlOutput(formatMockSections(sections), 4), sections);
   assert.throws(() => parseTelemetrySqlOutput("== 1: SELECT 1\n43\t46\n", 4), /missing section 2/);
 });
 
@@ -125,12 +119,7 @@ test("healthy build (43 users / 46 launches / 0 crashes) yields HEALTHY and exit
   let receivedQueries = null;
   const runner = async (queries) => {
     receivedQueries = queries;
-    return formatMockSections([
-      [["43", "46"]],
-      [["0", "0"]],
-      [],
-      [["0", "0"]],
-    ]);
+    return formatMockSections([[["43", "46"]], [["0", "0"]], [], [["0", "0"]]]);
   };
   const { exitCode, stdout, stderr } = await captureCli(["--version", "0.2.52-nightly.2"], runner);
   assert.equal(exitCode, 0);
@@ -144,16 +133,15 @@ test("healthy build (43 users / 46 launches / 0 crashes) yields HEALTHY and exit
 });
 
 test("crash spike (0.2.52-nightly.1 scenario) yields ALERT, exit 1, and top crash summary", async () => {
-  const runner = async () =>
-    formatMockSections([
-      [["38", "42"]],
-      [["7", "6"]],
-      [
-        ['["EXC_BAD_ACCESS"]', '["SIGSEGV in gpui_window_paint"]', "native_crash", "5", "4"],
-        ['["panic"]', '["index out of bounds in tab_strip"]', "onerror", "2", "2"],
-      ],
-      [["1", "1"]],
-    ]);
+  const runner = answers(
+    [["38", "42"]],
+    [["7", "6"]],
+    [
+      ['["EXC_BAD_ACCESS"]', '["SIGSEGV in gpui_window_paint"]', "native_crash", "5", "4"],
+      ['["panic"]', '["index out of bounds in tab_strip"]', "onerror", "2", "2"],
+    ],
+    [["1", "1"]],
+  );
   const { exitCode, stdout, stderr } = await captureCli(["--version", "0.2.52-nightly.1", "--max-crash-rate", "2"], runner);
   assert.equal(exitCode, 1);
   assert.equal(stderr, "");
@@ -166,13 +154,7 @@ test("crash spike (0.2.52-nightly.1 scenario) yields ALERT, exit 1, and top cras
 });
 
 test("freeze rate breach yields ALERT and exit 1 even with zero crashes", async () => {
-  const runner = async () =>
-    formatMockSections([
-      [["25", "30"]],
-      [["0", "0"]],
-      [],
-      [["6", "5"]],
-    ]);
+  const runner = answers([["25", "30"]], [["0", "0"]], [], [["6", "5"]]);
   const { exitCode, stdout } = await captureCli(["--version", "0.2.52-nightly.3", "--max-freeze-rate", "10"], runner);
   assert.equal(exitCode, 1);
   assert.match(stdout, /Verdict: ALERT/);
@@ -180,13 +162,7 @@ test("freeze rate breach yields ALERT and exit 1 even with zero crashes", async 
 });
 
 test("insufficient data (0 launches) yields INSUFFICIENT_DATA with exit 0 by default and exit 2 under --strict", async () => {
-  const runner = async () =>
-    formatMockSections([
-      [["0", "0"]],
-      [["0", "0"]],
-      [],
-      [["0", "0"]],
-    ]);
+  const runner = answers([["0", "0"]], [["0", "0"]], [], [["0", "0"]]);
   const relaxed = await captureCli(["--version", "0.2.53-nightly.1"], runner);
   assert.equal(relaxed.exitCode, 0);
   assert.match(relaxed.stdout, /Verdict: INSUFFICIENT_DATA/);
@@ -198,39 +174,28 @@ test("insufficient data (0 launches) yields INSUFFICIENT_DATA with exit 0 by def
 });
 
 test("crashes recorded with 0 launches trigger ALERT rather than hiding under INSUFFICIENT_DATA", () => {
-  const result = evaluateHealth(
-    {
-      optedInUsers: 0,
-      launches: 0,
-      crashes: 3,
-      crashAffectedUsers: 2,
-      topCrashes: [{ type: "EXC_CRASH", message: "startup abort", mechanism: "native_crash", crashes: 3, affectedUsers: 2 }],
-      freezes: 0,
-      freezeAffectedUsers: 0,
-    },
-    { version: "0.2.52-nightly.1", sinceHours: 24, maxCrashRatePct: 2, maxFreezeRatePct: 10, minLaunches: 10, strict: false },
-  );
+  const topCrashes = [{ type: "EXC_CRASH", message: "startup abort", mechanism: "native_crash", crashes: 3, affectedUsers: 2 }];
+  const result = evaluateHealth({ ...METRICS, optedInUsers: 0, launches: 0, crashes: 3, crashAffectedUsers: 2, topCrashes }, OPTIONS);
   assert.equal(result.verdict, "ALERT");
   assert.equal(result.exitCode, 1);
   assert.equal(result.crashes.crashFreeLaunchRatePct, null);
 });
 
 test("--json emits structured report and scrubs URLs, emails, and home paths from crash summaries", async () => {
-  const runner = async () =>
-    formatMockSections([
-      [["43", "46"]],
-      [["2", "2"]],
+  const runner = answers(
+    [["43", "46"]],
+    [["2", "2"]],
+    [
       [
-        [
-          '["panic"]',
-          '["failed loading https://private.example.com/secret?token=1 for alice@example.com in /Users/alice/Library"]',
-          "onerror",
-          "2",
-          "2",
-        ],
+        '["panic"]',
+        '["failed loading https://private.example.com/secret?token=1 for alice@example.com in /Users/alice/Library"]',
+        "onerror",
+        "2",
+        "2",
       ],
-      [["0", "0"]],
-    ]);
+    ],
+    [["0", "0"]],
+  );
   const { exitCode, stdout, stderr } = await captureCli(["--version", "0.2.52-nightly.1", "--json"], runner);
   assert.equal(exitCode, 1);
   assert.equal(stderr, "");
@@ -267,13 +232,7 @@ test("long JSON array $exception_values decodes before scrubbing and truncating 
   const longUrlArray = JSON.stringify([`failed fetching https://private.example.com/${"x".repeat(140)} in tab`, "secondary cause"]);
   assert.equal(sanitizeCrashText(longUrlArray, 120), "failed fetching [url] in tab, secondary cause");
 
-  const runner = async () =>
-    formatMockSections([
-      [["20", "20"]],
-      [["2", "2"]],
-      [['["panic"]', encodedArray, "onerror", "2", "2"]],
-      [["0", "0"]],
-    ]);
+  const runner = answers([["20", "20"]], [["2", "2"]], [['["panic"]', encodedArray, "onerror", "2", "2"]], [["0", "0"]]);
   const { exitCode, stdout } = await captureCli(["--version", "0.2.52-nightly.1", "--json"], runner);
   assert.equal(exitCode, 1);
   const payload = JSON.parse(stdout);
@@ -281,50 +240,27 @@ test("long JSON array $exception_values decodes before scrubbing and truncating 
 });
 
 test("threshold evaluation compares unrounded rates exactly without rounding or floating-point drift", () => {
-  const baseMetrics = {
-    optedInUsers: 400,
-    launches: 449,
-    crashes: 9,
-    crashAffectedUsers: 9,
-    topCrashes: [],
-    freezes: 0,
-    freezeAffectedUsers: 0,
-  };
-  const baseOptions = {
-    version: "0.2.52-nightly.4",
-    sinceHours: 24,
-    maxCrashRatePct: 2,
-    maxFreezeRatePct: 10,
-    minLaunches: 10,
-    strict: false,
-  };
-
-  const aboveCrash = evaluateHealth(baseMetrics, baseOptions);
+  const aboveCrash = evaluateHealth(METRICS, OPTIONS);
   assert.equal(aboveCrash.verdict, "ALERT");
   assert.equal(aboveCrash.exitCode, 1);
   assert.equal(aboveCrash.crashes.crashRatePct, 2);
   assert.match(aboveCrash.reasons[0], /crash rate 2\.004% exceeds threshold 2\.000%/);
 
-  const exactCrash = evaluateHealth({ ...baseMetrics, launches: 450, crashes: 9 }, baseOptions);
-  assert.equal(exactCrash.verdict, "HEALTHY");
-  assert.equal(exactCrash.exitCode, 0);
-
-  const exactSevenPct = evaluateHealth({ ...baseMetrics, launches: 100, crashes: 7 }, { ...baseOptions, maxCrashRatePct: 7 });
-  assert.equal(exactSevenPct.verdict, "HEALTHY");
-  assert.equal(exactSevenPct.exitCode, 0);
-
-  const exactDecimalBoundary = evaluateHealth({ ...baseMetrics, launches: 10000, crashes: 29 }, { ...baseOptions, maxCrashRatePct: 0.29 });
-  assert.equal(exactDecimalBoundary.verdict, "HEALTHY");
-  assert.equal(exactDecimalBoundary.exitCode, 0);
-
-  const roundedAboveDecimalThreshold = evaluateHealth({ ...baseMetrics, launches: 201, crashes: 1 }, { ...baseOptions, maxCrashRatePct: 0.4976 });
-  assert.equal(roundedAboveDecimalThreshold.verdict, "HEALTHY");
-  assert.equal(roundedAboveDecimalThreshold.exitCode, 0);
-  assert.equal(roundedAboveDecimalThreshold.crashes.crashRatePct, 0.5);
+  for (const [launches, crashes, maxCrashRatePct, crashRatePct] of [
+    [450, 9, 2, 2],
+    [100, 7, 7, 7],
+    [10000, 29, 0.29, 0.29],
+    [201, 1, 0.4976, 0.5],
+  ]) {
+    const allowed = evaluateHealth({ ...METRICS, launches, crashes }, { ...OPTIONS, maxCrashRatePct });
+    assert.equal(allowed.verdict, "HEALTHY", `${crashes} of ${launches}`);
+    assert.equal(allowed.exitCode, 0);
+    assert.equal(allowed.crashes.crashRatePct, crashRatePct);
+  }
 
   const aboveFreeze = evaluateHealth(
-    { ...baseMetrics, launches: 449, crashes: 0, crashAffectedUsers: 0, freezes: 9, freezeAffectedUsers: 9 },
-    { ...baseOptions, maxFreezeRatePct: 2 },
+    { ...METRICS, crashes: 0, crashAffectedUsers: 0, freezes: 9, freezeAffectedUsers: 9 },
+    { ...OPTIONS, maxFreezeRatePct: 2 },
   );
   assert.equal(aboveFreeze.verdict, "ALERT");
   assert.equal(aboveFreeze.exitCode, 1);
@@ -346,10 +282,7 @@ test("runTelemetrySql invokes the SQL script over stdin and parses multi-query s
       'console.log("== 1: launches\\n43\\t46\\n\\n== 2: crashes\\n0\\t0\\n\\n== 3: top\\n\\n== 4: freezes\\n0\\t0");',
     ].join("\n"),
   );
-  const result = await checkReleaseHealth(
-    { version: "0.2.52-nightly.2", sinceHours: 24, maxCrashRatePct: 2, maxFreezeRatePct: 10, minLaunches: 10, strict: false },
-    { runner: (queries) => runTelemetrySql(queries, { scriptPath: fakeSql }) },
-  );
+  const result = await checkReleaseHealth(OPTIONS, { runner: (queries) => runTelemetrySql(queries, { scriptPath: fakeSql }) });
   assert.equal(result.verdict, "HEALTHY");
   assert.equal(result.adoption.optedInUsers, 43);
   assert.equal(result.adoption.launches, 46);

@@ -15,6 +15,27 @@ const YAML = requirePackage("yaml");
 
 const allGlobs = readRootTestGlobs();
 const fullShards = [1, 2, 3, 4];
+const selectFor = (file, options) => selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file], ...options });
+const selects = (file, testFile, options) => {
+  const { full, globs } = selectFor(file, options);
+  return full || globs.includes(testFile);
+};
+const picksFor = (file, textOf) => {
+  const { full, globs } = selectFor(file, { textOf });
+  return (testFile) => full || globs.some((glob) => globToRegExp(glob).test(testFile));
+};
+
+function scratch(t, prefix) {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+const gitIn = (cwd, ...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+const writeIn = (root) => (path, text) => {
+  mkdirSync(dirname(join(root, path)), { recursive: true });
+  writeFileSync(join(root, path), text);
+};
 
 test("test:root reports a worker's exit code or signal even before it reports a test", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "worker-exit-"));
@@ -47,13 +68,12 @@ test("full runs and unavailable file lists plan every shard", () => {
 
 test("a PR changing any file the pipefail lint scans runs that lint, wherever the file sits", () => {
   for (const file of ["engine/scripts/ci/commit-tables.sh", "engine/patches/build/env.sh", "scripts/dev/agent/guard-git", "crates/app/resources/ubo.sh", "engine/windows/toolchain.bash"]) {
-    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
+    const { full, globs } = selectFor(file);
     assert.equal(full, false, file);
     assert.ok(globs.includes("tools/checks/lint-pipefail-readers.test.mjs"), file);
   }
   for (const file of ["engine/scripts/ci/superseded_tables.py", "crates/app/src/lib.rs", "third_party/gpui/script.sh"]) {
-    const { globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
-    assert.ok(!globs.includes("tools/checks/lint-pipefail-readers.test.mjs"), file);
+    assert.ok(!selectFor(file).globs.includes("tools/checks/lint-pipefail-readers.test.mjs"), file);
   }
 });
 
@@ -114,8 +134,7 @@ test("a split file keeps its weight and becomes every part of itself once", () =
 });
 
 test("the parts of a file run each of its tests exactly once, in groups and with either import, and refuse a file with too few", (t) => {
-  const cwd = mkdtempSync(join(tmpdir(), "checks-parts-"));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const cwd = scratch(t, "checks-parts-");
   const file = join(cwd, "a.test.mjs");
   const ran = join(cwd, "ran");
   const body = `
@@ -143,7 +162,6 @@ test("nested", async (t) => { await t.test("inner", mark("inner")); });
 
 const rootTests = () => globSync(allGlobs).map((file) => file.replace(/\\/g, "/")).sort();
 const trackedFiles = () => execFileSync("git", ["ls-files", "-z"], { encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean);
-const CONTRACT_TEST = "scripts/ci/select-root-tests.test.mjs";
 
 function namedRepoFiles(testFile, source, tracked) {
   const named = namedPaths(testFile, source);
@@ -157,27 +175,20 @@ function routing(tests, sources) {
     return tests.filter((testFile) => patterns.some((pattern) => pattern.test(testFile)));
   };
   return (file) => {
-    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file], textOf: () => "" });
+    const { full, globs } = selectFor(file, { textOf: () => "" });
     return full ? tests : scopedTestFiles({ globs, allGlobs, changedFiles: [file], expand, namedPathsOf: (testFile) => named.get(testFile) });
   };
 }
 
-function checksGaps(files) {
-  const { on, jobs } = YAML.parse(readFileSync(".github/workflows/ci.yml", "utf8"));
-  assert.equal(on.pull_request.paths, undefined);
-  assert.equal(jobs["root-tests"].needs, "gate");
-  return [];
-}
-
-function namedPathGaps(testFile, named, { tests = [testFile], sources = new Map(), fixtures = [] } = {}) {
-  const route = routing(tests, sources);
-  return named.flatMap((file) => [
-    ...(route(file).includes(testFile) ? [] : [`${file} leaves ${testFile} out of the scoped run`]),
-    ...(fixtures.includes(file) ? [] : checksGaps([file])),
-  ]);
+function namedPathGaps(testFile, named, sources = new Map()) {
+  const route = routing([testFile], sources);
+  return named.filter((file) => !route(file).includes(testFile)).map((file) => `${file} leaves ${testFile} out of the scoped run`);
 }
 
 test("a pull request that changes a file any root test names runs that test", () => {
+  const { on, jobs } = YAML.parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+  assert.equal(on.pull_request.paths, undefined);
+  assert.equal(jobs["root-tests"].needs, "gate");
   const tracked = trackedFiles();
   const tests = rootTests();
   const sources = new Map(tests.map((testFile) => [testFile, testSource(testFile)]));
@@ -186,13 +197,10 @@ test("a pull request that changes a file any root test names runs that test", ()
   const routes = new Map();
   const gaps = [];
   for (const testFile of tests) {
-    const named = namedRepoFiles(testFile, sources.get(testFile), tracked);
-    for (const file of named) {
+    for (const file of namedRepoFiles(testFile, sources.get(testFile), tracked)) {
       if (!routes.has(file)) routes.set(file, route(file));
       if (!routes.get(file).includes(testFile)) gaps.push(`${file} leaves ${testFile} out of the scoped run`);
     }
-    if (testFile === CONTRACT_TEST) continue;
-    gaps.push(...checksGaps(named).map((gap) => `${gap} though ${testFile} reads it`));
   }
   for (const [testFile, path] of [
     ["tools/checks/invariants.test.mjs", ".github/land/gate.cjs"],
@@ -210,10 +218,7 @@ test("a pull request that changes a file any root test names runs that test", ()
 test("a pull request that changes a root test or one of its checks runs this contract", () => {
   const checks = globSync("tools/checks/invariants/*.mjs").map((file) => file.replace(/\\/g, "/"));
   assert.ok(checks.includes("tools/checks/invariants/plugin-watch-short-reads.mjs"));
-  const picks = (file) => {
-    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
-    return full || globs.includes(CONTRACT_TEST);
-  };
+  const picks = (file) => selects(file, "scripts/ci/select-root-tests.test.mjs");
   assert.deepEqual([...rootTests(), ...checks, "tools/checks/invariants/new.mjs"].filter((file) => !picks(file)), []);
   assert.ok(!picks("scripts/check/check.sh") && !picks("crates/ui/src/lib.rs"));
 });
@@ -236,13 +241,7 @@ test("a pull request that changes a file invariants scans without naming runs it
   for (const prefix of [["apps", "ios"], ["apps", "android"], ["apps", "dashboard"], ["spec", "data"], ["scripts/dev", "agent"], ["plugins", "cli"]].map(([top, folder]) => `${top}/${folder}/`)) {
     assert.ok(scanned.some((file) => file.startsWith(prefix)), `${testFile} still scans ${prefix}`);
   }
-  const gaps = [];
-  for (const file of scanned) {
-    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
-    if (!full && !globs.includes(testFile)) gaps.push(`${file} leaves ${testFile} out of the scoped run`);
-  }
-  gaps.push(...checksGaps(scanned).map((gap) => `${gap} though ${testFile} scans it`));
-  assert.deepEqual(gaps, []);
+  assert.deepEqual(scanned.filter((file) => !selects(file, testFile)), [], `these leave ${testFile} out of the scoped run`);
 });
 
 test("a pull request that changes any PowerShell script runs the check that a process's path is read once (#19146)", () => {
@@ -262,8 +261,7 @@ test("a pull request that changes anything the privacy host scan reads runs it",
   const roots = [...scan.matchAll(/"([^"]+)"/g)].map((match) => match[1]);
   assert.deepEqual(roots, ["spec/data/official-plugins.json", "crates", "engine", "spec/data"]);
   for (const file of ["spec/privacy.md", ...roots.map((root) => (root.endsWith(".json") ? root : `${root}/src/new.rs`))]) {
-    const { full, globs } = selectGlobs({ eventName: "pull_request", fullCi: "", allGlobs: readRootTestGlobs(), changedFiles: [file] });
-    assert.ok(full || globs.includes("tools/checks/privacy-endpoints.test.mjs"), file);
+    assert.ok(selects(file, "tools/checks/privacy-endpoints.test.mjs"), file);
   }
 });
 
@@ -275,18 +273,16 @@ test("a pull request that changes any script the entry guard scan reads runs it"
   for (const folder of ["scripts/release", "scripts/dev/agent", "scripts/perf", "apps/dashboard/src", "apps/docs/scripts", "extras"]) {
     for (const extension of extensions) {
       const file = `${folder}/new${extension}`;
-      const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
-      assert.ok(full || globs.includes(testFile), file);
+      assert.ok(selects(file, testFile), file);
     }
   }
 });
 
 test("a pull request that changes any Python script runs the thread pool scan", () => {
   for (const file of ["scripts/platform/linux/new.py", "scripts/release/new.py", "apps/dashboard/pipeline/new.py", "scripts/dev/agent/film-gnome", "engine/scripts/ci/bin/timeout"]) {
-    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: [file] });
-    assert.ok(full || globs.includes("scripts/check/page-scripts/python-pools.test.mjs"), file);
+    assert.ok(selects(file, "scripts/check/page-scripts/python-pools.test.mjs", { allGlobs: [] }), file);
   }
-  assert.ok(!selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: ["scripts/platform/linux/smoke.mjs"] }).globs.includes("scripts/check/page-scripts/python-pools.test.mjs"));
+  assert.ok(!selectFor("scripts/platform/linux/smoke.mjs", { allGlobs: [] }).globs.includes("scripts/check/page-scripts/python-pools.test.mjs"));
 });
 
 test("a pull request that changes any script the hello scan reads runs it", () => {
@@ -294,10 +290,7 @@ test("a pull request that changes any script the hello scan reads runs it", () =
   const scan = new RegExp(readFileSync(testFile, "utf8").match(/filter\(\(path\) => \/(.*?)\/\.test\(path\)/)[1]);
   const scanned = trackedFiles().filter((file) => file.startsWith("scripts/") && scan.test(file));
   assert.ok(scanned.length > 100 && scanned.some((file) => file.endsWith(".ps1")) && scanned.some((file) => file.startsWith("scripts/dev/agent/")));
-  for (const file of scanned) {
-    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
-    assert.ok(full || globs.includes(testFile), file);
-  }
+  assert.deepEqual(scanned.filter((file) => !selects(file, testFile)), []);
 });
 
 test("a pull request that changes any script the process group scan reads runs it", () => {
@@ -305,16 +298,9 @@ test("a pull request that changes any script the process group scan reads runs i
   const scan = new RegExp(readFileSync(testFile, "utf8").match(/filter\(\(file\) => \/(.*?)\/\.test\(file\)\)\.filter/)[1]);
   const scanned = trackedFiles().filter((file) => file.startsWith("scripts/") && scan.test(file));
   for (const file of ["scripts/dev/agent/repeat-check.test.mjs", "scripts/dev/agent/run", "scripts/platform/linux/package.py"]) assert.ok(scanned.includes(file), file);
-  for (const file of scanned) {
-    const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file] });
-    assert.ok(full || globs.includes(testFile), file);
-  }
+  assert.deepEqual(scanned.filter((file) => !selects(file, testFile)), []);
 });
 
-const picksFor = (file, textOf) => {
-  const { full, globs } = selectGlobs({ eventName: "pull_request", allGlobs, changedFiles: [file], textOf });
-  return (testFile) => full || globs.some((glob) => globToRegExp(glob).test(testFile));
-};
 const listedBy = (source) => [...source.matchAll(/"ls-files",(?: "-z",)?(?: "--",)? ((?:"[^"]+"(?:, )?)+)\]/g)]
   .flatMap(([, specs]) => execFileSync("git", ["ls-files", "-z", "--", ...JSON.parse(`[${specs}]`)], { encoding: "utf8", maxBuffer: 1 << 30 }).split("\0").filter(Boolean));
 
@@ -383,14 +369,10 @@ test("a pull request runs the scans that list folders or search text, and leaves
 });
 
 test("the plan counts the tests picked by a changed file's text though its checkout leaves that file out", (t) => {
-  const box = mkdtempSync(join(tmpdir(), "checks-plan-text-"));
-  t.after(() => rmSync(box, { recursive: true, force: true }));
+  const box = scratch(t, "checks-plan-text-");
   const full = join(box, "full");
-  const git = (cwd, ...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-  const write = (path, text) => {
-    mkdirSync(dirname(join(full, path)), { recursive: true });
-    writeFileSync(join(full, path), text);
-  };
+  const git = gitIn;
+  const write = writeIn(full);
   mkdirSync(full);
   git(full, "init", "-q", "-b", "base");
   git(full, "config", "uploadpack.allowFilter", "true");
@@ -456,13 +438,11 @@ test("the named-path contract reads literal, relative and folder paths and flags
   assert.deepEqual(namedRepoFiles(testFile, source, tracked), [
     "README.md", "apps/site/src/assets/app-icon.svg", "spec/x/one.md", "spec/x/two.md", "tools/brand/ardia/source/app-icon.svg", "tools/checks/a-baseline.json",
   ]);
-  assert.deepEqual(namedPathGaps(testFile, ["tools/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg"]), []);
-  assert.deepEqual(namedPathGaps(testFile, ["apps/ios/Ardia/App.swift", "notes/b.txt", "README.md"], { fixtures: ["README.md"] }), [
-  ]);
+  assert.deepEqual(namedPathGaps(testFile, ["tools/brand/ardia/source/app-icon.svg", "apps/site/src/assets/app-icon.svg", "apps/ios/Ardia/App.swift", "notes/b.txt", "README.md"]), []);
   const opCoverage = "engine/scripts/op-coverage.test.mjs";
   const sources = new Map([[opCoverage, 'readFileSync("spec/engine/desktop-tab-ops.json"); scan("engine/windows/src/ardia/win")']]);
-  assert.deepEqual(namedPathGaps(opCoverage, ["spec/engine/desktop-tab-ops.json", "engine/windows/src/ardia/win/tab.cc"], { sources }), []);
-  assert.deepEqual(namedPathGaps(opCoverage, ["spec/engine/desktop-tab-ops.json"], { sources: new Map([[opCoverage, ""]]) }), [
+  assert.deepEqual(namedPathGaps(opCoverage, ["spec/engine/desktop-tab-ops.json", "engine/windows/src/ardia/win/tab.cc"], sources), []);
+  assert.deepEqual(namedPathGaps(opCoverage, ["spec/engine/desktop-tab-ops.json"], new Map([[opCoverage, ""]])), [
     `spec/engine/desktop-tab-ops.json leaves ${opCoverage} out of the scoped run`,
   ]);
   assert.equal(namesFile(new Set(["spec"]), "spec/engine/build.md"), false);
@@ -493,15 +473,9 @@ test("a check in its own file counts for the test that runs it", () => {
 });
 
 test("--run adds the root tests that name a changed path and only those", (t) => {
-  const cwd = mkdtempSync(join(tmpdir(), "checks-named-"));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
-  const git = (...args) => execFileSync("git", [
-    "-c", "user.name=test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args,
-  ], { cwd, encoding: "utf8" }).trim();
-  const write = (path, text) => {
-    mkdirSync(dirname(join(cwd, path)), { recursive: true });
-    writeFileSync(join(cwd, path), text);
-  };
+  const cwd = scratch(t, "checks-named-");
+  const git = (...args) => gitIn(cwd, ...args);
+  const write = writeIn(cwd);
   git("init", "-q", "-b", "base");
   write("package.json", JSON.stringify({ scripts: { "test:root": 'node --test "scripts/**/*.test.mjs" "engine/scripts/**/*.test.mjs" "engine/scripts/**/*.test.mjs"' } }));
   write("spec/engine/desktop-tab-ops.json", "{}");
@@ -593,8 +567,7 @@ test("the Mac shards carry even work, start their slowest parts first and split 
 });
 
 test("--run prints every skipped test, and in CI fails on one that skips for a reason nobody listed", (t) => {
-  const cwd = mkdtempSync(join(tmpdir(), "checks-skips-"));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const cwd = scratch(t, "checks-skips-");
   writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { "test:root": 'node --test "*.test.mjs"' } }));
   const run = (skip, env = {}, name = "held back") => {
     writeFileSync(join(cwd, "a.test.mjs"), `import { describe, test } from "node:test"; test("ran", () => {}); describe("group", () => { test(${JSON.stringify(name)}, { skip: ${JSON.stringify(skip)} }, () => {}); });`);
@@ -624,8 +597,7 @@ test("--run prints every skipped test, and in CI fails on one that skips for a r
 const untilExec = (command) => `(until ps -o args= -p $$ | grep -q "^${command}"; do sleep 0.02; done; : > ready) & exec ${command}`;
 
 function hangingRun(t, name, source, run = ["--run"]) {
-  const cwd = mkdtempSync(join(tmpdir(), "checks-hang-"));
-  t.after(() => rmSync(cwd, { recursive: true, force: true }));
+  const cwd = scratch(t, "checks-hang-");
   writeFileSync(join(cwd, "package.json"), JSON.stringify({ scripts: { "test:root": 'node --test "*.test.mjs"' } }));
   writeFileSync(join(cwd, `${name}.test.mjs`), source);
   const env = { PATH: process.env.PATH, ROOT_TEST_FILE_TIMEOUT_MS: "100", ROOT_TEST_FILE_TIMEOUT_STARTS_WITH: join(cwd, "ready") };
@@ -699,15 +671,13 @@ test("Python pool and lock callers run the Ctrl-C regressions", () => {
 
 test("a change to the build helpers official-plugins.py imports runs the official plugins tests", () => {
   for (const file of ["scripts/platform/linux/runtime_files.py", "scripts/platform/linux/elf_fixture.py", "scripts/platform/linux/interruptible.py"]) {
-    assert.ok(selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: [file] }).globs.includes("scripts/release/official-plugins.test.mjs"), file);
+    assert.ok(selectFor(file, { allGlobs: [] }).globs.includes("scripts/release/official-plugins.test.mjs"), file);
   }
-  assert.ok(!selectGlobs({ eventName: "pull_request", allGlobs: [], changedFiles: ["scripts/platform/linux/x11_click.py"] }).globs.includes("scripts/release/official-plugins.test.mjs"));
+  assert.ok(!selectFor("scripts/platform/linux/x11_click.py", { allGlobs: [] }).globs.includes("scripts/release/official-plugins.test.mjs"));
 });
 
 test("ordinary crate edits run the fast embed test without the full workflow-paths suite, while manifest, workflow and cargo-path changes still run workflow-paths", () => {
-  const tests = rootTests();
-  const sources = new Map(tests.map((testFile) => [testFile, readFileSync(testFile, "utf8")]));
-  const route = routing(tests, sources);
+  const route = routing(rootTests(), new Map());
   for (const file of ["crates/ui/src/sidebar/row.rs", "crates/state/src/tabs.rs", "crates/omnibox/src/lib.rs"]) {
     const picked = route(file);
     assert.ok(picked.includes("scripts/ci/workflow-embeds.test.mjs"), `${file} runs workflow-embeds.test.mjs`);

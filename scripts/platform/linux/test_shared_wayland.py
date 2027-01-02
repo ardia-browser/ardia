@@ -1,12 +1,16 @@
 #!/usr/bin/env python3
+import contextlib
 import ctypes.util
+import io
 import json
 import os
 import pathlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
+import threading
 import unittest
 from unittest import mock
 
@@ -19,6 +23,7 @@ import package
 import publish_engine
 import runtime_files
 import scratch_git  # noqa: F401
+from test_package import make_fake_engine
 
 WAYLAND = runtime_files.SHARED_WAYLAND
 ABI = runtime_files.SHARED_WAYLAND_ABI
@@ -34,16 +39,9 @@ def shared_wayland(soname=WAYLAND, exports=ABI, hidden=(), glibc=('GLIBC_2.2.5',
 
 
 def engine(directory, chrome_bytes=None, wayland_bytes=None):
-    directory.mkdir(parents=True, exist_ok=True)
-    for name in runtime_files.REQUIRED:
-        if name == 'locales':
-            (directory / name).mkdir(exist_ok=True)
-            (directory / name / 'en-US.pak').write_bytes(b'locale')
-        else:
-            (directory / name).write_bytes(b'runtime')
+    make_fake_engine(directory)
     if chrome_bytes is not None:
         (directory / 'chrome').write_bytes(chrome_bytes)
-    (directory / 'chrome').chmod(0o755)
     if wayland_bytes is not None:
         (directory / WAYLAND).write_bytes(wayland_bytes)
     return directory
@@ -60,13 +58,39 @@ def write_manifest(directory, key):
     (directory / 'manifest.json').write_text(json.dumps(manifest))
 
 
-class SharedWaylandContractTests(unittest.TestCase):
+class ScratchTestCase(unittest.TestCase):
     def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory()
-        self.root = pathlib.Path(self.scratch.name)
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = pathlib.Path(scratch.name)
 
-    def tearDown(self):
-        self.scratch.cleanup()
+
+class SharedWaylandContractTests(ScratchTestCase):
+    def app_lib(self):
+        path = self.root / 'libardia_app_host.so'
+        path.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
+        return path
+
+    def publish(self, out, destination, **fakes):
+        def stage(out_dir, source, stage_dir, cpu):
+            publish_engine.stage_from_out(out_dir, source, stage_dir, cpu)
+            return {'chromium_version': '1.2.3.4', 'args_gn_sha256': '0' * 64, 'built_at': '2026-01-01T00:00:00Z'}
+
+        (out / 'args.gn').write_text('is_debug = false\ntarget_cpu = "x64"\n')
+        parts = {
+            'engine_identity': mock.Mock(return_value=('a' * 40, None)),
+            'require_binutils': mock.Mock(),
+            'chromium_version': mock.Mock(return_value='1.2.3.4'),
+            'stage_locked': mock.Mock(side_effect=stage),
+            'keep_symbols': mock.Mock(),
+            'write_archive': mock.Mock(),
+            **fakes,
+        }
+        with mock.patch.multiple(publish_engine, **parts):
+            try:
+                publish_engine.publish(out, self.root, self.root / destination, 'owner/name', False, 'x64')
+            finally:
+                self.staged = parts['stage_locked'].call_count
 
     def problems(self, chrome_bytes, wayland_bytes=None):
         directory = engine(self.root / f'engine-{len(list(self.root.iterdir()))}', chrome_bytes, wayland_bytes)
@@ -153,67 +177,40 @@ class SharedWaylandContractTests(unittest.TestCase):
 
     def test_packaging_refuses_an_engine_that_breaks_the_contract_before_writing_anything(self):
         directory = engine(self.root / 'engine', chrome())
-        app_lib = self.root / 'libardia_app_host.so'
-        app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
         destination = self.root / 'Ardia.tar.xz'
         with self.assertRaisesRegex(ValueError, 'chrome needs libwayland-client.so.0, which is missing'):
-            package.package(directory, app_lib, destination)
+            package.package(directory, self.app_lib(), destination)
         self.assertFalse(destination.exists())
         (directory / WAYLAND).write_bytes(shared_wayland(hidden=('wl_proxy_set_tag',), exports=tuple(name for name in ABI if name != 'wl_proxy_set_tag')))
         with self.assertRaisesRegex(ValueError, 'does not export wl_proxy_set_tag'):
-            package.package(directory, app_lib, destination)
+            package.package(directory, self.app_lib(), destination)
 
     def test_packaging_ships_the_shared_libwayland_when_chrome_needs_it(self):
-        import tarfile
         directory = engine(self.root / 'engine', chrome(), shared_wayland())
-        app_lib = self.root / 'libardia_app_host.so'
-        app_lib.write_bytes(elf_fixture.elf_needing('GLIBC_2.2.5', 'GLIBC_2.28'))
-        archive = package.package(directory, app_lib, self.root / 'Ardia.tar.xz')
+        archive = package.package(directory, self.app_lib(), self.root / 'Ardia.tar.xz')
         with tarfile.open(archive) as packed:
             self.assertIn(f'ardia/lib/ardia/{WAYLAND}', packed.getnames())
 
     def test_publishing_checks_the_stripped_engine_it_archives(self):
         out = engine(self.root / 'out', chrome(), shared_wayland())
-        (out / 'args.gn').write_text('is_debug = false\ntarget_cpu = "x64"\n')
         stripped = shared_wayland(exports=(), hidden=ABI)
-        stage_calls = []
-
-        def stage(out_dir, source, stage_dir, cpu):
-            stage_calls.append(stage_dir)
-            publish_engine.stage_from_out(out_dir, source, stage_dir, cpu)
-            return {'chromium_version': '1.2.3.4', 'args_gn_sha256': '0' * 64, 'built_at': '2026-01-01T00:00:00Z'}
 
         def strip(engine_dir, tools):
             (engine_dir / WAYLAND).write_bytes(stripped)
 
-        with mock.patch.object(publish_engine, 'engine_identity', return_value=('a' * 40, None)), \
-                mock.patch.object(publish_engine, 'require_binutils'), \
-                mock.patch.object(publish_engine, 'chromium_version', return_value='1.2.3.4'), \
-                mock.patch.object(publish_engine, 'stage_locked', side_effect=stage), \
-                mock.patch.object(publish_engine, 'keep_symbols'), \
-                mock.patch.object(publish_engine, 'write_archive'), \
-                mock.patch.object(publish_engine, 'strip', side_effect=strip):
-            with self.assertRaisesRegex(ValueError, 'does not export wl_display_connect'):
-                publish_engine.publish(out, self.root, self.root / 'dest', 'owner/name', False, 'x64')
-        self.assertEqual(len(stage_calls), 1)
+        with self.assertRaisesRegex(ValueError, 'does not export wl_display_connect'):
+            self.publish(out, 'dest', strip=strip)
+        self.assertEqual(self.staged, 1)
         (out / WAYLAND).unlink()
-        with mock.patch.object(publish_engine, 'engine_identity', return_value=('a' * 40, None)), \
-                mock.patch.object(publish_engine, 'require_binutils'):
-            with self.assertRaisesRegex(ValueError, 'which is missing'):
-                publish_engine.publish(out, self.root, self.root / 'dest2', 'owner/name', False, 'x64')
+        with self.assertRaisesRegex(ValueError, 'which is missing'):
+            self.publish(out, 'dest2')
+        self.assertEqual(self.staged, 0)
 
     def test_publishing_overlaps_symbols_archive_with_strip(self):
-        import threading
-
         out = engine(self.root / 'out-overlap', chrome(), shared_wayland())
-        (out / 'args.gn').write_text('is_debug = false\ntarget_cpu = "x64"\n')
         symbols_started = threading.Event()
         strip_entered = threading.Event()
         overlapped = []
-
-        def stage(out_dir, source, stage_dir, cpu):
-            publish_engine.stage_from_out(out_dir, source, stage_dir, cpu)
-            return {'chromium_version': '1.2.3.4', 'args_gn_sha256': '0' * 64, 'built_at': '2026-01-01T00:00:00Z'}
 
         def fake_write_archive(stage_dir, destination, root):
             if 'symbols' in destination.name:
@@ -225,16 +222,8 @@ class SharedWaylandContractTests(unittest.TestCase):
             overlapped.append(symbols_started.wait(timeout=5))
             strip_entered.set()
 
-        with mock.patch.object(publish_engine, 'engine_identity', return_value=('a' * 40, None)), \
-                mock.patch.object(publish_engine, 'require_binutils'), \
-                mock.patch.object(publish_engine, 'chromium_version', return_value='1.2.3.4'), \
-                mock.patch.object(publish_engine, 'stage_locked', side_effect=stage), \
-                mock.patch.object(publish_engine, 'keep_symbols'), \
-                mock.patch.object(publish_engine, 'build_id', return_value='deadbeef'), \
-                mock.patch.object(publish_engine, 'write_archive', side_effect=fake_write_archive), \
-                mock.patch.object(publish_engine, 'strip', side_effect=fake_strip), \
-                mock.patch('sys.stdout', new_callable=lambda: __import__('io').StringIO()):
-            publish_engine.publish(out, self.root, self.root / 'dest-overlap', 'owner/name', False, 'x64')
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.publish(out, 'dest-overlap', build_id=lambda path: 'deadbeef', write_archive=fake_write_archive, strip=fake_strip)
         self.assertEqual(overlapped, [True])
 
     def test_nearest_engine_is_not_rehashed_when_checking_for_an_exact_match(self):
@@ -286,14 +275,7 @@ DISPATCHES = {
 }
 
 
-class WaylandDispatchProbeTests(unittest.TestCase):
-    def setUp(self):
-        self.scratch = tempfile.TemporaryDirectory()
-        self.root = pathlib.Path(self.scratch.name)
-
-    def tearDown(self):
-        self.scratch.cleanup()
-
+class WaylandDispatchProbeTests(ScratchTestCase):
     def stub(self, behaviour, soname=None):
         if sys.platform != 'linux':
             self.skipTest('the stub library does not load on this machine')
@@ -358,11 +340,9 @@ class WaylandDispatchProbeTests(unittest.TestCase):
         key_script.parent.mkdir(parents=True)
         key_script.write_text(f'#!/usr/bin/env bash\nif [ "${{3:-}}" = "--paths" ]; then echo engine/engine-key.sh; exit 0; fi\necho {key}\n')
         key_script.chmod(0o755)
-        subprocess.run(['git', 'init', '-q'], cwd=repo, check=True)
-        subprocess.run(['git', 'config', 'user.email', 'test@example.com'], cwd=repo, check=True)
-        subprocess.run(['git', 'config', 'user.name', 'test'], cwd=repo, check=True)
-        subprocess.run(['git', 'add', 'engine/engine-key.sh'], cwd=repo, check=True)
-        subprocess.run(['git', 'commit', '-q', '-m', 'init'], cwd=repo, check=True)
+        for args in (['init', '-q'], ['add', 'engine/engine-key.sh'],
+                     ['-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-q', '-m', 'init']):
+            subprocess.run(['git', *args], cwd=repo, check=True)
         cached = engine(repo / 'apps' / 'browser' / 'build-ardiacore' / 'prebuilt-linux-x86_64' / key[:12], chrome())
         shutil.copyfile(delivers, cached / WAYLAND)
         write_manifest(cached, key)
@@ -370,27 +350,26 @@ class WaylandDispatchProbeTests(unittest.TestCase):
         table = repo / 'empty.tsv'
         table.write_text('')
         self.assertTrue(runtime_files.serves(cached, key, table))
-        env = {**os.environ, 'ARDIACORE_PREBUILT_LINUX_TABLE': str(table), 'ARDIACORE_PREBUILT_TABLE_URL': 'none',
-               'ARDIACORE_PREBUILT_ASSETS': f'file://{self.root / "missing-assets"}'}
-        ok_unlisted = subprocess.run(['bash', '-x', str(scripts_dir / 'fetch-engine.sh')], cwd=repo, env=env, capture_output=True, text=True)
-        self.assertEqual(ok_unlisted.returncode, 0, ok_unlisted.stderr)
-        self.assertEqual(ok_unlisted.stdout.strip(), str(cached))
-        if shutil.which('flock'):
-            self.assertEqual(ok_unlisted.stderr.count('runtime_files.py serves --engine'), 1)
         listed_table = repo / 'listed.tsv'
         listed_table.write_text(f'{key}\tengine-{key[:12]}\t{sha}\n')
-        listed_env = {**env, 'ARDIACORE_PREBUILT_LINUX_TABLE': str(listed_table)}
-        ok_listed = subprocess.run([str(scripts_dir / 'fetch-engine.sh')], cwd=repo, env=listed_env, capture_output=True, text=True)
-        self.assertEqual(ok_listed.returncode, 0, ok_listed.stderr)
-        self.assertEqual(ok_listed.stdout.strip(), str(cached))
+
+        def fetch(rows, *shell):
+            env = {**os.environ, 'ARDIACORE_PREBUILT_LINUX_TABLE': str(rows), 'ARDIACORE_PREBUILT_TABLE_URL': 'none',
+                   'ARDIACORE_PREBUILT_ASSETS': f'file://{self.root / "missing-assets"}'}
+            return subprocess.run([*shell, str(scripts_dir / 'fetch-engine.sh')], cwd=repo, env=env, capture_output=True, text=True)
+
+        unlisted = fetch(table, 'bash', '-x')
+        for hit in (unlisted, fetch(listed_table)):
+            self.assertEqual(hit.returncode, 0, hit.stderr)
+            self.assertEqual(hit.stdout.strip(), str(cached))
+        if shutil.which('flock'):
+            self.assertEqual(unlisted.stderr.count('runtime_files.py serves --engine'), 1)
         shutil.copyfile(traps, cached / WAYLAND)
         self.assertFalse(runtime_files.serves(cached, key, table))
-        bad_unlisted = subprocess.run([str(scripts_dir / 'fetch-engine.sh')], cwd=repo, env=env, capture_output=True, text=True)
-        self.assertNotEqual(bad_unlisted.returncode, 0)
-        self.assertNotIn('using the cached Linux engine', bad_unlisted.stderr)
-        bad_listed = subprocess.run([str(scripts_dir / 'fetch-engine.sh')], cwd=repo, env=listed_env, capture_output=True, text=True)
-        self.assertNotEqual(bad_listed.returncode, 0)
-        self.assertNotIn('using the cached Linux engine', bad_listed.stderr)
+        for rows in (table, listed_table):
+            refused = fetch(rows)
+            self.assertNotEqual(refused.returncode, 0, rows)
+            self.assertNotIn('using the cached Linux engine', refused.stderr, rows)
 
     def test_a_section_only_fixture_is_not_loaded(self):
         library = self.root / WAYLAND

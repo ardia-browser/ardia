@@ -92,6 +92,19 @@ const makeBuild = (name, images, dsymUuids = images, arch = "") => {
 const run = (script, args, extra = {}) =>
   spawnSync(script, args, { encoding: "utf8", env: { ...env, ...extra } });
 
+const resolves = (args) => {
+  const result = run(symbolicate, args);
+  assert.equal(result.status, 0, result.stderr);
+  return result;
+};
+
+const refuses = (script, args, pattern) => {
+  const result = run(script, args);
+  assert.notEqual(result.status, 0);
+  assert.match(result.stderr, pattern);
+  return result;
+};
+
 const makeApp = (name, uuid, dsymUuid = uuid, arch = "") => {
   const out = join(work, `out-${name}`);
   const app = join(out, "Ardia.app");
@@ -114,21 +127,12 @@ const publishApp = (version, uuid, arch = "") => {
   packedApps[`${version}${suffix}`] = run(packSymbols, ["--app", app, dsyms, join(dir, `Ardia-${version}${suffix}-symbols.tar.xz`), join(dir, `Ardia-${version}${suffix}-uuids.txt`)]);
 };
 
-const publishIntelEngine = (tag, images) => {
-  const { framework, dsyms } = makeBuild(`${tag}-mac-x64`, images, images, "x86_64");
-  const short = tag.replace(/^engine-/, "");
+const publish = (tag, images, cpu = "", arch = "") => {
+  const { framework, dsyms } = makeBuild(`${tag}${cpu}`, images, images, arch);
+  const stem = `ArdiaCore-${tag.replace(/^engine-/, "")}${cpu}`;
   const dir = join(assets, tag);
   mkdirSync(dir, { recursive: true });
-  const packed = run(packSymbols, [framework, dsyms, join(dir, `ArdiaCore-${short}-mac-x64-symbols.tar.xz`), join(dir, `ArdiaCore-${short}-mac-x64-uuids.txt`)]);
-  assert.equal(packed.status, 0, packed.stderr);
-};
-
-const publish = (tag, images) => {
-  const { framework, dsyms } = makeBuild(tag, images);
-  const short = tag.replace(/^engine-/, "");
-  const dir = join(assets, tag);
-  mkdirSync(dir, { recursive: true });
-  const packed = run(packSymbols, [framework, dsyms, join(dir, `ArdiaCore-${short}-symbols.tar.xz`), join(dir, `ArdiaCore-${short}-uuids.txt`)]);
+  const packed = run(packSymbols, [framework, dsyms, join(dir, `${stem}-symbols.tar.xz`), join(dir, `${stem}-uuids.txt`)]);
   assert.equal(packed.status, 0, packed.stderr);
   return dir;
 };
@@ -145,8 +149,7 @@ before(() => {
   cache = join(work, "cache");
   mkdirSync(bin);
   for (const [name, source] of Object.entries(stubs)) {
-    writeFileSync(join(bin, name), source);
-    chmodSync(join(bin, name), 0o755);
+    writeFileSync(join(bin, name), source, { mode: 0o755 });
   }
   env = {
     ...process.env,
@@ -167,7 +170,7 @@ before(() => {
   });
   const mismatched = publish("engine-dddddddddddd", { "Chromium Framework": "dddddddd-dddd-dddd-dddd-dddddddddddd" });
   cpSync(join(assets, "engine-aaaaaaaaaaaa/ArdiaCore-aaaaaaaaaaaa-symbols.tar.xz"), join(mismatched, "ArdiaCore-dddddddddddd-symbols.tar.xz"));
-  publishIntelEngine("engine-aaaaaaaaaaaa", { "Chromium Framework": INTEL_FRAMEWORK_UUID });
+  publish("engine-aaaaaaaaaaaa", { "Chromium Framework": INTEL_FRAMEWORK_UUID }, "-mac-x64", "x86_64");
   publishApp("0.2.47-nightly.5", APP_UUID);
   publishApp("0.2.47-nightly.5", INTEL_APP_UUID, "x86_64");
   publishApp("0.2.46", OLD_APP_UUID);
@@ -199,9 +202,7 @@ test("pack-symbols names each image's dSYM by UUID and packs those dSYMs", () =>
 test("pack-symbols refuses a framework whose own dSYM is missing or from another build, and warns about a helper's", () => {
   const images = { "Chromium Framework": FRAMEWORK_UUID, "Helpers/chrome_crashpad_handler": "99999999-8888-7777-6666-555555555555" };
   const stale = makeBuild("stale", images, { "Chromium Framework": NEWER_UUID, "Helpers/chrome_crashpad_handler": images["Helpers/chrome_crashpad_handler"] });
-  const refused = run(packSymbols, [stale.framework, stale.dsyms, join(work, "s.tar.xz"), join(work, "s.txt")]);
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, new RegExp(`no dSYM in .* holds Chromium Framework's UUID ${FRAMEWORK_UUID} \\(arm64\\)`));
+  refuses(packSymbols, [stale.framework, stale.dsyms, join(work, "s.tar.xz"), join(work, "s.txt")], new RegExp(`no dSYM in .* holds Chromium Framework's UUID ${FRAMEWORK_UUID} \\(arm64\\)`));
   assert.equal(existsSync(join(work, "s.txt")), false);
   assert.equal(existsSync(join(work, "s.tar.xz")), false);
 
@@ -211,14 +212,11 @@ test("pack-symbols refuses a framework whose own dSYM is missing or from another
   assert.match(packed.stderr, /no dSYM for Helpers\/chrome_crashpad_handler/);
   assert.equal(readFileSync(join(work, "p.txt"), "utf8"), `${FRAMEWORK_UUID}\tarm64\t${FRAMEWORK_DWARF}\n`);
 
-  const nothing = run(packSymbols, [join(work, "nowhere.framework"), partial.dsyms, join(work, "n.tar.xz"), join(work, "n.txt")]);
-  assert.notEqual(nothing.status, 0);
-  assert.match(nothing.stderr, /no framework at/);
+  refuses(packSymbols, [join(work, "nowhere.framework"), partial.dsyms, join(work, "n.tar.xz"), join(work, "n.txt")], /no framework at/);
 });
 
 test("a crash's image UUID and offsets resolve through the engine release that holds them, past the first pages of releases", () => {
-  const result = run(symbolicate, ["--cache", cache, FRAMEWORK_UUID.toUpperCase(), "0x2e2334", "+0x3cae9d8"]);
-  assert.equal(result.status, 0, result.stderr);
+  const result = resolves(["--cache", cache, FRAMEWORK_UUID.toUpperCase(), "0x2e2334", "+0x3cae9d8"]);
   assert.equal(
     result.stdout,
     "0x2e2334\tframe_0x2e2334 (in Chromium Framework) (stub.cc:1)\n0x3cae9d8\tframe_0x3cae9d8 (in Chromium Framework) (stub.cc:1)\n",
@@ -234,12 +232,10 @@ test("a crash's image UUID and offsets resolve through the engine release that h
 
 test("a second run reuses the downloaded symbols, and finds other images of the same engine", () => {
   const before = downloads("-symbols.tar.xz").length;
-  const again = run(symbolicate, ["--cache", cache, FRAMEWORK_UUID, "0xda7240"]);
-  assert.equal(again.status, 0, again.stderr);
+  resolves(["--cache", cache, FRAMEWORK_UUID, "0xda7240"]);
   assert.equal(downloads("-symbols.tar.xz").length, before);
 
-  const library = run(symbolicate, ["--cache", cache, LIBRARY_UUID, "0x10"]);
-  assert.equal(library.status, 0, library.stderr);
+  const library = resolves(["--cache", cache, LIBRARY_UUID, "0x10"]);
   assert.match(library.stderr, /DWARF\/libfoo\.dylib .* from engine-aaaaaaaaaaaa/);
   assert.equal(downloads("-symbols.tar.xz").length, before + 1);
 });
@@ -272,31 +268,23 @@ test("concurrent runs on one cache each download and unpack their own copy", asy
 test("--tag goes straight to one engine release", () => {
   const cold = join(work, "cache-tag");
   const logged = readFileSync(env.STUB_LOG, "utf8").length;
-  const result = run(symbolicate, ["--tag", "engine-bbbbbbbbbbbb", "--cache", cold, NEWER_UUID, "0x54cc"]);
-  assert.equal(result.status, 0, result.stderr);
+  const result = resolves(["--tag", "engine-bbbbbbbbbbbb", "--cache", cold, NEWER_UUID, "0x54cc"]);
   assert.match(result.stderr, /from engine-bbbbbbbbbbbb/);
   assert.doesNotMatch(readFileSync(env.STUB_LOG, "utf8").slice(logged), /gh api/);
 
-  const wrong = run(symbolicate, ["--tag", "engine-bbbbbbbbbbbb", "--cache", cold, FRAMEWORK_UUID, "0x54cc"]);
-  assert.notEqual(wrong.status, 0);
-  assert.match(wrong.stderr, /engine-bbbbbbbbbbbb's symbols don't list the image/);
+  refuses(symbolicate, ["--tag", "engine-bbbbbbbbbbbb", "--cache", cold, FRAMEWORK_UUID, "0x54cc"], /engine-bbbbbbbbbbbb's symbols don't list the image/);
 
-  const none = run(symbolicate, ["--tag", "engine-cccccccccccc", "--cache", cold, FRAMEWORK_UUID, "0x54cc"]);
-  assert.notEqual(none.status, 0);
-  assert.match(none.stderr, /engine-cccccccccccc has no ArdiaCore-cccccccccccc-uuids\.txt/);
+  refuses(symbolicate, ["--tag", "engine-cccccccccccc", "--cache", cold, FRAMEWORK_UUID, "0x54cc"], /engine-cccccccccccc has no ArdiaCore-cccccccccccc-uuids\.txt/);
 });
 
 test("an offset atos cannot name is reported, not hidden", () => {
-  const result = run(symbolicate, ["--cache", cache, FRAMEWORK_UUID, "0x0", "0x8502c6c"]);
-  assert.equal(result.status, 0, result.stderr);
+  const result = resolves(["--cache", cache, FRAMEWORK_UUID, "0x0", "0x8502c6c"]);
   assert.match(result.stdout, /^0x0\t0x0\n0x8502c6c\tframe_0x8502c6c/);
   assert.match(result.stderr, /atos couldn't name 1 of 2 offsets in Chromium Framework/);
 });
 
 test("an image no engine release lists is an error that says so", () => {
-  const result = run(symbolicate, ["--cache", cache, "00000000-0000-0000-0000-000000000000", "0x1"]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /no engine release lists the image 00000000-0000-0000-0000-000000000000/);
+  const result = refuses(symbolicate, ["--cache", cache, "00000000-0000-0000-0000-000000000000", "0x1"], /no engine release lists the image 00000000-0000-0000-0000-000000000000/);
   assert.match(result.stderr, /and no app release does/);
 });
 
@@ -305,22 +293,14 @@ test("symbols that don't hold the UUID their release lists are refused", () => {
     join(assets, "engine-dddddddddddd/ArdiaCore-dddddddddddd-uuids.txt"),
     `dddddddd-dddd-dddd-dddd-dddddddddddd\tarm64\t${FRAMEWORK_DWARF}\n`,
   );
-  const result = run(symbolicate, ["--tag", "engine-dddddddddddd", "--cache", join(work, "cache-mismatch"), "dddddddd-dddd-dddd-dddd-dddddddddddd", "0x1"]);
-  assert.notEqual(result.status, 0);
-  assert.match(result.stderr, new RegExp(`DWARF/Chromium Framework in engine-dddddddddddd has UUID ${FRAMEWORK_UUID}, not dddddddd-dddd-dddd-dddd-dddddddddddd`));
+  refuses(symbolicate, ["--tag", "engine-dddddddddddd", "--cache", join(work, "cache-mismatch"), "dddddddd-dddd-dddd-dddd-dddddddddddd", "0x1"], new RegExp(`DWARF/Chromium Framework in engine-dddddddddddd has UUID ${FRAMEWORK_UUID}, not dddddddd-dddd-dddd-dddd-dddddddddddd`));
 });
 
 test("it rejects a malformed UUID or offset before calling anything", () => {
   const size = readFileSync(env.STUB_LOG, "utf8").length;
-  const uuid = run(symbolicate, ["--cache", cache, "4c4c44f3", "0x1"]);
-  assert.notEqual(uuid.status, 0);
-  assert.match(uuid.stderr, /isn't an image UUID/);
-  const offset = run(symbolicate, ["--cache", cache, FRAMEWORK_UUID, "2e2334"]);
-  assert.notEqual(offset.status, 0);
-  assert.match(offset.stderr, /isn't a hex offset/);
-  const missing = run(symbolicate, [FRAMEWORK_UUID]);
-  assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /usage: scripts\/dev\/symbolicate-crash\.sh/);
+  refuses(symbolicate, ["--cache", cache, "4c4c44f3", "0x1"], /isn't an image UUID/);
+  refuses(symbolicate, ["--cache", cache, FRAMEWORK_UUID, "2e2334"], /isn't a hex offset/);
+  refuses(symbolicate, [FRAMEWORK_UUID], /usage: scripts\/dev\/symbolicate-crash\.sh/);
   assert.equal(readFileSync(env.STUB_LOG, "utf8").length, size);
 });
 
@@ -349,10 +329,6 @@ test("publish-engine.sh copies the dSYMs with the framework, packs them before s
 });
 
 test("the release names the symbolicate script looks for are the ones publish-engine.sh uploads", () => {
-  const names = execFileSync("bash", ["-c", `. "${join(scripts, "lib/releases.sh")}"; engine_symbols_name engine-4f3a9c0d1e2b; engine_uuids_name engine-4f3a9c0d1e2b`], {
-    encoding: "utf8",
-  }).trimEnd().split("\n");
-  assert.deepEqual(names, ["ArdiaCore-4f3a9c0d1e2b-symbols.tar.xz", "ArdiaCore-4f3a9c0d1e2b-uuids.txt"]);
   const perCpu = execFileSync("bash", ["-c", `. "${join(scripts, "lib/releases.sh")}"; for cpu in arm64 x64; do engine_symbols_name engine-4f3a9c0d1e2b $cpu; engine_uuids_name engine-4f3a9c0d1e2b $cpu; done`], {
     encoding: "utf8",
   }).trimEnd().split("\n");
@@ -375,30 +351,21 @@ test("pack-symbols --app names the app's own dSYM by UUID and packs only that dS
 
 test("pack-symbols --app refuses an app whose dSYM is missing or from another build, and an app without its executable", () => {
   const stale = makeApp("stale-app", APP_UUID, OLD_APP_UUID);
-  const refused = run(packSymbols, ["--app", stale.app, stale.dsyms, join(work, "sa.tar.xz"), join(work, "sa.txt")]);
-  assert.notEqual(refused.status, 0);
-  assert.match(refused.stderr, new RegExp(`no dSYM in .* holds Ardia's UUID ${APP_UUID} \\(arm64\\)`));
+  refuses(packSymbols, ["--app", stale.app, stale.dsyms, join(work, "sa.tar.xz"), join(work, "sa.txt")], new RegExp(`no dSYM in .* holds Ardia's UUID ${APP_UUID} \\(arm64\\)`));
   assert.equal(existsSync(join(work, "sa.txt")), false);
   assert.equal(existsSync(join(work, "sa.tar.xz")), false);
 
   const missing = makeApp("missing-app", APP_UUID, "");
-  const none = run(packSymbols, ["--app", missing.app, missing.dsyms, join(work, "ma.tar.xz"), join(work, "ma.txt")]);
-  assert.notEqual(none.status, 0);
-  assert.match(none.stderr, /no dSYM in .* holds Ardia's UUID/);
+  refuses(packSymbols, ["--app", missing.app, missing.dsyms, join(work, "ma.tar.xz"), join(work, "ma.txt")], /no dSYM in .* holds Ardia's UUID/);
 
   const bare = makeApp("bare-app", "", APP_UUID);
-  const empty = run(packSymbols, ["--app", bare.app, bare.dsyms, join(work, "ba.tar.xz"), join(work, "ba.txt")]);
-  assert.notEqual(empty.status, 0);
-  assert.match(empty.stderr, /holds no Contents\/MacOS\/Ardia/);
+  refuses(packSymbols, ["--app", bare.app, bare.dsyms, join(work, "ba.tar.xz"), join(work, "ba.txt")], /holds no Contents\/MacOS\/Ardia/);
 
-  const nowhere = run(packSymbols, ["--app", join(work, "nowhere.app"), stale.dsyms, join(work, "nw.tar.xz"), join(work, "nw.txt")]);
-  assert.notEqual(nowhere.status, 0);
-  assert.match(nowhere.stderr, /no app at/);
+  refuses(packSymbols, ["--app", join(work, "nowhere.app"), stale.dsyms, join(work, "nw.tar.xz"), join(work, "nw.txt")], /no app at/);
 });
 
 test("an Ardia image's UUID and offsets resolve through the app release that lists it, skipping releases without symbols", () => {
-  const result = run(symbolicate, ["--cache", cache, APP_UUID.toUpperCase(), "+0x75564", "0x16420", "0x18828"]);
-  assert.equal(result.status, 0, result.stderr);
+  const result = resolves(["--cache", cache, APP_UUID.toUpperCase(), "+0x75564", "0x16420", "0x18828"]);
   assert.equal(
     result.stdout,
     "0x75564\tframe_0x75564 (in Chromium Framework) (stub.cc:1)\n0x16420\tframe_0x16420 (in Chromium Framework) (stub.cc:1)\n0x18828\tframe_0x18828 (in Chromium Framework) (stub.cc:1)\n",
@@ -408,8 +375,7 @@ test("an Ardia image's UUID and offsets resolve through the app release that lis
   assert.ok(log.includes(`atos -arch arm64 -o ${join(cache, "v0.2.47-nightly.5/symbols", APP_DWARF)} -offset 0x75564 0x16420 0x18828\n`), log);
   assert.deepEqual(downloads("Ardia-0.2.47-nightly.5-symbols.tar.xz").map((line) => line.split(" ")[3]), ["v0.2.47-nightly.5"]);
 
-  const older = run(symbolicate, ["--cache", cache, OLD_APP_UUID, "0x10"]);
-  assert.equal(older.status, 0, older.stderr);
+  const older = resolves(["--cache", cache, OLD_APP_UUID, "0x10"]);
   assert.match(older.stderr, /from v0\.2\.46/);
   assert.equal(downloads("Ardia-0.2.47-nightly.5-uuids.txt").length, 1);
   assert.deepEqual(downloads("Ardia-0.2.45-uuids.txt"), []);
@@ -418,28 +384,23 @@ test("an Ardia image's UUID and offsets resolve through the app release that lis
 test("--tag goes straight to one app release", () => {
   const cold = join(work, "cache-app-tag");
   const logged = readFileSync(env.STUB_LOG, "utf8").length;
-  const result = run(symbolicate, ["--tag", "v0.2.47-nightly.5", "--cache", cold, APP_UUID, "0x18828"]);
-  assert.equal(result.status, 0, result.stderr);
+  const result = resolves(["--tag", "v0.2.47-nightly.5", "--cache", cold, APP_UUID, "0x18828"]);
   assert.match(result.stderr, /from v0\.2\.47-nightly\.5/);
   assert.doesNotMatch(readFileSync(env.STUB_LOG, "utf8").slice(logged), /gh api/);
   assert.deepEqual(readdirSync(join(cold, "v0.2.47-nightly.5")).sort(), ["Ardia-0.2.47-nightly.5-uuids.txt", "symbols"]);
 
-  const wrong = run(symbolicate, ["--tag", "v0.2.47-nightly.5", "--cache", cold, OLD_APP_UUID, "0x1"]);
-  assert.notEqual(wrong.status, 0);
-  assert.match(wrong.stderr, /v0\.2\.47-nightly\.5's symbols don't list the image/);
+  refuses(symbolicate, ["--tag", "v0.2.47-nightly.5", "--cache", cold, OLD_APP_UUID, "0x1"], /v0\.2\.47-nightly\.5's symbols don't list the image/);
 
-  const none = run(symbolicate, ["--tag", "v0.2.45", "--cache", cold, APP_UUID, "0x1"]);
-  assert.notEqual(none.status, 0);
-  assert.match(none.stderr, /v0\.2\.45 has no Ardia-0\.2\.45-uuids\.txt/);
+  refuses(symbolicate, ["--tag", "v0.2.45", "--cache", cold, APP_UUID, "0x1"], /v0\.2\.45 has no Ardia-0\.2\.45-uuids\.txt/);
 });
 
 test("the app's symbol names come from the version, with or without the tag's v", () => {
   const names = execFileSync(
     "bash",
-    ["-c", `. "${join(scripts, "lib/releases.sh")}"; app_symbols_name 0.2.47-nightly.5; app_uuids_name v0.2.47; release_symbols_name v0.2.47; release_uuids_name engine-4f3a9c0d1e2b`],
+    ["-c", `. "${join(scripts, "lib/releases.sh")}"; app_symbols_name 0.2.47-nightly.5; app_uuids_name v0.2.47`],
     { encoding: "utf8" },
   ).trimEnd().split("\n");
-  assert.deepEqual(names, ["Ardia-0.2.47-nightly.5-symbols.tar.xz", "Ardia-0.2.47-uuids.txt", "Ardia-0.2.47-symbols.tar.xz", "ArdiaCore-4f3a9c0d1e2b-uuids.txt"]);
+  assert.deepEqual(names, ["Ardia-0.2.47-nightly.5-symbols.tar.xz", "Ardia-0.2.47-uuids.txt"]);
 });
 
 test("release.sh packs the archive's dSYM from the exported app after verify.sh and before packaging", () => {
@@ -512,7 +473,6 @@ test("the macOS archive carries both dSYMs through signing and the release check
   const tag = step(publish, /git tag /);
   assert.ok(gate < tag && tag < step(publish, /export RELEASE_DIST="\$GITHUB_WORKSPACE\/dist\/\$VERSION"/));
   const release = readFileSync(join(scripts, "release/release.sh"), "utf8");
-  assert.match(release, /pack-symbols\.sh" --app "\$app" "\$archive\/dSYMs" "\$dist\/\$\(app_symbols_name "\$version"\)" "\$dist\/\$\(app_uuids_name "\$version"\)"/);
   assert.match(release, /^\[ "\$phase" = sign \] && \[ -n "\$build_input" \] && archive="\$build_input\/Ardia\.xcarchive"$/m);
 });
 
@@ -607,25 +567,21 @@ test("real atos names an executable's frames (__TEXT at 0x100000000) and a dylib
 
 test("an Intel image's UUID resolves through the mac-x64 engine or x86_64 app sidecars, into their own cache folders", () => {
   const shared = join(work, "cache-intel");
-  const engine = run(symbolicate, ["--cache", shared, INTEL_FRAMEWORK_UUID, "0x10"]);
-  assert.equal(engine.status, 0, engine.stderr);
+  const engine = resolves(["--cache", shared, INTEL_FRAMEWORK_UUID, "0x10"]);
   assert.match(engine.stderr, new RegExp(`DWARF/Chromium Framework \\(${INTEL_FRAMEWORK_UUID}, x86_64\\) from engine-aaaaaaaaaaaa`));
   const log = readFileSync(env.STUB_LOG, "utf8");
   assert.ok(log.includes(`atos -arch x86_64 -o ${join(shared, "engine-aaaaaaaaaaaa/symbols-mac-x64", FRAMEWORK_DWARF)} -offset 0x10\n`), log);
   assert.equal(downloads("ArdiaCore-aaaaaaaaaaaa-mac-x64-symbols.tar.xz").length, 1);
 
-  const app = run(symbolicate, ["--cache", shared, INTEL_APP_UUID, "0x20"]);
-  assert.equal(app.status, 0, app.stderr);
+  const app = resolves(["--cache", shared, INTEL_APP_UUID, "0x20"]);
   assert.match(app.stderr, new RegExp(`${APP_DWARF.replaceAll(".", "\\.")} \\(${INTEL_APP_UUID}, x86_64\\) from v0\\.2\\.47-nightly\\.5`));
   assert.ok(existsSync(join(shared, "v0.2.47-nightly.5/symbols-x86_64", APP_DWARF)));
 
-  const arm = run(symbolicate, ["--tag", "v0.2.47-nightly.5", "--cache", shared, APP_UUID, "0x30"]);
-  assert.equal(arm.status, 0, arm.stderr);
+  resolves(["--tag", "v0.2.47-nightly.5", "--cache", shared, APP_UUID, "0x30"]);
   assert.ok(existsSync(join(shared, "v0.2.47-nightly.5/symbols", APP_DWARF)), "Apple Silicon's dSYM sits beside Intel's, never over it");
   assert.notEqual(readFileSync(join(shared, "v0.2.47-nightly.5/symbols", APP_DWARF), "utf8"), readFileSync(join(shared, "v0.2.47-nightly.5/symbols-x86_64", APP_DWARF), "utf8"));
 
-  const tagged = run(symbolicate, ["--tag", "engine-aaaaaaaaaaaa", "--cache", join(work, "cache-intel-tag"), INTEL_FRAMEWORK_UUID, "0x10"]);
-  assert.equal(tagged.status, 0, tagged.stderr);
+  const tagged = resolves(["--tag", "engine-aaaaaaaaaaaa", "--cache", join(work, "cache-intel-tag"), INTEL_FRAMEWORK_UUID, "0x10"]);
   assert.match(tagged.stderr, /from engine-aaaaaaaaaaaa/);
 });
 

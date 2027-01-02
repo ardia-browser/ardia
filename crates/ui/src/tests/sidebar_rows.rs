@@ -660,6 +660,7 @@ fn single_move_onto_the_page_splits_from_sidebar_and_tab_strip(cx: &mut TestAppC
 
 #[gpui::test]
 fn unpinned_sidebar_divider_meets_the_toolbar_hairline(cx: &mut TestAppContext) {
+    let _platform = super::support::DrawnPlatform::with_a_row_above_the_tabs(cx);
     let b = H::open(cx);
     b.new_tab(cx, "https://page.test/");
     for compact in [false, true] {

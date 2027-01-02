@@ -2,10 +2,12 @@ use std::time::{Duration, Instant};
 
 use gpui::{AppContext as _, Modifiers, TestAppContext, VisualTestContext, point, px};
 use state::actions::PageUpdate;
+use state::shortcuts::Platform;
 use state::windows::WindowKind;
 use state::{Action, NewTab, TabId, WindowId};
 
 use super::support::Browser;
+use crate::window::caption_buttons::platform;
 use crate::{OpenWindowTarget, UiHost, open_browser_window};
 
 const TABS: usize = 200;
@@ -471,6 +473,10 @@ fn download_progress_and_history_visits_rebuild_no_sidebar_rows(cx: &mut TestApp
         .expect("the first window")
         .profile_id
         .clone();
+    if platform() == Platform::Windows {
+        let _ = two.first.host.store().dispatch(download_tick(0));
+        cx.run_until_parked();
+    }
     let downloads = library_run(cx, &two, "download progress", download_tick);
     let visits = library_run(cx, &two, "history visit", |i| Action::RecordVisit {
         profile: profile.clone(),
@@ -504,6 +510,9 @@ fn a_window_notify_sharing_an_update_with_a_library_change_redraws_panes_and_kee
     cx: &mut TestAppContext,
 ) {
     let browser = Browser::open(cx);
+    if platform() == Platform::Windows {
+        let _ = browser.host.store().dispatch(download_tick(1));
+    }
     browser.redraw(cx);
     let (_subscription, seen) = recorder(&browser);
     let _ = browser.host.store().dispatch(download_tick(0));

@@ -871,6 +871,9 @@ fn empty_divider_align(c: &Chrome, profile: &ProfileId) -> f32 {
         && !live_folders::has_folders(c, profile)
         && divider_actions_visible(c)
     {
+        if c.layout.sidebar_starts_at_the_top() {
+            return c.layout.first_row_top - c.layout.header;
+        }
         divider_toolbar_align(c)
     } else {
         0.0

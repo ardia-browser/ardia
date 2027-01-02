@@ -97,6 +97,16 @@ impl ChromeLayout {
         self.lights.is_some() && toolbar_owns_lights(self.trailing, self.layout)
     }
 
+    pub(crate) fn buttons_in_toolbar(&self) -> bool {
+        platform() == Platform::Windows
+            && self.layout == EffectiveLayout::Sidebar
+            && !self.window_frame.full_screen
+    }
+
+    pub(crate) fn sidebar_starts_at_the_top(&self) -> bool {
+        !self.trailing && self.header <= sidebar::INSET && self.buttons_in_toolbar()
+    }
+
     pub(crate) fn toolbar_corner_share(&self) -> f32 {
         if let Some(strip) = self.strip {
             let handoff = self
@@ -122,7 +132,7 @@ impl ChromeLayout {
     }
 
     pub(crate) fn collapse_empty_header(&mut self, view: &BrowserWindowView, private: bool) {
-        if self.lights_in_toolbar()
+        if (self.lights_in_toolbar() || (self.buttons_in_toolbar() && !self.trailing))
             && !private
             && view.state.profile_order.len() < 2
             && view.host.pending_update().is_none()

@@ -58,7 +58,7 @@ pub const fn small_window_frame(dark: bool) -> SmallWindowFrame {
 }
 
 pub fn bar_trailing(layout: &crate::window::layout::ChromeLayout) -> f32 {
-    let buttons = super::utility_buttons(layout.window_frame, false);
+    let buttons = super::utility_buttons(layout.window_frame, false).within(layout.width);
     SMALL_INSET
         .max(layout.window_edge_radius)
         .max(buttons.trailing() + SMALL_FIELD_GAP)

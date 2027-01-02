@@ -1413,6 +1413,7 @@ impl LittleArdiaWindowView {
                 layout.window_frame,
                 caption_buttons::maximized_for_buttons(caption_buttons::platform(), window),
             )
+            .within(width)
             .draw(width, &self.look.ink().p, {
                 let host = Arc::clone(&self.host);
                 let window_id = self.window_id.clone();

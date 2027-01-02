@@ -1445,6 +1445,7 @@ struct MenuList {
     emit: Emit,
     takes_focus: bool,
     browser_owned: bool,
+    inset: [f32; 2],
     placement: Option<(state::WindowId, MenuTarget)>,
 }
 
@@ -1556,7 +1557,10 @@ impl RenderOnce for MenuList {
             subs.push((offset, sub));
             entries = &sub.children;
         }
-        let across = menu_room(f32::from(viewport.width), scale);
+        let right = f32::from(viewport.width) - self.inset[0] * scale;
+        let above = self.inset[1] * scale;
+        let below = f32::from(viewport.height) - above;
+        let across = menu_room(right, scale);
         let widths: Vec<f32> = keys.update(cx, |keys, _| {
             if std::mem::replace(&mut keys.measured_in, (viewport, scale)) != (viewport, scale) {
                 keys.scrolls.iter_mut().for_each(|level| level.2 = None);
@@ -1569,12 +1573,7 @@ impl RenderOnce for MenuList {
                 })
                 .collect()
         });
-        let lefts = submenu_lefts(
-            f32::from(self.at.x),
-            f32::from(viewport.width),
-            scale,
-            &widths,
-        );
+        let lefts = submenu_lefts(f32::from(self.at.x), right, scale, &widths);
         let stacked = stacked_levels(&lefts, &widths);
         let heights: Vec<f32> = std::iter::once(panel_height(&self.entries))
             .chain(subs.iter().zip(&stacked).map(|((_, sub), stacked)| {
@@ -1600,14 +1599,13 @@ impl RenderOnce for MenuList {
             &stacked,
         );
         let tops = submenu_tops(
-            f32::from(self.at.y),
-            f32::from(viewport.height),
+            f32::from(self.at.y) - above,
+            below,
             scale,
             &heights,
             &offsets,
         );
-        let room = (menu_room(f32::from(viewport.height), scale) - 2.0 * panel::LIST_PADDING)
-            .max(panel::ROW_HEIGHT);
+        let room = (menu_room(below, scale) - 2.0 * panel::LIST_PADDING).max(panel::ROW_HEIGHT);
         let ctx = MenuCtx {
             p: self.p,
             emit: self.emit,
@@ -3149,7 +3147,11 @@ mod menu_window_tests {
     #[gpui::test]
     fn back_keeps_the_keyboard_on_the_parent_row_until_the_pointer_moves(cx: &mut TestAppContext) {
         let browser = Browser::open(cx);
-        resize(&browser, cx, Some(300.0), 536.0);
+        let toolbar = match crate::window::caption_buttons::platform() {
+            state::shortcuts::Platform::Windows => theme::layout::toolbar::REGULAR.height,
+            _ => 0.0,
+        };
+        resize(&browser, cx, Some(300.0), 536.0 + toolbar);
 
         open_help_over_the_app_menu(&browser, cx);
         browser.host.take_calls();

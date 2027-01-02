@@ -189,6 +189,17 @@ impl DrawnPlatform {
         crate::window::caption_buttons::draw_as(Some(platform));
         Self
     }
+
+    pub fn with_a_row_above_the_tabs(cx: &mut TestAppContext) -> Self {
+        use state::platform::Platform;
+        Self::on(
+            cx,
+            match Platform::current() {
+                Platform::Windows => Platform::Linux,
+                platform => platform,
+            },
+        )
+    }
 }
 
 impl Drop for DrawnPlatform {

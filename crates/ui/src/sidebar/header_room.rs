@@ -7,7 +7,7 @@ use crate::sidebar::header::{
     DOWNLOADS_GAP, DOWNLOADS_SIZE, HEADER_RIGHT, INDICATOR_ICON_WIDTH, INDICATOR_X,
     indicator_wanted,
 };
-use crate::window::caption_buttons::{CORNER_INSET, Spot, corner_room, placement, platform};
+use crate::window::caption_buttons::{CornerRow, Spot, placement, platform};
 use crate::window::chrome::Chrome;
 use crate::window::layout::ChromeLayout;
 
@@ -47,8 +47,9 @@ pub fn corner_over_peek(layout: &ChromeLayout) -> Option<[f32; 2]> {
     let settled = placement(platform(), Spot::ToolbarSidebar, false, layout.window_frame).corner;
     let [right, y] = layout.caption_corner?;
     let peek = layout.resting_peek();
-    let covers_name = right - CORNER_INSET > peek.x + INDICATOR_X;
-    let room = peek.right() - right + corner_room(settled.len());
+    let row = CornerRow::at(layout, Spot::ToolbarSidebar);
+    let covers_name = right - row.inset > peek.x + INDICATOR_X;
+    let room = peek.right() - right + row.room(settled.len());
     (covers_name && !settled.is_empty()).then_some([room, y - peek.y])
 }
 

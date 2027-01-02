@@ -1,6 +1,7 @@
 use gpui::{Bounds, Pixels, TestAppContext, px, size};
 use state::Action;
 use state::settings::SettingsPatch;
+use state::shortcuts::Platform;
 use theme::ProfileColor;
 
 use super::support::Browser;
@@ -105,9 +106,11 @@ fn outside_full_screen_the_profile_name_keeps_its_place_right_of_the_traffic_lig
         lefts.iter().all(|left| (left - lefts[0]).abs() < 0.5),
         "the name moved as the sidebar resized: {lefts:?}"
     );
-    assert!(
-        lefts[0] >= crate::sidebar::strip_layout::TRAFFIC_LIGHTS_WIDTH,
-        "the name starts at {} pt, over the traffic lights",
+    let beside_buttons = lefts[0] >= crate::sidebar::strip_layout::TRAFFIC_LIGHTS_WIDTH;
+    assert_eq!(
+        beside_buttons,
+        crate::window::caption_buttons::platform() != Platform::Windows,
+        "the name starts at {} pt",
         lefts[0]
     );
 }

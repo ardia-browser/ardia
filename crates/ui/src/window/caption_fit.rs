@@ -2,7 +2,7 @@ use gpui::{AnyElement, App, IntoElement, ParentElement, Styled, Window, div, pre
 use state::shortcuts::Platform;
 
 use crate::window::caption_buttons::{
-    CAPTION_ROW_HEIGHT, Metrics, WindowFrame, corner_in_strip, corner_metrics, platform,
+    CAPTION_ROW_HEIGHT, Metrics, WindowFrame, caption_metrics_of, corner_in_strip, platform,
     toolbar_corner_room, window_controls,
 };
 use crate::window::chrome::Chrome;
@@ -90,7 +90,7 @@ pub(crate) fn linux_corner_on_its_bar(c: &Chrome, corner: [f32; 2]) -> Option<([
         return Some((corner, 1.0));
     }
     let bar = corner_bar(c);
-    fit_on_bar(corner, &bar, corner_metrics()).map(|corner| (corner, bar.fade))
+    fit_on_bar(corner, &bar, caption_metrics_of(platform())).map(|corner| (corner, bar.fade))
 }
 
 pub fn window_controls_beside_card(
@@ -135,7 +135,7 @@ mod tests {
     #[test]
     fn narrow_tiled_captions_clear_navigation_at_every_card_width() {
         use crate::window::caption_buttons::{
-            CORNER_GAP, corner_controls_in, corner_first, corner_room, draw_as, panel_corner_room,
+            CORNER_GAP, CornerRow, corner_controls_in, draw_as, panel_corner_room,
         };
         use crate::window::layout::{LayoutInput, chrome_layout};
         use state::model::EffectiveLayout;
@@ -156,7 +156,8 @@ mod tests {
                         layout.reserve_caption_row(compact, toggle);
                         let count =
                             corner_controls_in(&layout, platform, false, layout.window_frame).len();
-                        assert_eq!(panel_corner_room(&layout, platform), corner_room(count));
+                        let corner_row = CornerRow::of(&layout);
+                        assert_eq!(panel_corner_room(&layout, platform), corner_row.room(count));
                         if layout.caption_row > 0.0 {
                             assert_eq!(toolbar_corner_room(&layout, platform, layout.card.w), 0.0);
                         }
@@ -165,8 +166,8 @@ mod tests {
                             continue;
                         }
                         let corner = layout.caption_corner.expect("window buttons");
-                        let first = corner_first(corner, count);
-                        let metrics = corner_metrics();
+                        let first = corner_row.first(corner[0], count);
+                        let metrics = corner_row.metrics;
                         let beside = first[0] - metrics.button / 2.0 >= end + CORNER_GAP;
                         assert_eq!(
                             beside,
@@ -174,7 +175,7 @@ mod tests {
                             "{platform:?} {compact} {toggle} {width}"
                         );
                         assert!(beside || first[1] - metrics.height / 2.0 >= row.height);
-                        assert!(corner[1] + metrics.height / 2.0 <= layout.page().y);
+                        assert!(first[1] + metrics.height / 2.0 <= layout.page().y);
                         assert_eq!(layout.sidebar_alignment_height(row.height), row.height);
                     }
                 }

@@ -1,0 +1,12 @@
+id: stack-bound-saturates
+valid:
+  - "fn f(stack: Range<usize>) { let Some(last) = stack.end.checked_sub(FRAME_ALIGN) else { return; }; }"
+  - "fn f(total: u64, idle: u64) -> u64 { total.saturating_sub(idle) }"
+  - "fn f(low: u64, size: u64) -> u64 { low.saturating_add(size) }"
+  - "#[cfg(test)]\nmod tests {\n    fn f(stack: Range<usize>) -> usize { stack.end.saturating_sub(16) }\n}"
+invalid:
+  - "fn f(stack: Range<usize>) { let last = stack.end.saturating_sub(FRAME_ALIGN); }"
+  - "fn f(end: usize) -> usize { end.saturating_sub(16) }"
+  - "impl MainThread { fn f(&self) -> usize { self.high.saturating_sub(16) } }"
+  - "fn f(stack_end: usize) -> usize { stack_end.saturating_sub(16) }"
+  - "fn f(stack: &Stack) -> usize { stack.end().saturating_sub(16) }"

@@ -1,0 +1,22 @@
+id: stack-bound-saturates
+language: rust
+severity: error
+message: "saturating_sub turns the end of a stack too small for a frame record into 0, and a zero frame pointer still passes `frame <= 0`, so the walker reads outside the stack"
+note: "Use checked_sub and stop when it gives None: no frame record fits (#21281)."
+files:
+  - crates/profile/src/freeze/**/*.rs
+  - crates/telemetry/src/native_crash/**/*.rs
+rule:
+  kind: call_expression
+  has:
+    field: function
+    kind: field_expression
+    all:
+      - has:
+          field: field
+          regex: ^saturating_sub$
+      - has:
+          field: value
+          regex: (^|[._])(end|high)(\(\))?$
+  not:
+    matches: in-test-code

@@ -35,6 +35,7 @@ final class PopoverHost: NSObject {
   private var glass = false
   private weak var anchorWindow: NSWindow?
   private var anchor: [Double] = []
+  private var site: SitePanel?
   private var downloads: DownloadsPanel?
   private var verifyDownload: ArdiaVerifyDownload?
   private var monitors: [Any] = []
@@ -102,6 +103,13 @@ final class PopoverHost: NSObject {
       reposition()
       guard self.popover === popover else { return }
     }
+    if kind == "site", glass == PopoverContent.usesGlass(header.glass),
+      let next = try? JSONDecoder().decode(Envelope<SiteBody>.self, from: data),
+      site?.style == (next.style ?? .fallback(site: true)),
+      site?.refresh(with: next.body) == true
+    {
+      return
+    }
     if kind == "downloads", glass == PopoverContent.usesGlass(header.glass),
       let next = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data),
       downloads?.style == (next.style ?? .fallback(site: false)),
@@ -125,6 +133,7 @@ final class PopoverHost: NSObject {
     self.context = nil
     self.event = nil
     self.popover = nil
+    site = nil
     downloads = nil
     monitors.forEach { NSEvent.removeMonitor($0) }
     monitors = []
@@ -147,11 +156,13 @@ final class PopoverHost: NSObject {
         return nil
       }
       downloads = nil
-      return SitePanel(
+      let panel = SitePanel(
         body: envelope.body, press: press,
         pressExtension: { [weak self] id, tile in self?.pressExtension(id, tile: tile) },
         secondary: secondary, style: envelope.style ?? .fallback(site: true)
-      ).makeController(glass: header.glass)
+      )
+      site = panel
+      return panel.makeController(glass: header.glass)
     case "downloads":
       guard let envelope = try? JSONDecoder().decode(Envelope<DownloadsBody>.self, from: data) else {
         return nil
@@ -167,6 +178,7 @@ final class PopoverHost: NSObject {
           }
         }
       }
+      site = nil
       downloads = panel
       return panel.makeController(glass: header.glass)
     default:

@@ -1623,9 +1623,20 @@ impl AppCoordinator {
         let prompt = {
             let bridge = self.bridge.lock();
             bridge.prompts.held().find_map(|event| {
-                let engine::EngineEvent::ExtensionInstallPrompt { tab, prompt, .. } = event else {
+                let engine::EngineEvent::ExtensionInstallPrompt {
+                    profile,
+                    tab,
+                    prompt,
+                } = event
+                else {
                     return None;
                 };
+                if bridge
+                    .settings_services
+                    .turning_on_extension(*profile, &prompt.id)
+                {
+                    return None;
+                }
                 let owner = match tab {
                     Some(tab) => bridge
                         .tabs
@@ -1637,14 +1648,40 @@ impl AppCoordinator {
                 (owner == Some(window)).then(|| prompt.clone())
             })?
         };
-        let icon = self.install_icon(&prompt.request_id, &prompt.icon);
-        Some(ui::host_data::ExtensionInstallView {
+        Some(self.install_view(prompt))
+    }
+
+    pub(crate) fn install_prompt_for_settings(
+        &self,
+    ) -> Option<ui::host_data::ExtensionInstallView> {
+        let prompt = {
+            let bridge = self.bridge.lock();
+            bridge.prompts.held().find_map(|event| match event {
+                engine::EngineEvent::ExtensionInstallPrompt {
+                    profile, prompt, ..
+                } if bridge
+                    .settings_services
+                    .turning_on_extension(*profile, &prompt.id) =>
+                {
+                    Some(prompt.clone())
+                }
+                _ => None,
+            })?
+        };
+        Some(self.install_view(prompt))
+    }
+
+    fn install_view(
+        &self,
+        prompt: engine::ExtensionInstallPrompt,
+    ) -> ui::host_data::ExtensionInstallView {
+        ui::host_data::ExtensionInstallView {
+            icon: self.install_icon(&prompt.request_id, &prompt.icon),
             request_id: prompt.request_id,
             name: prompt.name,
             kind: prompt.kind,
-            icon,
             permissions: prompt.permissions,
-        })
+        }
     }
 
     pub(crate) fn install_icon(&self, request_id: &str, uri: &str) -> Option<Arc<gpui::Image>> {
@@ -3128,6 +3165,103 @@ mod tests {
             .unwrap_or(0);
         assert_eq!(trailing, 1);
         drop(started);
+    }
+
+    #[test]
+    fn a_prompt_settings_asked_for_shows_there_and_closing_settings_declines_it() {
+        use ui::UiHost;
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let window = app.store.snapshot().focus_order[0].clone();
+        app.bridge
+            .lock()
+            .prompts
+            .hold(engine::EngineEvent::ExtensionInstallPrompt {
+                profile: None,
+                tab: None,
+                prompt: engine::ExtensionInstallPrompt {
+                    request_id: "install1".into(),
+                    id: "reader".into(),
+                    ..Default::default()
+                },
+            });
+        assert!(app.install_prompt_for(&window).is_some());
+        assert!(app.install_prompt_for_settings().is_none());
+        let other = Some(engine::EngineProfileId::from_raw(7).unwrap());
+        let turn_on = |profile| {
+            app.bridge
+                .lock()
+                .settings_services
+                .turn_on_extension(profile, "reader")
+        };
+        turn_on(other);
+        assert!(app.install_prompt_for(&window).is_some());
+        assert!(app.install_prompt_for_settings().is_none());
+        turn_on(None);
+        assert!(app.install_prompt_for(&window).is_none());
+        assert!(app.install_prompt_for_settings().is_some());
+        app.settings_closed();
+        assert!(app.install_prompt_for(&window).is_none());
+        assert!(app.install_prompt_for_settings().is_none());
+        assert!(world.engine.calls().iter().any(|call| {
+            matches!(
+                call,
+                engine::mock::MockCall::Global(
+                    engine::GlobalCommand::ResolveExtensionInstall {
+                        request_id,
+                        accepted: false,
+                    }
+                ) if request_id == "install1"
+            )
+        }));
+    }
+
+    #[test]
+    fn a_re_enable_prompt_nothing_can_show_is_declined() {
+        let world = crate::tab_lifecycle::tests::World::new(0);
+        let app = &world.app;
+        let ask = |request: &str, tab: Option<u64>| {
+            world
+                .engine
+                .emit(engine::EngineEvent::ExtensionInstallPrompt {
+                    profile: None,
+                    tab: tab.and_then(engine::EngineTabId::from_raw),
+                    prompt: engine::ExtensionInstallPrompt {
+                        request_id: request.into(),
+                        id: "reader".into(),
+                        kind: "re-enable".into(),
+                        ..Default::default()
+                    },
+                });
+            app.pump();
+            world.engine.calls().iter().any(|call| {
+                matches!(
+                    call,
+                    engine::mock::MockCall::Global(
+                        engine::GlobalCommand::ResolveExtensionInstall {
+                            request_id,
+                            accepted: false,
+                        }
+                    ) if request_id == request
+                )
+            })
+        };
+        assert!(!ask("window", None));
+        assert!(ask("unknown page", Some(999)));
+        for window in app.store.snapshot().window_order.iter() {
+            app.dispatch_quietly(state::Action::CloseWindow {
+                window: window.clone(),
+            });
+        }
+        assert!(app.store.snapshot().focus_order.is_empty());
+        assert!(ask("no window", None));
+        app.bridge
+            .lock()
+            .settings_services
+            .turn_on_extension(None, "reader");
+        assert!(!ask("settings", None));
+        assert!(!ask("settings, unknown page", Some(999)));
+        assert!(app.install_prompt_for_settings().is_some());
     }
 
     fn hold_install_prompt(app: &AppCoordinator, request_id: &str, icon: &str) {

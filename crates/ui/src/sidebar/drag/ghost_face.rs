@@ -75,6 +75,7 @@ pub enum GhostArt {
         scale: DeviceScale,
     },
     Panes(crate::sidebar::split_rules::GhostPanes),
+    Pane(crate::sidebar::split_rules::GhostPanes),
 }
 
 pub(super) fn ghost_icon(ghost: &Ghost, tile: bool, height: f32) -> AnyElement {
@@ -206,10 +207,16 @@ pub fn ghost_face(
             );
     }
     let panes = match &ghost.art {
-        Some(GhostArt::Panes(panes)) if !tile => Some(panes.clone()),
+        Some(GhostArt::Panes(panes)) if !tile => Some(
+            crate::sidebar::split_rules::ghost_pane_chips(panes, ink, &ghost.p),
+        ),
+        Some(GhostArt::Pane(pane)) if !tile && w <= pane.width + 0.5 => Some(
+            crate::sidebar::split_rules::ghost_lifted_pane(pane, ink, &ghost.p),
+        ),
         _ => None,
     };
     let labelled = !tile && panes.is_none();
+    let one_tab = !tile && !matches!(ghost.art, Some(GhostArt::Panes(_)));
     div()
         .debug_selector(move || {
             if tile {
@@ -261,12 +268,8 @@ pub fn ghost_face(
                         .pr(px(row_look::close_inset()))
                         .gap(px(row_look::SPACE_M))
                 })
-                .when_some(panes, |d, panes| {
-                    d.child(crate::sidebar::split_rules::ghost_pane_chips(
-                        &panes, ink, &ghost.p,
-                    ))
-                })
-                .when_some(ghost.container.filter(|_| labelled), |d, mark| {
+                .when_some(panes, |d, panes| d.child(panes))
+                .when_some(ghost.container.filter(|_| one_tab), |d, mark| {
                     d.child(row_look::container_wash_inside_border(
                         mark,
                         radius,

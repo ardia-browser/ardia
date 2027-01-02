@@ -294,6 +294,123 @@ fn a_narrow_pane_drops_its_favicon_for_the_speaker_whether_hovered_or_not(cx: &m
     }
 }
 
+fn topmost_title_left(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    pane: gpui::Bounds<gpui::Pixels>,
+) -> gpui::Pixels {
+    use crate::primitives::fade_label::take_painted_labels;
+
+    let _ = take_painted_labels();
+    browser.redraw(cx);
+    let title = take_painted_labels()
+        .into_iter()
+        .rev()
+        .find(|(bounds, ink)| {
+            pane.contains(&bounds.center()) && bounds.size.width > px(0.) && ink.a > 0.
+        })
+        .expect("the pane paints a visible title")
+        .0;
+    title.left() - pane.left()
+}
+
+fn put_back(browser: &Browser, cx: &mut TestAppContext, at: Point<gpui::Pixels>) {
+    browser.keys(cx, "escape");
+    release(&mut browser.visual(cx), at);
+    hover(browser, cx, point(px(1.), px(400.)));
+    browser.settle_rows(cx);
+}
+
+#[gpui::test]
+fn a_lifted_split_row_or_pane_leads_with_what_its_row_shows(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    let (browser, panes) = grouped_split(cx, 2, 160., &["Outer", "Inner"]);
+    let first = &panes[0];
+    super::tab_speaker::audible(&browser, cx, first);
+    super::tab_speaker::step(&browser, cx, crate::sidebar::tab_badge_motion::BADGE_MS);
+    let split = browser.state().split_of(first.as_str()).unwrap().id.clone();
+
+    for muted in [false, true] {
+        browser.act(
+            cx,
+            Action::SetMuted {
+                tab: first.clone(),
+                muted,
+            },
+        );
+        super::tab_speaker::step(&browser, cx, crate::sidebar::tab_badge_motion::BADGE_MS);
+        let glyph = if muted {
+            "drag-ghost-speaker-muted"
+        } else {
+            "drag-ghost-speaker"
+        };
+        for width in [171., 172., 198., 215., 216.] {
+            let case = format!("sidebar {width}, muted {muted}");
+            super::support::apply_settings(
+                &browser,
+                cx,
+                state::settings::SettingsPatch::new().set("sidebarWidth", width),
+            );
+            hover(&browser, cx, point(px(1.), px(400.)));
+            browser.settle_rows(cx);
+            let row = browser.drawn(cx, selector("split-row", split.as_str()));
+            let shown = browser
+                .bounds(cx, selector("pane-mute", first.as_str()))
+                .is_some();
+            let resting: Vec<_> = panes
+                .iter()
+                .map(|tab| {
+                    let pane = chip(&browser, cx, tab);
+                    (pane, topmost_title_left(&browser, cx, pane))
+                })
+                .collect();
+
+            let edge = point(row.center().x, row.bottom() - px(1.));
+            let mut visual = browser.visual(cx);
+            lift(&mut visual, edge, down(14.));
+            glide(&mut visual, edge + down(14.));
+            let face = browser.drawn(cx, "drag-ghost-row-face");
+            for (pane, title) in &resting {
+                let lifted = gpui::Bounds::new(face.origin + (pane.origin - row.origin), pane.size);
+                assert_eq!(
+                    topmost_title_left(&browser, cx, lifted),
+                    *title,
+                    "lifted row, {case}"
+                );
+            }
+            assert_eq!(
+                browser.bounds(cx, glyph).is_some(),
+                shown,
+                "lifted row speaker, {case}"
+            );
+            put_back(&browser, cx, edge + down(14.));
+
+            let (pane, title) = resting[0];
+            let from = point(pane.left() + px(2.), pane.center().y);
+            let mut visual = browser.visual(cx);
+            lift(&mut visual, from, point(px(12.), px(0.)));
+            glide(&mut visual, from + point(px(12.), px(0.)));
+            let face = browser.drawn(cx, "drag-ghost-row-face");
+            assert_eq!(
+                face.size, pane.size,
+                "the lifted pane keeps its size, {case}"
+            );
+            assert_eq!(
+                topmost_title_left(&browser, cx, face),
+                title,
+                "lifted pane, {case}"
+            );
+            assert_eq!(
+                browser.bounds(cx, glyph).is_some(),
+                shown,
+                "lifted pane speaker, {case}"
+            );
+            put_back(&browser, cx, from + point(px(12.), px(0.)));
+        }
+    }
+    assert_eq!(panes_of(&browser, first).as_deref(), Some(panes.as_slice()));
+}
+
 #[gpui::test]
 fn grouped_split_controls_close_only_the_nested_pane(cx: &mut TestAppContext) {
     let (browser, panes) = grouped_split(cx, 2, 160., &["Outer", "Inner"]);

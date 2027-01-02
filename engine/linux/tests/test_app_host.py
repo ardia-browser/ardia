@@ -180,6 +180,7 @@ class LinuxAppHostTests(unittest.TestCase):
                 'uint64_t LinuxPageChannel::PlainClick() const',
                 'bool LinuxPageChannel::TakePlainClick(uint64_t click)',
                 'void LinuxPageChannel::Greet(content::RenderFrameHost& frame)',
+                'void LinuxPageChannel::DidFinishNavigation(content::NavigationHandle* handle)',
                 'void LinuxPageChannel::PushOptions()',
                 'void LinuxPageChannel::Post(const std::string& kind, const std::string& json)',
                 'void LinuxPageChannel::Accept(content::RenderFrameHost& frame, LinuxPageMessage message)',
@@ -1170,7 +1171,8 @@ LinuxPageOptions& Options() { static base::NoDestructor<LinuxPageOptions> o; ret
 LinuxLinkGestureGate& Gate() { static LinuxLinkGestureGate g; return g; }
 bool Scriptable(content::RenderFrameHost* f) { const GURL& u = f->GetLastCommittedURL(); return u.SchemeIsHTTPOrHTTPS() || u.SchemeIsFile(); }
 std::string Json(const base::Value& v) { std::string j; base::JSONWriter::Write(v, &j); return j; }
-bool LinuxAutoplayBlocked(const GURL&, Profile*) { return false; }
+bool block_autoplay = false;
+bool LinuxAutoplayBlocked(const GURL&, Profile*) { return block_autoplay; }
 void FollowLinuxAutoplay(content::WebContents*, base::RepeatingClosure) {}
 class LinuxPageChannel;
 std::set<LinuxPageChannel*>& Channels() { static base::NoDestructor<std::set<LinuxPageChannel*>> c; return *c; }
@@ -1190,6 +1192,7 @@ class LinuxPageChannel : public content::WebContentsObserver {
   void LetGo();
   void PushOptions();
   void RefreshPageConfig() {}
+  void DidFinishNavigation(content::NavigationHandle* handle) override;
   void Post(const std::string& kind, const std::string& json);
   uint64_t PlainClick() const;
   static bool TakePlainClick(uint64_t click);
@@ -1361,6 +1364,43 @@ static void TestShiftClicksFromOnePage() {
   };
   click("https://example.com/", {120, 70});
   click("https://example.org/", {900, 640});
+  LinuxPageChannel::Instances().clear();
+}
+static void TestLinkKeysBeforeFirstSubframeInput() {
+  ResetGlobals();
+  Profile profile; LinuxAppHost host; Browser browser(&profile);
+  content::WebContents tab(&profile);
+  host.RegisterTab(&browser, &tab, "parent", true);
+  auto* channel = LinuxPageChannel::FromWebContents(&tab);
+  content::RenderFrameHost child;
+  child.main = false;
+  child.outermost = &tab.frame;
+  child.url = GURL("https://widget.example.com/embed");
+  content::NavigationHandle nav;
+  nav.frame = &child;
+  for (int bits = 0; bits < 256; ++bits) {
+    auto flag = [bits](int bit) { return (bits & (1 << bit)) != 0; };
+    nav.committed = flag(0);
+    nav.same = flag(1);
+    nav.primary = flag(2);
+    child.page.primary = flag(3);
+    child.live = flag(4);
+    child.active = flag(5);
+    child.process = flag(6) ? 2 : tab.frame.process;
+    block_autoplay = flag(7);
+    child.calls.clear();
+    channel->DidFinishNavigation(&nav);
+    const bool eligible = nav.committed && !nav.same && !nav.primary && child.page.primary && child.live && child.active;
+    const auto keys = LastCall(child, "peekConfig");
+    assert(!keys.empty() == (eligible && (flag(6) || block_autoplay)));
+    assert(!LastCall(child, "config").empty() == (eligible && block_autoplay));
+    if (!keys.empty()) {
+      assert(keys.find("\"modifier\":\"shift\"") != std::string::npos);
+      assert(keys.find("\"split\":\"altShift\"") != std::string::npos);
+      assert(keys.find("\"otherSites\":false") != std::string::npos);
+    }
+  }
+  block_autoplay = false;
   LinuxPageChannel::Instances().clear();
 }
 static void TestAttachConfigAndOptionalHooks() {
@@ -1741,6 +1781,7 @@ int main() {
   TestAnOpenedTabSaysWhichClickOpenedIt();
   TestAnOpenedTabWaitsBrieflyForThePagesNote();
   TestAttachConfigAndOptionalHooks();
+  TestLinkKeysBeforeFirstSubframeInput();
   TestReplaceTabContentsAcrossHookSwap();
   TestRemoveMoveDetachReattachAndTeardown();
   TestAPageInAnAppWindowHasNoPeekKeysEvenBackFromTheCache();

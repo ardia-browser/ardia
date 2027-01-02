@@ -87,12 +87,27 @@ impl Pins {
     }
 
     fn pump(&self) {
-        for _ in 0..16 {
-            self.app.poll_parked();
-            if self.app.pump().rounds == 0 && self.app.poll_parked() == 0 {
-                break;
-            }
+        crate::common::pump_parked(&self.app);
+    }
+
+    fn pick_copy(&self, in_view: bool) -> String {
+        if in_view {
+            self.copy_in_view()
+        } else {
+            self.copy_out_of_view()
         }
+    }
+
+    fn open_copy(in_view: bool) -> (Self, String) {
+        let pins = Self::open(true);
+        let copy = pins.pick_copy(in_view);
+        (pins, copy)
+    }
+
+    fn open_held(in_view: bool) -> (Self, String) {
+        let (pins, copy) = Self::open_copy(in_view);
+        pins.hold_the_page();
+        (pins, copy)
     }
 
     fn act(&self, action: Action) {
@@ -326,12 +341,7 @@ fn row<'a>(answer: &'a Value, list: &str, id: &str) -> &'a Value {
 #[test]
 fn an_activated_copy_is_answered_with_the_page_that_came_and_the_copy_it_left() {
     for in_view in [true, false] {
-        let pins = Pins::open(true);
-        let copy = if in_view {
-            pins.copy_in_view()
-        } else {
-            pins.copy_out_of_view()
-        };
+        let (pins, copy) = Pins::open_copy(in_view);
         let answer = pins.apply(json!([{ "op": "tab.activate", "tab": copy }]));
         assert_eq!(answer["ok"], true, "{answer}");
         assert_eq!(answer["results"][0]["tabs"], json!(["pin-a"]), "{answer}");
@@ -489,13 +499,7 @@ fn a_later_step_finds_the_page_in_the_window_it_was_brought_to() {
     for step in &steps {
         for named in ["$0", "pin-a", "pin-b"] {
             for in_view in [true, false] {
-                let pins = Pins::open(true);
-                let copy = if in_view {
-                    pins.copy_in_view()
-                } else {
-                    pins.copy_out_of_view()
-                };
-                pins.hold_the_page();
+                let (pins, copy) = Pins::open_held(in_view);
                 let text = step.to_string().replace("REF", named);
                 let step: Value = serde_json::from_str(&text).expect("a step");
                 let answer = pins.apply(json!([{ "op": "tab.activate", "tab": copy }, step]));
@@ -513,13 +517,7 @@ fn a_later_step_finds_the_page_in_the_window_it_was_brought_to() {
 #[test]
 fn the_tab_asked_for_last_is_shown_after_a_page_was_brought_over() {
     for in_view in [true, false] {
-        let pins = Pins::open(true);
-        let copy = if in_view {
-            pins.copy_in_view()
-        } else {
-            pins.copy_out_of_view()
-        };
-        pins.hold_the_page();
+        let (pins, copy) = Pins::open_held(in_view);
         pins.apply(json!([
             { "op": "tab.activate", "tab": copy },
             { "op": "tab.activate", "tab": "third" },
@@ -552,13 +550,7 @@ fn a_copy_means_itself_again_once_the_page_moved_on() {
 #[test]
 fn an_anchor_named_by_the_copy_is_the_page_that_was_brought_over() {
     for in_view in [true, false] {
-        let pins = Pins::open(true);
-        let copy = if in_view {
-            pins.copy_in_view()
-        } else {
-            pins.copy_out_of_view()
-        };
-        pins.hold_the_page();
+        let (pins, copy) = Pins::open_held(in_view);
         let answer = pins.apply(json!([
             { "op": "tab.activate", "tab": copy },
             { "op": "tab.move", "tabs": ["third"], "after": copy },
@@ -587,12 +579,7 @@ fn the_next_batch_means_the_copy_again() {
 #[test]
 fn the_window_that_gave_the_page_up_gets_its_picture() {
     for in_view in [true, false] {
-        let pins = Pins::open(true);
-        let copy = if in_view {
-            pins.copy_in_view()
-        } else {
-            pins.copy_out_of_view()
-        };
+        let (pins, copy) = Pins::open_copy(in_view);
         pins.engine
             .set_devtools_handler("Page.captureScreenshot", |_, _| {
                 Ok(json!({ "data": "AAAA" }))
@@ -611,15 +598,11 @@ fn the_window_that_gave_the_page_up_gets_its_picture() {
 fn renamed_after(steps: &[Value], renamed: &str) {
     for in_view in [true, false] {
         for held in [true, false] {
-            let pins = Pins::open(true);
-            let copy = if in_view {
-                pins.copy_in_view()
+            let (pins, copy) = if held {
+                Pins::open_held(in_view)
             } else {
-                pins.copy_out_of_view()
+                Pins::open_copy(in_view)
             };
-            if held {
-                pins.hold_the_page();
-            }
             let mut ops = vec![json!({ "op": "tab.activate", "tab": copy })];
             ops.extend_from_slice(steps);
             ops.push(json!({ "op": "tab.rename", "tab": copy, "title": "Post" }));
@@ -642,13 +625,7 @@ fn the_sent_id_means_the_copy_again_once_a_step_moved_the_page_back() {
 #[test]
 fn the_sent_id_means_no_tab_once_the_copy_is_gone() {
     for in_view in [true, false] {
-        let pins = Pins::open(true);
-        let copy = if in_view {
-            pins.copy_in_view()
-        } else {
-            pins.copy_out_of_view()
-        };
-        pins.hold_the_page();
+        let (pins, copy) = Pins::open_held(in_view);
         let answer = pins.apply(json!([
             { "op": "tab.activate", "tab": copy },
             { "op": "tab.move", "tabs": ["$0"], "after": "plain" },
@@ -686,11 +663,7 @@ fn the_sent_id_stays_with_the_copy_after_the_page_was_away_and_came_back() {
     for in_view in [true, false] {
         let pins = Pins::open(true);
         let first = pins.window_of("pin-a");
-        let copy = if in_view {
-            pins.copy_in_view()
-        } else {
-            pins.copy_out_of_view()
-        };
+        let copy = pins.pick_copy(in_view);
         pins.hold_the_page();
         let answer = pins.apply(json!([
             { "op": "tab.activate", "tab": copy },
@@ -741,13 +714,7 @@ fn the_sent_id_stays_with_the_copy_after_the_copy_was_away_and_came_back() {
 #[test]
 fn an_earlier_step_that_named_the_copy_means_the_page_that_came() {
     for in_view in [true, false] {
-        let pins = Pins::open(true);
-        let copy = if in_view {
-            pins.copy_in_view()
-        } else {
-            pins.copy_out_of_view()
-        };
-        pins.hold_the_page();
+        let (pins, copy) = Pins::open_held(in_view);
         let answer = pins.apply(json!([
             { "op": "tab.rename", "tab": copy, "title": "Post" },
             { "op": "tab.activate", "tab": "$0" },
@@ -764,15 +731,11 @@ fn waking_the_page_that_was_brought_over_leaves_it_as_it_is() {
     for named in ["$0", "pin-b"] {
         for in_view in [true, false] {
             for held in [true, false] {
-                let pins = Pins::open(true);
-                let copy = if in_view {
-                    pins.copy_in_view()
+                let (pins, copy) = if held {
+                    Pins::open_held(in_view)
                 } else {
-                    pins.copy_out_of_view()
+                    Pins::open_copy(in_view)
                 };
-                if held {
-                    pins.hold_the_page();
-                }
                 pins.engine.take_calls();
                 let answer = pins.apply(json!([
                     { "op": "tab.activate", "tab": copy },

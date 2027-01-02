@@ -1,21 +1,20 @@
-use std::io::{BufRead, BufReader, Write};
+use std::io::Write;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::Receiver;
 use std::time::{Duration, Instant};
 
-use app::control_peer::Policy;
-use app::control_scope::{ControlScope, Entered};
+use app::AppCoordinator;
+use app::control_scope::Entered;
 use app::ipc::socket::ControlServer;
-use app::{AppCoordinator, CoordinatorConfig};
-use engine::{BrowserEngine, MockBrowserEngine};
+use engine::MockBrowserEngine;
 use serde_json::{Value, json};
 use state::actions::{Action, NewTab};
 use state::settings::SettingsPatch;
 use state::{Interest, TabId, Topics, WindowId};
 
-use crate::common::fresh_store;
+use crate::common::start_control_rig;
 
 pub(crate) struct Rig {
     pub(crate) app: Arc<AppCoordinator>,
@@ -34,61 +33,16 @@ impl Rig {
     }
 
     fn configured(background: bool) -> Self {
-        let scope = ControlScope::isolated();
-        let dir = tempfile::tempdir().expect("dir");
-        let engine = Arc::new(MockBrowserEngine::started());
-        let shared: Arc<dyn BrowserEngine> = engine.clone();
-        let store = Arc::new(fresh_store("areas"));
-        let config = CoordinatorConfig {
-            data_dir: Some(dir.path().to_path_buf()),
-            background,
-            ..CoordinatorConfig::default()
-        };
-        let app = AppCoordinator::new(store, shared, config);
-        app.set_waker(|| {});
-        app.start();
-        app.pump();
-        app.set_control_policy(Policy {
-            same_user_is_enough: true,
-            ..Policy::default()
-        });
-        app.dispatch_action(Action::UpdateSettings {
-            patch: SettingsPatch::new().set("cliControl", true),
-            from_sync: false,
-        })
-        .expect("settings");
-        for _ in 0..8 {
-            app.pump();
-        }
-        let path = dir.path().join("ArdiaControl.sock");
-        let server = ControlServer::start(path.clone(), &app).expect("server");
-        let stream = UnixStream::connect(&path).expect("connect");
-        stream
-            .set_read_timeout(Some(Duration::from_secs(10)))
-            .expect("timeout");
-        let writer = stream.try_clone().expect("clone");
-        let (send, lines) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut reader = BufReader::new(stream);
-            loop {
-                let mut line = String::new();
-                let read = reader.read_line(&mut line).unwrap_or(0);
-                let parsed = (read > 0).then(|| serde_json::from_str(&line).expect("json"));
-                let ended = parsed.is_none();
-                if send.send(parsed).is_err() || ended {
-                    return;
-                }
-            }
-        });
+        let base = start_control_rig("areas", background, Duration::from_secs(10), |_| {});
         let mut rig = Self {
-            app,
-            engine,
-            _dir: dir,
-            _server: server,
-            writer,
-            lines,
-            next_id: 0,
-            _scope: scope,
+            app: base.app,
+            engine: base.engine,
+            _dir: base._dir,
+            _server: base._server,
+            writer: base.writer,
+            lines: base.lines,
+            next_id: base.next_id,
+            _scope: base._scope,
         };
         rig.result("hello", json!({ "protocol": 4 }));
         rig

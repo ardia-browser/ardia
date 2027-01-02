@@ -5,8 +5,10 @@ use state::ids::{IdGen, ProfileId, TabId, WindowId};
 use state::model::{Millis, PageKind, TabPin};
 use state::persistence::session::{LoadOptions, SessionData, session_from_doc};
 use state::pin_share::holder_of;
+use state::saved_layout::SavedLayout;
 use state::settings::SettingsPatch;
 use state::state::BrowserState;
+use state::sync_engine::scope::{Listing, Transport, TransportError};
 use state::tab_use;
 use state::tabs::{Tab, is_blank_address, is_new_tab_url};
 use state::windows::WindowKind;
@@ -174,6 +176,64 @@ impl World {
             tabs: tabs.iter().map(|t| (*t).clone()).collect(),
             last_closes_window: false,
         })
+    }
+
+    pub fn go_to_active(&mut self, tab: &TabId, url: &str) {
+        self.act(Action::ActivateTab { tab: tab.clone() });
+        self.report_url(tab, url);
+    }
+}
+
+pub fn layout_shape(mut layout: SavedLayout) -> SavedLayout {
+    layout.window = None;
+    layout.profile = None;
+    for tab in &mut layout.tabs {
+        tab.id = None;
+        tab.pin_key = None;
+        tab.profile = None;
+    }
+    for group in &mut layout.groups {
+        group.id = None;
+    }
+    for folder in &mut layout.folders {
+        folder.id = None;
+    }
+    for split in &mut layout.splits {
+        split.id = None;
+    }
+    layout
+}
+
+pub struct EmptyTransport;
+
+impl Transport for EmptyTransport {
+    fn write(&self, _scope: &str, _payload: &str) -> Result<String, TransportError> {
+        Ok("zzzzzzzzzzzzzzzzzzzzzzzzzz".into())
+    }
+
+    fn read(&self, _scope: &str, _known: &[String]) -> Result<Listing, TransportError> {
+        Ok(Listing::default())
+    }
+
+    fn remove(&self, _scope: &str, _ids: &[String]) -> Result<(), TransportError> {
+        Ok(())
+    }
+}
+
+pub fn read_listing(
+    files: &state::sync_engine::IndexMap<String, String>,
+    known: &[String],
+) -> Listing {
+    let known: HashSet<&String> = known.iter().collect();
+    Listing {
+        files: files
+            .iter()
+            .filter(|(id, _)| !known.contains(id))
+            .map(|(id, p)| (id.clone(), p.clone()))
+            .collect(),
+        pending: Vec::new(),
+        damaged: Vec::new(),
+        present: files.keys().cloned().collect(),
     }
 }
 

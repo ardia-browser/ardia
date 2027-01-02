@@ -1089,12 +1089,16 @@ fn the_default_profile_opened_while_its_ublock_origin_warms_for_a_secondary_one_
     );
     launch.still_held_while_asleep(opened.profile);
     launch.wake_and_wait_for_ready(opened.profile);
+    assert_released_when_unheld(&launch, restored.profile);
+}
+
+fn assert_released_when_unheld(launch: &RestoredLaunch, profile: engine::EngineProfileId) {
     pump_until(&launch.app, |app| {
         app.poll_parked();
-        !launch.engine.holds_navigations(restored.profile)
+        !launch.engine.holds_navigations(profile)
     });
     assert_eq!(
-        launch.releases(restored.profile),
+        launch.releases(profile),
         vec![engine::ProfileCommand::ReleaseNavigationHoldReady]
     );
 }
@@ -1115,14 +1119,7 @@ fn a_secondary_profile_waits_for_the_lists_it_copied_to_finish_reloading() {
     });
     launch.still_held_while_asleep(restored.profile);
     launch.reloading_after_copy.store(false, Ordering::SeqCst);
-    pump_until(&launch.app, |app| {
-        app.poll_parked();
-        !launch.engine.holds_navigations(restored.profile)
-    });
-    assert_eq!(
-        launch.releases(restored.profile),
-        vec![engine::ProfileCommand::ReleaseNavigationHoldReady]
-    );
+    assert_released_when_unheld(&launch, restored.profile);
 }
 
 #[test]
@@ -1199,14 +1196,7 @@ fn a_warm_up_that_resumes_a_pending_reload_keeps_the_page_held_until_the_lists_s
     });
     launch.still_held_while_asleep(restored.profile);
     launch.reloading.store(false, Ordering::SeqCst);
-    pump_until(&launch.app, |app| {
-        app.poll_parked();
-        !launch.engine.holds_navigations(restored.profile)
-    });
-    assert_eq!(
-        launch.releases(restored.profile),
-        vec![engine::ProfileCommand::ReleaseNavigationHoldReady]
-    );
+    assert_released_when_unheld(&launch, restored.profile);
 }
 
 #[test]

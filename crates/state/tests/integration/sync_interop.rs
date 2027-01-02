@@ -1,6 +1,3 @@
-use std::cell::RefCell;
-use std::collections::HashSet;
-
 use serde_json::{Value, json};
 use state::sync_engine::scope::{
     Adapter, ApplyRecords, ExtractContext, Extraction, Listing, ScopeOptions, ScopeState, SyncFile,
@@ -8,6 +5,7 @@ use state::sync_engine::scope::{
     snapshot_payload, sync_scope,
 };
 use state::sync_engine::{Clock, IndexMap, IndexSet, canonical};
+use std::cell::RefCell;
 
 struct Folder {
     files: RefCell<IndexMap<String, String>>,
@@ -43,18 +41,7 @@ impl Transport for Folder {
     }
 
     fn read(&self, _scope: &str, known: &[String]) -> Result<Listing, TransportError> {
-        let known: HashSet<&String> = known.iter().collect();
-        let files = self.files.borrow();
-        Ok(Listing {
-            files: files
-                .iter()
-                .filter(|(id, _)| !known.contains(id))
-                .map(|(id, p)| (id.clone(), p.clone()))
-                .collect(),
-            pending: Vec::new(),
-            damaged: Vec::new(),
-            present: files.keys().cloned().collect(),
-        })
+        Ok(crate::common::read_listing(&self.files.borrow(), known))
     }
 
     fn remove(&self, _scope: &str, ids: &[String]) -> Result<(), TransportError> {

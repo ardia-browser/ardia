@@ -7,8 +7,7 @@ const FIRST: &str = "https://first.test/";
 const SECOND: &str = "https://second.test/";
 
 fn goes_to(w: &mut World, tab: &TabId, url: &str) {
-    w.act(Action::ActivateTab { tab: tab.clone() });
-    w.report_url(tab, url);
+    w.go_to_active(tab, url);
 }
 
 fn copy_in(w: &World, window: &WindowId, tab: &TabId) -> TabId {

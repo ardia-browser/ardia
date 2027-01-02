@@ -42,8 +42,7 @@ impl Step {
 }
 
 fn go_to(w: &mut World, tab: &TabId, url: &str) {
-    w.act(Action::ActivateTab { tab: tab.clone() });
-    w.report_url(tab, url);
+    w.go_to_active(tab, url);
 }
 
 fn closed_tab() -> (Step, TabId) {

@@ -1,5 +1,4 @@
 use std::cell::RefCell;
-use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 
@@ -45,18 +44,7 @@ impl Transport for Folder {
     }
 
     fn read(&self, _scope: &str, known: &[String]) -> Result<Listing, TransportError> {
-        let known: HashSet<&String> = known.iter().collect();
-        let files = self.files.borrow();
-        Ok(Listing {
-            files: files
-                .iter()
-                .filter(|(id, _)| !known.contains(id))
-                .map(|(id, p)| (id.clone(), p.clone()))
-                .collect(),
-            pending: Vec::new(),
-            damaged: Vec::new(),
-            present: files.keys().cloned().collect(),
-        })
+        Ok(crate::common::read_listing(&self.files.borrow(), known))
     }
 
     fn remove(&self, _scope: &str, ids: &[String]) -> Result<(), TransportError> {

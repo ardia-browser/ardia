@@ -34,25 +34,7 @@ fn grouped(site: &str, group: usize) -> LayoutTab {
     }
 }
 
-fn shape(mut layout: SavedLayout) -> SavedLayout {
-    layout.window = None;
-    layout.profile = None;
-    for tab in &mut layout.tabs {
-        tab.id = None;
-        tab.pin_key = None;
-        tab.profile = None;
-    }
-    for group in &mut layout.groups {
-        group.id = None;
-    }
-    for folder in &mut layout.folders {
-        folder.id = None;
-    }
-    for split in &mut layout.splits {
-        split.id = None;
-    }
-    layout
-}
+use crate::common::layout_shape as shape;
 
 fn restore(w: &mut World, window: &WindowId, layout: SavedLayout, close_others: bool) -> Outcome {
     w.act(Action::RestoreLayout {

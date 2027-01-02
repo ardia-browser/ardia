@@ -105,6 +105,29 @@ impl Harness {
         win
     }
 
+    fn send_execute_action(
+        &self,
+        tab: &TabId,
+        extension_id: &str,
+        anchor: Option<ui::window::layout::Rect>,
+    ) {
+        self.app.extension_command(ExtensionCommand::ExecuteAction {
+            tab: tab.clone(),
+            extension_id: extension_id.into(),
+            anchor,
+        });
+    }
+
+    fn execute_action(
+        &self,
+        tab: &TabId,
+        extension_id: &str,
+        anchor: Option<ui::window::layout::Rect>,
+    ) {
+        self.send_execute_action(tab, extension_id, anchor);
+        self.app.pump();
+    }
+
     fn navigate(&self, tab: &TabId, input: &str) {
         self.app
             .dispatch_action(Action::Navigate {
@@ -469,12 +492,7 @@ fn an_extension_run_over_a_peek_gets_the_peek_and_not_the_page_underneath() {
         let peek_engine = h.app.engine_tab(&peek).expect("the peek's page");
         h.engine.take_calls();
         let click = |tab: &state::TabId| {
-            h.app
-                .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-                    tab: tab.clone(),
-                    extension_id: "alpha".into(),
-                    anchor: None,
-                });
+            h.send_execute_action(tab, "alpha", None);
         };
         match way {
             Way::Click => click(&underneath),
@@ -526,13 +544,7 @@ fn no_command_leaves_an_extension_popup_over_the_bar_or_panel_it_opens() {
             let window = h.open_window(kind, Some("https://page.example/"));
             h.loaded_extensions(&window);
             let tab = h.active();
-            h.app
-                .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-                    tab: tab.clone(),
-                    extension_id: "alpha".into(),
-                    anchor: None,
-                });
-            h.app.pump();
+            h.execute_action(&tab, "alpha", None);
             assert!(h.app.extension_popup(&window).is_some());
             let key = command.key();
             let ran = h.app.run_command(key, None);
@@ -610,13 +622,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         .view_tabs(window.as_str(), None)
         .len();
     let anchor = ui::window::layout::Rect::new(280.0, 100.0, 20.0, 20.0);
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: tab.clone(),
-            extension_id: "alpha".into(),
-            anchor: Some(anchor),
-        });
-    h.app.pump();
+    h.execute_action(&tab, "alpha", Some(anchor));
     let popup = h.app.extension_popup(&window).expect("popup opens");
     assert_eq!(popup.anchor, Some(anchor));
     assert_eq!(
@@ -656,13 +662,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         assert_eq!(closed, replaces, "request {request}");
     }
     h.engine.take_calls();
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: tab.clone(),
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&tab, "alpha", None);
     assert!(h.app.extension_popup(&window).is_none());
     assert!(
         h.engine
@@ -670,13 +670,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
             .iter()
             .any(|call| matches!(call, MockCall::Tab(_, TabCommand::CloseNow)))
     );
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: tab.clone(),
-            extension_id: "bravo".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&tab, "bravo", None);
     assert!(h.app.extension_popup(&window).is_none());
     h.engine.emit(EngineEvent::ExtensionActionShortcut {
         tab: h.app.engine_tab(&tab),
@@ -690,13 +684,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
     });
     assert!(h.app.extension_popup(&window).is_none());
 
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: tab.clone(),
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&tab, "alpha", None);
     assert!(h.app.extension_popup(&window).is_some());
     h.app.dispatch(Action::SetCommandBar {
         window: window.clone(),
@@ -707,13 +695,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
     });
     assert!(h.app.extension_popup(&window).is_none());
 
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: tab.clone(),
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&tab, "alpha", None);
     assert!(h.app.extension_popup(&window).is_some());
     assert!(
         !h.app
@@ -738,13 +720,7 @@ fn incognito_popup_reorder_and_side_panel_extensions() {
         window: window.clone(),
         popover: Some(Popover::Downloads),
     });
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab,
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&tab, "alpha", None);
     assert!(h.app.extension_popup(&window).is_some());
     assert_eq!(
         h.app
@@ -875,14 +851,7 @@ fn delayed_extension_tab() -> (Harness, WindowId, TabId) {
 #[test]
 fn new_tab_extension_actions_use_the_blank_tabs_own_page_and_keep_it_selected() {
     let (h, window, tab) = delayed_extension_tab();
-    let click = |id: &str| {
-        h.app.extension_command(ExtensionCommand::ExecuteAction {
-            tab: tab.clone(),
-            extension_id: id.into(),
-            anchor: None,
-        });
-        h.app.pump();
-    };
+    let click = |id: &str| h.execute_action(&tab, id, None);
     let count = h.app.store().snapshot().tabs.len();
     click("alpha");
     assert_eq!(
@@ -987,13 +956,7 @@ fn a_toolbar_click_whose_popup_the_engine_cannot_host_leaves_the_clicked_page_ac
         .snapshot()
         .view_tabs(window.as_str(), None)
         .len();
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: tab.clone(),
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&tab, "alpha", None);
     assert!(h.app.extension_popup(&window).is_none());
     let state = h.app.store().snapshot();
     assert_eq!(
@@ -1021,13 +984,7 @@ fn a_toolbar_click_toggles_the_side_panel_of_an_extension_that_opens_it_on_actio
     let tab = h.active();
     h.loaded_extensions(&window);
 
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: tab.clone(),
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&tab, "alpha", None);
     let panel = h
         .app
         .side_panel(&window)
@@ -1038,13 +995,7 @@ fn a_toolbar_click_toggles_the_side_panel_of_an_extension_that_opens_it_on_actio
     );
     assert!(h.app.extension_popup(&window).is_none());
 
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: tab.clone(),
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&tab, "alpha", None);
     assert!(
         h.app.side_panel(&window).is_none(),
         "a second click closes it"
@@ -1071,26 +1022,14 @@ fn the_side_panel_shortcut_reopens_a_panel_closed_on_this_tab_before_the_panel_r
     let window = h.window();
     let first = h.active();
     h.loaded_extensions(&window);
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: first.clone(),
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&first, "alpha", None);
     let second = h.new_tab(NewTab {
         url: Some("https://second.example/".into()),
         ..NewTab::default()
     });
     let _ = h.app.side_panel(&window);
     h.app.pump();
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: second.clone(),
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&second, "alpha", None);
     assert!(
         h.app.side_panel(&window).is_none(),
         "closed on the second tab"
@@ -1126,15 +1065,7 @@ fn reopening_a_side_panel_closed_on_this_tab_loads_a_new_page_while_another_tab_
         engine.set_side_panel_on_action_click("alpha", true);
     });
     let window = h.window();
-    let click = |tab: &TabId| {
-        h.app
-            .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-                tab: tab.clone(),
-                extension_id: "alpha".into(),
-                anchor: None,
-            });
-        h.app.pump();
-    };
+    let click = |tab: &TabId| h.execute_action(tab, "alpha", None);
     let panel_pages = || -> Vec<EngineTabId> {
         h.engine
             .live_tabs()
@@ -1211,26 +1142,14 @@ fn two_toolbar_clicks_under_a_peek_with_its_own_side_panel_open_it_then_keep_it_
         h.app.side_panel(&window).map(|panel| panel.extension_id)
     };
 
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab: tab.clone(),
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&tab, "alpha", None);
     assert_eq!(
         render(),
         Some("alpha".to_owned()),
         "the first click opens it"
     );
 
-    h.app
-        .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-            tab,
-            extension_id: "alpha".into(),
-            anchor: None,
-        });
-    h.app.pump();
+    h.execute_action(&tab, "alpha", None);
     assert_eq!(render(), None, "the second click closes it");
     assert_eq!(render(), None, "and it stays closed");
 }
@@ -1249,13 +1168,7 @@ fn a_toolbar_click_over_a_peek_opens_a_side_panel_only_when_the_peek_has_one() {
         h.engine
             .set_tab_has_side_panels(h.app.engine_tab(&peek).expect("live peek"), peek_has_panel);
 
-        h.app
-            .extension_command(ui::host::ExtensionCommand::ExecuteAction {
-                tab,
-                extension_id: "alpha".into(),
-                anchor: None,
-            });
-        h.app.pump();
+        h.execute_action(&tab, "alpha", None);
         let panel = || h.app.side_panel(&window).map(|panel| panel.extension_id);
         let expected = peek_has_panel.then(|| "alpha".to_owned());
         assert_eq!(

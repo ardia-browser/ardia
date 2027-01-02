@@ -87,6 +87,16 @@ impl Harness {
         h
     }
 
+    fn custom_home(home: &str) -> Harness {
+        let h = Harness::ready(false, false);
+        h.settings(
+            SettingsPatch::new()
+                .set("newTabOpens", "page")
+                .set("newTabUrl", home),
+        );
+        h
+    }
+
     fn list(&self, dial_enabled: bool, cadran_enabled: bool) {
         *self.listed.lock() = Some(json!({"extensions": [
             {"id": SPEED_DIAL, "name": "Speed Dial", "enabled": dial_enabled, "path": self.dial},
@@ -581,12 +591,7 @@ fn resync_with_a_completed_custom_home_and_first_commit_in_the_same_drain_keeps_
     let _scope = app::control_scope::ControlScope::isolated();
     let home = "https://home.example/";
     let setup = || {
-        let h = Harness::ready(false, false);
-        h.settings(
-            SettingsPatch::new()
-                .set("newTabOpens", "page")
-                .set("newTabUrl", home),
-        );
+        let h = Harness::custom_home(home);
         let (window, tab) = h.beside_sleeping_pin(|window| {
             h.engine.defer_tab_opens(true);
             h.command_new_tab(window)
@@ -622,12 +627,7 @@ fn resync_with_a_completed_custom_home_and_first_commit_in_the_same_drain_keeps_
 fn uncommitted_loading_false_resync_and_crash_do_not_retire_an_opening_home() {
     let _scope = app::control_scope::ControlScope::isolated();
     let home = "https://home.example/";
-    let h = Harness::ready(false, false);
-    h.settings(
-        SettingsPatch::new()
-            .set("newTabOpens", "page")
-            .set("newTabUrl", home),
-    );
+    let h = Harness::custom_home(home);
     let (window, tab) = h.beside_sleeping_pin(|window| {
         h.engine.defer_tab_opens(true);
         h.command_new_tab(window)
@@ -689,12 +689,7 @@ fn an_engine_opened_new_tab_loading_a_custom_home_closes_on_command_w() {
     let _scope = app::control_scope::ControlScope::isolated();
     let home = "https://home.example/";
     let setup = || {
-        let h = Harness::ready(false, false);
-        h.settings(
-            SettingsPatch::new()
-                .set("newTabOpens", "page")
-                .set("newTabUrl", home),
-        );
+        let h = Harness::custom_home(home);
         let (window, tab) = h.beside_sleeping_pin(|_| h.engine_opens("chrome://newtab/").0);
         h.pump_until(|h| h.url(&tab) == home && h.live(&tab).live.can_go_back);
         assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
@@ -737,12 +732,7 @@ fn an_engine_opened_new_tab_loading_a_custom_home_closes_on_command_w() {
     h.pump_until(|h| h.url(&tab) == "https://link.example/");
     assert_eq!(h.live(&tab).live.new_tab_home, None);
 
-    let h = Harness::ready(false, false);
-    h.settings(
-        SettingsPatch::new()
-            .set("newTabOpens", "page")
-            .set("newTabUrl", home),
-    );
+    let h = Harness::custom_home(home);
     let (window, tab) = h.beside_sleeping_pin(|_| h.engine_opens("").0);
     let engine = h.app.engine_tab(&tab).unwrap();
     h.engine
@@ -755,12 +745,7 @@ fn an_engine_opened_new_tab_loading_a_custom_home_closes_on_command_w() {
     assert!(!h.live(&tab).live.can_go_back);
     h.close_home(&window, &tab);
 
-    let h = Harness::ready(false, false);
-    h.settings(
-        SettingsPatch::new()
-            .set("newTabOpens", "page")
-            .set("newTabUrl", home),
-    );
+    let h = Harness::custom_home(home);
     let (_, tab) = h.beside_sleeping_pin(|_| h.engine_opens("").0);
     let engine = h.app.engine_tab(&tab).unwrap();
     h.engine
@@ -780,12 +765,7 @@ fn an_engine_opened_new_tab_loading_a_custom_home_closes_on_command_w() {
 #[test]
 fn custom_about_blank_and_internal_page_homes_close_on_command_w() {
     let _scope = app::control_scope::ControlScope::isolated();
-    let h = Harness::ready(false, false);
-    h.settings(
-        SettingsPatch::new()
-            .set("newTabOpens", "page")
-            .set("newTabUrl", "about:blank"),
-    );
+    let h = Harness::custom_home("about:blank");
     let (window, tab) = h.beside_sleeping_pin(|window| {
         h.engine.defer_tab_opens(true);
         h.command_new_tab(window)
@@ -804,12 +784,7 @@ fn custom_about_blank_and_internal_page_homes_close_on_command_w() {
     assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
     h.close_home(&window, &tab);
 
-    let h = Harness::ready(false, false);
-    h.settings(
-        SettingsPatch::new()
-            .set("newTabOpens", "page")
-            .set("newTabUrl", "about:blank"),
-    );
+    let h = Harness::custom_home("about:blank");
     let (window, tab) = h.beside_sleeping_pin(|_| h.engine_opens("chrome://newtab/").0);
     h.pump_until(|h| {
         h.url(&tab) == "about:blank"
@@ -819,12 +794,7 @@ fn custom_about_blank_and_internal_page_homes_close_on_command_w() {
     h.close_home(&window, &tab);
 
     for internal in ["ardia://history", "ardia://newtab"] {
-        let h = Harness::ready(false, false);
-        h.settings(
-            SettingsPatch::new()
-                .set("newTabOpens", "page")
-                .set("newTabUrl", internal),
-        );
+        let h = Harness::custom_home(internal);
         let (window, tab) = h.beside_sleeping_pin(|window| h.command_new_tab(window));
         h.pump_until(|h| h.app.engine_tab(&tab).is_some());
         let engine = h.app.engine_tab(&tab).unwrap();
@@ -838,12 +808,7 @@ fn custom_about_blank_and_internal_page_homes_close_on_command_w() {
         assert_eq!(h.live(&tab).live.new_tab_home, Some(NewTabHome::Committed));
         h.close_home(&window, &tab);
 
-        let h = Harness::ready(false, false);
-        h.settings(
-            SettingsPatch::new()
-                .set("newTabOpens", "page")
-                .set("newTabUrl", internal),
-        );
+        let h = Harness::custom_home(internal);
         let (window, tab) = h.beside_sleeping_pin(|_| h.engine_opens("chrome://newtab/").0);
         h.pump_until(|h| {
             h.url(&tab) == internal && h.live(&tab).live.new_tab_home == Some(NewTabHome::Committed)
@@ -857,12 +822,7 @@ fn custom_about_blank_and_internal_page_homes_close_on_command_w() {
 fn blank_split_pane_and_delayed_pinned_group_still_load_new_tab_without_home_marker() {
     let _scope = app::control_scope::ControlScope::isolated();
     let home = "https://home.example/";
-    let h = Harness::ready(false, false);
-    h.settings(
-        SettingsPatch::new()
-            .set("newTabOpens", "page")
-            .set("newTabUrl", home),
-    );
+    let h = Harness::custom_home(home);
     let window = h.window();
     let base = h.active(&window);
     h.navigate(&base, "https://base.example/");

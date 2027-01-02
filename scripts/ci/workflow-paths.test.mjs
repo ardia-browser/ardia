@@ -437,7 +437,7 @@ test("desktop CI lints first-party crates without vendored GPUI, Linux runs the 
       assert.ok(!commands.some((command) => /\bcargo test\b.*--workspace/.test(command)), "macOS runs the portable tests Linux already runs");
       const macTest = workflows["_os-macos"].jobs.test;
       assert.equal(macTest["runs-on"], "${{ matrix.cpu == 'x64' && 'blacksmith-6vcpu-macos-27' || 'macos-26' }}");
-      assert.match(macTest.strategy.matrix.cpu, /\["arm64", "x64"\].*\|\| '\["arm64"\]'/);
+      assert.equal(macTest.strategy.matrix.cpu, "${{ fromJSON((inputs.mode == 'release') && '[\"arm64\", \"x64\"]' || '[\"arm64\"]') }}");
       const keyboard = macTest.steps.find((step) => step.name === "AppKit keyboard and activation regressions");
       assert.equal(keyboard.env.ARDIA_REQUIRE_KEYBOARD, "1");
     } else if (name === "linux") {

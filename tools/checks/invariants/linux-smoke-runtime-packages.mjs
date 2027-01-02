@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { read } from "../../../scripts/lib/gpui-source.mjs";
+import { requirePackage } from "../../../scripts/lib/packages.cjs";
+
+const { parse } = requirePackage("yaml");
 
 const REQUIRED_SMOKE_RUNTIME_PACKAGES = [
   "xvfb", "xauth", "x11-utils",
@@ -18,119 +21,132 @@ const REQUIRED_SMOKE_RUNTIME_PACKAGES = [
 
 const CI_ONLY_TOOLS = new Set(["strace", "gcc"]);
 
-function parseTestJobSteps(workflowText) {
-  const testJob = workflowText.split(/^(?=  [\w-]+:$)/m).find((section) => section.startsWith("  test:\n"));
-  assert.ok(testJob, "_os-linux.yml must define a test job");
-  const stepsSection = testJob.split("\n    steps:\n")[1];
-  assert.ok(stepsSection, "test job must define steps");
-  return stepsSection.split(/\n      - /).map((raw, index) => {
-    const text = index === 0 ? raw.replace(/^      - /, "") : raw;
-    const name = text.match(/^name:\s*(.+)$/m)?.[1]?.trim() ?? `step-${index}`;
-    const condition = text.match(/^\s*if:\s*(.+)$/m)?.[1]?.trim() ?? "";
-    const runMatch = text.match(/^\s*run:\s*(?:\|-?\n([\s\S]*)|([^\n]+))$/m);
-    const run = runMatch ? (runMatch[1] ?? runMatch[2] ?? "") : "";
-    return { name, condition, run };
-  });
+function* shellCommands(script) {
+  let words = [];
+  let word = "";
+  let quote = "";
+  for (let i = 0; i <= script.length; i++) {
+    const ch = script[i] ?? "\n";
+    if (ch === "\\" && quote !== "'") {
+      const next = script[++i];
+      if (next === undefined) return;
+      if (next !== "\n") word += next;
+    } else if (quote) {
+      if (ch === quote) quote = "";
+      else word += ch;
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+    } else if (ch === "#" && !word) {
+      while (i < script.length && script[i] !== "\n") i++;
+      i--;
+    } else if (/[\s;&|]/.test(ch)) {
+      if (word) words.push(word);
+      word = "";
+      if (!/[\n;&|]/.test(ch)) continue;
+      if (words.length) yield words;
+      words = [];
+    } else {
+      word += ch;
+    }
+  }
 }
 
-function aptPackages(script, beforeIndex = script.length) {
-  const slice = script.slice(0, beforeIndex).replace(/\\\n/g, " ");
+function aptPackages(script) {
   const packages = new Set();
-  for (const match of slice.matchAll(/(?:^|\n|&&|\|\||[;&|])[ \t]*(?:[A-Z_][A-Z0-9_]*=\S*[ \t]+)*scripts\/platform\/linux\/apt-install\.sh[ \t]+([^\n;&|]+)/g)) {
-    for (const token of match[1].trim().split(/\s+/)) {
-      if (token && !token.startsWith("-")) packages.add(token);
-    }
+  for (const words of shellCommands(script)) {
+    while (/^[A-Z_][A-Z0-9_]*=/.test(words[0])) words.shift();
+    const [command, ...args] = words;
+    if (command !== "scripts/platform/linux/apt-install.sh" || args[0] === "--installed") continue;
+    for (const arg of args) if (!arg.startsWith("-")) packages.add(arg);
   }
   return packages;
 }
 
-function unquoted(text) {
-  if ((text.startsWith("\"") && text.endsWith("\"")) || (text.startsWith("'") && text.endsWith("'"))) {
-    return text.slice(1, -1);
-  }
-  return text;
-}
+const MODE_CPU_PAIRS = ["ci", "release"].flatMap((mode) => ["x64", "arm64"].map((cpu) => [mode, cpu]));
 
 function scopeOf(condition) {
-  const clean = unquoted(condition.trim()).replace(/^\$\{\{\s*|\s*\}\}$/g, "").trim();
-  if (!clean) return { modes: new Set(["ci", "release"]), cpus: new Set(["x64", "arm64"]) };
-  if (/\|\|/.test(clean)) {
-    return { branches: clean.split("||").map((part) => scopeOf(part)) };
+  if (condition === undefined) return new Set(MODE_CPU_PAIRS);
+  const text = String(condition).trim();
+  let rest = (text.match(/^\$\{\{([\s\S]*)\}\}$/)?.[1] ?? text).trim();
+  function take(pattern) {
+    const match = rest.match(pattern);
+    if (match) rest = rest.slice(match[0].length).trimStart();
+    return match;
   }
-  const modes = new Set();
-  const cpus = new Set(["x64", "arm64"]);
-  const hasCi = /inputs\.mode\s*==\s*'ci'/.test(clean);
-  const hasRelease = /inputs\.mode\s*==\s*'release'/.test(clean);
-  if (hasCi) modes.add("ci");
-  if (hasRelease) modes.add("release");
-  if (!hasCi && !hasRelease) {
-    modes.add("ci");
-    modes.add("release");
-  }
-  const cpuMatch = clean.match(/matrix\.cpu\s*==\s*'(x64|arm64)'/);
-  if (cpuMatch) {
-    cpus.clear();
-    cpus.add(cpuMatch[1]);
-  }
-  return { modes, cpus };
-}
-
-function scopePairs(scope) {
-  if (scope.branches) {
-    const seen = new Map();
-    for (const branch of scope.branches) {
-      for (const pair of scopePairs(branch)) seen.set(pair.join(":"), pair);
+  function atom() {
+    if (take(/^\(/)) {
+      const group = or();
+      return take(/^\)/) ? group : null;
     }
-    return [...seen.values()];
+    const mode = take(/^inputs\.mode\s*==\s*'(ci|release)'/);
+    if (mode) return new Set(MODE_CPU_PAIRS.filter(([value]) => value === mode[1]));
+    const cpu = take(/^matrix\.cpu\s*==\s*'(x64|arm64)'/);
+    if (cpu) return new Set(MODE_CPU_PAIRS.filter(([, value]) => value === cpu[1]));
+    return null;
   }
-  const pairs = [];
-  for (const mode of scope.modes) {
-    for (const cpu of scope.cpus) pairs.push([mode, cpu]);
+  function and() {
+    let left = atom();
+    while (left && take(/^&&/)) {
+      const right = atom();
+      if (!right) return null;
+      left = left.intersection(right);
+    }
+    return left;
   }
-  return pairs;
+  function or() {
+    let left = and();
+    while (left && take(/^\|\|/)) {
+      const right = and();
+      if (!right) return null;
+      left = left.union(right);
+    }
+    return left;
+  }
+  const scope = or();
+  return !rest && scope?.size ? scope : null;
 }
 
-function scopeMatches(scope, mode, cpu) {
-  if (scope.branches) return scope.branches.some((branch) => scopeMatches(branch, mode, cpu));
-  return scope.modes.has(mode) && scope.cpus.has(cpu);
-}
-
-function covers(installerCondition, consumerCondition) {
-  const installer = scopeOf(installerCondition);
-  return scopePairs(scopeOf(consumerCondition)).every(([mode, cpu]) => scopeMatches(installer, mode, cpu));
+function cpusFor(scope, mode) {
+  return new Set([...scope].filter(([name]) => name === mode).map(([, cpu]) => cpu));
 }
 
 function smokeRuntimeProblems(workflowText) {
-  const steps = parseTestJobSteps(workflowText);
-  const smokeSteps = steps
-    .map((step, index) => ({ step, index, smokeAt: step.run.search(/(?:scripts\/ci\/desktop\.sh\s+linux-smoke|scripts\/platform\/linux\/smoke\.mjs)\b/) }))
-    .filter(({ smokeAt }) => smokeAt >= 0);
+  const steps = parse(workflowText).jobs.test.steps;
   const problems = [];
-  const entries = [];
-  for (const { step, index, smokeAt } of smokeSteps) {
-    const installed = new Set(aptPackages(step.run, smokeAt));
-    for (let earlier = 0; earlier < index; earlier += 1) {
-      if (covers(steps[earlier].condition, step.condition)) {
-        for (const pkg of aptPackages(steps[earlier].run)) installed.add(pkg);
-      }
+  const ciEntries = [];
+  const releaseEntries = [];
+  const installers = [];
+  for (const { name, if: condition, run = "" } of steps) {
+    const smokeAt = run.search(/(?:scripts\/ci\/desktop\.sh\s+linux-smoke|scripts\/platform\/linux\/smoke\.mjs)\b/);
+    const packages = aptPackages(run);
+    if (smokeAt < 0 && !packages.size) continue;
+    const scope = scopeOf(condition);
+    if (!scope) {
+      problems.push(`${name}: unsupported or empty condition: ${condition}`);
+      continue;
     }
-    const missing = REQUIRED_SMOKE_RUNTIME_PACKAGES.filter((pkg) => !installed.has(pkg));
-    if (missing.length) problems.push(`${step.name} (${step.condition || "always"}): missing ${missing.join(", ")}`);
-    const pairs = scopePairs(scopeOf(step.condition));
-    entries.push({ step, pairs, installed });
+    if (smokeAt >= 0) {
+      const installed = aptPackages(run.slice(0, smokeAt));
+      for (const installer of installers) {
+        if (!scope.isSubsetOf(installer.scope)) continue;
+        for (const pkg of installer.packages) installed.add(pkg);
+      }
+      const missing = REQUIRED_SMOKE_RUNTIME_PACKAGES.filter((pkg) => !installed.has(pkg));
+      if (missing.length) problems.push(`${name} (${condition || "always"}): missing ${missing.join(", ")}`);
+      const ciCpus = cpusFor(scope, "ci");
+      const releaseCpus = cpusFor(scope, "release");
+      if (ciCpus.size) ciEntries.push({ name, installed, cpus: ciCpus });
+      if (releaseCpus.size) releaseEntries.push({ name, installed, cpus: releaseCpus });
+    }
+    if (packages.size) installers.push({ scope, packages });
   }
-  const ciEntries = entries.filter(({ pairs }) => pairs.some(([mode]) => mode === "ci"));
-  const releaseEntries = entries.filter(({ pairs }) => pairs.some(([mode]) => mode === "release"));
   if (!ciEntries.length) problems.push("missing ci linux-smoke step");
   if (!releaseEntries.length) problems.push("missing release linux-smoke step");
   for (const ci of ciEntries) {
-    const ciCpus = new Set(ci.pairs.filter(([mode]) => mode === "ci").map(([, cpu]) => cpu));
     for (const rel of releaseEntries) {
-      const relCpus = new Set(rel.pairs.filter(([mode]) => mode === "release").map(([, cpu]) => cpu));
-      const shared = [...ciCpus].filter((cpu) => relCpus.has(cpu));
-      if (!shared.length) continue;
+      if (ci.cpus.isDisjointFrom(rel.cpus)) continue;
       const drift = [...ci.installed].filter((pkg) => !CI_ONLY_TOOLS.has(pkg) && !rel.installed.has(pkg)).sort();
-      if (drift.length) problems.push(`release linux-smoke (${rel.step.name}) is missing runtime packages installed for ci (${ci.step.name}): ${drift.join(", ")}`);
+      if (drift.length) problems.push(`release linux-smoke (${rel.name}) is missing runtime packages installed for ci (${ci.name}): ${drift.join(", ")}`);
     }
   }
   return problems;
@@ -140,12 +156,35 @@ test("every Linux smoke mode (ci and release, x64 and arm64) installs display an
   assert.deepEqual(smokeRuntimeProblems(read(".github/workflows/_os-linux.yml")), []);
 });
 
-test("the Linux smoke runtime check catches release-only omissions, cpu-narrow installs, echoed installs, wrong order, and drift", () => {
-  assert.equal(covers("inputs.mode == 'ci'", "inputs.mode == 'release'"), false);
-  assert.equal(covers("inputs.mode == 'release'", "inputs.mode == 'ci' && matrix.cpu == 'x64'"), false);
-  assert.equal(covers("${{ inputs.mode == 'release' }}", "inputs.mode == 'release'"), true);
-  assert.equal(covers("\"inputs.mode == 'release'\"", "inputs.mode == 'release'"), true);
+test("Linux smoke installs respect grouping and operator precedence", () => {
+  const covers = (installer, consumer) => scopeOf(consumer).isSubsetOf(scopeOf(installer));
+  const release = "inputs.mode == 'release'";
+  assert.equal(covers("${{ inputs.mode == 'release' }}", release), true);
+  assert.equal(covers("inputs.mode == 'ci'", release), false);
+  const arm = "matrix.cpu == 'arm64'";
+  const both = `${release} && (matrix.cpu == 'x64' || ${arm})`;
+  assert.equal(covers(both, `inputs.mode == 'ci' && ${arm}`), false);
+  assert.equal(covers(both, release), true);
+  assert.equal(covers(`${release} || inputs.mode == 'ci' && ${arm}`, release), true);
+});
 
+test("only real apt installs count toward Linux smoke packages", () => {
+  const apt = "scripts/platform/linux/apt-install.sh";
+  for (const script of [
+    `${apt} --installed xvfb || true`,
+    `${apt} "--installed" xvfb`,
+    `${apt} \\\n  --installed xvfb || true`,
+    `${apt} xvfb \\`,
+    `echo "ignored; ${apt} xvfb ;"`,
+    `echo 'ignored; ${apt} xvfb ;'`,
+    `echo ignored\\; ${apt} xvfb`,
+    `# ignored; ${apt} xvfb`,
+  ]) assert.deepEqual([...aptPackages(script)], [], script);
+  assert.deepEqual([...aptPackages(`${apt} --installed xvfb || ${apt} xauth`)], ["xauth"]);
+  assert.deepEqual([...aptPackages(`echo "a;b"; ENV=1 ${apt} xvfb # test`)], ["xvfb"]);
+});
+
+test("the Linux smoke runtime check catches release-only omissions, cpu-narrow installs, echoed installs, wrong order, and drift", () => {
   const allRuntime = REQUIRED_SMOKE_RUNTIME_PACKAGES.join(" ");
   const makeWorkflow = ({ releaseInstall = `      - name: Install runtime\n        if: inputs.mode == 'release'\n        run: scripts/platform/linux/apt-install.sh ${allRuntime}\n`, ciPackages = `strace gcc ${allRuntime}`, releaseRun = "          scripts/ci/desktop.sh linux-smoke --package app.AppImage", extraSteps = "" } = {}) =>
     [
@@ -166,7 +205,17 @@ test("the Linux smoke runtime check catches release-only omissions, cpu-narrow i
       "",
     ].filter(Boolean).join("\n");
 
-  assert.deepEqual(smokeRuntimeProblems(makeWorkflow()), []);
+  const workflow = makeWorkflow();
+  const release = "if: inputs.mode == 'release'";
+  assert.deepEqual(smokeRuntimeProblems(workflow.replace(release, `if: "inputs.mode == 'release'"`)), []);
+  assert.match(smokeRuntimeProblems(workflow.replace("if: inputs.mode == 'ci' && matrix.cpu == 'x64'", "if: success()")).join("\n"), /CI smoke.*unsupported/);
+  const install = `scripts/platform/linux/apt-install.sh ${allRuntime}`;
+  assert.match(smokeRuntimeProblems(workflow.replace(install, `scripts/platform/linux/apt-install.sh --installed ${allRuntime} || true`)).join("\n"), /Release smoke.*missing xvfb/);
+  for (const condition of ["success()", "inputs.mode == 'release' || unknown", "(inputs.mode == 'release'", "${{ inputs.mode == 'release'", "inputs.mode == 'ci' && inputs.mode == 'release'"]) {
+    const invalid = workflow.replace(release, `if: ${condition}`);
+    assert.match(smokeRuntimeProblems(invalid).join("\n"), /Install runtime.*unsupported/, condition);
+  }
+  assert.deepEqual(smokeRuntimeProblems(workflow), []);
   assert.deepEqual(
     smokeRuntimeProblems(makeWorkflow({
       releaseInstall: `      - name: Install runtime\n        if: \${{ inputs.mode == 'release' }}\n        run: scripts/platform/linux/apt-install.sh ${allRuntime}\n`,

@@ -287,9 +287,20 @@ impl PlatformTextSystem for CosmicTextSystem {
     }
 
     fn font_metrics(&self, font_id: FontId) -> FontMetrics {
-        let lock = self.0.read();
-        let loaded = lock.loaded_font(font_id);
-        let metrics = loaded.font.as_swash().metrics(&loaded.coords);
+        let mut state = self.0.write();
+        let metrics = {
+            let loaded = state.loaded_font(font_id);
+            loaded.font.as_swash().metrics(&loaded.coords)
+        };
+        let mut height_of = |declared: f32, ch| {
+            if declared == 0. {
+                state.outline_top(font_id, ch).unwrap_or(0.)
+            } else {
+                declared
+            }
+        };
+        let cap_height = height_of(metrics.cap_height, 'H');
+        let x_height = height_of(metrics.x_height, 'x');
 
         FontMetrics {
             units_per_em: metrics.units_per_em as u32,
@@ -298,8 +309,8 @@ impl PlatformTextSystem for CosmicTextSystem {
             line_gap: metrics.leading,
             underline_position: metrics.underline_offset,
             underline_thickness: metrics.stroke_size,
-            cap_height: metrics.cap_height,
-            x_height: metrics.x_height,
+            cap_height,
+            x_height,
             bounding_box: Bounds {
                 origin: point(0.0, 0.0),
                 size: size(metrics.max_width, metrics.ascent + metrics.descent),
@@ -357,6 +368,17 @@ impl PlatformTextSystem for CosmicTextSystem {
 impl CosmicTextSystemState {
     fn loaded_font(&self, font_id: FontId) -> &LoadedFont {
         &self.loaded_fonts[font_id.0]
+    }
+
+    fn outline_top(&mut self, font_id: FontId, ch: char) -> Option<f32> {
+        let glyph = u16::try_from(self.glyph_for_char(font_id, ch)?.0).ok()?;
+        let loaded = &self.loaded_fonts[font_id.0];
+        let mut scaler = self
+            .swash_scale_context
+            .builder(loaded.font.as_swash())
+            .normalized_coords(&loaded.coords)
+            .build();
+        Some(scaler.scale_outline(glyph)?.bounds().max.y)
     }
 
     fn variable_font(&mut self, base: FontId, requested: Weight) -> FontId {
@@ -994,6 +1016,14 @@ impl CosmicTextSystemState {
         font_size: Pixels,
         font_runs: &[FontRun],
     ) -> LineLayout {
+        if font_runs.is_empty() {
+            return LineLayout {
+                font_size,
+                len: text.len(),
+                ..Default::default()
+            };
+        }
+
         let mut attrs_list = AttrsList::new(&Attrs::new());
         let mut offs = 0;
         let color_emoji = if !text.is_ascii()

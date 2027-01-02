@@ -579,6 +579,82 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test func readerPreferencesCarryOnceAndKeepExplicitSettings() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let settings = try #require(runtime.client?.settings)
+    let defaults = ScratchDefaults()
+    try settings.set(key: .readerSizeStep, value: .number(4))
+    try settings.set(key: .readerSerif, value: .bool(true))
+    try settings.set(key: .readerTheme, value: .text("sepia"))
+    defaults.set(5, forKey: "reader.step")
+    defaults.set(false, forKey: "reader.serif")
+    defaults.set("invalid", forKey: "reader.theme")
+    await SettingsBridge.carryReaderPreferences(settings, defaults: defaults) { _ in throw ScratchProblem.sqlite }
+    #expect(defaults.object(forKey: "reader.step.carried") == nil)
+    #expect(defaults.object(forKey: "reader.serif.carried") == nil)
+    await SettingsBridge.carryReaderPreferences(settings, defaults: defaults)
+    let keys = SettingsBridge.coreKeys(settings)
+    #expect(keys[.readerSizeStep] == .readerSizeStep)
+    #expect(keys[.readerSerif] == .readerSerif)
+    #expect(keys[.readerTheme] == .readerTheme)
+    #expect(settings.get(key: .readerSizeStep) == .number(5))
+    #expect(settings.get(key: .readerSerif) == .bool(false))
+    #expect(defaults.object(forKey: "reader.step") as? Int == 5)
+    #expect(defaults.object(forKey: "reader.serif") as? Bool == false)
+    #expect(defaults.string(forKey: "reader.theme") == "invalid")
+    #expect(defaults.object(forKey: "reader.theme.carried") == nil)
+    #expect(defaults.bool(forKey: "reader.step.carried"))
+    #expect(defaults.bool(forKey: "reader.serif.carried"))
+    await runtime.close()
+
+    let (second, _) = await scratch.openRuntime()
+    let saved = try #require(second.client?.settings)
+    #expect(saved.get(key: .readerSizeStep) == .number(5))
+    #expect(saved.get(key: .readerSerif) == .bool(false))
+    #expect(saved.get(key: .readerTheme) == .text("sepia"))
+    try saved.set(key: .readerSizeStep, value: .number(6))
+    defaults.set("dark", forKey: "reader.theme")
+    await SettingsBridge.carryReaderPreferences(saved, defaults: defaults)
+    #expect(saved.get(key: .readerSizeStep) == .number(6))
+    #expect(defaults.object(forKey: "reader.step") == nil)
+    #expect(defaults.object(forKey: "reader.step.carried") == nil)
+    #expect(defaults.object(forKey: "reader.serif") == nil)
+    #expect(defaults.string(forKey: "reader.theme") == "dark")
+    await second.close()
+
+    let (third, _) = await scratch.openRuntime()
+    let retried = try #require(third.client?.settings)
+    #expect(retried.get(key: .readerTheme) == .text("dark"))
+    await SettingsBridge.carryReaderPreferences(retried, defaults: defaults)
+    #expect(defaults.object(forKey: "reader.theme") == nil)
+    #expect(defaults.object(forKey: "reader.theme.carried") == nil)
+    await third.close()
+  }
+
+  @Test("A person's own search engine is saved, chosen, searched with and removed")
+  func customEngine() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(runtime.client)
+    let omnibox = LiveOmnibox(runtime: runtime)
+    let saved = try omnibox.saveSiteSearch(.engine, id: nil, name: "Docs", keyword: "docs", url: "https://docs.example/?q=%s", brandColor: "")
+    let engine = try #require(omnibox.siteSearches(.engine).first)
+    #expect(saved == .saved(engine))
+    try client.settings.set(key: .searchEngine, value: .text(engine.id))
+    runtime.configureOmnibox(client)
+    #expect(omnibox.currentEngine() == OmniboxEngine(id: engine.id, name: "Docs"))
+    #expect(omnibox.resolve("rust core") == "https://docs.example/?q=rust%20core")
+    #expect(omnibox.remoteRequest("rust core") == nil)
+    #expect(LiveSettings.row(client.omnibox.currentEngine()).detail == "docs.example")
+    #expect(try #require(client.omnibox.engines().first.map(LiveSettings.row)).detail == nil)
+    #expect(try omnibox.removeSiteSearch(.engine, id: engine.id))
+    #expect(omnibox.currentEngine().id == "google")
+    await runtime.close()
+  }
+
   @Test("A sync folder and local store keep data inside their roots")
   func syncStorage() throws {
     let scratch = try Scratch()
@@ -667,10 +743,37 @@ struct AdapterTests {
     #expect(LiveNotifications.enterPrivateContext(model))
     #expect(model.isShowingPrivate)
     #expect(model.selectedTab?.id == privateTabID)
+    _ = try runtime.apply(.open(url: "https://second.example/", isPrivate: true, fromAnotherApp: false), nowMs: 3)
+    model.refreshTabs()
+    let other = try #require(model.tabs.tabs.filter(\.isPrivate).last)
+    #expect(model.selectTab(id: other.id))
+    model.send(.openDeck)
+    model.isIncognito = false
+    #expect(model.isShowingPrivate && !model.showsPrivatePage)
+    #expect(LiveNotifications.enterPrivateContext(model))
+    #expect(model.showsPrivatePage)
+    #expect(model.selectedTab?.id == other.id)
+    model.send(.present(.library(.downloads)))
+    model.send(.openDeck)
+    model.isIncognito = false
+    #expect(model.isShowingPrivate && !model.showsPrivatePage)
+    var offers: [WalletQueue.Offer] = []
+    center.onPass = {
+      offers.append($0)
+      return true
+    }
+    let pass = firstTarget.deletingLastPathComponent().appending(path: "ticket.pkpass")
+    #expect(LiveNotifications.openPass(pass, kind: .single, isPrivate: false, model: model, downloads: center))
+    #expect(!model.showsPrivatePage)
+    #expect(LiveNotifications.openPass(pass, kind: .single, isPrivate: true, model: model, downloads: center))
+    #expect(model.showsPrivatePage)
+    #expect(offers.map(\.isPrivate) == [false, true])
+    center.onPass = nil
 
     let listed = try await library.downloads()
     #expect(listed.count == 1)
     #expect(listed.first?.id == firstID.uuidString.lowercased())
+    #expect(listed.first?.isPrivate == true)
     #expect(listed.first?.state == .finished)
     #expect(listed.first?.startedAt == started)
     #expect(listed.first?.finishedAt == wallClock)
@@ -950,6 +1053,8 @@ struct AdapterRuleTests {
     #expect(SettingsBridge.appValue(.text("off"), for: .telemetrySharing) == .bool(false))
     #expect(SettingsBridge.hosts(SettingsBridge.hostsValue(["a.example", "b.example"])) == ["a.example", "b.example"])
     #expect(SettingsBridge.hosts(.text("not json")) == [])
+    let most = (0..<10_000).map { "a-rather-long-site-name-\($0).example" }
+    #expect(SettingsBridge.hosts(SettingsBridge.hostsValue(most)) == most)
   }
 
   @Test("Errors become short messages with no codes", arguments: [
@@ -980,6 +1085,72 @@ struct AdapterRuleTests {
     #expect(record(isPrivate: false, phase: .failed(.cancelled))?.state == .cancelled)
     uptime += 3
     #expect(record(isPrivate: false) == nil)
+  }
+
+  @Test("A pass waits for activation and an idle Wallet before requesting notifications", arguments: [false, true], [false, true])
+  func walletOffer(initiallyActive: Bool, canAddPasses: Bool) {
+    let presenter = WalletPresenter()
+    presenter.isActive = initiallyActive
+    var idle = false
+    presenter.onIdle = { idle = true }
+    let offer = WalletQueue.Offer(file: URL(filePath: "/ticket.pkpass"), isPrivate: false)
+    #expect(presenter.offer(offer, canAddPasses: canAddPasses) == canAddPasses)
+    #expect(idle == (initiallyActive && !canAddPasses))
+    presenter.isActive = true
+    #expect(idle == !canAddPasses)
+  }
+
+  @Test("A refused offer during dismissal waits for the Wallet animation to finish")
+  func walletDismissal() {
+    let presenter = WalletPresenter()
+    presenter.isActive = true
+    var idle = false
+    presenter.onIdle = { idle = true }
+    presenter.dismissSheet { finish in
+      let offer = WalletQueue.Offer(file: URL(filePath: "/ticket.pkpass"), isPrivate: false)
+      #expect(!presenter.offer(offer, canAddPasses: false))
+      #expect(!idle)
+      finish()
+    }
+    #expect(idle)
+  }
+
+  @Test("Wallet downloads keep their pass type across a restart even without a file extension")
+  func recordedWalletPass() async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let client = try #require(await runtime.openedClient())
+    let directory = scratch.root.appending(path: "Downloads", directoryHint: .isDirectory)
+    try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+    let file = directory.appending(path: "tickets")
+    try Data(count: 32).write(to: file)
+    let recorder = DownloadRecorder(runtime: runtime, forwardingTo: nil)
+    let item = DownloadCenter.Item(
+      id: UUID(), name: "tickets", isPrivate: false, startedAt: 1, received: 32, phase: .finished(file), walletPass: .bundle)
+    let record = try #require(recorder.record(for: item))
+    _ = try await client.downloads.put(record: record)
+    let library = LiveLibrarySource(runtime: runtime, downloadsDirectory: directory, actions: .none)
+    let downloads = DownloadCenter(directory: directory)
+    var offered: WalletQueue.Offer?
+    downloads.onPass = {
+      offered = $0
+      return true
+    }
+    #expect(await LiveNotifications.openSavedPass(item.id, library: library, downloads: downloads))
+    #expect(offered == .init(file: file.resolvingSymlinksInPath().standardizedFileURL, isPrivate: false, kind: .bundle))
+    for newer in 1...Int64(LiveLibrarySource.pageLimit) {
+      let other = DownloadRecord(
+        id: UUID().uuidString.lowercased(), sourceUrl: "", fileName: "report \(newer).pdf", mimeType: nil, expectedBytes: nil, receivedBytes: 1,
+        state: .finished, failure: nil, startedMs: record.startedMs + newer, finishedMs: record.startedMs + newer)
+      _ = try await client.downloads.put(record: other)
+    }
+    #expect(try await !library.downloads().contains { $0.id == record.id })
+    offered = nil
+    #expect(await LiveNotifications.openSavedPass(item.id, library: library, downloads: downloads))
+    #expect(offered?.kind == .bundle)
+    #expect(await !LiveNotifications.openSavedPass(UUID(), library: library, downloads: downloads))
+    await runtime.close()
   }
 
   @Test("A download is saved with its web address, and never with an address that only its page can open")

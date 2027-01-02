@@ -293,12 +293,16 @@ impl CalendarHub {
             CalendarCommand::Connect => self.connect(),
             CalendarCommand::Refresh => self.refresh(),
             CalendarCommand::SetHidden { calendar, hidden } => {
-                self.live.update(true, |s| {
-                    s.calendar.hidden_calendar_ids.retain(|c| *c != calendar);
-                    if hidden {
-                        s.calendar.hidden_calendar_ids.push(calendar);
-                    }
-                });
+                self.live.update_if(
+                    true,
+                    |s| s.calendar.hidden_calendar_ids.contains(&calendar) != hidden,
+                    |s| {
+                        s.calendar.hidden_calendar_ids.retain(|c| *c != calendar);
+                        if hidden {
+                            s.calendar.hidden_calendar_ids.push(calendar.clone());
+                        }
+                    },
+                );
                 self.refresh();
             }
             CalendarCommand::Join {

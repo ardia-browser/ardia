@@ -107,15 +107,16 @@ export function createDiscordSearchTools(message: Message) {
         const candidates = result.messages.flat().filter((hit) =>
           queried.has(hit.channel_id) && hit.content && hit.id !== message.id,
         );
-        const incomplete = allowed.size > ids.length || (!channel && parents.length > archives.length) ||
-          archives.some((page) => !page || page.hasMore) || result.doing_deep_historical_index || result.total_results > 8;
+        const incomplete = allowed.size > ids.length || (!channel && (!active || parents.length > archives.length)) ||
+          archives.some((page) => !page || page.hasMore) || Boolean(result.doing_deep_historical_index) || result.total_results > 8;
         if (!candidates.length) return { matches: [], incomplete };
         const fresh = await refreshPermissions();
         const permitted = new Set(await Promise.all([...new Set(candidates.map((hit) => hit.channel_id))].map(async (id) => {
           const source = await fresh.channel(id);
           return source && canSearchChannel(source, fresh.requester, fresh.bot) ? id : null;
         })));
-        const hits = candidates.filter((hit) => permitted.has(hit.channel_id)).slice(0, 8);
+        const allowedHits = candidates.filter((hit) => permitted.has(hit.channel_id));
+        const hits = allowedHits.slice(0, 8);
         for (const hit of hits) shared.add(hit.channel_id);
         return {
           matches: hits.map((hit) => ({
@@ -123,7 +124,7 @@ export function createDiscordSearchTools(message: Message) {
             timestamp: hit.timestamp,
             url: `https://discord.com/channels/${guild.id}/${hit.channel_id}/${hit.id}`,
           })),
-          incomplete: incomplete || candidates.some((hit) => !permitted.has(hit.channel_id)),
+          incomplete: incomplete || allowedHits.length > hits.length || candidates.some((hit) => !permitted.has(hit.channel_id)),
         };
       }),
     }),

@@ -310,7 +310,8 @@ class FilterListsTest {
             lists.updateIfNeeded(fixture.clock.now)
             assertEquals(2, downloads.calls.get())
             assertFalse(downloads.requests.last().allowExpensive)
-            assertEquals(FilterListState.Offline, lists.list("weekly")!!.state)
+            assertFalse(lists.state.value.isOffline)
+            assertEquals(FilterListState.Ready, lists.list("weekly")!!.state)
 
             downloads.expensive = false
             lists.updateIfNeeded(fixture.clock.now)

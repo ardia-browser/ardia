@@ -121,8 +121,8 @@ class ExpoBlockingCarry(
             val value = stored[name] as? String ?: continue
             if (key in explicit) continue
             val kept = try {
-                settings.set(key, SettingValue.Text(value))
-                (settings.get(key) as? SettingValue.Text)?.v1 == value
+                settings.importText(key, value)
+                true
             } catch (refused: CoreException.InvalidInput) {
                 false
             } catch (refused: CoreException.TooLarge) {

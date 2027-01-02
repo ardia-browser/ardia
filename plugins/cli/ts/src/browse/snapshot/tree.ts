@@ -13,6 +13,11 @@ export const LIFTED = new Set(["generic", "GenericContainer", "group", "Section"
 export const MAX_NAME = 200;
 export const VALUE_FIELDS: Readonly<Record<string, string>> = { Date: "date", DateTime: "datetime-local", InputTime: "time", ColorWell: "color" };
 export const ROLE_NAMES: Readonly<Record<string, string>> = { DisclosureTriangle: "button" };
+export function plural(role: string, count: number): string {
+  if (count === 1) return role;
+  const lower = role.toLowerCase();
+  return role + (lower.endsWith("x") || lower.endsWith("s") || lower.endsWith("z") || lower.endsWith("ch") || lower.endsWith("sh") ? "es" : "s");
+}
 export const MAX_SCOPES = 20;
 
 export type Props = Map<string | null, unknown>;

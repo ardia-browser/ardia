@@ -509,6 +509,38 @@ struct DeckModelTests {
     #expect(deck.tabs.map(\.title) == ["Tab 1", "Tab 2", "Tab 3", "Tab 4", "Tab 5"])
   }
 
+  @Test(arguments: [false, true])
+  func `flicking the last tab away goes back to the start page`(reduceMotion: Bool) throws {
+    app.send(.openDeck)
+    let geometry = DeckGeometry(screen: CGSize(width: 402, height: 874), safeTop: 62)
+    _ = source.perform(.closeAllPrivate)
+    deck.refresh()
+    for tab in deck.tabs.reversed() {
+      #expect(app.shell.surface == .deck)
+      deck.throwAway(tab.id, geometry: geometry, reduceMotion: reduceMotion)
+    }
+    #expect(app.tabs.tabs.isEmpty)
+    #expect(app.shell.surface == .start)
+  }
+
+  @Test func `closing all tabs goes back to the start page and undo returns to Tabs`() {
+    app.send(.openDeck)
+    deck.confirm(.closeAll(count: 5, includesIncognito: true))
+    #expect(app.tabs.tabs.isEmpty)
+    #expect(app.shell.surface == .start)
+    deck.undoClose(refocus: nil)
+    #expect(app.shell.surface == .deck)
+    #expect(deck.tabs.count == 5)
+  }
+
+  @Test func `closing the last regular tab stays in Tabs while an incognito tab is open`() {
+    app.send(.openDeck)
+    for tab in deck.tabs { deck.close(tab.id) }
+    #expect(deck.tabs.isEmpty)
+    #expect(deck.hasIncognitoTabs)
+    #expect(app.shell.surface == .deck)
+  }
+
   @Test func `close all with incognito tabs asks first and counts both sides`() {
     deck.requestCloseAll()
     #expect(deck.confirmation == .closeAll(count: 6, includesIncognito: true))
@@ -1285,5 +1317,217 @@ struct DeckModelTests {
     #expect(deck.menuCoveredID == nil)
     #expect(deck.pressing["t3"]?.isAnimating == true)
     #expect(deck.pressing["t3"]?.target == 0)
+  }
+
+  @Test func `coming back to the deck leaves an open Incognito search's mode alone`() throws {
+    let controller = DeckController(app: app, source: source)
+    app.send(.openDeck)
+    app.openSearch(SearchSession(anchor: nil, incognito: true))
+    controller.enter()
+    #expect(controller.deck.side == .normal)
+    #expect(app.isIncognito)
+    let epoch = app.searchEpoch
+    app.receive(url: try #require(URL(string: "ardiarust://search")))
+    #expect(app.searchEpoch == epoch + 1)
+    #expect(app.shell.search == SearchSession(anchor: nil, incognito: false))
+    app.send(.closeSearch)
+    #expect(!app.isIncognito)
+  }
+
+  @Test(arguments: [("t3", false), ("p1", true)])
+  func `cancelling search after a fold returns to the side the deck now shows`(selected: String, incognito: Bool) {
+    let controller = DeckController(app: app, source: source)
+    app.selectTab(id: selected)
+    app.send(.openDeck)
+    controller.enter()
+    controller.deck.switchSide()
+    app.isIncognito = controller.deck.side.isIncognito
+    app.openSearch(SearchSession(anchor: .deckPlus, incognito: app.isIncognito))
+    controller.enter()
+    #expect(controller.deck.side.isIncognito == incognito)
+    #expect(app.isIncognito == !incognito)
+    app.send(.closeSearch)
+    #expect(app.isIncognito == incognito)
+  }
+
+  @Test(arguments: [("t3", false), ("p1", true)])
+  func `with no search open the mode follows the deck's side`(selected: String, incognito: Bool) {
+    let controller = DeckController(app: app, source: source)
+    app.selectTab(id: selected)
+    app.send(.openDeck)
+    app.isIncognito = !incognito
+    controller.enter()
+    #expect(controller.deck.side.isIncognito == incognito)
+    #expect(app.isIncognito == incognito)
+  }
+
+  @Test func `only the deck's Incognito switch sets the mode itself`() throws {
+    let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../Sources/ArdiaDeck/Views/DeckRoot.swift").standardizedFileURL
+    var text = try String(contentsOf: root, encoding: .utf8)
+    let start = try #require(text.range(of: "func toggleSide() {"))
+    let end = try #require(text.range(of: "\n  }\n", range: start.upperBound..<text.endIndex))
+    text.removeSubrange(start.lowerBound..<end.upperBound)
+    #expect(text.contains(".onAppear { controller.enter() }"))
+    #expect(!text.contains("isIncognito"))
+  }
+
+  @Test func `opening a regular search result keeps the filter during transition, skips saving filtered scroll, and clears on re-entry`() throws {
+    let core = PreviewCoreServices(
+      tabs: [
+        CoreTab(id: "org", url: "https://example.org/", title: "Example Org", isPrivate: false, lastActiveMs: 1),
+        CoreTab(id: "com", url: "https://example.com/", title: "Example Com", isPrivate: false, lastActiveMs: 2),
+      ],
+      selectedId: "com"
+    )
+    let app = AppModel(core: core, haptics: Haptics(recordsPlayed: true))
+    let deck = DeckModel(source: ShellDeckSource(model: app), app: app)
+    deck.enter(focusing: "com")
+
+    deck.setQuery("example.org")
+    #expect(deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["org"])
+
+    deck.scroll.set(0.3)
+    let orgTab = try #require(deck.tabs.first)
+    #expect(deck.open(orgTab))
+    #expect(deck.query == "example.org")
+    #expect(deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["org"])
+
+    deck.enter(focusing: orgTab.id)
+    #expect(deck.query == "")
+    #expect(!deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["org", "com"])
+    #expect(deck.focusedTab?.id == "org")
+    #expect(deck.scroll.value == 0)
+  }
+
+  @Test func `opening an incognito search result clears the search on re-entry and shows all incognito tabs`() throws {
+    let core = PreviewCoreServices(
+      tabs: [
+        CoreTab(id: "p1", url: "https://example.com/", title: "Private Com", isPrivate: true, lastActiveMs: 1),
+        CoreTab(id: "p2", url: "https://example.org/", title: "Private Org", isPrivate: true, lastActiveMs: 2),
+      ],
+      selectedId: "p1"
+    )
+    let app = AppModel(core: core, haptics: Haptics(recordsPlayed: true))
+    let deck = DeckModel(source: ShellDeckSource(model: app), app: app)
+    deck.enter(focusing: "p1")
+    #expect(deck.side == .incognito)
+
+    deck.setQuery("example.org")
+    #expect(deck.tabs.map(\.id) == ["p2"])
+    let orgTab = try #require(deck.tabs.first)
+    #expect(deck.open(orgTab))
+    #expect(deck.query == "example.org")
+
+    deck.enter(focusing: orgTab.id)
+    #expect(deck.side == .incognito)
+    #expect(deck.query == "")
+    #expect(!deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["p1", "p2"])
+    #expect(deck.focusedTab?.id == "p2")
+  }
+
+  @Test func `leaving Tabs without opening a card clears the search on re-entry`() {
+    deck.setQuery("tab 4")
+    #expect(deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["t4"])
+
+    deck.enter(focusing: "t3")
+    #expect(deck.query == "")
+    #expect(!deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["t1", "t2", "t3", "t4", "t5"])
+    #expect(deck.focusedTab?.id == "t3")
+  }
+
+  @Test func `opening a tab without searching still restores its scroll position on re-entry`() throws {
+    deck.enter(focusing: "t3")
+    deck.scroll.set(2.3)
+    let tab = try #require(deck.tabs.first { $0.id == "t3" })
+    #expect(deck.open(tab))
+
+    deck.enter(focusing: "t3")
+    #expect(deck.scroll.value == 2.3)
+    #expect(deck.focusedTab?.id == "t3")
+  }
+
+  @Test func `clearing a search manually before opening a tab still restores its scroll position on re-entry`() throws {
+    deck.setQuery("tab 4")
+    #expect(deck.isSearching)
+    deck.setQuery("")
+    #expect(!deck.isSearching)
+
+    deck.scroll.set(2.3)
+    let tab = try #require(deck.tabs.first { $0.id == "t3" })
+    #expect(deck.open(tab))
+
+    deck.enter(focusing: "t3")
+    #expect(deck.scroll.value == 2.3)
+    #expect(deck.focusedTab?.id == "t3")
+  }
+
+  @Test func `switching spaces while searching skips saving filtered space scroll and clears search on re-entry`() throws {
+    let tabs = [
+      CoreTab(id: "h1", url: "https://home.example/1", title: "Home One", isPrivate: false, spaceId: Self.home.id, lastActiveMs: 1),
+      CoreTab(id: "h2", url: "https://home.example/2", title: "Home Two", isPrivate: false, spaceId: Self.home.id, lastActiveMs: 2),
+      CoreTab(id: "w1", url: "https://work.example/1", title: "Work Alpha", isPrivate: false, spaceId: Self.work.id, lastActiveMs: 3),
+      CoreTab(id: "w2", url: "https://work.example/2", title: "Work Two", isPrivate: false, spaceId: Self.work.id, lastActiveMs: 4),
+    ]
+    let core = PreviewCoreServices(tabs: tabs, selectedId: "h2")
+    let app = AppModel(core: core, haptics: Haptics(recordsPlayed: true))
+    let source = ShellDeckSource(model: app, spaces: [Self.home, Self.work], syncOn: true)
+    let deck = DeckModel(source: source, app: app)
+    deck.enter(focusing: "h2")
+    deck.scroll.set(1)
+    deck.selectSpace(Self.work)
+    deck.selectSpace(Self.home)
+    #expect(deck.scroll.value == 1)
+
+    deck.setQuery("Two")
+    #expect(deck.tabs.map(\.id) == ["h2"])
+    #expect(deck.scroll.value == 0)
+
+    deck.selectSpace(Self.work)
+    #expect(deck.query == "Two")
+    #expect(deck.tabs.map(\.id) == ["w2"])
+    #expect(deck.restingScroll(inSpaceAt: 0) == 1)
+
+    let workMatch = try #require(deck.tabs.first)
+    #expect(deck.open(workMatch))
+    deck.enter(focusing: workMatch.id)
+    #expect(deck.query == "")
+    #expect(!deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["w1", "w2"])
+    #expect(deck.focusedTab?.id == "w2")
+  }
+
+  @Test func `opening a tab with whitespace-only query clears query on re-entry and keeps scroll position`() throws {
+    deck.enter(focusing: "t3")
+    deck.setQuery("   ")
+    #expect(!deck.isSearching)
+    deck.scroll.set(2.3)
+    let tab = try #require(deck.tabs.first { $0.id == "t3" })
+    #expect(deck.open(tab))
+
+    deck.enter(focusing: "t3")
+    #expect(deck.query == "")
+    #expect(deck.scroll.value == 2.3)
+    #expect(deck.focusedTab?.id == "t3")
+  }
+
+  @Test func `re-entering Tabs on the opposite side clears an active search query`() {
+    let controller = DeckController(app: app, source: source)
+    controller.enter()
+    controller.deck.setQuery("Tab 4")
+    #expect(controller.deck.isSearching)
+    #expect(controller.deck.tabs.map(\.id) == ["t4"])
+
+    app.selectTab(id: "p1")
+    controller.enter()
+    #expect(controller.deck.side == .incognito)
+    #expect(controller.deck.query == "")
+    #expect(!controller.deck.isSearching)
+    #expect(controller.deck.tabs.map(\.id) == ["p1"])
   }
 }

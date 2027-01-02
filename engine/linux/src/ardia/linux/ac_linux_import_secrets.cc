@@ -761,7 +761,7 @@ std::optional<Failure> ReadChromiumAutofill(const std::string& directory, Scratc
         return it == fields->second.end() ? std::string() : it->second;
       };
       ImportedAddress address;
-      address.name = !field(7).empty() ? field(7) : JoinParts({field(3), field(5)}, " ");
+      address.name = !field(7).empty() ? field(7) : JoinParts({field(3), field(4), field(5)}, " ");
       address.organization = field(60);
       address.street = !field(77).empty() ? field(77) : JoinParts({field(30), field(31)}, "\n");
       address.city = field(33);

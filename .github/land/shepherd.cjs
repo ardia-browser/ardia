@@ -47,7 +47,9 @@ const CACHE_URGENT_BYTES = 8.5e9;
 const CACHE_PRUNE_COOLDOWN_MS = 30 * 60 * 1000;
 const FLAKY_PATH = path.join(__dirname, "flaky.json");
 const OWNER_PATH = path.join(__dirname, "..", "OWNER.td");
-const RULES = ["gate.cjs", "ui-surface.cjs", "shepherd.cjs"].map((name) => fs.readFileSync(path.join(__dirname, name), "utf8")).join("\n");
+const RULES = ["gate.cjs", "ui-surface.cjs", "shepherd.cjs", "../UI_APPROVERS.td"].map((name) => fs.readFileSync(path.join(__dirname, name), "utf8")).join("\n");
+
+const UI_RULES = crypto.createHash("sha256").update(RULES).digest("hex").slice(0, 16);
 
 const HEADER_FIELDS = `
   number title url updatedAt isDraft isCrossRepository locked headRefName headRefOid baseRefName baseRefOid mergeable state
@@ -140,7 +142,7 @@ function stalledReasons(pr, verdict, defaultBranch, jsonAttempt, { team = null, 
   if (pr.threads) reasons.push(`${pr.threads} unresolved review thread${pr.threads === 1 ? "" : "s"}`);
   if (verdict.state === "failure") reasons.push(...verdict.reasons);
   if (verdict.state === "pending") reasons.push(...verdict.reasons.map((reason) => `Still waiting: ${reason}`));
-  if (verdict.state === "success" && autoMergeAllowed && !pr.autoMerge && !reasons.length) reasons.push(`Green, but auto-merge is off: run \`scripts/dev/land ${pr.number}\``);
+  if (verdict.state === "success" && autoMergeAllowed && !pr.autoMerge && !reasons.length) reasons.push(`Green, but auto-merge is off: run \`scripts/dev/agent/land ${pr.number}\``);
   return reasons;
 }
 
@@ -156,7 +158,7 @@ function stalledBody(pr, reasons, key, now) {
     "",
     ...reasons.map((reason) => `- ${reason}`),
     "",
-    `This note updates itself and goes away once nothing holds the PR. \`scripts/dev/land --watch ${pr.number}\` waits on it.`,
+    `This note updates itself and goes away once nothing holds the PR. \`scripts/dev/agent/land --watch ${pr.number}\` waits on it.`,
   ].join("\n");
 }
 
@@ -767,7 +769,7 @@ async function run({ github, context, core, now: startedAt, clock = startedAt ==
   const stalledState = { ...(state.stalled || {}) };
   const tried = { ...(state.jsonTried || {}) };
   const visualCache = { ...(state.visualByHead || {}) };
-  const uiSurfaceCache = { ...(state.uiSurfaceByHead || {}) };
+  const uiSurfaceCache = state.uiRules === UI_RULES ? { ...state.uiSurfaceByHead } : {};
   const examined = [...(state.examinedRuns || [])];
   const read = await readBoard(github, repo, now, visualCache, uiSurfaceCache, lastBoard, core);
   if (!read) {
@@ -925,7 +927,7 @@ async function run({ github, context, core, now: startedAt, clock = startedAt ==
     autoMergeAllowed,
     prs: entries,
     actions,
-    state: { stalled: stalledState, jsonTried: tried, visualByHead: visualCache, uiSurfaceByHead: uiSurfaceCache, examinedRuns: examined.slice(-EXAMINED_KEEP), ...kept.stamps, reads },
+    state: { stalled: stalledState, jsonTried: tried, visualByHead: visualCache, uiRules: UI_RULES, uiSurfaceByHead: uiSurfaceCache, examinedRuns: examined.slice(-EXAMINED_KEEP), ...kept.stamps, reads },
   };
   if (dryRun) core.info(JSON.stringify({ actions, prs: entries.length }, null, 1));
   else await writeBoard(github, repo, board, refSha);

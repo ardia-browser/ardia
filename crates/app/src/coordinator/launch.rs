@@ -192,4 +192,23 @@ impl AppCoordinator {
         self.sweep_webkit_stores();
         self.mark_dirty();
     }
+
+    pub(crate) fn first_setup_window_opened(&self, window: gpui::WindowId) {
+        self.first_setup_windows.lock().insert(window);
+        if let Some(dir) = self.config.data_dir.clone() {
+            self.onboarding_writes.advance_legacy_intro(dir);
+        }
+    }
+
+    pub(crate) fn first_setup_window_closed(&self, closed: gpui::WindowId) {
+        if !self.first_setup_windows.lock().remove(&closed) {
+            return;
+        }
+        if self.shutting_down.load(Ordering::Acquire) {
+            return;
+        }
+        if let Some(dir) = self.config.data_dir.clone() {
+            self.onboarding_writes.mark_dismissed(dir);
+        }
+    }
 }

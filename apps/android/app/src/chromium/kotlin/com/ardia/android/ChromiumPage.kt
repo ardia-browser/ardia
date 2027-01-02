@@ -276,9 +276,9 @@ internal class ChromiumPage(
 
     override fun close() = remove()
 
-    override fun load(url: String) {
+    override fun load(url: String, kind: VisitKind) {
         if (!BrowserUrl.isWeb(url)) return
-        visit = VisitKind.Typed
+        visit = kind
         val live = navigation
         if (live == null) state.value = state.value.copy(url = url, title = "") else live.loadUrl(LoadUrlParams(url))
     }

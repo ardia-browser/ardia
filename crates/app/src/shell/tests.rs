@@ -585,6 +585,57 @@ fn the_search_bars_own_shortcut_opens_and_closes_it(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn a_linux_restart_waits_for_front_tabs_before_onboarding(cx: &mut gpui::TestAppContext) {
+    use super::{Shell, ShellEffect, ShellMode, UtilityWindowKind};
+    use state::{Action, windows::WindowKind};
+
+    let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    let _scope = crate::control_scope::ControlScope::isolated();
+    for kind in [UtilityWindowKind::Intro, UtilityWindowKind::Onboarding] {
+        for close_front in [false, true] {
+            let (app, engine) = crate::coordinator::tests::unstarted_app_with(
+                "restore-onboarding",
+                crate::CoordinatorConfig::default(),
+            );
+            let mut shell = Shell::new(app.clone(), ShellMode::Standalone);
+            app.show_windows_before_tabs();
+            app.open_the_front_window_last();
+            let open = |url: &str| {
+                app.dispatch_action(Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: Some(url.to_owned()),
+                    frame: None,
+                })
+                .unwrap()
+                .window
+                .unwrap()
+            };
+            let behind = open("https://behind.example/");
+            let front = open("https://front.example/");
+            app.take_effects();
+            app.effect(ShellEffect::OpenUtility(kind));
+            app.start();
+            assert!(cx.update(|cx| shell.apply_effects(cx)));
+            assert!(app.gpui_window(&behind).is_some());
+            assert!(app.gpui_window(&front).is_some());
+            assert!(engine.live_tabs().is_empty());
+            assert_eq!(shell.onboarding_waits, Some(kind));
+            assert!(!shell.utility.contains_key(&kind));
+            if close_front {
+                app.dispatch_action(Action::CloseWindow { window: front })
+                    .unwrap();
+            }
+            app.pump();
+            cx.update(|cx| shell.apply_effects(cx));
+            assert!(!engine.live_tabs().is_empty());
+            assert_eq!(shell.onboarding_waits, None);
+            assert!(shell.utility.contains_key(&kind));
+        }
+    }
+}
+
+#[gpui::test]
 fn presenting_the_first_window_leaves_activation_to_the_launcher(cx: &mut gpui::TestAppContext) {
     use std::sync::Arc;
 
@@ -1759,4 +1810,446 @@ fn a_quit_question_that_cannot_show_keeps_an_open_window_and_its_download(
         assert_eq!(app.is_shutting_down(), !window_is_open);
         assert_eq!(app.quit_attempt_is_live(attempt), !window_is_open);
     }
+}
+
+#[gpui::test]
+fn an_ended_system_quit_leaves_no_question_behind(cx: &mut gpui::TestAppContext) {
+    use super::{AnyWindowHandle, Shell, ShellEffect, ShellMode, WindowId};
+    use crate::AppCoordinator;
+    use engine::{EngineEvent, GlobalCommand, MockBrowserEngine, mock::MockCall};
+    use std::sync::Arc;
+    use ui::host::UiHost as _;
+
+    if !OsKind::current().is_linux() {
+        return;
+    }
+    let _scope = crate::control_scope::ControlScope::isolated();
+    cx.update(|cx| cx.set_prompt_builder(gpui::fallback_prompt_renderer));
+    for downloading in [true, false] {
+        let engine = Arc::new(MockBrowserEngine::started());
+        let app = AppCoordinator::new(
+            Arc::new(crate::test_fixtures::fresh_store(
+                state::ids::IdGen::with_launch("ended-quit"),
+            )),
+            engine.clone(),
+            crate::CoordinatorConfig::default(),
+        );
+        if downloading {
+            let id = format!("{}1", crate::webkit::downloads::ID_PREFIX);
+            let row = serde_json::from_value(serde_json::json!({
+                "id": id,
+                "url": "https://files.example/big.zip",
+                "filename": "big.zip",
+                "state": "downloading",
+            }))
+            .expect("a download row");
+            app.dispatch_quietly(state::Action::UpsertDownload {
+                download: Box::new(row),
+            });
+        } else {
+            app.dispatch_quietly(state::Action::UpdateSettings {
+                patch: state::settings::SettingsPatch::new().set("warnBeforeQuitting", true),
+                from_sync: false,
+            });
+        }
+        let windows: [AnyWindowHandle; 2] = ["left", "right"].map(|name| {
+            let handle = cx.add_window(|_, _| gpui::Empty).into();
+            app.register_gpui_window(WindowId::new(name), handle);
+            handle
+        });
+        let mut shell = Shell::new(app.clone(), ShellMode::Standalone);
+        let mut hears = |command: &str, attempt: &str, cx: &mut gpui::TestAppContext| {
+            engine.emit(EngineEvent::MenuCommand {
+                command: command.into(),
+                arg: Some(attempt.into()),
+            });
+            app.pump();
+            for effect in app.take_effects() {
+                if matches!(
+                    effect,
+                    ShellEffect::Confirm(_)
+                        | ShellEffect::ComeForwardToAsk { .. }
+                        | ShellEffect::ConfirmQuitWithDownloads { .. }
+                        | ShellEffect::DismissQuitQuestion { .. }
+                ) {
+                    cx.update(|cx| shell.apply(effect, cx));
+                }
+            }
+            for _ in 0..4 {
+                app.poll_parked();
+                cx.run_until_parked();
+            }
+        };
+        let keyboard_moves_to = |window: AnyWindowHandle, cx: &mut gpui::TestAppContext| {
+            let mut native = gpui::VisualTestContext::from_window(window, cx);
+            native.update(|window, _| window.activate_window());
+            native.run_until_parked();
+        };
+        let asking = |cx: &mut gpui::TestAppContext| {
+            windows.map(|window| {
+                window
+                    .update(cx, |_, window, _| window.has_active_prompt())
+                    .expect("an open window")
+            })
+        };
+
+        keyboard_moves_to(windows[0], cx);
+        hears("terminateRequested", "1", cx);
+        assert_eq!(asking(cx), [true, false], "downloading: {downloading}");
+        hears("terminateUnanswered", "1", cx);
+        assert_eq!(asking(cx), [false, false], "downloading: {downloading}");
+
+        hears("terminateRequested", "2", cx);
+        assert_eq!(asking(cx), [true, false], "downloading: {downloading}");
+        keyboard_moves_to(windows[1], cx);
+        hears("terminateRequested", "3", cx);
+        assert_eq!(asking(cx), [false, true], "downloading: {downloading}");
+
+        hears("terminateRequested", "4", cx);
+        assert_eq!(asking(cx), [false, true], "downloading: {downloading}");
+        cx.simulate_keystrokes(windows[1], "escape");
+        cx.run_until_parked();
+        app.poll_parked();
+        assert_eq!(asking(cx), [false, false], "downloading: {downloading}");
+        let answers: Vec<_> = engine
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                MockCall::Global(GlobalCommand::AnswerTerminate { quit, attempt }) => {
+                    Some((quit, attempt))
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(
+            answers,
+            [(false, Some("4".into()))],
+            "downloading: {downloading}"
+        );
+
+        let mut attempt = 4;
+        let mut asked_in = None;
+        for steps in 0..4_u32.pow(3) {
+            for place in 0..3 {
+                match steps / 4_u32.pow(place) % 4 {
+                    window @ (0 | 1) => {
+                        attempt += 1;
+                        asked_in = Some(window as usize);
+                        keyboard_moves_to(windows[window as usize], cx);
+                        hears("terminateRequested", &attempt.to_string(), cx);
+                    }
+                    2 => {
+                        asked_in = None;
+                        hears("terminateUnanswered", &attempt.to_string(), cx);
+                    }
+                    _ => {
+                        if let Some(window) = asked_in.take() {
+                            cx.simulate_keystrokes(windows[window], "escape");
+                            cx.run_until_parked();
+                            app.poll_parked();
+                        }
+                    }
+                }
+                assert_eq!(
+                    asking(cx),
+                    [asked_in == Some(0), asked_in == Some(1)],
+                    "downloading: {downloading}, steps {steps} at {place}"
+                );
+            }
+        }
+    }
+}
+
+fn setup_shell_with_data_dir(
+    dir: &std::path::Path,
+    label: &str,
+    cx: &mut gpui::TestAppContext,
+) -> (std::sync::Arc<crate::AppCoordinator>, super::Shell) {
+    use engine::{BrowserEngine, MockBrowserEngine};
+    use state::ids::IdGen;
+    use std::sync::Arc;
+
+    let store = Arc::new(crate::test_fixtures::fresh_store(IdGen::with_launch(label)));
+    let engine: Arc<dyn BrowserEngine> = Arc::new(MockBrowserEngine::started());
+    let app = crate::AppCoordinator::new(
+        store,
+        engine,
+        crate::CoordinatorConfig {
+            data_dir: Some(dir.to_path_buf()),
+            ..crate::CoordinatorConfig::default()
+        },
+    );
+    cx.update(|cx| super::watch_closed_windows(app.clone(), cx));
+    let shell = super::Shell::new(app.clone(), super::ShellMode::Standalone);
+    (app, shell)
+}
+
+#[gpui::test]
+fn closing_the_first_setup_window_stops_it_reopening_at_launch(cx: &mut gpui::TestAppContext) {
+    use std::time::{Duration, Instant};
+    use ui::host::UtilityWindowKind;
+
+    for via_shortcut in [false, true] {
+        let dir = tempfile::tempdir().expect("dir");
+        let (app, mut shell) = setup_shell_with_data_dir(dir.path(), "setup-close", cx);
+        cx.update(|cx| {
+            ui::bind_global_keybindings(cx);
+            shell.apply(super::ShellEffect::OpenOnboardingPicker, cx);
+        });
+        cx.run_until_parked();
+        let handle = *shell
+            .utility
+            .get(&UtilityWindowKind::Onboarding)
+            .expect("onboarding opened");
+        assert!(
+            handle
+                .downcast::<ui::onboarding::OnboardingWindowView>()
+                .is_some()
+        );
+        handle
+            .update(cx, |_, window, cx| {
+                if via_shortcut {
+                    window.dispatch_action(
+                        Box::new(ui::keybindings::RunCommand::new("std:closeWindow:")),
+                        cx,
+                    );
+                } else {
+                    window.remove_window();
+                }
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert!(app.begin_shutdown());
+        assert!(
+            app.onboarding_writes
+                .flush_by(Instant::now() + Duration::from_secs(5))
+        );
+        let record = crate::onboarding_doc::read(dir.path()).expect("saved onboarding");
+        assert!(record.completed, "via_shortcut={via_shortcut}");
+        let saved = crate::onboarding_launch::SavedOnboarding::of_record(&record);
+        assert!(!crate::onboarding_launch::wanted_at_boot(
+            true,
+            Some(saved),
+            true
+        ));
+        assert_eq!(
+            crate::onboarding_launch::launch_window(true, false, Some(saved)),
+            None
+        );
+    }
+}
+
+#[gpui::test]
+fn closing_first_setup_under_reduce_motion_stops_it_reopening(cx: &mut gpui::TestAppContext) {
+    use std::time::{Duration, Instant};
+    use ui::host::UtilityWindowKind;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (app, mut shell) = setup_shell_with_data_dir(dir.path(), "setup-reduce-motion", cx);
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        shell.show_utility(UtilityWindowKind::Intro, true, cx);
+    });
+    cx.run_until_parked();
+    let handle = *shell
+        .utility
+        .get(&UtilityWindowKind::Intro)
+        .expect("intro fallback opened onboarding");
+    assert!(
+        handle
+            .downcast::<ui::onboarding::OnboardingWindowView>()
+            .is_some()
+    );
+    handle
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(app.begin_shutdown());
+    assert!(
+        app.onboarding_writes
+            .flush_by(Instant::now() + Duration::from_secs(5))
+    );
+    let record = crate::onboarding_doc::read(dir.path()).expect("saved onboarding");
+    assert!(record.completed);
+    assert_eq!(
+        crate::onboarding_launch::launch_window(
+            true,
+            false,
+            Some(crate::onboarding_launch::SavedOnboarding::of_record(
+                &record
+            ))
+        ),
+        None
+    );
+}
+
+#[gpui::test]
+fn legacy_intro_record_opens_setup_without_replaying_intro_and_stops_on_close(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::time::{Duration, Instant};
+    use ui::host::UtilityWindowKind;
+
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(
+        dir.path().join(state::persistence::documents::ONBOARDING),
+        br#"{"version":1,"startedAt":1,"step":"intro"}"#,
+    )
+    .expect("seed legacy intro");
+    let initial = crate::onboarding_doc::read(dir.path()).expect("legacy record");
+    let initial_saved = crate::onboarding_launch::SavedOnboarding::of_record(&initial);
+    assert_eq!(
+        crate::onboarding_launch::launch_window(true, false, Some(initial_saved)),
+        Some(UtilityWindowKind::Onboarding)
+    );
+    let (app, mut shell) = setup_shell_with_data_dir(dir.path(), "legacy-intro", cx);
+    cx.update(|cx| shell.open_utility(UtilityWindowKind::Onboarding, cx));
+    cx.run_until_parked();
+    assert!(
+        app.onboarding_writes
+            .flush_by(Instant::now() + Duration::from_secs(5))
+    );
+    let migrated = crate::onboarding_doc::read(dir.path()).expect("migrated record");
+    assert!(!migrated.completed);
+    assert_eq!(migrated.step.as_deref(), Some("source"));
+    let handle = *shell
+        .utility
+        .get(&UtilityWindowKind::Onboarding)
+        .expect("onboarding opened");
+    assert!(
+        handle
+            .downcast::<ui::onboarding::OnboardingWindowView>()
+            .is_some()
+    );
+    handle
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(
+        app.onboarding_writes
+            .flush_by(Instant::now() + Duration::from_secs(5))
+    );
+    let dismissed = crate::onboarding_doc::read(dir.path()).expect("dismissed record");
+    assert!(dismissed.completed);
+    assert_eq!(dismissed.step.as_deref(), Some("source"));
+    let dismissed_saved = crate::onboarding_launch::SavedOnboarding::of_record(&dismissed);
+    assert!(!crate::onboarding_launch::wanted_at_boot(
+        true,
+        Some(dismissed_saved),
+        true
+    ));
+    assert_eq!(
+        crate::onboarding_launch::launch_window(true, false, Some(dismissed_saved)),
+        None
+    );
+
+    cx.update(|cx| shell.show_utility(UtilityWindowKind::Onboarding, true, cx));
+    cx.run_until_parked();
+    let redo = shell
+        .utility
+        .get(&UtilityWindowKind::Onboarding)
+        .copied()
+        .and_then(|handle| handle.downcast::<ui::onboarding::OnboardingWindowView>())
+        .expect("redo onboarding opened");
+    assert!(redo.read_with(cx, |view, _| view.flow().redo).unwrap());
+    redo.update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(app.begin_shutdown());
+    assert!(
+        app.onboarding_writes
+            .flush_by(Instant::now() + Duration::from_secs(5))
+    );
+    let after_redo = crate::onboarding_doc::read(dir.path()).expect("after redo");
+    assert!(after_redo.completed);
+}
+
+#[gpui::test]
+fn quitting_while_first_setup_is_open_keeps_onboarding_unfinished_past_intro(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::time::{Duration, Instant};
+    use ui::host::UtilityWindowKind;
+
+    let dir = tempfile::tempdir().expect("dir");
+    std::fs::write(
+        dir.path().join(state::persistence::documents::ONBOARDING),
+        br#"{"version":1,"startedAt":1,"step":"intro"}"#,
+    )
+    .expect("seed legacy intro");
+    let (app, mut shell) = setup_shell_with_data_dir(dir.path(), "setup-quit", cx);
+    cx.update(|cx| shell.show_utility(UtilityWindowKind::Onboarding, true, cx));
+    cx.run_until_parked();
+    let handle = *shell
+        .utility
+        .get(&UtilityWindowKind::Onboarding)
+        .expect("onboarding opened");
+    assert!(app.begin_shutdown());
+    app.first_setup_window_closed(handle.window_id());
+    assert!(
+        app.onboarding_writes
+            .flush_by(Instant::now() + Duration::from_secs(5))
+    );
+    let record = crate::onboarding_doc::read(dir.path()).expect("saved onboarding");
+    assert!(!record.completed);
+    assert_eq!(record.step.as_deref(), Some("source"));
+}
+
+#[gpui::test]
+fn closing_original_reduce_motion_setup_after_opening_second_setup_still_dismisses_onboarding(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::time::{Duration, Instant};
+    use ui::host::UtilityWindowKind;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (app, mut shell) = setup_shell_with_data_dir(dir.path(), "setup-reduce-motion-redo", cx);
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        shell.show_utility(UtilityWindowKind::Intro, true, cx);
+    });
+    cx.run_until_parked();
+    let first = *shell
+        .utility
+        .get(&UtilityWindowKind::Intro)
+        .expect("reduce-motion first setup opened");
+    assert!(
+        first
+            .downcast::<ui::onboarding::OnboardingWindowView>()
+            .is_some()
+    );
+    cx.update(|cx| shell.open_utility(UtilityWindowKind::Onboarding, cx));
+    cx.run_until_parked();
+    let second = *shell
+        .utility
+        .get(&UtilityWindowKind::Onboarding)
+        .expect("second setup opened");
+    assert_ne!(second.window_id(), first.window_id());
+    assert!(
+        second
+            .downcast::<ui::onboarding::OnboardingWindowView>()
+            .is_some()
+    );
+    first
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(app.begin_shutdown());
+    app.first_setup_window_closed(second.window_id());
+    assert!(
+        app.onboarding_writes
+            .flush_by(Instant::now() + Duration::from_secs(5))
+    );
+    let record = crate::onboarding_doc::read(dir.path()).expect("saved onboarding");
+    assert!(record.completed);
+    assert_eq!(
+        crate::onboarding_launch::launch_window(
+            true,
+            false,
+            Some(crate::onboarding_launch::SavedOnboarding::of_record(
+                &record
+            ))
+        ),
+        None
+    );
 }

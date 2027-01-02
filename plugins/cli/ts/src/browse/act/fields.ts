@@ -33,6 +33,7 @@ import { formatG } from "../../util/numbers.ts";
 import { joinedWords } from "../../util/space.ts";
 import { codePointCount } from "../../util/codepoints.ts";
 import { reprText } from "../../util/repr.ts";
+import { quoteShellWord } from "../../util/shell-words.ts";
 import { casefold } from "../../util/unicode.ts";
 
 export const SUGGESTION_TIMEOUT = 4.0;
@@ -144,7 +145,7 @@ export async function notEditableMessage(page: Page, element: Element): Promise<
     return `Element ${element.label} isn't an editable field`;
   }
   const named = facts["name"] ? `${String(facts["role"])} "${String(facts["name"])}"` : String(facts["role"]);
-  if (facts["combo"]) return `${element.label} is a ${named}, not a text field: pick from it with \`select ${element.label} <option>\``;
+  if (facts["combo"]) return `${element.label} is a ${named}, not a text field: pick from it with \`select ${quoteShellWord(element.label)} <option>\``;
   if ((facts["popup"] && facts["popup"] !== "false") || facts["expands"]) {
     return (
       `${element.label} is a ${named} that opens a picker, not a text field: click it, then click the value in what opens ` +

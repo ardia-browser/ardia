@@ -58,6 +58,7 @@ internal enum class SettingsPane(val title: String) {
     FilterLists(FilterListWords.title),
     FilterList("Filter List"),
     MyFilters(FilterListWords.myFilters),
+    TrustedSites(TrustedSitesWords.title),
     Experimental("Experimental"),
     BrowseForMe("Browse for Me"),
     PinchToSummarize("Pinch to Summarize"),
@@ -241,6 +242,7 @@ private fun SettingsDestination(
             )
             SettingsPane.FilterList -> FilterListPane(browser, shownFilterListId ?: FilterListsNav.shownId, done = pop)
             SettingsPane.MyFilters -> MyFiltersPane(browser)
+            SettingsPane.TrustedSites -> TrustedSitesPane(browser.blocking)
             SettingsPane.Experimental -> ExperimentalPane(browser, push)
             SettingsPane.BrowseForMe -> com.ardia.android.reading.BrowseForMeSettingsPane(browser.reading)
             SettingsPane.PinchToSummarize -> PinchToSummarizePane(browser)

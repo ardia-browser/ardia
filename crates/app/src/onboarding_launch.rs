@@ -8,11 +8,15 @@ pub struct SavedOnboarding {
 }
 
 impl SavedOnboarding {
-    pub fn of_record(record: &ui::OnboardingRecord) -> Self {
+    pub fn of_step(completed: bool, step: Option<&str>) -> Self {
         Self {
-            completed: record.completed,
-            at_intro: record.step.as_deref().is_none_or(|step| step == "intro"),
+            completed,
+            at_intro: step.is_none(),
         }
+    }
+
+    pub fn of_record(record: &ui::OnboardingRecord) -> Self {
+        Self::of_step(record.completed, record.step.as_deref())
     }
 }
 
@@ -96,6 +100,22 @@ fn an_unfinished_onboarding_reopens_on_every_foreground_launch() {
     }
 }
 
+#[cfg(kani)]
+#[kani::proof]
+fn a_legacy_intro_record_never_replays_the_intro_at_launch() {
+    let startup_wants: bool = kani::any();
+    let has_saved_session: bool = kani::any();
+    let background: bool = kani::any();
+    let completed: bool = kani::any();
+    let saved = SavedOnboarding::of_step(completed, Some("intro"));
+    assert!(!saved.at_intro);
+    let wanted = wanted_at_boot(startup_wants, Some(saved), has_saved_session);
+    assert_ne!(
+        launch_window(wanted, background, Some(saved)),
+        Some(UtilityWindowKind::Intro)
+    );
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -114,6 +134,7 @@ mod tests {
         HandOff,
         UserLeaves,
         IntroCloses,
+        CloseSetup,
         Complete,
         Quit,
     }
@@ -211,7 +232,9 @@ mod tests {
                         self.front = Some(Front::Onboarding);
                     }
                 }
-                Event::Complete if self.onboarding_open() && !self.intro_open() => {
+                Event::CloseSetup | Event::Complete
+                    if self.onboarding_open() && !self.intro_open() =>
+                {
                     self.saved = Some(SavedOnboarding {
                         completed: true,
                         at_intro: false,
@@ -268,7 +291,7 @@ mod tests {
         }
     }
 
-    const EVENTS: [Event; 7] = [
+    const EVENTS: [Event; 8] = [
         Event::Launch {
             startup_wants: true,
         },
@@ -278,6 +301,7 @@ mod tests {
         Event::HandOff,
         Event::UserLeaves,
         Event::IntroCloses,
+        Event::CloseSetup,
         Event::Complete,
         Event::Quit,
     ];
@@ -374,13 +398,57 @@ mod tests {
     }
 
     #[test]
-    fn a_record_reads_as_at_intro_until_it_names_a_later_step() {
+    fn closing_setup_or_legacy_intro_never_reopens_or_replays_intro() {
+        let mut fresh = Model::new(false);
+        for event in [
+            Event::Launch {
+                startup_wants: true,
+            },
+            Event::HandOff,
+            Event::IntroCloses,
+            Event::CloseSetup,
+            Event::Quit,
+            Event::Launch {
+                startup_wants: true,
+            },
+        ] {
+            fresh.step(event);
+        }
+        assert!(fresh.saved.is_some_and(|saved| saved.completed));
+        assert!(!fresh.intro_open() && !fresh.onboarding_open());
+
+        let legacy = SavedOnboarding::of_step(false, Some("intro"));
+        let mut upgraded = Model::new(false);
+        upgraded.saved = Some(legacy);
+        upgraded.has_saved_session = true;
+        upgraded.step(Event::Launch {
+            startup_wants: true,
+        });
+        assert!(!upgraded.intro_open() && upgraded.onboarding_open());
+        upgraded.step(Event::CloseSetup);
+        upgraded.step(Event::Quit);
+        upgraded.step(Event::Launch {
+            startup_wants: true,
+        });
+        assert!(!upgraded.intro_open() && !upgraded.onboarding_open());
+    }
+
+    #[test]
+    fn legacy_intro_records_skip_the_intro_at_launch() {
         let record = |step: Option<&str>| ui::OnboardingRecord {
             step: step.map(str::to_owned),
             ..ui::OnboardingRecord::default()
         };
         assert!(SavedOnboarding::of_record(&record(None)).at_intro);
-        assert!(SavedOnboarding::of_record(&record(Some("intro"))).at_intro);
+        assert!(!SavedOnboarding::of_record(&record(Some("intro"))).at_intro);
         assert!(!SavedOnboarding::of_record(&record(Some("source"))).at_intro);
+        assert_eq!(
+            launch_window(
+                true,
+                false,
+                Some(SavedOnboarding::of_record(&record(Some("intro"))))
+            ),
+            Some(UtilityWindowKind::Onboarding)
+        );
     }
 }

@@ -112,6 +112,92 @@ struct AirTrafficStoreTests {
     #expect(AirTrafficStore(defaults: defaults).rules.isEmpty)
   }
 
+  static let future = #"{"condition":{"header":{"name":"X-Team"}},"enabled":true,"id":"future","target":{"incognito":{}}}"#
+
+  func seeded(_ entries: [String]) throws -> UserDefaults {
+    let defaults = try freshDefaults()
+    defaults.set(Data("[\(entries.joined(separator: ","))]".utf8), forKey: AirTrafficStore.defaultsKey)
+    return defaults
+  }
+
+  func text(_ id: String) throws -> String {
+    String(decoding: try JSONEncoder().encode(AirTrafficRule(id: id, condition: .site(host: "\(id).example"), target: .incognito)), as: UTF8.self)
+  }
+
+  func storedOrder(_ defaults: UserDefaults) throws -> [String] {
+    let data = try #require(defaults.data(forKey: AirTrafficStore.defaultsKey))
+    let list = try #require(try JSONSerialization.jsonObject(with: data) as? [Any])
+    return list.map { ($0 as? [String: Any])?["id"] as? String ?? "\($0)" }
+  }
+
+  @Test func `an unreadable rule hides only itself and keeps its place through every edit`() throws {
+    let defaults = try seeded([text("a"), Self.future, text("b"), "7"])
+    let store = AirTrafficStore(defaults: defaults)
+    #expect(store.rules.map(\.id) == ["a", "b"])
+    #expect(store.target(for: "https://b.example/") == .incognito)
+    #expect(store.add(AirTrafficRule(id: "c", condition: .anyLink, target: .incognito)))
+    #expect(try storedOrder(defaults) == ["a", "future", "b", "7", "c"])
+    #expect(store.update(AirTrafficRule(id: "b", condition: .anyLink, target: .space(id: "work"))))
+    store.setEnabled(id: "a", false)
+    #expect(try storedOrder(defaults) == ["a", "future", "b", "7", "c"])
+    store.remove(ids: ["a"])
+    #expect(try storedOrder(defaults) == ["future", "b", "7", "c"])
+    #expect(AirTrafficStore(defaults: defaults).rules == store.rules)
+    store.remove(ids: ["b", "c"])
+    #expect(store.rules.isEmpty)
+    #expect(try storedOrder(defaults) == ["future", "7"])
+    let saved = String(decoding: try #require(defaults.data(forKey: AirTrafficStore.defaultsKey)), as: UTF8.self)
+    #expect(saved == "[\(Self.future),7]")
+  }
+
+  @Test func `a move keeps every other rule in order around the unreadable one`() throws {
+    let ids = ["a", "b", "c"]
+    for place in 0...ids.count {
+      for source in ids.indices {
+        for destination in 0...ids.count {
+          var entries = try ids.map(text)
+          entries.insert(Self.future, at: place)
+          let defaults = try seeded(entries)
+          let store = AirTrafficStore(defaults: defaults)
+          let before = try storedOrder(defaults)
+          store.move(fromOffsets: IndexSet(integer: source), toOffset: destination)
+          var expected = ids
+          expected.remove(at: source)
+          expected.insert(ids[source], at: destination > source ? destination - 1 : destination)
+          let after = try storedOrder(defaults)
+          #expect(store.rules.map(\.id) == expected)
+          #expect(after.filter { $0 != "future" } == expected)
+          #expect(after.filter { $0 != ids[source] } == before.filter { $0 != ids[source] })
+          if expected == ids { #expect(after == before) }
+        }
+      }
+    }
+  }
+
+  @Test func `text that is not a list is kept when a rule is added`() throws {
+    for raw in ["nope", "{broken", #"{"id":"a"}"#, #""text""#] {
+      let defaults = try freshDefaults()
+      defaults.set(Data(raw.utf8), forKey: AirTrafficStore.defaultsKey)
+      let store = AirTrafficStore(defaults: defaults)
+      #expect(store.rules.isEmpty)
+      store.add(AirTrafficRule(id: "a", condition: .anyLink, target: .incognito))
+      store.setEnabled(id: "a", false)
+      #expect(try storedOrder(defaults) == [raw, "a"])
+      #expect(AirTrafficStore(defaults: defaults).rules == store.rules)
+    }
+  }
+
+  @Test func `rules past the limit stay stored and repeated ids do not`() throws {
+    let count = AirTrafficStore.mostRules + 2
+    let defaults = try seeded((0..<count).map { try text("r\($0)") } + [text("r1")])
+    let store = AirTrafficStore(defaults: defaults)
+    #expect(store.rules.count == AirTrafficStore.mostRules)
+    store.remove(ids: ["r0"])
+    #expect(!store.canAdd)
+    #expect(store.rules.last?.id == "r100")
+    #expect(try storedOrder(defaults) == (1..<count).map { "r\($0)" })
+  }
+
   @Test func `the target comes from the first matching rule`() throws {
     let store = AirTrafficStore(defaults: try freshDefaults())
     store.add(AirTrafficRule(id: "bank", condition: .site(host: "bank.example"), target: .incognito))

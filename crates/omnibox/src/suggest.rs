@@ -13,6 +13,7 @@ mod page_use;
 mod ranked;
 mod session;
 mod top;
+mod words;
 use matches::{Planes, QueryFilter};
 pub use page_key::{document_key, page_key, route_of, with_root_slash};
 use page_key::{plain_fragment, with_host_case};
@@ -25,6 +26,7 @@ use std::ops::Range;
 use std::sync::Arc;
 pub use top::best_by_key;
 use top::{Descending, Top};
+use words::{QueryToken, count_words, is_word};
 mod indexed_url;
 use indexed_url::{IndexedUrl, clip, words_of};
 use memchr::memmem::Finder;
@@ -275,7 +277,7 @@ impl Candidate {
         let title_lower = clip(title, MAX_INDEXED_TITLE).to_lowercase();
         let host_lower = shown
             .lower
-            .split(['/', '?', '#'])
+            .split(['/', '\\', '?', '#'])
             .next()
             .unwrap_or("")
             .to_owned();
@@ -397,18 +399,12 @@ impl<'a> SuggestOptions<'a> {
     }
 }
 
-struct QueryToken {
-    raw: String,
-    spaced: String,
-    is_word: bool,
-    at_least_3_chars: bool,
-}
-
 struct Query {
     q_finder: Finder<'static>,
     spaced_q: Finder<'static>,
     line_q: Finder<'static>,
     q_at_least_2_chars: bool,
+    word_count: usize,
     tokens: Vec<QueryToken>,
     needle: Finder<'static>,
     word: bool,
@@ -423,23 +419,13 @@ fn has(haystack: &str, needle: &Finder<'_>) -> bool {
     needle.find(haystack.as_bytes()).is_some()
 }
 
-fn is_word(text: &str) -> bool {
-    !text.is_empty()
-        && text
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
-}
-
 impl Query {
     fn new(q: &str) -> Self {
-        let tokens: Vec<QueryToken> = q
-            .split_whitespace()
-            .map(|token| QueryToken {
-                raw: token.to_owned(),
-                spaced: format!(" {token}"),
-                is_word: is_word(token),
-                at_least_3_chars: token.chars().count() >= 3,
-            })
+        let words = count_words(q.split_whitespace());
+        let word_count = words.iter().map(|(_, times)| *times as usize).sum();
+        let tokens: Vec<QueryToken> = words
+            .into_iter()
+            .map(|(word, times)| QueryToken::new(word, times))
             .collect();
         let needle = tokens
             .iter()
@@ -454,6 +440,7 @@ impl Query {
             spaced_q: finder(&format!(" {q}")),
             line_q: finder(&format!("\n{q}")),
             needle,
+            word_count,
             tokens,
             q_finder: finder(q),
         }
@@ -494,13 +481,13 @@ impl Query {
         }
         for token in &self.tokens {
             if token.is_word && c.title_words.contains(&token.spaced) {
-                s += 15.0;
+                s += 15.0 * token.times;
             } else if token.is_word && c.shown.words.contains(&token.spaced) {
-                s += 10.0;
+                s += 10.0 * token.times;
             } else if token.at_least_3_chars
                 && (title.contains(token.raw.as_str()) || shown.contains(token.raw.as_str()))
             {
-                s += 5.0;
+                s += 5.0 * token.times;
             } else {
                 return 0.0;
             }
@@ -509,7 +496,7 @@ impl Query {
     }
 
     fn score(&self, c: &Candidate) -> f64 {
-        if self.tokens.len() == 1 {
+        if self.word_count == 1 {
             self.score_word(c, true, true)
         } else {
             self.score_words(c)
@@ -529,7 +516,7 @@ fn inline_target(q: &str, c: &Candidate) -> (String, String) {
     let host = c
         .shown
         .display
-        .split(['/', '?', '#'])
+        .split(['/', '\\', '?', '#'])
         .next()
         .unwrap_or("")
         .to_owned();
@@ -573,7 +560,8 @@ fn typed_end(text: &str, q: &str) -> Option<usize> {
 }
 
 fn address_break(text: &str) -> Option<usize> {
-    text.bytes().position(|b| matches!(b, b'/' | b'?' | b'#'))
+    text.bytes()
+        .position(|b| matches!(b, b'/' | b'\\' | b'?' | b'#'))
 }
 
 fn path_start(display: &str) -> Option<usize> {
@@ -753,7 +741,7 @@ fn suggest(
     let bare = strip_web_scheme(query);
     let q = bare.to_lowercase();
     let parsed = Query::new(&q);
-    let one_word = parsed.tokens.len() == 1;
+    let one_word = parsed.word_count == 1;
     let no_inline = options.prevent_inline
         || (one_word && raw.len() != query.len() && raw.ends_with(char::is_whitespace));
     let completes = one_word && !no_inline;
@@ -3229,6 +3217,15 @@ mod tests {
     fn keys_normalize_root_slashes_and_routes() {
         assert_eq!(with_root_slash("https://a.com"), "https://a.com/");
         assert_eq!(with_root_slash("https://a.com?x"), "https://a.com/?x");
+        assert_eq!(
+            with_root_slash("https://a.com\\dir/page"),
+            "https://a.com\\dir/page"
+        );
+        assert_eq!(with_root_slash("https://a.com\\"), "https://a.com\\");
+        assert_eq!(
+            crate::typed_redirects::normalized_url("https://a.com\\dir/page"),
+            "https://a.com\\dir/page"
+        );
         assert_eq!(with_root_slash("ftp://a"), "ftp://a");
         assert_eq!(
             page_key("https://a.com/x/#/route"),
@@ -3571,5 +3568,19 @@ mod tests {
                 "{typed}: the host, not the saved #grid"
             );
         }
+    }
+
+    #[test]
+    fn backslash_host_never_inline_completes_as_the_spoofed_host() {
+        let history = vec![saved(
+            "https://evil.example\\@github.com/login",
+            "Login",
+            None,
+        )];
+        let spoof = suggest_from("github.co", history.clone(), vec![]);
+        assert_eq!(spoof.completion, "");
+        let actual = suggest_from("evil.ex", history, vec![]);
+        assert_eq!(actual.completion, "ample");
+        assert_eq!(page(&actual.items[0]).0, "https://evil.example/");
     }
 }

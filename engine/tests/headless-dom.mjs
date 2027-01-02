@@ -94,7 +94,7 @@ export function stopTree(child, { profile = null, windows = process.platform ===
   }
 }
 
-export function dumpDom(chrome, args, { marker, profile = null, timeoutMs = 60_000, drainMs = 500, stopMs = 5_000, stop = stopTree, setTimer = setTimeout, clearTimer = clearTimeout }) {
+export function dumpDom(chrome, args, { marker, profile = null, timeoutMs = 60_000, drainMs = 5_000, stopMs = 5_000, stop = stopTree, setTimer = setTimeout, clearTimer = clearTimeout }) {
   if (!marker) throw new Error("dumpDom needs the end marker the page writes last (see dumpEnd)");
   return new Promise((resolve, reject) => {
     const windows = process.platform === "win32";
@@ -132,13 +132,15 @@ export function dumpDom(chrome, args, { marker, profile = null, timeoutMs = 60_0
       stopChild();
       child.stdout.destroy();
       child.stderr.destroy();
-      later(stopMs, () => {
-        if (closed) return;
-        closed = true;
-        child.unref();
-        outcome = { error: new Error(`${chrome} did not close within ${stopMs} ms of being stopped`) };
-        settle();
-      });
+      if (!closed) {
+        later(stopMs, () => {
+          if (closed) return;
+          closed = true;
+          child.unref();
+          outcome = { error: new Error(`${chrome} did not close within ${stopMs} ms of being stopped`) };
+          settle();
+        });
+      }
       settle();
     };
     const decide = () => {
@@ -162,8 +164,8 @@ export function dumpDom(chrome, args, { marker, profile = null, timeoutMs = 60_0
     child.on("exit", (code, signal) => {
       exited = { code, signal };
       clearTimer(deadline);
-      stopChild();
-      if (!outcome) later(drainMs, () => outcome || decide());
+      if (outcome) stopChild();
+      else later(drainMs, () => outcome || decide());
     });
     child.on("close", (code, signal) => {
       exited ??= { code, signal };

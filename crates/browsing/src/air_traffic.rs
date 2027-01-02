@@ -1,3 +1,4 @@
+use omnibox::engines::is_google_host;
 use omnibox::url::{display_host, is_ipv4};
 
 pub const MAX_LINK_TEXT: usize = 2048;
@@ -33,7 +34,11 @@ pub fn site_host(input: &str) -> Option<String> {
     let text = if typed.contains("://") {
         url::Url::parse(&typed).ok()?.host_str()?.to_owned()
     } else {
-        typed.split(['/', '?', '#']).next().unwrap_or("").to_owned()
+        typed
+            .split(['/', '\\', '?', '#'])
+            .next()
+            .unwrap_or("")
+            .to_owned()
     };
     let text = text
         .strip_prefix("*.")
@@ -435,22 +440,6 @@ fn wildcard_matches(pattern: &str, href: &str) -> bool {
         .any(|h| glob_matches(&glob, &format!("{h}{rest}")))
 }
 
-fn is_google_host(host: &str) -> bool {
-    let bare = host.strip_prefix("www.").unwrap_or(host);
-    let Some(rest) = bare.strip_prefix("google.") else {
-        return false;
-    };
-    let lower_letters = |part: &str, sizes: std::ops::RangeInclusive<usize>| {
-        sizes.contains(&part.len()) && part.bytes().all(|c| c.is_ascii_lowercase())
-    };
-    let mut parts = rest.split('.');
-    match (parts.next(), parts.next(), parts.next()) {
-        (Some(a), None, None) => lower_letters(a, 2..=3),
-        (Some(a), Some(b), None) => lower_letters(a, 2..=3) && lower_letters(b, 2..=2),
-        _ => false,
-    }
-}
-
 fn wrapper_params(host: &str, path: &str) -> Option<&'static [&'static str]> {
     if is_google_host(host) && path == "/url" {
         return Some(&["q", "url"]);
@@ -617,6 +606,21 @@ mod tests {
         assert_eq!(site_host("*.example.com/x"), Some("example.com".into()));
         assert_eq!(site_host("bad host"), None);
         assert_eq!(site_host(""), None);
+    }
+
+    #[test]
+    fn site_host_ends_at_backslash_like_slash() {
+        assert_eq!(
+            site_host("evil.example\\@good.example"),
+            Some("evil.example".into())
+        );
+        assert_eq!(site_host("evil.example.\\x"), Some("evil.example".into()));
+        assert_eq!(site_host("*.example.com\\x"), Some("example.com".into()));
+        assert_eq!(
+            site_host("https://evil.example\\@good.example/x"),
+            Some("evil.example".into())
+        );
+        assert_eq!(site_host("\\evil.example"), None);
     }
 
     #[test]

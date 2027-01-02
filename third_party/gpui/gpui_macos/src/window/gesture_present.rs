@@ -341,6 +341,7 @@ fn tick(window_state: &Rc<Mutex<MacWindowState>>) {
     if metal_frames.gesture_tick() == GestureTransition::Exit {
         let mut lock = window_state.lock();
         metal_frames.exit_gesture_mode(&mut lock.renderer);
+        lock.clear_idle_transaction_state();
         lock.finish_traffic_light_fade();
         let has_work = lock.frame_demand.pending()
             || lock.commit_request.is_pending()

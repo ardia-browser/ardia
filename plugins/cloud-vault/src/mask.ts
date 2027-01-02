@@ -1,3 +1,5 @@
+import { parseOrigin } from "./matching.ts";
+
 export const BULLET = "•";
 
 export function masked(secret: string): string {
@@ -17,13 +19,13 @@ export function maskedEdit(secret: string, shown: string): string {
 }
 
 export function hostLabel(url: string | null | undefined): string {
-  const match = /^https?:\/\/(?:[^@/?#]*@)?([^/:?#]+)/i.exec(url ?? "");
-  return match ? match[1].toLowerCase() : "";
+  return url ? (parseOrigin(url)?.host ?? "") : "";
 }
 
 export function syncLabel(lastSyncAt: number | null, pending: number, now: number): string {
   if (pending > 0) return `${pending} change${pending === 1 ? "" : "s"} waiting to sync`;
   if (lastSyncAt === null) return "Not synced yet";
   const minutes = Math.floor((now - lastSyncAt) / 60_000);
-  return minutes < 1 ? "Synced just now" : `Synced ${minutes} min ago`;
+  if (minutes < 1) return "Synced just now";
+  return minutes < 60 ? `Synced ${minutes} min ago` : `Synced ${Math.floor(minutes / 60)} hr ago`;
 }

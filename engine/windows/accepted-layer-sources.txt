@@ -1,5 +1,7 @@
 ac_adaptive_dark.cc
 ac_adaptive_dark_policy.h
+ac_auto_pip.cc
+ac_auto_pip.h
 ac_autofill.cc
 ac_autofill_edit.cc
 ac_autofill_import.cc
@@ -103,6 +105,7 @@ ac_downloads_list_gate.h
 ac_engine.cc
 ac_engine.h
 ac_extension_actions.cc
+ac_extension_grants.cc
 ac_extension_sites.cc
 ac_extension_sites_internal.h
 ac_extension_summary.cc
@@ -111,11 +114,13 @@ ac_extensions.cc
 ac_extensions_install_crx.cc
 ac_extensions_load_health.cc
 ac_extensions_reload.cc
+ac_extensions_reload.h
 ac_extensions_sync.cc
 ac_extensions_sync_apply.cc
 ac_extensions_sync_approval.cc
 ac_extensions_sync_installers.cc
 ac_extensions_sync_internal.h
+ac_external_apps_desktop.cc
 ac_favicon_touch_throttle.h
 ac_favicons.cc
 ac_history.cc

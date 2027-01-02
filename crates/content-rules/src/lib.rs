@@ -1,7 +1,10 @@
 pub mod compile_guard;
 pub mod filter_files;
+mod hosts;
 pub mod packer;
 pub mod phone;
+pub mod refused;
+pub mod rule_key;
 pub mod saves;
 pub mod turns;
 pub mod user_filters;
@@ -139,7 +142,7 @@ pub fn wanted_rulesets(bundled: Option<&Bundled>, settings: &Settings) -> Vec<St
             .map(|ruleset| ruleset.id.clone())
             .collect();
     };
-    let chosen: BTreeSet<&str> = chosen.iter().map(String::as_str).collect();
+    let chosen: BTreeSet<String> = chosen.iter().map(|list| list.to_lowercase()).collect();
     bundled
         .rulesets
         .iter()
@@ -275,7 +278,7 @@ pub fn note_change(settings: &Settings, info: &Value) -> Settings {
         info.get("listEnabled").and_then(Value::as_bool),
         next.lists.as_mut(),
     ) {
-        lists.retain(|item| *item != list);
+        lists.retain(|item| item.to_lowercase() != list);
         if on {
             lists.push(list);
         }
@@ -349,6 +352,16 @@ mod tests {
             wanted_rulesets(Some(&bundled), &settings),
             vec!["pgl", "annoyances-cookies"]
         );
+        let mixed_case = Settings {
+            lists: Some(vec!["Plowe-0".into()]),
+            ..Settings::default()
+        };
+        assert_eq!(wanted_rulesets(Some(&bundled), &mixed_case), vec!["pgl"]);
+        let off = note_change(
+            &mixed_case,
+            &json!({"list": "Plowe-0", "listEnabled": false}),
+        );
+        assert_eq!(off.lists, Some(vec![]));
         assert!(key(Some(&bundled), &["b".into(), "a".into()], None).starts_with("v-f6-"));
         assert_eq!(
             key(None, &["a".into(), "b".into()], None),

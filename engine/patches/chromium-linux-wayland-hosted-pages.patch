@@ -408,7 +408,7 @@ same compositor commit; a page already at that size is reported on a posted task
    } else {
      WlDisplayDispatchPendingQueueInternal(nullptr);
    }
-@@ -299,7 +370,9 @@
+@@ -299,39 +370,38 @@
    // browser as this is an unrecoverable error.
    if (wl_display_dispatch_queue_pending(display_, event_queue_) < 0) {
      WlDisplayCheckForErrors();
@@ -418,6 +418,39 @@ same compositor commit; a page already at that size is reported on a posted task
  }
  
  void WaylandEventWatcher::WlDisplayCheckForErrors() {
+   // Errors are fatal. If this function returns non-zero the display can no
+   // longer be used.
+   if (int err = wl_display_get_error(display_)) {
+     std::string error_string;
+     // It's not expected that Wayland doesn't send a wayland log. However, to
+     // avoid any possible cases (which are unknown. The unittests exercise all
+     // the known ways how a Wayland compositor sends errors) when GetErrorLog()
+     // returns NULL, get protocol errors (though, without an explicit
+     // description of an error) from the display.
+     if (GetErrorLog().has_value()) {
+       error_string = std::move(*GetErrorLog());
+       GetErrorLog().reset();
+     } else {
+       error_string = GetWaylandProtocolError(err, display_);
+     }
+
+     // Record the Wayland compositor name as well as the protocol error message
+     // into crash keys, so we can figure out why it is happening.
+     RecordCrashKeys(error_string);
+
++    StopProcessingEvents();
+     // This can be null in tests.
+     if (!shutdown_cb_.is_null()) {
+-      // If Wayland compositor died, it'll be shutdown gracefully. In all the
+-      // other cases, force a crash so that a crash report is generated.
+-      CHECK(err == EPIPE || err == ECONNRESET) << "Wayland protocol error.";
+       std::move(shutdown_cb_).Run();
+     }
+-    StopProcessingEvents();
+   }
+ }
+
+ // static
 --- a/ui/ozone/platform/wayland/BUILD.gn
 +++ b/ui/ozone/platform/wayland/BUILD.gn
 @@ -129,6 +129,8 @@
@@ -473,11 +506,39 @@ same compositor commit; a page already at that size is reported on a posted task
  // Returns bounds of the given window, adjusted to its subsurface. We need to
  // adjust bounds because WaylandWindow::GetBounds() returns absolute bounds in
  // pixels, but wl_subsurface works with bounds relative to the parent surface
+--- a/ui/ozone/platform/wayland/host/wayland_frame_manager.cc
++++ b/ui/ozone/platform/wayland/host/wayland_frame_manager.cc
+@@ -1066,6 +1066,19 @@
+   NOTREACHED();
+ }
+
++void WaylandFrameManager::OnSubsurfaceReparented() {
++  if (submitted_frames_.empty() ||
++      !submitted_frames_.back()->wl_frame_callback) {
++    return;
++  }
++  submitted_frames_.back()->wl_frame_callback.reset();
++  frame_callback_timer_.Stop();
++  if (begin_frame_source_) {
++    begin_frame_source_->OnFrameCallbackUnavailable();
++  }
++  MaybeProcessPendingFrame();
++}
++
+ void WaylandFrameManager::Hide() {
+   if (!submitted_frames_.empty() &&
+       submitted_frames_.back()->wl_frame_callback) {
+--- a/ui/ozone/platform/wayland/host/wayland_frame_manager.h
++++ b/ui/ozone/platform/wayland/host/wayland_frame_manager.h
+@@ -143,2 +143,3 @@
+   void OnWindowSuspensionChanged();
++  void OnSubsurfaceReparented();
+   void FrameCallbackTimeout();
 diff --git a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 new file mode 100644
 --- /dev/null
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
-@@ -0,0 +1,773 @@
+@@ -0,0 +1,779 @@
 +// Copyright 2026 The Chromium Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -505,6 +566,7 @@ new file mode 100644
 +#include "ui/gfx/geometry/vector2d_conversions.h"
 +#include "ui/gfx/geometry/vector2d_f.h"
 +#include "ui/ozone/platform/wayland/host/wayland_connection.h"
++#include "ui/ozone/platform/wayland/host/wayland_frame_manager.h"
 +#include "ui/ozone/platform/wayland/host/wayland_surface.h"
 +#include "ui/ozone/platform/wayland/host/wayland_toplevel_window.h"
 +#include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
@@ -680,7 +742,8 @@ new file mode 100644
 +                                       xdg_surface* host_xdg_surface,
 +                                       xdg_toplevel* host_toplevel,
 +                                       const gfx::Vector2d& offset_in_host) {
-+  if (host_surface_ != host_surface) {
++  const bool host_changed = host_surface_ != host_surface;
++  if (host_changed) {
 +    SetHostedKeyboardFocus(false);
 +    HideChildPopups();
 +  }
@@ -688,6 +751,10 @@ new file mode 100644
 +  host_xdg_surface_ = host_xdg_surface;
 +  host_toplevel_ = host_toplevel;
 +  offset_in_host_ = offset_in_host;
++  if (host_changed && visible_) {
++    delegate()->OnDamageRect(gfx::Rect(latched_state().size_px));
++    frame_manager()->OnSubsurfaceReparented();
++  }
 +}
 +
 +void WaylandHostedWindow::DetachFromHost() {

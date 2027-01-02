@@ -678,10 +678,7 @@ mod moving_card_tests {
         let base = ChromeUi::default;
         let mut held = crate::popovers::toast::ToastHold::default();
         held.hovered = Some(1);
-        let feed = Arc::new(crate::sidebar::live_folders::LiveFeed {
-            source: std::sync::Weak::new(),
-            folders: Vec::new(),
-        });
+        let feed = Arc::new(crate::sidebar::live_folders::LiveFeed::default());
         vec![
             ("base", base()),
             (

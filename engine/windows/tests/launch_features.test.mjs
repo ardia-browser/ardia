@@ -102,6 +102,27 @@ test("macOS, Linux and Windows each parse passkey CBOR and chunked replies in Ru
   }
 });
 
+test("macOS, Linux and Windows each give every origin its own process and let a site opt out", () => {
+  const feature = "OriginKeyedProcessesByDefault";
+  const mac = read("../../../crates/engine/src/launch.rs");
+  const linux = read("../../../engine/linux/src/ardia/core/ac_launch_switches_linux.cc");
+  const windows = read("../src/ardia/win/launch_features.h");
+  const main = read("../src/ardia/win/main.cc");
+  const macList = features(mac.match(/const ENABLED_FEATURES: &str = "([^"]*)"/s)[1].replace(/\\\n/g, ""));
+  assert.ok(macList.includes(feature), "macOS enables it");
+  assert.equal(cppString(linux, "kOriginProcessesFeature[]"), feature, "Linux declares it");
+  assert.match(
+    linux,
+    /MergeLinuxFeaturesUnlessListed\(command, kEnableFeaturesSwitch,\s*kOriginProcessesFeature,\s*kDisableFeaturesSwitch\)/,
+    "Linux keeps it off when explicitly disabled",
+  );
+  assert.equal(cppString(windows, "kOriginProcesses"), feature, "Windows declares it");
+  const enable = /AddDefaultEnabledFeatures\(command_line,\s*ardia_win::launch_features::kOriginProcesses\)/;
+  assert.match(body(main, "void AddLaunchSwitches("), enable, "the GPUI host launch enables it");
+  assert.match(body(main, "void BeforeWebUIChromeMain("), enable, "the WebUI shell launch enables it");
+  for (const source of [mac, linux, windows, main]) assert.doesNotMatch(source, /"[^"]*StrictOriginIsolation/);
+});
+
 test("a page script Windows compiles is one of the optimized shared copies, never a stale fork", () => {
   const root = new URL("../src/ardia/win/", import.meta.url);
   const files = readdirSync(root, { recursive: true }).filter((name) => name.endsWith("BUILD.gn"));
@@ -157,7 +178,7 @@ test("Linux and Windows defer subframe page-script worlds until trusted input", 
   assert.match(linuxChannel, /if \(LinuxAutoplayBlocked\(frame->GetOutermostMainFrame\(\)->GetLastCommittedURL\(\),/);
   const winAgent = read("../src/ardia/win/renderer/win_page_agent.cc");
   assert.match(winAgent, /blink::SetArdiaSubframeInputHook\(&WinPageAgent::PrepareSubframe\)/);
-  assert.match(winAgent, /if \(!top \|\| !top->IsWebLocalFrame\(\)\) return;/);
+  assert.match(winAgent, /if \(!top\) return;/);
   assert.match(winAgent, /if \(cfg\.empty\(\) && \(!top_agent \|\| top_agent->context_\.IsEmpty\(\)\)\) return;/);
   assert.match(winAgent, /ClearSubframePendingConfig\(\);/);
 });

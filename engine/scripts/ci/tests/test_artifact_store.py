@@ -48,7 +48,7 @@ def slow(*_):
 def interrupt():
     busy.wait(30)
     time.sleep(0.5)
-    signal.raise_signal(signal.SIGINT)
+    signal.raise_signal(stop)
 
 
 def snapshot():
@@ -116,16 +116,21 @@ def unpacking():
 
 
 def clearing():
+    writing = threading.Event()
     aborting = threading.Event()
     wait = store.concurrent.futures.wait
 
     def announced_wait(*args, **kwargs):
-        busy.set()
+        if unpacker.aborted:
+            aborting.set()
+        else:
+            writing.wait(30)
+            busy.set()
         return wait(*args, **kwargs)
 
     def write_late(unpacker):
+        writing.set()
         aborting.wait(60)
-        time.sleep(1)
         (unpacker.root / "late").write_text("late")
         print("worker ended", flush=True)
 
@@ -134,14 +139,17 @@ def clearing():
     try:
         unpacker.finish()
     except KeyboardInterrupt:
-        aborting.set()
         unpacker.abort()
         print("cleared", os.listdir(unpacker.root), flush=True)
         raise
 
 
+stop = signal.Signals[sys.argv[4]] if sys.argv[2] == "run-clearing" else signal.SIGINT
 signal.signal(signal.SIGINT, signal.default_int_handler)
 threading.Thread(target=interrupt, daemon=True).start()
+if sys.argv[2] == "run-clearing":
+    parts = pathlib.Path(sys.argv[3])
+    store.run(clearing)
 with tempfile.TemporaryDirectory() as scratch:
     parts = pathlib.Path(scratch)
     try:
@@ -1716,6 +1724,17 @@ class FetchTreeFallbackTest(ArtifactStoreTestBase):
                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=60)
         self.assertEqual(process.stdout, "worker ended\ncleared []\ninterrupted\n")
 
+    def test_recorded_interrupt_drains_the_unpacker_before_exiting_with_the_signal(self):
+        for stop in (signal.SIGINT, signal.SIGTERM):
+            with self.subTest(stop=stop):
+                parts = self.tmp / stop.name
+                parts.mkdir()
+                process = subprocess.run([sys.executable, "-c", MISSED_INTERRUPT, str(CI), "run-clearing", str(parts), stop.name],
+                                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=30)
+                self.assertEqual(process.stdout, "worker ended\ncleared []\n")
+                self.assertEqual(process.returncode, 128 + stop if os.name == "nt" else -stop)
+                artifact_store.prepare_unpack_root(parts / "root")
+
     def test_a_worker_that_had_not_started_when_the_unpack_stopped_never_runs(self):
         root = self.tmp / "root"
         root.mkdir()
@@ -1805,6 +1824,166 @@ class FetchTreeFallbackTest(ArtifactStoreTestBase):
             self.assertTrue((parts / f"base-{i}/part").is_file())
         for folder in ("out", "overlay", "listing"):
             self.assertTrue((parts / folder / "part").is_file())
+
+    def test_streaming_fetch_downloads_six_parts_concurrently_and_widens_per_file_streams(self):
+        self.assertEqual(artifact_store.PARALLEL_PARTS_STREAMING, 6)
+        self.assertEqual(artifact_store.STREAMS_PER_FILE_STREAMING, 6)
+        idx = self.signed_index("200-1", base_count=6)
+        barrier = threading.Barrier(6)
+        lock = threading.Lock()
+        state = {"entered": 0, "in_flight": 0, "peak": 0, "streams": set()}
+
+        class FakeUnpacker:
+            def __init__(self):
+                self.ready = []
+
+            def on_part_ready(self, folder, dest, part_digests):
+                with lock:
+                    self.ready.append(folder)
+
+        def fake_fetch_streaming(name, dest, branch):
+            dest = pathlib.Path(dest)
+            dest.mkdir(parents=True, exist_ok=True)
+            streams = getattr(artifact_store._stream_ctx, "streams_per_file", None)
+            with lock:
+                state["streams"].add(streams)
+                state["entered"] += 1
+                join_barrier = state["entered"] <= 6
+                state["in_flight"] += 1
+                state["peak"] = max(state["peak"], state["in_flight"])
+            if join_barrier:
+                barrier.wait(timeout=5)
+            try:
+                (dest / "part").write_bytes(name.encode())
+            finally:
+                with lock:
+                    state["in_flight"] -= 1
+
+        unpacker = FakeUnpacker()
+        expected_streaming = min(artifact_store.STREAMS_PER_FILE_STREAMING, max(1, artifact_store.MAX_CONCURRENT_STREAMS))
+        with mock.patch.object(artifact_store, "fetch_artifact", side_effect=fake_fetch_streaming):
+            artifact_store.fetch_snapshot_parts(idx, self.tmp / "stream-parts", "main", unpacker=unpacker)
+        self.assertGreaterEqual(state["peak"], 6)
+        self.assertEqual(state["streams"], {expected_streaming})
+        self.assertEqual(len(unpacker.ready), 9)
+
+        non_streaming_streams = set()
+
+        def fake_fetch_non_streaming(name, dest, branch):
+            dest = pathlib.Path(dest)
+            dest.mkdir(parents=True, exist_ok=True)
+            with lock:
+                non_streaming_streams.add(getattr(artifact_store._stream_ctx, "streams_per_file", None))
+            (dest / "part").write_bytes(name.encode())
+
+        with mock.patch.object(artifact_store, "fetch_artifact", side_effect=fake_fetch_non_streaming):
+            artifact_store.fetch_snapshot_parts(idx, self.tmp / "plain-parts", "main", unpacker=None)
+        self.assertEqual(non_streaming_streams, {artifact_store.STREAMS_PER_FILE})
+
+    def test_range_reader_widened_streams_and_close_cancels_pending_blocks(self):
+        block = 64
+        total = block * 10
+        started = []
+        gate = threading.Event()
+        lock = threading.Lock()
+
+        def fake_fetch_range(url, fd, start, end, sleep=None, uniform=None):
+            with lock:
+                started.append((start, end))
+            if start != 0:
+                gate.wait(timeout=5)
+            return bytes([start // block]) * (end - start + 1)
+
+        with mock.patch.object(artifact_store.RangeReader, "block_size", block), \
+                mock.patch.object(artifact_store, "fetch_range", side_effect=fake_fetch_range), \
+                artifact_store.worker_pool(6) as pool:
+            reader = artifact_store.RangeReader("url", total, pool, streams=6)
+            buf = bytearray(block)
+            self.assertEqual(reader.readinto(buf), block)
+            self.assertEqual(len(reader.blocks), 6)
+            self.assertEqual(sorted(reader.blocks.keys()), [i * block for i in range(6)])
+            reader.close()
+            self.assertEqual(reader.blocks, {})
+            reader.close()
+            gate.set()
+
+        fake_futures = [mock.Mock() for _ in range(3)]
+        reader_cancel = artifact_store.RangeReader("url", total, mock.Mock(), streams=6)
+        reader_cancel.blocks = {0: fake_futures[0], block: fake_futures[1], 2 * block: fake_futures[2]}
+        reader_cancel.close()
+        for future in fake_futures:
+            future.cancel.assert_called_once_with()
+        self.assertEqual(reader_cancel.blocks, {})
+        reader_cancel.close()
+
+    def test_download_uses_large_buffered_reader_for_large_blobs_and_caps_small_blobs(self):
+        small_zip = make_zip_bytes({"a.bin": b"small"})
+        large_zip = make_zip_bytes({"b.bin": b"x" * (6 << 20)})
+        seen_sizes = []
+        real_buffered = io.BufferedReader
+
+        def spy_buffered(raw, buffer_size=io.DEFAULT_BUFFER_SIZE):
+            seen_sizes.append(buffer_size)
+            return real_buffered(raw, buffer_size=buffer_size)
+
+        def serve_blob(data):
+            url, _ = self.signed_url(["http://example.invalid/blob"])
+
+            def fake_range(_url, _fd, start, end, sleep=None, uniform=None):
+                return data[start:end + 1]
+
+            return url, fake_range
+
+        for idx, (label, payload, expected) in enumerate([
+            ("small", small_zip, 8192),
+            ("large", large_zip, min(len(large_zip), artifact_store.RangeReader.block_size, 4 << 20)),
+        ]):
+            seen_sizes.clear()
+            url, fake_range = serve_blob(payload)
+            with mock.patch.object(artifact_store, "SignedUrl", return_value=url), \
+                    mock.patch.object(artifact_store, "blob_size", return_value=len(payload)), \
+                    mock.patch.object(artifact_store, "fetch_range", side_effect=fake_range), \
+                    mock.patch.object(io, "BufferedReader", side_effect=spy_buffered):
+                artifact_store.download({"name": label, "size_in_bytes": len(payload)}, self.tmp / f"dl-{idx}")
+            self.assertEqual(seen_sizes, [expected])
+
+    def test_fetch_part_with_pool_download_uses_six_streams_on_shared_pool(self):
+        raw_bytes = b"streamed-payload-" * 8192
+        payload = make_zip_bytes({"piece": raw_bytes})
+        url, _ = self.signed_url(["http://example.invalid/blob"])
+        seen = []
+        real_buffered = io.BufferedReader
+
+        def spy_buffered(raw, buffer_size=io.DEFAULT_BUFFER_SIZE):
+            seen.append((raw, buffer_size))
+            return real_buffered(raw, buffer_size=buffer_size)
+
+        def fake_range(_url, _fd, start, end, sleep=None, uniform=None):
+            return payload[start:end + 1]
+
+        dest = self.tmp / "shared-pool-dl"
+        with artifact_store.worker_pool(6) as shared_pool, \
+                mock.patch.object(artifact_store, "SignedUrl", return_value=url), \
+                mock.patch.object(artifact_store, "blob_size", return_value=len(payload)), \
+                mock.patch.object(artifact_store, "fetch_range", side_effect=fake_range), \
+                mock.patch.object(io, "BufferedReader", side_effect=spy_buffered):
+            artifact_store.fetch_part_with_pool(
+                lambda key, out, branch: artifact_store.download({"name": key, "size_in_bytes": len(payload)}, out),
+                "part",
+                dest,
+                "main",
+                shared_pool,
+                artifact_store.STREAMS_PER_FILE_STREAMING,
+            )
+            self.assertEqual(len(seen), 1)
+            raw, buffer_size = seen[0]
+            self.assertIsInstance(raw, artifact_store.RangeReader)
+            self.assertIs(raw.pool, shared_pool)
+            self.assertEqual(raw.streams, 6)
+            expected_buf = max(8192, min(len(payload), artifact_store.RangeReader.block_size, 4 << 20))
+            self.assertEqual(buffer_size, expected_buf)
+        self.assertIsNone(getattr(artifact_store._stream_ctx, "streams_per_file", None))
+        self.assertEqual((dest / "piece").read_bytes(), raw_bytes)
 
 
 class KeepAliveAndInlineDigestsTest(ArtifactStoreTestBase):

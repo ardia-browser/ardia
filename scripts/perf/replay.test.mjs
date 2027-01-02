@@ -111,6 +111,7 @@ test("loading stops at each limit and keeps what came before it", async () => {
   assert.equal(await loads({ session: one.length + two.length }), 2);
   assert.equal(await loads({ session: one.length + two.length - 1 }), 1);
   assert.equal(await loads({ session: one.length + two.length - 1 }, { "2.json.gz": gzipSync(two) }), 1);
+  assert.equal(await loads({ session: one.length }, { "2.json.gz": gzipSync(two) }), 1);
   assert.equal(await loads({ events: 3 }), 2);
   assert.equal(await loads({ events: 2 }), 1);
 });

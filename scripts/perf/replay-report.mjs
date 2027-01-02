@@ -35,8 +35,10 @@ export async function collectEvents(files, open, limits = REPLAY_READ_LIMITS) {
   let left = limits.session;
   let loaded = 0;
   for (const file of files) {
+    const limit = Math.min(limits.chunk, left);
+    if (limit <= 0) break;
     const bytes = await stored(await open(file), limits.stored);
-    const body = bytes && unpacked(bytes, file, Math.min(limits.chunk, left));
+    const body = bytes && unpacked(bytes, file, limit);
     if (!body) break;
     const chunk = recorded(body, file.name);
     if (events.length + chunk.length > limits.events) break;

@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { URL as NativeURL } from "node:url";
 import vm from "node:vm";
+import { linuxPageScriptFile } from "../../../scripts/lib/linux-page-script.mjs";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 const XHTML_NS = "http://www.w3.org/1999/xhtml";
@@ -3814,7 +3815,7 @@ scrollTest("a pane cached as small is measured again on the next wheel gesture a
   assert.ok(page.framesAsked > framesBefore, "a new wheel gesture measures the grown pane again instead of dropping its scrolls for 5 s");
 });
 
-const linuxScriptPath = new NativeURL("../../../engine/ios/page_script.js", import.meta.url);
+const linuxScriptPath = linuxPageScriptFile(new NativeURL("../../../engine/linux/src/ardia/linux/generate_page_script.py", import.meta.url));
 
 for (const scriptPath of [defaultScriptPath, linuxScriptPath]) {
   const platform = scriptPath === defaultScriptPath ? "GPUI" : "Linux";

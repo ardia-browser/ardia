@@ -116,8 +116,8 @@ Desktop persistence lives in `crates/state` (with schema-versioned JSON document
 - At most 400 lines per TS/TSX file (`packages/*/src`), 600 per native file (`crates/**/*.rs`,
   `mobile/shared` for Android's Kotlin and Java, `engine/core/src`,
   `engine/chromium/src`). Tests, fixtures and generated files are exempt, and so are
-  the page scripts, `crates/engine/src/page_script.js` (the Mac app's) and `engine/ios/page_script.js`
-  (the Linux engine's copy), each injected as one closure into every frame so its helpers share builtins captured
+  the page script, `crates/engine/src/page_script.js` (the Mac app's, and the Linux engine's with the edits in
+  `generate_page_script.py`), injected as one closure into every frame so its helpers share builtins captured
   before page code runs.
 - One type per native file, named after it.
 - No comments (`AGENTS.md` › Hard rules), in any source, script or config file the repository owns, including comments

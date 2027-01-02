@@ -9,7 +9,7 @@ const V8_HIGH_PRIORITY_THREADS = [
   "V8ConcurrentMaglevHighPriorityThreads",
   "V8ConcurrentMarkingHighPriorityThreads",
 ];
-const OPTIMIZED_PAGE_SCRIPTS = ["crates/engine/src/page_script.js", "engine/ios/page_script.js"];
+const PAGE_SCRIPT = "crates/engine/src/page_script.js";
 
 function cppString(source, name) {
   const start = source.indexOf(name);
@@ -102,15 +102,15 @@ test("macOS, Linux and Windows each parse passkey CBOR and chunked replies in Ru
   }
 });
 
-test("a page script Windows compiles is one of the optimized shared copies, never a stale fork", () => {
+test("a page script Windows compiles is the shared one, never a stale fork", () => {
   const root = new URL("../src/ardia/win/", import.meta.url);
   const files = readdirSync(root, { recursive: true }).filter((name) => name.endsWith("BUILD.gn"));
   const named = files.flatMap((name) => [...read(`../src/ardia/win/${name}`).matchAll(/"([^"]*page_script\.js)"/g)].map((match) => match[1]));
   for (const script of named) {
-    assert.ok(OPTIMIZED_PAGE_SCRIPTS.some((path) => script.endsWith(path)), `${script} is a shared optimized page script`);
+    assert.ok(script.endsWith(PAGE_SCRIPT), `${script} is the shared page script`);
   }
   const copies = read("../../../engine/linux/copies.tsv");
-  assert.match(copies, /^engine\/ios\/page_script\.js\tardia\/core\/page_script\.js$/m);
+  assert.match(copies, /^crates\/engine\/src\/page_script\.js\tardia\/core\/page_script\.js$/m);
 });
 
 test("Linux and Windows isolated page worlds skip untrusted UI events in Blink while preserving input", () => {

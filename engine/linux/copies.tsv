@@ -7,7 +7,7 @@ engine/core/src/ardia/core/ardia_page_snapshot.h	ardia/core/ardia_page_snapshot.
 engine/core/src/ardia/core/ac_windowless_page.h	ardia/core/ac_windowless_page.h
 engine/core/src/ardia/core/ac_test_media_route_provider.h	ardia/core/ac_test_media_route_provider.h
 engine/core/src/ardia/core/ac_test_media_route_provider.cc	ardia/core/ac_test_media_route_provider.cc
-engine/ios/page_script.js	ardia/core/page_script.js
+crates/engine/src/page_script.js	ardia/core/page_script.js
 engine/chromium/src/chrome/app/theme/chromium/product_logo_24.png	chrome/app/theme/chromium/linux/product_logo_24.png
 engine/chromium/src/chrome/app/theme/chromium/product_logo_48.png	chrome/app/theme/chromium/linux/product_logo_48.png
 engine/chromium/src/chrome/app/theme/chromium/product_logo_64.png	chrome/app/theme/chromium/linux/product_logo_64.png

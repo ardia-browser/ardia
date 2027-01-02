@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import inventory from "./boundaries.json" with { type: "json" };
+import { linuxPageScript } from "../../../scripts/lib/linux-page-script.mjs";
 import { boundaryTestsNothingRuns, repository } from "../../../scripts/ci/mobile-tests-run.mjs";
 import { listenerCalls as parsedListenerCalls, messageCalls, rustTestOnlyFiles } from "./boundary-detectors.mjs";
 
@@ -24,7 +25,8 @@ const count = (text, pattern) => [...text.matchAll(pattern)].length;
 const unique = (list) => [...new Set(list)].sort();
 
 const PAGE_SCRIPT = "crates/engine/src/page_script.js";
-const LINUX_PAGE_SCRIPT = "engine/ios/page_script.js";
+const LINUX_PAGE_SCRIPT = "ardia/linux/page_script.js";
+onDisk.set(LINUX_PAGE_SCRIPT, linuxPageScript(new URL("../../../engine/linux/src/ardia/linux/generate_page_script.py", import.meta.url)));
 const PAGE_SCRIPTS = [PAGE_SCRIPT, LINUX_PAGE_SCRIPT];
 
 const KIND = /^[A-Za-z0-9_.:-]+$/;
@@ -253,7 +255,7 @@ const PROMISED_FORMS = {
     { form: "a kind with a space fails", code: 'send("has space", {});', outside: '"has space"' },
     { form: "an empty kind fails", code: 'send("", {});', outside: '""' },
   ].map((f) => ({ ...f, file: PAGE_SCRIPT })),
-  "the Linux copy of page_script.js": [
+  "the Linux build of page_script.js": [
     { form: "a listener", code: 'window.addEventListener("fixture-l", f);', missing: "page-script-listener:fixture-l", changed: `page-script-listener-count:${LINUX_PAGE_SCRIPT}` },
     { form: "a new kind", code: 'send("linuxKind", {});', missing: "chromium-page-message:linuxKind", changed: `page-script-message-count:${LINUX_PAGE_SCRIPT}` },
     { form: "one more send of a kind with a row", code: 'send("scroll", {});', changed: `page-script-message-count:${LINUX_PAGE_SCRIPT}` },

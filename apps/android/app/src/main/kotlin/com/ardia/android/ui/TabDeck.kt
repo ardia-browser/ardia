@@ -87,8 +87,10 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import com.ardia.android.browse.Browser
@@ -125,6 +127,21 @@ import androidx.compose.ui.input.pointer.positionChange
 import com.ardia.design.LocalReduceMotion
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+
+internal fun deckPlace(tab: Tab, size: IntSize, statusPx: Float, navigationPx: Float, density: Density, grid: Boolean): DeckPlace = with(density) {
+    val page = DeckRect(0f, 0f, size.width.toFloat(), size.height.toFloat())
+    if (grid) {
+        val g = TabGridGeometry.of(size.width.toDp().value, size.height.toDp().value, statusPx.toDp().value)
+        val width = g.columnWidth.dp.toPx()
+        val height = g.faceHeight.dp.toPx()
+        DeckPlace(tab, page, DeckRect((size.width - width) / 2f, (size.height - height) / 2f, width, height), g.corner, 6f)
+    } else {
+        val top = statusPx + (Bar.touchTarget + 8.dp + 20.dp).toPx()
+        val bottom = size.height - (navigationPx + (Bar.inset + Bar.height + 16.dp).toPx())
+        val g = DeckGeometry.of(page.width, page.height, top, bottom, statusPx, this.density)
+        DeckPlace(tab, page, DeckRect(g.focusLeading, g.cardTop, g.cardWidth, g.cardHeight), Radius.field.value, 10f)
+    }
+}
 
 data class DeckGeometry(
     val width: Float,
@@ -259,6 +276,7 @@ fun TabDeck(
     exiting: Boolean,
     overlayVisible: Boolean,
     transition: DeckTransitionController,
+    miniPlayer: MiniPlayerView,
     onOpenTab: (Tab, DeckRect, Float, Float) -> Unit,
 ) {
     val scheme = MaterialTheme.colorScheme
@@ -267,10 +285,10 @@ fun TabDeck(
     val values by browser.store.settingValues.collectAsState()
     val grid = (values[SettingKey.DECK_GRID] as? SettingValue.Bool)?.v1 == true
     val pictureRevision by browser.pictures.revision.collectAsState()
-    var query by remember(incognito) { mutableStateOf("") }
-    var lastDeck by remember { mutableStateOf<Pair<List<Tab>, String?>?>(null) }
     val visits = remember { DeckVisits() }
     val visit = visits.current(leaving = exiting)
+    var query by remember(incognito, visit) { mutableStateOf("") }
+    var lastDeck by remember { mutableStateOf<Pair<List<Tab>, String?>?>(null) }
     val stackOrders = remember { mapOf(false to StackOrder(), true to StackOrder()) }
     val allGroups by browser.store.groups.collectAsState()
     val (all, selectedId) = if (exiting && lastDeck != null) {
@@ -295,12 +313,13 @@ fun TabDeck(
     val transitionProgress = transition.currentProgress()
     val hiddenTabId = transition.hiddenTabId
     val chromeAlpha = when (activeTransition?.phase) {
-        DeckTransitionPhase.EnteringDeck, DeckTransitionPhase.OpeningTab -> activeTransition.pose.chromeAlpha(transitionProgress)
+        DeckTransitionPhase.PullingDeck, DeckTransitionPhase.ReturningToPage, DeckTransitionPhase.EnteringDeck, DeckTransitionPhase.OpeningTab ->
+            activeTransition.pose.chromeAlpha(transitionProgress)
         DeckTransitionPhase.SettlingTab -> 0f
         null -> 1f
     }
     val cardsAlpha = when (activeTransition?.phase) {
-        DeckTransitionPhase.EnteringDeck -> activeTransition.pose.backdropAlpha(transitionProgress)
+        DeckTransitionPhase.PullingDeck, DeckTransitionPhase.ReturningToPage, DeckTransitionPhase.EnteringDeck -> activeTransition.pose.backdropAlpha(transitionProgress)
         DeckTransitionPhase.OpeningTab -> 0.4f + 0.6f * transitionProgress.coerceIn(0f, 1f)
         DeckTransitionPhase.SettlingTab -> 0f
         null -> 1f
@@ -308,7 +327,7 @@ fun TabDeck(
     val density = LocalDensity.current
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navigation = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    Box(Modifier.fillMaxSize().background(scheme.surface)) {
+    Box(Modifier.fillMaxSize().outOfReachWhilePulled(transition).background(scheme.surface)) {
         if (!LocalMaterialDesign.current && !incognito) ClassicDeckBackdrop(LocalProfileLook.current, LocalAppDark.current, LocalShownTheme.current, Modifier.fillMaxSize())
         BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { alpha = cardsAlpha }) {
             val width = with(density) { maxWidth.toPx() }
@@ -349,7 +368,7 @@ fun TabDeck(
             }
         }
         Box(Modifier.graphicsLayer { alpha = chromeAlpha }) {
-            DeckTopBar(browser, incognito, groups, ordered.map { it.id }) { group -> naming = GroupNaming.Rename(group.id, group.name) }
+            DeckTopBar(browser, incognito, miniPlayer, groups, ordered.map { it.id }) { group -> naming = GroupNaming.Rename(group.id, group.name) }
         }
         val flying = activeTransition?.takeUnless { it.phase == DeckTransitionPhase.SettlingTab }
         if (flying != null) {
@@ -391,6 +410,10 @@ fun TabDeck(
                 modifier = if (exiting) Modifier.clearAndSetSemantics {} else Modifier.graphicsLayer { alpha = deckBarAlpha },
             )
         }
+    }
+    if (transition.isPulled) {
+        val pull = rememberDeckPull(browser, transition)
+        Box(Modifier.fillMaxSize().catchesReturningPage(transition, pull, navigation + Bar.inset + Bar.height))
     }
     naming?.let { GroupNameDialog(browser, it, incognito) { naming = null } }
 }
@@ -699,7 +722,7 @@ private fun GridTile(
             ) {
                 if (tab.isPrivate) {
                     Box(Modifier.size(16.dp).clip(CircleShape).background(scheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                        Symbol(ArdiaSymbols.eyes, size = 12.dp, tint = scheme.onSurface)
+                        IncognitoMark(12.dp, scheme.onSurface, glances = true)
                     }
                 } else {
                     Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate)
@@ -746,11 +769,11 @@ private fun GridTile(
                         }
                     },
             ) {
-                val shown = picture
+                val shown = picture?.takeUnless { tab.isPrivate }
                 if (shown != null) {
                     Image(bitmap = shown, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
                 } else {
-                    TabFace(tab, title, tone)
+                    TabFace(tab, title, tone, glances = true)
                 }
                 groupName?.let { GroupBadge(it, Modifier.align(Alignment.BottomStart)) }
                 TabGroupMenu(menu, { menu = false }, browser, tab, groups, onNewGroup)
@@ -882,11 +905,11 @@ private fun DeckCard(
                         )
                     },
             ) {
-                val shown = picture
+                val shown = picture?.takeUnless { tab.isPrivate }
                 if (shown != null) {
                     Image(bitmap = shown, contentDescription = null, contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize())
                 } else {
-                    TabFace(tab, title, tone)
+                    TabFace(tab, title, tone, glances = true)
                 }
                 groupName?.let { GroupBadge(it, Modifier.align(Alignment.BottomStart)) }
                 TabGroupMenu(menu, { menu = false }, browser, tab, groups, onNewGroup)
@@ -911,7 +934,7 @@ private fun DeckHeader(tab: Tab, title: String, visible: () -> Float, width: Dp,
         ) {
             if (tab.isPrivate) {
                 Box(Modifier.size(16.dp).clip(CircleShape).background(scheme.surfaceContainerHighest), contentAlignment = Alignment.Center) {
-                    IncognitoMark(12.dp, scheme.onSurface, closed = true)
+                    IncognitoMark(12.dp, scheme.onSurface, glances = true)
                 }
             } else {
                 Favicon(tab.faviconUrl, tab.url, 16.dp, isPrivate = tab.isPrivate)
@@ -944,16 +967,16 @@ private fun DeckHeader(tab: Tab, title: String, visible: () -> Float, width: Dp,
 }
 
 @Composable
-fun TabFace(tab: Tab, title: String, tone: Color?) {
+fun TabFace(tab: Tab, title: String, tone: Color?, glances: Boolean = false) {
     val scheme = MaterialTheme.colorScheme
     Box(
         Modifier
             .fillMaxSize()
-            .background(Brush.verticalGradient(listOf(tone ?: scheme.surfaceContainerHigh, scheme.surfaceContainerLow))),
+            .background(Brush.verticalGradient(listOf(tone?.takeUnless { tab.isPrivate } ?: scheme.surfaceContainerHigh, scheme.surfaceContainerLow))),
         contentAlignment = Alignment.Center,
     ) {
         Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(16.dp)) {
-            Favicon(tab.faviconUrl, tab.url, 40.dp, isPrivate = tab.isPrivate)
+            if (tab.isPrivate) IncognitoMark(48.dp, scheme.onSurface, glances) else Favicon(tab.faviconUrl, tab.url, 40.dp)
             Text(title, style = MaterialType.titleSmall, color = scheme.onSurface, maxLines = 3, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
             Text(shownHost(tab.url), style = MaterialType.bodySmall, color = scheme.onSurfaceVariant, maxLines = 1)
         }

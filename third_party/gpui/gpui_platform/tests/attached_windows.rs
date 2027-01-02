@@ -10,12 +10,12 @@ fn main() {
 #[cfg(target_os = "windows")]
 mod windows_host {
     use gpui::{
-        AppContext as _, Bounds, ContentMask, Context, DispatchEventResult, FocusHandle,
-        Focusable as _, HitboxId, HoveredPage, Hsla, InteractiveElement as _, IntoElement,
-        KeyBinding, NativeView, NativeViewId, PaintNativeView, ParentElement as _, Platform,
-        PlatformInput, PlatformWindow, Render, ScaledPixels, Scene, Styled as _, Window,
-        WindowBounds, WindowControlArea, WindowHandle, WindowId, WindowKind, WindowOptions,
-        WindowParams, div, point, px, size,
+        AppContext as _, Bounds, ContentMask, Context, DevicePixels, DispatchEventResult,
+        ExternalSurface, ExternalSurfaceHandle, FocusHandle, Focusable as _, HitboxId, HoveredPage,
+        Hsla, InteractiveElement as _, IntoElement, KeyBinding, NativeView, NativeViewId,
+        PaintNativeView, ParentElement as _, Platform, PlatformInput, PlatformWindow, Render,
+        ScaledPixels, Scene, Styled as _, Window, WindowBounds, WindowControlArea, WindowHandle,
+        WindowId, WindowKind, WindowOptions, WindowParams, div, point, px, size,
     };
     use gpui_platform::windows_pre_translate_message;
     use gpui_windows::WindowsPlatform;
@@ -44,7 +44,8 @@ mod windows_host {
                     ID3D11Device, ID3D11Texture2D,
                 },
                 DirectComposition::{
-                    DCompositionCreateDevice, IDCompositionDevice, IDCompositionTarget,
+                    COMPOSITIONOBJECT_READ, COMPOSITIONOBJECT_WRITE, DCompositionCreateDevice,
+                    DCompositionCreateSurfaceHandle, IDCompositionDevice, IDCompositionTarget,
                     IDCompositionVisual,
                 },
                 Dxgi::{
@@ -53,7 +54,8 @@ mod windows_host {
                     },
                     CreateDXGIFactory2, DXGI_CREATE_FACTORY_FLAGS, DXGI_PRESENT,
                     DXGI_SCALING_STRETCH, DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL,
-                    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGISwapChain1,
+                    DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2, IDXGIFactoryMedia,
+                    IDXGISwapChain1,
                 },
             },
             Storage::Xps::{PRINT_WINDOW_FLAGS, PrintWindow},
@@ -160,6 +162,7 @@ mod windows_host {
         closing_a_window_hands_its_page_and_host_popups_back(&platform);
         a_closed_window_reports_no_pointer_before_it_is_destroyed(&platform);
         a_closed_window_still_reports_its_last_place(&platform);
+        leaving_right_after_crossing_the_title_bar_is_one_exit(&platform);
         gpui_draws_over_pages(&platform);
         a_window_opened_without_focus_stays_behind(&platform);
         quit_asks_the_host(&platform, &quit_requested);
@@ -844,7 +847,13 @@ mod windows_host {
     fn pointer_over(window: HWND, client: [i32; 2], expected: HWND, what: &str) {
         let under = place_under_cursor(window, client).expect("the pointer has a position");
         assert_eq!(under, expected, "{what} is under the pointer");
-        pump_for(Duration::from_millis(50));
+    }
+
+    fn wait_for_leave_tracking(window: HWND) {
+        pump_until(
+            || leave_tracked_for(window),
+            "Windows to arm leave tracking on the window under the pointer",
+        );
     }
 
     fn leaving_for_the_page_is_one_exit_per_crossing(
@@ -867,13 +876,15 @@ mod windows_host {
             .expect("the test window goes on top")
         };
         pointer_over(hwnd, on_page, page, "the page");
+        wait_for_leave_tracking(page);
         unsafe { SendMessageW(hwnd, WM_MOUSELEAVE, None, None) };
-        stop_leave_tracking(hwnd);
-        pump_for(Duration::from_millis(50));
+        let return_to_chrome = || {
+            pointer_over(hwnd, on_chrome, hwnd, "GPUI chrome");
+            wait_for_leave_tracking(hwnd);
+        };
         for crossing in 1..=2 {
             inputs.borrow_mut().clear();
-            pointer_over(hwnd, on_chrome, hwnd, "GPUI chrome");
-            unsafe { SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(client_lparam(on_chrome))) };
+            return_to_chrome();
             assert!(
                 moves(inputs) >= 1,
                 "crossing {crossing}: GPUI hears the pointer come back, even on the pixel it left from"
@@ -883,25 +894,20 @@ mod windows_host {
                 0,
                 "crossing {crossing}: no exit while the pointer is over GPUI"
             );
-            assert!(
-                leave_tracked_for(hwnd),
-                "crossing {crossing}: coming back re-arms leave tracking"
-            );
             pointer_over(hwnd, on_page, page, "the page");
-            if exits(inputs) == 0 {
-                unsafe { SendMessageW(hwnd, WM_MOUSELEAVE, None, None) };
-            }
-            pump_for(Duration::from_millis(50));
+            pump_until(
+                || exits(inputs) > 0,
+                "GPUI to hear the pointer leave for the page",
+            );
+            unsafe { SendMessageW(hwnd, WM_MOUSELEAVE, None, None) };
             assert_eq!(
                 exits(inputs),
                 1,
                 "crossing {crossing}: leaving GPUI for the page is exactly one mouse exit"
             );
-            stop_leave_tracking(hwnd);
         }
 
-        pointer_over(hwnd, on_chrome, hwnd, "GPUI chrome");
-        unsafe { SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(client_lparam(on_chrome))) };
+        return_to_chrome();
         inputs.borrow_mut().clear();
         unsafe { SetCapture(hwnd) };
         pointer_over(hwnd, on_page, page, "the page");
@@ -961,8 +967,7 @@ mod windows_host {
             "the mouse up releases capture"
         );
 
-        pointer_over(hwnd, on_chrome, hwnd, "GPUI chrome");
-        unsafe { SendMessageW(hwnd, WM_MOUSEMOVE, None, Some(client_lparam(on_chrome))) };
+        return_to_chrome();
         inputs.borrow_mut().clear();
         unsafe { SetCapture(hwnd) };
         pointer_over(hwnd, on_page, page, "the page");
@@ -1015,11 +1020,13 @@ mod windows_host {
             pump_for(Duration::from_millis(80));
             crossings()
         };
+        let foreign = create_test_window(WS_POPUP, None);
         let show = |window: HWND, what: &str| {
             raise(window, HWND_TOPMOST, SWP_SHOWWINDOW);
             pointer_over(window, [20, 20], window, what);
-            let moved = client_lparam([20, 20]);
-            unsafe { PostMessageW(Some(window), WM_MOUSEMOVE, WPARAM(0), moved) }.unwrap();
+            if window != foreign {
+                wait_for_leave_tracking(window);
+            }
         };
         let away = || {
             place_under_cursor(hwnd, [-300, -300]);
@@ -1029,6 +1036,7 @@ mod windows_host {
         heard();
 
         pointer_over(hwnd, on_page, page, "a page inside the window");
+        wait_for_leave_tracking(page);
         let moved = client_lparam(on_page);
         for _ in 0..2 {
             unsafe { PostMessageW(Some(page), WM_MOUSEMOVE, WPARAM(0), moved) }.unwrap();
@@ -1043,7 +1051,6 @@ mod windows_host {
         assert_eq!(heard(), [None], "the page never asked for that report");
 
         let popup = create_test_window(WS_POPUP, Some(hwnd));
-        let foreign = create_test_window(WS_POPUP, None);
         show(
             popup,
             "a page in a window of its own, as the engine makes them",
@@ -1494,7 +1501,7 @@ mod windows_host {
         }));
         window.on_hit_test_window_control(Box::new({
             let hit_tests = hit_tests.clone();
-            move || {
+            move |_| {
                 hit_tests.set(hit_tests.get() + 1);
                 Some(WindowControlArea::Close)
             }
@@ -1561,6 +1568,50 @@ mod windows_host {
             maximized,
             "a destroyed window keeps the place it had when it closed"
         );
+    }
+
+    fn leaving_right_after_crossing_the_title_bar_is_one_exit(platform: &Rc<dyn Platform>) {
+        let (window, hwnd) = open_window(platform, 7);
+        pump_until(
+            || unsafe { IsWindowVisible(hwnd) }.as_bool(),
+            "the GPUI window to show",
+        );
+        let place = |after: HWND, x: i32, y: i32, flags: SET_WINDOW_POS_FLAGS| {
+            let flags = flags | SWP_NOSIZE | SWP_NOACTIVATE;
+            unsafe { SetWindowPos(hwnd, Some(after), x, y, 0, 0, flags) }.expect("a placed window")
+        };
+        place(HWND_TOPMOST, 0, 0, SWP_NOMOVE);
+        let inputs = Rc::new(RefCell::new(Vec::new()));
+        window.on_input(Box::new({
+            let inputs = inputs.clone();
+            move |input| {
+                inputs.borrow_mut().push(input);
+                DispatchEventResult::default()
+            }
+        }));
+        window.on_hit_test_window_control(Box::new(|position| {
+            (position.y < px(60.)).then_some(WindowControlArea::Drag)
+        }));
+        let scale = window.scale_factor();
+        let title_bar = at_device([300, 40], scale);
+        let content = at_device([300, 300], scale);
+        for (from, to) in [(content, title_bar), (title_bar, content)] {
+            pointer_over(hwnd, from, hwnd, "the window");
+            wait_for_leave_tracking(hwnd);
+            inputs.borrow_mut().clear();
+            pointer_over(hwnd, to, hwnd, "the window");
+            pump_until(|| moves(&inputs) > 0, "GPUI to hear the pointer cross");
+            assert_eq!(exits(&inputs), 0, "the pointer is still over the window");
+            place(HWND_TOPMOST, -4000, -4000, SWP_NOZORDER);
+            pump_until(
+                || exits(&inputs) > 0,
+                "GPUI to hear the pointer leave right after it crossed",
+            );
+            pump_for(Duration::from_millis(50));
+            assert_eq!(exits(&inputs), 1, "leaving is exactly one mouse exit");
+        }
+        drop(window);
+        pump_for(Duration::from_millis(50));
     }
 
     fn page_survives_its_window(platform: &Rc<dyn Platform>, page: HWND) {
@@ -1725,7 +1776,7 @@ mod windows_host {
         let instance = unsafe { GetModuleHandleW(None) }.expect("the test's module");
         let (class_name, color) = match kind {
             PageKind::Gdi => (w!("GpuiAttachedTestGdiPage"), PAGE_COLOR),
-            PageKind::Composition => (w!("GpuiAttachedTestCompositionPage"), [0, 0, 0]),
+            _ => (w!("GpuiAttachedTestCompositionPage"), [0, 0, 0]),
         };
         let mut registered = WNDCLASSW::default();
         if unsafe { GetClassInfoW(Some(instance.into()), class_name, &mut registered) }.is_err() {
@@ -1908,6 +1959,7 @@ mod windows_host {
     enum PageKind {
         Gdi,
         Composition,
+        External,
     }
 
     impl PageKind {
@@ -1915,6 +1967,7 @@ mod windows_host {
             match self {
                 PageKind::Gdi => "gdi",
                 PageKind::Composition => "dcomp",
+                PageKind::External => "external",
             }
         }
     }
@@ -1951,9 +2004,44 @@ mod windows_host {
         panic!("a Direct3D 11 device for the composition page");
     }
 
-    fn paint_with_composition(page: HWND, size: [i32; 2], color: [u8; 3]) -> CompositionPage {
+    struct SharedPage {
+        handle: HANDLE,
+        _swap_chain: IDXGISwapChain1,
+    }
+
+    impl SharedPage {
+        fn painted(size: [i32; 2], color: [u8; 3]) -> Self {
+            let access = (COMPOSITIONOBJECT_READ | COMPOSITIONOBJECT_WRITE) as u32;
+            let handle = unsafe { DCompositionCreateSurfaceHandle(access, None) }
+                .expect("a composition surface handle");
+            let (_, swap_chain) = colored_swap_chain(size, color, |device, factory, desc| unsafe {
+                factory
+                    .cast::<IDXGIFactoryMedia>()?
+                    .CreateSwapChainForCompositionSurfaceHandle(device, Some(handle), desc, None)
+            });
+            Self {
+                handle,
+                _swap_chain: swap_chain,
+            }
+        }
+    }
+
+    impl Drop for SharedPage {
+        fn drop(&mut self) {
+            unsafe { CloseHandle(self.handle) }.expect("the shared handle closes once");
+        }
+    }
+
+    fn colored_swap_chain(
+        size: [i32; 2],
+        color: [u8; 3],
+        create: impl FnOnce(
+            &ID3D11Device,
+            &IDXGIFactory2,
+            &DXGI_SWAP_CHAIN_DESC1,
+        ) -> Result<IDXGISwapChain1>,
+    ) -> (ID3D11Device, IDXGISwapChain1) {
         let device = d3d_device();
-        let dxgi_device: IDXGIDevice = device.cast().expect("a DXGI device");
         let factory: IDXGIFactory2 =
             unsafe { CreateDXGIFactory2(DXGI_CREATE_FACTORY_FLAGS(0)) }.expect("a DXGI factory");
         let desc = DXGI_SWAP_CHAIN_DESC1 {
@@ -1971,8 +2059,7 @@ mod windows_host {
             AlphaMode: DXGI_ALPHA_MODE_IGNORE,
             ..Default::default()
         };
-        let swap_chain = unsafe { factory.CreateSwapChainForComposition(&device, &desc, None) }
-            .expect("a composition swap chain");
+        let swap_chain = create(&device, &factory, &desc).expect("a composition swap chain");
         let buffer: ID3D11Texture2D =
             unsafe { swap_chain.GetBuffer(0) }.expect("the swap chain's buffer");
         let mut view = None;
@@ -1993,6 +2080,15 @@ mod windows_host {
                 .ok()
                 .expect("presenting the page");
         }
+        (device, swap_chain)
+    }
+
+    fn paint_with_composition(page: HWND, size: [i32; 2], color: [u8; 3]) -> CompositionPage {
+        let (device, swap_chain) =
+            colored_swap_chain(size, color, |device, factory, desc| unsafe {
+                factory.CreateSwapChainForComposition(device, desc, None)
+            });
+        let dxgi_device: IDXGIDevice = device.cast().expect("a DXGI device");
         let composition: IDCompositionDevice =
             unsafe { DCompositionCreateDevice(&dxgi_device) }.expect("a composition device");
         let target = unsafe { composition.CreateTargetForHwnd(page, true) }
@@ -2015,7 +2111,7 @@ mod windows_host {
         let dir = capture_dir();
         let mut failures = Vec::new();
         let mut window_id = 20;
-        for kind in [PageKind::Composition, PageKind::Gdi] {
+        for kind in [PageKind::Composition, PageKind::Gdi, PageKind::External] {
             for look in &LOOKS {
                 window_id += 1;
                 failures.extend(gpui_draws_over_the_page(
@@ -2066,15 +2162,31 @@ mod windows_host {
         let page_style = match kind {
             PageKind::Gdi => WINDOW_EX_STYLE(0),
             PageKind::Composition => look.composition_page_style,
+            PageKind::External => WS_EX_NOREDIRECTIONBITMAP,
         };
-        let page = create_colored_page(kind, page_style);
-        let composition = (kind == PageKind::Composition).then(|| {
-            let size = [
-                edge(PAGE[0] + PAGE[2]) - edge(PAGE[0]),
-                edge(PAGE[1] + PAGE[3]) - edge(PAGE[1]),
-            ];
-            paint_with_composition(page, size, PAGE_COLOR)
+        let page_size = [
+            edge(PAGE[0] + PAGE[2]) - edge(PAGE[0]),
+            edge(PAGE[1] + PAGE[3]) - edge(PAGE[1]),
+        ];
+        let external = (kind == PageKind::External).then(|| {
+            let host = window
+                .new_external_surface()
+                .expect("Windows shows shared composition surfaces");
+            let shared = SharedPage::painted(page_size, PAGE_COLOR);
+            let surface = ExternalSurface {
+                handle: ExternalSurfaceHandle::SharedComposition(shared.handle.0 as usize as u64),
+                size: size(DevicePixels(page_size[0]), DevicePixels(page_size[1])),
+                scale,
+            };
+            unsafe { host.show(&surface) }.expect("the shared page shows");
+            (host, shared)
         });
+        let page = match &external {
+            Some((host, _)) => HWND(host.native_view().as_ptr()),
+            None => create_colored_page(kind, page_style),
+        };
+        let composition = (kind == PageKind::Composition)
+            .then(|| paint_with_composition(page, page_size, PAGE_COLOR));
         let page_id = NativeViewId::for_test(window_id);
         let attachment =
             unsafe { window.attach_native_view(page_id, NonNull::new(page.0).unwrap()) }
@@ -2207,7 +2319,9 @@ mod windows_host {
             "the window to close",
         );
         drop(composition);
-        unsafe { DestroyWindow(page).ok() };
+        if external.is_none() {
+            unsafe { DestroyWindow(page).ok() };
+        }
         failures
     }
 

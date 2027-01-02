@@ -1,0 +1,1137 @@
+mod number;
+
+use std::f64::consts::{E, PI, TAU};
+
+use number::Number;
+
+#[derive(Clone, Debug, PartialEq)]
+enum Token {
+    Num(Number),
+    Op(&'static str),
+    Id(String),
+}
+
+const FUNCTIONS: [&str; 23] = [
+    "sqrt", "cbrt", "abs", "sin", "cos", "tan", "asin", "acos", "atan", "sinh", "cosh", "tanh",
+    "ln", "log", "log2", "log10", "exp", "floor", "ceil", "round", "min", "max", "pow",
+];
+
+const MULTI_ARG_FUNCTIONS: [&str; 4] = ["log", "min", "max", "pow"];
+
+fn constant(id: &str) -> Option<f64> {
+    match id {
+        "pi" | "π" => Some(PI),
+        "e" => Some(E),
+        "tau" | "τ" => Some(TAU),
+        _ => None,
+    }
+}
+
+fn call(name: &str, args: &[Number]) -> Option<Number> {
+    let x = *args.first()?;
+    let exact = |f: fn(Number) -> Number| (args.len() == 1).then(|| f(x));
+    let one = |f: fn(f64) -> f64| (args.len() == 1).then(|| Number::Rounded(f(x.to_f64())));
+    match name {
+        "sqrt" => one(f64::sqrt),
+        "cbrt" => one(f64::cbrt),
+        "abs" => exact(Number::abs),
+        "sin" => one(f64::sin),
+        "cos" => one(f64::cos),
+        "tan" => one(f64::tan),
+        "asin" => one(f64::asin),
+        "acos" => one(f64::acos),
+        "atan" => one(f64::atan),
+        "sinh" => one(f64::sinh),
+        "cosh" => one(f64::cosh),
+        "tanh" => one(f64::tanh),
+        "ln" => one(f64::ln),
+        "log2" => one(f64::log2),
+        "log10" => one(f64::log10),
+        "exp" => one(f64::exp),
+        "floor" => exact(Number::floor),
+        "ceil" => exact(|x| -(-x).floor()),
+        "round" => exact(|x| (x + Number::decimal(0.5)).floor()),
+        "log" => match args {
+            [x] => Some(Number::Rounded(x.to_f64().log10())),
+            [x, base] => Some(Number::Rounded(x.to_f64().ln() / base.to_f64().ln())),
+            _ => None,
+        },
+        "min" => args.iter().copied().reduce(Number::min),
+        "max" => args.iter().copied().reduce(Number::max),
+        "pow" => match args {
+            [x, y] => Some(x.pow(*y)),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+const OPERATORS: [(&str, &str); 19] = [
+    ("**", "^"),
+    ("-", "-"),
+    ("+", "+"),
+    ("*", "*"),
+    ("/", "/"),
+    ("^", "^"),
+    ("%", "%"),
+    ("!", "!"),
+    ("(", "("),
+    (")", ")"),
+    (",", ","),
+    ("×", "*"),
+    ("·", "*"),
+    ("÷", "/"),
+    ("−", "-"),
+    ("–", "-"),
+    ("°", "°"),
+    ("π", "π"),
+    ("τ", "τ"),
+];
+
+fn number_len(text: &str, allow_grouping: bool) -> usize {
+    let bytes = text.as_bytes();
+    let digits = |from: usize| {
+        bytes
+            .iter()
+            .skip(from)
+            .take_while(|b| b.is_ascii_digit())
+            .count()
+    };
+    let mut at = digits(0);
+    if at > 0 {
+        if allow_grouping && (1..=3).contains(&at) && bytes.first() != Some(&b'0') {
+            while bytes.get(at) == Some(&b',') && digits(at + 1) == 3 {
+                at += 4;
+            }
+        }
+        if bytes.get(at) == Some(&b'.') {
+            at += 1 + digits(at + 1);
+        }
+    } else if bytes.first() == Some(&b'.') && digits(1) > 0 {
+        at = 1 + digits(1);
+    } else {
+        return 0;
+    }
+    if matches!(bytes.get(at), Some(b'e' | b'E')) {
+        let sign = usize::from(matches!(bytes.get(at + 1), Some(b'+' | b'-')));
+        let exp = digits(at + 1 + sign);
+        if exp > 0 {
+            at += 1 + sign + exp;
+        }
+    }
+    at
+}
+
+fn tokenize(source: &str) -> Option<Vec<Token>> {
+    let mut tokens = Vec::new();
+    let mut argument_lists: Vec<bool> = Vec::new();
+    let mut rest = source;
+    while !rest.is_empty() {
+        let trimmed = rest.trim_start();
+        if trimmed.len() != rest.len() {
+            rest = trimmed;
+            continue;
+        }
+        let n = number_len(rest, argument_lists.last() != Some(&true));
+        if n > 0 {
+            let text = rest.get(..n)?.replace(',', "");
+            tokens.push(Token::Num(Number::parse(&text)?));
+            rest = rest.get(n..)?;
+            continue;
+        }
+        if let Some((text, op)) = OPERATORS.iter().find(|(text, _)| rest.starts_with(text)) {
+            if *op == "(" {
+                argument_lists.push(matches!(
+                    tokens.last(),
+                    Some(Token::Id(id)) if MULTI_ARG_FUNCTIONS.contains(&id.as_str())
+                ));
+            } else if *op == ")" {
+                argument_lists.pop()?;
+            }
+            match *op {
+                "π" | "τ" => tokens.push(Token::Id((*op).to_owned())),
+                op => tokens.push(Token::Op(op)),
+            }
+            rest = rest.get(text.len()..)?;
+            continue;
+        }
+        let first = rest.chars().next()?;
+        if !first.is_ascii_alphabetic() {
+            return None;
+        }
+        let len = rest
+            .find(|c: char| !c.is_ascii_alphanumeric())
+            .unwrap_or(rest.len());
+        tokens.push(Token::Id(rest.get(..len)?.to_ascii_lowercase()));
+        rest = rest.get(len..)?;
+    }
+    Some(tokens)
+}
+
+const MAX_DEPTH: usize = 64;
+
+struct Parser {
+    tokens: Vec<Token>,
+    at: usize,
+    depth: usize,
+}
+
+impl Parser {
+    fn peek(&self, offset: usize) -> Option<&Token> {
+        self.tokens.get(self.at + offset)
+    }
+
+    fn is_op(&self, op: &str, offset: usize) -> bool {
+        matches!(self.peek(offset), Some(Token::Op(o)) if *o == op)
+    }
+
+    fn is_id(&self, id: &str) -> bool {
+        matches!(self.peek(0), Some(Token::Id(i)) if i == id)
+    }
+
+    fn starts_primary(&self, offset: usize) -> bool {
+        match self.peek(offset) {
+            Some(Token::Num(_)) => true,
+            Some(Token::Id(id)) => constant(id).is_some() || FUNCTIONS.contains(&id.as_str()),
+            Some(Token::Op(op)) => *op == "(",
+            None => false,
+        }
+    }
+
+    fn parse(mut self) -> Option<Number> {
+        let value = self.expr()?;
+        (self.at == self.tokens.len()).then_some(value)
+    }
+
+    fn expr(&mut self) -> Option<Number> {
+        let mut value = self.term()?;
+        while self.is_op("+", 0) || self.is_op("-", 0) {
+            let plus = self.is_op("+", 0);
+            self.at += 1;
+            let rhs = self.term()?;
+            value = if plus { value + rhs } else { value - rhs };
+        }
+        Some(value)
+    }
+
+    fn term(&mut self) -> Option<Number> {
+        let mut value = self.unary()?;
+        loop {
+            if self.is_op("*", 0)
+                || self.is_op("/", 0)
+                || self.is_id("mod")
+                || self.is_id("of")
+                || self.is_id("x")
+            {
+                let divide = self.is_op("/", 0);
+                let modulo = self.is_id("mod");
+                self.at += 1;
+                let rhs = self.unary()?;
+                value = if divide {
+                    value / rhs
+                } else if modulo {
+                    value % rhs
+                } else {
+                    value * rhs
+                };
+            } else if self.is_op("%", 0) && self.starts_primary(1) {
+                self.at += 1;
+                value = value % self.unary()?;
+            } else if !matches!(self.peek(0), Some(Token::Num(_))) && self.starts_primary(0) {
+                value = value * self.unary()?;
+            } else {
+                return Some(value);
+            }
+        }
+    }
+
+    fn unary(&mut self) -> Option<Number> {
+        if self.depth >= MAX_DEPTH {
+            return None;
+        }
+        self.depth += 1;
+        let value = self.signed();
+        self.depth -= 1;
+        value
+    }
+
+    fn signed(&mut self) -> Option<Number> {
+        if self.is_op("-", 0) {
+            self.at += 1;
+            return self.unary().map(|v| -v);
+        }
+        if self.is_op("+", 0) {
+            self.at += 1;
+            return self.unary();
+        }
+        self.power()
+    }
+
+    fn power(&mut self) -> Option<Number> {
+        let base = self.postfix()?;
+        if self.is_op("^", 0) {
+            self.at += 1;
+            return Some(base.pow(self.unary()?));
+        }
+        Some(base)
+    }
+
+    fn postfix(&mut self) -> Option<Number> {
+        let mut value = self.primary()?;
+        loop {
+            if self.is_op("!", 0) {
+                self.at += 1;
+                value = value.factorial();
+            } else if self.is_op("%", 0) && !self.starts_primary(1) {
+                self.at += 1;
+                value = value / 100.into();
+            } else if self.is_op("°", 0) || self.is_id("deg") || self.is_id("degrees") {
+                self.at += 1;
+                value = value * Number::Rounded(PI / 180.0);
+            } else {
+                return Some(value);
+            }
+        }
+    }
+
+    fn consume(&mut self, op: &str) -> Option<()> {
+        self.is_op(op, 0).then(|| self.at += 1)
+    }
+
+    fn primary(&mut self) -> Option<Number> {
+        let token = self.tokens.get(self.at)?.clone();
+        self.at += 1;
+        match token {
+            Token::Num(n) => Some(n),
+            Token::Op("(") => {
+                let value = self.expr()?;
+                self.consume(")")?;
+                Some(value)
+            }
+            Token::Id(id) => {
+                if let Some(c) = constant(&id) {
+                    return Some(Number::Rounded(c));
+                }
+                if !FUNCTIONS.contains(&id.as_str()) {
+                    return None;
+                }
+                self.consume("(")?;
+                let mut args = vec![self.expr()?];
+                while self.is_op(",", 0) {
+                    self.at += 1;
+                    args.push(self.expr()?);
+                }
+                self.consume(")")?;
+                call(&id, &args)
+            }
+            Token::Op(_) => None,
+        }
+    }
+}
+
+pub fn evaluate(expression: &str) -> Option<f64> {
+    evaluate_number(expression).map(Number::to_f64)
+}
+
+fn evaluate_number(expression: &str) -> Option<Number> {
+    let tokens = tokenize(expression)?;
+    if tokens.is_empty() {
+        return None;
+    }
+    Parser {
+        tokens,
+        at: 0,
+        depth: 0,
+    }
+    .parse()
+    .filter(|v| v.to_f64().is_finite())
+}
+
+fn js_string(v: f64) -> String {
+    let abs = v.abs();
+    if abs != 0.0 && (abs >= 1e21 || abs < 1e-6) {
+        exponential(v)
+    } else {
+        format!("{v}")
+    }
+}
+
+fn exponential(v: f64) -> String {
+    let text = format!("{v:e}");
+    match text.split_once('e') {
+        Some((mantissa, exp)) if !exp.starts_with('-') => format!("{mantissa}e+{exp}"),
+        _ => text,
+    }
+}
+
+pub fn format_number(value: f64, digits: usize) -> String {
+    if value == 0.0 {
+        return "0".to_owned();
+    }
+    let rounded = if digits >= 17 {
+        value
+    } else {
+        format!("{:.*e}", digits.saturating_sub(1), value)
+            .parse()
+            .unwrap_or(value)
+    };
+    let abs = rounded.abs();
+    if abs >= 1e21 || abs < 1e-9 {
+        exponential(rounded)
+    } else {
+        js_string(rounded)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Unit {
+    dim: &'static str,
+    factor: Number,
+    label: &'static str,
+}
+
+const UNITS: &[(&str, &str, f64, &[&str])] = &[
+    ("length", "m", 1.0, &["meter", "meters", "metre", "metres"]),
+    (
+        "length",
+        "km",
+        1000.0,
+        &["kilometer", "kilometers", "kilometre", "kilometres"],
+    ),
+    ("length", "cm", 0.01, &["centimeter", "centimeters"]),
+    ("length", "mm", 0.001, &["millimeter", "millimeters"]),
+    ("length", "mi", 1609.344, &["mile", "miles"]),
+    ("length", "yd", 0.9144, &["yard", "yards"]),
+    ("length", "ft", 0.3048, &["foot", "feet"]),
+    ("length", "in", 0.0254, &["inch", "inches"]),
+    ("length", "nmi", 1852.0, &["nautical mile"]),
+    (
+        "mass",
+        "kg",
+        1.0,
+        &["kilogram", "kilograms", "kilo", "kilos"],
+    ),
+    ("mass", "g", 0.001, &["gram", "grams"]),
+    ("mass", "mg", 1e-6, &["milligram", "milligrams"]),
+    ("mass", "lb", 0.453_592_37, &["lbs", "pound", "pounds"]),
+    ("mass", "oz", 0.028_349_523_125, &["ounce", "ounces"]),
+    ("mass", "st", 6.350_293_18, &["stone", "stones"]),
+    ("mass", "t", 1000.0, &["tonne", "tonnes"]),
+    ("volume", "l", 1.0, &["liter", "liters", "litre", "litres"]),
+    (
+        "volume",
+        "ml",
+        0.001,
+        &["milliliter", "milliliters", "millilitre", "millilitres"],
+    ),
+    ("volume", "gal", 3.785_411_784, &["gallon", "gallons"]),
+    ("volume", "qt", 0.946_352_946, &["quart", "quarts"]),
+    ("volume", "pt", 0.473_176_473, &["pint", "pints"]),
+    ("volume", "cup", 0.236_588_236_5, &["cups"]),
+    ("volume", "fl oz", 0.029_573_529_562_5, &["floz"]),
+    (
+        "volume",
+        "tbsp",
+        0.014_786_764_781_25,
+        &["tablespoon", "tablespoons"],
+    ),
+    (
+        "volume",
+        "tsp",
+        0.004_928_921_593_75,
+        &["teaspoon", "teaspoons"],
+    ),
+    ("time", "ms", 0.001, &["millisecond", "milliseconds"]),
+    ("time", "s", 1.0, &["sec", "secs", "second", "seconds"]),
+    ("time", "min", 60.0, &["mins", "minute", "minutes"]),
+    ("time", "h", 3600.0, &["hr", "hrs", "hour", "hours"]),
+    ("time", "days", 86400.0, &["day", "d"]),
+    ("time", "weeks", 604_800.0, &["week", "wk"]),
+    ("time", "years", 31_556_952.0, &["year", "yr"]),
+    ("data", "bits", 0.125, &["bit"]),
+    ("data", "bytes", 1.0, &["byte", "B"]),
+    ("data", "KB", 1e3, &["kilobyte", "kilobytes"]),
+    ("data", "MB", 1e6, &["megabyte", "megabytes"]),
+    ("data", "GB", 1e9, &["gigabyte", "gigabytes"]),
+    ("data", "TB", 1e12, &["terabyte", "terabytes"]),
+    ("data", "KiB", 1024.0, &[]),
+    ("data", "MiB", 1_048_576.0, &[]),
+    ("data", "GiB", 1_073_741_824.0, &[]),
+    ("data", "TiB", 1_099_511_627_776.0, &[]),
+    ("speed", "m/s", 3.6, &[]),
+    ("speed", "km/h", 1.0, &["kph", "kmh"]),
+    ("speed", "mph", 1.609_344, &[]),
+    ("speed", "knots", 1.852, &["knot", "kn"]),
+];
+
+type UnitName = (String, Option<Unit>, Option<char>);
+
+const TEMPERATURES: [(&str, char); 8] = [
+    ("c", 'C'),
+    ("°c", 'C'),
+    ("celsius", 'C'),
+    ("f", 'F'),
+    ("°f", 'F'),
+    ("fahrenheit", 'F'),
+    ("k", 'K'),
+    ("kelvin", 'K'),
+];
+const CONNECTORS: [&str; 7] = ["to", "in", "into", "as", "=", "->", "→"];
+
+fn unit_names() -> &'static [UnitName] {
+    static NAMES: std::sync::OnceLock<Vec<UnitName>> = std::sync::OnceLock::new();
+    NAMES.get_or_init(|| {
+        let mut names: Vec<UnitName> = Vec::new();
+        for (dim, label, factor, aliases) in UNITS {
+            for name in std::iter::once(*label).chain(aliases.iter().copied()) {
+                let key = name.to_lowercase();
+                if !names.iter().any(|(n, _, _)| *n == key) {
+                    names.push((
+                        key,
+                        Some(Unit {
+                            dim,
+                            factor: Number::decimal(*factor),
+                            label,
+                        }),
+                        None,
+                    ));
+                }
+            }
+        }
+        for (name, scale) in TEMPERATURES {
+            names.push((name.to_owned(), None, Some(scale)));
+        }
+        names.sort_by_key(|(name, _, _)| std::cmp::Reverse(name.chars().count()));
+        names
+    })
+}
+
+fn collapse(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+fn unit_named(text: &str) -> Option<&'static UnitName> {
+    let key = collapse(text).replace("fl oz", "floz");
+    unit_names()
+        .iter()
+        .find(|(name, _, _)| name.replace("fl oz", "floz") == key)
+}
+
+fn unit_suffix(text: &str) -> Option<(&str, &'static UnitName)> {
+    let lower = text.to_lowercase();
+    if lower.len() != text.len() {
+        return None;
+    }
+    for entry in unit_names() {
+        let name = &entry.0;
+        let candidates = if name == "fl oz" {
+            vec!["fl oz".to_owned(), "floz".to_owned()]
+        } else {
+            vec![name.clone()]
+        };
+        for candidate in candidates {
+            if let Some(prefix) = lower.strip_suffix(&candidate)
+                && let Some(amount) = text.get(..prefix.len())
+            {
+                let amount = amount.trim_end();
+                if !amount.is_empty() {
+                    return Some((amount, entry));
+                }
+            }
+        }
+    }
+    None
+}
+
+fn to_celsius(scale: char, v: Number) -> Number {
+    match scale {
+        'F' => (v - 32.into()) * 5.into() / 9.into(),
+        'K' => v - Number::decimal(273.15),
+        _ => v,
+    }
+}
+
+fn from_celsius(scale: char, v: Number) -> Number {
+    match scale {
+        'F' => v * 9.into() / 5.into() + 32.into(),
+        'K' => v + Number::decimal(273.15),
+        _ => v,
+    }
+}
+
+fn convert(input: &str) -> Option<(Number, String)> {
+    let mut rest = input;
+    for word in input.split_whitespace() {
+        let before = rest.trim_start();
+        rest = before.strip_prefix(word)?;
+        if !CONNECTORS.iter().any(|c| c.eq_ignore_ascii_case(word)) {
+            continue;
+        }
+        let left = input.strip_suffix(before)?.trim_end();
+        let right = rest.trim();
+        if left.is_empty() || right.is_empty() {
+            continue;
+        }
+        let Some((_, to_unit, to_scale)) = unit_named(right) else {
+            continue;
+        };
+        let Some((amount, (_, from_unit, from_scale))) = unit_suffix(left) else {
+            continue;
+        };
+        let value = evaluate_number(amount)?;
+        return match (from_scale, to_scale, from_unit, to_unit) {
+            (Some(from), Some(to), _, _) => {
+                let label = if *to == 'K' {
+                    "K".to_owned()
+                } else {
+                    format!("°{to}")
+                };
+                Some((from_celsius(*to, to_celsius(*from, value)), label))
+            }
+            (_, _, Some(a), Some(b)) if a.dim == b.dim => {
+                Some((value * (a.factor / b.factor), b.label.to_owned()))
+            }
+            _ => None,
+        };
+    }
+    None
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Calculation {
+    pub expression: String,
+    pub value: f64,
+    pub display: String,
+}
+
+fn has_operator(expression: &str) -> bool {
+    let lower = expression.to_lowercase();
+    if lower.trim_end().ends_with(['!', '%', '°']) {
+        return true;
+    }
+    let chars: Vec<char> = lower.chars().collect();
+    let left_ok = |c: char| c.is_ascii_alphanumeric() || "_).πτ".contains(c);
+    let right_ok = |c: char| c.is_ascii_alphanumeric() || "(.πτ".contains(c);
+    for (i, &c) in chars.iter().enumerate() {
+        if !left_ok(c) {
+            continue;
+        }
+        let mut j = i + 1;
+        while chars.get(j).is_some_and(|c| c.is_whitespace()) {
+            j += 1;
+        }
+        let rest: String = chars.iter().skip(j).collect();
+        let op_len = ["**", "mod", "of", "x"]
+            .iter()
+            .find(|op| rest.starts_with(**op))
+            .map(|op| op.chars().count())
+            .or_else(|| {
+                chars
+                    .get(j)
+                    .filter(|c| "-+*/^%×·÷−–".contains(**c))
+                    .map(|_| 1)
+            });
+        let Some(op_len) = op_len else { continue };
+        let mut k = j + op_len;
+        while chars.get(k).is_some_and(|c| c.is_whitespace()) {
+            k += 1;
+        }
+        if chars.get(k).is_some_and(|c| right_ok(*c)) {
+            return true;
+        }
+    }
+    false
+}
+
+pub fn calculate(raw: &str) -> Option<Calculation> {
+    let trimmed = raw.trim();
+    let expression = trimmed.strip_prefix('=').map_or(trimmed, str::trim_start);
+    let expression = expression
+        .strip_suffix('?')
+        .map(str::trim_end)
+        .and_then(|e| e.strip_suffix('='))
+        .or_else(|| expression.strip_suffix('='))
+        .map_or(expression, str::trim_end);
+    if expression.is_empty() || expression.chars().count() > 200 {
+        return None;
+    }
+    let lower = expression.to_lowercase();
+    let mentions_number = lower
+        .chars()
+        .any(|c| c.is_ascii_digit() || c == 'π' || c == 'τ')
+        || lower
+            .split(|c: char| !c.is_alphanumeric())
+            .any(|w| matches!(w, "pi" | "e" | "tau"));
+    if !mentions_number || looks_like_date_or_version(expression) {
+        return None;
+    }
+    if let Some((value, unit)) = convert(expression) {
+        if !value.to_f64().is_finite() {
+            return None;
+        }
+        return Some(Calculation {
+            expression: expression.to_owned(),
+            value: value.to_f64(),
+            display: format!("{} {unit}", value.display(9)),
+        });
+    }
+    let has_function = FUNCTIONS.iter().any(|f| {
+        lower.match_indices(f).any(|(at, _)| {
+            let before_ok = at == 0
+                || !lower
+                    .get(..at)
+                    .and_then(|s| s.chars().next_back())
+                    .is_some_and(|c| c.is_alphanumeric() || c == '_');
+            before_ok
+                && lower
+                    .get(at + f.len()..)
+                    .is_some_and(|rest| rest.trim_start().starts_with('('))
+        })
+    });
+    if !has_operator(expression) && !has_function {
+        return None;
+    }
+    let value = evaluate_number(expression)?;
+    Some(Calculation {
+        expression: expression.to_owned(),
+        value: value.to_f64(),
+        display: value.display(12),
+    })
+}
+
+fn looks_like_date_or_version(expression: &str) -> bool {
+    let parts: Vec<&str> = expression.split('-').collect();
+    let date = matches!(parts.as_slice(), [year, month, day] if year.len() == 4 && month.len() <= 2 && day.len() <= 2)
+        && parts
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    let dots: Vec<&str> = expression.split('.').collect();
+    let version = dots.len() >= 3
+        && dots
+            .iter()
+            .all(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
+    date || version
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn shown(text: &str) -> Option<String> {
+        calculate(text).map(|c| c.display)
+    }
+
+    #[test]
+    fn arithmetic_precedence_and_postfix_operators() {
+        assert_eq!(shown("2+3*4"), Some("14".into()));
+        assert_eq!(shown("(2+3)*4"), Some("20".into()));
+        assert_eq!(shown("2^3^2"), Some("512".into()));
+        assert_eq!(shown("-2^2"), Some("-4".into()));
+        assert_eq!(shown("5!"), Some("120".into()));
+        assert_eq!(shown("50%"), Some("0.5".into()));
+        assert_eq!(shown("20% of 50"), Some("10".into()));
+        assert_eq!(shown("10 % 3"), Some("1".into()));
+        assert_eq!(shown("7 mod 4"), Some("3".into()));
+        assert_eq!(shown("3 x 4"), Some("12".into()));
+        assert_eq!(shown("0.1+0.2"), Some("0.3".into()));
+        assert_eq!(shown("1,000 * 2"), Some("2000".into()));
+        assert_eq!(shown("6 ÷ 3 × 2 − 1"), Some("3".into()));
+        assert_eq!(shown("= 2 * 21 ="), Some("42".into()));
+        assert_eq!(shown("2 * 21 =?"), Some("42".into()));
+    }
+
+    #[test]
+    fn deep_nesting_is_refused_instead_of_overflowing_the_stack() {
+        let deep = format!("{}1{}", "(".repeat(100_000), ")".repeat(100_000));
+        assert_eq!(evaluate(&deep), None);
+        assert_eq!(evaluate(&"-".repeat(100_000)), None);
+        assert_eq!(evaluate(&format!("2{}", "^2".repeat(100_000))), None);
+        assert_eq!(
+            evaluate(&format!("{}1{}", "(".repeat(20), ")".repeat(20))),
+            Some(1.0)
+        );
+    }
+
+    #[test]
+    fn functions_constants_and_implicit_multiplication() {
+        assert_eq!(shown("sqrt(16)"), Some("4".into()));
+        assert_eq!(shown("3 + 2pi"), Some("9.28318530718".into()));
+        assert_eq!(shown("2pi"), None);
+        assert_eq!(shown("log(100)"), Some("2".into()));
+        assert_eq!(shown("log(8, 2)"), Some("3".into()));
+        assert_eq!(shown("max(1, 9, 3) + min(4, 2)"), Some("11".into()));
+        assert_eq!(shown("sin(90°)"), Some("1".into()));
+        assert_eq!(shown("round(2.5) + round(-2.5)"), Some("1".into()));
+        assert_eq!(shown("2^100"), Some("1.26765060023e+30".into()));
+        assert_eq!(shown("1/3"), Some("0.333333333333".into()));
+        assert_eq!(shown("2^-40"), None);
+        assert_eq!(shown("1/2^40"), Some("9.09494701773e-13".into()));
+    }
+
+    #[test]
+    fn unit_and_temperature_conversions() {
+        assert_eq!(shown("5 km to mi"), Some("3.10685596 mi".into()));
+        assert_eq!(shown("100 c to f"), Some("212 °F".into()));
+        assert_eq!(shown("0 celsius in kelvin"), Some("273.15 K".into()));
+        assert_eq!(shown("2 fl oz to ml"), Some("59.1470591 ml".into()));
+        assert_eq!(shown("1 GiB to MB"), Some("1073.74182 MB".into()));
+        assert_eq!(shown("5 in to cm"), Some("12.7 cm".into()));
+        assert_eq!(shown("1.e2 m in km"), Some("0.1 km".into()));
+        assert_eq!(shown("90 min as h"), Some("1.5 h".into()));
+        assert_eq!(shown("5 kg to km"), None);
+    }
+
+    #[test]
+    fn non_math_text_is_ignored() {
+        for text in [
+            "hello",
+            "2026-11-25",
+            "1.2.3",
+            "",
+            "=",
+            "iphone 15",
+            "x",
+            "100",
+            "github.com",
+            "(",
+            "2+",
+            "1/0",
+            "171!",
+            "e",
+        ] {
+            assert_eq!(calculate(text), None, "{text}");
+        }
+        assert_eq!(evaluate("1/0"), None);
+        assert_eq!(evaluate("(((("), None);
+        assert_eq!(calculate(&"1+".repeat(150)), None);
+    }
+
+    #[test]
+    fn number_formatting_matches_javascript() {
+        assert_eq!(format_number(0.0, 12), "0");
+        assert_eq!(format_number(1e21, 12), "1e+21");
+        assert_eq!(format_number(1.5e-10, 12), "1.5e-10");
+        assert_eq!(format_number(2.5e-7, 12), "2.5e-7");
+        assert_eq!(format_number(123_456_789.0, 12), "123456789");
+        assert_eq!(format_number(-0.000_001, 12), "-0.000001");
+    }
+
+    #[test]
+    fn large_results_keep_every_integer_digit() {
+        for (text, expected) in [
+            ("2^40", "1099511627776"),
+            ("-(2^40)", "-1099511627776"),
+            ("2**40", "1099511627776"),
+            ("1234567 * 7654321", "9449772114007"),
+            ("2 x (1,000,000,000,000 + 5)", "2000000000010"),
+            ("2^53 + 1", "9007199254740993"),
+            ("9007199254740993 - 2", "9007199254740991"),
+            ("3 * 3002399751580331 - 2", "9007199254740991"),
+            ("2^64", "18446744073709551616"),
+            ("2^64 - 1", "18446744073709551615"),
+            ("10^21 - 1", "999999999999999999999"),
+            ("10^21", "1e+21"),
+            ("10^21 - 0.5", "1e+21"),
+            ("16!", "20922789888000"),
+            ("21! / 20!", "21"),
+            ("34! / 33!", "34"),
+            ("2^100 / 2^60", "1099511627776"),
+            ("2^-3 * 2^43", "1099511627776"),
+            ("1.5e13 + 1", "15000000000001"),
+            ("1E+13 + 1", "10000000000001"),
+            ("50% of 2^41", "1099511627776"),
+            ("0.5 * 2^41", "1099511627776"),
+            ("2^41 mod (2^40 + 1)", "1099511627775"),
+            ("max(2^40, 1)", "1099511627776"),
+            ("max(pi, 2^40)", "1099511627776"),
+            ("min(-(2^40), pi)", "-1099511627776"),
+            ("pow(2, 40)", "1099511627776"),
+            ("abs(-(2^40))", "1099511627776"),
+            ("round(4503599627370496.5)", "4503599627370497"),
+            ("floor(-(2^40) - 0.5)", "-1099511627777"),
+            ("ceil(2^40 + 0.5)", "1099511627777"),
+            ("10^15 / 3", "333333333333333"),
+            ("2 * 10^15 / 3", "666666666666667"),
+            ("1234567890123.75 + 0", "1234567890124"),
+            ("-1234567890123.75 + 0", "-1234567890124"),
+            ("1 GiB to bytes", "1073741824 bytes"),
+            ("1.5 GiB to bytes", "1610612736 bytes"),
+            ("8191 TiB to bytes", "9006099743113216 bytes"),
+            ("1 TiB to bits", "8796093022208 bits"),
+            ("400 years to s", "12622780800 s"),
+            ("12345678901 cm to mm", "123456789010 mm"),
+            ("12345678901 mi to ft", "65185184597280 ft"),
+            ("10000000001 m/s to km/h", "36000000004 km/h"),
+            ("12345678901 c to k", "12345679174 K"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn decimal_steps_leave_no_floating_point_noise() {
+        for (text, expected) in [
+            ("0.1 * 7 * 10^16 - 6500000000000000", "500000000000000"),
+            ("0.1 * 7 * 10^16", "7000000000000000"),
+            ("1 / 10 * 7 * 10^16", "7000000000000000"),
+            ("0.1 + 0.2 - 0.3", "0"),
+            ("1 mod 0.1", "0"),
+            ("-7.5 mod 2", "-1.5"),
+            ("1/3 * 3 - 1", "0"),
+            ("100000 / 7", "14285.7142857"),
+            ("36 km/h to m/s", "10 m/s"),
+            ("1 knot to km/h", "1.852 km/h"),
+            ("60 mph to m/s", "26.8224 m/s"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn rounded_and_oversized_results_keep_twelve_digits() {
+        for (text, expected) in [
+            ("pi * 10^14", "314159265359000"),
+            ("sqrt(2) * 10^14", "141421356237000"),
+            ("2^40 + sin(0)", "1099511627780"),
+            ("2^0.5", "1.41421356237"),
+            ("2^200", "1.60693804426e+60"),
+            ("2^200 / 2^199", "2"),
+            ("1e300 * 10", "1e+301"),
+            ("170!", "7.25741561531e+306"),
+            ("1e-300 * 10", "1e-299"),
+            ("min(0/0, 5)", "5"),
+            ("min(2^60 + 1, sqrt(2^120)) - 2^60", "0"),
+            ("min(sqrt(2^120), 2^60 + 1) - 2^60", "0"),
+            ("max(2^60 + 1, sqrt(2^120)) - 2^60", "1"),
+            ("max(sqrt(2^120), 2^60 + 1) - 2^60", "1"),
+            ("(max(0.299999999999999995, sqrt(0.09)) - 0.3) * 10^18", "0"),
+            ("(max(sqrt(0.09), 0.299999999999999995) - 0.3) * 10^18", "0"),
+            ("max(0.100000000000000001, sqrt(0.01)) * 10^18 - 10^17", "1"),
+            ("max(sqrt(0.01), 0.100000000000000001) * 10^18 - 10^17", "1"),
+            ("max((-2)^127, (-2)^127 + 1) mod 3", "-1"),
+            ("max((-2)^127 + 1, (-2)^127) mod 3", "-1"),
+            ("min(5, 0/0)", "5"),
+            ("max(0/0, 5)", "5"),
+            ("max(5, 0/0)", "5"),
+            ("6e307 m/s to m/s", "6e+307 m/s"),
+            ("floor(max(1/(10^20 + 1), 1/10^20) * 10^20)", "1"),
+            ("floor(max(1/10^20, 1/(10^20 + 1)) * 10^20)", "1"),
+            ("floor(min(1/(10^20 + 1), 1/10^20) * 10^20)", "0"),
+            ("floor(min(1/10^20, 1/(10^20 + 1)) * 10^20)", "0"),
+            ("1e306 km to km", "1e+306 km"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+        for text in [
+            "0^-1",
+            "5 mod 0",
+            "0/0",
+            "1e999 + 1",
+            "10^400",
+            "0.5!",
+            "0.9999999999999999!",
+            "((0.1 + 0.2) * 10 + 1e-17)!",
+            "1e308 km to m",
+        ] {
+            assert_eq!(shown(text), None, "{text}");
+        }
+    }
+
+    #[test]
+    fn min_and_max_order_every_small_fraction() {
+        let fractions: Vec<Number> = (-12..=12)
+            .flat_map(|num| (1..=12).map(move |den| Number::from(num) / den.into()))
+            .collect();
+        for &a in &fractions {
+            for &b in &fractions {
+                let (x, y) = (a.to_f64(), b.to_f64());
+                assert_eq!(a.min(b).to_f64(), x.min(y), "{a:?} {b:?}");
+                assert_eq!(a.max(b).to_f64(), x.max(y), "{a:?} {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn exact_numbers_become_the_nearest_f64() {
+        for (text, expected) in [
+            ("ln(0.9999999999999999)", "-1.11022302463e-16"),
+            ("1 / ln(0.9999999999999999)", "-9007199254740000"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+        let mut seed = 88_172_645_463_325_252_u64;
+        for round in 0..20_000 {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            let whole = seed >> (round % 64);
+            let text = format!("{whole}.{}e-{}", seed % 1_000_000_007, round % 19);
+            assert_eq!(evaluate(&text), text.parse().ok(), "{text}");
+        }
+    }
+
+    #[test]
+    fn integer_arithmetic_matches_an_integer_reference() {
+        let edges = [1_i128 << 31, 1 << 40, 1 << 53, 1 << 63, 10_i128.pow(12)];
+        let values: Vec<i128> = edges
+            .iter()
+            .flat_map(|edge| (-2..=2).map(move |step| edge + step))
+            .collect();
+        for &a in &values {
+            for &b in &values {
+                for (symbol, expected) in [
+                    ("+", a + b),
+                    ("-", a - b),
+                    ("mod", a % b),
+                    ("* 7 +", a * 7 + b),
+                ] {
+                    let text = format!("{a} {symbol} {b}");
+                    assert_eq!(shown(&text), Some(expected.to_string()), "{text}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn multi_arg_functions_match_call_arity() {
+        let multi: Vec<&str> = FUNCTIONS
+            .iter()
+            .copied()
+            .filter(|name| call(name, &[2.into(), 3.into()]).is_some())
+            .collect();
+        assert_eq!(multi, MULTI_ARG_FUNCTIONS);
+    }
+
+    #[test]
+    fn thousands_separators_and_argument_commas_can_share_an_expression() {
+        for (text, expected) in [
+            ("1,000 + max(2, 3)", "1003"),
+            ("2 x (1,000 + max(2, 3))", "2006"),
+            ("sqrt(16) + 1,000", "1004"),
+            ("1,000 + max(2, 3) m to km", "1.003 km"),
+            ("1,000,000 - max(1,234, 56)", "999766"),
+            ("min(pow(2,003), 100) + 1,000.5", "1008.5"),
+            ("1,000 + MAX (1,000, 5)", "1005"),
+            ("max((1,000), 2,003)", "1000"),
+            ("min(sqrt(1,024) + 1,003)", "3"),
+            ("log(100,010) + 1,000", "1002"),
+            ("log10(1,000) + max(2, 3)", "6"),
+            ("1 + 1,000.", "1001"),
+            ("1,000. m in km", "1 km"),
+            ("1,000.e2 + 1", "100001"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+        assert_eq!(
+            evaluate("1,000. + 1").map(|v| format_number(v, 12)),
+            Some("1001".into())
+        );
+        assert_eq!(
+            evaluate("1,000.e2 + 1").map(|v| format_number(v, 12)),
+            Some("100001".into())
+        );
+        assert_eq!(evaluate("1."), Some(1.0));
+        assert_eq!(evaluate("1.e2"), Some(100.0));
+        assert_eq!(evaluate("1,000."), Some(1000.0));
+        assert_eq!(evaluate("1,000.e2"), Some(100_000.0));
+        assert_eq!(evaluate("1,000)"), None);
+        assert_eq!(evaluate(")1,000"), None);
+    }
+
+    #[test]
+    fn only_valid_integer_thousands_separators_are_accepted() {
+        for text in [
+            "1.2,345 * 2",
+            "1.2,345 + 0",
+            "2 * 1.2,345",
+            "1,234.5,678 + 1",
+            "1.2,345,678 + 1",
+            ".5,000 * 2",
+            "1.2,345 km to m",
+            "log10(1.2,345)",
+            "1e0,002 * 2",
+            "1.5E+0,002 * 2",
+            "1.5e-1,000 + 1",
+            "1.2,345×2",
+            "1,5 + 1",
+            "1,2345 + 1",
+            "1,00 + max(2, 3)",
+            "1.2,345 + sqrt(4)",
+            "1e0,002 + sqrt(4)",
+            "1234,567 + 1",
+            "0,100 + 1",
+            "0,000 + 1",
+            "01,000 + 1",
+        ] {
+            assert_eq!(shown(text), None, "{text}");
+        }
+        for (text, expected) in [
+            ("1,234.5 * 2", "2469"),
+            ("1,234,567 + 1", "1234568"),
+            ("1,000 + 1.5", "1001.5"),
+            ("1.5+1,000", "1001.5"),
+            ("1,234.5 + 1,234.5", "2469"),
+            ("1,234.5 km to m", "1234500 m"),
+            ("1,000e2 + 1,000", "101000"),
+            ("1,000×2", "2000"),
+            ("e+1,000", "1002.71828183"),
+            ("2e + 1,000", "1005.43656366"),
+            ("max(1,000, 5)", "5"),
+            ("max(1.5,200)", "200"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
+    fn thousands_separators_count_in_brackets_after_operator_words_and_constants() {
+        for (text, expected) in [
+            ("2 x (1,000 + 5)", "2010"),
+            ("20% of (1,000 + 500)", "300"),
+            ("2 X (1,000 + 5)", "2010"),
+            ("2x(1,000+5)", "2010"),
+            ("20%of(1,000+500)", "300"),
+            ("2 x ((1,000 + 5) x 2)", "4020"),
+            ("2 x (1,000.5 + 1)", "2003"),
+            ("-2 x (-1,000 - 5)", "2010"),
+            ("10% of (1,000)", "100"),
+            ("2,000 mod (1,000 + 5)", "995"),
+            ("pi (1,000 - 999)", "3.14159265359"),
+            ("pi(1,000) + 0", "3141.59265359"),
+            ("tau(1,000) + 0", "6283.18530718"),
+            ("2 x (1,000) m to km", "2 km"),
+            ("2 x max(1,000, 5)", "10"),
+            ("log10(1,000)", "3"),
+            ("2 x (log10(1,000))", "6"),
+            ("2 x log(8, 2)", "6"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+        assert_eq!(
+            evaluate("pi(1,000)").map(|v| format_number(v, 12)),
+            Some("3141.59265359".into())
+        );
+        assert_eq!(
+            evaluate("tau(1,000)").map(|v| format_number(v, 12)),
+            Some("6283.18530718".into())
+        );
+        assert_eq!(shown("pi(1,000)"), None);
+        assert_eq!(shown("tau(1,000)"), None);
+        for word in [
+            " x ", "x", " X ", " × ", " of ", "of", " mod ", " ", " pi ", " e ", " tau ",
+        ] {
+            let grouped = evaluate(&format!("3{word}(1,000 + 5)"));
+            assert!(grouped.is_some(), "{word}");
+            assert_eq!(grouped, evaluate(&format!("3{word}(1000 + 5)")), "{word}");
+        }
+        for text in [
+            "pizza places (chicago, il) x 2",
+            "population of (1,000 islands)",
+        ] {
+            assert_eq!(shown(text), None, "{text}");
+        }
+    }
+}

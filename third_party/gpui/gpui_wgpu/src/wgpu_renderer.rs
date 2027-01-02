@@ -286,6 +286,7 @@ pub(crate) enum RendererState {
 }
 
 pub struct WgpuRenderer {
+    prepared: Option<AcquiredFrame>,
     /// Shared GPU context for device recovery coordination (unused on WASM).
     #[allow(dead_code)]
     pub(crate) context: Option<GpuContext>,
@@ -294,6 +295,8 @@ pub struct WgpuRenderer {
     pub(crate) compositor_gpu: Option<CompositorGpuHint>,
     pub(crate) state: RendererState,
     pub(crate) surface_config: wgpu::SurfaceConfiguration,
+    #[allow(dead_code)]
+    pub(crate) preferred_present_mode: Option<wgpu::PresentMode>,
     pub(crate) atlas: Arc<WgpuAtlas>,
     transparent_alpha_mode: wgpu::CompositeAlphaMode,
     opaque_alpha_mode: wgpu::CompositeAlphaMode,
@@ -308,6 +311,13 @@ pub struct WgpuRenderer {
 }
 
 impl WgpuRenderer {
+    pub fn trim_memory(&mut self, visibility: gpui::WindowVisibility) {
+        let prepared = self.prepared.is_some();
+        if let Some(core) = self.core_mut() {
+            core.trim_depth(visibility, prepared);
+        }
+    }
+
     fn core(&self) -> Option<&WgpuRendererCore> {
         match &self.state {
             RendererState::Ready { core, .. } | RendererState::Unconfigured { core } => Some(core),
@@ -344,6 +354,7 @@ impl WgpuRenderer {
         let window_handle = window
             .window_handle()
             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
+        let is_x11 = crate::fast::present_mode::is_x11(window_handle.as_raw());
 
         let target = wgpu::SurfaceTargetUnsafe::RawHandle {
             // Fall back to the display handle already provided via InstanceDescriptor::display.
@@ -377,11 +388,12 @@ impl WgpuRenderer {
                 context.check_compatible_with_surface(&surface)?;
                 context
             }
-            None => ctx_ref.insert(WgpuContext::new(
+            None => ctx_ref.insert(WgpuContext::new_for_surface(
                 instance,
                 &surface,
                 &config,
                 compositor_gpu,
+                is_x11,
             )?),
         };
 
@@ -395,6 +407,7 @@ impl WgpuRenderer {
             surface_configured,
             compositor_gpu,
             atlas,
+            is_x11,
         )
     }
 
@@ -419,7 +432,7 @@ impl WgpuRenderer {
         config: WgpuSurfaceConfig,
     ) -> anyhow::Result<Self> {
         let atlas = Arc::new(WgpuAtlas::from_context(context));
-        Self::new_internal(None, context, surface, config, false, None, atlas)
+        Self::new_internal(None, context, surface, config, false, None, atlas, false)
     }
 
     /// Returns the surface configuration for `config`, along with the transparent and
@@ -429,6 +442,7 @@ impl WgpuRenderer {
         adapter: &wgpu::Adapter,
         device: &wgpu::Device,
         config: &WgpuSurfaceConfig,
+        is_x11: bool,
     ) -> anyhow::Result<(
         wgpu::SurfaceConfiguration,
         wgpu::CompositeAlphaMode,
@@ -513,10 +527,12 @@ impl WgpuRenderer {
             color_space: wgpu::SurfaceColorSpace::Auto,
             width: clamped_width.max(1),
             height: clamped_height.max(1),
-            present_mode: config
-                .preferred_present_mode
-                .filter(|mode| surface_caps.present_modes.contains(mode))
-                .unwrap_or(wgpu::PresentMode::Fifo),
+            present_mode: crate::fast::present_mode::select(
+                config.preferred_present_mode,
+                &surface_caps.present_modes,
+                &adapter.get_info(),
+                is_x11,
+            ),
             desired_maximum_frame_latency: 2,
             alpha_mode,
             view_formats: vec![],
@@ -533,9 +549,16 @@ impl WgpuRenderer {
         surface_configured: bool,
         compositor_gpu: Option<CompositorGpuHint>,
         atlas: Arc<WgpuAtlas>,
+        is_x11: bool,
     ) -> anyhow::Result<Self> {
         let (surface_config, transparent_alpha_mode, opaque_alpha_mode) =
-            Self::surface_configuration(&surface, &context.adapter, &context.device, &config)?;
+            Self::surface_configuration(
+                &surface,
+                &context.adapter,
+                &context.device,
+                &config,
+                is_x11,
+            )?;
         // Adapter selection configures the surface with this same configuration when it
         // creates the context, so only configure it here when that did not happen.
         if !surface_configured {
@@ -559,6 +582,7 @@ impl WgpuRenderer {
             compositor_gpu,
             state: RendererState::Ready { surface, core },
             surface_config,
+            preferred_present_mode: config.preferred_present_mode,
             atlas,
             transparent_alpha_mode,
             opaque_alpha_mode,
@@ -570,6 +594,7 @@ impl WgpuRenderer {
             observed_error_generation: 0,
             last_surface_error: None,
             needs_redraw: false,
+            prepared: None,
         })
     }
 }
@@ -1114,6 +1139,7 @@ impl WgpuRenderer {
             crate::fast::layers::TileCache::clear(&mut core.fast_frame.layers);
         }
 
+        self.prepared = None;
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
         }
@@ -1157,6 +1183,7 @@ impl WgpuRenderer {
         crate::fast::layers::TileCache::clear(&mut core.fast_frame.layers);
         core.rebuild_pipelines(format, new_alpha_mode);
 
+        self.prepared = None;
         if let RendererState::Ready { surface, core } = &self.state {
             surface.configure(&core.resources.device, &self.surface_config);
         }
@@ -1260,6 +1287,10 @@ impl WgpuRenderer {
             self.failed_frame_count = 0;
         }
 
+        if let Some(frame) = self.prepared.take() {
+            return Some(frame);
+        }
+
         let frame = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame) => frame,
             wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
@@ -1310,6 +1341,14 @@ impl WgpuRenderer {
         };
         let AcquiredFrame(frame) = frame;
         core.resources.queue.present(frame);
+    }
+
+    pub fn keep_prepared(&mut self, frame: AcquiredFrame) {
+        self.prepared = Some(frame);
+    }
+
+    pub fn take_prepared(&mut self) -> Option<AcquiredFrame> {
+        self.prepared.take()
     }
 }
 
@@ -1473,6 +1512,13 @@ impl WgpuRendererCore {
 
     fn resources_mut(&mut self) -> &mut WgpuResources {
         &mut self.resources
+    }
+
+    fn trim_depth(&mut self, visibility: gpui::WindowVisibility, prepared: bool) {
+        if !visibility.is_visible() && !prepared {
+            self.fast_frame.depth = Default::default();
+            self.depth_texture = None;
+        }
     }
 
     pub(crate) fn render_frame(
@@ -2231,6 +2277,7 @@ impl WgpuRenderer {
     /// (e.g. Android `TerminateWindow`) but you intend to re-create the
     /// surface later without losing cached atlas textures.
     pub fn unconfigure_surface(&mut self) {
+        self.prepared = None;
         self.state = match std::mem::replace(&mut self.state, RendererState::Released) {
             RendererState::Ready { core, surface } => {
                 drop(surface);
@@ -2258,6 +2305,7 @@ impl WgpuRenderer {
         let window_handle = window
             .window_handle()
             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
+        let is_x11 = crate::fast::present_mode::is_x11(window_handle.as_raw());
 
         let surface = create_surface(instance, window_handle.as_raw())?;
 
@@ -2275,11 +2323,13 @@ impl WgpuRenderer {
         self.surface_config.width = width;
         self.surface_config.height = height;
         self.surface_config.alpha_mode = alpha_mode;
-        if let Some(mode) = config.preferred_present_mode {
-            self.surface_config.present_mode = mode;
-        }
-        crate::fast::composition::clamp_present_mode(self, &surface);
+        self.preferred_present_mode = config.preferred_present_mode;
+        self.surface_config.present_mode = config
+            .preferred_present_mode
+            .unwrap_or(wgpu::PresentMode::Fifo);
+        crate::fast::composition::clamp_present_mode(self, &surface, is_x11);
 
+        self.prepared = None;
         let mut core = match std::mem::replace(&mut self.state, RendererState::Released) {
             RendererState::Ready {
                 core,
@@ -2302,6 +2352,7 @@ impl WgpuRenderer {
     pub fn destroy(&mut self) {
         // Release surface-bound GPU resources eagerly so the underlying native
         // window can be destroyed before the renderer itself is dropped.
+        self.prepared = None;
         self.state = RendererState::Released;
     }
 
@@ -2328,6 +2379,7 @@ impl WgpuRenderer {
     where
         W: HasWindowHandle + HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
     {
+        self.prepared = None;
         let gpu_context = self.context.as_ref().expect("recover requires gpu_context");
         let lost = gpu_context
             .borrow()
@@ -2375,6 +2427,7 @@ impl WgpuRenderer {
         let window_handle = window
             .window_handle()
             .map_err(|e| anyhow::anyhow!("Failed to get window handle: {e}"))?;
+        let is_x11 = crate::fast::present_mode::is_x11(window_handle.as_raw());
 
         let config = WgpuSurfaceConfig {
             size: gpui::Size {
@@ -2382,7 +2435,7 @@ impl WgpuRenderer {
                 height: gpui::DevicePixels(self.surface_config.height as i32),
             },
             transparent: self.transparent,
-            preferred_present_mode: Some(self.surface_config.present_mode),
+            preferred_present_mode: self.preferred_present_mode,
         };
 
         let surface = if needs_new_context {
@@ -2395,6 +2448,7 @@ impl WgpuRenderer {
                 &config,
                 self.compositor_gpu,
                 with_pace(|pace| pace.rejects_software()),
+                is_x11,
             )?;
             *gpu_context.borrow_mut() = Some(new_context);
             surface
@@ -2421,6 +2475,7 @@ impl WgpuRenderer {
             needs_new_context,
             self.compositor_gpu,
             self.atlas.clone(),
+            is_x11,
         )?;
         self.set_subpixel_layout(is_bgr);
 
@@ -2467,6 +2522,22 @@ pub struct WgpuHeadlessRenderer {
     any(test, feature = "bench-support", feature = "test-support")
 ))]
 impl WgpuHeadlessRenderer {
+    #[cfg(feature = "test-support")]
+    pub fn trim_depth_for_test(
+        &mut self,
+        visibility: gpui::WindowVisibility,
+        prepared: bool,
+    ) -> bool {
+        self.core.trim_depth(visibility, prepared);
+        self.render_target.as_ref().is_some_and(|target| {
+            self.core
+                .fast_frame
+                .depth
+                .view(target.texture.width(), target.texture.height())
+                .is_some()
+        })
+    }
+
     pub fn set_native_view_holes(&mut self, holes: Option<NativeViewHoles>) {
         self.core.fast_frame.native_view_holes = holes;
     }

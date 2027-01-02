@@ -46,7 +46,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
-import com.ardia.android.browse.parseTone
+import com.ardia.android.browse.PageTones
+import com.ardia.android.browse.tones
 import com.ardia.browser.Page
 import com.ardia.mobile.BarGestureKind
 import com.ardia.mobile.PagerConfig
@@ -381,21 +382,20 @@ fun rememberTabSwipeController(): TabSwipeController {
     return remember(scope) { TabSwipeController(scope) }
 }
 
-fun Modifier.tabSwipeGesture(
+internal fun Modifier.tabSwipeGesture(
     pager: TabSwipeController,
     onStep: (Int) -> Unit,
-    onSwipeUp: (() -> Unit)? = null,
+    pull: DeckPull? = null,
 ): Modifier = composed {
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val currentStep by rememberUpdatedState(onStep)
-    val currentSwipeUp by rememberUpdatedState(onSwipeUp)
+    val currentPull by rememberUpdatedState(pull)
     var dragSpan by remember { mutableFloatStateOf(0f) }
     val rubberLimit = with(density) { TabSwipePhysics.RUBBER_LIMIT_DP.dp.toPx() }
     val opposingVelocity = with(density) { TabSwipePhysics.OPPOSING_VELOCITY_DP.dp.toPx() }
     val maxVelocity = with(density) { TabSwipePhysics.MAX_VELOCITY_DP.dp.toPx() }
     val landedWithin = with(density) { TabSwipePhysics.LANDED_WITHIN_DP.dp.toPx() }
-    val upAt = with(density) { 36.dp.toPx() }
     this
         .onSizeChanged { dragSpan = it.width.toFloat() }
         .pointerInput(pager) {
@@ -407,68 +407,74 @@ fun Modifier.tabSwipeGesture(
                 var totalY = 0f
                 var intent = BarGestureKind.NONE
                 var active = true
-                while (active) {
-                    val event = awaitPointerEvent()
-                    val change = event.changes.firstOrNull { it.id == down.id }
-                    if (change == null) {
-                        if (intent == BarGestureKind.PAGER) pager.cancelDrag()
-                        break
-                    }
-                    if (change.isConsumed) {
-                        if (intent == BarGestureKind.PAGER) pager.cancelDrag()
-                        break
-                    }
-                    if (!change.pressed) {
-                        when (intent) {
-                            BarGestureKind.PAGER -> {
-                                val velocity = tracker.calculateVelocity().x
-                                pager.endDrag(
-                                    velocityX = velocity,
-                                    dragSpan = dragSpan,
-                                    opposingVelocity = opposingVelocity,
-                                    maxVelocity = maxVelocity,
-                                    landedWithin = landedWithin,
-                                    onHaptic = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
-                                    onStep = currentStep,
-                                )
-                            }
-                            BarGestureKind.DECK_PULL -> {
-                                if (-totalY > upAt) currentSwipeUp?.invoke()
-                            }
-                            BarGestureKind.NONE -> {}
-                        }
-                        break
-                    }
-                    val delta = change.positionChange()
-                    totalX += delta.x
-                    totalY += delta.y
-                    if (intent == BarGestureKind.NONE) {
-                        if (hypot(totalX, totalY) > slop) {
-                            intent = barGestureIntent(
-                                dx = totalX.toDouble(),
-                                dy = totalY.toDouble(),
-                                pullEnabled = currentSwipeUp != null,
-                                pagerEnabled = true,
-                            )
+                var pulled: DeckPull? = null
+                var giveUp: (() -> Unit)? = null
+                try {
+                    while (active) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || change.isConsumed) break
+                        if (!change.pressed) {
+                            giveUp = null
                             when (intent) {
                                 BarGestureKind.PAGER -> {
-                                    tracker.resetTracking()
-                                    pager.beginDrag()
-                                    change.consume()
-                                    tracker.addPosition(change.uptimeMillis, change.position)
-                                    pager.dragBy(totalX, rubberLimit)
+                                    val velocity = tracker.calculateVelocity().x
+                                    pager.endDrag(
+                                        velocityX = velocity,
+                                        dragSpan = dragSpan,
+                                        opposingVelocity = opposingVelocity,
+                                        maxVelocity = maxVelocity,
+                                        landedWithin = landedWithin,
+                                        onHaptic = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
+                                        onStep = currentStep,
+                                    )
                                 }
-                                BarGestureKind.DECK_PULL -> change.consume()
-                                BarGestureKind.NONE -> active = false
+                                BarGestureKind.DECK_PULL -> pulled?.end()
+                                BarGestureKind.NONE -> {}
                             }
+                            break
                         }
-                    } else if (intent == BarGestureKind.PAGER) {
-                        change.consume()
-                        tracker.addPosition(change.uptimeMillis, change.position)
-                        pager.dragBy(delta.x, rubberLimit)
-                    } else if (intent == BarGestureKind.DECK_PULL) {
-                        change.consume()
+                        val delta = change.positionChange()
+                        totalX += delta.x
+                        totalY += delta.y
+                        if (intent == BarGestureKind.NONE) {
+                            if (hypot(totalX, totalY) > slop) {
+                                intent = barGestureIntent(
+                                    dx = totalX.toDouble(),
+                                    dy = totalY.toDouble(),
+                                    pullEnabled = currentPull != null,
+                                    pagerEnabled = true,
+                                )
+                                when (intent) {
+                                    BarGestureKind.PAGER -> {
+                                        giveUp = pager::cancelDrag
+                                        tracker.resetTracking()
+                                        pager.beginDrag()
+                                        change.consume()
+                                        tracker.addPosition(change.uptimeMillis, change.position)
+                                        pager.dragBy(totalX, rubberLimit)
+                                    }
+                                    BarGestureKind.DECK_PULL -> {
+                                        change.consume()
+                                        pulled = currentPull
+                                        giveUp = pulled?.let { it::cancel }
+                                        pulled?.begin()
+                                        pulled?.by(-totalY)
+                                    }
+                                    BarGestureKind.NONE -> active = false
+                                }
+                            }
+                        } else if (intent == BarGestureKind.PAGER) {
+                            change.consume()
+                            tracker.addPosition(change.uptimeMillis, change.position)
+                            pager.dragBy(delta.x, rubberLimit)
+                        } else if (intent == BarGestureKind.DECK_PULL) {
+                            change.consume()
+                            pulled?.by(-delta.y)
+                        }
                     }
+                } finally {
+                    giveUp?.invoke()
                 }
             }
         }
@@ -491,7 +497,7 @@ fun TabSwipeCard(
     }
     val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
     val liveState = browser.pageOf(tab.id)?.state?.collectAsState()?.value
-    val tone = (liveState?.themeColor ?: liveState?.backgroundColor ?: parseTone(tab.themeColor))?.let { Color(it) }
+    val tone = (liveState?.tones() ?: PageTones()).orStored(tab.themeColor)?.let { Color(it) }
     Box(modifier.fillMaxSize()) {
         if (edgeShadowSide != 0) {
             val colors = if (edgeShadowSide > 0) {

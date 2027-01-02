@@ -1,6 +1,6 @@
 # The control socket
 
-The `ardia` command (github.com/ardia-browser/plugins, `plugins/cli`) drives Ardia through one Unix socket,
+The `ardia` command (`plugins/cli`) drives Ardia through one Unix socket,
 `<data dir>/ArdiaControl.sock`: newline-delimited JSON, one request per line (`{"id", "method", "params"}`), one reply
 per request (`{"id", "result"}` or `{"id", "error": {"code", "message"}}`), and events on subscribed connections
 (`{"event", "time", "data"}`). The `cliControl` setting gates the socket and defaults to on. The official **Command Line**
@@ -17,7 +17,15 @@ the owner: the methods below don't vary by client. `usage_counts.cli_socket_door
 `unsaved`) count the doorbells a window really showed and how every ask ended; one that closed unanswered has no count of its own. A program the socket admitted can ask it for the engine's DevTools
 token (`control.devtoolsEndpoint`, › The DevTools token) instead of reading `ArdiaControl.json`.
 
-GPUI on Windows uses the same wire format on the local named pipe
+On macOS and Linux a connection refused due to capacity reads the same line with the message that too many programs
+are connected. A second launch with links retries that refusal, or a write the closed socket turned away, within the
+15 s handoff deadline; a request already sent still has 10 s for its answer. If Ardia stays full it says every control
+connection is in use and queues nothing, because the running app reads the queue only when asked or restarted. If Ardia
+stops listening during the retries, the launch handles it as an Ardia it couldn't reach. On macOS `--new-window` and
+`--incognito` retry only the refusal of their first request. macOS refuses to set a timeout on a socket the app has
+already closed (`EINVAL`), so the launcher carries on and reads the refusal.
+
+GPUI on Windows uses the same wire format and the same doorbell (`spec/automation.md`) on the local named pipe
 `\\.\pipe\ardia-control-<user SID>-<data-folder key>`. Its profile's `ardia.pipes` file lists up to eight
 additional 32-character IDs, one per line. Append `-` and an ID to the primary pipe name to try another slot
 when the primary is busy. Each name has a kernel limit of one server instance.
@@ -46,7 +54,7 @@ UI update still happens.
   that holds its schema and its handler together (`control_ops/table.rs`, checked by `control_ops/schema.rs`). An
   unknown key is `bad_request`, at the top level and inside nested closed objects (`subscribe`'s `idle`), and numbers
   must be finite (`1e999` doesn't parse and is refused). Values the schema leaves open (`apply`'s `ops`,
-  `settings.set`'s `values`) are the handler's to check. All these files are in `crates/ardia-app/src`, as is every
+  `settings.set`'s `values`) are the handler's to check. All these files are in `crates/app/src`, as is every
   other path on this page that names no folder. `ardia methods` prints it and `ardia call <method> [params]` calls any
   of them.
 - **Control off means no more writes.** `control_admits` (`ipc.rs`) checks consent when a request arrives. A handler
@@ -57,6 +65,7 @@ UI update still happens.
   Turning control off closes every program's connection, so a client whose request was still running sees the stream
   end rather than a reply and has to treat the outcome as unknown. `tab.sleep` answers `outcomes` per tab: `asleep`,
   `asking` (its page asks before it unloads), `shown`, `already`, `refused` or `gone`; `tab.wake` answers `loading`, `already`, `failed` or `gone`.
+  A pinned copy whose page is awake in another window is `already`: the page stays where it is and isn't loaded again.
 - **A request lives only while its connection and consent do.** While a request runs, `answer_parsed` (`ipc_wire.rs`)
   looks every 100 ms whether its connection is still live and its peer still there (`peer_hung_up`), and abandons the
   request when either is gone (`usage_counts.cli_socket_left_while_served`, which also counts a subscriber found gone
@@ -109,6 +118,15 @@ UI update still happens.
   The reply lists zero-based `accepted` positions in that batch after opening decisions, without promising
   that pages finished loading. With `more: true`, pass the returned `continuation` in the next request on
   the same connection with the same private flag. This single-use token appends to the original window.
+  If the window switches profiles, the reply includes `stopped: "profile_changed"` and the positions
+  already accepted in that batch. If the window closes between batches or during a batch,
+  the reply includes `stopped: "window_closed"` and the positions accepted in the current batch.
+  That list can be empty. Neither reply has a continuation.
+  The launcher stops without retrying and reports skipped positions across the whole launch,
+  including links it has yet to send.
+  Older launchers can read the accepted positions but may report a missing continuation on a
+  nonfinal batch. Use matching builds for the stop reason and skipped positions.
+  Legacy requests without `more` keep the count of links already opened when the destination changes.
   If every link so far was skipped or opened Settings, the first accepted page creates the window.
   Disconnecting invalidates the token and leaves the window open. The original form without `more`
   keeps its `{opened, links}` reply and waits for decisions before reporting the count. Regular links
@@ -135,6 +153,10 @@ UI update still happens.
   `incognito:Work`) resolves by name, while a real private profile ID stays `no_window`. When `profile` is omitted,
   `apply` uses the window's profile or the default profile, `tabs.list` does not filter by profile, and `workspace`
   includes every non-incognito space.
+- **The tab with the page.** A pinned tab open in several windows has one page; the other windows hold a copy of it.
+  Given a copy, `tabs.navigate`, `navigate`, `activate_tab`, `tabs.setPinnedUrl` and `tabs.returnToPinnedUrl` answer
+  with the tab that has the page, which can be another id than the one sent. `apply`'s `tab.activate` does too
+  (`spec/automation.md`).
 - **Errors** are a `ControlError` (`ipc.rs`): `bad_request` (params don't match the schema, or a value is wrong),
   `unknown_method`, `no_window` (no such window, tab, profile, group, split, bookmark or download the command may use),
   `refused` (Ardia won't do that, with the reason), `failed` (it tried and it didn't happen), `password_manager_plugin`
@@ -155,7 +177,7 @@ UI update still happens.
   (default 100, at most 1000) and `offset`, and answer `{ items, total, nextOffset }`; only the page is built. A page
   also stops once it reaches 512 KiB, with `nextOffset` where it stopped, and a string field over 32,768 characters is
   cut there and named in the row's `clipped` list, so any page fits on one line. A clipped value is never a key:
-  `history.search` rows carry an `id`: an opaque handle (20 random bytes from `/dev/urandom`) in a table kept for this
+  `history.search` rows carry an `id`: an opaque handle (20 random bytes from the system) in a table kept for this
   connection (`control_ops/history.rs`, at most 20,000 handles), mapping to the full URL and the profile and engine it was read from. The same page keeps its
   handle on that connection, cold or warm; the table goes when the connection closes or control goes off, and another
   connection's or an expired handle answers `bad_request` "unknown history id; search again". `history.remove`
@@ -221,7 +243,7 @@ UI update still happens.
 
 ## Inventory
 
-The workspace store (`crates/ardia-state/src/store.rs`) is saved in `session.json`. ✅ means the socket reads and
+The workspace store (`crates/state/src/store.rs`) is saved in `session.json`. ✅ means the socket reads and
 changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not exposed.
 
 | Area | What it holds | Where it persists | Socket |
@@ -242,7 +264,7 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | Settings | the 109 keys of `SETTING_SPECS` (every switch and choice in Settings) | `session.json` (`settings`, `settingsMeta`), sync for the synced ones, `config.json` (read only) | ✅ `settings.*`; 🔍 `extensionSearchEngines` |
 | Search engines | default, custom engines, extension engines | `settings` | ✅ `search.*` |
 | Site settings and permissions | per-origin content settings (camera, location, notifications, popups, JavaScript, sound, …), zoom per host, preload | Chrome prefs per profile | ✅ `sites.*` |
-| Extensions | installed, enabled, pinned, toolbar order, options | Chrome's extension prefs, `sync-extensions.json` | ✅ `extensions.list`, `extensions.install` (the user confirms), `extensions.configure`, `extensions.setEnabled`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` |
+| Extensions | installed, enabled, pinned, toolbar order, site access, options | Chrome's extension prefs, `sync-extensions.json` | ✅ `extensions.list`, `extensions.install` (the user confirms), `extensions.configure`, `extensions.setEnabled`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` |
 | Plugins | installed, enabled, consent, tools | `plugins.json`, `Plugins/` | not on the socket yet; `run` runs a plugin's own commands |
 | Media sessions | now playing per tab, PiP, shares | memory (`media.rs`) | ✅ `media.list`, `media.control` |
 | Sync | folder, devices, synced types and profiles, remote tabs | `sync.json`, sealed `sync-*.nns` | ✅ `sync.status`, `sync.now`, `sync.setType`, `sync.setProfile`, `sync.setOpenTabs`, `sync.addRemoteProfile`, `sync.removeRemoteProfile`, `sync.devices`, `sync.sendTab`; ⛔ turning sync on or off, the recovery phrase |
@@ -301,15 +323,15 @@ changes it today, 🔍 read only, 🗺️ designed below, ⛔ deliberately not e
 | history | `history.search {profile?, query?, since?, until?, limit?, offset?}` (rows `{id, url, title, visits, lastVisit, clipped?}`) | `history.remove {profile?, ids \| urls}`, `history.clear {profile?, since?}` |
 | downloads | `downloads.list {profile?, state?, limit?, offset?}` (live progress for running downloads, optional `failureReason` such as `accessDenied` or `diskFull` for failed downloads), `downloads.settings {profile?}` | `downloads.pause`, `downloads.resume`, `downloads.cancel`, `downloads.keep`, `downloads.open`, `downloads.reveal`, `downloads.remove`, `downloads.clear`, `downloads.setSettings` |
 | settings | `settings.get {keys?}`, `settings.schema` | `settings.set {values}`, `settings.reset {keys}` |
-| search | `search.engines` (`default` is the engine searches use, an extension's when one controls it, with `controlledBy`) | `search.setDefault {id}` (`refused` while an extension controls it, as Settings disables the picker; so is `settings.set {searchEngine}`), `search.add`, `search.update`, `search.remove` |
-| sites | `sites.origins {profile?}`, `sites.get {origin, profile?}`, `sites.zoomLevels {profile?}`, `sites.adBlocker` → `{enabled, allowedSites}` | `sites.set {origin, type, value}`, `sites.reset {origin}`, `sites.setZoom {host, zoom}`, `sites.clearData {site}`, `sites.allowAds {site}` → `{site, trusted, covers, enabled, allowedSites}` and `sites.blockAds {site}` → `{site, removed, trusted, coveredBy?, enabled, allowedSites}`: the built-in uBlock Origin's trusted sites, the list Site Controls' Block Ads & Trackers switch edits (shared by every profile, from the next load). `allowAds` trusts the site and its subdomains, as the switch does (`covers` says so); the site can't be a public suffix (Chromium's list, private section included) or an IP address, so `co.uk`, `github.io` and `s3.amazonaws.com` are refused, while a name under a top-level domain the list doesn't know, like `wiki.intranet.corp`, counts as one site, as Chromium counts it. `blockAds` takes out exactly that entry (`contentBlocker.removeAllowed`): never a broader entry or one uBlock ships with; it answers `removed`, and `trusted` with `coveredBy` when a broader entry still lets the site through, and is refused naming the broader entry when the site itself isn't listed. An Ardia whose host lacks these calls refuses both with `refused` |
-| extensions | `extensions.list {profile?}` | `extensions.install {profile?, webStore}` (the user adds it on the store page; `folder` is refused), `extensions.configure {id, siteAccess \| incognito \| userScripts}` (exactly one; `specificSites` is refused), `extensions.setEnabled {id, enabled}`, `extensions.setPinned`, `extensions.reload`, `extensions.uninstall` (Ardia asks the user first) |
+| search | `search.engines` (the engines of the profile last in use; `default` is the engine its searches use, an extension's when one controls it, with `controlledBy`) | `search.setDefault {id}` (`refused` while an extension controls it in that profile, as Settings disables the picker; so is `settings.set {searchEngine}`; both take only engines that `search.engines` lists), `search.add`, `search.update`, `search.remove` |
+| sites | `sites.origins {profile?}`, `sites.get {origin, profile?}` → `{type: {value, isDefault, autoBlocked?}}` (`value` is the saved setting; `autoBlocked` is true while Chromium refuses an `ask` by itself, after several unanswered or dismissed questions, and `sites.set` to `ask`, `allow` or `default` ends that; `popups`, `sound`, `autoplay`, `javascript`, `images` and `cookies` can't be `ask`, so `sites.set` refuses it), `sites.zoomLevels {profile?}`, `sites.adBlocker` → `{enabled, allowedSites}` | `sites.set {origin, type, value}`, `sites.reset {origin}`, `sites.setZoom {host, zoom}`, `sites.clearData {site}`, `sites.allowAds {site}` → `{site, trusted, covers, enabled, allowedSites}` and `sites.blockAds {site}` → `{site, removed, trusted, coveredBy?, enabled, allowedSites}`: the built-in uBlock Origin's trusted sites, the list Site Controls' Block Ads & Trackers switch edits (shared by every profile, from the next load). `allowAds` trusts the site and its subdomains, as the switch does (`covers` says so); the site can't be a public suffix (Chromium's list, private section included) or an IP address, so `co.uk`, `github.io` and `s3.amazonaws.com` are refused, while a name under a top-level domain the list doesn't know, like `wiki.intranet.corp`, counts as one site, as Chromium counts it. `blockAds` takes out exactly that entry (`contentBlocker.removeAllowed`): never a broader entry or one uBlock ships with; it answers `removed`, and `trusted` with `coveredBy` when a broader entry still lets the site through, and is refused naming the broader entry when the site itself isn't listed. An Ardia whose host lacks these calls refuses both with `refused` |
+| extensions | `extensions.list {profile?}` (each row includes `siteAccess`: `ON_ALL_SITES`, `ON_SPECIFIC_SITES`, `ON_CLICK`, or `null` when it asks for no host permissions) | `extensions.install {profile?, webStore}` (the user adds it on the store page; `folder` is refused), `extensions.configure {id, siteAccess \| grantSite \| revokeSite \| incognito \| userScripts}` (one setting per call; `siteAccess: "specificSites"` requires `grantSite`), `extensions.setEnabled {id, enabled}`, `extensions.setPinned`, `extensions.reload {id, profile?}` → `{ok, id, name, enabled, state}` (verifies post-reload state), `extensions.uninstall` (Ardia asks the user first) |
 | media | `media.list` | `media.control {tab, action, seconds?}` |
 | sync | `sync.status`, `sync.devices {profile?}` | `sync.now`, `sync.setType {type, on}`, `sync.setProfile {profile, on}`, `sync.setOpenTabs {profile, on}`, `sync.addRemoteProfile {syncId}`, `sync.removeRemoteProfile {syncId}`, `sync.sendTab {tab, device}` |
 | passwords, autofill | `passwords.list {profile?}`, `autofill.list {profile?}` | `passwords.remove {origin, username}` |
 | pins (tile folders) | `pins.folders {window?}` | `pins.createFolder {tabs, name?}`, `pins.renameFolder {folder, name}`, `pins.removeFolder {folder}`, `pins.addToFolder {folder, tabs}`, `pins.removeFromFolder {tabs}` |
 | favicons | `favicons.get {url, profile?}` | none |
-| features | `features.status` → `{platform, updates, adBlocker, syncCopy}`: what Settings shows for the features a packaged build must ship working, read without changing anything from the state and copy Settings renders. `updates` says whether the updater has `started` and whether this platform starts one at launch (`startsOnLaunch`: macOS and Windows; Linux never does yet, so there `buildNotSetUp` is reported without one); it is only peeked at, never made or settled, so the call can't start an updater or a channel switch. `backendStart` is `started`, `failed` or `notTried` (a scratch instance or a build without a feed) once it exists. Once started it has `configured` and `notSetUp` for this instance (a scratch `ARDIA_DATA_DIR` instance is never set up unless `ARDIA_UPDATE_FEED` is set), and `buildConfigured`, `backendAvailable` and `buildNotSetUp` for an ordinary launch of the same build (macOS: `SUFeedURL` and `SUPublicEDKey` in the bundle and a Sparkle framework that loads; Windows: an installed copy; Linux: never yet). `adBlocker` has `loaded`, `ready`, `enabled`, `settingsAvailable` (Settings › Content Blocking's toggles answer, not greyed out), `lists`, `enabledLists`, `failedLists`, `networkFilters`, `cosmeticFilters` and `error`, a fixed code (`unavailable`), never the engine's text. `syncCopy` lists the sentences Settings › Sync builds from its platform words, the Sync row's off-state line for an ordinary launch's default folder among them. `scripts/verify-packaged-features.mjs` reads it on every packaged build | none |
+| features | `features.status` → `{platform, updates, adBlocker, syncCopy}`: what Settings shows for the features a packaged build must ship working, read without changing anything from the state and copy Settings renders. `updates` says whether the updater has `started` and whether this platform starts one at launch (`startsOnLaunch`: macOS and Windows; Linux never does yet, so there `buildNotSetUp` is reported without one); it is only peeked at, never made or settled, so the call can't start an updater or a channel switch. `backendStart` is `started`, `failed` or `notTried` (a scratch instance or a build without a feed) once it exists. Once started it has `configured` and `notSetUp` for this instance (a scratch `ARDIA_DATA_DIR` instance is never set up unless `ARDIA_UPDATE_FEED` is set), and `buildConfigured`, `backendAvailable` and `buildNotSetUp` for an ordinary launch of the same build (macOS: `SUFeedURL` and `SUPublicEDKey` in the bundle and a Sparkle framework that loads; Windows: an installed copy; Linux: never yet). `adBlocker` has `loaded`, `ready`, `enabled`, `settingsAvailable` (Settings › Content Blocking's toggles answer, not greyed out), `lists`, `enabledLists`, `failedLists`, `networkFilters`, `cosmeticFilters` and `error`, a fixed code (`unavailable`), never the engine's text. `syncCopy` lists the sentences Settings › Sync builds from its platform words, the Sync row's off-state line for an ordinary launch's default folder among them. `scripts/dev/verify-packaged-features.mjs` reads it on every packaged build | none |
 | sharedFolders | `sharedFolders.list` | none yet; `share`, `add`, `sync` and `stop` are designed under Next |
 | live | `live.list {profile?}`, `live.items {folder, limit?, offset?}` | `live.create {kind, profile?, sources?, name?}`, `live.update {folder, name?, icon?, color?, collapsed?, sources?, filters?, query?, groupStacks?, showCompleted?}`, `live.remove`, `live.refresh`, `live.hide {folder, items}`, `live.unhide`, `live.markRead {folder, items?}`, `live.setRepoHidden {folder, repo, hidden}`, `live.open {folder, item, window?}` |
 | presets | `presets.describe {code}` | `presets.apply {code, window?}` |
@@ -345,7 +367,7 @@ the extension (`extensions.setEnabled`, `extensions.uninstall`).
 Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_folders.rs`, `live.rs`, `presets.rs` and
 `air_traffic.rs`, and counts in its own family (`pins`, `favicons`, `shared_folders`, `live`, `presets`, `air_traffic`).
 
-- **Tile folders** (`crates/ardia-state/src/actions/tile_folders.rs`, the same transforms the sidebar's drag and Rename/Remove Folder menu
+- **Tile folders** (`crates/state/src/actions/tile_folders.rs`, the same transforms the sidebar's drag and Rename/Remove Folder menu
   apply). A folder lives in one window's Top Apps for the profile the window shows, so `pins.folders` takes a window;
   `pins.createFolder` pins its tabs as tiles, and every tab must be in one main window and its profile. Removing a
   folder, or a tab from it, leaves the tabs pinned as tiles, as the menu does; a folder left with one tab dissolves.
@@ -386,7 +408,7 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
   one huge item never turns its page into an error; open it with `live.open`.
 - **Presets.** `presets.apply` is Settings › Apply a setup code: the code's settings, and its colour
   and pinned apps on the given or focused main window's profile. `presets.describe` decodes a code without applying it.
-- **Air Traffic Control** (`crates/ardia-state/src/air_traffic.rs`). Rules are `{from, when, profile, open, group}`: `from` an app
+- **Air Traffic Control** (`crates/state/src/air_traffic.rs`). Rules are `{from, when, profile, open, group}`: `from` an app
   (`{name, bundleId?}`, any app when null), `when` a condition (`any`, `site` with `host`, `pattern`, `contains` or
   `equals` with `text`) checked as the Settings pane checks it, `profile` null for the profile used last, `group` a key
   from `airTraffic.rules` and only with `open: "tab"`. `moveRule` takes the new index and saves the new order in one
@@ -398,8 +420,8 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
 `subscribe` sends tab, window, split, peek, pin, profile and settings events (`EVENTS` in `control_events.rs`). Writes
 here change the store, so those events fire for them as for a click. `bookmarks.changed` (`control_events/bookmarks.rs`),
 `download.changed` and `profile.changed` compare the store before and after a change, and only while a connection asks for
-them; their fields are in `spec/automation.md` › Events. `subscribe` accepts `history.removed`, but nothing in the app
-sends it. No protocol change: an older command never names them.
+them; their fields are in `spec/automation.md` › Events. `history.removed` (`control_events/history.rs`) passes on what
+the engine reports deleted. No protocol change: an older command never names them.
 
 Every URL an event carries is cut to origin and path for a socket connection without `fullUrls` (`redacted` in
 `control_events.rs`). The 1 MiB line limit, the output queue and the `dropped` marker are the socket's own, the same for
@@ -407,7 +429,7 @@ every event (`event_line`, `control_events/outbox.rs`).
 
 ### Sync
 
-The sync methods call the sync engine as Settings does (`crates/ardia-app/src/control_ops/sync.rs`), and each refuses while sync is off, unavailable or
+The sync methods call the sync engine as Settings does (`crates/app/src/control_ops/sync.rs`), and each refuses while sync is off, unavailable or
 locked. The writes (`sync.now`, every `sync.set*`, `sync.addRemoteProfile`, `sync.removeRemoteProfile` and `sync.sendTab`) also refuse while sync is starting (its
 saved state isn't loaded yet) or turning off (Settings still shows it on during the last pass), so an `ok` is never
 dropped afterwards. `sync.now` answers after a pass that started after the call: when a pass is already running it
@@ -434,6 +456,10 @@ change, so on a busy Mac its `profiles` or `remoteProfiles` can still lag. Turni
 folder and show or ask for the phrase, which is the user's to see.
 
 ### Extensions
+
+`extensions.list` returns each extension row (the same shape returned by `extensions.setEnabled` and
+`extensions.setPinned`), including `siteAccess` as Chromium reports it (`ON_ALL_SITES`, `ON_SPECIFIC_SITES`, or
+`ON_CLICK`), or `null` when the extension requests no host permissions, alongside `sites` (the granted host patterns).
 
 `extensions.install` takes a Chrome Web Store link or id (`webStore`, checked as Add from a Link checks it) and
 opens the extension's store page in a window of that profile, where the user adds it; it answers `{waiting: true, id}`,
@@ -467,11 +493,23 @@ read from Chromium for the call, never the cached row, makes its one write, and 
 from it, or the setting isn't exactly what was asked, the call answers `failed` and nothing else was touched. There is no rollback, so a refused or
 silently declined change can't take a user's site grants or later changes with it.
 
-`siteAccess` takes `allSites` or `onClick`. `specificSites` is `refused` ("changing to specific sites needs engine
-support") before anything is written: turning site access to specific sites makes Chromium withhold host
-permissions, and withholding removes every revocable host grant, so even a request naming exactly the sites already
-granted would lose them, and the engine's configure call can't grant sites back. The follow-up is an `engine/`
-change: `ac_extensions_configure` taking the hosts to grant.
+`siteAccess` takes `allSites`, `onClick`, or `specificSites` paired with `grantSite`, and returns Chromium's
+`siteAccess` state (`ON_ALL_SITES`, `ON_SPECIFIC_SITES`, `ON_CLICK`, or `null` when absent) alongside `sites`,
+matching `extensions.list`. Passing `grantSite` on its own also switches to `specificSites` and grants that site,
+matching Settings. Passing `siteAccess: "specificSites"` without `grantSite` is `bad_request` because withholding
+without a grant drops existing revocable host grants and leaves Chromium on `ON_CLICK`. `revokeSite` removes a granted site while `siteAccess` is `ON_SPECIFIC_SITES` (and is `refused` in other modes).
+If an existing grant in `sites` overlaps the requested pattern and covers sites beyond it (for example revoking
+`foo.example.com` while `https://*.example.com/*` is granted, or revoking `https://*.example.com/*` while
+`*://sub.example.com/*` is also granted), `revokeSite` is `refused`, names that grant, and makes no engine call
+so a revoke neither silently wipes an unrelated grant nor leaves overlapping access in place. Revoking the last site
+transitions Chromium back to `ON_CLICK` with `sites: []`, and readback verifies no remaining grant overlaps the
+revoked pattern. Both `grantSite` and `revokeSite` validate and normalize the site before calling the engine
+(`extension_site_arg` and `extension_site_pattern`: http, https or `*` scheme, no path beyond `/` or `/*`, no
+query or fragment, no wildcards over all sites or public TLDs, max 2,048 bytes). The engine's `SiteProblem` checks
+run before any change, so refused requests (`refused` or `failed` with the engine's reason) leave site access
+unchanged. `grantSite` readback checks one-way coverage (a listed grant covers the requested scheme, host or
+wildcard, and port: a listed portless pattern covers a port-specific grant, while a listed port-specific or narrower
+subdomain pattern never satisfies a broader grant).
 
 Allow in Incognito is checked first for eligibility: when `incognitoAllowed` is missing (Linux and Windows rows don't
 carry it) or `null` (macOS couldn't read the manifest), any Incognito change is `refused` ("can't confirm incognito
@@ -480,6 +518,15 @@ readable manifest is then `refused` ("needs engine support"): its manifest on di
 loaded, and Chromium's own eligibility flag (`incognito_access.is_enabled`) isn't exported by `ac_extensions_list`.
 A packed or Web Store extension whose manifest says `"incognito": "not_allowed"` can't turn it on. Otherwise the
 Incognito write is read back, so a change Chromium declines without an error answers `failed`.
+
+`extensions.reload` reads the extension before reloading, calls the engine reload, refreshes extension settings, and
+reads the profile's extensions back from Chromium. It answers `{ok: true, id, name, enabled, state}` when the reload
+succeeds; keeping `ok: true` preserves backwards compatibility with callers that only check `ok`. If the reload call
+fails (including any refusal message the engine returned), the post-reload read fails, or the extension is missing from
+the readback list, `extensions.reload` answers `failed`. If the extension was enabled before the reload and ends up
+disabled or non-enabled afterwards, it answers `failed` naming the reason (`blockedByPolicy`, an unpacked extension
+where Developer Mode may be off, or a non-`DISABLED` state). An extension that was already disabled before the reload
+and remains disabled answers `{ok: true, id, name, enabled: false, state}`.
 
 ### Tab diagnostics and trusted input
 
@@ -621,7 +668,8 @@ if it didn't exist; a Peek, a tab outside a normal window or Little Ardia, and a
 the reason. When the engine can't copy the page's state (a tab whose page is unloaded, a WebKit page, or Windows until #6646
 wires `duplicateTab` in its host) the call is `refused` and leaves no tab behind; the first two are refused before any
 copy is made unless `preserveState` is false, which opens the same
-address fresh in a background tab and answers `preserved: false`.
+address fresh in a background tab and answers `preserved: false`. A tab still loading its first page has no state to
+copy yet, so its copy opens the same address too and answers `preserved: false`, whatever `preserveState` says.
 
 The copy belongs to the agent: to `session` (default `default`, the `tabs.hold` session form), or with
 `untilDisconnect: true` to that session on this connection, and it closes the moment that connection ends.
@@ -637,7 +685,7 @@ tells an agent that a page is showing a bot challenge, so it hands the tab to th
 clicking into it. It is a read and never solves anything. Ardia opens a full DevTools session on the tab (the one
 `devtools.attach` uses, under an owner of its own for this one call), auto-attaches to its cross-site iframes, reads every
 frame in an isolated world the page's scripts can't see or change, and closes the session before it answers, within
-1.5 s. What it looks for is one table in `crates/ardia-app/src/control_ops/challenge.rs`: widget selectors and frame
+1.5 s. What it looks for is one table in `crates/app/src/control_ops/challenge.rs`: widget selectors and frame
 addresses for reCAPTCHA (`checkbox`, `image`), hCaptcha (`checkbox`, `image`), Cloudflare Turnstile (`turnstile`,
 `checkbox`), Cloudflare's managed interstitial (`cloudflare`, `interstitial`), GeeTest (`slider`) and Arkose
 (`puzzle`), with each provider's answer token. A widget counts when it is inside the viewport and, for an iframe, when
@@ -702,6 +750,10 @@ Option, or double-clicking the title bar) and maximizing elsewhere. Where the de
 zoom a window (Wayland, tiling window managers), the call is `refused` and says so. `setFrame` and `setMaximized` are
 `refused` while the window is full screen.
 
+On Windows, `display` is the device name of the monitor with the largest overlap with the window (for example,
+`\\.\DISPLAY1`). For a minimized window, Windows uses its position before minimization. If the host can't identify
+a monitor, `display` is `null` and the other geometry fields are still available.
+
 `windows.setFullScreen` answers once the window got there, not when the change starts: it runs the menu's own command
 (`std:toggleFullScreen:`) if the window isn't already there, then watches the window's real state. It is `refused` for a
 hidden or minimized window, while a page is full screen in the window, and while an earlier `windows.setFullScreen` for
@@ -733,7 +785,7 @@ bound chrome surfaces also turn on), `uses_chrome_surfaces`, `chrome_surfaces_bo
 `link_frames_deferred` (display link frames dropped because glass layers moved), `composited_frames`, `composited_live`
 and `composited_placed`; elsewhere it is `null`. Only flags, counts and that fixed name, and it stays off `app_stuck`.
 A row never carries a window id, tab, URL, title or profile, so a private window is
-only the category `private`. Plugins can't call it, whatever their grants: a row of a private window would reach a plugin without the Private Windows grant. Rows come from `ardia_profile::expect`'s health table, which the shell refreshes at most
+only the category `private`. Plugins can't call it, whatever their grants: a row of a private window would reach a plugin without the Private Windows grant. Rows come from `profile::expect`'s health table, which the shell refreshes at most
 every 250 ms while it pumps, on every activation change and just before an expectation's deadline; the platform fields
 come from GPUI's `Window::presentation_health` (key, main, on screen, display link, parked drawables, pending presents on
 the Mac; GPUI's active and visibility state elsewhere). The same fields ride on the `app_stuck` event.
@@ -785,7 +837,11 @@ generation it was given and asks again when a connection is refused.
   passing, or the control connection closing revokes that token (`ac_cli_token_revoke {grant}`): the engine refuses it
   from then on, checks liveness synchronously on every CDP command and event, and closes every DevTools connection
   opened with it. A granted connection never falls back to `ArdiaControl.json`. The file still holds the server token
-  until #3928 moves it off disk, so a program that reads the file isn't held by this.
+  until #3928 moves it off disk, so a program that reads the file isn't held by this. The control connection takes one
+  of the socket's connection slots (32 on macOS and Linux) for as long as the token is wanted, so a client that is done
+  with its DevTools connection can close this one too and ask again for a fresh token when it reconnects. The
+  `ardia browse` daemon does so when it idles out its DevTools link (Command Line releases after 0.12.1);
+  earlier daemons keep the connection until they exit.
 - **Control off** answers `failed` "Control is off.", when the request arrives and again when the read comes back.
   Turning it off hangs up every program's connection and revokes the tokens those connections were given
   (`retire_control_programs` in `control_doorbell/coordinator.rs`). If the client leaves first, it's `failed` too and
@@ -894,7 +950,7 @@ navigation, tab, group, split, sidebar, DevTools and profile-switching commands.
 
 **Commands this system can't run.** A command that can't work on this operating system, or in this build, is left out of
 `commands`, and `run` answers `refused` with the reason, such as "std:hideOtherApplications: can't run here: Hiding apps
-works only on macOS." The list is `Availability::of` in `crates/ardia-state/src/commands/availability.rs`; the command bar,
+works only on macOS." The list is `Availability::of` in `crates/state/src/commands/availability.rs`; the command bar,
 menus, Settings › Shortcuts and default keys read the same list. Command names stay the same on every system.
 
 **Opening a file the socket names is allowed.** `apply`'s `open` op, `windows.create` and `tabs.navigate` load `file:`
@@ -912,7 +968,7 @@ nothing else: the menu isn't kept, so there is nothing to list or pick from. The
 it came from, and nothing the app can read (the main world's `document.activeElement` included, which the page controls)
 binds an edit to that frame. The app doesn't watch AppKit menu tracking, so no other menu gets an event.
 
-**Needs engine code (joins the engine/next build or a later key).** These change `engine/ardiacore/src/ardia/core`,
+**Needs engine code (joins the engine/next build or a later key).** These change `engine/core/src/ardia/core`,
 which is frozen outside the engine/next build (#2328, #2808), so they move the engine key and aren't in this change.
 Until they land, answering permission and password prompts is refused and page menus can't be picked from.
 
@@ -1108,7 +1164,7 @@ no `.` or `..`.
   else back (`sourceLeft` says when it couldn't). Nothing already at the target is ever replaced. Placing runs off the main thread.
 
 **How a panel is answered.** Only the Mac arms files (`supported` in `file_arms/mod.rs`). The engine bridge wraps
-`NSSavePanel`'s sheet (`armed_panels` in `crates/ardia-engine/src/macos/bridge.mm`) and asks the app (`answer_panel` in
+`NSSavePanel`'s sheet (`armed_panels` in `crates/engine/src/macos/bridge.mm`) and asks the app (`answer_panel` in
 `file_arms/mod.rs`). A panel is answered from an arm only when Chromium opened it (its call stack), its window is a
 regular Ardia window whose profile isn't off the record, and an arm of the
 right kind waits for it: a tab arm when its tab is held by that very window and the window still shows that tab's
@@ -1191,7 +1247,7 @@ the token on. Plugin sessions can't call any of them.
 | `tabs.snapshot {tab, maxRefs?, maxTextBytes?, interactiveOnly?, wholePage?, occlusion?}` | The page as a compact list read in the engine from Chromium's accessibility tree of each frame (`Accessibility.getFullAXTree`) and its layout (`DOMSnapshot.captureSnapshot`) through the tab's own DevTools session and its iframes' child sessions, stitched into one tree: at most 24 frames, in frame-tree order, each checked against the DevTools policy, the private-profile rule and WebUI before it is read (a refused frame and everything in it are left out). Cross-site iframes in their own process and closed shadow roots are included, since the accessibility tree is the flat tree. Each row: `ref` (`e12`), `role`, `name`, `value`, `box` (CSS pixels from the viewport's top left), `depth`, `frame`, states (`disabled`, `checked`, `expanded`, `focused`, `offscreen`), and for interactive rows `fp` (a hash of role and name) and `node` (the DOM node id, DevTools' `backendNodeId`). A password field, and an input whose `autocomplete` names a card (`cc-*`), a one-time code or a password, is listed with `redacted: true` and no value, and nothing under it is listed. A frame whose layout couldn't be read lists no values at all and redacts every editable field in it, and so does a node the layout read never saw (added between the two reads, `DocRead::known`), and a frame whose layout and accessibility tree describe different documents (it navigated mid-read) is left out. Only the planned frames' documents are read. An iframe scaled by CSS has its content scaled to match. `truncated` is also set when the page has more than 20,000 accessibility nodes. With a modal dialog open only the topmost is listed (`scope: "modal"`, `modal: {ref, name}`) unless `wholePage`. Up to 40 interactive rows in view are hit-tested, and one covered by something else says `occludedBy` with the covering layer's ref (`blocker: true` on that row). Budgets: 400 rows and 64 KiB of text by default, names cut to 200 bytes, at most 24 frames (`counts.framesTruncated` says more were left out) |
 | `tabs.waitSettled {tab, timeoutMs?, quietMs?, longRequestMs?, maxInflight?, idle?, frame?}` | A barrier: no navigation in flight (Chromium's own `NavigationHandle`s), the page done loading, no request started since the wait began still running for `quietMs` (a request already running when the wait began can't be seen until it finishes, and its finishing starts the quiet period over, so call it right after the action you're waiting on) (requests over `longRequestMs` and event streams don't hold it; cross-site iframes counted through flattened child sessions), then the main thread idle (`requestIdleCallback` in an isolated world, at most 2 s) and the next frame committed (`InsertVisualStateCallback`, at most 1 s). A navigation or a new request during the last two starts it over from the quiet period, and so does an idle callback that only ran on its timeout or a frame that didn't commit within its second, so `settled: true` means all four held at once. Events the engine had to drop count as activity (`network.eventsDropped`), and a navigation to a page Ardia won't read ends the wait. Past `timeoutMs` (default 10 s, at most 60 s) it answers `settled: false` with `waitingOn`; it ends early with an error if the tab closes or this connection does |
 | `tabs.hitTest {tab, ref \| x, y}` | What a click there would reach, across frames: `DOM.getNodeForLocation` in the main frame, then inside the cross-site iframe at the point in that iframe's own session. When the element is covered, `blocked: true`, `blocker` is the covering layer (the topmost ancestor of what's hit that doesn't hold the target) with its box, and `dismiss` is the button inside it most likely to close it (close, then reject, then accept, by a fixed word list), with up to 4 `choices` |
-| `tabs.click {tab, ref \| x, y, force?, button?, clickCount?, modifiers?}` | Scrolls the element into view (and waits for a smooth scroll to stop), runs the same hit test, and clicks with trusted mouse input (`Input.dispatchMouseEvent`, so `isTrusted` is true and the browser routes it into iframes). When something covers the target it answers `clicked: false` with `blocker` and `dismiss` instead, unless `force`. It also refuses (`reason: "unverified"`) when the hit test reaches nothing it can match to the page, and checks the point again after moving the pointer, before pressing (`reason: "moved"`), so a hover layer or modal that appears meanwhile isn't clicked; a click on a frame the DevTools policy, a private profile or WebUI keeps out is refused (`reason: "refused"`), `force` included. `clickCount` 2 or 3 sends that many press and release pairs (click counts 1, 2, 3), so `dblclick` handlers run as for a person; before each later pair it hit-tests the point again and stops with an error if the clicked frame went away, a frame the policy keeps out appeared in the tab or is now under the point, or (unless `force`) the point now lands in another frame. The check after the pointer moves is the last one: `Input.dispatchMouseEvent` names a point, not an element, so a page that moves something under that point in the few milliseconds before the renderer handles the press can still take it; the browser process can't close that window, and the reply says what was there when it last looked |
+| `tabs.click {tab, ref \| x, y, force?, button?, clickCount?, modifiers?}` | Scrolls the element into view (and waits for a smooth scroll to stop), runs the same hit test, and clicks with trusted mouse input (`Input.dispatchMouseEvent`, so `isTrusted` is true and the browser routes it into iframes). When something covers the target it answers `clicked: false` with `blocker` and `dismiss` instead, unless `force`. It also refuses (`reason: "unverified"`) when the hit test reaches nothing it can match to the page, and checks the point again after moving the pointer, before pressing (`reason: "moved"`), so a hover layer or modal that appears meanwhile isn't clicked; a click on a frame the DevTools policy, a private profile or WebUI keeps out is refused (`reason: "refused"`), `force` included. `clickCount` 2 or 3 sends that many press and release pairs (click counts 1, 2, 3), so `dblclick` handlers run as for a person; before each later pair it hit-tests the point again and stops with an error if the clicked frame went away, a frame the policy keeps out appeared in the tab or is now under the point, or (unless `force`) something else is at the point now, such as a menu the first click opened. When the element first pressed is still on top there, it presses again at once; otherwise it reads the page again and goes on only if the same control is there (what `tabs.snapshot` lists as interactive; its label, icon and other parts count as the control). With a `ref`, nothing else may cover the element either; with `x` and `y` and no control there, the element has to hold the one first pressed or lie in it. A control that Chromium's accessibility tree doesn't show can't be told apart. On a page with more than 20,000 accessibility items, a repeat also stops on an element Ardia didn't read. The check after the pointer moves is the last one: `Input.dispatchMouseEvent` names a point, not an element, so a page that moves something under that point in the few milliseconds before the renderer handles the press can still take it; the browser process can't close that window, and the reply says what was there when it last looked |
 | `tabs.screenshot {tab, format?, quality?, clip?, scale?, maxEdge?, freshFrame?}` | Copies the tab's compositor surface (`CopyFromSurface`) while holding a capturer count so a tab that isn't on screen, in a minimized or covered window, on another Space or behind a locked screen still draws. By default (`freshFrame: true`) it asks the page for a fresh frame first; `freshFrame: false` reuses the active surface on a visible tab only after an earlier fresh-frame capture of the same frame tree was copied and Viz reported a forced redraw, asked for after the last change, presented (a copy alone can read the previous frame), and never while any frame runs in another process (a cross-site iframe); it falls back to a fresh frame after any navigation in any frame, frame change, hide, policy change or empty copy. `maxEdge` (64 to 8192) shrinks the longest edge on the GPU via `CopyFromSurface` (sharing Chromium's scaled-surface behavior with `scale`). At most 4 captures read back and encode at once across the engine, with up to 16 more waiting at most 10 s for a slot. JPEG 80 unless `png` or `webp` (WebP uses Chromium's fast encoder: lossless at quality 100, otherwise method 2, retried with method 3 only when the image is over the size limit); at most 8192 pixels a side, and refused when the encoded image wouldn't fit a 1 MiB line (ask for jpeg, webp, a lower quality, a clip, a smaller scale or `maxEdge`). It ends when the connection closes. A tab with any frame the DevTools policy, a private profile or WebUI keeps out isn't captured at all (checked before, during and after the copy, and for `Page.captureScreenshot` on a session too, again when its image comes back) |
 
 **Refs.** A ref stays the same for the same element (the frame and its DOM node id) across snapshots. When a ref's

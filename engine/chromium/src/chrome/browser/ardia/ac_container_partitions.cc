@@ -89,10 +89,6 @@ content::StoragePartitionConfig DomainConfig(Profile* profile,
                                                  std::string(), false);
 }
 
-void IgnoreOutcome(base::OnceClosure done, bool) {
-  std::move(done).Run();
-}
-
 using OutcomesCallback = base::OnceCallback<void(std::vector<bool>)>;
 
 void AddOutcome(OutcomesCallback done, std::vector<bool> outcomes, bool added) {
@@ -278,14 +274,18 @@ scoped_refptr<content::SiteInstance> ContainerSiteInstance(
 std::unique_ptr<content::WebContents> NewContainerContents(
     Profile* profile,
     std::string_view container,
-    const GURL& url) {
+    const GURL& url,
+    bool initially_hidden) {
   scoped_refptr<content::SiteInstance> site_instance =
       ContainerSiteInstance(profile, container, url);
   if (!site_instance) {
     return nullptr;
   }
-  std::unique_ptr<content::WebContents> contents = content::WebContents::Create(
-      content::WebContents::CreateParams(profile, site_instance.get()));
+  content::WebContents::CreateParams create_params(profile,
+                                                   site_instance.get());
+  create_params.initially_hidden = initially_hidden;
+  std::unique_ptr<content::WebContents> contents =
+      content::WebContents::Create(create_params);
   if (IsBareAboutBlank(url)) {
     return contents;
   }
@@ -405,16 +405,6 @@ void ClearContainerPartitionsWithOutcome(
       base::BindOnce(&FindContainersOnDisk, root),
       base::BindOnce(&ClearContainerDomains, profile->GetWeakPtr(),
                      std::move(request), std::move(done)));
-}
-
-void ClearContainerPartitions(Profile* profile,
-                              uint64_t remover_mask,
-                              base::Time begin,
-                              const std::string& domain,
-                              base::OnceClosure done) {
-  ClearContainerPartitionsWithOutcome(
-      profile, remover_mask, begin, domain,
-      base::BindOnce(&IgnoreOutcome, std::move(done)));
 }
 
 void DeleteContainerPartition(Profile* profile,

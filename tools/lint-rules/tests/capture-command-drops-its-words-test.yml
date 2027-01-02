@@ -1,0 +1,18 @@
+id: capture-command-drops-its-words
+valid:
+  - 'const [options, args] = parse(argv, { "--clear": "bool" });'
+  - 'const [, args] = parse(argv);'
+  - 'const [{ clear, uncaught }, args] = parse(argv);'
+  - 'const [options, [first]] = parse(argv);'
+  - 'if (parse(argv)[1].length > 0) throw new Usage("Usage: ardia browse reload");'
+  - 'const root = path.parse(filename);'
+invalid:
+  - 'const [options] = parse(argv, { "--clear": "bool" });'
+  - 'const [options,] = parse(argv, { "--clear": "bool" });'
+  - 'const [options,,] = parse(argv, { "--clear": "bool" });'
+  - 'const [options, , rest] = parse(argv, { "--clear": "bool" });'
+  - 'const [{ clear, uncaught }] = parse(argv);'
+  - 'const [,, rest] = parse(argv);'
+  - 'let [options] = parse(argv);'
+  - 'const options = parse(argv, { "--clear": "bool" })[0];'
+  - 'parse(argv);'

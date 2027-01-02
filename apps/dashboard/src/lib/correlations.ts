@@ -439,13 +439,14 @@ export function formatSlope(value: number | null | undefined, unit: MetricUnit):
 
 export function formatMetricValue(value: number | null | undefined, unit: MetricUnit): string {
   if (value === null || value === undefined || !Number.isFinite(value)) return "–";
-  if (unit === "ms") return value >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${Math.round(value)} ms`;
-  if (unit === "mb") return value >= 1024 ? `${(value / 1024).toFixed(1)} GB` : `${Math.round(value)} MB`;
+  const rounded = Math.round(value);
+  if (unit === "ms") return rounded >= 1000 ? `${(value / 1000).toFixed(2)} s` : `${rounded} ms`;
+  if (unit === "mb") return rounded >= 1024 ? `${(value / 1024).toFixed(1)} GB` : `${rounded} MB`;
   if (unit === "pct") return `${value.toFixed(1)}%`;
   if (unit === "hours") return `${value.toFixed(1)} h`;
-  if (unit === "minutes") return value >= 60 ? `${(value / 60).toFixed(1)} h` : `${Math.round(value)} m`;
+  if (unit === "minutes") return rounded >= 60 ? `${(value / 60).toFixed(1)} h` : `${rounded} m`;
   if (unit === "per_s") return `${value.toFixed(1)}/s`;
-  return value >= 100 ? Math.round(value).toLocaleString("en-US") : Number(value.toFixed(1)).toLocaleString("en-US");
+  return value >= 100 ? rounded.toLocaleString("en-US") : Number(value.toFixed(1)).toLocaleString("en-US");
 }
 
 export type ScatterCorrelationRequest = { range: RangeKey; x: CorrelationMetricId; y: CorrelationMetricId; segment: SegmentId };

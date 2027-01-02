@@ -114,6 +114,10 @@ impl MacComposition {
         (moved && self.pointer_capture.owner().is_none()).then(|| self.native_views.clone())
     }
 
+    pub(crate) fn presents_with_transaction(&self) -> bool {
+        self.presents_with_transaction
+    }
+
     pub(crate) fn new(renderer_context: renderer::Context) -> Self {
         Self {
             base_surface: None,
@@ -689,11 +693,15 @@ unsafe fn pointer_location(window: *mut AnyObject) -> Option<NSPoint> {
 /// while it leaves the cursor to the native view under the pointer (see
 /// [`follow_native_cursor`]).
 pub(crate) fn cursor_rect(state: &Mutex<MacWindowState>, bounds: NSRect) -> NSRect {
-    if state.lock().fast_composition.native_cursor {
+    if native_view_sets_cursor(&state.lock()) {
         NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.))
     } else {
         bounds
     }
+}
+
+pub(crate) fn native_view_sets_cursor(state: &MacWindowState) -> bool {
+    state.fast_composition.native_cursor
 }
 
 /// AppKit may consume releases during deactivation or a native tracking loop.

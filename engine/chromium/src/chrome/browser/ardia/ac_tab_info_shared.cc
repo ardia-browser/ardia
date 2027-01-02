@@ -213,6 +213,7 @@ base::ListValue NavigationEntriesFor(content::WebContents* contents,
   for (int i = 0; i < controller.GetEntryCount(); ++i) {
     content::NavigationEntry* entry = controller.GetEntryAtIndex(i);
     base::DictValue item;
+    item.Set("id", entry->GetUniqueID());
     item.Set("url",
              (use_display_url ? entry->GetVirtualURL() : entry->GetURL()).spec());
     item.Set("title", base::UTF16ToUTF8(use_display_url ? entry->GetTitleForDisplay()

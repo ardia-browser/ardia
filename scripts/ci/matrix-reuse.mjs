@@ -4,34 +4,29 @@ import { fingerprint, lookUp, newest, notice, orRunEverything, passed } from "./
 
 export const WORKFLOWS = {
   kani: {
-    workflow: "Kani",
+    workflow: "Formal verification",
+    workflowPath: ".github/workflows/verify-formal.yml",
     scopeJob: "which proofs run",
     title: "Kani job scopes",
     groups: ({ matrix }) => matrix.map((job) => ({ key: job.name, covers: job, checks: [`Kani (${job.name})`], entries: [job] })),
   },
-  fixtures: {
-    workflow: "Linux engine fixtures",
-    scopeJob: "Linux engine fixture scope",
-    title: "Linux engine fixture scopes",
-    groups: ({ matrix, only }) => (matrix.length ? [{ key: "shards", covers: { matrix, only }, checks: matrix.map((shard) => `Linux engine fixtures (${shard})`), entries: matrix }] : []),
-  },
 };
 
-export const record = (kind, scope) => notice(WORKFLOWS[kind].title, WORKFLOWS[kind].groups(scope).map(({ key, covers }) => [key, fingerprint(covers)]), "none");
+export const record = (kind, scope) => notice(WORKFLOWS[kind].title, WORKFLOWS[kind].groups(scope).map(({ key, covers }) => [key, fingerprint(scope.merge, covers)]), "none");
 
 export function remaining(kind, { runs, scope }) {
   return WORKFLOWS[kind].groups(scope).flatMap(({ key, covers, checks, entries }) => {
     const run = newest(runs, (name) => checks.includes(name));
-    return run && passed(run, checks) && run.scopes[key] === fingerprint(covers) ? [] : entries;
+    return run && passed(run, checks) && run.scopes[key] === fingerprint(scope.merge, covers) ? [] : entries;
   });
 }
 
 function main(env, kind, mode) {
-  const scope = { matrix: JSON.parse(env.MATRIX), only: env.ONLY ?? "" };
+  const scope = { matrix: JSON.parse(env.MATRIX), only: env.ONLY ?? "", merge: env.GITHUB_SHA };
   if (mode === "--record") return console.log(record(kind, scope));
   if (!scope.matrix.length) return;
   const matrix = remaining(kind, { runs: lookUp(env, WORKFLOWS[kind]), scope });
-  console.log(`${scope.matrix.length - matrix.length} of ${scope.matrix.length} jobs already passed on ${env.HEAD_SHA}`);
+  console.log(`${scope.matrix.length - matrix.length} of ${scope.matrix.length} jobs already passed on merge commit ${scope.merge}`);
   if (matrix.length < scope.matrix.length) appendFileSync(env.GITHUB_OUTPUT, `matrix=${JSON.stringify(matrix)}\n`);
 }
 

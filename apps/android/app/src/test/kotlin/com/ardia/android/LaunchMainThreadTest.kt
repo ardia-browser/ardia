@@ -4,16 +4,26 @@ import android.app.Application
 import android.content.Context
 import android.content.Intent
 import android.os.Looper
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewOutcomeReceiver
+import androidx.webkit.WebViewStartUpConfig
+import androidx.webkit.WebViewStartUpResult
+import androidx.webkit.WebViewStartupException
 import com.ardia.android.browse.AirTrafficStore
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.LibrarySection
 import com.ardia.android.browse.SitePermissions
+import com.ardia.android.core.CoreStore
 import com.ardia.android.filtering.AndroidBlocking
 import com.ardia.android.telemetry.PreferencesTelemetryStore
 import com.ardia.android.testing.MainThreadWatch
 import com.ardia.android.testing.WatchedContext
+import com.ardia.android.ui.StartPreferences
+import com.ardia.android.ui.StartPreferencesStore
 import com.ardia.browser.SitePermission
 import com.ardia.mobile.SettingKey
+import com.ardia.mobile.Transition
+import com.ardia.mobile.VisitInput
 import com.ardia.phone.SitePermissionStore
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -34,12 +44,64 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
+import org.robolectric.annotation.Implementation
+import org.robolectric.annotation.Implements
 import org.robolectric.util.ReflectionHelpers
 import org.robolectric.util.ReflectionHelpers.ClassParameter
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
 class LaunchMainThreadTest {
+    @Implements(WebViewCompat::class)
+    class WarmUpRequests {
+        companion object {
+            var attempts = 0
+            var rejectFirst = false
+            lateinit var receiver: WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException>
+
+            fun reset(reject: Boolean) {
+                attempts = 0
+                rejectFirst = reject
+            }
+
+            @JvmStatic
+            @Implementation
+            fun startUpWebView(
+                context: Context,
+                config: WebViewStartUpConfig,
+                callback: WebViewOutcomeReceiver<WebViewStartUpResult, WebViewStartupException>,
+            ) {
+                attempts++
+                if (rejectFirst && attempts == 1) error("First request rejected")
+                receiver = callback
+            }
+        }
+    }
+
+    @Test
+    @Config(shadows = [WarmUpRequests::class])
+    fun startupDoesNotRepeatAnAcceptedWebViewWarmUp() {
+        WarmUpRequests.reset(reject = false)
+        app.onCreate()
+        assertEquals(1, WarmUpRequests.attempts)
+        val engine = launched().engine
+        assertEquals(1, WarmUpRequests.attempts)
+        WarmUpRequests.receiver.onError(WebViewStartupException("Provider failed"))
+        engine.warmUp()
+        engine.warmUp()
+        assertEquals(2, WarmUpRequests.attempts)
+    }
+
+    @Test
+    @Config(shadows = [WarmUpRequests::class])
+    fun engineRetriesARejectedEarlyWebViewWarmUp() {
+        WarmUpRequests.reset(reject = true)
+        app.onCreate()
+        assertEquals(1, WarmUpRequests.attempts)
+        launched()
+        assertEquals(2, WarmUpRequests.attempts)
+    }
+
     private val host = RuntimeEnvironment.getApplication()
     private val context = WatchedContext(host.baseContext, Thread.currentThread())
     private val app = ArdiaRustApp().also {
@@ -109,7 +171,7 @@ class LaunchMainThreadTest {
     @Test
     fun noPageCanOpenBeforeBlockingIsKnown() {
         val stored = host.getSharedPreferences("ardia-blocking", Context.MODE_PRIVATE)
-        stored.edit().putString("filters.custom", """[{"id":"mine","url":"https://example.com/list.txt","title":"Mine"}]""").commit()
+        stored.edit().putString("filters.custom", """[{"id":"custom-mine","url":"https://example.com/list.txt","title":"Mine"}]""").commit()
         assertEquals(1, waitsFor("ardia-blocking", AndroidBlocking::class.java).blocking.lists.state.value.customListCount)
     }
 
@@ -167,6 +229,34 @@ class LaunchMainThreadTest {
         browser.startShowsOwnScreen = false
         assertFalse("a link before drawing", opensSearchAfter { app.pendingIntent.value = Intent(Intent.ACTION_VIEW) })
     }
+
+    private fun startHistoryAfterLaunch(earlier: suspend (CoreStore) -> Unit): Boolean {
+        ReflectionHelpers.setStaticField(StartPreferencesStore::class.java, "shared", null)
+        runBlocking {
+            val store = CoreStore.open(host, app.scope)
+            earlier(store)
+            store.core.shutdown()
+            store.core.close()
+        }
+        app.onCreate()
+        launched()
+        val saved = StartPreferencesStore.of(app).current.value.history
+        assertEquals(saved, host.getSharedPreferences(StartPreferencesStore.PREFERENCES, Context.MODE_PRIVATE).getBoolean(StartPreferences.HISTORY, !saved))
+        return saved
+    }
+
+    @Test
+    fun aNewInstallStartsWithoutHistory() = assertFalse(startHistoryAfterLaunch {})
+
+    @Test
+    fun aProfileThatFinishedOnboardingKeepsHistory() = assertTrue(startHistoryAfterLaunch { it.setFlag(SettingKey.FINISHED_ONBOARDING, true) })
+
+    @Test
+    fun aProfileBackInOnboardingKeepsHistory() = assertTrue(
+        startHistoryAfterLaunch {
+            it.history.recordVisit(VisitInput("https://example.com/", "Example", Transition.TYPED, null, System.currentTimeMillis(), false))
+        },
+    )
 
     @Test
     fun theWatchSeesReadsWritesAndPreferences() {

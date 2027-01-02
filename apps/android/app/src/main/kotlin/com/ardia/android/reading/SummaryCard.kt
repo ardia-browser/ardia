@@ -49,11 +49,11 @@ fun copyText(context: Context, label: String, text: String) {
     clipboard.setPrimaryClip(ClipData.newPlainText(label, text))
 }
 
-fun shareText(context: Context, text: String, subject: String?) {
+fun shareText(context: Context, text: String, subject: String?, url: String = "") {
     val send = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, text)
-        if (!subject.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, cleanSharedTitle(subject))
+        if (!subject.isNullOrBlank()) putExtra(Intent.EXTRA_SUBJECT, cleanSharedTitle(subject, url))
     }
     context.startActivity(Intent.createChooser(send, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 }
@@ -76,7 +76,7 @@ fun SummaryCard(session: PageSummary, onClose: () -> Unit, modifier: Modifier = 
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 Symbol(ArdiaSymbols.sparkles, size = 20.dp, tint = scheme.primary)
-                Text(session.title.ifBlank { "Summary" }, modifier = Modifier.weight(1f), style = MaterialType.titleMedium, color = scheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                SummaryTitle(session.title, Modifier.weight(1f))
                 BarIconButton(ArdiaSymbols.xmark, "Close Summary", onClose, tint = scheme.onSurfaceVariant, size = 20.dp)
             }
             Column(
@@ -106,7 +106,7 @@ fun SummaryCard(session: PageSummary, onClose: () -> Unit, modifier: Modifier = 
                     }
                     if (session.text.isNotBlank()) {
                         TextButton(onClick = { copyText(context, "Summary", session.shareText()) }) { Text("Copy") }
-                        TextButton(onClick = { shareText(context, session.shareText(), session.title) }) { Text("Share") }
+                        TextButton(onClick = { shareText(context, session.shareText(), session.title, session.url) }) { Text("Share") }
                     }
                     if (session.canUseChatGPTOnPrivate) {
                         TextButton(onClick = session::useChatGPTOnPrivate) { Text("Use ChatGPT") }
@@ -117,6 +117,13 @@ fun SummaryCard(session: PageSummary, onClose: () -> Unit, modifier: Modifier = 
                 }
             }
         }
+    }
+}
+
+@Composable
+internal fun SummaryTitle(title: String, modifier: Modifier = Modifier) {
+    InReadingDirection(title) {
+        Text(title.ifBlank { "Summary" }, modifier = modifier, style = MaterialType.titleMedium, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 

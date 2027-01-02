@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { alignDailySeries, cohortRetentionRule, correlationPValue, fisherExactTwoSided, formatSlope, interpretCorrelation, pearsonWithCount, scoreCohortFactors } from "./correlations.ts";
+import { CORRELATION_METRICS, TIMESERIES_METRICS, alignDailySeries, cohortRetentionRule, correlationPValue, fisherExactTwoSided, formatMetricValue, formatSlope, interpretCorrelation, pearsonWithCount, scoreCohortFactors } from "./correlations.ts";
 
 const pearson = (xs: readonly (number | null)[], ys: readonly (number | null)[]) => pearsonWithCount(xs, ys).r;
 
@@ -45,6 +45,27 @@ test("small slopes keep their signal instead of rounding to +0", () => {
   assert.equal(formatSlope(42, "mb"), "+42 MB");
   assert.equal(formatSlope(0, "ms"), "+0 ms");
   assert.equal(formatSlope(null, "ms"), "–");
+});
+
+test("a value that rounds up to the next unit is shown in that unit", () => {
+  assert.equal(formatMetricValue(999.4, "ms"), "999 ms");
+  assert.equal(formatMetricValue(999.6, "ms"), "1.00 s");
+  assert.equal(formatMetricValue(1023.4, "mb"), "1023 MB");
+  assert.equal(formatMetricValue(1023.7, "mb"), "1.0 GB");
+  assert.equal(formatMetricValue(59.4, "minutes"), "59 m");
+  assert.equal(formatMetricValue(59.8, "minutes"), "1.0 h");
+  assert.equal(formatSlope(-1023.7, "mb"), "−1.0 GB");
+});
+
+test("every metric unit shows a value in the same unit as its rounded value", () => {
+  const shownUnit = (text: string) => text.replace(/^[\d.,]+/, "");
+  for (const unit of new Set([...CORRELATION_METRICS, ...TIMESERIES_METRICS].map((metric) => metric.unit))) {
+    for (let tenths = 0; tenths <= 20_000; tenths++) {
+      const value = tenths / 10;
+      const shown = formatMetricValue(value, unit);
+      assert.equal(shownUnit(shown), shownUnit(formatMetricValue(Math.round(value), unit)), `${value} ${unit} is shown as ${shown}`);
+    }
+  }
 });
 
 test("too few pairs never claim a strength, and constant series report no variance", () => {

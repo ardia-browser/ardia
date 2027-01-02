@@ -1,9 +1,14 @@
 import pathlib
 import re
+import shutil
+import tempfile
 import unittest
 
+from sanitized_scenarios import build_and_run
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+TESTS = pathlib.Path(__file__).resolve().parent
+ROOT = TESTS.parent
 SOURCE = (ROOT / "ac_extensions_reload.cc").read_text()
 
 
@@ -18,13 +23,24 @@ def body(signature):
     raise AssertionError(f"{signature} never closes")
 
 
+def function_source(signature):
+    start = SOURCE.index(signature)
+    opened = SOURCE.index("{", start)
+    depth = 0
+    for index in range(opened, len(SOURCE)):
+        depth += {"{": 1, "}": -1}.get(SOURCE[index], 0)
+        if depth == 0:
+            return SOURCE[start : index + 1]
+    raise AssertionError(f"{signature} never closes")
+
+
 class ExtensionsReloadTests(unittest.TestCase):
     def test_the_reload_parses_on_the_extension_file_runner_before_anything_registers(self):
-        call = body("AC_PROFILE_CALL(ac_extensions_reload)")
+        call = body("void ReloadExtension(")
         self.assertNotIn("UnpackedInstaller", SOURCE)
         self.assertIn("extensions::GetExtensionFileTaskRunner()->PostTaskAndReplyWithResult", call)
-        self.assertIn("scoped_refptr<const extensions::Extension> previous(extension)", call)
-        self.assertLess(call.index("&ardia::ParseForReload"), call.index("&ardia::ReloadParsed"))
+        self.assertIn("scoped_refptr<const Extension> previous(extension)", call)
+        self.assertLess(call.index("&ParseForReload"), call.index("&ReloadParsed"))
 
     def test_the_id_check_matches_how_chromium_derives_unpacked_ids(self):
         check = body("std::string ReloadIdProblem(")
@@ -100,12 +116,23 @@ class ExtensionsReloadTests(unittest.TestCase):
         )
 
     def test_an_expected_folder_is_checked_before_the_reload_starts_and_before_registration(self):
-        call = body("AC_PROFILE_CALL(ac_extensions_reload)")
-        self.assertIn('call.String("path")', call)
-        refused = call.index("Error(ardia::kMovedFolder)")
+        call = body("void ReloadExtension(")
+        guard = call.index("if (!profile || !extension)")
+        self.assertLess(guard, call.index("extension->id()"))
+        self.assertIn('call.String("path")', body("AC_PROFILE_CALL(ac_extensions_reload)"))
+        refused = call.index("Error(kMovedFolder)")
         self.assertLess(call.index("requested_path.IsAbsolute()"), refused)
         self.assertLess(refused, call.index("ReloadExtensionWithQuietFailure"))
         self.assertLess(refused, call.index("PostTaskAndReplyWithResult"))
+        registrar_guard = call.index("if (!registrar)")
+        quiet_reload = call.index("registrar->ReloadExtensionWithQuietFailure(id)")
+        self.assertLess(registrar_guard, quiet_reload)
+        registry_lookup = call.index("ExtensionRegistry::Get(profile)", quiet_reload)
+        still_terminated = call.index("registry->terminated_extensions().Contains(id)", registry_lookup)
+        ok_reply = call.index("return reply.Ok();", still_terminated)
+        self.assertLess(quiet_reload, registry_lookup)
+        self.assertLess(still_terminated, ok_reply)
+        self.assertNotIn("extension->", call[quiet_reload:ok_reply])
         self.assertIn("requested_path, id", call)
         parse = body("ParsedReload ParseForReload(")
         canonical = parse.index("base::MakeAbsoluteFilePath(requested_path)")
@@ -118,6 +145,16 @@ class ExtensionsReloadTests(unittest.TestCase):
         guard = checked.index("previous_->path() != expected_path_")
         self.assertLess(guard, checked.index("OnExtensionInstalled(parsed_.get()"))
         self.assertLess(checked.index("parsed_->path() != expected_path_"), checked.index("OnExtensionInstalled(parsed_.get()"))
+
+    @unittest.skipUnless(shutil.which("clang++"), "clang++ is required")
+    def test_packed_reload_reports_failure_when_extension_stays_terminated(self):
+        with tempfile.TemporaryDirectory(prefix="ardia-extensions-reload-") as directory:
+            include = pathlib.Path(directory) / "reload_extension.inc"
+            include.write_text(function_source("void ReloadExtension(") + "\n")
+            build_and_run(
+                self, [TESTS / "extension_reload/scenarios.cc"], [directory],
+                "extension reload scenarios passed", directory,
+            )
 
 
 if __name__ == "__main__":

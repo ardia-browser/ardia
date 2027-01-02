@@ -30,6 +30,7 @@ const WRITE_METHODS = new Set([
   "issues.removeLabel",
   "issues.createLabel",
   "issues.createComment",
+  "issues.updateComment",
   "issues.update",
   "issues.addAssignees",
   "issues.removeAssignees",
@@ -97,6 +98,7 @@ function graphComment(item) {
   return {
     id: item.node_id,
     databaseId: item.id,
+    fullDatabaseId: String(item.id),
     isMinimized: Boolean(item.minimized),
     createdAt: item.created_at || null,
     authorAssociation: item.author_association || "NONE",
@@ -126,6 +128,7 @@ function issueNode(number, issues, pulls, comments = {}) {
 function graphNode(item, issues, mergeableOf, pulls = []) {
   const rules = item.rules || {};
   return {
+    id: `P_${item.number}`,
     number: item.number,
     state: item.state.toUpperCase(),
     isDraft: Boolean(rules.draft),
@@ -181,10 +184,7 @@ function fakeGithub({
   comments = {},
   repoLabels = vouch.LABEL_SPECS.map(({ name }) => ({ name })),
   runs = {},
-  androidRuns = {},
-  linuxEngineRuns = {},
-  gpuiRuns = {},
-  windowsRuns = {},
+  formalRuns = {},
   engineRuns = {},
   jobs = {},
   currentList = FILES.list,
@@ -247,6 +247,12 @@ function fakeGithub({
         comments[issue_number] = [...(comments[issue_number] || []), created];
         return { data: created };
       }),
+      updateComment: record("issues.updateComment", ({ comment_id, body }) => {
+        const found = Object.values(comments).flat().find((item) => String(item.id) === String(comment_id));
+        if (!found) throw notFound();
+        found.body = body;
+        return { data: found };
+      }),
       update: record("issues.update", () => ({ data: {} })),
       get: record("issues.get", ({ issue_number }) => {
         const found = issues.find((issue) => issue.number === issue_number);
@@ -279,7 +285,7 @@ function fakeGithub({
     },
     actions: {
       listWorkflowRuns: record("actions.listWorkflowRuns", ({ head_sha, workflow_id }) => {
-        const found = ({ "mobile-core.yml": runs, "android.yml": androidRuns, "linux-engine-fixtures.yml": linuxEngineRuns, "gpui.yml": gpuiRuns, "windows.yml": windowsRuns, "engine-ci.yml": engineRuns }[workflow_id] || {})[head_sha] || [];
+        const found = ({ "ci.yml": runs, "verify-formal.yml": formalRuns, "engine.yml": engineRuns }[workflow_id] || {})[head_sha] || [];
         return { data: { workflow_runs: typeof found === "function" ? found() : found } };
       }),
       listJobsForWorkflowRun: record("actions.listJobsForWorkflowRun", ({ run_id }) => ({ data: jobs[run_id] || [] })),
@@ -315,9 +321,18 @@ function fakeGithub({
       };
       return { repository: { defaultBranchRef, pullRequest } };
     }
+    const pageOfComments = (number) => {
+      const start = Number(variables.after || 0);
+      const all = comments[number] || [];
+      const end = start + Number(query.match(/comments\(first: (\d+)/)[1]);
+      return { nodes: all.slice(start, end).map(graphComment), pageInfo: { hasNextPage: end < all.length, endCursor: String(end) } };
+    };
+    if (operation === "VouchRuleNotes") {
+      return { nodes: variables.ids.map((id) => ({ id, comments: pageOfComments(Number(id.split("_")[1])) })) };
+    }
     if (operation === "VouchRulePull") {
       const item = pullByNumber(variables.number);
-      return { repository: { defaultBranchRef, pullRequest: item ? graphNode(item, issues, mergeableOf, pulls) : null } };
+      return { repository: { defaultBranchRef, pullRequest: item ? { ...graphNode(item, issues, mergeableOf, pulls), comments: pageOfComments(item.number) } : null } };
     }
     if (operation === "VouchMergeable") {
       const item = pullByNumber(variables.number);
@@ -711,8 +726,8 @@ test("sweep re-runs use GraphQL checkSuites to skip REST calls when nothing is w
       pr(4, "alice", { labels: [vouch.TRUSTED], sha: "a4", updated_at: OLD }),
     ],
     rerunSuites: {
-      1: { nodes: [suite("gpui.yml", [["gate", "SKIPPED"], ["app", "SUCCESS"]])] },
-      2: { nodes: [suite("mobile-core.yml", [["gate", "SUCCESS"], ["app", "SKIPPED"]]), suite("gpui.yml", [["gate", "SKIPPED"], ["app", "SUCCESS"]])] },
+      1: { nodes: [suite("verify-formal.yml", [["gate", "SKIPPED"], ["app", "SUCCESS"]])] },
+      2: { nodes: [suite("ci.yml", [["gate", "SUCCESS"], ["app", "SKIPPED"]]), suite("verify-formal.yml", [["gate", "SKIPPED"], ["app", "SUCCESS"]])] },
       3: { hasNextPage: true, nodes: [] },
     },
     runs: { a2: [runOf(2, 201)], a3: [runOf(3, 301)], a4: [runOf(4, 401)] },
@@ -720,27 +735,27 @@ test("sweep re-runs use GraphQL checkSuites to skip REST calls when nothing is w
   });
   const { result } = await invoke("run", { github, eventName: "schedule" });
   assert.deepEqual(result.rerun.map((item) => [item.number, item.workflow, item.runId]), [
-    [2, "mobile-core.yml", 201],
-    [3, "mobile-core.yml", 301],
+    [2, "ci.yml", 201],
+    [3, "ci.yml", 301],
   ]);
   const lookups = github.named("actions.listWorkflowRuns").map((call) => [call.params.head_sha, call.params.workflow_id]);
   assert.ok(!lookups.some(([sha]) => sha === "a1" || sha === "a4"));
-  assert.deepEqual(lookups.filter(([sha]) => sha === "a2"), [["a2", "mobile-core.yml"]]);
+  assert.deepEqual(lookups.filter(([sha]) => sha === "a2"), [["a2", "ci.yml"]]);
   assert.equal(lookups.filter(([sha]) => sha === "a3").length, vouch.GATED_WORKFLOWS.length);
 });
 
 test("the sweep leaves a Windows run that reused every job alone and re-runs one its gate held back", async () => {
-  const jobs = (identity) => ["gate", "identity", "Windows GPUI (x64 build)", "Windows GPUI (x64)"].map((name, at) => ({ name, conclusion: ["success", identity, "skipped", "skipped"][at] }));
+  const jobs = (identity) => ["gate", "identity", "Windows Desktop (x64 build)", "Windows Desktop (x64)"].map((name, at) => ({ name, conclusion: ["success", identity, "skipped", "skipped"][at] }));
   const windowsRuns = { a1: [runOf(1, 101)], a2: [runOf(2, 201)] };
   const pulls = [1, 2].map((number) => pr(number, "alice", { labels: [vouch.TRUSTED], sha: `a${number}`, updated_at: NOW }));
   const suites = Object.fromEntries([[1, "success"], [2, "skipped"]].map(([number, identity]) => [number, { nodes: [{
-    status: "COMPLETED", conclusion: "SUCCESS", workflowRun: { event: "pull_request", file: { path: ".github/workflows/windows.yml" } },
+    status: "COMPLETED", conclusion: "SUCCESS", workflowRun: { event: "pull_request", file: { path: ".github/workflows/ci.yml" } },
     checkRuns: { pageInfo: { hasNextPage: false }, nodes: jobs(identity).map((job) => ({ name: job.name, conclusion: job.conclusion.toUpperCase() })) },
   }] }]));
   for (const rerunSuites of [suites, null]) {
-    const github = fakeGithub({ pulls, windowsRuns, jobs: { 101: jobs("success"), 201: jobs("skipped") }, rerunSuites });
+    const github = fakeGithub({ pulls, runs: windowsRuns, jobs: { 101: jobs("success"), 201: jobs("skipped") }, rerunSuites });
     const { result } = await invoke("run", { github, eventName: "schedule" });
-    assert.deepEqual(result.rerun.map((item) => [item.number, item.workflow, item.runId]), [[2, "windows.yml", 201]]);
+    assert.deepEqual(result.rerun.map((item) => [item.number, item.workflow, item.runId]), [[2, "ci.yml", 201]]);
   }
 });
 
@@ -830,7 +845,7 @@ test("the run-ci label waits for a run that is still deciding, then starts its s
     eventName: "pull_request_target",
     payload: { action: "labeled", label: { name: "run-ci" }, pull_request: pr(9, "stranger", { sha: "s9" }) },
   });
-  assert.equal(github.named("actions.listWorkflowRuns").filter((call) => call.params.workflow_id === "mobile-core.yml").length, 3);
+  assert.equal(github.named("actions.listWorkflowRuns").filter((call) => call.params.workflow_id === "ci.yml").length, 3);
   assert.deepEqual(github.named("actions.reRunWorkflow").map((call) => call.params.run_id), [900]);
 });
 
@@ -842,7 +857,7 @@ test("a Linux engine fixture run waiting at the gate starts with the iPhone one"
   ];
   const github = fakeGithub({
     runs: { s9: [runOf(9, 900)] },
-    linuxEngineRuns: { s9: [runOf(9, 960)] },
+    formalRuns: { s9: [runOf(9, 960)] },
     jobs: { 900: GATE_SKIPPED, 960: linuxWaiting },
   });
   await invoke("run", {
@@ -858,8 +873,8 @@ test("a fork build that ran, with its route job skipped, is not started again", 
   const waiting = [{ name: "gate", conclusion: "success" }, { name: "route", conclusion: "skipped" }, { name: "package", conclusion: "skipped" }];
   const github = fakeGithub({
     runs: { s9: [runOf(9, 900)] },
-    androidRuns: { s9: [runOf(9, 950)] },
-    linuxEngineRuns: { s9: [runOf(9, 970)] },
+    engineRuns: { s9: [runOf(9, 950)] },
+    formalRuns: { s9: [runOf(9, 970)] },
     jobs: { 900: GATE_SKIPPED, 950: built, 970: waiting },
   });
   await invoke("run", {
@@ -875,9 +890,9 @@ test("a build that ran, with a job its own condition skipped, is not started aga
     { name: "gate", conclusion: "success" },
     { name: "identity", conclusion: "success" },
     { name: "source", conclusion: "skipped" },
-    { name: "Windows GPUI (x64)", conclusion: "success" },
+    { name: "Windows Desktop (x64)", conclusion: "success" },
   ];
-  const github = fakeGithub({ runs: { s9: [runOf(9, 900)] }, gpuiRuns: { s9: [runOf(9, 990)] }, jobs: { 900: GATE_SKIPPED, 990: built } });
+  const github = fakeGithub({ runs: { s9: [runOf(9, 900)] }, formalRuns: { s9: [runOf(9, 990)] }, jobs: { 900: GATE_SKIPPED, 990: built } });
   await invoke("run", {
     github,
     eventName: "pull_request_target",
@@ -889,9 +904,9 @@ test("a build that ran, with a job its own condition skipped, is not started aga
 test("the run-ci label re-runs the skipped build of every gated workflow", async () => {
   const github = fakeGithub({
     runs: { s9: [runOf(9, 900)] },
-    linuxEngineRuns: { s9: [runOf(9, 970)] },
-    gpuiRuns: { s9: [runOf(9, 990)] },
-    jobs: { 900: GATE_SKIPPED, 970: GATE_SKIPPED, 990: [{ name: "gate", conclusion: "success" }, { name: "compile (Debug)", conclusion: "skipped" }] },
+    formalRuns: { s9: [runOf(9, 970)] },
+    engineRuns: { s9: [runOf(9, 990)] },
+    jobs: { 900: GATE_SKIPPED, 970: GATE_SKIPPED, 990: [{ name: "vouch", conclusion: "success" }, { name: "compile (Debug)", conclusion: "skipped" }] },
   });
   await invoke("run", {
     github,
@@ -920,8 +935,8 @@ test("Engine CI re-runs when its vouch job let nothing through, whatever its eng
     });
   }
   assert.deepEqual(github.named("actions.reRunWorkflow").map((call) => call.params.run_id), [930, 931]);
-  assert.equal(vouch.gateJobOf("engine-ci.yml"), "vouch");
-  assert.equal(vouch.gateJobOf("checks.yml"), "gate");
+  assert.equal(vouch.gateJobOf("engine.yml"), "vouch");
+  assert.equal(vouch.gateJobOf("ci.yml"), "gate");
 });
 
 test("a newer run that ran nothing, such as Engine CI's run for a title edit, doesn't hide the build its gate held back", async () => {
@@ -947,7 +962,7 @@ test("a newer run that ran nothing, such as Engine CI's run for a title edit, do
   assert.ok(!github.named("actions.listJobsForWorkflowRun").some((call) => call.params.run_id === 941), "a skipped run's jobs are never read");
 });
 
-test("every gated workflow has a gate job that only fork pull requests run, and builds when it is skipped", () => {
+test("CI always gates the change plan and other workflows gate forks before building", () => {
   const workflows = path.join(__dirname, "..", "workflows");
   const forkOnly = "if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name != github.repository";
   const buildsWhenSkipped = "needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')";
@@ -957,6 +972,16 @@ test("every gated workflow has a gate job that only fork pull requests run, and 
     const needs = `needs\\.${name}\\.`;
     const gateJob = text.match(new RegExp(`^  ${name}:\\n((?:    .*\\n|\\n)*)`, "m"));
     assert.ok(gateJob, `${workflow} has a ${name} job`);
+    if (workflow === "ci.yml") {
+      const { jobs } = requirePackage("yaml").parse(text);
+      assert.equal(jobs.gate["runs-on"], "ubuntu-24.04");
+      for (const step of jobs.gate.steps.slice(2)) {
+        const event = step.run === "node scripts/parity-open-issues.mjs" ? " && github.event_name == 'pull_request'" : "";
+        assert.equal(step.if, "steps.vouch.outputs.run == 'true'" + event);
+      }
+      for (const [id, job] of Object.entries(jobs)) if (id !== "gate") assert.match(job.if, /^needs.gate.outputs.run == 'true'/);
+      continue;
+    }
     assert.ok(new RegExp(`^    ${forkOnly.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?: && .*)?$`, "m").test(gateJob[1]), `${workflow}'s ${name} runs for fork pull requests only`);
     assert.ok(gateJob[1].includes("vouch.gate("), `${workflow}'s ${name} asks vouch.gate`);
     assert.ok(text.includes(buildsWhenSkipped.replaceAll("needs.gate.", `needs.${name}.`)), `${workflow} builds when its ${name} job is skipped`);
@@ -1161,7 +1186,7 @@ function vouchGateJob(job) {
   return (job.steps || []).some((step) => String((step.with && step.with.script) || "").includes("vouch.gate("));
 }
 
-function simulateRun(doc, { fork, action, vars, gateRun, labels = [] }) {
+function simulateRun(doc, { fork, action, vars, gateRun, labels = [], changes }) {
   const pullRequest = {
     number: 4242,
     changed_files: 12,
@@ -1171,7 +1196,7 @@ function simulateRun(doc, { fork, action, vars, gateRun, labels = [] }) {
     labels: labels.map((name) => ({ name })),
   };
   const event = { action, pull_request: pullRequest, repository: { full_name: REPOSITORY, default_branch: "main" } };
-  if (action === "edited") event.changes = vars.baseChanged ? { base: { ref: { from: "release" } } } : { title: { from: "old" } };
+  if (action === "edited") event.changes = changes ?? (vars.baseChanged ? { base: { ref: { from: "release" } } } : { title: { from: "old" } });
   const github = { event_name: "pull_request", event, repository: REPOSITORY, ref: "refs/pull/4242/merge", head_ref: "patch-1", base_ref: "main", actor: pullRequest.user.login };
   const jobs = doc.jobs || {};
   const results = new Map();
@@ -1187,7 +1212,7 @@ function simulateRun(doc, { fork, action, vars, gateRun, labels = [] }) {
       const context = { github, vars: vars.values, inputs: {}, needs: needsContext, env: {}, secrets: {} };
       const runs = jobRuns(job.if, context, needs.map((need) => results.get(need).result));
       const declared = runs ? Object.fromEntries(Object.keys(job.outputs || {}).map((name) => [name, "true"])) : {};
-      const outputs = runs && decisionJob(job) ? { run: gateRun ? "true" : "false" } : declared;
+      const outputs = runs && decisionJob(job) ? { ...declared, run: gateRun ? "true" : "false" } : declared;
       results.set(id, { result: runs ? "success" : "skipped", outputs });
       if (runs) ran.push(id);
       progressed = true;
@@ -1218,7 +1243,7 @@ test("the workflow simulation reads job conditions the way GitHub Actions does",
 test("an unvouched author's fork pull request runs no job in any pull_request workflow but the gates that decide it", () => {
   const workflows = pullRequestWorkflows();
   const files = workflows.map(({ file }) => file);
-  for (const expected of ["checks.yml", "conventions.yml", "windows-engine-inputs.yml", "engine-ci.yml", "mobile-core.yml", "gpui.yml"]) {
+  for (const expected of ["ci.yml", "engine.yml", "verify-formal.yml"]) {
     assert.ok(files.includes(expected), `the scan finds ${expected}`);
   }
   for (const { file, doc } of workflows) {
@@ -1231,8 +1256,26 @@ test("an unvouched author's fork pull request runs no job in any pull_request wo
   }
 });
 
+test("Engine CI starts no jobs for title or body edits, even on an approved fork with builds enabled", () => {
+  const { doc } = pullRequestWorkflows().find(({ file }) => file === "engine.yml");
+  for (const fork of [false, true]) {
+    for (const enabled of ["false", "true"]) {
+      const vars = { values: { ENGINE_CI_ENABLED: enabled, ENGINE_MAIN_PUBLISH: "true" } };
+      const edit = (changes) => simulateRun(doc, { fork, action: "edited", vars, gateRun: true, changes });
+      const title = { from: "old title" };
+      const body = { from: "old body" };
+      for (const changes of [{ title }, { body }, { title, body }]) {
+        assert.deepEqual(edit(changes), [], JSON.stringify({ fork, enabled, changes }));
+      }
+      const retargeted = edit({ body, base: { ref: { from: "release" } } });
+      assert.ok(retargeted.includes("checks"));
+      assert.equal(retargeted.includes("plan"), enabled === "true");
+    }
+  }
+});
+
 test("an edited description starts Vouch only where it can change the answer", async () => {
-  const condition = requirePackage("yaml").parse(fs.readFileSync(path.join(WORKFLOWS_DIR, "vouch-check-pr.yml"), "utf8")).jobs.vouch.if;
+  const condition = requirePackage("yaml").parse(fs.readFileSync(path.join(WORKFLOWS_DIR, "pr-gate.yml"), "utf8")).jobs.vouch.if;
   const team = fs.readFileSync(path.join(__dirname, "..", "TEAM.td"), "utf8").split("\n").map((line) => line.trim()).filter((line) => line && !line.startsWith("#"));
   assert.deepEqual(JSON.parse(/fromJSON\('(\[[^']*\])'\), github\.event\.pull_request\.user\.login/.exec(condition)[1]).sort(), [...team].sort());
   const starts = (action, login, { type = "User", labels = [] } = {}) =>
@@ -1273,11 +1316,11 @@ function dependsOn(jobs, id, target, seen = new Set()) {
 }
 
 test("a vouch gate that lets a pull request through takes nothing away from what a same-repository pull request builds", () => {
-  const newlyGated = ["checks.yml", "conventions.yml", "windows-engine-inputs.yml", "engine-ci.yml"];
+  const newlyGated = ["ci.yml", "verify-formal.yml"];
   for (const { file, doc } of pullRequestWorkflows()) {
     const gate = vouch.gateJobOf(file);
     const builds = (scenario) => simulateRun(doc, { ...scenario, action: "synchronize", vars: UNVOUCHED_VARIANTS[0], labels: ["land"] }).filter((id) => id !== gate);
-    const trusted = builds({ fork: false, gateRun: false });
+    const trusted = builds({ fork: false, gateRun: true });
     assert.ok(trusted.some((id) => !decisionJob(doc.jobs[id])), `${file} builds nothing for a same-repository pull request`);
     assert.deepEqual(builds({ fork: true, gateRun: true }), trusted, `${file} builds the same for a let-through fork as for a same-repository pull request`);
     if (!newlyGated.includes(file)) continue;
@@ -1620,7 +1663,7 @@ test("a run that started as a draft gives way to the ready one, whichever starte
     checkSuite: { app: { slug: "github-actions" }, workflowRun: { event: "pull_request", workflow: { name: workflow } } },
   });
   const read = (...nodes) => vouch.rollupChecks({ statusCheckRollup: { contexts: { nodes } } }).map(({ conclusion }) => conclusion);
-  for (const [workflow, name] of [["GPUI", "GPUI test scope"], ["Linux", "identity"], ["Windows", "identity"], ["Mobile core", "Mobile core check scope"]]) {
+  for (const [workflow, name] of [["Desktop", "Desktop test scope"], ["Linux", "identity"], ["Windows", "identity"], ["Mobile core", "Mobile core check scope"]]) {
     const draft = `${name}${vouch.DRAFT_RUN}`;
     for (const [draftHour, readyHour] of [[1, 2], [2, 1]]) {
       assert.deepEqual(read(check(workflow, draft, "FAILURE", draftHour), check(workflow, name, "SUCCESS", readyHour)), ["SUCCESS"], workflow);
@@ -1858,7 +1901,7 @@ function stranglerFixture({ commented = false } = {}) {
   const pulls = [1, 2, 3, 4].map((index) =>
     fresh(70 + index, "stranger", { created_at: `2026-11-15T0${index}:00:00Z`, labels: index === 4 ? [] : [READY] }),
   );
-  const comments = commented ? { 74: [{ body: "@stranger, more than 3 open, see acme/ardia on main." }] } : {};
+  const comments = commented ? { 74: [comment(42, "github-actions[bot]", "@stranger, more than 3 open, see acme/ardia on main.")] } : {};
   return { pulls, github: fakeGithub({ pulls, issues: [BUG], comments }) };
 }
 
@@ -1866,18 +1909,19 @@ test("the over-limit note is posted once, with the limit filled in", async () =>
   const { pulls, github } = stranglerFixture();
   await event(github, "opened", pulls[3]);
   const notes = github.named("issues.createComment").map((call) => [call.params.issue_number, call.params.body]);
-  assert.deepEqual(notes, [
-    [74, "Hi @stranger, see acme/ardia on main."],
-    [74, "@stranger, more than 3 open, see acme/ardia on main."],
-  ]);
+  assert.equal(notes.length, 2);
+  assert.deepEqual(notes[0], [74, "Hi @stranger, see acme/ardia on main."]);
+  assert.equal(notes[1][0], 74);
+  assert.match(notes[1][1], /- @stranger, more than 3 open, see acme\/ardia on main\./);
   assert.ok(ruleWrites(github).some((write) => write[0] === "add" && write[1] === 74 && write.includes(OVER_LIMIT)));
   const again = stranglerFixture({ commented: true });
   await event(again.github, "reopened", again.pulls[3]);
   assert.deepEqual(again.github.named("issues.createComment"), []);
+  assert.deepEqual(again.github.named("issues.updateComment").map(({ params }) => [params.comment_id, params.body]), [["42", notes[1][1]]]);
   const labelled = stranglerFixture();
   labelled.pulls[3].labels = [{ name: OVER_LIMIT }, { name: INCOMPLETE }, { name: vouch.UNVOUCHED }];
   await event(labelled.github, "synchronize", labelled.pulls[3]);
-  assert.deepEqual(labelled.github.named("issues.createComment"), []);
+  assert.deepEqual(labelled.github.named("issues.createComment").map(({ params }) => params.body), [notes[1][1]]);
   assert.deepEqual(ruleWrites(labelled.github), [["status", "sha74", "success"]]);
 });
 
@@ -1980,15 +2024,15 @@ test("the Land workflow's own jobs never keep a pull request incomplete, since a
   assert.deepEqual(await verdicts(111, [job("evaluate", "CANCELLED", { checkSuite: { app: { slug: "github-actions" }, workflowRun: { event: "pull_request", workflow: { name: "Rust" } } } })]), ["add", 111, INCOMPLETE]);
   assert.deepEqual(await verdicts(112, [job("evaluate", "FAILURE", { checkSuite: { app: { slug: "someone-else" }, workflowRun: { event: "pull_request_target", workflow: { name: "Land" } } } })]), ["add", 112, INCOMPLETE]);
   assert.equal(vouch.LAND_WORKFLOW, require("../land/gate.cjs").GATE_WORKFLOW);
-  assert.match(fs.readFileSync(path.join(__dirname, "../workflows/land.yml"), "utf8"), new RegExp(`^name: ${vouch.LAND_WORKFLOW}$`, "m"));
+  assert.match(fs.readFileSync(path.join(__dirname, "../workflows/pr-gate.yml"), "utf8"), new RegExp(`^name: ${vouch.LAND_WORKFLOW}$`, "m"));
 });
 
 test("open bot review threads and failing head checks keep a pull request incomplete", async () => {
   const pull = fresh(93, "stranger", {
     threads: [{ by: "coderabbitai[bot]" }, { by: "alice" }],
     checks: [
-      { __typename: "CheckRun", name: "conventions", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-11-15T01:00:00Z", checkSuite: { workflowRun: { event: "pull_request", workflow: { name: "Conventions" } } } },
-      { __typename: "CheckRun", name: "conventions", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-11-15T02:00:00Z", checkSuite: { workflowRun: { event: "pull_request", workflow: { name: "Conventions" } } } },
+      { __typename: "CheckRun", name: "checks", status: "COMPLETED", conclusion: "FAILURE", startedAt: "2026-11-15T01:00:00Z", checkSuite: { workflowRun: { event: "pull_request", workflow: { name: "CI" } } } },
+      { __typename: "CheckRun", name: "checks", status: "COMPLETED", conclusion: "SUCCESS", startedAt: "2026-11-15T02:00:00Z", checkSuite: { workflowRun: { event: "pull_request", workflow: { name: "CI" } } } },
       { __typename: "CheckRun", name: "app", status: "IN_PROGRESS", conclusion: null, startedAt: "2026-11-15T02:00:00Z" },
     ],
   });
@@ -2225,12 +2269,13 @@ function queryCost(query, ids = 0) {
 }
 
 test("a sweep page of 25 pull requests costs one GraphQL point, and 100 linked issues or threads at most four", () => {
-  const { RULE_PULL_QUERY, RULE_PULLS_QUERY, RULE_DETAILS_QUERY } = vouch.QUERIES;
+  const { RULE_PULL_QUERY, RULE_PULLS_QUERY, RULE_DETAILS_QUERY, RULE_NOTES_QUERY } = vouch.QUERIES;
   const nested = RULE_PULLS_QUERY.replace("nodes { id }", "nodes { ...ClaimIssue }").replace("nodes { id isResolved }", "nodes { isResolved comments(first: 1) { nodes { id } } }");
   assert.equal(queryCost(`${nested}${RULE_DETAILS_QUERY.slice(RULE_DETAILS_QUERY.indexOf("\nfragment"))}`), 41, "what GitHub charged on 2026-12-26 for the nested page");
   assert.equal(queryCost(RULE_PULLS_QUERY), 1);
   assert.ok(queryCost(RULE_DETAILS_QUERY, 100) <= 4);
   assert.ok(queryCost(RULE_PULL_QUERY) <= 2);
+  assert.equal(queryCost(RULE_NOTES_QUERY, 100), 1);
 });
 
 test("the sweep reads linked issues and unresolved threads once, for ruled pull requests only, and labels from them", async () => {
@@ -2248,6 +2293,7 @@ test("the sweep reads linked issues and unresolved threads once, for ruled pull 
   await invoke("run", { github, eventName: "schedule" });
   const asked = github.named("graphql.VouchRuleDetails").map((call) => [...call.params.ids].sort());
   assert.deepEqual(asked, [["I_100", "I_101", "T_601_0", "T_603_0"]]);
+  assert.deepEqual(github.named("graphql.VouchRuleNotes").map(({ params }) => params.ids.sort()), [["P_601", "P_602", "P_603", "P_604"]]);
   const added = Object.fromEntries(ruleWrites(github).filter(([kind]) => kind === "add").map(([, number, ...labels]) => [number, labels]));
   assert.deepEqual(added, { 601: [INCOMPLETE], 602: [READY], 603: [READY], 604: [ALREADY_CLAIMED, INCOMPLETE] });
 });
@@ -2257,6 +2303,7 @@ test("the sweep asks for at most 100 issues or threads at a time, and for none w
   const github = fakeGithub({ pulls });
   await invoke("run", { github, eventName: "workflow_dispatch", payload: { inputs: { dry_run: "true" } } });
   assert.deepEqual(github.named("graphql.VouchRuleDetails").map((call) => call.params.ids.length), [100, 30]);
+  assert.deepEqual(github.named("graphql.VouchRuleNotes").map((call) => call.params.ids.length), [100, 30]);
   const bare = fakeGithub({ pulls: [fresh(900, "stranger", { linked: [] })] });
   await invoke("run", { github: bare, eventName: "schedule" });
   assert.deepEqual(bare.named("graphql.VouchRuleDetails"), []);
@@ -2738,4 +2785,108 @@ test("a dry-run sweep releases nothing but reports the claims it would release",
   assert.deepEqual(github.writes(), []);
   assert.deepEqual(result.claims.released, [{ number: 150, logins: ["quiet"] }]);
   assert.match(core.summaries[0], /Would release after 5 quiet days \(1\)/);
+});
+
+test("Vouch explains every blocker and only those blockers across all 128 readiness combinations", async () => {
+  const earlier = [1, 2, 3].map((number) => pr(number, "stranger", { created_at: OLD }));
+  const reasons = [/draft/i, /screenshot or video.*PR body/, /1 unresolved bot review thread\b/, /conflict/i, /3 open/, /#120/, /`Linux`/];
+  for (let mask = 0; mask < 2 ** reasons.length; mask++) {
+    const blocked = (index) => Boolean(mask & (1 << index));
+    const pull = fresh(400, "stranger", {
+      created_at: CLAIMED,
+      draft: blocked(0),
+      body: blocked(1) ? "Closes #120" : SHOT,
+      threads: [{ by: "review[bot]", resolved: !blocked(2) }, { by: "alice" }, { by: "review[bot]", resolved: true }],
+      mergeable: blocked(3) ? "CONFLICTING" : "MERGEABLE",
+      linked: [120],
+      checks: [
+        { __typename: "CheckRun", name: "Linux", status: "COMPLETED", conclusion: blocked(6) ? "CANCELLED" : "SUCCESS" },
+        { __typename: "StatusContext", context: "lint", state: blocked(6) ? "FAILURE" : "SUCCESS" },
+        { __typename: "CheckRun", name: "running", status: "IN_PROGRESS" },
+        { __typename: "CheckRun", name: "Land gate", status: "COMPLETED", conclusion: "FAILURE", checkSuite: { app: { slug: "github-actions" } } },
+      ],
+    });
+    const issues = [claimIssue(120, { assignees: blocked(5) ? ["alice"] : [] })];
+    const github = fakeGithub({ pulls: blocked(4) ? [...earlier, pull] : [pull], issues });
+    await event(github, "edited", pull);
+    const notes = github.named("issues.createComment").filter(({ params }) => params.issue_number === 400);
+    assert.equal(notes.length, mask ? 1 : 0, String(mask));
+    assert.ok(ruleWrites(github)[0].includes(mask ? INCOMPLETE : READY), String(mask));
+    if (!mask) continue;
+    const { body } = notes[0].params;
+    reasons.forEach((reason, index) => assert.equal(reason.test(body), blocked(index), `${mask} ${reason} in ${body}`));
+    assert.equal(body.includes("`lint`"), blocked(6));
+    assert.match(body, /\/recheck/);
+    assert.doesNotMatch(body, /running|Land gate/);
+  }
+});
+
+test("Vouch refreshes one bot note on edits, pushes, rechecks and sweeps even when the labels stay put", async () => {
+  const pull = fresh(401, "alice", { labels: [INCOMPLETE, vouch.TRUSTED], body: "Test output" });
+  const comments = { 401: [] };
+  const github = fakeGithub({ pulls: [pull], comments, issues: [BUG] });
+  await event(github, "edited", pull);
+  assert.equal(comments[401].length, 1);
+  const [note] = comments[401];
+  assert.match(note.body, /screenshot or video/);
+  await event(github, "edited", pull);
+  assert.equal(github.writes().length, 1);
+  pull.rules.body = SHOT;
+  pull.head.sha = "next";
+  pull.rules.threads = [{ by: "review[bot]" }, { by: "review[bot]" }];
+  await event(github, "synchronize", pull);
+  assert.match(note.body, /2 unresolved bot review threads/);
+  assert.doesNotMatch(note.body, /screenshot/);
+  pull.rules.threads = [];
+  pull.rules.checks = [{ __typename: "StatusContext", context: "lint", state: "ERROR" }];
+  await invoke("run", { github, eventName: "schedule" });
+  assert.match(note.body, /`lint`/);
+  assert.doesNotMatch(note.body, /review threads/);
+  pull.rules.checks = [];
+  await command(github, { ...pull, pull_request: {} }, "/recheck");
+  assert.match(note.body, /`ready`/);
+  assert.doesNotMatch(note.body, /lint|incomplete/);
+  assert.equal(github.named("issues.createComment").length, 1);
+  assert.equal(github.named("issues.updateComment").length, 3);
+  assert.deepEqual(ruleWrites(github), [["add", 401, READY], ["remove", 401, INCOMPLETE]]);
+});
+
+test("Vouch finds its own note beyond the first page and ignores copies from other authors", async () => {
+  const pull = fresh(402, "alice", { labels: [INCOMPLETE, vouch.TRUSTED], body: "" });
+  const comments = { 402: [] };
+  const github = fakeGithub({ pulls: [pull], comments, issues: [BUG] });
+  await event(github, "edited", pull);
+  assert.equal(comments[402].length, 1);
+  const [note] = comments[402];
+  const copy = note.body;
+  comments[402].unshift(...Array.from({ length: 105 }, (_, i) => comment(i, i ? "alice" : "some[bot]", copy)));
+  pull.rules.draft = true;
+  await invoke("run", { github, eventName: "workflow_dispatch", payload: { inputs: { dry_run: "true" } } });
+  assert.equal(github.writes().length, 1);
+  await invoke("run", { github, eventName: "schedule" });
+  assert.match(note.body, /draft/i);
+  assert.equal(github.named("issues.createComment").length, 1);
+  assert.ok(comments[402].slice(0, -1).every((item) => item.body === copy));
+});
+
+test("Vouch keeps check names on one line and ignores duplicates and changes in check order", async () => {
+  const status = (context) => ({ __typename: "StatusContext", context, state: "FAILURE" });
+  const pull = fresh(403, "alice", {
+    labels: [INCOMPLETE, vouch.TRUSTED],
+    checks: [
+      status("lint"),
+      status("Test `Mac`\n- @someone"),
+      { __typename: "CheckRun", name: "lint", status: "COMPLETED", conclusion: "FAILURE" },
+    ],
+  });
+  const comments = {};
+  const github = fakeGithub({ pulls: [pull], comments, issues: [BUG] });
+  await event(github, "edited", pull);
+  assert.equal(comments[403]?.length, 1);
+  const [note] = comments[403];
+  assert.match(note.body, /`Test Mac - @someone`/);
+  assert.equal(note.body.match(/`lint`/g).length, 1);
+  pull.rules.checks.push(pull.rules.checks.shift());
+  await event(github, "edited", pull);
+  assert.equal(github.writes().length, 1);
 });

@@ -47,3 +47,25 @@ test("app releases behind pages of engine builds are found, and a page that fail
   assert.equal(stale.releases.length, 3);
   assert.match(stale.error ?? "", /GitHub 502/);
 });
+
+test("a release's downloads add up every Mac build and both update feeds, and leave out debug symbols", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: Date.parse("2026-12-02T00:00:00Z") });
+  const assets = Object.entries({
+    "appcast-x86_64.xml": 267,
+    "appcast.xml": 17860,
+    "Ardia-0.2.53-linux-x64.deb": 50,
+    "Ardia-0.2.53-windows-arm64-symbols.zip": 7,
+    "Ardia-0.2.53-windows-x64-symbols.zip": 28,
+    "Ardia-0.2.53-windows-x64-symbols.zip.sha256": 2,
+    "Ardia-0.2.53-x86_64.dmg": 396,
+    "Ardia-0.2.53-x86_64.zip": 461,
+    "Ardia-0.2.53.dmg": 8427,
+    "Ardia-0.2.53.zip": 31297,
+  }).map(([name, download_count]) => ({ name, download_count }));
+  serve([[{ ...release("v0.2.53"), assets }]]);
+  const [loaded] = (await github()).releases;
+  assert.ok(loaded);
+  const { dmg, zip, appcast, total } = loaded;
+  assert.deepEqual({ dmg, zip, appcast, total }, { dmg: 8823, zip: 31758, appcast: 18127, total: 40581 });
+  assert.equal(loaded.assets.length, assets.length);
+});

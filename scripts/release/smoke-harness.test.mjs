@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { writeFileSync, readFileSync, chmodSync, mkdirSync } from "node:fs";
 import { join, dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,7 +8,7 @@ import test from "node:test";
 import { testFolder } from "../lib/test-folder.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
-const harness = join(root, ".claude/skills/release/scripts/lib/harness.sh");
+const harness = join(root, "scripts/release/lib/harness.sh");
 const onMac = process.platform === "darwin";
 
 function stubs(dir, openBody) {
@@ -122,4 +123,49 @@ test("with no home given, the app runs in the user's own home", () => {
   const args = readFileSync(join(dir, "open.args"), "utf8");
   assert.doesNotMatch(args, /HOME=/);
   assert.match(args, /--env ARDIA_BACKGROUND=1 --env X=1 http:\/\/127\.0\.0\.1:1\/set/);
+});
+
+test("a build left running in the work folder is ended before the next one starts, also when ps is silent (#18484)", async (t) => {
+  const dir = testFolder("smoke-harness-");
+  const bin = join(dir, "bin");
+  mkdirSync(bin);
+  writeFileSync(join(bin, "ps"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const start = (folder) => {
+    mkdirSync(folder, { recursive: true });
+    const child = spawn(process.execPath, ["-e", "console.log('up'); setInterval(() => {}, 1000)"], { argv0: join(folder, "Ardia"), stdio: ["ignore", "pipe", "ignore"] });
+    t.after(() => child.kill("SIGKILL"));
+    return new Promise((up) => child.stdout.once("data", () => up(child)));
+  };
+  const work = join(dir, "ac[ci]+(1).x{2}");
+  const [left, other] = await Promise.all([start(join(work, "new")), start(join(dir, "acc1.x2/new"))]);
+  const ended = once(left, "exit", { signal: AbortSignal.timeout(20_000) }).then(([, signal]) => signal, () => "still running after 20 s");
+  const run = spawnSync("bash", ["-c", `set -euo pipefail; . ${JSON.stringify(harness)}; end_leftovers ${JSON.stringify(work)}; echo next`], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, timeout: 30_000 });
+  assert.equal(run.stdout.trim(), "next", run.stderr);
+  assert.equal(await ended, "SIGKILL");
+  assert.equal(other.exitCode ?? other.signalCode, null, "another folder's build keeps running");
+  for (const name of ["pkill", "sleep"]) writeFileSync(join(bin, name), `#!/bin/sh\nexit ${name === "pkill" ? 3 : 0}\n`, { mode: 0o755 });
+  const unsure = spawnSync("bash", ["-c", `. ${JSON.stringify(harness)}; end_leftovers ${JSON.stringify(work)} && echo next`], { encoding: "utf8", env: { ...process.env, PATH: `${bin}:${process.env.PATH}` }, timeout: 30_000 });
+  assert.match(unsure.stdout, /^FAIL {2}a build from .* may still be running \(pkill exit 3\), so the next one must not start on its data\n$/);
+});
+
+test("the first Apple Development identity is taken from a list larger than a pipe holds, and none is an error", () => {
+  const dir = testFolder("smoke-harness-");
+  const bin = stubs(dir, "exit 0");
+  const listed = join(dir, "identities.txt");
+  writeFileSync(join(bin, "security"), `#!/bin/sh\ncat ${JSON.stringify(listed)}\n`);
+  chmodSync(join(bin, "security"), 0o755);
+  const identity = () =>
+    spawnSync("bash", ["-c", `set -euo pipefail; . ${JSON.stringify(harness)}; signing_identity`], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, SMOKE_SIGNING_IDENTITY: "", SMOKE_ADHOC_FALLBACK: "0" },
+    });
+  const line = (n, kind) => `  ${n}) ${String(n).padStart(40, "0")} "${kind}: Someone (TEAM)"\n`;
+  writeFileSync(listed, line(1, "Developer ID Application") + Array.from({ length: 3000 }, (_, n) => line(n + 2, "Apple Development")).join(""));
+  const found = identity();
+  assert.equal(found.status, 0, found.stderr);
+  assert.equal(found.stdout, `${"2".padStart(40, "0")}\n`);
+  writeFileSync(listed, "     0 valid identities found\n");
+  const none = identity();
+  assert.equal(none.status, 1);
+  assert.match(none.stderr, /no Apple Development identity/);
 });

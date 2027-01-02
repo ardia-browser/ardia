@@ -1,10 +1,26 @@
 package com.ardia.android.browse
 
+import com.ardia.browser.PageState
+import com.ardia.mobile.ThemeColorPatch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Test
 
 class FaviconUrlTest {
+    @Test
+    fun onlyAMeasuredAbsenceClearsTheStoredTheme() {
+        assertNull(PageState().themeColorPatch())
+        assertEquals(ThemeColorPatch.Clear, PageState(colorsMeasured = true).themeColorPatch())
+        assertEquals(ThemeColorPatch.Set("#336699"), PageState(themeColor = 0xFF336699.toInt(), colorsMeasured = true).themeColorPatch())
+    }
+
+    @Test
+    fun theStoredThemeShowsOnlyUntilThePageIsMeasured() {
+        assertEquals(1, PageState(themeColor = 1, backgroundColor = 2).tones().orStored("not a color"))
+        assertEquals(2, PageState(backgroundColor = 2, colorsMeasured = true).tones().orStored("not a color"))
+        assertNull(PageState(colorsMeasured = true).tones().orStored("#336699"))
+    }
+
     @Test
     fun webIconsAreKept() {
         assertEquals("https://example.org/favicon.ico", storableFaviconUrl("https://example.org/favicon.ico"))

@@ -1,6 +1,5 @@
 package com.ardia.android
 
-import android.app.Application
 import android.content.ComponentCallbacks2
 import android.content.Intent
 import android.content.res.Configuration
@@ -8,8 +7,6 @@ import android.os.Build
 import android.provider.Settings
 import android.util.Log
 import android.view.Choreographer
-import androidx.webkit.WebViewCompat
-import androidx.webkit.WebViewStartUpConfig
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.DownloadCenter
 import com.ardia.android.browse.TabPictures
@@ -22,12 +19,15 @@ import com.ardia.android.system.AppLinkPreferences
 import com.ardia.android.system.SystemEntryPoints
 import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.android.ui.FaviconCache
+import com.ardia.android.ui.StartPreferencesStore
 import com.ardia.android.update.AppUpdates
 import com.ardia.browser.DevelopmentWebViewEngine
+import com.ardia.browser.WebViewWarmUp
 import com.ardia.mobile.SettingKey
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -48,7 +48,7 @@ sealed interface Launch {
 
 private const val FIRST_FRAME_WAIT_MS = 500L
 
-class ArdiaRustApp : Application(), SyncOwner {
+class ArdiaRustApp : EngineApplication(), SyncOwner {
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val launchState = MutableStateFlow<Launch>(Launch.Opening)
     val launch: StateFlow<Launch> = launchState.asStateFlow()
@@ -56,6 +56,7 @@ class ArdiaRustApp : Application(), SyncOwner {
     val sync: StateFlow<AndroidSync?> = syncState.asStateFlow()
     private val settledState = MutableStateFlow(false)
     val settled: StateFlow<Boolean> = settledState.asStateFlow()
+    private val webViewWarmUp = WebViewWarmUp()
     internal val pendingIntent = MutableStateFlow<Intent?>(null)
     internal var launchSearchDecided = false
 
@@ -79,18 +80,12 @@ class ArdiaRustApp : Application(), SyncOwner {
 
     override fun onCreate() {
         super.onCreate()
+        if (engineChild) return
         com.ardia.logins.NativeLogins.install(this)
         FaviconCache.install(this)
         com.ardia.browser.SystemTrust.watch(this)
-        warmUpWebViewEarly()
+        if (bundledTabs == null) webViewWarmUp.request(this)
         open()
-    }
-
-    private fun warmUpWebViewEarly() {
-        runCatching {
-            val config = WebViewStartUpConfig.Builder(java.util.concurrent.Executors.newSingleThreadExecutor()).build()
-            WebViewCompat.startUpWebView(this, config, WebViewCompat.WebViewStartUpCallback {})
-        }
     }
 
     fun open() {
@@ -100,15 +95,19 @@ class ArdiaRustApp : Application(), SyncOwner {
             val browser = try {
                 val (store, pictures, blocking) = withContext(Dispatchers.IO) {
                     this.launch { SettingsFiles.load(this@ArdiaRustApp) }
+                    val picturesDeferred = async { TabPictures(this@ArdiaRustApp) }
                     val opened = CoreStore.open(this@ArdiaRustApp, scope)
                     opened.start()
-                    Triple(opened, TabPictures(this@ArdiaRustApp), AndroidBlocking(this@ArdiaRustApp, opened, scope))
+                    StartPreferencesStore.of(this@ArdiaRustApp).settleHistory(existingProfile = opened.flag(SettingKey.FINISHED_ONBOARDING) || opened.history.page(null, "", 1u, null).isNotEmpty())
+                    Triple(opened, picturesDeferred.await(), AndroidBlocking(this@ArdiaRustApp, opened, scope))
                 }
-                val engine = DevelopmentWebViewEngine(this@ArdiaRustApp, AppLinkPreferences(store))
+                val engine = DevelopmentWebViewEngine(
+                    this@ArdiaRustApp, AppLinkPreferences(store), bundled = bundledTabs, providerWarmUp = webViewWarmUp,
+                )
                 val downloads = DownloadCenter(this@ArdiaRustApp, store, { engine }, scope)
                 val browser = Browser(this@ArdiaRustApp, store, engine, downloads, pictures, blocking, scope)
                 browser.blocking.startPreparing()
-                engine.warmUp()
+                if (bundledTabs == null) engine.warmUp()
                 browser.clearLeftFromLastSession()
                 browser.start()
                 browser
@@ -162,9 +161,12 @@ class ArdiaRustApp : Application(), SyncOwner {
         scope.launch {
             sync.received.collect { notices -> browser.notice(if (notices.size == 1) "Tab from ${notices[0].device}" else "${notices.size} tabs from your devices") }
         }
-        scope.launch { store.maintain() }
+        scope.launch {
+            store.maintain()
+            browser.pictures.deleteUnowned(store.tabs)
+        }
         browser.runAutoArchive()
-        browser.engine.prepareNewWebView()
+        if (bundledTabs == null) browser.engine.prepareNewWebView()
         AppUpdates.start(this, scope, browser::openSettings)
     }
 
@@ -179,6 +181,7 @@ class ArdiaRustApp : Application(), SyncOwner {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (engineChild) return
         SystemEntryPoints.configurationChanged(this, newConfig.uiMode, scope)
     }
 
@@ -194,9 +197,11 @@ class ArdiaRustApp : Application(), SyncOwner {
     }
 
     private fun trimMemory(level: Int) {
+        if (engineChild) return
         FaviconCache.trimImages(level)
         val ready = launchState.value as? Launch.Ready ?: return
         ready.browser.pictures.trimImages(level)
+        ready.browser.pictures.trimPrivate(level)
         scope.launch(Dispatchers.IO) { ready.browser.store.core.trimMemory() }
         if (level >= ComponentCallbacks2.TRIM_MEMORY_BACKGROUND) ready.browser.engine.discardBackgroundPages()
     }

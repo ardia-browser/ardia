@@ -1006,7 +1006,7 @@ pub(super) unsafe fn attach(
             }
         } else {
             container.addSubview(&view);
-            fit_render_widget_layers(&view);
+            fit_page_layers(&view);
         }
         if !defer_mount {
             mount_container(&container, gpui_view, &placeholders, held_elsewhere);
@@ -1302,6 +1302,7 @@ pub(super) struct Layout {
     effects: EffectLayout,
     composited: CompositedLayout,
     surfaces: ShownSurfaces,
+    pub(super) slides: Vec<super::composited_groups::GlassSlide>,
     reuse_surfaces: bool,
     has_groups: bool,
     scale_factor: f64,
@@ -1710,6 +1711,7 @@ pub(super) fn plan_layout(
         reuse_surfaces,
         has_groups,
         surfaces: ShownSurfaces::default(),
+        slides: Vec::new(),
         scale_factor,
         gpui_frame,
         deferred_gesture: None,
@@ -1819,6 +1821,8 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
                 .find(|attached| attached.id == id)
             {
                 let had_transform = attached.placement.is_none_or(|old| old.layer.is_some());
+                let was_square = attached.corners == CornerShape::Square;
+                let needs_paint = attached.placement.is_none() || attached.background != background;
                 attached.placement = placement;
                 attached.background = background;
                 attached.placed_while_away = !attached.is_in_container();
@@ -1828,13 +1832,13 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
                 let job = attached.warp.show(warp);
                 let corners = attached.take_new_corners();
                 let square = attached.corners == CornerShape::Square;
+                let paint = (needs_paint || was_square != square).then_some((background, square));
                 placements.push((
                     attached.view.clone(),
                     attached.container.clone(),
                     placement,
-                    background,
+                    paint,
                     corners,
-                    square,
                     woke,
                     had_transform,
                     job,
@@ -1860,9 +1864,7 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
     };
     let placed_any = !placements.is_empty();
     let gpui_frame = layout.gpui_frame;
-    for (view, container, placement, background, corners, square, woke, had_transform, job) in
-        placements
-    {
+    for (view, container, placement, paint, corners, woke, had_transform, job) in placements {
         if woke {
             set_accessibility_hidden(&container, false);
         }
@@ -1881,9 +1883,13 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
                 if let Some(corners) = corners {
                     with_disabled_actions(|| corners.apply(&container));
                 }
-                apply_container_background(&container, background, square);
+                if let Some((background, square)) = paint {
+                    apply_container_background(&container, background, square);
+                }
                 apply_warp_job(&view, &container, &placement, job, gpui_frame);
-                container.setHidden(false);
+                if container.isHidden() {
+                    container.setHidden(false);
+                }
             }
             None => {
                 apply_warp_job(&view, &container, &Placement::HIDDEN, job, gpui_frame);
@@ -1946,6 +1952,14 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
             Vec::new()
         }
     };
+    if let Some(glass) = &mut window_state.lock().liquid_glass {
+        let slides = layout.slides.iter();
+        glass.follow(
+            &slides
+                .map(|slide| composited.glass_motion(slide))
+                .collect::<Vec<_>>(),
+        );
+    }
     let composited_changed =
         composited_before.is_some_and(|before| composited.placed_keys() != before);
     window_state.lock().composited_groups = composited;
@@ -2115,14 +2129,18 @@ pub(super) fn wake_behind(
         let corners = target.take_new_corners();
         let view = target.view.clone();
         let container = target.container.clone();
+        let paint = (target.background, target.corners == CornerShape::Square);
         let gpui_view = lock.native_view.as_ptr();
         lock.native_views.stacked.clear();
         lock.native_views.drew_since_pointer_check = true;
         lock.deferred_presents
             .revise_layouts(|layout| layout.forget_placement(id));
-        (gpui_view, view, container, behind_ptr, placement, corners)
+        (
+            gpui_view, view, container, behind_ptr, placement, corners, paint,
+        )
     };
-    let (gpui_view, view, container, behind_ptr, placement, corners) = prepared;
+    let (gpui_view, view, container, behind_ptr, placement, corners, (background, square)) =
+        prepared;
     unsafe {
         let content_view: *mut NSView = msg_send![gpui_view, superview];
         if let Some(content_view) = content_view.as_ref() {
@@ -2153,6 +2171,7 @@ pub(super) fn wake_behind(
     if let Some(corners) = corners {
         with_disabled_actions(|| corners.apply(&container));
     }
+    apply_container_background(&container, background, square);
     set_accessibility_hidden(&container, true);
     container.setHidden(false);
     true
@@ -2397,7 +2416,8 @@ fn is_full_bounds_sublayer(sublayer: &AnyObject, parent_bounds: NSRect) -> bool 
     let within_drift = |a: f64, b: f64| (a - b).abs() <= MAX_AUTORESIZING_DRIFT;
     let matches_parent = within_drift(frame.origin.x, parent_bounds.origin.x)
         && within_drift(frame.origin.y, parent_bounds.origin.y)
-        && frame.size == parent_bounds.size;
+        && frame.size.width >= parent_bounds.size.width
+        && frame.size.height >= parent_bounds.size.height;
     if matches_parent {
         mark_full_bounds(sublayer);
     }
@@ -2450,7 +2470,7 @@ fn fit_full_size_sublayers(layer: &AnyObject) {
     }
 }
 
-fn install_full_size_sublayer_fit(layer: &AnyObject) -> bool {
+pub(super) fn install_full_size_sublayer_fit(layer: &AnyObject) -> bool {
     let manager = widget_layer_fit_manager();
     let current: *mut AnyObject = unsafe { msg_send![layer, layoutManager] };
     if current.is_null() {
@@ -2462,6 +2482,10 @@ fn install_full_size_sublayer_fit(layer: &AnyObject) -> bool {
     }
     fit_full_size_sublayers(layer);
     true
+}
+
+pub fn fit_page_layers(page: &NSView) {
+    fit_render_widget_layers(page);
 }
 
 fn fit_render_widget_layers(root: &NSView) -> smallvec::SmallVec<[Retained<AnyObject>; 2]> {
@@ -2718,7 +2742,6 @@ impl CornerShape {
         };
         let continuous = objc2_foundation::ns_string!("continuous");
         unsafe {
-            let _: () = msg_send![&*layer, setOpaque: Bool::new(self == Self::Square)];
             let (radius, corners, mask) = match self {
                 Self::Square => (0., 15, None),
                 Self::Rounded { radius, corners } => (radius, corners, None),
@@ -2960,11 +2983,12 @@ fn update_corner_radius(
         }
         attached
             .take_new_corners()
-            .map(|corners| (attached.container.clone(), corners))
+            .map(|corners| (attached.container.clone(), corners, attached.background))
     };
-    if let Some((container, corners)) = change {
+    if let Some((container, corners, background)) = change {
         window_state.lock().native_views.drew_since_pointer_check = true;
         with_disabled_actions(|| corners.apply(&container));
+        apply_container_background(&container, background, corners == CornerShape::Square);
     }
 }
 
@@ -3318,6 +3342,12 @@ pub(super) unsafe fn route_send_event(
             return call_super();
         };
         reclaim_root_input_before_key_down(&window_state, this, event);
+        let interrupt = || {
+            pass_input_to_gpui(&window_state, PlatformInput::KeySequenceInterrupted);
+        };
+        if crate::fast::input_mode_key::taken_from_native_text(this, event, interrupt) {
+            return;
+        }
         if let Some(key_down) = key_down_for_native_view(&window_state, this, event) {
             let key_code: u16 = msg_send![event, keyCode];
             if native_editor_accepts_option(this, &key_down) {
@@ -3780,7 +3810,10 @@ fn pass_key_down_to_gpui(window_state: &Rc<Mutex<MacWindowState>>, key_down: Key
 }
 
 /// Dispatches input in GPUI, and returns whether GPUI used it.
-fn pass_input_to_gpui(window_state: &Rc<Mutex<MacWindowState>>, input: PlatformInput) -> bool {
+pub(super) fn pass_input_to_gpui(
+    window_state: &Rc<Mutex<MacWindowState>>,
+    input: PlatformInput,
+) -> bool {
     let Some(mut callback) = window_state.lock().event_callback.take() else {
         return false;
     };
@@ -4579,6 +4612,23 @@ mod tests {
             stack_glass_over_material(&scene),
             ["material", "first group"]
         );
+    }
+
+    #[test]
+    fn square_corners_cannot_make_a_translucent_page_opaque() {
+        let container = new_container();
+        let layer: Retained<AnyObject> = unsafe { msg_send![&*container, layer] };
+        let opaque = || unsafe {
+            let value: Bool = msg_send![&*layer, isOpaque];
+            value.as_bool()
+        };
+        for background in [None, Some(gpui::rgba(0xffffff80))] {
+            apply_container_background(&container, background, false);
+            with_disabled_actions(|| CornerShape::Square.apply(&container));
+            assert!(!opaque());
+        }
+        apply_container_background(&container, Some(gpui::rgb(0xffffff)), true);
+        assert!(opaque());
     }
 
     #[test]
@@ -5572,6 +5622,57 @@ mod tests {
                 let unflipped_after: NSRect = msg_send![&*unflipped, frame];
                 assert_ne!(unflipped_after, next, "step {step}");
             }
+        }
+    }
+
+    #[test]
+    fn a_page_stays_in_place_through_full_screen_at_every_frame_and_interface_scale() {
+        let full = [1496., 967.];
+        let mut rounded = 0;
+        for frame in 0..=12 {
+            for percent in (80..=150).step_by(5) {
+                for toolbar in [36., 40., 44., 52.] {
+                    let scale = f64::from(percent) / 100.;
+                    let inset = f64::from(frame) * scale;
+                    let small = [full[0] - 2. * inset, full[1] - toolbar * scale - inset];
+                    rounded += usize::from(page_layer_follows(small, full));
+                    for backing in [1., 2., 3.] {
+                        let snapped = small.map(|side: f64| (side * backing).round() / backing);
+                        rounded += usize::from(page_layer_follows(snapped, full));
+                    }
+                }
+            }
+        }
+        assert!(
+            rounded > 1000,
+            "Core Animation rounded only {rounded} layers, so this test no longer shows the drift"
+        );
+    }
+
+    fn page_layer_follows(small: [f64; 2], full: [f64; 2]) -> bool {
+        let rect = |[width, height]: [f64; 2]| {
+            NSRect::new(NSPoint::new(0., 0.), NSSize::new(width, height))
+        };
+        unsafe {
+            let root: Retained<AnyObject> = msg_send![class!(CALayer), layer];
+            let page = chromium_flipped_layer(rect([0., 0.]));
+            let _: () = msg_send![&*root, addSublayer: &*page];
+            let _: () = msg_send![&*root, setBounds: rect(small)];
+            let first: NSRect = msg_send![&*page, frame];
+            for (step, size) in [small, full, small, full, small, full, small]
+                .into_iter()
+                .enumerate()
+            {
+                let _: () = msg_send![&*root, setBounds: rect(size)];
+                assert!(install_full_size_sublayer_fit(&root));
+                let shown: NSRect = msg_send![&*page, frame];
+                assert_eq!(
+                    shown,
+                    rect(size),
+                    "step {step} between {small:?} and {full:?}"
+                );
+            }
+            first != rect(small)
         }
     }
 

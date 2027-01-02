@@ -1,0 +1,105 @@
+name: Build and verify CLI
+description: Verify the launcher, Node-API addon, manifest and distributed archives
+inputs:
+  setup-only:
+    description: Install the pinned CLI toolchain without building
+    default: 'false'
+  suite:
+    description: The checks to run. all runs every check, and unit, live and parity split them into parts that can run at the same time
+    default: all
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+      with:
+        node-version: 24.22.2
+        package-manager-cache: false
+    - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+      with:
+        bun-version: 1.4.5
+    - shell: bash
+      working-directory: plugins/cli/ts
+      env:
+        SUITE: ${{ inputs.suite }}
+      run: |
+        case "$SUITE" in
+          all|unit|live|parity) ;;
+          *) echo "::error::suite is all, unit, live or parity, got $SUITE"; exit 64 ;;
+        esac
+        test "$(bun --version)" = 1.4.5
+        bun install --frozen-lockfile --ignore-scripts
+    - name: Native launcher, addon and standalone archives
+      if: inputs.setup-only != 'true' && (inputs.suite == 'all' || inputs.suite == 'unit')
+      shell: bash
+      run: |
+        plugins/cli/build.sh "$RUNNER_TEMP/archives"
+        node --test plugins/cli/main/test/*.test.mjs
+        cd "$RUNNER_TEMP/archives"
+        test -x cli/bin/ardia
+        test -x cli/bin/ardia-core
+        test -s cli/bin/ardia-libc.so
+        shasum -a 256 -c ./*.sha256
+    - name: Validate packaged plugin manifest
+      if: inputs.setup-only != 'true' && (inputs.suite == 'all' || inputs.suite == 'unit')
+      shell: bash
+      run: |
+        diff -u crates/app/src/plugins/folders/shared_table.json plugins/cli/ts/assets/config-folders.json
+        node <<'NODE'
+        const assert = require("node:assert/strict");
+        const manifest = require(process.env.RUNNER_TEMP + "/archives/cli/plugin.json");
+        assert.equal(manifest.manifest, 3);
+        assert.equal(manifest.id, "cli");
+        assert.equal(manifest.version, require("./plugins/cli/plugin.json").version);
+        NODE
+    - name: Type checks
+      if: inputs.setup-only != 'true' && (inputs.suite == 'all' || inputs.suite == 'unit')
+      shell: bash
+      working-directory: plugins/cli/ts
+      run: |
+        bun run typecheck
+        bun run typecheck:harness
+    - name: Node-API declarations and the command under test
+      if: inputs.setup-only != 'true'
+      shell: bash
+      working-directory: plugins/cli/ts
+      run: sh scripts/build.sh --node-headers "$(node -p 'process.execPath.replace(/bin\/node$/, "include/node")')"
+    - name: User namespaces for the sandbox tests
+      if: inputs.setup-only != 'true' && runner.os == 'Linux' && (inputs.suite == 'all' || inputs.suite == 'unit')
+      shell: bash
+      run: |
+        if [ "$(sysctl -n kernel.apparmor_restrict_unprivileged_userns 2>/dev/null || echo 0)" != 0 ]; then
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+        fi
+    - name: Unit tests
+      if: inputs.setup-only != 'true' && inputs.suite == 'all'
+      shell: bash
+      working-directory: plugins/cli/ts
+      run: bun run test
+    - name: Unit tests outside the daemon and shipping folders
+      if: inputs.setup-only != 'true' && inputs.suite == 'unit'
+      shell: bash
+      working-directory: plugins/cli/ts
+      run: bun run test --exclude="tests/m3/**" --exclude="tests/shipping/**"
+    - name: Unit tests in the daemon and shipping folders
+      if: inputs.setup-only != 'true' && inputs.suite == 'live'
+      shell: bash
+      working-directory: plugins/cli/ts
+      run: bun scripts/test-runner.ts --root=./tests/m3 --root=./tests/shipping --exclude=tests/m3/replay-corpus.test.ts
+    - name: Isolated macOS replay
+      if: inputs.setup-only != 'true' && runner.os == 'macOS' && (inputs.suite == 'all' || inputs.suite == 'live')
+      working-directory: plugins/cli/ts
+      shell: bash
+      run: bun run test:replay
+    - name: Isolated macOS CLI parity
+      if: inputs.setup-only != 'true' && runner.os == 'macOS' && (inputs.suite == 'all' || inputs.suite == 'parity')
+      working-directory: plugins/cli/ts
+      shell: bash
+      run: bun run test:parity
+    - name: Backward compatibility with existing callers
+      if: inputs.setup-only != 'true' && runner.os == 'Linux' && runner.arch == 'X64' && (inputs.suite == 'all' || inputs.suite == 'live')
+      working-directory: plugins/cli/ts
+      shell: bash
+      run: |
+        export ARDIA_M3_CHROME="$(command -v google-chrome)"
+        test -x "$ARDIA_M3_CHROME"
+        bun run test:old-calls

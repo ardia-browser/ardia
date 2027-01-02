@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
@@ -197,35 +198,42 @@ private fun MenuItems.checkedItem(label: String, checked: Boolean, onClick: () -
 }
 
 @Composable
-private fun Article(content: ReadableContent, fallbackTitle: String, look: ReaderLook, ink: ReaderInk) {
+internal fun Article(content: ReadableContent, fallbackTitle: String, look: ReaderLook, ink: ReaderInk) {
     val size by animateFloatAsState(look.bodySize, tween(ReaderLayout.SIZE_MILLIS), label = "readerSize")
     val family = if (look.serif) FontFamily.Serif else FontFamily.SansSerif
-    val title = size * ReaderLayout.TITLE_SCALE
+    val title = content.title.ifBlank { fallbackTitle }
+    val titleSize = size * ReaderLayout.TITLE_SCALE
     val body = TextStyle(fontFamily = family, fontSize = size.sp, lineHeight = (size * ReaderLayout.LINE_HEIGHT).sp, letterSpacing = 0.sp)
     val secondary = TextStyle(fontSize = 15.sp, lineHeight = 20.sp)
-    SelectionContainer {
-        Column(
-            Modifier
-                .widthIn(max = ReaderLayout.maxWidth)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .windowInsetsPadding(WindowInsets.navigationBars)
-                .padding(horizontal = ReaderLayout.side)
-                .padding(top = 8.dp, bottom = 48.dp),
-        ) {
-            Column(Modifier.padding(bottom = (size * ReaderLayout.HEADER_GAP).dp), verticalArrangement = Arrangement.spacedBy(ReaderLayout.headerGap)) {
-                ReaderLook.source(content.siteName, content.byline)?.let { Text(it, style = secondary.copy(fontWeight = FontWeight.Medium), color = ink.secondary, maxLines = 2) }
-                Text(
-                    content.title.ifBlank { fallbackTitle },
-                    modifier = Modifier.semantics { heading() },
-                    style = TextStyle(fontFamily = family, fontWeight = FontWeight.Bold, fontSize = title.sp, lineHeight = (title * ReaderLayout.TITLE_LINE).sp),
-                    color = ink.ink,
-                )
-                Text(ReaderWords.minutes(ReaderLook.readingMinutes(content.wordCount)), style = secondary, color = ink.secondary)
-                content.leadImage?.takeIf(ReaderImages::isWebImage)?.let { LeadImage(it) }
-            }
-            for (paragraph in content.paragraphs) {
-                Text(paragraph, modifier = Modifier.padding(bottom = (size * ReaderLayout.PARAGRAPH_GAP).dp), style = body, color = ink.ink)
+    InReadingDirection(remember(content, title) { content.paragraphs + title }) {
+        SelectionContainer {
+            Column(
+                Modifier
+                    .widthIn(max = ReaderLayout.maxWidth)
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .windowInsetsPadding(WindowInsets.navigationBars)
+                    .padding(horizontal = ReaderLayout.side)
+                    .padding(top = 8.dp, bottom = 48.dp),
+            ) {
+                Column(Modifier.padding(bottom = (size * ReaderLayout.HEADER_GAP).dp), verticalArrangement = Arrangement.spacedBy(ReaderLayout.headerGap)) {
+                    ReaderLook.source(content.siteName, content.byline)?.let { Text(it, style = secondary.copy(fontWeight = FontWeight.Medium), color = ink.secondary, maxLines = 2) }
+                    InReadingDirection(title) {
+                        Text(
+                            title,
+                            modifier = Modifier.fillMaxWidth().semantics { heading() },
+                            style = TextStyle(fontFamily = family, fontWeight = FontWeight.Bold, fontSize = titleSize.sp, lineHeight = (titleSize * ReaderLayout.TITLE_LINE).sp),
+                            color = ink.ink,
+                        )
+                    }
+                    Text(ReaderWords.minutes(ReaderLook.readingMinutes(content.wordCount)), style = secondary.copy(textDirection = TextDirection.Ltr), color = ink.secondary)
+                    content.leadImage?.takeIf(ReaderImages::isWebImage)?.let { LeadImage(it) }
+                }
+                for (paragraph in content.paragraphs) {
+                    InReadingDirection(paragraph) {
+                        Text(paragraph, modifier = Modifier.fillMaxWidth().padding(bottom = (size * ReaderLayout.PARAGRAPH_GAP).dp), style = body, color = ink.ink)
+                    }
+                }
             }
         }
     }

@@ -31,6 +31,7 @@ pub(crate) const WM_GPUI_DISPLAYS_CHANGED: u32 = WM_USER + 10;
 pub(crate) const WM_GPUI_PRESENTABILITY_CHANGED: u32 = WM_USER + 11;
 pub(crate) const WM_GPUI_ATTACHED_QUIT: u32 = WM_USER + 12;
 pub(crate) const WM_GPUI_PAGE_POINTER: u32 = WM_USER + 13;
+pub(crate) const WM_GPUI_SYSTEM_SETTINGS_CHANGED: u32 = WM_USER + 14;
 
 pub(crate) const SIZE_MOVE_LOOP_TIMER_ID: usize = 1;
 
@@ -141,7 +142,8 @@ impl WindowsWindowInner {
             WM_CLOSE => self.handle_close_msg(handle),
             WM_DESTROY => self.handle_destroy_msg(handle),
             WM_MOUSEMOVE => self.handle_mouse_move_msg(handle, lparam, wparam),
-            WM_MOUSELEAVE | WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(handle),
+            WM_MOUSELEAVE => self.handle_mouse_leave_msg(handle, MouseArea::Client),
+            WM_NCMOUSELEAVE => self.handle_mouse_leave_msg(handle, MouseArea::NonClient),
             WM_CAPTURECHANGED => self.handle_capture_changed_msg(handle),
             WM_NCMOUSEMOVE => self.handle_nc_mouse_move_msg(handle, lparam),
             // Treat double click as a second single click, since we track the double clicks ourselves.
@@ -348,10 +350,7 @@ impl WindowsWindowInner {
 
     fn handle_timer_msg(&self, handle: HWND, wparam: WPARAM) -> Option<isize> {
         if wparam.0 == SIZE_MOVE_LOOP_TIMER_ID {
-            let mut runnables = self.main_receiver.clone().try_iter();
-            while let Some(Ok(runnable)) = runnables.next() {
-                WindowsDispatcher::execute_runnable(runnable);
-            }
+            crate::fast::app_borrow::run_tasks_in_move_loop(&self.main_receiver);
             self.handle_paint_msg(handle)
         } else {
             None
@@ -408,7 +407,7 @@ impl WindowsWindowInner {
     }
 
     fn handle_mouse_move_msg(&self, handle: HWND, lparam: LPARAM, wparam: WPARAM) -> Option<isize> {
-        self.start_tracking_mouse(handle, TME_LEAVE);
+        self.start_tracking_mouse(handle, MouseArea::Client);
         self.restore_cursor_after_hide();
         self.pointer_over_page(HWND::default());
 
@@ -457,9 +456,17 @@ impl WindowsWindowInner {
         if handled { Some(0) } else { Some(1) }
     }
 
-    fn handle_mouse_leave_msg(&self, handle: HWND) -> Option<isize> {
+    fn handle_mouse_leave_msg(&self, handle: HWND, area: MouseArea) -> Option<isize> {
+        if self
+            .state
+            .mouse_tracking
+            .get()
+            .is_some_and(|tracked| tracked != area)
+        {
+            return Some(0);
+        }
         crate::fast::popup_host::mouse_left(self)?;
-        self.state.hovered.set(false);
+        self.state.mouse_tracking.set(None);
         let (cursor, under_cursor) = cursor_and_window_under();
         match leave_outcome(
             self.state.exited.get(),
@@ -581,8 +588,15 @@ impl WindowsWindowInner {
             return Some(1);
         };
 
-        let handled =
-            !gpui::dispatch_native_key(false, any_shift_names(wparam), || func(input)).propagate;
+        let key = gpui::NativeKey {
+            code: u32::from(wparam.loword()),
+            modifiers: current_modifiers(),
+            layout: 0,
+            repeat: lparam.0 & (0x1 << 30) > 0,
+        };
+        let handled = gpui::with_native_key(key, || {
+            !gpui::dispatch_native_key(false, any_shift_names(wparam), || func(input)).propagate
+        });
 
         self.state.callbacks.input.set(Some(func));
 
@@ -1163,9 +1177,20 @@ impl WindowsWindowInner {
             return None;
         }
 
-        let callback = self.state.callbacks.hit_test_window_control.take();
+        let mut cursor_point = POINT {
+            x: lparam.signed_loword().into(),
+            y: lparam.signed_hiword().into(),
+        };
+        let callback = unsafe { ScreenToClient(handle, &mut cursor_point) }
+            .ok()
+            .log_err()
+            .and_then(|()| self.state.callbacks.hit_test_window_control.take());
         let drag_area = if let Some(mut callback) = callback {
-            let area = callback();
+            let area = callback(logical_point(
+                cursor_point.x as f32,
+                cursor_point.y as f32,
+                self.state.scale_factor.get(),
+            ));
             self.state
                 .callbacks
                 .hit_test_window_control
@@ -1195,12 +1220,6 @@ impl WindowsWindowInner {
         // We need to calculate the frame thickness ourselves and do the hit test manually.
         let frame_y = get_frame_thicknessx(dpi);
         let frame_x = get_frame_thicknessy(dpi);
-        let mut cursor_point = POINT {
-            x: lparam.signed_loword().into(),
-            y: lparam.signed_hiword().into(),
-        };
-
-        unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
         if self.is_resizable
             && !self.state.is_maximized()
             && 0 <= cursor_point.y
@@ -1228,7 +1247,7 @@ impl WindowsWindowInner {
 
     fn handle_nc_mouse_move_msg(&self, handle: HWND, lparam: LPARAM) -> Option<isize> {
         self.state.exited.set(false);
-        self.start_tracking_mouse(handle, TME_LEAVE | TME_NONCLIENT);
+        self.start_tracking_mouse(handle, MouseArea::NonClient);
         self.restore_cursor_after_hide();
 
         let mut func = self.state.callbacks.input.take()?;
@@ -1239,8 +1258,10 @@ impl WindowsWindowInner {
             y: lparam.signed_hiword().into(),
         };
         unsafe { ScreenToClient(handle, &mut cursor_point).ok().log_err() };
+        let position = logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor);
+        self.state.mouse_position.set(position);
         let input = PlatformInput::MouseMove(MouseMoveEvent {
-            position: logical_point(cursor_point.x as f32, cursor_point.y as f32, scale_factor),
+            position,
             pressed_button: None,
             modifiers: current_modifiers(),
         });
@@ -1606,7 +1627,9 @@ impl WindowsWindowInner {
             target_presented_at: None,
         });
 
-        if unsafe { IsIconic(handle) }.as_bool() {
+        if self.state.fast_teardown.dropped() {
+            drop(request_frame);
+        } else if unsafe { IsIconic(handle) }.as_bool() {
             self.state.restore_from_minimized.set(Some(request_frame));
             if let Ok(mut renderer) = self.state.renderer.try_borrow_mut() {
                 renderer.trim_for_minimize();
@@ -1662,14 +1685,18 @@ impl WindowsWindowInner {
         }
     }
 
-    fn start_tracking_mouse(&self, handle: HWND, flags: TRACKMOUSEEVENT_FLAGS) {
-        if self.state.hovered.get() {
+    fn start_tracking_mouse(&self, handle: HWND, area: MouseArea) {
+        if self.state.mouse_tracking.get() == Some(area) {
             return;
         }
         let captured = captured_by(handle);
         let under_cursor = captured.then(|| cursor_and_window_under().1).flatten();
         if arms_leave_tracking(captured, under_cursor, handle) {
-            self.state.hovered.set(true);
+            let already_hovered = self.state.mouse_tracking.replace(Some(area)).is_some();
+            let flags = match area {
+                MouseArea::Client => TME_LEAVE,
+                MouseArea::NonClient => TME_LEAVE | TME_NONCLIENT,
+            };
             unsafe {
                 TrackMouseEvent(&mut TRACKMOUSEEVENT {
                     cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
@@ -1679,7 +1706,9 @@ impl WindowsWindowInner {
                 })
                 .log_err()
             };
-            self.report_hovered(true);
+            if !already_hovered {
+                self.report_hovered(true);
+            }
         }
     }
 

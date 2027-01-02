@@ -44,7 +44,8 @@ scoped_refptr<content::SiteInstance> ContainerSiteInstance(
 std::unique_ptr<content::WebContents> NewContainerContents(
     Profile* profile,
     std::string_view container,
-    const GURL& url);
+    const GURL& url,
+    bool initially_hidden = false);
 
 bool ClaimPageForContainer(Profile* profile,
                            std::string_view container,
@@ -75,12 +76,6 @@ void ClearContainerPartitionsWithOutcome(
     base::Time begin,
     const std::string& domain,
     base::OnceCallback<void(bool)> done);
-
-void ClearContainerPartitions(Profile* profile,
-                              uint64_t remover_mask,
-                              base::Time begin,
-                              const std::string& domain,
-                              base::OnceClosure done);
 
 void DeleteContainerPartition(Profile* profile,
                               std::string_view container,

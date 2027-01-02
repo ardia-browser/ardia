@@ -1,6 +1,8 @@
+import { formatCounted } from "../../lib/format";
 import { windowFor, type RangeKey } from "../../lib/range";
 import { THRESHOLDS, type RuleKey } from "../../lib/thresholds";
-import { compareVersions } from "../../lib/versions";
+import { compareVersions, isEligibleStableVersion, isPublishedVersion, isReleaseVersion } from "../../lib/versions";
+import { publishedReleaseVersions } from "../github";
 import { errorsExceptions } from "./errors";
 import { funnelsRetention, funnelsSite } from "./funnels";
 import { healthVersions } from "./health";
@@ -28,14 +30,22 @@ const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1
 const whole = (n: number) => new Intl.NumberFormat("en-US").format(Math.round(n));
 const RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
 
-function newestPair<T extends { version: string; nightly: boolean }>(rows: T[], enough: (r: T) => boolean) {
-  const stable = rows.filter((r) => !r.nightly && enough(r)).sort((a, b) => compareVersions(b.version, a.version));
+export function newestPair<T extends { version: string; nightly: boolean; users?: number }>(
+  rows: T[],
+  enough: (r: T) => boolean,
+  published?: ReadonlySet<string> | readonly string[] | null,
+  usersByVersion?: ReadonlyMap<string, number>,
+) {
+  const publishedSet: ReadonlySet<string> | null = published ? ("has" in published ? published : new Set(published)) : null;
+  const stable = rows
+    .filter((r) => !r.nightly && isEligibleStableVersion(r.version, r.users ?? usersByVersion?.get(r.version) ?? 0, publishedSet) && enough(r))
+    .sort((a, b) => compareVersions(b.version, a.version));
   return { newest: stable[0] ?? null, previous: stable[1] ?? null };
 }
 
 export async function attention(range: RangeKey, signal?: AbortSignal) {
   const w = windowFor(range);
-  const [users, health, perf, site, retention, friction, errors] = await Promise.allSettled([
+  const [users, health, perf, site, retention, friction, errors, publishedRes] = await Promise.allSettled([
     usersActive(range, signal),
     healthVersions(range, signal),
     performanceAll(range, signal),
@@ -43,6 +53,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
     funnelsRetention(range, signal),
     siteFriction(range, signal),
     errorsExceptions(range, signal),
+    publishedReleaseVersions(signal),
   ]);
   const items: Item[] = [];
   const unavailable = (name: string, to: Page, result: PromiseRejectedResult) =>
@@ -75,7 +86,16 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
 
   if (health.status === "fulfilled") {
     const h = health.value;
-    const newest = (nightly: boolean) => h.versions.filter((v) => v.nightly === nightly && v.users > 0).sort((a, b) => compareVersions(b.version, a.version))[0] ?? null;
+    const published = h.publishedVersions;
+    const newest = (nightly: boolean) =>
+      h.versions
+        .filter(
+          (v) =>
+            v.nightly === nightly &&
+            v.users > 0 &&
+            (nightly ? isReleaseVersion(v.version) && isPublishedVersion(v.version, published) : isEligibleStableVersion(v.version, v.users, published)),
+        )
+        .sort((a, b) => compareVersions(b.version, a.version))[0] ?? null;
     for (const latest of [newest(false), newest(true)]) {
       if (!latest) continue;
       for (const s of h.signatures) {
@@ -86,14 +106,14 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
           rule: "crash-new",
           severity: "high",
           title: `New crash on ${latest.version}: ${s.type}${s.signal ? ` (${s.signal})` : ""}`,
-          value: `${whole(on.count)} ${on.count === 1 ? "crash" : "crashes"}, ${whole(s.people)} ${s.people === 1 ? "person" : "people"}`,
+          value: `${formatCounted(on.count, "crash", "crashes")}, ${formatCounted(s.people, "person", "people")}`,
           comparison: `Not seen on any earlier version. Top frames: ${s.signature}`,
           to: "/health",
           score: on.count,
         });
       }
     }
-    const pair = newestPair(h.versions, (v) => v.users > 0);
+    const pair = newestPair(h.versions, (v) => v.users > 0, published);
     if (pair.newest && pair.previous) {
       const a = pair.newest;
       const b = pair.previous;
@@ -112,7 +132,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         });
       }
     }
-    const launches = newestPair(h.versions, (v) => v.launches >= THRESHOLDS.minLaunches);
+    const launches = newestPair(h.versions, (v) => v.launches >= THRESHOLDS.minLaunches, published);
     if (launches.newest && launches.previous && launches.newest.uncleanRate !== null && launches.previous.uncleanRate !== null) {
       const diff = launches.newest.uncleanRate - launches.previous.uncleanRate;
       if (diff >= THRESHOLDS.uncleanPoints) {
@@ -121,7 +141,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
           rule: "unclean",
           severity: diff >= 0.05 ? "high" : "medium",
           title: `Unclean exits up on ${launches.newest.version}`,
-          value: `${pct(launches.newest.uncleanRate)} of ${whole(launches.newest.launches)} launches followed an unclean exit`,
+          value: `${pct(launches.newest.uncleanRate)} of ${formatCounted(launches.newest.launches, "launch", "launches")} followed an unclean exit`,
           comparison: `${launches.previous.version}: ${pct(launches.previous.uncleanRate)} of ${whole(launches.previous.launches)}, +${(diff * 100).toFixed(1)} pts`,
           to: "/health",
           score: diff * 100,
@@ -138,7 +158,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         rule: "unclean",
         severity: "medium",
         title: `${v.version} exits uncleanly often`,
-        value: `${pct(v.uncleanRate)} of ${whole(v.launches)} launches followed an unclean exit (${whole(v.uncleanPeople)} people)`,
+        value: `${pct(v.uncleanRate)} of ${formatCounted(v.launches, "launch", "launches")} followed an unclean exit (${formatCounted(v.uncleanPeople, "person", "people")})`,
         comparison: launches.newest?.uncleanRate != null ? `Newest stable ${launches.newest.version}: ${pct(launches.newest.uncleanRate)}` : `Threshold ${pct(THRESHOLDS.uncleanNightly, 0)}`,
         to: "/health",
         score: (v.uncleanRate ?? 0) * 100,
@@ -157,22 +177,43 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
       { key: "switch", label: "Profile switch", pick: (r) => r.switching, format: ms, minDelta: d.switch },
       { key: "memory", label: "Memory", pick: (r) => r.memory, format: (n) => `${whole(n)} MB`, minDelta: d.memory },
     ];
-    for (const m of metrics) {
-      const pair = newestPair(p.versions, (r) => enough(m.pick(r)));
-      if (!pair.newest || !pair.previous) continue;
-      const a = m.pick(pair.newest)!;
-      const b = m.pick(pair.previous)!;
-      if (b.p50 > 0 && a.p50 >= b.p50 * (1 + THRESHOLDS.perfWorse) && a.p50 - b.p50 >= m.minDelta) {
-        items.push({
-          key: `perf-${m.key}`,
-          rule: "perf",
-          severity: "medium",
-          title: `${m.label} regressed on ${pair.newest.version}`,
-          value: `${m.format(a.p50)} median, ${whole(a.count)} samples`,
-          comparison: `${pair.previous.version}: ${m.format(b.p50)}, +${Math.round((a.p50 / b.p50 - 1) * 100)}%`,
-          to: "/performance",
-          score: a.p50 / b.p50,
-        });
+    const published =
+      health.status === "fulfilled" && health.value.publishedVersions.length > 0
+        ? health.value.publishedVersions
+        : publishedRes.status === "fulfilled"
+          ? publishedRes.value
+          : null;
+    const hasPublished = Boolean(published && ("has" in published ? published.size > 0 : published.length > 0));
+    const usersByVersion = new Map(health.status === "fulfilled" ? health.value.versions.map((v) => [v.version, v.users]) : []);
+    if (!hasPublished && health.status === "rejected") {
+      items.push({
+        key: "unavailable-perf-versions",
+        rule: "unavailable",
+        severity: "low",
+        title: "Couldn't check performance regressions by version",
+        value: "Published release list and app health user counts were both unavailable",
+        comparison: "Overall launch checks still ran.",
+        to: "/performance",
+        score: 0,
+      });
+    } else {
+      for (const m of metrics) {
+        const pair = newestPair(p.versions, (r) => enough(m.pick(r)), published, usersByVersion);
+        if (!pair.newest || !pair.previous) continue;
+        const a = m.pick(pair.newest)!;
+        const b = m.pick(pair.previous)!;
+        if (b.p50 > 0 && a.p50 >= b.p50 * (1 + THRESHOLDS.perfWorse) && a.p50 - b.p50 >= m.minDelta) {
+          items.push({
+            key: `perf-${m.key}`,
+            rule: "perf",
+            severity: "medium",
+            title: `${m.label} regressed on ${pair.newest.version}`,
+            value: `${m.format(a.p50)} median, ${formatCounted(a.count, "sample")}`,
+            comparison: `${pair.previous.version}: ${m.format(b.p50)}, +${Math.round((a.p50 / b.p50 - 1) * 100)}%`,
+            to: "/performance",
+            score: a.p50 / b.p50,
+          });
+        }
       }
     }
     const warm = p.launch.find((g) => g.group === "warm");
@@ -185,7 +226,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         severity: "medium",
         title: `First launch after an update is ${(first.p50 / warm.p50).toFixed(1)}× slower`,
         value: `${ms(first.p50)} median to usable, against ${ms(warm.p50)} for a normal launch`,
-        comparison: firstCold && firstCold.count >= 5 ? `First and cold: p90 ${ms(firstCold.p90)} over ${whole(firstCold.count)} launches` : `p90 ${ms(first.p90)} over ${whole(first.count)} launches`,
+        comparison: firstCold && firstCold.count >= 5 ? `First and cold: p90 ${ms(firstCold.p90)} over ${formatCounted(firstCold.count, "launch", "launches")}` : `p90 ${ms(first.p90)} over ${formatCounted(first.count, "launch", "launches")}`,
         to: "/performance",
         score: first.p50 / warm.p50,
       });
@@ -234,8 +275,8 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
           rule: "retention",
           severity: "medium",
           title: "Day-1 retention fell for the newest cohort",
-          value: `${pct(rate, 0)} of ${whole(latest.size)} opted-in people came back the next day`,
-          comparison: `${pct(prior, 0)} across the ${before.length} cohorts before`,
+          value: `${pct(rate, 0)} of ${formatCounted(latest.size, "opted-in person", "opted-in people")} came back the next day`,
+          comparison: `${pct(prior, 0)} across the ${formatCounted(before.length, "cohort")} before`,
           to: "/funnels",
           score: prior - rate,
         });
@@ -259,7 +300,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         rule: "friction",
         severity: fresh ? "medium" : "low",
         title: `${fresh ? "New" : "Growing"} ${s.kind === "Rage" ? "rage-click" : s.kind === "Swipe" ? "dead-swipe" : "dead-click"} spot on ${s.path}`,
-        value: `${name}: ${whole(s.people)} people${s.rate !== null ? `, ${s.rate.toFixed(1)} per 100 page visitors` : ""}`,
+        value: `${name}: ${formatCounted(s.people, "person", "people")}${s.rate !== null ? `, ${s.rate.toFixed(1)} per 100 page visitors` : ""}`,
         comparison: fresh ? "None the period before" : `${s.previousRate?.toFixed(1)} per 100 the period before`,
         to: "/site",
         score: s.people,
@@ -276,7 +317,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         severity: g.where === "app" ? "medium" : "low",
         title: `New ${g.where} error: ${g.type}`,
         value: `${g.message.slice(0, 120) || "(no message)"}`,
-        comparison: `${whole(g.count)}× by ${whole(g.people)} ${g.people === 1 ? "person" : "people"}, first seen in this range${g.versions[0] ? `, most on ${g.versions[0].version}` : ""}`,
+        comparison: `${whole(g.count)}× by ${formatCounted(g.people, "person", "people")}, first seen in this range${g.versions[0] ? `, most on ${g.versions[0].version}` : ""}`,
         to: "/errors",
         score: g.count,
         origin: g.where === "site" ? "site" : "app",
@@ -287,8 +328,8 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
         key: "error-more",
         rule: "errors",
         severity: "low",
-        title: `${fresh.length - 3} more new error groups`,
-        value: `${whole(fresh.slice(3).reduce((s, g) => s + g.count, 0))} events`,
+        title: formatCounted(fresh.length - 3, "more new error group"),
+        value: formatCounted(fresh.slice(3).reduce((s, g) => s + g.count, 0), "event"),
         comparison: "Not known noise, first seen in this range",
         to: "/errors",
         score: 0,
@@ -302,7 +343,7 @@ export async function attention(range: RangeKey, signal?: AbortSignal) {
   const h = health.status === "fulfilled" ? health.value : null;
   const s = site.status === "fulfilled" ? site.value : null;
   const r = retention.status === "fulfilled" ? retention.value : null;
-  const latestStable = h ? newestPair(h.versions, (v) => v.launches >= THRESHOLDS.minLaunches) : null;
+  const latestStable = h ? newestPair(h.versions, (v) => v.launches >= THRESHOLDS.minLaunches, h.publishedVersions) : null;
   const d1Ready = r ? r.cohorts.filter((c) => c.d1 !== null) : [];
   const d1Size = d1Ready.reduce((sum, c) => sum + c.size, 0);
 

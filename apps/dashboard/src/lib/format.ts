@@ -6,6 +6,7 @@ const whole = new Intl.NumberFormat("en-US");
 
 export const formatCount = (n: number | null | undefined) => (n == null ? "–" : Math.abs(n) >= 10_000 ? compact.format(n) : whole.format(Math.round(n)));
 export const formatExact = (n: number | null | undefined) => (n == null ? "–" : whole.format(n));
+export const formatCounted = (n: number, one: string, many = `${one}s`) => `${formatExact(n)} ${n === 1 ? one : many}`;
 export const formatCompact = (n: number) => (Math.abs(n) >= 1000 ? compact.format(n) : whole.format(Math.round(n * 10) / 10));
 
 export const formatPercent = (r: number | null | undefined, digits = 1) =>

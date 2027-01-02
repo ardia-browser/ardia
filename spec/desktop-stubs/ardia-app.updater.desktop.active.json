@@ -1,8 +1,0 @@
-{
-  "source": "crates/ardia-app/src/updater/desktop/active.rs",
-  "stubs": {
-    "prepare_install": "desktop-only:sparkle-is-the-macos-updater",
-    "reject_prewarm": "desktop-only:sparkle-is-the-macos-updater",
-    "stop_prewarm": "desktop-only:sparkle-is-the-macos-updater"
-  }
-}

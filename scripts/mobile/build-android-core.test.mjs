@@ -9,27 +9,51 @@ import { endGroup } from "../lib/end-group.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const SCRIPT = "scripts/mobile/build-android-core.sh";
-const COPIED = [SCRIPT, "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "packages/mobile-core/android/core.properties", "packages/mobile-core/android/uniffi.toml"];
+const COPIED = [SCRIPT, "scripts/lib/cargo-path.sh", "scripts/ci/rustup.sh", "mobile/core/android/core.properties", "mobile/core/android/uniffi.toml"];
 const HOST_RUST_ENV = new Set(["CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "RUSTC", "RUSTC_WRAPPER", "CARGO", "HOMEBREW_PREFIX"]);
 const onUnix = { skip: process.platform === "win32" && "the Android core builds only on macOS and Linux" };
 
 const FAKE_CARGO = String.raw`#!/bin/bash
 step="$1"
+triple=""
+previous=""
+for argument in "$@"; do
+  if [[ "$previous" == --target ]]; then triple="$argument"; fi
+  previous="$argument"
+done
+if [[ "$step" == rustc && -n "$triple" ]]; then step=abi; fi
 printf '%s %s\n' "$BUILD_LABEL" "$step" >>"$MARKERS/log"
+printf '%s|%s|%s|%s\n' "$step" "$RUSTFLAGS" "$SOURCE_DATE_EPOCH" "$(env | sed -n 's/^CFLAGS_[a-z0-9_]*=//p')" >>"$MARKERS/flags"
 printf '%s\n' "$$" >"$MARKERS/$BUILD_LABEL.$step.pid"
 if [[ "$HOLD_AT" == "$step" ]]; then
+  if [[ -n "$FAIL_AT" ]]; then
+    sleep 60 &
+    printf '%s\n' "$!" >"$MARKERS/$BUILD_LABEL.compiler.part"
+    mv "$MARKERS/$BUILD_LABEL.compiler.part" "$MARKERS/$BUILD_LABEL.compiler.pid"
+  fi
   while [[ ! -e "$MARKERS/$BUILD_LABEL.release" ]] && (( SECONDS < 60 )); do
     sleep 0.02
   done
 fi
+if [[ "$FAIL_AT" == "$step" ]]; then
+  while [[ -n "$HOLD_AT" && ! -e "$MARKERS/$BUILD_LABEL.compiler.pid" ]] && (( SECONDS < 60 )); do sleep 0.02; done
+  echo "fake $step failure" >&2
+  exit 101
+fi
 case "$step" in
-  tree) echo "ardia-mobile v0.1.0 ($PWD/crates/ardia-mobile)" ;;
+  abi)
+    built="$CARGO_TARGET_DIR/$triple/mobile"
+    mkdir -p "$built"
+    echo "$BUILD_LABEL" >"$built/libardia_mobile.so"
+    echo "$built/libardia_mobile.so:$INPUTS" >"$built/libardia_mobile.d"
+    ;;
+  tree) echo "mobile v0.1.0 ($PWD/crates/mobile)" ;;
   rustc)
     case "$(uname -s)" in Darwin) name=libardia_mobile.dylib ;; *) name=libardia_mobile.so ;; esac
     lib="$CARGO_TARGET_DIR/debug/$name"
     mkdir -p "$CARGO_TARGET_DIR/debug"
     echo "$BUILD_LABEL" >"$lib"
-    : >"$CARGO_TARGET_DIR/debug/libardia_mobile.d"
+    echo "$lib:$INPUTS" >"$CARGO_TARGET_DIR/debug/libardia_mobile.d"
     printf '{"reason":"compiler-artifact","target":{"name":"ardia_mobile"},"filenames":["%s"]}\n' "$lib"
     ;;
   run)
@@ -65,16 +89,16 @@ function alive(pid) {
   }
 }
 
-function sandbox(t, { script } = {}) {
+function sandbox(t, { script, folder = "checkout", target, inputs = [] } = {}) {
   const work = realpathSync(mkdtempSync(join(tmpdir(), "android-core-lock-")));
-  const checkout = join(work, "checkout");
+  const checkout = join(work, folder);
   for (const file of COPIED) {
     mkdirSync(dirname(join(checkout, file)), { recursive: true });
     copyFileSync(join(repo, file), join(checkout, file));
   }
   if (script) writeFileSync(join(checkout, SCRIPT), script);
   chmodSync(join(checkout, SCRIPT), 0o755);
-  for (const file of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/ardia-mobile/src/lib.rs"]) {
+  for (const file of ["Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "crates/mobile/src/lib.rs"]) {
     mkdirSync(dirname(join(checkout, file)), { recursive: true });
     writeFileSync(join(checkout, file), "");
   }
@@ -82,19 +106,25 @@ function sandbox(t, { script } = {}) {
   writeTool(join(bin, "cargo"), FAKE_CARGO);
   writeTool(join(bin, "rustc"), '#!/bin/bash\necho "rustc 1.0.0 (fake)"\n');
   writeTool(join(bin, "rustup"), `#!/bin/bash\n[[ "$1" == which ]] && echo "${bin}/$2"\nexit 0\n`);
+  const ndk = join(work, "ndk");
+  writeTool(join(ndk, "toolchains/llvm/prebuilt", process.platform === "darwin" ? "darwin-x86_64" : "linux-x86_64", "bin/clang"), "#!/bin/bash\nexit 0\n");
+  writeFileSync(join(ndk, "source.properties"), `Pkg.Revision = ${/^ndkVersion=(.+)$/m.exec(readFileSync(join(repo, "mobile/core/android/core.properties"), "utf8"))[1]}\n`);
   const markers = join(work, "markers");
   const scratch = join(work, "tmp");
   const home = join(work, "home");
   for (const dir of [markers, scratch, home]) mkdirSync(dir, { recursive: true });
   const hostEnv = Object.fromEntries(Object.entries(process.env).filter(([name]) => !HOST_RUST_ENV.has(name)));
-  const module = join(checkout, "packages/mobile-core/android");
+  const module = join(checkout, "mobile/core/android");
   const builds = [];
   const box = {
+    checkout,
     module,
     work,
     lock: join(module, ".core.lockf"),
-    build(label, { holdAt = "" } = {}) {
-      const child = spawn(join(checkout, SCRIPT), ["--host-only"], {
+    log: () => (existsSync(join(markers, "log")) ? readFileSync(join(markers, "log"), "utf8").trim().split("\n") : []),
+    flags: () => readFileSync(join(markers, "flags"), "utf8").trim().split("\n").map((line) => line.split("|")),
+    build(label, { holdAt = "", failAt = "", args = ["--host-only"] } = {}) {
+      const child = spawn(join(checkout, SCRIPT), args, {
         cwd: checkout,
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
@@ -102,11 +132,16 @@ function sandbox(t, { script } = {}) {
           ...hostEnv,
           HOME: home,
           PATH: `${bin}:${process.env.PATH}`,
-          CARGO_TARGET_DIR: join(work, "target"),
+          CARGO_TARGET_DIR: target ? join(checkout, target) : join(work, "target"),
+          INPUTS: inputs.map((path) => ` ${join(checkout, path)}`).join(""),
           TMPDIR: scratch,
           MARKERS: markers,
           BUILD_LABEL: label,
           HOLD_AT: holdAt,
+          FAIL_AT: failAt,
+          RUSTFLAGS: "",
+          ARDIA_MOBILE_PROFILE: "mobile",
+          ANDROID_NDK_HOME: ndk,
           RUST_TOOLCHAIN_RETRY_DELAYS: "",
         },
       });
@@ -249,10 +284,80 @@ test("parallel builds of one checkout never overlap (#12208)", onUnix, async (t)
   assert.deepEqual(contiguous(box.labels()).sort(), labels);
 });
 
+test("a checkout path is plain text, so any change to a crate or another input still rebuilds (#17937)", onUnix, async (t) => {
+  for (const folder of ["checkout", "a|b", "a.b[c]*+^$d", "a(b)&c"]) {
+    const box = sandbox(t, { folder, target: "out.d", inputs: ["out-d/words.txt", "out.d/debug/made.rs"] });
+    const words = join(box.checkout, "out-d/words.txt");
+    mkdirSync(dirname(words), { recursive: true });
+    writeFileSync(words, "one");
+    await finishes(box.build("a"));
+    assert.equal(readFileSync(join(box.module, "core/stamps/inputs"), "utf8"), "out-d/words.txt\n", folder);
+    assert.match((await finishes(box.build("b"))).stdout, /up to date/, folder);
+    for (const [label, file] of [["c", join(box.checkout, "crates/mobile/src/lib.rs")], ["d", words]]) {
+      writeFileSync(file, `changed for ${label}`);
+      assert.doesNotMatch((await finishes(box.build(label))).stdout, /up to date/, `${folder}: ${file} changed`);
+      assert.match((await finishes(box.build(`${label}2`))).stdout, /up to date/, folder);
+    }
+  }
+});
+
+const EVERYTHING = ["--abi", "arm64-v8a,x86_64", "--host"];
+
+test("only the shipped ABI libraries get the reproducible-path flags, so the host builds reuse a plain target/debug (#20362)", onUnix, async (t) => {
+  const box = sandbox(t);
+  await finishes(box.build("a", { args: EVERYTHING }));
+  const flags = box.flags();
+  const abi = flags.filter(([step]) => step === "abi");
+  assert.equal(abi.length, 2);
+  for (const [, rustflags, epoch, cflags] of abi) {
+    assert.ok(rustflags.includes(`--remap-path-prefix=${box.checkout}=/ardia`), rustflags);
+    assert.match(rustflags, /--remap-path-prefix=\S+=\/cargo/);
+    assert.equal(epoch, "0");
+    for (const to of ["/ndk", "/cargo", "/target", "/ardia"]) assert.match(cflags, new RegExp(`-ffile-prefix-map=\\S+=${to}(\\s|$)`));
+  }
+  const host = flags.filter(([step]) => ["rustc", "build", "run"].includes(step));
+  assert.deepEqual(host.map(([step, rustflags]) => [step, rustflags]).sort(), [["build", ""], ["run", ""], ["rustc", ""]]);
+  for (const file of ["jniLibs/arm64-v8a/libardia_mobile.so", "jniLibs/x86_64/libardia_mobile.so", "kotlin/com/ardia/mobile/ardia_mobile.kt", "stamps/host"]) {
+    assert.ok(existsSync(join(box.module, "core", file)), file);
+  }
+  assert.match((await finishes(box.build("b", { args: EVERYTHING }))).stdout, /up to date/);
+});
+
+test("the ABIs, the host library and uniffi-bindgen build beside each other (#20362)", onUnix, async (t) => {
+  for (const holdAt of ["abi", "rustc", "build"]) {
+    const box = sandbox(t);
+    const build = box.build("a", { args: EVERYTHING, holdAt });
+    await until(`every part to start while ${holdAt} is held`, () => ["abi", "rustc", "build"].every((step) => box.stepPid("a", step)));
+    assert.ok(!box.log().includes("a run"), "the bindings wait for the library they read");
+    box.release("a");
+    await finishes(build);
+  }
+});
+
+test("a failed ABI build stops the host build beside it, and a failed host build fails the script (#20362)", onUnix, async (t) => {
+  const box = sandbox(t);
+  for (const holdAt of ["rustc", "build"]) {
+    const build = box.build(`abi-${holdAt}`, { args: EVERYTHING, holdAt, failAt: "abi" });
+    assert.notEqual((await build.exited).code, 0);
+    for (const step of [holdAt, "compiler"]) {
+      const pid = box.stepPid(`abi-${holdAt}`, step);
+      assert.ok(pid > 0, step);
+      await until(`the ${step} process of cargo ${holdAt} to stop`, () => !alive(pid), 5000);
+    }
+    assert.match((await build.closed).stderr, /fake abi failure/);
+  }
+  for (const failAt of ["rustc", "build"]) {
+    const result = await box.build(`host-${failAt}`, { args: EVERYTHING, failAt }).closed;
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr, /the host library or uniffi-bindgen didn't build/);
+    assert.ok(!existsSync(join(box.module, "core/stamps/host")));
+  }
+});
+
 test("every long cargo or rustup step closes the lock fd so an orphan never holds the lock", () => {
   const script = readFileSync(join(repo, SCRIPT), "utf8");
   assert.doesNotMatch(script, /\$\(source_hash\)/);
-  assert.match(script, /host_artifact="\$\(exec 9<&-; cargo rustc/);
+  for (const part of ["build_host_library", "build_bindgen"]) assert.match(script, new RegExp(`^${part}\\(\\) \\{\\n  exec 9<&-\\n`, "m"));
   for (const line of script.split("\n").filter((text) => /scripts\/ci\/rustup\.sh target add|-Wl,-soname,libardia_mobile\.so|--out-dir "\$work\/kotlin"/.test(text))) {
     assert.match(line, /9<&-$/, line);
   }

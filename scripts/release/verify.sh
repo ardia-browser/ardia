@@ -54,7 +54,7 @@ for key in "${required_keys[@]}"; do
   [ -n "$(info "$key")" ] || die "Info.plist has no $key"
 done
 [ -d "$app/Contents/Frameworks/Sparkle.framework" ] || die "no Sparkle.framework"
-release_plist="$root/crates/ardia-app/resources/release/Info.plist"
+release_plist="$root/crates/app/resources/release/Info.plist"
 release_feed="$(plutil -extract SUFeedURL raw "$release_plist")"
 [ "$arch" = arm64 ] || release_feed="$(mac_feed_url "$release_feed" "$arch")"
 [ "$(info SUFeedURL)" = "$release_feed" ] || die "the GPUI app's feed is $(info SUFeedURL), not the $arch release's $release_feed ($release_plist)"
@@ -69,7 +69,7 @@ recorded_pin="$(plutil -extract ArdiaOfficialPlugins json -o - "$app/Contents/In
 [ -n "$recorded_pin" ] || die "Info.plist has no ArdiaOfficialPlugins, so Install has nothing to fetch and verify against"
 expected_pin="$(python3 -I "$root/scripts/release/official-plugins.py" signed-pin)"
 python3 -I -c 'import json, sys; sys.exit(0 if json.loads(sys.argv[1]) == json.loads(sys.argv[2]) else 1)' "$recorded_pin" "$expected_pin" \
-  || die "Info.plist's ArdiaOfficialPlugins isn't apps/browser/official-plugins.json"
+  || die "Info.plist's ArdiaOfficialPlugins isn't spec/data/official-plugins.json"
 recorded_registry="$(plutil -extract ArdiaProgramRegistry json -o - "$app/Contents/Info.plist" 2>/dev/null || true)"
 [ -n "$recorded_registry" ] || die "Info.plist has no ArdiaProgramRegistry"
 python3 -I "$root/scripts/release/official-plugins.py" verify-registry "$recorded_registry" \
@@ -91,8 +91,15 @@ if grants_browser_passkeys "$app/Contents/embedded.provisionprofile"; then
 else
   [[ "$app_ents" != *web-browser.public-key-credential* ]] || die "the app is signed with com.apple.developer.web-browser.public-key-credential, which its profile doesn't grant"
 fi
-for helper in "$fwv"/Helpers/*"Renderer).app" "$fwv"/Helpers/*"GPU).app"; do
+for helper in "$fwv"/Helpers/*"Renderer).app"; do
   [[ "$(entitlements "$helper")" == *cs.allow-jit* ]] || die "$(basename "$helper") lost allow-jit"
+done
+for helper in "$fwv"/Helpers/*"GPU).app"; do
+  if [ -e "$fwv/Libraries/libvk_swiftshader.dylib" ]; then
+    [[ "$(entitlements "$helper")" == *cs.allow-jit* ]] || die "$(basename "$helper") lost allow-jit, which the bundled SwiftShader needs"
+  else
+    [[ "$(entitlements "$helper")" != *cs.allow-jit* ]] || die "$(basename "$helper") has allow-jit, which only SwiftShader needs"
+  fi
 done
 for helper in "$fwv"/Helpers/*"Alerts).app"; do
   for key in CFBundleName CFBundleDisplayName; do

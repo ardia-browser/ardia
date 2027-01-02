@@ -51,12 +51,14 @@ internal enum class SettingsPane(val title: String) {
     Search("Search"),
     SearchEngine("Search Engine"),
     CustomSiteSearches(SiteSearchWords.title),
+    Incognito(IncognitoWords.title),
     AirTraffic("Air Traffic Control"),
     PictureInPicture("Picture in Picture"),
     SiteSettings("Site Settings"),
     FilterLists(FilterListWords.title),
     FilterList("Filter List"),
     MyFilters(FilterListWords.myFilters),
+    TrustedSites(TrustedSitesWords.title),
     Experimental("Experimental"),
     BrowseForMe("Browse for Me"),
     PinchToSummarize("Pinch to Summarize"),
@@ -81,6 +83,11 @@ internal object SettingsNav {
         val next = target.value ?: return null
         target.value = null
         return next
+    }
+
+    fun pathTo(pane: SettingsPane) = when (pane) {
+        SettingsPane.About -> listOf(SettingsPane.Root, SettingsPane.General, pane)
+        else -> listOf(SettingsPane.Root, pane)
     }
 }
 
@@ -109,14 +116,14 @@ fun SettingsScreen(browser: Browser) {
     LaunchedEffect(aboutPending) {
         if (aboutPending && AppUpdates.takeAboutRequest()) {
             stack.clear()
-            stack.addAll(listOf(SettingsPane.Root, SettingsPane.General, SettingsPane.About))
+            stack.addAll(SettingsNav.pathTo(SettingsPane.About))
         }
     }
     val navPending by SettingsNav.pending.collectAsState()
     LaunchedEffect(navPending) {
         val next = SettingsNav.take() ?: return@LaunchedEffect
         stack.clear()
-        stack.addAll(listOf(SettingsPane.Root, next))
+        stack.addAll(SettingsNav.pathTo(next))
     }
     val directive = calculatePaneScaffoldDirective(currentWindowAdaptiveInfoV2())
     val strategy = rememberListDetailSceneStrategy<SettingsPane>(
@@ -222,6 +229,7 @@ private fun SettingsDestination(
             SettingsPane.Search -> SearchPane(browser, push)
             SettingsPane.SearchEngine -> SearchEnginePane(browser)
             SettingsPane.CustomSiteSearches -> CustomSiteSearchesPane(browser)
+            SettingsPane.Incognito -> IncognitoPane(browser)
             SettingsPane.PictureInPicture -> PictureInPicturePane(browser)
             SettingsPane.SiteSettings -> SiteSettingsPane(browser, push)
             SettingsPane.FilterLists -> FilterListsPane(
@@ -234,6 +242,7 @@ private fun SettingsDestination(
             )
             SettingsPane.FilterList -> FilterListPane(browser, shownFilterListId ?: FilterListsNav.shownId, done = pop)
             SettingsPane.MyFilters -> MyFiltersPane(browser)
+            SettingsPane.TrustedSites -> TrustedSitesPane(browser.blocking)
             SettingsPane.Experimental -> ExperimentalPane(browser, push)
             SettingsPane.BrowseForMe -> com.ardia.android.reading.BrowseForMeSettingsPane(browser.reading)
             SettingsPane.PinchToSummarize -> PinchToSummarizePane(browser)

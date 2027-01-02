@@ -40,6 +40,8 @@ void EveryFirstPageStartsInItsContainer() {
     if (!contents) {
       continue;
     }
+    Expect(!contents->initially_hidden(), scenario,
+           "container tabs start visible by default");
     const std::string expected = ardia::ContainerPartitionDomain("work");
     Expect(PartitionOf(profile, contents.get()) == expected, scenario,
            "its first page runs in the container's partition, not the "
@@ -66,6 +68,30 @@ void EveryFirstPageStartsInItsContainer() {
              scenario,
              "it still loads the page it was asked for, keeping any query or "
              "fragment on about:blank");
+    }
+  }
+}
+
+void ContainerVisibilityAtCreation() {
+  for (bool hidden : {false, true}) {
+    for (const char* spec : {"https://example.com/", "about:blank"}) {
+      const std::string scenario =
+          std::string(hidden ? "background" : "foreground") +
+          " container opening " + spec;
+      Profile profile;
+      const GURL url(spec);
+      auto contents = ardia::NewContainerContents(&profile, "work", url, hidden);
+      Expect(contents != nullptr, scenario, "the container tab opens");
+      if (!contents) {
+        continue;
+      }
+      Expect(contents->initially_hidden() == hidden, scenario,
+             "WebContents is created with the requested visibility");
+      const auto& loaded = contents->GetController().loaded;
+      Expect(url == GURL("about:blank")
+                 ? loaded.empty()
+                 : loaded.size() == 1 && loaded.front() == url,
+             scenario, "only non-blank pages start a navigation");
     }
   }
 }
@@ -136,10 +162,10 @@ void ClearsSkipAContainerWhoseFolderIsBeingDeleted() {
     ardia::DeleteContainerPartition(&profile, "work",
                                     [&deleted](bool ok) { deleted = ok; });
     bool cleared = false;
-    ardia::ClearContainerPartitions(
+    ardia::ClearContainerPartitionsWithOutcome(
         &profile, content::BrowsingDataRemover::DATA_TYPE_COOKIES,
         base::Time(), site_clear ? "example.com" : "",
-        [&cleared] { cleared = true; });
+        [&cleared](bool) { cleared = true; });
     Expect(cleared, scenario, "the clear finishes");
     Expect(!IsLoaded(profile, "work"), scenario,
            "the clear never loads the container being deleted");
@@ -162,9 +188,9 @@ void ClearsReachAContainerAgainOnceItsDeletionFinished() {
   ardia::DeleteContainerPartition(&profile, "work", [](bool) {});
   profile.RunQueuedFolderDeletes();
   fake::ContainerFoldersOnDisk().insert(ardia::ContainerPartitionDomain("work"));
-  ardia::ClearContainerPartitions(
+  ardia::ClearContainerPartitionsWithOutcome(
       &profile, content::BrowsingDataRemover::DATA_TYPE_COOKIES, base::Time(),
-      "", [] {});
+      "", [](bool) {});
   Expect(IsLoaded(profile, "work"), scenario,
          "a folder that is not being deleted is cleared as before");
 }
@@ -187,9 +213,9 @@ void ADroppedCacheReplyFailsTheDeletionButStillFinishesIt() {
          "the deletion finishes and reports that the cache was not cleared");
   Profile same_profile_path;
   fake::ContainerFoldersOnDisk() = {ardia::ContainerPartitionDomain("work")};
-  ardia::ClearContainerPartitions(
+  ardia::ClearContainerPartitionsWithOutcome(
       &same_profile_path, content::BrowsingDataRemover::DATA_TYPE_COOKIES,
-      base::Time(), "", [] {});
+      base::Time(), "", [](bool) {});
   Expect(IsLoaded(same_profile_path, "work"), scenario,
          "a later clear reaches the container again");
 }
@@ -232,15 +258,14 @@ void ADroppedCacheReplyFailsAProfileWideClear() {
   fake::NetworkServiceDropsReplies() = false;
   Expect(cleared == false, scenario,
          "the clear finishes and reports that the cache was not cleared");
-  bool site_clear_finished = false;
+  std::optional<bool> site_cleared;
   fake::NetworkServiceDropsReplies() = true;
-  ardia::ClearContainerPartitions(&profile, cookies_and_cache, base::Time(),
+  ardia::ClearContainerPartitionsWithOutcome(&profile, cookies_and_cache, base::Time(),
                                   "example.com",
-                                  [&site_clear_finished] {
-                                    site_clear_finished = true;
-                                  });
+                                  [&site_cleared](bool ok) { site_cleared = ok; });
   fake::NetworkServiceDropsReplies() = false;
-  Expect(site_clear_finished, scenario, "a site clear still finishes");
+  Expect(site_cleared == false, scenario,
+         "a site clear finishes too and reports that the cache was not cleared");
   ardia::ClearContainerPartitionsWithOutcome(
       &profile, cookies_and_cache, base::Time(), "",
       [&cleared](bool ok) { cleared = ok; });
@@ -621,13 +646,15 @@ network::mojom::NetworkContext& NetworkOf(Profile& profile,
               ->GetNetworkContext();
 }
 
-void DeletingALoadedContainerClearsOnlyItsOwnNetworkData() {
-  const std::string scenario = "deleting a loaded container";
+void DeletingALoadedContainerClearsOnlyItsOwnNetworkData(
+    std::optional<base::Time> sign_in) {
+  const std::string scenario = sign_in ? "deleting a signed-in container"
+                                       : "deleting a container without a sign-in";
   StartWithoutNotes();
   Profile profile;
-  for (const std::string_view container : {"work", "home", ""}) {
-    NetworkOf(profile, container).FillWithData();
-  }
+  NetworkOf(profile, "home").FillWithData();
+  NetworkOf(profile, "").FillWithData();
+  NetworkOf(profile, "work").FillWithData(sign_in);
   const std::set<std::string> everything = NetworkOf(profile, "home").held;
   int answers = 0;
   bool deleted = false;
@@ -636,7 +663,7 @@ void DeletingALoadedContainerClearsOnlyItsOwnNetworkData() {
     deleted = ok;
   });
   Expect(answers == 0, scenario, "the answer waits for the folder clean-up");
-  NetworkOf(profile, "work").FillWithData();
+  NetworkOf(profile, "work").FillWithData(sign_in);
   profile.RunQueuedFolderDeletes();
   Expect(answers == 1 && deleted, scenario, "the deletion succeeds once");
   for (const std::string& left : NetworkOf(profile, "work").held) {
@@ -782,9 +809,62 @@ void AClearReachesTheNetworkDataThatBelongsToIt() {
                    call.kind + ": only the time that was asked for");
           }
           Expect(reached == wanted, scenario, "it reaches exactly the network data that belongs to it");
-          Expect(NetworkOf(profile, "work").has_open_connections, scenario, "open pages keep their connections");
+          Expect(NetworkOf(profile, "work").held.contains("HTTP sign-ins") == !cookies, scenario,
+                 "only clearing site data removes the saved sign-in");
+          Expect(NetworkOf(profile, "work").has_open_connections == !cookies, scenario,
+                 cookies ? "a removed sign-in closes the connections" : "open pages keep their connections");
+          Expect(NetworkOf(profile, "").has_open_connections, scenario, "the regular profile keeps its connections");
           Expect(NetworkOf(profile, "").clears.empty(), scenario, "the regular profile's network data isn't touched here");
         }
+      }
+    }
+  }
+}
+
+void OnlyRemovingASignInClosesConnections() {
+  const base::Time now = base::Time::Now();
+  const base::Time yesterday = now - base::Minutes(24 * 60);
+  struct Case {
+    const char* name;
+    std::optional<base::Time> sign_in;
+    base::Time end;
+    bool removed;
+  };
+  const Case cases[] = {
+      {"without a sign-in", std::nullopt, base::Time::Max(), false},
+      {"before the range", yesterday - base::Minutes(1), base::Time::Max(), false},
+      {"at the start", yesterday, base::Time::Max(), true},
+      {"at the end", now, now, false},
+      {"after the range", now, now - base::Minutes(1), false},
+  };
+  for (const bool whole_profile : {false, true}) {
+    for (const auto& test : cases) {
+      if (whole_profile && !(test.end == base::Time::Max())) {
+        continue;
+      }
+      const std::string scenario = std::string(whole_profile ? "profile" : "container") +
+                                   " site data clear, " + test.name;
+      StartWithoutNotes();
+      Profile profile;
+      auto& work = NetworkOf(profile, "work");
+      work.FillWithData(test.sign_in);
+      ardia::ContainerClearRequest request;
+      request.mask = kCookies;
+      request.begin = yesterday;
+      request.end = test.end;
+      std::optional<bool> cleared;
+      ClearWork(profile, whole_profile, request, [&cleared](bool ok) { cleared = ok; });
+      Expect(cleared == true, scenario, "it succeeds");
+      Expect(work.held.contains("HTTP sign-ins") == (test.sign_in && !test.removed),
+             scenario, "only a sign-in in the range is removed");
+      Expect(work.has_open_connections == !test.removed, scenario,
+             "connections close only when a sign-in is removed");
+      if (test.removed) {
+        work.has_open_connections = true;
+        cleared.reset();
+        ClearWork(profile, whole_profile, request, [&cleared](bool ok) { cleared = ok; });
+        Expect(cleared == true && work.has_open_connections, scenario,
+               "repeating the clear leaves new connections open");
       }
     }
   }
@@ -898,6 +978,7 @@ void AClearAnswersWhenItsProfileClosesFirst() {
 
 int main() {
   EveryFirstPageStartsInItsContainer();
+  ContainerVisibilityAtCreation();
   RestoredPagesKeepTheirContainer();
   ContainersNeverShareAPartition();
   PrivateAndBadContainersOpenNothing();
@@ -918,11 +999,13 @@ int main() {
   AnOldNoteThatStaysLeavesOnlyTheDataToClear();
   ADeletionThatCantTouchTheOldNoteLoadsNothing();
   ALinkInPlaceOfAFolderIsLeftAlone();
-  DeletingALoadedContainerClearsOnlyItsOwnNetworkData();
+  DeletingALoadedContainerClearsOnlyItsOwnNetworkData(base::Time::Now());
+  DeletingALoadedContainerClearsOnlyItsOwnNetworkData(std::nullopt);
   DeletingAnUnloadedContainerNeverLoadsIt();
   ADeletionAlwaysAnswersWhenTheNetworkServiceGoesAway();
   ADeletionAnswersWhenItsProfileClosesFirst();
   AClearReachesTheNetworkDataThatBelongsToIt();
+  OnlyRemovingASignInClosesConnections();
   AClearedContainerDoesntReadItsOldHstsEntriesBack();
   AClearFailsWhenItCantTellWhenTheMarkerWasSeen();
   AClearAlwaysAnswersWhenTheNetworkServiceGoesAway();

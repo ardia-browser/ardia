@@ -121,8 +121,8 @@ class ExpoBlockingCarry(
             val value = stored[name] as? String ?: continue
             if (key in explicit) continue
             val kept = try {
-                settings.set(key, SettingValue.Text(value))
-                (settings.get(key) as? SettingValue.Text)?.v1 == value
+                settings.importText(key, value)
+                true
             } catch (refused: CoreException.InvalidInput) {
                 false
             } catch (refused: CoreException.TooLarge) {
@@ -169,7 +169,7 @@ class ExpoPictureCarry(private val from: File, private val into: File, private v
         val seen = previous.toSet()
         var carried = 0
         if (ExpoFiles.isRealDirectory(from)) {
-            if (!into.isDirectory && !into.mkdirs()) throw IOException("couldn’t make the pictures folder")
+            if (!into.isDirectory && !into.mkdirs() && !into.isDirectory) throw IOException("couldn’t make the pictures folder")
             for (name in names - seen) {
                 val source = File(from, name)
                 val target = File(into, name)

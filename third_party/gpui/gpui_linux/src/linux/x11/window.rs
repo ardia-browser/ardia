@@ -1,13 +1,14 @@
 use anyhow::{Context as _, anyhow};
 use x11rb::connection::RequestConnection;
 
-use crate::linux::{X11ClientStatePtr, open_pickers::OpenPickers};
+use crate::linux::{ImeInput, X11ClientStatePtr, open_pickers::OpenPickers};
 use gpui::{
-    AnyWindowHandle, Bounds, Decorations, DevicePixels, ForegroundExecutor, GpuSpecs, Modifiers,
-    Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
-    Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, ScaledPixels, Scene, Size,
-    Tiling, WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowDecorations,
-    WindowKind, WindowParams, WindowVisibility, popup::PopupNotSupportedError, px,
+    AnyWindowHandle, Bounds, Decorations, DevicePixels, FileDropEvent, ForegroundExecutor,
+    GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
+    PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
+    ResizeEdge, ScaledPixels, Scene, Size, Tiling, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowDecorations, WindowKind, WindowParams, WindowVisibility,
+    popup::PopupNotSupportedError, px,
 };
 use gpui_wgpu::{CompositorGpuHint, DeviceRecovery, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 
@@ -49,13 +50,16 @@ x11rb::atom_manager! {
         XdndTypeList,
         XdndActionCopy,
         TextUriList: b"text/uri-list",
+        MozUrl: b"text/x-moz-url",
+        INCR,
         UTF8_STRING,
         TEXT,
         STRING,
         TEXT_PLAIN_UTF8: b"text/plain;charset=utf-8",
         TEXT_PLAIN: b"text/plain",
-        XDND_DATA,
         WM_PROTOCOLS,
+        WM_TAKE_FOCUS,
+        _NET_SUPPORTING_WM_CHECK,
         WM_DELETE_WINDOW,
         WM_CHANGE_STATE,
         WM_TRANSIENT_FOR,
@@ -274,6 +278,7 @@ pub struct X11WindowState {
     executor: ForegroundExecutor,
     atoms: XcbAtoms,
     pub(crate) x_root_window: xproto::Window,
+    pub(crate) takes_focus: bool,
     x_screen_index: usize,
     visual_id: u32,
     pub(crate) counter_id: sync::Counter,
@@ -745,6 +750,18 @@ impl X11WindowState {
                 )?;
             }
 
+            let takes_focus = params.kind == WindowKind::Normal
+                && crate::fast::x11_focus::openbox(xcb, visual_set.root, atoms);
+            let mut protocols = vec![atoms.WM_DELETE_WINDOW, atoms._NET_WM_SYNC_REQUEST];
+            if takes_focus {
+                let mut hints = WmHints::new();
+                hints.input = Some(false);
+                check_reply(
+                    || "X11 setting the input hint failed.",
+                    hints.set(xcb, x_window),
+                )?;
+                protocols.push(atoms.WM_TAKE_FOCUS);
+            }
             check_reply(
                 || "X11 ChangeProperty32 setting protocols failed.",
                 xcb.change_property32(
@@ -752,7 +769,7 @@ impl X11WindowState {
                     x_window,
                     atoms.WM_PROTOCOLS,
                     xproto::AtomEnum::ATOM,
-                    &[atoms.WM_DELETE_WINDOW, atoms._NET_WM_SYNC_REQUEST],
+                    &protocols,
                 ),
             )?;
 
@@ -897,6 +914,7 @@ impl X11WindowState {
                 executor,
                 display,
                 x_root_window: visual_set.root,
+                takes_focus,
                 x_screen_index,
                 visual_id: visual.id,
                 bounds: bounds.to_pixels(scale_factor),
@@ -1176,6 +1194,15 @@ impl X11Window {
 }
 
 impl X11WindowStatePtr {
+    pub(crate) fn trim_memory(&self) {
+        if let Ok(mut state) = self.state.try_borrow_mut() {
+            let visibility = state.visibility;
+            if let Some(renderer) = state.renderer.as_mut() {
+                renderer.trim_memory(visibility);
+            }
+        }
+    }
+
     pub(crate) fn begin_window_move(&self) {
         if crate::fast::x11_window_move::started(self) {
             return;
@@ -1267,6 +1294,8 @@ impl X11WindowStatePtr {
             if fullscreen_changed {
                 self.notify_resize();
             }
+        } else if event.atom == state.atoms._ARDIA_FOCUS_MOVED {
+            self.native_views.focus_moved_at(event.time);
         } else if event.atom == state.atoms._GTK_EDGE_CONSTRAINTS {
             self.set_edge_constraints(state)?;
         }
@@ -1463,6 +1492,19 @@ impl X11WindowStatePtr {
         }
     }
 
+    #[must_use]
+    pub(crate) fn takes_file_drop(&self, event: FileDropEvent) -> bool {
+        if self.is_blocked() {
+            return false;
+        }
+        let Some(mut callback) = self.callbacks.borrow_mut().input.take() else {
+            return false;
+        };
+        let result = callback(PlatformInput::FileDrop(event));
+        self.callbacks.borrow_mut().input = Some(callback);
+        !result.propagate
+    }
+
     pub fn handle_input(&self, input: PlatformInput) {
         if self.is_blocked() {
             return;
@@ -1491,57 +1533,15 @@ impl X11WindowStatePtr {
         }
     }
 
-    pub fn handle_ime_commit(&self, text: String) {
+    pub(crate) fn handle_ime(&self, input: ImeInput) {
         if self.is_blocked() {
             return;
         }
         let mut state = self.state.borrow_mut();
         if let Some(mut input_handler) = state.input_handler.take() {
             drop(state);
-            input_handler.replace_text_in_range(None, &text);
-            let mut state = self.state.borrow_mut();
-            state.input_handler = Some(input_handler);
-        }
-    }
-
-    pub fn handle_ime_preedit(&self, text: String) {
-        if self.is_blocked() {
-            return;
-        }
-        let mut state = self.state.borrow_mut();
-        if let Some(mut input_handler) = state.input_handler.take() {
-            drop(state);
-            apply_preedit(&mut input_handler, &text);
-            let mut state = self.state.borrow_mut();
-            state.input_handler = Some(input_handler);
-        }
-    }
-
-    pub fn handle_ime_unmark(&self) {
-        if self.is_blocked() {
-            return;
-        }
-        let mut state = self.state.borrow_mut();
-        if let Some(mut input_handler) = state.input_handler.take() {
-            drop(state);
-            input_handler.unmark_text();
-            let mut state = self.state.borrow_mut();
-            state.input_handler = Some(input_handler);
-        }
-    }
-
-    pub fn handle_ime_delete(&self) {
-        if self.is_blocked() {
-            return;
-        }
-        let mut state = self.state.borrow_mut();
-        if let Some(mut input_handler) = state.input_handler.take() {
-            drop(state);
-            if let Some(marked) = input_handler.marked_text_range() {
-                input_handler.replace_text_in_range(Some(marked), "");
-            }
-            let mut state = self.state.borrow_mut();
-            state.input_handler = Some(input_handler);
+            input.dispatch(&mut input_handler);
+            self.state.borrow_mut().input_handler = Some(input_handler);
         }
     }
 
@@ -1622,6 +1622,7 @@ impl X11WindowStatePtr {
         if let Some(renderer) = &mut state.renderer {
             renderer.update_drawable_size(gpu_size);
         }
+        self.native_views.fit_square_window(gpu_size);
         if let Some(value) = state.last_sync_counter.take() {
             check_reply(
                 || "X11 sync SetCounter failed.",
@@ -1870,6 +1871,18 @@ impl PlatformWindow for X11Window {
             .upgrade()
             .map(|ref_cell| ref_cell.borrow().modifiers)
             .unwrap_or_default()
+    }
+
+    fn live_modifiers(&self) -> Modifiers {
+        get_reply(
+            || "X11 QueryPointer failed.",
+            self.0.xcb.query_pointer(self.0.x_window),
+        )
+        .log_err()
+        .map_or_else(
+            || self.modifiers(),
+            |reply| super::event::modifiers_from_state(reply.mask),
+        )
     }
 
     fn capslock(&self) -> gpui::Capslock {
@@ -2272,6 +2285,10 @@ impl PlatformWindow for X11Window {
         self.0.native_views.attach(id, view)
     }
 
+    fn native_view_frame_shown(&self, id: gpui::NativeViewId) -> Option<bool> {
+        self.0.native_views.frame_shown(id)
+    }
+
     fn leave_keys_to_pointer(&self, leaves: bool) {
         self.0.native_views.leave_keys_to_pointer(leaves);
     }
@@ -2579,7 +2596,7 @@ impl PlatformWindow for X11Window {
     fn a11y_tree_update(&self, tree_update: accesskit::TreeUpdate) {
         let mut state = self.0.state.borrow_mut();
         if let Some(adapter) = state.accesskit_adapter.as_mut() {
-            adapter.update_if_active(|| tree_update);
+            adapter.update_if_active(|| crate::fast::a11y::for_at_spi(tree_update));
         }
     }
 
@@ -2620,7 +2637,7 @@ struct TrivialActivationHandler {
 
 impl accesskit::ActivationHandler for TrivialActivationHandler {
     fn request_initial_tree(&mut self) -> Option<accesskit::TreeUpdate> {
-        (self.callback)()
+        (self.callback)().map(crate::fast::a11y::for_at_spi)
     }
 }
 
@@ -2641,15 +2658,6 @@ impl accesskit::DeactivationHandler for TrivialDeactivationHandler {
         (self.callback)();
     }
 }
-
-fn apply_preedit(input_handler: &mut PlatformInputHandler, text: &str) {
-    if !text.is_empty() || input_handler.marked_text_range().is_some() {
-        input_handler.replace_and_mark_text_in_range(None, text, None);
-    }
-}
-
-#[cfg(test)]
-mod preedit_tests;
 
 #[cfg(test)]
 mod zoom_tests {

@@ -348,10 +348,125 @@ fn a_removed_entry_stays_gone_when_a_copy_was_stored_past_the_limit() {
 }
 
 #[test]
+fn removing_a_site_drops_other_spellings_past_the_limit_and_keeps_unreadable_entries() {
+    let key = SettingKey::BlockingExemptHosts;
+    let mut entries: Vec<_> = (0..10_000).map(|i| format!("s{i:05}.example")).collect();
+    entries[0] = "example.com".into();
+    let list = |items: &[String]| serde_json::to_string(items).unwrap();
+    let shown = list(&entries);
+    let stored = format!(
+        r#"{},null,"www.example.com","EXAMPLE.COM","www.www.Example.Com."," example.com. ","overflow.example","example.com/path","https://example.com","."]"#,
+        &shown[..shown.len() - 1]
+    );
+    let mut settings = Settings::from_pairs([(key.key(), &stored)]);
+    assert_eq!(settings.get(key), SettingValue::Text(shown));
+
+    let fewer = list(&entries[1..]);
+    let saved = settings
+        .set(key, &SettingValue::Text(fewer.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved,
+        format!(
+            r#"{},null,"overflow.example","example.com/path","https://example.com","."]"#,
+            &fewer[..fewer.len() - 1]
+        )
+    );
+
+    let reloaded = Settings::from_pairs([(key.key(), &saved)]);
+    let SettingValue::Text(visible) = reloaded.get(key) else {
+        panic!("expected text");
+    };
+    let visible: Vec<String> = serde_json::from_str(&visible).unwrap();
+    assert!(visible.contains(&"overflow.example".to_owned()));
+    for gone in [
+        "example.com",
+        "www.example.com",
+        "EXAMPLE.COM",
+        "www.www.Example.Com.",
+        " example.com. ",
+    ] {
+        assert!(!visible.iter().any(|entry| entry == gone), "{gone}");
+    }
+}
+
+#[test]
+fn saving_a_site_drops_other_spellings_kept_past_the_limit() {
+    let key = SettingKey::BlockingExemptHosts;
+    let entries: Vec<_> = (0..10_000).map(|i| format!("s{i:05}.example")).collect();
+    let list = |items: &[String]| serde_json::to_string(items).unwrap();
+    let shown = list(&entries);
+    let stored = format!(
+        r#"{},"www.example.com","EXAMPLE.COM.","overflow.example"]"#,
+        &shown[..shown.len() - 1]
+    );
+    let mut settings = Settings::from_pairs([(key.key(), &stored)]);
+
+    let mut added = entries[1..].to_vec();
+    added.push("example.com".into());
+    let saved_with_site = settings
+        .set(key, &SettingValue::Text(list(&added)))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved_with_site,
+        format!(
+            r#"{},"overflow.example"]"#,
+            &list(&added)[..list(&added).len() - 1]
+        )
+    );
+
+    let without_site = list(&entries[1..]);
+    let saved_without_site = settings
+        .set(key, &SettingValue::Text(without_site.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved_without_site,
+        format!(
+            r#"{},"overflow.example"]"#,
+            &without_site[..without_site.len() - 1]
+        )
+    );
+    let reloaded = Settings::from_pairs([(key.key(), &saved_without_site)]);
+    let mut expected = entries[1..].to_vec();
+    expected.push("overflow.example".into());
+    assert_eq!(reloaded.get(key), SettingValue::Text(list(&expected)));
+}
+
+#[test]
+fn filter_selection_keeps_distinct_case_and_www_prefixed_ids() {
+    let key = SettingKey::FilterSelection;
+    let mut entries: Vec<_> = (0..1_000).map(|i| format!("f{i:04}")).collect();
+    entries[0] = "easylist".into();
+    let list = |items: &[String]| serde_json::to_string(items).unwrap();
+    let shown = list(&entries);
+    let stored = format!(
+        r#"{},"easylist","EasyList","www.easylist","easylist."]"#,
+        &shown[..shown.len() - 1]
+    );
+    let mut settings = Settings::from_pairs([(key.key(), &stored)]);
+    let fewer = list(&entries[1..]);
+    let saved = settings
+        .set(key, &SettingValue::Text(fewer.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        saved,
+        format!(
+            r#"{},"EasyList","www.easylist","easylist."]"#,
+            &fewer[..fewer.len() - 1]
+        )
+    );
+}
+
+#[test]
 fn removing_entries_drops_every_copy_and_nothing_else_from_any_short_list() {
     let list = EntryList::Texts {
         most: 2,
         reads: |text| !text.is_empty(),
+        same: |text| Some(text.to_owned()),
     };
     let choices = [Some("a"), Some("b"), Some("c"), Some(""), None];
     for length in 0..=5 {

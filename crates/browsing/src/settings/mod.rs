@@ -131,13 +131,24 @@ fn is_host(host: &str) -> bool {
     !host.is_empty() && host.len() <= 253 && !host.chars().any(char::is_control)
 }
 
+fn host_key(host: &str) -> Option<String> {
+    let lower = host.to_lowercase();
+    let mut key = lower.trim_matches(|c: char| c == '.' || c.is_whitespace());
+    while let Some(rest) = key.strip_prefix("www.") {
+        key = rest;
+    }
+    (!key.is_empty() && key.len() <= 253 && !key.contains(['/', ' '])).then(|| key.to_owned())
+}
+
 const HOSTS: EntryList = EntryList::Texts {
     most: 10_000,
     reads: is_host,
+    same: host_key,
 };
 const IDS: EntryList = EntryList::Texts {
     most: 1_000,
     reads: omnibox::safety::is_clean_id,
+    same: |text| Some(text.to_owned()),
 };
 
 pub const LONGEST_SITE_SEARCHES: usize = 256 * 1024;

@@ -440,6 +440,40 @@ fn a_site_removed_from_a_list_over_the_limit_stays_gone_after_a_restart() {
 }
 
 #[test]
+fn other_spellings_of_a_removed_site_past_the_limit_stay_gone_after_a_restart() {
+    let key = SettingKey::BlockingExemptHosts;
+    let mut sites: Vec<_> = (0..10_000).map(|i| format!("s{i:05}.example")).collect();
+    sites[0] = "example.com".into();
+    let list = |items: &[String]| serde_json::to_string(items).unwrap();
+    let text = |items: &[String]| SettingValue::Text(list(items));
+    let shown = list(&sites);
+    let stored = format!(
+        r#"{},null,"www.example.com","EXAMPLE.COM","www.www.Example.Com.","overflow.example","example.com/path"]"#,
+        &shown[..shown.len() - 1]
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_holding(dir.path(), key, &stored);
+    assert_eq!(store.setting(key), text(&sites));
+
+    let fewer = list(&sites[1..]);
+    store
+        .set_setting(key, &SettingValue::Text(fewer.clone()))
+        .unwrap();
+    let expected_stored = format!(
+        r#"{},null,"overflow.example","example.com/path"]"#,
+        &fewer[..fewer.len() - 1]
+    );
+    assert_eq!(stored_text(&store, dir.path(), key), expected_stored);
+    drop(store);
+
+    let reopened = watched_store(dir.path()).0;
+    let mut expected_visible = sites[1..].to_vec();
+    expected_visible.push("overflow.example".into());
+    assert_eq!(reopened.setting(key), text(&expected_visible));
+    assert_eq!(stored_text(&reopened, dir.path(), key), expected_stored);
+}
+
+#[test]
 fn an_unreadable_dark_page_choice_hides_only_itself_and_survives_every_save() {
     let key = SettingKey::AdaptiveDarkSites;
     let dir = tempfile::tempdir().unwrap();

@@ -405,7 +405,10 @@ fn patch_tab(tab: &mut Tab, patch: &TabPatch, delta: &mut Delta) -> bool {
         false
     };
     changed |= set_optional(&mut tab.favicon_url, &patch.favicon_url);
-    changed |= set_optional(&mut tab.theme_color, &patch.theme_color);
+    changed |= match patch.theme_color.as_deref() {
+        Some("") => tab.theme_color.take().is_some(),
+        _ => set_optional(&mut tab.theme_color, &patch.theme_color),
+    };
     changed |= set_optional(&mut tab.snapshot_file, &patch.snapshot_file);
     if !tab.is_private {
         changed |= set_optional(&mut tab.pinned_key, &patch.pinned_key);

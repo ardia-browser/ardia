@@ -20,6 +20,26 @@ class PageNavigationTest {
     fun tearDown() = harness.close()
 
     @Test
+    fun livePageColorsChangeWithoutReplacingTheFinishedIcon() {
+        server.page("/colors", """<title>Colors</title><meta name="theme-color" content="#336699"><p>Page</p>""")
+        val page = harness.open("tab", "/colors")
+        harness.show(page)
+        val initial = harness.await(page.state) { it.themeColor == 0xFF336699.toInt() && it.faviconUrl != null }
+        fun change(script: String) = onMain {
+            checkNotNull((page as WebViewPage).webViewOrNull).evaluateJavascript(script, null)
+        }
+        change("""document.head.insertAdjacentHTML('beforeend', '<link rel="icon" href="/changed.png">'); document.querySelector('meta[name=theme-color]').content = '#112233'""")
+        val changed = harness.await(page.state) { it.themeColor == 0xFF112233.toInt() }
+        assertEquals(initial.faviconUrl, changed.faviconUrl)
+        change("""document.querySelector('meta[name=theme-color]').remove(); document.body.style.backgroundColor = '#445566'""")
+        harness.await(page.state) { it.themeColor == null && it.backgroundColor == 0xFF445566.toInt() }
+        change("""document.body.style.backgroundColor = 'transparent'""")
+        val clear = harness.await(page.state) { it.themeColor == null && it.backgroundColor == null }
+        assertEquals(initial.navigationGeneration, clear.navigationGeneration)
+        assertEquals(initial.faviconUrl, clear.faviconUrl)
+    }
+
+    @Test
     fun navigationStateFollowsLoadsAndHistory() {
         server.page("/one", "<title>One</title><meta name=\"theme-color\" content=\"#336699\"><p>first</p>")
         server.page("/two", "<title>Two</title><p>second</p>")

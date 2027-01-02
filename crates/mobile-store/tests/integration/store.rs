@@ -705,6 +705,13 @@ fn a_tab_keeps_its_icon_and_color_only_while_it_stays_on_the_same_page() {
             assert_eq!(look_now, shown, "{url}");
             if url.starts_with("https://a.example/") {
                 store.apply(look(ICON, RED), 3_000).unwrap();
+                store.apply(look(None, Some("")), 3_001).unwrap();
+                let cleared = store.snapshot();
+                let mut tabs = cleared.open.iter().chain(&cleared.privates);
+                let now = tabs.find(|t| t.id == tab).unwrap();
+                assert_eq!(now.theme_color, None);
+                assert_eq!(now.favicon_url.as_deref(), ICON);
+                store.apply(look(None, RED), 3_002).unwrap();
             }
         }
         store

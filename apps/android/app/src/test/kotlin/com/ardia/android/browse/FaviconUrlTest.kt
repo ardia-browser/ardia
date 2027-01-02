@@ -6,6 +6,13 @@ import org.junit.Test
 
 class FaviconUrlTest {
     @Test
+    fun onlyAMeasuredAbsenceClearsTheStoredTheme() {
+        assertNull(themeColorPatch(null, false))
+        assertEquals("", themeColorPatch(null, true))
+        assertEquals("#336699", themeColorPatch(0xFF336699.toInt(), true))
+    }
+
+    @Test
     fun webIconsAreKept() {
         assertEquals("https://example.org/favicon.ico", storableFaviconUrl("https://example.org/favicon.ico"))
         assertEquals("HTTP://example.org/a.png", storableFaviconUrl("HTTP://example.org/a.png"))

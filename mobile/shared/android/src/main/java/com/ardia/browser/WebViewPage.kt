@@ -214,6 +214,7 @@ internal class WebViewPage(
     private var touchReleasedAt = Long.MIN_VALUE
     private var lastScrolledAt = 0L
     private var bottomCheckPending = false
+    private var themeCheckPending = false
     private var footerClearanceDp = 0f
     private val mutableScrollRevision = MutableStateFlow(0L)
     override val scrollRevision: StateFlow<Long> = mutableScrollRevision
@@ -877,12 +878,14 @@ internal class WebViewPage(
                     documents?.heard(reply, isMainFrame, data) == true -> Unit
                     data == "bottomControlsChanged" -> {
                         if (isMainFrame && web === webView && !bottomCheckPending) {
-                            val generation = mutableState.value.navigationGeneration
                             bottomCheckPending = true
-                            mainHandler.postDelayed({
-                                bottomCheckPending = false
-                                if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web)
-                            }, 100L)
+                            scheduleLookCheck(web, { bottomCheckPending = false }) { readPageLook(web) }
+                        }
+                    }
+                    data == "themeChanged" -> {
+                        if (isMainFrame && web === webView && !themeCheckPending) {
+                            themeCheckPending = true
+                            scheduleLookCheck(web, { themeCheckPending = false }) { readPageLook(web, themeOnly = true) }
                         }
                     }
                     data == PageScripts.NIGHT_SHADE_MESSAGE -> {
@@ -1169,6 +1172,7 @@ internal class WebViewPage(
                 canGoForward = web.canGoForward(),
                 faviconUrl = null,
                 favicon = null,
+                hasPageLook = false,
                 themeColor = null,
                 backgroundColor = null,
                 hasBottomBar = false,
@@ -1344,6 +1348,7 @@ internal class WebViewPage(
             it.copy(
                 failure = PageLoadFailure.Network(reason, token),
                 title = ErrorPages.titleOnFailure(pageTitle.at(url), pageTitle.url, url),
+                hasPageLook = false,
                 themeColor = null,
                 backgroundColor = null,
                 hasBottomBar = false,
@@ -1666,7 +1671,16 @@ internal class WebViewPage(
             if (ErrorPages.takesFromPage(failedUrl)) webView?.let { readPageLook(it, pageFinished = finished) }
         }
 
-    private fun readPageLook(web: WebView, pageFinished: Boolean = false) {
+    private fun scheduleLookCheck(web: WebView, clear: () -> Unit, read: () -> Unit) {
+        val generation = mutableState.value.navigationGeneration
+        mainHandler.postDelayed({
+            clear()
+            if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) read()
+        }, 100L)
+    }
+
+    private fun readPageLook(web: WebView, pageFinished: Boolean = false, themeOnly: Boolean = false) {
+        if (web !== webView || !ErrorPages.takesFromPage(failedUrl)) return
         if (lookHeld) {
             finishedWhileHeld = finishedWhileHeld || pageFinished
             return
@@ -1674,22 +1688,28 @@ internal class WebViewPage(
         val url = web.url ?: return
         if (!BrowserUrl.isWeb(url)) return
         val generation = mutableState.value.navigationGeneration
-        web.evaluateJavascript("${engine.scripts.pageLook}($footerClearanceDp)") { raw ->
+        val script = if (themeOnly) "window.__ardiaReadThemeColors?.()" else "${engine.scripts.pageLook}($footerClearanceDp)"
+        web.evaluateJavascript(script) { raw ->
             if (web !== webView || web.url != url || mutableState.value.navigationGeneration != generation) return@evaluateJavascript
             if (!ErrorPages.takesFromPage(failedUrl)) return@evaluateJavascript
             val look = PageScripts.decodeEvaluationResult(raw)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@evaluateJavascript
             fun text(key: String): String? = if (look.isNull(key)) null else look.optString(key).ifEmpty { null }
-            val hasBottomBar = look.optBoolean("bottomBar", false)
-            val bottomBarColor = PageColors.parseCss(text("bottomBarColor"))
-            if (!pageFinished) {
-                update { it.copy(hasBottomBar = hasBottomBar, bottomBarColor = bottomBarColor) }
-                return@evaluateJavascript
-            }
-            val favicon = text("icon") ?: Uri.parse(url).buildUpon().encodedPath("/favicon.ico").encodedQuery(null).fragment(null).build().toString()
             val theme = PageColors.parseCss(text("theme"))
             val background = PageColors.parseCss(text("background"))
-            reportsContent = look.optBoolean("content", false)
-            update { it.copy(faviconUrl = favicon, themeColor = theme, backgroundColor = background, hasBottomBar = hasBottomBar, bottomBarColor = bottomBarColor) }
+            val favicon = if (pageFinished) {
+                reportsContent = look.optBoolean("content", false)
+                text("icon") ?: Uri.parse(url).buildUpon().encodedPath("/favicon.ico").encodedQuery(null).fragment(null).build().toString()
+            } else null
+            update {
+                it.copy(
+                    faviconUrl = favicon ?: it.faviconUrl,
+                    hasPageLook = it.hasPageLook || pageFinished || theme != null,
+                    themeColor = theme,
+                    backgroundColor = background,
+                    hasBottomBar = if (themeOnly) it.hasBottomBar else look.optBoolean("bottomBar", false),
+                    bottomBarColor = if (themeOnly) it.bottomBarColor else PageColors.parseCss(text("bottomBarColor")),
+                )
+            }
         }
     }
 

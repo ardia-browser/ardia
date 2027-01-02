@@ -47,7 +47,13 @@ pub fn install(cx: &mut App, data_dir: Option<&Path>) {
         log::warn!("hot tokens: no data folder and no {FILE_SWITCH}, so no file is watched");
         return;
     };
-    watch_file(&path);
+    let spawned =
+        crate::counted::thread_under("ardia-hot-tokens", crate::counted::token(), move || {
+            watch_file(&path);
+        });
+    if let Err(problem) = spawned {
+        log::warn!("hot tokens: can't start the watcher: {problem}");
+    }
 }
 
 pub fn start_relay(cx: &mut App) {

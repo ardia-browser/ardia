@@ -99,8 +99,10 @@ test("missing tools skip the check on a developer's machine and never on CI", ()
     const smoke = steps.filter((step) => step.includes("scripts/ci/desktop.sh linux-smoke "));
     assert.equal(smoke.length, 2);
     const ci = smoke.find((step) => step.includes("if: inputs.mode == 'ci' && matrix.cpu == 'x64'"));
+    const ciIndex = steps.indexOf(ci);
+    const ciSetup = steps.slice(0, ciIndex + 1).filter((step) => step.includes("if: inputs.mode == 'ci' && matrix.cpu == 'x64'")).join("\n");
     assert.match(ci, /RELEASE_MODE: 'false'/);
-    assert.match(ci, /apt-install\.sh .*strace/);
+    assert.match(ciSetup, /apt-install\.sh .*strace/);
     assert.match(ci, /package\.py .*--stage-only "\$RUNNER_TEMP\/ardia"/);
     assert.match(ci, /linux-smoke --app "\$RUNNER_TEMP\/ardia"/);
     assert.doesNotMatch(ci, /--wayland|--no-xvfb|--layout-only/);

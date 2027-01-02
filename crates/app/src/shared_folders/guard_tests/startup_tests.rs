@@ -164,7 +164,7 @@ fn apply_protects_sources_destinations_and_nested_groups_as_folders_load() {
     mac.app.begin_shutdown();
 }
 
-fn refused_delete(mac: &Mac, loading: bool) {
+fn request_delete(mac: &Mac) -> std::sync::mpsc::Receiver<Result<Value, crate::ipc::ControlError>> {
     use crate::control_ops::table::{Run, find};
     let Run::Later(delete) = find("profiles.delete").unwrap().run else {
         panic!()
@@ -176,8 +176,12 @@ fn refused_delete(mac: &Mac, loading: bool) {
         json!({"profile":"default"}),
         Box::new(move |answer| assert!(send.send(answer).is_ok())),
     );
+    receive
+}
+
+fn refused_delete(mac: &Mac, loading: bool) {
     refusal(
-        receive.try_recv().unwrap().unwrap_err(),
+        request_delete(mac).try_recv().unwrap().unwrap_err(),
         loading,
         "profiles.delete",
     );
@@ -194,6 +198,37 @@ fn profile_deletion_checks_shared_folders_before_asking() {
     held.unwrap().let_go();
     mac.pump_until(Mac::bound);
     refused_delete(&mac, false);
+    mac.app.begin_shutdown();
+}
+
+#[test]
+fn sharing_a_folder_during_profile_deletion_distinguishes_refusal_from_cancellation() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (mac, _) = mac("share-during-delete", false);
+    mac.pump_until(Mac::bound);
+    mac.app
+        .answer_control("profiles.create", &json!({"name":"Work"}))
+        .unwrap();
+    let profile = ProfileId::new("default");
+    let folders = crate::sync_engine::ui_bridge::shared_folders(&mac.app).unwrap();
+    let path = folders.bound(&profile, &mac.key).unwrap().path;
+    for yes in [false, true] {
+        assert!(folders.unbind(&profile, &mac.key));
+        mac.app.hold_confirmations();
+        let reply = request_delete(&mac);
+        mac.pump_until(|m| m.app.held_confirmations() == 1);
+        assert!(folders.bind(&profile, &mac.key, &path, None));
+        mac.app.answer_held_confirmations(yes);
+        mac.pump();
+        let result = reply.try_recv().unwrap();
+        assert!(mac.app.store.snapshot().profiles.contains_key(&profile));
+        if yes {
+            assert_eq!(result, request_delete(&mac).try_recv().unwrap());
+            refusal(result.unwrap_err(), false, "profiles.delete");
+        } else {
+            assert_eq!(result.unwrap(), json!({"deleted":false}));
+        }
+    }
     mac.app.begin_shutdown();
 }
 

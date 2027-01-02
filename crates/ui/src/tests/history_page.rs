@@ -1355,14 +1355,22 @@ fn extension_style_window_moves_preserve_history_and_downloads_search_and_scroll
         .host
         .open_window(state::windows::WindowKind::Main, None)
         .expect("a second window");
-    browser.host.store().dispatch(Action::MoveTab {
-        tab: downloads_tab.clone(),
-        window: second.clone(),
-        index: 0,
-    });
-    browser.host.store().dispatch(Action::ActivateTab {
-        tab: downloads_tab.clone(),
-    });
+    browser
+        .host
+        .store()
+        .dispatch(Action::MoveTab {
+            tab: downloads_tab.clone(),
+            window: second.clone(),
+            index: 0,
+        })
+        .unwrap();
+    browser
+        .host
+        .store()
+        .dispatch(Action::ActivateTab {
+            tab: downloads_tab.clone(),
+        })
+        .unwrap();
     let shared: Arc<dyn UiHost> = browser.host.clone();
     let second_handle = cx
         .update(|cx| {
@@ -1400,18 +1408,30 @@ fn extension_style_window_moves_preserve_history_and_downloads_search_and_scroll
     browser.close_tabs(cx, others_in_first);
     browser.redraw(cx);
 
-    browser.host.store().dispatch(Action::MoveTab {
-        tab: history_tab.clone(),
-        window: second.clone(),
-        index: 0,
-    });
-    browser.host.store().dispatch(Action::ActivateTab {
-        tab: history_tab.clone(),
-    });
+    browser
+        .host
+        .store()
+        .dispatch(Action::MoveTab {
+            tab: history_tab.clone(),
+            window: second,
+            index: 0,
+        })
+        .unwrap();
+    browser
+        .host
+        .store()
+        .dispatch(Action::ActivateTab {
+            tab: history_tab.clone(),
+        })
+        .unwrap();
     let first_window = browser.window.clone();
-    browser.host.store().dispatch(Action::CloseWindow {
-        window: first_window,
-    });
+    browser
+        .host
+        .store()
+        .dispatch(Action::CloseWindow {
+            window: first_window,
+        })
+        .unwrap();
     cx.run_until_parked();
     second_visual.update(|window, _| window.refresh());
     second_visual.run_until_parked();
@@ -1420,7 +1440,7 @@ fn extension_style_window_moves_preserve_history_and_downloads_search_and_scroll
         &history_tab
     ));
     assert_eq!(
-        crate::primitives::virtual_list::scroll_handle(history_key.clone())
+        crate::primitives::virtual_list::scroll_handle(history_key)
             .offset()
             .y,
         history_offset.y

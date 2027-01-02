@@ -2460,6 +2460,21 @@
       ]
     },
     {
+      "id": "native-messaging:mac-system-manifests",
+      "detected": false,
+      "source": "other-app",
+      "guard": "Mac launch and activation sync looks up a fixed list of host names, never a folder listing. Hosts macOS ships are read from Apple's signed, read-only system cryptex first and then from the root-owned /Library folder; every other host is read only from /Library. Each source must open as a regular file of at most 64 KiB and be a JSON manifest for the same host with an absolute path to an executable. The copy goes into Ardia's own private folder through a new O_NOFOLLOW file and a rename, a manifest Ardia didn't write is left alone, and Chromium still checks the calling extension against allowed_origins.",
+      "checks": [
+        "crates/app/src/native_messaging/system.rs#fn discover_hosts",
+        "crates/app/src/native_messaging/system.rs#fn read_system_manifest",
+        "crates/app/src/native_messaging/mod.rs#fn open_capped",
+        "crates/app/src/native_messaging/tests.rs#apples_host_comes_from_macos_when_no_other_browser_registered_it",
+        "crates/app/src/native_messaging/tests.rs#apples_host_prefers_the_macos_manifest_and_falls_back_when_it_cant_be_used",
+        "crates/app/src/native_messaging/tests.rs#only_apples_host_is_read_from_the_macos_folder",
+        "crates/app/src/native_messaging/tests.rs#a_manifest_ardia_didnt_write_is_left_alone"
+      ]
+    },
+    {
       "id": "password-app:linux-allowed-browsers",
       "detected": false,
       "source": "other-app",

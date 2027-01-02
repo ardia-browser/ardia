@@ -355,8 +355,11 @@ function checkCmdStorage(sf, problems) {
   };
   const mustReject = [
     [{ op: "clear", restLen: 1 }, "cmdStorage must reject remaining args on clear before work"],
+    [{ op: "clear", restLen: 2 }, "cmdStorage must reject remaining args on clear before work"],
     [{ op: "remove", restLen: 2 }, "cmdStorage must reject extra args on remove before work"],
+    [{ op: "remove", restLen: 3 }, "cmdStorage must reject extra args on remove before work"],
     [{ op: "get", restLen: 2 }, "cmdStorage must reject extra args on get before work"],
+    [{ op: "get", restLen: 3 }, "cmdStorage must reject extra args on get before work"],
   ];
   for (const [scenario, message] of mustReject) {
     if (!rejectsScenario(throws, evalStorage(scenario))) problems.push(message);
@@ -420,14 +423,22 @@ function checkCmdCookies(sf, stringSets, problems) {
   };
   const mustReject = [
     [{ action: "clear", argsLen: 2, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on clear before work"],
+    [{ action: "clear", argsLen: 3, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on clear before work"],
     [{ action: "clear", argsLen: 1, optCount: 1, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject options on clear before work"],
+    [{ action: "clear", argsLen: 1, optCount: 2, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject options on clear before work"],
     [{ action: "get", argsLen: 2, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on get before work"],
+    [{ action: "get", argsLen: 3, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on get before work"],
     [{ action: "get", argsLen: 1, optCount: 1, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject options on get before work"],
+    [{ action: "get", argsLen: 1, optCount: 2, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject options on get before work"],
     [{ action: "get", argsLen: 0, optCount: 1, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject options on bare cookies before work"],
+    [{ action: "get", argsLen: 0, optCount: 2, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject options on bare cookies before work"],
     [{ action: "set", argsLen: 2, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject missing args on set before work"],
     [{ action: "set", argsLen: 4, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on set before work"],
+    [{ action: "set", argsLen: 5, optCount: 0, hasCurl: false, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on set before work"],
     [{ action: "set", argsLen: 2, optCount: 1, hasCurl: true, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on set --curl before work"],
+    [{ action: "set", argsLen: 3, optCount: 1, hasCurl: true, hasDisallowedCurlOpt: false }, "cmdCookies must reject extra args on set --curl before work"],
     [{ action: "set", argsLen: 1, optCount: 2, hasCurl: true, hasDisallowedCurlOpt: true }, "cmdCookies must reject disallowed options on set --curl before work"],
+    [{ action: "set", argsLen: 1, optCount: 3, hasCurl: true, hasDisallowedCurlOpt: true }, "cmdCookies must reject disallowed options on set --curl before work"],
   ];
   for (const [scenario, message] of mustReject) {
     if (!rejectsScenario(throws, evalCookies(scenario))) problems.push(message);
@@ -476,8 +487,11 @@ function checkCmdState(sf, problems) {
   const mustReject = [
     [{ argsLen: 1, action: "save" }, "cmdState must reject too few args before work"],
     [{ argsLen: 3, action: "save" }, "cmdState must reject extra args on save before work"],
+    [{ argsLen: 4, action: "save" }, "cmdState must reject extra args on save before work"],
     [{ argsLen: 3, action: "load" }, "cmdState must reject extra args on load before work"],
+    [{ argsLen: 4, action: "load" }, "cmdState must reject extra args on load before work"],
     [{ argsLen: 2, action: "clear" }, "cmdState must reject unknown actions before work"],
+    [{ argsLen: 3, action: "clear" }, "cmdState must reject unknown actions before work"],
   ];
   for (const [scenario, message] of mustReject) {
     if (!rejectsScenario(throws, evalState(scenario))) problems.push(message);
@@ -564,6 +578,16 @@ test("storage.ts arg guard accepts equivalent forms and rejects weakened mutatio
     ["state weakens action && to ||", 'args.length !== 2 || (args[0] !== "save" && args[0] !== "load")', 'args.length !== 2 || (args[0] !== "save" || args[0] !== "load")'],
     ["state guard after page", `${stateGuard}\n  const action = args[0];\n${storagePage}`, `  const action = args[0];\n${storagePage}\n${stateGuard}`],
     ["extra registered handler", 'register("state", cmdState);', 'register("state", cmdState);\nregister("extra", cmdExtra);'],
+    ["storage clear equality-only guard", 'op === "clear" && rest.length > 0', 'op === "clear" && rest.length === 1'],
+    ["storage remove equality-only guard", 'op === "remove" && rest.length > 1', 'op === "remove" && rest.length === 2'],
+    ["storage get equality-only guard", 'op === "get" && rest.length > 1', 'op === "get" && rest.length === 2'],
+    ["cookies clear equality-only args guard", 'action === "clear" && (args.length > 1 || optionKeys.length > 0)', 'action === "clear" && (args.length === 2 || optionKeys.length > 0)'],
+    ["cookies get equality-only args guard", 'action === "get" && (args.length > 1 || optionKeys.length > 0)', 'action === "get" && (args.length === 2 || optionKeys.length > 0)'],
+    ["cookies clear equality-only options guard", 'action === "clear" && (args.length > 1 || optionKeys.length > 0)', 'action === "clear" && (args.length > 1 || optionKeys.length === 1)'],
+    ["cookies get equality-only options guard", 'action === "get" && (args.length > 1 || optionKeys.length > 0)', 'action === "get" && (args.length > 1 || optionKeys.length === 1)'],
+    ["cookies set equality-only upper bound", "else if (args.length !== 3)", "else if (args.length < 3 || args.length === 4)"],
+    ["cookies set curl equality-only args guard", 'optionKeys.some((key) => !CURL_COOKIE_OPTIONS.has(key)) || args.length > 1 ||', 'optionKeys.some((key) => !CURL_COOKIE_OPTIONS.has(key)) || args.length === 2 ||'],
+    ["state equality-only length guard", 'args.length !== 2 || (args[0] !== "save" && args[0] !== "load")', 'args.length < 2 || args.length === 3 || (args[0] !== "save" && args[0] !== "load")'],
   ];
 
   for (const [label, target, replacement] of mutations) {

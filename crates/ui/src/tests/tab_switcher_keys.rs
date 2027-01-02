@@ -1,7 +1,6 @@
 use gpui::{TestAppContext, VisualTestContext, point, px};
 
-use super::support::{AnyWindow, InWindow};
-use crate::tests::support::Browser;
+use super::support::{AnyWindow, Browser, InWindow, SteppedClock};
 
 fn browser_with_tabs(cx: &mut TestAppContext) -> Browser {
     let browser = Browser::open(cx);
@@ -20,11 +19,7 @@ fn browser_with_tabs(cx: &mut TestAppContext) -> Browser {
 
 fn open(browser: &Browser, cx: &mut TestAppContext) {
     crate::sidebar::motion_clock::step_by_hand();
-    browser.keys(cx, "ctrl-tab");
-    crate::sidebar::motion_clock::advance(
-        crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
-    );
-    browser.redraw(cx);
+    browser.show_switcher(cx);
     crate::sidebar::motion_clock::advance(std::time::Duration::from_secs(1));
     browser.redraw(cx);
     assert!(
@@ -641,15 +636,14 @@ fn a_click_on_the_page_before_the_panel_is_drawn_cancels_the_switch(cx: &mut Tes
     );
     let page = browser.drawn(cx, "page");
     let key = browser.window.as_str().to_owned();
+    let _clock = SteppedClock::start();
     cx.in_window(browser.handle.into(), |_, window, cx| {
         window.dispatch_keystroke(gpui::Keystroke::parse("ctrl-tab").expect("a keystroke"), cx);
         assert!(
             crate::sidebar::tab_switcher::is_open(&key),
             "⌃Tab opened the switcher"
         );
-        std::thread::sleep(
-            crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
-        );
+        crate::sidebar::motion_clock::advance(crate::sidebar::tab_switcher::SHOW_AFTER);
         window.dispatch_event(
             gpui::PlatformInput::MouseDown(gpui::MouseDownEvent {
                 position: page.center(),

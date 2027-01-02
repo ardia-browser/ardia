@@ -1,7 +1,7 @@
 use gpui::{TestAppContext, point, px};
 use state::windows::Popover;
 
-use super::support::{Browser, popover, send_and_park as send};
+use super::support::{Browser, SteppedClock, id_selector, popover, send_and_park as send};
 use super::usage_sharing::sharing_on;
 use crate::msg::Msg;
 
@@ -174,32 +174,19 @@ fn a_middle_click_on_reload_duplicates_the_tab_behind_it_and_shift_brings_the_co
 }
 
 fn open_switcher(browser: &Browser, cx: &mut TestAppContext, tabs: usize) {
-    browser.act(
+    browser.patch(
         cx,
-        state::Action::UpdateSettings {
-            patch: state::settings::SettingsPatch::new().set("tabSwitcherOrder", "inOrder"),
-            from_sync: false,
-        },
+        state::settings::SettingsPatch::new().set("tabSwitcherOrder", "inOrder"),
     );
     for i in 0..tabs {
         browser.new_tab(cx, &format!("https://site{i}.example/"));
     }
-    browser.keys(cx, "ctrl-tab");
-    std::thread::sleep(
-        crate::sidebar::tab_switcher::SHOW_AFTER + std::time::Duration::from_millis(20),
-    );
-    browser.redraw(cx);
-    assert!(
-        browser.bounds(cx, "tab-switcher").is_some(),
-        "the switcher shows"
-    );
+    browser.show_switcher(cx);
 }
 
 fn press_first_card(browser: &Browser, cx: &mut TestAppContext) {
     let open = crate::sidebar::tab_switcher::peek(browser.window.as_str()).expect("switcher open");
-    let first_id = open.ids[0].clone();
-    let selector: &'static str = Box::leak(format!("switcher-card:{first_id}").into_boxed_str());
-    let card = browser.drawn(cx, selector);
+    let card = browser.drawn(cx, id_selector("switcher-card", open.ids[0].as_str()));
     let mut visual = browser.visual(cx);
     visual.simulate_click(card.center(), gpui::Modifiers::none());
     visual.run_until_parked();
@@ -209,13 +196,10 @@ fn press_first_card(browser: &Browser, cx: &mut TestAppContext) {
 fn an_overflowing_switcher_counts_its_open_once_and_each_pick(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-overflow");
     let browser = Browser::open_on(cx, state::platform::Platform::Mac);
+    let _clock = SteppedClock::start();
     open_switcher(&browser, cx, 14);
     browser.redraw(cx);
-    let opened = sharing.taken();
-    assert_eq!(
-        super::usage_sharing::Sharing::count_of(&opened, "tab_switcher_overflow_opens"),
-        1
-    );
+    assert_eq!(sharing.take_one("tab_switcher_overflow_opens"), 1);
     press_first_card(&browser, cx);
     assert!(
         browser.bounds(cx, "tab-switcher").is_none(),
@@ -228,12 +212,9 @@ fn an_overflowing_switcher_counts_its_open_once_and_each_pick(cx: &mut TestAppCo
 fn a_switcher_that_fits_counts_no_overflow(cx: &mut TestAppContext) {
     let sharing = sharing_on("switcher-fits");
     let browser = Browser::open_on(cx, state::platform::Platform::Mac);
+    let _clock = SteppedClock::start();
     open_switcher(&browser, cx, 2);
-    let opened = sharing.taken();
-    assert_eq!(
-        super::usage_sharing::Sharing::count_of(&opened, "tab_switcher_overflow_opens"),
-        0
-    );
+    assert_eq!(sharing.take_one("tab_switcher_overflow_opens"), 0);
     press_first_card(&browser, cx);
     assert_eq!(sharing.take_one("tab_switcher_overflow_clicks"), 0);
 }

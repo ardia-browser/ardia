@@ -5,41 +5,14 @@ use state::Action;
 use state::TabId;
 use state::windows::WindowKind;
 
-use super::support::{OpenWindow, SteppedClock, Telemetry, start_telemetry};
+use super::support::{OpenWindow, SteppedClock};
+use super::usage_sharing::Sharing;
 use crate::little_ardia::LittleArdiaWindowView;
 use crate::mock::MockUiHost;
 use crate::{OpenWindowTarget, UiHost, open_little_ardia_window};
 
-struct Sharing {
-    dir: std::path::PathBuf,
-    on: Option<telemetry::consent::Consent>,
-    _scope: telemetry::scope::Entered,
-}
-
-impl Drop for Sharing {
-    fn drop(&mut self) {
-        telemetry::client::stop();
-        let _ = std::fs::remove_dir_all(&self.dir);
-    }
-}
-
 fn sharing_on(tag: &str) -> Sharing {
-    let Telemetry { dir, on, scope } = start_telemetry(tag, "11111111-2222-4333-8444-555555555559");
-    Sharing {
-        dir,
-        on,
-        _scope: scope,
-    }
-}
-
-fn taken(sharing: &Sharing) -> impl Fn(&str) -> u64 {
-    let counts = telemetry::counts::take(sharing.on.as_ref());
-    move |field| {
-        counts
-            .get(field)
-            .and_then(serde_json::Value::as_u64)
-            .unwrap_or(0)
-    }
+    Sharing::start(tag, "11111111-2222-4333-8444-555555555559")
 }
 
 pub(super) fn little_ardia(
@@ -121,10 +94,10 @@ fn escape_with_nothing_focused_counts_an_unfocused_close(cx: &mut TestAppContext
     let sharing = sharing_on("little-escape-unfocused");
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
-    let _ = telemetry::counts::take(sharing.on.as_ref());
+    let _ = sharing.taken();
     cx.simulate_keystrokes(handle.into(), "escape");
     cx.run_until_parked();
-    let field = taken(&sharing);
+    let field = sharing.take_counts();
     assert_eq!(field("little_ardia_escape_closes_unfocused"), 1);
     assert_eq!(field("little_ardia_escape_closes"), 0);
     assert_eq!(field("little_ardia_escape_closes_blank"), 0);
@@ -138,7 +111,7 @@ fn copying_the_address_in_little_ardia_teaches_the_copy_url_shortcut(cx: &mut Te
     let window = handle.read_view(cx, |view, _| view.window_id().clone());
     cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-l"));
     cx.run_until_parked();
-    let _ = telemetry::counts::take(sharing.on.as_ref());
+    let _ = sharing.taken();
     cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("cmd-c"));
     cx.run_until_parked();
     assert_eq!(
@@ -167,7 +140,7 @@ fn copying_the_address_in_little_ardia_teaches_the_copy_url_shortcut(cx: &mut Te
         crate::popovers::toast::hinted_keys(&toasts[0]).map(str::to_owned),
         crate::keybindings::hint(&state, "copyUrl")
     );
-    assert_eq!(taken(&sharing)("copy_url_shortcut_hints"), 1);
+    assert_eq!(sharing.take_one("copy_url_shortcut_hints"), 1);
 }
 
 fn pass(visual: &mut gpui::VisualTestContext, ms: u64) {
@@ -214,7 +187,7 @@ fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) 
     let host = MockUiHost::fresh();
     let (handle, _) = little_ardia(cx, &host, false);
     let window = handle.read_view(cx, |view, _| view.window_id().clone());
-    let _ = telemetry::counts::take(sharing.on.as_ref());
+    let _ = sharing.taken();
     cx.simulate_keystrokes(handle.into(), &crate::tests::support::chord("shift-cmd-c"));
     cx.run_until_parked();
     let toasts = |host: &MockUiHost| {
@@ -246,7 +219,7 @@ fn copy_url_in_little_ardia_shows_a_toast_that_expires(cx: &mut TestAppContext) 
         bounds.top(),
         viewport.height
     );
-    assert_eq!(taken(&sharing)("little_ardia_url_copies"), 1);
+    assert_eq!(sharing.take_one("little_ardia_url_copies"), 1);
     play_frames(&mut visual, 1_000);
     pass(&mut visual, crate::popovers::toast::TOAST_MS as u64);
     assert!(
@@ -304,7 +277,7 @@ fn copy_link_button_in_little_ardia_copies_the_clean_link_and_toasts(cx: &mut Te
     });
     let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
     visual.run_until_parked();
-    let _ = telemetry::counts::take(sharing.on.as_ref());
+    let _ = sharing.taken();
     let button = visual.debug_bounds("little-copy").expect("Copy Link");
     visual.simulate_click(button.center(), gpui::Modifiers::none());
     visual.run_until_parked();
@@ -325,7 +298,7 @@ fn copy_link_button_in_little_ardia_copies_the_clean_link_and_toasts(cx: &mut Te
         .map(|toast| toast.message.as_str())
         .collect();
     assert_eq!(toasts, ["Copied a clean link without trackers"]);
-    assert_eq!(taken(&sharing)("little_ardia_url_copies"), 1);
+    assert_eq!(sharing.take_one("little_ardia_url_copies"), 1);
 }
 
 #[gpui::test]
@@ -737,10 +710,10 @@ fn escape_from_the_page_counts_a_page_close(cx: &mut TestAppContext) {
         page_focused,
         "closing the bar hands the keyboard to the page"
     );
-    let _ = telemetry::counts::take(sharing.on.as_ref());
+    let _ = sharing.taken();
     cx.simulate_keystrokes(handle.into(), "escape");
     cx.run_until_parked();
-    let field = taken(&sharing);
+    let field = sharing.take_counts();
     assert_eq!(field("little_ardia_escape_closes"), 1);
     assert_eq!(field("little_ardia_escape_closes_unfocused"), 0);
 }
@@ -751,7 +724,7 @@ fn a_little_ardia_fitted_below_its_saved_size_is_counted(cx: &mut TestAppContext
     let host = MockUiHost::fresh();
     let _ = little_ardia(cx, &host, false);
     assert_eq!(
-        taken(&sharing)("little_ardia_fits_below_saved_size"),
+        sharing.take_one("little_ardia_fits_below_saved_size"),
         0,
         "the default size fits the screen"
     );
@@ -763,7 +736,7 @@ fn a_little_ardia_fitted_below_its_saved_size_is_counted(cx: &mut TestAppContext
         })
         .expect("saved size");
     let _ = little_ardia(cx, &host, false);
-    assert_eq!(taken(&sharing)("little_ardia_fits_below_saved_size"), 1);
+    assert_eq!(sharing.take_one("little_ardia_fits_below_saved_size"), 1);
 }
 
 #[gpui::test]
@@ -819,7 +792,7 @@ fn clicking_the_address_drops_the_bar_down_from_the_field_as_the_old_little_ardi
     let sharing = sharing_on("little-address-bar");
     let host = MockUiHost::fresh();
     let (handle, tab) = little_ardia(cx, &host, true);
-    let _ = telemetry::counts::take(sharing.on.as_ref());
+    let _ = sharing.taken();
     let mut visual = gpui::VisualTestContext::from_window(handle.into(), cx);
     visual.run_until_parked();
     let field = visual
@@ -875,7 +848,7 @@ fn clicking_the_address_drops_the_bar_down_from_the_field_as_the_old_little_ardi
         visual.debug_bounds("command-site-controls").is_none(),
         "Little Ardia omits the Site Controls button until it renders that popover"
     );
-    assert_eq!(taken(&sharing)("little_ardia_address_bar_opens"), 1);
+    assert_eq!(sharing.take_one("little_ardia_address_bar_opens"), 1);
 
     let card = visual
         .debug_bounds("little-ardia-card")

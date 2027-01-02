@@ -1694,24 +1694,16 @@ mod tests {
 
 #[cfg(test)]
 mod ui_tests {
-    use std::time::Duration;
+    use gpui::TestAppContext;
+    use state::GroupPatch;
 
-    use gpui::{Modifiers, TestAppContext, VisualTestContext};
-    use state::{Action, GroupPatch};
-
-    use crate::tests::support::Browser;
+    use crate::tests::support::{Browser, SteppedClock};
 
     fn grouped(cx: &mut TestAppContext) -> (Browser, state::GroupId) {
         let browser = Browser::open(cx);
         let a = browser.new_tab(cx, "https://a.test/");
         let b = browser.new_tab(cx, "https://b.test/");
-        browser.act(
-            cx,
-            Action::CreateGroup {
-                tabs: vec![a, b],
-                name: "Reading".into(),
-            },
-        );
+        browser.create_group(cx, vec![a, b], "Reading");
         browser.settle_rows(cx);
         let group = browser
             .state()
@@ -1724,14 +1716,12 @@ mod ui_tests {
     }
 
     fn collapse(browser: &Browser, cx: &mut TestAppContext, group: &state::GroupId) {
-        browser.act(
+        browser.update_group(
             cx,
-            Action::UpdateGroup {
-                group: group.clone(),
-                patch: GroupPatch {
-                    collapsed: Some(true),
-                    ..GroupPatch::default()
-                },
+            group,
+            GroupPatch {
+                collapsed: Some(true),
+                ..GroupPatch::default()
             },
         );
     }
@@ -1761,11 +1751,11 @@ mod ui_tests {
         let (browser, group) = grouped(cx);
         let tab = browser.state().groups[&group].tab_ids[0].clone();
         let other = browser.new_tab(cx, "https://c.test/");
-        browser.act(cx, Action::ActivateTab { tab: other });
+        browser.activate_tab(cx, &other);
         collapse(&browser, cx, &group);
         browser.redraw(cx);
         assert_eq!(group_folder_target(&group), 0.0, "nothing is shown");
-        browser.act(cx, Action::ActivateTab { tab });
+        browser.activate_tab(cx, &tab);
         browser.redraw(cx);
         assert_eq!(
             group_folder_target(&group),
@@ -1773,7 +1763,7 @@ mod ui_tests {
             "the focused tab is still listed"
         );
         let other = browser.new_tab(cx, "https://d.test/");
-        browser.act(cx, Action::ActivateTab { tab: other });
+        browser.activate_tab(cx, &other);
         browser.redraw(cx);
         assert_eq!(
             group_folder_target(&group),
@@ -1789,25 +1779,19 @@ mod ui_tests {
         );
     }
 
-    #[gpui::test]
-    fn resting_on_a_folded_group_opens_its_tab_panel(cx: &mut TestAppContext) {
+    fn open_group_panel(cx: &mut TestAppContext) -> Browser {
         let (browser, group) = grouped(cx);
         let other = browser.new_tab(cx, "https://c.test/");
-        browser.act(cx, Action::ActivateTab { tab: other });
+        browser.activate_tab(cx, &other);
         collapse(&browser, cx, &group);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
-        std::thread::sleep(Duration::from_millis(
-            crate::sidebar::list_motion::SLIDE_MS + 60,
-        ));
-        visual.update(|window, _| window.refresh());
-        visual.run_until_parked();
-        let header = browser.bounds(cx, "group-header").expect("the header");
-        visual.simulate_mouse_move(header.center(), None, Modifiers::none());
-        visual.executor().advance_clock(Duration::from_millis(
-            theme::motion::HOVER_CARD_DELAY_MS + 100,
-        ));
-        visual.run_until_parked();
-        assert!(visual.debug_bounds("group-panel").is_some());
+        browser.hover_folded_group(cx);
+        browser
+    }
+
+    #[gpui::test]
+    fn resting_on_a_folded_group_opens_its_tab_panel(cx: &mut TestAppContext) {
+        let _clock = SteppedClock::start();
+        open_group_panel(cx);
     }
 
     struct Blank;
@@ -1824,23 +1808,9 @@ mod ui_tests {
 
     #[gpui::test]
     fn a_shown_group_panel_keeps_its_body_while_other_panels_are_built(cx: &mut TestAppContext) {
-        let (browser, group) = grouped(cx);
-        let other = browser.new_tab(cx, "https://c.test/");
-        browser.act(cx, Action::ActivateTab { tab: other });
-        collapse(&browser, cx, &group);
-        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
-        std::thread::sleep(Duration::from_millis(
-            crate::sidebar::list_motion::SLIDE_MS + 60,
-        ));
-        visual.update(|window, _| window.refresh());
-        visual.run_until_parked();
-        let header = browser.bounds(cx, "group-header").expect("the header");
-        visual.simulate_mouse_move(header.center(), None, Modifiers::none());
-        visual.executor().advance_clock(Duration::from_millis(
-            theme::motion::HOVER_CARD_DELAY_MS + 100,
-        ));
-        visual.run_until_parked();
-        assert!(visual.debug_bounds("group-panel").is_some());
+        let _clock = SteppedClock::start();
+        let browser = open_group_panel(cx);
+        let mut visual = browser.visual(cx);
         for n in 0..=crate::sidebar::group_list::KEPT_GROUP_PANELS {
             let view =
                 visual.update(|_, cx| gpui::AnyView::from(gpui::AppContext::new(cx, |_| Blank)));

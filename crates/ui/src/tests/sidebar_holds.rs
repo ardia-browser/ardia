@@ -1,13 +1,13 @@
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use gpui::{Modifiers, TestAppContext};
 use state::Action;
 
-use super::support::Browser;
+use super::support::{Browser, SteppedClock, tab_row_selector};
 use super::usage_sharing::sharing_on;
 use crate::host::UiHost;
 use crate::host_data::ExtensionItem;
-use crate::sidebar::{row_look, scroll_hold};
+use crate::sidebar::{motion_clock, row_look, scroll_hold};
 
 fn setting(browser: &Browser, cx: &mut TestAppContext, key: &str, value: &str) {
     browser.patch(cx, state::settings::SettingsPatch::new().set(key, value));
@@ -26,14 +26,15 @@ fn point_at(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) 
 
 #[gpui::test]
 fn a_row_entered_while_the_list_scrolls_takes_the_hover_once_it_is_still(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let sharing = sharing_on("scroll-held-hover");
     let browser = Browser::open(cx);
     let tab = browser.new_tab(cx, "https://held.example/");
     browser.new_tab(cx, "https://other.example/");
     browser.redraw(cx);
-    let row: &'static str = Box::leak(format!("tab-row:{tab}").into_boxed_str());
+    let row = tab_row_selector(&tab);
     let window = browser.window.as_str().to_owned();
-    scroll_hold::note_scrolled(&window, Instant::now());
+    scroll_hold::note_scrolled(&window, motion_clock::now());
     let _ = sharing.taken();
     point_at(&browser, cx, row);
     assert!(
@@ -41,9 +42,8 @@ fn a_row_entered_while_the_list_scrolls_takes_the_hover_once_it_is_still(cx: &mu
         "no hover while the list moves"
     );
     assert_eq!(sharing.take_one("sidebar_scroll_held_hovers"), 1);
-    let settle = scroll_hold::ROWS_SETTLE + Duration::from_millis(30);
-    std::thread::sleep(settle);
-    cx.executor().advance_clock(settle);
+    motion_clock::advance(scroll_hold::ROWS_SETTLE);
+    cx.executor().advance_clock(scroll_hold::ROWS_SETTLE);
     cx.run_until_parked();
     browser.redraw(cx);
     assert!(
@@ -52,6 +52,7 @@ fn a_row_entered_while_the_list_scrolls_takes_the_hover_once_it_is_still(cx: &mu
     );
     assert_eq!(sharing.take_one("sidebar_scroll_held_hovers"), 0);
     let card = Duration::from_millis(theme::motion::HOVER_CARD_DELAY_MS + 50);
+    motion_clock::advance(card);
     cx.executor().advance_clock(card);
     cx.run_until_parked();
     browser.redraw(cx);
@@ -68,7 +69,7 @@ fn a_still_list_hovers_at_once(cx: &mut TestAppContext) {
     let tab = browser.new_tab(cx, "https://still.example/");
     browser.new_tab(cx, "https://other.example/");
     browser.redraw(cx);
-    let row: &'static str = Box::leak(format!("tab-row:{tab}").into_boxed_str());
+    let row = tab_row_selector(&tab);
     let _ = sharing.taken();
     point_at(&browser, cx, row);
     assert!(row_look::is_hovered(browser.window.as_str(), tab.as_str()));

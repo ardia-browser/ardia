@@ -1,17 +1,8 @@
-use super::support::{Telemetry, start_telemetry};
-pub(crate) struct Sharing {
-    pub(crate) on: Option<telemetry::consent::Consent>,
-    _dir: std::path::PathBuf,
-    _scope: telemetry::scope::Entered,
-}
+pub(crate) use super::support::Telemetry as Sharing;
+use super::support::start_telemetry;
 
 pub(crate) fn on(tag: &str) -> Sharing {
-    let Telemetry { dir, on, scope } = start_telemetry(tag, "11111111-2222-4333-8444-55555555555a");
-    Sharing {
-        on,
-        _dir: dir,
-        _scope: scope,
-    }
+    start_telemetry(tag, "11111111-2222-4333-8444-55555555555a")
 }
 
 impl Sharing {

@@ -1,12 +1,9 @@
 use gpui::{Modifiers, MouseButton, Pixels, Point, TestAppContext, VisualTestContext, point, px};
 use state::{GroupId, TabId};
 
-use super::support::{Browser, SteppedClock};
+use super::nested_fold::set_folded;
+use super::support::{Browser, SteppedClock, tab_row_selector as row};
 use crate::sidebar::drag::{DropSpot, live_spot, with_drag};
-
-fn row(tab: &TabId) -> &'static str {
-    Box::leak(format!("tab-row:{tab}").into_boxed_str())
-}
 
 fn group(browser: &Browser, cx: &mut TestAppContext, tabs: &[&TabId], name: &str) -> GroupId {
     browser.group_tabs(cx, tabs.iter().map(|t| (*t).clone()).collect(), name, false);
@@ -64,17 +61,10 @@ fn grouping_rows_picked_across_a_nested_group_nests_the_new_group(cx: &mut TestA
 }
 
 fn fold(browser: &Browser, cx: &mut TestAppContext, group: &GroupId, collapsed: bool) {
-    browser.update_group(
-        cx,
-        group,
-        state::actions::GroupPatch {
-            collapsed: Some(collapsed),
-            ..Default::default()
-        },
-    );
+    set_folded(browser, cx, group, collapsed);
     browser.redraw(cx);
     browser.settle_rows(cx);
-    std::thread::sleep(std::time::Duration::from_millis(
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(
         crate::sidebar::list_motion::SLIDE_MS + 60,
     ));
     browser.redraw(cx);
@@ -117,6 +107,7 @@ fn nested_world(cx: &mut TestAppContext) -> (Browser, Vec<TabId>, GroupId, Group
 
 #[gpui::test]
 fn folding_a_parent_keeps_only_the_open_tab_from_its_child_group(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let (browser, t, work, inner) = nested_world(cx);
     browser.activate_tab(cx, &t[1]);
     browser.redraw(cx);
@@ -225,6 +216,7 @@ fn between_a_nested_groups_tail_and_a_loose_row_a_tab_can_land_in_the_parent(
 fn under_a_folded_nested_group_that_ends_the_list_a_tab_can_land_in_the_parent(
     cx: &mut TestAppContext,
 ) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let t: Vec<TabId> = (0..4)
         .map(|i| browser.new_tab(cx, &format!("https://f{i}.test/")))

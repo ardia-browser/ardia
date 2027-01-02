@@ -601,7 +601,7 @@ pub fn interstitial_explanation(
                     )
                 };
             }
-            let days = ((now_ms - until) / day).floor() as i64;
+            let days = ((now_ms - until) / day).ceil() as i64;
             let expired = if until >= now_ms {
                 "its security certificate is not valid at this time.".to_owned()
             } else if days <= 1 {
@@ -961,6 +961,27 @@ mod tests {
             "Monday, January 6, 1970",
         );
         assert!(expired.contains("expired 5 days ago"));
+    }
+
+    #[test]
+    fn a_certificate_that_expired_over_a_day_ago_is_not_from_the_last_day() {
+        let day = 86_400_000.0;
+        for (days, said) in [
+            (0.5, "in the last day"),
+            (1.0, "in the last day"),
+            (1.5, "2 days ago"),
+            (2.0, "2 days ago"),
+            (2.5, "3 days ago"),
+        ] {
+            let text = interstitial_explanation(
+                "dateInvalid",
+                "a.com",
+                Some(&json!({"validFrom": 0.0, "validUntil": 90.0 * day})),
+                (90.0 + days) * day,
+                "today",
+            );
+            assert!(text.contains(&format!("expired {said}")), "{text}");
+        }
     }
 
     #[test]

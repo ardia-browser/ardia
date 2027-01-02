@@ -372,6 +372,10 @@ void ReloadExtension(Profile* profile,
       return reply.Error("The extension can't reload");
     }
     registrar->ReloadExtensionWithQuietFailure(id);
+    ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
+    if (!registry || registry->terminated_extensions().Contains(id)) {
+      return reply.Error("The extension didn't reload");
+    }
     return reply.Ok();
   }
   scoped_refptr<const Extension> previous(extension);

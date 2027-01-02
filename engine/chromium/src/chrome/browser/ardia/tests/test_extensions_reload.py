@@ -1,9 +1,14 @@
 import pathlib
 import re
+import shutil
+import tempfile
 import unittest
 
+from sanitized_scenarios import build_and_run
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
+
+TESTS = pathlib.Path(__file__).resolve().parent
+ROOT = TESTS.parent
 SOURCE = (ROOT / "ac_extensions_reload.cc").read_text()
 
 
@@ -15,6 +20,17 @@ def body(signature):
         depth += {"{": 1, "}": -1}.get(SOURCE[index], 0)
         if depth == 0:
             return SOURCE[opened : index + 1]
+    raise AssertionError(f"{signature} never closes")
+
+
+def function_source(signature):
+    start = SOURCE.index(signature)
+    opened = SOURCE.index("{", start)
+    depth = 0
+    for index in range(opened, len(SOURCE)):
+        depth += {"{": 1, "}": -1}.get(SOURCE[index], 0)
+        if depth == 0:
+            return SOURCE[start : index + 1]
     raise AssertionError(f"{signature} never closes")
 
 
@@ -109,7 +125,14 @@ class ExtensionsReloadTests(unittest.TestCase):
         self.assertLess(refused, call.index("ReloadExtensionWithQuietFailure"))
         self.assertLess(refused, call.index("PostTaskAndReplyWithResult"))
         registrar_guard = call.index("if (!registrar)")
-        self.assertLess(registrar_guard, call.index("registrar->ReloadExtensionWithQuietFailure(id)"))
+        quiet_reload = call.index("registrar->ReloadExtensionWithQuietFailure(id)")
+        self.assertLess(registrar_guard, quiet_reload)
+        registry_lookup = call.index("ExtensionRegistry::Get(profile)", quiet_reload)
+        still_terminated = call.index("registry->terminated_extensions().Contains(id)", registry_lookup)
+        ok_reply = call.index("return reply.Ok();", still_terminated)
+        self.assertLess(quiet_reload, registry_lookup)
+        self.assertLess(still_terminated, ok_reply)
+        self.assertNotIn("extension->", call[quiet_reload:ok_reply])
         self.assertIn("requested_path, id", call)
         parse = body("ParsedReload ParseForReload(")
         canonical = parse.index("base::MakeAbsoluteFilePath(requested_path)")
@@ -122,6 +145,16 @@ class ExtensionsReloadTests(unittest.TestCase):
         guard = checked.index("previous_->path() != expected_path_")
         self.assertLess(guard, checked.index("OnExtensionInstalled(parsed_.get()"))
         self.assertLess(checked.index("parsed_->path() != expected_path_"), checked.index("OnExtensionInstalled(parsed_.get()"))
+
+    @unittest.skipUnless(shutil.which("clang++"), "clang++ is required")
+    def test_packed_reload_reports_failure_when_extension_stays_terminated(self):
+        with tempfile.TemporaryDirectory(prefix="ardia-extensions-reload-") as directory:
+            include = pathlib.Path(directory) / "reload_extension.inc"
+            include.write_text(function_source("void ReloadExtension(") + "\n")
+            build_and_run(
+                self, [TESTS / "extension_reload/scenarios.cc"], [directory],
+                "extension reload scenarios passed", directory,
+            )
 
 
 if __name__ == "__main__":

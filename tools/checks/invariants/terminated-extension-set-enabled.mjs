@@ -84,8 +84,24 @@ function checkTerminatedExtensionEnable(sources) {
       problems.push("ReloadExtension must check kMovedFolder before reloading or posting file tasks");
     }
     const registrarGuard = reloadFn.indexOf("if (!registrar)");
+    const quietCall = reloadFn.indexOf("ReloadExtensionWithQuietFailure(id)");
+    const okReply = reloadFn.indexOf("return reply.Ok();", quietCall >= 0 ? quietCall : 0);
     if (registrarGuard < 0 || quietReload < 0 || registrarGuard > quietReload) {
       problems.push("ReloadExtension must guard null registrar before ReloadExtensionWithQuietFailure");
+    }
+    if (quietCall < 0 || okReply < 0 || okReply < quietCall) {
+      problems.push("ReloadExtension must return reply.Ok() only after ReloadExtensionWithQuietFailure(id)");
+    } else {
+      const postReload = reloadFn.slice(quietCall, okReply);
+      if (!postReload.includes("ExtensionRegistry::Get(profile)")) {
+        problems.push("ReloadExtension must re-read ExtensionRegistry::Get(profile) after ReloadExtensionWithQuietFailure");
+      }
+      if (!/if\s*\(\s*!registry\s*\|\|\s*registry->terminated_extensions\(\)\.Contains\(id\)\s*\)\s*\{\s*return\s+reply\.Error\(/.test(postReload)) {
+        problems.push("ReloadExtension must report an error when the packed reload stays terminated or registry is null");
+      }
+      if (/\bextension->/.test(postReload)) {
+        problems.push("ReloadExtension must not dereference extension after ReloadExtensionWithQuietFailure");
+      }
     }
   }
 
@@ -158,6 +174,10 @@ void ReloadExtension(Profile* profile, const Extension* extension, const base::F
       return reply.Error("The extension can't reload");
     }
     registrar->ReloadExtensionWithQuietFailure(id);
+    ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
+    if (!registry || registry->terminated_extensions().Contains(id)) {
+      return reply.Error("The extension didn't reload");
+    }
     return reply.Ok();
   }
   extensions::GetExtensionFileTaskRunner()->PostTaskAndReplyWithResult(FROM_HERE, a, b);
@@ -234,6 +254,24 @@ void ReloadExtension(Profile* profile, const Extension* extension, const base::F
       ...valid,
       reloadCc: valid.reloadCc.replace("    if (!registrar) {\n      return reply.Error(\"The extension can't reload\");\n    }\n", ""),
     }).some((p) => p.includes("null registrar")),
+  );
+  assert.ok(
+    checkTerminatedExtensionEnable({
+      ...valid,
+      reloadCc: valid.reloadCc.replace(
+        "    ExtensionRegistry* registry = ExtensionRegistry::Get(profile);\n    if (!registry || registry->terminated_extensions().Contains(id)) {\n      return reply.Error(\"The extension didn't reload\");\n    }\n",
+        "",
+      ),
+    }).some((p) => p.includes("stays terminated")),
+  );
+  assert.ok(
+    checkTerminatedExtensionEnable({
+      ...valid,
+      reloadCc: valid.reloadCc.replace(
+        "registry->terminated_extensions().Contains(id)",
+        "registry->terminated_extensions().Contains(extension->id())",
+      ),
+    }).some((p) => p.includes("must not dereference extension")),
   );
   assert.ok(
     checkTerminatedExtensionEnable({

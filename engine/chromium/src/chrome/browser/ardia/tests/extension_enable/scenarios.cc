@@ -42,10 +42,16 @@ struct Profile {
   bool may_modify = true;
   bool must_remain_disabled = false;
   bool null_registry = false;
+  bool null_registry_after_find = false;
   bool null_system = false;
+  bool null_system_after_modify = false;
   bool null_policy = false;
+  bool null_policy_after_modify = false;
+  bool null_management_api = false;
   bool null_delegate = false;
   bool last_reload_path_empty = false;
+  int registry_gets = 0;
+  int system_gets = 0;
   int reloads = 0;
   int enables = 0;
   int disables = 0;
@@ -55,14 +61,30 @@ namespace extensions {
 
 class ExtensionRegistry {
  public:
+  static constexpr int EVERYTHING = 1;
   explicit ExtensionRegistry(Profile* profile) : profile_(profile) {}
   static ExtensionRegistry* Get(Profile* profile) {
-    if (!profile || profile->null_registry) {
+    if (!profile) {
+      return nullptr;
+    }
+    ++profile->registry_gets;
+    if (profile->null_registry ||
+        (profile->null_registry_after_find && profile->registry_gets > 1)) {
       return nullptr;
     }
     static ExtensionRegistry registry(nullptr);
     registry.profile_ = profile;
     return &registry;
+  }
+  const Extension* GetExtensionById(const std::string& id, int) const {
+    if (id != profile_->extension.id()) {
+      return nullptr;
+    }
+    if (profile_->enabled.Contains(id) || profile_->disabled.Contains(id) ||
+        profile_->terminated.Contains(id)) {
+      return &profile_->extension;
+    }
+    return nullptr;
   }
   const ExtensionSet& enabled_extensions() const { return profile_->enabled; }
   const ExtensionSet& terminated_extensions() const {
@@ -75,20 +97,32 @@ class ExtensionRegistry {
 
 class ManagementPolicy {
  public:
+  bool UserMayModifySettings(const Extension*, std::nullptr_t) const {
+    return may_modify;
+  }
   bool MustRemainDisabled(const Extension*, std::nullptr_t) const {
     return remain_disabled;
   }
+  bool may_modify = true;
   bool remain_disabled = false;
 };
 
 class ExtensionSystem {
  public:
   static ExtensionSystem* Get(Profile* profile) {
-    if (!profile || profile->null_system) {
+    if (!profile) {
+      return nullptr;
+    }
+    ++profile->system_gets;
+    if (profile->null_system ||
+        (profile->null_system_after_modify && profile->system_gets > 1)) {
       return nullptr;
     }
     static ExtensionSystem system;
-    system.null_policy_ = profile->null_policy;
+    system.null_policy_ =
+        profile->null_policy ||
+        (profile->null_policy_after_modify && profile->system_gets > 1);
+    system.policy_.may_modify = profile->may_modify;
     system.policy_.remain_disabled = profile->must_remain_disabled;
     return &system;
   }
@@ -114,9 +148,38 @@ class ManagementAPIDelegate {
   }
 };
 
+class ManagementAPI {
+ public:
+  class Factory {
+   public:
+    ManagementAPI* Get(Profile* profile) {
+      if (!profile || profile->null_management_api) {
+        return nullptr;
+      }
+      static ManagementAPI api;
+      api.null_delegate_ = profile->null_delegate;
+      return &api;
+    }
+  };
+  static Factory* GetFactoryInstance() {
+    static Factory factory;
+    return &factory;
+  }
+  const ManagementAPIDelegate* GetDelegate() const {
+    return null_delegate_ ? nullptr : &delegate_;
+  }
+
+ private:
+  bool null_delegate_ = false;
+  ManagementAPIDelegate delegate_;
+};
+
 }
 
 namespace ardia {
+
+using extensions::Extension;
+using extensions::ExtensionRegistry;
 
 struct Outcome {
   int answers = 0;
@@ -155,21 +218,7 @@ class Call {
   Outcome* outcome_;
 };
 
-const extensions::Extension* Find(Profile* profile, const std::string& id) {
-  return id == profile->extension.id() ? &profile->extension : nullptr;
-}
-
-bool UserMayModify(Profile* profile, const extensions::Extension*) {
-  return profile->may_modify;
-}
-
-const extensions::ManagementAPIDelegate* ManagementDelegate(Profile* profile) {
-  if (!profile || profile->null_delegate) {
-    return nullptr;
-  }
-  static const extensions::ManagementAPIDelegate delegate;
-  return &delegate;
-}
+#include "helpers.inc"
 
 class ExtensionsState {
  public:
@@ -315,6 +364,27 @@ void MissingExtensionRefused() {
          name, "does nothing");
 }
 
+void HelpersGuardNullsDirectly() {
+  const char* name = "real helper null guards";
+  Profile profile;
+  profile.terminated.ids.insert("reader");
+  Expect(ardia::Find(nullptr, "reader") == nullptr, name,
+         "Find rejects null profile");
+  Expect(!ardia::UserMayModify(nullptr, &profile.extension), name,
+         "UserMayModify rejects null profile");
+  Expect(!ardia::UserMayModify(&profile, nullptr), name,
+         "UserMayModify rejects null extension");
+  Expect(ardia::ManagementDelegate(nullptr) == nullptr, name,
+         "ManagementDelegate rejects null profile");
+  profile.null_management_api = true;
+  Expect(ardia::ManagementDelegate(&profile) == nullptr, name,
+         "ManagementDelegate rejects null api");
+  profile.null_management_api = false;
+  profile.null_delegate = true;
+  Expect(ardia::ManagementDelegate(&profile) == nullptr, name,
+         "ManagementDelegate rejects null delegate");
+}
+
 void NullServiceGuardsFailClosed() {
   const char* name = "missing profile services";
   {
@@ -323,10 +393,21 @@ void NullServiceGuardsFailClosed() {
     profile.null_registry = true;
     const ardia::Outcome outcome = Set(profile, true);
     Expect(outcome.answers == 1 && !outcome.error.empty(), name,
-           "null registry fails closed");
+           "null registry in Find fails closed");
     Expect(profile.reloads == 0 && profile.enables == 0 &&
                profile.disables == 0,
-           name, "null registry does nothing");
+           name, "null registry in Find does nothing");
+  }
+  {
+    Profile profile;
+    profile.terminated.ids.insert("reader");
+    profile.null_registry_after_find = true;
+    const ardia::Outcome outcome = Set(profile, true);
+    Expect(outcome.answers == 1 && !outcome.error.empty(), name,
+           "null registry after Find fails closed");
+    Expect(profile.reloads == 0 && profile.enables == 0 &&
+               profile.disables == 0,
+           name, "null registry after Find does nothing");
   }
   {
     Profile profile;
@@ -334,7 +415,16 @@ void NullServiceGuardsFailClosed() {
     profile.null_system = true;
     const ardia::Outcome outcome = Set(profile, true);
     Expect(outcome.answers == 1 && !outcome.error.empty(), name,
-           "null system fails closed");
+           "null system in UserMayModify fails closed");
+    Expect(profile.reloads == 0, name, "null system in UserMayModify stops");
+  }
+  {
+    Profile profile;
+    profile.terminated.ids.insert("reader");
+    profile.null_system_after_modify = true;
+    const ardia::Outcome outcome = Set(profile, true);
+    Expect(outcome.answers == 1 && !outcome.error.empty(), name,
+           "null system before MustRemainDisabled fails closed");
     Expect(profile.reloads == 0, name, "null system does not reload");
   }
   {
@@ -343,8 +433,26 @@ void NullServiceGuardsFailClosed() {
     profile.null_policy = true;
     const ardia::Outcome outcome = Set(profile, true);
     Expect(outcome.answers == 1 && !outcome.error.empty(), name,
-           "null policy fails closed");
+           "null policy in UserMayModify fails closed");
+    Expect(profile.reloads == 0, name, "null policy in UserMayModify stops");
+  }
+  {
+    Profile profile;
+    profile.terminated.ids.insert("reader");
+    profile.null_policy_after_modify = true;
+    const ardia::Outcome outcome = Set(profile, true);
+    Expect(outcome.answers == 1 && !outcome.error.empty(), name,
+           "null policy before MustRemainDisabled fails closed");
     Expect(profile.reloads == 0, name, "null policy does not reload");
+  }
+  {
+    Profile profile;
+    profile.terminated.ids.insert("reader");
+    profile.null_management_api = true;
+    const ardia::Outcome outcome = Set(profile, false);
+    Expect(outcome.answers == 1 && !outcome.error.empty(), name,
+           "null management api fails closed");
+    Expect(profile.disables == 0, name, "null management api does not disable");
   }
   {
     Profile profile;
@@ -368,6 +476,7 @@ int main() {
   DisabledTurnsOn();
   PolicyStillRefuses();
   MissingExtensionRefused();
+  HelpersGuardNullsDirectly();
   NullServiceGuardsFailClosed();
   if (failures) {
     return 1;

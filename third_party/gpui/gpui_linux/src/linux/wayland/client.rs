@@ -3816,6 +3816,11 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for WaylandClientStatePtr {
                     return;
                 }
 
+                let repeats = if repeats {
+                    gpui::NativeRepeat::WorkedOut
+                } else {
+                    gpui::NativeRepeat::No
+                };
                 match key_state {
                     wl_keyboard::KeyState::Pressed if !plan.modifier => {
                         let mut keystroke =

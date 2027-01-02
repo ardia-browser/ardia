@@ -527,3 +527,104 @@ fn a_press_that_only_seems_to_repeat_says_so_and_is_never_dropped(cx: &mut TestA
     }
     crate::note_key_repeats(false);
 }
+
+#[crate::test]
+fn only_the_last_press_decides_whether_a_repeat_is_certain(cx: &mut TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    const LENGTH: u32 = 4;
+    let window = cx.add_window(|_, cx| ClosesOnKey(cx.focus_handle()));
+    let window = AnyWindowHandle::from(window);
+    let kinds = [
+        (NativeRepeat::No, false),
+        (NativeRepeat::No, true),
+        (NativeRepeat::Yes, false),
+        (NativeRepeat::WorkedOut, false),
+        (NativeRepeat::WorkedOut, true),
+        (NativeRepeat::SeemsTo, false),
+    ];
+    for plan in 0..kinds.len().pow(LENGTH) {
+        for at in 0..LENGTH {
+            let (repeat, is_held) = kinds[plan / kinds.len().pow(at) % kinds.len()];
+            let press = KeyDownEvent {
+                keystroke: Keystroke::parse("a").unwrap(),
+                is_held,
+                prefer_character_input: false,
+            };
+            dispatch_native_key(repeat, Vec::new(), || {
+                cx.update_window(window, |_, window, cx| {
+                    window.dispatch_event(press.to_platform_input(), cx);
+                })
+                .unwrap()
+            });
+            let repeats = is_held || repeat != NativeRepeat::No;
+            let certain = is_held || repeat == NativeRepeat::Yes;
+            for lets_go in [false, true] {
+                if lets_go {
+                    crate::note_key_let_go();
+                }
+                assert_eq!(crate::key_repeats(), repeats, "{repeat:?} {is_held}");
+                assert_eq!(
+                    crate::key_certainly_repeats(),
+                    certain,
+                    "{repeat:?} {is_held}"
+                );
+            }
+        }
+    }
+    dispatch_native_key(NativeRepeat::WorkedOut, Vec::new(), || {
+        cx.update_window(window, |_, window, cx| {
+            let press = KeyDownEvent {
+                keystroke: Keystroke::parse("a").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            window.dispatch_event(press.to_platform_input(), cx);
+        })
+        .unwrap()
+    });
+    assert!(crate::key_repeats() && !crate::key_certainly_repeats());
+    crate::note_key_repeats(true);
+    assert!(
+        crate::key_certainly_repeats(),
+        "a page or a Mac says so itself"
+    );
+    crate::note_key_repeats(false);
+}
+
+#[crate::test]
+fn a_worked_out_repeat_stops_with_its_window_and_one_that_only_seems_so_does_not(
+    cx: &mut TestAppContext,
+) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    for (repeat, windows_left) in [(NativeRepeat::WorkedOut, 1), (NativeRepeat::SeemsTo, 0)] {
+        let [first, second] = [(); 2].map(|()| {
+            let window = cx.add_window(|_, cx| ClosesOnKey(cx.focus_handle()));
+            window
+                .update(cx, |view, window, cx| window.focus(&view.0, cx))
+                .unwrap();
+            AnyWindowHandle::from(window)
+        });
+        for (window, repeat) in [(first, NativeRepeat::No), (second, repeat)] {
+            let press = KeyDownEvent {
+                keystroke: Keystroke::parse("ctrl-shift-w").unwrap(),
+                is_held: false,
+                prefer_character_input: false,
+            };
+            dispatch_native_key(repeat, Vec::new(), || {
+                cx.update_window(window, |_, window, cx| {
+                    window.dispatch_event(press.to_platform_input(), cx);
+                })
+            })
+            .unwrap();
+        }
+        assert_eq!(cx.windows().len(), windows_left, "{repeat:?}");
+        for window in cx.windows() {
+            cx.update_window(window, |_, window, _| window.remove_window())
+                .unwrap();
+        }
+    }
+}

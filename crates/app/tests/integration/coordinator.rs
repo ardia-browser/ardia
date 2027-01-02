@@ -1245,6 +1245,12 @@ fn menu_commands_platform_focus_window_close_and_dock_profiles() {
     });
     h.pump();
     assert_eq!(tabs(&first), before + 1);
+    let hidden = || h.state().auto_hides_tabs(first.as_str());
+    let before = hidden();
+    gpui::note_key_repeats(true);
+    h.app.run_command("toggleSidebar", None).unwrap();
+    gpui::note_key_repeats(false);
+    assert_eq!(hidden(), !before, "a held key says nothing about a script");
     let (bf, bs) = (tabs(&first), tabs(&second));
     h.app.run_command("newTab", None).unwrap();
     h.pump();

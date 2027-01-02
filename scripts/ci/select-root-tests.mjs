@@ -23,6 +23,7 @@ const RUN_BY_ANOTHER_WORKFLOW = [
   /^needs Clang and llvm-profdata$/,
   /^needs lsof and (?:flock|lockf|a user who can be refused)$/,
   /^needs origin\/main$/,
+  /^needs sudo -n unshare --net$/,
   / is a fallback the helper always searches$/,
 ];
 const RUN_BY_HAND = /\bARDIA_TEST_REAL_\w+/;
@@ -178,12 +179,31 @@ const MAC_PARTS = {
 };
 const MAC_FILE_SECONDS = 3;
 
+export const ALWAYS_RUN_TESTS = [
+  "scripts/ci/apt-update.test.mjs",
+  "scripts/ci/mobile-tests-run.test.mjs",
+  "scripts/ci/test-files-run.test.mjs",
+  "tools/checks/code-map.test.mjs",
+  "tools/checks/design-tokens-check.test.mjs",
+  "tools/checks/parity-check.test.mjs",
+  "tools/checks/telemetry-schema-check.test.mjs",
+];
+
+const CHECKS_ACTION_TESTS = [
+  "integrations/raycast/src/scripts.test.ts",
+  "apps/site/server/test/*.test.mjs",
+  "tools/checks/conventions/conventions.test.mjs",
+  "tools/checks/invariants.test.mjs",
+  "tools/checks/security/boundaries.test.mjs",
+];
+
 const FULL_RUN_FILES = new Set([
   "package.json",
   "pnpm-lock.yaml",
   "pnpm-workspace.yaml",
   ".nvmrc",
   ".github/workflows/ci.yml",
+  ".github/actions/checks/action.yml",
 ]);
 
 const TEST_FILE_PATTERN = /\.test\.[cm]?[jt]sx?$|(?:-test\.mjs|Tests\.swift|Test\.kt)$|(?:^|\/)test_[^/]+\.py$/;
@@ -246,6 +266,8 @@ export function globToRegExp(glob) {
     .replace(/\u0001/g, "(?:.*/)?");
   return new RegExp(`^${escaped}$`, "s");
 }
+
+export const runByChecksAction = (file) => CHECKS_ACTION_TESTS.some((glob) => globToRegExp(glob).test(file));
 
 export const PYTHON_SCRIPT_PATTERN = /\.py$|(?:^|\/)[^./]+$/s;
 
@@ -462,10 +484,10 @@ export function namesFile(named, file, folderDepth = 2) {
 }
 
 export function scopedTestFiles({ globs, allGlobs, changedFiles, expand, namedPathsOf }) {
-  const selected = expand(globs);
+  const selected = expand([...globs, ...ALWAYS_RUN_TESTS]);
   const all = expand(allGlobs);
   if (!selected || !all) return null;
-  const files = new Set(selected);
+  const files = new Set([...selected, ...all.filter((testFile) => changedFiles.includes(testFile))]);
   for (const testFile of all) {
     if (files.has(testFile)) continue;
     const named = namedPathsOf(testFile);
@@ -523,11 +545,31 @@ export function testSource(testFile) {
 }
 
 function namedPathsOnDisk(testFile) {
+  let source;
   try {
-    return namedPaths(testFile, testSource(testFile));
+    source = testSource(testFile);
   } catch {
     return new Set();
   }
+  const named = new Set();
+  const modules = new Set([testFile]);
+  for (const file of modules) {
+    const text = file === testFile ? source : textOnDisk(file);
+    if (!text) continue;
+    for (const path of namedPaths(file, text)) named.add(path);
+    for (const [, specifier] of text.matchAll(/\b(?:from\s*|import\s*(?:\(\s*)?|require\s*\(\s*)["'](\.\.?\/[^"'\n]+)["']/g)) {
+      const path = posix.join(posix.dirname(file), specifier);
+      if (path.startsWith("../")) continue;
+      named.add(path);
+      if (!/\.[cm]?[jt]sx?$/.test(path) || modules.has(path)) continue;
+      try {
+        if (realpathSync.native(path) === join(process.cwd(), path) && fs.statSync(path).isFile()) modules.add(path);
+      } catch {
+        continue;
+      }
+    }
+  }
+  return named;
 }
 
 function readChangedFiles() {
@@ -882,7 +924,8 @@ async function runTests() {
     changedFiles,
     textOf: changedTexts(changedFiles),
   });
-  const files = full ? expandFromDisk(globs) : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromDisk, namedPathsOf: namedPathsOnDisk });
+  const selected = full ? expandFromDisk(globs) : scopedTestFiles({ globs, allGlobs, changedFiles, expand: expandFromDisk, namedPathsOf: namedPathsOnDisk });
+  const files = process.env.GITHUB_JOB === "root-tests" ? selected.filter((file) => !runByChecksAction(file)) : selected;
   const { shard, totalShards, concurrency } = shardSettings();
   const penalty = totalShards > 1 ? shardOnePenalty(process.env) : 0;
   const units = testUnits(files);

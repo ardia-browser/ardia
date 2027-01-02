@@ -157,7 +157,8 @@ jobs:
       - name: Root script tests
         env:
           ARDIA_REQUIRE_CRASH_FIXTURES: "1"
-          FULL_CI: "true"
+          EVENT_NAME: ${{ github.event_name }}
+          FULL_CI: ${{ contains(github.event.pull_request.labels.*.name, 'full-ci') }}
           SHARD: ${{ matrix.shard }}
           SHARDS: ${{ strategy.job-total }}
         run: node scripts/ci/select-root-tests.mjs --run

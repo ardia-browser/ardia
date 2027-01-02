@@ -286,7 +286,7 @@ test("the test page is asked for once, after the first frame", { skip: process.p
   }
 });
 
-describe("with a made-up app", { concurrency: 4, skip: !linux }, () => {
+describe("with a made-up app", { concurrency: 4, skip: !linux && "needs sudo -n unshare --net" }, () => {
   test("an app that reports each crash once passes every case", async (t) => {
     const { status, text, results } = await runFake(t, "none", "on,abort,page,off,later,other");
     assert.equal(status, 0, text);

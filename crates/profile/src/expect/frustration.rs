@@ -84,7 +84,8 @@ impl Frustration {
         let slot = self
             .opened
             .iter()
-            .position(|slot| slot.is_none_or(|(id, _)| id == window))
+            .position(|slot| slot.is_some_and(|(id, _)| id == window))
+            .or_else(|| self.opened.iter().position(Option::is_none))
             .or_else(|| {
                 self.opened
                     .iter()

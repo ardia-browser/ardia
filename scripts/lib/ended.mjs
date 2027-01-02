@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { setTimeout as sleep } from "node:timers/promises";
+import { hasEnded } from "./pid.mjs";
 import { STUCK } from "./stuck.mjs";
 
 const stateOf = (pid) => spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout ?? "";
@@ -13,7 +14,7 @@ export async function ended(pid, { limit = STUCK, now = Date.now, wait = sleep, 
       if (error.code === "ESRCH") return true;
       throw error;
     }
-    if (state(pid).trim().startsWith("Z")) return true;
+    if (hasEnded(state(pid).trim())) return true;
     if (now() >= end) return false;
   }
 }

@@ -9,21 +9,11 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { endGroup } from "../../lib/end-group.mjs";
-import { isAlive } from "../../lib/pid.mjs";
+import { runningState } from "../../lib/pid.mjs";
 
 const execFile = promisify(execFileCallback);
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const skip = process.platform === "win32";
-
-function isRunning(pid) {
-  if (process.platform !== "linux") return isAlive(Number(pid));
-  try {
-    return !/\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
-  } catch (error) {
-    if (error.code === "ENOENT" || error.code === "ESRCH") return false;
-    throw error;
-  }
-}
 
 const RUNNER = `
 import importlib.machinery, importlib.util, os, pathlib, signal, subprocess, sys, tempfile, threading, time
@@ -103,11 +93,12 @@ async function interrupted(t, body, { jobs = 1, wakes = false, stop = "SIGINT", 
   const closed = once(run, "close");
   const [, signal] = await once(run, "exit");
   clearTimeout(late);
-  const alive = readdirSync(join(tmp, "busy")).filter((name) => /^\d+$/.test(name) && isRunning(name));
+  const pids = readdirSync(join(tmp, "busy")).filter((name) => /^\d+$/.test(name));
+  const survivors = pids.map((pid) => ({ pid, state: runningState(Number(pid)) })).filter(({ state }) => state !== null);
   await endGroup(run);
   await closed;
   assert.equal(signal, stop, output);
-  assert.deepEqual(alive, [], `children left running: ${output}`);
+  assert.deepEqual(survivors, [], `children left running: ${output}`);
   assert.deepEqual(readdirSync(join(tmp, "scratch")), [], `left behind: ${output}`);
   return { tmp, output };
 }
@@ -361,7 +352,7 @@ for (const stop of ["SIGINT", "SIGTERM"])
     clearTimeout(late);
     assert.match(child ?? "", /^\d+$/);
     assert.equal(signal, stop);
-    assert.equal(isRunning(child), false, `${child} was left running`);
+    assert.equal(runningState(Number(child)), null, `${child} was left running`);
   });
 
 test("a build that can't find what to stop says so once and still ends", { skip: process.platform !== "linux" }, async (t) => {

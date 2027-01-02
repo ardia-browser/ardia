@@ -17,6 +17,7 @@ test("a process nobody has reaped yet has ended, and one that keeps running has 
   let clock = 0;
   const options = { limit: 100, signal: () => {}, now: () => clock, wait: (ms) => { clock += ms; } };
   assert.equal(await ended(42, { ...options, state: () => "Z+\n" }), true);
+  assert.equal(await ended(42, { ...options, state: () => "X\n" }), true);
   assert.equal(await ended(42, { ...options, state: () => "S\n" }), false);
   assert.equal(await ended(42, { ...options, state: () => "" }), false, "a ps that says nothing proves nothing");
   assert.equal(clock, 200);

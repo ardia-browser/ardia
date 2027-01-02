@@ -8,7 +8,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { isAlive } from "../../lib/pid.mjs";
+import { isAlive, runningState } from "../../lib/pid.mjs";
 import { stopApps } from "./rival-stop.mjs";
 
 const PID_MODULE = new URL("../../lib/pid.mjs", import.meta.url);
@@ -279,10 +279,7 @@ const freePort = () => new Promise((resolve) => {
   });
 });
 
-const running = (pid) => {
-  const state = spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
-  return state !== "" && !state.startsWith("Z");
-};
+const running = (pid) => runningState(pid) !== null;
 
 const callsOf = (parent, call) => spawnSync("ps", ["-A", "-ww", "-o", "pid=,ppid=,args="], { encoding: "utf8" }).stdout
   .split("\n").filter((line) => Number(line.trim().split(/\s+/)[1]) === parent && line.includes(call)).map((line) => Number(line.trim().split(/\s+/)[0]));

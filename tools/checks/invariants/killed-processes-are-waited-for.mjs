@@ -64,6 +64,26 @@ test("no Node test looks once for a process it had killed, unless the code under
   assert.deepEqual(Object.keys(waitsItself).filter((path) => !found.some((look) => look.path === path)), [], "remove the exceptions that no longer look once");
 });
 
+const readsZombiesItself = {
+  "scripts/build/linux/smoke-webui.mjs": "drops zombies from a sandbox listing and asks about no process's end",
+  "scripts/build/linux/smoke.mjs": "runs in lab guests without scripts/lib/pid.mjs; its /proc rows count X, and macOS ps has no X",
+  "scripts/lib/pid.test.mjs": "waits for a real zombie group leader",
+};
+const zombieOnly = /\.startsWith\(\s*["']Z["']\s*\)|[!=]==?\s*["']Z["']|["']Z["']\s*[!=]==?|\\\) Z/;
+const zombieOnlyLines = (source) => source.split("\n").flatMap((line, index) => (zombieOnly.test(line) ? [index + 1] : []));
+
+test("Node scripts ask hasEnded() whether a process state means it ended, since a reaped process is briefly X, not Z (#19983)", () => {
+  for (const wrong of ['return !/\\) Z/.test(stat);', 'return state !== "" && !state.startsWith("Z");', 'const up = fields[0] !== "Z";', "if ('Z' === state) return;"])
+    assert.deepEqual(zombieOnlyLines(wrong), [1], wrong);
+  for (const fine of ["return !hasEnded(state);", 'assert.equal(hasEnded("Z"), true);', 'procStat(100, "Z", 100, 1)', 'stamp.endsWith("Z")'])
+    assert.deepEqual(zombieOnlyLines(fine), [], fine);
+  const scripts = execFileSync("git", ["ls-files", "scripts/**/*.mjs", "scripts/**/*.cjs"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
+  assert.ok(scripts.includes("scripts/build/linux/interruptible.test.mjs"));
+  const found = scripts.flatMap((path) => zombieOnlyLines(read(path)).map((line) => ({ path, line })));
+  assert.deepEqual(found.filter(({ path }) => !readsZombiesItself[path]).map(({ path, line }) => `${path}:${line}`), [], "use hasEnded() or runningState() from scripts/lib/pid.mjs");
+  assert.deepEqual(Object.keys(readsZombiesItself).filter((path) => !found.some((look) => look.path === path)), [], "remove the exceptions that no longer look for a zombie");
+});
+
 const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 const braceBlock = (source, open) => {

@@ -8,6 +8,7 @@ import { availableParallelism } from "node:os";
 import { EXTENSION_SETTINGS, LOAD_EXTENSION_SWITCH, PROBE_NAME, siteControlsPoint, verifyExtensionPopup, FIELD_COLOR, PAGE_COLOR, X11_COMMAND_BAR_SHOTS, X11_MENU_SHOTS, verifyX11CommandBar, backtraceCommand, displayLaunch, isTransientStartupTimeout, menuBoxOverPage, pagePressAway, fieldPress, verifyX11Menu, captureBacktrace, checkLayout, crashedBeforeSocket, FIRST_PAGE_WAIT_LOG, firstPageHoldVerdict, PAINT_MIN_PIXELS, paintVerdict, parseArgs, parseProcStat, quitOnceReady, resolveAppLayout, RPM_REPOSITORY_FILES, runSmoke, sampleScreenWithX11, statusReady, tabLoaded, tryConnectUnix, unpackPackage, waitForPaint, watchProcessFamily, xDisplayOf, COMPOSITED_START, launchCommand } from "./smoke.mjs";
 import { describe, test } from "node:test";
 import { EXTENSION_UI, extensionDraw, extensionPress, paintedScreen, blankScreen, makeTempDir, killRecorded, fakeApp, alive, OUTPUT, PAGE_RECT, FIELD_RECT } from "./smoke-fixtures.mjs";
+import { hasEnded, statState } from "../../lib/pid.mjs";
 import { writeSeededBlocker } from "../ubo/fixture.mjs";
 
 const SMOKE_CONCURRENCY = Math.min(4, availableParallelism());
@@ -1031,7 +1032,7 @@ test("a compositor that exits while the launcher runs stops the launcher and fai
 function blockUntilEnded(pid) {
   const pause = new Int32Array(new SharedArrayBuffer(4));
   for (const until = Date.now() + 10_000; Date.now() < until; Atomics.wait(pause, 0, 0, 1)) {
-    if (/^\d+ \(.*\) Z /s.test(readFileSync(`/proc/${pid}/stat`, "utf8"))) return;
+    if (hasEnded(statState(readFileSync(`/proc/${pid}/stat`, "utf8")))) return;
   }
   throw new Error(`process ${pid} never ended`);
 }

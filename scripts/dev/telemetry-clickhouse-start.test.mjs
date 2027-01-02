@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
+import { hasEnded } from "../lib/pid.mjs";
 
 const START = readFileSync(new URL("../../infra/telemetry/clickhouse/start.sh", import.meta.url), "utf8");
 
@@ -72,7 +73,7 @@ function start(t, { source = START, schemaStatus = 0, tables = "", stopSteps = 1
     }
   };
   const children = () => spawnSync("ps", ["-A", "-o", "ppid=,pid="], { encoding: "utf8" }).stdout.split("\n").filter((line) => Number(line.trim().split(/\s+/)[0]) === child.pid).length;
-  const group = () => spawnSync("ps", ["-A", "-o", "pgid=,stat=,args="], { encoding: "utf8" }).stdout.split("\n").map((line) => line.trim().split(/\s+/)).filter(([pgid, stat]) => Number(pgid) === child.pid && !stat.startsWith("Z")).map((row) => row.join(" "));
+  const group = () => spawnSync("ps", ["-A", "-o", "pgid=,stat=,args="], { encoding: "utf8" }).stdout.split("\n").map((line) => line.trim().split(/\s+/)).filter(([pgid, stat]) => Number(pgid) === child.pid && !hasEnded(stat)).map((row) => row.join(" "));
   return {
     child,
     clean,

@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { endGroup, killGroup } from "../../lib/end-group.mjs";
-import { groupAlive } from "../../lib/pid.mjs";
+import { groupAlive, hasEnded } from "../../lib/pid.mjs";
 
 const locked = join(dirname(fileURLToPath(import.meta.url)), "locked");
 const canLock = process.platform !== "win32" && spawnSync("bash", ["-c", "command -v lockf || command -v flock"]).status === 0;
@@ -563,7 +563,7 @@ describe("locked", { concurrency }, () => {
     );
     assert.match(result.stdout, /^rc=1$/m);
     const state = (await runCmd("ps", ["-o", "stat=", "-p", String(decoy.pid)])).stdout.trim();
-    assert.ok(state && !state.startsWith("Z"), `the process the planted record names is untouched (state ${state || "gone"})`);
+    assert.ok(state && !hasEnded(state), `the process the planted record names is untouched (state ${state || "gone"})`);
   });
 
   test("locked cargo finds Homebrew's keg-only rustup cargo when neither PATH nor ~/.cargo/bin has one", { skip: !canLock && "needs lockf or flock" }, async (t) => {

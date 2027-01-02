@@ -80,6 +80,8 @@ test("the unlocked Mac keeps the keyboard tests and the release smoke tests", ()
   assert.deepEqual(steps, {
     "AppKit keyboard and activation regressions": "inputs.mode == 'ci' && inputs.mac_keyboard",
     "Smoke and verify the Sparkle signatures": "inputs.mode == 'release'",
+    "timeout for the update test": "inputs.mode == 'release' && matrix.cpu == 'arm64'",
+    "The newest published build updates to this one": "inputs.mode == 'release' && matrix.cpu == 'arm64'",
   });
   assert.equal(jobs.test.if, "!cancelled() && needs.build.result == 'success' && ((inputs.mode == 'release' && needs.sign.result == 'success') || (inputs.mode == 'ci' && inputs.mac_keyboard))");
   assert.equal(jobs.test["runs-on"], "${{ matrix.cpu == 'x64' && 'blacksmith-6vcpu-macos-27' || 'macos-26' }}");

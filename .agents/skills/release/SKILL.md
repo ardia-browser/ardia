@@ -25,7 +25,7 @@ There are two channels (`.agents/guides/releasing-reference.md` › Channels):
   landing-page refresh. It's a GitHub prerelease, so the site's download,
   the README and fetch-engine (all on `releases/latest`) keep pointing at stable.
 - **Stable** (`0.2.37`): everything below. From the candidate to publish, the checks take about 45 min: CI's
-  `macos-smoke`, `macos-smoke-rn` and `gpui-update-smoke` jobs (`macos-smoke.sh` against the newest published stable), then the stable
+  update test in `macos / test (arm64)` (`macos-smoke.sh` against the newest published stable) and the stable
   perf gate's preparation and two timed rounds (about 40 min), all in `scripts/perf/desktop/stable-gate.sh`
   under one perflab lock. The site's benchmarks run on the Mac mini beside them or after publishing, never in front of
   it. Its perf is compared with the previous **stable** release, never a nightly.
@@ -69,7 +69,7 @@ For each fix:
      The quick nightly gate). On a FAIL don't publish: report the failing rows with both medians and the per-round
      deltas, and find the cause like any regression. Publish over a FAIL only when the owner says so in the thread
      ("publish over the gate"), by hand ("Promoting a dry run" in step 5), and say in the report which rows failed.
-   - Smoke test: CI's `gpui-update-smoke` job must pass (step 4). Its update test runs
+   - Smoke test: CI's update test in `macos / test (arm64)` must pass (step 4). It runs
      the nightly's own appcast item twice: a copy of the previous nightly on Stable must not be offered it, one on
      Nightly must install it.
    - Publishing tags the commit the dry run built and runs `publish.sh` (a prerelease; the merged feed goes onto the
@@ -99,12 +99,9 @@ For each fix:
 **The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › The GPUI app as the Mac app): dispatch the
 loop above, or a stable, with `version` and `dry_run`; `gpui_ref` defaults to the dispatched commit, whose checks must
 be green. CI builds `crates/app` as `com.ardia.browser`, refuses an engine older than the newest release's
-Chromium, signs and notarizes it, and its `macos-smoke`, `macos-smoke-rn` and `gpui-update-smoke` jobs (`macos-smoke.sh` against the newest published build
-of the release's own channel: the appcast item on that channel, Sparkle and, on CI, the delta from that build,
-entitlement parity and data carry-over) must pass before publish. The carry-over is `carryover.sh --gpui` from
-a React Native build (the build it replaces, else the newest React Native stable the feed still offers: 0.2.50 for
-0.2.51 and after it), plus `carryover.sh --gpui-update` once the build it replaces and the newest stable are both the
-GPUI app. Locally:
+Chromium, signs and notarizes it, and the update test in `macos / test (arm64)` (`macos-smoke.sh` against the newest published build
+of the release's own channel: the appcast item on that channel, Sparkle and, on CI, the delta from that build, and
+entitlement parity) must pass before publish. Locally:
 `RELEASE_PROVISIONING_PROFILE=<Developer ID profile> scripts/release/release.sh <version>`, then `macos-smoke.sh dist/<version>
 <version>` (`SPARKLE_SDK=<folder with the Sparkle release's Sparkle.framework>`, else `scripts/release/sparkle.sh`
 fetches it; `SMOKE_SIGNING_IDENTITY=<hash>` without an Apple Development identity; `GPUI_SMOKE_PLAN=1` prints which
@@ -252,9 +249,9 @@ Notarization adds a few minutes per submission.
 
 ## 4. Smoke test the build
 
-Every release runs `macos-smoke.sh` before publishing. CI's `gpui-update-smoke` checks the final stapled ZIP, appcast
-and updates while `dmg` builds and notarizes the Apple Silicon disk image from that ZIP. The update check must pass
-before `publish`. To check a local build from `release.sh`, run
+Every release runs `macos-smoke.sh` before publishing. CI's `macos / test (arm64)` job checks the final ZIP, appcast
+and deltas that `sign` made (`GPUI_SMOKE_SCOPE=updates`). The update test must pass before `publish`; it doesn't run
+for the Intel app. To check a local build from `release.sh`, run
 
 ```bash
 scripts/release/macos-smoke.sh dist/<version> <version>     # dist/<version>-rc for a candidate
@@ -411,8 +408,8 @@ Launch checks run on separate runners (`.agents/guides/releasing-reference.md` �
 the same build as a release candidate (`release.sh --rc`, signed and notarized), published nowhere. Its preflight
 fails on everything a real run would, except a nightly that's already released at the checkout's build and still the
 newest build (the feed must list it; a published tag alone fails), which
-only warns (`publish.sh --dry-run` refuses an already released stable anyway). Its `gpui-update-smoke` job
-already ran the smoke test on it (step 4). To run it again locally or gate a stable on it, run
+only warns (`publish.sh --dry-run` refuses an already released stable anyway). Its `macos / test (arm64)` job
+already ran the update test on it (step 4). To run it again locally or gate a stable on it, run
 
 ```bash
 gh run download <id> -R ardia-browser/ardia -n release -D dist/<version>-rc

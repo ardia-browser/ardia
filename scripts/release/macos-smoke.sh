@@ -80,6 +80,9 @@ against=nightly
 [ "$new_kind" = react-native ] || against="$track"
 feed_exit=0
 feed_status="$(curl -sSL --retry 3 -o "$work/published.xml" -w '%{http_code}' "${GPUI_SMOKE_FEED:-$LATEST_DOWNLOAD_URL/appcast.xml}" 2>"$work/feed.err")" || feed_exit=$?
+if [ "$feed_exit" = 0 ] && grep -q '^curl: (18)' "$work/feed.err"; then
+  feed_exit=18
+fi
 [ "$feed_exit" = 0 ] || die "couldn't fetch the published appcast (curl exit $feed_exit, HTTP ${feed_status:-none}): $(head -c 200 "$work/feed.err")"
 case "$feed_status" in
   200 | 000)

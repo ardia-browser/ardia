@@ -600,3 +600,13 @@ jobs:
           ditto -x -k "assets/$stem.zip" assets/export
           scripts/release/launch-check.sh assets/export/Ardia.app
           scripts/release/check-sparkle.sh "$PWD/assets" "$VERSION"
+      - name: timeout for the update test
+        if: inputs.mode == 'release' && matrix.cpu == 'arm64'
+        run: scripts/ci/ensure-timeout.sh
+      - name: The newest published build updates to this one
+        if: inputs.mode == 'release' && matrix.cpu == 'arm64'
+        env:
+          GPUI_SMOKE_SCOPE: updates
+          SMOKE_REAL_IDENTITY: '1'
+          SMOKE_ADHOC_FALLBACK: '1'
+        run: scripts/release/macos-smoke.sh "$PWD/assets" "$VERSION"

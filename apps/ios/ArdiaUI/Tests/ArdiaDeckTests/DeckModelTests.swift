@@ -1370,4 +1370,100 @@ struct DeckModelTests {
     #expect(text.contains(".onAppear { controller.enter() }"))
     #expect(!text.contains("isIncognito"))
   }
+
+  @Test func `opening a regular search result keeps the filter during transition, skips saving filtered scroll, and clears on re-entry`() throws {
+    let core = PreviewCoreServices(
+      tabs: [
+        CoreTab(id: "org", url: "https://example.org/", title: "Example Org", isPrivate: false, lastActiveMs: 1),
+        CoreTab(id: "com", url: "https://example.com/", title: "Example Com", isPrivate: false, lastActiveMs: 2),
+      ],
+      selectedId: "com"
+    )
+    let app = AppModel(core: core, haptics: Haptics(recordsPlayed: true))
+    let deck = DeckModel(source: ShellDeckSource(model: app), app: app)
+    deck.enter(focusing: "com")
+
+    deck.setQuery("example.org")
+    #expect(deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["org"])
+
+    deck.scroll.set(0.3)
+    let orgTab = try #require(deck.tabs.first)
+    #expect(deck.open(orgTab))
+    #expect(deck.query == "example.org")
+    #expect(deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["org"])
+
+    deck.enter(focusing: orgTab.id)
+    #expect(deck.query == "")
+    #expect(!deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["org", "com"])
+    #expect(deck.focusedTab?.id == "org")
+    #expect(deck.scroll.value == 0)
+  }
+
+  @Test func `opening an incognito search result clears the search on re-entry and shows all incognito tabs`() throws {
+    let core = PreviewCoreServices(
+      tabs: [
+        CoreTab(id: "p1", url: "https://example.com/", title: "Private Com", isPrivate: true, lastActiveMs: 1),
+        CoreTab(id: "p2", url: "https://example.org/", title: "Private Org", isPrivate: true, lastActiveMs: 2),
+      ],
+      selectedId: "p1"
+    )
+    let app = AppModel(core: core, haptics: Haptics(recordsPlayed: true))
+    let deck = DeckModel(source: ShellDeckSource(model: app), app: app)
+    deck.enter(focusing: "p1")
+    #expect(deck.side == .incognito)
+
+    deck.setQuery("example.org")
+    #expect(deck.tabs.map(\.id) == ["p2"])
+    let orgTab = try #require(deck.tabs.first)
+    #expect(deck.open(orgTab))
+    #expect(deck.query == "example.org")
+
+    deck.enter(focusing: orgTab.id)
+    #expect(deck.side == .incognito)
+    #expect(deck.query == "")
+    #expect(!deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["p1", "p2"])
+    #expect(deck.focusedTab?.id == "p2")
+  }
+
+  @Test func `leaving Tabs without opening a card clears the search on re-entry`() {
+    deck.setQuery("tab 4")
+    #expect(deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["t4"])
+
+    deck.enter(focusing: "t3")
+    #expect(deck.query == "")
+    #expect(!deck.isSearching)
+    #expect(deck.tabs.map(\.id) == ["t1", "t2", "t3", "t4", "t5"])
+    #expect(deck.focusedTab?.id == "t3")
+  }
+
+  @Test func `opening a tab without searching still restores its scroll position on re-entry`() throws {
+    deck.enter(focusing: "t3")
+    deck.scroll.set(2.3)
+    let tab = try #require(deck.tabs.first { $0.id == "t3" })
+    #expect(deck.open(tab))
+
+    deck.enter(focusing: "t3")
+    #expect(deck.scroll.value == 2.3)
+    #expect(deck.focusedTab?.id == "t3")
+  }
+
+  @Test func `clearing a search manually before opening a tab still restores its scroll position on re-entry`() throws {
+    deck.setQuery("tab 4")
+    #expect(deck.isSearching)
+    deck.setQuery("")
+    #expect(!deck.isSearching)
+
+    deck.scroll.set(2.3)
+    let tab = try #require(deck.tabs.first { $0.id == "t3" })
+    #expect(deck.open(tab))
+
+    deck.enter(focusing: "t3")
+    #expect(deck.scroll.value == 2.3)
+    #expect(deck.focusedTab?.id == "t3")
+  }
 }

@@ -70,8 +70,14 @@ struct DeckGridView: View {
       }
     }
     .onChange(of: deck.tabs.count) { old, new in absorbLostRows(from: old, to: new, layout: layout) }
-    .onChange(of: deck.query) { _, _ in
-      if let last = deck.tabs.last { position.scrollTo(id: last.id) }
+    .onChange(of: deck.query) { _, query in
+      if !query.isEmpty {
+        if let last = deck.tabs.last { position.scrollTo(id: last.id) }
+      } else if let selected = deck.snapshot.selectedId, deck.tabs.contains(where: { $0.id == selected }) {
+        position.scrollTo(id: selected, anchor: .center)
+      } else if let last = deck.tabs.last {
+        position.scrollTo(id: last.id, anchor: .center)
+      }
     }
   }
 

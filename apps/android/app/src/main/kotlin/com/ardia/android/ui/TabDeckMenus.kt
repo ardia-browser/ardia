@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
@@ -77,6 +78,10 @@ object DeckMenuWords {
     const val recentlyClosed = "Recently Closed Tabs"
     const val nothingClosed = "Tabs you close appear here."
     const val undo = "Undo"
+    const val library = "Library"
+    const val submenu = "Submenu"
+
+    fun back(title: String): String = "Back, $title"
 
     fun closeDuplicates(count: Int): String = "Close Duplicate Tabs ($count)"
 
@@ -90,7 +95,7 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, miniPlayer: MiniPl
     val undo = remember { SnackbarHostState() }
     val snapshot by browser.snapshot.collectAsState()
     var menu by remember { mutableStateOf(false) }
-    var sorting by remember { mutableStateOf(false) }
+    var submenu by remember { mutableStateOf<String?>(null) }
     var closedSheet by remember { mutableStateOf(false) }
     var groupsSheet by remember { mutableStateOf(false) }
     LaunchedEffect(groups.isEmpty()) { if (groups.isEmpty()) groupsSheet = false }
@@ -128,23 +133,35 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, miniPlayer: MiniPl
                 maxLines = 1,
             )
             Box {
-                BarIconButton(ArdiaSymbols.ellipsis, "More", { sorting = false; menu = true }, modifier = Modifier.graphicsLayer { rotationZ = 90f })
+                BarIconButton(ArdiaSymbols.ellipsis, "More", { submenu = null; menu = true }, modifier = Modifier.graphicsLayer { rotationZ = 90f })
                 ExpressiveMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                    if (sorting) {
-                        menuItem(text = { Text(TabSortWords.sortTabs) }, modifier = Modifier.semantics { contentDescription = TabSortWords.back }, leadingIcon = { Symbol(ArdiaSymbols.chevronLeft) }, onClick = { sorting = false })
+                    val opener: (String, ImageVector) -> Unit = { title, icon ->
+                        menuItem(
+                            text = { Text(title) },
+                            modifier = Modifier.semantics { stateDescription = DeckMenuWords.submenu },
+                            leadingIcon = { Symbol(icon) },
+                            trailingIcon = { Symbol(ArdiaSymbols.chevronRight, size = 18.dp) },
+                            onClick = { submenu = title },
+                        )
+                    }
+                    submenu?.let { title ->
+                        menuItem(text = { Text(title) }, modifier = Modifier.semantics { contentDescription = DeckMenuWords.back(title) }, leadingIcon = { Symbol(ArdiaSymbols.chevronLeft) }, onClick = { submenu = null })
                         nextGroup()
+                    }
+                    if (submenu == DeckMenuWords.library) {
+                        menuItem(text = { Text("Archive") }, leadingIcon = { Symbol(ArdiaSymbols.archivebox) }, onClick = { menu = false; browser.openArchive() })
+                        menuItem(text = { Text("History") }, leadingIcon = { Symbol(ArdiaSymbols.clockArrowCirclepath) }, onClick = { menu = false; browser.openLibrary(LibrarySection.History) })
+                        menuItem(text = { Text("Bookmarks") }, leadingIcon = { Symbol(ArdiaSymbols.star) }, onClick = { menu = false; browser.openLibrary(LibrarySection.Bookmarks) })
+                        menuItem(text = { Text("Downloads") }, leadingIcon = { Symbol(ArdiaSymbols.arrowDownCircleFill) }, onClick = { menu = false; browser.openLibrary(LibrarySection.Downloads) })
+                        return@ExpressiveMenu
+                    }
+                    if (submenu == TabSortWords.sortTabs) {
                         menuItem(text = { Text(TabSortWords.bySite) }, leadingIcon = { Symbol(ArdiaSymbols.globe) }, onClick = { sort(TabSortKey.SITE) })
                         menuItem(text = { Text(TabSortWords.byTitle) }, leadingIcon = { Symbol(ArdiaSymbols.textformatSize) }, onClick = { sort(TabSortKey.TITLE) })
                         return@ExpressiveMenu
                     }
                     if (tabIds.size > 1) {
-                        menuItem(
-                            text = { Text(TabSortWords.sortTabs) },
-                            modifier = Modifier.semantics { stateDescription = TabSortWords.submenu },
-                            leadingIcon = { Symbol(ArdiaSymbols.arrowUpArrowDown) },
-                            trailingIcon = { Symbol(ArdiaSymbols.chevronRight, size = 18.dp) },
-                            onClick = { sorting = true },
-                        )
+                        opener(TabSortWords.sortTabs, ArdiaSymbols.arrowUpArrowDown)
                         menuItem(text = { Text(TabGroupWords.tidyTabs) }, leadingIcon = { Symbol(ArdiaSymbols.sparkles) }, onClick = {
                             menu = false
                             val grouped = browser.tidyTabs(tabIds)
@@ -181,11 +198,7 @@ internal fun DeckTopBar(browser: Browser, incognito: Boolean, miniPlayer: MiniPl
                         menuItem(text = { Text(DeckMenuWords.recentlyClosed) }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { menu = false; closedSheet = true })
                     }
                     nextGroup()
-                    menuItem(text = { Text("Archive") }, leadingIcon = { Symbol(ArdiaSymbols.archivebox) }, onClick = { menu = false; browser.openArchive() })
-                    menuItem(text = { Text("History") }, leadingIcon = { Symbol(ArdiaSymbols.clockArrowCirclepath) }, onClick = { menu = false; browser.openLibrary(LibrarySection.History) })
-                    menuItem(text = { Text("Bookmarks") }, leadingIcon = { Symbol(ArdiaSymbols.star) }, onClick = { menu = false; browser.openLibrary(LibrarySection.Bookmarks) })
-                    menuItem(text = { Text("Downloads") }, leadingIcon = { Symbol(ArdiaSymbols.arrowDownCircleFill) }, onClick = { menu = false; browser.openLibrary(LibrarySection.Downloads) })
-                    nextGroup()
+                    opener(DeckMenuWords.library, ArdiaSymbols.booksVertical)
                     menuItem(text = { Text("Settings") }, leadingIcon = { Symbol(ArdiaSymbols.gearshape) }, onClick = { menu = false; browser.openSettings() })
                 }
             }

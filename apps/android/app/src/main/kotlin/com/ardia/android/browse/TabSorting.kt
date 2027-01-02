@@ -10,8 +10,6 @@ object TabSortWords {
     const val byTitle = "By Title"
     const val alreadySorted = "Already sorted"
     const val sortFailed = "Couldn’t sort tabs"
-    const val back = "Back, Sort Tabs"
-    const val submenu = "Submenu"
 
     fun sorted(count: Int): String = if (count == 1) "Sorted 1 tab" else "Sorted $count tabs"
 }

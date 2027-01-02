@@ -40,11 +40,13 @@ struct DeckMoreMenu: View {
     Menu {
       tabActions
       Divider()
-      Button("Archive", systemImage: "archivebox") { app.send(.present(.archive)) }
-      Button("History", systemImage: "clock.arrow.circlepath") { app.send(.present(.library(.history))) }
-      Button("Bookmarks", systemImage: "star") { app.send(.present(.library(.bookmarks))) }
-      Button("Downloads", systemImage: "arrow.down.circle") { app.send(.present(.library(.downloads))) }
-      Divider()
+      Menu("Library", systemImage: "books.vertical") {
+        Button("Archive", systemImage: "archivebox") { app.send(.present(.archive)) }
+        Button("History", systemImage: "clock.arrow.circlepath") { app.send(.present(.library(.history))) }
+        Button("Bookmarks", systemImage: "star") { app.send(.present(.library(.bookmarks))) }
+        Button("Downloads", systemImage: "arrow.down.circle") { app.send(.present(.library(.downloads))) }
+      }
+      .menuOrder(.fixed)
       Button("Settings", systemImage: "gearshape") { app.send(.present(.settings(page: nil))) }
     } label: {
       DeckGlassCircle(size: HitTarget.minimum, incognito: incognito, tint: nil) {

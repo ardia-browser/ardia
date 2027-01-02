@@ -21,6 +21,11 @@ object ArdiaSymbols {
     }
     val arrowRight by lazy { symbol("arrow.right") { stroke { line(4f, 12f, 19.5f, 12f); polyline(13.5f, 6f, 19.5f, 12f, 13.5f, 18f) } } }
     val arrowUpForward by lazy { symbol("arrow.up.forward") { stroke { line(6.5f, 17.5f, 17f, 7f); polyline(8.5f, 7f, 17f, 7f, 17f, 15.5f) } } }
+    val booksVertical by lazy {
+        symbol("books.vertical") {
+            stroke { line(4f, 4.5f, 4f, 19.5f); line(8f, 4.5f, 8f, 19.5f); line(12f, 4.5f, 12f, 19.5f); line(15f, 5f, 20f, 19f) }
+        }
+    }
     val arrowUpArrowDown by lazy {
         symbol("arrow.up.arrow.down") {
             stroke { line(7.5f, 19f, 7.5f, 5f); polyline(3.5f, 9f, 7.5f, 5f, 11.5f, 9f); line(16.5f, 5f, 16.5f, 19f); polyline(12.5f, 15f, 16.5f, 19f, 20.5f, 15f) }
@@ -503,6 +508,7 @@ object ArdiaSymbols {
         "chevron.left.forwardslash.chevron.right" to { chevronLeftForwardslashChevronRight },
         "arrow.right" to { arrowRight },
         "arrow.up.forward" to { arrowUpForward },
+        "books.vertical" to { booksVertical },
         "arrow.up.arrow.down" to { arrowUpArrowDown },
         "arrow.uturn.backward" to { arrowUturnBackward },
         "arrow.clockwise" to { arrowClockwise },

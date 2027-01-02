@@ -39,12 +39,12 @@ pub enum Step {
 enum Phase {
     #[default]
     Quiet,
-    Settling(Instant),
+    Settling(Option<Instant>),
     Leaving {
-        since: Instant,
+        since: Option<Instant>,
         back: bool,
     },
-    Landing(Instant),
+    Landing(Option<Instant>),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -114,7 +114,7 @@ impl<Display: Copy + PartialEq> LostScreen<Display> {
             return false;
         }
         self.lost = Some(display);
-        self.phase = Phase::Settling(now);
+        self.phase = Phase::Settling(Some(now));
         true
     }
 
@@ -131,25 +131,24 @@ impl<Display: Copy + PartialEq> LostScreen<Display> {
     }
 
     pub fn step(&mut self, glance: Glance, now: Instant) -> Step {
-        let waited = |since: Instant| now.saturating_duration_since(since);
+        let since = match &mut self.phase {
+            Phase::Quiet => return Step::Done,
+            Phase::Settling(since) | Phase::Landing(since) | Phase::Leaving { since, .. } => since,
+        };
         if glance.sight == WindowSight::Unsure {
-            match &mut self.phase {
-                Phase::Quiet => return Step::Done,
-                Phase::Settling(since) | Phase::Landing(since) | Phase::Leaving { since, .. } => {
-                    *since = now;
-                }
-            }
+            *since = None;
             return Step::Wait;
         }
+        let waited = now.saturating_duration_since(*since.get_or_insert(now));
         match self.phase {
             Phase::Quiet => Step::Done,
             Phase::Settling(_) if !glance.full || glance.sight == WindowSight::Shown => {
                 self.finish()
             }
-            Phase::Settling(since) if waited(since) < SETTLE => Step::Wait,
+            Phase::Settling(_) if waited < SETTLE => Step::Wait,
             Phase::Settling(_) => {
                 self.phase = Phase::Leaving {
-                    since: now,
+                    since: Some(now),
                     back: glance.focused && !glance.for_page,
                 };
                 Step::Leave
@@ -158,18 +157,18 @@ impl<Display: Copy + PartialEq> LostScreen<Display> {
                 if !back {
                     return self.finish();
                 }
-                self.phase = Phase::Landing(now);
+                self.phase = Phase::Landing(Some(now));
                 Step::Wait
             }
-            Phase::Leaving { since, .. } if waited(since) < TURN_TIMEOUT => Step::Wait,
+            Phase::Leaving { .. } if waited < TURN_TIMEOUT => Step::Wait,
             Phase::Leaving { .. } => self.finish(),
             Phase::Landing(_) if glance.full => self.finish(),
-            Phase::Landing(since) if waited(since) < LANDING_DEBOUNCE => Step::Wait,
+            Phase::Landing(_) if waited < LANDING_DEBOUNCE => Step::Wait,
             Phase::Landing(_) if glance.focused && glance.sight == WindowSight::Shown => {
                 self.finish();
                 Step::Enter
             }
-            Phase::Landing(since) if waited(since) < TURN_TIMEOUT => Step::Wait,
+            Phase::Landing(_) if waited < TURN_TIMEOUT => Step::Wait,
             Phase::Landing(_) => self.finish(),
         }
     }

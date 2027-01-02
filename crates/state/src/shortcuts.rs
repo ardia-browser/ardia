@@ -200,6 +200,7 @@ impl Key {
 
     fn mac_name(self) -> String {
         match self {
+            Key::Char(c) if c.to_uppercase().len() > 1 => c.into(),
             Key::Char(c) => c.to_uppercase().collect(),
             Key::Up => "↑".into(),
             Key::Down => "↓".into(),
@@ -222,7 +223,7 @@ impl Key {
     fn desktop_name(self) -> String {
         match self {
             Key::Char('+') => "Plus".into(),
-            Key::Char(c) => c.to_uppercase().collect(),
+            Key::Char(_) => self.mac_name(),
             Key::Up => "Up".into(),
             Key::Down => "Down".into(),
             Key::Left => "Left".into(),
@@ -847,6 +848,14 @@ mod tests {
         assert_eq!(glyph("⌃⇧=").format(Platform::Linux), "Super+Shift+=");
         assert_eq!(glyph("⌘+").format(Platform::Windows), "Ctrl+Plus");
         assert_eq!(glyph("⌥⌘↓").format(Platform::Mac), "⌥⌘↓");
+    }
+
+    #[test]
+    fn a_letter_without_a_one_letter_capital_keeps_its_own_name() {
+        assert_eq!(glyph("⌘ß").format(Platform::Mac), "⌘ß");
+        assert_eq!(glyph("⌘ß").format(Platform::Windows), "Ctrl+ß");
+        assert_eq!(glyph("⌘ß").format(Platform::Linux), "Ctrl+ß");
+        assert_eq!(glyph("⌘ü").format(Platform::Mac), "⌘Ü");
     }
 
     #[test]

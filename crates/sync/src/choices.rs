@@ -30,7 +30,12 @@ pub enum SyncChoice {
     Type(String, bool),
     Profile(ProfileId, bool),
     OpenTabs(ProfileId, bool),
+    ClosedTabs(Vec<(ProfileId, String)>),
     Stop,
+}
+
+fn record_closes(doc: &mut state::sync::SyncDoc, closes: &[(ProfileId, String)]) -> bool {
+    doc.enabled && super::adapters::tabs::record_open_tab_closes(doc, closes)
 }
 
 pub struct WriteChoices {
@@ -169,6 +174,19 @@ pub fn write_choices_each(
                     },
                 )
             }
+            SyncChoice::ClosedTabs(closes) => {
+                if !record_closes(&mut doc, closes) {
+                    processed = at + 1;
+                    continue;
+                }
+                sync.commit(
+                    base,
+                    Txn {
+                        doc: Some(doc),
+                        ..Txn::default()
+                    },
+                )
+            }
             SyncChoice::Stop if !doc.enabled => Ok(base),
             SyncChoice::Stop => {
                 let mut off = state::sync::SyncDoc {
@@ -255,6 +273,11 @@ fn write_unmigrated(
         }
         SyncChoice::OpenTabs(profile, on) => {
             crate::profile_sync::mark_open_tabs_synced(&mut doc, profile, *on);
+        }
+        SyncChoice::ClosedTabs(closes) => {
+            if !record_closes(&mut doc, closes) {
+                return Ok(Unmigrated::DoesntApply);
+            }
         }
         SyncChoice::Stop => {
             let off = state::sync::SyncDoc {

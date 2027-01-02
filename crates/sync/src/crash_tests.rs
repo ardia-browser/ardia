@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use zeroize::Zeroizing;
 
 use super::adapters::pinned::PIN_TAB;
-use super::choices::{SyncChoice, write_choices_on};
+use super::choices::{SyncChoice, write_choices_each, write_choices_on};
 use super::keys::{FileKeyStore, KeyStore};
 use super::outside::EngineOutside;
 use super::rebase_tests::{
@@ -1130,4 +1130,42 @@ fn replayed_choices_stale_reloads_and_profile_effects() {
             .profiles
             .is_empty()
     );
+}
+
+#[test]
+fn held_tab_closes_wait_for_the_disk_and_never_outlive_a_stop() {
+    let rig = Rig::started("held-closes");
+    let profile = rig.m.store.snapshot().last_active_profile();
+    let scope = profile_scope(&sync_id(&rig.m.engine, &profile));
+    rig.m.engine.shutdown();
+    let closes = |keys: &[&str]| {
+        let gone = ProfileId::new("gone");
+        let tabs = keys.iter().map(|key| (profile.clone(), (*key).to_owned()));
+        SyncChoice::ClosedTabs(tabs.chain([(gone, "unlinked".to_owned())]).collect())
+    };
+    let write = |choices: &[SyncChoice]| {
+        let keys = Arc::new(FileKeyStore::new(rig.dir()));
+        let disk = rig.disk.clone();
+        write_choices_each(&rig.m.store, keys, disk, rig.dir(), choices, true)
+    };
+    rig.disk.fail(true);
+    let refused = write(&[closes(&["a"])]);
+    assert!(!refused.ok && refused.processed == 0);
+    assert!(stored_doc(rig.dir()).get("tabCloses").is_none());
+    rig.disk.fail(false);
+    for _ in 0..2 {
+        let saved = write(&[closes(&["a"]), closes(&["a", "b"])]);
+        assert!(saved.ok && saved.processed == 2);
+        let wanted = serde_json::json!({&scope: ["a", "b"]});
+        assert_eq!(stored_doc(rig.dir())["tabCloses"], wanted);
+    }
+    edit_stored_doc(rig.dir(), |doc| doc.enabled = false);
+    assert!(write(&[closes(&["while-off"])]).ok);
+    let wanted = serde_json::json!({&scope: ["a", "b"]});
+    assert_eq!(stored_doc(rig.dir())["tabCloses"], wanted);
+    edit_stored_doc(rig.dir(), |doc| doc.enabled = true);
+    let stopped = write(&[closes(&["c"]), SyncChoice::Stop, closes(&["d"])]);
+    assert!(stopped.ok && stopped.processed == 3);
+    let doc = stored_doc(rig.dir());
+    assert!(doc["enabled"] == Value::Bool(false) && doc.get("tabCloses").is_none());
 }

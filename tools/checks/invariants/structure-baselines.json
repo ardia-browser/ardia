@@ -230,7 +230,7 @@
     "productionLines": 1054
   },
   "crates/app/src/sync_engine/ui_bridge.rs": {
-    "productionLines": 677
+    "productionLines": 644
   },
   "crates/app/src/tab_lifecycle.rs": {
     "productionLines": 1920,

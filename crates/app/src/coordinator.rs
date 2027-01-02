@@ -413,6 +413,9 @@ impl AppCoordinator {
                     }
                 });
         *coordinator.store_subscription.lock() = Some(subscription);
+        if coordinator.config.data_dir.is_some() {
+            crate::sync_engine::ui_bridge::watch_store(&coordinator);
+        }
         let weak = Arc::downgrade(&coordinator);
         coordinator.feed.on_ready(move || {
             if let Some(coordinator) = weak.upgrade() {

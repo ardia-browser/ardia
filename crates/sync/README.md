@@ -54,6 +54,16 @@ What stays:
   same page.
 - A computer with 0.2.53 doesn't have this rule. If the old key reaches it, it can still replace the other pin and sync that.
 
+## A tab closed before sync has loaded
+
+Sync reads its files on a thread of its own after launch. A tab can close before that is done. Without a note of the close, its
+record looks like a tab from another computer, and the next sync opens it again (#21008).
+
+So the app watches for closed tabs from launch on (`crates/app/src/sync_engine/ui_bridge/watch_store.rs`). Until sync has
+loaded, a close waits with the sync settings that were changed in that time. It is written to `tabCloses` before the first sync,
+or at the quit if sync never loaded. A close that came after sync was turned off is dropped. If Ardia crashes before sync has
+loaded, the waiting closes are lost, and those tabs can come back.
+
 ## Folders hidden past 32 levels
 
 `adapters/pinned/folds.rs` notes which synced folders a computer hides in a shallower one, so they aren't published as deleted.

@@ -7,7 +7,7 @@ import { dirname, join } from "node:path";
 import { describe, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { endGroup, killGroup } from "../../lib/end-group.mjs";
-import { groupAlive, hasEnded } from "../../lib/pid.mjs";
+import { groupAlive, hasEnded, runningState } from "../../lib/pid.mjs";
 
 const locked = join(dirname(fileURLToPath(import.meta.url)), "locked");
 const canLock = process.platform !== "win32" && spawnSync("bash", ["-c", "command -v lockf || command -v flock"]).status === 0;
@@ -532,6 +532,15 @@ describe("locked", { concurrency }, () => {
     assert.equal((await runCmd(locked, ["perflab", "--wait", "1", "--", "true"], { env: { ...env, AC_LOCKED_SLICE: "2" }, timeout: 20_000 })).status, 0);
   });
 
+  test("a hold is abandoned once its command has ended, even while ps still lists it", { skip: process.platform === "win32" && "needs bash" }, async (t) => {
+    const { root } = lockRoot(t);
+    const holderFile = join(root, "ac-perflab.holder");
+    writeFileSync(holderFile, "pid 4242 since 00:00:00 in /: build\n");
+    const look = `eval "$(sed -n '/^abandoned_hold()/,/^}/p' "$1")"; pid_alive() { true; }; ps() { echo "$state"; }; for state in Z Z+ X x R Ss D T ""; do echo "$state:$(abandoned_hold "$2")"; done`;
+    const result = await runCmd("bash", ["-c", look, "_", locked, holderFile], { timeout: 20_000 });
+    assert.deepEqual(result.stdout.trim().split("\n"), ["Z:4242", "Z+:4242", "X:4242", "x:4242", "R:", "Ss:", "D:", "T:", ":"], result.stderr);
+  });
+
   test("recovery leaves alone a holder that took the lock after the dead one", { skip: !canLock && "needs lockf or flock" }, async (t) => {
     const { root, env, cleanup } = lockRoot(t);
     const holderFile = join(root, "ac-perflab.holder");
@@ -751,7 +760,7 @@ describe("locked", { concurrency }, () => {
       assert.match(readFileSync(holderFile, "utf8"), /: bash -c echo/, "the holder names the build, not the guard");
       kill(caller.pid);
       assert.equal(await ended, status, how);
-      await until(async () => !/^[^Z]/.test((await runCmd("ps", ["-o", "stat=", "-p", build])).stdout.trim()), 15_000, `the build to end after ${how}`);
+      await until(() => runningState(Number(build)) === null, 15_000, `the build to end after ${how}`);
       if (status !== null) assert.equal(existsSync(holderFile), false, `the slot is free when the call returns after ${how}`);
     }));
   });

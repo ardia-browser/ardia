@@ -243,7 +243,7 @@ const withMutants = (text, ...rest) => {
   return agentRun("--mutants", mutantsFile, ...rest);
 };
 const ended = (pid) =>
-  spawnSync("bash", ["-c", 'for _ in $(seq 400); do state="$(ps -o stat= -p "$1")"; [[ -z "$state" || "$state" == Z* ]] && exit 0; sleep 0.05; done; exit 1', "-", pid]).status === 0;
+  spawnSync("bash", ["-c", 'for _ in $(seq 400); do state="$(ps -o stat= -p "$1")"; [[ -z "$state" || "$state" == [ZXx]* ]] && exit 0; sleep 0.05; done; exit 1', "-", pid]).status === 0;
 const LIMITS = { "src/limit.txt": "low 10\nhigh 200\n", "src/unrelated.txt": "same\n", "test.sh": 'cat src/limit.txt; grep -qx "low 10" src/limit.txt && grep -qx "high 200" src/limit.txt\n' };
 
 test("each mutant runs on its own, and the run passes only when the command notices them all", notWindows, () => {

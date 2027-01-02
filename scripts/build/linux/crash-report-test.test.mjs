@@ -221,6 +221,19 @@ test("an app that breaks after a quit is no longer a browser process when it say
   assert.match(FAKE, /\nif gone:\n    announce\(\)\n    os\._exit\(1\)\n/);
 });
 
+test("the app's process tree leaves out what has ended and keeps the live children of a dead parent", { skip: process.platform === "win32" }, () => {
+  const tree = readFileSync(script, "utf8").match(/^    def tree\(self\):\n.*?(?=^    def )/ms)[0];
+  const look = `
+import json, textwrap, types, sys
+processes = lambda: {1: (0, "S", "init"), 10: (1, "X", "run"), 11: (10, "Z", "a"), 12: (10, "x", "b"), 13: (10, "S", "c"), 14: (12, "R", "d"), 20: (1, "S", "other")}
+exec(textwrap.dedent(sys.argv[1]))
+print(json.dumps(tree(types.SimpleNamespace(child=types.SimpleNamespace(pid=10)))))
+`;
+  const looked = spawnSync("python3", ["-c", look, tree], { encoding: "utf8" });
+  assert.equal(looked.status, 0, looked.stderr);
+  assert.deepEqual(JSON.parse(looked.stdout), { 13: "c", 14: "d" });
+});
+
 test("interrupting the fake app during a cursor save leaves readable settings", { skip: process.platform !== "linux" }, (t) => {
   const dir = mkdtempSync(join(tmpdir(), "ardia-crash-save-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));

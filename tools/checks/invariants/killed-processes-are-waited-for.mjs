@@ -68,19 +68,41 @@ const readsZombiesItself = {
   "scripts/build/linux/smoke-webui.mjs": "drops zombies from a sandbox listing and asks about no process's end",
   "scripts/build/linux/smoke.mjs": "runs in lab guests without scripts/lib/pid.mjs; its /proc rows count X, and macOS ps has no X",
   "scripts/lib/pid.test.mjs": "waits for a real zombie group leader",
+  "tools/checks/invariants/killed-processes-are-waited-for.mjs": "holds the examples these checks refuse",
 };
-const zombieOnly = /\.startsWith\(\s*["']Z["']\s*\)|[!=]==?\s*["']Z["']|["']Z["']\s*[!=]==?|\\\) Z/;
+const zombieOnly = new RegExp([
+  /\bstarts_?[wW]ith\(\s*[[(]?\s*b?["']Z["']\s*,?\s*[\])]/,
+  /(?:[!=]==?|\s=|\b(?:eq|ne))\s*b?["']Z["']/,
+  /\bin\s*[[({]\s*b?["']Z["']\s*,?\s*[\])}]/,
+  /["']Z["']\s*(?:[!=]==?|\b(?:eq|ne)\b)/,
+  /(?:[!=]=|\s=)\s*Z\b/,
+  /(?:^|\bin|;;|\|)\s*["']?Z["']?\*?\)/,
+  /\bmatches!\([^)]*["']Z["']\s*\)/,
+  /\^\[?Z(?![Xx])|\\\) Z/,
+].map(({ source }) => source).join("|"));
 const zombieOnlyLines = (source) => source.split("\n").flatMap((line, index) => (zombieOnly.test(line) ? [index + 1] : []));
 
-test("Node scripts ask hasEnded() whether a process state means it ended, since a reaped process is briefly X, not Z (#19983)", () => {
-  for (const wrong of ['return !/\\) Z/.test(stat);', 'return state !== "" && !state.startsWith("Z");', 'const up = fields[0] !== "Z";', "if ('Z' === state) return;"])
-    assert.deepEqual(zombieOnlyLines(wrong), [1], wrong);
-  for (const fine of ["return !hasEnded(state);", 'assert.equal(hasEnded("Z"), true);', 'procStat(100, "Z", 100, 1)', 'stamp.endsWith("Z")'])
-    assert.deepEqual(zombieOnlyLines(fine), [], fine);
-  const scripts = execFileSync("git", ["ls-files", "scripts/**/*.mjs", "scripts/**/*.cjs"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
-  assert.ok(scripts.includes("scripts/build/linux/interruptible.test.mjs"));
-  const found = scripts.flatMap((path) => zombieOnlyLines(read(path)).map((line) => ({ path, line })));
-  assert.deepEqual(found.filter(({ path }) => !readsZombiesItself[path]).map(({ path, line }) => `${path}:${line}`), [], "use hasEnded() or runningState() from scripts/lib/pid.mjs");
+test("every check of a process state counts X and x as ended like Z, since a reaped process is briefly X (#19983, #21120)", () => {
+  for (const wrong of [
+    'return !/\\) Z/.test(stat);', 'return state !== "" && !state.startsWith("Z");', 'const up = fields[0] !== "Z";', "if ('Z' === state) return;", "until(() => !/^[^Z]/.test(state));",
+    'rows if not state.startswith("Z")', 'rows if not state.startswith(("Z",))', 'if everything[pid][1] != "Z"', "return state not in ('Z',)",
+    "state.starts_with('Z')", "state.starts_with(['Z'])", 'state == b"Z"', 'matches!(state, b"Z")',
+    '[[ "$(ps -o stat= -p "$pid")" != Z* ]]', '[ "${stat%% *}" != Z ]', '[ "$state" = "Z" ]', "  Z*) return 1 ;;", 'case "$state" in Z*) exit ;; esac', '""|Z*) return 1 ;;',
+    "awk '{ up = $3 !~ /^Z/ }'", "grep -q '^[Z]'", "perl -ne 'exit if $state eq \"Z\"'",
+  ]) assert.deepEqual(zombieOnlyLines(wrong), [1], wrong);
+  for (const fine of [
+    "return !hasEnded(state);", 'assert.equal(hasEnded("Z"), true);', 'procStat(100, "Z", 100, 1)', 'stamp.endsWith("Z")', "return /^[ZXx]/.test(state);",
+    'rows if not state.startswith(("Z", "X", "x"))', 'if everything[pid][1] not in ("Z", "X", "x")', "for state in 'ZXx':",
+    "state.starts_with(['Z', 'X', 'x'])", '!matches!(state, b"Z" | b"X" | b"x")',
+    '[[ "$(ps -o stat= -p "$pid")" != [ZXx]* ]]', '[[ "${stat%% *}" != [ZXx] ]]', "  Z*|X*|x*) return 1 ;;", "awk '{ up = $3 !~ /^[ZXx]/ }'",
+  ]) assert.deepEqual(zombieOnlyLines(fine), [], fine);
+  const listed = (...args) => execFileSync("git", args, { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
+  const readers = listed("grep", "-lIE", "(^|[^A-Za-z_])stat=|/stat([^A-Za-z_]|$)", "--", ".", ":!third_party", ":!*/vendor/*", ":!*.md", ":!*.json", ":!*.patch");
+  for (const path of ["crates/app/src/plugins/test_processes.rs", "plugins/cli/ts/src/browser-process.ts", "scripts/build/linux/crash-report-test.sh", "scripts/build/linux/interruptible.py", "scripts/dev/agent/deadline", "scripts/dev/agent/locked"])
+    assert.ok(readers.includes(path), `${path} reads process states and has to be checked`);
+  const paths = new Set([...readers, ...listed("ls-files", "scripts/**/*.mjs", "scripts/**/*.cjs")]);
+  const found = [...paths].flatMap((path) => zombieOnlyLines(read(path)).map((line) => ({ path, line })));
+  assert.deepEqual(found.filter(({ path }) => !readsZombiesItself[path]).map(({ path, line }) => `${path}:${line}`), [], "count Z, X and x as ended; Node scripts use hasEnded() or runningState() from scripts/lib/pid.mjs");
   assert.deepEqual(Object.keys(readsZombiesItself).filter((path) => !found.some((look) => look.path === path)), [], "remove the exceptions that no longer look for a zombie");
 });
 

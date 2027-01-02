@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile as execFileCallback, spawn } from "node:child_process";
+import { execFile as execFileCallback, spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -368,6 +368,17 @@ except KeyboardInterrupt:
     interruptible.stop_all(jobs=True)
     raise`);
   assert.match(output, /^the kernel won't hand over orphans \(.+\), so .+\nps can't start \(.+\), so .+\n$/);
+});
+
+test("a process that has ended but still has a row in ps is not one left to stop", { skip }, (t) => {
+  const tmp = mkdtempSync(join(tmpdir(), "interruptible-"));
+  t.after(() => rmSync(tmp, { recursive: true, force: true }));
+  const rows = ["Z", "Z+", "X", "x", "R", "Ss", "D", "T"].map((state, index) => `${4194000 + index} 1 ${state} Sat Jan  2 12:00:00 2027`);
+  program(tmp, "ps", `cat <<'ROWS'\n${rows.join("\n")}\nROWS`);
+  const list = "import json, sys; sys.dont_write_bytecode = True; sys.path.insert(0, sys.argv[1]); import interruptible; print(json.dumps(sorted(interruptible.processes())))";
+  const listed = spawnSync("python3", ["-c", list, join(root, "scripts/build/linux")], { encoding: "utf8", env: { ...process.env, PATH: `${join(tmp, "bin")}:${process.env.PATH}` } });
+  assert.equal(listed.status, 0, listed.stderr);
+  assert.deepEqual(JSON.parse(listed.stdout), [4194004, 4194005, 4194006, 4194007]);
 });
 
 const EVERY_STEP = `

@@ -138,7 +138,7 @@ def processes():
             ps.kill()
             raise
     rows = (line.split(None, 3) for line in listed.splitlines())
-    return {int(pid): (int(parent), started) for pid, parent, state, started in rows if not state.startswith("Z") and int(pid) != ps.pid}
+    return {int(pid): (int(parent), started) for pid, parent, state, started in rows if not state.startswith(("Z", "X", "x")) and int(pid) != ps.pid}
 
 
 def adopt_orphans():

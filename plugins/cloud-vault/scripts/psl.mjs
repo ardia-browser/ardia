@@ -12,8 +12,8 @@ if (!source || source === "--help") {
 
 const text = readFileSync(source, "utf8");
 const version = /^\/\/ VERSION: (\S+)$/m.exec(text)?.[1] ?? "unknown";
-if (!text.includes("===BEGIN ICANN DOMAINS===") || !text.includes("===BEGIN PRIVATE DOMAINS===")) {
-  console.error("the list needs both its ICANN and PRIVATE sections");
+if (!["BEGIN ICANN", "END ICANN", "BEGIN PRIVATE", "END PRIVATE"].every((edge) => text.includes(`===${edge} DOMAINS===`))) {
+  console.error("the list needs its whole ICANN and PRIVATE sections; this one may be cut short");
   process.exit(1);
 }
 

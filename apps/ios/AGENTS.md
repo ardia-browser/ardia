@@ -43,7 +43,8 @@ errors, iOS 26 minimum, iPhone only.
     `Resources/public_suffix_list.dat` is a byte-for-byte copy of Android's, so update both together. `SiteBlockers` asks
     it before a stored site covers subdomains: an entry named `com` or `co.uk` stands only for itself and its `www.` (#21292).
     When either phone can't read the whole list, it logs that and every stored site covers only itself, so blocking stays
-    on (#21314). A new list needs its number of rules in `PublicSuffixes.ruleCount` and Android's `RULE_COUNT`.
+    on (#21314). A new list needs its number of rules in `PublicSuffixes.ruleCount` and Android's `RULE_COUNT`, and a
+    newline at its end: a list cut inside its last rule still has every rule, so both phones refuse one without it (#21354).
   - `ArdiaSystem`: App Group paths, outbox, share sheet views, widgets data, Spotlight, quick actions and debug screens.
   - `ArdiaIntegration`: the intent router, app link signer, Spotlight tab indexer and quick actions wiring.
   - `ArdiaWeb`: `WebTab` (one WKWebView per tab), navigation policy, page scripts, downloads, passwords, reader,

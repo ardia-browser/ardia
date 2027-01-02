@@ -16,8 +16,9 @@ nonisolated struct PublicSuffixes: Sendable {
   init(list: URL?, onFailure: (any Error) -> Void) {
     do {
       guard let list else { throw CocoaError(.fileNoSuchFile) }
-      let lines = try String(contentsOf: list, encoding: .utf8).split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("//") }
-      guard lines.count == Self.ruleCount else { throw CocoaError(.fileReadCorruptFile) }
+      let text = try String(contentsOf: list, encoding: .utf8)
+      let lines = text.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("//") }
+      guard lines.count == Self.ruleCount, text.hasSuffix("\n") else { throw CocoaError(.fileReadCorruptFile) }
       rules = Set(lines.map { Self.asciiHost(String($0)) })
     } catch {
       rules = nil

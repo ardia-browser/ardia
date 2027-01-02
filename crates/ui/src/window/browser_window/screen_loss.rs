@@ -115,7 +115,7 @@ impl BrowserWindowView {
             Step::Leave => {
                 log::info!("full screen: leaving it, macOS kept the window out of sight");
                 if self.full_screen_page().is_some() {
-                    self.host.will_exit_page_full_screen();
+                    self.host.will_exit_page_full_screen(self.window_id.clone());
                 }
                 window.toggle_fullscreen();
                 Some(LOOK_TICK)

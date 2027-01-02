@@ -188,7 +188,7 @@ public struct StartRoot: View {
   }
 
   private var mark: some View {
-    StartAppIcon(incognito: incognito, previewName: model.appIconPreviewName) { openSearch(anchor: nil) }
+    StartAppIcon(incognito: incognito, previewName: model.appIconPreviewName) { openSearch(anchor: .startPlus) }
       .scaleEffect(dropTargeted && !reduceMotion ? StartDrop.targetScale : 1)
       .animation(Motion.snap.animation(reduceMotion: reduceMotion), value: dropTargeted)
   }
@@ -214,7 +214,7 @@ public struct StartRoot: View {
     model.openPage(url, isPrivate: incognito)
   }
 
-  private func openSearch(anchor: SearchAnchorID?) {
+  private func openSearch(anchor: SearchAnchorID) {
     guard !searching else { return }
     model.send(.openSearch(SearchSession(anchor: anchor, incognito: incognito)))
   }

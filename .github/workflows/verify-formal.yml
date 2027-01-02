@@ -75,16 +75,17 @@ jobs:
       checks: read
     outputs:
       jobs: ${{ steps.reuse.outputs.matrix || steps.plan.outputs.jobs }}
+      verus: ${{ steps.plan.outputs.verus }}
     steps:
       - name: Parallel checkout
         run: sudo git config --system checkout.workers 0 2>/dev/null || git config --global checkout.workers 0
-      - if: github.event_name == 'pull_request'
+      - if: github.event_name == 'pull_request' || github.event_name == 'push'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 2
           filter: blob:none
-      - if: github.event_name != 'pull_request'
+      - if: github.event_name != 'pull_request' && github.event_name != 'push'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
@@ -95,13 +96,16 @@ jobs:
       - id: plan
         name: Suites this change can affect
         env:
-          BASE: ${{ github.event_name == 'pull_request' && '--base HEAD^1' || '--all' }}
+          BEFORE: ${{ github.event.before }}
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
           LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: |
-          read -ra scope <<<"$BASE"
+          set -euo pipefail
+          scope=(--all)
+          verus=true
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            scope=(--base HEAD^1)
             labels=$LABELS
             if [ "$GITHUB_RUN_ATTEMPT" != 1 ]; then
               labels=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '[.labels[].name]') || exit 1
@@ -110,9 +114,18 @@ jobs:
               *'"land"'* | *'"full-ci"'*) ;;
               *) scope+=(--pr-blocking) ;;
             esac
+            case "$labels" in
+              *'"full-ci"'*) ;;
+              *) verus="$(node scripts/ci/kani.mjs verus-needed --base HEAD^1)" ;;
+            esac
+          elif [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ -n "${BEFORE:-}" ] && [ "$BEFORE" != 0000000000000000000000000000000000000000 ] && git cat-file -e "$BEFORE^{commit}" 2>/dev/null; then
+              scope=(--base "$BEFORE")
+            fi
           fi
           jobs="$(node scripts/ci/kani.mjs plan "${scope[@]}")"
           echo "jobs=$jobs" | tee -a "$GITHUB_OUTPUT"
+          echo "verus=$verus" | tee -a "$GITHUB_OUTPUT"
       - name: Get the reuse scripts from the default branch
         if: github.event_name == 'pull_request'
         continue-on-error: true
@@ -169,13 +182,16 @@ jobs:
         run: |
           channel=$(sed -n 's/^channel *= *"\([^"]*\)".*/\1/p' rust-toolchain.toml)
           echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          mkdir -p ~/.rustup/toolchains ~/.kani ~/.cargo/bin ~/.cargo/registry ~/.cargo/git target/kani
       - id: rustup-cache
         if: steps.toolchain.outputs.channel != ''
+        background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.rustup/toolchains/${{ steps.toolchain.outputs.channel }}-*
           key: rust-toolchain-v2-Linux-X64-host-${{ steps.toolchain.outputs.channel }}-${{ hashFiles('rust-toolchain.toml') }}
       - id: kani-cache
+        background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -185,6 +201,7 @@ jobs:
             ~/.rustup/toolchains/nightly-*
           key: kani-tool-v1-Linux-X64-${{ env.KANI_VERSION }}
       - id: cargo-cache
+        background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -195,11 +212,16 @@ jobs:
           restore-keys: kani-cargo-v2-Linux-X64-
       - id: target-cache
         if: matrix.job.target_cache != ''
+        background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: target/kani/${{ matrix.job.target_cache }}
           key: kani-target-v1-Linux-X64-${{ matrix.job.target_cache }}-${{ env.KANI_VERSION }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
           restore-keys: kani-target-v1-Linux-X64-${{ matrix.job.target_cache }}-${{ env.KANI_VERSION }}-
+      - wait: rustup-cache
+      - wait: kani-cache
+      - wait: cargo-cache
+      - wait: target-cache
       - name: Install Kani
         if: steps.kani-cache.outputs.cache-hit != 'true'
         run: |
@@ -213,7 +235,7 @@ jobs:
           read -ra suites <<<"$SUITES"
           node scripts/ci/kani.mjs run "${suites[@]}" --summary "$GITHUB_STEP_SUMMARY"
       - name: Prune transient Kani target artifacts
-        if: ${{ success() && steps.target-cache.outputs.cache-hit != 'true' && matrix.job.save_target_cache && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        if: ${{ success() && steps.target-cache.outputs.cache-hit != 'true' && matrix.job.save_target_cache && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         env:
           TARGET_CACHE_DIR: target/kani/${{ matrix.job.target_cache }}
         run: |
@@ -221,13 +243,13 @@ jobs:
             find "$TARGET_CACHE_DIR" -type d -name incremental -exec rm -rf {} +
             find "$TARGET_CACHE_DIR" -type f \( -name '*.goto' -o -name '*.out' -o -name '*.smt2' -o -name '*.symtab.json' \) -delete
           fi
-      - if: ${{ success() && steps.target-cache.outputs.cache-hit != 'true' && matrix.job.save_target_cache && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+      - if: ${{ success() && steps.target-cache.outputs.cache-hit != 'true' && matrix.job.save_target_cache && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: target/kani/${{ matrix.job.target_cache }}
           key: kani-target-v1-Linux-X64-${{ matrix.job.target_cache }}-${{ env.KANI_VERSION }}-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml') }}
-      - if: ${{ success() && steps.kani-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+      - if: ${{ success() && steps.kani-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -238,11 +260,11 @@ jobs:
             ~/.rustup/toolchains/nightly-*
           key: kani-tool-v1-Linux-X64-${{ env.KANI_VERSION }}
       - name: Fetch every crate either workspace locks
-        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && matrix.job.name == 'state' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+        if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && matrix.job.name == 'state' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: |+
           cargo fetch --locked
 
-      - if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && matrix.job.name == 'state' && github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
+      - if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && matrix.job.name == 'state' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -254,8 +276,8 @@ jobs:
 
   trust-gate:
     name: Verus trust gate
-    needs: gate
-    if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.action != 'labeled' || github.event.label.name == 'land' || github.event.label.name == 'full-ci') && (needs.gate.result == 'skipped' || (needs.gate.result == 'success' && needs.gate.outputs.run == 'true')) }}
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.verus == 'true' }}
     runs-on: ${{ github.event_name == 'schedule' && 'blacksmith-4vcpu-ubuntu-2404;scheduling=flex' || 'blacksmith-4vcpu-ubuntu-2404' }}
     timeout-minutes: 30
     steps:
@@ -267,15 +289,21 @@ jobs:
           persist-credentials: false
           fetch-depth: 1
           filter: blob:none
-      - id: node
-        name: Probe preinstalled Node 24
-        run: bash scripts/ci/linux-node24.sh
-      - if: steps.node.outputs.ready != 'true'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
-        with:
-          node-version: 24
-          package-manager-cache: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /Cargo.toml
+            /Cargo.lock
+            /rust-toolchain.toml
+            /.cargo/
+            /crates/
+            /third_party/
+            /.github/pdd-kit/
+            /scripts/ci/linux-node24.sh
+            /scripts/ci/rustup.sh
+      - name: Prepare cache directories
+        run: mkdir -p ~/.local/bin ~/.pdd-kit/verus ~/.rustup/toolchains ~/.cargo/registry ~/.cargo/git
       - id: pdd-cache
+        background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -284,11 +312,13 @@ jobs:
             ~/.pdd-kit/tools
           key: pdd-kit-verus-v2-Linux-X64-${{ env.PDD_KIT_VERSION }}
       - id: rustup-cache
+        background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.rustup/toolchains/${{ env.VERUS_RUST_TOOLCHAIN }}-*
           key: rust-toolchain-v2-Linux-X64-verus-${{ env.VERUS_RUST_TOOLCHAIN }}
       - id: cargo-cache
+        background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: |
@@ -298,11 +328,24 @@ jobs:
           key: verus-cargo-v1-Linux-X64-${{ hashFiles('Cargo.lock') }}
           restore-keys: verus-cargo-v1-Linux-X64-
       - id: verus-target-cache
+        background: true
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.pdd-kit/verus/targets
           key: verus-target-v1-Linux-X64-${{ env.PDD_KIT_VERSION }}-${{ env.VERUS_RUST_TOOLCHAIN }}-${{ hashFiles('Cargo.lock') }}
           restore-keys: verus-target-v1-Linux-X64-${{ env.PDD_KIT_VERSION }}-${{ env.VERUS_RUST_TOOLCHAIN }}-
+      - id: node
+        name: Probe preinstalled Node 24
+        run: bash scripts/ci/linux-node24.sh
+      - if: steps.node.outputs.ready != 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - wait: pdd-cache
+      - wait: rustup-cache
+      - wait: cargo-cache
+      - wait: verus-target-cache
       - name: Install PDD Kit and its pinned Verus
         run: |
           set -euo pipefail
@@ -349,7 +392,7 @@ jobs:
             (cd "$crate" && node "$GITHUB_WORKSPACE/.github/pdd-kit/trust-gate.mjs" verus --crate .)
           done <<<"$manifests"
           [ "$found" = 1 ]
-      - if: ${{ success() && steps.pdd-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: ${{ success() && steps.pdd-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -358,13 +401,13 @@ jobs:
             ~/.pdd-kit/app
             ~/.pdd-kit/tools
           key: pdd-kit-verus-v2-Linux-X64-${{ env.PDD_KIT_VERSION }}
-      - if: ${{ success() && steps.rustup-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: ${{ success() && steps.rustup-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
           path: ~/.rustup/toolchains/${{ env.VERUS_RUST_TOOLCHAIN }}-*
           key: rust-toolchain-v2-Linux-X64-verus-${{ env.VERUS_RUST_TOOLCHAIN }}
-      - if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: ${{ success() && steps.cargo-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:
@@ -374,10 +417,10 @@ jobs:
             ~/.cargo/git/db
           key: verus-cargo-v1-Linux-X64-${{ hashFiles('Cargo.lock') }}
       - name: Prune incremental Verus target state
-        if: ${{ success() && steps.verus-target-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        if: ${{ success() && steps.verus-target-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         run: |
           [ ! -d "$HOME/.pdd-kit/verus/targets" ] || find "$HOME/.pdd-kit/verus/targets" -type d -name incremental -prune -exec rm -rf {} +
-      - if: ${{ success() && steps.verus-target-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      - if: ${{ success() && steps.verus-target-cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') }}
         continue-on-error: true
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
         with:

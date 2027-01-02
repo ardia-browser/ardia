@@ -1,11 +1,13 @@
+import "../lib/scratch-git.mjs";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { requirePackage } from "../lib/packages.cjs";
 import { cfgHolds, declaredHarnesses, linuxCfg, reachableHarnesses } from "./kani-harnesses.mjs";
-import { PR_BLOCKING_SUITES, REGISTRY, REPO, affectedSuites, checkCoverage, ciJobs, judge, kaniCommand, parseResults, readRegistry, runSuites, slowProofs, suiteHarnesses, trackedFiles } from "./kani.mjs";
+import { PR_BLOCKING_SUITES, REGISTRY, REPO, affectedSuites, checkCoverage, ciJobs, judge, kaniCommand, parseResults, readRegistry, runSuites, slowProofs, suiteHarnesses, trackedFiles, verusNeeded, verusNeededSince, verusPackages } from "./kani.mjs";
 
 const YAML = requirePackage("yaml");
 
@@ -272,9 +274,11 @@ test("the workflow installs the registry's Kani and starts on every folder a pro
   assert.ok(workflow.on.schedule.length, "every suite runs on a schedule");
   const planCheckouts = workflow.jobs.plan.steps.filter((step) => String(step.uses).startsWith("actions/checkout@"));
   assert.equal(planCheckouts.length, 3, "plan uses sparse checkout on pull_request, full checkout on schedule/dispatch, and the default branch's reuse scripts on pull_request");
-  const [prCheckout, reuseCheckout] = planCheckouts.filter((step) => step.if === "github.event_name == 'pull_request'");
-  const fullCheckout = planCheckouts.find((step) => step.if === "github.event_name != 'pull_request'");
+  const [prCheckout, reuseCheckout] = planCheckouts.filter((step) => String(step.if).includes("github.event_name == 'pull_request'"));
+  const fullCheckout = planCheckouts.find((step) => step.if === "github.event_name != 'pull_request' && github.event_name != 'push'");
   assert.ok(prCheckout && fullCheckout && reuseCheckout);
+  assert.equal(prCheckout.if, "github.event_name == 'pull_request' || github.event_name == 'push'");
+  assert.equal(reuseCheckout.if, "github.event_name == 'pull_request'");
   assert.deepEqual([prCheckout.with.ref, prCheckout.with.path], [undefined, undefined]);
   assert.deepEqual([reuseCheckout.with.ref, reuseCheckout.with.path], ["${{ github.event.repository.default_branch }}", "default-branch"]);
   assert.equal(prCheckout.with["fetch-depth"], 2);
@@ -450,7 +454,118 @@ test("runSuites writes summaries and collects all failures in suite order", asyn
 test("verify-formal.yml gates non-blocking suites on unlabelled PRs and runs all suites on land, full-ci and schedule", () => {
   assert.deepEqual([...PR_BLOCKING_SUITES].sort(), ["desktop-transitions", "desktop-transitions-glass", "state"]);
   const text = readFileSync(join(REPO, ".github/workflows/verify-formal.yml"), "utf8");
-  assert.deepEqual(YAML.parse(text).on.pull_request.types, ["opened", "synchronize", "reopened", "labeled"]);
+  const workflow = YAML.parse(text);
+  assert.deepEqual(workflow.on.pull_request.types, ["opened", "synchronize", "reopened", "labeled"]);
   assert.match(text, /scope\+=\(--pr-blocking\)/);
   assert.match(text, /\*'"land"'\* \| \*'"full-ci"'\*\)/);
+  assert.equal(workflow.jobs.plan.outputs.verus, "${{ steps.plan.outputs.verus }}");
+  assert.match(text, /verus="\$\(node scripts\/ci\/kani\.mjs verus-needed --base HEAD\^1\)"/);
+  assert.match(text, /scope=\(--base "\$BEFORE"\)/);
+});
+
+test("verusNeeded scopes Verus trust gate to its transitive workspace closure and fails closed", (t) => {
+  assert.equal(verusNeeded(["crates/ui/src/foo.rs"]), false);
+  assert.equal(verusNeeded(["crates/state/src/lib.rs"]), false);
+  assert.equal(verusNeeded(["third_party/gpui/gpui_macos/src/foo.rs"]), false);
+  for (const path of [
+    "crates/sync-merge/src/hlc.rs",
+    "crates/sync-merge/tests/foo.rs",
+    "crates/sync-core/src/keys.rs",
+    "crates/crypto/src/lib.rs",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml",
+    ".cargo/config.toml",
+    ".github/pdd-kit/trust-gate.mjs",
+    ".github/workflows/verify-formal.yml",
+  ]) {
+    assert.equal(verusNeeded([path]), true, path);
+  }
+  const packages = verusPackages();
+  assert.ok(packages.get("sync-merge")?.verus);
+  assert.equal(packages.get("ui")?.verus, false);
+
+  const root = tree(t, {
+    "crates/v/Cargo.toml": '[package]\nname = "v"\n[dev-dependencies]\nhelper = { package = "dep-a", path = "../a" }\n[package.metadata.verus]\nverify = true\n',
+    "crates/a/Cargo.toml": '[package]\nname = "dep-a"\n[dependencies.dep-b]\npath = "../b"\n',
+    "crates/b/Cargo.toml": '[package]\nname = "dep-b"\n',
+    "crates/other/Cargo.toml": '[package]\nname = "other"\n',
+  });
+  const files = ["crates/v/Cargo.toml", "crates/a/Cargo.toml", "crates/b/Cargo.toml", "crates/other/Cargo.toml"];
+  assert.equal(verusNeeded(["crates/v/tests/t.rs"], root, { files }), true);
+  assert.equal(verusNeeded(["crates/a/src/lib.rs"], root, { files }), true);
+  assert.equal(verusNeeded(["crates/b/src/lib.rs"], root, { files }), true);
+  assert.equal(verusNeeded(["crates/other/src/lib.rs"], root, { files }), false);
+  assert.equal(verusNeeded(["crates/other/Cargo.toml"], root, { files, baseManifests: ["[package.metadata.verus]\nverify = true\n"] }), true);
+
+  const emptyRoot = tree(t, {
+    "crates/plain/Cargo.toml": '[package]\nname = "plain"\n',
+  });
+  assert.equal(verusNeeded(["crates/plain/src/lib.rs"], emptyRoot, { files: ["crates/plain/Cargo.toml"] }), true);
+
+  const movedRoot = tree(t, {
+    "crates/v/Cargo.toml": '[package]\nname = "v"\n[package.metadata.verus]\nverify = true\n',
+    "crates/v/src/verus_specs.rs": "pub fn invariant() -> bool {\n  true\n}\n",
+    "crates/other/Cargo.toml": '[package]\nname = "other"\n',
+  });
+  const gitEnv = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@t",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@t",
+  };
+  const runGit = (...args) => execFileSync("git", args, { cwd: movedRoot, env: gitEnv, encoding: "utf8" });
+  runGit("init", "-q");
+  runGit("add", ".");
+  runGit("-c", "commit.gpgsign=false", "commit", "-qm", "initial");
+  runGit("mv", "crates/v/src/verus_specs.rs", "crates/other/verus_specs.rs");
+  runGit("-c", "commit.gpgsign=false", "commit", "-qm", "move verus specs out");
+  assert.equal(verusNeededSince("HEAD^1", movedRoot), true);
+  assert.equal(verusNeededSince("HEAD", movedRoot), false);
+});
+
+test("small jobs:2 Kani suites are paired and verify-formal caches restore in parallel and save on trusted main events", () => {
+  const jobs = ciJobs(readRegistry().suites);
+  assert.equal(jobs.length, 14);
+  const byName = new Map(jobs.map((job) => [job.name, job.suites.split(" ").sort()]));
+  assert.deepEqual(byName.get("crypto-storage"), ["crypto", "storage"]);
+  assert.deepEqual(byName.get("profile-foundations"), ["foundations", "profile"]);
+  assert.deepEqual(byName.get("app-browsing"), ["app", "browsing"]);
+
+  const workflow = YAML.parse(readFileSync(join(REPO, ".github/workflows/verify-formal.yml"), "utf8"));
+  const trustedSave = /\bgithub\.ref == 'refs\/heads\/main' && \(github\.event_name == 'push' \|\| github\.event_name == 'schedule' \|\| github\.event_name == 'workflow_dispatch'\)/;
+
+  const proveSteps = workflow.jobs.prove.steps;
+  for (const id of ["rustup-cache", "kani-cache", "cargo-cache", "target-cache"]) {
+    const restore = proveSteps.find((step) => step.id === id);
+    assert.equal(restore?.background, true, `prove ${id}`);
+    const waitIndex = proveSteps.findIndex((step) => step.wait === id);
+    const installIndex = proveSteps.findIndex((step) => step.name === "Install Kani");
+    assert.ok(waitIndex > proveSteps.indexOf(restore) && waitIndex < installIndex, `prove wait ${id}`);
+  }
+  for (const step of proveSteps.filter((entry) => String(entry.uses).startsWith("actions/cache/save@") || entry.name === "Prune transient Kani target artifacts" || entry.name === "Fetch every crate either workspace locks")) {
+    assert.match(String(step.if), trustedSave, step.name ?? step.with?.key);
+  }
+
+  const trust = workflow.jobs["trust-gate"];
+  assert.equal(trust.needs, "plan");
+  assert.equal(trust.if, "${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.verus == 'true' }}");
+  const trustSteps = trust.steps;
+  const trustCheckout = trustSteps.find((step) => String(step.uses).startsWith("actions/checkout@"));
+  assert.equal(trustCheckout.with["sparse-checkout-cone-mode"], false);
+  assert.match(trustCheckout.with["sparse-checkout"], /^\/crates\/$/m);
+  assert.match(trustCheckout.with["sparse-checkout"], /^\/third_party\/$/m);
+  const installVerus = trustSteps.findIndex((step) => step.name === "Install PDD Kit and its pinned Verus");
+  for (const id of ["pdd-cache", "rustup-cache", "cargo-cache", "verus-target-cache"]) {
+    const restore = trustSteps.find((step) => step.id === id);
+    assert.equal(restore?.background, true, `trust-gate ${id}`);
+    const waitIndex = trustSteps.findIndex((step) => step.wait === id);
+    assert.ok(waitIndex > trustSteps.indexOf(restore) && waitIndex < installVerus, `trust-gate wait ${id}`);
+  }
+  const nodeIndex = trustSteps.findIndex((step) => step.id === "node");
+  assert.ok(nodeIndex > trustSteps.findIndex((step) => step.id === "verus-target-cache") && nodeIndex < installVerus);
+  for (const step of trustSteps.filter((entry) => String(entry.uses).startsWith("actions/cache/save@") || entry.name === "Prune incremental Verus target state")) {
+    assert.match(String(step.if), trustedSave, step.name ?? step.with?.key);
+  }
 });

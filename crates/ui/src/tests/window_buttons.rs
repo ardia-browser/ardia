@@ -1242,6 +1242,41 @@ fn windows_buttons_clear_everything_in_the_sidebar_header(cx: &mut TestAppContex
 }
 
 #[gpui::test]
+fn windows_full_screen_keeps_a_long_profile_name_clear_of_the_menu(cx: &mut TestAppContext) {
+    let _windows = super::support::DrawnPlatform::on(cx, Platform::Windows);
+    let browser = two_profiles(cx, "A rather long profile name for the header");
+    set(&browser, cx, "addressBar", "toolbar");
+    browser.update(cx, |_, window, _| window.toggle_fullscreen());
+    cx.run_until_parked();
+    for width in [160.0, 190.0, 240.0, 320.0] {
+        for side in ["left", "right"] {
+            browser.patch(
+                cx,
+                SettingsPatch::new()
+                    .set("sidebarWidth", width)
+                    .set("sidebarSide", side),
+            );
+            browser.redraw(cx);
+            let case = format!("full screen, {width} pt, {side}");
+            let menu = browser.drawn(cx, "app-menu");
+            let name = browser
+                .bounds(cx, "profile-indicator")
+                .or_else(|| browser.bounds(cx, "profile-indicator-icon"))
+                .unwrap_or_else(|| panic!("{case}: the profile is shown"));
+            assert!(
+                menu.right() <= name.left(),
+                "{case}: {menu:?} over {name:?}"
+            );
+            let sidebar = browser.drawn(cx, "sidebar");
+            assert!(
+                (name.center().x - sidebar.center().x).abs() <= gpui::px(1.0),
+                "{case}: {name:?} stays centred in {sidebar:?}"
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn windows_buttons_leave_the_incognito_cue_its_room(cx: &mut TestAppContext) {
     let _windows = super::support::DrawnPlatform::on(cx, Platform::Windows);
     let browser = Browser::open_kind(cx, state::windows::WindowKind::Incognito, |_| {});

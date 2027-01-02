@@ -99,3 +99,12 @@ pub(super) fn incognito_overhang(c: &Chrome, toggle: bool) -> f32 {
         0.0
     }
 }
+
+pub(super) fn centred_name_room(c: &Chrome) -> f32 {
+    if platform() != Platform::Windows {
+        return f32::INFINITY;
+    }
+    let m = window_button_metrics(c, c.layout.window_frame);
+    let menu_right = lights::X - m.lead + m.button / 2.0;
+    c.layout.sidebar_width - 2.0 * (menu_right + DOWNLOADS_GAP)
+}

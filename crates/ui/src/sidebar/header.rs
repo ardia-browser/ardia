@@ -31,7 +31,9 @@ pub mod window_menu;
 pub use crate::sidebar::header_room::indicator_room;
 use crate::sidebar::header_room::{centred_indicator_room, centred_leading, corner_over_peek};
 pub(crate) use button_room::window_button_metrics;
-use button_room::{header_actions_crowded, incognito_overhang, leading_overhang};
+use button_room::{
+    centred_name_room, header_actions_crowded, incognito_overhang, leading_overhang,
+};
 pub use downloads_button::downloads_button;
 pub use press_to_drag::PressToDrag;
 
@@ -871,7 +873,11 @@ pub fn header(c: &Chrome) -> AnyElement {
     let update = actions_here
         .then(|| crate::sidebar::update_button::update_button(c, fit))
         .flatten();
-    let room = buttons_room - sides * update_slot(fit);
+    let room = (buttons_room - sides * update_slot(fit)).min(if centred {
+        centred_name_room(c)
+    } else {
+        f32::INFINITY
+    });
     let leading = if centred {
         centred_leading(
             if actions_here {

@@ -35,7 +35,7 @@ test("macOS and Linux Cargo cache saves enable long-distance zstd and restore de
   assert.equal(restore.if, "always() && (runner.os == 'macOS' || runner.os == 'Linux') && inputs.save == 'true'");
   assert.doesNotMatch(wrap.run, /desktop-macos-v4-|gpui-macos-v4-/);
   assert.match(wrap.run, /command -v zstd/);
-  assert.match(wrap.run, /zstd -T0 -1 --long=27 "\$@"/);
+  assert.match(wrap.run, /zstd -T0 -1 --long=27 --zstd=ldmHashRateLog=12 "\$@"/);
   assert.match(wrap.run, /GITHUB_PATH/);
   assert.match(restore.run, /cargo-cache-zstd\/zstdmt/);
 
@@ -60,7 +60,7 @@ test("macOS and Linux Cargo cache saves enable long-distance zstd and restore de
   const zstdmt = join(binDir, "zstdmt");
   assert.ok(existsSync(zstdmt));
   assert.ok((statSync(zstdmt).mode & 0o111) !== 0);
-  assert.match(readFileSync(zstdmt, "utf8"), /exec zstd -T0 -1 --long=27 "\$@"/);
+  assert.match(readFileSync(zstdmt, "utf8"), /exec zstd -T0 -1 --long=27 --zstd=ldmHashRateLog=12 "\$@"/);
   assert.equal(readFileSync(ghPath, "utf8").trim(), binDir);
 
   const hasZstd = spawnSync("zstd", ["--version"]).status === 0 && spawnSync("unzstd", ["--version"]).status === 0;
@@ -104,6 +104,15 @@ test("macOS and Linux Cargo cache saves enable long-distance zstd and restore de
   });
   assert.equal(restoreRes.status, 0, restoreRes.stdout + restoreRes.stderr);
   assert.ok(!existsSync(zstdmt));
+});
+
+const denseLongDistance = (source) =>
+  source.split("\n").filter((line) => /\bzstd\b.*\s-T\d+\b.*\s--long\b/.test(line) && !(Number(line.match(/\bldmHashRateLog=(\d+)/)?.[1]) >= 10));
+
+test("multithreaded long-distance zstd samples its single-threaded match table sparsely, so a Cargo cache save isn't held to one core", () => {
+  assert.deepEqual(denseLongDistance(readFileSync(ACTION_URL, "utf8")), []);
+  for (const bad of ["exec zstd -T0 -1 --long=27", "zstd -T16 --long -3", "zstd -T0 --long=27 --zstd=ldmHashRateLog=7"]) assert.deepEqual(denseLongDistance(bad), [bad]);
+  for (const good of ["zstd -T0 -3", "unzstd --long=27", "zstd -T0 --long=27 --zstd=ldmHashRateLog=12"]) assert.deepEqual(denseLongDistance(good), [], good);
 });
 
 test("wrapper step skips creating zstdmt when zstd is not on PATH", bash, () => {

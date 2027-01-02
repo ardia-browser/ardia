@@ -6,11 +6,16 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{IDLE_TIMEOUT, Open};
+use super::{IDLE_TIMEOUT, Open, turned_away};
 use crate::control_doorbell::Grant;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
 use crate::ipc::wire::{self, REQUESTS, answer_wire_parsed_with, read_line, reply};
+
+pub(super) fn next_id() -> u64 {
+    static CONNECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    CONNECTIONS.fetch_add(1, Ordering::Relaxed)
+}
 
 pub(super) fn serve(
     stream: UnixStream,
@@ -18,8 +23,7 @@ pub(super) fn serve(
     stop: &AtomicBool,
     streams: &Open,
 ) {
-    static CONNECTIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let connection = CONNECTIONS.fetch_add(1, Ordering::Relaxed);
+    let connection = next_id();
     let Ok(closer) = stream.try_clone() else {
         return;
     };
@@ -48,13 +52,15 @@ fn admit_peer(
     coordinator: &Weak<AppCoordinator>,
     stop: &AtomicBool,
 ) -> Option<Grant> {
-    let coordinator = coordinator.upgrade()?;
-    match coordinator.admit_control_peer(connection, stream, stop) {
+    let verdict = coordinator
+        .upgrade()?
+        .admit_control_peer(connection, stream, stop);
+    match verdict {
         Ok(grant) => Some(grant),
-        Err(refused) => {
-            if let Some(refused) = refused {
-                let mut writer = stream;
-                let _ = writeln!(writer, "{}", refused.line());
+        Err(reason) => {
+            if let Some(reason) = reason {
+                turned_away::tell(stream, &reason.line());
+                turned_away::wait_until_left(stream, turned_away::LEAVE_TIMEOUT);
             }
             None
         }

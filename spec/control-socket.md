@@ -25,6 +25,10 @@ stops listening during the retries, the launch handles it as an Ardia it couldn'
 `--incognito` retry only the refusal of their first request. macOS refuses to set a timeout on a socket the app has
 already closed (`EINVAL`), so the launcher carries on and reads the refusal.
 
+After any refusal on macOS and Linux, Ardia closes only its own sending side and ignores what the program still sends,
+until the program leaves or 1 s passes. Closing at once would fail the program's first write, and most programs then
+never read the reason. At most 32 programs turned away from a full socket are waited for; more are closed at once.
+
 GPUI on Windows uses the same wire format and the same doorbell (`spec/automation.md`) on the local named pipe
 `\\.\pipe\ardia-control-<user SID>-<data-folder key>`. Its profile's `ardia.pipes` file lists up to eight
 additional 32-character IDs, one per line. Append `-` and an ID to the primary pipe name to try another slot

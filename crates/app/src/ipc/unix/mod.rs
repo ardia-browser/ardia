@@ -1,4 +1,4 @@
-use std::io::{self, Write};
+use std::io;
 use std::os::fd::AsRawFd;
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
@@ -15,6 +15,7 @@ use crate::plugins::os_fs::FileLock;
 
 mod connection;
 mod folder;
+mod turned_away;
 use crate::platform::socket_access as platform;
 
 pub use connection::{ExpiringWriter, expired, read_timeout};
@@ -232,12 +233,13 @@ fn accept_loop(
 ) {
     let _exited = ExitMark(exited);
     let open = Arc::new(AtomicUsize::new(0));
+    let leaving = turned_away::Leaving::default();
     while !stop.load(Ordering::Acquire) && wait_for_clients(&listener, &woken) {
         while let Some(stream) = next_client(&listener) {
             if stop.load(Ordering::Acquire) {
                 return;
             }
-            admit(stream, &open, &coordinator, &stop, &streams);
+            admit(stream, &open, &leaving, &coordinator, &stop, &streams);
         }
     }
 }
@@ -245,6 +247,7 @@ fn accept_loop(
 fn admit(
     stream: UnixStream,
     open: &Arc<AtomicUsize>,
+    leaving: &turned_away::Leaving,
     coordinator: &Weak<AppCoordinator>,
     stop: &Arc<AtomicBool>,
     streams: &Open,
@@ -255,12 +258,7 @@ fn admit(
     }
     if open.fetch_add(1, Ordering::AcqRel) >= MAX_CONNECTIONS {
         open.fetch_sub(1, Ordering::AcqRel);
-        let mut stream = stream;
-        let _ = writeln!(
-            stream,
-            "{}",
-            crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Full)
-        );
+        turn_away(stream, leaving, stop, streams);
         return;
     }
     let coordinator = coordinator.clone();
@@ -278,6 +276,37 @@ fn admit(
     if spawned.is_err() {
         open.fetch_sub(1, Ordering::AcqRel);
     }
+}
+
+fn turn_away(
+    stream: UnixStream,
+    leaving: &turned_away::Leaving,
+    stop: &Arc<AtomicBool>,
+    streams: &Open,
+) {
+    turned_away::tell(
+        &stream,
+        &crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Full),
+    );
+    let Some(place) = leaving.place() else {
+        return;
+    };
+    let stop = stop.clone();
+    let streams = streams.clone();
+    let _ = std::thread::Builder::new()
+        .name("ardia-control-refused".into())
+        .spawn(move || {
+            let _place = place;
+            let connection = connection::next_id();
+            let Ok(copy) = stream.try_clone() else {
+                return;
+            };
+            streams.lock().insert(connection, copy);
+            if !stop.load(Ordering::Acquire) {
+                turned_away::wait_until_left(&stream, turned_away::LEAVE_TIMEOUT);
+            }
+            streams.lock().remove(&connection);
+        });
 }
 
 #[cfg(test)]

@@ -3767,6 +3767,115 @@ class RunnerTest(unittest.TestCase):
             _, expected, _ = gpui.windows_libtest_jobs(binaries, ["demo", "gpui_windows"], focused=True)
         self.assertEqual(expected, {"demo/demo/win::inside", "demo/demo/specific", "gpui_windows/gpui_windows/native"})
 
+    def test_focused_windows_keeps_tests_that_reach_windows_helpers_in_the_same_file(self):
+        with tempfile.TemporaryDirectory() as directory:
+            src = Path(directory) / "crates" / "demo" / "src"
+            src.mkdir(parents=True)
+            (src / "lib.rs").write_text("#[cfg(test)]\nmod checks;\n")
+            (src / "checks.rs").write_text(
+                "#[cfg(windows)] fn whole_file() {}\n"
+                "#[cfg(windows)] const HELD: i32 = 32;\n"
+                "#[cfg(windows)] use std::{\n    fs::File as _, os::windows::fs::{symlink_file as link_file},\n};\n"
+                "const LOCKS: [fn(); 1] = [whole_file];\n"
+                "fn lock_all() -> &'static str { for lock in LOCKS { lock(); } \"locked\" }\n"
+                "const SOURCE: &str = r#\"#[cfg(windows)] fn quoted() {}\"#;\n"
+                "fn plain() -> &'static str { SOURCE }\n"
+                "#[test] fn direct() { assert_eq!(HELD, 32); }\n"
+                "#[test] fn through_helpers() { lock_all(); }\n"
+                "#[test] fn renamed_import() { link_file(); }\n"
+                "#[test] fn portable() { let whole_file = plain(); assert!(!whole_file.is_empty()); }\n"
+                "#[test] fn reads_source() { assert!(SOURCE.contains(\"HELD\")); }\n"
+            )
+            selectors = gpui.discover_selectors("demo", root=Path(directory), platform="windows")
+        self.assertEqual(selectors["demo"], (set(), {
+            ("checks", "direct"), ("checks", "through_helpers"), ("checks", "renamed_import"),
+        }))
+
+    def test_platform_helpers_follow_rust_scopes(self):
+        src = self.scratch / "crates/demo/src"
+        src.mkdir(parents=True)
+        (src / "lib.rs").write_text("""
+#[cfg(all(test, windows))]
+fn outer() {}
+#[cfg(windows)]
+fn production() {}
+#[cfg(test)]
+mod checks {
+    use super::*;
+    #[cfg(windows)] fn lock() {}
+    #[test] fn shadow() { let lock = || {}; lock(); }
+    #[test] fn before() { lock(); let lock = || {}; lock(); }
+    #[test] fn outside() { { let lock = || {}; lock(); } lock(); }
+    #[test] fn initializer() { let lock = lock(); }
+    #[test] fn at_root() { outer(); }
+    #[test] fn normal() { production(); }
+    mod native { #[cfg(windows)] pub fn helper() {} pub fn other() {} }
+    mod portable { pub fn helper() {} }
+    mod nested {
+        use super::native::{helper, other};
+        #[test] fn grouped() { helper(); }
+    }
+    #[test] fn qualified() { native::helper(); }
+    #[test] fn unrelated() { portable::helper(); }
+    #[test] fn via_super() { super::outer(); }
+    struct Probe;
+    #[cfg(windows)]
+    impl Probe {
+        fn native() {}
+        fn check(&self) {}
+    }
+    struct Other;
+    impl Other { fn check(&self) {} }
+    #[test] fn associated() { Probe::native(); }
+    #[test] fn receiver() { let p = Probe; p.check(); }
+    fn invoke(p: &Probe) { p.check(); }
+    #[test] fn typed() { invoke(&Probe); }
+    #[test] fn different_type() { let p = Other; p.check(); }
+    #[cfg(windows)] use std::os::windows::fs::symlink_file as native_link;
+    use self::native_link as link;
+    #[test] fn alias() { let _ = link("a", "b"); }
+}
+""")
+        selectors = gpui.discover_selectors("demo", root=self.scratch, platform="windows")
+        expected = {"before", "outside", "initializer", "at_root", "via_super", "qualified", "associated", "receiver", "typed", "alias"}
+        tests = {("checks", name) for name in expected}
+        tests.add(("checks::nested", "grouped"))
+        self.assertEqual(selectors["demo"], (set(), tests))
+
+    def test_platform_helpers_use_real_attributes_only(self):
+        src = self.scratch / "crates/demo/src"
+        src.mkdir(parents=True)
+        (src / "lib.rs").write_text(
+            "#[cfg(test)] mod checks {\n"
+            '#[doc = "#[cfg(windows)]"] fn plain() {}\n'
+            "/* #[cfg(windows)] */ fn other() {}\n"
+            "#[test] fn portable() { plain(); other(); }\n"
+            '#[cfg(target_os = "windows")]\n//\n/**/\npub fn file() {}\n'
+            "#[test]\n//\nfn caller() { file(); }\n"
+            '#[cfg(target_os = "macos")] fn apple() {}\n'
+            "#[test] fn mac() { apple(); }\n"
+            '#[cfg(target_os = "linux")] fn penguin() {}\n'
+            "#[test] fn linux() { penguin(); }\n"
+            "}\n"
+        )
+        for platform, test in (("windows", "caller"), ("macos", "mac"), ("linux", "linux")):
+            with self.subTest(platform=platform):
+                selectors = gpui.discover_selectors("demo", root=self.scratch, platform=platform)
+                self.assertEqual(selectors["demo"], (set(), {("checks", test)}))
+
+    def test_windows_selects_real_state_lock_and_link_tests(self):
+        state = gpui.discover_selectors("state", platform="windows")
+        for test in (
+            "persistence::locked::tests::a_session_locked_for_a_moment_still_opens_and_is_not_replaced",
+            "persistence::locked::tests::a_lock_that_outlasts_the_wait_opens_the_backup_and_keeps_the_session_aside",
+            "persistence::locked::tests::backups_and_the_recovery_file_wait_out_a_lock_too",
+            "launch_rescue::tests::links::a_linked_session_is_refused",
+            "launch_rescue::tests::links::a_linked_timestamp_folder_is_refused",
+            "launch_rescue::tests::links::a_linked_recovery_folder_is_refused",
+        ):
+            with self.subTest(test=test):
+                self.assertTrue(gpui.is_selected(state, "state", test))
+
     def test_windows_focused_scope_builds_and_runs_only_the_gpui_windowing_harness(self):
         jobs = [gpui.LibtestJob("gpui_windows", "gpui_windows", Path("w.exe"), self.scratch, ["w"])]
         expected = {"gpui_windows/gpui_windows/w"}
@@ -10308,6 +10417,7 @@ def run_parallel(selected_ids=None):
 
 
 REPO_INVARIANT_TESTS = (
+    "test_windows_selects_real_state_lock_and_link_tests",
     "test_darwin_filesystem_and_vault_calls_keep_native_coverage",
     "test_filesystem_sensitive_tests_run_on_macos_without_another_test_binary",
     "test_case_alias_symlink_identity_test_is_selected_for_macos",

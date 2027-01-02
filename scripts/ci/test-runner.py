@@ -87,6 +87,19 @@ TEST_FN = re.compile(
 TEST_ATTR = re.compile(r'#\[(?:[\w:]+::)?test\b')
 BRACE_TOKEN = re.compile(r'''[{}"']|/[*/]|b?r#*"|b"''')
 QUOTE_TOKEN = re.compile(r'''"|'|/[*/]|br#*"|r#*"|b"''')
+RUST_VISIBILITY = r"(?<![<*'])\b(?:pub(?:\([^)]*\))?\s+)?"
+RUST_ITEM = re.compile(
+    RUST_VISIBILITY + r"(?:(?:async|unsafe|const|extern)\s+)*(fn|const|static|struct|enum|union|type|trait|mod|macro_rules!)"
+    r"\s+(?:mut\s+)?(?!(?:_|fn|unsafe|async|extern)\b)([A-Za-z_]\w*)"
+)
+RUST_IMPL = re.compile(r"\bimpl(?:<[^{};]*?>)?\s+(?:[^{};]+?\s+for\s+)?(\w+)[^{};]*\{")
+RUST_PATH = r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*"
+RUST_BINDING_TYPE = re.compile(rf"\s*[:=]\s*&?(?:mut\s+)?({RUST_PATH})")
+RUST_PARAMETER = re.compile(rf"[(,]\s*(?:mut\s+)?(\w+)\s*:\s*&?(?:mut\s+)?({RUST_PATH})")
+RUST_REFERENCE = re.compile(
+    rf"\blet\s+(?:mut\s+)?(?P<binding>\w+)|(?P<boundary>[{{}};])|"
+    rf"(?P<dot>(?<!\.)\.\s*)?\b(?P<path>{RUST_PATH})"
+)
 MACOS_APP_CASES = (
     "applescript_main_thread",
     "hosted_input",
@@ -2492,6 +2505,165 @@ def uses_platform_test_inputs(text, platform, filesystem=False):
     return platform == "windows" and re.search(r'include_str!\("[^"]*scripts/(windows/|release/windows-)', text) is not None
 
 
+def blank_rust_non_code(text):
+    skip = planner_cfg_helpers().skip_rust_non_code
+    parts = []
+    idx = 0
+    while match := QUOTE_TOKEN.search(text, idx):
+        start = match.start()
+        end = skip(text, start)
+        parts += text[idx:start], " " * (end - start) if end else match[0]
+        idx = end or match.end()
+    return "".join([*parts, text[idx:]])
+
+
+def rust_item_end(code, pos, kind):
+    closing = ";" if kind in {"const", "static", "type"} else ";}"
+    depth = 0
+    for match in re.compile(r"[][(){};]").finditer(code, pos):
+        depth += (match[0] in "([{") - (match[0] in ")]}")
+        if depth <= 0 and match[0] in closing:
+            return match.end()
+    return len(code)
+
+
+def rust_path(module, path):
+    parts = path.split("::")
+    if parts[0] == "crate":
+        return tuple(parts[1:])
+    if parts[0] == "self":
+        parts.pop(0)
+    while parts and parts[0] == "super":
+        module = module[:-1]
+        parts.pop(0)
+    return module + tuple(parts)
+
+
+def rust_imports(tree):
+    prefixes = []
+    for token in re.finditer(r"([^,{}]*)([,{}])", tree + ","):
+        path, delimiter = token[1].strip(), token[2]
+        if delimiter == "{":
+            prefixes.append(path)
+            continue
+        if path:
+            source, *alias = re.split(r"\s+as\s+", path)
+            yield "".join(prefixes) + source, alias[0] if alias else None
+        if delimiter == "}" and prefixes:
+            prefixes.pop()
+
+
+def rust_references(body, module, impl, imports):
+    locals_by_name = {"self": impl, "Self": impl}
+    for name, kind in RUST_PARAMETER.findall(body.partition("{")[0]):
+        locals_by_name[name] = rust_path(module, kind)
+    scopes = [locals_by_name]
+    pending = {}
+    previous = None
+    for token in RUST_REFERENCE.finditer(body):
+        if name := token["binding"]:
+            value = RUST_BINDING_TYPE.match(body, token.end())
+            receiver = value[1].split("::") if value else []
+            if len(receiver) > 1 and receiver[-1][0].islower():
+                receiver.pop()
+            pending[len(scopes)] = name, rust_path(module, "::".join(receiver)) if receiver else None
+        elif token["boundary"] == "{":
+            scopes.append({})
+        elif token["boundary"] == "}":
+            pending.pop(len(scopes), None)
+            if len(scopes) > 1:
+                scopes.pop()
+        elif token["boundary"] == ";":
+            if binding := pending.pop(len(scopes), None):
+                scopes[-1][binding[0]] = binding[1]
+        elif token["dot"]:
+            if previous:
+                previous += (token["path"],)
+                yield previous
+        else:
+            path = token["path"]
+            root, *rest = path.split("::")
+            local = next((scope for scope in reversed(scopes) if root in scope), None)
+            if local and (not rest or root == "Self"):
+                previous = local[root]
+                if previous and rest:
+                    yield previous + tuple(rest)
+                continue
+            previous = rust_path(module, path)
+            for base in (module, *imports):
+                key = rust_path(base, path)
+                yield key
+                for end in range(len(base) + 1, len(key)):
+                    yield key[:end]
+
+
+def tests_reaching_platform_items(text, platform, spans, in_test_code):
+    planner = planner_cfg_helpers()
+    code = blank_rust_non_code(text)
+
+    def attributes(pos):
+        attrs = preceding_outer_attrs(code, pos)
+        start = pos - len(attrs)
+        return re.sub(r"#\[cfg(?:_attr)?\([^\]]*\)\]", lambda m: text[start + m.start():start + m.end()], attrs)
+
+    def scope(pos):
+        return tuple(enclosing_mod_parts(spans, pos))
+
+    def eligible(pos, attrs):
+        if TEST_ATTR.search(attrs) or in_test_code(pos):
+            return True
+        builds = planner.attr_builds(attrs)
+        return (platform, True) in builds and (platform, False) not in builds
+
+    impls = [
+        (m.end() - 1, planner.brace_end(code, m.end() - 1), m[1], attributes(m.start()))
+        for m in RUST_IMPL.finditer(code)
+    ]
+    items = []
+    reached = set()
+    imports = {}
+    for match in re.finditer(RUST_VISIBILITY + r"use\s+([^;]*);", code):
+        pos = match.start()
+        attrs = attributes(pos)
+        if not eligible(pos, attrs):
+            continue
+        module = scope(pos)
+        for source, alias in rust_imports(match[1]):
+            if alias == "_":
+                continue
+            path = rust_path(module, source)
+            if path[-1:] == ("*",):
+                imports.setdefault(module, set()).add(path[:-1])
+            elif alias and text_has_platform_cfg(attrs, platform):
+                reached.add(module + (alias,))
+            elif path:
+                key = module + (alias or path[-1],)
+                items.append((pos, key, False, {path}))
+    for match in RUST_ITEM.finditer(code):
+        pos = match.start()
+        kind, name = match.groups()
+        module = scope(pos)
+        attrs = attributes(pos)
+        impl = None
+        for start, end, owner, inherited in impls:
+            if start < pos < end:
+                impl = module + (owner,)
+                attrs = inherited + attrs
+                break
+        if not eligible(pos, attrs):
+            continue
+        key = (impl or module) + (name,)
+        if text_has_platform_cfg(attrs, platform):
+            reached.add(key)
+        elif kind != "mod":
+            body = code[match.end():rust_item_end(code, match.end(), kind)]
+            used = set(rust_references(body, module, impl, imports.get(module, ())))
+            items.append((pos, key, TEST_ATTR.search(attrs), used))
+    while found := {key for _, key, test, used in items if not test and used & reached} - reached:
+        reached |= found
+    return [(pos, key[-1]) for pos, key, test, used in items if test and used & reached]
+
+
 def scan_source_tree(root, platform, *, filesystem=False):
     planner = planner_cfg_helpers()
     cfg_attr = re.compile(r'#(!?)\[cfg(_attr)?\(([^\]]+)\)\]')
@@ -2499,6 +2671,8 @@ def scan_source_tree(root, platform, *, filesystem=False):
     prefixes = set()
     direct_tests = set()
     inline = []
+    test_modules = set()
+    sources = []
     if not root.exists():
         return prefixes, direct_tests
     files = [root] if root.is_file() else sorted(root.rglob("*.rs"))
@@ -2510,11 +2684,17 @@ def scan_source_tree(root, platform, *, filesystem=False):
         bases = mod_prefixes[filepath.resolve()]
         spans = inline_mod_spans(text)
 
-        def owners(pos, *suffix):
+        def owners(pos, *suffix, bases=bases, spans=spans):
             parts = enclosing_mod_parts(spans, pos)
             for base in bases:
                 yield "::".join(filter(None, (base, *parts, *suffix)))
 
+        for match in re.finditer(r'#\[cfg\(([^\]]*\btest\b[^\]]*)\)\]', text):
+            followed = mod_after.match(text, match.end())
+            if followed and (platform, False) not in planner.cfg_builds(match[1]):
+                test_modules.update(owners(match.start(), followed[1]))
+        if TEST_ATTR.search(text) and text_has_platform_cfg(text, platform):
+            sources.append((text, owners, spans))
         facade_platform_mod = False
         if "cfg_attr" in text and "path" in text:
             for match in PATH_MOD_DECL.finditer(text):
@@ -2576,6 +2756,13 @@ def scan_source_tree(root, platform, *, filesystem=False):
                 re.search(rf'\b{name}\(', body) for name in source_readers
             ):
                 direct_tests.update((owner, fn_name) for owner in owners(match.start()))
+    test_starts = tuple(f"{module}::" for module in test_modules)
+    for text, owners, spans in sources:
+        def in_test_code(pos):
+            return root.name != "src" or all(f"{owner}::".startswith(test_starts) for owner in owners(pos))
+
+        for pos, fn_name in tests_reaching_platform_items(text, platform, spans, in_test_code):
+            direct_tests.update((owner, fn_name) for owner in owners(pos))
     if platform == "windows" and root.name == "src" and prefixes and "" not in prefixes and not direct_tests:
         if not windows_modules_may_have_tests(prefixes, mod_prefixes, inline):
             prefixes.clear()

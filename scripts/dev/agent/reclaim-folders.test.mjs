@@ -280,6 +280,8 @@ test("the folder of the kept checks goes when it is old, too large or the disk i
 });
 
 test("the idle limit is 6 h, never under 3, and 0 in the environment turns the sweep off", () => {
-  assert.deepEqual([idleHoursFrom({}), idleHoursFrom({ ARDIA_BUILD_FOLDER_IDLE_HOURS: "0" }), idleHoursFrom({}, "12")], [6, 0, 12]);
-  for (const hours of ["0", "1", "soon"]) assert.throws(() => idleHoursFrom({}, hours), RangeError);
+  assert.deepEqual([idleHoursFrom({}), idleHoursFrom({ ARDIA_BUILD_FOLDER_IDLE_HOURS: "" }), idleHoursFrom({ ARDIA_BUILD_FOLDER_IDLE_HOURS: "0" }), idleHoursFrom({}, "12")], [6, 6, 0, 12]);
+  for (const hours of ["0", "1", "soon", "", "   ", "Infinity", "-Infinity"]) assert.throws(() => idleHoursFrom({}, hours), RangeError);
+  assert.throws(() => idleHoursFrom({ ARDIA_BUILD_FOLDER_IDLE_HOURS: "5" }, ""), RangeError);
+  assert.throws(() => idleHoursFrom({ ARDIA_BUILD_FOLDER_IDLE_HOURS: "Infinity" }), RangeError);
 });

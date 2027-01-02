@@ -19,10 +19,11 @@ const LOCKED = path.join(path.dirname(fileURLToPath(import.meta.url)), "locked")
 export function idleHoursFrom(env = process.env, override = null) {
   const source = override === null ? "ARDIA_BUILD_FOLDER_IDLE_HOURS" : "--idle-hours";
   const text = String(override ?? env.ARDIA_BUILD_FOLDER_IDLE_HOURS ?? "").trim();
-  if (text === "") return DEFAULT_IDLE_HOURS;
-  if (Number(text) === 0 && override === null) return 0;
-  if (!(Number(text) >= MIN_IDLE_HOURS)) throw new RangeError(`${source} takes ${MIN_IDLE_HOURS} hours or more, not ${JSON.stringify(text)}`);
-  return Number(text);
+  if (text === "" && override === null) return DEFAULT_IDLE_HOURS;
+  const hours = Number(text);
+  if (hours === 0 && override === null) return 0;
+  if (!Number.isFinite(hours) || hours < MIN_IDLE_HOURS) throw new RangeError(`${source} takes ${MIN_IDLE_HOURS} hours or more, not ${JSON.stringify(text)}`);
+  return hours;
 }
 
 export function disposableIdentity(dir) {

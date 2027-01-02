@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 CI = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(CI))
@@ -158,6 +159,8 @@ class CommitTablesSupersedeTest(unittest.TestCase):
         self.git(self.origin, "init", "-q", "-b", "main")
         self.git(self.origin, "add", "-A")
         self.git(self.origin, "commit", "-q", "-m", "main")
+        self.git(self.origin, "config", "uploadpack.allowFilter", "true")
+        self.git(self.origin, "config", "uploadpack.allowAnySHA1InWant", "true")
         self.clone = self.tmp / "tables"
         subprocess.run(["git", "clone", "-q", "--depth=1", self.origin.as_uri(), self.clone], check=True,
                        env=dict(os.environ, **GIT_ENV), capture_output=True)
@@ -410,6 +413,48 @@ class CommitTablesSupersedeTest(unittest.TestCase):
         self.assertNotIn("::warning::", result.stdout)
         self.assertIn("commit-tables: deleted engine-tables/40-1 (", result.stdout)
         self.assertEqual(self.remote_branches(), ["engine-tables/41-1", "engine-tables/42-1", "engine-tables/50-1"])
+
+    def grow_main(self, *depth):
+        blobs = []
+        for text in ("before\n", "after\n"):
+            write(self.origin / "engine/large.txt", text)
+            self.git(self.origin, "add", "-A")
+            self.git(self.origin, "commit", "-q", "-m", text.strip())
+            blobs.append(self.git(self.origin, "rev-parse", "HEAD:engine/large.txt"))
+            if text == "before\n":
+                self.branch("engine-tables/40-1", [("mac-arm64", OLD_MAC)])
+                self.branch("engine-tables/41-1", [("mac-x64", MAC)], pin=WIN)
+        shutil.rmtree(self.clone)
+        self.git(self.tmp, "clone", "-q", *depth, self.origin.as_uri(), self.clone)
+        return blobs
+
+    def has(self, blob):
+        return subprocess.run(["git", "-C", self.clone, "cat-file", "-e", blob], capture_output=True,
+                              env=dict(self.env(), GIT_NO_LAZY_FETCH="1")).returncode == 0
+
+    def test_a_shallow_sweep_fetches_the_tables_up_front_and_no_other_file_of_older_commits(self):
+        write(self.state / "pulls.json", "{}")
+        before, after = self.grow_main("--depth=1")
+        self.assertEqual((self.has(before), self.has(after)), (False, True))
+        with unittest.mock.patch.dict(os.environ, GIT_NO_LAZY_FETCH="1"):
+            out, err = (sweep := self.prune()).communicate(timeout=60)
+        self.assertEqual(sweep.returncode, 0, err)
+        self.assertIn("commit-tables: deleted engine-tables/40-1 (", out)
+        self.assertIn("of 2 engine-tables branches", out)
+        self.assertFalse(self.has(before))
+        for name in (TABLES["mac-arm64"], TABLES["mac-x64"]):
+            self.assertTrue(self.has(self.git(self.tmp / "work", "rev-parse", f"engine-tables/41-1:{name}")), name)
+
+    def test_a_full_checkout_stays_a_full_checkout(self):
+        write(self.state / "pulls.json", "{}")
+        before, after = self.grow_main()
+        out, err = (sweep := self.prune("--dry-run")).communicate(timeout=60)
+        self.assertEqual(sweep.returncode, 0, err)
+        self.assertIn("commit-tables: would delete engine-tables/40-1 (", out)
+        self.assertTrue(self.has(before) and self.has(after))
+        config = self.git(self.clone, "config", "--list", "--local")
+        self.assertNotIn("promisor", config)
+        self.assertNotIn("partialclonefilter", config)
 
     def test_no_engine_tables_branches_is_an_empty_sweep_not_a_failed_one(self):
         write(self.state / "pulls.json", "{}")

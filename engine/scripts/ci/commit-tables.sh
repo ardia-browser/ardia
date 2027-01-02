@@ -40,19 +40,23 @@ fi
 gh_retry_read() { python3 -I "$ci_dir/gh_retry.py" read -- "$@"; }
 gh_retry_write() { python3 -I "$ci_dir/gh_retry.py" write -- "$@"; }
 fetch_branches() {
-  local depth=() oldest listed
+  local thin=() oldest listed blobs
   listed=$(git -C "$repo" ls-remote origin 'refs/heads/engine-tables/*') || return
   if [ -z "$listed" ]; then
     git -C "$repo" for-each-ref --format='delete %(refname)' refs/remotes/origin/engine-tables/ |
       git -C "$repo" update-ref --stdin || return
     return 0
   fi
-  [ "$(git -C "$repo" rev-parse --is-shallow-repository)" = false ] || depth=(--depth=2)
-  git -C "$repo" fetch -q --prune ${depth[@]+"${depth[@]}"} origin '+refs/heads/engine-tables/*:refs/remotes/origin/engine-tables/*' || return
-  [ ${#depth[@]} -gt 0 ] || return 0
+  [ "$(git -C "$repo" rev-parse --is-shallow-repository)" = false ] || thin=(--depth=2 --filter=blob:none)
+  git -C "$repo" fetch -q --prune ${thin[@]+"${thin[@]}"} origin '+refs/heads/engine-tables/*:refs/remotes/origin/engine-tables/*' || return
+  [ ${#thin[@]} -gt 0 ] || return 0
+  blobs=$(git -C "$repo" for-each-ref --format='%(refname)' refs/remotes/origin/engine-tables/ |
+    git -C "$repo" log --stdin --no-walk --no-renames --format= --raw --no-abbrev -- engine/prebuilt engine/windows/prebuilt.json |
+    awk '/^:/ { for (i = 3; i <= 4; i++) if ($i !~ /^0+$/ && !seen[$i]++) print $i }') || return
+  [ -z "$blobs" ] || git -C "$repo" -c fetch.negotiationAlgorithm=noop fetch -q --no-tags --no-write-fetch-head --no-filter --stdin origin <<<"$blobs" || return
   oldest=$(git -C "$repo" for-each-ref --format='%(refname)' refs/remotes/origin/engine-tables/ |
     while read -r ref; do git -C "$repo" log -1 --format=%ct "$ref^" 2>/dev/null || true; done | sort -n | awk 'NR == 1')
-  [ -z "$oldest" ] || git -C "$repo" fetch -q --shallow-since="@$((oldest - 86400))" origin main || return
+  [ -z "$oldest" ] || git -C "$repo" fetch -q --filter=blob:none --shallow-since="@$((oldest - 86400))" origin main || return
 }
 prune_branches() {
   local work name tip flag ref summary remaining leases=() refspecs=() deleted=0 verb=deleted

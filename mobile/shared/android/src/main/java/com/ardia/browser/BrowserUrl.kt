@@ -1,5 +1,8 @@
 package com.ardia.browser
 
+import java.net.URLDecoder
+import java.nio.charset.Charset
+
 object BrowserUrl {
     const val BROWSE_SCHEME = "ardia"
 
@@ -57,4 +60,7 @@ object BrowserUrl {
     fun isSecure(url: String?): Boolean = url != null && scheme(url) == "https"
 
     fun isWeb(url: String?): Boolean = url != null && scheme(url).let { it == "http" || it == "https" }
+
+    fun percentDecoded(value: String, charset: Charset = Charsets.UTF_8): String? =
+        runCatching { URLDecoder.decode(value.replace("+", "%2B"), charset.name()) }.getOrNull()
 }

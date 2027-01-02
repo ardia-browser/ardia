@@ -2296,6 +2296,20 @@
       "detected": false
     },
     {
+      "id": "phone-page:intentLink",
+      "source": "frame",
+      "guard": "An intent: link on Android opens an app only after the person accepts the prompt, and a navigation inside a frame can ask only after a tap. ExternalLinks.parseIntent reads the scheme, package and S.browser_fallback_url. It undoes only percent escapes in the fallback, keeps + as Android's Intent.parseUri does, and drops a fallback with a broken escape or one that isn't http(s). A frame's intent link without a usable fallback is blocked. ExternalLauncher.intentFor adds the BROWSABLE category and clears the component and selector before the launch. The fallback loads only when no app could be started. iPhone has no intent: links.",
+      "checks": [
+        "mobile/shared/android/src/main/java/com/ardia/browser/ExternalLinks.kt#fun parseIntent",
+        "mobile/shared/android/src/main/java/com/ardia/browser/BrowserUrl.kt#fun percentDecoded",
+        "mobile/shared/android/src/main/java/com/ardia/browser/PageCapture.kt#intent.selector = null",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalLinksTest.kt#intentFallbacksKeepAPlusSign",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalLinksTest.kt#intentFallbacksThatAreNotWebAddressesAreDropped",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalLinksTest.kt#framesAskOnlyAfterATap"
+      ],
+      "detected": false
+    },
+    {
       "id": "phone-video-assistant:fullscreen",
       "source": "main-world",
       "guard": "The page media script selects an attached fullscreen video before audible media, including muted, silent, short and paused video. WebKit fullscreen events keep only a weak element reference. Native frame selection also prioritizes fullscreen video; commands go only to that frame, and Android carries its playback identity as well. The button shares the media script's page world so its fixed player flags are visible on iPhone; these are page-owned presentation hints, never permissions. Removed and hidden button targets are released. Assistant usage comes only from native fullscreen interactions and maps three fixed actions to consent-gated daily counts, with private or unknown-privacy pages excluded and no media identity, positions or adjustment values",

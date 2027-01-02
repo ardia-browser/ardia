@@ -19,6 +19,8 @@ pub(crate) mod doorbell_admission;
 pub(crate) mod hosted_desktop;
 #[path = "../ipc/platform/launch.rs"]
 pub(crate) mod ipc_launch;
+#[path = "../installed_apps/other_platforms.rs"]
+pub(crate) mod launcher_badges;
 #[cfg(all(test, unix))]
 #[path = "../native_messaging/linux.rs"]
 pub(crate) mod linux_hosts;

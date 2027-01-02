@@ -47,6 +47,7 @@ fn service_is_metadata(topic: engine::ServiceTopic) -> bool {
             | ServiceTopic::BookmarksChanged
             | ServiceTopic::EngineCounts
             | ServiceTopic::PagePressed
+            | ServiceTopic::AppBadge
             | ServiceTopic::CliDevTools
     )
 }
@@ -74,6 +75,18 @@ fn event_needs_reconcile(event: &engine::EngineEvent) -> bool {
         EngineEvent::Service(service) => !service.is_tab_strip(),
         _ => true,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn an_app_badge_never_asks_for_a_browser_refresh() {
+    let badge = engine::ServiceEvent {
+        topic: "webApp.badge".into(),
+        profile: None,
+        off_the_record: false,
+        payload: serde_json::json!({"window": 1, "count": 2}),
+    };
+    assert!(!event_needs_reconcile(&engine::EngineEvent::Service(badge)));
 }
 
 fn noop_poll(task: &mut LocalTask) -> Poll<()> {
@@ -340,6 +353,7 @@ impl AppCoordinator {
                     .media
                     .autoplay
                     .set_default(everywhere);
+                coordinator.launcher_badges.update(coordinator, None);
                 coordinator.note_lifecycle_settings();
             });
             let hides = update.state.settings.hide_toolbar_while_scrolling;

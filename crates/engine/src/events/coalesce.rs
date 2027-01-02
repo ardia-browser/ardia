@@ -17,6 +17,7 @@ pub(super) enum CoalesceKey {
     Blocked(EngineTabId),
     Overscroll(ViewToken),
     TabStrip(i64),
+    AppBadge(i64),
 }
 
 impl EngineEvent {
@@ -40,6 +41,9 @@ impl EngineEvent {
             FindMatches { tab, .. } => CoalesceKey::Find(*tab),
             RequestsBlocked { tab, .. } => CoalesceKey::Blocked(*tab),
             PageOverscroll { view, .. } => CoalesceKey::Overscroll(*view),
+            Service(s) if s.topic_kind() == ServiceTopic::AppBadge => {
+                CoalesceKey::AppBadge(s.payload["window"].as_i64()?)
+            }
             Service(s) if s.is_tab_strip() => CoalesceKey::TabStrip(s.payload["window"].as_i64()?),
             _ => return None,
         })
@@ -74,7 +78,8 @@ impl EngineEvent {
                         }),
                     ServiceTopic::CliControl
                     | ServiceTopic::ExtensionInstalled
-                    | ServiceTopic::ExtensionInstallInvalidated => true,
+                    | ServiceTopic::ExtensionInstallInvalidated
+                    | ServiceTopic::AppBadge => true,
                     ServiceTopic::CliDevTools => service.payload.get("closed").is_some(),
                     _ => service.is_tab_strip(),
                 }

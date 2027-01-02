@@ -120,6 +120,8 @@ mod installed_app_launch_tests;
 pub(crate) mod intro_music;
 #[path = "../ipc/platform/launch.rs"]
 pub(crate) mod ipc_launch;
+#[path = "../installed_apps/other_platforms.rs"]
+pub(crate) mod launcher_badges;
 #[path = "../layout_write_counts/macos.rs"]
 pub(crate) mod layout_write_counts;
 #[path = "../layout_write_counts/fields.rs"]

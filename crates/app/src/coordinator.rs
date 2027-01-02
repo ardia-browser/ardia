@@ -182,6 +182,7 @@ pub struct AppCoordinator {
     pub(crate) focused_link_frames: crate::maps::SharedMap<state::TabId, String>,
     pub(crate) closing_engine_windows:
         crate::maps::SharedMap<EngineWindowId, crate::counted::Token>,
+    pub(crate) launcher_badges: crate::platform::launcher_badges::Launcher,
     pub(crate) linux_page_holds: Mutex<crate::linux_page_keys::PageHolds>,
     pub(crate) pointer_holds: Mutex<crate::pointer_hold::PointerHolds>,
     pub(crate) capture_possible: AtomicBool,
@@ -329,6 +330,7 @@ impl AppCoordinator {
             closing_engine_windows: bridge.closing_windows.clone(),
             bridge: profile::strict::Mutex::new(bridge),
             swipes: Mutex::default(),
+            launcher_badges: Default::default(),
             linux_page_holds: Mutex::default(),
             pointer_holds: Mutex::default(),
             capture_possible: AtomicBool::new(false),

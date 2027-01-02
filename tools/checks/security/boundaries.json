@@ -49,6 +49,17 @@
   },
   "rows": [
     {
+      "id": "page:linux-launcher-badge",
+      "source": "page",
+      "guard": "Only installed, non-private web app windows report a title, limited to 1024 UTF-16 units and checked against the app scope. The launcher receives only a validated Chromium shortcut filename and numeric count with a visibility bit. Site titles and origins stay inside Ardia.",
+      "checks": [
+        "engine/linux/src/ardia/linux/ac_linux_app_host.cc#ReportAppBadge",
+        "crates/app/src/installed_apps/launcher.rs#note",
+        "crates/app/src/installed_apps/launcher_tests.rs#launcher_badges_prefer_api_counts_and_never_forward_title_text"
+      ],
+      "detected": false
+    },
+    {
       "id": "engine-ipc:shell-frame",
       "source": "shell-ipc",
       "guard": "The engine's C++ decoder takes a frame only with the AE magic, version 1 and a declared payload of at most 64 KiB, all checked from the 8-byte header before the payload is allocated. Every integer and text read is bounds-checked; an unknown message or command kind, a short payload, a trailing byte or text that isn't UTF-8 is refused. A resize is carried out only up to 16384 pixels a side at a finite scale from 0.25 to 16. The Rust shell and the C++ engine are both tested against one fixture of accepted and refused bytes.",

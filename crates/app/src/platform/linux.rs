@@ -36,6 +36,8 @@ mod host_window_tests;
 pub(crate) mod hosted_desktop;
 #[path = "../ipc/platform/linux.rs"]
 pub(crate) mod ipc_launch;
+#[path = "../installed_apps/launcher.rs"]
+pub(crate) mod launcher_badges;
 #[cfg(test)]
 #[path = "../plugins/legacy_install/legacy_install_tests.rs"]
 mod legacy_install_tests;

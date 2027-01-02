@@ -1437,6 +1437,9 @@ impl AppCoordinator {
                 }
             }
             EngineEvent::Service(service) => match service.topic_kind() {
+                _ if service.topic == "webApp.badge" => {
+                    self.launcher_badges.update(self, Some(&service.payload))
+                }
                 _ if service.topic == "siteSettings.changed" => self.invalidate_autoplay(),
                 _ if service.is_tab_strip() => self.chromium_strip_changed(service),
                 engine::ServiceTopic::ExtensionsChanged => {

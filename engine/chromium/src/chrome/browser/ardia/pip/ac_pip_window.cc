@@ -88,9 +88,11 @@ ArdiaVideoOverlayWindow::ArdiaVideoOverlayWindow(
           &ArdiaVideoOverlayWindow::HideIdleControlsUnlessPointerOnControl,
           base::Unretained(this)));
   hide_controls_timer_.Stop();
+  InitLinuxControls();
 }
 
 ArdiaVideoOverlayWindow::~ArdiaVideoOverlayWindow() {
+  TeardownLinuxControls();
   SavePendingBounds();
 }
 
@@ -159,7 +161,8 @@ void ArdiaVideoOverlayWindow::SetUpViews() {
       playback_controls_container_view_->GetIndexOf(progress_view_).value() +
           1);
   ac_progress_bar_->SetChangedCallback(base::BindRepeating(
-      &ArdiaVideoOverlayWindow::PushGlassState, base::Unretained(this)));
+      &ArdiaVideoOverlayWindow::OnProgressBarChanged, base::Unretained(this)));
+  SetUpLinuxControls();
 
 #if BUILDFLAG(IS_MAC)
   controls_scrim_view_->SetBackground(nullptr);
@@ -204,6 +207,7 @@ void ArdiaVideoOverlayWindow::OnUpdateControlsBounds() {
 #endif
 
   if (vc_controls_container_view_->GetVisible()) {
+    HideLinuxControls();
     PushGlassState();
     return;
   }
@@ -229,6 +233,7 @@ void ArdiaVideoOverlayWindow::OnUpdateControlsBounds() {
        center.y() - kSeekButtonSize / 2});
   ac_progress_bar_->Place(size);
   ac_progress_bar_->SetVisible(!is_live_);
+  LayoutLinuxControls(size);
 #endif
   progress_view_->SetVisible(false);
   timestamp_->SetVisible(false);
@@ -286,7 +291,7 @@ gfx::Rect ArdiaVideoOverlayWindow::GetProgressViewBounds() {
 
 void ArdiaVideoOverlayWindow::SetMediaPosition(
     const media_session::MediaPosition& position) {
-  [[maybe_unused]] const base::TimeDelta duration = position_.duration();
+  const base::TimeDelta duration = position_.duration();
   VideoOverlayWindowViews::SetMediaPosition(position);
   ac_progress_bar_->SetMediaPosition(position);
 #if BUILDFLAG(IS_MAC)
@@ -294,6 +299,7 @@ void ArdiaVideoOverlayWindow::SetMediaPosition(
     OnUpdateControlsBounds();
   }
 #endif
+  OnLinuxMediaPositionChanged(duration);
   PushGlassState();
 }
 
@@ -445,6 +451,7 @@ void ArdiaVideoOverlayWindow::ShowInactive() {
     fade_animator_->CancelAndReset();
   }
   SetOpacity(1.0f);
+  OnWindowShown();
 }
 
 void ArdiaVideoOverlayWindow::Hide() {
@@ -453,6 +460,7 @@ void ArdiaVideoOverlayWindow::Hide() {
   OnMouseCaptureLost();
   ReleaseCapture();
   SavePendingBounds();
+  OnWindowHidden();
   RemoveOverlayViewIfExists();
   if (fade_animator_) {
     fade_animator_->CancelAndReset();
@@ -492,7 +500,7 @@ void ArdiaVideoOverlayWindow::OnMouseEvent(ui::MouseEvent* event) {
     event->SetHandled();
     return;
   }
-  VideoOverlayWindowViews::OnMouseEvent(event);
+  if (!HandleControlsMouseEvent(event)) VideoOverlayWindowViews::OnMouseEvent(event);
 }
 
 void ArdiaVideoOverlayWindow::OnKeyEvent(ui::KeyEvent* event) {
@@ -500,7 +508,7 @@ void ArdiaVideoOverlayWindow::OnKeyEvent(ui::KeyEvent* event) {
     event->SetHandled();
     return;
   }
-  VideoOverlayWindowViews::OnKeyEvent(event);
+  if (!HandleControlsKeyEvent(event)) VideoOverlayWindowViews::OnKeyEvent(event);
 }
 
 void ArdiaVideoOverlayWindow::OnGestureEvent(ui::GestureEvent* event) {
@@ -516,13 +524,11 @@ void ArdiaVideoOverlayWindow::OnScrollEvent(ui::ScrollEvent* event) {
     event->SetHandled();
     return;
   }
-  VideoOverlayWindowViews::OnScrollEvent(event);
+  if (!HandleControlsScrollEvent(event)) VideoOverlayWindowViews::OnScrollEvent(event);
 }
 
 void ArdiaVideoOverlayWindow::OnCloseButtonPressed() {
-  if (!CanHandleInput()) {
-    return;
-  }
+  if (!CanHandleInput()) return;
   ac_hide_fade_ = kCloseFade;
   if (g_ardia_pip_close_pauses_video) {
     CloseAndPauseIfAvailable();
@@ -544,6 +550,7 @@ void ArdiaVideoOverlayWindow::HideIdleControlsUnlessPointerOnControl() {
       return;
     }
   }
+  if (PointerOnLinuxControl(pointer)) return;
   UpdateControlsVisibility(false, true);
 }
 

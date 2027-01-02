@@ -786,6 +786,20 @@ bool ControlHeardPlayer(content::WebContents* contents,
   return true;
 }
 
+bool SetDesktopMediaVolume(content::WebContents* contents, double volume) {
+  if (!contents || !desktop_media::IsValidVolume(volume)) {
+    return false;
+  }
+  const DesktopTabObserver* tab = DesktopTabObserver::FromWebContents(contents);
+  const std::optional<content::MediaPlayerId> player =
+      tab ? tab->current_heard_player() : std::nullopt;
+  if (!player) {
+    return false;
+  }
+  content::ArdiaControlMediaPlayer(contents, *player, volume, std::nullopt);
+  return true;
+}
+
 bool TryHandleDesktopMediaCommand(content::WebContents* contents,
                                   std::string_view action,
                                   std::optional<double> seconds) {

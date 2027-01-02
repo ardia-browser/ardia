@@ -225,6 +225,9 @@ if (is_linux) {
     "pip/ac_pip_hyprland.cc",
     "pip/ac_pip_hyprland.h",
     "pip/ac_pip_linux.cc",
+    "pip/ac_pip_linux_controls.cc",
+    "pip/ac_pip_linux_controls.h",
+    "pip/ac_pip_linux_layout.h",
     "pip/ac_pip_wayland_linux.cc",
   ]
 

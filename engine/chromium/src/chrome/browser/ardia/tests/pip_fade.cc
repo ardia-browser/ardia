@@ -153,6 +153,11 @@ struct ArdiaVideoOverlayWindow : VideoOverlayWindowViews {
   base::Timer ac_hide_timer_, hide_controls_timer_;
   base::TimeDelta ac_hide_fade_ = kHideFade;
   void SavePendingBounds() {}
+  void OnWindowShown() {}
+  void OnWindowHidden() {}
+  bool HandleControlsMouseEvent(ui::MouseEvent*) { return false; }
+  bool HandleControlsKeyEvent(ui::KeyEvent*) { return false; }
+  bool HandleControlsScrollEvent(ui::ScrollEvent*) { return false; }
   void RemoveOverlayViewIfExists() {}
   void MaybeUnregisterFrameSinkHierarchy() {}
   void Send(ui::Phase phase) {

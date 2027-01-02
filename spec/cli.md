@@ -77,6 +77,10 @@ old web version, whose engine files are elsewhere.
 Once per install, the first launch of a build that turns plugins on after a
 browser update turns an installed Command Line and its control on even when either was off; a later Off is kept.
 Ardia counts the cause in `usage_counts.cli_control_self_stop_<cause>` (`policy`, `listen`, `deadline`, `stopped`, `other`).
+When the engine couldn't write `ArdiaControl.json`, the status names the step that refused (`publishStep`) and the system
+error number (`publishError`, `0` for a folder rule), and Ardia counts them in
+`usage_counts.cli_control_publish_step_<step>` and `usage_counts.cli_control_publish_error_<group>` (`access_denied`,
+`sharing_violation`, `other`). No path, account name or message text is sent.
 
 An install you approved moves to the version this Ardia pins by itself when the new version asks
 for nothing you hadn't approved (`spec/plugins.md`, #3868), and Command Line's page in Settings ›
@@ -133,10 +137,14 @@ While `cliControl` is on, `ardia` reaches Ardia two ways (`spec/automation.md`, 
   extension page, service worker or DNS-rebound name in a browser that sends Fetch Metadata (Chromium, Firefox 90 and
   later, Safari 16.4 and later) can open the socket or ask `/ardia/active`, even holding the token; a top-level GET from
   an older Safari still needs the token and can't read the answer. Then the `RemoteDebuggingAllowed` policy, and a data
-  folder only you can write to: the engine opens the folder once, checks it belongs to you, that no one else can write
+  folder only you can write to: the engine keeps the folder open, checks it belongs to you, that no one else can write
   to it, that no macOS access list lets anyone else in, that its disk doesn't ignore ownership, and on Linux that it isn't a mount that skips permission checks for other users (FUSE `allow_other` without `default_permissions`, SMB `noperm`), and creates, checks
   (0600, owned by you, any inherited macOS ACL removed) and renames the file through that same open folder, so a folder
-  swapped meanwhile is never written to. The
+  swapped meanwhile is never written to. On Windows, the engine can repair a writable folder you own or one
+  left to Administrators after an elevated launch if you retain full control. It verifies that the handle used for
+  repair points to the same folder, replaces the access list with one for you, SYSTEM and Administrators, disables
+  inheritance and checks the folder again. It refuses links, network drives, other users' folders, folders without
+  an access list and folders where another account can change permissions or take ownership. The
   engine also keeps its bookkeeping: a command must be a JSON object with an integer `id` and a string `method`
   (`params`, if present, an object; `sessionId` naming a session this connection attached), one command per
   (session, id) until its reply, and at most 4096 waiting replies before the connection is closed. Showing a saved

@@ -3,6 +3,7 @@
 #ifndef CHROME_BROWSER_ARDIA_AC_CLI_CONTROL_FILE_POLICY_H_
 #define CHROME_BROWSER_ARDIA_AC_CLI_CONTROL_FILE_POLICY_H_
 
+#include <algorithm>
 #include <cstdint>
 #include <string>
 #include <string_view>
@@ -66,6 +67,11 @@ struct Identity {
   std::wstring owner;
 };
 
+struct Refusal {
+  std::string_view message;
+  std::string_view step;
+};
+
 inline bool ValidSid(std::wstring_view sid) {
   const std::wstring_view rest =
       sid.substr(sid.starts_with(L"S-1-") ? 4 : sid.size());
@@ -77,6 +83,15 @@ inline bool ValidSid(std::wstring_view sid) {
 inline std::wstring OwnerOnlySddl(std::wstring_view user) {
   return ValidSid(user) ? L"D:P(A;;FA;;;" + std::wstring(user) + L")"
                         : std::wstring();
+}
+
+inline std::wstring PrivateFolderSddl(std::wstring_view user) {
+  if (!ValidSid(user)) {
+    return std::wstring();
+  }
+  const std::wstring sid(user);
+  return L"O:" + sid + L"D:P(A;OICI;FA;;;" + sid +
+         L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)";
 }
 
 inline bool IsLocalDrivePath(std::wstring_view path) {
@@ -92,39 +107,70 @@ inline bool Owns(const Identity& who, std::wstring_view sid) {
   return ValidSid(sid) && (sid == who.user || sid == who.owner);
 }
 
-inline std::string_view UnsafeFolder(const Entry& folder, const Identity& who) {
+inline bool Trusts(const Identity& who, std::wstring_view sid) {
+  return Owns(who, sid) || sid == kLocalSystem || sid == kAdministrators;
+}
+
+inline Refusal UnsafeFolder(const Entry& folder, const Identity& who) {
   if (!(folder.attributes & kDirectoryAttribute)) {
-    return " isn't a folder.";
+    return {" isn't a folder.", "openFolder"};
   }
   if (folder.attributes & kReparseAttribute) {
-    return " is a link, so the control token isn't published there.";
+    return {" is a link, so the control token isn't published there.",
+            "folderLink"};
   }
   if (!IsLocalDrivePath(folder.final_path)) {
-    return " isn't on a local drive, so the control token isn't published "
-           "there.";
+    return {
+        " isn't on a local drive, so the control token isn't published there.",
+        "notLocal"};
   }
   if (!(folder.volume_flags & kPersistentAcls)) {
-    return " is on a disk that doesn't keep permissions, so anyone could read "
-           "the control token there.";
+    return {
+        " is on a disk that doesn't keep permissions, so anyone could read "
+        "the control token there.",
+        "noPermissions"};
   }
   if (!Owns(who, folder.security.owner)) {
-    return " belongs to another user.";
+    return {" belongs to another user.", "owner"};
   }
   if (!folder.security.has_dacl) {
-    return " has no access list, so anyone can write there.";
+    return {" has no access list, so anyone can write there.", "accessList"};
   }
   for (const Ace& ace : folder.security.aces) {
     if (ace.type == kDenyAce || (ace.flags & kInheritOnlyAce)) {
       continue;
     }
-    const bool trusted = Owns(who, ace.sid) || ace.sid == kLocalSystem ||
-                         ace.sid == kAdministrators;
     if (ace.type != kAllowAce ||
-        (!trusted && (ace.mask & kFolderWriteAccess))) {
-      return " has an access list that lets someone else write there.";
+        (!Trusts(who, ace.sid) && (ace.mask & kFolderWriteAccess))) {
+      return {" has an access list that lets someone else write there.",
+              "accessList"};
     }
   }
-  return std::string_view();
+  return {};
+}
+
+inline bool LeftByAdministratorStart(const Security& security,
+                                     const Identity& who) {
+  return security.owner == kAdministrators && ValidSid(who.user) &&
+         std::ranges::any_of(security.aces, [&who](const Ace& ace) {
+           return ace.type == kAllowAce && !(ace.flags & kInheritOnlyAce) &&
+                  ace.sid == who.user &&
+                  (ace.mask & kFileAllAccess) == kFileAllAccess;
+         });
+}
+
+inline bool CanMakePrivate(const Entry& folder, const Identity& who) {
+  const std::string_view step = UnsafeFolder(folder, who).step;
+  return (step == "accessList" ||
+          (step == "owner" &&
+           LeftByAdministratorStart(folder.security, who))) &&
+         folder.security.has_dacl &&
+         std::ranges::none_of(folder.security.aces, [&](const Ace& ace) {
+           return ace.type != kDenyAce && !(ace.flags & kInheritOnlyAce) &&
+                  (ace.type != kAllowAce ||
+                   (!Trusts(who, ace.sid) &&
+                    (ace.mask & (kWriteDacl | kWriteOwner | kGenericAll))));
+         });
 }
 
 inline bool OwnerOnlyFile(const Entry& file, const Identity& who) {

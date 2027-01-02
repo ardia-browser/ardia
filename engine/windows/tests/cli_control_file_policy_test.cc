@@ -57,11 +57,12 @@ Entry File() {
 }
 
 bool Refuses(const Entry& folder, const Identity& who, std::string_view why) {
-  return UnsafeFolder(folder, who).find(why) != std::string_view::npos;
+  return UnsafeFolder(folder, who).message.find(why) != std::string_view::npos;
 }
 
 bool Accepts(const Entry& folder, const Identity& who = kStandard) {
-  return UnsafeFolder(folder, who).empty();
+  const Refusal refusal = UnsafeFolder(folder, who);
+  return refusal.message.empty() && refusal.step.empty();
 }
 
 void TestLocalDrivePaths() {
@@ -205,6 +206,128 @@ void TestFolderAccessList() {
     assert(Refuses(Folder({Ace{type, 0, kReadAndExecute, kUser}}), kStandard,
                    "lets someone else write"));
     assert(Accepts(Folder({Ace{type, kInheritOnlyAce, kFullControl, kUsers}})));
+  }
+}
+
+void TestEachRefusalNamesItsStep() {
+  Entry entry = Folder();
+  entry.attributes = 0x20;
+  assert(UnsafeFolder(entry, kStandard).step == "openFolder");
+
+  entry = Folder();
+  entry.attributes |= kReparseAttribute;
+  assert(UnsafeFolder(entry, kStandard).step == "folderLink");
+
+  entry = Folder();
+  entry.final_path.clear();
+  assert(UnsafeFolder(entry, kStandard).step == "notLocal");
+
+  entry = Folder();
+  entry.volume_flags = 0x3;
+  assert(UnsafeFolder(entry, kStandard).step == "noPermissions");
+
+  entry = Folder();
+  entry.security.owner = kOtherUser;
+  assert(UnsafeFolder(entry, kStandard).step == "owner");
+
+  entry = Folder();
+  entry.security.has_dacl = false;
+  assert(UnsafeFolder(entry, kStandard).step == "accessList");
+
+  assert(UnsafeFolder(Folder({Allow(kEveryone, kFullControl)}), kStandard)
+             .step == "accessList");
+}
+
+void TestAdministratorLeftover() {
+  const Ace full = Allow(kUser, kFullControl);
+  assert(LeftByAdministratorStart({kAdmins, true, false, {full}}, kStandard));
+  assert(!LeftByAdministratorStart({kUser, true, false, {full}}, kStandard));
+  assert(!LeftByAdministratorStart({kSystem, true, false, {full}}, kStandard));
+  for (const Ace& ace :
+       {Allow(kOtherUser, kFullControl), Allow(kAdmins, kFullControl),
+        Allow(kUser, kReadAndExecute),
+        Allow(kUser, kFullControl, kInheritOnlyAce),
+        Deny(kUser, kFullControl)}) {
+    assert(!LeftByAdministratorStart({kAdmins, true, false, {ace}}, kStandard));
+  }
+  assert(!LeftByAdministratorStart(
+      {kAdmins, true, false, {Allow(std::wstring(), kFullControl)}},
+      Identity{}));
+}
+
+void TestNobodyElseCouldPutAccessBack() {
+  const Ace mine = Allow(kUser, kFullControl);
+  for (const uint32_t mask : {kWriteDacl, kWriteOwner, kGenericAll,
+                              static_cast<uint32_t>(kFullControl)}) {
+    assert(!CanMakePrivate(Folder({mine, Allow(kOtherUser, mask)}), kStandard));
+  }
+  for (const uint8_t type : {kAllowObjectAce, kAllowCallbackAce}) {
+    assert(!CanMakePrivate(Folder({Ace{type, 0, 0, std::wstring()}}),
+                           kStandard));
+  }
+  for (const Ace& ace :
+       {Allow(kOtherUser, 0x1301bf),
+        Allow(kOtherUser, kFullControl, kInheritOnlyAce)}) {
+    const Entry folder =
+        Folder({mine, ace, Allow(kEveryone, kAddFile)});
+    assert(CanMakePrivate(folder, kStandard));
+  }
+}
+
+void TestOnlyYourOwnFolderIsMadePrivate() {
+  assert(PrivateFolderSddl(kUser) ==
+         L"O:" + kUser + L"D:P(A;OICI;FA;;;" + kUser +
+             L")(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)");
+  assert(PrivateFolderSddl(L"WD").empty());
+
+  const std::vector<Ace> lists[] = {
+      {},
+      {Allow(kUser, kFullControl)},
+      {Allow(kUser, kFullControl), Allow(kEveryone, kAddFile)},
+      {Allow(kUser, kFullControl), Allow(kUsers, kReadAndExecute)},
+      {Allow(kEveryone, kFullControl)},
+      {Ace{kAllowCallbackAce, 0, 0, std::wstring()}},
+  };
+  for (const uint32_t attributes :
+       {kDirectoryAttribute, 0x20u, kDirectoryAttribute | kReparseAttribute}) {
+    for (const bool local : {true, false}) {
+      for (const uint32_t volume : {kPersistentAcls, 0u}) {
+        for (const std::wstring& owner :
+             {kUser, kAdmins, kOtherUser, kSystem, std::wstring()}) {
+          for (const bool has_dacl : {true, false}) {
+            for (const std::vector<Ace>& aces : lists) {
+              for (const Identity& who : {kStandard, kElevated}) {
+                Entry folder = Folder();
+                folder.attributes = attributes;
+                folder.volume_flags = volume;
+                if (!local) {
+                  folder.final_path = L"\\\\?\\UNC\\server\\share";
+                }
+                folder.security = {owner, has_dacl, false, aces};
+                const bool shape = attributes == kDirectoryAttribute && local &&
+                                   volume == kPersistentAcls;
+                const bool yours =
+                    Owns(who, owner) ||
+                    LeftByAdministratorStart(folder.security, who);
+                const bool held = std::ranges::any_of(aces, [](const Ace& ace) {
+                  return ace.type == kAllowCallbackAce ||
+                         (ace.sid == kEveryone && ace.mask == kFullControl);
+                });
+                assert(CanMakePrivate(folder, who) ==
+                       (shape && yours && has_dacl && !held &&
+                        !Accepts(folder, who)));
+                if (CanMakePrivate(folder, who)) {
+                  folder.security = {who.user, true, true,
+                                     Folder().security.aces};
+                  assert(Accepts(folder, who));
+                  assert(!CanMakePrivate(folder, who));
+                }
+              }
+            }
+          }
+        }
+      }
+    }
   }
 }
 
@@ -368,6 +491,10 @@ int main() {
   TestFolderShape();
   TestFolderOwner();
   TestFolderAccessList();
+  TestAdministratorLeftover();
+  TestNobodyElseCouldPutAccessBack();
+  TestOnlyYourOwnFolderIsMadePrivate();
+  TestEachRefusalNamesItsStep();
   TestFileStaysOwnerOnly();
   TestGenerations();
   TestRenameRetries();

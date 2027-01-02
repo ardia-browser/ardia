@@ -142,6 +142,9 @@ jobs:
       - name: Test update verifier builds
         shell: pwsh
         run: scripts/build/windows/update-verify.test.ps1
+      - name: Publish the control file from a data folder others can write to
+        shell: bash
+        run: python -m unittest discover -v -s engine/windows/tests -p test_cli_control_folder.py
       - name: Windows engine inputs
         shell: pwsh
         run: |

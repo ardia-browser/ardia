@@ -28,6 +28,7 @@
     "vault-client": "any client on the internet reaching the Cloud Vault service, which writes its own headers, forwarded hops and request bodies",
     "phone-darwin-notify": "a Darwin notification on iPhone, which any process on the device can post by name and which carries no payload",
     "phone-legacy": "the Expo iPhone app's browser.db (and its -wal), read once by the native core on first launch",
+    "control-folder": "The Windows data folder, including its owner, inherited permissions and any changes between opening it and publishing ArdiaControl.json",
     "snapshot-files": "the tab snapshot files in Ardia's own data folder, read back at launch, which a crash, a full disk or another program could have cut short or changed",
     "search-engine": "the reply body of the chosen search engine's suggestion endpoint, fetched by the app's URLSession",
     "engine-process": "the separate Chromium engine process the shell starts, which a compromised or crashing engine could make send anything",
@@ -1141,6 +1142,32 @@
         "crates/app/src/control_doorbell/coordinator.rs#claim_control_token_scope",
         "crates/app/src/control_doorbell/coordinator.rs#revoke_devtools_grant",
         "engine/chromium/src/chrome/browser/ardia/ac_cli_token_grants.cc#GrantFor"
+      ],
+      "detected": false
+    },
+    {
+      "id": "control-file:windows-folder",
+      "source": "control-folder",
+      "guard": "The writer checks a local folder with persistent permissions. Before changing its access list it compares both open handles and checks eligibility again. A missing list, an unknown grant or another account with permission to change ownership or access prevents repair. Publication requires a fresh check of the original folder and an owner-only file created and renamed through that handle.",
+      "checks": [
+        "engine/windows/src/chrome/browser/ardia/ac_cli_control_file_policy.h#CanMakePrivate",
+        "engine/windows/src/chrome/browser/ardia/ac_cli_control_file.cc#MakeFolderPrivate",
+        "engine/windows/src/chrome/browser/ardia/ac_cli_control_file.cc#CompareFolders",
+        "engine/windows/src/chrome/browser/ardia/ac_cli_control_file.cc#WriteControlFile",
+        "engine/windows/src/chrome/browser/ardia/ac_cli_control_file_policy.h#OwnerOnlyFile",
+        "engine/windows/tests/cli_control_file_policy_test.cc#TestOnlyYourOwnFolderIsMadePrivate"
+      ],
+      "detected": false
+    },
+    {
+      "id": "engine-ipc:control-publish-counts",
+      "source": "engine-process",
+      "guard": "Only known publication steps can select a counter. The platform adapter groups nonzero system error numbers under fixed names. No path, reason text or unknown step reaches the counters.",
+      "checks": [
+        "crates/app/src/program_control_stops.rs#publish_counts",
+        "crates/app/src/program_control_stops/unix.rs#publish_error_counter",
+        "crates/app/src/program_control_stops/windows.rs#publish_error_counter",
+        "crates/app/src/program_control_recovery.rs#a_refused_connection_file_is_counted_by_its_step_and_system_error"
       ],
       "detected": false
     },

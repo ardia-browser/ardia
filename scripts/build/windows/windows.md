@@ -642,9 +642,10 @@ carries it. The smoke's own uBlock Origin check needs no test key, so it also ru
 ready and on, then opens a local page and requires that its `/ads/cbr.js` script never reaches the server while its
 `/own.js` does, and writes the status row and both request counts to `content-blocker.json` in `-Out`.
 CI runs both in one step: the marked copy first, then the assembled folder itself with `-NoFeatures`, which refuses a
-folder that holds the marker. Both give `scratch-data` an access list of its own (the user, SYSTEM and Administrators): the
-engine turns program control off when anyone else can write to its data folder, and CI's `RUNNER_TEMP` passes on such a
-rule. The unmarked run's report is in `smoke-unmarked` in the `smoke-windows-x64` artifact (`testBuild` must read `false`).
+folder that holds the marker. Both give `scratch-data` an access list of its own (the user, SYSTEM and Administrators)
+because CI's `RUNNER_TEMP` can grant other accounts write access. The engine can repair an inherited write grant on
+the user's own folder, but still refuses a grant that lets another account change its permissions (#15126).
+The unmarked run's report is in `smoke-unmarked` in the `smoke-windows-x64` artifact (`testBuild` must read `false`).
 `installer-check.ps1` requires the same status row (`adblock.settings`) of the installed copy. So a build installed
 from the alpha, or updated to by the
 app, ignores test keys. A VM script that tests an installed build with test keys writes the marker into the install

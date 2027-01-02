@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use engine::macos::menu::{Menu, MenuContext, MenuItem, app_menu_bar};
+use state::commands::Command;
 
 use super::MenuLayout;
 use crate::settings::shortcut_rows::listed_per_variant;
@@ -8,9 +9,17 @@ use crate::settings::shortcut_rows::listed_per_variant;
 pub(super) fn build_menu_paths() -> MenuLayout {
     fn shortcut_id(id: &str, arg: Option<&str>) -> String {
         match (id, arg) {
-            ("quit", _) => "std:quit:".to_owned(),
+            ("quit", None) => Command::Quit.id().to_owned(),
+            ("closeWindow", None) => Command::CloseWindow.id().to_owned(),
             (id, Some(arg)) if listed_per_variant(id) => format!("{id}:{arg}"),
             _ => id.to_owned(),
+        }
+    }
+
+    fn standard_id(action: &str) -> String {
+        match action {
+            "arrangeInFront:" => Command::ArrangeInFront.id().to_owned(),
+            _ => format!("std:{action}"),
         }
     }
 
@@ -30,10 +39,8 @@ pub(super) fn build_menu_paths() -> MenuLayout {
                     let id = shortcut_id(&command.command, command.arg.as_deref());
                     out.entry(id).or_insert_with(|| path.clone());
                 }
-                MenuItem::Standard(standard)
-                    if !hidden && !standard.hidden && !standard.alternate =>
-                {
-                    out.entry(format!("std:{}", standard.action))
+                MenuItem::Standard(standard) if !hidden && !standard.hidden => {
+                    out.entry(standard_id(&standard.action))
                         .or_insert_with(|| path.clone());
                 }
                 MenuItem::Submenu(menu) => walk(menu, hidden, path, out),
@@ -64,7 +71,7 @@ pub(super) fn build_menu_paths() -> MenuLayout {
                 }
                 MenuItem::Standard(standard) => {
                     positions
-                        .entry(format!("std:{}", standard.action))
+                        .entry(standard_id(&standard.action))
                         .or_insert(*at);
                     *at += 1;
                 }

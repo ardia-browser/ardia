@@ -33,7 +33,9 @@ use crate::settings::SettingsWindowView;
 use crate::settings::front_window::{shown_auto_hide_tabs, shown_tab_layout};
 use crate::settings::memo::{Listed, Memos, Same, SameArc, group_piece, wrapped};
 use crate::settings::rows::{self, Act, Control, Custom, Pane, Row, rows_for};
-use crate::settings::shortcut_rows::{command_rows, expanded_rows, menu_anchor};
+use crate::settings::shortcut_rows::{
+    command_rows, expanded_rows, keys_in_settings, left_to_the_platform, menu_anchor,
+};
 
 mod app_icon;
 #[cfg_attr(target_os = "macos", path = "panes/macos.rs")]
@@ -1937,6 +1939,7 @@ pub struct ShortcutEntry {
     pub changed: bool,
     pub conflicts: Vec<(SharedString, SharedString)>,
     pub mouse: Option<String>,
+    pub fixed: bool,
 }
 
 pub(crate) struct ResolvedShortcut {
@@ -2113,13 +2116,12 @@ type ListedShortcut = (
 );
 
 fn other_keys(
-    map: &state::shortcuts::ShortcutMap,
-    id: &str,
+    bound: &[state::shortcuts::Shortcut],
     shown: Option<&str>,
     platform: Platform,
 ) -> Vec<String> {
     let mut also: Vec<String> = Vec::new();
-    for keys in map.bindings(id).iter().skip(1).map(|s| s.format(platform)) {
+    for keys in bound.iter().skip(1).map(|s| s.format(platform)) {
         if Some(keys.as_str()) != shown && !also.contains(&keys) {
             also.push(keys);
         }
@@ -2138,17 +2140,21 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
         .settings
         .mouse_shortcuts
         .iter()
+        .filter(|(id, _)| !left_to_the_platform(id))
         .filter_map(|(id, stored)| {
             crate::keybindings::mouse_chord(stored).map(|chord| (id.as_str(), chord))
         })
         .collect();
     let mut listed: Vec<ListedShortcut> = command_rows(platform)
         .filter(|(_, id, _)| {
-            paths.contains_key(menu_anchor(id)) || (paths.is_empty() && !id.starts_with("std:"))
+            paths.contains_key(menu_anchor(id))
+                || (paths.is_empty() && !id.starts_with("std:"))
+                || !map.defaults(id).is_empty()
+                || !keys_in_settings(&map, id).is_empty()
         })
         .chain(expanded_rows(&view.state))
         .map(|(position, id, title)| {
-            let primary = map.primary(&id).copied();
+            let primary = keys_in_settings(&map, &id).first().copied();
             let shown = primary.map(|s| s.format(platform));
             (position, id, title, primary, shown)
         })
@@ -2162,6 +2168,7 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
                 .cloned()
                 .unwrap_or_else(|| fallback_path(id));
             let chord = mouse.get(id.as_ref());
+            let fixed = left_to_the_platform(id);
             let conflicts = listed
                 .iter()
                 .filter(|(_, other, _, keys, _)| {
@@ -2182,24 +2189,27 @@ fn resolve_shortcuts(view: &SettingsWindowView) -> Vec<ResolvedShortcut> {
                     .unwrap_or_else(|| "Commands".to_owned()),
                 submenu: path.iter().skip(1).cloned().collect::<Vec<_>>().join(" › "),
                 shown: shown.clone().unwrap_or_default(),
-                also: other_keys(&map, id, shown.as_deref(), platform),
-                changed: overrides.contains_key(id.as_ref())
-                    || view
-                        .state
-                        .settings
-                        .mouse_shortcuts
-                        .contains_key(id.as_ref()),
+                also: other_keys(keys_in_settings(&map, id), shown.as_deref(), platform),
+                changed: !fixed
+                    && (overrides.contains_key(id.as_ref())
+                        || view
+                            .state
+                            .settings
+                            .mouse_shortcuts
+                            .contains_key(id.as_ref())),
                 conflicts,
                 mouse: view
                     .state
                     .settings
                     .mouse_shortcuts
                     .get(id.as_ref())
+                    .filter(|_| !fixed)
                     .and_then(|stored| mouse_title(stored, platform)),
+                fixed,
             }
         })
         .map(|entry| ResolvedShortcut {
-            bindings: map.bindings(&entry.id).to_vec(),
+            bindings: keys_in_settings(&map, &entry.id).to_vec(),
             named_lower: [
                 entry.title.as_ref(),
                 entry.menu.as_str(),
@@ -3767,7 +3777,7 @@ fn resolve_key_hits(view: &SettingsWindowView) -> Vec<KeyHit> {
         .chain(expanded_rows(&view.state))
         .map(|(_, id, title)| (id, title))
         .filter(|(id, _)| {
-            map.bindings(id)
+            keys_in_settings(&map, id)
                 .iter()
                 .any(|bound| map.layer().same_press(*bound, combo))
         })

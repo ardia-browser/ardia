@@ -1,15 +1,12 @@
-use std::sync::Arc;
 use std::time::Duration;
 
 use gpui::{Modifiers, TestAppContext, VisualTestContext, WindowHandle};
 use state::omnibox::bar_keywords::{FilterWords, command_bar_keywords};
-use state::windows::WindowKind;
 
-use super::support::{OpenWindow, settings_window};
-use crate::mock::MockUiHost;
+use super::support::{OpenWindow, open_settings};
+use crate::UiHost;
 use crate::settings::SettingsWindowView;
 use crate::settings::panes::{ShortcutHit, shortcut_hit};
-use crate::{UiHost, bind_global_keybindings};
 
 fn auto_hide_tabs(query: &str) -> Option<ShortcutHit> {
     let query = query.trim().to_lowercase();
@@ -58,14 +55,7 @@ fn a_commands_own_title_menu_and_keys_still_match_first_and_unrelated_words_dont
 }
 
 fn settings(cx: &mut TestAppContext) -> WindowHandle<SettingsWindowView> {
-    cx.update(bind_global_keybindings);
-    let host = MockUiHost::fresh();
-    host.open_window(WindowKind::Main, Some("https://example.com"))
-        .expect("a main window");
-    let shared: Arc<dyn UiHost> = host;
-    let handle = settings_window(cx, shared);
-    cx.run_until_parked();
-    handle
+    open_settings(cx).1
 }
 
 fn on_screen(
@@ -387,11 +377,13 @@ fn key_hit_ids(
 }
 
 #[gpui::test]
-fn the_settings_search_finds_every_bound_command_by_its_own_keys(cx: &mut TestAppContext) {
+fn a_key_hit_from_the_settings_search_is_listed_in_shortcuts(cx: &mut TestAppContext) {
     use state::shortcuts::{Key, Modifiers, Platform, default_sources};
     let handle = settings(cx);
     let platform = Platform::current();
     let profiles = handle.with_view(cx, |view, _, _| view.state.profile_order.clone());
+    click(cx, handle, "settings-pane:Shortcuts");
+    click(cx, handle, "shortcuts-search");
     for source in default_sources(platform, &profiles) {
         for key in source
             .keys
@@ -400,9 +392,21 @@ fn the_settings_search_finds_every_bound_command_by_its_own_keys(cx: &mut TestAp
         {
             let label = key.format(platform);
             let hits = key_hit_ids(cx, handle, &label);
-            assert!(
+            let unsupported = !platform.is_mac()
+                && source.id == "std:pasteAndMatchStyle:"
+                && label == "Ctrl+Alt+Shift+V";
+            assert_eq!(
                 hits.contains(&source.id),
-                "{label} finds {}: {hits:?}",
+                !unsupported,
+                "{label} for {} in Settings search: {hits:?}",
+                source.id
+            );
+            search(cx, handle, &label);
+            let rows = listed(cx, handle);
+            assert_eq!(
+                rows.contains(&source.id),
+                !unsupported,
+                "{label} for {} in Shortcuts: {rows:?}",
                 source.id
             );
         }
@@ -422,5 +426,203 @@ fn the_settings_search_finds_desktop_only_commands_by_their_keys(cx: &mut TestAp
         ("ctrl+shift+tab", "tabSwitcher:backward"),
     ] {
         assert_eq!(key_hit_ids(cx, handle, query), [expected], "{query}");
+    }
+}
+
+#[gpui::test]
+fn a_command_without_a_menu_item_stays_listed_once_its_key_is_cleared(cx: &mut TestAppContext) {
+    use state::Action;
+    let (id, title) = if state::shortcuts::Platform::current().is_mac() {
+        ("pluginInspector", "plugin inspector")
+    } else {
+        ("std:toggleFullScreen:", "full screen")
+    };
+    let (host, handle) = open_settings(cx);
+    host.store()
+        .dispatch(Action::SetShortcut {
+            id: id.into(),
+            shortcut: None,
+        })
+        .expect("the key clears");
+    cx.run_until_parked();
+    click(cx, handle, "settings-pane:Shortcuts");
+    click(cx, handle, "shortcuts-search");
+    search(cx, handle, title);
+    let row = handle.with_view(cx, |view, _, _| {
+        crate::settings::panes::shortcut_entries(view)
+            .into_iter()
+            .find(|row| row.id == id)
+    });
+    assert!(row.is_some_and(|row| row.changed && row.shown.is_empty()));
+    let record = if id == "pluginInspector" {
+        "shortcut:pluginInspector"
+    } else {
+        "shortcut:std:toggleFullScreen:"
+    };
+    assert!(on_screen(cx, handle, record).is_some());
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn keys_the_platform_handles_are_listed_with_nothing_to_rebind(cx: &mut TestAppContext) {
+    use state::Action;
+    use state::settings::SettingsPatch;
+    use state::shortcuts::{Platform, Shortcut};
+    let (host, handle) = open_settings(cx);
+    let synced = Shortcut::parse_glyphs("⌃⌥Y").expect("a Mac chord");
+    host.store()
+        .dispatch(Action::SetShortcut {
+            id: "std:copy:".into(),
+            shortcut: Some(synced),
+        })
+        .expect("a key synced from a Mac");
+    let back = gpui::MouseButton::Navigate(gpui::NavigationDirection::Back);
+    let recorded = crate::settings::mouse_stored(back, Modifiers::none()).expect("a side button");
+    host.store()
+        .dispatch(Action::UpdateSettings {
+            patch: SettingsPatch::new().set(
+                "mouseShortcuts",
+                serde_json::json!({ "std:copy:": recorded }),
+            ),
+            from_sync: true,
+        })
+        .expect("a mouse button synced from a Mac");
+    cx.run_until_parked();
+    click(cx, handle, "settings-pane:Shortcuts");
+    click(cx, handle, "shortcuts-search");
+
+    search(cx, handle, "ctrl+c");
+    assert_eq!(listed(cx, handle), ["std:copy:"]);
+    assert_eq!(key_hit_ids(cx, handle, "ctrl+c"), ["std:copy:"]);
+    let copy = handle.with_view(cx, |view, _, _| {
+        crate::settings::panes::shortcut_entries(view).remove(0)
+    });
+    assert_eq!(copy.shown, "Ctrl+C");
+    assert_eq!(copy.mouse, None);
+    assert!(!copy.changed);
+    assert!(on_screen(cx, handle, "shortcut-fixed:std:copy:").is_some());
+    for control in ["shortcut:std:copy:", "shortcut-mouse:std:copy:"] {
+        assert!(on_screen(cx, handle, control).is_none(), "{control}");
+    }
+
+    let synced = synced.format(Platform::current());
+    search(cx, handle, &synced);
+    assert!(listed(cx, handle).is_empty(), "{synced} in Shortcuts");
+    let hits = key_hit_ids(cx, handle, &synced);
+    assert!(hits.is_empty(), "{synced} in Settings search: {hits:?}");
+
+    search(cx, handle, "ctrl+alt+shift+v");
+    assert!(listed(cx, handle).is_empty());
+    assert!(key_hit_ids(cx, handle, "ctrl+alt+shift+v").is_empty());
+
+    search(cx, handle, "ctrl+shift+v");
+    assert_eq!(listed(cx, handle), ["std:pasteAndMatchStyle:"]);
+    assert_eq!(
+        key_hit_ids(cx, handle, "ctrl+shift+v"),
+        ["std:pasteAndMatchStyle:"]
+    );
+    let paste = handle.with_view(cx, |view, _, _| {
+        crate::settings::panes::shortcut_entries(view).remove(0)
+    });
+    assert_eq!(paste.shown, "Ctrl+Shift+V");
+    assert_eq!(
+        paste.also,
+        Vec::<String>::new(),
+        "a chord that does nothing"
+    );
+
+    search(cx, handle, "f11");
+    assert_eq!(listed(cx, handle), ["std:toggleFullScreen:"]);
+    assert!(on_screen(cx, handle, "shortcut:std:toggleFullScreen:").is_some());
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn a_key_only_an_alternate_menu_item_holds_can_still_be_rebound(cx: &mut TestAppContext) {
+    let (host, handle) = open_settings(cx);
+    click(cx, handle, "settings-pane:Shortcuts");
+    click(cx, handle, "shortcuts-search");
+    search(cx, handle, "minimize all");
+    let menu = handle.with_view(cx, |view, _, _| {
+        crate::settings::panes::shortcut_entries(view)
+            .into_iter()
+            .find(|row| row.id == "std:miniaturizeAll:")
+            .map(|row| row.menu)
+    });
+    assert_eq!(menu.as_deref(), Some("Window"));
+    assert!(on_screen(cx, handle, "shortcut:std:miniaturizeAll:").is_some());
+    assert!(on_screen(cx, handle, "shortcut-fixed:std:miniaturizeAll:").is_none());
+
+    host.store()
+        .dispatch(state::Action::SetShortcut {
+            id: "newTab".into(),
+            shortcut: state::shortcuts::Shortcut::parse_glyphs("⌥⌘M"),
+        })
+        .expect("reassign the alternate menu shortcut");
+    cx.run_until_parked();
+    search(cx, handle, "⌥⌘M");
+    assert_eq!(listed(cx, handle), ["newTab"]);
+    assert_eq!(key_hit_ids(cx, handle, "⌥⌘M"), ["newTab"]);
+}
+
+#[cfg(not(target_os = "macos"))]
+#[gpui::test]
+fn a_fixed_key_is_read_out_with_its_command(cx: &mut TestAppContext) {
+    let handle = settings(cx);
+    click(cx, handle, "settings-pane:Shortcuts");
+    click(cx, handle, "shortcuts-search");
+    search(cx, handle, "ctrl+c");
+    handle.with_view(cx, |_, window, _| window.activate_a11y_for_tests());
+    cx.run_until_parked();
+    handle.with_view(cx, |_, window, _| window.refresh());
+    cx.run_until_parked();
+    let tree = handle
+        .with_view(cx, |_, window, _| window.a11y_tree_for_tests())
+        .expect("an accessibility tree");
+    assert!(
+        tree.nodes
+            .iter()
+            .any(|(_, node)| node.value() == Some("Copy, Shortcut Ctrl+C")),
+        "the fixed field names Copy and its keys"
+    );
+}
+
+#[gpui::test]
+fn clicking_a_settings_key_hit_shows_its_shortcut_row(cx: &mut TestAppContext) {
+    let handle = settings(cx);
+    let (keys, hit, row) = if state::shortcuts::Platform::current().is_mac() {
+        (
+            "⌥⇧⌘P",
+            "settings-keys:pluginInspector",
+            "shortcut:pluginInspector",
+        )
+    } else {
+        (
+            "F11",
+            "settings-keys:std:toggleFullScreen:",
+            "shortcut:std:toggleFullScreen:",
+        )
+    };
+    click(cx, handle, "settings-search");
+    cx.simulate_input(handle.into(), keys);
+    click(cx, handle, hit);
+    assert!(on_screen(cx, handle, row).is_some(), "{keys} opens {row}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn native_shortcut_aliases_keep_their_menu_and_position() {
+    use crate::settings::panes::{menu_paths, menu_position};
+    for (id, menu) in [
+        ("std:closeWindow:", "File"),
+        ("std:arrangeWindowsInFront:", "Window"),
+        ("std:miniaturizeAll:", "Window"),
+    ] {
+        assert_eq!(
+            menu_paths()[id].first().map(String::as_str),
+            Some(menu),
+            "{id}"
+        );
+        assert_ne!(menu_position(id), usize::MAX, "{id}");
     }
 }

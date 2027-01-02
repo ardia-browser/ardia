@@ -127,6 +127,7 @@ chromium-lean-mode-loader-hook.patch
 chromium-ardia-container-partitions.patch
 chromium-web-app-clean-up-keeps-containers.patch
 chromium-adaptive-dark-web-content.patch
+chromium-background-cli-page-focus.patch
 chromium-hidden-document-pip-focus.patch
 chromium-pip-document-observer-ends-with-its-window.patch
 chromium-extension-tab-opener.patch

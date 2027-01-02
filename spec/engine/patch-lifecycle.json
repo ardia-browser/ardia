@@ -66,6 +66,7 @@
     "chromium-fedcm-sign-in-prompt.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Ardia shows the account prompt Helium hides, anchored to its own window"},
     "chromium-freeze-spares-live-connections.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Infinite tab freezing interrupts live connections and unmuted playback during quiet passages"},
     "chromium-fullscreen-ignores-own-capture.patch": {"class": "permanent-core", "area": "tabs-and-session", "why": "Full screen ignores Ardia's own captures"},
+    "chromium-background-cli-page-focus.patch": {"class": "permanent-core", "area": "tabs-and-session", "why": "Hidden tabs held by the CLI must not take focus from the selected tab"},
     "chromium-global-trace-id-64bit.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "32-bit trace ids repeat within a process"},
     "chromium-helium-bangs-off.patch": {"class": "permanent-core", "area": "privacy", "why": "No bang catalogue fetch"},
     "chromium-helium-behavior-switches-off.patch": {"class": "permanent-core", "area": "privacy", "why": "Hides Helium switches Ardia doesn't honour"},

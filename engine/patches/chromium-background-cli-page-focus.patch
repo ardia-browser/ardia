@@ -1,0 +1,15 @@
+diff --git a/content/browser/renderer_host/render_frame_host_impl.cc b/content/browser/renderer_host/render_frame_host_impl.cc
+--- a/content/browser/renderer_host/render_frame_host_impl.cc
++++ b/content/browser/renderer_host/render_frame_host_impl.cc
+@@ -8057,3 +8057,11 @@
+ void RenderFrameHostImpl::FocusPage() {
++  WebContents* contents = WebContents::FromRenderFrameHost(this);
++  if (contents && contents->GetVisibility() == Visibility::HIDDEN &&
++      g_ardia_own_visible_capture_count &&
++      g_ardia_own_visible_capture_count(contents) > 0 &&
++      !contents->HasPictureInPictureDocument() &&
++      !contents->HasPictureInPictureVideo()) {
++    return;
++  }
+   render_view_host_->OnFocus();
+ }

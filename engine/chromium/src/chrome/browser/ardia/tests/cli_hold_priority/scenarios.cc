@@ -7,6 +7,23 @@
 #include "chrome/browser/ardia/ac_cli_visible_tabs.h"
 #include "components/performance_manager/public/performance_manager.h"
 
+namespace content {
+
+struct RenderViewHost {
+  bool activated = false;
+  void OnFocus() { activated = true; }
+};
+
+struct RenderFrameHostImpl {
+  WebContents* contents;
+  RenderViewHost* render_view_host_;
+  void FocusPage();
+};
+
+#include "focus_page.inc"
+
+}
+
 namespace ardia {
 void KeepHeldTabFrames(content::WebContents*, bool) {}
 }
@@ -80,6 +97,48 @@ void OnlyTheHeldTabIsRaisedAndOnlyWhileItIsHeld() {
   CHECK_THAT(held.contents.capturers == 0);
 }
 
+bool PageFocusActivates(Tab& tab) {
+  content::RenderViewHost view;
+  content::RenderFrameHostImpl frame{&tab.contents, &view};
+  frame.FocusPage();
+  return view.activated;
+}
+
+void PageFocusRespectsBackgroundHolds() {
+  World world;
+  Tab agent;
+  Tab other;
+  int first = 0;
+  int second = 0;
+  world.Attach(agent, &first);
+  CHECK_THAT(!PageFocusActivates(agent));
+  CHECK_THAT(PageFocusActivates(other));
+  CHECK_THAT(!PageFocusActivates(agent));
+  agent.contents.visibility = content::Visibility::VISIBLE;
+  CHECK_THAT(PageFocusActivates(agent));
+  agent.contents.visibility = content::Visibility::OCCLUDED;
+  CHECK_THAT(PageFocusActivates(agent));
+  agent.contents.visibility = content::Visibility::HIDDEN;
+  world.Attach(agent, &second);
+  world.Detach(&first);
+  CHECK_THAT(!PageFocusActivates(agent));
+  world.Detach(&second);
+  CHECK_THAT(PageFocusActivates(agent));
+}
+
+void PictureInPictureCanReturnToAHeldTab() {
+  World world;
+  Tab tab;
+  int session = 0;
+  world.Attach(tab, &session);
+  tab.contents.pip_document = true;
+  CHECK_THAT(PageFocusActivates(tab));
+  tab.contents.pip_document = false;
+  tab.contents.pip_video = true;
+  CHECK_THAT(PageFocusActivates(tab));
+  world.Detach(&session);
+}
+
 void TheLastHoldLowersIt() {
   World world;
   Tab tab;
@@ -110,6 +169,7 @@ void OtherDevToolsClientsRaiseNothing() {
   int session = 0;
   world.Attach(tab, &session, &frontend);
   world.Attach(tab, &session, &port);
+  CHECK_THAT(PageFocusActivates(tab));
   CHECK_THAT(world.voting->votes.empty());
   CHECK_THAT(world.voting->voters.empty());
   world.Detach(&session);
@@ -165,6 +225,8 @@ void AHoldWithoutPrioritiesStillHolds() {
 
 int main() {
   OnlyTheHeldTabIsRaisedAndOnlyWhileItIsHeld();
+  PageFocusRespectsBackgroundHolds();
+  PictureInPictureCanReturnToAHeldTab();
   TheLastHoldLowersIt();
   OtherDevToolsClientsRaiseNothing();
   ASessionThatEndsBeforeItsHoldStartsRaisesNothing();

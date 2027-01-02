@@ -371,12 +371,12 @@ public final class LiveDeckSource: DeckSource {
   public func sortPlan(_ tabIDs: [String], by key: ArdiaShell.TabSortKey) -> TabSortPlan? {
     let by: MobileTabSortKey = key == .site ? .site : .title
     return runtime.client?.tabs.sortPlan(tabIds: tabIDs, by: by).map {
-      TabSortPlan(shown: $0.shown, order: $0.order, was: $0.was, stored: $0.stored, count: Int($0.tabs))
+      TabSortPlan(shown: $0.shown, order: $0.order, was: $0.was, stored: $0.stored, homes: $0.homes, count: Int($0.tabs))
     }
   }
 
   public func sortUndo(_ plan: TabSortPlan) -> [String]? {
-    runtime.client?.tabs.sortUndo(sort: TabSort(shown: plan.shown, order: plan.order, was: plan.was, stored: plan.stored, tabs: UInt32(clamping: plan.count)))
+    runtime.client?.tabs.sortUndo(sort: TabSort(shown: plan.shown, order: plan.order, was: plan.was, stored: plan.stored, homes: plan.homes, tabs: UInt32(clamping: plan.count)))
   }
 
   public func archiveInactiveTabs() -> Bool {

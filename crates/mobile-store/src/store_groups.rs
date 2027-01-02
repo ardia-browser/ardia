@@ -7,7 +7,8 @@ use crate::tab_groups::{
     self, GroupsData, MOST_GROUP_TABS, MOST_GROUPS, StoredGroup, TabGroup, TidyOutcome, TidyTab,
     clean_name, default_name, plan_tidy,
 };
-use crate::{Store, StoreError, StoreResult, Tab, TabAction, check_id, ids};
+use crate::tabs::TabsData;
+use crate::{Store, StoreError, StoreResult, TabAction, check_id, ids};
 
 struct LiveTab {
     id: String,
@@ -20,6 +21,18 @@ fn checked_ids(tab_ids: &[String], live: usize) -> StoreResult<()> {
         return Err(StoreError::Invalid("tab ids"));
     }
     tab_ids.iter().try_for_each(|id| check_id(id))
+}
+
+fn sortable(data: &TabsData) -> Vec<SortTab<'_>> {
+    let tabs = data.open.iter().chain(data.privates.iter()).enumerate();
+    tabs.map(|(position, tab)| SortTab {
+        id: &tab.id,
+        url: &tab.url,
+        title: &tab.title,
+        space: tab.space_id.as_deref().unwrap_or_default(),
+        position,
+    })
+    .collect()
 }
 
 impl Store {
@@ -254,38 +267,29 @@ impl Store {
     pub fn sort_plan(&self, tab_ids: &[String], key: TabSortKey) -> Option<TabSort> {
         let groups = self.tab_groups();
         let data = self.tabs.read();
-        let live: HashMap<&str, &Tab> = data
-            .open
-            .iter()
-            .chain(data.privates.iter())
-            .map(|tab| (tab.id.as_str(), tab))
-            .collect();
+        let live = sortable(&data);
+        let by_id: HashMap<&str, &SortTab<'_>> = live.iter().map(|tab| (tab.id, tab)).collect();
         let mut seen = HashSet::new();
-        let tabs: Vec<&Tab> = tab_ids
+        let shown: Vec<SortTab<'_>> = tab_ids
             .iter()
             .filter(|id| seen.insert(id.as_str()))
-            .filter_map(|id| live.get(id.as_str()).copied())
+            .filter_map(|id| by_id.get(id.as_str()).copied().copied())
             .collect();
-        let privately = tabs.first()?.is_private;
-        if tabs.iter().any(|tab| tab.is_private != privately) {
+        let privately = data.is_private_tab(shown.first()?.id);
+        if shown
+            .iter()
+            .any(|tab| data.is_private_tab(tab.id) != privately)
+        {
             return None;
         }
-        let shown: Vec<SortTab<'_>> = tabs
-            .iter()
-            .map(|tab| SortTab {
-                id: &tab.id,
-                url: &tab.url,
-                title: &tab.title,
-                position: tab.position,
-            })
-            .collect();
         plan_sort(&shown, &groups, key)
     }
 
     #[must_use]
     pub fn sort_undo(&self, sort: &TabSort) -> Option<Vec<String>> {
-        let live: Vec<String> = self.live_tabs().into_iter().map(|tab| tab.id).collect();
-        undo_order(sort, &live)
+        let groups = self.tab_groups();
+        let data = self.tabs.read();
+        undo_order(sort, &sortable(&data), &groups)
     }
 
     pub fn tidy_tabs(&self, tab_ids: &[String], now: i64) -> StoreResult<TidyOutcome> {
@@ -517,6 +521,17 @@ mod tests {
         store.flush().unwrap();
         store.close().unwrap();
         let store = open_store(dir.path());
+        let pair = [a, c.clone()];
+        let grouped = store.create_tab_group("New", &pair, 9).unwrap();
+        assert_eq!(store.sort_undo(&sort), None);
+        store.ungroup_tab_group(&grouped.id).unwrap();
+        let space = |space: &str| TabAction::MoveToSpace {
+            id: c.clone(),
+            space_id: Some(space.to_owned()),
+        };
+        store.apply(space("work"), 9).unwrap();
+        assert_eq!(store.sort_undo(&sort), None);
+        store.apply(space("home"), 9).unwrap();
         let ids = store.sort_undo(&sort).unwrap();
         store.apply(TabAction::Arrange { ids }, 9).unwrap();
         let after: Vec<String> = store.snapshot().open.into_iter().map(|t| t.id).collect();

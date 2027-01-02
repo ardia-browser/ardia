@@ -10,13 +10,15 @@ nonisolated public struct TabSortPlan: Hashable, Sendable {
   public var order: [String]
   public var was: [String]
   public var stored: [String]
+  public var homes: [String]
   public var count: Int
 
-  public init(shown: [String], order: [String], was: [String], stored: [String], count: Int) {
+  public init(shown: [String], order: [String], was: [String], stored: [String], homes: [String], count: Int) {
     self.shown = shown
     self.order = order
     self.was = was
     self.stored = stored
+    self.homes = homes
     self.count = count
   }
 }

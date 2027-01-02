@@ -268,6 +268,11 @@ struct CoreRuntimeTests {
     _ = try runtime.applyMobile(.move(id: c, before: a), nowMs: 6)
     #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
     #expect(runtime.tabsSnapshot().tabs.map(\.id) == [c, a, b])
+    for ids in [[b, c], [c, b]] {
+      _ = try runtime.applyMobile(.arrange(ids: ids), nowMs: 6)
+      #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+      #expect(runtime.tabsSnapshot().tabs.map(\.id) == [ids[0], a, ids[1]])
+    }
 
     let afterClose = try runtime.apply(.close(id: b), nowMs: 7)
     #expect(afterClose == CoreMapping.snapshot(client.tabs.snapshot()))
@@ -289,6 +294,13 @@ struct CoreRuntimeTests {
     let withoutPrivate = try runtime.apply(.close(id: privateId), nowMs: 10)
     #expect(withoutPrivate == CoreMapping.snapshot(client.tabs.snapshot()))
     #expect(runtime.cachedTabsSnapshot == client.tabs.snapshot())
+
+    let secret = try ["one", "two"].map {
+      try #require(try runtime.apply(.open(url: "https://\($0).example/", isPrivate: true, fromAnotherApp: false), nowMs: 11).selectedId)
+    }
+    _ = try runtime.applyMobile(.arrange(ids: secret.reversed()), nowMs: 12)
+    #expect(runtime.tabsSnapshot() == CoreMapping.snapshot(client.tabs.snapshot()))
+    #expect(runtime.tabsSnapshot().tabs.filter(\.isPrivate).map(\.id) == secret.reversed())
 
     await runtime.close()
   }

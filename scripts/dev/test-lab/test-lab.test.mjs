@@ -26,6 +26,7 @@ function stubSsh() {
   mkdirSync(home, { recursive: true });
   const log = join(bin, "calls.log");
   const forwarded = join(bin, "forwarded.txt");
+  const linuxVm = join(bin, "linux-vm.txt");
   writeFileSync(
     join(bin, "ssh"),
     `#!/bin/bash
@@ -33,7 +34,16 @@ command="\${@: -1}"
 printf '%s\\n' "$command" >>"${log}"
 eval "set -- $command"
 case "$3" in
-  *run-linux.sh* | *run-macos.sh*) shift 5; printf '%s\\n' "$@" >"${forwarded}"; exit 0 ;;
+  *run-linux.sh*)
+    # Exercise the actual remote command, with only the VM driver stubbed.
+    unset ARDIA_LAB_LINUX_VM
+    cat >"${home}/$5/repo/scripts/dev/test-lab/run-linux.sh" <<'DRIVER'
+#!/bin/bash
+printf '%s\\n' "$ARDIA_LAB_LINUX_VM" >"${linuxVm}"
+printf '%s\\n' "$@" >"${forwarded}"
+DRIVER
+    ;;
+  *run-macos.sh*) shift 5; printf '%s\\n' "$@" >"${forwarded}"; exit 0 ;;
 esac
 cd "${home}" && HOME="${home}" exec "$@"
 `,
@@ -43,6 +53,7 @@ cd "${home}" && HOME="${home}" exec "$@"
     bin,
     home,
     calls: () => readFileSync(log, "utf8").trim().split("\n"),
+    linuxVm: () => readFileSync(linuxVm, "utf8").trim(),
     forwarded: () => readFileSync(forwarded, "utf8").trim().split("\n"),
   };
 }
@@ -243,13 +254,14 @@ test("run-linux.sh validates its sources, modes and release tags before touching
 test("run-linux.sh syncs the smoke scripts to the lab host and forwards the release run there", () => {
   const ssh = stubSsh();
   const out = join(scratch, "linux-out");
-  const res = run("run-linux.sh", ["--host", "lab-mac", "--release", "v0.2.51-nightly.3", "--out", out, "--require-ubo"], { PATH: `${ssh.bin}:${process.env.PATH}` });
+  const res = run("run-linux.sh", ["--host", "lab-mac", "--release", "v0.2.51-nightly.3", "--out", out, "--require-ubo"], { PATH: `${ssh.bin}:${process.env.PATH}`, ARDIA_LAB_LINUX_VM: "My lab's VM" });
   assert.equal(res.status, 0, res.stderr);
   const runs = readdirSync(join(ssh.home, "test-lab/runs"));
   assert.equal(runs.length, 1);
   const smoke = join(ssh.home, "test-lab/runs", runs[0], "repo/scripts/build/linux/smoke.mjs");
   const help = spawnSync(process.execPath, [smoke, "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0, help.stderr);
+  assert.equal(ssh.linuxVm(), "My lab's VM");
   const args = ssh.forwarded();
   assert.deepEqual(args.slice(0, 2), ["--out", `test-lab/runs/${runs[0]}/out`]);
   for (const [flag, value] of [["--release", "v0.2.51-nightly.3"], ["--expected-version", "0.2.51-nightly.3"], ["--modes", "x11,wayland"], ["--run-id", runs[0]]]) {

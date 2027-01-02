@@ -71,7 +71,7 @@ if [ "$host" != local ]; then
     forward+=(--release "$tag")
   fi
   status=0
-  remote_sh "$host" 'cd ~ && script="$1/repo/scripts/dev/test-lab/run-linux.sh" && shift && "$script" "$@"' "$remote" --out "$remote/out" "${forward[@]}" || status=$?
+  remote_sh "$host" 'cd ~ && script="$1/repo/scripts/dev/test-lab/run-linux.sh" && vm="$2" && shift 2 && ARDIA_LAB_LINUX_VM="$vm" "$script" "$@"' "$remote" "$linux_vm" --out "$remote/out" "${forward[@]}" || status=$?
   mkdir -p "$out"
   remote_sh "$host" 'cd ~ && tar -C "$1/out" -cf - .' "$remote" | tar -C "$out" -xf -
   [ -z "$package" ] || remote_sh "$host" 'cd ~ && rm -f "$1"' "$remote/package.$package_kind"

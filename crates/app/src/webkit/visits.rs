@@ -297,4 +297,20 @@ mod tests {
         );
         assert!(!app.bridge.lock().recorded_visit_pages.contains_key(&tab));
     }
+
+    #[test]
+    fn webkit_visits_strip_bidi_overrides_and_keep_one_visit() {
+        let url = "https://invoice.example/";
+        let (app, tab, engine_profile) = webkit_visit_app(url);
+        app.note_webkit_visit(&tab, &committed(url, "Invoice \u{202e}1234"), false);
+        assert_eq!(
+            visit_of_page(&app, &engine_profile, url),
+            (1, "Invoice 1234".into())
+        );
+        app.webkit_icons(&tab, vec!["data:image/png;base64,AAAA".into()]);
+        assert_eq!(
+            visit_of_page(&app, &engine_profile, url),
+            (1, "Invoice 1234".into())
+        );
+    }
 }

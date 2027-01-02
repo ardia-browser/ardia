@@ -5,14 +5,15 @@ mod suggestions;
 use crate::chrome_slots;
 use suggestions::suggestion_list;
 
+pub use layout::FIELD_ANCHOR;
 use layout::{Footer, fit_toolbar, snap};
 pub use layout::{field_height, list_room};
 use std::time::Duration;
 
 use crate::scale::px;
 use gpui::{
-    Animation, AnimationExt, AnyElement, FontWeight, Hsla, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, SharedString, Styled, div, prelude::*,
+    Animation, AnimationExt, AnyElement, Div, FontWeight, Hsla, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, SharedString, Stateful, Styled, div, prelude::*,
 };
 use state::model::EffectiveLayout;
 use state::omnibox::site_search::SearchScope;
@@ -440,7 +441,7 @@ fn suggestion_row(
     selected: bool,
     trailing: Option<String>,
     live: bool,
-) -> AnyElement {
+) -> Stateful<Div> {
     let hint = trailing.or_else(|| row_hint(s));
     let removable = live && removable_url(Some(s)).is_some();
     let group = SharedString::from(format!("suggestion-row-{index}"));
@@ -510,7 +511,6 @@ fn suggestion_row(
                 ),
         )
     })
-    .into_any_element()
 }
 
 pub fn list_below(variant: Variant) -> f32 {
@@ -643,6 +643,7 @@ fn body(
         _ => (LIST_X, FIELD_RIGHT),
     };
     let field_row = div()
+        .relative()
         .flex_none()
         .flex()
         .items_center()
@@ -651,6 +652,7 @@ fn body(
         .pl(px(ROW_PAD_X))
         .pr(px(right))
         .gap(px(ROW_GAP))
+        .children(panel.map(|_| layout::field_mark(c)))
         .child(leading_icon(c, variant, panel))
         .when_some(scope, |this, scope| this.child(scope_chip(c, scope, hero)))
         .child(field)

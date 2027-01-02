@@ -1,11 +1,11 @@
 import { arriving } from "../changes/observe.ts";
-import { BrowseError, ConnectionLost } from "../daemon-errors.ts";
+import { BrowseError, ConnectionLost, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { type Page } from "../state/page.ts";
 import { waitPageEvents } from "../state/wait.ts";
 import { type Ctx } from "./ctx.ts";
 import { register } from "./index.ts";
-import { need, parse } from "./parse.ts";
+import { parse } from "./parse.ts";
 import { borrowedAhead, borrowedDepth, borrowedStepAllowed, borrowedTab, historyFrom, noteBorrowedStep, refuseOnBorrowed } from "./borrowed.ts";
 
 const NAV_EVENTS = new Set(["Page.lifecycleEvent", "Page.frameNavigated", "Page.navigatedWithinDocument", "Page.loadEventFired"]);
@@ -46,7 +46,8 @@ async function clearMissingFrameAfterError(
   if (page.navigations !== before || page.loader(page.mainFrame) !== beforeLoader) clearMissingFrame(state, page);
 }
 
-export async function cmdHistory(ctx: Ctx, _argv: string[]): Promise<Result> {
+export async function cmdHistory(ctx: Ctx, argv: string[]): Promise<Result> {
+  if (parse(argv)[1].length > 0) throw new Usage(`${ctx.command} goes one step, so it takes nothing after it`);
   const page = await ctx.state.page();
   const step = ctx.command === "back" ? -1 : 1;
   const borrowed = borrowedTab(ctx.state) === page.targetId ? page.targetId : null;
@@ -102,7 +103,8 @@ function settled(page: Page, before: number): boolean {
   return Boolean(current && current.loader === page.loader(main) && current.names.has("load"));
 }
 
-export async function cmdReload(ctx: Ctx, _argv: string[]): Promise<Result> {
+export async function cmdReload(ctx: Ctx, argv: string[]): Promise<Result> {
+  if (parse(argv)[1].length > 0) throw new Usage("Usage: ardia browse reload");
   const page = await ctx.state.page();
   refuseOnBorrowed(ctx, page, "reload");
   if (page.crashed) {
@@ -136,7 +138,7 @@ export async function cmdReload(ctx: Ctx, _argv: string[]): Promise<Result> {
 
 export async function cmdPushstate(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  need(args, 1, "pushstate <url>");
+  if (args.length !== 1) throw new Usage("Usage: ardia browse pushstate <url>");
   const page = await ctx.state.page();
   refuseOnBorrowed(ctx, page, "change the address of");
   const url = await page.call("(u) => ardiaBrowse.pushState(u)", [args[0]], { frame: page.mainFrame });

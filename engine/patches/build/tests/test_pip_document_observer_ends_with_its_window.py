@@ -9,6 +9,7 @@ import unittest
 REPO = Path(__file__).resolve().parents[4]
 NAME = 'chromium-pip-document-observer-ends-with-its-window.patch'
 PATCH = REPO / 'engine/patches' / NAME
+SITE_PATCH = PATCH.with_name('chromium-auto-pip-global-switch.patch')
 SERIES = REPO / 'engine/patches/series'
 WINDOWS_ACCEPTED = REPO / 'engine/windows/accepted-patches.txt'
 ENV = REPO / 'engine/patches/build/env.sh'
@@ -18,7 +19,7 @@ COMPILER = shutil.which('clang++') or shutil.which('g++')
 OWNER = 'PictureInPictureWindowManager'
 FUNCTIONS = ['EnterPictureInPictureWithController', 'EnterDocumentPictureInPicture', 'EnterVideoPictureInPicture',
              'ExitPictureInPictureViaWindowUi', 'ExitPictureInPicture', 'CreateWindowInternal', 'CloseWindowInternal',
-             'DocumentWebContentsDestroyed']
+             'DocumentWebContentsDestroyed', 'GetChildWebContents']
 
 HARNESS = r'''#include <algorithm>
 #include <cstdio>
@@ -86,7 +87,8 @@ class PictureInPictureWindowController {
     if (!contents->document) contents->document = std::make_unique<PictureInPictureWindowController>(contents);
     return contents->document.get();
   }
-  void SetChildWebContents(WebContents*) {}
+  void SetChildWebContents(WebContents* child) { child_ = child; }
+  WebContents* GetChildWebContents() const { return child_; }
   void SetOnWindowCreatedNotifyObserversCallback(base::Bound) { shown = true; }
   void Show() { shown = true; }
   void Close(bool) { shown = false; }
@@ -96,6 +98,7 @@ class PictureInPictureWindowController {
 
  private:
   WebContents* contents_;
+  WebContents* child_ = nullptr;
 };
 bool WebContents::HasPictureInPictureVideo() { return video && video->shown; }
 enum class PictureInPictureResult { kSuccess, kNotSupported };
@@ -126,7 +129,7 @@ class PictureInPictureWindowManager {
   void CreateWindowInternal(content::WebContents*);
   void CloseWindowInternal();
   void DocumentWebContentsDestroyed();
-  content::WebContents* GetChildWebContents() { return nullptr; }
+  content::WebContents* GetChildWebContents() const;
   void NotifyObserversOnEnterPictureInPicture() {}
   void NotifyObserversOnExitPictureInPicture() {}
   void MaybeRecordPictureInPictureChanged(bool) {}
@@ -140,7 +143,85 @@ class PictureInPictureWindowManager {
   content::PictureInPictureWindowController* pip_window_controller_ = nullptr;
 };
 
+namespace ardia {
+content::WebContents* blocked = nullptr;
+int explicit_requests = 0;
+bool ShouldBlockHiddenPictureInPicture(content::WebContents* contents) {
+  return contents == blocked && explicit_requests == 0;
+}
+bool BlockHiddenPictureInPicture(content::WebContents* contents) {
+  if (explicit_requests > 0) {
+    --explicit_requests;
+    return false;
+  }
+  return contents == blocked;
+}
+}
+
+struct BrowserWindowInterface {
+  enum class Type { TYPE_NORMAL, TYPE_FLOATING };
+  Type type = Type::TYPE_NORMAL;
+  Type GetType() const { return type; }
+};
+
+struct NavigateParams {
+  BrowserWindowInterface* browser = nullptr;
+  content::WebContents* source_contents = nullptr;
+  std::unique_ptr<content::WebContents> contents_to_insert;
+};
+
+static bool IsChildWebContentsForTest(PictureInPictureWindowManager* manager, content::WebContents* contents) {
+  return manager->GetChildWebContents() == contents;
+}
+
 SOURCE_PARTS
+
+struct NavigatorResult {
+  BrowserWindowInterface* browser = nullptr;
+  int browsers_created = 0;
+  int enter_calls = 0;
+  bool child_destroyed = false;
+};
+
+NavigatorResult NavigateNewPictureInPicture(PictureInPictureWindowManager* manager,
+                                            NavigateParams* params) {
+  NavigatorResult result;
+  struct BrowserHolder {
+    BrowserWindowInterface* browser = nullptr;
+  };
+  auto check = [&]() -> void* {
+    NavigateParams local{params->browser, params->source_contents, nullptr};
+    local.browser = params->browser;
+    auto* pip_manager = manager;
+    (void)pip_manager;
+    struct PictureInPictureWindowManager {
+      static bool IsChildWebContents(content::WebContents* contents) {
+        return contents == nullptr ? false : false;
+      }
+    };
+    NAVIGATOR_GUARD
+    params->browser = local.browser;
+    return &result;
+  };
+  if (!check()) {
+    result.browser = nullptr;
+    result.child_destroyed = params->contents_to_insert != nullptr;
+    params->contents_to_insert.reset();
+    params->browser = nullptr;
+    return result;
+  }
+  ++result.enter_calls;
+  manager->EnterDocumentPictureInPicture(params->source_contents, params->contents_to_insert.get());
+  if (manager->GetChildWebContents() != params->contents_to_insert.get()) {
+    params->browser = nullptr;
+    result.child_destroyed = params->contents_to_insert != nullptr;
+    params->contents_to_insert.reset();
+    return result;
+  }
+  ++result.browsers_created;
+  result.browser = params->browser;
+  return result;
+}
 
 constexpr int kSteps = 6;
 constexpr int kActions = 7;
@@ -192,6 +273,47 @@ struct World {
 };
 
 int main() {
+  World test;
+  test.Take(2);
+  ardia::blocked = test.tabs[0].get();
+  const bool refused = test.manager.EnterVideoPictureInPicture(ardia::blocked) ==
+                       content::PictureInPictureResult::kNotSupported;
+  test.Take(0);
+  const bool accepted = test.manager.GetChildWebContents() == &test.child;
+  const bool kept = test.tabs[1]->HasPictureInPictureVideo() &&
+                    !test.tabs[0]->video && !test.tabs[0]->document;
+  ardia::blocked = nullptr;
+  ardia::explicit_requests = 0;
+  test.Take(0);
+  const bool allowed = test.manager.GetChildWebContents() == &test.child;
+  std::printf("refused=%d kept=%d accepted=%d allowed=%d ", refused, kept, accepted, allowed);
+  World nav_world;
+  nav_world.Take(2);
+  ardia::blocked = nav_world.tabs[0].get();
+  ardia::explicit_requests = 0;
+  BrowserWindowInterface opener_browser;
+  NavigateParams blocked_params{&opener_browser, ardia::blocked, std::make_unique<content::WebContents>()};
+  const auto blocked_nav = NavigateNewPictureInPicture(&nav_world.manager, &blocked_params);
+  const bool nav_kept = nav_world.tabs[1]->HasPictureInPictureVideo() && !nav_world.tabs[0]->document;
+  ardia::explicit_requests = 1;
+  NavigateParams manual_params{&opener_browser, ardia::blocked, std::make_unique<content::WebContents>()};
+  const auto manual_nav = NavigateNewPictureInPicture(&nav_world.manager, &manual_params);
+  const int nav_manual_remaining = ardia::explicit_requests;
+  NavigateParams second_params{&opener_browser, ardia::blocked, std::make_unique<content::WebContents>()};
+  const auto second_nav = NavigateNewPictureInPicture(&nav_world.manager, &second_params);
+  ardia::blocked = nullptr;
+  ardia::explicit_requests = 0;
+  std::printf("nav_blocked_null=%d nav_blocked_enter=%d nav_blocked_browsers=%d nav_child_destroyed=%d nav_kept=%d "
+              "nav_manual_browsers=%d nav_manual_remaining=%d nav_second_browsers=%d nav_second_enter=%d ",
+              blocked_nav.browser == nullptr && blocked_params.browser == nullptr,
+              blocked_nav.enter_calls,
+              blocked_nav.browsers_created,
+              blocked_nav.child_destroyed,
+              nav_kept,
+              manual_nav.browsers_created,
+              nav_manual_remaining,
+              second_nav.browsers_created,
+              second_nav.enter_calls);
   int walked = 0;
   int stuck = 0;
   std::string first;
@@ -235,7 +357,7 @@ def closing(text, start):
 
 
 def function(text, name):
-    found = re.search(rf'^(?:[\w:]+ )?(?:[\w:]+\n)?{OWNER}::{name}\(', text, re.M)
+    found = re.search(rf'^(?:[\w:]+\*? )?(?:[\w:]+\n)?{OWNER}::{name}\(', text, re.M)
     return text[found.start():closing(text, found.start())]
 
 
@@ -244,17 +366,36 @@ def observer(text, name):
     return text[start:closing(text, start)] + ';'
 
 
+def navigator_guard(patched):
+    sections = SITE_PATCH.read_text().split('diff --git ')
+    section = next(s for s in sections if s.startswith('a/chrome/browser/ui/navigator/browser_navigator.cc '))
+    hunks = re.split(r'(?m)^@@ [^\n]+\n', section)[1:]
+    guard = next(h for h in hunks if 'IsChildWebContents(' in h)
+    lines = []
+    for raw in guard.splitlines():
+        if patched and raw.startswith((' ', '+')):
+            lines.append(raw[1:])
+        elif not patched and raw.startswith((' ', '-')):
+            lines.append(raw[1:])
+    body = '\n'.join(lines).replace('params->', 'local.')
+    if 'if (!local.browser ||' not in body:
+        body = '    if (!local.browser ||\n' + body
+    return body
+
+
 def outcome(scratch, patched):
     root = scratch / ('patched' if patched else 'upstream') / 'src'
     shutil.copytree(FIXTURE, root, ignore=shutil.ignore_patterns('CHROMIUM_VERSION'))
     if patched:
         env = dict(os.environ, GIT_CEILING_DIRECTORIES=str(root.parent))
-        subprocess.run(['git', 'apply', str(PATCH)], cwd=root, check=True, capture_output=True, env=env)
+        subprocess.run(['git', 'apply', '--include=' + SOURCE, str(SITE_PATCH), str(PATCH)],
+                       cwd=root, check=True, capture_output=True, env=env)
     text = (root / SOURCE).read_text()
     parts = [observer(text, 'VideoWebContentsObserver'), observer(text, 'DocumentWebContentsObserver')]
     parts += [function(text, name) for name in FUNCTIONS]
     source = root.parent / 'harness.cc'
-    source.write_text(HARNESS.replace('SOURCE_PARTS', '\n\n'.join(parts)))
+    rendered = HARNESS.replace('SOURCE_PARTS', '\n\n'.join(parts)).replace('NAVIGATOR_GUARD', navigator_guard(patched))
+    source.write_text(rendered)
     binary = root.parent / 'harness'
     compiled = subprocess.run([COMPILER, '-std=c++20', '-w', '-o', str(binary), str(source)], capture_output=True,
                               text=True)
@@ -288,6 +429,21 @@ class Walk(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             patched = outcome(Path(scratch), True)
             upstream = outcome(Path(scratch), False)
+        self.assertEqual((upstream['refused'], upstream['kept']), ('0', '0'))
+        self.assertEqual((patched['refused'], patched['kept']), ('1', '1'))
+        self.assertEqual((upstream['accepted'], patched['accepted']), ('1', '0'))
+        self.assertEqual((upstream['allowed'], patched['allowed']), ('1', '1'))
+        self.assertEqual(
+            (upstream['nav_blocked_null'], upstream['nav_blocked_enter'], upstream['nav_blocked_browsers']),
+            ('0', '1', '1'),
+        )
+        self.assertEqual(
+            (patched['nav_blocked_null'], patched['nav_blocked_enter'], patched['nav_blocked_browsers'],
+             patched['nav_child_destroyed'], patched['nav_kept']),
+            ('1', '0', '0', '1', '1'),
+        )
+        self.assertEqual((patched['nav_manual_browsers'], patched['nav_manual_remaining']), ('1', '0'))
+        self.assertEqual((patched['nav_second_browsers'], patched['nav_second_enter']), ('0', '0'))
         self.assertGreater(int(patched['walked']), 1000)
         self.assertEqual((patched['stuck'], patched['first']), ('0', ''))
         self.assertGreater(int(upstream['stuck']), 0)

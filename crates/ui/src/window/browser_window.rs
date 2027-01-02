@@ -1092,6 +1092,7 @@ impl BrowserWindowView {
         let start_changed = self
             .panel
             .start_rows_changed(&self.state.settings, &next.settings);
+        let tabs_changed = !Arc::ptr_eq(&self.state.tabs, &next.tabs);
         let swipe_outlived = self.swipe.input_stale(&self.state, &next, &self.window_id);
         self.state = next;
         if swipe_outlived {
@@ -1101,6 +1102,9 @@ impl BrowserWindowView {
         self.applied_revision = self.applied_revision.max(revision);
         self.forget_viewport_focus_if_active_changed();
         if changed {
+            if tabs_changed {
+                crate::pages::bookmarks::sync_windows(&self.state);
+            }
             self.fresh_tab = self
                 .fresh_tab
                 .take()
@@ -3878,6 +3882,9 @@ impl BrowserWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::quit_shortcut::run(&action.id, &self.host, &self.window_id) {
+            return;
+        }
         let stroke = match action.id.as_ref() {
             keybindings::SAFE_MODE_COMMAND => crate::keybindings::plugins::safe_mode_stroke(),
             keybindings::PAGE_ESCAPE_COMMAND if self.chrome_recoverable => {
@@ -5539,6 +5546,8 @@ impl BrowserWindowView {
             }
             self.schedule_toasts(&browser.chrome.toasts, cx);
         }
+        let host = self.host.as_ref();
+        crate::popovers::toast::report_shown(&toast_ids, host, &self.window_id, window);
         let toast_motion =
             self.toast_stack
                 .moving(&shown_toasts, toasts_now, still, toasts_sliding);
@@ -5647,7 +5656,7 @@ impl BrowserWindowView {
         let host = Arc::clone(&self.host);
         let native_menu = if self.host.native_menus()
             && !self.ui.menu.as_ref().is_some_and(|(target, _)| {
-                crate::popovers::context_menu::customized(self.window_id.as_str(), target)
+                crate::popovers::context_menu::requires_window_menu(self.window_id.as_str(), target)
             }) {
             self.ui.menu.take()
         } else {
@@ -5712,10 +5721,15 @@ impl BrowserWindowView {
             layout.sidebar_shows_address() && (layout.sidebar.is_some() || layout.peek.is_some());
         let toolbar_address_visible = !layout.sidebar_shows_address() && layout.toolbar > 0.0;
         let shown_tabs = self.shown_split_panes();
+        let peek_tab = state
+            .shown_peek(self.window_id.as_str())
+            .filter(|_| !page_full)
+            .and_then(|peek| state.tab(peek.tab_id.as_str()).cloned());
         let shown_toolbar_tab =
             |tab: &TabId| active.as_ref().is_some_and(|a| &a.id == tab) || shown_tabs.contains(tab);
         crate::window::hover_hold::retain_toolbar_popover_triggers(
             self.window_id.as_str(),
+            peek_tab.as_ref().map(|peek| &peek.id),
             shown_toolbar_tab,
         );
         if !sidebar_address_visible {
@@ -5809,7 +5823,7 @@ impl BrowserWindowView {
             now,
         );
         if let Some((target, _)) = native_menu {
-            crate::popovers::context_menu::present_native(&chrome, &target, window, cx);
+            let _ = crate::popovers::context_menu::present_native(&chrome, &target, window, cx);
         }
         self.menu_overlay_active = self.ui.menu.is_some();
         self.settle_owed_page_focus(window, cx);
@@ -5838,10 +5852,6 @@ impl BrowserWindowView {
             page_slots.is_some(),
             window.shades_foreign_windows(),
         );
-        let peek_tab = state
-            .shown_peek(self.window_id.as_str())
-            .filter(|_| !page_full)
-            .and_then(|peek| state.tab(peek.tab_id.as_str()).cloned());
         let peek_shown = peek_tab.as_ref().and_then(|_| self.peek_shown(cx));
         let controls_page = self.site_controls_page(&chrome, page);
         let presentation = crate::native_popover::present(

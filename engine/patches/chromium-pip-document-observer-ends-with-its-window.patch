@@ -1,6 +1,6 @@
 --- a/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
 +++ b/chrome/browser/picture_in_picture/picture_in_picture_window_manager.cc
-@@ -671,6 +671,7 @@
+@@ -674,6 +674,7 @@
  
  void PictureInPictureWindowManager::CloseWindowInternal() {
    video_web_contents_observer_.reset();

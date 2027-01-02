@@ -2,9 +2,9 @@ import { statSync } from "node:fs";
 import { win32 } from "node:path";
 import { isAppAlias, systemProgram } from "../windows.ts";
 
-const EXTENSIONS = [".com", ".exe", ".bat", ".cmd"];
+export const WINDOWS_EXTENSIONS = [".com", ".exe", ".bat", ".cmd"] as const;
 
-function isFile(path: string): boolean {
+export function isWindowsFile(path: string): boolean {
   try {
     return statSync(path, { throwIfNoEntry: false })?.isFile() === true;
   } catch {
@@ -12,10 +12,10 @@ function isFile(path: string): boolean {
   }
 }
 
-export function windowsProgram(name: string, search: string = process.env["PATH"] ?? "", exists: (path: string) => boolean = isFile): string | null {
+export function windowsProgram(name: string, search: string = process.env["PATH"] ?? "", exists: (path: string) => boolean = isWindowsFile): string | null {
   if (/^\/(?!\/)/u.test(name)) return null;
   if (/[\\/:]/u.test(name)) return name;
-  const names = EXTENSIONS.includes(win32.extname(name).toLowerCase()) ? [name] : EXTENSIONS.map((extension) => name + extension);
+  const names = (WINDOWS_EXTENSIONS as readonly string[]).includes(win32.extname(name).toLowerCase()) ? [name] : WINDOWS_EXTENSIONS.map((extension) => name + extension);
   for (const entry of search.split(";")) {
     const folder = entry.replace(/^"(.*)"$/u, "$1");
     if (!/^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/iu.test(folder)) continue;

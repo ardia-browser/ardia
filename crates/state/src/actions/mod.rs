@@ -37,6 +37,7 @@ mod group_ops;
 mod layout_restore;
 mod left_histories;
 mod library;
+mod lost_openers;
 mod move_tabs;
 mod new_tab_command;
 mod peek;
@@ -75,7 +76,7 @@ use changes::{push_unique, push_unique_tracked};
 pub use group_moves::can_move_group;
 pub use new_tab_command::NewTabSource;
 pub use pin_homes::{
-    address_form, away_from_home, keeps_last_page, left_home, left_pinned_page,
+    AddressForm, address_form, away_from_home, keeps_last_page, left_home, left_pinned_page,
     reopens_at_pinned_url, same_address, went_on_in,
 };
 use shown_counts::shown_change_counts;
@@ -1121,6 +1122,7 @@ impl BrowserState {
         tx.settle_pins(prev, moved);
         tx.pages_into_splits(prev);
         tx.mirror_tabs(prev);
+        tx.give_pinned_openers_back();
         tx.settle_keys(prev);
         tx.pinned_tabs_leave_live(prev);
         tx.expand_pins_on_pin(prev);

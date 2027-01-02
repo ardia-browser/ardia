@@ -8,7 +8,7 @@ import {
   type SegmentId,
   type TimeSeriesMetricId,
 } from "../lib/correlations";
-import { parseRange } from "../lib/range";
+import { parseRange, RANGES } from "../lib/range";
 import { BodyTooLargeError, readCappedText } from "./capped-body";
 import { clickhouseConnectionInfo, num, queryWithMeta, recentQueryStats, str, withAdminSlot } from "./clickhouse";
 import { isDev, serverEnv } from "./env";
@@ -117,7 +117,7 @@ export const MCP_TOOLS = [
       type: "object",
       properties: {
         mode: { type: "string", enum: ["scatter", "cohorts", "timeseries"], description: "Correlation analysis mode." },
-        range: { type: "string", enum: ["24h", "7d", "30d", "90d", "all"], description: "Time range (default: 7d)." },
+        range: { type: "string", enum: [...RANGES], description: "Time range (default: 7d)." },
         x: { type: "string", enum: CORRELATION_METRICS.map((m) => m.id), description: "X-axis metric for scatter mode." },
         y: { type: "string", enum: CORRELATION_METRICS.map((m) => m.id), description: "Y-axis metric for scatter mode." },
         segment: { type: "string", enum: CORRELATION_SEGMENTS.map((s) => s.id), description: "Segment breakdown for scatter mode." },
@@ -134,7 +134,7 @@ export const MCP_TOOLS = [
     inputSchema: {
       type: "object",
       properties: {
-        range: { type: "string", enum: ["24h", "7d", "30d", "90d"], description: "Time window (default: 7d)." },
+        range: { type: "string", enum: [...RANGES], description: "Time window (default: 7d)." },
       },
     },
   },
@@ -290,6 +290,24 @@ export async function runAdminQuery(sql: string, options: { maxRows?: number; ti
   };
 }
 
+type ToolPropertySchema = { type: string; enum?: readonly unknown[] };
+type ToolDefinition = (typeof MCP_TOOLS)[number];
+
+function validateToolArguments(tool: ToolDefinition, args: Record<string, unknown>) {
+  const required = new Set<string>("required" in tool.inputSchema ? tool.inputSchema.required : []);
+  for (const [key, spec] of Object.entries<ToolPropertySchema>(tool.inputSchema.properties)) {
+    if (!spec.enum) continue;
+    const value = Object.hasOwn(args, key) ? args[key] : undefined;
+    if (value === undefined || (value === null && !spec.enum.includes(null))) {
+      if (required.has(key)) throw new Error(`${key} must be one of: ${spec.enum.join(", ")}`);
+      continue;
+    }
+    if (!spec.enum.includes(value)) {
+      throw new Error(`${key} must be one of: ${spec.enum.join(", ")}`);
+    }
+  }
+}
+
 async function callTool(name: string, args: Record<string, unknown>, signal?: AbortSignal) {
   if (name === "clickhouse_query") {
     const out = await runAdminQuery(String(args.sql ?? ""), {
@@ -439,10 +457,16 @@ async function dispatchRpc(req: JsonRpcRequest, signal?: AbortSignal) {
       return { jsonrpc: "2.0", id, result: { tools: MCP_TOOLS } };
     }
     if (method === "tools/call") {
-      const toolName = String(params.name ?? "");
-      const toolArgs = (typeof params.arguments === "object" && params.arguments !== null ? params.arguments : {}) as Record<string, unknown>;
-      if (!MCP_TOOLS.some((tool) => tool.name === toolName)) throw new RpcError(-32602, `Unknown tool: ${toolName}`);
+      const toolName = typeof params.name === "string" ? params.name : "";
+      const tool = MCP_TOOLS.find(({ name }) => name === toolName);
+      if (!tool) throw new RpcError(-32602, `Unknown tool: ${String(params.name ?? "")}`);
+      const rawArgs = params.arguments ?? {};
+      if (typeof rawArgs !== "object" || Array.isArray(rawArgs)) {
+        throw new RpcError(-32602, "arguments must be an object");
+      }
+      const toolArgs = rawArgs as Record<string, unknown>;
       try {
+        validateToolArguments(tool, toolArgs);
         const payload = await callTool(toolName, toolArgs, signal);
         const text = JSON.stringify(payload);
         const structuredBytes = Buffer.byteLength(text, "utf8");

@@ -18,7 +18,7 @@ The `ardia` command drives the Ardia you're running from your terminal, shell sc
 
 ## Install it
 
-On macOS and Linux the command comes with the official **Command Line** plugin.
+On macOS, Linux and Windows the command comes with the official **Command Line** plugin.
 
 :::steps
 ### Open Settings › Plugins [!toc]
@@ -41,7 +41,7 @@ ardia skills status
 ```
 :::
 
-Ardia links the command at `~/.local/bin/ardia`. Command Line's page in **Settings › Plugins** shows whether it's on your PATH, or why not, with **Try Again**.
+On macOS and Linux, Ardia links the command at `~/.local/bin/ardia`. On Windows it puts `ardia.exe` in `%LOCALAPPDATA%\Ardia\bin` and adds that folder to your account's PATH. Command Line's page in **Settings › Plugins** shows whether it's on your PATH, or why not, with **Try Again**.
 
 The command updates with Ardia: when a new Ardia brings a new version and it asks for nothing new, it installs by itself. To remove it, open Command Line in Settings › Plugins and click **Remove…**.
 
@@ -49,15 +49,38 @@ The command updates with Ardia: when a new Ardia brings a new version and it ask
 If your shell says `ardia: command not found`, `~/.local/bin` isn't on your PATH yet. Open a new terminal window, or add `export PATH="$HOME/.local/bin:$PATH"` to your shell's startup file.
 :::
 
+### On Windows
+
+If **Command Line** isn't listed under **Official**, update Ardia: your version came out before the Windows build of the command.
+
+Programs that were open during the install keep the old PATH. Open a new terminal, and restart your editor or agent app, before you run `ardia`. Then check it in PowerShell:
+
+```powershell
+Get-Command ardia
+ardia --version
+ardia tabs
+```
+
+If PowerShell can't find `ardia` in a new terminal, check that the command is there and look at Command Line's page in **Settings › Plugins**, which says why it isn't linked:
+
+```powershell
+& "$env:LOCALAPPDATA\Ardia\bin\ardia.exe" --version
+```
+
+- **`ardia.exe` isn't signed yet**, like the rest of Ardia for Windows. Ardia checks the download against the copy it was released with, but Smart App Control or your organization's policy can still block it. See [Windows blocked Ardia](../windows-blocked.md).
+- **`ardia computer` isn't available on Windows.** It drives native apps on macOS and Linux.
+- **Scripts have no system sandbox on Windows.** `ardia browse script` and `ardia repl` run with your account's permissions, so only run scripts you trust.
+- The examples here use a Unix shell. PowerShell has no `<<'EOF'`: save the script to a file and run `ardia browse script --close -f task.js`.
+
 ## Set up a coding agent
 
-During onboarding, choose **Set up agents** with Command Line selected, or install Command Line later in Settings. Review the permissions before approving. Ardia looks for Claude Code, Codex, Cursor and OpenCode and installs the skill for each one it finds, skipping custom folders and skills you removed. If none are present it uses `~/.agents/skills/ardia`.
+During onboarding, choose **Set up agents** with Command Line selected, or install Command Line later in Settings. Review the permissions before approving. Ardia looks for Claude Code, Codex, Cursor, OpenCode, T3 Code, Hermes, OpenClaw, Herdr and Orca and installs the skill for each one it finds, skipping custom folders and skills you removed. If none are present it uses `~/.agents/skills/ardia`.
 
 Once the command is linked, choose **Copy Prompt** on its Settings page and paste it into a new agent session:
 
 > Use Ardia to read the title of example.com in a temporary tab, then close it.
 
-Expect **Example Domain**. To try the same read-only task from a terminal with Command Line 0.11.0:
+Expect **Example Domain**. To try the same read-only task from a terminal with Command Line 0.12.3:
 
 ```bash
 ardia browse script --close -e "return await withTab('https://example.com', p => p.title())"
@@ -66,6 +89,8 @@ ardia browse script --close -e "return await withTab('https://example.com', p =>
 If the command reports an unknown flag, check `ardia --version` and update Ardia to get the latest Command Line plugin.
 
 If your agent doesn't see the skill, run `ardia skills status`. After adding an agent, run `ardia skills install --auto` and restart its session. See [multi-step scripts](./browse.md#multi-step-tasks) for a comparison across pages.
+
+To give an agent browser tools through the Model Context Protocol instead, see [Connect an MCP client](./mcp.md).
 
 ## The control switch
 
@@ -115,7 +140,7 @@ The command talks to the Ardia that's running on your computer. It never starts 
 - **`ardia browse` works in background tabs of its own.** It never takes over the tab you're looking at unless you ask it to (`ardia browse here` or `ardia browse tab active`), and `ardia browse close` closes only the tabs it opened.
 - **Private windows are never reachable.** They don't appear in lists, don't send events and can't be driven.
 
-By default the command finds the installed Ardia. `--data-dir DIR` (or `$ARDIA_DATA_DIR`) points it at another Ardia data folder.
+By default the command finds the installed Ardia. `--data-dir DIR` (or `$ARDIA_DATA_DIR`) points it at another Ardia data folder. If Ardia has only just started, the command waits for it, for up to about 15 seconds.
 
 ## Next
 
@@ -132,6 +157,8 @@ Discover and call any method Ardia offers, with parameters as JSON.
 Stream events, run a program for each one, keep hooks running at login.
 ::card[Scripting](./scripting.md){icon=file-code}
 JSON output, exit codes, options, environment variables and full recipes.
+::card[Connect an MCP client](./mcp.md){icon=plug}
+Give Claude Code, Codex, Cursor, T3 Code and other MCP clients tools for your browser.
 ::card[Reference](./reference.md){icon=book}
 Every command and subcommand, with its usage line and every flag.
 ::card[Config and themes](../config.md){icon=settings}

@@ -9,6 +9,7 @@ pub mod fade_label;
 pub mod favicon;
 pub mod field_keys;
 pub mod file_drag;
+pub(crate) mod focus_reveal;
 pub mod glass;
 pub mod glass_glow;
 pub mod glass_states;

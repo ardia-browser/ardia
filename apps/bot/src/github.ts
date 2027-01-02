@@ -49,10 +49,10 @@ export function createGitHubTools(canSearch?: () => Promise<boolean>): ToolSet {
             q: `${query} repo:${REPOSITORY}`,
             per_page: "8",
           });
-          const { items, incomplete_results } = await github<{ items: Issue[]; incomplete_results: boolean }>(
+          const { items, incomplete_results, total_count } = await github<{ items: Issue[]; incomplete_results: boolean; total_count: number }>(
             `/search/issues?${params}`,
           );
-          return { results: items.flatMap((issue) => summarize(issue, 600) ?? []), incomplete: incomplete_results };
+          return { results: items.flatMap((issue) => summarize(issue, 600) ?? []), incomplete: incomplete_results || total_count > items.length };
         }),
       }),
     }),

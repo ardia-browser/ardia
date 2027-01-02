@@ -11,6 +11,7 @@ use parking_lot::Mutex;
 use state::actions::{Action, NewTab, PageUpdate};
 use state::model::Frame;
 use state::new_tab_home::NewTabHome;
+use state::omnibox::safety::clean_title;
 use state::tabs::{FindState, SecurityState};
 use state::windows::{Popover, Toast, ToastKind, WindowKind};
 use state::{BrowserStore, ProfileId, TabId, WindowId};
@@ -198,7 +199,7 @@ fn is_extension_page(url: &str) -> bool {
 
 fn extension_of(url: &str) -> Option<&str> {
     let rest = url.get(19..).filter(|_| is_extension_page(url))?;
-    let id = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let id = &rest[..rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len())];
     (!id.is_empty()).then_some(id)
 }
 
@@ -670,7 +671,11 @@ impl AppCoordinator {
                 let tab = self.state_tab(event.tab()?)?;
                 let state = self.store.snapshot();
                 let listed = state.tab(tab.as_str())?;
-                if batch.waiting_title(&tab).unwrap_or(&listed.title) == title {
+                let unchanged = match batch.waiting_title(&tab) {
+                    Some(waiting) => clean_title(waiting) == clean_title(title),
+                    None => listed.title == clean_title(title),
+                };
+                if unchanged {
                     return None;
                 }
                 PageUpdate {
@@ -772,7 +777,7 @@ impl AppCoordinator {
                     .store
                     .snapshot()
                     .tab(tab.as_str())
-                    .is_some_and(|listed| listed.title == *title);
+                    .is_some_and(|t| t.title == clean_title(title));
             if unchanged {
                 return None;
             }
@@ -846,6 +851,7 @@ impl AppCoordinator {
             return;
         };
         let url = waiting_url.unwrap_or(&tab.url);
+        let title = clean_title(title);
         let web = url.starts_with("https://") || url.starts_with("http://");
         if !web || tab.is_incognito() || title.is_empty() {
             return;
@@ -881,19 +887,23 @@ impl AppCoordinator {
                 .get_mut(&tab.id)
                 .filter(|recorded| recorded.url == url)
             {
-                let title_changed = recorded.title != title;
+                let stored_dirty = state
+                    .history_of(&tab.profile_id)
+                    .and_then(|history| history.get(url))
+                    .is_some_and(|entry| entry.title != clean_title(&entry.title));
+                let title_changed = recorded.title != title || stored_dirty;
                 let icon_changed = favicon.is_some() && recorded.favicon != favicon;
                 if !title_changed && !icon_changed {
                     VisitDecision::Noop
                 } else {
-                    recorded.title = title.to_owned();
+                    recorded.title = title.clone();
                     if favicon.is_some() {
                         recorded.favicon = favicon;
                     }
                     let update = crate::coordinator::DeferredVisitUpdate {
                         profile: tab.profile_id.clone(),
                         url: url.to_owned(),
-                        title: title.to_owned(),
+                        title: title.clone(),
                         favicon: recorded.favicon.clone(),
                     };
                     let now = Instant::now();
@@ -932,7 +942,7 @@ impl AppCoordinator {
                     crate::coordinator::RecordedVisit {
                         url: url.to_owned(),
                         page,
-                        title: title.to_owned(),
+                        title: title.clone(),
                         favicon: favicon.clone(),
                         superseded: false,
                         recorded_seq,
@@ -960,7 +970,7 @@ impl AppCoordinator {
                 self.dispatch_quietly(Action::RecordVisit {
                     profile: tab.profile_id.clone(),
                     url: url.to_owned(),
-                    title: title.to_owned(),
+                    title,
                     favicon,
                 });
             }
@@ -3265,6 +3275,7 @@ impl AppCoordinator {
                 },
             );
             self.note_engine_mute(engine_tab, *muted);
+            let woke = !*discarded && !*closed && self.bridge.lock().clear_applied_sleep(&tab);
             if *discarded {
                 self.mark_slept(&tab);
             } else if !*closed {
@@ -3310,10 +3321,11 @@ impl AppCoordinator {
                         .is_some_and(|t| stale_home_placeholder(t, url))
                 })
             {
-                let was_opening = self.store.read(|s| {
-                    s.tab(tab.as_str())
-                        .is_some_and(|t| t.live.new_tab_home == Some(NewTabHome::Opening))
-                });
+                let listed = self.store.read(|s| s.tab(tab.as_str()).cloned());
+                let listed = listed.as_deref();
+                let was_opening =
+                    listed.is_some_and(|t| t.live.new_tab_home == Some(NewTabHome::Opening));
+                let frozen = state::pin_share::holder_of_page(listed).is_some();
                 let engine_tints = !*discarded
                     && !url.is_empty()
                     && !(Self::USES_PAGE_SCRIPT_TINT && crate::scroll_zoom::runs_page_script(url));
@@ -3321,7 +3333,8 @@ impl AppCoordinator {
                     self.bridge.lock().take_theme_stale(&tab);
                 }
                 let mut update = PageUpdate {
-                    url: (!*discarded && !url.is_empty()).then(|| url.clone()),
+                    url: (!*discarded && !frozen && !url.is_empty()).then(|| url.clone()),
+                    discarded: woke.then_some(false),
                     title: Some(title.clone()),
                     loading: Some(*loading),
                     progress: Some(*progress as f32),
@@ -3342,6 +3355,9 @@ impl AppCoordinator {
                 if was_opening {
                     self.note_committed_home_document(&tab, engine_tab, *committed_document_count);
                 }
+            }
+            if woke {
+                self.mark_woken_page(&tab);
             }
             let password = match engine.password_prompt(engine_tab) {
                 Ok(Some(prompt))
@@ -3398,10 +3414,11 @@ impl AppCoordinator {
             let Ok(info) = engine.tab_info(live) else {
                 continue;
             };
-            if info.closed || info.discarded || !self.resume_media_after_discard(&tab) {
-                continue;
-            }
-            if self.engine_media_tab(live).is_none() {
+            if info.closed
+                || info.discarded
+                || !self.resume_media_after_discard(&tab)
+                || self.engine_media_tab(live).is_none()
+            {
                 continue;
             }
             self.on_audio(live, info.audible, info.muted);
@@ -3487,7 +3504,7 @@ fn trusted_webui_source(url: &str) -> bool {
     let Some(after) = trimmed[scheme.len() + 1..].strip_prefix("//") else {
         return false;
     };
-    let host_end = after.find(['/', '?', '#']).unwrap_or(after.len());
+    let host_end = after.find(['/', '\\', '?', '#']).unwrap_or(after.len());
     let host = &after[..host_end];
     !host.is_empty() && !host.contains('@')
 }
@@ -3499,7 +3516,7 @@ fn allowlisted_engine_app_url(url: &str) -> bool {
             let Some(rest) = url.strip_prefix("ardia://") else {
                 return false;
             };
-            let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+            let host_end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
             let host = rest[..host_end].to_ascii_lowercase();
             ALLOWED_APP_WEBUI_HOSTS.contains(&host.as_str())
         }
@@ -3701,6 +3718,130 @@ mod feed_tests {
 }
 
 #[cfg(test)]
+mod wake_tests {
+    use crate::tab_lifecycle::tests::World;
+    use engine::{BrowserEngine, EngineEvent};
+
+    #[test]
+    fn a_late_wake_keeps_the_discard_and_media_waiter() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let page = world.engine_tab(tab);
+        assert!(world.engine.discard(page).unwrap());
+        world.pump();
+        world.engine.emit(EngineEvent::DiscardedChanged {
+            tab: page,
+            discarded: false,
+            reason: None,
+        });
+        world
+            .app
+            .apply_counted_events(world.app.feed.take_counted());
+        assert!(world.app.bridge.lock().runtime(tab).asleep());
+        assert!(world.app.bridge.lock().media.waiting_for_wake.contains(tab));
+        world.pump();
+        world.app.reconcile();
+        assert!(world.app.store().snapshot().tabs[tab].page.is_asleep());
+        let bridge = world.app.bridge.lock();
+        assert!(bridge.runtime(tab).asleep());
+        assert!(bridge.media.waiting_for_wake.contains(tab));
+    }
+
+    #[test]
+    fn waking_a_frozen_copy_keeps_its_holder_and_requests_reconciliation() {
+        use state::Action;
+        use state::model::{PageKind, TabPin};
+        use state::windows::WindowKind;
+
+        for dropped in [false, true] {
+            let world = World::new(2);
+            let [holder, spare] = [&world.hidden[0], &world.hidden[1]];
+            let app = &world.app;
+            app.dispatch_quietly(Action::SetPin {
+                tab: holder.clone(),
+                pin: Some(TabPin::Row),
+            });
+            let window = app
+                .dispatch_action(Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                })
+                .unwrap()
+                .window
+                .unwrap();
+            world.pump();
+            let state = app.store().snapshot();
+            let tab = state.windows[&window]
+                .tab_ids
+                .iter()
+                .find(|id| state.tabs[*id].pin_key() == holder.as_str())
+                .unwrap();
+            assert!(world.engine.discard(world.engine_tab(holder)).unwrap());
+            world.pump();
+            app.dispatch_quietly(Action::ActivateTab {
+                tab: holder.clone(),
+            });
+            world.pump();
+            app.dispatch_quietly(Action::ActivateTab { tab: tab.clone() });
+            world.pump();
+            let frozen = PageKind::Frozen {
+                holder: holder.clone(),
+            };
+            assert_eq!(app.store().snapshot().tabs[tab].page.kind, frozen);
+            let page = world.engine_tab(spare);
+            app.unbind_tab(spare);
+            assert!(world.engine.discard(page).unwrap());
+            app.feed.take();
+            app.bind_tab(tab, page, &state.tabs[holder].window_id);
+            assert!(app.bridge.lock().runtime(tab).asleep());
+            assert!(world.engine.wake_if_sleeping(page).unwrap());
+            world.app.take_dirty();
+            if dropped {
+                world.app.feed.take();
+                world.app.resync();
+            } else {
+                world
+                    .app
+                    .apply_counted_events(world.app.feed.take_counted());
+            }
+            assert!(world.app.take_dirty());
+            assert!(!world.app.bridge.lock().runtime(tab).asleep());
+            assert_eq!(world.app.store().snapshot().tabs[tab].page.kind, frozen);
+        }
+    }
+
+    #[test]
+    fn a_wake_event_updates_the_page_without_a_media_waiter() {
+        for dropped in [false, true] {
+            let world = World::new(1);
+            let tab = &world.hidden[0];
+            let page = world.engine_tab(tab);
+            assert!(world.engine.discard(page).unwrap());
+            world.pump();
+            assert!(world.app.bridge.lock().media.waiting_for_wake.remove(tab));
+            assert!(world.engine.wake_if_sleeping(page).unwrap());
+            if dropped {
+                assert!(world.app.feed.take().iter().any(|event| matches!(
+                    event, EngineEvent::DiscardedChanged { tab, discarded: false, .. } if *tab == page
+                )));
+                world.engine.emit(EngineEvent::EventsDropped {
+                    count: 1,
+                    resync: true,
+                });
+            }
+            world.pump();
+            let state = world.app.store().snapshot();
+            assert!(state.tabs[tab].page.has_page());
+            assert!(!state.tabs[tab].live.discarded);
+            assert!(!world.app.bridge.lock().runtime(tab).asleep());
+            assert!(!world.engine.tab_info(page).unwrap().discarded);
+        }
+    }
+}
+
+#[cfg(test)]
 mod close_trim_tests {
     use super::trims_after_close;
 
@@ -3715,5 +3856,213 @@ mod close_trim_tests {
             !trims_after_close(false, true),
             "nothing trims while quitting"
         );
+    }
+}
+
+#[cfg(test)]
+mod backslash_host_tests {
+    use super::{extension_of, trusted_webui_source};
+
+    #[test]
+    fn webui_and_extension_authorities_end_at_backslash() {
+        assert!(!trusted_webui_source("chrome://\\foo"));
+        assert_eq!(
+            extension_of("chrome-extension://abcdef\\page.html"),
+            Some("abcdef")
+        );
+    }
+}
+
+#[cfg(test)]
+mod title_dedup_tests {
+    use std::sync::Arc;
+
+    use engine::EngineEvent;
+    use state::actions::{Action, PageUpdate};
+
+    use super::PageBatch;
+    use crate::tab_lifecycle::tests::World;
+
+    #[test]
+    fn page_update_for_skips_cleaned_equivalent_titles_and_recovers_dirty_stored_titles() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let page = world.engine_tab(tab);
+        let url = world.app.store().snapshot().tabs[tab].url.clone();
+        let batch = PageBatch::default();
+
+        world.app.dispatch_quietly(Action::UpdatePage {
+            tab: tab.clone(),
+            update: PageUpdate {
+                title: Some("a\u{202e}b".into()),
+                ..Default::default()
+            },
+        });
+        assert_eq!(world.app.store().snapshot().tabs[tab].title, "ab");
+        assert!(
+            world
+                .app
+                .page_update_for(
+                    &EngineEvent::TitleChanged {
+                        tab: page,
+                        title: "a\u{202e}b".into(),
+                    },
+                    &batch,
+                )
+                .is_none()
+        );
+        assert!(
+            world
+                .app
+                .page_update_for(
+                    &EngineEvent::ShownTitleChanged {
+                        tab: page,
+                        url: url.clone(),
+                        title: "a\u{202e}b".into(),
+                    },
+                    &batch,
+                )
+                .is_none()
+        );
+
+        let mut dirty = (*world.app.store().snapshot()).clone();
+        Arc::make_mut(Arc::make_mut(&mut dirty.tabs).get_mut(tab).unwrap()).title =
+            "a\u{202e}b".into();
+        world.app.store().replace_settled(dirty);
+        assert_eq!(world.app.store().snapshot().tabs[tab].title, "a\u{202e}b");
+        assert!(
+            world
+                .app
+                .page_update_for(
+                    &EngineEvent::TitleChanged {
+                        tab: page,
+                        title: "a\u{202e}b".into(),
+                    },
+                    &batch,
+                )
+                .is_some()
+        );
+        assert!(
+            world
+                .app
+                .page_update_for(
+                    &EngineEvent::ShownTitleChanged {
+                        tab: page,
+                        url,
+                        title: "a\u{202e}b".into(),
+                    },
+                    &batch,
+                )
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn page_update_for_cleans_pending_batch_title_before_comparing_shown_title() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let page = world.engine_tab(tab);
+        let url = world.app.store().snapshot().tabs[tab].url.clone();
+        let mut batch = PageBatch::default();
+        batch.add(
+            tab.clone(),
+            PageUpdate {
+                title: Some("a\u{202e}b".into()),
+                ..Default::default()
+            },
+            false,
+        );
+
+        assert!(
+            world
+                .app
+                .page_update_for(
+                    &EngineEvent::ShownTitleChanged {
+                        tab: page,
+                        url: url.clone(),
+                        title: "a\u{202e}b".into(),
+                    },
+                    &batch,
+                )
+                .is_none()
+        );
+        assert!(
+            world
+                .app
+                .page_update_for(
+                    &EngineEvent::ShownTitleChanged {
+                        tab: page,
+                        url: url.clone(),
+                        title: "ab".into(),
+                    },
+                    &batch,
+                )
+                .is_none()
+        );
+        assert!(
+            world
+                .app
+                .page_update_for(
+                    &EngineEvent::ShownTitleChanged {
+                        tab: page,
+                        url,
+                        title: "ac".into(),
+                    },
+                    &batch,
+                )
+                .is_some()
+        );
+    }
+
+    #[test]
+    fn record_visit_cleans_bidi_titles_deduplicates_and_recovers_dirty_recorded_state() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let profile = world.app.store().snapshot().tabs[tab].profile_id.clone();
+        let url = "https://invoice.example/";
+
+        world
+            .app
+            .record_visit(tab, "Invoice \u{202e}1234", Some(url), None);
+        let stored = |app: &crate::coordinator::AppCoordinator| {
+            app.store()
+                .snapshot()
+                .history_of(&profile)
+                .and_then(|h| h.get(url))
+                .map(|e| (e.visits, e.title.clone()))
+        };
+        assert_eq!(stored(&world.app), Some((1, "Invoice 1234".into())));
+        let rev = world.app.store().revision();
+
+        world
+            .app
+            .record_visit(tab, "Invoice \u{202e}1234", Some(url), None);
+        world.app.record_visit(tab, "Invoice 1234", Some(url), None);
+        world
+            .app
+            .record_visit(tab, "\u{202e}\u{2066}", Some(url), None);
+        assert_eq!(world.app.store().revision(), rev);
+        assert_eq!(stored(&world.app), Some((1, "Invoice 1234".into())));
+
+        if let Some(recorded) = world.app.bridge.lock().recorded_visit_pages.get_mut(tab) {
+            recorded.title = "Invoice \u{202e}1234".into();
+            recorded.last_meta_at = None;
+        }
+        world
+            .app
+            .record_visit(tab, "Invoice \u{202e}1234", Some(url), None);
+        assert_eq!(
+            world.app.bridge.lock().recorded_visit_pages[tab].title,
+            "Invoice 1234"
+        );
+        assert_eq!(stored(&world.app), Some((1, "Invoice 1234".into())));
+
+        if let Some(recorded) = world.app.bridge.lock().recorded_visit_pages.get_mut(tab) {
+            recorded.last_meta_at = None;
+        }
+        world
+            .app
+            .record_visit(tab, "Order \u{2067}99", Some(url), None);
+        assert_eq!(stored(&world.app), Some((1, "Order 99".into())));
     }
 }

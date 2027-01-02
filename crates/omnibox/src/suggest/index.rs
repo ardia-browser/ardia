@@ -98,11 +98,36 @@ impl SuggestionIndex {
                 );
             }
         }
-        let add = |index: &mut Self, h: PageRow<'_>| {
+        let mut merged_history_urls: HashSet<Arc<str>> = HashSet::new();
+        let mut add = |index: &mut Self, h: PageRow<'a>, merge_visits: bool| {
             let row = SavedRow::of(&h);
             let key = row.key();
             let slash = row.slash();
-            if !index.by_key.contains_key(&key) {
+            if let Some(&at) = index.by_key.get(&key) {
+                if merge_visits
+                    && let Some(c) = index.pages.get_mut(at)
+                    && c.url.as_ref() != h.url
+                    && merged_history_urls.insert(row.url.clone())
+                {
+                    let visits = c.visits.saturating_add(h.visits);
+                    let last_visit = c.last_visit.max(h.last_visit);
+                    if !plain_fragment(&c.url).is_empty() && plain_fragment(h.url).is_empty() {
+                        merged_history_urls.insert(c.url.clone());
+                        let mut upgraded = Candidate::from_saved(&row, last_visit, key);
+                        upgraded.visits = visits;
+                        upgraded.visit_score = log_visits(visits);
+                        if let Some(mark) = marked.get(&upgraded.key) {
+                            upgraded.merge_mark(mark, &slash);
+                        }
+                        *c = upgraded;
+                    } else {
+                        c.visits = visits;
+                        c.visit_score = log_visits(visits);
+                        c.last_visit = last_visit;
+                    }
+                    index.filters.set(at, c, false);
+                }
+            } else {
                 let mut c = Candidate::from_saved(&row, h.last_visit, key);
                 if let Some(mark) = marked.get(&c.key) {
                     c.merge_mark(mark, &slash);
@@ -112,13 +137,13 @@ impl SuggestionIndex {
             index.visits_at.entry(slash).or_insert(row);
         };
         for h in history {
-            add(&mut index, h);
+            add(&mut index, h, true);
         }
         let history_end = index.len();
         index.history.push(0..history_end);
         for h in redirects {
             index.redirect_keys.insert(page_key(h.url).into());
-            add(&mut index, h);
+            add(&mut index, h, false);
         }
         for c in marks {
             if !index.by_key.contains_key(&c.key) {

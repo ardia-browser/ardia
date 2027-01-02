@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { requirePackage } from "../lib/packages.cjs";
+import { discoverTestFiles, parseRunnerArgs } from "../../plugins/cli/ts/scripts/test-runner.ts";
 import { earlierRuns } from "./check-reuse.mjs";
 
 const { parse } = requirePackage("yaml");
@@ -32,6 +33,39 @@ test("vouch commands never share a concurrency group, which would drop all but t
   const { concurrency, jobs } = workflow("pr-gate.yml");
   assert.equal(concurrency, undefined);
   assert.equal(jobs.manage.concurrency, undefined);
+});
+
+test("title and body edits cannot displace queued pull request workflows", () => {
+  const engine = workflow("engine.yml");
+  assert.ok(engine.on.pull_request.types.includes("edited"));
+  assert.deepEqual(engine.on.push.paths, engine.on.pull_request.paths);
+  assert.equal(engine.concurrency["cancel-in-progress"], false);
+  for (const file of globSync("*.{yml,yaml}", { cwd: join(ROOT, ".github/workflows") })) {
+    const { on, concurrency } = workflow(file);
+    if (!on.pull_request?.types?.includes("edited") || !concurrency) continue;
+    const group = (action, changes, run_id, event_name = "pull_request") =>
+      (concurrency.group ?? concurrency).replace(/\$\{\{(.*?)\}\}/g, (_, expr) =>
+        new Function("github", `return ${expr}`)({ event_name, ref: "refs/pull/1/merge", run_id, event: { action, changes } }));
+    const opened = group("opened", {}, 1);
+    const edits = ["title", "body", "body"].map((field, i) => group("edited", { [field]: {} }, i + 2));
+    assert.equal(new Set([opened, ...edits]).size, 4, file);
+    if (file === "engine.yml") {
+      assert.equal(opened, "engine-refs/pull/1/merge");
+      for (const action of engine.on.pull_request.types) {
+        assert.equal(group(action, action === "edited" ? { base: {} } : {}, 5), opened, action);
+      }
+      assert.notEqual(group("", {}, 6, "push"), group("", {}, 7, "push"));
+    }
+  }
+});
+
+test("the engine store skips metadata-only runs and still collects artifacts from partial builds", () => {
+  const { store } = workflow("pr-gate.yml").jobs;
+  const runs = new Function("github", "vars", `return ${store.if}`);
+  for (const conclusion of ["skipped", "cancelled", "success", "failure"]) {
+    const github = { event_name: "workflow_run", event: { workflow_run: { event: "pull_request", conclusion } } };
+    assert.equal(runs(github, { ENGINE_CI_ENABLED: "true" }), ["success", "failure"].includes(conclusion), conclusion);
+  }
 });
 
 test("a Mac engine seed chunk counts as finished only when its build succeeded", () => {
@@ -250,11 +284,6 @@ test("macOS CI gives the native test runner every workspace crate, with goldens 
   assert.equal(native.if, "inputs.mode == 'ci'");
   assert.equal(native.env.ARDIA_GOLDENS, "check");
   assert.ok(native.env.GPUI_TESTS_DEADLINE / 60 < native["timeout-minutes"] && native["timeout-minutes"] < limit);
-  for (const command of [
-    "node --test engine/tests/invisible-window-pin.test.mjs",
-    "cargo clippy --locked --workspace --exclude 'gpui*' --no-deps --all-targets -- -D warnings",
-    "cargo test --locked -p gpui_platform --no-run",
-  ]) assert.ok(lines.includes(command), command);
   const upload = steps[steps.indexOf(native) + 1];
   assert.equal(upload.if, "failure() && inputs.mode == 'ci'");
   assert.equal(upload.with.path, native.env.ARDIA_GOLDENS_OUT);
@@ -263,7 +292,7 @@ test("macOS CI gives the native test runner every workspace crate, with goldens 
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "cargo"), `#!/bin/sh\necho '{"packages":[{"name":"ui"},{"name":"app"},{"name":"gpui_macos"}]}'\n`, { mode: 0o755 });
   const at = lines.findIndex((line) => line.startsWith("crates="));
-  assert.ok(at > 0 && lines.length === at + 2);
+  assert.ok(at === 0 && lines.length === at + 2);
   const script = lines.slice(at).join("\n").replace("python3 -I scripts/ci/test-runner.py", "printf '%s\\n'");
   const run = (path) => spawnSync("bash", ["-ec", script], { encoding: "utf8", env: { ...process.env, PATH: path, RUNNER_TEMP: dir } });
   const { status, stdout, stderr } = run(`${dir}:${process.env.PATH}`);
@@ -272,4 +301,94 @@ test("macOS CI gives the native test runner every workspace crate, with goldens 
   assert.deepEqual(stdout.trim().split("\n"), ["macos", `${dir}/macos.json`, "--crates", crates, "--unify-crates", crates, "--focused-only", "--visual"]);
   writeFileSync(join(dir, "cargo"), "#!/bin/sh\nexit 101\n", { mode: 0o755 });
   assert.notEqual(run(`${dir}:${process.env.PATH}`).status, 0, "a failed crate listing stops the step");
+});
+
+test("labeling a pull request land starts CI only while it is a draft, and otherwise leaves its CI run alone", () => {
+  const { concurrency, jobs } = workflow("ci.yml");
+  const evaluate = (text, github) => new Function("github", `return ${text.replace(/^ci-\$\{\{|\}\}$/g, "")}`)(github);
+  const event = (action, name, draft) => ({ event_name: "pull_request", ref: "pull", run_id: "alone", event: { action, label: { name }, pull_request: { draft } } });
+  for (const [action, name, draft, runs] of [
+    ["labeled", "land", true, true],
+    ["labeled", "land", false, false],
+    ["labeled", "full-ci", true, true],
+    ["labeled", "full-ci", false, true],
+    ["labeled", "hold", true, false],
+    ["ready_for_review", undefined, false, true],
+    ["synchronize", undefined, false, true],
+  ]) {
+    const github = event(action, name, draft);
+    assert.equal(evaluate(jobs.gate.if, github), runs, `${action} ${name} draft=${draft}`);
+    assert.equal(evaluate(concurrency.group, github), runs ? "pull" : "alone", `a skipped run never cancels a real one: ${action} ${name} draft=${draft}`);
+  }
+  const { evaluate: land } = workflow("pr-gate.yml").jobs;
+  assert.ok(JSON.parse(land.if.match(/fromJSON\('(\[[^']*\])'\), github\.event\.label\.name/)[1]).includes("land"), "the Land gate reads the label itself");
+});
+
+test("Rust CI runs every doctest and test shard on pull requests and pushes, and verifies every shard's report", () => {
+  const { "rust-build": build, "rust-tests": shards, "rust-verify": verify } = workflow("ci.yml").jobs;
+  const running = (job, text) => {
+    const found = job.steps.filter(({ run }) => run?.includes(text));
+    assert.equal(found.length, 1, text);
+    assert.equal(found[0].if, undefined, text);
+    return found[0].run.trim().split("\n").at(-1);
+  };
+  for (const job of [build, shards, verify]) assert.equal(job.if, "needs.gate.outputs.run == 'true' && needs.gate.outputs.rust == 'true'");
+  assert.equal(
+    running(build, "test-runner.py linux-build "),
+    'python3 -I scripts/ci/test-runner.py linux-build "$RUNNER_TEMP/rust-tests" --crates "$CRATES" --harnesses --visual',
+    "the build that packs the tests runs every crate's doctests",
+  );
+  running(shards, "test-runner.py linux ");
+  const { shard } = shards.strategy.matrix;
+  assert.deepEqual(Object.keys(shards.strategy.matrix), ["shard"]);
+  assert.equal(new Set(shard).size, shard.length);
+  const report = shards.steps.find((step) => step.with?.name === "rust-report-${{ matrix.shard }}");
+  assert.equal(report.if, undefined);
+  assert.equal(report.with.path, "${{ runner.temp }}/linux-${{ matrix.shard }}.json");
+  assert.equal(report.with["if-no-files-found"], "error");
+  const reports = verify.steps.find(({ uses }) => uses?.startsWith("actions/download-artifact@")).with;
+  assert.deepEqual([reports.pattern, reports["merge-multiple"]], ["rust-report-*", true]);
+  assert.equal(running(verify, "test-runner.py verify-linux "), 'python3 -I scripts/ci/test-runner.py verify-linux "$RUNNER_TEMP"/reports/linux-*.json');
+});
+
+test("the CLI jobs in CI split every check and test file over parallel jobs, each running once per platform", () => {
+  const { cli } = workflow("ci.yml").jobs;
+  const { inputs, runs } = parse(read(".github/actions/cli/action.yml"));
+  assert.equal(inputs.suite.default, "all");
+  assert.equal(cli.steps.find(({ uses }) => uses === "./.github/actions/cli").with.suite, "${{ matrix.suite }}");
+  const folder = `${ROOT}plugins/cli/ts`;
+  const { scripts } = JSON.parse(read("plugins/cli/ts/package.json"));
+  const built = 'sh scripts/build.sh --node-headers "$(node -p \'process.execPath.replace(/bin\\/node$/, "include/node")\')"';
+  const files = (command) => {
+    const argv = command.replace(/^bun run test(?= |$)/, scripts.test).split(" ").map((word) => word.replaceAll('"', ""));
+    assert.deepEqual(argv.splice(0, 2), ["bun", "scripts/test-runner.ts"], command);
+    return discoverTestFiles(parseRunnerArgs(argv, {}, folder));
+  };
+  const platforms = {
+    "macos-26": { os: "macOS", arch: "ARM64" },
+    "ubuntu-24.04": { os: "Linux", arch: "X64" },
+    "ubuntu-24.04-arm": { os: "Linux", arch: "ARM64" },
+  };
+  const ran = (suite, runner) => {
+    const steps = runs.steps.filter(({ if: condition = "true" }) =>
+      new Function("inputs", "runner", `return ${condition.replaceAll("inputs.setup-only", "inputs.setup")}`)({ setup: "false", suite }, runner));
+    const commands = steps.filter(({ name }) => name).flatMap(({ run }) => run.trim().split("\n"));
+    const isUnit = (line) => /^bun run test(?: |$)|^bun scripts\/test-runner\.ts /.test(line);
+    if (commands.some((line) => /test/.test(line))) assert.ok(commands.includes(built), `${suite} builds the command it tests`);
+    return [...commands.filter((line) => line !== built && !isUnit(line)), ...commands.filter(isUnit).flatMap(files)];
+  };
+  const { include } = cli.strategy.matrix;
+  assert.deepEqual([...new Set(include.map(({ runner }) => runner))], Object.keys(platforms));
+  for (const [label, runner] of Object.entries(platforms)) {
+    const whole = ran("all", runner);
+    const split = include.filter((entry) => entry.runner === label).flatMap(({ suite }) => ran(suite, runner));
+    assert.deepEqual(split.sort(), whole.sort(), label);
+    for (const command of ["bun run typecheck", "bun run typecheck:harness", 'plugins/cli/build.sh "$RUNNER_TEMP/archives"']) assert.ok(whole.includes(command), command);
+    assert.equal(whole.includes("bun run test:replay"), runner.os === "macOS");
+    assert.equal(whole.includes("bun run test:parity"), runner.os === "macOS");
+    assert.equal(whole.includes("bun run test:old-calls"), label === "ubuntu-24.04");
+    const elsewhere = globSync(["tests/parity/**/*.test.ts", "tests/old-calls/**/*.test.ts", "tests/m3/replay-corpus.test.ts"], { cwd: folder });
+    const every = globSync("tests/**/*.test.ts", { cwd: folder });
+    assert.deepEqual(whole.filter((line) => line.startsWith("tests/")).sort(), every.filter((file) => !elsewhere.includes(file)).sort());
+  }
 });

@@ -1,9 +1,14 @@
+pub mod links;
 pub mod position;
 pub mod selection;
 
+mod arrange;
 mod ops;
 
+use std::collections::HashMap;
+
 use crate::archive::AutoArchiveInterval;
+pub use links::{end_of_links, switch_keeps_links};
 pub use position::{POSITION_STEP, end_position, position_between};
 pub use selection::{CloseSide, ReopenFallback, after_close, after_reopen};
 
@@ -116,6 +121,7 @@ pub struct OpenTab {
 #[derive(Clone, Debug, PartialEq)]
 pub enum TabCommand {
     Open(OpenTab),
+    OpenLink(OpenTab),
     Select {
         id: Option<String>,
         now: i64,
@@ -141,6 +147,9 @@ pub enum TabCommand {
     MoveBefore {
         id: String,
         before: Option<String>,
+    },
+    Arrange {
+        ids: Vec<String>,
     },
     MoveToSpace {
         ids: Vec<String>,
@@ -180,6 +189,7 @@ pub struct TabLifecycle {
     pub privates: Vec<TabEntry>,
     pub selected_id: Option<String>,
     pub undo: Vec<Vec<UndoEntry>>,
+    pub openers: HashMap<String, String>,
     pub space_filter: SpaceFilter,
     pub policy: LifecyclePolicy,
 }
@@ -573,6 +583,80 @@ mod tests {
                 assert_invariants(&lc);
             }
         }
+    }
+
+    #[test]
+    fn arranging_any_tabs_in_any_order_leaves_every_other_tab_in_its_place() {
+        let ids = ["a", "b", "c", "d"];
+        for positions in [[0.0, 1.0, 2.0, 3.0], [0.0, 1.0, 1.0, 2.0], [5.0; 4]] {
+            for case in 0..5usize.pow(4) {
+                let mut asked: Vec<String> = Vec::new();
+                for at in 0..4u32 {
+                    match ids.get(case / 5usize.pow(at) % 5) {
+                        Some(id) if !asked.iter().any(|a| a == id) => asked.push((*id).to_owned()),
+                        _ => asked.push("gone".to_owned()),
+                    }
+                }
+                let mut lc = TabLifecycle::new(LifecyclePolicy::mobile());
+                lc.open = ids
+                    .into_iter()
+                    .zip(positions)
+                    .map(|(id, position)| TabEntry {
+                        id: id.to_owned(),
+                        position,
+                        last_active_ms: 0,
+                        space_id: None,
+                        scope: TabScope::Regular,
+                    })
+                    .collect();
+                asked.retain(|id| id != "gone");
+                let moved = lc.apply(TabCommand::Arrange { ids: asked.clone() });
+                assert_invariants(&lc);
+                let mut next = asked.iter().map(String::as_str);
+                let wanted: Vec<&str> = ids
+                    .into_iter()
+                    .map(|id| {
+                        if asked.iter().any(|a| a == id) {
+                            next.next().unwrap()
+                        } else {
+                            id
+                        }
+                    })
+                    .collect();
+                let now: Vec<&str> = lc.open.iter().map(|t| t.id.as_str()).collect();
+                assert_eq!(now, wanted);
+                assert_eq!(moved.changed, wanted != ids);
+                if moved.changed {
+                    assert!(lc.open.windows(2).all(|p| p[0].position < p[1].position));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn arranging_regular_and_private_tabs_together_orders_each_side_on_its_own() {
+        let mut lc = TabLifecycle::new(LifecyclePolicy::mobile());
+        for (id, scope) in [
+            ("r1", TabScope::Regular),
+            ("p1", TabScope::Private),
+            ("r2", TabScope::Regular),
+            ("p2", TabScope::Private),
+        ] {
+            lc.apply(TabCommand::Open(OpenTab {
+                id: id.into(),
+                scope,
+                after: None,
+                space_id: None,
+                selecting: false,
+                now: 1,
+            }));
+        }
+        let ids = ["gone", "r2", "p2", "r1", "p1"].map(str::to_owned).to_vec();
+        assert!(lc.apply(TabCommand::Arrange { ids }).changed);
+        let order = |list: &[TabEntry]| list.iter().map(|t| t.id.clone()).collect::<Vec<_>>();
+        assert_eq!(order(&lc.open), ["r2", "r1"]);
+        assert_eq!(order(&lc.privates), ["p2", "p1"]);
+        assert_invariants(&lc);
     }
 
     #[test]

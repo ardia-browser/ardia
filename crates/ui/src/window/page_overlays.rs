@@ -428,7 +428,7 @@ pub fn web_url(raw: &str) -> Option<String> {
     if !scheme.eq_ignore_ascii_case("http") && !scheme.eq_ignore_ascii_case("https") {
         return None;
     }
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (authority, _) = state::omnibox::url::split_scheme_authority(scheme, rest);
     let host = authority.rsplit('@').next().unwrap_or_default();
     let host = match host.strip_prefix('[') {
         Some(bracketed) => bracketed.split(']').next().unwrap_or_default(),
@@ -486,12 +486,13 @@ fn is_link_file(path: &std::path::Path) -> bool {
 }
 
 fn read_small_regular_file(path: &std::path::Path, cap: u64) -> Option<Vec<u8>> {
+    use fs::fs_modes::{NO_WAIT, OpenFlags};
     use std::io::Read;
-    let mut options = std::fs::OpenOptions::new();
-    options.read(true);
-    #[cfg(unix)]
-    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
-    let file = options.open(path).ok()?;
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .open_flags(NO_WAIT)
+        .open(path)
+        .ok()?;
     let opened = file.metadata().ok()?;
     if !opened.is_file() || opened.len() > cap {
         return None;
@@ -2587,6 +2588,9 @@ mod tests {
             Some("https://user@[::1]:8080/x".into())
         );
         assert_eq!(web_url("https://a b.com"), None);
+        assert_eq!(web_url("https://\\"), None);
+        assert_eq!(web_url("https://user@\\good.com"), None);
+        assert!(web_url("https://\\example.com/x").is_some());
     }
 
     fn scratch_dir(name: &str) -> std::path::PathBuf {

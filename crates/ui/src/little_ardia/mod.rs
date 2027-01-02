@@ -1100,6 +1100,9 @@ impl LittleArdiaWindowView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if crate::quit_shortcut::run(&action.id, &self.host, &self.window_id) {
+            return;
+        }
         self.run_command(&action.id, window, cx);
     }
 
@@ -1205,6 +1208,8 @@ impl LittleArdiaWindowView {
             }
             self.schedule_toasts(cx);
         }
+        let host = self.host.as_ref();
+        crate::popovers::toast::report_shown(&toast_ids, host, &self.window_id, window);
         let toast_motion =
             self.toast_stack
                 .moving(&shown_toasts, toasts_now, still, toasts_sliding);
@@ -1389,7 +1394,7 @@ impl LittleArdiaWindowView {
             toast_focus: Some(&self.toast_focus),
         };
         if let Some((target, _)) = native_menu {
-            crate::popovers::context_menu::present_native(&chrome, &target, window, cx);
+            let _ = crate::popovers::context_menu::present_native(&chrome, &target, window, cx);
         }
         let p = self.look.p;
         let history_capsule =

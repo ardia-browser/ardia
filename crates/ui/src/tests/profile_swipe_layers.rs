@@ -821,7 +821,7 @@ fn a_keyed_row_kept_by_an_outer_folded_group_keeps_its_page_live(cx: &mut TestAp
     }
     let state = browser.state();
     let shown = |id: &state::GroupId| state.groups[id].shown_tab_ids.clone().unwrap_or_default();
-    assert_eq!(shown(&outer), [kept.clone()]);
+    assert_eq!(shown(&outer), std::slice::from_ref(&kept));
     assert!(shown(&inner).is_empty() && state.groups[&inner].collapsed);
     browser.settle_rows(cx);
     browser.redraw(cx);

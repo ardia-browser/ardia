@@ -467,7 +467,8 @@ mod tests {
             "an unrelated LiveState change must reuse the same Arc<LiveFeed> so the sidebar stays cached"
         );
 
-        let redraws: [(&str, fn(&mut LiveState)); 4] = [
+        type Change = (&'static str, fn(&mut LiveState));
+        let redraws: [Change; 4] = [
             ("the countdown setting", |live| {
                 live.calendar.show_time_to_next = !live.calendar.show_time_to_next
             }),

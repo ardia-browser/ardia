@@ -87,14 +87,15 @@ export function summary(block: Block): string {
   const name = block.id ? `#${block.id}` : block.kind;
   let head = `[${block.block}] ${name} (${block.kind}, ${groupThousands(String(block.size))} chars)`;
   if (value instanceof Map) {
-    const keys = [...value.keys()];
-    head += `: keys ${keys.slice(0, KEY_PREVIEW).map(keyText).join(", ")}${keys.length > KEY_PREVIEW ? " …" : ""}`;
+    const keys = [...value.keys()].map(keyText).filter((key) => trimSpace(key) !== "");
+    if (keys.length) head += `: keys ${keys.slice(0, KEY_PREVIEW).join(", ")}${keys.length > KEY_PREVIEW ? " …" : ""}`;
   } else if (Array.isArray(value)) head += `: a list of ${value.length}`;
   const found = mainList(value);
   if (found && found[1].length) {
     const [path, items] = found;
-    const fields = itemFields(items);
-    head += `\n    main list ${path || "(the block itself)"}: ${items.length} items${fields.length ? " with " : ""}${fields.slice(0, FIELD_PREVIEW).join(", ")}${fields.length > FIELD_PREVIEW ? " …" : ""}`;
+    const fields = itemFields(items).filter((field) => trimSpace(field) !== "");
+    const fieldList = fields.length ? ` with ${fields.slice(0, FIELD_PREVIEW).join(", ")}${fields.length > FIELD_PREVIEW ? " …" : ""}` : "";
+    head += `\n    main list ${path || "(the block itself)"}: ${items.length} item${items.length !== 1 ? "s" : ""}${fieldList}`;
   }
   return head;
 }

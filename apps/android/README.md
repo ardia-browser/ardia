@@ -102,6 +102,13 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Usage sharing is optional. Only a release build with the store package can send reports. General
   settings lists the fields under What's Sent.
 
+## Reader images
+
+The lead image shows at most a 3:4 part from the middle of a picture, so `ReaderImages` decodes only that part of a
+taller one and samples by width alone. Sampling by height too would blur it. Android reads only baseline JPEG, plain
+lossy WebP and PNG that is not interlaced in pieces. Everything else is decoded whole (290 to 500 MB at 8000 x 8000)
+and is left out past 192 MB, as on the iPhone (#21130).
+
 ## Right-to-left text
 
 Reader, page summaries and Browse for Me put text on the side its own letters start from, not the side of the phone's

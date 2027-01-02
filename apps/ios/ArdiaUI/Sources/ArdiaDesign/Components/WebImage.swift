@@ -20,6 +20,7 @@ nonisolated public enum WebImage {
   static let mostDrawnPixels = 4096 * 4096
   static let mostDrawnPixelsInExtension = 2048 * 2048
   static let mostPixelsDrawnAlongside = 1024 * 1024
+  static let mostDecodedBytes = 192 * 1024 * 1024
   static let mostFileBytesInExtension = 4 * 1024 * 1024
   static let mostDecodedBytesInExtension = 64 * 1024 * 1024
   static let largestSideInExtension = 32_768
@@ -28,14 +29,15 @@ nonisolated public enum WebImage {
   @concurrent
   public static func decode(_ data: Data, shownSide: Int, largestSide: Int) async -> CGImage? {
     let options = [kCGImageSourceShouldCache: false] as CFDictionary
-    guard let source = CGImageSourceCreateWithData(data as CFData, options) else { return nil }
+    guard let source = CGImageSourceCreateWithData(data as CFData, options),
+      let type = (CGImageSourceGetType(source) as String?).flatMap({ UTType($0) })
+    else { return nil }
     let sizes = (0..<min(CGImageSourceGetCount(source), 32)).compactMap { index -> (index: Int, side: Int, isHeavy: Bool)? in
       guard let properties = CGImageSourceCopyPropertiesAtIndex(source, index, options) as? [CFString: Any],
         let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int,
-        min(width, height) > 1, max(width, height) <= largestSide, width * height <= mostPixels
+        min(width, height) > 1, max(width, height) <= largestSide, fitsInApp(type, properties, pixels: width * height)
       else { return nil }
-      let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
-      return (index, max(width, height), hasAlpha && width * height > mostPixelsDrawnAlongside)
+      return (index, max(width, height), isDecodedAlone(type, properties, pixels: width * height))
     }
     guard let largest = sizes.max(by: { $0.side < $1.side }) else { return nil }
     if largest.isHeavy { return await LargePictures.shared.shrink(data, index: largest.index, maxSide: shownSide) }
@@ -59,6 +61,15 @@ nonisolated public enum WebImage {
     return drawn(image, orientation: .up, maxSide: maxSide)
   }
 
+  static func fitsInApp(_ type: UTType, _ properties: [CFString: Any], pixels: Int) -> Bool {
+    pixels <= mostPixels && (isReadInPieces(type, properties) || pixels * wholeBytesPerPixel(type, properties) <= mostDecodedBytes)
+  }
+
+  static func isDecodedAlone(_ type: UTType, _ properties: [CFString: Any], pixels: Int) -> Bool {
+    let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
+    return pixels > mostPixelsDrawnAlongside && (hasAlpha || !isReadInPieces(type, properties))
+  }
+
   private static func fitsInExtension(width: Int, height: Int, bytesPerPixel: Int) -> Bool {
     guard (1...largestSideInExtension).contains(width), (1...largestSideInExtension).contains(height) else { return false }
     return width * height * bytesPerPixel <= mostDecodedBytesInExtension
@@ -68,7 +79,7 @@ nonisolated public enum WebImage {
     guard let width = properties[kCGImagePropertyPixelWidth] as? Int, let height = properties[kCGImagePropertyPixelHeight] as? Int else { return false }
     let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
     guard isReadInPieces(type, properties) else {
-      return fitsInExtension(width: width, height: height, bytesPerPixel: wholeBytesPerPixel(type, properties, hasAlpha: hasAlpha))
+      return fitsInExtension(width: width, height: height, bytesPerPixel: wholeBytesPerPixel(type, properties))
     }
     return min(width, height) > 0 && max(width, height) <= largestSideInExtension
       && (!hasAlpha || sampling(width: width, height: height, mostDrawn: mostDrawnPixelsInExtension) != nil)
@@ -89,7 +100,8 @@ nonisolated public enum WebImage {
     }
   }
 
-  private static func wholeBytesPerPixel(_ type: UTType, _ properties: [CFString: Any], hasAlpha: Bool) -> Int {
+  private static func wholeBytesPerPixel(_ type: UTType, _ properties: [CFString: Any]) -> Int {
+    let hasAlpha = properties[kCGImagePropertyHasAlpha] as? Bool ?? false
     guard type == .png || type == .webP, !hasAlpha, properties[kCGImagePropertyDepth] as? Int ?? 16 <= 8 else { return 8 }
     return properties[kCGImagePropertyColorModel] as? String == kCGImagePropertyColorModelGray as String ? 1 : 4
   }

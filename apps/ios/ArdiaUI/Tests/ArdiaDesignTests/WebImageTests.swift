@@ -275,4 +275,56 @@ import UniformTypeIdentifiers
   @Test(arguments: sources) func theShareMemoryLimitFollowsHowAFormatIsRead(source: Source) {
     #expect(WebImage.fitsInExtension(source.type, source.properties) == source.fits)
   }
+
+  nonisolated static let appSources = [
+    Source(name: "JPEG", type: .jpeg, side: 8000, fits: true),
+    Source(name: "JPEG past the pixel limit", type: .jpeg, side: 8001, fits: false),
+    Source(name: "PNG", type: .png, side: 8000, fits: true),
+    Source(name: "transparent PNG", type: .png, side: 8000, fits: true, hasAlpha: true),
+    Source(name: "indexed PNG", type: .png, side: 7094, fits: true, isIndexed: true),
+    Source(name: "indexed PNG", type: .png, side: 7095, fits: false, isIndexed: true),
+    Source(name: "interlaced PNG", type: .png, side: 8000, fits: false, interlace: 1),
+    Source(name: "tiled HEIC", type: .heic, side: 8000, fits: true, tile: 512),
+    Source(name: "one-piece HEIC", type: .heic, side: 8000, fits: false, tile: 8000),
+    Source(name: "HEIF, which can hold AV1", type: .heif, side: 8000, fits: false),
+    Source(name: "opaque WebP", type: .webP, side: 8000, fits: false),
+    Source(name: "transparent WebP", type: .webP, side: 5016, fits: true, hasAlpha: true),
+    Source(name: "transparent WebP", type: .webP, side: 5017, fits: false, hasAlpha: true),
+    Source(name: "GIF", type: .gif, side: 5016, fits: true),
+    Source(name: "GIF", type: .gif, side: 5017, fits: false),
+  ]
+
+  @Test(arguments: appSources) func theReaderMemoryLimitFollowsHowAFormatIsRead(source: Source) {
+    #expect(WebImage.fitsInApp(source.type, source.properties, pixels: source.side * source.side) == source.fits)
+  }
+
+  @Test func onlyLargeImagesDecodedWholeOrDrawnWaitTheirTurn() {
+    let waits = { (source: Source) in WebImage.isDecodedAlone(source.type, source.properties, pixels: source.side * source.side) }
+    #expect(waits(Source(name: "GIF", type: .gif, side: 1025, fits: true)))
+    #expect(waits(Source(name: "opaque WebP", type: .webP, side: 1025, fits: true)))
+    #expect(waits(Source(name: "indexed PNG", type: .png, side: 1025, fits: true, isIndexed: true)))
+    #expect(waits(Source(name: "transparent PNG", type: .png, side: 1025, fits: true, hasAlpha: true)))
+    #expect(!waits(Source(name: "GIF", type: .gif, side: 1024, fits: true)))
+    #expect(!waits(Source(name: "JPEG", type: .jpeg, side: 8000, fits: true)))
+    #expect(!waits(Source(name: "PNG", type: .png, side: 8000, fits: true)))
+  }
+
+  @Test func aReaderImageThatDecodesPastTheMemoryLimitIsLeftOut() async throws {
+    for data in [
+      try Self.encodedFlat(8000, 8000, as: .png, indexed: true),
+      try Self.encodedFlat(8000, 8000, as: .png, interlaced: true),
+      try Self.encodedFlat(8000, 8000, as: .gif),
+    ] { #expect(await WebImage.decode(data, shownSide: 120, largestSide: WebImage.largestPictureSide) == nil) }
+  }
+
+  @Test func fullSizePhotosStayInReaderWhateverTheirFormat() async throws {
+    for data in [
+      try Self.encodedFlat(6000, 4000, as: .gif),
+      try Self.encodedFlat(6000, 4000, as: .png, indexed: true),
+      try Self.encodedFlat(9000, 6000, as: .jpeg),
+    ] {
+      let image = try await Self.shrunk(data, to: 120)
+      #expect(image.width == 120 && image.height == 80)
+    }
+  }
 }

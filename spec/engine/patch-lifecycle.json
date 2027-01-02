@@ -85,6 +85,7 @@
     "chromium-helium-ublock-off.patch": {"class": "permanent-core", "area": "extensions", "why": "uBlock Origin loads from disk instead of Helium's pack"},
     "chromium-helium-web-push-off.patch": {"class": "permanent-core", "area": "privacy", "why": "No Helium push server"},
     "chromium-hidden-document-pip-focus.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Document Picture-in-Picture from a hidden page takes focus"},
+    "chromium-hidden-page-sizes.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A hidden page that got one size drops every later one until it is shown"},
     "chromium-hidden-window-current-window.patch": {"class": "permanent-core", "area": "extensions", "why": "Current window for popups in hidden windows"},
     "chromium-hidden-window-navigate.patch": {"class": "permanent-core", "area": "extensions", "why": "External navigations stay out of internal windows"},
     "chromium-hold-compositor-for-recent-tabs.patch": {"class": "retire-now-candidate", "issue": "#17747", "why": "An experiment that is off by default; no code, launch switch or setting turns it on"},

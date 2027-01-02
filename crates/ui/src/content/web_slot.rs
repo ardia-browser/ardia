@@ -78,9 +78,7 @@ impl PageSlots {
             if window.shades_foreign_windows() {
                 window.set_foreign_window_shades(page_shades(&measured));
             }
-            if let Some((area, dips)) = measured.area {
-                host.page_area(id.clone(), area, dips);
-            }
+            page_area::send(&host, &id, measured.area);
             super::page_cuts::send(&host, id, measured.frames, holes, window);
         });
         Some(slots)

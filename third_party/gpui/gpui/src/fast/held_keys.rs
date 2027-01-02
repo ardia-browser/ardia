@@ -48,6 +48,7 @@ pub enum NativeRepeat {
     #[default]
     No,
     Yes,
+    WorkedOut,
     SeemsTo,
     QueuedBeforeAClosing,
 }
@@ -71,6 +72,7 @@ struct NativePress {
 thread_local! {
     static NATIVE_PRESS: RefCell<Option<NativePress>> = const { RefCell::new(None) };
     static KEY_REPEATS: Cell<Repeating> = const { Cell::new(Repeating::No) };
+    static WORKED_OUT: Cell<bool> = const { Cell::new(false) };
     static CLOSINGS: RefCell<Closings> = const { RefCell::new(Closings::NONE) };
     static LET_GO: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
@@ -78,6 +80,7 @@ thread_local! {
 #[doc(hidden)]
 pub fn note_key_repeats(repeats: bool) {
     KEY_REPEATS.set(Repeating::noted(repeats));
+    WORKED_OUT.set(false);
 }
 
 #[doc(hidden)]
@@ -88,6 +91,11 @@ pub fn note_key_let_go() {
 #[doc(hidden)]
 pub fn key_repeats() -> bool {
     KEY_REPEATS.get().at(Instant::now())
+}
+
+#[doc(hidden)]
+pub fn key_certainly_repeats() -> bool {
+    key_repeats() && !WORKED_OUT.get()
 }
 
 #[doc(hidden)]
@@ -295,9 +303,16 @@ pub(crate) fn drop_outlived(
     names.push(press.keystroke.key.clone());
     let repeats = press.is_held || native.repeat != NativeRepeat::No;
     note_key_repeats(repeats);
+    let worked_out = matches!(
+        native.repeat,
+        NativeRepeat::WorkedOut | NativeRepeat::SeemsTo
+    );
+    WORKED_OUT.set(!press.is_held && worked_out);
     let hold = match native.repeat {
         NativeRepeat::QueuedBeforeAClosing => key_hold(&names).known_only_by_its_window(),
-        NativeRepeat::No | NativeRepeat::Yes | NativeRepeat::SeemsTo => key_hold(&names),
+        NativeRepeat::No | NativeRepeat::Yes | NativeRepeat::WorkedOut | NativeRepeat::SeemsTo => {
+            key_hold(&names)
+        }
     };
     let certain = !matches!(native.repeat, NativeRepeat::No | NativeRepeat::SeemsTo);
     let kind = if press.is_held || certain {

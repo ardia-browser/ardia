@@ -288,6 +288,24 @@ fn every_command_reaches_a_handler_and_app_commands_never_bounce_to_the_window()
     );
 }
 
+#[test]
+fn a_key_that_repeats_never_toggles_the_search_bar() {
+    let app = routed_app();
+    let toggles = |repeats: bool| {
+        app.take_effects();
+        gpui::note_key_repeats(repeats);
+        app.run_command(Command::SearchWithLittleArdia.id(), None)
+            .expect("it runs");
+        gpui::note_key_repeats(false);
+        let effects = app.take_effects();
+        let toggle = |effect: &&crate::ShellEffect| {
+            matches!(effect, crate::ShellEffect::ToggleLittleSearch { .. })
+        };
+        effects.iter().filter(toggle).count()
+    };
+    assert_eq!([false, true, true, false].map(toggles), [1, 0, 0, 1]);
+}
+
 fn close_every_window(app: &crate::AppCoordinator) {
     for window in app.store().snapshot().window_order.iter().cloned() {
         app.dispatch_action(Action::CloseWindow { window })

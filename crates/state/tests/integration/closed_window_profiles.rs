@@ -51,6 +51,55 @@ fn delete(w: &mut World, profile: &ProfileId) {
 }
 
 #[test]
+fn deletion_forgets_window_records_of_the_removed_profile() {
+    let mut w = World::new();
+    let home = w.default_profile();
+    let gone = w.create_profile("Gone");
+    let active = open_in(&mut w, &gone, "https://active.test/");
+    let cleared = open_in(&mut w, &home, "https://home.test/");
+    switch(&mut w, &cleared, &gone);
+    w.open_tab(&cleared, "https://clear.test/");
+    w.open_tab(&cleared, "https://also.test/");
+    w.act(Action::ClearUnpinned {
+        window: cleared.clone(),
+    });
+    assert!(!w.state.cleared[&cleared].entries.is_empty());
+    for close in [false, true] {
+        let win = open_in(&mut w, &home, "https://kept.test/");
+        switch(&mut w, &win, &gone);
+        w.open_tab(&win, "https://gone.test/");
+        let tabs = w
+            .state
+            .view_tabs(win.as_str(), None)
+            .iter()
+            .map(|t| t.id.clone())
+            .collect();
+        w.act(Action::CloseTabs {
+            tabs,
+            last_closes_window: true,
+        });
+        let window = &w.state.windows[&win];
+        assert!(window.profiles_left_at.contains_key(&gone));
+        assert!(window.emptied_profiles.iter().any(|e| e.profile_id == gone));
+        if close {
+            close_window(&mut w, win);
+        }
+    }
+    delete(&mut w, &gone);
+    assert_eq!(w.state.windows[&active].profile_id, home);
+    let back = crate::common::reloaded(&w.state, w.now);
+    assert!(!w.state.cleared.contains_key(&cleared));
+    for window in back.windows.values() {
+        assert!(!window.profiles_left_at.contains_key(&gone));
+        assert!(window.emptied_profiles.iter().all(|e| e.profile_id != gone));
+    }
+    let closed = &back.closed.windows.last().unwrap().window;
+    assert!(!closed.profiles_left_at.contains_key(&gone));
+    assert!(closed.emptied_profiles.iter().all(|e| e.profile_id != gone));
+    assert!(closed.profiles_left_at.contains_key(&home));
+}
+
+#[test]
 fn a_closed_window_with_only_pins_of_a_deleted_profile_shows_the_profile_of_its_tabs() {
     let mut w = World::new();
     let home = w.default_profile();

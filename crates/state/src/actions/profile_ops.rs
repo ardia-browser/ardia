@@ -205,13 +205,22 @@ impl Tx<'_> {
             .s
             .windows
             .values()
-            .filter(|w| w.active_tab_ids.contains_key(id))
+            .filter(|w| {
+                w.active_tab_ids.contains_key(id)
+                    || w.profiles_left_at.contains_key(id)
+                    || w.emptied_profiles.iter().any(|e| &e.profile_id == id)
+            })
             .map(|w| w.id.clone())
             .collect();
         for w in stale {
             if let Some(w) = self.window_mut(&w) {
                 w.active_tab_ids.shift_remove(id);
+                w.profiles_left_at.shift_remove(id);
+                w.emptied_profiles.retain(|e| &e.profile_id != id);
             }
+        }
+        if self.s.cleared.values().any(|c| &c.profile_id == id) {
+            Arc::make_mut(&mut self.s.cleared).retain(|_, c| &c.profile_id != id);
         }
         let persisted = Arc::make_mut(&mut self.s.persisted);
         persisted.parked_pins.shift_remove(id);

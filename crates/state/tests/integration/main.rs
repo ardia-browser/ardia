@@ -72,6 +72,7 @@ mod pinned_saved_address;
 mod pinned_split_mirror;
 mod previously_active_frozen;
 mod previously_active_top_app;
+mod profile_lifecycle;
 mod profile_moves;
 mod profile_switch_chrome;
 mod react_native_rollback;

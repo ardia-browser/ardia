@@ -426,19 +426,19 @@ impl<'a> Tx<'a> {
             .filter_map(|(id, w)| {
                 let was = prev.windows.get(id)?;
                 (was.profile_id != w.profile_id).then(|| {
-                    (
-                        id.clone(),
-                        was.profile_id.clone(),
-                        !w.emptied_profiles.is_empty()
-                            && w.emptied_profiles == was.emptied_profiles,
-                    )
+                    let stale = !w.emptied_profiles.is_empty()
+                        && w.emptied_profiles == was.emptied_profiles;
+                    (id.clone(), was.profile_id.clone(), stale)
                 })
             })
             .collect();
         let now = self.now;
         for (window, profile, stale) in left {
+            let exists = self.s.profiles.contains_key(&profile);
             if let Some(w) = self.window_mut(&window) {
-                w.profiles_left_at.insert(profile, now);
+                if exists {
+                    w.profiles_left_at.insert(profile, now);
+                }
                 if stale {
                     w.emptied_profiles.clear();
                 }

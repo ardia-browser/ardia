@@ -101,6 +101,7 @@ pub fn host_label(site: &str) -> String {
         .unwrap_or_else(|| site.to_owned())
 }
 
+use crate::public_suffixes::site_covers;
 use browsing::url::starts_with_ignore_case;
 
 pub use browsing::url::is_web_page_url;
@@ -218,7 +219,8 @@ pub fn site_rules(settings: &Settings, url: &str) -> SiteEngineRules {
     let inherited = parsed.domain().and_then(|domain| {
         domain
             .match_indices('.')
-            .find_map(|(dot, _)| lookup(&domain[dot + 1..]))
+            .map(|(dot, _)| &domain[dot + 1..])
+            .find_map(|parent| lookup(parent).filter(|_| site_covers(parent, domain)))
     });
     SiteEngineRules { exact, inherited }
 }

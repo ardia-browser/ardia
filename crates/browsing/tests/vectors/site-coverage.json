@@ -40,6 +40,11 @@
     "on": ["example.kawasaki.jp"]
   },
   {
+    "stored": ["www.localhost", "localhost"],
+    "off": ["localhost", "www.localhost"],
+    "on": ["app.localhost", "example.com"]
+  },
+  {
     "stored": ["example.com", "www.example.com", "www.www.example.com"],
     "off": ["example.com", "www.example.com", "www.www.example.com", "news.example.com", "a.www.example.com"],
     "on": ["com", "www.com", "example.org", "notexample.com"]

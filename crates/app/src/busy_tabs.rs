@@ -13,7 +13,7 @@ use crate::coordinator::AppCoordinator;
 
 mod sites;
 
-pub use sites::{kept_active, site_to_keep_active, toast_name, warning_title};
+pub use sites::{engine_rules, kept_active, site_to_keep_active, toast_name, warning_title};
 
 pub const BUSY_TICK_MS: Millis = 20_000;
 pub const QUIET_TICK_MS: Millis = BUSY_TICK_MS * 3;

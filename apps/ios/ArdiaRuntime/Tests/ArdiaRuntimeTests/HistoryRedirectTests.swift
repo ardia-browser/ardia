@@ -106,6 +106,114 @@ struct HistoryRedirectTests {
     }
   }
 
+  enum StopPoint: CaseIterable {
+    case redirect, turnAfterRedirect, dropped, reopened
+
+    var tries: Int { self == .redirect || self == .turnAfterRedirect ? 4 : 1 }
+  }
+
+  private final class StopAt {
+    private(set) var hasStopped = false
+    private(set) var wasStillLoading = false
+    private let point: StopPoint
+    private let other: URL
+    private let tab: WebTab
+    private let next: () -> Void
+    private var addresses: [URL] = []
+    private var watch: NSKeyValueObservation?
+
+    init(_ point: StopPoint, of other: URL, in tab: WebTab, _ view: WKWebView, then next: @escaping () -> Void = {}) {
+      self.point = point
+      self.other = other
+      self.tab = tab
+      self.next = next
+      watch = view.observe(\.url) { [weak self] view, _ in
+        MainActor.assumeIsolated { self?.moved(to: view.url) }
+      }
+    }
+
+    private var isThere: Bool {
+      let redirects = addresses.count { $0 == other }
+      return switch point {
+      case .redirect, .turnAfterRedirect: redirects == 1
+      case .dropped: redirects == 1 && addresses.last != other
+      case .reopened: redirects == 2
+      }
+    }
+
+    private func moved(to url: URL?) {
+      guard let url, url != addresses.last else { return }
+      addresses.append(url)
+      guard watch != nil, isThere else { return }
+      watch = nil
+      if point == .turnAfterRedirect || point == .reopened { Task { stop() } } else { stop() }
+    }
+
+    private func stop() {
+      tab.stopLoading()
+      wasStillLoading = tab.webView?.isLoading == true
+      hasStopped = true
+      next()
+    }
+  }
+
+  @Test("Stop at each moment of the redirect puts history back, and the stopped address never returns", arguments: StopPoint.allCases, Step.allCases)
+  func stopsAt(_ point: StopPoint, step: Step) async throws {
+    for _ in 1...point.tries { try await stopsOnce(at: point, step: step) }
+  }
+
+  private func stopsOnce(at point: StopPoint, step: Step) async throws {
+    let site = try await MovedSite()
+    try await Self.restored(site, movedTo: site.other) { tab in
+      let view = try #require(tab.webView)
+      let home = site.page("/home")
+      let stop = StopAt(point, of: site.other, in: tab, view)
+      step == .back ? tab.goBack() : tab.goForward()
+      try await waitForPage("the Stop") { stop.hasStopped }
+      try await waitForPage("the load to end") { !tab.state.isLoading && tab.state.url == home }
+      site.release()
+      let places = [[site.page("/item")], [home], [site.page("/item2")]]
+      try await waitForPage("history to come back", seen: { ", it is \(StepWhileWaitingTests.history(view)), loading \(view.isLoading)" }) {
+        #expect(tab.state.url == home && !tab.state.isLoading)
+        return !view.isLoading && StepWhileWaitingTests.history(view) == places
+      }
+      for _ in 0..<60 {
+        try #require(tab.lastCommittedURL == home && tab.state.url == home && !tab.state.isLoading)
+        try await Task.sleep(for: .milliseconds(5))
+      }
+      #expect(StepWhileWaitingTests.history(view) == places)
+      #expect(site.asked("/other") <= 1)
+
+      site.move(to: nil)
+      tab.goForward()
+      try await waitForPage("Forward from the page on screen") { tab.lastCommittedURL == site.page("/item2") && !tab.state.isLoading }
+    }
+  }
+
+  enum Newer: CaseIterable { case address, script }
+
+  @Test("A page asked for while WebKit still cancels the stopped load opens", arguments: StopPoint.allCases, Newer.allCases)
+  func newerLoadOpens(_ point: StopPoint, _ newer: Newer) async throws {
+    let site = try await MovedSite()
+    try await Self.restored(site, movedTo: site.other) { tab in
+      let view = try #require(tab.webView)
+      let next = site.page("/next")
+      let stop = StopAt(point, of: site.other, in: tab, view) {
+        switch newer {
+        case .address: tab.load(next)
+        case .script: view.evaluateJavaScript("location.href = '/next'; 1") { _, _ in }
+        }
+      }
+      tab.goBack()
+      try await waitForPage("the Stop") { stop.hasStopped }
+      try await waitForPage("the newer page", seen: { ", the tab is at \(String(describing: tab.state.url)), WebKit was loading \(stop.wasStillLoading)" }) {
+        tab.lastCommittedURL == next && tab.state.title == "/next" && !tab.state.isLoading
+      }
+      #expect(tab.state.url == next && view.backForwardList.currentItem?.url == next)
+      #expect(site.asked("/next") == 1)
+    }
+  }
+
   @Test("Stop right after the redirect is reopened keeps it from opening, and the next tapped link opens")
   func stopsReopened() async throws {
     let site = try await MovedSite()

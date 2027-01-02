@@ -19,35 +19,59 @@ export function readCache(file) {
 
 const APP_TAG = /^(?:nightly|v?\d+\.\d+\.\d+(?:-[\w.]+)?)$/;
 const PAGE_SIZE = 100;
-const PAGES_AT_ONCE = 4;
+const LAST_PAGE = 1000 / PAGE_SIZE;
+const BATCH_SIZE = 4;
+const versionOf = (tag) => tag.replace(/^v/, "");
+
+async function releaseData(path, headers) {
+  const res = await fetch(`https://api.github.com/repos/${REPO}/${path}`, { headers });
+  if (res.status === 404 && path.startsWith("releases/tags/")) return null;
+  if (!res.ok) throw new Error(`GitHub: ${res.status} ${await res.text()}`);
+  return res.json();
+}
+
+function appRelease(release) {
+  return {
+    version: versionOf(release.tag_name),
+    published: release.published_at ?? "",
+    stable: !release.draft && !release.prerelease,
+    assets: release.assets.map((a) => ({ name: a.name, downloads: a.download_count })),
+  };
+}
 
 async function releasePage(page, headers) {
-  const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=${PAGE_SIZE}&page=${page}`, { headers });
-  if (!res.ok) throw new Error(`GitHub: ${res.status} ${await res.text()}`);
-  const batch = await res.json();
-  const releases = batch
-    .filter((release) => APP_TAG.test(release.tag_name))
-    .map((release) => ({
-      version: release.tag_name.replace(/^v/, ""),
-      published: release.published_at ?? "",
-      stable: !release.draft && !release.prerelease,
-      assets: release.assets.map((a) => ({ name: a.name, downloads: a.download_count })),
-    }));
+  const batch = await releaseData(`releases?per_page=${PAGE_SIZE}&page=${page}`, headers);
+  const releases = batch.filter((r) => APP_TAG.test(r.tag_name)).map(appRelease);
   return { releases, last: batch.length < PAGE_SIZE };
 }
 
-async function allReleases(headers) {
-  const releases = [];
-  const seen = new Set();
-  for (let first = 1; ; first += PAGES_AT_ONCE) {
-    const pages = await Promise.all(Array.from({ length: PAGES_AT_ONCE }, (_, i) => releasePage(first + i, headers)));
-    for (const release of pages.flatMap((page) => page.releases)) {
-      if (seen.has(release.version)) continue;
-      seen.add(release.version);
-      releases.push(release);
-    }
-    if (pages.some((page) => page.last)) return releases;
+async function olderReleases(headers, seen) {
+  const refs = await releaseData("git/matching-refs/tags/", headers);
+  const missing = refs
+    .map(({ ref }) => ref.slice("refs/tags/".length))
+    .filter((tag) => APP_TAG.test(tag) && !seen.has(versionOf(tag)));
+  const older = [];
+  for (let i = 0; i < missing.length; i += BATCH_SIZE) {
+    const batch = missing.slice(i, i + BATCH_SIZE);
+    const found = await Promise.all(batch.map((tag) => releaseData(`releases/tags/${tag}`, headers)));
+    older.push(...found.filter(Boolean).map(appRelease));
   }
+  return older.sort((a, b) => b.published.localeCompare(a.published));
+}
+
+async function allReleases(headers) {
+  const releases = new Map();
+  const add = (release) => {
+    if (!releases.has(release.version)) releases.set(release.version, release);
+  };
+  for (let first = 1; first <= LAST_PAGE; first += BATCH_SIZE) {
+    const length = Math.min(BATCH_SIZE, LAST_PAGE - first + 1);
+    const pages = await Promise.all(Array.from({ length }, (_, i) => releasePage(first + i, headers)));
+    for (const page of pages) page.releases.forEach(add);
+    if (pages.some((page) => page.last)) return [...releases.values()];
+  }
+  (await olderReleases(headers, releases)).forEach(add);
+  return [...releases.values()];
 }
 
 export function releaseDownloads() {

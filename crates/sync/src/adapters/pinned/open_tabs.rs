@@ -1025,7 +1025,7 @@ pub(super) fn apply_open_tabs(
     true
 }
 
-fn arrange(
+pub(super) fn arrange(
     s: &mut BrowserState,
     profile: &ProfileId,
     tab_values: &IndexMap<String, OpenTabValue>,

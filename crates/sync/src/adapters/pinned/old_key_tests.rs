@@ -4,7 +4,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use state::actions::{Action, GroupPatch, PageUpdate, ProfilePatch};
 use state::groups::{MAX_GROUP_DEPTH, TabGroup, pinned_group_members};
-use state::model::TabPin;
+use state::model::{PageKind, TabPin};
 use state::settings::SettingsPatch;
 use state::sync_engine::IndexSet;
 use state::sync_engine::scope::{Adapter, ApplyRecords, ExtractContext, ScopeState, SyncRecord};
@@ -281,7 +281,15 @@ fn applied_with(
     let visible = scope.visible("pin");
     let changed: IndexSet<String> = changed.iter().cloned().collect();
     let known = (left, &super::told_pages::HeldPages::default());
-    let applied = pinned_state(s, &default_profile(), &visible, &changed, &records, known);
+    let applied = pinned_state(
+        s,
+        &default_profile(),
+        &visible,
+        &changed,
+        &records,
+        known,
+        false,
+    );
     let applied = applied.expect("a window to put pins in");
     (applied.state, applied.open_elsewhere)
 }
@@ -1199,7 +1207,7 @@ fn a_tab_that_moved_on_after_its_pin_was_removed_keeps_its_page_when_the_pin_com
     }
 }
 
-fn three_that_share_tabs(both_had_it: bool) -> ([Mac; 3], tempfile::TempDir) {
+fn three_with_pins(both_had_it: bool) -> ([Mac; 3], tempfile::TempDir) {
     let folder = tmp();
     let macs = [mac("pc-a"), mac("pc-b"), mac("pc-c")];
     let [a, b, c] = &macs;
@@ -1217,6 +1225,12 @@ fn three_that_share_tabs(both_had_it: bool) -> ([Mac; 3], tempfile::TempDir) {
         m.engine.enter_phrase(&path, &a.words()).unwrap();
         settle(&[m, a]);
     }
+    (macs, folder)
+}
+
+fn three_that_share_tabs(both_had_it: bool) -> ([Mac; 3], tempfile::TempDir) {
+    let (macs, folder) = three_with_pins(both_had_it);
+    let [a, b, c] = &macs;
     let patch = ProfilePatch {
         sync_tabs: Some(true),
         ..ProfilePatch::default()
@@ -1639,6 +1653,57 @@ fn two_shared_tabs_left_over_from_one_pin_stay_two_when_the_first_one_moved_on()
     }
 }
 
+#[test]
+fn a_joined_tab_keeps_its_new_page_when_tab_sync_starts_after_unpinning() {
+    for is_loaded in [false, true] {
+        let (macs, folder) = three_with_pins(true);
+        let [a, b, c] = &macs;
+        settle(&[a, b, c]);
+        let left = remove_it(&macs);
+        let profile = default_profile();
+        let sharing = |m: &Mac| m.store.snapshot().profiles[&profile].sync_tabs;
+        assert!(!sharing(b) && !sharing(c));
+        let key = b.store.snapshot().tabs[&left].pin_key().to_owned();
+        assert_ne!(key, left.as_str());
+        let patch = ProfilePatch {
+            sync_tabs: Some(true),
+            ..ProfilePatch::default()
+        };
+        edit(
+            b,
+            Action::UpdateProfile {
+                profile: profile.clone(),
+                patch,
+            },
+        );
+        assert!(b.engine.set_open_tabs_synced(&profile, true));
+        settle(&[b, c]);
+        assert!(sharing(b) && sharing(c));
+        go_on(b, &left, CHANGED, is_loaded);
+        settle(&[b, c]);
+        let before = b.store.snapshot().tabs[&left].clone();
+        assert_eq!(before.url, CHANGED);
+        assert_eq!(before.page.is_asleep(), !is_loaded);
+        wait_for_later_time(&macs);
+        put_into(a, "New");
+        let path = pstr(folder.path());
+        a.engine.enter_phrase(&path, &c.words()).unwrap();
+        settle(&[a, b, c]);
+        settle(&[a, b, c]);
+        let after = b.store.snapshot().tabs[&left].clone();
+        assert_eq!(after.url, CHANGED);
+        assert_ne!(after.pin_key(), key);
+        let want = [CHANGED.to_owned(), format!("pin {MAIL}")];
+        for m in &macs {
+            assert!(sharing(m));
+            assert_eq!(pages_of(m), want, "loaded {is_loaded}: {}", m.name);
+            let s = m.store.snapshot();
+            let kept = s.tabs.values().find(|t| t.url == CHANGED).unwrap();
+            assert_eq!(kept.pin_key(), after.pin_key());
+        }
+    }
+}
+
 fn mail_tabs(m: &Mac) -> Vec<TabId> {
     let s = m.store.snapshot();
     let is_mail = |t: &&Arc<Tab>| t.url == MAIL || t.pin_home() == MAIL;
@@ -1742,26 +1807,20 @@ fn a_removed_pin_that_comes_back_takes_the_tab_that_is_still_open() {
 }
 
 #[test]
-fn a_returning_pin_leaves_a_tab_alone_that_is_a_pin_a_shared_tab_or_on_another_page_by_then() {
-    for by_then in ["a pin", "a shared tab", "on another page"] {
+fn a_returning_pin_takes_a_shared_tab_and_leaves_one_on_another_page_alone() {
+    for by_then in ["a shared tab", "on another page"] {
         let (macs, folder) = three_with_a_folder(true, false);
         let [a, b, c] = &macs;
         let on_b = remove_it(&macs);
-        let tab = on_b.clone();
-        match by_then {
-            "a pin" => {
-                let pin = Some(TabPin::Row);
-                edit(b, Action::SetPin { tab, pin });
-            }
-            "a shared tab" => {
-                let patch = ProfilePatch {
-                    sync_tabs: Some(true),
-                    ..ProfilePatch::default()
-                };
-                let profile = default_profile();
-                edit(b, Action::UpdateProfile { profile, patch });
-            }
-            _ => go_on(b, &on_b, CHANGED, true),
+        if by_then == "a shared tab" {
+            let patch = ProfilePatch {
+                sync_tabs: Some(true),
+                ..ProfilePatch::default()
+            };
+            let profile = default_profile();
+            edit(b, Action::UpdateProfile { profile, patch });
+        } else {
+            go_on(b, &on_b, CHANGED, true);
         }
         settle(&[b, c]);
         let before = b.store.snapshot().tabs[&on_b].clone();
@@ -1770,10 +1829,15 @@ fn a_returning_pin_leaves_a_tab_alone_that_is_a_pin_a_shared_tab_or_on_another_p
         let path = pstr(folder.path());
         a.engine.enter_phrase(&path, &c.words()).unwrap();
         settle(&[a, b, c]);
-        let after = b.store.snapshot().tabs[&on_b].clone();
+        let s = b.store.snapshot();
+        let after = &s.tabs[&on_b];
         assert_eq!(after.url, before.url, "{by_then}");
         assert_eq!(after.pin, before.pin, "{by_then}");
-        assert_eq!(after.pin_key(), before.pin_key(), "{by_then}");
+        let moved_on = by_then == "on another page";
+        assert_eq!(after.pin_key() != before.pin_key(), moved_on, "{by_then}");
+        assert_eq!(is_pinned(&s, &on_b), !moved_on, "{by_then}");
+        let has_key = |t: &&Arc<Tab>| t.pin_key() == before.pin_key();
+        assert_eq!(s.tabs.values().filter(has_key).count(), 1, "{by_then}");
         assert!(is_in_folder(b, "New"), "{by_then}");
     }
 }
@@ -1822,25 +1886,14 @@ fn a_returning_pin_is_there_once_in_each_of_two_windows() {
 }
 
 #[test]
-fn a_returning_pin_takes_shared_window_copies_with_its_key_and_leaves_others_linked() {
+fn a_returning_pin_takes_shared_window_copies_with_its_key() {
     for b_had_it in [false, true] {
         let [before, after] = come_back_with_two_windows(b_had_it, true);
-        let open = |windows: &[Vec<(String, bool)>]| -> Vec<Vec<String>> {
-            let open = |tabs: &Vec<(String, bool)>| {
-                let open = tabs.iter().filter(|(_, is_pin)| !is_pin);
-                open.map(|(key, _)| key.clone()).collect()
-            };
-            windows.iter().map(open).collect()
-        };
-        assert!(
-            before.iter().all(|w| w.len() == 1),
-            "{b_had_it}: {before:?}"
-        );
-        if b_had_it {
-            assert_eq!(open(&after), open(&before));
-        } else {
-            let is_the_pin = |w: &Vec<(String, bool)>| matches!(w[..], [(_, true)]);
-            assert!(after.iter().all(is_the_pin), "{after:?}");
+        for (windows, pinned) in [(&before, false), (&after, true)] {
+            let is_there_once =
+                |w: &Vec<(String, bool)>| matches!(w[..], [(_, is_pin)] if is_pin == pinned);
+            assert!(windows.iter().all(is_there_once), "{b_had_it}: {windows:?}");
+            assert_eq!(windows[0], windows[1], "{b_had_it}");
         }
     }
 }
@@ -1852,6 +1905,7 @@ fn a_noted_tab_gets_the_key_only_if_its_pin_is_back_and_nothing_else_has_it() {
         "still removed",
         "back already",
         "shared",
+        "linked copy",
         "on another page",
     ] {
         let m = mac("pc-noted");
@@ -1875,10 +1929,13 @@ fn a_noted_tab_gets_the_key_only_if_its_pin_is_back_and_nothing_else_has_it() {
             let pin = Some(TabPin::Row);
             edit(&m, Action::SetPin { tab, pin });
         }
+        let copy = (case == "linked copy").then(|| open(&m, &window, MAIL));
         let mut s = (*m.store.snapshot()).clone();
         for t in Arc::make_mut(&mut s.tabs).values_mut() {
             if t.pin.is_some() {
                 Arc::make_mut(t).pin_key = Some("was".into());
+            } else if Some(&t.id) == copy.as_ref() {
+                Arc::make_mut(t).pin_key = Some(tab.to_string());
             }
         }
         let pin = |url: &str| json!({"u": url, "ti": "Page", "pos": "a0"});
@@ -1896,30 +1953,84 @@ fn a_noted_tab_gets_the_key_only_if_its_pin_is_back_and_nothing_else_has_it() {
         let pins = after.tabs.values().filter(|t| t.pin.is_some());
         let mails = pins.filter(|t| t.pin_home() == MAIL).count();
         assert_eq!(mails, usize::from(case != "still removed"), "{case}");
+        if let Some(copy) = copy {
+            assert_eq!(after.tabs[&copy].pin_key(), after.tabs[&tab].pin_key());
+        }
     }
+}
+
+fn is_pinned(s: &BrowserState, tab: &TabId) -> bool {
+    s.tabs[tab].pin.is_some() || pinned_group_members(&s.groups).contains(tab)
+}
+
+fn notes(m: &Mac) -> usize {
+    super::removed_pins::noted_pins(&mut m.engine.memory.lock())
+}
+
+fn two_left_open(macs: &[Mac; 3]) -> [TabId; 2] {
+    let [_, b, _] = macs;
+    open_win(&b.store, &default_profile(), Some(OTHER));
+    b.cycles(2);
+    let windows = second_window(b);
+    for window in &windows {
+        go_on(b, &pin_in(b, window), MAIL, true);
+    }
+    let copies = windows.map(|window| pin_in(b, &window));
+    remove_it(macs);
+    let s = b.store.snapshot();
+    let [kept, noted] = copies.map(|id| s.tabs[&id].clone());
+    assert!(!is_pinned(&s, &kept.id) && !is_pinned(&s, &noted.id));
+    assert_ne!(kept.pin_key(), noted.pin_key());
+    assert_eq!(notes(b), 1);
+    let is_kept = |t: &Arc<Tab>| t.pin_key() == pinned_tab(&macs[0], MAIL).as_str();
+    assert_ne!(is_kept(&kept), is_kept(&noted));
+    if is_kept(&kept) {
+        [kept.id.clone(), noted.id.clone()]
+    } else {
+        [noted.id.clone(), kept.id.clone()]
+    }
+}
+
+fn close(m: &Mac, tab: TabId) {
+    let tabs = vec![tab];
+    let last_closes_window = false;
+    edit(
+        m,
+        Action::CloseTabs {
+            tabs,
+            last_closes_window,
+        },
+    );
 }
 
 #[test]
 fn the_note_about_a_removed_pin_goes_when_its_tab_is_closed() {
     let (macs, _folder) = three_with_a_folder(true, false);
     let [_, b, c] = &macs;
-    let left = remove_it(&macs);
-    let noted = || super::removed_pins::noted_pins(&mut b.engine.memory.lock());
-    assert_eq!(noted(), 1);
-    let tabs = vec![left];
-    let last_closes_window = false;
-    edit(
-        b,
-        Action::CloseTabs {
-            tabs,
-            last_closes_window,
-        },
-    );
+    let [_, noted] = two_left_open(&macs);
+    close(b, noted);
     let tab = pinned_tab(c, DOCS);
     let title = Some("Papers".into());
     edit(c, Action::RenameTab { tab, title });
     settle(&[c, b]);
-    assert_eq!(noted(), 0);
+    assert_eq!(notes(b), 0);
+}
+
+#[test]
+fn a_noted_tab_takes_the_returning_pin_when_the_tab_that_kept_its_key_is_closed() {
+    let (macs, folder) = three_with_a_folder(true, false);
+    let [a, b, c] = &macs;
+    let [kept, noted] = two_left_open(&macs);
+    close(b, kept);
+    settle(&[b, c]);
+    wait_for_later_time(&macs);
+    put_into(a, "New");
+    let path = pstr(folder.path());
+    a.engine.enter_phrase(&path, &c.words()).unwrap();
+    settle(&[a, b, c]);
+    b.cycles(3);
+    assert!(is_pinned(&b.store.snapshot(), &noted));
+    assert_the_pin_is_there_once(&macs, "the other tab closed");
 }
 
 fn windows_with(m: &Mac, home: &str) -> WindowId {
@@ -2087,30 +2198,79 @@ fn mails_in(m: &Mac, window: &WindowId) -> Vec<TabId> {
 }
 
 #[test]
-fn a_tab_that_was_pinned_again_by_hand_is_no_longer_the_old_pin() {
+fn a_noted_tab_that_was_pinned_again_by_hand_is_no_longer_the_old_pin() {
     let (macs, folder) = three_with_a_folder(true, false);
     let [a, b, c] = &macs;
-    let on_b = remove_it(&macs);
+    let [_, on_b] = two_left_open(&macs);
     let own = b.store.snapshot().tabs[&on_b].pin_key().to_owned();
-    let noted = || super::removed_pins::noted_pins(&mut b.engine.memory.lock());
-    assert_eq!(noted(), 1);
     let tab = on_b.clone();
     let pin = Some(TabPin::Row);
     edit(b, Action::SetPin { tab, pin });
     settle(&[b, c]);
     unpin_by_hand(c);
     settle(&[c, b]);
-    let left = b.store.snapshot().tabs[&on_b].clone();
-    assert!(left.pin.is_none());
-    assert_eq!(noted(), 0);
+    let left = b.store.snapshot();
+    assert!(!is_pinned(&left, &on_b));
+    assert_eq!(left.tabs[&on_b].pin_key(), own);
+    assert_eq!(notes(b), 0);
     wait_for_later_time(&macs);
     put_into(a, "New");
     let path = pstr(folder.path());
     a.engine.enter_phrase(&path, &c.words()).unwrap();
     settle(&[a, b, c]);
-    let left = b.store.snapshot().tabs[&on_b].clone();
-    assert_eq!((left.pin_key(), left.pin.is_some()), (own.as_str(), false));
+    let left = b.store.snapshot();
+    assert_eq!(left.tabs[&on_b].pin_key(), own);
+    assert!(!is_pinned(&left, &on_b));
     assert!(is_in_folder(b, "New"));
+}
+
+#[test]
+fn a_matched_tab_pinned_again_by_hand_is_the_same_pin_on_every_computer() {
+    for case in 0..12 {
+        let (unpinner, forgets, a_is_away) = (case % 3, case / 3 % 2 == 1, case / 6 == 1);
+        if a_is_away && unpinner == 0 {
+            continue;
+        }
+        let case = format!("unpinned on {unpinner}, forgets {forgets}, a is away {a_is_away}");
+        let (macs, folder) = three_with_a_folder(true, false);
+        let [a, b, c] = &macs;
+        for m in &macs {
+            let tab = pinned_tab(m, MAIL);
+            edit(m, Action::ActivateTab { tab });
+        }
+        let on_b = pinned_tab(b, MAIL);
+        let key = b.store.snapshot().tabs[&on_b].pin_key().to_owned();
+        assert_ne!(key, on_b.as_str(), "{case}");
+        if a_is_away {
+            a.engine.stop(false);
+        }
+        unpin_by_hand(&macs[unpinner]);
+        settle(&[&macs[unpinner], b, c]);
+        assert!(!is_pinned(&b.store.snapshot(), &on_b), "{case}");
+        if forgets {
+            *b.engine.memory.lock() = crate::adapters::AdapterMemory::default();
+            b.cycles(1);
+        }
+        let tab = on_b.clone();
+        let pin = Some(TabPin::Row);
+        edit(b, Action::SetPin { tab, pin });
+        settle(&[b, c]);
+        if a_is_away {
+            wait_for_later_time(&macs);
+            put_into(a, "New");
+            let path = pstr(folder.path());
+            a.engine.enter_phrase(&path, &c.words()).unwrap();
+        }
+        settle(&[a, b, c]);
+        settle(&[a, b, c]);
+        assert_the_pin_is_there_once(&macs, &case);
+        let s = b.store.snapshot();
+        assert!(is_pinned(&s, &on_b), "{case}");
+        assert_eq!(s.tabs[&on_b].pin_key(), key, "{case}");
+        for m in &macs {
+            assert_eq!(is_in_folder(m, "New"), a_is_away, "{case}: {}", m.name);
+        }
+    }
 }
 
 #[test]
@@ -2431,7 +2591,13 @@ const PLACES: [PinPlace; 3] = [PinPlace::Folder, PinPlace::Loose, PinPlace::TopA
 const CHANGES: [Change; 3] = [Change::Moves, Change::Renames, Change::GivesAnIcon];
 
 fn three_with_a_pin(place: PinPlace, b_shares_windows: bool) -> ([Mac; 3], tempfile::TempDir) {
-    let (macs, folder) = three_with_a_folder(false, b_shares_windows);
+    with_the_pin_in(place, three_with_a_folder(false, b_shares_windows))
+}
+
+fn with_the_pin_in(
+    place: PinPlace,
+    (macs, folder): ([Mac; 3], tempfile::TempDir),
+) -> ([Mac; 3], tempfile::TempDir) {
     let [a, b, c] = &macs;
     let tab = pinned_tab(a, MAIL);
     match place {
@@ -3043,6 +3209,108 @@ fn an_opened_copy_at_the_pins_own_address_closes_with_its_pin() {
         settle(&[a, b, c]);
         settle(&[a, b, c]);
         assert!(!b.store.snapshot().tabs.contains_key(&behind), "{place:?}");
+    }
+}
+
+#[test]
+fn a_sleeping_page_in_a_back_window_stays_the_one_open_tab_of_a_matched_pin() {
+    for place in PLACES {
+        let (macs, _folder) = with_the_pin_in(place, three_with_a_folder(true, false));
+        let [a, b, c] = &macs;
+        for m in &macs {
+            let patch = ProfilePatch {
+                sync_tabs: Some(true),
+                ..ProfilePatch::default()
+            };
+            let profile = default_profile();
+            edit(m, Action::UpdateProfile { profile, patch });
+            assert!(m.engine.set_open_tabs_synced(&default_profile(), true));
+        }
+        settle(&[a, b, c]);
+        open_win(&b.store, &default_profile(), Some(OTHER));
+        settle(&[b, a, c]);
+        let key = pinned_tab(a, MAIL).to_string();
+        unpin_by_hand(a);
+        a.cycles(1);
+        let behind = go_on_behind(b, true);
+        assert_ne!(key, behind.as_str(), "{place:?}: B had its own pin");
+        b.cycles(1);
+        settle(&[a, b, c]);
+        settle(&[a, b, c]);
+        for m in &macs {
+            let s = m.store.snapshot();
+            let is_left = |t: &&Arc<Tab>| [MAIL, NEWS].contains(&t.url.as_str());
+            let left: Vec<_> = s.tabs.values().filter(is_left).collect();
+            assert_eq!(left.len(), 1, "{place:?}: {} {left:?}", m.name);
+            assert_eq!(left[0].pin_key(), key, "{place:?}: {}", m.name);
+            assert!(!is_pinned(&s, &left[0].id), "{place:?}: {}", m.name);
+        }
+        assert_eq!(b.store.snapshot().tabs[&behind].url, NEWS, "{place:?}");
+    }
+}
+
+#[test]
+fn a_sleeping_page_in_a_back_window_goes_along_to_another_pin_with_its_address() {
+    let (macs, _folder) = three_with_a_pin(PinPlace::Loose, false);
+    let [a, b, c] = &macs;
+    open_win(&b.store, &default_profile(), Some(OTHER));
+    settle(&[b, a, c]);
+    unpin_by_hand(a);
+    let window = windows_with(a, MAIL);
+    let tab = open(a, &window, MAIL);
+    let pin = Some(TabPin::Row);
+    let new = tab.to_string();
+    edit(a, Action::SetPin { tab, pin });
+    a.cycles(1);
+    let behind = go_on_behind(b, true);
+    b.cycles(1);
+    settle(&[a, b, c]);
+    settle(&[a, b, c]);
+    let s = b.store.snapshot();
+    let after = &s.tabs[&behind];
+    assert_eq!((after.pin_key(), after.url.as_str()), (new.as_str(), NEWS));
+    assert!(is_pinned(&s, &behind));
+}
+
+#[test]
+fn a_picture_of_a_page_in_a_back_window_closes_with_its_pin() {
+    for in_folder in [false, true] {
+        let m = mac("pc-picture");
+        let profile = default_profile();
+        let window = open_win(&m.store, &profile, Some(OTHER));
+        let tab = open(&m, &window, MAIL);
+        if in_folder {
+            let tabs = vec![tab];
+            let (name, pinned) = ("Work".into(), true);
+            edit(&m, Action::GroupTabs { tabs, name, pinned });
+        } else {
+            let pin = Some(TabPin::Row);
+            edit(&m, Action::SetPin { tab, pin });
+        }
+        open(&m, &window, OTHER);
+        open_win(&m.store, &profile, Some(OTHER));
+        let [front, back] = second_window(&m);
+        let [shown, behind] = [front, back].map(|window| pin_in(&m, &window));
+        let mut s = (*m.store.snapshot()).clone();
+        let key = format!("{PIN_TAB}{}", s.tabs[&shown].pin_key());
+        let tabs = Arc::make_mut(&mut s.tabs);
+        for id in [&shown, &behind] {
+            let tab = Arc::make_mut(tabs.get_mut(id).unwrap());
+            tab.url = NEWS.into();
+            tab.last_active_at = tab.created_at + 1;
+            tab.page.wake = None;
+        }
+        Arc::make_mut(tabs.get_mut(&shown).unwrap()).page.kind = PageKind::Loaded;
+        let page = state::pin_share::frozen_on(&s.tabs[&shown], &shown);
+        let tabs = Arc::make_mut(&mut s.tabs);
+        Arc::make_mut(tabs.get_mut(&behind).unwrap()).page = page;
+        s.refresh_frozen_count();
+        assert!(state::actions::went_on_in(&s.tabs[&behind]));
+        let left = super::removed_pins::LeftOver::default();
+        let after = applied_with(&s, &[(key.clone(), Value::Null)], &[key], &left).0;
+        let after = settled(after, &s);
+        assert!(!is_pinned(&after, &shown), "folder {in_folder}");
+        assert!(!after.tabs.contains_key(&behind), "folder {in_folder}");
     }
 }
 

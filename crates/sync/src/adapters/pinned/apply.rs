@@ -268,9 +268,11 @@ pub fn apply_pinned(
     }
     let left = super::removed_pins::left_over(cx, profile);
     let held = super::told_pages::held_pages(cx, profile);
+    let tabs_synced = cx.types_synced("tabs");
     cx.host
         .update_state(|orig| {
-            match pinned_state(orig, profile, visible, changed, records, (&left, &held)) {
+            let known = (&left, &held);
+            match pinned_state(orig, profile, visible, changed, records, known, tabs_synced) {
                 Some(next) => {
                     let folds =
                         super::folds_of(&next.state, profile, true, PIN_NEST_GROUP, visible);
@@ -313,6 +315,7 @@ pub fn pinned_state(
     changed: &IndexSet<String>,
     records: &ApplyRecords,
     (left, held): (&LeftOver, &HeldPages),
+    tabs_synced: bool,
 ) -> Option<Applied> {
     let now = records.now;
     let base = |k: &str| records.base(k);
@@ -708,6 +711,7 @@ pub fn pinned_state(
                 .map(|t| t.id.to_string()),
         );
     }
+    let has_own_page = |t: &Tab| held.has(t) || !scope.contains(&t.window_id) && went_on_in(t);
     let removable: Vec<TabId> = gone_tabs
         .iter()
         .filter(|id| {
@@ -717,19 +721,29 @@ pub fn pinned_state(
             let Some(w) = s.windows.get(&t.window_id) else {
                 return false;
             };
-            let is_shown = w.active_tab_ids.values().any(|a| a.as_str() == id.as_str());
-            let is_behind = !scope.contains(&t.window_id);
-            let has_own_page = held.has(t) || is_behind && went_on_in(t);
-            let kept = t.page.has_page() || is_shown || has_own_page;
             let stays = |other: &TabId| {
                 other.as_str() != id.as_str() && !gone_tabs.contains(other.as_str())
             };
-            !kept && (t.window_id == park || w.tab_ids.iter().any(stays))
+            !super::unpin::stays_open(&s, t)
+                && !has_own_page(t)
+                && (t.window_id == park || w.tab_ids.iter().any(stays))
         })
         .map(|id| TabId::new(id.as_str()))
         .collect();
     remove_quietly(&mut s, &removable);
-    super::unpin(&mut s, &gone_tabs);
+    let keeps_key = |s: &BrowserState, t: &Tab| {
+        let keys = visible.keys().filter_map(|k| k.strip_prefix(PIN_TAB));
+        let homes = keys.filter_map(|key| ids.address_of(key));
+        super::unpin::keeps_matched_key(s, t, has_own_page(t), homes)
+    };
+    let unpinned = (&gone_keys, &pinned_member);
+    super::unpin::unpin_gone(&mut s, profile, unpinned, keeps_key, &mut gone_tabs);
+    let regular_folders = if tabs_synced && shares_tabs {
+        super::unpin::regular_folders(&mut s, profile, changed, listed, records, &gone_tabs)
+    } else {
+        Default::default()
+    };
+    regular_folders.leave_pinned_folders(&mut s, &gone_tabs);
     for k in changed {
         let key = k
             .strip_prefix(PIN_GROUP)
@@ -936,6 +950,7 @@ pub fn pinned_state(
     }
     merged.retain(|_, g| g.profile_id != *profile || !g.tab_ids.is_empty());
     s.groups = Arc::new(merged);
+    regular_folders.place_moved_tabs(&mut s, profile, now);
     let mut copied: HashMap<String, String> = HashMap::new();
     let depth = groups::depths(&s.groups);
     let mut pinned_here: Vec<(GroupId, usize)> = s

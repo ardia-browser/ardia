@@ -89,6 +89,12 @@ export async function cmdWait(ctx: Ctx, argv: string[]): Promise<Result> {
   if (options["exact"] && options["text"] === undefined) throw new Usage("--exact only goes with --text");
   if (options["state"] !== undefined && (options["text"] !== undefined || options["regex"] !== undefined)) throw new Usage("--state doesn't go with --text or --regex");
   if ((options["text"] !== undefined || options["regex"] !== undefined) && args.length > 1) throw new Usage("wait --text/--regex takes at most one selector");
+  const otherForm = ["text", "regex", "download"].some((key) => options[key] !== undefined);
+  if (!otherForm && args.length > 0 && ["url", "load", "fn"].some((key) => typeof options[key] === "string")) {
+    throw new Usage(`wait --url, --load and --fn take one value, in quotes if it has spaces, not also ${args.join(" ")}`);
+  }
+  if (options["download"] && args.length > 1) throw new Usage(`wait --download takes one path, in quotes if it has spaces, not ${args.join(" ")}`);
+  if (args.length > 1) throw new Usage(`wait takes one selector or time, like 500ms, 30s or 2m, not ${args.join(" ")}`);
   const wanted = options["state"] === undefined ? "visible" : String(options["state"]);
   if (!VALID_STATES.has(wanted)) throw new Usage(`--state takes visible, hidden, attached or detached, not ${wanted}`, null, "usage");
   const regex = options["regex"] === undefined ? null : validatedRegex(options["regex"] as string, options["flags"]);
@@ -97,7 +103,7 @@ export async function cmdWait(ctx: Ctx, argv: string[]): Promise<Result> {
   if (rawTimeout !== undefined && (String(rawTimeout).trim() === "" || !Number.isFinite(timeout) || timeout < 0)) {
     throw new Usage(`--timeout takes milliseconds, 500ms, 30s or 2m, not ${rawTimeout}`);
   }
-  const plain = Object.keys(options).length === 0 && args.length > 0 ? plainNumber(args[0] as string) ?? (args.length === 1 ? unitMillis(args[0]) : undefined) : undefined;
+  const plain = Object.keys(options).length === 0 && args.length > 0 ? plainNumber(args[0] as string) ?? unitMillis(args[0]) : undefined;
   if ((rawTimeout !== undefined && timeout > MAX_GIVEN) || (plain !== undefined && plain / 1000 > MAX_GIVEN)) {
     throw new Usage(`waits are capped at one day (${Math.trunc(MAX_GIVEN * 1000)} ms); wait again for longer`);
   }

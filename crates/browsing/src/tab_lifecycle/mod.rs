@@ -10,7 +10,7 @@ use std::collections::HashMap;
 use crate::archive::AutoArchiveInterval;
 pub use links::{end_of_links, switch_keeps_links};
 pub use position::{POSITION_STEP, end_position, position_between};
-pub use selection::{CloseSide, ReopenFallback, after_close, after_reopen};
+pub use selection::{CloseSide, ReopenFallback, after_close, after_reopen, outermost_closed};
 
 pub const DEFAULT_UNDO_LIMIT: usize = 20;
 
@@ -475,6 +475,109 @@ mod tests {
                 assert_eq!(closed.selected_id.as_deref(), Some(expected));
                 assert_invariants(&lc);
             }
+        }
+    }
+
+    #[test]
+    fn batch_close_picks_past_the_outermost_closed_tab() {
+        const IDS: [&str; 5] = ["a", "b", "c", "d", "e"];
+        for policy in [LifecyclePolicy::desktop(), LifecyclePolicy::mobile()] {
+            for scope in [TabScope::Regular, TabScope::Private] {
+                for (shown, shown_id) in IDS.into_iter().enumerate() {
+                    for mask in 1..(1usize << IDS.len()) - 1 {
+                        if mask & (1 << shown) == 0 {
+                            continue;
+                        }
+                        let mut lc = TabLifecycle::new(policy);
+                        for id in IDS {
+                            lc.apply(TabCommand::Open(OpenTab {
+                                id: id.into(),
+                                scope,
+                                after: None,
+                                space_id: None,
+                                selecting: true,
+                                now: 0,
+                            }));
+                        }
+                        lc.apply(TabCommand::Select {
+                            id: Some(shown_id.into()),
+                            now: 100,
+                        });
+                        let (closed, left): (Vec<usize>, Vec<usize>) =
+                            (0..IDS.len()).partition(|n| mask & (1 << n) != 0);
+                        let (top, bottom) = (closed[0], closed[closed.len() - 1]);
+                        let expected = match policy.close_side {
+                            CloseSide::Above => left.iter().rfind(|n| **n < top).or(left.first()),
+                            CloseSide::Below => left.iter().find(|n| **n > bottom).or(left.last()),
+                        };
+                        let transition = lc.apply(TabCommand::Close {
+                            ids: closed.iter().map(|n| IDS[*n].to_owned()).collect(),
+                            scope,
+                            undoable: scope == TabScope::Regular,
+                            now: 110,
+                        });
+                        assert_eq!(
+                            transition.selected_id.as_deref(),
+                            expected.map(|n| IDS[*n]),
+                            "{:?} {scope:?}: closing {closed:?} with {shown} shown",
+                            policy.close_side
+                        );
+                        assert_invariants(&lc);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn batch_close_across_spaces_picks_beside_the_closed_tab_of_its_own_space() {
+        for (policy, spaces, shown, closed, expected) in [
+            (
+                LifecyclePolicy::mobile(),
+                ["work", "work", "work", "play"],
+                "a",
+                ["a", "d"],
+                "b",
+            ),
+            (
+                LifecyclePolicy::desktop(),
+                ["play", "work", "work", "work"],
+                "d",
+                ["a", "d"],
+                "c",
+            ),
+        ] {
+            let mut lc = TabLifecycle::new(policy);
+            lc.apply(TabCommand::SetSpaceFilter {
+                filter: SpaceFilter {
+                    current: None,
+                    default_id: Some("work".into()),
+                    known: vec!["work".into(), "play".into()],
+                },
+                now: 0,
+            });
+            for (id, space) in ["a", "b", "c", "d"].into_iter().zip(spaces) {
+                lc.apply(TabCommand::Open(OpenTab {
+                    id: id.into(),
+                    scope: TabScope::Regular,
+                    after: None,
+                    space_id: Some(space.into()),
+                    selecting: true,
+                    now: 0,
+                }));
+            }
+            lc.apply(TabCommand::Select {
+                id: Some(shown.into()),
+                now: 100,
+            });
+            let transition = lc.apply(TabCommand::Close {
+                ids: closed.map(str::to_owned).to_vec(),
+                scope: TabScope::Regular,
+                undoable: true,
+                now: 110,
+            });
+            assert_eq!(transition.selected_id.as_deref(), Some(expected));
+            assert_invariants(&lc);
         }
     }
 

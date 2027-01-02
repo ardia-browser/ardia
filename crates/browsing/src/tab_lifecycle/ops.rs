@@ -5,8 +5,9 @@ use crate::archive::is_auto_archive_due;
 
 use super::position::{insert_sorted, place_after, renumber};
 use super::{
-    OpenTab, ReopenedTab, SpaceFilter, TabCommand, TabEntry, TabLifecycle, TabScope, TabTransition,
-    UndoEntry, after_close, after_reopen, end_position, position_between,
+    CloseSide, OpenTab, ReopenedTab, SpaceFilter, TabCommand, TabEntry, TabLifecycle, TabScope,
+    TabTransition, UndoEntry, after_close, after_reopen, end_position, outermost_closed,
+    position_between,
 };
 
 impl TabLifecycle {
@@ -224,30 +225,19 @@ impl TabLifecycle {
             let overflow = self.undo.len().saturating_sub(self.policy.undo_limit);
             self.undo.drain(..overflow);
         }
-        let surviving =
-            surviving_before_selected(self.space_tabs(), self.selected_id.as_deref(), &set);
+        let neighbour = neighbour_after_close(
+            self.space_tabs(),
+            self.selected_id.as_deref(),
+            &set,
+            self.policy.close_side,
+            |tab| self.space_filter.space_of(tab.space_id.as_ref()),
+        );
         self.open.retain(|tab| !set.contains(tab.id.as_str()));
         for tab in &closing {
             transition.archived.push((tab.id.clone(), now));
             transition.ended_pages.push(tab.id.clone());
         }
         if self.selected_id.as_deref().is_some_and(|s| set.contains(s)) {
-            let neighbour = surviving.and_then(|gap| {
-                let filter = &self.space_filter;
-                let closed = closing
-                    .iter()
-                    .find(|tab| self.selected_id.as_ref() == Some(&tab.id))?;
-                let space = filter.space_of(closed.space_id.as_ref());
-                let remaining: Vec<&TabEntry> = self.space_tabs().collect();
-                after_close(
-                    &remaining,
-                    gap,
-                    self.policy.close_side,
-                    |tab| usize::from(filter.space_of(tab.space_id.as_ref()) != space),
-                    |_| true,
-                )
-                .map(|tab| tab.id.clone())
-            });
             self.selected_id.clone_from(&neighbour);
             if let Some(neighbour) = neighbour {
                 self.touch(&neighbour, now, transition);
@@ -266,8 +256,13 @@ impl TabLifecycle {
         {
             return;
         }
-        let surviving =
-            surviving_before_selected(self.privates.iter(), self.selected_id.as_deref(), &set);
+        let neighbour = neighbour_after_close(
+            self.privates.iter(),
+            self.selected_id.as_deref(),
+            &set,
+            self.policy.close_side,
+            |_| (),
+        );
         let ended: Vec<String> = self
             .privates
             .iter()
@@ -276,11 +271,7 @@ impl TabLifecycle {
             .collect();
         self.privates.retain(|tab| !set.contains(tab.id.as_str()));
         if self.selected_id.as_deref().is_some_and(|s| set.contains(s)) {
-            self.selected_id = surviving
-                .and_then(|gap| {
-                    after_close(&self.privates, gap, self.policy.close_side, |_| 0, |_| true)
-                })
-                .map(|tab| tab.id.clone());
+            self.selected_id = neighbour;
             self.reselect_for_space(now, transition);
         }
         transition.ended_pages.extend(ended);
@@ -579,22 +570,28 @@ fn renumber_and_insert(
     transition.changed = true;
 }
 
-fn surviving_before_selected<'a>(
+fn neighbour_after_close<'a, G: PartialEq>(
     tabs: impl Iterator<Item = &'a TabEntry>,
     selected: Option<&str>,
     removed: &HashSet<&str>,
-) -> Option<usize> {
-    let selected = selected?;
-    let mut count = 0usize;
-    for tab in tabs {
-        if tab.id == selected {
-            return Some(count);
-        }
-        if !removed.contains(tab.id.as_str()) {
-            count += 1;
-        }
-    }
-    None
+    side: CloseSide,
+    group: impl Fn(&'a TabEntry) -> G,
+) -> Option<String> {
+    let tabs: Vec<&TabEntry> = tabs.collect();
+    let is_removed = |tab: &&TabEntry| removed.contains(tab.id.as_str());
+    let (closed, left): (Vec<&TabEntry>, Vec<&TabEntry>) = tabs.iter().partition(|t| is_removed(t));
+    let selected = closed
+        .iter()
+        .find(|tab| Some(tab.id.as_str()) == selected)?;
+    let home = group(selected);
+    let distance = |tab: &&'a TabEntry| usize::from(group(tab) != home);
+    let outermost = outermost_closed(closed.iter().copied(), left.iter().copied(), side, distance)?;
+    let gap = tabs
+        .iter()
+        .take_while(|tab| tab.id != outermost.id)
+        .filter(|tab| !is_removed(tab))
+        .count();
+    after_close(&left, gap, side, distance, |_| true).map(|tab| tab.id.clone())
 }
 
 fn record_touch(touched: &mut Vec<(String, i64)>, id: &str, now: i64) {

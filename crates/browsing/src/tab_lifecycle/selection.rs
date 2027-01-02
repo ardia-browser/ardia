@@ -5,6 +5,31 @@ pub enum CloseSide {
 }
 
 #[must_use]
+pub fn outermost_closed<T>(
+    closed: impl DoubleEndedIterator<Item = T>,
+    left: impl Iterator<Item = T>,
+    side: CloseSide,
+    group_distance: impl Fn(&T) -> usize,
+) -> Option<T> {
+    let mut reach = None;
+    for tab in left {
+        let distance = group_distance(&tab);
+        if reach.is_none_or(|nearest| distance < nearest) {
+            reach = Some(distance);
+        }
+        if distance == 0 {
+            break;
+        }
+    }
+    let mut closed =
+        closed.filter(|tab| reach.is_none_or(|nearest| group_distance(tab) <= nearest));
+    match side {
+        CloseSide::Above => closed.next(),
+        CloseSide::Below => closed.next_back(),
+    }
+}
+
+#[must_use]
 pub fn after_close<T>(
     remaining: &[T],
     gap: usize,

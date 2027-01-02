@@ -89,6 +89,8 @@ export async function cmdRecord(ctx: Ctx, argv: string[]): Promise<Result> {
   const action = args[0] as string;
   if (action !== "start" && action !== "stop" && action !== "restart") throw new Usage(`Unknown record action: ${action}`);
   if (action === "start" || action === "restart") need(args, 2, `record ${action} <path.webm> [url]`);
+  if (action === "stop" && args.length > 1) throw new Usage("Usage: ardia browse record stop");
+  if (args.length > 3) throw new Usage(`Usage: ardia browse record ${action} <path.webm> [url]`);
   if (action === "stop" || action === "restart") {
     const stopped = await stopRecording(ctx);
     if (action === "stop") {

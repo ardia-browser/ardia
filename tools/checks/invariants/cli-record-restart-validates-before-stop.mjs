@@ -319,6 +319,55 @@ function checkRecordValidationBeforeStop(source) {
   return problems;
 }
 
+const ACCEPTED_WORDS = { start: [2, 3], stop: [1], restart: [2, 3] };
+
+function evaluate(node, env) {
+  const expr = unwrap(node);
+  if (isIdent(expr, env.actionName)) return env.action;
+  if (ts.isPropertyAccessExpression(expr) && isIdent(expr.expression, "args") && expr.name.text === "length") return env.words;
+  if (ts.isConditionalExpression(expr)) {
+    const condition = evaluate(expr.condition, env);
+    return condition === undefined ? undefined : evaluate(condition ? expr.whenTrue : expr.whenFalse, env);
+  }
+  if (!ts.isBinaryExpression(expr)) return stringText(expr) ?? numericValue(expr) ?? undefined;
+  const left = evaluate(expr.left, env);
+  const right = evaluate(expr.right, env);
+  const operator = expr.operatorToken.kind;
+  if (operator === ts.SyntaxKind.AmpersandAmpersandToken) return left === false || right === false ? false : left && right;
+  if (operator === ts.SyntaxKind.BarBarToken) return left === true || right === true ? true : left ?? right;
+  if (left === undefined || right === undefined) return undefined;
+  if (operator === ts.SyntaxKind.EqualsEqualsEqualsToken) return left === right;
+  if (operator === ts.SyntaxKind.ExclamationEqualsEqualsToken) return left !== right;
+  if (operator === ts.SyntaxKind.GreaterThanToken) return left > right;
+  if (operator === ts.SyntaxKind.GreaterThanEqualsToken) return left >= right;
+  return undefined;
+}
+
+function checkRecordRefusesExtraWords(source) {
+  const sf = ts.createSourceFile(`/${RECORD_FILE}`, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  const fn = findTopLevelFn(sf, "cmdRecord");
+  const firstStop = fn && findFirstStopRecordingCall(sf, fn.body);
+  const binding = firstStop && findActionBinding(fn.body.statements, firstStop.getStart(sf));
+  if (!binding) return ["cmdRecord: missing action variable initialized from args[0] before stopRecording(...)"];
+  const refusals = fn.body.statements.filter(
+    (stmt) => stmt.getEnd() <= firstStop.getStart(sf) && ts.isIfStatement(stmt) && isUsageThrow(stmt.thenStatement),
+  );
+  const refuses = (action, words) => refusals.some((stmt) => evaluate(stmt.expression, { actionName: binding.name, action, words }) === true);
+  return Object.entries(ACCEPTED_WORDS).flatMap(([action, accepted]) => {
+    const max = Math.max(...accepted);
+    return [
+      ...accepted.filter((words) => refuses(action, words)).map((words) => `cmdRecord: record ${action} must accept ${words} word(s)`),
+      ...(refuses(action, max + 1) && refuses(action, max + 2)
+        ? []
+        : [`cmdRecord: record ${action} must throw Usage for more than ${max} word(s) before stopRecording(...)`]),
+    ];
+  });
+}
+
+test("cmdRecord refuses extra words before stopRecording (#21015)", () => {
+  assert.deepEqual(checkRecordRefusesExtraWords(read(RECORD_FILE)), []);
+});
+
 test("cmdRecord validates action and requires <path.webm> before stopRecording (#20707)", () => {
   assert.deepEqual(checkRecordValidationBeforeStop(read(RECORD_FILE)), []);
 });
@@ -442,5 +491,37 @@ test("cmdRecord validation invariant catches regressions and accepts equivalent 
     assert.ok(FIXTURE.includes(target), `expected target in FIXTURE: ${target}`);
     const refactored = FIXTURE.replace(target, replacement);
     assert.deepEqual(checkRecordValidationBeforeStop(refactored), [], `expected valid refactor to pass: ${replacement}`);
+  }
+});
+
+test("cmdRecord extra-word invariant catches regressions and accepts equivalent refactors", () => {
+  const stopBlock = '  if (action === "stop" || action === "restart") {\n';
+  const guarded = (guard) => FIXTURE.replace(stopBlock, `${guard}\n${stopBlock}`);
+  const refusal = "throw new Usage(usage);";
+
+  for (const guard of [
+    "",
+    `if (args.length > 3) ${refusal}`,
+    `if (action === "stop" && args.length > 1) ${refusal}`,
+    `if (args.length > 1) ${refusal}`,
+    `if (args.length > (action === "stop" ? 2 : 3)) ${refusal}`,
+    `if (args.length > (action === "start" ? 3 : 1)) ${refusal}`,
+    `if (args.length === (action === "stop" ? 2 : 4)) ${refusal}`,
+    `if (args.length !== (action === "stop" ? 1 : 3)) ${refusal}`,
+    'if (args.length > (action === "stop" ? 1 : 3)) throw new Error(usage);',
+  ]) {
+    assert.ok(checkRecordRefusesExtraWords(guarded(guard)).length > 0, `expected failure for guard: ${guard || "<removed>"}`);
+  }
+  const late = FIXTURE.replace("  return new Result({ path: args[1]", `  if (args.length > (action === "stop" ? 1 : 3)) ${refusal}\n$&`);
+  assert.notEqual(late, FIXTURE);
+  assert.ok(checkRecordRefusesExtraWords(late).length > 0);
+
+  for (const guard of [
+    `if (args.length > (action === "stop" ? 1 : 3)) ${refusal}`,
+    `if (args.length >= (action !== "stop" ? 4 : 2)) { ${refusal} }`,
+    `if (action === "stop" && args.length > 1) ${refusal}\nif (args.length > 3) ${refusal}`,
+    `if ((action === "stop" && args.length > 1) || args.length > 3) ${refusal}`,
+  ]) {
+    assert.deepEqual(checkRecordRefusesExtraWords(guarded(guard)), [], `expected guard to pass: ${guard}`);
   }
 });

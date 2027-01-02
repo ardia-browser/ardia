@@ -144,8 +144,14 @@ export function unknownFlag(name: string, known: readonly string[]): Usage {
   return new UnknownFlag(name, guess);
 }
 
-export function need(positionals: readonly string[], count: number, usage: string): void {
-  if (positionals.length < count) throw new Usage(`Usage: ardia browse ${usage}`);
+export const ANY_NUMBER = Number.POSITIVE_INFINITY;
+
+export function need(positionals: readonly string[], count: number, usage: string, most = ANY_NUMBER): void {
+  if (positionals.length < count || positionals.length > most) throw new Usage(`Usage: ardia browse ${usage}`);
+}
+
+export function refuseCloseWords(argv: readonly string[]): void {
+  need(parse(argv, { "--all": "bool", "--timeout": "value" })[1], 0, "close [--all]", 0);
 }
 
 export function normalizeUrl(given: string): string {

@@ -938,7 +938,7 @@ export function runLocal(root: string, args: string[], pageUrl: string | null = 
   }
   if (action === "show") {
     const [options, positional] = parse(args.slice(1), SITE_FLAGS);
-    if (positional.length === 0) throw new Usage("Usage: ardia browse flow show <name> [--site s]");
+    if (positional.length !== 1) throw new Usage("Usage: ardia browse flow show <name> [--site s]");
     const site = locate(root, positional[0] as string, options["site"] as string | undefined, pageUrl);
     const flow = load(root, site, positional[0] as string);
     return new Result({ flow }, showText(flow), true);
@@ -946,7 +946,7 @@ export function runLocal(root: string, args: string[], pageUrl: string | null = 
   if (action === "heal") return heal(root, args.slice(1), pageUrl);
   if (action === "rm" || action === "remove" || action === "delete") {
     const [options, positional] = parse(args.slice(1), SITE_FLAGS);
-    if (positional.length === 0) throw new Usage("Usage: ardia browse flow rm <name> [--site s]");
+    if (positional.length !== 1) throw new Usage("Usage: ardia browse flow rm <name> [--site s]");
     const name = positional[0] as string;
     const site = locate(root, name, options["site"] as string | undefined, pageUrl);
     const removed = remove(root, site, name);

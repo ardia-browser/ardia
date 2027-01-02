@@ -8,7 +8,7 @@ import { type Call, shareable } from "../telemetry.ts";
 import type { Found } from "./args.ts";
 import { parse } from "./commands/parse.ts";
 import { MAX_RESPONSE, type FrameState, type OutgoingFrame } from "./exchange.ts";
-import { inlineCode, MAX_SCRIPT_SOURCE } from "./local.ts";
+import { inlineCode, MAX_SCRIPT_SOURCE, SCRIPT_USAGE } from "./local.ts";
 import { opaqueSlot } from "./opaque.ts";
 import { agentEnv } from "./request.ts";
 import { openPersistentSession, type PersistentSession } from "./serve.ts";
@@ -434,7 +434,7 @@ function resolveStdioScriptStdin(args: string[], reqCwd: string): string {
     { "-f": "--file", "-e": "--eval", "-c": "--eval", "--persist": "--repl", "--ephemeral": "--close", "--cleanup": "--close" },
   );
   if (options["help"] || options["help_all"] || options["h"]) return "";
-  if (positional.length > 1) throw new Error("Usage: ardia repl [file.js | '<code>'] [--file path] [--eval code] [--timeout 90s] [--close] [--reset]");
+  if (positional.length > (options["eval"] === undefined && options["file"] === undefined ? 1 : 0)) throw new Error(SCRIPT_USAGE);
   const evalCode = options["eval"] as string | undefined;
   const fileArg = options["file"] as string | undefined;
   const first = positional[0];

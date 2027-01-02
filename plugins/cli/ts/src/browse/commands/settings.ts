@@ -11,7 +11,7 @@ import type { Ctx } from "./ctx.ts";
 import { canonical } from "../engine/command.ts";
 import { register } from "./index.ts";
 import { enableCredentials } from "../capture/network.ts";
-import { need, parse } from "./parse.ts";
+import { ANY_NUMBER, need, parse } from "./parse.ts";
 import { noteManagedThrottle } from "../changes/throttle.ts";
 import { LEAN_UNSUPPORTED, setInstantMotion, setLeanMode } from "./setup.ts";
 import { parseFloatText, parseIntText } from "../../util/numbers.ts";
@@ -177,7 +177,7 @@ function motionInstant(args: string[]): boolean {
 export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
   if (argv[0] === "credentials" || argv[0] === "auth") return setCredentials(ctx, argv);
   const [, args] = parse(argv);
-  need(args, 1, SET_USAGE);
+  need(args, 1, SET_USAGE, ANY_NUMBER);
   const setting = canonical(args[0] as string);
   const reset = args.length === 2 && (args[1] === "reset" || args[1] === "off");
   const size = setting === "viewport" && !reset ? viewport(args) : null;

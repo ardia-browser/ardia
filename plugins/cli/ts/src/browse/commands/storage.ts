@@ -5,7 +5,7 @@ import { Result } from "../daemon/render.ts";
 import { record } from "../state/records.ts";
 import type { Ctx } from "./ctx.ts";
 import { register } from "./index.ts";
-import { type Flags, need, parse } from "./parse.ts";
+import { ANY_NUMBER, type Flags, need, parse } from "./parse.ts";
 import { frameOrMain, refuseOnBorrowed } from "./shared.ts";
 import { trimSpace } from "../../util/space.ts";
 import { namedError, rawFloat } from "../errors.ts";
@@ -35,7 +35,7 @@ function shownValue(value: unknown): string {
 
 export async function cmdStorage(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv, {}, {}, (positionals) => opaqueSlot("storage", positionals));
-  need(args, 1, "storage local|session [get [key] | set <key> <value> | clear | remove <key>]");
+  need(args, 1, "storage local|session [get [key] | set <key> <value> | clear | remove <key>]", ANY_NUMBER);
   const kind = args[0] as string;
   if (kind !== "local" && kind !== "session") throw new Usage("storage takes local or session");
   let rest = args.slice(1);

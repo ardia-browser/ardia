@@ -209,7 +209,7 @@ test("cmdStorage validates required arguments before ctx.state.page() (#20595)",
 
 test("cmdStorage argument invariant catches removed, weakened, or post-page need() and kind checks", () => {
   const source = read(STORAGE_FILE);
-  const argsNeed = '  need(args, 1, "storage local|session [get [key] | set <key> <value> | clear | remove <key>]");';
+  const argsNeed = '  need(args, 1, "storage local|session [get [key] | set <key> <value> | clear | remove <key>]", ANY_NUMBER);';
   const kindCheck = '  if (kind !== "local" && kind !== "session") throw new Usage("storage takes local or session");';
   const removeNeed = '  if (op === "remove") need(rest, 1, `storage ${kind} remove <key>`);';
   const setNeed = '  if (op === "set") need(rest, 2, `storage ${kind} set <key> <value>`);';

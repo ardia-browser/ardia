@@ -4,7 +4,7 @@ import { closeSync, openSync, readSync, realpathSync, writeSync } from "node:fs"
 import { isatty } from "node:tty";
 import { dumps, type Value } from "../json.ts";
 import { MAX_NOTE, parseArgs as parseNotes, refuseApproval } from "../notes.ts";
-import { parse } from "./commands/parse.ts";
+import { ANY_NUMBER, need, parse } from "./commands/parse.ts";
 import { Usage } from "./daemon-errors.ts";
 import { Result } from "./daemon/render.ts";
 import { browseDir, checkName, closeFd, listNames, lockHeld, readPrivateJson } from "./paths.ts";
@@ -176,6 +176,8 @@ export function inlineCode(text: string, repl = false): boolean {
   return repl && !text.includes("/") && !text.includes("$") ? true : repl && /^\$out\d+$/u.test(text);
 }
 
+export const SCRIPT_USAGE = "Usage: ardia repl [file.js | '<code>' | --file path | --eval code] [--timeout 90s] [--close] [--reset]";
+
 export function scriptSource(args: string[], cwd: string, expand: (path: string) => string): string {
   const [options, positional] = parse(
     args,
@@ -197,7 +199,7 @@ export function scriptSource(args: string[], cwd: string, expand: (path: string)
     },
     { "-f": "--file", "-e": "--eval", "-c": "--eval", "--persist": "--repl", "--ephemeral": "--close", "--cleanup": "--close" },
   );
-  if (positional.length > 1) throw new Usage("Usage: ardia repl [file.js | '<code>'] [--file path] [--eval code] [--timeout 90s] [--close] [--reset]");
+  if (positional.length > (options["eval"] === undefined && options["file"] === undefined ? 1 : 0)) throw new Usage(SCRIPT_USAGE);
   let source: string;
   const evalCode = options["eval"] as string | undefined;
   const fileArg = options["file"] as string | undefined;
@@ -250,6 +252,12 @@ function profileLine(row: Record<string, unknown>): string {
   return `${row["name"]}  ${row["username"] || "-"}  ${row["url"]}`;
 }
 
+function exactly(args: readonly string[], count: number, usage: string): string[] {
+  const [, words] = parse(args.slice(1));
+  need(words, count, usage, count);
+  return words;
+}
+
 async function auth(root: string, args: string[]): Promise<Result> {
   const { listing, loadMeta, publicMeta, remove: removeProfile, save: saveProfile, totpCode } = await import("./auth/vault.ts");
   const action = args[0] ?? "list";
@@ -266,31 +274,31 @@ async function auth(root: string, args: string[]): Promise<Result> {
       "--password-selector": "value",
       "--submit-selector": "value",
     });
-    if (positional.length === 0) throw new Usage("Usage: ardia browse auth save <name> --url <https url> --username <u> [--password-stdin]");
+    if (positional.length !== 1) throw new Usage("Usage: ardia browse auth save <name> --url <https url> --username <u> [--password-stdin]");
     const name = positional[0] as string;
     const meta = await saveProfile(root, name, parsed, { stdin: () => readStdin(Number.MAX_SAFE_INTEGER), isTTY: () => isatty(0), prompt: promptPassword });
     const kept = meta["totp"] ? "password and TOTP secret" : "password";
     return new Result(publicMeta(meta), `✓ Saved ${name} for ${(meta["origins"] as string[]).join(", ")} (${kept} in the login Keychain)`);
   }
   if (action === "totp") {
-    if (args.length < 2) throw new Usage("Usage: ardia browse auth totp <name>");
-    const name = args[1] as string;
+    const [name] = exactly(args, 1, "auth totp <name>") as [string];
     const { code, remaining, waited } = await totpCode(root, name);
     return new Result({ name, code, remaining, waited: waited > 0 }, `${code}  (valid for ${remaining} s)`);
   }
   if (action === "list") {
+    exactly(args, 0, "auth list");
     const rows = listing(root);
     return new Result({ profiles: rows }, rows.map(profileLine).join("\n") || "No saved auth profiles");
   }
   if (action === "show") {
-    if (args.length < 2) throw new Usage("Usage: ardia browse auth show <name>");
-    const meta = publicMeta(loadMeta(root, args[1] as string));
+    const [name] = exactly(args, 1, "auth show <name>") as [string];
+    const meta = publicMeta(loadMeta(root, name));
     return new Result({ profile: meta }, Object.entries(meta).filter(([, value]) => value !== null && value !== undefined).map(([key, value]) => `${key}: ${plainStr(value)}`).join("\n"));
   }
   if (action === "delete") {
-    if (args.length < 2) throw new Usage("Usage: ardia browse auth delete <name>");
-    await removeProfile(root, args[1] as string);
-    return new Result({ deleted: args[1] }, `✓ Deleted ${args[1]}`);
+    const [name] = exactly(args, 1, "auth delete <name>") as [string];
+    await removeProfile(root, name);
+    return new Result({ deleted: name }, `✓ Deleted ${name}`);
   }
   throw new Usage(`Unknown auth subcommand: ${action}`);
 }
@@ -300,27 +308,28 @@ async function plugin(root: string, args: string[]): Promise<Result> {
   const action = args[0] ?? "list";
   if (action === "add") {
     const [parsed, positional] = parse(args.slice(1), { "--name": "value", "--capability": "multi" });
-    if (positional.length === 0) throw new Usage("Usage: ardia browse plugin add <npm-name[@version] | owner/repo[#ref]> [--name n]");
+    if (positional.length !== 1) throw new Usage("Usage: ardia browse plugin add <npm-name[@version] | owner/repo[#ref]> [--name n]");
     const added = await addPlugin(root, positional[0] as string, (parsed["name"] as string | undefined) ?? null, (parsed["capability"] as string[] | undefined) ?? null);
     return new Result({ plugin: added }, `✓ Added ${added["name"]} (${added["spec"]})`);
   }
   if (action === "list") {
+    exactly(args, 0, "plugin list");
     const rows = registry(root);
     return new Result({ plugins: rows }, rows.map((row) => `${row["name"]}  ${(row["capabilities"] as string[]).join(", ")}`).join("\n") || "No plugins");
   }
   if (action === "show") {
-    if (args.length < 2) throw new Usage("Usage: ardia browse plugin show <name>");
-    const found = findPlugin(root, args[1] as string);
+    const [name] = exactly(args, 1, "plugin show <name>") as [string];
+    const found = findPlugin(root, name);
     return new Result({ plugin: found }, dumps(toValue(found), "indented", true));
   }
   if (action === "remove") {
-    if (args.length < 2) throw new Usage("Usage: ardia browse plugin remove <name>");
-    removePlugin(root, args[1] as string);
-    return new Result({ removed: args[1] }, `✓ Removed ${args[1]}`);
+    const [name] = exactly(args, 1, "plugin remove <name>") as [string];
+    removePlugin(root, name);
+    return new Result({ removed: name }, `✓ Removed ${name}`);
   }
   if (action === "run") {
     const [parsed, positional] = parse(args.slice(1), { "--payload": "value" });
-    if (positional.length < 2) throw new Usage("Usage: ardia browse plugin run <name> <type> [--payload json]");
+    if (positional.length !== 2) throw new Usage("Usage: ardia browse plugin run <name> <type> [--payload json]");
     const { JsonDecodeError, TooDeepToJudge, loadJson } = await import("../util/json-decode.ts");
     let payload: Value = new Map();
     if (parsed["payload"] !== undefined) {
@@ -367,6 +376,7 @@ export async function runLocal(command: string, args: string[], root: string, op
   }
   if (command === "read") {
     const [parsed, positional] = parse(args, readFlags(), READ_ALIASES);
+    need(positional, 0, "read [url...]", ANY_NUMBER);
     if (singleFetch(parsed as never, positional)) return (await import("./read/fetch.ts")).run(positional[0] as string, parsed as never, options as never);
     return (await import("./read/pages.ts")).readLocal(parsed as never, positional, readStdinUrls(args), options as never);
   }

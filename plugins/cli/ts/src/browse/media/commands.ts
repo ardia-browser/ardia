@@ -332,6 +332,7 @@ export async function cmdScreenshot(ctx: Ctx, argv: string[]): Promise<Result> {
     if (args.length > 1) throw new Usage("with -s/--selector, screenshot takes one path");
     if (args.length === 1 && !isPath(args[0] as string)) throw new Usage(`give the selector once: ${args[0]} isn't a file path, and -s/--selector already names the element`);
   }
+  need(args, 0, "screenshot [selector] [path | --out path]", options["out"] ? 1 : 2);
   let target = (options["out"] as string | undefined) || null;
   for (const arg of args) {
     if (target === null && isPath(arg)) target = arg;
@@ -589,6 +590,7 @@ const LANDSCAPE_OFF = "() => { document.adoptedStyleSheets = document.adoptedSty
 export async function cmdPdf(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--landscape": "bool", "--format": "value" });
   if (args.length === 0) throw new BrowseError("Usage: ardia browse pdf <path>");
+  need(args, 1, "pdf <path>", 1);
   const landscape = Boolean(options["landscape"]);
   let sideways = landscape;
   const params: Record<string, unknown> = { printBackground: true, landscape };
@@ -671,7 +673,7 @@ export async function diffScreenshot(ctx: Ctx, argv: string[]): Promise<Result> 
 
 export async function cmdHighlight(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  need(args, 1, "highlight <selector>");
+  need(args, 1, "highlight <selector>", 1);
   const [page, element] = await resolve(ctx, args[0] as string);
   const session = page.sessionFor(element.frame);
   try {

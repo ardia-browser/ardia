@@ -61,7 +61,7 @@ const GET_TWO_ARGS = new Set(["attr", "attrs"]);
 export async function cmdGet(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, given] = parse(argv, SELECTOR_FLAG, SELECTOR_ALIAS);
   const args = withSelector(options, given, 1, given[0] === "attr" || given[0] === "attribute" || given[0] === "attrs" ? 1 : 0);
-  need(args, 1, "get text|html|value|attr|title|url|count|box|styles|cdp-url [selector]");
+  need(args, 1, "get text|html|value|attr|title|url|count|box|styles|cdp-url [selector]", 3);
   if (args[0] === "attribute") {
     args[0] = "attr";
     flag("guessed_syntax", true);
@@ -286,7 +286,7 @@ export function diffResult(before: string, after: string): Result {
 
 export async function cmdDiff(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv.slice(0, 1));
-  need(args, 1, "diff snapshot|screenshot|url ...");
+  need(args, 1, "diff snapshot|screenshot|url ...", 1);
   const kind = args[0] as string;
   const rest = argv.slice(1);
   if (kind === "snapshot") {

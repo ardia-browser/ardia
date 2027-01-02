@@ -35,6 +35,7 @@ import { steeringNotice } from "./steering.ts";
 import { stripLoneSurrogates } from "../untrusted.ts";
 import { parseText } from "../../json.ts";
 import { hooks } from "../commands/index.ts";
+import { refuseCloseWords } from "../commands/parse.ts";
 import { Ctx } from "../commands/ctx.ts";
 import { resetSpares, scheduleWarmSpare, stopSpares } from "../script/host.ts";
 import { State } from "../state/state.ts";
@@ -1217,7 +1218,15 @@ export class Daemon {
       return render(options, null, this.busyError(false), name);
     }
     const caller = parseCaller(request["caller"]) ?? (typeof request["thin_ppid"] === "number" ? this.resolveThinCaller(request["thin_ppid"]) : null);
-    if (name === "close") return this.close(ctx, caller);
+    if (name === "close") {
+      try {
+        refuseCloseWords(words);
+      } catch (error) {
+        if (!(error instanceof BrowseError)) throw error;
+        return render(options, null, error, name);
+      }
+      return this.close(ctx, caller);
+    }
     const lane = laneOf(name, words, this.state);
     if (lane.kind === "read") return this.executeRead(ctx, name, words, options);
     let patience = queueWait(name, words, QUEUE_WAIT, name === "read" && Boolean(request["patient_queue"]));

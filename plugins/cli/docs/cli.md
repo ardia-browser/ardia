@@ -1982,6 +1982,12 @@ a second `unroute` pattern) is a usage error that changes nothing, and so is any
 `logpoint list`, `clear` and `scripts`, `session`, `tools`, `check-layout` or `flow steps`: `logpoint clear lp1`
 removes nothing, and `logpoint rm lp1` removes that one.
 
+Every other `browse` command refuses a word it doesn't use in the same way, with its usage line and before it touches the page:
+`click #save #cancel`, `check Accept terms` (quote the label), `open a.test b.test` (`read` takes several), `pdf a.pdf b.pdf`,
+`screenshot #card a.png b.png`, `mouse move 1 2 3`, `find role button click Save`, `react tree x`, `flow rm a b`, `auth delete a b`,
+`plugin list x`, and a file named beside `script -e` or `-f`. `close t2` closes nothing (`tab close t2` closes that tab). Commands that use every word still take
+them unquoted: the text of `fill`, `type`, `keyboard` and `edit-cell`, the code of `eval`, the values of `select`, the files of `upload`.
+
 `stream enable [--port N] [--input] [--url-file PATH]` (once allowed) binds 127.0.0.1 only, with its own random token in the URL (never
 the CDP token), checks `Host` and `Origin` exactly (localhost or 127.0.0.1 on its port, or no Origin; `null` is refused), takes at most
 4 clients, and is view-only unless `--input`. Messages follow agent-browser's (`status`, `frame` with `seq` and

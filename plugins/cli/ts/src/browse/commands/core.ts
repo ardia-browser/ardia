@@ -656,6 +656,7 @@ function hasScopedSetup(ctx: Ctx, options: Parsed): boolean {
 
 export async function cmdOpen(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, OPEN_FLAGS);
+  need(args, 0, "open [url]", 1);
   const scoped = targetScope.getStore() ?? null;
   if (options["profile"] === "") throw new Usage(PROFILE_NEEDS_NAME);
   if (options["profile"] && options["here"]) throw new Usage("open --here navigates the tab you picked with `tab active`, so it can't take --profile");

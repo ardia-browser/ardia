@@ -22,7 +22,7 @@ import type { Page } from "../state/page.ts";
 import { type Header, snapshotHeaders, toolsHeader } from "./read.ts";
 import type { Ctx } from "./ctx.ts";
 import { register } from "./index.ts";
-import { need, parse } from "./parse.ts";
+import { ANY_NUMBER, need, parse } from "./parse.ts";
 import { originOf, intArg } from "./shared.ts";
 import "../snapshot/collect.ts";
 import "../snapshot/epoch.ts";
@@ -466,7 +466,7 @@ async function snapshotFind(ctx: Ctx, argv: string[]): Promise<Result> {
   const selectors = (options["selector"] as string[] | undefined) ?? [];
   if (selectors.length > 1) throw new Usage("Usage: ardia browse snapshot find <query> [-i] [-s <sel>] [--all]");
   if (selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("-s/--selector needs a selector");
-  need(args, 1, "snapshot find <query> [-i] [-s sel] [--all]");
+  need(args, 1, "snapshot find <query> [-i] [-s sel] [--all]", ANY_NUMBER);
   const query = args.join(" ");
   const selector = selectors[0] ?? null;
   const page = await ctx.state.page();

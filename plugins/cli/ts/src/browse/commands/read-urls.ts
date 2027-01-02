@@ -7,7 +7,7 @@ import { record } from "../state/records.ts";
 import { safeHead } from "../untrusted.ts";
 import type { Ctx } from "./ctx.ts";
 import { register } from "./index.ts";
-import { parse } from "./parse.ts";
+import { ANY_NUMBER, need, parse } from "./parse.ts";
 import { formatG, groupThousands } from "../../util/numbers.ts";
 import { codePointCount } from "../../util/codepoints.ts";
 import { urljoin, urlsplit } from "../../util/url.ts";
@@ -128,7 +128,7 @@ export type ParsedReadUrls = {
 
 export function parseReadUrls(argv: string[]): ParsedReadUrls {
   const [options, args] = parse(argv, { "--concurrency": "value", "--timeout": "value", "--max-chars": "value", "--selector": "value" }, { "-s": "--selector" });
-  if (args.length === 0) throw new Usage("Usage: ardia browse read-urls <url> [url...] [-s <selector>] [--concurrency n] [--timeout s] [--max-chars n]");
+  need(args, 1, "read-urls <url> [url...] [-s <selector>] [--concurrency n] [--timeout s] [--max-chars n]", ANY_NUMBER);
   if (args.length > MAX_URLS) throw new Usage(`read-urls takes up to ${MAX_URLS} addresses at once; split the list`);
   const selector = options["selector"] === undefined ? null : String(options["selector"]);
   const givenConcurrency = options["concurrency"];

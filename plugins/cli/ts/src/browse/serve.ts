@@ -18,6 +18,8 @@ import { truthy as argTruthy } from "./args.ts";
 import { awaitDaemon, DaemonDidNotStart, spawnDaemon } from "./daemon/spawn.ts";
 import { decodeLocale, decodeStdin, pythonStdioErrors, readStdin, stdinState } from "./stdio.ts";
 import { liveSessions, readStdinNote, readStdinUrls, runLocal, scriptSource, servesHere } from "./local.ts";
+import { refuseCloseWords } from "./commands/parse.ts";
+import { canonical } from "./engine/command.ts";
 import { answerOf, checkCdpFlags, checkCdpParams, daemonErrors, expandScriptPath, localAnswer, readCdpStdin, readsNamedUrls } from "./local-answer.ts";
 import { Result } from "./daemon/render.ts";
 import { truthy as pyTruthy } from "../util/values.ts";
@@ -433,6 +435,8 @@ export async function roundTrip(found: Found, rest: string[], secrets: Secrets, 
     stdin = await daemonErrors(() => scriptSource(args, process.cwd(), expandScriptPath), plainOptions);
     if (stdin instanceof Map) return stdin;
   }
+  const closing = canonical(command) === "close" ? await daemonErrors(() => refuseCloseWords(args), plainOptions) : null;
+  if (closing instanceof Map) return closing;
   if (command === "close" && args.includes("--all")) return closeAll(root, plainOptions, timeout, call);
   if (stdinWanted) {
     sayReadingStdin();

@@ -2,17 +2,32 @@ id: capture-command-never-counts-its-words
 language: TypeScript
 severity: error
 message: "This command reads its words but never refuses one too many, so `logpoint clear lp1` runs as `logpoint clear`."
-note: "Right after parse(...), throw Usage when $WORDS.length is more than the command takes, before it looks up the page."
+note: "Right after parse(...), call need($WORDS, least, usage, most), with ANY_NUMBER for a command that uses every word, or throw Usage when $WORDS.length is more than the command takes, before it looks up the page."
 files:
-  - plugins/cli/ts/src/browse/capture/**/*.ts
+  - plugins/cli/ts/src/browse/**/*.ts
+ignores:
+  - plugins/cli/ts/src/browse/commands/batch.ts
+  - plugins/cli/ts/src/browse/commands/borrowed.ts
+  - plugins/cli/ts/src/browse/commands/parse.ts
 rule:
-  kind: function_declaration
+  any:
+    - kind: function_declaration
+    - kind: function_expression
+    - kind: arrow_function
   all:
     - has:
         stopBy: end
         any:
           - pattern: const [$OPTIONS, $WORDS] = parse($$$)
           - pattern: const [, $WORDS] = parse($$$)
+    - not:
+        has:
+          field: name
+          regex: ^(cmdRead|guessedFind|nestedScriptSource|parseCdp|textArgs)$
+    - not:
+        has:
+          stopBy: end
+          pattern: need($COUNTED, $LEAST, $USAGE, $MOST)
     - not:
         has:
           stopBy: end
@@ -25,10 +40,11 @@ rule:
                   any:
                     - pattern: $WORDS.length > $MAX
                     - pattern: $WORDS.length !== $COUNT
+                    - pattern: $OTHER + $WORDS.length > $MAX
                     - pattern: $OTHER + $WORDS.length !== $COUNT
             - has:
                 field: consequence
                 any:
-                  - pattern: throw new Usage($$$);
+                  - pattern: throw new $ERROR($$$);
                   - has:
-                      pattern: throw new Usage($$$);
+                      pattern: throw new $ERROR($$$);

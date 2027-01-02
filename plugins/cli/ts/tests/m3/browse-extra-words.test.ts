@@ -1,0 +1,207 @@
+import { afterEach, expect, test } from "bun:test";
+import "../../src/browse/commands/all.ts";
+import { withSignal } from "../../src/browse/cdp/cancel.ts";
+import { Ctx } from "../../src/browse/commands/ctx.ts";
+import { handlerOf, OWNERS } from "../../src/browse/commands/index.ts";
+import { Usage } from "../../src/browse/daemon-errors.ts";
+import { parseConfig } from "../../src/browse/daemon/config.ts";
+import { Daemon } from "../../src/browse/daemon/server.ts";
+import { runLocal, scriptSource } from "../../src/browse/local.ts";
+import { closeFd } from "../../src/browse/paths.ts";
+import { dumps } from "../../src/json.ts";
+import { cleanup, rig, scratchDir } from "./capture-helpers.ts";
+import { config, quietWatchdog, scratch } from "./daemon-helpers.ts";
+
+afterEach(cleanup);
+
+const MOUSE = "mouse click <x> <y> [button] | dblclick <x> <y> [button] | click-batch <points> | stroke <points> | move <x> <y> | down [button] | up [button] | wheel <dy> [dx]";
+const REACT = "react tree | inspect <id> | renders start|stop | suspense [--only-dynamic]";
+const FIND = "find <locator> <value> [action] [text]";
+const SCREENSHOT = "screenshot [selector] [path | --out path]";
+
+type Form = { words: readonly [string, ...string[]]; flags?: readonly string[]; usage: string };
+
+const FORMS: readonly Form[] = [
+  { words: ["open", "a.test"], flags: ["--label", "work"], usage: "open [url]" },
+  { words: ["click", "#a"], flags: ["--position", "1,2"], usage: "click <selector> [--position x,y] [--new-tab]" },
+  { words: ["dblclick", "#a"], flags: ["--position", "1,2"], usage: "dblclick <selector> [--position x,y]" },
+  { words: ["hover", "#a"], flags: ["--within", "#row"], usage: "hover <selector> [--position x,y]" },
+  { words: ["focus", "#a"], flags: ["--within", "#row"], usage: "focus <selector>" },
+  { words: ["check", "#a"], flags: ["--within", "#row"], usage: "check <selector>" },
+  { words: ["uncheck", "#a"], flags: ["--within", "#row"], usage: "uncheck <selector>" },
+  { words: ["scrollintoview", "#a"], flags: ["--no-humanize"], usage: "scrollintoview <selector>" },
+  { words: ["highlight", "#a"], usage: "highlight <selector>" },
+  { words: ["press", "#a", "Enter"], flags: ["--no-humanize"], usage: "press [selector] <key>" },
+  { words: ["keydown", "a"], flags: ["--no-humanize"], usage: "keydown <key>" },
+  { words: ["keyup", "a"], flags: ["--no-humanize"], usage: "keyup <key>" },
+  { words: ["drag", "#a", "#b"], flags: ["--before"], usage: "drag <source> <target> [--before|--after]" },
+  { words: ["download", "#a", "a.txt"], usage: "download <selector> <path>" },
+  { words: ["scroll", "down", "300"], flags: ["-s", "#list"], usage: "scroll [up|down|left|right] [px] [-s <selector>]" },
+  { words: ["mouse", "click", "1", "2", "left"], flags: ["--count", "2"], usage: MOUSE },
+  { words: ["mouse", "dblclick", "1", "2", "left"], usage: MOUSE },
+  { words: ["mouse", "move", "1", "2"], usage: MOUSE },
+  { words: ["mouse", "down", "left"], usage: MOUSE },
+  { words: ["mouse", "up", "left"], usage: MOUSE },
+  { words: ["mouse", "wheel", "1", "2"], usage: MOUSE },
+  { words: ["pdf", "a.pdf"], flags: ["--landscape"], usage: "pdf <path>" },
+  { words: ["screenshot", "#a", "a.png"], flags: ["--full"], usage: SCREENSHOT },
+  { words: ["screenshot", "#a"], flags: ["--out", "a.png"], usage: SCREENSHOT },
+  { words: ["react", "tree"], usage: REACT },
+  { words: ["react", "inspect", "1"], usage: REACT },
+  { words: ["react", "renders", "start"], usage: REACT },
+  { words: ["react", "renders", "stop"], usage: REACT },
+  { words: ["react", "suspense"], flags: ["--only-dynamic"], usage: REACT },
+  { words: ["auth", "work"], flags: ["--submit-selector", "#go"], usage: "auth login <name> [--username-selector S] [--password-selector S] [--submit-selector S]" },
+  { words: ["flow", "show", "a"], usage: "flow show <name> [--site s]" },
+  { words: ["flow", "rm", "a"], usage: "flow rm <name> [--site s]" },
+  ...["click", "dblclick", "check", "uncheck", "hover", "focus", "text"].map((action): Form => ({ words: ["find", "text", "Save", action], flags: ["--exact"], usage: FIND })),
+  { words: ["find", "text", "Save", "press", "Enter"], usage: FIND },
+  { words: ["find", "text", "Save", "is", "visible"], usage: FIND },
+  { words: ["find", "nth", "1", "#a", "click"], usage: FIND },
+  { words: ["find", "role", "button", "Save", "click"], usage: FIND },
+  { words: ["find", "Save", "click"], usage: FIND },
+];
+
+const COUNTED_BEFORE: readonly (readonly [string, ...string[]])[] = [
+  ["back"], ["forward"], ["reload"], ["pushstate", "/a"], ["vitals", "a.test"], ["snapshot", "#a"], ["get", "text", "#a"], ["get", "attr", "#a", "href"],
+  ["get", "url"], ["is", "visible", "#a"], ["tab", "list"], ["tab", "new", "a.test"], ["window", "new", "a.test"], ["frame", "main"], ["dialog", "dismiss"],
+  ["storage", "local", "get", "k"], ["storage", "local", "clear"], ["storage", "local", "remove", "k"], ["cookies", "get"], ["cookies", "clear"],
+  ["cookies", "set", "a", "b"], ["set", "viewport", "1", "2", "1"], ["set", "geo", "1", "2"], ["set", "offline", "on"], ["set", "lean", "on"],
+  ["set", "motion", "instant"], ["set", "credentials", "u", "p"], ["state", "save", "a.json"], ["clipboard", "read"], ["clipboard", "copy"], ["removeinitscript", "1"],
+  ["tools"], ["tool", "a", "{}"], ["links", "a"], ["session", "info"], ["a11y", "a.test"], ["console"], ["errors"], ["network", "har", "start"], ["trace", "start"],
+  ["profiler", "start"], ["record", "stop"], ["stream", "status"], ["cdp", "events"], ["cdp", "wait", "Page.*"], ["perf", "trace", "a.test"], ["styles", "#a"], ["issues"],
+  ["logpoint", "clear"], ["here"], ["form", "#a"], ["query", "#a"], ["check-layout"], ["diff", "snapshot"], ["diff", "url", "a.test", "b.test"], ["wait", "#a"],
+  ["flow", "steps"], ["flow", "save", "a"], ["flow", "run", "a"], ["flow", "list", "a.test"], ["flow", "heal", "a"],
+];
+
+const TAKES_EVERY_WORD: Readonly<Record<string, string>> = {
+  fill: "the text",
+  type: "the text",
+  keyboard: "the text",
+  "edit-cell": "the cell's value",
+  "fill-otp": "a code typed in groups",
+  select: "values",
+  upload: "files",
+  eval: "the code",
+  addinitscript: "the code",
+  notes: "the note",
+  read: "addresses",
+  "read-urls": "addresses",
+  text: "addresses",
+  batch: "command lines",
+  script: "the client reads the source and refuses a second word",
+};
+
+function guarded(): { ctx: Ctx; touched: () => number; sent: () => number } {
+  const { browser, ctx, state } = rig();
+  let touches = 0;
+  const refuse = async () => {
+    touches += 1;
+    throw new Error("unexpected browser call");
+  };
+  state.page = refuse;
+  state.connect = refuse;
+  Object.defineProperty(state, "dataRoot", { value: scratchDir() });
+  return { ctx, touched: () => touches, sent: () => browser.sent.length };
+}
+
+async function refusal(ctx: Ctx, name: string, argv: readonly string[]): Promise<string> {
+  const handler = handlerOf(name);
+  if (handler === undefined) throw new Error(`no handler for ${name}`);
+  const sub = new Ctx(ctx.state, {}, ctx.cwd, {}, null, name);
+  const error = await Promise.resolve().then(() => handler(sub, [...argv])).catch((thrown: unknown) => thrown);
+  expect(error, `${name} ${argv.join(" ")}`).toBeInstanceOf(Usage);
+  return (error as Usage).text;
+}
+
+test("browse commands refuse a word too many before they touch the page", async () => {
+  const { ctx, touched, sent } = guarded();
+  for (const { words, flags = [], usage } of FORMS) {
+    const [name, ...rest] = words;
+    const lead = name === "flow" ? rest.slice(0, 1) : [];
+    const after = rest.slice(lead.length);
+    for (const extra of [["x"], ["x", "y"], ["x", "y", "z"]]) {
+      for (const argv of [
+        [...rest, ...extra, ...flags],
+        [...lead, ...flags, ...after, ...extra],
+        [...lead, ...flags, "--", ...after, ...extra],
+      ]) {
+        expect(await refusal(ctx, name, argv), `${name} ${argv.join(" ")}`).toBe(`Usage: ardia browse ${usage}`);
+      }
+    }
+  }
+  expect(touched()).toBe(0);
+  expect(sent()).toBe(0);
+});
+
+test("every browse command either refuses a word too many or uses every word", async () => {
+  const { ctx, touched, sent } = guarded();
+  for (const [name, ...rest] of COUNTED_BEFORE) await refusal(ctx, name, [...rest, "x", "y"]);
+  expect(touched()).toBe(0);
+  expect(sent()).toBe(0);
+  const counted = new Set([...FORMS.map((form) => form.words[0]), ...COUNTED_BEFORE.map((words) => words[0])]);
+  for (const name of Object.keys(TAKES_EVERY_WORD)) expect(counted.has(name), name).toBe(false);
+  expect([...counted, ...Object.keys(TAKES_EVERY_WORD)].sort()).toEqual(Object.keys(OWNERS).sort());
+});
+
+test("the longest documented form of each command gets past the word count", async () => {
+  const { ctx } = guarded();
+  for (const { words, flags = [] } of FORMS) {
+    const [name, ...rest] = words;
+    const handler = handlerOf(name);
+    const error = await Promise.resolve().then(() => handler?.(new Ctx(ctx.state, {}, ctx.cwd, {}, null, name), [...rest, ...flags])).catch((thrown: unknown) => thrown);
+    expect(error, words.join(" ")).toBeInstanceOf(Error);
+    expect(error, words.join(" ")).not.toBeInstanceOf(Usage);
+  }
+});
+
+test("auth and plugin refuse a word too many in the client", async () => {
+  const root = scratchDir();
+  for (const [command, words, usage] of [
+    ["auth", ["list"], "auth list"],
+    ["auth", ["show", "a"], "auth show <name>"],
+    ["auth", ["totp", "a"], "auth totp <name>"],
+    ["auth", ["delete", "a"], "auth delete <name>"],
+    ["auth", ["save", "a"], "auth save <name> --url <https url> --username <u> [--password-stdin]"],
+    ["plugin", ["list"], "plugin list"],
+    ["plugin", ["add", "a"], "plugin add <npm-name[@version] | owner/repo[#ref]> [--name n]"],
+    ["plugin", ["show", "a"], "plugin show <name>"],
+    ["plugin", ["remove", "a"], "plugin remove <name>"],
+    ["plugin", ["run", "a", "t"], "plugin run <name> <type> [--payload json]"],
+  ] as const) {
+    for (const extra of [["x"], ["x", "y"]]) {
+      const error = await runLocal(command, [...words, ...extra], root, {}, root).catch((thrown: unknown) => thrown);
+      expect(error, [command, ...words, ...extra].join(" ")).toBeInstanceOf(Usage);
+      expect((error as Usage).text).toBe(`Usage: ardia browse ${usage}`);
+    }
+  }
+  for (const words of [[], ["list"]]) {
+    expect((await runLocal("auth", words, root, {}, root))?.text).toBe("No saved auth profiles");
+    expect((await runLocal("plugin", words, root, {}, root))?.text).toBe("No plugins");
+  }
+});
+
+test("script refuses a file named beside --eval or --file", () => {
+  const source = (args: string[]) => scriptSource(args, ".", (file) => file);
+  for (const args of [["-e", "1", "a.js"], ["a.js", "--eval", "1"], ["-f", "a.js", "b.js"], ["a.js", "b.js"]]) {
+    expect(() => source(args), args.join(" ")).toThrow("Usage: ardia repl [file.js | '<code>' | --file path | --eval code] [--timeout 90s] [--close] [--reset]");
+  }
+  expect(source(["-e", "1 + 1", "--close"])).toBe("1 + 1");
+  expect(source(["1 + 1"])).toBe("1 + 1");
+});
+
+test("close t2 is refused and the session stays open", async () => {
+  const found = scratch();
+  const daemon = quietWatchdog(new Daemon(parseConfig(dumps(config(found.data, "closewords", {}, 9), "spaced"))));
+  try {
+    for (const argv of [["close", "t2"], ["exit", "t2"], ["close", "--all", "t2"], ["close", "--", "t2"]]) {
+      const [code, , err] = (await withSignal(null, () => daemon.execute({ argv, options: {} }))) as [number, string, string];
+      expect([code, err], argv.join(" ")).toEqual([1, "✗ Usage: ardia browse close [--all]\n"]);
+      expect(daemon.stopping).toBe(false);
+    }
+  } finally {
+    daemon.releaseLock();
+    closeFd(daemon.dirFd);
+    found.done();
+  }
+});

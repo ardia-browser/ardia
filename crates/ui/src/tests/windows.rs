@@ -682,7 +682,9 @@ fn tab_layout_shows_the_front_window_and_private_window_drives_previews(cx: &mut
     assert_eq!(buttons.as_deref(), Some("Hide Tabs in the toolbar."));
     s.reveal("tabs.buttons");
     assert!(s.has("check:showSidebarButton"));
-    assert!(!s.has("check:showClearButton"));
+    for check in ["showClearButton", "showNewTabButton", "showNavButtons"] {
+        assert!(!s.has(format!("check:{check}").leak()), "{check}");
+    }
 }
 
 #[gpui::test]
@@ -726,6 +728,20 @@ fn settings_popups_pick_values_and_use_native_menus_when_available(cx: &mut Test
     s.reveal("tabs.buttons");
     s.click("check:showClearButton");
     assert!(!s.cfg().show_clear_button);
+    for on in [false, true] {
+        s.click("check:showNewTabButton");
+        assert_eq!(s.cfg().show_new_tab_button, on);
+    }
+    assert!(!s.has("check:showNavButtons"));
+    s.dispatch(Action::UpdateSettings {
+        patch: state::settings::SettingsPatch::new().set("addressBar", "sidebar"),
+        from_sync: false,
+    });
+    s.reveal("tabs.buttons");
+    for on in [false, true] {
+        s.click("check:showNavButtons");
+        assert_eq!(s.cfg().show_nav_buttons, on);
+    }
 
     let mut s = Win::settings(cx);
     s.reveal("appearance.selectedTabGlow");

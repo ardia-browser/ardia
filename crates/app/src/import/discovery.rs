@@ -46,10 +46,7 @@ pub fn chromium_has(dir: &Path, kind: &str) -> bool {
     match kind {
         "bookmarks" => has(&["Bookmarks", "AccountBookmarks"]),
         "history" => has(&["History"]),
-        "tabs" => {
-            chromium_sessions::latest_file(dir).is_some()
-                || chromium_sessions::session_folder_problem(dir).is_some()
-        }
+        "tabs" => !chromium_sessions::session_files(dir).is_ok_and(|files| files.is_empty()),
         "passwords" => has(&["Login Data", "Login Data For Account"]),
         "cookies" => has(&["Network/Cookies", "Cookies"]),
         "autofill" => has(&["Web Data"]),
@@ -124,28 +121,23 @@ pub fn chromium_profiles(definition: &BrowserDefinition, root: &Path) -> Vec<Imp
             dirs.push(dir.clone());
         }
     }
-    let mut listed: Vec<String> = std::fs::read_dir(root)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n == "Default" || n.starts_with("Profile "))
-        .collect();
-    listed.sort();
+    let Ok(listed) = std::fs::read_dir(root).and_then(fs::listing::sorted_names) else {
+        return Vec::new();
+    };
     for name in listed {
-        if !dirs.contains(&name) {
+        if (name == "Default" || name.starts_with("Profile ")) && !dirs.contains(&name) {
             dirs.push(name);
         }
     }
     if definition.root_is_profile {
-        let mut side: Vec<String> = std::fs::read_dir(root.join("_side_profiles"))
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| format!("_side_profiles/{}", e.file_name().to_string_lossy()))
-            .collect();
-        side.sort();
-        dirs.extend(side);
+        let Ok(side) = fs::listing::optional_names(std::fs::read_dir(root.join("_side_profiles")))
+        else {
+            return Vec::new();
+        };
+        dirs.extend(
+            side.into_iter()
+                .map(|name| format!("_side_profiles/{name}")),
+        );
     }
     let arc = definition.family == Family::Arc;
     let mut out = Vec::new();

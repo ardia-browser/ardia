@@ -9,6 +9,17 @@ mod windows_opera;
 mod unix;
 
 #[test]
+fn an_unreadable_side_directory_rejects_the_whole_profile_list() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::write(root.join("Preferences"), "{}").unwrap();
+    let profiles = || chromium_profiles(definition("opera").unwrap(), root);
+    assert_eq!(profiles().len(), 1);
+    std::fs::write(root.join("_side_profiles"), []).unwrap();
+    assert!(profiles().is_empty());
+}
+
+#[test]
 fn an_older_browser_scan_never_replaces_a_newer_one() {
     let listed = |ids: &[&str]| -> Vec<super::ImportBrowser> {
         ids.iter()

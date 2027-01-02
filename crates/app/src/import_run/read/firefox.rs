@@ -7,8 +7,7 @@ pub(in crate::import_run) fn zen_session_failure(
 ) -> Option<Result<Vec<ImportedTab>, String>> {
     let nothing_saved = dir.is_dir()
         && (problem == crate::import_readers::zen::NO_SESSION
-            || (crate::import_readers::zen::session_files(dir).is_empty()
-                && crate::import_readers::firefox::session_problem(dir).is_none()));
+            || crate::import_readers::zen::session_missing(dir, &problem));
     (!nothing_saved).then_some(Err(problem))
 }
 

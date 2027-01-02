@@ -64,7 +64,11 @@ valid:
   - "fn list(d: &Path, sizes: Vec<Option<u8>>) -> io::Result<usize> { let listing = std::fs::read_dir(d)?; note(listing)?; match sizes { listing => { let held = listing.into_iter().collect::<io::Result<Vec<_>>>(); Ok(held.into_iter().flatten().count()) } } }"
   - "fn list(d: &Path, sizes: Vec<Option<u8>>) -> io::Result<usize> { let entries = std::fs::read_dir(d)?; let held = sizes.into_iter().zip(entries).collect::<io::Result<Vec<_>>>(); Ok(held.into_iter().flatten().count()) }"
   - "#[cfg(test)] mod tests { fn f(d: &Path) -> bool { std::fs::read_dir(d).unwrap().flatten().all(|e| check(&e)) } }"
+  - "fn session_files(d: &Path) -> Vec<PathBuf> { let Ok(entries) = std::fs::read_dir(d) else { return vec![]; }; fs::listing::sorted_names(entries).unwrap_or_default().into_iter().map(|n| d.join(n)).collect() }"
 invalid:
+  - "fn chromium_profiles(d: &Path) -> Vec<ImportBrowserProfile> { std::fs::read_dir(d).into_iter().flatten().flatten().map(profile).collect() }"
+  - "fn session_files(d: &Path) -> Vec<PathBuf> { let Ok(entries) = std::fs::read_dir(d) else { return vec![]; }; entries.flatten().map(|e| e.path()).collect() }"
+  - "fn windows_package_folder(d: &Path) -> Option<PathBuf> { std::fs::read_dir(d).ok()?.flatten().map(|e| e.path()).next() }"
   - "fn check(d: &Path) -> bool { let Ok(entries) = std::fs::read_dir(d) else { return false; }; entries.flatten().all(|e| plain(&e)) }"
   - "fn seal(d: &Path) -> bool { fn walk(d: &Path) -> bool { let Ok(entries) = std::fs::read_dir(d) else { return false; }; for entry in entries.flatten() { if !walk(&entry.path()) { return false; } } true } walk(d) }"
   - "fn copy(d: &Path) -> Result<(), String> { let names: Vec<_> = std::fs::read_dir(d).map_err(|_| String::new())?.filter_map(|e| e.ok().map(|e| e.file_name())).collect(); Ok(()) }"

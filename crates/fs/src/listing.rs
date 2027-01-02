@@ -12,6 +12,16 @@ pub fn sorted_names(
     Ok(names)
 }
 
+pub fn optional_names(
+    opened: io::Result<impl IntoIterator<Item = io::Result<DirEntry>>>,
+) -> io::Result<Vec<String>> {
+    match opened {
+        Ok(entries) => sorted_names(entries),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(error),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -24,9 +34,31 @@ mod tests {
         }
         let whole = || std::fs::read_dir(dir.path()).unwrap();
         assert_eq!(sorted_names(whole()).unwrap(), ["a", "b"]);
-        let cut_short = whole()
-            .take(1)
-            .chain([Err(io::Error::other("read failed"))]);
-        assert!(sorted_names(cut_short).is_err());
+        for kind in [
+            io::ErrorKind::NotFound,
+            io::ErrorKind::PermissionDenied,
+            io::ErrorKind::Other,
+        ] {
+            let opening = optional_names(Err::<std::fs::ReadDir, _>(io::Error::from(kind)));
+            if kind == io::ErrorKind::NotFound {
+                assert!(opening.unwrap().is_empty());
+            } else {
+                assert_eq!(opening.unwrap_err().kind(), kind);
+            }
+            for count in 0..=2 {
+                for at in 0..=count {
+                    let entries = || {
+                        let mut entries = whole().take(count);
+                        let before: Vec<_> = entries.by_ref().take(at).collect();
+                        before
+                            .into_iter()
+                            .chain([Err(io::Error::from(kind))])
+                            .chain(entries)
+                    };
+                    assert_eq!(sorted_names(entries()).unwrap_err().kind(), kind);
+                    assert_eq!(optional_names(Ok(entries())).unwrap_err().kind(), kind);
+                }
+            }
+        }
     }
 }

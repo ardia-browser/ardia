@@ -28,35 +28,49 @@ impl Default for ZenSidebar {
     }
 }
 
-pub fn session_files(profile: &Path) -> Vec<PathBuf> {
+const BACKUP_ERROR: &str = "Couldn't read zen-sessions-backup";
+
+fn session_files(profile: &Path) -> (Vec<PathBuf>, Option<String>) {
     let backups = profile.join("zen-sessions-backup");
-    let mut dated: Vec<String> = std::fs::read_dir(&backups)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.file_name().to_string_lossy().into_owned())
-        .filter(|n| n.starts_with("zen-sessions-") && n.ends_with(".jsonlz4"))
-        .collect();
-    dated.sort_by(|a, b| b.cmp(a));
     let mut files = vec![
         profile.join("zen-sessions.jsonlz4"),
         backups.join("clean.jsonlz4"),
         backups.join("recovery.baklz4"),
     ];
-    files.extend(dated.iter().map(|n| backups.join(n)));
-    files.extend(session_file(profile));
-    files
-        .into_iter()
-        .filter(|f| !super::confirmed_absent(f))
-        .collect()
+    let problem = match fs::listing::optional_names(std::fs::read_dir(&backups)) {
+        Ok(names) => {
+            files.extend(
+                names
+                    .into_iter()
+                    .rev()
+                    .filter(|n| n.starts_with("zen-sessions-") && n.ends_with(".jsonlz4"))
+                    .map(|n| backups.join(n)),
+            );
+            files.extend(session_file(profile));
+            None
+        }
+        Err(error) => Some(format!("{BACKUP_ERROR}: {error}")),
+    };
+    files.retain(|file| !super::confirmed_absent(file));
+    (files, problem)
+}
+
+pub fn session_missing(profile: &Path, problem: &str) -> bool {
+    if problem.starts_with(BACKUP_ERROR) {
+        return false;
+    }
+    let (files, error) = session_files(profile);
+    files.is_empty() && error.is_none() && session_problem(profile).is_none()
 }
 
 pub const NO_SESSION: &str = "No Zen session in this profile";
 
 pub fn load(profile: &Path, profile_id: &str) -> Result<ZenSidebar, String> {
-    let files = session_files(profile);
+    let (files, backup_error) = session_files(profile);
     if files.is_empty() {
-        return Err(session_problem(profile).unwrap_or_else(|| NO_SESSION.into()));
+        return Err(backup_error
+            .or_else(|| session_problem(profile))
+            .unwrap_or_else(|| NO_SESSION.into()));
     }
     let separate = separate_essentials(profile);
     let mut failure = None;
@@ -92,6 +106,9 @@ pub fn load(profile: &Path, profile_id: &str) -> Result<ZenSidebar, String> {
         if stored.is_empty() {
             break;
         }
+    }
+    if !parsed && let Some(problem) = backup_error {
+        return Err(problem);
     }
     if let Some(failure) = failure {
         return Err(failure);
@@ -669,6 +686,31 @@ mod tests {
         std::fs::write(&main, &empty).unwrap();
         std::fs::write(&backup, b"not a session").unwrap();
         assert_eq!(load(dir.path(), "zen"), Ok(ZenSidebar::default()));
+    }
+
+    #[test]
+    fn an_unreadable_session_directory_blocks_firefox_but_keeps_the_primary() {
+        let dir = tempfile::tempdir().unwrap();
+        let session =
+            crate::firefox::mozlz4(br#"{"spaces":[{"uuid":"a","name":"Work"}],"tabs":[]}"#);
+        std::fs::write(dir.path().join("sessionstore.jsonlz4"), &session).unwrap();
+        let read = || load(dir.path(), "zen");
+        assert_eq!(read().unwrap().spaces[0].name, "Work");
+        std::fs::write(dir.path().join("zen-sessions-backup"), []).unwrap();
+        assert!(read().unwrap_err().contains("zen-sessions-backup"));
+        std::fs::write(dir.path().join("zen-sessions.jsonlz4"), &session).unwrap();
+        assert_eq!(read().unwrap().spaces[0].name, "Work");
+    }
+
+    #[test]
+    fn a_later_empty_listing_cannot_erase_an_earlier_backup_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let backups = dir.path().join("zen-sessions-backup");
+        std::fs::write(&backups, []).unwrap();
+        let problem = load(dir.path(), "zen").unwrap_err();
+        std::fs::remove_file(backups).unwrap();
+        assert!(!session_missing(dir.path(), &problem));
+        assert_eq!(load(dir.path(), "zen").unwrap_err(), NO_SESSION);
     }
 
     #[test]

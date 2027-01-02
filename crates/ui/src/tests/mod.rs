@@ -213,6 +213,7 @@ mod sidebar_scroll_clip;
 mod sidebar_scrolling;
 mod site;
 mod site_engines;
+mod sleep_all_tabs;
 mod sleeping_titles;
 mod slider_set_text;
 mod slider_set_value;

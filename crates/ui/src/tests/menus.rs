@@ -398,6 +398,7 @@ fn the_sidebar_and_profile_menus_match_the_old_ones(cx: &mut TestAppContext) {
             "Browser Layout",
             "-",
             "Close Duplicate Tabs",
+            "Sleep All Tabs",
             "Close All Tabs",
         ]
     );

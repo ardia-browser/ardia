@@ -255,7 +255,13 @@ fn profile_pills_align_pick_jump_from_menu_and_reorder(cx: &mut TestAppContext) 
     );
 
     let state = host.store().snapshot();
-    let menu = crate::profiles::menu::profile_item_menu(&state, &ids[2], None);
+    let window = state::windows::BrowserWindow::new(
+        state::WindowId::new("w-menu"),
+        WindowKind::Main,
+        ids[0].clone(),
+        0,
+    );
+    let menu = crate::profiles::menu::profile_item_menu(&state, &window, &ids[2], None);
     let Some(crate::popovers::context_menu::MenuEntry::Item(item)) =
         crate::popovers::context_menu::find(&menu, &["Profile Settings…"])
     else {

@@ -454,6 +454,7 @@ pub fn menu_entries(c: &Chrome, target: &MenuTarget) -> Option<Vec<MenuEntry>> {
             .unwrap_or_default(),
         MenuTarget::ProfileItem(profile) => crate::profiles::menu::profile_item_menu(
             state,
+            window,
             profile,
             crate::profiles::menu::anchor_at(c.ui.menu.as_ref().map(|menu| menu.1)),
         ),

@@ -500,3 +500,7 @@ that window's own tabs.
 `plugins/zen-tiling-shell`, which replaces `window.root` with a tiling shell of two to four
 live `TabViewport` panes and an embedded `NativeSlot`. Each window keeps its own panes; selecting a
 tab shows it in the focused pane, and moving pane focus activates that pane's tab.
+
+`plugins/t3-code` keeps another app's list in step with pinned tab groups: it adds sleeping tabs with
+`restoreLayout`, turns drags into that app's own actions, follows it over a reconnecting WebSocket and
+shows its pages through a loopback helper program.

@@ -1,0 +1,49 @@
+{
+  "manifest": 3,
+  "id": "t3-code",
+  "name": "T3 Code",
+  "version": "1.0.0",
+  "description": "Your T3 Code threads as tab groups in the sidebar: open them as tabs, drag them to pin or settle, from this computer, your network or your tailnet.",
+  "main": "src/main.ts",
+  "capabilities": {
+    "process": [
+      "node",
+      "bun",
+      "t3",
+      "ardia",
+      "tailscale",
+      "arp",
+      "ip"
+    ],
+    "fs": true,
+    "net": true,
+    "tabs": true,
+    "browser": true,
+    "secrets": true,
+    "chrome": true,
+    "uiOverrides": true,
+    "shortcuts": true
+  },
+  "contributes": {
+    "commands": [
+      {
+        "id": "t3-code.new",
+        "title": "T3 Code: New Thread"
+      },
+      {
+        "id": "t3-code.sync",
+        "title": "T3 Code: Sync Threads"
+      },
+      {
+        "id": "t3-code.panel",
+        "title": "T3 Code: Show or Hide Settings"
+      }
+    ],
+    "shortcuts": [
+      {
+        "command": "t3-code.new",
+        "keys": "mod-alt-shift-t"
+      }
+    ]
+  }
+}

@@ -102,9 +102,17 @@ test("the release's key covers every file the shared one hashes, and agent runs 
   assert.deepEqual(listed("android"), [...shared, "Cargo.toml", "crates"].sort(), "a commit from before --android-sources hashes the same files and all of crates/");
   const spelled = readdirSync(join(REPO, ".github/workflows")).filter((file) => read(`.github/workflows/${file}`).includes("mobile-core-android-prebuilt-arm64-"));
   assert.deepEqual(spelled, ["release-mobile.yml"], "the others take it from .github/actions/android-core");
-  const main = steps("_mobile.yml", "android").find(({ id }) => id === "prebuilt");
+  const androidSteps = steps("_mobile.yml", "android");
+  const mainIndex = androidSteps.findIndex(({ id }) => id === "prebuilt");
+  const rustIndex = androidSteps.findIndex(({ id }) => id === "rust");
+  const main = androidSteps[mainIndex];
+  const rust = androidSteps[rustIndex];
   assert.equal(main.uses, "./.github/actions/android-core");
   assert.equal(main.with.fallback_artifact, undefined, "it trusts the key, so it takes only the cache");
+  assert.ok(mainIndex < rustIndex, "android-core runs before rust-env so warm hits skip Cargo restore");
+  assert.equal(rust.if, "steps.prebuilt.outputs.cache-hit != 'true'");
+  assert.equal(rust.with.cache_prefix, "workspace-${{ runner.os }}-${{ runner.arch }}-mobile-android");
+  assert.equal(rust.with.fallback_cache_prefix, "workspace-${{ runner.os }}-${{ runner.arch }}");
   const build = steps("_mobile.yml", "android").find(({ run: script }) => script?.includes("build-android-core.sh"));
   assert.equal(build.env.CORE_ABIS, "${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && 'arm64-v8a,x86_64' || 'arm64-v8a' }}", "only main, which saves the core, also builds it for the emulator");
   assert.match(build.run, /build-android-core\.sh --abi "\$CORE_ABIS" --host --profile mobile-ci$/, "one call builds everything: a second one marks the first one's parts as outdated");

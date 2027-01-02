@@ -712,20 +712,29 @@ export function formatSummaryMarkdown(summary: UpdateSummary): string {
   ].join("\n");
 }
 
-function parseArgs(argv: string[]): { check: boolean; version: string | null; summaryOut: string | null; repoRoot: string } {
+export const VALUE_OPTIONS = ["--version", "--summary-out", "--repo-root"] as const;
+
+export function parseArgs(argv: string[]): { check: boolean; version: string | null; summaryOut: string | null; repoRoot: string } {
   let check = false;
-  let version: string | null = null;
-  let summaryOut: string | null = null;
-  let repoRoot = resolve(import.meta.dir, "../../../..");
+  const values: Partial<Record<(typeof VALUE_OPTIONS)[number], string>> = {};
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === "--check") check = true;
-    else if (arg === "--version") version = argv[++i] ?? null;
-    else if (arg === "--summary-out") summaryOut = argv[++i] ?? null;
-    else if (arg === "--repo-root") repoRoot = resolve(argv[++i] ?? ".");
-    else throw new Error(`Unknown option: ${arg}`);
+    if (arg === "--check") {
+      check = true;
+      continue;
+    }
+    const option = VALUE_OPTIONS.find((name) => name === arg);
+    if (option === undefined) throw new Error(`Unknown option: ${arg}`);
+    const value = argv[++i];
+    if (!value || value.startsWith("--")) throw new Error(`${option} needs a value`);
+    values[option] = value;
   }
-  return { check, version, summaryOut, repoRoot };
+  return {
+    check,
+    version: values["--version"] ?? null,
+    summaryOut: values["--summary-out"] ?? null,
+    repoRoot: resolve(values["--repo-root"] ?? join(import.meta.dir, "../../../..")),
+  };
 }
 
 async function main(): Promise<void> {

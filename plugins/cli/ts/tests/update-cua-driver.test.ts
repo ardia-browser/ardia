@@ -13,10 +13,12 @@ import {
   expectedAssetNames,
   fetchReleasesPaginated,
   formatSummaryMarkdown,
+  parseArgs,
   parseNextLink,
   pickLatestRelease,
   readCurrentPinnedState,
   sha256Hex,
+  VALUE_OPTIONS,
   verifyLinuxArchive,
   verifyMacArchive,
   verifySkillsArchive,
@@ -105,6 +107,33 @@ function infoPlist(bundleId: string, version: string): string {
 </plist>
 `;
 }
+
+describe("update-cua-driver options", () => {
+  test.each([...VALUE_OPTIONS])("refuses %s without a value", (option) => {
+    for (const argv of [[option], ["--check", option], [option, "--check"], [option, ""]]) {
+      expect(() => parseArgs(argv)).toThrow(new Error(`${option} needs a value`));
+    }
+  });
+
+  test("the script reports a missing value on stderr and exits 1", () => {
+    const script = path.join(REPO_ROOT, "plugins/cli/ts/scripts/update-cua-driver.ts");
+    const ran = Bun.spawnSync([process.execPath, script, "--check", "--version"], { stdout: "pipe", stderr: "pipe", timeout: 30_000 });
+    expect(ran.stderr.toString()).toBe("--version needs a value\n");
+    expect(ran.stdout.toString()).toBe("");
+    expect(ran.exitCode).toBe(1);
+  });
+
+  test("keeps the values it is given and the defaults for the rest", () => {
+    expect(parseArgs([])).toEqual({ check: false, version: null, summaryOut: null, repoRoot: REPO_ROOT });
+    expect(parseArgs(["--version", "1.2.3", "--summary-out", "out.md", "--check", "--repo-root", "/tmp/repo"])).toEqual({
+      check: true,
+      version: "1.2.3",
+      summaryOut: "out.md",
+      repoRoot: path.resolve("/tmp/repo"),
+    });
+    expect(() => parseArgs(["--nope"])).toThrow(new Error("Unknown option: --nope"));
+  });
+});
 
 describe("update-cua-driver release discovery", () => {
   test("selects exact X.Y.Z driver releases including upstream prerelease-flagged tags, skipping drafts, suffixed prereleases, and incomplete assets", () => {

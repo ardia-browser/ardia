@@ -25,7 +25,7 @@ fn close(opened: &Opened) {
     );
 }
 
-fn crash(opened: &Opened) {
+pub(super) fn crash(opened: &Opened) {
     assert!(opened.store.abandon_unsaved(Duration::from_secs(20)));
 }
 

@@ -3716,10 +3716,12 @@
     {
       "id": "native:windows-set-aside-session",
       "source": "native",
-      "guard": "After Windows' launch guard moved session.json to Recovery, the app copies it back. Any same-user process could write that folder or launch-guard.json. Recovery and the folder in it must be real folders, the folder's name an exact YYYYMMDD-HHMMSS time, and session.json a plain file, so a link is refused. At most one byte over the session limit is read, and the copy goes through the normal session checks and backups. It never replaces a session.json already in place. The folder tried is written to launch-rescue.json first. When that fails or can't be read, nothing is reopened after the guard acts, so a session that crashes Ardia can't be tried forever.",
+      "guard": "After Windows' launch guard moved session.json to Recovery, the app copies it back. Any same-user process could write that folder or launch-guard.json. Recovery and the folder in it must be real folders, the folder's name an exact YYYYMMDD-HHMMSS time, and session.json a plain file, so a link is refused. At most one byte over the session limit is read, and the copy goes through the normal session checks and backups. A file those checks refuse is never copied back; a daily or migration copy opens instead, and that counts as the try. It never replaces a session.json already in place. The folder tried is written to launch-rescue.json first. When that fails or can't be read, nothing is reopened after the guard acts, so a session that crashes Ardia can't be tried forever.",
       "checks": [
         "crates/state/src/launch_rescue.rs#fn is_stamp(",
         "crates/state/src/launch_rescue/tests/links.rs#a_linked_session_is_refused",
+        "crates/state/src/launch_rescue/tests/unusable.rs#an_unusable_set_aside_session_is_never_written_back_and_opens_a_good_copy",
+        "crates/state/src/launch_rescue/tests/unusable.rs#a_copy_opened_for_an_unusable_session_counts_as_the_try",
         "crates/state/src/launch_rescue/tests.rs#only_the_newest_folder_with_an_exact_timestamp_counts",
         "crates/state/src/launch_rescue/tests.rs#a_damaged_memory_of_the_try_counts_as_a_try"
       ],

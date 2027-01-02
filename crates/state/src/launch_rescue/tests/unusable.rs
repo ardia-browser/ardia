@@ -1,5 +1,6 @@
 use super::*;
 use crate::persistence::session::usable_session;
+use crate::persistence::test_support::refusing_to_settle;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Aside {
@@ -36,6 +37,11 @@ const ASIDES: [Aside; 8] = [
     Aside::TooLarge,
     Aside::NoSession,
     Aside::NotAFile,
+];
+const COPIES: [Copies; 3] = [
+    Copies::Missing,
+    Copies::Whole,
+    Copies::WholeBehindAnEmptyOne,
 ];
 const FROM_A_NEWER_BUILD: &str = r#"{"version":9999,"tabs":[]}"#;
 
@@ -97,11 +103,7 @@ fn an_unusable_set_aside_session_is_never_written_back_and_opens_a_good_copy() {
     assert!(!expected.is_empty());
     let mut fell_back = 0;
     for aside in ASIDES {
-        for copies in [
-            Copies::Missing,
-            Copies::Whole,
-            Copies::WholeBehindAnEmptyOne,
-        ] {
+        for copies in COPIES {
             for memory in [Memory::Nothing, Memory::SameTry, Memory::Damaged] {
                 for note in [JUST_SET_ASIDE, UNFINISHED] {
                     let case = format!("{aside:?} {copies:?} {memory:?} {note:?}");
@@ -117,18 +119,19 @@ fn an_unusable_set_aside_session_is_never_written_back_and_opens_a_good_copy() {
                     let usable = matches!(aside, Aside::Whole | Aside::FromANewerBuild);
 
                     let rescued = prepare(&dir, note).unwrap();
-                    assert_eq!(rescued, tries && usable, "{case}");
+                    assert_eq!(rescued, tries, "{case}");
                     let written = saved_session(&dir);
-                    assert_eq!(written.is_some(), rescued, "{case}");
+                    assert_eq!(written.is_some(), tries && usable, "{case}");
                     if let Some(written) = written {
                         let problem = usable_session(&written).err();
                         let newer = aside == Aside::FromANewerBuild;
                         assert_eq!(problem, newer.then_some("newer"), "{case}");
                         dir.remove(SESSION).unwrap();
-                        dir.remove(TRIED).unwrap();
-                        remember(&dir, memory);
                     }
-                    assert_eq!(dir.exists(TRIED), memory != Memory::Nothing, "{case}");
+                    let remembered = tries || memory != Memory::Nothing;
+                    assert_eq!(dir.exists(TRIED), remembered, "{case}");
+                    forget_the_try(&dir).unwrap();
+                    remember(&dir, memory);
 
                     let opened = opened(&dir, note);
                     let shown = addresses(&opened.store.snapshot());
@@ -162,4 +165,59 @@ fn an_unusable_set_aside_session_is_never_written_back_and_opens_a_good_copy() {
         }
     }
     assert_eq!(fell_back, 6 * 2 * 3);
+}
+
+#[test]
+fn a_copy_opened_for_an_unusable_session_counts_as_the_try() {
+    for aside in ASIDES {
+        if matches!(aside, Aside::Whole | Aside::FromANewerBuild) {
+            continue;
+        }
+        for copies in COPIES {
+            for note in [JUST_SET_ASIDE, UNFINISHED] {
+                let case = format!("{aside:?} {copies:?} {note:?}");
+                let (_folder, dir) = data_dir();
+                put(&dir, aside);
+                put_copies(&dir, copies);
+                let first = opened(&dir, note);
+                let from_a_copy = matches!(first.report.source, SessionSource::Backup { .. });
+                assert_eq!(from_a_copy, copies != Copies::Missing, "{case}");
+                assert_eq!(dir.exists(SESSION), from_a_copy, "{case}");
+                missing::crash(&first);
+
+                let dir = DataDir::new(dir.root());
+                if from_a_copy {
+                    let again = opened(&dir, UNFINISHED);
+                    assert_eq!(again.report.source, SessionSource::Primary, "{case}");
+                    assert!(again.tabs_unloaded, "{case}");
+                    missing::crash(&again);
+                    fs::remove_file(dir.root().join(SESSION)).unwrap();
+                }
+                put_aside(&dir, "20261222-081600", SAVED.as_bytes());
+                let dir = DataDir::new(dir.root());
+                let last = opened(&dir, JUST_SET_ASIDE);
+                assert_eq!(last.report.source, SessionSource::Fresh, "{case}");
+                assert!(addresses(&last.store.snapshot()).is_empty(), "{case}");
+                assert!(!last.tabs_unloaded, "{case}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_unusable_session_waits_for_a_start_that_can_remember_the_try() {
+    let (_folder, dir) = data_dir();
+    put(&dir, Aside::Cut);
+    put_copies(&dir, Copies::Whole);
+    let refused = refusing_to_settle(TRIED, || {
+        open(dir.clone(), LoadOptions::default(), Some(JUST_SET_ASIDE)).unwrap()
+    });
+    assert!(matches!(refused.problem, Some(PersistError::Io(_))));
+    assert_eq!(refused.report.source, SessionSource::Fresh);
+    missing::crash(&refused);
+    assert!(!dir.exists(TRIED) && !dir.exists(SESSION));
+
+    let next = opened(&DataDir::new(dir.root()), UNFINISHED);
+    assert!(matches!(next.report.source, SessionSource::Backup { .. }));
+    assert!(next.tabs_unloaded && dir.exists(TRIED));
 }

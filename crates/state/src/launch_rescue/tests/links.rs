@@ -19,7 +19,8 @@ fn a_linked_session_is_refused() {
     let aside = put_aside(&dir, STAMP, b"");
     fs::remove_file(&aside).unwrap();
     link_file(&elsewhere, &aside).unwrap();
-    refused(&dir);
+    assert!(prepare(&dir, JUST_SET_ASIDE).unwrap());
+    assert!(!dir.exists(SESSION) && dir.exists(TRIED));
 }
 
 #[test]

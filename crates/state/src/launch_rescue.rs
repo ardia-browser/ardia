@@ -172,14 +172,12 @@ fn reopen(
     first_try: bool,
     write_session: impl FnOnce(&str) -> Result<bool, PersistError>,
 ) -> Result<bool, PersistError> {
-    let Some(session) = set_aside_session(dir, stamp) else {
-        return Ok(false);
-    };
+    let session = set_aside_session(dir, stamp);
     let Try { stamp, known } = Try::of(stamp, found);
     let memory = json!({ "setAside": stamp, "known": known }).to_string();
     let written = dir
         .write_atomic(TRIED, memory.as_bytes())
-        .and_then(|()| write_session(&session));
+        .and_then(|()| session.map_or(Ok(true), |session| write_session(&session)));
     if written.is_err() && first_try && !dir.exists(SESSION) {
         let _ = forget_the_try(dir);
     }
@@ -255,15 +253,6 @@ fn guard_took_the_session(dir: &DataDir, note: GuardNote) -> bool {
     !note.settled_before && !set_aside_sessions(dir).is_empty()
 }
 
-fn session_to_reopen_is_lost(dir: &DataDir, note: GuardNote) -> bool {
-    let found = set_aside_sessions(dir);
-    let before = tried(dir);
-    match plan(note, before.as_ref(), &found, dir.exists(SESSION)) {
-        Plan::Reopen(stamp) => set_aside_session(dir, stamp).is_none(),
-        Plan::AsUsual | Plan::LeaveUnloaded => false,
-    }
-}
-
 pub struct Opened {
     pub store: BrowserStore,
     pub report: LoadReport,
@@ -274,11 +263,12 @@ pub struct Opened {
 pub fn open(dir: DataDir, options: LoadOptions, note: Option<GuardNote>) -> io::Result<Opened> {
     let after_a_crash = note.is_some_and(|note| !note.settled_before);
     let note = note.filter(|note| !a_copy_is_newer_than_what_was_set_aside(&dir, options, *note));
-    let lost = note.is_some_and(|note| session_to_reopen_is_lost(&dir, note));
-    let guard_took_session = !lost && note.is_some_and(|note| guard_took_the_session(&dir, note));
     let prepared = note.map_or(Ok(false), |note| prepare(&dir, note));
+    let set_aside_is_unusable = matches!(prepared, Ok(true)) && !dir.exists(SESSION);
+    let guard_took_session =
+        !set_aside_is_unusable && note.is_some_and(|note| guard_took_the_session(&dir, note));
     let tabs_unloaded = match prepared {
-        Ok(tabs_unloaded) => tabs_unloaded || lost,
+        Ok(tabs_unloaded) => tabs_unloaded,
         Err(_) => after_a_crash && dir.exists(SESSION),
     };
     let problem = prepared.err();

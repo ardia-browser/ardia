@@ -16,3 +16,5 @@ The trailing controls share the centerline of the 42 pt strip. Each cell gives t
 [The strip alignment test](../crates/ui/src/tests/update_button.rs) runs these eight combinations with macOS, Windows and Linux window controls, compact and regular toolbars, and frame values 0, 8 and 12. The 144 cases use GPUI platform simulation. They check presence and allow at most 1 pt of difference between the gaps for pixel rounding.
 
 For a visual check, use two profiles and hover over a short name, then a long name. The label should stay centered as the hover background appears. Open Downloads and check that its pointer clears the rounded corner. Switch to the vertical sidebar and check the profile name beside the window controls, then enter full screen and resize the sidebar.
+
+The regular toolbar is 42 pt tall and centers its 30 pt address field and buttons at 21 pt, leaving 6 pt above and below at every scale.

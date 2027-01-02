@@ -32,7 +32,7 @@ type Form = { words: readonly [string, ...string[]]; flags?: readonly string[]; 
 
 const FORMS: readonly Form[] = [
   { words: ["open", "a.test"], flags: ["--label", "work"], usage: "open [url]" },
-  { words: ["click", "#a"], flags: ["--position", "1,2"], usage: "click <selector> [--position x,y] [--new-tab]" },
+  { words: ["click", "#a"], flags: ["--position", "1,2"], usage: "click <selector> [--position x,y | [--new-tab] [--touch]]" },
   { words: ["dblclick", "#a"], flags: ["--position", "1,2"], usage: "dblclick <selector> [--position x,y]" },
   { words: ["hover", "#a"], flags: ["--within", "#row"], usage: "hover <selector> [--position x,y]" },
   { words: ["focus", "#a"], flags: ["--within", "#row"], usage: "focus <selector>" },

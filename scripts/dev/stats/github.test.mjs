@@ -6,7 +6,7 @@ const home = testFolder("ardia-stats-");
 process.env.HOME = home;
 process.env.USERPROFILE = home;
 process.env.GH_TOKEN = "test";
-const { github, releaseDownloads } = await import("./github.mjs");
+const { downloadsOf, github, releaseDownloads } = await import("./github.mjs");
 
 const ENGINES = Array.from({ length: 250 }, (_, i) => `engine-${i}`);
 const TAGS = [...ENGINES, "v0.2.54-nightly.1", "v0.2.53", "android-v0.1.0", "nightly", "v0.2.52"];
@@ -31,6 +31,25 @@ function fakeGitHub(failingPage) {
 test("release downloads cover app releases behind pages of engine builds", async (t) => {
   t.mock.method(globalThis, "fetch", fakeGitHub());
   assert.deepEqual((await releaseDownloads()).map((r) => r.version), ["0.2.54-nightly.1", "0.2.53", "nightly", "0.2.52"]);
+});
+
+test("a release's downloads add up every Mac build and leave out debug symbols", () => {
+  const assets = Object.entries({
+    "appcast-x86_64.xml": 267,
+    "appcast.xml": 17860,
+    "Ardia-0.2.53-linux-x64.deb": 50,
+    "Ardia-0.2.53-windows-arm64-symbols.zip": 7,
+    "Ardia-0.2.53-windows-x64-symbols.zip": 28,
+    "Ardia-0.2.53-windows-x64-symbols.zip.sha256": 2,
+    "Ardia-0.2.53-x86_64.dmg": 396,
+    "Ardia-0.2.53-x86_64.zip": 461,
+    "Ardia-0.2.53.dmg": 8427,
+    "Ardia-0.2.53.zip": 31297,
+  }).map(([name, downloads]) => ({ name, downloads }));
+  const counts = (list) => Object.fromEntries(["dmg", "zip", "feed"].map((kind) => [kind, downloadsOf(list, kind)]));
+  assert.deepEqual(counts(assets), { dmg: 8823, zip: 31758, feed: 18127 });
+  assert.deepEqual(counts(assets.toReversed()), counts(assets));
+  assert.deepEqual(counts([]), { dmg: 0, zip: 0, feed: 0 });
 });
 
 test("a release page that fails is an error, not a shorter list", async (t) => {

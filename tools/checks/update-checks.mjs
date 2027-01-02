@@ -13,7 +13,7 @@ const FIRST = `properties['first'] = 'true'`;
 const releases = new Map(
   (await releaseDownloads()).map(({ version, published, assets }) => [
     version,
-    { dmg: downloadsOf(assets, ".dmg"), zip: downloadsOf(assets, ".zip"), feed: downloadsOf(assets, "appcast.xml"), published },
+    { dmg: downloadsOf(assets, "dmg"), zip: downloadsOf(assets, "zip"), feed: downloadsOf(assets, "feed"), published },
   ]),
 );
 let firstByVersion = new Map();
@@ -39,7 +39,7 @@ for (const [version, r] of [...releases].sort((a, b) => b[1].published.localeCom
 }
 console.log("\nDMG: downloads from GitHub. first: copies of that version that launched and checked for updates the");
 console.log("first time (installs; – = built before the counted feed). updates: Sparkle update downloads (the zip).");
-console.log("GitHub feed: fetches of that release's appcast.xml, i.e. update checks (all versions, redirected ones");
+console.log("GitHub feed: fetches of that release's Mac update feeds, i.e. update checks (all versions, redirected ones");
 console.log("included) while it was the latest release.");
 
 if (!key) {

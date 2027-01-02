@@ -77,7 +77,7 @@ class Parser {
 
   parse(): WhenExpr {
     const expr = this.or(0);
-    if (this.at < this.tokens.length) throw new Error(`has something unexpected after position ${this.at}`);
+    if (this.at < this.tokens.length) throw new Error(`has ${JSON.stringify(this.tokens[this.at]!.value)} out of place`);
     return expr;
   }
 

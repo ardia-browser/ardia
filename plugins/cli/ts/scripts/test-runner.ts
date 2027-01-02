@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { StringDecoder } from "node:string_decoder";
 import { fileURLToPath } from "node:url";
 
 const TEST_FILE_RE = /\.(test|spec)\.(ts|tsx|js|jsx|mts|cts|mjs|cjs)$/;
@@ -12,6 +13,7 @@ const KILL_ESCALATION_MS = 2_000;
 const POST_EXIT_DRAIN_MS = 500;
 const DIAGNOSE_TIMEOUT_MS = 1_500;
 const MAX_DIAGNOSTIC_ITEMS = 32;
+const MAX_DIAGNOSTIC_BYTES = 256 * 1024;
 const MAX_CAPTURE_BYTES = 16 * 1024 * 1024;
 const SUMMARY_TAIL_CHARS = 512;
 const SUMMARY_LINE_RE = /^Ran \d+ tests? across \d+ files?\. \[[^\]]+\]\r?$/m;
@@ -303,17 +305,25 @@ function signalGroup(pid: number | undefined, sig: NodeJS.Signals, fallbackToPid
   }
 }
 
-function runQuickCommand(command: string, args: string[], timeoutMs: number): Promise<string> {
+function runQuickCommand(command: string, args: string[], timeoutMs: number, onLine?: (line: string) => void): Promise<string> {
   return new Promise<string>((resolve) => {
     let settled = false;
     const chunks: Buffer[] = [];
     let bytes = 0;
+    const flush = () => {
+      const data = Buffer.concat(chunks, bytes);
+      const output = onLine ? new StringDecoder("utf8").write(data) : data.toString("utf8");
+      chunks.length = 0;
+      bytes = 0;
+      if (output) onLine?.(output);
+      return output;
+    };
     const child = spawn(command, args, { stdio: ["ignore", "pipe", "ignore"] });
     const done = () => {
       if (settled) return;
       settled = true;
       clearTimeout(timer);
-      resolve(Buffer.concat(chunks).toString("utf8"));
+      resolve(flush());
     };
     const timer = setTimeout(() => {
       try {
@@ -325,9 +335,25 @@ function runQuickCommand(command: string, args: string[], timeoutMs: number): Pr
     }, timeoutMs);
     timer.unref();
     child.stdout.on("data", (chunk: Buffer) => {
-      if (bytes >= 256 * 1024) return;
-      chunks.push(chunk);
-      bytes += chunk.length;
+      if (!onLine) {
+        if (bytes >= MAX_DIAGNOSTIC_BYTES) return;
+        chunks.push(chunk);
+        bytes += chunk.length;
+        return;
+      }
+      let start = 0;
+      while (start < chunk.length) {
+        const newline = chunk.indexOf(10, start);
+        const end = newline < 0 ? chunk.length : newline;
+        const length = Math.min(end - start, MAX_DIAGNOSTIC_BYTES - bytes);
+        if (length > 0) {
+          chunks.push(chunk.subarray(start, start + length));
+          bytes += length;
+        }
+        if (newline < 0) break;
+        flush();
+        start = newline + 1;
+      }
     });
     child.once("error", done);
     child.once("close", done);
@@ -354,42 +380,83 @@ function readLinuxOpenHandles(pid: number): string[] {
   return handles;
 }
 
+async function readProcessTree(pid: number, timeoutMs: number): Promise<string[]> {
+  const deadline = performance.now() + timeoutMs;
+  const columns = "pid=,ppid=,pgid=,stat=,command=";
+  const related = new Set([pid]);
+  const rows = new Map<number, { parent: number; group: number }>();
+  const text = new Map<number, string>();
+  let pendingBytes = 0;
+  let knownRows = 0;
+
+  const collect = (line: string, missing?: Set<number>) => {
+    const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(?:(\S+)(?:\s+(.*))?)?$/.exec(line);
+    if (!match) return;
+    const child = Number(match[1]);
+    const parent = Number(match[2]);
+    const group = Number(match[3]);
+    const command = match[5]?.trim();
+    if (missing) {
+      if (!command) return;
+      const original = rows.get(child);
+      if (!missing.has(child) || original?.parent !== parent || original.group !== group) return;
+      missing.delete(child);
+    } else {
+      if (rows.has(child)) return;
+      const connected = child === pid || group === pid || related.has(parent);
+      if (!connected && parent <= 1) return;
+      rows.set(child, { parent, group });
+      if (connected) related.add(child);
+      if (!command) return;
+      if (connected) {
+        if (++knownRows > MAX_DIAGNOSTIC_ITEMS) return;
+      } else {
+        pendingBytes += Buffer.byteLength(line);
+        if (pendingBytes > MAX_DIAGNOSTIC_BYTES) return;
+      }
+    }
+    text.set(child, `  pid=${child} ppid=${parent} pgid=${group} stat=${match[4]} cmd=${command}`);
+  };
+
+  await runQuickCommand("ps", ["-eo", columns], timeoutMs, collect);
+  const selected: number[] = [];
+  const visited = new Set<number>();
+  const missing = new Set<number>();
+  let captured = 0;
+  for (const child of rows.keys()) {
+    let ancestor = child;
+    const chain: number[] = [];
+    while (!related.has(ancestor) && !visited.has(ancestor)) {
+      const parent = rows.get(ancestor)?.parent;
+      if (parent === undefined) break;
+      visited.add(ancestor);
+      chain.push(ancestor);
+      ancestor = parent;
+    }
+    if (!related.has(ancestor)) continue;
+    for (const descendant of chain) related.add(descendant);
+    if (text.has(child)) captured++;
+    else if (selected.length < MAX_DIAGNOSTIC_ITEMS) missing.add(child);
+    else continue;
+    selected.push(child);
+    if (captured === MAX_DIAGNOSTIC_ITEMS) break;
+  }
+  const remaining = deadline - performance.now();
+  if (missing.size && remaining > 0) {
+    await runQuickCommand("ps", ["-p", [...missing].join(","), "-o", columns], remaining, (line) => collect(line, missing));
+  }
+  return selected
+    .map((child) => text.get(child))
+    .filter((line) => line !== undefined)
+    .slice(0, MAX_DIAGNOSTIC_ITEMS);
+}
+
 export async function diagnoseHungProcess(pid: number | undefined, timeoutMs = DIAGNOSE_TIMEOUT_MS): Promise<string | null> {
   if (pid === undefined || pid <= 0) return null;
   const sections: string[] = [];
 
-  const psOut = await runQuickCommand("ps", ["-eo", "pid=,ppid=,pgid=,stat=,command="], timeoutMs);
-  if (psOut.trim().length > 0) {
-    type ProcRow = { pid: number; ppid: number; pgid: number; stat: string; command: string };
-    const rows: ProcRow[] = [];
-    for (const rawLine of psOut.split("\n")) {
-      const match = /^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\S+)\s+(.*)$/.exec(rawLine);
-      if (match === null) continue;
-      rows.push({
-        pid: Number(match[1]),
-        ppid: Number(match[2]),
-        pgid: Number(match[3]),
-        stat: match[4] as string,
-        command: (match[5] as string).trim(),
-      });
-    }
-    const related = new Set<number>([pid]);
-    let grew = true;
-    while (grew) {
-      grew = false;
-      for (const row of rows) {
-        if (!related.has(row.pid) && (row.pgid === pid || related.has(row.ppid))) {
-          related.add(row.pid);
-          grew = true;
-        }
-      }
-    }
-    const matched = rows
-      .filter((row) => related.has(row.pid))
-      .slice(0, MAX_DIAGNOSTIC_ITEMS)
-      .map((row) => `  pid=${row.pid} ppid=${row.ppid} pgid=${row.pgid} stat=${row.stat} cmd=${row.command}`);
-    if (matched.length > 0) sections.push(`processes:\n${matched.join("\n")}`);
-  }
+  const matched = await readProcessTree(pid, timeoutMs);
+  if (matched.length > 0) sections.push(`processes:\n${matched.join("\n")}`);
 
   let handles: string[] = [];
   if (process.platform === "linux") {

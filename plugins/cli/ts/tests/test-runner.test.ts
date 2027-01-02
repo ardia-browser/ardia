@@ -5,7 +5,7 @@ import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { discoverTestFiles, fileFailed, matchGlob, noTestsMatched, parseRunnerArgs, runSuite } from "../scripts/test-runner.ts";
+import { diagnoseHungProcess, discoverTestFiles, fileFailed, matchGlob, noTestsMatched, parseRunnerArgs, runSuite } from "../scripts/test-runner.ts";
 import { killPidIfCommandMatches } from "./reap-pid.ts";
 
 const TS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -206,6 +206,201 @@ describe("test-runner process isolation, timeout, and pipe hygiene", () => {
     expect([fileFailed(byFile.get("other.test.ts")!), noTestsMatched(byFile.get("other.test.ts")!)]).toEqual([false, true]);
     expect([fileFailed(byFile.get("bad.test.ts")!), noTestsMatched(byFile.get("bad.test.ts")!)]).toEqual([true, false]);
   }, 30_000);
+
+  async function diagnoseRows(rows: string[], followUp = "", timeoutMs?: number, afterSnapshot = ""): Promise<string> {
+    const dir = makeScratch("ardia-tr-ps-");
+    fs.writeFileSync(path.join(dir, "ps.rows"), rows.join("\n"));
+    const script = ['#!/bin/sh', 'if [ "$1" = "-p" ]; then', followUp || 'exec /bin/cat "$0.rows"', 'fi', '/bin/cat "$0.rows"', afterSnapshot];
+    fs.writeFileSync(path.join(dir, "ps"), script.join("\n"), { mode: 0o755 });
+    const oldPath = process.env.PATH;
+    process.env.PATH = dir;
+    try {
+      return (await diagnoseHungProcess(9000101, timeoutMs)) ?? "";
+    } finally {
+      if (oldPath === undefined) delete process.env.PATH;
+      else process.env.PATH = oldPath;
+    }
+  }
+
+  test("ps ancestry needs a delimited PGID but no status or command", async () => {
+    const rows = ["9000103 9000102 8 S grand", "9000101 1 9000101 S worker"];
+    const ids = "  9000102  9000101  987";
+    for (const end of ["", " ", " S", " Ss+", " Ss+  "]) {
+      const diagnostics = await diagnoseRows([...rows, ids + end], "exit 0");
+      const commands = diagnostics.split("\n").slice(1).map((line) => line.split("cmd=")[1]);
+      expect(commands).toEqual(end ? ["grand", "worker"] : ["worker"]);
+    }
+    const unrelated = await diagnoseRows([...rows, "9000102 2 9000101"], "exit 0");
+    expect(unrelated).not.toContain("cmd=grand");
+  });
+
+  test("ps ancestry survives a timeout or a resumed page ending inside the status", async () => {
+    const grand = "9000103 9000102 8 S grand";
+    const worker = "9000101 1 9000101 S worker";
+    const parent = "9000102 9000101 987 S";
+    const padding = "7000000 1 7 S ".padEnd(4096 - grand.length - worker.length - parent.length - 3, "x");
+    const rows = [grand, worker, padding, parent];
+    const stalled = await diagnoseRows(rows, "exit 0", 500, "exec /bin/sleep 5");
+    expect(stalled.split("\n").slice(1).map((line) => line.split("cmd=")[1])).toEqual(["grand", "worker"]);
+    const resumed = await diagnoseRows(rows, "exit 0", 1500, "/bin/sleep 0.05; echo 's+ parent🙂'");
+    expect(resumed).toContain("stat=Ss+ cmd=parent🙂");
+    expect(resumed).toContain("cmd=grand");
+  });
+
+  test("diagnoses a worker and its process tree after large ps output", async () => {
+    const rows = [
+      "9000104 9000103 9000104 S grandchild",
+      ...Array.from({ length: 1024 }, (_, i) => `${1000 + i} 1 1 S unrelated ${"x".repeat(512)}`),
+      "9000101 1 9000101 S bun test hang.test.ts",
+      "9000102 1 9000101 S group member",
+      "9000103 9000101 9000103 S detached child",
+    ];
+    const diagnostics = await diagnoseRows(rows);
+    expect(diagnostics).toContain("processes:");
+    expect(diagnostics).toContain("pid=9000101 ppid=1 pgid=9000101 stat=S cmd=bun test hang.test.ts");
+    expect(diagnostics).toContain("cmd=group member");
+    expect(diagnostics).toContain("cmd=detached child");
+    expect(diagnostics).toContain("cmd=grandchild");
+    expect(diagnostics).not.toContain("unrelated");
+  });
+
+  test("keeps detached descendants after unrelated ps rows with non-init parents", async () => {
+    const diagnostics = await diagnoseRows([
+      ...Array.from({ length: 9000 }, (_, i) => `${10000 + i} 2 2 S unrelated process with arguments`),
+      "9000103 9000102 8 S grandchild",
+      "9000102 9000101 9 S child",
+      "9000101 1 9000101 S worker",
+    ]);
+    expect(diagnostics).toContain("cmd=grandchild");
+    expect(diagnostics).not.toContain("unrelated");
+  });
+
+  test("selects the first 32 ps rows after resolving a reversed process tree", async () => {
+    const diagnostics = await diagnoseRows([
+      ...Array.from({ length: 128 }, (_, i) => `${9000102 + i} ${9000101 + i} 8 S child${i + 1}`).reverse(),
+      "9000101 1 9000101 S worker",
+    ]);
+    expect(diagnostics.split("\n").slice(1).map((line) => line.split("cmd=")[1])).toEqual(
+      Array.from({ length: 32 }, (_, i) => `child${128 - i}`),
+    );
+  });
+
+  test("keeps an early ps row linked by a child after 32 matches", async () => {
+    const diagnostics = await diagnoseRows([
+      "9000103 9000102 8 S grandchild",
+      "9000101 1 9000101 S worker",
+      ...Array.from({ length: 31 }, (_, i) => `${10000 + i} 1 9000101 S peer${i}`),
+      "9000102 9000101 9 S child",
+    ]);
+    expect(diagnostics).toContain("cmd=grandchild");
+    expect(diagnostics).toContain("cmd=peer29");
+    expect(diagnostics).not.toContain("cmd=peer30");
+  });
+
+  test("preserves long Unicode commands in ps rows", async () => {
+    const prefix = "9000101 1 9000101 S ";
+    const command = "x".repeat(2047 - prefix.length) + "🙂" + "y".repeat(1000);
+    expect(await diagnoseRows([prefix + command])).toContain(`cmd=${command}`);
+  });
+
+  function uncachedRows(count: number): string[] {
+    return [
+      "101 2 2 S ".padEnd(131069, "x"),
+      "102 2 2 S ".padEnd(131069, "x"),
+      ...Array.from({ length: count }, (_, i) => `${9000103 + i} 9000102 8 S g${i}`),
+      "9000102 9000101 9 S child",
+      "9000101 1 9000101 S worker",
+    ];
+  }
+
+  for (const [name, followUp] of [["empty", "exit 0"], ["stalled", "exec /bin/sleep 5"]] as const) {
+    test(`ps recovery keeps captured rows after a lookup returns ${name}`, async () => {
+      const diagnostics = await diagnoseRows(uncachedRows(32), followUp, 500);
+      expect(diagnostics).toContain("cmd=child");
+      expect(diagnostics).toContain("cmd=worker");
+    });
+  }
+
+  test("partial ps recovery fills available slots in snapshot order for every recovery count", async () => {
+    const rows = [
+      ...uncachedRows(32),
+      ...Array.from({ length: 30 }, (_, i) => `${9000200 + i} 9000101 9 S d${i}`),
+    ];
+    const captured = ["child", "worker", ...Array.from({ length: 30 }, (_, i) => `d${i}`)];
+    for (let count = 0; count <= 32; count++) {
+      const recovered = rows.slice(2, 2 + count).reverse();
+      const followUp = [...recovered.map((row) => `echo "${row}"`), "exit 0"].join("\n");
+      const diagnostics = await diagnoseRows(rows, followUp);
+      const expected = [...Array.from({ length: count }, (_, i) => `g${i}`), ...captured];
+      expect(diagnostics.split("\n").slice(1).map((line) => line.split("cmd=")[1])).toEqual(expected.slice(0, 32));
+    }
+  }, 30_000);
+
+  test("partial ps recovery keeps later rows when a selected child is cached", async () => {
+    const diagnostics = await diagnoseRows(uncachedRows(31), "exit 1");
+    expect(diagnostics).toContain("cmd=child");
+    expect(diagnostics).toContain("cmd=worker");
+  });
+
+  test("partial ps recovery keeps captured rows when a lookup stalls after mismatches", async () => {
+    const diagnostics = await diagnoseRows(uncachedRows(32), [
+      'echo "9000105 1 8 S reparented"',
+      'echo "9000104 9000102 77 S changed"',
+      'echo "9000103 9000102 8 S first"',
+      "exec /bin/sleep 5",
+    ].join("\n"), 500);
+    expect(diagnostics.split("\n").slice(1).map((line) => line.split("cmd=")[1])).toEqual(["first", "child", "worker"]);
+  });
+
+  for (const bytes of [0, 1, 2, 3, 4]) {
+    test(`ps recovery requires a usable command after ${bytes} bytes of the first emoji`, async () => {
+      const rows = uncachedRows(1);
+      const children = Array.from({ length: 30 }, (_, i) => `d${i}`);
+      rows.splice(-1, 0, ...children.map((name, i) => `${9000200 + i} 9000101 9 S ${name}`));
+      const encoded = ["\\360", "\\237", "\\231", "\\202"].slice(0, bytes).join("");
+      const diagnostics = await diagnoseRows(rows, `printf '9000103 9000102 8 S ${encoded}'; exec /bin/sleep 5`, 500);
+      const expected = ["child", ...children, "worker"];
+      if (bytes === 4) expected.unshift("🙂");
+      expect(diagnostics.split("\n").slice(1).map((line) => line.split("cmd=")[1])).toEqual(expected.slice(0, 32));
+    });
+  }
+
+  test("rows without a usable command still link descendants without taking output slots", async () => {
+    const diagnostics = await diagnoseRows([
+      "9000103 9000102 8 S grandchild",
+      "9000102 9000101 9 S ",
+      ...Array.from({ length: 32 }, (_, i) => `${9000200 + i} 9000101 9 S   `),
+      "9000101 1 9000101 S worker",
+    ], 'echo "9000102 9000101 9 S   "; exit 0');
+    expect(diagnostics.split("\n").slice(1).map((line) => line.split("cmd=")[1])).toEqual(["grandchild", "worker"]);
+  });
+
+  test("ps recovery accepts a usable command after a blank reply for the same PID", async () => {
+    const diagnostics = await diagnoseRows(uncachedRows(1), [
+      'echo "9000103 9000102 8 S   "',
+      'echo "9000103 9000102 8 S recovered"',
+      'echo "9000101 1 9000101 S "',
+      "exit 0",
+    ].join("\n"));
+    expect(diagnostics.split("\n").slice(1).map((line) => line.split("cmd=")[1])).toEqual(["recovered", "child", "worker"]);
+  });
+
+  test("ps recovery rejects a changed process group", async () => {
+    const diagnostics = await diagnoseRows(uncachedRows(1), 'echo "9000103 9000102 77 R replacement"; exit 0');
+    expect(diagnostics).toContain("cmd=worker");
+    expect(diagnostics).not.toContain("replacement");
+  });
+
+  test("ps recovery drops incomplete UTF-8 at the line limit", async () => {
+    const line = "9000101 1 9000101 S ".padEnd(262142, "z");
+    const diagnostics = await diagnoseRows([line + "🙂OK"]);
+    expect(diagnostics.endsWith("zzz")).toBe(true);
+  });
+
+  test("ps recovery drops incomplete UTF-8 when the lookup stalls", async () => {
+    const diagnostics = await diagnoseRows(uncachedRows(1), "printf '9000103 9000102 8 S cut\\360\\237'; exec /bin/sleep 5", 500);
+    expect(diagnostics).toContain("cmd=cut\n");
+  });
 
   test("enforces per-file timeout and reaps the hung worker's child process group", async () => {
     const dir = makeScratch("ardia-tr-timeout-");

@@ -25,6 +25,25 @@ fn same_page(entry: &ClosedTab, pin: &Tab, s: &BrowserState) -> bool {
     entry.tab.url == pin.url && pin_of(s, entry).is_some_and(|t| t.pin_key() == pin.pin_key())
 }
 
+fn left_with_its_split(
+    entry: &ClosedTab,
+    pin: &Tab,
+    before: &BrowserState,
+    after: &BrowserState,
+) -> bool {
+    let pane = entry.tab_id.as_ref().and_then(|id| before.tabs.get(id));
+    let docked = pane.filter(|t| t.pin_key() == pin.pin_key()).and_then(|t| {
+        let split = before.split_of(t.id.as_str())?;
+        split.origins.contains_key(&t.id).then_some(split)
+    });
+    let half_unpinned = docked.is_some_and(|split| {
+        let mut panes = split.tab_ids().into_iter();
+        panes.any(|p| !before.in_pinned_container(p.as_str()))
+    });
+    let gone = after.tabs.values().all(|t| t.pin_key() != pin.pin_key());
+    half_unpinned && gone && entry.tab.url == pin.url
+}
+
 fn loaded_somewhere(s: &BrowserState, pin: &Tab) -> bool {
     s.tabs
         .values()
@@ -52,7 +71,11 @@ fn assert_pages_kept(before: &BrowserState, after: &BrowserState) {
             .tabs
             .values()
             .any(|t| t.pin_key() == pin.pin_key() && t.url == pin.url);
-        let listed = after.closed.tabs.iter().any(|e| same_page(e, pin, after));
+        let listed = after
+            .closed
+            .tabs
+            .iter()
+            .any(|e| same_page(e, pin, after) || left_with_its_split(e, pin, before, after));
         assert!(shown || listed, "{} is lost", pin.url);
     }
 }

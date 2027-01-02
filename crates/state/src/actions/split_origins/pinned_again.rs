@@ -46,6 +46,17 @@ impl Tx<'_> {
         }
     }
 
+    pub(in crate::actions) fn leaves_pins_on_close(&self, tab: &TabId) -> bool {
+        let Some(split) = self.s.split_of(tab.as_str()) else {
+            return false;
+        };
+        let (Some(origin), Some(pane)) = (split.origins.get(tab), self.s.tabs.get(tab)) else {
+            return false;
+        };
+        let mut panes = split.tab_ids().into_iter();
+        panes.any(|p| !self.s.in_pinned_container(p.as_str())) && !self.leads_to_pins(pane, origin)
+    }
+
     fn leads_to_pins(&self, pane: &Tab, origin: &PaneOrigin) -> bool {
         let mut inner_first = origin.groups.iter().rev();
         let still_there = inner_first.find_map(|g| {

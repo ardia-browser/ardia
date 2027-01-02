@@ -764,7 +764,11 @@ impl Tx<'_> {
             .iter()
             .filter(|id| self.s.tabs.contains_key(*id))
             .cloned()
-            .partition(|id| record && self.s.keeps_pin_on_close(&self.s.tabs[id]));
+            .partition(|id| {
+                record
+                    && self.s.keeps_pin_on_close(&self.s.tabs[id])
+                    && !self.leaves_pins_on_close(id)
+            });
         let left_top_apps = self.pinned_panes(&pinned);
         self.forget_returns_to(&left_top_apps);
         let gone: HashSet<&TabId> = regular.iter().collect();
@@ -814,6 +818,15 @@ impl Tx<'_> {
         }
         let mut switched = 0;
         for (window, closes, shows_next) in emptied {
+            if closes {
+                let leaving: HashSet<TabId> = regular
+                    .iter()
+                    .filter(|id| self.s.tabs.get(*id).is_some_and(|t| t.window_id == window))
+                    .filter(|id| self.leaves_pins_on_close(id))
+                    .cloned()
+                    .collect();
+                self.detach_unloaded_from_splits(&leaving);
+            }
             match (closes, shows_next) {
                 (true, Some((profile, landing))) => {
                     if self.show_profile_left_open(&window, &profile, &landing) {

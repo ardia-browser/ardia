@@ -88,6 +88,20 @@ fn entry_shows_group(
         .any(|child| entry_shows_group(state, window, child, key))
 }
 
+fn pinned_entry_matches(
+    pinned: &[model::Entry],
+    retained: live_folders::FoldedPinned<'_>,
+    mut predicate: impl FnMut(&model::Entry) -> bool,
+) -> bool {
+    match retained {
+        live_folders::FoldedPinned::Expanded => pinned.iter().any(predicate),
+        live_folders::FoldedPinned::Entry { index, tab } => pinned
+            .get(index)
+            .is_some_and(|entry| model::with_folded_pin_kept(Some(tab), || predicate(entry))),
+        live_folders::FoldedPinned::Empty | live_folders::FoldedPinned::LiveFolder { .. } => false,
+    }
+}
+
 pub(super) fn page_requires_live_render(c: &Chrome, profile: &ProfileId) -> bool {
     let window = c.window.id.as_str();
     if page_slots_require_live_render(window)
@@ -97,17 +111,22 @@ pub(super) fn page_requires_live_render(c: &Chrome, profile: &ProfileId) -> bool
         return true;
     }
     let sections = c.sections;
+    let retained = std::cell::OnceCell::new();
+    let retained =
+        || *retained.get_or_init(|| live_folders::folded_pinned(c, profile, &sections.pinned));
     shown_matching(SlotId::SidebarTabRow, window, |key| {
-        sections
-            .pinned
+        pinned_entry_matches(&sections.pinned, retained(), |entry| {
+            entry_shows_tab(c.state, window, entry, key)
+        }) || sections
+            .unpinned
             .iter()
-            .chain(&sections.unpinned)
             .any(|entry| entry_shows_tab(c.state, window, entry, key))
     }) || shown_matching(SlotId::SidebarGroupRow, window, |key| {
-        sections
-            .pinned
+        pinned_entry_matches(&sections.pinned, retained(), |entry| {
+            entry_shows_group(c.state, window, entry, key)
+        }) || sections
+            .unpinned
             .iter()
-            .chain(&sections.unpinned)
             .any(|entry| entry_shows_group(c.state, window, entry, key))
     })
 }

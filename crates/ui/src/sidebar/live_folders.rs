@@ -42,8 +42,10 @@ pub use glyphs::{
     glyph, refresh_arrow_spinner, refresh_spinner, sf,
 };
 pub use recording::has_folders;
+pub(super) use recording::{
+    FoldedPinned, PinnedMark, folded_pinned, folding, requires_live_render, take_drawn,
+};
 use recording::{FolderBlock, folders, note_drawn};
-pub(super) use recording::{PinnedMark, folding, requires_live_render, take_drawn};
 use rows::{
     Completion, Folder, FolderData, Item, Note, Row, Section, active_live_tab, entry_anchor,
     folder_item_tabs, folder_note, folder_rows, keep_key, place_live, pr_badge, service_icon,
@@ -1253,38 +1255,19 @@ pub fn pinned_list(
         .filter(|(_, (f, _))| &f.profile_id == profile)
         .map(|(i, (f, _))| (f.clone(), usize::MAX - i))
         .collect();
-    let folded = (!pinned.is_empty() || !shown.is_empty())
-        && crate::sidebar::clear_divider::pinned_collapsed(c, profile);
-    let kept = if folded {
-        let active = c.active.map(|tab| &tab.id);
-        let live = c.active.and_then(|tab| {
-            let item = tab.live_item.as_ref()?;
-            shown
-                .iter()
-                .find(|(folder, _)| folder.id == item.folder_id)
-                .map(|(_, slot)| (*slot, &tab.id))
-        });
-        live.or_else(|| {
-            pinned
-                .iter()
-                .enumerate()
-                .filter_map(|(slot, entry)| Some((slot, entry.most_recent_tab(active)?)))
-                .max_by_key(|(_, tab)| (Some(&tab.id) == active, tab.last_active_at))
-                .filter(|(_, tab)| {
-                    Some(&tab.id) == active || !state::closed::is_closed_pin(c.state, &tab.id)
-                })
-                .map(|(slot, tab)| (slot, &tab.id))
-        })
-    } else {
-        None
+    let retained = folded_pinned(c, profile, pinned);
+    let folded = !matches!(retained, FoldedPinned::Expanded);
+    let (kept_slot, kept_id) = match retained {
+        FoldedPinned::Expanded | FoldedPinned::Empty => (None, None),
+        FoldedPinned::LiveFolder { slot, tab } => (Some(slot), Some(tab)),
+        FoldedPinned::Entry { index, tab } => (Some(index), Some(tab)),
     };
-    let kept_id = kept.map(|(_, id)| id);
     let (placed, tail_from) = place_live(entries, &shown);
     let trailing: HashSet<usize> = placed[tail_from..].iter().copied().collect();
     let slots: Vec<usize> = placed
         .into_iter()
         .filter(|slot| *slot < pinned.len() || folders.get(usize::MAX - slot).is_some())
-        .filter(|slot| !folded || kept.is_some_and(|(index, _)| index == *slot))
+        .filter(|slot| !folded || kept_slot == Some(*slot))
         .collect();
     if slots.is_empty() {
         return None;

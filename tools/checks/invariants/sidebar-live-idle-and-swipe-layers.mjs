@@ -20,8 +20,12 @@ test("profile swipe live-render checks and group band lookups stay scoped to eac
   const pageLive = bodyOf(`${ui}/sidebar/slots.rs`, "page_requires_live_render");
   assert.match(pageLive, /shown_for\(SlotId::SidebarTabs,\s*window,\s*Some\(profile\.as_str\(\)\)\)/);
   assert.match(pageLive, /shown_for\(SlotId::SidebarPinned,\s*window,\s*Some\(profile\.as_str\(\)\)\)/);
+  assert.match(pageLive, /live_folders::folded_pinned\(/);
   assert.match(pageLive, /shown_matching\(SlotId::SidebarTabRow,/);
   assert.match(pageLive, /shown_matching\(SlotId::SidebarGroupRow,/);
+
+  const pinnedMatch = bodyOf(`${ui}/sidebar/slots.rs`, "pinned_entry_matches");
+  assert.match(pinnedMatch, /model::with_folded_pin_kept\(Some\(tab\),/);
 
   const groupBlock = bodyOf(`${ui}/sidebar/group_list.rs`, "group_block");
   assert.match(groupBlock, /c\.sections\.profile\.as_ref\(\)\.unwrap_or\(&c\.window\.profile_id\)/);
@@ -32,6 +36,10 @@ test("unchanged live state reuses the previous LiveFeed and skips observer notif
   assert.match(feed, /feed\.folders == folders/);
 
   const update = bodyOf(`${app}/live/mod.rs`, "update");
-  assert.match(update, /if \*state == \*before \{[\s\S]*?\*guard = before;/);
-  assert.match(update, /if changed \{\s*self\.changed\(persist\);/);
+  assert.doesNotMatch(update, /Arc::clone\(&guard\)/);
+
+  const updateIf = bodyOf(`${app}/live/mod.rs`, "update_if");
+  assert.doesNotMatch(updateIf, /Arc::clone\(&guard\)/);
+  assert.match(updateIf, /if !needed\(&guard\) \{\s*return false;\s*\}/);
+  assert.match(updateIf, /self\.changed\(persist\);/);
 });

@@ -15,8 +15,8 @@ use std::time::Duration;
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
 use state::live::{
-    CompletionState, FolderError, FolderState, LiveAccount, LiveCommand, LiveError, LiveErrorKind,
-    LiveFilters, LiveFolder, LiveItem, LiveSourceId, LiveState, order_items,
+    CompletionState, FolderError, FolderState, LiveCommand, LiveError, LiveErrorKind, LiveFilters,
+    LiveFolder, LiveItem, LiveSourceId, LiveState, order_items,
 };
 use state::model::LiveItem as TabLiveItem;
 use state::{Action, BrowserStore, NewTab, TabId, WindowId};
@@ -247,62 +247,59 @@ impl LiveHub {
         self.source_generations[source_slot(source)].fetch_add(1, Ordering::AcqRel);
     }
 
-    pub(crate) fn mark_accounts_changed(&self, source: LiveSourceId) {
-        let guard = self.state.lock();
-        self.bump_source_gen(source);
-        self.next_auto_at.lock().retain(|id, _| {
-            guard
-                .folders
-                .get(id)
-                .is_some_and(|f| !f.sources.contains(&source))
-        });
-    }
-
     pub fn update<R>(&self, persist: bool, change: impl FnOnce(&mut LiveState) -> R) -> R {
-        let (out, changed) = {
+        let out = {
             let mut guard = self.state.lock();
-            let before = Arc::clone(&guard);
+            let before_accounts = guard.accounts.clone();
+            let before_folders = guard.folders.clone();
             let state = Arc::make_mut(&mut guard);
             let out = change(state);
-            if *state == *before {
-                *guard = before;
-                (out, false)
-            } else {
-                if state.accounts != before.accounts {
-                    for src in [
-                        LiveSourceId::Github,
-                        LiveSourceId::Bitbucket,
-                        LiveSourceId::Notion,
-                        LiveSourceId::Confluence,
-                        LiveSourceId::Gdrive,
-                    ] {
-                        if state.accounts.get(&src) != before.accounts.get(&src) {
-                            self.bump_source_gen(src);
-                        }
-                    }
-                    self.next_auto_at.lock().retain(|id, _| {
-                        state.folders.get(id).is_some_and(|f| {
-                            f.sources
-                                .iter()
-                                .all(|src| state.accounts.get(src) == before.accounts.get(src))
-                        })
-                    });
-                } else if state.folders != before.folders {
-                    let mut next_auto = self.next_auto_at.lock();
-                    next_auto.retain(|id, _| {
-                        state
-                            .folders
-                            .get(id)
-                            .is_some_and(|f| before.folders.get(id) == Some(f))
-                    });
-                }
-                (out, true)
-            }
+            self.sync_auto_schedule(&before_accounts, &before_folders, state);
+            out
         };
-        if changed {
-            self.changed(persist);
-        }
+        self.changed(persist);
         out
+    }
+
+    pub fn update_if(
+        &self,
+        persist: bool,
+        needed: impl FnOnce(&LiveState) -> bool,
+        change: impl FnOnce(&mut LiveState),
+    ) -> bool {
+        {
+            let mut guard = self.state.lock();
+            if !needed(&guard) {
+                return false;
+            }
+            let before_accounts = guard.accounts.clone();
+            let before_folders = guard.folders.clone();
+            let state = Arc::make_mut(&mut guard);
+            change(state);
+            self.sync_auto_schedule(&before_accounts, &before_folders, state);
+        }
+        self.changed(persist);
+        true
+    }
+
+    fn set_folder_state(&self, folder_id: &str, next: FolderState) -> bool {
+        self.update_if(
+            false,
+            |s| s.status.get(folder_id).is_none_or(|st| st.state != next),
+            |s| s.set_status(folder_id, |st| st.state = next),
+        )
+    }
+
+    fn record_github_session(
+        &self,
+        profile: &str,
+        status: Option<state::live::GithubSessionStatus>,
+    ) -> bool {
+        self.update_if(
+            false,
+            |s| s.github_sessions.get(profile) != status.as_ref(),
+            |s| s.record_github_session(profile, status.clone()),
+        )
     }
 
     fn schedule(&self, at: i64, timer: Timer) {
@@ -348,7 +345,7 @@ impl LiveHub {
         }
         let (_, status) =
             session::fetch_github_session(runner.as_ref(), profile, LiveFilters::default());
-        self.update(false, |s| s.record_github_session(profile, status));
+        self.record_github_session(profile, status);
     }
 
     fn send(&self, job: Job) {
@@ -452,7 +449,11 @@ impl LiveHub {
         match command {
             LiveCommand::Refresh { folder, manual } => {
                 if manual {
-                    self.update(true, |s| s.unhide(&folder));
+                    self.update_if(
+                        true,
+                        |s| s.hidden.get(&folder).is_some_and(|h| !h.is_empty()),
+                        |s| s.unhide(&folder),
+                    );
                 }
                 self.ask_refresh(folder, manual);
             }
@@ -479,7 +480,11 @@ impl LiveHub {
             }
             LiveCommand::RemoveFolder { folder } => {
                 self.close_folder_tabs(&folder);
-                self.update(true, |s| s.remove_folder(&folder));
+                self.update_if(
+                    true,
+                    |s| s.folders.contains_key(&folder),
+                    |s| s.remove_folder(&folder),
+                );
             }
             LiveCommand::OpenItem {
                 window,
@@ -499,22 +504,28 @@ impl LiveHub {
             }
             LiveCommand::Disconnect { source } => self.disconnect(source),
             LiveCommand::SetGithubSession { on } => {
-                self.update(true, |s| {
-                    s.apply_local(&LiveCommand::SetGithubSession { on }, now);
-                });
+                self.update_if(
+                    true,
+                    |s| s.github_session_off != !on,
+                    |s| {
+                        s.apply_local(&LiveCommand::SetGithubSession { on }, now);
+                    },
+                );
                 self.bump_source_gen(LiveSourceId::Github);
                 self.shared_fetches.lock().clear();
                 self.ask_refresh_github_folders();
             }
             LiveCommand::CheckGithubSession { profile } => {
-                self.update(false, |s| {
-                    if matches!(
-                        s.github_sessions.get(&profile),
-                        Some(state::live::GithubSessionStatus::CheckFailed { .. })
-                    ) {
-                        s.record_github_session(&profile, None);
-                    }
-                });
+                self.update_if(
+                    false,
+                    |s| {
+                        matches!(
+                            s.github_sessions.get(&profile),
+                            Some(state::live::GithubSessionStatus::CheckFailed { .. })
+                        )
+                    },
+                    |s| s.record_github_session(&profile, None),
+                );
                 self.send(Job::CheckSession { profile });
             }
             LiveCommand::SetQuery { folder, query } => self.set_query(folder, &query),
@@ -533,53 +544,6 @@ impl LiveHub {
         let state = store.snapshot();
         let w = state.window(window.as_str())?;
         (w.kind != state::windows::WindowKind::Incognito).then(|| w.profile_id.as_str().to_owned())
-    }
-
-    fn set_account_state(
-        &self,
-        source: LiveSourceId,
-        account: Option<LiveAccount>,
-        next_github_gen: Option<u64>,
-    ) {
-        let _ui = (source == LiveSourceId::Github).then(|| self.github_ui.lock());
-        let mut guard = self.state.lock();
-        let state = Arc::make_mut(&mut guard);
-        if source == LiveSourceId::Github {
-            self.github_marks
-                .account_changes(state.accounts.get(&source), account.as_ref());
-        }
-        state.set_account(source, account);
-        self.bump_source_gen(source);
-        self.next_auto_at.lock().retain(|id, _| {
-            state
-                .folders
-                .get(id)
-                .is_some_and(|f| !f.sources.contains(&source))
-        });
-        if source == LiveSourceId::Github {
-            if let Some(next_gen) = next_github_gen {
-                self.github_generation.store(next_gen, Ordering::Release);
-            }
-            let pending: Vec<(String, Vec<String>)> = state
-                .completing
-                .iter()
-                .map(|(folder, ids)| {
-                    (
-                        folder.clone(),
-                        ids.iter()
-                            .filter(|id| id.starts_with("github:"))
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                    )
-                })
-                .filter(|(_, ids)| !ids.is_empty())
-                .collect();
-            for (folder, ids) in pending {
-                state.finish_completing(&folder, &ids);
-            }
-        }
-        drop(guard);
-        self.forget_another_accounts_marks();
     }
 
     pub(crate) fn begin_github_connect(&self) -> u64 {
@@ -704,7 +668,11 @@ impl LiveHub {
                     &[("Authorization", sources::basic(&user, token))],
                     None,
                 )?;
-                self.update(true, |s| s.config.bitbucket_user = user.clone());
+                self.update_if(
+                    true,
+                    |s| s.config.bitbucket_user != user,
+                    |s| s.config.bitbucket_user = user.clone(),
+                );
                 sources::account(
                     me.get("account_id")
                         .and_then(Value::as_str)
@@ -751,10 +719,14 @@ impl LiveHub {
                     &[("Authorization", sources::basic(&email, token))],
                     None,
                 )?;
-                self.update(true, |s| {
-                    s.config.confluence_site = base.clone();
-                    s.config.confluence_email = email.clone();
-                });
+                self.update_if(
+                    true,
+                    |s| s.config.confluence_site != base || s.config.confluence_email != email,
+                    |s| {
+                        s.config.confluence_site = base.clone();
+                        s.config.confluence_email = email.clone();
+                    },
+                );
                 sources::account(
                     me.get("accountId")
                         .and_then(Value::as_str)
@@ -852,9 +824,7 @@ impl LiveHub {
                             &folder.profile_id,
                             folder.filters,
                         );
-                        self.update(false, |s| {
-                            s.record_github_session(&folder.profile_id, status)
-                        });
+                        self.record_github_session(&folder.profile_id, status);
                         return (fetched, false);
                     }
                 }
@@ -1010,15 +980,14 @@ impl LiveHub {
             .get(folder_id)
             .and_then(|s| s.last_fetch)
             .is_some();
-        self.update(false, |s| {
-            s.set_status(folder_id, |st| {
-                st.state = if had_fetch {
-                    FolderState::Updating
-                } else {
-                    FolderState::Initializing
-                }
-            })
-        });
+        self.set_folder_state(
+            folder_id,
+            if had_fetch {
+                FolderState::Updating
+            } else {
+                FolderState::Initializing
+            },
+        );
         let has_github = folder.sources.contains(&LiveSourceId::Github);
         let use_github_session = has_github
             && !before.github_session_off
@@ -1050,9 +1019,7 @@ impl LiveHub {
             return;
         };
         if has_github && self.github_generation.load(Ordering::Acquire) != github_gen {
-            self.update(false, |s| {
-                s.set_status(folder_id, |st| st.state = FolderState::Idle)
-            });
+            self.set_folder_state(folder_id, FolderState::Idle);
             if folder.sources.iter().any(|s| *s != LiveSourceId::Github)
                 || landed.accounts.contains_key(&LiveSourceId::Github)
                 || self.has_session_runner()
@@ -1062,9 +1029,7 @@ impl LiveHub {
             return;
         }
         if current.sources != folder.sources || current.filters != folder.filters {
-            self.update(false, |s| {
-                s.set_status(folder_id, |st| st.state = FolderState::Idle)
-            });
+            self.set_folder_state(folder_id, FolderState::Idle);
             self.ask_refresh(folder_id.to_owned(), interactive);
             return;
         }
@@ -1147,9 +1112,7 @@ impl LiveHub {
                 .is_some_and(|guard| guard.generation() != github_gen)
             {
                 drop(auth);
-                self.update(false, |s| {
-                    s.set_status(folder_id, |st| st.state = FolderState::Idle)
-                });
+                self.set_folder_state(folder_id, FolderState::Idle);
                 if folder.sources.iter().any(|s| *s != LiveSourceId::Github)
                     || self.snapshot().accounts.contains_key(&LiveSourceId::Github)
                     || self.has_session_runner()
@@ -1173,13 +1136,23 @@ impl LiveHub {
                     guard.accounts.contains_key(src)
                         || (*src == LiveSourceId::Github && self.has_session_runner())
                 });
-                if exists {
+                let changed = if exists
+                    && guard
+                        .status
+                        .get(folder_id)
+                        .is_none_or(|st| st.state != FolderState::Idle)
+                {
                     let s = Arc::make_mut(&mut guard);
                     s.set_status(folder_id, |st| st.state = FolderState::Idle);
-                }
+                    true
+                } else {
+                    false
+                };
                 drop(guard);
                 drop(auth);
-                self.changed(false);
+                if changed {
+                    self.changed(false);
+                }
                 if exists && any_connected {
                     self.ask_refresh(folder_id.to_owned(), interactive);
                 }
@@ -1341,9 +1314,17 @@ impl LiveHub {
         let Some(item) = live.folder_item(folder, item_id).cloned() else {
             return;
         };
-        self.update(true, |s| {
-            s.mark_read(folder, Some(&[item_id.to_owned()]));
-        });
+        self.update_if(
+            true,
+            |s| {
+                s.unread
+                    .get(folder)
+                    .is_some_and(|unread| unread.iter().any(|id| id == item_id))
+            },
+            |s| {
+                s.mark_read(folder, Some(&[item_id.to_owned()]));
+            },
+        );
         let state = store.snapshot();
         let existing = state
             .view_tabs(window.as_str(), None)

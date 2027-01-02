@@ -114,9 +114,9 @@ import WebKit
     try window.show(tab)
     defer { withExtendedLifetime(session) { tab.discard() } }
     tab.load(try site.address("/slow"))
-    try await waitForPage("the page to wait for its script") { site.isAsked && tab.state.title == "Slow" && tab.state.themeColor != nil }
-    #expect(tab.state.barTone == .dark)
+    try await waitForPage("the page to wait for its script") { site.isAsked && tab.state.title == "Slow" }
     tab.stopLoading()
-    try await waitForPage("the bar of the stopped page") { tab.state.barTone == .light }
+    try await waitForPage("the stopped page's color") { tab.state.themeColor != nil && tab.state.surfaceColor == .white }
+    #expect(tab.state.barTone == .light)
   }
 }

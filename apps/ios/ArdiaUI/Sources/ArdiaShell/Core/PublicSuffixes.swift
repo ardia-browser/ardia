@@ -1,14 +1,32 @@
+import ArdiaDesign
 import Foundation
+import os
 
-nonisolated enum PublicSuffixes {
-  static let rules: Set<String> = {
-    let list = Bundle.module.url(forResource: "public_suffix_list", withExtension: "dat")
-    let text = list.flatMap { try? String(contentsOf: $0, encoding: .utf8) } ?? ""
-    return Set(text.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("//") }.map { asciiHost(String($0)) })
-  }()
+nonisolated struct PublicSuffixes: Sendable {
+  static let ruleCount = 10_419
 
-  static func contains(_ name: String) -> Bool {
-    guard let dot = name.firstIndex(of: ".") else { return true }
+  private static let log = Logger(subsystem: AppIdentity.current.bundleRoot, category: "blocker")
+
+  static let shared = PublicSuffixes(list: Bundle.module.url(forResource: "public_suffix_list", withExtension: "dat")) { error in
+    log.error("The public suffix list can't be read, so a site covers only itself: \(String(describing: error), privacy: .public)")
+  }
+
+  private let rules: Set<String>?
+
+  init(list: URL?, onFailure: (any Error) -> Void) {
+    do {
+      guard let list else { throw CocoaError(.fileNoSuchFile) }
+      let lines = try String(contentsOf: list, encoding: .utf8).split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("//") }
+      guard lines.count == Self.ruleCount else { throw CocoaError(.fileReadCorruptFile) }
+      rules = Set(lines.map { Self.asciiHost(String($0)) })
+    } catch {
+      rules = nil
+      onFailure(error)
+    }
+  }
+
+  func contains(_ name: String) -> Bool {
+    guard let rules, let dot = name.firstIndex(of: ".") else { return true }
     return rules.contains(name) || rules.contains("*." + name) || (rules.contains("*" + name[dot...]) && !rules.contains("!" + name))
   }
 

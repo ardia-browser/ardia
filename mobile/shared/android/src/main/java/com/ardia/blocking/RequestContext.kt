@@ -1,6 +1,6 @@
 package com.ardia.blocking
 
-internal class RequestContext {
+internal class RequestContext(private val publicSuffixes: () -> PublicSuffixes = { PublicSuffixes.shared }) {
     var raw = CharArray(1024)
     var lower = CharArray(1024)
     var length = 0
@@ -109,7 +109,7 @@ internal class RequestContext {
         if (index == 0) return true
         val before = pageSuffixStarts[index - 1]
         val afterWww = pageSuffixStarts[index] - before == 4 && (before..before + 2).all { pageChars[it] == 'w' }
-        return afterWww || !PublicSuffixes.shared.isSuffix(pageSuffixHashes, index, pageSuffixCount)
+        return afterWww || !publicSuffixes().isSuffix(pageSuffixHashes, index, pageSuffixCount)
     }
 
     fun thirdParty(): Int {
@@ -117,9 +117,9 @@ internal class RequestContext {
         party = if (!pageKnown) {
             PARTY_UNKNOWN
         } else {
-            val suffixes = PublicSuffixes.shared
-            val requestSite = suffixes.registrableStart(lower, hostStart, hostEnd, labels)
-            val pageSite = suffixes.registrableStart(pageChars, pageHostStart, pageHostEnd, labels)
+            val sites = publicSuffixes()
+            val requestSite = sites.registrableStart(lower, hostStart, hostEnd, labels)
+            val pageSite = sites.registrableStart(pageChars, pageHostStart, pageHostEnd, labels)
             if (sameRegion(lower, requestSite, hostEnd, pageChars, pageSite, pageHostEnd)) Party.FIRST else Party.THIRD
         }
         return party

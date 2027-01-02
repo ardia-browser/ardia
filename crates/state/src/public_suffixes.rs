@@ -22,6 +22,7 @@ fn ascii_rule(rule: &'static str) -> Cow<'static, str> {
 }
 
 pub fn is_public_suffix(name: &str) -> bool {
+    let name = name.strip_suffix('.').unwrap_or(name);
     let Some((_, parent)) = name.split_once('.') else {
         return true;
     };
@@ -91,6 +92,10 @@ mod tests {
             ("com", "awww.com", false),
             ("www.com", "shop.www.com", true),
             ("www.com", "com", false),
+            ("com.", "www.com.", true),
+            ("com.", "example.com.", false),
+            ("github.io.", "someone.github.io.", false),
+            ("example.com.", "news.example.com.", true),
         ] {
             assert_eq!(site_covers(site, host), covered, "{site:?} {host:?}");
         }

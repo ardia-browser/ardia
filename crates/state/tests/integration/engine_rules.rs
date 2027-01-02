@@ -106,6 +106,11 @@ fn a_rule_on_a_shared_name_leaves_the_sites_under_it_alone() {
         ),
         ("co.uk", "https://www.co.uk", "https://www.example.co.uk"),
         ("www.com", "https://shop.www.com", "https://www.example.com"),
+        (
+            "github.io.",
+            "https://www.github.io.",
+            "https://someone.github.io.",
+        ),
     ] {
         let mut settings = Settings::default();
         let site = rule_site_from_input(typed).unwrap();

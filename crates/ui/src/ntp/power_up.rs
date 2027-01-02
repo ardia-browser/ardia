@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
+use crate::primitives::ambient;
 use crate::scale::px;
 use gpui::{
-    App, ElementId, IntoElement, ObjectFit, ParentElement, RenderImage, RenderOnce, SharedString,
-    Styled, StyledImage, Window, div, img, prelude::*,
+    AnyElement, App, IntoElement, ObjectFit, ParentElement, RenderImage, SharedString,
+    StyleRefinement, Styled, StyledImage, Window, div, img, prelude::*,
 };
 use state::TabId;
 
@@ -53,7 +54,7 @@ struct Shown {
     images: Vec<Arc<RenderImage>>,
 }
 
-#[derive(IntoElement)]
+#[derive(Clone)]
 pub struct PowerUpLayer {
     tab: TabId,
     request: PowerUpRequest,
@@ -70,17 +71,35 @@ impl PowerUpLayer {
     }
 }
 
-impl RenderOnce for PowerUpLayer {
-    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let shown = window.use_keyed_state(
-            ElementId::Name(SharedString::from(format!(
-                "power-up:{}",
-                self.tab.as_str()
-            ))),
-            cx,
-            |_, _| Shown::default(),
-        );
-        let frame = self.host.power_up_frame(&self.request).unwrap_or_default();
+impl PartialEq for PowerUpLayer {
+    fn eq(&self, other: &Self) -> bool {
+        self.tab == other.tab
+            && self.request == other.request
+            && Arc::ptr_eq(&self.host, &other.host)
+    }
+}
+
+impl IntoElement for PowerUpLayer {
+    type Element = ambient::Isolated<Self>;
+
+    fn into_element(self) -> Self::Element {
+        let id = SharedString::from(format!("power-up:{}", self.tab.as_str()));
+        let style = StyleRefinement::default().absolute().inset_0().size_full();
+        ambient::isolated(id, style, self, Self::draw)
+    }
+}
+
+impl PowerUpLayer {
+    fn draw(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let shown = window.use_keyed_state("shown", cx, |_, _| Shown::default());
+        let frame = if super::intro_seconds(&self.tab, false) >= f64::from(PAGE_SECONDS) {
+            PowerUpFrame {
+                done: true,
+                ..Default::default()
+            }
+        } else {
+            self.host.power_up_frame(&self.request).unwrap_or_default()
+        };
         let current: Vec<Arc<RenderImage>> = frame
             .page
             .iter()
@@ -102,8 +121,7 @@ impl RenderOnce for PowerUpLayer {
         }
         let halo = self.request.halo_frame();
         div()
-            .absolute()
-            .inset_0()
+            .size_full()
             .when_some(frame.page, |this, page| {
                 this.child(
                     img(page)
@@ -126,6 +144,7 @@ impl RenderOnce for PowerUpLayer {
                         .object_fit(ObjectFit::Fill),
                 )
             })
+            .into_any_element()
     }
 }
 

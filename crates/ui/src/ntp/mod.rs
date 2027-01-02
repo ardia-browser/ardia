@@ -9,11 +9,12 @@ use std::sync::{Arc, OnceLock};
 
 use crate::omnibox::CommandPanel;
 use crate::primitives::a11y::Accessible;
+use crate::primitives::ambient;
 use crate::scale::px;
 use crate::sidebar::motion_clock;
 use gpui::{
-    AnyElement, Image, ImageFormat, IntoElement, ParentElement, RenderOnce, Styled, div, img,
-    prelude::*,
+    AnyElement, Image, ImageFormat, IntoElement, ParentElement, SharedString, StyleRefinement,
+    Styled, div, img, prelude::*,
 };
 use state::TabId;
 use state::tabs::Tab;
@@ -250,13 +251,12 @@ fn fresh(tab: &Tab) -> bool {
     opened_just_now(tab.created_at, state::store::now_ms())
 }
 
-#[derive(IntoElement)]
+#[derive(Clone, PartialEq)]
 struct Mark {
     tab: TabId,
     fresh: bool,
     accent: RgbaColor,
     dark: bool,
-    at: Rect,
 }
 
 #[derive(Default)]
@@ -265,8 +265,8 @@ struct MarkFrames {
     shown: Option<[Arc<gpui::RenderImage>; 3]>,
 }
 
-impl RenderOnce for Mark {
-    fn render(self, window: &mut gpui::Window, cx: &mut gpui::App) -> impl IntoElement {
+impl Mark {
+    fn draw(&self, window: &mut gpui::Window, cx: &mut gpui::App) -> AnyElement {
         let spring = INTRO_SPRING.snapshot();
         let seconds = if cx.reduce_motion() {
             f64::INFINITY
@@ -277,11 +277,7 @@ impl RenderOnce for Mark {
         if moving {
             window.request_animation_frame();
         }
-        let frames = window.use_keyed_state(
-            gpui::SharedString::from(format!("ntp-mark:{}", self.tab.as_str())),
-            cx,
-            |_, _| MarkFrames::default(),
-        );
+        let frames = window.use_keyed_state("frames", cx, |_, _| MarkFrames::default());
         let current = WinterIconThemeKey::from_rgba(self.accent, self.dark);
         let pending = frames.read(cx).pending.filter(|key| *key != current);
         for key in pending.into_iter().chain([current]) {
@@ -300,11 +296,7 @@ impl RenderOnce for Mark {
         div()
             .id("ntp-mark")
             .debug_selector(|| "ntp-mark".into())
-            .absolute()
-            .left(px(self.at.x))
-            .top(px(self.at.y))
-            .w(px(self.at.w))
-            .h(px(self.at.h))
+            .size_full()
             .overflow_hidden()
             .children(
                 MarkLayer::PAINT_ORDER
@@ -323,6 +315,7 @@ impl RenderOnce for Mark {
                             .size(px(MARK_SIZE))
                     }),
             )
+            .into_any_element()
     }
 }
 
@@ -402,14 +395,20 @@ fn mark_accent(c: &Chrome) -> RgbaColor {
 }
 
 fn mark(c: &Chrome, tab: &Tab, at: Rect, page: Rect) -> AnyElement {
-    Mark {
+    let id = SharedString::from(format!("ntp-mark:{}", tab.id.as_str()));
+    let style = StyleRefinement::default()
+        .absolute()
+        .left(px(at.x - page.x))
+        .top(px(at.y - page.y))
+        .w(px(at.w))
+        .h(px(at.h));
+    let mark = Mark {
         tab: tab.id.clone(),
         fresh: fresh(tab),
         accent: mark_accent(c),
         dark: c.look.dark,
-        at: Rect::new(at.x - page.x, at.y - page.y, at.w, at.h),
-    }
-    .into_any_element()
+    };
+    ambient::isolated(id, style, mark, Mark::draw).into_any_element()
 }
 
 fn eyes(c: &Chrome, tab: &Tab, at: Rect, page: Rect) -> AnyElement {

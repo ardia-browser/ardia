@@ -64,6 +64,83 @@ fn root_renders(browser: &Browser, cx: &mut TestAppContext) -> u64 {
     browser.view(cx, |view| view.root_renders())
 }
 
+#[gpui::test]
+fn new_tab_opening_frames_leave_the_window_cached(cx: &mut TestAppContext) {
+    use crate::ntp::power_up::PowerUpFrame;
+    use std::sync::Arc;
+
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    let image = || {
+        Arc::new(gpui::RenderImage::new([image::Frame::new(
+            image::RgbaImage::new(4, 4),
+        )]))
+    };
+    let in_atlas = |cx: &mut TestAppContext, image: &gpui::RenderImage| {
+        cx.update_window(browser.handle.into(), |_, window, _| {
+            window.has_image_atlas_entry(image)
+        })
+        .expect("the window is open")
+    };
+    let mut page = image();
+    let halo = image();
+    browser.host.set_power_up_frame(PowerUpFrame {
+        page: Some(page.clone()),
+        halo: Some(halo.clone()),
+        ..Default::default()
+    });
+    browser.new_tab(cx, "");
+    for _ in 0..SETTLE_FRAMES {
+        step(&browser, cx, FRAME);
+    }
+    let mark = browser.drawn(cx, "ntp-mark");
+    let bar = browser.drawn(cx, "ntp-bar");
+    assert!((mark.bottom() - bar.top()).abs() <= gpui::px(1.0));
+    assert!((mark.center().x - bar.center().x).abs() <= gpui::px(1.0));
+    assert!(in_atlas(cx, &page) && in_atlas(cx, &halo));
+    for elapsed in [FRAME, Duration::from_secs(1)] {
+        step(&browser, cx, elapsed);
+        let roots = root_renders(&browser, cx);
+        for _ in 0..FRAMES {
+            let next = image();
+            browser.host.set_power_up_frame(PowerUpFrame {
+                page: Some(next.clone()),
+                halo: Some(halo.clone()),
+                ..Default::default()
+            });
+            step(&browser, cx, FRAME);
+            assert!(in_atlas(cx, &next) && in_atlas(cx, &halo));
+            assert!(!in_atlas(cx, &page));
+            page = next;
+        }
+        let renders = root_renders(&browser, cx) - roots;
+        println!("PERF\tnew_tab_opening\tframes={FRAMES}\troot_renders={renders}");
+        assert_eq!(renders, 0, "only the opening layers animate");
+    }
+    browser.host.set_power_up_frame(PowerUpFrame {
+        done: true,
+        ..Default::default()
+    });
+    step(&browser, cx, FRAME);
+    assert!(!in_atlas(cx, &page) && !in_atlas(cx, &halo));
+    gpui::take_frame_request_sites();
+    step(&browser, cx, FRAME);
+    assert!(!asked_from("ntp/power_up.rs"));
+}
+
+#[gpui::test]
+fn new_tab_opening_stops_at_the_deadline_even_without_a_final_frame(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "");
+    let duration = Duration::from_secs_f32(crate::ntp::power_up::PAGE_SECONDS);
+    gpui::take_frame_request_sites();
+    step(&browser, cx, duration - FRAME);
+    assert!(asked_from("ntp/power_up.rs"));
+    step(&browser, cx, FRAME);
+    assert!(!asked_from("ntp/power_up.rs"));
+}
+
 struct Cost {
     rows: u64,
     root_renders: u64,

@@ -348,6 +348,8 @@ pub struct Staged {
 
 #[derive(Default)]
 struct Recorded {
+    #[cfg(test)]
+    power_up: Option<crate::ntp::power_up::PowerUpFrame>,
     tracks_page_slots: bool,
     page_views_never_attach: bool,
     window_corner: Option<crate::host::WindowCorner>,
@@ -540,6 +542,11 @@ impl MockUiHost {
             .get(window)
             .cloned()
             .unwrap_or_default()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_power_up_frame(&self, frame: crate::ntp::power_up::PowerUpFrame) {
+        self.recorded.lock().power_up = Some(frame);
     }
 
     pub fn set_tab_picture(&self, tab: &TabId, picture: Arc<gpui::RenderImage>) {
@@ -1255,6 +1262,14 @@ impl MockUiHost {
 }
 
 impl UiHost for MockUiHost {
+    #[cfg(test)]
+    fn power_up_frame(
+        &self,
+        _request: &crate::ntp::power_up::PowerUpRequest,
+    ) -> Option<crate::ntp::power_up::PowerUpFrame> {
+        self.recorded.lock().power_up.clone()
+    }
+
     fn watch_sidebar_edge(
         &self,
         _window: &gpui::Window,

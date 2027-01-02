@@ -1678,6 +1678,7 @@ def kill_test_tree(process):
 
 ACTIVE_PROCESSES_LOCK = threading.Lock()
 ACTIVE_PROCESSES = set()
+INTERRUPTED_POOLS = set()
 RUNNING = {}
 WINDOWS_PROCESS_TABLE = (
     "Get-CimInstance Win32_Process | ForEach-Object "
@@ -1898,6 +1899,22 @@ class WorkerPool(ThreadPoolExecutor):
     def __init__(self, **options):
         super().__init__(**options)
         self.jobs = []
+        self._previous_sigint = None
+
+    def __enter__(self):
+        previous = signal.getsignal(signal.SIGINT)
+        if threading.current_thread() is threading.main_thread() and callable(previous):
+            self._previous_sigint = previous
+
+            def handle(number, frame):
+                try:
+                    previous(number, frame)
+                except BaseException:
+                    INTERRUPTED_POOLS.add(self)
+                    raise
+
+            signal.signal(signal.SIGINT, handle)
+        return super().__enter__()
 
     def submit(self, task, /, *args, **options):
         with interrupts_held():
@@ -1919,17 +1936,31 @@ class WorkerPool(ThreadPoolExecutor):
         self.wait_for_jobs(stopping=True)
 
     def __exit__(self, kind, error, trace):
+        replace_with_interrupt = False
         try:
-            if kind is KeyboardInterrupt:
+            if kind is KeyboardInterrupt or self in INTERRUPTED_POOLS:
                 self.stop()
+                replace_with_interrupt = kind is not None and kind is not KeyboardInterrupt
             elif kind is not None:
                 self.cancel()
             self.wait_for_jobs()
         except KeyboardInterrupt:
             self.stop()
             raise
+        except BaseException:
+            if self in INTERRUPTED_POOLS:
+                self.stop()
+                raise KeyboardInterrupt from None
+            raise
         finally:
-            super().__exit__(kind, error, trace)
+            try:
+                super().__exit__(kind, error, trace)
+            finally:
+                if self._previous_sigint is not None:
+                    signal.signal(signal.SIGINT, self._previous_sigint)
+                    INTERRUPTED_POOLS.discard(self)
+        if replace_with_interrupt:
+            raise KeyboardInterrupt from None
 
 
 @contextmanager
@@ -3273,6 +3304,10 @@ class LibtestQueue:
     def take(self, waiting=False):
         with self.ready:
             while self.pending and not (self.cancelled and self.cancelled.is_set()):
+                if INTERRUPTED_POOLS:
+                    self.pending.clear()
+                    self.ready.notify_all()
+                    return None
                 candidates = list(enumerate(self.pending))
                 if waiting:
                     candidates = [entry for entry in candidates if entry[1].waits]
@@ -3284,8 +3319,15 @@ class LibtestQueue:
                     if (not job.race or self.running_races < self.race_limit) and (
                         not job.reads_gpu or self.gpu.start_reading()
                     ):
+                        self.pending.pop(index)
+                        if INTERRUPTED_POOLS or (self.cancelled and self.cancelled.is_set()):
+                            if job.reads_gpu:
+                                self.gpu.stop_reading()
+                            self.pending.clear()
+                            self.ready.notify_all()
+                            return None
                         self.running_races += job.race
-                        return self.pending.pop(index)
+                        return job
                 self.ready.wait(timeout=SIGNAL_CHECK_SECONDS)
             return None
 
@@ -3362,7 +3404,9 @@ def run_libtest_jobs(jobs, *, workers, race_limit, race_first=True, run_job=None
             for lane, waiting in lanes:
                 pool.submit(work, lane, waiting)
             pool.wait_for_jobs()
-        except KeyboardInterrupt:
+        except BaseException as error:
+            if not isinstance(error, KeyboardInterrupt) and pool not in INTERRUPTED_POOLS:
+                raise
             with queue.ready:
                 queue.pending.clear()
                 queue.ready.notify_all()

@@ -9855,52 +9855,145 @@ unused = { path = "unused", optional = true }
                 self.assertRaisesRegex(ValueError, "^the lane timed out\nthe job beside it timed out$"):
             gpui.run_lanes([[late]], beside=beside)
 
-    def test_interrupt_stops_active_libtest_processes_and_clears_queue(self):
+    def test_worker_pool_stops_active_processes_when_interrupt_turns_into_runtime_error(self):
         started = threading.Event()
         stopped = threading.Event()
-        ran = []
 
         class FakeProcess:
-            pid = 99999
+            pid = 99998
 
         def fake_kill(process):
             stopped.set()
 
-        def fake_run(job):
-            ran.append(job.names[0])
-            if job.names[0] == "first":
-                proc = FakeProcess()
+        def running_job():
+            proc = FakeProcess()
+            with gpui.ACTIVE_PROCESSES_LOCK:
+                gpui.ACTIVE_PROCESSES.add(proc)
+            started.set()
+            try:
+                stopped.wait(timeout=5)
+            finally:
                 with gpui.ACTIVE_PROCESSES_LOCK:
-                    gpui.ACTIVE_PROCESSES.add(proc)
-                started.set()
-                try:
-                    stopped.wait(timeout=5)
-                finally:
-                    with gpui.ACTIVE_PROCESSES_LOCK:
-                        gpui.ACTIVE_PROCESSES.discard(proc)
-                raise ValueError("stopped")
-            return set(job.names)
+                    gpui.ACTIVE_PROCESSES.discard(proc)
 
+        previous = gpui.signal.getsignal(gpui.signal.SIGINT)
+        try:
+            def turning(number, frame):
+                try:
+                    gpui.signal.default_int_handler(number, frame)
+                except KeyboardInterrupt:
+                    raise RuntimeError("release unlocked lock")
+
+            gpui.signal.signal(gpui.signal.SIGINT, turning)
+            with patch.object(gpui, "kill_test_tree", side_effect=fake_kill), \
+                    self.assertRaises(KeyboardInterrupt):
+                with gpui.WorkerPool(max_workers=1) as pool:
+                    pool.submit(running_job)
+                    self.assertTrue(started.wait(5))
+                    gpui.signal.raise_signal(gpui.signal.SIGINT)
+            self.assertTrue(stopped.is_set())
+            self.assertIs(gpui.signal.getsignal(gpui.signal.SIGINT), turning)
+        finally:
+            stopped.set()
+            gpui.signal.signal(gpui.signal.SIGINT, previous)
+
+    def test_interrupt_stops_active_libtest_processes_and_clears_queue(self):
+        previous = gpui.signal.signal(gpui.signal.SIGINT, gpui.signal.default_int_handler)
+        try:
+            for layout in ("direct", "macos", "windows", "gpu"):
+                for masked in (False, True):
+                    with self.subTest(layout=layout, masked=masked):
+                        self.check_libtest_interrupt(layout, masked)
+        finally:
+            gpui.signal.signal(gpui.signal.SIGINT, previous)
+
+    def check_libtest_interrupt(self, layout, masked):
+        started = {name: threading.Event() for name in ("first", "foreground")}
+        beside_done = threading.Event()
+        run_jobs = gpui.run_libtest_jobs
+
+        def windows_jobs(queue, **options):
+            try:
+                return run_jobs(queue, **options)
+            finally:
+                if isinstance(queue, gpui.LibtestQueue):
+                    beside_done.set()
+
+        stopped = threading.Event()
+        ran = []
         jobs = [
-            gpui.LibtestJob("a", "b", Path("b"), Path("."), ("first",), 2.0, False),
-            gpui.LibtestJob("a", "b", Path("b"), Path("."), ("second",), 1.0, False),
+            gpui.LibtestJob("a", "b", Path("b"), Path("."), (name,), weight=weight)
+            for name, weight in (("first", 2), ("second", 1), ("foreground", 1))
         ]
+
+        gpu = gpui.SharedGpu()
+        waiting_for_gpu = threading.Event()
+        if layout == "gpu":
+            jobs[1] = gpui.LibtestJob("gpui_macos", "lib", Path("b"), Path("."), ("second",), weight=1)
+            reserve = gpu.start_reading
+
+            def wait_for_gpu():
+                waiting_for_gpu.set()
+                stopped.wait(timeout=5)
+                return reserve()
+
+            gpu.start_reading = wait_for_gpu
+
+        def run(command, **options):
+            name = command[-1]
+            ran.append(name)
+            if name in started:
+                started[name].set()
+                stopped.wait(timeout=5)
+                if name == "foreground":
+                    beside_done.wait(timeout=5)
+            return -9, ""
+
         wait = gpui.concurrent.futures.wait
-        interrupted = [False]
+        interrupted = False
 
         def interrupting_wait(futures, timeout):
-            if not interrupted[0]:
-                interrupted[0] = True
-                self.assertTrue(started.wait(timeout=5))
-                raise KeyboardInterrupt
+            nonlocal interrupted
+            if threading.current_thread() is threading.main_thread() and not interrupted:
+                interrupted = True
+                self.assertTrue(started["first"].wait(timeout=5))
+                if layout == "windows":
+                    self.assertTrue(started["foreground"].wait(timeout=5))
+                if layout == "gpu":
+                    self.assertTrue(waiting_for_gpu.wait(timeout=5))
+                try:
+                    gpui.signal.raise_signal(gpui.signal.SIGINT)
+                except KeyboardInterrupt:
+                    if masked:
+                        raise RuntimeError("release unlocked lock")
+                    raise
             return wait(futures, timeout=timeout)
 
-        with patch.object(gpui, "kill_test_tree", side_effect=fake_kill), \
+        def selected():
+            return gpui.run_libtest_jobs(
+                jobs[:2], workers=2 if layout == "gpu" else 1, race_limit=1,
+                cancelled=threading.Event(), note=lambda error: None, gpu=gpu,
+            )
+
+        with patch.object(gpui, "stop_active_processes", side_effect=stopped.set), \
+                patch.object(gpui, "run_logged", run), \
                 patch.object(gpui.concurrent.futures, "wait", interrupting_wait), \
-                self.assertRaises(KeyboardInterrupt):
-            gpui.run_libtest_jobs(jobs, workers=1, race_limit=1, run_job=fake_run)
+                contextlib.redirect_stdout(io.StringIO()), self.assertRaises(KeyboardInterrupt):
+            if layout == "windows":
+                with patch.object(gpui, "runs_beside_harnesses", lambda job: job != jobs[-1]), \
+                        patch.object(gpui, "run_libtest_jobs", windows_jobs):
+                    gpui.run_windows_tests(jobs, 2, lambda: None)
+            elif layout in ("macos", "gpu"):
+                gpui.run_lanes([], beside=selected)
+            else:
+                selected()
         self.assertTrue(stopped.is_set())
-        self.assertEqual(ran, ["first"])
+        self.assertEqual(gpu.readers, 0)
+        self.assertCountEqual(ran, ["first", "foreground"] if layout == "windows" else ["first"])
+        self.assertIs(gpui.signal.getsignal(gpui.signal.SIGINT), gpui.signal.default_int_handler)
+        fresh = gpui.LibtestQueue(1)
+        fresh.add(jobs[:1])
+        self.assertIs(fresh.take(), jobs[0])
 
     def test_scan_source_tree_keeps_windows_inline_mod_with_preceding_macro_attr(self):
         src = self.root / "src"

@@ -66,11 +66,11 @@ class CrossCheck:
         all_cases = cases()
         workers = max(1, min(len(all_cases), max(1, os.cpu_count() or 1), 16))
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(lambda case: self._run_case(case['files']), all_cases))
-        for case, result in zip(all_cases, results):
+            futures = [pool.submit(self._run_case, case['files']) for case in all_cases]
+        for case, future in zip(all_cases, futures):
             with self.subTest(case['name']):
                 want = case.get('platforms', {}).get(self.platform, case['expect'])
-                got = comparable(self._decode_case(result), want)
+                got = comparable(self._decode_case(future.result()), want)
                 self.assertTrue(same(got, want), f'got {json.dumps(got)[:800]}, recorded {json.dumps(want)[:800]}')
 
 
@@ -216,9 +216,10 @@ class HostileInputsThroughTheCAbi(unittest.TestCase):
         self.assertGreater(len(self.values), 80)
         workers = max(1, min(len(self.values), max(1, os.cpu_count() or 1), 16))
         with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-            results = list(pool.map(self._run_hostile, self.values))
-        for entry, (value, returncode, stdout) in zip(self.values, results):
+            futures = [pool.submit(self._run_hostile, entry) for entry in self.values]
+        for entry, future in zip(self.values, futures):
             with self.subTest(entry['id']):
+                value, returncode, stdout = future.result()
                 self.assertEqual(returncode, 0)
                 got = from_c_abi(json.loads(stdout))
                 want = {'error': 'unreadable'} if has_lone_surrogate(value) else hostile_tree(value)

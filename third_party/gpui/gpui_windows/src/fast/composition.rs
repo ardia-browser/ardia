@@ -296,7 +296,7 @@ fn draw(
     } else {
         renderer.fast_presented.presented_in_part();
     }
-    Ok(true)
+    Ok(whole)
 }
 
 /// Exchanges the window's render target view with `surface`'s.

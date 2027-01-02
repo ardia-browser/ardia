@@ -118,6 +118,7 @@ $http.Prefixes.Add("http://127.0.0.1:$httpPort/")
 $http.Start()
 $httpTask = $http.GetContextAsync()
 $smokeUrl = "http://127.0.0.1:$httpPort/smoke"
+$linkUrl = "http://127.0.0.1:$httpPort/cold-link"
 $smokeHits = 0
 $blockerUrl = "http://127.0.0.1:$httpPort/blocker"
 $blockedTitle = "Ardia Blocker own=loaded ad=failed"
@@ -184,6 +185,7 @@ $stderrPath = Join-Path $outRoot "stderr.log"
 $psi = New-Object System.Diagnostics.ProcessStartInfo
 $psi.FileName = $exe
 $psi.Arguments = "--no-onboarding"
+if ($testBuild) { $psi.Arguments += " --single-argument $linkUrl" }
 $psi.WorkingDirectory = Split-Path -Parent $exe
 $psi.UseShellExecute = $false
 $psi.RedirectStandardOutput = $true
@@ -248,14 +250,30 @@ try {
   }
   $results.Add("PASS  status -> started=$($status.started), windows=$($status.windows), engine=$($status.engine)")
 
-  $results.Add((Wait-FirstFrame $proc { param($until) Invoke-PipeRequest $writer $reader 3 "debug.windows" @{} $until }))
+  $results.Add((Wait-FirstFrame $proc { param($until) Invoke-PipeRequest $writer $reader 3 "debug.windows" @{} $until } -IncludeLittle:$testBuild))
 
-  $opened = Invoke-PipeRequest $writer $reader 4 "new_tab" @{ url = $smokeUrl }
+  if ($testBuild) {
+    $linkDeadline = (Get-Date).AddSeconds(30)
+    do {
+      Pump-Http
+      $linked = Invoke-PipeRequest $writer $reader 4 "list_tabs" @{} $linkDeadline |
+        Where-Object { $_.url -eq $linkUrl -and $_.title -eq "Ardia GPUI Smoke" -and -not $_.loading } |
+        Select-Object -First 1
+      if ($linked -and $pathHits["/cold-link"]) { break }
+      Start-Sleep -Milliseconds 150
+    } while ((Get-Date) -lt $linkDeadline)
+    if (-not $linked -or -not $pathHits["/cold-link"]) { throw "Cold launch did not load $linkUrl" }
+    $closed = Invoke-PipeRequest $writer $reader 5 "littleArdia.close" @{ window = $linked.window }
+    if (-not $closed.ok) { throw "Could not close the cold link window" }
+    $results.Add("PASS  cold link -> loaded $linkUrl and drew both Little Ardia and the main window")
+  }
+
+  $opened = Invoke-PipeRequest $writer $reader 6 "new_tab" @{ url = $smokeUrl }
   if (-not $opened.tab) { throw "new_tab returned no tab id" }
   $loadDeadline = (Get-Date).AddSeconds(30)
   $loadedTab = $null
   $tabs = @()
-  $reqId = 5
+  $reqId = 7
   while ((Get-Date) -lt $loadDeadline) {
     Pump-Http
     if ($proc.HasExited) { throw "Ardia.exe exited early with code $($proc.ExitCode) while waiting for $smokeUrl to load" }

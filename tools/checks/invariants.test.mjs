@@ -167,6 +167,11 @@ test("a Windows draw that renders or presents no frame never reports it as shown
   const draw = withoutComments(read(window)).match(/fn draw\(&self, scene: &Scene\) -> bool \{[\s\S]*?\n    \}\n/)?.[0] ?? "";
   assert.match(draw, /Some\(None\) => false,/, `${window}: a skipped frame isn't presented`);
   assert.doesNotMatch(draw, /=> true,/, `${window}: no arm of draw reports a present it didn't make`);
+  const host = production(read(window));
+  assert.match(functionBody(host, "awaits_presentation") ?? "", /self\.state\.frame_retry\.pending\(\)/, "a failed Windows present must keep GPUI's frame pending without waiting for input");
+  for (const method of ["draw", "draw_composed"]) {
+    assert.match(functionBody(host, method), /self\.state\.frame_retry\.record\(\w+\)/, `${method} must report its result to the window's retry budget`);
+  }
   const renderer = "third_party/gpui/gpui_windows/src/directx_renderer.rs";
   assert.match(
     withoutComments(read(renderer)),
@@ -175,6 +180,7 @@ test("a Windows draw that renders or presents no frame never reports it as shown
   );
   const composition = "third_party/gpui/gpui_windows/src/fast/composition.rs";
   assert.doesNotMatch(withoutComments(read(composition)), /\.map\(\|\(\)\| true\)/, `${composition}: a composed draw passes the base draw's result through`);
+  assert.match(functionBody(production(read(composition)), "draw"), /Ok\(whole\)\s*\}$/, "a failed overlay must not count as a complete frame");
 });
 
 const drawsScrollBlur = (code) =>

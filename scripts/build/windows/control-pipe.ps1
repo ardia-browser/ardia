@@ -16,7 +16,7 @@ function Invoke-PipeRequest([System.IO.StreamWriter]$writer, [System.IO.StreamRe
   return $reply.result
 }
 
-function Wait-FirstFrame([System.Diagnostics.Process]$Ardia, [scriptblock]$AskWindows) {
+function Wait-FirstFrame([System.Diagnostics.Process]$Ardia, [scriptblock]$AskWindows, [switch]$IncludeLittle) {
   $limit = (Get-Date).AddSeconds(30)
   $state = "its main window hasn't drawn yet"
   while (($now = Get-Date) -lt $limit) {
@@ -26,8 +26,12 @@ function Wait-FirstFrame([System.Diagnostics.Process]$Ardia, [scriptblock]$AskWi
     try {
       $health = & $AskWindows $until
       if ($health.windows -isnot [array]) { throw "debug.windows named no windows: $($health | ConvertTo-Json -Depth 5 -Compress)" }
-      $state = "its main window hasn't drawn yet"
-      if ($health.windows | Where-Object { $_.category -eq "main" -and $_.first_frame_drawn -is [bool] -and $_.first_frame_drawn }) {
+      $shown = @($health.windows | Where-Object { $_.first_frame_drawn -is [bool] -and $_.first_frame_drawn } | ForEach-Object { $_.category })
+      if ("main" -notin $shown) {
+        $state = "its main window hasn't drawn yet"
+      } elseif ($IncludeLittle -and "little" -notin $shown) {
+        $state = "Little Ardia hasn't drawn yet"
+      } else {
         $received = Get-Date
         if ($received -ge $limit) { $state = "debug.windows answered too late"; break }
         return "PASS  first frame -> drawn $("{0:0.0}" -f ($received - $Ardia.StartTime).TotalSeconds) s after the launch"

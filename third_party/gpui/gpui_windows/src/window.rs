@@ -54,6 +54,7 @@ pub struct WindowsWindowState {
     pub callbacks: Callbacks,
     pub frame_signal: Arc<PlatformFrameSignal>,
     pub(crate) fast_frame_request: Arc<crate::fast::frame_schedule::FrameRequest>,
+    frame_retry: crate::fast::frame_retry::FrameRetry,
     pub input_handler: Cell<Option<PlatformInputHandler>>,
     pub ime_enabled: Cell<bool>,
     pub pending_surrogate: Cell<Option<u16>>,
@@ -184,6 +185,7 @@ impl WindowsWindowState {
             callbacks,
             frame_signal: Arc::new(PlatformFrameSignal::new()),
             fast_frame_request,
+            frame_retry: Default::default(),
             input_handler: Cell::new(input_handler),
             ime_enabled: Cell::new(true),
             pending_surrogate: Cell::new(pending_surrogate),
@@ -1298,7 +1300,11 @@ impl PlatformWindow for WindowsWindow {
             }
         };
         crate::fast::frame_schedule::schedule_frame(self);
-        presented
+        self.state.frame_retry.record(presented)
+    }
+
+    fn awaits_presentation(&self) -> bool {
+        self.state.frame_retry.pending()
     }
 
     unsafe fn attach_native_view(
@@ -1352,7 +1358,7 @@ impl PlatformWindow for WindowsWindow {
         let submitted = crate::fast::composition::draw_composed(self, scene);
         self.native_views.scene_drawn(full_scene);
         crate::fast::frame_schedule::schedule_frame(self);
-        submitted
+        self.state.frame_retry.record(submitted)
     }
 
     fn enable_window_composition(&self) -> anyhow::Result<()> {

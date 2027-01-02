@@ -38,15 +38,33 @@ const exitStopsBeforeOutcome = (source) => {
   return [...new Set(issues)];
 };
 
+const parenBlock = (text, open) => {
+  let depth = 0;
+  for (let i = open; i < text.length; i += 1) {
+    if (text[i] === "(") depth += 1;
+    else if (text[i] === ")" && --depth === 0) return text.slice(open, i + 1);
+  }
+  return text.slice(open);
+};
+
 const directChromiumDumpDom = (source) => {
-  const hasChromium = /\bCHROMIUM\b/.test(codeOnly(source));
-  const hasDumpDomFlag = /["']--dump-dom["']/.test(source);
-  if (!hasChromium || !hasDumpDomFlag) return [];
   const code = codeOnly(source);
   const issues = [];
-  if (!/\bdumpDom\s*\(/.test(code)) issues.push("missing-dumpDom-helper");
-  if (!/\bdumpEnd\s*\(/.test(code)) issues.push("missing-dumpEnd-marker");
-  return issues;
+  for (const match of code.matchAll(/\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(/g)) {
+    const open = match.index + match[0].length - 1;
+    const callCode = parenBlock(code, open);
+    const callRaw = source.slice(open, open + callCode.length);
+    if (/\bCHROMIUM\b/.test(callCode) && /["']--dump-dom["']/.test(callRaw)) {
+      issues.push("direct-chromium-dump-dom");
+    }
+  }
+  const hasChromium = /\bCHROMIUM\b/.test(code);
+  const hasDumpDomFlag = /["']--dump-dom["']/.test(source);
+  if (hasChromium && hasDumpDomFlag) {
+    if (!/\bdumpDom\s*\(/.test(code)) issues.push("missing-dumpDom-helper");
+    if (!/\bdumpEnd\s*\(/.test(code)) issues.push("missing-dumpEnd-marker");
+  }
+  return [...new Set(issues)];
 };
 
 test("dumpDom waits for stdout/stderr forwarders to drain before stopping the process group on exit (#20878)", () => {
@@ -116,14 +134,18 @@ child.on("exit", (code, signal) => {
 test("every Chromium --dump-dom test uses dumpDom and dumpEnd from headless-dom.mjs (#20878)", () => {
   assert.deepEqual(
     directChromiumDumpDom('import { CHROMIUM } from "./lib/test-chromium.mjs";\nexecFileSync(CHROMIUM, ["--headless", "--dump-dom", url]);'),
-    ["missing-dumpDom-helper", "missing-dumpEnd-marker"],
+    ["direct-chromium-dump-dom", "missing-dumpDom-helper", "missing-dumpEnd-marker"],
+  );
+  assert.deepEqual(
+    directChromiumDumpDom('import { CHROMIUM } from "./lib/test-chromium.mjs";\nconst end = dumpEnd();\nconst dom = await dumpDom(CHROMIUM, ["--headless", "--dump-dom", url], { marker: end.marker });\nexecFileSync(CHROMIUM, ["--headless", "--dump-dom", url]);'),
+    ["direct-chromium-dump-dom"],
   );
   assert.deepEqual(
     directChromiumDumpDom('import { CHROMIUM } from "./lib/test-chromium.mjs";\nconst dom = await dumpDom(CHROMIUM, ["--headless", "--dump-dom", url], { marker: "</html>" });'),
     ["missing-dumpEnd-marker"],
   );
   assert.deepEqual(
-    directChromiumDumpDom('import { CHROMIUM } from "./lib/test-chromium.mjs";\nconst end = dumpEnd();\nconst dom = await dumpDom(CHROMIUM, ["--headless", "--dump-dom", url], { marker: end.marker });'),
+    directChromiumDumpDom('import { CHROMIUM } from "./lib/test-chromium.mjs";\nconst end = dumpEnd();\nconst dom = await dumpDom(CHROMIUM, ["--headless", "--dump-dom", url], { marker: end.marker });\nexecFileSync(CHROMIUM, ["--version"]);'),
     [],
   );
   assert.deepEqual(

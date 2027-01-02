@@ -582,7 +582,7 @@ test("a crash whose in-group helper holds stdout open is still stopped once the 
 import { spawn } from "node:child_process";
 import { renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-const helper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "--user-data-dir=" + process.argv[2]], {
+const helper = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)", "--", "--user-data-dir=" + process.argv[2]], {
   stdio: ["ignore", "inherit", "inherit"],
 });
 writeFileSync(join(process.argv[2], "helper.pid.tmp"), String(helper.pid));
@@ -604,12 +604,14 @@ process.stdout.write("<html><head>", () => process.exit(2));
   outcome.catch(() => {});
   try {
     await clock.waitForTimer(500, outcome);
+    assert.equal(clock.hasTimer(500), true, "did not enter the drain window");
     assert.equal(stopCalls, 0, "stopped the process group before the drain window elapsed");
+    const helper = Number(readFileSync(join(chrome.dir, "helper.pid"), "utf8"));
+    assert.equal(alive(helper), true, `the in-group helper ${helper} exited before the drain window ended`);
     clock.advance(500);
     await assert.rejects(outcome, /exited \(code 2, signal null\) before dumping a complete document/);
     assert.ok(stopCalls >= 1);
     assert.equal(clock.pending(), 0);
-    const helper = Number(readFileSync(join(chrome.dir, "helper.pid"), "utf8"));
     assert.equal(await stops(helper), true, `the in-group helper ${helper} outlived the drain window`);
   } finally {
     killPidFile(join(chrome.dir, "helper.pid"));

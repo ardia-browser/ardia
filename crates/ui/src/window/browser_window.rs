@@ -147,6 +147,7 @@ pub struct SidebarResizeDrag;
 struct OverlayState {
     occludes_page: bool,
     keyboard_overlay_open: bool,
+    extension_dragged: bool,
 }
 
 pub struct BrowserWindowView {
@@ -5754,20 +5755,26 @@ impl BrowserWindowView {
         }
         let overlay_just_closed = self.overlay_state.occludes_page && !overlay_occludes;
         self.overlay_state.occludes_page = overlay_occludes;
-        if overlay_just_closed
+        let extension_dragged =
+            crate::content::toolbar_extensions::drag_of(&self.window_id).is_some();
+        let extension_drag_ended = self.overlay_state.extension_dragged && !extension_dragged;
+        self.overlay_state.extension_dragged = extension_dragged;
+        if (overlay_just_closed || extension_drag_ended)
             && !self.pointer_exited
             && !cx.has_active_drag()
             && !window.last_input_was_keyboard()
         {
             let pos = window.mouse_position();
-            self.restore_address_hover_after_overlay(
+            self.restore_address_hover(
                 sidebar_address_visible,
                 toolbar_address_visible,
                 active.as_ref(),
                 pos,
             );
-            self.ui.overlay_closed_epoch =
-                crate::primitives::hover_fill::note_overlay_closed(self.gpui_window);
+            if overlay_just_closed {
+                self.ui.overlay_closed_epoch =
+                    crate::primitives::hover_fill::note_overlay_closed(self.gpui_window);
+            }
         }
         self.sync_toolbar_field_hover(toolbar_address_visible, &shown_tabs, window, cx);
         let report_sheet = self.report_sheet(window, cx);

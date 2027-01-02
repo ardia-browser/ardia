@@ -2293,8 +2293,8 @@ test("GPUI WGPU frame completion is independent of the queue submission index", 
 test("GPUI text caches bound raster keys, idle wrappers and character widths", () => {
   const text = production(read("third_party/gpui/gpui/src/text_system.rs"));
   const wrapper = production(read("third_party/gpui/gpui/src/text_system/line_wrapper.rs"));
-  const wgpu = production(read("third_party/gpui/gpui_wgpu/src/cosmic_text_system.rs"));
-  assert.match(wgpu, /pending_glyph_image:\s*Option<\(RenderGlyphParams,/);
+  const raster = production(read("third_party/gpui/gpui_wgpu/src/fast/glyph_raster.rs"));
+  assert.match(raster, /pending_glyph_image:\s*Option<\(RenderGlyphParams,/);
   assert.match(text, /raster_bounds:\s*RwLock<TextCache<RenderGlyphParams,\s*Bounds<DevicePixels>,\s*MAX_RASTER_BOUNDS>>/);
   assert.match(text, /wrapper_pool:\s*Mutex<TextCache<FontIdWithSize,\s*Option<CharWidthCache>,\s*MAX_WRAPPER_SIZES>>/);
   assert.match(wrapper, /other:\s*TextCache<char,\s*Pixels,\s*\w+>/);

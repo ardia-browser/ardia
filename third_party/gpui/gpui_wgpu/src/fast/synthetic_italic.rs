@@ -13,11 +13,8 @@
 
 use collections::HashMap;
 use cosmic_text::Style;
-use gpui::{FontId, RenderGlyphParams};
-use swash::{
-    scale::{Render, Source},
-    zeno::Transform,
-};
+use gpui::FontId;
+use swash::zeno::Transform;
 
 use crate::cosmic_text_system::CosmicTextSystemState;
 
@@ -100,26 +97,6 @@ pub(crate) fn style(twins: &Twins, font_id: FontId, face_style: Style) -> Style 
         Style::Italic
     } else {
         face_style
-    }
-}
-
-/// Embedded bitmaps can't be slanted, so a twin renders from its outline.
-pub(crate) fn sources<'a>(
-    twins: &Twins,
-    params: &RenderGlyphParams,
-    sources: &'a [Source],
-) -> &'a [Source] {
-    if twins.is_twin(params.font_id) {
-        &[Source::Outline]
-    } else {
-        sources
-    }
-}
-
-/// Slants a twin's outline before it is rasterized.
-pub(crate) fn slant(twins: &Twins, params: &RenderGlyphParams, renderer: &mut Render) {
-    if twins.is_twin(params.font_id) {
-        renderer.transform(Some(transform()));
     }
 }
 

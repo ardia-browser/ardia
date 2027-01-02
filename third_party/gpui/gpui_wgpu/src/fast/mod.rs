@@ -23,6 +23,7 @@ pub mod font_weights;
 pub(crate) mod frame;
 pub(crate) mod frame_blur;
 pub(crate) mod globals;
+pub(crate) mod glyph_raster;
 pub(crate) mod late_fonts;
 pub(crate) mod layers;
 pub(crate) mod limits;

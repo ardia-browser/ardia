@@ -1,4 +1,4 @@
-use std::{os::fd::RawFd, time::Duration};
+use std::{os::fd::RawFd, rc::Rc, time::Duration};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FdInterest {
@@ -68,7 +68,7 @@ pub trait HostLoop {
         false
     }
 
-    fn watch_native_views(&self, _notice: Box<dyn FnMut(NativeViewNotice)>) {}
+    fn watch_native_views(&self, _notice: Rc<dyn Fn(NativeViewNotice)>) {}
 
     fn settle_native_view_notices(&self) {}
 

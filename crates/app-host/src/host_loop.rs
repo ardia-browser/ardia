@@ -79,17 +79,13 @@ unsafe extern "C" fn native_notice(_context: *mut c_void, json: *const c_char) {
     };
     let ended = notice_watch_ended(&json);
     let notice = parse_notice(&json);
-    if !native_notices::listening() {
-        return;
-    }
-    if let Some(notice) = notice {
-        native_notices::take(notice);
-    }
-    if ended {
+    if ended || !native_notices::listening() {
         return;
     }
     if let Some(table) = NOTICE_TABLE.with_borrow(Weak::upgrade) {
-        native_notices::hold_the_rest_of_this_turn();
+        if let Some(notice) = notice {
+            native_notices::queue(notice);
+        }
         table.post_task(Duration::ZERO, Box::new(native_notices::start_a_turn));
         NOTICE_WATCH_DUE.set(true);
         table.watch_for_due_notices();
@@ -352,6 +348,7 @@ impl TableLoop {
             self.ask_for_native_notice();
         }
         NOTICE_WATCH_RENEWING.set(false);
+        native_notices::deliver_pending();
     }
 
     fn ask_for_native_notice(&self) {
@@ -566,7 +563,7 @@ impl HostLoop for TableLoop {
         PAGE_CORNERS.get() == Some(true)
     }
 
-    fn watch_native_views(&self, notice: Box<dyn FnMut(NativeViewNotice)>) {
+    fn watch_native_views(&self, notice: Rc<dyn Fn(NativeViewNotice)>) {
         if self.stopped.get() || self.wayland_display.is_none() {
             return;
         }
@@ -1035,7 +1032,7 @@ mod tests {
     fn play(steps: &[Step]) {
         let table = fake_table();
         let held: Rc<Cell<Option<u32>>> = Rc::default();
-        table.watch_native_views(Box::new({
+        table.watch_native_views(Rc::new({
             let held = held.clone();
             move |notice| {
                 if matches!(notice, NativeViewNotice::Gone(_)) {
@@ -1098,7 +1095,7 @@ mod tests {
 
     fn hear_everything(table: &TableLoop) -> Rc<RefCell<Vec<NativeViewNotice>>> {
         let heard: Rc<RefCell<Vec<NativeViewNotice>>> = Rc::default();
-        table.watch_native_views(Box::new({
+        table.watch_native_views(Rc::new({
             let heard = heard.clone();
             move |notice| heard.borrow_mut().push(notice)
         }));
@@ -1200,10 +1197,87 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_close_releases_the_subsurface_before_the_engine_destroys_the_surface() {
+        const FOCUS: &str = r#"{"page":"7","event":"focused"}"#;
+        const COMMIT: &str = r#"{"page":"9","event":"committed","seq":"1"}"#;
+        for (queued, deferred) in [(false, false), (false, true), (true, false), (true, true)] {
+            for closing in [7, 8] {
+                let table = fake_table();
+                let at_destroy = Rc::new(Cell::new(None));
+                let focus = || {
+                    if deferred {
+                        engine_notes(COMMIT);
+                    }
+                    engine_notes(FOCUS);
+                };
+                if queued {
+                    focus();
+                }
+                table.watch_native_views(Rc::new({
+                    let released = Cell::new(false);
+                    let at_destroy = at_destroy.clone();
+                    move |notice| match notice {
+                        NativeViewNotice::Focused(7) => {
+                            engine_notes(&format!(r#"{{"page":"{closing}","event":"gone"}}"#));
+                            at_destroy.set(Some(released.get()));
+                        }
+                        NativeViewNotice::Gone(page) if page == closing => released.set(true),
+                        _ => {}
+                    }
+                }));
+                if !queued {
+                    focus();
+                }
+                run_tasks();
+                assert_eq!(
+                    at_destroy.get(),
+                    Some(true),
+                    "queued={queued}, deferred={deferred}, page={closing}"
+                );
+                assert!(
+                    ENGINE
+                        .with_borrow(|engine| engine.watch.is_some() && engine.notices.is_empty())
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn focus_during_a_callback_waits_for_a_task_and_only_reaches_live_pages() {
+        let table = fake_table();
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        table.watch_native_views(Rc::new({
+            let heard = heard.clone();
+            move |notice| {
+                heard.borrow_mut().push(notice);
+                if notice == NativeViewNotice::Focused(7) {
+                    engine_notes(r#"{"page":"8","event":"focused"}"#);
+                    engine_notes(r#"{"page":"9","event":"focused"}"#);
+                    engine_notes(r#"{"page":"8","event":"gone"}"#);
+                }
+            }
+        }));
+        engine_notes(r#"{"page":"7","event":"focused"}"#);
+        assert_eq!(
+            *heard.borrow(),
+            [NativeViewNotice::Focused(7), NativeViewNotice::Gone(8)]
+        );
+        run_tasks();
+        assert_eq!(
+            *heard.borrow(),
+            [
+                NativeViewNotice::Focused(7),
+                NativeViewNotice::Gone(8),
+                NativeViewNotice::Focused(9)
+            ]
+        );
+    }
+
+    #[test]
     fn a_page_that_closes_inside_a_focus_callback_is_still_let_go_before_the_next_frame() {
         let table = fake_table();
         let heard: Rc<RefCell<Vec<NativeViewNotice>>> = Rc::default();
-        table.watch_native_views(Box::new({
+        table.watch_native_views(Rc::new({
             let heard = heard.clone();
             move |notice| {
                 heard.borrow_mut().push(notice);

@@ -60,7 +60,7 @@ pub(crate) fn settle_attached_host() {
 }
 
 fn watch_host_notices(host: &Rc<dyn HostLoop>) {
-    host.watch_native_views(Box::new(handle_notice));
+    host.watch_native_views(Rc::new(handle_notice));
 }
 
 pub(crate) fn handle_notice(notice: NativeViewNotice) {
@@ -2827,6 +2827,15 @@ mod tests {
 
     #[test]
     fn a_page_chromium_destroyed_is_let_go_before_its_surface_is_used_again() {
+        check_page_teardown(false);
+    }
+
+    #[test]
+    fn a_page_closed_during_focus_loses_its_subsurface_before_its_surface() {
+        check_page_teardown(true);
+    }
+
+    fn check_page_teardown(during_focus: bool) {
         let (client, mut server) = std::os::unix::net::UnixStream::pair().unwrap();
         let connection = Connection::from_socket(client).unwrap();
         let registry_queue = connection.new_event_queue::<RegistryOnly>();
@@ -2859,8 +2868,23 @@ mod tests {
         let placed = host.placed.borrow().len();
         let page_object = page.id().protocol_id();
 
-        page.destroy();
-        host.gone.borrow_mut().push(address as usize as u64);
+        let role = views.views.borrow()[0]
+            .subsurface
+            .as_ref()
+            .unwrap()
+            .id()
+            .protocol_id();
+        let key = address as usize as u64;
+        if during_focus {
+            views.set_focused_callback(Box::new(move |_| {
+                handle_notice(NativeViewNotice::Gone(key));
+                page.destroy();
+            }));
+            handle_notice(NativeViewNotice::Focused(key));
+        } else {
+            page.destroy();
+            host.gone.borrow_mut().push(key);
+        }
         views.place_pages(placed_at(id, 1000));
         connection.flush().unwrap();
 
@@ -2868,13 +2892,18 @@ mod tests {
         assert_eq!(host.placed.borrow().len(), placed);
         let after: Vec<(u32, u32, Vec<u32>)> = requests_sent(&mut server)
             .into_iter()
-            .filter(|(object, _, args)| *object == page_object || args.contains(&page_object))
+            .filter(|(object, _, args)| {
+                (during_focus && *object == role)
+                    || *object == page_object
+                    || args.contains(&page_object)
+            })
             .collect();
-        assert_eq!(
-            after,
-            vec![(page_object, 0, Vec::new())],
-            "the only request naming the page is the one that destroyed it"
-        );
+        let mut expected = Vec::new();
+        if during_focus {
+            expected.push((role, 0, Vec::new()));
+        }
+        expected.push((page_object, 0, Vec::new()));
+        assert_eq!(after, expected);
     }
 
     #[test]

@@ -15,3 +15,11 @@ test("the app listens for the next Wayland page notice before it returns to the 
   assert.ok(told >= 0 && asked >= 0, "the engine's notice or its lock request moved: update this check");
   assert.ok(told < asked, "the engine tells the app before it asks the compositor");
 });
+
+test("a Wayland page can close inside its own notice before Chromium destroys its surface (#13901)", () => {
+  const host = production(read("crates/app-host/src/host_loop.rs"));
+  const renew = functionBody(host, "watch_for_due_notices") ?? "";
+  assert.match(renew, /self\.ask_for_native_notice\(\);\s*}\s*NOTICE_WATCH_RENEWING\.set\(false\);\s*native_notices::deliver_pending\(\);/, "a listener can call back into Chromium, so renew the watch before delivery");
+  const notices = production(read("crates/app-host/src/native_notices.rs"));
+  assert.doesNotMatch(functionBody(notices, "tell") ?? "", /LISTENER\.(?:take|with_borrow_mut)\(/, "the listener must remain available to nested close notices");
+});

@@ -8,6 +8,7 @@ use state::pin_share::page_tab_of;
 use state::{BrowserState, TabId, WindowId};
 
 use crate::control_methods::{eligible_kind, eligible_tab, last_focused_eligible, shown_page};
+use crate::control_ops::shared_folders::FolderGuard;
 use crate::control_scope::PerScope;
 use crate::control_workspace::window_active;
 use crate::coordinator::AppCoordinator;
@@ -565,19 +566,15 @@ pub(crate) fn shared_link_refusal(
     {
         return Ok(());
     }
-    let Some(folders) = crate::sync_engine::ui_bridge::shared_folders(c) else {
-        return Ok(());
-    };
-    let hit = state::groups::innermost_group_of(&state.groups, tab.as_str())
-        .and_then(|g| state::groups::root(&state.groups, g.as_str()))
-        .filter(|root| crate::shared_folders::shared_group_of(state, &folders, root).is_some());
+    let folders = FolderGuard::new(c);
+    let hit = folders.tab_root(state, tab.as_str());
     match hit {
         Some(root) => Err(ControlError::new(
             "refused",
-            format!(
+            folders.message(format!(
                 "Tab {tab} is a link in shared folder {root}, and {what} would change the link it syncs; {}.",
                 crate::control_apply::SHARED_GROUPS_SIDEBAR_ONLY
-            ),
+            )),
         )),
         None => Ok(()),
     }
@@ -618,21 +615,17 @@ pub(crate) fn shared_run_refusal(
     {
         return Ok(());
     }
-    let Some(folders) = crate::sync_engine::ui_bridge::shared_folders(c) else {
-        return Ok(());
-    };
-    let hit = state::groups::innermost_group_of(&state.groups, target.as_str())
-        .and_then(|g| state::groups::root(&state.groups, g.as_str()))
-        .filter(|root| crate::shared_folders::shared_group_of(state, &folders, root).is_some());
+    let folders = FolderGuard::new(c);
+    let hit = folders.tab_root(state, target.as_str());
     match hit {
         Some(root) => {
             telemetry::counts::count("cli_run_shared_folder_refusals");
             Err(ControlError::new(
                 "refused",
-                format!(
+                folders.message(format!(
                     "Group {root} is a shared folder; {}, so {command} didn't run.",
                     crate::control_apply::SHARED_GROUPS_SIDEBAR_ONLY
-                ),
+                )),
             ))
         }
         None => Ok(()),

@@ -10,6 +10,7 @@ use super::kit::{
     NORMAL, act, bad, didnt, expect, no_window, now, refused, tab_of, window_or_focused,
 };
 use super::schema;
+use super::shared_folders::FolderGuard;
 use super::table::{SocketMethod, method};
 use crate::control_methods::eligible_kind;
 use crate::coordinator::AppCoordinator;
@@ -181,18 +182,12 @@ fn into_folder_checks(c: &AppCoordinator, tabs: &[TabId]) -> Result<(), ControlE
             "Tab {paired} is in a split, whose panes pin together as rows, so it can't go into a tile folder."
         )));
     }
-    if let Some(folders) = crate::sync_engine::ui_bridge::shared_folders(c) {
-        let hit = tabs.iter().find_map(|t| {
-            state::groups::innermost_group_of(&s.groups, t.as_str())
-                .and_then(|g| state::groups::root(&s.groups, g.as_str()))
-                .filter(|root| crate::shared_folders::shared_group_of(&s, &folders, root).is_some())
-        });
-        if let Some(root) = hit {
-            return Err(refused(format!(
-                "Group {root} is a shared folder; {}.",
-                crate::control_apply::SHARED_GROUPS_SIDEBAR_ONLY
-            )));
-        }
+    let folders = FolderGuard::new(c);
+    if let Some(root) = tabs.iter().find_map(|t| folders.tab_root(&s, t.as_str())) {
+        return Err(refused(folders.message(format!(
+            "Group {root} is a shared folder; {}.",
+            crate::control_apply::SHARED_GROUPS_SIDEBAR_ONLY
+        ))));
     }
     Ok(())
 }

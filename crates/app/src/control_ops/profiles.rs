@@ -10,6 +10,7 @@ use super::kit::{
     act, ask_for_caller, bad, didnt, expect, failed, later, now, or_done, profile_arg, refused,
 };
 use super::schema;
+use super::shared_folders::FolderGuard;
 use super::table::{Done, SocketMethod, method};
 use super::targets::Serving;
 use crate::coordinator::AppCoordinator;
@@ -283,14 +284,18 @@ fn set_default(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlEr
     Ok(row(&now(c), &id))
 }
 
-fn has_bound_folders(c: &AppCoordinator, id: &ProfileId) -> bool {
-    let Some(folders) = crate::sync_engine::ui_bridge::shared_folders(c) else {
-        return false;
-    };
-    let s = now(c);
-    s.groups.keys().any(|g| {
-        crate::shared_folders::shared_group_of(&s, &folders, g).is_some_and(|(p, _, _)| p == *id)
-    })
+fn check_shared_folders(
+    c: &AppCoordinator,
+    s: &BrowserState,
+    id: &ProfileId,
+) -> Result<(), ControlError> {
+    if let Some(folders) = FolderGuard::for_profile(c, s, id) {
+        return Err(refused(folders.message(format!(
+            "Profile {id} has groups synced to shared folders; {}, so it can be deleted only from the sidebar.",
+            crate::control_apply::SHARED_GROUPS_SIDEBAR_ONLY
+        ))));
+    }
+    Ok(())
 }
 
 fn delete(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
@@ -299,12 +304,7 @@ fn delete(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     if s.profile_order.len() <= 1 {
         return done(Err(refused("That's the only profile.")));
     }
-    if has_bound_folders(c, &id) {
-        return done(Err(refused(format!(
-            "Profile {id} has groups synced to shared folders; {}, so it can be deleted only from the sidebar.",
-            crate::control_apply::SHARED_GROUPS_SIDEBAR_ONLY
-        ))));
-    }
+    or_done!(check_shared_folders(c, &s, &id), done);
     let Some(window) = crate::ipc::control_window(&s) else {
         return done(Err(refused(format!(
             "Profile {id} wasn't deleted: Ardia asks the user first, and no window is open to ask in."
@@ -333,7 +333,8 @@ fn delete(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             format!("Profile {id} wasn't deleted"),
         )
         .await?;
-        if yes && !has_bound_folders(&c, &id) {
+        if yes {
+            check_shared_folders(&c, &now(&c), &id)?;
             let _write = crate::request_ticket::admit_write()?;
             let _ = c.dispatch_action(Action::DeleteProfile {
                 profile: id.clone(),

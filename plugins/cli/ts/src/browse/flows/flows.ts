@@ -19,7 +19,7 @@ import type { State } from "../state/state.ts";
 import { run } from "./flowrun.ts";
 import { baseDomain, type FlowRequest, type Log, logOf, materialize, type Step, type Typed } from "./flowlog.ts";
 import { type Action, actionFromReplay, actionProblem, isElementAction } from "./actions.ts";
-import { applyPatch, applyProposals, loadEpisodes, parsePatch, proposals, writeEpisodes } from "./episodes.ts";
+import { applyPatch, applyProposals, episodesFile, loadEpisodes, parsePatch, proposals, writeEpisodes } from "./episodes.ts";
 import { fixtureDir, fixtureFiles, writeFixture } from "./fixture.ts";
 import { selectorOf } from "./locators.ts";
 import { codePoints, compareText } from "../../util/codepoints.ts";
@@ -784,13 +784,16 @@ export function remove(root: string, site: string, name: string): boolean {
   const folder = openSite(root, site, false);
   if (folder === null) return false;
   try {
-    try {
-      unlinkAt(folder, `${checkName(name)}.json`);
-    } catch (error) {
-      if (codeOf(error) === "ENOENT") return false;
-      throw error;
+    let removed = false;
+    for (const file of [episodesFile(checkName(name)), `${name}.json`]) {
+      try {
+        unlinkAt(folder, file);
+        removed = file === `${name}.json`;
+      } catch (error) {
+        if (codeOf(error) !== "ENOENT") throw error;
+      }
     }
-    return true;
+    return removed;
   } finally {
     closeFd(folder);
   }

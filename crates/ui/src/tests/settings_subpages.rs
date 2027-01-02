@@ -1400,6 +1400,13 @@ fn content_blocking_toggles_and_filter_lists_drive_the_blocker(cx: &mut TestAppC
     );
     assert_eq!(detail(cx, handle), Some(Detail::FilterLists));
     assert!(shown(cx, handle.into(), "custom-list-field"));
+    assert!(shown(cx, handle.into(), "reset-built-in-lists"));
+    let before = blocker_calls(&host).len();
+    send(cx, handle, "settings:sub:blocker:resetBuiltInLists");
+    assert_eq!(
+        &blocker_calls(&host)[before..],
+        &[ContentBlockerCommand::ResetBuiltInLists]
+    );
     send(cx, handle, "settings:sub:blocker:blockAgain:news.example");
     assert!(
         blocker_calls(&host).contains(&ContentBlockerCommand::SetAllowed {
@@ -1432,6 +1439,7 @@ fn filter_lists_and_try_again_update_when_blocker_answers_on_site_topic(cx: &mut
     );
     assert_eq!(detail(cx, handle), Some(Detail::FilterLists));
     assert!(shown(cx, handle.into(), "blocker-retry-button"));
+    assert!(!shown(cx, handle.into(), "reset-built-in-lists"));
     assert!(!shown(cx, handle.into(), "check:list:easylist"));
 
     let refreshes_before = blocker_calls(&host)
@@ -1471,6 +1479,9 @@ fn filter_lists_and_try_again_update_when_blocker_answers_on_site_topic(cx: &mut
 
     assert!(!shown(cx, handle.into(), "blocker-retry-button"));
     assert!(shown(cx, handle.into(), "check:list:easylist"));
+    let before = blocker_calls(&host);
+    send(cx, handle, "settings:sub:blocker:resetBuiltInLists");
+    assert_eq!(blocker_calls(&host), before);
     let loaded = handle.read_view(cx, |view, _| {
         view.sub
             .filters_loaded

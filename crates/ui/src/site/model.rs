@@ -459,6 +459,7 @@ impl ReloadBlocker {
 pub enum ContentBlockerCommand {
     SetEnabled(bool),
     SetListEnabled { id: String, enabled: bool },
+    ResetBuiltInLists,
     AddList(String),
     RemoveList(String),
     SetAllowed { host: String, allowed: bool },

@@ -1251,6 +1251,7 @@ impl AppCoordinator {
             ContentBlockerCommand::SetListEnabled { id, enabled } => {
                 scripts::script_with(scripts::SET_LIST, &[json!(id), json!(enabled)])
             }
+            ContentBlockerCommand::ResetBuiltInLists => scripts::RESET_BUILTIN_LISTS.to_owned(),
             ContentBlockerCommand::AddList(url) => {
                 scripts::script_with(scripts::ADD_LIST, &[json!(url)])
             }

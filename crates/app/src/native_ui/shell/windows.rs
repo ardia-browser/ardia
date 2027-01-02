@@ -133,7 +133,9 @@ fn reveal_in_explorer(path: &Path) -> bool {
     command.raw_arg(format!("/select,\"{text}\""));
     match crate::spawn::spawn(&mut command) {
         Ok(child) => {
-            super::helpers::reap_later("reveal-file", child);
+            super::helpers::reap_with("reveal-file", child, |job| {
+                crate::counted::thread_under("reveal-file", crate::counted::token(), job)
+            });
             true
         }
         Err(problem) => {

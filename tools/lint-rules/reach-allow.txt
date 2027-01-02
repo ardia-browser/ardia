@@ -103,8 +103,8 @@ crates/app/src/menu_test.rs::answer from crates/app/src/library_actions/dialogs.
 crates/app/src/menu_test.rs::confirm_answer_titled from crates/app/src/library_actions/dialogs.rs::test_confirm_titled read_to_string+remove_file+rename+write the scripted answer file exists only in scratch test instances that set the test key
 crates/app/src/menu_test.rs::prompt_answer from crates/app/src/text_prompts.rs::prompt_in read_to_string+remove_file+rename+write the scripted answer file exists only in scratch test instances that set the test key
 crates/app/src/middle_click_autoscroll.rs::remember from apply_middle_click_autoscroll metadata+remove_file+write one marker file, when the person changes the setting (#13501)
-crates/app/src/native_ui/shell/helpers.rs::reap_held from reap_with wait reap_later waits on its own thread; the main thread only when no thread can start
-crates/app/src/native_ui/shell/unix.rs::open_folder_with from reveal block_on+wait*2 runs in the closure reveal_with hands to its own thread
+crates/app/src/native_ui/shell/helpers.rs::reap_held from reap_with wait Explorer waits on its own thread unless that thread cannot start
+crates/app/src/native_ui/shell/unix.rs::open_folder_with from reveal block_on+wait runs in the closure reveal_with hands to its own thread
 crates/app/src/native_ui/shell/unix.rs::safe_step_chain from safe_tool_file_under symlink_metadata resolves every PATH folder before a file or link opens on Linux (#13501)
 crates/app/src/native_ui/shell/unix.rs::safe_step_chain from safe_tool_folder_under symlink_metadata resolves every PATH folder before a file or link opens on Linux (#13501)
 crates/app/src/native_ui/shell/unix.rs::safe_tool_file_under from tool_in canonicalize+is_runnable_file+metadata+symlink_metadata resolves every PATH folder before a file or link opens on Linux (#13501)

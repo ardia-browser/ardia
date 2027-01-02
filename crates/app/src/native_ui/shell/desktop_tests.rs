@@ -89,6 +89,15 @@ mod unix {
     use futures::executor::block_on;
     use std::time::{Duration, Instant};
 
+    fn xdg_opener(exit: &str) -> Option<async_process::Child> {
+        Some(
+            async_process::Command::new("/bin/sh")
+                .args(["-c", exit])
+                .spawn()
+                .unwrap(),
+        )
+    }
+
     fn folder_opener(exit: &str) -> Option<std::process::Child> {
         Some(
             std::process::Command::new("/bin/sh")
@@ -130,7 +139,7 @@ mod unix {
         let dir = tempfile::tempdir().expect("dir");
         let item = dir.path().join("a #1, café 50%.txt");
         std::fs::write(&item, "x").expect("item");
-        let shown = os::reveal_with(&item, bus.address.parse(), |_| false);
+        let shown = os::reveal_with(&item, bus.address.parse(), |_, _| os::immediate(false));
         assert!(block_on(shown));
         let (uris, startup_id) = rx.try_recv().expect("ShowItems");
         let folder = super::super::freedesktop::file_uri(dir.path().as_os_str().as_encoded_bytes());
@@ -140,7 +149,9 @@ mod unix {
         );
         assert!(startup_id.is_empty());
 
-        drop(os::reveal_with(&item, bus.address.parse(), |_| false));
+        drop(os::reveal_with(&item, bus.address.parse(), |_, _| {
+            os::immediate(false)
+        }));
         let detached = rx
             .recv_timeout(std::time::Duration::from_secs(5))
             .expect("ShowItems without a waiter");
@@ -148,12 +159,12 @@ mod unix {
 
         let refused = dir.path().join("refused");
         std::fs::write(&refused, "x").expect("item");
-        let shown = os::reveal_with(&refused, bus.address.parse(), |_| false);
+        let shown = os::reveal_with(&refused, bus.address.parse(), |_, _| os::immediate(false));
         assert!(!block_on(shown));
         let expected = dir.path().to_owned();
-        let fallback = os::reveal_with(&refused, bus.address.parse(), move |folder| {
+        let fallback = os::reveal_with(&refused, bus.address.parse(), move |folder, _| {
             assert_eq!(folder, expected);
-            true
+            os::immediate(true)
         });
         assert!(block_on(fallback));
     }
@@ -223,9 +234,9 @@ mod unix {
         for (status, shown) in [(0, true), (1, false), (2, true)] {
             std::fs::write(&item, [status]).unwrap();
             let (tx, rx) = std::sync::mpsc::channel();
-            let result = os::reveal_with(&item, bus.address.parse(), move |folder| {
+            let result = os::reveal_with(&item, bus.address.parse(), move |folder, _| {
                 tx.send(folder.to_owned()).unwrap();
-                true
+                os::immediate(true)
             });
             assert_eq!(block_on(result), shown);
             assert_eq!(
@@ -266,17 +277,17 @@ mod unix {
                 let offline = Err(oo7::zbus::Error::Failure("offline".into()));
                 let expected = dir.path().to_owned();
                 let (tx, rx) = std::sync::mpsc::channel();
-                let shown = os::reveal_with(&item, offline, move |folder| {
+                let shown = os::reveal_with(&item, offline, move |folder, expires| {
                     assert_eq!(folder, expected);
                     os::open_folder_with(
                         folder,
                         |_, _| gio.and_then(folder_opener),
                         |_| {
                             tx.send(()).unwrap();
-                            xdg.and_then(folder_opener)
+                            xdg.and_then(xdg_opener)
                         },
                         GIO_TIMEOUT,
-                        Instant::now() + REVEAL_TIMEOUT,
+                        expires,
                     )
                 });
                 assert_eq!(
@@ -287,15 +298,140 @@ mod unix {
             }
         }
         let offline = Err(oo7::zbus::Error::Failure("offline".into()));
-        let shown = os::reveal_with(&item.join("missing"), offline, |_| true);
+        let shown = os::reveal_with(&item.join("missing"), offline, |_, _| os::immediate(true));
         assert!(!block_on(shown));
+    }
+
+    #[test]
+    fn a_running_xdg_opener_releases_the_reveal_worker() {
+        use async_process::{Command, Stdio};
+
+        let mut child = Command::new("/bin/cat")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let shown = start_while_running(child);
+        drop(input);
+        assert!(block_on(shown));
+    }
+
+    fn start_while_running(child: async_process::Child) -> crate::native_ui::Opening {
+        let (returned, result) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let shown = os::open_folder_with(
+                std::path::Path::new("/"),
+                |_, _| None,
+                |_| Some(child),
+                GIO_TIMEOUT,
+                Instant::now() + REVEAL_TIMEOUT,
+            );
+            let _ = returned.send(shown);
+        });
+        result
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the worker waited for the file manager to exit")
+    }
+
+    #[test]
+    fn a_ready_exit_wins_the_deadline_and_a_pending_one_times_out() {
+        use futures::channel::oneshot;
+        use std::future::{pending, ready};
+
+        for delivered in [false, true] {
+            for finished in [false, true] {
+                for success in [false, true] {
+                    let (send, reply) = oneshot::channel();
+                    if delivered {
+                        let opening = if finished {
+                            os::immediate(success)
+                        } else {
+                            Box::pin(pending())
+                        };
+                        assert!(send.send(opening).is_ok());
+                    }
+                    assert_eq!(
+                        block_on(os::reveal_result(reply, ready(()))),
+                        delivered && finished && success
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_timeout_leaves_handlers_running_and_reaps_each_as_it_exits() {
+        use async_process::{Command, Stdio};
+        use futures::channel::oneshot;
+        use std::io::{Read, Write};
+        use std::os::fd::OwnedFd;
+        use std::os::unix::net::UnixStream;
+
+        let mut handlers = Vec::new();
+        for acknowledges in [true, false, true, false] {
+            let (mut control, handler) = UnixStream::pair().unwrap();
+            control
+                .set_read_timeout(Some(Duration::from_secs(5)))
+                .unwrap();
+            let script = if acknowledges {
+                "printf a; read release; printf b"
+            } else {
+                "read release; printf b"
+            };
+            let child = Command::new("/bin/sh")
+                .args(["-c", script])
+                .stdin(Stdio::from(OwnedFd::from(handler.try_clone().unwrap())))
+                .stdout(Stdio::from(OwnedFd::from(handler)))
+                .spawn()
+                .unwrap();
+            let pid = child.id();
+            if acknowledges {
+                let mut ack = [0];
+                control.read_exact(&mut ack).unwrap();
+                assert_eq!(ack, *b"a");
+            }
+            let opening = start_while_running(child);
+            let (send, reply) = oneshot::channel();
+            assert!(send.send(opening).is_ok());
+            assert!(!block_on(os::reveal_result(reply, std::future::ready(()))));
+            handlers.push((pid, control));
+        }
+
+        for (pid, mut control) in handlers.into_iter().rev() {
+            control.write_all(b"release\n").unwrap();
+            let mut ack = [0];
+            control.read_exact(&mut ack).unwrap();
+            assert_eq!(ack, *b"b");
+            let end = Instant::now() + Duration::from_secs(5);
+            loop {
+                let mut info = std::mem::MaybeUninit::uninit();
+                let result = unsafe {
+                    libc::waitid(
+                        libc::P_PID,
+                        pid,
+                        info.as_mut_ptr(),
+                        libc::WEXITED | libc::WNOHANG | libc::WNOWAIT,
+                    )
+                };
+                if result == -1 {
+                    assert_eq!(
+                        std::io::Error::last_os_error().raw_os_error(),
+                        Some(libc::ECHILD)
+                    );
+                    break;
+                }
+                assert!(Instant::now() < end, "handler {pid} was never reaped");
+                std::thread::yield_now();
+            }
+        }
     }
 
     #[test]
     fn a_busy_opener_cannot_retry_after_expiration() {
         use std::io::ErrorKind;
         let expired = std::cell::Cell::new(false);
-        let result = os::start_opener(
+        let result = os::start_opener::<()>(
             || expired.get(),
             || {
                 assert!(!expired.replace(true));
@@ -314,7 +450,7 @@ mod unix {
             .unwrap();
         let _input = child.stdin.take().unwrap();
         let pid = child.id() as libc::pid_t;
-        assert!(os::open_folder_with(
+        assert!(block_on(os::open_folder_with(
             folder,
             |_, deadline| {
                 assert!(deadline <= Instant::now());
@@ -325,18 +461,18 @@ mod unix {
                     unsafe { libc::waitpid(pid, std::ptr::null_mut(), libc::WNOHANG) },
                     -1
                 );
-                folder_opener("exit 0")
+                xdg_opener("exit 0")
             },
             Duration::ZERO,
             Instant::now() + REVEAL_TIMEOUT
-        ));
-        assert!(!os::open_folder_with(
+        )));
+        assert!(!block_on(os::open_folder_with(
             folder,
             |_, _| panic!("late gio"),
             |_| panic!("late xdg"),
             GIO_TIMEOUT,
             Instant::now()
-        ));
+        )));
     }
 
     #[test]

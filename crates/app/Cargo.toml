@@ -115,6 +115,7 @@ qrcodegen = "1.8"
 ashpd = { version = "0.13", default-features = false, features = ["async-io", "global_shortcuts", "open_uri", "settings"] }
 oo7 = { git = "https://github.com/zed-industries/oo7", rev = "731c1215edb6905876c6137ab300428c7b8d7c13", version = "0.6", default-features = false, features = ["async-std", "native_crypto"] }
 async-io = "2"
+async-process = "2"
 futures-lite = "2"
 inotify = { version = "0.11", default-features = false }
 x11rb = { version = "0.13.1", features = ["randr"] }

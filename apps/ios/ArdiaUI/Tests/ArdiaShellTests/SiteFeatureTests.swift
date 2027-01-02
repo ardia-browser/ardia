@@ -162,9 +162,13 @@ struct SiteStoreTests {
     #expect(SiteStore.normalize(" www.Example.org. ") == "example.org")
   }
 
-  func sharedTable<Table: Decodable>(_ name: String) throws -> Table {
+  func repositoryFile(_ path: String) throws -> Data {
     let root = (0..<6).reduce(URL(fileURLWithPath: #filePath)) { url, _ in url.deletingLastPathComponent() }
-    return try JSONDecoder().decode(Table.self, from: Data(contentsOf: root.appending(path: "crates/browsing/tests/vectors/\(name).json")))
+    return try Data(contentsOf: root.appending(path: path))
+  }
+
+  func sharedTable<Table: Decodable>(_ name: String) throws -> Table {
+    try JSONDecoder().decode(Table.self, from: repositoryFile("crates/browsing/tests/vectors/\(name).json"))
   }
 
   @Test func blockingIsOffOnlyForTheSiteItWasTurnedOffOn() throws {
@@ -184,7 +188,13 @@ struct SiteStoreTests {
     let folder = FileManager.default.temporaryDirectory.appending(path: "suffixes-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let contents = ["empty": Data(), "cut": Data("com\nexample.com\n".utf8), "garbled": Data([0x63, 0x6f, 0x6d, 0x0a, 0xff])]
+    let whole = try repositoryFile("apps/ios/ArdiaUI/Sources/ArdiaShell/Resources/public_suffix_list.dat")
+    let cutLines = String(decoding: whole.dropLast(2), as: UTF8.self).split(whereSeparator: \.isNewline)
+    #expect(cutLines.filter { !$0.hasPrefix("//") }.count == PublicSuffixes.ruleCount)
+    let contents = [
+      "empty": Data(), "cut": Data("com\nexample.com\n".utf8), "garbled": Data([0x63, 0x6f, 0x6d, 0x0a, 0xff]),
+      "cut after its last rule": whole.dropLast(), "cut inside its last rule": whole.dropLast(2),
+    ]
     for (name, data) in contents { try data.write(to: folder.appending(path: name)) }
     let rows: [[String: [String]]] = try sharedTable("site-coverage")
     let lists: [URL?] = [nil] + (contents.keys + ["missing"]).map { folder.appending(path: $0) }

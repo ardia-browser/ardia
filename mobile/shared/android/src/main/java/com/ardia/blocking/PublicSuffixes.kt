@@ -85,23 +85,23 @@ internal class PublicSuffixes private constructor(
         }
 
         private fun parse(list: InputStream): PublicSuffixes {
+            val text = InputStreamReader(list, Charsets.UTF_8.newDecoder()).use { it.readText() }
             val rules = LongHashSet(16384)
             val wildcards = LongHashSet(512)
             val exceptions = LongHashSet(32)
             var count = 0
-            InputStreamReader(list, Charsets.UTF_8.newDecoder()).buffered().useLines { lines ->
-                for (raw in lines) {
-                    val line = raw.trim()
-                    if (line.isEmpty() || line.startsWith("//")) continue
-                    count++
-                    when {
-                        line.startsWith("!") -> exceptions.add(HostHash.of(ascii(line.substring(1))))
-                        line.startsWith("*.") -> wildcards.add(HostHash.of(ascii(line.substring(2))))
-                        else -> rules.add(HostHash.of(ascii(line)))
-                    }
+            for (raw in text.lineSequence()) {
+                val line = raw.trim()
+                if (line.isEmpty() || line.startsWith("//")) continue
+                count++
+                when {
+                    line.startsWith("!") -> exceptions.add(HostHash.of(ascii(line.substring(1))))
+                    line.startsWith("*.") -> wildcards.add(HostHash.of(ascii(line.substring(2))))
+                    else -> rules.add(HostHash.of(ascii(line)))
                 }
             }
             if (count != RULE_COUNT) throw EOFException("$count of $RULE_COUNT rules")
+            if (!text.endsWith('\n')) throw EOFException("no newline after the last rule")
             return PublicSuffixes(rules, wildcards, exceptions)
         }
 

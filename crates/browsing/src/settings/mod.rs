@@ -280,8 +280,7 @@ impl SettingKey {
             .then(|| SettingValue::Text(raw.to_owned())),
             Kind::Pattern(accepts) => accepts(raw).then(|| SettingValue::Text(raw.to_owned())),
             Kind::Entries(list) => list
-                .read(raw)
-                .is_some_and(|(_, kept)| kept.is_empty())
+                .accepts(raw)
                 .then(|| SettingValue::Text(raw.to_owned())),
         }
     }

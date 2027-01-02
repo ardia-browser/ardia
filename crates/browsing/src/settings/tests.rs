@@ -308,6 +308,78 @@ fn hosts_and_dark_pages_past_the_limit_stay_stored() {
 }
 
 #[test]
+fn removed_host_or_filter_list_does_not_return_from_a_duplicate_past_the_limit() {
+    for (key, most, prefix) in [
+        (SettingKey::BlockingExemptHosts, 10_000, "s"),
+        (SettingKey::FilterSelection, 1_000, "filter-"),
+    ] {
+        let entries: Vec<_> = (0..=most).map(|i| format!("{prefix}{i:05}")).collect();
+        let mut stored: Vec<serde_json::Value> = entries[..most]
+            .iter()
+            .map(|entry| serde_json::Value::String(entry.clone()))
+            .collect();
+        stored.push(serde_json::Value::Null);
+        stored.push(serde_json::Value::String(entries[0].clone()));
+        stored.push(serde_json::Value::String(entries[most].clone()));
+        stored.push(serde_json::Value::String(String::new()));
+        let raw = serde_json::to_string(&stored).unwrap();
+
+        let mut settings = Settings::from_pairs([(key.key(), &raw)]);
+        let shown = serde_json::to_string(&entries[..most]).unwrap();
+        assert_eq!(settings.get(key), SettingValue::Text(shown));
+
+        let without_first = serde_json::to_string(&entries[1..most]).unwrap();
+        let saved = settings
+            .set(key, &SettingValue::Text(without_first))
+            .unwrap()
+            .unwrap();
+        let saved_values: Vec<serde_json::Value> = serde_json::from_str(&saved).unwrap();
+        assert!(!saved_values.contains(&serde_json::Value::String(entries[0].clone())));
+        assert!(saved_values.contains(&serde_json::Value::String(entries[most].clone())));
+        assert!(saved_values.contains(&serde_json::Value::Null));
+        assert!(saved_values.contains(&serde_json::Value::String(String::new())));
+
+        let reloaded = Settings::from_pairs([(key.key(), &saved)]);
+        let expected = serde_json::to_string(&entries[1..=most]).unwrap();
+        assert_eq!(reloaded.get(key), SettingValue::Text(expected));
+
+        let mut over_limit_dup = entries[..most].to_vec();
+        over_limit_dup.push(entries[0].clone());
+        assert_eq!(
+            key.parse(&serde_json::to_string(&over_limit_dup).unwrap()),
+            None
+        );
+    }
+}
+
+#[test]
+fn duplicate_entries_within_and_past_the_limit_do_not_waste_slots_or_return() {
+    let key = SettingKey::FilterSelection;
+    let most = 1_000;
+    let entries: Vec<_> = (0..=most).map(|i| format!("list-{i:04}")).collect();
+    let mut stored = Vec::with_capacity(most + 3);
+    stored.push(entries[0].clone());
+    stored.push(entries[0].clone());
+    stored.extend(entries[1..most].iter().cloned());
+    stored.push(entries[0].clone());
+    stored.push(entries[most].clone());
+    let raw = serde_json::to_string(&stored).unwrap();
+
+    let mut settings = Settings::from_pairs([(key.key(), &raw)]);
+    let shown = serde_json::to_string(&entries[..most]).unwrap();
+    assert_eq!(settings.get(key), SettingValue::Text(shown));
+
+    let without_first = serde_json::to_string(&entries[1..most]).unwrap();
+    let saved = settings
+        .set(key, &SettingValue::Text(without_first))
+        .unwrap()
+        .unwrap();
+    let reloaded = Settings::from_pairs([(key.key(), &saved)]);
+    let expected = serde_json::to_string(&entries[1..=most]).unwrap();
+    assert_eq!(reloaded.get(key), SettingValue::Text(expected));
+}
+
+#[test]
 fn from_pairs_insert_loaded_and_unset_work_cleanly() {
     let mut settings = Settings::from_pairs([
         ("browsing.nightShade", "always"),

@@ -27,35 +27,72 @@ fn reads_site(site: &str, choice: &RawValue) -> bool {
         && serde_json::from_str::<bool>(choice.get()).is_ok()
 }
 
-fn split<E, C: Default + Extend<E>>(
-    entries: impl IntoIterator<Item = E>,
+fn split_texts(
+    entries: Vec<Box<RawValue>>,
     most: usize,
-    reads: impl Fn(&E) -> bool,
-) -> (C, C) {
+    reads: fn(&str) -> bool,
+) -> (Vec<Box<RawValue>>, Vec<Box<RawValue>>) {
+    let mut readable = Vec::new();
+    let mut kept = Vec::new();
+    let mut seen = HashSet::new();
+    for entry in entries {
+        match serde_json::from_str::<String>(entry.get()) {
+            Ok(text) if reads(&text) => {
+                if !seen.insert(text) {
+                    continue;
+                }
+                if readable.len() < most {
+                    readable.push(entry);
+                } else {
+                    kept.push(entry);
+                }
+            }
+            _ => kept.push(entry),
+        }
+    }
+    (readable, kept)
+}
+
+fn split_sites(
+    entries: BTreeMap<String, Box<RawValue>>,
+) -> (
+    BTreeMap<String, Box<RawValue>>,
+    BTreeMap<String, Box<RawValue>>,
+) {
     let mut readable = 0;
-    entries.into_iter().partition(|entry| {
-        let shown = readable < most && reads(entry);
+    entries.into_iter().partition(|(site, choice)| {
+        let shown = readable < MAX_SITES && reads_site(site, choice);
         readable += usize::from(shown);
         shown
     })
 }
 
 impl EntryList {
+    pub(super) fn accepts(self, raw: &str) -> bool {
+        match self {
+            Self::Texts { most, reads } => serde_json::from_str::<Vec<String>>(raw)
+                .is_ok_and(|entries| entries.len() <= most && entries.iter().all(|t| reads(t))),
+            Self::Sites => {
+                serde_json::from_str::<BTreeMap<String, Box<RawValue>>>(raw).is_ok_and(|entries| {
+                    entries.len() <= MAX_SITES
+                        && entries
+                            .iter()
+                            .all(|(site, choice)| reads_site(site, choice))
+                })
+            }
+        }
+    }
+
     pub(super) fn read(self, raw: &str) -> Option<(String, KeptEntries)> {
         let (readable, kept) = match self {
             Self::Texts { most, reads } => {
                 let entries: Vec<Box<RawValue>> = serde_json::from_str(raw).ok()?;
-                let (readable, kept) = split::<_, Vec<_>>(entries, most, |entry| {
-                    serde_json::from_str::<String>(entry.get()).is_ok_and(|text| reads(&text))
-                });
+                let (readable, kept) = split_texts(entries, most, reads);
                 (serde_json::to_string(&readable), KeptEntries::Texts(kept))
             }
             Self::Sites => {
                 let entries: BTreeMap<String, Box<RawValue>> = serde_json::from_str(raw).ok()?;
-                let (readable, kept) =
-                    split::<_, BTreeMap<_, _>>(entries, MAX_SITES, |(site, choice)| {
-                        reads_site(site, choice)
-                    });
+                let (readable, kept) = split_sites(entries);
                 (serde_json::to_string(&readable), KeptEntries::Sites(kept))
             }
         };

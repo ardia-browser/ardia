@@ -420,6 +420,47 @@ fn an_unreadable_host_or_filter_id_hides_only_itself_and_survives_every_save() {
 }
 
 #[test]
+fn a_removed_site_stays_gone_even_when_stored_twice_past_the_limit() {
+    let key = SettingKey::BlockingExemptHosts;
+    let most = 10_000;
+    let sites: Vec<_> = (0..=most).map(|i| format!("s{i:05}.example")).collect();
+    let mut stored: Vec<serde_json::Value> = sites[..most]
+        .iter()
+        .map(|site| serde_json::Value::String(site.clone()))
+        .collect();
+    stored.push(serde_json::Value::Null);
+    stored.push(serde_json::Value::String(sites[0].clone()));
+    stored.push(serde_json::Value::String(sites[most].clone()));
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_holding(dir.path(), key, &serde_json::to_string(&stored).unwrap());
+    assert_eq!(
+        store.setting(key),
+        SettingValue::Text(serde_json::to_string(&sites[..most]).unwrap())
+    );
+
+    let without_first = serde_json::to_string(&sites[1..most]).unwrap();
+    store
+        .set_setting(key, &SettingValue::Text(without_first))
+        .unwrap();
+    let persisted: Vec<serde_json::Value> =
+        serde_json::from_str(&stored_text(&store, dir.path(), key)).unwrap();
+    assert!(!persisted.contains(&serde_json::Value::String(sites[0].clone())));
+    assert!(persisted.contains(&serde_json::Value::String(sites[most].clone())));
+    assert!(persisted.contains(&serde_json::Value::Null));
+    drop(store);
+
+    let reopened = watched_store(dir.path()).0;
+    assert_eq!(
+        reopened.setting(key),
+        SettingValue::Text(serde_json::to_string(&sites[1..=most]).unwrap())
+    );
+    let after_reopen: Vec<serde_json::Value> =
+        serde_json::from_str(&stored_text(&reopened, dir.path(), key)).unwrap();
+    assert!(after_reopen.contains(&serde_json::Value::Null));
+}
+
+#[test]
 fn an_unreadable_dark_page_choice_hides_only_itself_and_survives_every_save() {
     let key = SettingKey::AdaptiveDarkSites;
     let dir = tempfile::tempdir().unwrap();

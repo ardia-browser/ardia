@@ -987,6 +987,8 @@ function heal(root: string, args: string[], pageUrl: string | null): Result {
   const flow = load(root, site, name);
   const episodes = loadEpisodes(root, site, name);
   let patch = null;
+  const unplaced = ["selector", "role", "name"].find((key) => options[key] !== undefined);
+  if (options["step"] === undefined && unplaced !== undefined) throw new Usage(`flow heal --${unplaced} needs --step <n>, the step to fix`);
   if (options["patch"]) patch = parsePatch(readPatch(options["patch"] as string));
   else if (options["step"] !== undefined) {
     const seq = seqOf(options["step"] as string, "--step") as number;

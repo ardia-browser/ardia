@@ -1102,3 +1102,14 @@ fn exit_marker_write_stages_and_reports_cleanup_failures() {
     assert_eq!(marker::read_file(&path, 55_000), None);
     remove_file(leftover_path).expect("test cleanup");
 }
+
+#[test]
+fn window_opened_reuses_existing_slot_before_empty_slots() {
+    let mut f = Frustration::new();
+    f.window_opened(1, 1_000_000_000);
+    f.window_opened(2, 10_000_000_000);
+    let _ = f.window_closed(1, 11_000_000_000);
+    f.window_opened(2, 12_000_000_000);
+    assert!(f.window_closed(2, 13_000_000_000));
+    assert!(!f.window_closed(2, 14_000_000_000));
+}

@@ -1175,6 +1175,29 @@ test("uBlock startup releases the WebUI probes before the long readiness wait an
   }
 });
 
+test("openPage accepts a fractional deadline from --timeout-seconds", async () => {
+  const devtools = await silentDevtools();
+  try {
+    const page = await openPage(devtools.port, Date.now() + 2500.5);
+    await page.close();
+    assert.ok(devtools.seen.includes("Page.enable"));
+  } finally {
+    await devtools.close();
+  }
+});
+
+test("uboReady accepts a fractional deadline like the quarter of the remaining time checkBlocking gives it", async () => {
+  const devtools = await silentDevtools({
+    targets: [{ id: "ubo", ...UBO_TARGET }],
+    answers: { "Runtime.evaluate": { result: { type: "object", value: { ready: "120 ms" } } } },
+  });
+  try {
+    assert.equal(await uboReady(devtools.port, { until: Date.now() + 1893.75 }), "120 ms");
+  } finally {
+    await devtools.close();
+  }
+});
+
 test("uboReady and DevTools sends leave no timer holding Node open until their deadline once they answer", async () => {
   const devtools = await silentDevtools({
     targets: [{ id: "ubo", ...UBO_TARGET }],

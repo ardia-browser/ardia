@@ -961,7 +961,10 @@ impl LifecycleTicker {
             }
         };
         wake.wait(next_wait);
-        let Some(coordinator) = self.after_min_gap(me, wake) else {
+        let wait = |gap| {
+            wake.wait(Some(gap));
+        };
+        let Some(coordinator) = self.after_min_gap(me, wake, Instant::now, wait) else {
             return me.strong_count() > 0;
         };
         let system = crate::system_state::current_for(coordinator.config.force_low_power);
@@ -1003,15 +1006,17 @@ impl LifecycleTicker {
         &self,
         me: &Weak<AppCoordinator>,
         wake: &LifecycleWake,
+        clock: impl Fn() -> Instant,
+        mut wait: impl FnMut(Duration),
     ) -> Option<Arc<AppCoordinator>> {
         let gap_ends = self.last_queued.map(|at| at + LIFECYCLE_MIN_GAP);
         let coordinator = loop {
             let coordinator = me.upgrade()?;
-            if coordinator.is_shutting_down() || Instant::now() < self.boot_until {
+            if coordinator.is_shutting_down() || clock() < self.boot_until {
                 return None;
             }
             let Some(gap_left) = gap_ends
-                .map(|ends| ends.saturating_duration_since(Instant::now()))
+                .map(|ends| ends.saturating_duration_since(clock()))
                 .filter(|left| !left.is_zero())
             else {
                 break coordinator;
@@ -1022,7 +1027,7 @@ impl LifecycleTicker {
             coordinator.note_profiles_in_use(&state, now);
             drop(state);
             drop(coordinator);
-            wake.wait(Some(gap_left));
+            wait(gap_left);
         };
         Some(coordinator)
     }
@@ -4888,6 +4893,29 @@ pub(crate) mod tests {
 
     const LOOP_TEST_TICK_CAP: usize = 25;
 
+    fn count_loop_tick(ticks: &std::sync::atomic::AtomicUsize, drain: impl FnOnce()) {
+        use std::sync::atomic::Ordering;
+        if ticks.load(Ordering::Relaxed) < LOOP_TEST_TICK_CAP {
+            drain();
+        }
+        ticks.fetch_add(1, Ordering::Release);
+    }
+
+    #[test]
+    fn a_loop_tick_is_visible_only_after_its_drain_finishes() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let ticks = AtomicUsize::new(0);
+        let mut drained = 0;
+        for before in 0..=LOOP_TEST_TICK_CAP {
+            count_loop_tick(&ticks, || {
+                assert_eq!(ticks.load(Ordering::Acquire), before);
+                drained += 1;
+            });
+            assert_eq!(ticks.load(Ordering::Acquire), before + 1);
+            assert_eq!(drained, (before + 1).min(LOOP_TEST_TICK_CAP));
+        }
+    }
+
     fn spawn_lifecycle_loop_for_test(app: &std::sync::Arc<AppCoordinator>) -> LoopUnderTest {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let wake = std::sync::Arc::new(LifecycleWake::default());
@@ -4914,10 +4942,7 @@ pub(crate) mod tests {
         std::thread::spawn(move || {
             let mut ticker = LifecycleTicker::new(Instant::now());
             let mut on_queue = move |coordinator: &std::sync::Arc<AppCoordinator>| {
-                let count = counter.fetch_add(1, Ordering::AcqRel) + 1;
-                if count <= LOOP_TEST_TICK_CAP {
-                    coordinator.drain_lifecycle_tick();
-                }
+                count_loop_tick(&counter, || coordinator.drain_lifecycle_tick());
             };
             while ticker.step(&me, &loop_wake, &mut on_queue) {
                 wakeup_counter.fetch_add(1, Ordering::AcqRel);
@@ -5002,7 +5027,7 @@ pub(crate) mod tests {
 
     #[test]
     fn a_profile_visit_inside_the_tick_gap_still_resets_its_idle_timer() {
-        let world = World::new(0);
+        let world = World::without_worker(0);
         let work = world
             .app
             .store()
@@ -5016,18 +5041,18 @@ pub(crate) mod tests {
             .expect("profile id");
         let work_folder =
             crate::reconcile::canonical_profile_folder(&world.app.store().snapshot(), &work);
-        let delay = Some(15 * MINUTE_MS);
+        let delay = 15 * MINUTE_MS;
         {
             let mut bridge = world.app.bridge.lock();
             bridge.lifecycle.memory_saver_sent = None;
             bridge.lifecycle.memory_saver_retry_at = Some(lifecycle_now() - 1_000);
         }
-        let under_test = spawn_lifecycle_loop_for_test(&world.app);
-        let deadline = Instant::now() + Duration::from_secs(3);
-        while under_test.ticks() == 0 && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(5));
-        }
-        assert_eq!(under_test.ticks(), 1);
+        let wake = private_wake(&world);
+        let me = world.app.weak();
+        let mut ticker = LifecycleTicker::new(Instant::now());
+        wake.notify();
+        assert!(ticker.step(&me, &wake, &mut |app| app.drain_lifecycle_tick()));
+        let queued = ticker.last_queued.expect("first tick drained");
         let now = lifecycle_now();
         {
             let mut bridge = world.app.bridge.lock();
@@ -5037,10 +5062,10 @@ pub(crate) mod tests {
                 &loaded,
                 &HashSet::new(),
                 now - 30 * MINUTE_MS,
-                delay,
+                Some(delay),
             );
         }
-        assert!(
+        let due = |at| {
             world
                 .app
                 .bridge
@@ -5048,8 +5073,9 @@ pub(crate) mod tests {
                 .lifecycle
                 .profiles
                 .idle
-                .due(&work_folder, now, delay)
-        );
+                .due(&work_folder, at, Some(delay))
+        };
+        assert!(due(now));
         let visit = world
             .app
             .store()
@@ -5062,24 +5088,34 @@ pub(crate) mod tests {
             .expect("work window")
             .window
             .expect("window id");
-        world.app.wake_lifecycle();
-        std::thread::sleep(Duration::from_millis(60));
-        world
-            .app
-            .store()
-            .dispatch(Action::CloseWindow { window: visit })
-            .expect("close work window");
-        world.app.wake_lifecycle();
-        std::thread::sleep(LIFECYCLE_MIN_GAP + Duration::from_millis(200));
-        assert!(
-            !world.app.bridge.lock().lifecycle.profiles.idle.due(
-                &work_folder,
-                lifecycle_now(),
-                delay
-            ),
-            "a profile shown during the tick gap must still count as recently used"
-        );
-        under_test.finish(world);
+        let at = std::cell::Cell::new(queued);
+        let mut open = Some(visit);
+        let wait = |left| {
+            assert!(
+                !due(now),
+                "the worker must observe the visit inside the gap"
+            );
+            if let Some(window) = open.take() {
+                assert_eq!(left, LIFECYCLE_MIN_GAP);
+                world
+                    .app
+                    .store()
+                    .dispatch(Action::CloseWindow { window })
+                    .expect("close work window");
+                at.set(queued + LIFECYCLE_MIN_GAP / 2);
+            } else {
+                assert_eq!(left, LIFECYCLE_MIN_GAP / 2);
+                at.set(queued + LIFECYCLE_MIN_GAP);
+            }
+        };
+        ticker
+            .after_min_gap(&me, &wake, || at.get(), wait)
+            .expect("live coordinator");
+        assert_eq!(at.get(), queued + LIFECYCLE_MIN_GAP);
+        let reset = world.app.bridge.lock().lifecycle.profiles.idle.idle_since[&work_folder];
+        assert!(reset >= now);
+        assert!(!due(reset + delay - 1));
+        assert!(due(reset + delay));
     }
 
     #[test]

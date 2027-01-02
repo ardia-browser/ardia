@@ -4,11 +4,6 @@
       "hosted_windows_and_download_confirmation_questions"
     ]
   },
-  "8218": {
-    "tests": [
-      "a_profile_visit_inside_the_tick_gap_still_resets_its_idle_timer"
-    ]
-  },
   "8321": {
     "tests": [
       "an_upload_redraws_but_a_gpu_write_presents_the_cached_view"

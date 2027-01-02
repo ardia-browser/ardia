@@ -8,7 +8,7 @@ import { Usage } from "../../src/browse/daemon-errors.ts";
 import { localAnswer } from "../../src/browse/local-answer.ts";
 import { runLocal } from "../../src/browse/local.ts";
 import { browseDir, closeFd } from "../../src/browse/paths.ts";
-import { dumps, type Value } from "../../src/json.ts";
+import { dumps, type JsonObject, type Value } from "../../src/json.ts";
 
 const BAD_PAYLOADS = [
   "",
@@ -97,7 +97,7 @@ describe("plugin run --payload", () => {
       for (const [flagArgs, expected] of cases) {
         const result = await runLocal("plugin", ["run", "demo", "lookup", ...flagArgs], root, {}, root);
         expect(result).not.toBeNull();
-        const data = result?.data as Map<string, Value>;
+        const data = result?.data as JsonObject;
         expect(dumps(data.get("request") as Value, "compact")).toBe(expected);
       }
     } finally {

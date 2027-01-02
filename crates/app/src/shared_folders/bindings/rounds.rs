@@ -308,20 +308,21 @@ fn run_rounds(me: &Weak<SharedFolders>) {
     loop {
         let Some(folders) = me.upgrade() else { return };
         let (due, check_local, poll) = {
+            let unusable = folders.unusable.lock().is_some();
             let folders_guard = folders.folders.lock();
-            let has_folders = !folders_guard.is_empty();
+            let polls = unusable || !folders_guard.is_empty();
             let mut plan = folders.plan.lock();
             drop(folders_guard);
             if plan.stop {
                 return;
             }
-            if !has_folders && plan.due.is_empty() && plan.check_local_at.is_none() {
+            if !polls && plan.due.is_empty() && plan.check_local_at.is_none() {
                 plan.next_poll = None;
                 folders.wake.wait(&mut plan);
                 continue;
             }
             let now = Instant::now();
-            let next_poll = has_folders.then(|| *plan.next_poll.get_or_insert(now + POLL));
+            let next_poll = polls.then(|| *plan.next_poll.get_or_insert(now + POLL));
             let soonest = plan
                 .due
                 .values()
@@ -356,13 +357,14 @@ fn run_rounds(me: &Weak<SharedFolders>) {
             if check {
                 plan.check_local_at = None;
             }
-            let poll = has_folders && plan.next_poll.is_some_and(|at| at <= now);
+            let poll = polls && plan.next_poll.is_some_and(|at| at <= now);
             if poll {
                 plan.next_poll = Some(now + POLL);
             }
             (due, check, poll)
         };
         if poll {
+            folders.load_again_if_unusable();
             folders.sync_all(Duration::ZERO);
         }
         if check_local {

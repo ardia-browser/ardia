@@ -308,7 +308,7 @@ mod tests {
             let guarded = match FolderGuard::new(&self.app) {
                 FolderGuard::Ready(_) => runs,
                 FolderGuard::Loading => !runs,
-                FolderGuard::Unavailable => false,
+                FolderGuard::Unreadable(_) | FolderGuard::Unavailable => false,
             };
             assert!(guarded, "a shared folder passes for a local one: {steps:?}");
         }

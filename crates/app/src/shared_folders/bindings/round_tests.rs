@@ -104,7 +104,10 @@ fn keys_saved(data: &Path) -> Vec<String> {
 fn a_damaged_or_newer_file_survives_a_bind() {
     let damaged = &ONE_KEPT[..ONE_KEPT.len() - 20];
     let newer = ONE_KEPT.replace(r#""version":1"#, r#""version":2"#);
-    for on_disk in [damaged, "", "[1, 2, 3]", newer.as_str()] {
+    let no_path = ONE_KEPT.replace(r#""path":"/kept","#, "");
+    let no_base = ONE_KEPT.replace(r#""base":[],"#, "");
+    let all = [damaged, "", "[1, 2, 3]", &newer, &no_path, &no_base];
+    for on_disk in all {
         let data = tempfile::tempdir().unwrap();
         let doc = data.path().join(DOC);
         std::fs::write(&doc, on_disk).unwrap();
@@ -125,6 +128,38 @@ fn a_file_that_cant_be_read_survives_a_bind() {
     assert_eq!(bind_another(data.path()), readable_anyway);
     std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o600)).unwrap();
     assert!(keys_saved(data.path()).contains(&"kept".to_owned()));
+}
+
+#[test]
+fn a_running_sync_loads_a_list_that_can_be_used_again() {
+    let data = tempfile::tempdir().unwrap();
+    let doc = data.path().join(DOC);
+    std::fs::write(&doc, "{").unwrap();
+    let (store, window) = mac("w");
+    let group = shared_group(&store, &window, &[]);
+    let key = store.snapshot().groups[&group].pin_key().to_owned();
+    let folders = SharedFolders::new(data.path(), true, store, Weak::new());
+    folders.start();
+    let limit = Instant::now() + crate::race_lab::GIVE_UP;
+    let try_again = || {
+        assert!(Instant::now() < limit, "the worker never loads the list");
+        folders.plan.lock().next_poll = Some(Instant::now());
+        folders.wake.notify_all();
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    try_again();
+    assert!(folders.unusable().is_some());
+    std::fs::write(&doc, ONE_KEPT.replace("kept\":", &format!("{key}\":"))).unwrap();
+    while folders.unusable().is_some() {
+        try_again();
+    }
+    let profile = ProfileId::new("default");
+    assert!(folders.bound(&profile, &key).is_some());
+    while folders.sync_state(&profile, key.clone()).is_none() {
+        assert!(Instant::now() < limit, "the folder never syncs");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    folders.stop();
 }
 
 #[test]

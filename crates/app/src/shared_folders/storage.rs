@@ -8,20 +8,83 @@ fn base_value(base: &[BaseEntry]) -> Value {
     serde_json::to_value(base).unwrap_or(Value::Array(Vec::new()))
 }
 
-fn valid_doc(bytes: &[u8]) -> bool {
-    let Ok(doc) = serde_json::from_slice::<Value>(bytes) else {
-        return false;
-    };
-    let Some(obj) = doc.as_object() else {
-        return false;
-    };
-    obj.get("version")
+type Folders = HashMap<(String, String), Folder>;
+
+fn from_a_newer_version(doc: &Value) -> bool {
+    doc.get("version")
         .and_then(Value::as_u64)
         .is_some_and(|v| v > DOC_VERSION)
-        || obj.get("folders").is_some_and(Value::is_object)
 }
 
-pub fn load_folders(data_dir: &Path) -> std::io::Result<HashMap<(String, String), Folder>> {
+fn folder_in(saved: &Value) -> Option<Folder> {
+    let path = saved.get("path")?.as_str().filter(|p| !p.is_empty())?;
+    let base = saved.get("base")?.as_array()?;
+    let identity = saved.get("identity").and_then(|i| {
+        Some(Identity {
+            device: i.get("device")?.as_i64()?,
+            inode: i.get("inode")?.as_i64()?,
+        })
+    });
+    Some(Folder {
+        path: path.to_owned(),
+        base: sf::clean_base(base),
+        added_at: saved.get("addedAt").and_then(Value::as_i64).unwrap_or(0),
+        identity,
+    })
+}
+
+fn folders_in(doc: &Value) -> Option<Folders> {
+    let mut out = HashMap::new();
+    for (profile, by_key) in doc.get("folders")?.as_object()? {
+        for (key, saved) in by_key.as_object()? {
+            out.insert((profile.clone(), key.clone()), folder_in(saved)?);
+        }
+    }
+    Some(out)
+}
+
+fn valid_doc(bytes: &[u8]) -> bool {
+    serde_json::from_slice::<Value>(bytes)
+        .is_ok_and(|doc| from_a_newer_version(&doc) || folders_in(&doc).is_some())
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unusable {
+    kind: std::io::ErrorKind,
+    why: String,
+}
+
+impl Unusable {
+    pub(super) fn new(problem: &std::io::Error) -> Self {
+        Self {
+            kind: problem.kind(),
+            why: problem.to_string(),
+        }
+    }
+
+    pub(super) fn explain(&self, data_dir: &Path) -> String {
+        let fix = match self.kind {
+            std::io::ErrorKind::Unsupported => "Update Ardia to use it.",
+            std::io::ErrorKind::PermissionDenied => {
+                "Let Ardia read and write it, and Ardia loads it within a minute."
+            }
+            _ => {
+                "Put a good copy there and Ardia loads it within a minute, or restart Ardia without the file to stop syncing shared folders."
+            }
+        };
+        format!(
+            "Ardia can't use its list of shared folders, {} ({}), so any pinned folder could be one. {fix}",
+            data_dir.join(DOC).display(),
+            self.why
+        )
+    }
+}
+
+pub fn load_folders(data_dir: &Path) -> std::io::Result<Folders> {
+    Ok(read_folders(data_dir)?.unwrap_or_default())
+}
+
+pub(super) fn read_folders(data_dir: &Path) -> std::io::Result<Option<Folders>> {
     use std::io::{Error, ErrorKind};
     let path = data_dir.join(DOC);
     match std::fs::File::open(&path) {
@@ -29,12 +92,12 @@ pub fn load_folders(data_dir: &Path) -> std::io::Result<HashMap<(String, String)
             if file.metadata()?.len() > MAX_DOC_BYTES {
                 return Err(Error::new(
                     ErrorKind::InvalidData,
-                    "shared folders list exceeds size limit",
+                    "it is over the size limit",
                 ));
             }
         }
-        Err(error) if error.kind() == ErrorKind::PermissionDenied => return Err(error),
-        Err(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
     }
     let recovered = crate::state_files::read_recovering(
         &path,
@@ -42,59 +105,19 @@ pub fn load_folders(data_dir: &Path) -> std::io::Result<HashMap<(String, String)
         valid_doc,
         crate::state_files::Restore::NowUnderCallersLock,
     )?;
+    let damaged = || Error::new(ErrorKind::InvalidData, "it is damaged");
     let doc: Value = match recovered.bytes {
         Some(bytes) => serde_json::from_slice(&bytes)?,
-        None if recovered.primary_broken => {
-            return Err(Error::new(ErrorKind::InvalidData, "it is damaged"));
-        }
-        None => return Ok(HashMap::new()),
+        None if recovered.primary_broken => return Err(damaged()),
+        None => return Ok(None),
     };
-    if doc
-        .get("version")
-        .and_then(Value::as_u64)
-        .is_some_and(|v| v > DOC_VERSION)
-    {
+    if from_a_newer_version(&doc) {
         return Err(Error::new(
             ErrorKind::Unsupported,
             "a newer version of Ardia wrote it",
         ));
     }
-    let mut out = HashMap::new();
-    for (profile, by_key) in doc
-        .get("folders")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
-        for (key, f) in by_key.as_object().into_iter().flatten() {
-            let Some(path) = f
-                .get("path")
-                .and_then(Value::as_str)
-                .filter(|p| !p.is_empty())
-            else {
-                continue;
-            };
-            let Some(base) = f.get("base").and_then(Value::as_array) else {
-                continue;
-            };
-            let identity = f.get("identity").and_then(|i| {
-                Some(Identity {
-                    device: i.get("device")?.as_i64()?,
-                    inode: i.get("inode")?.as_i64()?,
-                })
-            });
-            out.insert(
-                (profile.clone(), key.clone()),
-                Folder {
-                    path: path.to_owned(),
-                    base: sf::clean_base(base),
-                    added_at: f.get("addedAt").and_then(Value::as_i64).unwrap_or(0),
-                    identity,
-                },
-            );
-        }
-    }
-    Ok(out)
+    folders_in(&doc).map(Some).ok_or_else(damaged)
 }
 
 pub fn save_folders(

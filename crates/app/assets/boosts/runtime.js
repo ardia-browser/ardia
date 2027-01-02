@@ -297,7 +297,8 @@ if (!globalThis.ardiaBoosts) {
       setUserCss(cfg.codeEnabled && cfg.css ? cfg.css : "");
       setGrain(cfg.theme ? cfg.theme.grain : 0);
       const sizePct = Math.max(85, Math.min(130, Number(cfg.sizePct) || 100));
-      if (theme || sizePct !== 100) readable.start({ theme: theme && theme.look, sizePct, owns: mine });
+      const font = (cfg.font !== "system" && FONTS[cfg.font]) || null;
+      if (theme || font || sizePct !== 100) readable.start({ theme: theme && theme.look, font, sizePct, owns: mine });
       else readable.stop();
       return { applied: true };
     },

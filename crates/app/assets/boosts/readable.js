@@ -2,9 +2,13 @@ const makeReadable = (sheets) => {
   const SURFACE = "data-ardia-boost-surface";
   const INK = "data-ardia-boost-ink";
   const SIZE = "data-ardia-boost-size";
-  const MARKS = [SURFACE, INK, SIZE];
+  const FONT = "data-ardia-boost-font";
+  const MARKS = [SURFACE, INK, SIZE, FONT];
+  const KEPT_FONTS = /mono|courier|consolas|menlo|code|icon|symbol|awesome|glyph|emoji|dingbat|math/i;
+  const PICTURES = /^[\s\ue000-\uf8ff\u{f0000}-\u{10ffff}]+$/u;
   const SKIPPED = new Set(["SCRIPT", "STYLE", "LINK", "META", "HEAD", "TITLE", "NOSCRIPT", "TEMPLATE", "BR", "IFRAME", "OBJECT", "EMBED", "CANVAS", "VIDEO", "IMG"]);
   const FIELDS = new Set(["INPUT", "TEXTAREA", "SELECT", "BUTTON"]);
+  const FIRST = ":not(#ardia-boost):not(#ardia-boost):not(#ardia-boost)";
   const SLICE = 400;
   const SLICE_MS = 6;
   const ENOUGH = 4.5;
@@ -39,13 +43,13 @@ const makeReadable = (sheets) => {
   const neutral = (c) => Math.max(c[0], c[1], c[2]) - Math.min(c[0], c[1], c[2]) < 0.2;
   const opposes = (c, dark) => (dark ? luminance(c) > 0.3 : luminance(c) < 0.18);
   const judge = (seen, look) => {
-    const { background, image, color, under } = seen;
+    const { background, image, color, under, fixed } = seen;
     let backdrop = under;
     let surface = false;
     if (image) backdrop = { color: null };
     else if (background[3] > 0.01) {
       const solid = under.color ? over(background, under.color) : background[3] > 0.98 ? background.slice(0, 3) : null;
-      surface = look.turned && background[3] > 0.5 && !!solid && neutral(background) && opposes(solid, look.dark);
+      surface = !fixed && look.turned && background[3] > 0.5 && !!solid && neutral(background) && opposes(solid, look.dark);
       backdrop = surface ? { color: look.surface, themed: true } : { color: solid, themed: under.themed && background[3] < 0.3 };
     }
     const repainted = near(color, look.ink) || near(color, look.accent);
@@ -60,12 +64,14 @@ const makeReadable = (sheets) => {
 
   let look = null;
   let scale = 1;
+  let font = null;
   let run = 0;
   let timer = 0;
   let observer = null;
   let owns = () => true;
   let backdrops = new WeakMap();
   let natural = new WeakMap();
+  let fixed = new WeakSet();
   let seen = new WeakMap();
   const lit = new Set();
   let sizes = new Set();
@@ -96,7 +102,7 @@ const makeReadable = (sheets) => {
   const WATCHED = { subtree: true, childList: true, attributes: true, attributeFilter: ["class", "style", "open", "hidden", "bgcolor"] };
 
   const sizeOf = (el) => parseFloat(getComputedStyle(el).fontSize) || 16;
-  const writeSizes = () => sheets.set("sizes", [...sizes].map((size) => `[${SIZE}="${size}"]{font-size:${((size / 100) * scale).toFixed(2)}px!important}`).join("\n"));
+  const writeSizes = () => sheets.set("sizes", [...sizes].map((size) => `[${SIZE}="${size}"]${FIRST}{font-size:${((size / 100) * scale).toFixed(2)}px!important}`).join("\n"));
   const measure = (elements) => {
     const fresh = elements.filter((el) => !natural.has(el));
     if (fresh.length) {
@@ -113,6 +119,13 @@ const makeReadable = (sheets) => {
     }
     if (sizes.size !== before) writeSizes();
   };
+  const dress = (elements) => {
+    const own = elements.filter((el) => {
+      const family = getComputedStyle(el).fontFamily;
+      return family !== font.computed && !KEPT_FONTS.test(family) && !PICTURES.test(el.textContent || "-");
+    });
+    for (const el of own) el.setAttribute(FONT, "1");
+  };
   const paint = (elements) => {
     const marks = [];
     for (const el of elements) {
@@ -128,6 +141,7 @@ const makeReadable = (sheets) => {
         background: parse(style.backgroundColor),
         image: style.backgroundImage !== "none",
         color: parse(style.color),
+        fixed: fixed.has(el),
         under: (parent && backdrops.get(parent)) || { color: look.background, themed: true },
       }, look);
       backdrops.set(el, verdict.backdrop);
@@ -137,11 +151,23 @@ const makeReadable = (sheets) => {
       if (surface) el.setAttribute(SURFACE, "1");
       if (ink) el.setAttribute(INK, ink);
     }
+    const lost = marks.filter(([el, surface]) => {
+      if (!surface) return false;
+      const style = getComputedStyle(el);
+      return !near(parse(style.backgroundColor), look.surface) || (reads(el) && contrast(parse(style.color), look.surface) < ENOUGH);
+    });
+    for (const [el] of lost) fixed.add(el);
+    return lost.length > 0;
   };
   const treat = (elements) => {
-    for (const el of elements) for (const mark of MARKS) if (el.hasAttribute(mark)) el.removeAttribute(mark);
-    if (scale !== 1) measure(elements.filter(reads));
-    if (look) paint(elements);
+    const bare = (marks) => {
+      for (const el of elements) for (const mark of marks) if (el.hasAttribute(mark)) el.removeAttribute(mark);
+    };
+    bare(MARKS);
+    const texts = scale !== 1 || font ? elements.filter(reads) : [];
+    if (scale !== 1) measure(texts);
+    if (font) dress(texts);
+    while (look && paint(elements)) bare([SURFACE, INK]);
   };
   const go = (roots, mine, still) => {
     const queue = roots.map(walk);
@@ -170,11 +196,23 @@ const makeReadable = (sheets) => {
     waiting.clear();
     if (changed.some((el) => el === document.documentElement || el === document.body)) return restart();
     const tops = changed.filter((el) => !changed.some((other) => other !== el && other.contains(el)));
-    for (const top of tops) for (const el of walk(top)) natural.delete(el);
+    for (const top of tops) {
+      for (const el of walk(top)) {
+        natural.delete(el);
+        fixed.delete(el);
+      }
+    }
     if (tops.length) go(tops, run, false);
   };
+  const styles = (node) => node.nodeName === "STYLE" || node.nodeName === "LINK" || (node.nodeType === 1 && !!node.querySelector("style, link"));
+  const restyled = () => {
+    clearTimeout(restyled.timer);
+    restyled.timer = setTimeout(restart, 60);
+  };
+  const loaded = (event) => event.target.nodeName === "LINK" && restyled();
   const noticed = (records) => {
     for (const record of records) {
+      if (record.type === "childList" && (record.target.nodeName === "STYLE" || [...record.addedNodes, ...record.removedNodes].some(styles))) restyled();
       if (record.type === "attributes") waiting.add(record.target);
       else {
         for (const node of record.addedNodes) {
@@ -218,12 +256,11 @@ const makeReadable = (sheets) => {
     run += 1;
     owns = config.owns;
     sheets.set("still", "*,*::before,*::after{transition:none!important}");
-    clear();
     natural = new WeakMap();
     backdrops = new WeakMap();
+    fixed = new WeakSet();
     seen = new WeakMap();
     lit.clear();
-    sizes = new Set();
     sheets.pause(["theme", "root", "sizes"], true);
     const html = getComputedStyle(document.documentElement);
     const body = document.body && getComputedStyle(document.body);
@@ -233,17 +270,21 @@ const makeReadable = (sheets) => {
     sheets.pause(["theme", "root", "sizes"], false);
     scale = config.sizePct / 100;
     look = config.theme && { ...config.theme, turned: opposes(canvas, config.theme.dark) };
+    font = config.font && { computed: getComputedStyle(document.body ?? document.documentElement).fontFamily };
     sheets.set("root", scale === 1 ? "" : `html[data-ardia-boost="1"]{font-size:${(root * scale).toFixed(2)}px!important}`);
     writeSizes();
-    const rule = (mark, css) => `html[data-ardia-boost="1"] [${mark}]{${css}}:host [${mark}]{${css}}`;
+    const rule = (mark, css) => `html[data-ardia-boost="1"] [${mark}]${FIRST}{${css}}:host [${mark}]${FIRST}{${css}}`;
     const rgb = (c) => `rgb(${c.slice(0, 3).map((v) => Math.round(v * 255)).join(",")})`;
-    sheets.set("marks", !look ? "" : [
+    sheets.set("marks", [
+      ...(font ? [rule(FONT, `font-family:${config.font}!important`)] : []),
+      ...(!look ? [] : [
       rule(SURFACE, `background-color:${rgb(look.surface)}!important`),
       rule(`${INK}="theme"`, `color:${rgb(look.ink)}!important`),
       rule(`${INK}="light"`, `color:${rgb(LIGHT_INK)}!important`),
       rule(`${INK}="dark"`, `color:${rgb(DARK_INK)}!important`),
       rule(`${INK}="own"`, `color:${own}!important`),
       `html[data-ardia-boost="1"][${INK}]{color:${rgb(look.ink)}!important}`,
+      ]),
     ].join("\n"));
     if (!observer) {
       observer = new MutationObserver(noticed);
@@ -251,7 +292,8 @@ const makeReadable = (sheets) => {
       window.addEventListener("resize", resized);
       window.addEventListener("transitionend", settled, true);
       for (const moved of ["pointerover", "pointerout"]) window.addEventListener(moved, pointed, { capture: true, passive: true });
-      for (const loaded of ["DOMContentLoaded", "load"]) window.addEventListener(loaded, restart);
+      document.addEventListener("load", loaded, true);
+      for (const ready of ["DOMContentLoaded", "load"]) window.addEventListener(ready, restart);
     }
     go([document.documentElement], run, true);
   };
@@ -260,6 +302,7 @@ const makeReadable = (sheets) => {
     run += 1;
     clearTimeout(timer);
     clearTimeout(resized.timer);
+    clearTimeout(restyled.timer);
     timer = 0;
     waiting.clear();
     observer?.disconnect();
@@ -267,12 +310,15 @@ const makeReadable = (sheets) => {
     window.removeEventListener("resize", resized);
     window.removeEventListener("transitionend", settled, true);
     for (const moved of ["pointerover", "pointerout"]) window.removeEventListener(moved, pointed, { capture: true });
-    for (const loaded of ["DOMContentLoaded", "load"]) window.removeEventListener(loaded, restart);
+    document.removeEventListener("load", loaded, true);
+    for (const ready of ["DOMContentLoaded", "load"]) window.removeEventListener(ready, restart);
     if (owns()) clear();
     for (const root of shadows) sheets.unshare(root);
     shadows = new Set();
     look = null;
     scale = 1;
+    font = null;
+    sizes = new Set();
     for (const name of ["still", "root", "sizes", "marks"]) sheets.set(name, "");
   };
   return { start, stop, running: () => observer !== null };

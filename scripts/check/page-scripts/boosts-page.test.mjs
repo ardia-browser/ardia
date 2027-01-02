@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
 import { setInterval as every } from "node:timers/promises";
 import { QUIET_CHROME_FLAGS, stopTree } from "../../../engine/tests/headless-dom.mjs";
+import { endGroup } from "../../../scripts/lib/end-group.mjs";
 import { CHROMIUM, CHROMIUM_MISSING } from "../../../scripts/lib/test-chromium.mjs";
 
 const asset = (name) => readFileSync(new URL(`../../../crates/app/assets/boosts/${name}`, import.meta.url), "utf8");
@@ -17,7 +18,7 @@ const MIXED = `<!doctype html><title>Mixed</title><style>
   .card { background: #fff; } .soft { background: rgba(255,255,255,.8); } .banner { background: #f6dfba; } .brand { background: #a8401a; color: #fff; }
   .modern { background: oklch(0.97 0.01 90); } .fixed { background: #fafafa; color: #333; } .fade { background: linear-gradient(#fff, #eee); }
   .item { background: transparent; } .item:hover { background: #f0f0f0; } .slow { transition: background-color 60ms; } .slow:hover { background: #fff; }
-  button { background: #eee; color: #111; } td { padding: 2px; }
+  button { background: #eee; color: #111; } td { padding: 2px; } #loud { background: #fff !important; color: #222 !important; }
 </style>
 <p>Plain text with <a href="#x">a link</a></p>
 <div class="card">Card <a href="#y">card link</a><div class="card">nested <b>bold</b></div></div>
@@ -25,6 +26,7 @@ const MIXED = `<!doctype html><title>Mixed</title><style>
 <div class="fixed">Fixed <span>inside</span></div><div class="fade">Gradient</div>
 <table bgcolor="#ffffff"><tr><td>Cell</td></tr></table><button>Press</button><input value="typed"><textarea>area</textarea>
 <div class="item" id="item">Hover me</div><div class="item slow" id="slow">Hover me slowly</div>
+<div id="loud">Loud <b>inside</b></div><div style="background: #fff !important; color: #222 !important">Inline <b>important</b></div><div style="background: #fff !important">Inline panel <a href="#q">link</a></div>
 <div id="host"><template shadowrootmode="open"><style>.panel { background: #fff; padding: 4px }</style><div class="panel">Shadow <i>text</i></div></template></div>`;
 const UNREADABLE = `(() => {
   const ctx = Object.assign(document.createElement("canvas"), { width: 1, height: 1 }).getContext("2d");
@@ -63,7 +65,7 @@ function launch() {
     waiting.set(++id, [resolve, reject]);
     child.stdio[3].write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
   });
-  return { send, close: () => { stopTree(child, { profile }); rmSync(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }); } };
+  return { send, close: async () => { await (process.platform === "win32" ? stopTree(child, { profile }) : endGroup(child)); rmSync(profile, { recursive: true, force: true }); } };
 }
 
 const until = async (read, wanted, what) => {
@@ -81,9 +83,10 @@ const until = async (read, wanted, what) => {
 async function open(html, { csp = null } = {}) {
   const path = `/${pages.size}`;
   pages.set(path, { html, csp });
-  const { targetId } = await browser.send("Target.createTarget", { url: "about:blank", width: 1000, height: 1600 });
+  const { targetId } = await browser.send("Target.createTarget", { url: "about:blank", newWindow: true });
   const { sessionId } = await browser.send("Target.attachToTarget", { targetId, flatten: true });
   const call = (method, params) => browser.send(method, params, sessionId);
+  await call("Emulation.setDeviceMetricsOverride", { width: 1000, height: 1600, deviceScaleFactor: 1, mobile: false });
   await call("Page.navigate", { url: base + path });
   const evaluate = async (expression, contextId) => {
     const { result, exceptionDetails } = await call("Runtime.evaluate", { expression, contextId, awaitPromise: true, returnByValue: true });
@@ -124,8 +127,8 @@ describe("Boosts in a real page", { skip: CHROMIUM_MISSING, concurrency: 4 }, ()
     base = `http://127.0.0.1:${server.address().port}`;
     browser = launch();
   });
-  after(() => {
-    browser?.close();
+  after(async () => {
+    await browser?.close();
     server?.closeAllConnections();
     server?.close();
   });
@@ -184,6 +187,29 @@ describe("Boosts in a real page", { skip: CHROMIUM_MISSING, concurrency: 4 }, ()
     await settled(() => page(all), [18, 19.2, 19.2, 9.6, 36, 24, 12], "late text");
     await apply({ sizePct: 100, font: "serif" });
     await settled(() => page(all), [15, 16, 16, 8, 30, 20, 10], "back to the site's sizes");
+  });
+
+  test("a font reaches text with a font of its own, but not code or icons", async () => {
+    const { page, apply } = await open(`<!doctype html><style>p { font-family: Arial } code { font-family: Menlo, monospace } .icon { font-family: "Material Icons" } .own { font-family: Brand }</style><div>Body</div><p>Own <b>bold</b></p><code>code</code><i class="icon">home</i><i class="own">\ue001</i><div id="host"><template shadowrootmode="open"><style>em { font-family: Arial }</style><em>deep</em></template></div>`);
+    const fonts = `[...["div", "p", "b", "code", ".icon", ".own"].map((s) => document.querySelector(s)), document.getElementById("host").shadowRoot.querySelector("em")].map((el) => getComputedStyle(el).fontFamily.split(",")[0].replaceAll('"', ""))`;
+    await apply({ font: "serif" });
+    await settled(() => page(fonts), ["Newsreader", "Newsreader", "Newsreader", "Menlo", "Material Icons", "Brand", "Newsreader"], "serif");
+    await apply({ enabled: false });
+    await settled(() => page(`${fonts}[1]`), "Arial", "the site's own font");
+  });
+
+  test("a style sheet that arrives, changes or goes later is taken into account", async () => {
+    const { page, apply, readable } = await open(`<!doctype html><style>body { background: #fff; color: #222 } p { font-size: 16px }</style><p>Text</p><section>Section</section>`);
+    await apply({ theme: GREEN, sizePct: 120 });
+    await settled(() => page(size("p")), 19.2, "first");
+    await page(`document.head.append(Object.assign(document.createElement("style"), { id: "more", textContent: "p { font-size: 24px; background: #fff; color: #333 } section { background: #fafafa }" }))`);
+    await settled(() => page(size("p")), 28.8, "a new sheet");
+    await readable("under the new sheet");
+    await page(`document.getElementById("more").textContent = "p { font-size: 10px; background: #eee; color: #000 }"`);
+    await settled(() => page(size("p")), 12, "a changed sheet");
+    await readable("under the changed sheet");
+    await page(`document.getElementById("more").remove()`);
+    await settled(() => page(size("p")), 19.2, "a removed sheet");
   });
 
   test("themes, hidden elements and custom CSS work under a strict content security policy", async () => {

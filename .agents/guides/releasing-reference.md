@@ -186,7 +186,12 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
   (`scripts/release/sparkle-key.test.mjs` fails on any script that runs `generate_keys` or `sign_update`, or
   `generate_appcast` without `--ed-key-file`; test scripts sign with a throwaway key from a temp file). Its public half
   is `SUPublicEDKey` in `crates/app/resources/release/Info.plist`. Every update must be signed with it, so keep a
-  backup of the file.
+  backup of the file. `SUVerifyUpdateBeforeExtraction` beside it makes Sparkle check that signature before it unpacks
+  the zip (`verify.sh` refuses an app without it), so an app with the old key refuses a zip signed with a new one. To
+  change the key, the first release with the new key and every one after it must put the DMG, signed with the new key,
+  in both feeds for as long as apps with the old key should update: Sparkle offers an app only the newest item, and the
+  Developer ID signature `package.sh` puts on the DMG is the only other proof it takes before unpacking. `appcast.sh`
+  and `check-sparkle.sh` handle only the zip, so change them first (#21175).
 - For notarization, an App Store Connect API key (Team Keys, Developer role). Keep `AuthKey_<id>.p8`
   outside the repo (e.g. `~/.private_keys/`, mode 600) and point `scripts/.notary.env` (untracked) at it:
   `NOTARY_KEY=<path>`, `NOTARY_KEY_ID=<id>`, `NOTARY_ISSUER=<issuer id>`. release.sh prefers it to the

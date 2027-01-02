@@ -253,7 +253,12 @@ stays up. That's GPL-3.0 §6(d) for the GPL parts (uBlock Origin today), and it'
      helpers under the hardened runtime with library validation, except the renderer and GPU ones (Aperitif's too).
      The renderer ones get `allow-jit` (`engine/scripts/signing`). The GPU ones don't, unlike Chrome's: only
      SwiftShader makes code there. When the bundle keeps it (`ARDIA_PRUNE_SWIFTSHADER=off`), they get `allow-jit` too,
-     and `verify.sh` expects it. Then the framework, then the app again with the entitlements the export gave it,
+     and `verify.sh` expects it. Then the framework, then the app again with the entitlements the export gave it.
+     Unlike Chrome's, the app, the helpers and the crash handler also opt in to Apple's Enhanced Security
+     (`com.apple.security.hardened-process`, macOS 26 and later): the dynamic loader's read-only data can't be made
+     writable again, and some system heap blocks get guard regions. On an M5 or later, macOS also tags the system
+     heap's memory, and `soft-mode` makes a wrong tag write a report instead of closing the app. `verify.sh` refuses a
+     build where one of them lacks a key,
    - checks what an in-place update depends on: bundle id `com.ardia.browser`, executable `Ardia`, the
      designated requirement (our team), the keychain groups, Sparkle's feed and key and the usage strings in
      `Info.plist`; that every piece of code is Developer ID with a timestamp and no `get-task-allow`; and that the app

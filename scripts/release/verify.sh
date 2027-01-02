@@ -102,6 +102,12 @@ for helper in "$fwv"/Helpers/*"GPU).app"; do
     [[ "$(entitlements "$helper")" != *cs.allow-jit* ]] || die "$(basename "$helper") has allow-jit, which only SwiftShader needs"
   fi
 done
+for code in "$app" "$fwv"/Helpers/*.app "$fwv/Helpers/chrome_crashpad_handler"; do
+  code_ents="$(entitlements "$code" | tr -d '[:space:]')"
+  for entry in 'hardened-process</key><true/>' 'hardened-process.checked-allocations</key><true/>' 'hardened-process.checked-allocations.soft-mode</key><true/>' 'hardened-process.dyld-ro</key><true/>' 'hardened-process.enhanced-security-version-string</key><string>2</string>' 'hardened-process.hardened-heap</key><true/>'; do
+    [[ "$code_ents" == *"<key>com.apple.security.$entry"* ]] || die "$(basename "$code") isn't signed with com.apple.security.${entry/<\/key>/ }"
+  done
+done
 for helper in "$fwv"/Helpers/*"Alerts).app"; do
   for key in CFBundleName CFBundleDisplayName; do
     [[ "$(plutil -extract "$key" raw "$helper/Contents/Info.plist")" == Ardia ]] || die "$(basename "$helper") has $key $(plutil -extract "$key" raw "$helper/Contents/Info.plist" 2>&1), not Ardia: the notification prompt names it"

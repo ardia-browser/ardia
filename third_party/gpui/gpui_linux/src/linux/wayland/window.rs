@@ -44,8 +44,8 @@ use gpui::{
     FileDropEvent, FrameRequestSource, GpuSpecs, Modifiers, NativeViewInputStep, Pixels,
     PlatformAtlas, PlatformDisplay, PlatformFrameSignal, PlatformInput, PlatformInputHandler,
     PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions, ResizeEdge, Scene, Size,
-    Tiling, TouchEvent, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
-    WindowControls, WindowDecorations, WindowKind, WindowParams, WindowVisibility,
+    Task, Tiling, TouchEvent, TouchPhase, WindowAppearance, WindowBackgroundAppearance,
+    WindowBounds, WindowControls, WindowDecorations, WindowKind, WindowParams, WindowVisibility,
     layer_shell::{Anchor, LayerShellNotSupportedError},
     popup::PopupOptions,
     px, size,
@@ -178,6 +178,7 @@ pub struct WaylandWindowState {
     maximized: bool,
     /// `Hidden` while the `xdg_toplevel` `suspended` state (xdg-shell v6) is set.
     visibility: WindowVisibility,
+    hidden_trim: Option<Task<()>>,
     tiling: Tiling,
     window_bounds: Bounds<Pixels>,
     window_min_size: Size<Pixels>,
@@ -777,6 +778,7 @@ impl WaylandWindowState {
             fullscreen: false,
             maximized: false,
             visibility: WindowVisibility::Visible,
+            hidden_trim: None,
             tiling: Tiling::default(),
             window_bounds: options.bounds,
             window_min_size: options.window_min_size.unwrap_or_default(),
@@ -2857,6 +2859,13 @@ impl WaylandWindowStatePtr {
             callback(visibility);
             self.callbacks.borrow_mut().visibility_change = Some(callback);
         }
+        let mut state = self.state.borrow_mut();
+        let (client, surface) = (state.client.clone(), state.surface.id());
+        state.hidden_trim =
+            crate::linux::trim_after_hiding(visibility, &state.globals.executor, move || {
+                client.window(&surface)?.trim_memory();
+                Some(())
+            });
     }
 
     pub fn set_appearance(&mut self, appearance: WindowAppearance) {

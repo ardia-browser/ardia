@@ -64,6 +64,14 @@ impl FrameState {
         self.masks = Masks::default();
         self.layers.clear();
     }
+
+    pub(crate) fn release(&mut self) {
+        *self = Self {
+            native_view_holes: self.native_view_holes.take(),
+            window_shaped: self.window_shaped,
+            ..Self::default()
+        };
+    }
 }
 
 #[cfg(all(

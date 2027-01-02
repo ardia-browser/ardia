@@ -274,37 +274,112 @@ fn an_image_that_would_miss_a_group_is_refused_even_when_a_layer_holds_it() {
 }
 
 #[test]
-fn hidden_window_depth_is_released_and_redraws_identically() {
+fn a_hidden_window_keeps_only_what_an_empty_one_holds_and_redraws_identically() {
     use gpui::WindowVisibility::{Hidden, Visible};
 
-    let mut renderer = WgpuHeadlessRenderer::new().expect("depth trim requires WGPU");
+    let mut renderer = WgpuHeadlessRenderer::on_its_own_device().expect("trimming requires WGPU");
+    let side = 1024;
+    let extent = size(gpui::DevicePixels(side), gpui::DevicePixels(side));
+    let bounds = Bounds::new(
+        Default::default(),
+        extent.map(|side| ScaledPixels(side.0 as f32)),
+    );
+    let content_mask = ContentMask { bounds };
+    let mut empty = Scene::default();
+    empty.finish();
     let mut scene = Scene::default();
-    let extent = size(gpui::DevicePixels(1920), gpui::DevicePixels(1080));
-    for (offset, color) in [(0., gpui::red()), (160., gpui::black())] {
-        let bounds = Bounds::new(
-            point(ScaledPixels(offset), ScaledPixels(offset)),
-            size(ScaledPixels(800.), ScaledPixels(600.)),
-        );
+    let key = gpui::LayerKey(1);
+    scene.layers.frames.push(gpui::LayerFrame {
+        key,
+        generation: 1,
+        background: gpui::rgb(0x336699),
+        tile_size: side as u32,
+        content: Scene::default().into(),
+        dirty_tiles: Vec::new(),
+    });
+    scene.insert_primitive(gpui::PolychromeSprite {
+        order: 0,
+        pad: 0,
+        grayscale: false.into(),
+        opacity: 1.,
+        bounds,
+        content_mask,
+        corner_radii: Default::default(),
+        tile: gpui::AtlasTile {
+            texture_id: gpui::layer_tile_texture_id(key),
+            tile_id: gpui::layer_tile_id(gpui::TileCoord { x: 0, y: 0 }),
+            padding: 0,
+            bounds: Bounds::new(Default::default(), extent),
+        },
+    });
+    for index in 0..4000 {
+        let origin = point(ScaledPixels(index as f32 / 4.), ScaledPixels(0.));
         scene.insert_primitive(Quad {
-            bounds,
-            content_mask: ContentMask { bounds },
-            background: color.into(),
+            bounds: Bounds::new(origin, size(ScaledPixels(9.), ScaledPixels(500.))),
+            content_mask,
+            background: gpui::hsla(index as f32 / 4000., 1., 0.5, 0.5).into(),
             ..Default::default()
         });
     }
     scene.finish();
+
+    renderer.render_scene_to_image(&empty, extent).unwrap();
+    let empty = renderer.trim_for_test(Hidden, false);
     let before = renderer.render_scene_to_image(&scene, extent).unwrap();
-    for (visibility, prepared) in [
-        (Visible, false),
-        (Visible, true),
-        (Hidden, true),
-        (Hidden, false),
-    ] {
-        let retained = renderer.trim_depth_for_test(visibility, prepared);
-        assert_eq!(retained, visibility.is_visible() || prepared);
-    }
-    assert!(!renderer.trim_depth_for_test(Hidden, false));
+    let shown = renderer.trim_for_test(Visible, false);
+    let prepared = renderer.trim_for_test(Hidden, true);
+    let hidden = renderer.trim_for_test(Hidden, false);
     let after = renderer.render_scene_to_image(&scene, extent).unwrap();
-    assert!(renderer.trim_depth_for_test(Visible, false));
     assert_eq!(before.as_raw(), after.as_raw());
+
+    let (Some(empty), Some(hidden)) = (empty, hidden) else {
+        let skipped = "skipped the byte checks: this wgpu backend reports no allocations\n";
+        assert!(std::env::var_os("CI").is_none(), "{skipped}");
+        std::io::Write::write_all(&mut std::io::stderr(), skipped.as_bytes()).unwrap();
+        return;
+    };
+    let floor = empty + 1024;
+    assert!(shown > Some(floor), "a visible window keeps its memory");
+    assert_eq!(prepared, shown, "a prepared frame keeps its memory");
+    assert!(
+        hidden <= floor,
+        "{shown:?} bytes, {hidden} once hidden, {empty} empty"
+    );
+
+    renderer.render_scene(&scene, extent).unwrap();
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+    while renderer.trim_for_test(Hidden, false) > Some(floor) {
+        let waiting = std::time::Instant::now() < deadline;
+        assert!(
+            waiting,
+            "a later trim must free what the GPU was still using"
+        );
+        std::thread::yield_now();
+    }
+}
+
+#[gpui::test]
+fn a_window_is_trimmed_one_second_after_its_last_hide(cx: &mut gpui::TestAppContext) {
+    use gpui::WindowVisibility::{Hidden, Visible};
+
+    let trims = std::rc::Rc::new(std::cell::Cell::new(0));
+    let mut _hidden_trim = None;
+    for (visibility, then_wait, expected) in [
+        (Hidden, 500, 0),
+        (Visible, 450, 0),
+        (Hidden, 999, 0),
+        (Hidden, 1000, 1),
+    ] {
+        let counted = trims.clone();
+        _hidden_trim =
+            crate::linux::trim_after_hiding(visibility, cx.foreground_executor(), move || {
+                counted.set(counted.get() + 1);
+                Some(())
+            });
+        cx.run_until_parked();
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(then_wait));
+        cx.run_until_parked();
+        assert_eq!(trims.get(), expected, "{visibility:?} for {then_wait} ms");
+    }
 }

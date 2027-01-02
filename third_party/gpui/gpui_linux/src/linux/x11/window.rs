@@ -6,9 +6,9 @@ use gpui::{
     AnyWindowHandle, Bounds, Decorations, DevicePixels, FileDropEvent, ForegroundExecutor,
     GpuSpecs, Modifiers, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput,
     PlatformInputHandler, PlatformWindow, Point, PromptButton, PromptLevel, RequestFrameOptions,
-    ResizeEdge, ScaledPixels, Scene, Size, Tiling, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowDecorations, WindowKind, WindowParams, WindowVisibility,
-    popup::PopupNotSupportedError, px,
+    ResizeEdge, ScaledPixels, Scene, Size, Task, Tiling, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowDecorations, WindowKind, WindowParams,
+    WindowVisibility, popup::PopupNotSupportedError, px,
 };
 use gpui_wgpu::{CompositorGpuHint, DeviceRecovery, WgpuRenderer, WgpuSurfaceConfig, wgpu};
 
@@ -305,6 +305,7 @@ pub struct X11WindowState {
     hidden: bool,
     active: bool,
     visibility: WindowVisibility,
+    hidden_trim: Option<Task<()>>,
     hovered: bool,
     redraw_requested: bool,
     exposed: bool,
@@ -937,6 +938,7 @@ impl X11WindowState {
                 active: false,
                 // The window is not mapped until the client sees `MapNotify`.
                 visibility: WindowVisibility::Hidden,
+                hidden_trim: None,
                 hovered: false,
                 redraw_requested: false,
                 exposed: false,
@@ -1684,6 +1686,13 @@ impl X11WindowStatePtr {
             fun(visibility);
             self.callbacks.borrow_mut().visibility_change = Some(fun);
         }
+        let mut state = self.state.borrow_mut();
+        let (client, x_window) = (state.client.clone(), self.x_window);
+        state.hidden_trim =
+            crate::linux::trim_after_hiding(visibility, &state.executor, move || {
+                client.get_client()?.get_window(x_window)?.trim_memory();
+                Some(())
+            });
     }
 
     pub fn set_appearance(&mut self, appearance: WindowAppearance) {

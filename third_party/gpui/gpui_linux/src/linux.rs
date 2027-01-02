@@ -54,6 +54,9 @@ use std::rc::Rc;
 
 use gpui::WindowingModes;
 
+#[cfg(any(feature = "wayland", feature = "x11"))]
+const HIDDEN_TRIM_DELAY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// Returns the default platform implementation for the current OS.
 ///
 /// A windowed platform connects to the display server the process environment names, or starts
@@ -79,4 +82,20 @@ pub fn attached_linux_platform(
     host_loop: Rc<dyn HostLoop>,
 ) -> anyhow::Result<Rc<dyn gpui::Platform>> {
     Ok(LinuxPlatform::new_attached(host_loop)?)
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+pub(crate) fn trim_after_hiding(
+    visibility: gpui::WindowVisibility,
+    executor: &gpui::ForegroundExecutor,
+    trim: impl FnOnce() -> Option<()> + 'static,
+) -> Option<gpui::Task<()>> {
+    if visibility.is_visible() {
+        return None;
+    }
+    let clock = gpui::BackgroundExecutor::new(executor.dispatcher().clone());
+    Some(executor.spawn(async move {
+        clock.timer(HIDDEN_TRIM_DELAY).await;
+        trim();
+    }))
 }

@@ -312,9 +312,12 @@ pub struct WgpuRenderer {
 
 impl WgpuRenderer {
     pub fn trim_memory(&mut self, visibility: gpui::WindowVisibility) {
+        if self.device_lost() {
+            return;
+        }
         let prepared = self.prepared.is_some();
         if let Some(core) = self.core_mut() {
-            core.trim_depth(visibility, prepared);
+            core.trim_hidden(visibility, prepared);
         }
     }
 
@@ -1514,11 +1517,17 @@ impl WgpuRendererCore {
         &mut self.resources
     }
 
-    fn trim_depth(&mut self, visibility: gpui::WindowVisibility, prepared: bool) {
-        if !visibility.is_visible() && !prepared {
-            self.fast_frame.depth = Default::default();
-            self.depth_texture = None;
+    fn trim_hidden(&mut self, visibility: gpui::WindowVisibility, prepared: bool) {
+        if visibility.is_visible() || prepared {
+            return;
         }
+        self.fast_frame.release();
+        self.depth_texture = None;
+        let initial = INITIAL_INSTANCE_DATA_SIZE.min(self.max_instance_data_size);
+        if self.instance_data_capacity > initial {
+            self.allocate_instance_data(initial);
+        }
+        self.resources.queue.submit([]);
     }
 
     pub(crate) fn render_frame(
@@ -2246,6 +2255,11 @@ impl WgpuRendererCore {
         // Bind groups created earlier in the frame keep the previous buffer or
         // texture alive, so allocations written before the grow remain valid;
         // only subsequent writes land in the new allocation.
+        self.allocate_instance_data(capacity);
+        Ok(())
+    }
+
+    fn allocate_instance_data(&mut self, capacity: u64) {
         let uses_texture_instance_data = self.uses_texture_instance_data;
         let resources = self.resources_mut();
         if uses_texture_instance_data {
@@ -2264,7 +2278,6 @@ impl WgpuRendererCore {
                 }));
             self.instance_data_capacity = capacity;
         }
-        Ok(())
     }
 }
 
@@ -2523,19 +2536,19 @@ pub struct WgpuHeadlessRenderer {
 ))]
 impl WgpuHeadlessRenderer {
     #[cfg(feature = "test-support")]
-    pub fn trim_depth_for_test(
+    pub fn trim_for_test(
         &mut self,
         visibility: gpui::WindowVisibility,
         prepared: bool,
-    ) -> bool {
-        self.core.trim_depth(visibility, prepared);
-        self.render_target.as_ref().is_some_and(|target| {
-            self.core
-                .fast_frame
-                .depth
-                .view(target.texture.width(), target.texture.height())
-                .is_some()
-        })
+    ) -> Option<u64> {
+        self.core.trim_hidden(visibility, prepared);
+        let report = self.context.device.generate_allocator_report()?;
+        Some(report.total_allocated_bytes)
+    }
+
+    #[cfg(feature = "test-support")]
+    pub fn on_its_own_device() -> anyhow::Result<Self> {
+        Ok(Self::on_device(WgpuContext::create_headless()?))
     }
 
     pub fn set_native_view_holes(&mut self, holes: Option<NativeViewHoles>) {
@@ -2543,7 +2556,10 @@ impl WgpuHeadlessRenderer {
     }
 
     pub fn new() -> anyhow::Result<Self> {
-        let (context, target_format) = WgpuContext::new_headless()?;
+        Ok(Self::on_device(WgpuContext::new_headless()?))
+    }
+
+    fn on_device((context, target_format): (WgpuContext, wgpu::TextureFormat)) -> Self {
         crate::fast::dynamic_textures::init(&context);
         // The device may be shared with earlier renderers; observe only errors raised from
         // here on, including any while this renderer builds its pipelines.
@@ -2556,12 +2572,12 @@ impl WgpuHeadlessRenderer {
             wgpu::CompositeAlphaMode::Opaque,
         );
 
-        Ok(Self {
+        Self {
             context,
             core,
             render_target: None,
             observed_error_generation,
-        })
+        }
     }
 
     fn ensure_render_target(&mut self, size: Size<DevicePixels>) -> anyhow::Result<()> {

@@ -1,5 +1,6 @@
+import ArdiaDesign
+import CoreGraphics
 import Foundation
-import ImageIO
 import Observation
 import UIKit
 
@@ -30,15 +31,9 @@ nonisolated enum SharePreviewIcon {
     default: data = nil
     }
     guard let data, data.count <= 4 * 1024 * 1024,
-      let source = CGImageSourceCreateWithData(data as CFData, [kCGImageSourceShouldCache: false] as CFDictionary)
+      let image = WebImage.thumbnail(data, shownSide: pixelSide, largestSide: WebImage.largestPictureSide),
+      image.width >= 16
     else { return nil }
-    let options: [CFString: Any] = [
-      kCGImageSourceCreateThumbnailFromImageAlways: true,
-      kCGImageSourceCreateThumbnailWithTransform: true,
-      kCGImageSourceShouldCacheImmediately: true,
-      kCGImageSourceThumbnailMaxPixelSize: pixelSide,
-    ]
-    guard let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary), image.width >= 16 else { return nil }
     return UIImage(cgImage: image)
   }
 }

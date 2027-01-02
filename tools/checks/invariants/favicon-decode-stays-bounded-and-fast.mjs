@@ -5,6 +5,8 @@ import { app, functionBody, production, read, rust, ui } from "../../../scripts/
 const FAVICONS = `${app}/favicons.rs`;
 const WEB_IMAGE = `${ui}/primitives/web_image.rs`;
 const WEB_IMAGE_MACOS = `${ui}/primitives/web_image/macos.rs`;
+const IOS_WEB_IMAGE = "apps/ios/ArdiaUI/Sources/ArdiaDesign/Components/WebImage.swift";
+const IOS_SHARE_PREVIEW = "apps/ios/Extensions/Share/SharePreviewIcon.swift";
 
 function checkFaviconDecodePath(source) {
   const favicons = production(source(FAVICONS));
@@ -81,6 +83,35 @@ function checkFaviconDecodePath(source) {
     "the macOS downscale must average premultiplied pixels like downscale_rgba",
   );
 
+  const iosWebImage = source(IOS_WEB_IMAGE);
+  assert.match(
+    iosWebImage,
+    /if\s+!largest\.hasAlpha\s*\|\|\s*largest\.side\s*<=\s*shownSide\s*\{\s*return\s+scaledByImageIO\(source,\s*index:\s*largest\.index,\s*maxSide:\s*min\(largest\.side,\s*shownSide\)\)/,
+    "iPhone WebImage must only let ImageIO shrink opaque or already small images",
+  );
+  assert.equal(
+    iosWebImage.match(/scaledByImageIO\([^)]*shownSide/g)?.length,
+    1,
+    "no other iPhone WebImage branch may let ImageIO shrink an image to shownSide",
+  );
+  assert.match(
+    iosWebImage,
+    /context\.interpolationQuality\s*=\s*\.medium/,
+    "iPhone WebImage downscale must draw premultiplied pixels at medium interpolation",
+  );
+
+  const iosSharePreview = source(IOS_SHARE_PREVIEW);
+  assert.doesNotMatch(
+    iosSharePreview,
+    /\bCGImageSourceCreateThumbnailAtIndex\b/,
+    "SharePreviewIcon must use WebImage.thumbnail instead of calling CGImageSourceCreateThumbnailAtIndex directly",
+  );
+  assert.match(
+    iosSharePreview,
+    /\bWebImage\.thumbnail\(/,
+    "SharePreviewIcon must delegate thumbnail decoding to WebImage.thumbnail",
+  );
+
   const floatLanczos = rust("crates").filter((path) => {
     const code = production(source(path));
     return /\bRgba32FImage\b/.test(code) && /\bFilterType::Lanczos3\b/.test(code);
@@ -134,6 +165,26 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
       WEB_IMAGE_MACOS,
       "CGContextSetInterpolationQuality(context.0, INTERPOLATION_MEDIUM);",
       "",
+    ],
+    [
+      IOS_WEB_IMAGE,
+      "if !largest.hasAlpha || largest.side <= shownSide {",
+      "if true {",
+    ],
+    [
+      IOS_WEB_IMAGE,
+      "scaledByImageIO(source, index: largest.index, maxSide: largest.side)",
+      "scaledByImageIO(source, index: largest.index, maxSide: shownSide)",
+    ],
+    [
+      IOS_WEB_IMAGE,
+      "context.interpolationQuality = .medium",
+      "",
+    ],
+    [
+      IOS_SHARE_PREVIEW,
+      "WebImage.thumbnail(data, shownSide: pixelSide, largestSide: WebImage.largestPictureSide)",
+      "CGImageSourceCreateThumbnailAtIndex(source, 0, options)",
     ],
   ]) {
     assert.ok(read(path).includes(now), `${path}: ${now}`);

@@ -459,6 +459,7 @@ impl BrowserWindowView {
                 * crate::scale::current(),
             trailing: layout.trailing,
             while_pressed: holding || dragging,
+            out: holding,
         };
         let fresh = self.sidebar_edge.sent.is_none();
         if self.sidebar_edge.sent != Some(native) {

@@ -50,7 +50,7 @@ test("a release's downloads add up every Mac build and leave out debug symbols",
   assert.deepEqual(counts(assets), { dmg: 8823, zip: 31758, feed: 18127 });
   assert.deepEqual(counts(assets.toReversed()), counts(assets));
   assert.deepEqual(counts([]), { dmg: 0, zip: 0, feed: 0 });
-  assert.throws(() => downloadsOf([], ".dmg"), /unknown asset kind: \.dmg/);
+  for (const kind of [".dmg", "toString"]) assert.throws(() => downloadsOf([], kind), new RegExp(`unknown asset kind: ${kind}`));
 });
 
 test("a release page that fails is an error, not a shorter list", async (t) => {

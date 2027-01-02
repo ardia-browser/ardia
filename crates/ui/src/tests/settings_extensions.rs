@@ -351,8 +351,12 @@ fn type_my_filters(cx: &mut TestAppContext, handle: WindowHandle<SettingsWindowV
     let input = handle
         .read_view(cx, |view, _| view.sub.filters_input.clone())
         .expect("the My filters editor");
-    let text = text.to_owned();
-    cx.update(|cx| input.update(cx, |input, cx| input.set_text(text, false, cx)));
+    cx.update(|cx| {
+        input.update(cx, |input, cx| {
+            input.select_all_text(cx);
+            input.insert_pasted(text, cx);
+        });
+    });
     cx.run_until_parked();
 }
 
@@ -482,13 +486,28 @@ fn my_filters_changed_elsewhere_are_not_saved_over(cx: &mut TestAppContext) {
             .read_with(cx, |view, _| view.sub.filters_conflict)
             .expect("open")
     );
+    host.refuse_settings("SaveUserFilters", "the disk is full");
+    send(cx, handle, "settings:sub:blocker:saveFilters");
+    assert_eq!(saves(&host).len(), 2);
+    assert_eq!(
+        my_filters(cx, handle).2,
+        Some((
+            "Couldn't save your filters: the disk is full".to_owned(),
+            true
+        ))
+    );
     type_my_filters(cx, handle, "news.com##div.ad");
-    assert!(crate::settings::general_subpages::filters_revertable(
-        Some("news.com##div.ad"),
-        "news.com##div.ad",
-        false,
-        true
-    ));
+    let (loaded, typed, note) = my_filters(cx, handle);
+    assert_eq!(loaded.as_deref(), Some(typed.as_str()));
+    assert_eq!(note, None);
+    assert!(handle.read_view(cx, |view, _| {
+        crate::settings::general_subpages::filters_revertable(
+            loaded.as_deref(),
+            &typed,
+            view.sub.filters_busy,
+            view.sub.filters_conflict,
+        )
+    }));
     host.reply_to_settings("ReadUserFilters", json!("news.com##div.ad\nother.com##.x"));
     send(cx, handle, "settings:sub:blocker:revertFilters");
     assert!(
@@ -500,6 +519,43 @@ fn my_filters_changed_elsewhere_are_not_saved_over(cx: &mut TestAppContext) {
         my_filters(cx, handle).0.as_deref(),
         Some("news.com##div.ad\nother.com##.x")
     );
+}
+
+#[gpui::test]
+fn my_filters_conflict_lasts_until_a_clean_save_or_a_reload(cx: &mut TestAppContext) {
+    use crate::settings::data::USER_FILTERS_CHANGED;
+    let (host, handle) = settings(cx);
+    let conflict =
+        |cx: &mut TestAppContext| handle.read_view(cx, |view, _| view.sub.filters_conflict);
+    host.reply_to_settings("ReadUserFilters", json!("news.com##div.ad"));
+    send(
+        cx,
+        handle,
+        crate::settings::general_subpages::OPEN_FILTER_LISTS,
+    );
+    for before in [false, true] {
+        for (problem, after) in [
+            (None, false),
+            (Some(USER_FILTERS_CHANGED), true),
+            (Some("the disk is full"), before),
+        ] {
+            type_my_filters(cx, handle, "news.com##div.ad\nexample.com##.banner");
+            if before {
+                host.refuse_settings("SaveUserFilters", USER_FILTERS_CHANGED);
+                send(cx, handle, "settings:sub:blocker:saveFilters");
+            }
+            assert_eq!(conflict(cx), before);
+            match problem {
+                Some(problem) => host.refuse_settings("SaveUserFilters", problem),
+                None => host.reply_to_settings("SaveUserFilters", json!({})),
+            }
+            send(cx, handle, "settings:sub:blocker:saveFilters");
+            assert_eq!(conflict(cx), after, "conflict {before}, then {problem:?}");
+            host.reply_to_settings("ReadUserFilters", json!("news.com##div.ad"));
+            send(cx, handle, "settings:sub:blocker:revertFilters");
+            assert!(!conflict(cx));
+        }
+    }
 }
 
 #[test]

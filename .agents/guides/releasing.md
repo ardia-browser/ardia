@@ -23,7 +23,7 @@ Follow `.agents/skills/release/SKILL.md`:
 
 ### Releasing an older commit
 
-`scripts/release/publish.sh source` resolves `source_sha` for all downstream jobs:
+`scripts/release/release-source.sh` resolves `source_sha` for all downstream jobs:
 - `commit` must be a full lowercase SHA on `main` with green CI; incompatible with `from_run` or `windows_signpath`. Dry runs save `release-source-<sha>` (`scripts/release/promote-source.sh`).
 - **Skew trap:** `release.yml`/`_os-*.yml` load from dispatched `main`, while scripts and `.github/actions` come from `source_sha` (missing files fail; changed files only warn).
 - `publish` edits site data in a separate `main` worktree (hooks off); if `main` added `release.json` fields after `source_sha`, run `node scripts/release/site-version.mjs --published` on `main` and open a PR.

@@ -16,7 +16,7 @@ The **Land gate** evaluates readiness on GitHub; the PR's agent merges by hand o
    - Author is `vouch:trusted` (not unvouched/denounced).
    - Clean CodeRabbit review on HEAD (`SUCCESS`/`NEUTRAL`/`SKIPPED` with no files) and 0 unresolved CodeRabbit threads (clean Codex on HEAD or `ai-review-waived`/`codex-waived` also satisfies; Greptile advisory). Comment `@coderabbitai review` if paused/skipped.
    - Carries `land`, no `hold`, not draft. Shared HEADs get the strictest verdict.
-4. **Rebasing & `merge-check`**: up-to-date `main` isn't required; whoever merges fixes semantic clashes forward. For suspected clashes, read the commit and run `gh workflow run merge-check.yml -f sha=<full head SHA>`.
+4. **Rebasing & `merge-check`**: up-to-date `main` isn't required; whoever merges fixes semantic clashes forward. For suspected clashes, read the commit and run `scripts/dev/agent/start-workflow merge-check.yml -f sha=<full head SHA>`.
 5. **Privileged-event safety**: Land, CLA, Vouch, and Stale run on `pull_request_target` using only default-branch code via API (`.github/land/gate.test.cjs` enforces safe checkouts, pinned actions, reviewed entry points). A cancelled `Land / evaluate` run just means a newer event replaced it — check `Land gate`.
 
 ## Opt-in, holds and waivers

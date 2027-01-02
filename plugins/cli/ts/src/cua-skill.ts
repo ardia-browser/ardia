@@ -8,8 +8,8 @@ import { readTar, TarError } from "./tar.ts";
 import { cliHome } from "./usage.ts";
 import { cliVersion } from "./version.ts";
 
-export const CUA_VERSION = "0.73.1";
-const SKILLS_SHA256 = "289a39815be0e74372c2fdba5d2c845d803a4871dccdf0e6449ad770b5bddb60";
+export const CUA_VERSION = "0.92.2";
+const SKILLS_SHA256 = "cefebf9fb24df9ec972cb8a3a445daa67a4cf54551559283c2cff4b8ec00b60a";
 const RELEASE_URL = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${CUA_VERSION}`;
 const SKILLS_ASSET = `cua-driver-rs-v${CUA_VERSION}-skills.tar.gz`;
 const SKILLS_TOP = `cua-driver-rs-v${CUA_VERSION}-skills`;
@@ -19,16 +19,16 @@ const MAX_ARCHIVE_BYTES = 4 * 1024 * 1024;
 const MAX_EXPANDED_BYTES = 16 * 1024 * 1024;
 const MAX_ENTRIES = 256;
 export const CACHED_SHA256: Readonly<Record<string, string>> = {
-  "BROWSER.md": "9d3507f67eab30b1758bbdfc08675c1e59b60a5aeab0393edf001ad620472b9d",
-  "EMBEDDING.md": "2e601a02b0a6a6f09ebb7366299fb59be609216f42443d4be97ccbb9ff3470a0",
-  "LINUX.md": "6a8d161bf6557abb5ad6dbf0da6929bc089d163ce9e17517584303ef68177bf6",
-  "MACOS.md": "4c2e03b67e4a458b9dc37c098ec17427b0078523170c40a5eb7ea4ee79db94aa",
-  "README.md": "ac61b12f47f6578741b50ebc38bd472e32a06490a2f486578a2aa49cb5e35ec6",
-  "RECORDING.md": "2eee60dc1b0f93bfa6fb55a9b5dc1545af0b39f6f4d41f253f16e59894dfaf54",
-  "RUNTIME.md": "8468827630a48ed991a6ba1aefa4c93dfb1da78ccda88f5ee399b91d5efa7b3c",
-  "SKILL.md": "b9369573324f92855e96f50814d9d5dccb01098ca91942362ac184a717c1227d",
-  "VISUAL.md": "46e4bc53ba678f7922f4b809d7515405ca1b19a8aaf52df1d9ae59893ef7be6b",
-  "WORKFLOW.md": "bc9eecd15371d9e793fd39e2b06dd01cdf88551ecc0ef106f24059008500afe7",
+  "BROWSER.md": "739bdb43b801e5ccf6cee3080b413605e1b2b03a3ad118086bcc554cc533eda8",
+  "EMBEDDING.md": "a70d6058bbdaf4bf2db884f8a56e400c20796ac15c8a0a87f4513d6a03e931f7",
+  "LINUX.md": "6a26bddc519d87985e584ca59cc8151c92380075a082ce99b1a59dfb8deebac9",
+  "MACOS.md": "b73ad3cd27652c602e0c95b6f7552c5a23ad0247db7c541d4da467ec539460a3",
+  "README.md": "efdd3265fa193f452a4f33341bbf707ae74dd530478fc658cd0ac78b3a0f54cd",
+  "RECORDING.md": "b062d443b60ec05059c0bfb0819e2a7a3cdae5e62c1f5563e56e524ed43fdf13",
+  "RUNTIME.md": "e0b64b56fb51913702b4b9a0a4b9902b929e6711e90792fc2da11182de8b65d1",
+  "SKILL.md": "e656732df87748dc9962699017578a3a4cf388a729cce224a0803ae5c6927d36",
+  "VISUAL.md": "72019a5d4c8f5aaa4114e9413bb5277971be8a5fd77fd86da2bf0aedc3da31ae",
+  "WORKFLOW.md": "8fa8d41b053dff31f8ac58f527c7455089f6a5b69b310030dd3e77f2cd413b2f",
 };
 const MAX_REDIRECTS = 10;
 

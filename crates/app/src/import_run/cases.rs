@@ -1701,6 +1701,66 @@ fn zen_container_password_failure_marks_passwords_failed_without_doubling_done()
 }
 
 #[test]
+fn zen_destination_password_failure_still_reports_partial_import() {
+    let _serial = crate::telemetry::test_client::serial();
+    let app = coordinator(|engine| {
+        engine.set_service_handler("ac_passwords_add", |_, _| Ok(json!({ "ok": true })));
+    });
+    let tasks = defer_spawner(&app);
+    let home_id = app.store().snapshot().last_active_profile();
+    let plan = synthetic_plan("zen", "Zen", &["spaces", "tabs", "passwords"]);
+    let read = vec![ReadProfile {
+        spaces: Some(Ok(vec![
+            test_space("home", "Home", None),
+            test_space("work", "Work", Some(2)),
+            test_space("bank", "Bank", Some(3)),
+        ])),
+        passwords: Some(Ok(vec![
+            test_credential("https://one.example/"),
+            test_credential("https://two.example/"),
+        ])),
+        ..ReadProfile::default()
+    }];
+    let run = begin(&app, &plan);
+    let cancel = Arc::new(AtomicBool::new(false));
+    app.apply_import(run, &cancel, plan, Ok(read), None);
+    app.dispatch_action(state::Action::DeleteProfile { profile: home_id })
+        .unwrap();
+    drain_import_tasks(&app, &tasks);
+    let passwords = stage(&app, "passwords");
+    assert_eq!(passwords.done, 2);
+    assert!(matches!(passwords.state, StageState::Failed(_)));
+    let shortfall = ui::import::shortfall(&app.import_progress().unwrap()).unwrap();
+    assert_eq!(
+        shortfall.failed,
+        vec!["Passwords: only part was imported".to_owned()]
+    );
+
+    let all_fail = coordinator(|engine| {
+        engine.set_service_handler("ac_passwords_add", |_, _| {
+            Err(engine::EngineError::Failed("keychain locked".into()))
+        });
+    });
+    apply_counted(
+        &all_fail,
+        synthetic_plan("zen", "Zen", &["spaces", "tabs", "passwords"]),
+        vec![ReadProfile {
+            spaces: Some(Ok(vec![
+                test_space("home", "Home", None),
+                test_space("work", "Work", Some(2)),
+            ])),
+            passwords: Some(Ok(vec![test_credential("https://one.example/")])),
+            ..ReadProfile::default()
+        }],
+        None,
+    );
+    let passwords = stage(&all_fail, "passwords");
+    assert_eq!(passwords.done, 0);
+    let shortfall = ui::import::shortfall(&all_fail.import_progress().unwrap()).unwrap();
+    assert_eq!(shortfall.failed, vec!["Passwords import failed".to_owned()]);
+}
+
+#[test]
 fn zen_all_container_import_skips_empty_destination_cookie_and_password_jobs() {
     use std::sync::atomic::AtomicUsize;
     let _serial = crate::telemetry::test_client::serial();

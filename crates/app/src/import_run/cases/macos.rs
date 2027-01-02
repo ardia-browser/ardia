@@ -578,5 +578,41 @@ fn every_choice_of_zen_spaces_brings_only_the_cookies_of_their_containers() {
             (if owner_of.is_empty() { 0 } else { 4 }, expected_state),
             "choice {pick:04b}"
         );
+        let expected_notes = if owner_of.is_empty() {
+            Vec::new()
+        } else {
+            vec!["4 cookies from containers or private windows weren't imported.".to_owned()]
+        };
+        assert_eq!(got.notes, expected_notes, "choice {pick:04b}");
     }
+}
+
+#[test]
+fn zen_notes_do_not_mention_cookies_from_spaces_left_out() {
+    let only_containers = zen_containers_import(|spaces| {
+        Some(
+            spaces
+                .iter()
+                .filter(|s| s.container.is_some())
+                .map(|s| s.id.clone())
+                .collect(),
+        )
+    });
+    assert_eq!(
+        only_containers.notes,
+        vec!["4 cookies from containers or private windows weren't imported.".to_owned()]
+    );
+    let only_uncontained = zen_containers_import(|spaces| {
+        Some(
+            spaces
+                .iter()
+                .filter(|s| s.container.is_none())
+                .map(|s| s.id.clone())
+                .collect(),
+        )
+    });
+    assert_eq!(
+        only_uncontained.notes,
+        vec!["4 cookies from containers or private windows weren't imported.".to_owned()]
+    );
 }

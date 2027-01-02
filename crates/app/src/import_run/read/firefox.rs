@@ -98,7 +98,12 @@ pub(super) fn read_firefox(
             firefox::cookies(dir, now)
         });
         read.cookies = found.map(|found| {
-            found.map(|outcome| {
+            found.map(|mut outcome| {
+                if zen_sidebar && by_spaces(plan) && matches!(read.spaces, Some(Ok(_))) {
+                    outcome
+                        .by_container
+                        .retain(|c, _| containers.contains(c) || !read.every_container.contains(c));
+                }
                 let (mut kept, skipped) = outcome.keeping(&containers);
                 if skipped > 0 {
                     read.notes.push(format!(

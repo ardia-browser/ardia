@@ -9,7 +9,7 @@ type Work = Box<dyn FnOnce(&AppCoordinator) -> Result<Pending, String>>;
 
 struct Later {
     kind: Option<&'static str>,
-    count_done: bool,
+    count_done: finish::DoneCount,
     profile: ProfileId,
     bookmarks: bool,
     work: Work,

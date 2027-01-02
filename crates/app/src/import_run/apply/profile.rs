@@ -26,7 +26,7 @@ pub(super) fn favicons_later(
     let profile = profile.clone();
     later.push(Later {
         kind: None,
-        count_done: false,
+        count_done: finish::DoneCount::None,
         profile: profile.clone(),
         bookmarks: false,
         work: Box::new(move |coordinator| {
@@ -75,15 +75,16 @@ impl AppCoordinator {
         }
         favicons_later(later, &destination, favicons, data_urls);
         let mut elsewhere: Vec<Later> = Vec::new();
-        let mut defer = |kind: &'static str, bookmarks: bool, work: Work| {
-            later.push(Later {
-                kind: Some(kind),
-                count_done: true,
-                profile: destination.clone(),
-                bookmarks,
-                work,
-            });
-        };
+        let mut defer =
+            |kind: &'static str, bookmarks: bool, count_done: finish::DoneCount, work: Work| {
+                later.push(Later {
+                    kind: Some(kind),
+                    count_done,
+                    profile: destination.clone(),
+                    bookmarks,
+                    work,
+                });
+            };
         if let Some(tree) = profile.bookmarks {
             tallies.entry("bookmarks").or_default();
             match tree {
@@ -92,6 +93,7 @@ impl AppCoordinator {
                     defer(
                         "bookmarks",
                         true,
+                        finish::DoneCount::Add,
                         Box::new(move |coordinator| {
                             coordinator
                                 .merge_import(&into, &label, &tree)
@@ -115,6 +117,7 @@ impl AppCoordinator {
                     defer(
                         "history",
                         false,
+                        finish::DoneCount::Add,
                         Box::new(move |coordinator| {
                             coordinator.import_history(&into, entries, &stop)
                         }),
@@ -130,6 +133,7 @@ impl AppCoordinator {
                     if !found.is_empty() {
                         let state = self.store.snapshot();
                         let reported = std::rc::Rc::new(std::cell::Cell::new(false));
+                        let counted = std::rc::Rc::new(std::cell::Cell::new(0));
                         let mut stores = HashSet::from([state.engine_profile(&destination)]);
                         for home in &heads {
                             if !stores.insert(state.engine_profile(home)) {
@@ -143,7 +147,7 @@ impl AppCoordinator {
                             );
                             elsewhere.push(Later {
                                 kind: Some("passwords"),
-                                count_done: false,
+                                count_done: finish::DoneCount::Max(std::rc::Rc::clone(&counted)),
                                 profile: home.clone(),
                                 bookmarks: false,
                                 work: Box::new(move |coordinator| {
@@ -155,6 +159,7 @@ impl AppCoordinator {
                         defer(
                             "passwords",
                             false,
+                            finish::DoneCount::Max(counted),
                             Box::new(move |coordinator| {
                                 coordinator.import_passwords(&into, found, &stop, reported)
                             }),
@@ -177,6 +182,7 @@ impl AppCoordinator {
                         defer(
                             "cookies",
                             false,
+                            finish::DoneCount::Add,
                             Box::new(move |coordinator| {
                                 coordinator.import_cookies(&into, found, &stop)
                             }),
@@ -201,7 +207,7 @@ impl AppCoordinator {
             let (into, stop) = (home.clone(), Arc::clone(cancel));
             elsewhere.push(Later {
                 kind: Some("cookies"),
-                count_done: true,
+                count_done: finish::DoneCount::Add,
                 profile: home.clone(),
                 bookmarks: false,
                 work: Box::new(move |coordinator| coordinator.import_cookies(&into, found, &stop)),
@@ -228,6 +234,7 @@ impl AppCoordinator {
                     defer(
                         kind,
                         false,
+                        finish::DoneCount::Add,
                         Box::new(move |coordinator| {
                             coordinator.import_autofill(&into, addresses, cards, &stop, counted)
                         }),

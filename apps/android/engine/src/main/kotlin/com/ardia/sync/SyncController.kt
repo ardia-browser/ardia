@@ -1,19 +1,26 @@
 package com.ardia.sync
 
 import android.content.Context
+import com.ardia.logins.CsvLogin
 import com.ardia.logins.LoginStore
 import com.ardia.sync.core.SyncKeys
 import java.security.PublicKey
 import java.util.concurrent.Executors
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 
 interface LoginSyncLink {
@@ -32,6 +39,7 @@ class SyncController private constructor(private val app: Context, private val c
     private val work = Executors.newSingleThreadExecutor { task -> Thread(task, "ardia-native-logins").apply { isDaemon = true } }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val views = MutableStateFlow<LoginView?>(null)
+    private val imports = Mutex()
 
     @Volatile
     private var closed = false
@@ -67,6 +75,18 @@ class SyncController private constructor(private val app: Context, private val c
         }
     }
 
+    suspend fun importLogins(logins: List<CsvLogin>): LoginImport? {
+        val reached = AtomicReference<LoginImport?>()
+        val run = scope.async { imports.withLock { importNow(logins, reached::set) } }
+        run.invokeOnCompletion { logins.forEach { it.password.fill('\u0000') } }
+        return try {
+            run.await()
+        } catch (cancelled: CancellationException) {
+            currentCoroutineContext().ensureActive()
+            reached.get()
+        }
+    }
+
     fun saveLogin(origin: String, username: String, prepared: PreparedLogin, done: (Boolean?) -> Unit) {
         if (!isCurrent(prepared)) return done(null)
         scope.launch {
@@ -80,13 +100,51 @@ class SyncController private constructor(private val app: Context, private val c
             if (!isCurrent(prepared)) return@launch done(null)
             if (!queued) return@launch done(false)
             launch { runCatching { link.cycle() } }
-            val held = withTimeoutOrNull(CONFIRM_MS) { views.first { it.holds(prepared, origin, username) } } != null
+            val held = withTimeoutOrNull(CONFIRM_MS) { views.first { it.holds(prepared.owner, SyncedLogin(origin, username, prepared.sealed)) } } != null
             done(if (closed) null else held)
         }
     }
 
-    private fun LoginView?.holds(prepared: PreparedLogin, origin: String, username: String): Boolean =
-        this?.owners?.firstOrNull { it.owner == prepared.owner }?.logins?.any { it.origin == origin && it.username == username && it.sealed == prepared.sealed } == true
+    private fun LoginView?.holds(owner: String, login: SyncedLogin): Boolean =
+        this?.owners?.firstOrNull { it.owner == owner }?.logins?.contains(login) == true
+
+    private suspend fun importNow(logins: List<CsvLogin>, progress: (LoginImport) -> Unit): LoginImport? {
+        val shown = views.value ?: return null
+        val profile = shown.profiles.firstOrNull { it.isDefault } ?: shown.profiles.firstOrNull() ?: return null
+        val owner = profile.loginsOwner ?: profile.syncId
+        val keys = runCatching { link.keys() }.getOrNull() ?: return null
+        return LoginImports.run(logins, object : LoginImportSink {
+            override fun live() = !closed && active === this@SyncController
+
+            override fun shown() = views.value?.let { view ->
+                val saved = view.owners.firstOrNull { it.owner == owner }?.logins.orEmpty().mapTo(HashSet()) { it.origin to it.username }
+                LoginsShown(saved, LoginRoom.of(view.owners.flatMap { it.logins }, view.truncated))
+            }
+
+            override fun seal(login: CsvLogin) =
+                runCatching { SyncedLogin(login.origin, login.username, keys.sealPasswordChars(login.password, login.origin, login.username)) }.getOrNull()
+
+            override suspend fun queue(login: SyncedLogin) = try {
+                link.saveLogin(owner, login.origin, login.username, login.sealed, profile.syncId)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                false
+            }
+
+            override suspend fun publish(batch: List<SyncedLogin>): Int {
+                try {
+                    link.cycle()
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    Unit
+                }
+                withTimeoutOrNull(CONFIRM_MS) { views.first { view -> batch.all { view.holds(owner, it) } } }
+                return batch.count { views.value.holds(owner, it) }
+            }
+        }, progress)
+    }
 
     private fun prepare(origin: String, username: String, password: CharArray, tab: () -> TabProfile?): PreparedLogin? {
         if (closed) return null

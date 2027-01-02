@@ -76,6 +76,10 @@ object TelemetryWords {
                     listOf("passwords_save_offered", "passwords_saved", "passwords_updated", "passwords_save_never", "passwords_save_failed"),
                 ),
                 SentItem(
+                    "In the same daily counts: how many passwords you imported from a CSV file, and how often an import couldn’t finish. Counts only, never the file, which site, username or password",
+                    listOf("passwords_imported", "passwords_import_failed"),
+                ),
+                SentItem(
                     "In the same daily counts: how many pages you sent to another device, and how often you opened Ardia from its Search, Voice Search and Incognito Tab tiles in Quick Settings. Counts only, never which page or device",
                     listOf("tabs_sent", "search_tile_taps", "voice_tile_taps", "incognito_tile_taps"),
                 ),

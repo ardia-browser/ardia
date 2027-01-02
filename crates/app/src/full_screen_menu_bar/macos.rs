@@ -8,6 +8,7 @@ use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send};
+use objc2_app_kit::NSStatusBar;
 use objc2_foundation::{MainThreadMarker, NSEdgeInsets, NSPoint, NSRect, NSString};
 
 #[path = "visibility.rs"]
@@ -169,6 +170,7 @@ pub fn shown_over(window: &gpui::Window) -> bool {
         menu_bar_visible: visible.as_bool(),
         always_visible_in_full_screen: safe_area.top > 0.0 && always_visible_in_full_screen(),
         screen_has_menu_bar: separate_spaces.as_bool() || is_primary_screen,
+        menu_bar_height: NSStatusBar::systemStatusBar().thickness(),
         pointer: ScreenPoint {
             x: pointer.x,
             y: pointer.y,

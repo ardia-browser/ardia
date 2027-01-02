@@ -34,6 +34,7 @@ pub(super) struct MenuBarSample {
     pub(super) menu_bar_visible: bool,
     pub(super) always_visible_in_full_screen: bool,
     pub(super) screen_has_menu_bar: bool,
+    pub(super) menu_bar_height: f64,
     pub(super) pointer: ScreenPoint,
 }
 
@@ -44,7 +45,8 @@ pub(super) fn menu_bar_shown_over_window(sample: MenuBarSample) -> bool {
     let screen_top = sample.screen_frame.top();
     let window_top = sample.window_frame.top();
     let spans_screen = sample.window_frame.width >= sample.screen_frame.width - 0.5;
-    if spans_screen && window_top < screen_top - sample.safe_area_top - 0.5 {
+    let pushed_below_safe_area = screen_top - sample.safe_area_top - window_top;
+    if spans_screen && pushed_below_safe_area > sample.menu_bar_height / 2.0 {
         return true;
     }
     if !sample.screen_has_menu_bar || !sample.menu_bar_visible {
@@ -68,6 +70,8 @@ mod tests {
     };
 
     const MACBOOK_NOTCH_TOP: f64 = 32.0;
+
+    const MENU_BAR_HEIGHT: f64 = 22.0;
 
     const MACBOOK_FULL_WINDOW: ScreenRect = ScreenRect {
         x: 0.0,
@@ -99,6 +103,7 @@ mod tests {
             menu_bar_visible: true,
             always_visible_in_full_screen: false,
             screen_has_menu_bar: true,
+            menu_bar_height: MENU_BAR_HEIGHT,
             pointer,
         }
     }
@@ -112,6 +117,7 @@ mod tests {
             menu_bar_visible: true,
             always_visible_in_full_screen: false,
             screen_has_menu_bar: true,
+            menu_bar_height: MENU_BAR_HEIGHT,
             pointer,
         }
     }
@@ -214,6 +220,7 @@ mod tests {
             menu_bar_visible: false,
             always_visible_in_full_screen: false,
             screen_has_menu_bar: true,
+            menu_bar_height: MENU_BAR_HEIGHT,
             pointer: on_single_external,
         };
         assert!(!menu_bar_shown_over_window(base_non_notched));
@@ -236,6 +243,63 @@ mod tests {
                 height: 800.0,
             },
             ..base_non_notched
+        }));
+    }
+
+    #[test]
+    fn only_a_gap_over_half_the_menu_bar_height_implies_a_visible_bar() {
+        for (menu_bar_height, gap, expected) in [
+            (22.0, 11.0, false),
+            (22.0, 11.5, true),
+            (24.0, 11.5, false),
+            (24.0, 12.0, false),
+            (24.0, 12.5, true),
+        ] {
+            let sample = MenuBarSample {
+                menu_bar_visible: false,
+                menu_bar_height,
+                window_frame: ScreenRect {
+                    height: MACBOOK_FULL_WINDOW.height - gap,
+                    ..MACBOOK_FULL_WINDOW
+                },
+                ..macbook_sample(ScreenPoint { x: 640.0, y: 500.0 })
+            };
+            assert_eq!(menu_bar_shown_over_window(sample), expected, "{sample:?}");
+        }
+    }
+
+    #[test]
+    fn a_full_screen_window_one_point_below_the_notch_keeps_the_menu_bar_hidden() {
+        let screen = ScreenRect {
+            x: 0.0,
+            y: 0.0,
+            width: 1728.0,
+            height: 1117.0,
+        };
+        let hidden = MenuBarSample {
+            screen_frame: screen,
+            window_frame: ScreenRect {
+                height: 1084.0,
+                ..screen
+            },
+            menu_bar_visible: false,
+            ..macbook_sample(ScreenPoint { x: 864.0, y: 547.0 })
+        };
+        assert!(!menu_bar_shown_over_window(hidden));
+        assert!(menu_bar_shown_over_window(MenuBarSample {
+            menu_bar_visible: true,
+            pointer: ScreenPoint {
+                x: 864.0,
+                y: 1117.0,
+            },
+            ..hidden
+        }));
+        assert!(menu_bar_shown_over_window(MenuBarSample {
+            window_frame: ScreenRect {
+                height: 1084.0 - MENU_BAR_HEIGHT,
+                ..screen
+            },
+            ..hidden
         }));
     }
 }

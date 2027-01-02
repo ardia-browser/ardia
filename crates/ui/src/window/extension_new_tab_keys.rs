@@ -37,15 +37,20 @@ pub(crate) fn paste_extension_key_on(
     platform: state::shortcuts::Platform,
     key: &gpui::Keystroke,
 ) -> bool {
-    if key.key != "v" || key.modifiers.function {
+    let held = key.modifiers;
+    if held.function {
         return false;
     }
     if PlatformCapabilities::for_os(platform).mac_text_field_keys() {
-        key.modifiers.platform
-            && !key.modifiers.control
-            && (!key.modifiers.alt || key.modifiers.shift)
-    } else {
-        key.modifiers.control && !key.modifiers.platform && !key.modifiers.alt
+        return key.key == "v" && held.platform && !held.control && (!held.alt || held.shift);
+    }
+    if held.platform || held.alt {
+        return false;
+    }
+    match key.key.as_str() {
+        "v" => held.control,
+        "insert" => held.shift && !held.control,
+        _ => false,
     }
 }
 
@@ -114,9 +119,7 @@ fn plain_enter(key: &gpui::Keystroke) -> bool {
 }
 
 fn keeps_a_pending_paste(key: &gpui::Keystroke) -> bool {
-    key.is_modifier_key()
-        || plain_enter(key)
-        || paste_extension_key_on(PlatformProfile::current().platform, key)
+    key.is_modifier_key() || plain_enter(key)
 }
 
 pub(crate) fn pending_paste_interceptor(

@@ -56,6 +56,8 @@ On Linux and Windows, the keys that differ from the Mac are:
 | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>↩</kbd> | Open in a split view to the right |
 | <kbd>Shift</kbd>+<kbd>Super</kbd>+<kbd>↩</kbd> | Search for exactly what you typed, even if it looks like an address |
 | <kbd>Ctrl</kbd>+<kbd>↩</kbd> | Add `www.` and `.com` to a single word |
+| <kbd>Ctrl</kbd>+<kbd>Insert</kbd>, <kbd>Shift</kbd>+<kbd>Insert</kbd> | Copy, paste |
+| <kbd>Shift</kbd>+<kbd>Delete</kbd> | Cut the text you selected. With none selected, remove the selected page from your history suggestions |
 
 On Linux and Windows, use <kbd>↑</kbd> and <kbd>↓</kbd> to move through suggestions. By default, <kbd>Ctrl+N</kbd> opens a new window and <kbd>Ctrl+P</kbd> prints the current page.
 

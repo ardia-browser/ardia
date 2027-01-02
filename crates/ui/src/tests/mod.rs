@@ -110,6 +110,7 @@ mod new_tab_toolbar_menus;
 mod ntp_placement;
 mod omnibox_groups;
 mod omnibox_hooks;
+mod omnibox_shift_delete;
 mod onboarding_import;
 mod onboarding_keys;
 mod onboarding_swipe;

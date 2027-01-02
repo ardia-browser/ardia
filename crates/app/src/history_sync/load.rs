@@ -1,4 +1,5 @@
-use std::{sync::Arc, time::Instant};
+use std::sync::{Arc, Weak};
+use std::time::Instant;
 
 pub(crate) enum HistoryLoadState<D = std::collections::HashSet<String>> {
     Pending(Arc<()>),
@@ -21,6 +22,15 @@ impl<D: Default> HistoryLoadState<D> {
             _ => None,
         }
     }
+}
+
+pub(super) fn acquire_query(active: &mut Weak<()>) -> Option<Arc<()>> {
+    if active.strong_count() != 0 {
+        return None;
+    }
+    let ticket = Arc::new(());
+    *active = Arc::downgrade(&ticket);
+    Some(ticket)
 }
 
 pub(super) fn can_rebase(removed: usize, changed: usize) -> bool {
@@ -71,6 +81,49 @@ fn all_ticket_transitions() {
                 check(false, previous, removed, changed);
                 check(true, previous, removed, changed);
             }
+        }
+    }
+}
+
+#[cfg(any(test, kani))]
+fn check_exclusivity(invalidate: bool, worker_finishes_first: bool) {
+    let mut active = Weak::new();
+    let query = acquire_query(&mut active).unwrap();
+    let mut pending = Some(HistoryLoadState::<u8>::Pending(query.clone()));
+    assert!(acquire_query(&mut active).is_none());
+
+    if invalidate {
+        pending = None;
+    }
+    assert!(acquire_query(&mut active).is_none());
+    if worker_finishes_first {
+        drop(query);
+        assert_eq!(active.strong_count() != 0, pending.is_some());
+        drop(pending);
+    } else {
+        drop(pending);
+        assert!(acquire_query(&mut active).is_none());
+        drop(query);
+    }
+
+    let next = acquire_query(&mut active).unwrap();
+    assert!(acquire_query(&mut active).is_none());
+    drop(next);
+    assert!(acquire_query(&mut active).is_some());
+}
+
+#[cfg(kani)]
+#[kani::proof]
+#[kani::unwind(4)]
+fn history_query_exclusivity() {
+    check_exclusivity(kani::any(), kani::any());
+}
+
+#[test]
+fn query_exclusivity_across_invalidation_and_completion() {
+    for invalidate in [false, true] {
+        for worker_finishes_first in [false, true] {
+            check_exclusivity(invalidate, worker_finishes_first);
         }
     }
 }

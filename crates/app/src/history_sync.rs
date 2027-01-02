@@ -205,21 +205,22 @@ impl HistoryLoad {
         }
     }
 
+    #[cfg(test)]
     fn begin(app: &AppCoordinator, state: &BrowserState, profile: &ProfileId) -> Option<Self> {
-        Self::reserve(app, state, profile, HistoryLoadState::Pending)
+        Self::reserve(app, state, profile, Arc::new(()), HistoryLoadState::Pending)
     }
 
     fn reserve(
         app: &AppCoordinator,
         state: &BrowserState,
         profile: &ProfileId,
+        ticket: Arc<()>,
         pending: impl FnOnce(Arc<()>) -> HistoryLoadState,
     ) -> Option<Self> {
         let mut bridge = app.bridge.lock();
         if !Self::can_start(app, bridge.history_loaded.get(profile)) {
             return None;
         }
-        let ticket = Arc::new(());
         bridge
             .history_loaded
             .insert(profile.clone(), pending(ticket.clone()));
@@ -381,12 +382,12 @@ impl AppCoordinator {
         profile: &ProfileId,
         previous: Arc<History>,
     ) {
-        let Some(load) =
-            HistoryLoad::reserve(self, state, profile, |ticket| HistoryLoadState::Carrying {
+        let Some(load) = HistoryLoad::reserve(self, state, profile, Arc::new(()), |ticket| {
+            HistoryLoadState::Carrying {
                 ticket,
                 deleted: Forgotten::default(),
-            })
-        else {
+            }
+        }) else {
             return;
         };
         let expected = state.history_of(profile).cloned();

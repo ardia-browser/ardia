@@ -8,7 +8,7 @@ test("history queries hold their slot independently of profile invalidation (#20
   const waiting = functionBody(query, "waiting_history_profiles");
   const next = functionBody(query, "next_history_load");
   assert.match(waiting, /if bridge\.history_query\.strong_count\(\) != 0\s*\{\s*return Vec::new\(\);\s*\}/);
-  assert.match(next, /history_query = Arc::downgrade\(&load\.ticket\);[\s\S]*?\.query_raw\(/);
+  assert.match(next, /acquire_query\(&mut self\.bridge\.lock\(\)\.history_query\)\?;[\s\S]*?\.query_raw\(/);
   assert.doesNotMatch(functionBody(query, "reload_engine_history"), /history_query/);
 });
 

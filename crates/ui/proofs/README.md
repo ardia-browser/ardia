@@ -31,6 +31,7 @@ The small proof crate compiles the production modules by path. It supplies scala
 | landing_after_profile_removal | Home indices 0 through 3 and new counts 2 through 5, with cancellation or either fast release direction. |
 | profile_lift | Both axis decisions, direction changes and both terminal phases. |
 | immediate_profile_follow | Both hold states and every byte-sized destination. Rust tests also sample animated follow slides at fixed times. |
+| history_query_exclusivity | An active history query excludes another query even after invalidation. The slot becomes available once the worker and pending ticket are both gone. |
 | deletion_during_load | Ticket replacement, deletion batch ownership, and byte-sized visit and deletion masks. Rust tests also run the async alias carry for every subset of three URLs and exercise the history merge. |
 | window_lifetime | Reentry and closure at one native address. Every map access must use that address. The Rust test runs the same traces with the production hash maps. |
 | restore_progress | Two queued fullscreen windows, varying closure, observer, completion and whether the focus target draws. Once the restore is done, a further step for either window changes nothing, so `settle` on a steady render returns no new state and leaves the global unwritten. |

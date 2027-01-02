@@ -1,10 +1,10 @@
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 
 use engine::Services;
 use state::history::{MAX_ENTRIES, MAX_VISIT_TIMES};
 use state::{BrowserState, ProfileId};
 
+use super::load::acquire_query;
 use super::{HistoryLoad, HistoryLoadState, build_history};
 use crate::coordinator::AppCoordinator;
 
@@ -111,10 +111,12 @@ impl AppCoordinator {
                 continue;
             }
             let engine = self.engine()?;
-            let Some(load) = HistoryLoad::begin(self, &state, profile) else {
+            let ticket = acquire_query(&mut self.bridge.lock().history_query)?;
+            let Some(load) =
+                HistoryLoad::reserve(self, &state, profile, ticket, HistoryLoadState::Pending)
+            else {
                 continue;
             };
-            self.bridge.lock().history_query = Arc::downgrade(&load.ticket);
             let Some(profile_dir) = self.service_profile_dir(profile) else {
                 unavailable.insert(load.engine.clone());
                 load.finish(

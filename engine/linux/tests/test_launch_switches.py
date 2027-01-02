@@ -758,7 +758,9 @@ fn main() {
         policy = (REPO / 'engine/desktop/src/ardia/desktop/ac_desktop_memory_policy.h').read_text()
         literal = policy.split('kHeapCheckFeatures =', 1)[1].split(';', 1)[0]
         heap_checks = ''.join(re.findall(r'"([^"]*)"', literal)).split(',')
-        quarantine = json.loads(unquote(heap_checks[1].split('/', 1)[1]))
+        name, config = heap_checks[1].split('/', 1)
+        self.assertEqual(name, 'PartitionAllocSchedulerLoopQuarantine:PartitionAllocSchedulerLoopQuarantineConfig')
+        quarantine = json.loads(unquote(config))
         held = {'branch-capacity-in-bytes': 524288, 'enable-quarantine': True, 'leak-on-destruction': False}
         self.assertEqual(quarantine, {'browser': {'main': held}, '*': {'main': held, 'amsc': held}})
         for args, per_site, disabled, js in [

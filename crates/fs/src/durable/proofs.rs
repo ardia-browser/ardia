@@ -14,7 +14,11 @@ fn crash_rounds(plan: &[Step], keeps_backup: bool) {
     for version in 1..=3u8 {
         let steps: usize = kani::any();
         kani::assume(steps <= plan.len() + 1);
-        disk.write(plan, version, steps.min(plan.len()));
+        if steps >= plan.len() && kani::any() {
+            disk.write_with_folder_flush_refused(plan, version, true, &mut AnyChance);
+        } else {
+            disk.write(plan, version, steps.min(plan.len()));
+        }
         if steps <= plan.len() {
             disk.crash(&mut AnyChance);
         }

@@ -466,7 +466,7 @@ fn a_folder_pin_falls_back_to_the_page_only_without_a_usable_synced_address() {
 }
 
 #[test]
-fn a_page_match_never_takes_a_folder_pin_from_the_same_saved_address() {
+fn a_saved_address_and_a_page_both_claim_a_folder_pin_whenever_they_can() {
     let m = mac("pc-joining");
     pinned_group(&m, GROUP, &[MEMBER, TILES[0]]);
     let start = m.store.snapshot();
@@ -489,19 +489,28 @@ fn a_page_match_never_takes_a_folder_pin_from_the_same_saved_address() {
             let remotes = [of("first", remote % 6), of("second", remote / 6)];
             let sent = remotes.map(|(key, page, saved)| (key, page, saved.map(|u| json!(u))));
             let after = claimed(&s, &sent);
-            let saved_of = |key: &str| remotes.iter().find(|r| r.0 == key).and_then(|r| r.2);
-            let taken = |key: &str| ids.iter().any(|id| after.tabs[id].pin_key() == key);
-            for (key, _, saved) in remotes {
-                let Some(saved) = saved.filter(|_| !taken(key)) else {
-                    continue;
-                };
-                for id in &ids {
-                    let tab = &after.tabs[id];
-                    assert!(
-                        tab.pin_home() != saved || saved_of(tab.pin_key()) == Some(saved),
-                        "{key} lost {saved}: local {local}, remotes {remotes:?}"
-                    );
+            let same = |l: usize, (_, page, saved): (&str, &str, Option<&str>)| {
+                let tab = &s.tabs[&ids[l]];
+                match saved {
+                    Some(saved) => tab.pin_home() == saved,
+                    None => tab.pin_home() == page || tab.url == page,
                 }
+            };
+            let mut order = remotes;
+            order.sort_by_key(|r| r.2.is_none());
+            let [x, y] = order;
+            let fits = |r| same(0, r) || same(1, r);
+            let both = (same(0, x) && same(1, y)) || (same(1, x) && same(0, y));
+            let claimant = |key| ids.iter().position(|id| after.tabs[id].pin_key() == key);
+            let found = order.map(|r| claimant(r.0));
+            let claims = found.map(|l| l.is_some());
+            let case = format!("local {local}, remotes {order:?}");
+            assert_eq!(claims[0], fits(x), "{case}");
+            if x.2.is_some() {
+                assert_eq!(claims[1], both || (!fits(x) && fits(y)), "{case}");
+            }
+            for (l, r) in found.into_iter().zip(order) {
+                assert!(l.is_none_or(|l| same(l, r)), "{case}");
             }
         }
     }

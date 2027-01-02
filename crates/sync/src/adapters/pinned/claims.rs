@@ -486,6 +486,10 @@ fn claim_pins(
         let page_counts = local.group.is_some() && !super::homes::is_local_file(&local.home);
         matches(&local.home) || (page_counts && matches(&local.url))
     };
+    locals.sort_by_cached_key(|local| {
+        let mut by_page = remotes.iter().filter(|remote| remote.home.is_none());
+        by_page.any(|remote| same(local, remote))
+    });
     pair_up(&locals, &remotes, same)
         .into_iter()
         .map(|(l, r)| (locals[l].key.clone(), remotes[r].key.to_owned()))

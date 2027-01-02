@@ -199,6 +199,40 @@ test("an --out too deep for the control socket is refused before anything is pre
   });
 });
 
+test("an --out ending in a newline keeps the neighboring run intact", () => {
+  for (const name of ["o\n", "o\n\n"]) {
+    const keep = (c) => join(c.out, "candidate", "keep");
+    withGate({
+      args: (c) => [c.candidate, "--out", join(c.scratch, name)],
+      before: (c) => {
+        mkdirSync(dirname(keep(c)), { recursive: true });
+        writeFileSync(keep(c), "another run");
+        executable(join(c.scratch, "bin", "ditto"), `#!/bin/sh\nprintf '%s' "$4" > "$SG_CALLS"\nexit 1\n`);
+      },
+    }, (c) => {
+      assert.ok(existsSync(keep(c)), `the other run's files are gone\n${c.log}`);
+      assert.equal(readFileSync(join(c.scratch, "calls"), "utf8"), join(realpathSync(c.scratch), name, "candidate/Ardia.app"));
+      assert.ok(existsSync(join(c.scratch, name, "candidate")), c.log);
+    });
+  }
+});
+
+for (const step of ["create", "resolve"]) {
+  test(`an --out the gate can't ${step} stops it before cleanup or unpacking`, () => {
+    withGate({
+      args: (c) => [c.candidate, "--out", join(c.bundle, "o")],
+      before: ({ scratch }) => {
+        if (step === "resolve") executable(join(scratch, "bin", "mkdir"), "#!/bin/sh\nexit 0\n");
+        for (const tool of ["rm", "ditto"]) executable(join(scratch, "bin", tool), `#!/bin/sh\necho ${tool} >> "$SG_CALLS"\nexit 1\n`);
+      },
+    }, ({ run, calls, log }) => {
+      assert.equal(run.status, 64, log);
+      assert.ok(run.stderr.includes(`couldn't ${step} --out`), log);
+      assert.deepEqual(calls, []);
+    });
+  });
+}
+
 test("without --control the gate downloads the newest published stable below the candidate", macOnly, () => {
   withGate({ env: { SG_PREVIOUS: "" }, args: (c) => [c.candidate, "--out", c.out] }, ({ run, calls, log }) => {
     assert.equal(run.status, 10, log);

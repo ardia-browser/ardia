@@ -115,7 +115,7 @@ struct MemoryReclaimer {
     static MemoryReclaimer instance;
     return &instance;
   }
-  void ReclaimAll() { fake::RecordWorker("partition_alloc"); }
+  void ReclaimFast() { fake::RecordWorker("partition_alloc"); }
 };
 }
 #endif

@@ -57,49 +57,51 @@ class ACRenderThreadObserver : public content::RenderThreadObserver,
   }
 
   static void CancelPendingTrim() {
-    active_trim_.store(0);
+    trim_epoch_.fetch_add(1, std::memory_order_acq_rel);
   }
 
   void ReleaseFreeDiscardableMemory() override {
+    if (worker_in_flight_.exchange(true, std::memory_order_acq_rel)) {
+      return;
+    }
+    const uint64_t epoch = trim_epoch_.load(std::memory_order_acquire);
     SkGraphics::PurgeResourceCache();
     if (base::DiscardableMemoryAllocator::HasInstance()) {
       base::DiscardableMemoryAllocator::GetInstance()->ReleaseFreeMemory();
     }
-    if (active_trim_.load()) {
-      return;
-    }
-    const uint64_t generation = ++next_trim_;
-    active_trim_.store(generation);
-    if (!base::ThreadPool::PostTask(
+    if (trim_epoch_.load(std::memory_order_acquire) != epoch ||
+        !base::ThreadPool::PostTask(
             FROM_HERE,
             {base::TaskPriority::BEST_EFFORT,
              base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
             base::BindOnce(&ACRenderThreadObserver::TrimAllocatorMemory,
-                           generation))) {
-      FinishTrim(generation);
+                           epoch))) {
+      worker_in_flight_.store(false, std::memory_order_release);
     }
   }
 
  private:
-  static void FinishTrim(uint64_t generation) {
-    active_trim_.compare_exchange_strong(generation, 0);
-  }
+  struct WorkerGuard {
+    ~WorkerGuard() {
+      worker_in_flight_.store(false, std::memory_order_release);
+    }
+  };
 
-  static void TrimAllocatorMemory(uint64_t generation) {
+  static void TrimAllocatorMemory(uint64_t epoch) {
+    WorkerGuard finish;
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC)
-    if (active_trim_.load() != generation) {
+    if (trim_epoch_.load(std::memory_order_acquire) != epoch) {
       return;
     }
-    ::partition_alloc::MemoryReclaimer::Instance()->ReclaimAll();
+    ::partition_alloc::MemoryReclaimer::Instance()->ReclaimFast();
 #endif
 #if BUILDFLAG(IS_MAC)
-    if (active_trim_.load() != generation) {
+    if (trim_epoch_.load(std::memory_order_acquire) != epoch) {
       return;
     }
     constexpr size_t kBoundedPressureReliefGoal = 16u << 20;
     malloc_zone_pressure_relief(nullptr, kBoundedPressureReliefGoal);
 #endif
-    FinishTrim(generation);
   }
 
   static blink::WebScriptSource& ScriptSource() {
@@ -112,8 +114,8 @@ class ACRenderThreadObserver : public content::RenderThreadObserver,
     receivers_.Add(this, std::move(receiver));
   }
 
-  inline static uint64_t next_trim_ = 0;
-  inline static std::atomic<uint64_t> active_trim_{0};
+  inline static std::atomic<bool> worker_in_flight_{false};
+  inline static std::atomic<uint64_t> trim_epoch_{0};
   mojo::AssociatedReceiverSet<mojom::ACRendererConfig> receivers_;
 };
 

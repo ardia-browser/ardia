@@ -75,7 +75,7 @@ void RepeatedRequestsShareOneWorkerTask() {
   observer.ReleaseFreeDiscardableMemory();
   observer.ReleaseFreeDiscardableMemory();
   assert(fake::tasks.size() == 1);
-  assert(fake::calls == std::vector<std::string>({"skia", "skia"}));
+  assert(fake::calls == std::vector<std::string>({"skia"}));
   fake::calls.clear();
   base::OnceClosure work = TakeTask();
   std::thread worker(std::move(work));
@@ -109,19 +109,16 @@ void RequestsDuringReclamation() {
       if (request) {
         observer.ReleaseFreeDiscardableMemory();
       }
+      assert(fake::tasks.empty());
+      assert(fake::calls.size() == 1u);
       resume.count_down();
       worker.join();
-      const bool new_generation = foreground && request;
-      assert(fake::tasks.size() == (new_generation ? 1u : 0u));
+      assert(fake::tasks.empty());
 #if PA_BUILDFLAG(USE_PARTITION_ALLOC)
       assert((fake::calls.back() == "malloc") == !foreground);
 #endif
-      if (new_generation) {
-        fake::calls.erase(fake::calls.begin());
-      } else {
-        fake::calls.clear();
-        observer.ReleaseFreeDiscardableMemory();
-      }
+      fake::calls.clear();
+      observer.ReleaseFreeDiscardableMemory();
       RunWorker(false);
     }
   }
@@ -134,21 +131,19 @@ void ForegroundCancelsQueuedWorkerAndAllowsNextGeneration() {
   fake::calls.clear();
 
   ardiacore::ACRenderThreadObserver::CancelPendingTrim();
+  observer.ReleaseFreeDiscardableMemory();
+  assert(fake::tasks.size() == 1);
+  assert(fake::calls.empty());
+
   base::OnceClosure cancelled = TakeTask();
   std::thread worker1(std::move(cancelled));
   worker1.join();
   assert(fake::calls.empty());
 
   observer.ReleaseFreeDiscardableMemory();
-  ardiacore::ACRenderThreadObserver::CancelPendingTrim();
-  observer.ReleaseFreeDiscardableMemory();
-  assert(fake::tasks.size() == 2);
+  assert(fake::tasks.size() == 1);
+  assert(fake::calls == std::vector<std::string>({"skia"}));
   fake::calls.clear();
-
-  base::OnceClosure stale = TakeTask();
-  std::thread stale_worker(std::move(stale));
-  stale_worker.join();
-  assert(fake::calls.empty());
 
   base::OnceClosure fresh = TakeTask();
   std::thread fresh_worker(std::move(fresh));

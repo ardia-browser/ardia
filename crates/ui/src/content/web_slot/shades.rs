@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use engine::Rect;
-use gpui::{Bounds, DevicePixels, ForeignWindowShade, ForeignWindowShadow, Pixels, Window};
+use gpui::{Bounds, DevicePixels, ForeignWindowShade, ForeignWindowShadow, Window};
 
 use super::{Measured, OPEN_SLOTS, covering_frame, hole_radius};
 use crate::content::page_cuts::shade_id;
@@ -50,17 +50,20 @@ fn device_bounds(frame: Rect) -> Bounds<DevicePixels> {
 
 pub(super) fn record_shadows(
     window: &Window,
-    bounds: Bounds<Pixels>,
+    drawn: &gpui::Hitbox,
     radius: f32,
     shadows: &[gpui::BoxShadow],
 ) {
     let window_id = window.window_handle().window_id();
     let scale = window.scale_factor();
-    let radius = hole_radius(radius, crate::scale::current(), window.paint_scale(), scale) as f32;
-    let Some(caster) = covering_frame(bounds, scale) else {
+    let (across, down) = window.paint_scale_xy();
+    let shrink = across.min(down);
+    let rounded =
+        |paint_scale: f32| hole_radius(radius, crate::scale::current(), paint_scale, scale) as f32;
+    let Some(caster) = covering_frame(drawn.bounds, scale) else {
         return;
     };
-    let Some(mask) = covering_frame(window.content_mask().bounds, scale) else {
+    let Some(mask) = covering_frame(drawn.content_mask.bounds, scale) else {
         return;
     };
     let opacity = window.element_opacity();
@@ -68,18 +71,29 @@ pub(super) fn record_shadows(
         return;
     }
     for shadow in shadows.iter().filter(|shadow| !shadow.inset) {
-        let shape = (bounds + shadow.offset).dilate(shadow.spread_radius);
+        let (wider, taller) = (shadow.spread_radius * across, shadow.spread_radius * down);
+        let shape = Bounds {
+            origin: drawn.bounds.origin
+                + gpui::point(
+                    shadow.offset.x * across - wider,
+                    shadow.offset.y * down - taller,
+                ),
+            size: drawn.bounds.size + gpui::size(wider * 2.0, taller * 2.0),
+        };
         let Some(frame) = covering_frame(shape, scale) else {
             continue;
         };
-        let spread = gpui::spread_corner_radius(gpui::px(radius / scale), shadow.spread_radius);
+        let spread = gpui::spread_corner_radius(
+            gpui::px(rounded(shrink) / scale),
+            shadow.spread_radius * shrink,
+        );
         let cast = ForeignWindowShadow {
             bounds: device_bounds(frame),
             caster: device_bounds(caster),
             mask: device_bounds(mask),
             radius: f32::from(spread) * scale,
-            caster_radius: radius,
-            blur: f32::from(shadow.blur_radius) * scale,
+            caster_radius: rounded(window.paint_scale()),
+            blur: f32::from(shadow.blur_radius) * shrink * scale,
             color: shadow.color.opacity(opacity),
         };
         let push = move || {

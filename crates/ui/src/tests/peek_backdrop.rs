@@ -341,3 +341,105 @@ fn a_menu_shadow_is_cut_off_and_faded_with_the_plugin_element_around_the_menu(
         cx.update(|cx| assert!(wrapper.dispose(cx)));
     }
 }
+
+#[gpui::test]
+fn a_menu_shadow_shrinks_with_the_plugin_element_around_the_menu(cx: &mut TestAppContext) {
+    use crate::chrome_slots::{Composition, Contribution, SlotId, register};
+    use gpui::{IntoElement as _, ParentElement as _, Styled as _};
+    let browser = slotted(cx, true);
+    let source = browser.active();
+    let page = page_of(&browser, &source);
+    let at = gpui::point(
+        gpui::px(page.x as f32 + 200.0),
+        gpui::px(page.y as f32 + 40.0),
+    );
+    let drawn_at = |scale: (f32, f32), lowered: f32, cx: &mut TestAppContext| {
+        let wrapper = cx.update(|cx| {
+            register(
+                Contribution::new(
+                    "menu",
+                    SlotId::MenusApp,
+                    Composition::Wrap,
+                    move |_, inner| {
+                        gpui::div()
+                            .h(gpui::px(60.0))
+                            .overflow_hidden()
+                            .scale_xy(scale.0, scale.1)
+                            .child(
+                                gpui::div()
+                                    .relative()
+                                    .top(gpui::px(lowered))
+                                    .children(inner),
+                            )
+                            .into_any_element()
+                    },
+                ),
+                cx,
+            )
+        });
+        let toggle = |at: Option<gpui::Point<gpui::Pixels>>, cx: &mut TestAppContext| {
+            browser.update(cx, |view, window, cx| {
+                let menu = at.map(|at| (crate::msg::MenuTarget::App, at));
+                view.handle(Msg::Menu(menu), window, cx)
+            });
+            shades(&browser, cx)
+        };
+        let shadows = toggle(Some(at), cx)[0].shadows.clone();
+        let holes = browser.host.measured_page_holes_for(&source);
+        toggle(None, cx);
+        cx.update(|cx| assert!(wrapper.dispose(cx)));
+        (shadows, holes)
+    };
+    let (whole, _) = drawn_at((1.0, 1.0), 0.0, cx);
+    let (halved, holes) = drawn_at((0.5, 0.5), 0.0, cx);
+    assert!(!halved.is_empty() && halved.len() == whole.len());
+    let edge = |of: fn(&Rect) -> f64| holes.iter().map(move |hole| of(&hole.frame));
+    let left = edge(|frame| frame.x).fold(f64::INFINITY, f64::min);
+    let top = edge(|frame| frame.y).fold(f64::INFINITY, f64::min);
+    let right = edge(|frame| frame.x + frame.width).fold(0.0, f64::max);
+    let half = |halved: i32, whole: i32| (halved * 2 - whole).abs() <= 2;
+    for (halved, whole) in halved.iter().zip(&whole) {
+        assert_eq!(
+            (
+                halved.caster.left().0,
+                halved.caster.top().0,
+                halved.caster.right().0,
+            ),
+            (left as i32, top as i32, right as i32),
+            "the shadow left its menu: {halved:?} {holes:?}"
+        );
+        for (halved, whole) in [
+            (halved.caster, whole.caster),
+            (halved.bounds, whole.bounds),
+            (halved.mask, whole.mask),
+        ] {
+            assert!(half(halved.size.width.0, whole.size.width.0));
+            assert!(half(halved.size.height.0, whole.size.height.0));
+        }
+        assert!(half(
+            halved.bounds.origin.y.0 - halved.caster.origin.y.0,
+            whole.bounds.origin.y.0 - whole.caster.origin.y.0,
+        ));
+        for (halved, whole) in [
+            (halved.blur, whole.blur),
+            (halved.radius, whole.radius),
+            (halved.caster_radius, whole.caster_radius),
+        ] {
+            assert!((halved * 2.0 - whole).abs() < 0.01, "{halved} {whole}");
+        }
+    }
+    let (squashed, _) = drawn_at((1.0, 0.5), 0.0, cx);
+    assert_eq!(squashed.len(), whole.len());
+    for (squashed, whole) in squashed.iter().zip(&whole) {
+        assert!((squashed.radius * 2.0 - whole.radius).abs() < 0.01);
+        assert!((squashed.blur * 2.0 - whole.blur).abs() < 0.01);
+        assert_eq!(squashed.caster_radius, whole.caster_radius);
+    }
+    let (hidden, holes) = drawn_at((1.0, 1.0), 62.0, cx);
+    assert!(holes.is_empty(), "the menu is cut away: {holes:?}");
+    assert_eq!(hidden.len(), whole.len(), "its shadow still reaches back");
+    for (hidden, whole) in hidden.iter().zip(&whole) {
+        assert_eq!(hidden.mask, whole.mask);
+        assert!(hidden.caster.top().0 > hidden.mask.bottom().0);
+    }
+}

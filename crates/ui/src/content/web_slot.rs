@@ -194,7 +194,7 @@ pub fn page_hole(radius: f32) -> impl IntoElement {
     let parts = crate::window::parts::enclosing_parts();
     canvas(
         move |bounds, window, _| record_drawn_hole(window, bounds, radius, pane, &parts),
-        |_, (), _, _| {},
+        |_, _, _, _| {},
     )
     .absolute()
     .inset_0()
@@ -206,26 +206,25 @@ fn record_drawn_hole(
     radius: f32,
     pane: Option<gpui::EntityId>,
     parts: &[gpui::EntityId],
-) {
+) -> Option<gpui::Hitbox> {
     if !has_area(bounds) {
-        return;
+        return None;
     }
     super::page_cuts::draw_with_the_window(window, pane, parts);
     let window_id = window.window_handle().window_id();
-    let Some(measured) = OPEN_SLOTS.with_borrow(|open| open.get(&window_id).cloned()) else {
-        return;
-    };
+    let measured = OPEN_SLOTS.with_borrow(|open| open.get(&window_id).cloned())?;
     let drawn = window.insert_hitbox(bounds, gpui::HitboxBehavior::Normal);
     let visible = drawn.bounds.intersect(&drawn.content_mask.bounds);
     let scale = window.scale_factor();
     let Some(frame) = covering_frame(visible, scale) else {
-        return;
+        return Some(drawn);
     };
     let whole = covering_frame(drawn.bounds, scale).unwrap_or(frame);
     let radius = hole_radius(radius, crate::scale::current(), window.paint_scale(), scale);
     for hole in clipped_hole(whole, frame, radius) {
         record_hole(window_id, &measured, None, hole, pane, parts);
     }
+    Some(drawn)
 }
 
 fn clipped_hole(whole: Rect, visible: Rect, radius: f64) -> Vec<PageHole> {
@@ -726,17 +725,21 @@ impl<E: gpui::Element + Styled> gpui::Element for PageHoleShell<E> {
         let radius = self.radius;
         let pane = self.pane;
         let parts = self.parts.clone();
+        let shadows = (self.casts_on_page && window.shades_foreign_windows())
+            .then(|| self.shell.style().box_shadow.clone())
+            .flatten()
+            .unwrap_or_default();
         window.with_transform_xy(
             bounds.center(),
             scale * scale_x,
             scale * scale_y,
             angle,
-            |window| record_drawn_hole(window, bounds, radius, pane, &parts),
+            |window| {
+                if let Some(drawn) = record_drawn_hole(window, bounds, radius, pane, &parts) {
+                    shades::record_shadows(window, &drawn, radius, &shadows);
+                }
+            },
         );
-        if self.casts_on_page && window.shades_foreign_windows() {
-            let shadows = self.shell.style().box_shadow.clone().unwrap_or_default();
-            shades::record_shadows(window, bounds, radius, &shadows);
-        }
         self.shell
             .prepaint(id, inspector_id, bounds, request_layout, window, cx)
     }

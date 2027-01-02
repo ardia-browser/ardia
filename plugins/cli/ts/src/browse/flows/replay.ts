@@ -126,12 +126,14 @@ export async function replayStep(
       return (await attempt(driver, "command", argv, secrets, tried)) ? outcome(true, "command") : outcome(false, null);
     }
     const ladder = action.candidates.map((candidate) => candidateArgv(action, candidate, values));
-    const missing = unfilled(ladder.flat());
+    const byFingerprint = fingerprintArgv(action, action.fingerprint, values);
+    const missing = unfilled([...ladder.flat(), ...(byFingerprint ?? [])]);
     if (missing.length > 0) return outcome(false, null, null, { fatal: `it needs ${missing.map((name) => `--param ${name}=…`).join(" ")}` });
     const tryCandidate = async (tier: Tier, index: number): Promise<boolean> => {
       const candidate = action.candidates[index] as Candidate;
       const argv = ladder[index] as string[];
-      if (argv[0] !== "find") {
+      // resolveWithin checks uniqueness inside the container. countOf sees the whole page.
+      if (argv[0] !== "find" && action.within === undefined) {
         const matches = await countOf(driver, selectorOf(candidate));
         if (matches !== 1) {
           tried.push({ tier, argv: shown(argv, secrets), ok: false, code: matches === 0 ? "not_found" : "ambiguous", error: `${matches} elements match ${clip(selectorOf(candidate), 120)}; a replay acts only on exactly one` });
@@ -154,7 +156,6 @@ export async function replayStep(
         if (await tryCandidate("escape", index)) return outcome(true, "escape", index);
       }
     }
-    const byFingerprint = fingerprintArgv(action, action.fingerprint, values);
     if (byFingerprint !== null && !ladder.some((argv) => same(argv, byFingerprint))) {
       if (await attempt(driver, "fingerprint", byFingerprint, secrets, tried)) return outcome(true, "fingerprint");
     }

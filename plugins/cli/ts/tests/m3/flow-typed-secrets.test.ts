@@ -44,6 +44,7 @@ describe("a flow never keeps a password typed into the page", () => {
     test(argv.join(" "), async () => {
       const { step, shown, saved, action } = await recorded([...argv]);
       expect(step.replay).toEqual([...replay]);
+      if (replay.some((part) => part === "--within")) expect(action?.["within"]).toBe("#login");
       expect(step.replay?.[step.typed?.index as number]).toBe(step.typed?.value as string);
       expect(shown).not.toContain("hunter2");
       expect(saved).not.toContain("hunter2");

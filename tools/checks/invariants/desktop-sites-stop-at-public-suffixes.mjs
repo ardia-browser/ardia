@@ -17,10 +17,11 @@ const SUBDOMAINS = new RegExp([
 const KNOWN = {
   "asks the public suffix list": {
     [RULE]: 1,
+    "crates/app/src/content_blocker/scripts.rs": 1,
     "crates/state/src/engines.rs": 2,
   },
   "asks Chromium's public suffix list": {
-    "crates/app/src/control_ops/sites.rs": 3,
+    "crates/app/src/control_ops/sites.rs": 1,
     "crates/app/src/webkit/site_data.rs": 2,
     "crates/webkit/src/site_data.rs": 4,
     "crates/webkit/src/site_data/ledger.rs": 1,
@@ -41,16 +42,14 @@ const KNOWN = {
   },
   "a filter, cookie, certificate or search, which has its own standard": {
     "crates/browsing/src/history_index/mod.rs": 1,
+    "crates/content-rules/src/lib.rs": 1,
     "crates/omnibox/src/suggest.rs": 1,
     "crates/ui/src/shell_widgets.rs": 1,
     "crates/ui/src/site/origin.rs": 1,
     "crates/webkit/src/certs.rs": 1,
     "crates/webkit/src/site_data/cookies.rs": 2,
   },
-  "the ad blocker's trusted sites, still to fix in #21341": {
-    "crates/app/src/content_blocker/scripts.rs": 1,
-    "crates/content-rules/src/lib.rs": 1,
-    "crates/ui/src/site/model.rs": 1,
+  "two filter rules, and a page script whose trusted sites are split by the public suffix list first": {
     "crates/webkit/src/content_rules/extras.rs": 3,
   },
 };
@@ -71,6 +70,19 @@ test("keeping a site active and choosing its engine both ask the shared rule", (
   assert.match(production(read("crates/app/src/busy_tabs/sites.rs")), /\bsite_covers\(kept, page_host\)/);
   assert.match(production(read("crates/state/src/engines.rs")), /\blookup\(parent\)\.filter\(\|_\| site_covers\(parent, domain\)\)/);
   assert.match(production(read("crates/app/src/tab_lifecycle/memory_pressure.rs")), /"sites": crate::busy_tabs::engine_rules\(&settings\.keep_active_sites\)/);
+});
+
+test("every check of the ad blocker's trusted sites asks the shared rule, and uBlock Origin gets its own (#21341)", () => {
+  assert.match(production(read("crates/ui/src/site/model.rs")), /fn blocker_covers\([^{]*\{\s*!directive\.contains\('\/'\) && state::public_suffixes::site_covers\(directive, host\)\s*\}/);
+  assert.match(production(read("crates/app/src/content_blocker/scripts.rs")), /\.filter\(\|name\| site_covers\(name, host\)\)/);
+  assert.equal(production(read("crates/app/src/control_ops/sites.rs")).match(/\.find\(\|e\| site_covers\(e, &site\)\)/g)?.length, 2);
+  const webkit = production(read("crates/webkit/src/content_rules/extras.rs"));
+  assert.match(webkit, /fn trusts\([\s\S]*?site_covers\(&site, host\)/);
+  assert.match(webkit, /fn trusted_check\([\s\S]*?\.partition\(\|site\| is_public_suffix\(site\)\)/);
+  assert.doesNotMatch(production(read("crates/webkit/src/content_rules/mac.rs")), /allowed_hosts\s*\.iter\(\)/);
+  const ubo = read("crates/app/resources/ubo.sh");
+  assert.match(ubo, /data: ardiaStopAtSharedNames\(this\.#map\)/);
+  assert.equal(ubo.match(/this\.trustedSites\.ardiaSuffixesChanged\(\);/g)?.length, 2);
 });
 
 test("the site rule finds each way to write a subdomain check", () => {

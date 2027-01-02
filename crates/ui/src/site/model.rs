@@ -432,7 +432,7 @@ impl ContentBlockerView {
 }
 
 pub fn blocker_covers(directive: &str, host: &str) -> bool {
-    !directive.contains('/') && (host == directive || host.ends_with(&format!(".{directive}")))
+    !directive.contains('/') && state::public_suffixes::site_covers(directive, host)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

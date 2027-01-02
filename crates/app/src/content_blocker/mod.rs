@@ -1257,10 +1257,9 @@ impl AppCoordinator {
             ContentBlockerCommand::RemoveList(id) => {
                 scripts::script_with(scripts::REMOVE_LIST, &[json!(id)])
             }
-            ContentBlockerCommand::SetAllowed { host, allowed } => scripts::script_with(
-                scripts::SET_ALLOWED,
-                &[json!(allowed), json!(host.to_ascii_lowercase())],
-            ),
+            ContentBlockerCommand::SetAllowed { host, allowed } => {
+                scripts::set_allowed(host, *allowed)
+            }
             ContentBlockerCommand::RemoveAllowed(host) => {
                 scripts::script_with(scripts::REMOVE_ALLOWED, &[json!(host.to_ascii_lowercase())])
             }

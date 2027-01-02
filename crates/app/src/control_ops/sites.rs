@@ -1,5 +1,6 @@
 use engine::{EngineError, Services};
 use serde_json::{Map, Value, json};
+use state::public_suffixes::site_covers;
 use ui::site::choices::choices_for;
 use ui::site::model::{ContentBlockerCommand, SettingValue};
 
@@ -271,7 +272,7 @@ fn block_ads(c: &AppCoordinator, _: u64, p: Value, done: Done) {
     let site = or_done!(site_of(p.get("site")), done);
     let (enabled, before) = or_done!(ad_blocker_now(c), done);
     if !before.contains(&site) {
-        let broader = before.iter().find(|e| site.ends_with(&format!(".{e}")));
+        let broader = before.iter().find(|e| site_covers(e, &site));
         return done(Err(refused(match broader {
             Some(b) => format!(
                 "{site} isn't in the trusted list itself; {b} is, and covers it. Block ads on {b} to take that entry out."
@@ -287,10 +288,7 @@ fn block_ads(c: &AppCoordinator, _: u64, p: Value, done: Done) {
             Err(_) => return Err(failed(crate::ipc::LEFT_BEFORE_ANSWER)),
         }
         let after: Vec<String> = before.into_iter().filter(|e| *e != site).collect();
-        let covered = after
-            .iter()
-            .find(|e| site.ends_with(&format!(".{e}")))
-            .cloned();
+        let covered = after.iter().find(|e| site_covers(e, &site)).cloned();
         let mut out = json!({ "site": site, "removed": true, "trusted": covered.is_some() });
         if let Some(covered) = covered {
             out["coveredBy"] = json!(covered);

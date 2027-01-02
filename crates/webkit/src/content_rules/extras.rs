@@ -9,6 +9,7 @@ use objc2_foundation::{
 use serde_json::Value;
 
 use content_rules::inflate;
+use state::public_suffixes::{is_public_suffix, site_covers};
 
 pub struct Regex(Retained<NSRegularExpression>);
 
@@ -486,10 +487,31 @@ fn json_string(value: &Value) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "null".into())
 }
 
+fn trusted_name(site: &str) -> String {
+    site.trim_matches('.').to_lowercase()
+}
+
+pub fn trusts(trusted: &[String], host: &str) -> bool {
+    trusted
+        .iter()
+        .map(|site| trusted_name(site))
+        .any(|site| !site.is_empty() && site_covers(&site, host))
+}
+
 pub fn trusted_check(trusted: &[String]) -> String {
+    let (shared, own): (Vec<String>, Vec<String>) = trusted
+        .iter()
+        .map(|site| trusted_name(site))
+        .filter(|site| !site.is_empty())
+        .partition(|site| is_public_suffix(site));
+    let with_subdomains: Vec<String> = own
+        .into_iter()
+        .chain(shared.iter().map(|site| format!("www.{site}")))
+        .collect();
     format!(
-        "((t) => {{ let h = ''; try {{ const a = location.ancestorOrigins; h = new URL(a && a.length ? a[a.length - 1] : location.href).hostname; }} catch (e) {{ h = location.hostname; }} return !!h && t.some((d) => h === d || h.endsWith('.' + d)); }})({})",
-        json_string(&Value::from(trusted.to_vec()))
+        "((e, t) => {{ let h = ''; try {{ const a = location.ancestorOrigins; h = new URL(a && a.length ? a[a.length - 1] : location.href).hostname; }} catch (e) {{ h = location.hostname; }} return !!h && (e.includes(h) || t.some((d) => h === d || h.endsWith('.' + d))); }})({}, {})",
+        json_string(&Value::from(shared)),
+        json_string(&Value::from(with_subdomains))
     )
 }
 
@@ -609,6 +631,26 @@ mod tests {
         );
         assert_eq!(found.css, vec![".ad", ".rx"]);
         assert_eq!(found.procedural, vec!["{\"p\":1}"]);
+    }
+
+    #[test]
+    fn a_trusted_site_stops_at_public_suffixes() {
+        let sites = ["com", ".News.Example.", ""].map(str::to_owned);
+        for (host, off) in [
+            ("com", true),
+            ("www.com", true),
+            ("shop.www.com", true),
+            ("example.com", false),
+            ("www.example.com", false),
+            ("news.example", true),
+            ("www.news.example", true),
+            ("other.example", false),
+            ("", false),
+        ] {
+            assert_eq!(trusts(&sites, host), off, "{host}");
+        }
+        assert!(trusted_check(&sites).ends_with(r#"(["com"], ["news.example","www.com"])"#));
+        assert!(trusted_check(&[]).ends_with("([], [])"));
     }
 
     #[test]

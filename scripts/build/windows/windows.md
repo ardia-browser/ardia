@@ -390,16 +390,11 @@ The bullets below that name the React Native app describe what it did, for an up
 - The GPUI host passes a nonempty `--app-id` or `--uninstall-app-id` to Chromium whether Ardia is starting or
   already running. This lets Start menu shortcuts open installed apps and Windows Settings uninstall them.
   A hidden test instance keeps startup windows suppressed.
-- A first launch opens the addresses it was started with, which is how a link from another app arrives when Ardia is
-  the default browser and isn't running: the engine starts with `--no-startup-window`, so Chromium opens none itself.
-  `ArdiaWindowsHost.launchArguments` reads the process's own command line (Chromium's `--single-argument` form, which
-  the default browser registration uses, as one argument), and `packages/expo-windows/src/launchLinks` keeps what is an
-  address by the relaunch's rule: switches never, http, https and file addresses, a file that exists by its full path,
-  an absolute path, a bare host as http; a bare word, `localhost:<port>` and other schemes are refused. They reach the
-  app as `onOpenURLs` once it listens (`emitWhenListened` in `events.ts` holds them until then; a relaunch's addresses
-  go the same way), after the session has restored, so they open as links from another app do on the Mac. The launch
-  log says `launch links: <n> held until the app listens` and `<n> sent to the app`; telemetry counts them as
-  `launch_command_line_links` in the hourly `usage_counts`.
+- On a cold launch Chromium starts with `--no-startup-window`. The Rust host in `crates/app-host` reads the process
+  arguments. The app treats everything after `--single-argument` as one target. After session restore,
+  `hosted_coordinator` calls `take_launch_from` to queue links for the first coordinator pump. The default route for
+  one web link opens Little Ardia alongside the main window. The marked Windows smoke build starts with a loopback
+  link and checks both windows' first GPUI frames and the linked page load before sending `new_tab`.
 - Ardia is a browser Windows knows about once installed: the installer writes the per-user registration Chromium's
   own `ShellUtil` would, unsuffixed (`ArdiaHTM` and, for PDFs, `ArdiaPDF` are Chromium's ProgIDs for this install mode): the ProgIDs, whose open
   command is `"<app>\Ardia.exe" --single-argument %1` (the form the first-launch and relaunch paths read as one

@@ -24,6 +24,7 @@ pub(crate) mod font_faces;
 pub(crate) mod font_fallback;
 pub(crate) mod frame;
 pub(crate) mod frame_blur;
+pub(crate) mod frame_retry;
 pub(crate) mod frame_schedule;
 pub(crate) mod frame_shown;
 pub(crate) mod globals;

@@ -42,6 +42,20 @@ foreach ($initial in "busy", "other") {
   if ($result -notmatch "^PASS" -or $queries -ne 2) { throw "Wrong result after $initial ($queries queries): $result" }
 }
 
+foreach ($first in "main", "little") {
+  $script:now = $start
+  $script:queries = 0
+  $result = Wait-FirstFrame $proc {
+    $script:queries++
+    if ($script:queries -gt 2) { throw "Both windows already presented" }
+    return @{ windows = @(
+      @{ category = "main"; first_frame_drawn = ($first -eq "main" -or $script:queries -eq 2) },
+      @{ category = "little"; first_frame_drawn = ($first -eq "little" -or $script:queries -eq 2) }
+    ) }
+  } -IncludeLittle
+  if ($result -notmatch "^PASS" -or $queries -ne 2) { throw "Accepted just the $first window's frame on a cold link launch" }
+}
+
 foreach ($failure in "refused", "malformed", "pending", "busy") {
   $script:now = $start
   $script:queries = 0

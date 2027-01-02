@@ -80,6 +80,25 @@ mod tests {
     use crate::fast::layers::tests::create_device;
 
     #[test]
+    fn a_window_awaits_up_to_three_retries_and_resets_after_a_present() {
+        crate::fast::title_bar_pointer_tests::with_window(|window, hwnd| {
+            let native = crate::window::window_from_hwnd(hwnd).unwrap();
+            let scene = gpui::Scene::default();
+            assert!(!window.awaits_presentation());
+            for failures in [1, 3, 4] {
+                native.state.renderer.borrow_mut().skip_draws = true;
+                for attempt in 1..=failures {
+                    assert!(!window.draw(&scene));
+                    assert_eq!(window.awaits_presentation(), attempt <= 3);
+                }
+                native.state.renderer.borrow_mut().mark_drawable();
+                assert!(window.draw(&scene));
+                assert!(!window.awaits_presentation());
+            }
+        });
+    }
+
+    #[test]
     fn a_presented_frame_is_reported_drawn_once_the_gpu_is_done() {
         let (device, context) = create_device(D3D_DRIVER_TYPE_WARP).expect("a WARP device");
         let mut frame = PresentedFrame::default();

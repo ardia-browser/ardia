@@ -1104,6 +1104,7 @@ impl BrowserWindowView {
         if changed {
             if tabs_changed {
                 crate::pages::bookmarks::sync_windows(&self.state);
+                crate::pages::tab_search_memory::sync_windows(&self.state);
             }
             self.fresh_tab = self
                 .fresh_tab

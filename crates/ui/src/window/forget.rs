@@ -181,6 +181,7 @@ pub(crate) fn forget_closed_tabs(window: &str, state: &state::BrowserState) {
         state.tab(tab).is_some()
     });
     crate::pages::bookmarks::sync_windows(state);
+    crate::pages::tab_search_memory::sync_windows(state);
 }
 
 pub fn forget_window(window: &WindowId, cx: &mut App) {
@@ -203,6 +204,7 @@ pub fn forget_window(window: &WindowId, cx: &mut App) {
     crate::onboarding::tour::window_closed(window, cx);
     crate::bookmarks_bar::forget_window(window, cx);
     crate::pages::bookmarks::forget_window(window);
+    crate::pages::tab_search_memory::forget_window(window);
     crate::chrome_slots::forget_window_views(key);
     if cx.has_global::<crate::omnibox::key_loss::BarKeyLoss>() {
         cx.global_mut::<crate::omnibox::key_loss::BarKeyLoss>()
@@ -222,6 +224,7 @@ pub(crate) fn kept_for(window: &WindowId, cx: &App) -> Vec<(&'static str, usize)
         crate::primitives::virtual_list::kept_for(key),
         crate::bookmarks_bar::kept_for(window, cx),
         crate::pages::bookmarks::kept_for(window),
+        crate::pages::tab_search_memory::kept_for(window),
         crate::chrome_slots::kept_window_views(key),
     ]
     .into_iter()

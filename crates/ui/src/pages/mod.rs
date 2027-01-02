@@ -18,6 +18,7 @@ pub mod history_model;
 pub mod links;
 pub mod reader;
 mod shell;
+pub(crate) mod tab_search_memory;
 
 use gpui::{AnyElement, IntoElement, Styled};
 use state::omnibox::url::encode_uri_component;

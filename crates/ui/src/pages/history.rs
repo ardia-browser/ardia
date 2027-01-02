@@ -36,7 +36,7 @@ use crate::primitives::favicon::{render_favicon, resolve_history_favicon};
 use crate::primitives::icons::Icon;
 use crate::primitives::list::{self, ListRowState, Row, group};
 use crate::primitives::sheets::{dialog_actions, dialog_title};
-use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
+use crate::primitives::text_input::TextInput;
 use crate::primitives::tokens::{SheetSize, space};
 use crate::primitives::virtual_list::{self, sections::Place, virtual_list};
 use crate::window::chrome::Chrome;
@@ -194,6 +194,7 @@ pub struct RowMenu {
 
 pub struct HistoryUi {
     pub search: Entity<TextInput>,
+    pub(super) window: WindowId,
     pub list_focus: FocusHandle,
     pub dialog_focus: FocusHandle,
     pub list_key: SharedString,
@@ -213,31 +214,28 @@ pub struct HistoryUi {
 }
 
 impl HistoryUi {
-    fn new(p: &Palette, tab: &TabId, window: &WindowId, cx: &mut Context<Self>) -> Self {
-        let style = InputStyle::palette(p);
-        let search = cx.new(|cx| {
-            let mut input = TextInput::new("Search history", cx);
-            input.set_style(style, cx);
-            input
-        });
-        cx.subscribe(&search, |ui, _, event: &InputEvent, cx| match event {
-            InputEvent::Changed { .. } => cx.notify(),
-            InputEvent::Cancel if !ui.selection.selected.is_empty() => {
-                let next = cleared(&ui.selection);
-                ui.set_selection(next);
-                cx.notify();
-            }
-            _ => {}
-        })
-        .detach();
+    pub(super) fn from_remembered(
+        p: &Palette,
+        tab: &TabId,
+        window: &WindowId,
+        initial: String,
+        url_query: String,
+        reset_scroll: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = super::tab_search_memory::new_search_input("Search history", initial, p, cx);
+        super::tab_search_memory::subscribe_history_search(&search, tab, cx);
         let list_key = SharedString::from(format!("history-page:{tab}"));
-        virtual_list::forget(&list_key);
         let scroll = virtual_list::owned_scroll_handle(list_key.clone(), window.as_str());
+        if reset_scroll {
+            scroll.set_offset(gpui::point(px(0.), px(0.)));
+        }
         let list_focus = cx.focus_handle();
         #[cfg(test)]
         LIST_FOCUS.with(|focus| *focus.borrow_mut() = Some(list_focus.clone()));
         HistoryUi {
             search,
+            window: window.clone(),
             list_focus,
             dialog_focus: cx.focus_handle(),
             list_key,
@@ -247,7 +245,7 @@ impl HistoryUi {
             layout: HistoryLayout::default(),
             selection: Rc::new(RowSelection::default()),
             cursor_row: None,
-            url_query: None,
+            url_query: Some(url_query),
             menu: None,
             clear: None,
             hovered: None,
@@ -296,6 +294,11 @@ impl HistoryUi {
                 }
             });
         }));
+    }
+
+    pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.set_selection(cleared(&self.selection));
+        cx.notify();
     }
 
     fn set_selection(&mut self, next: RowSelection) {
@@ -486,22 +489,14 @@ impl RenderOnce for HistoryPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let _icons = crate::primitives::favicon::readers::resume(window.current_view());
         let p = self.p;
-        let ui = window.use_keyed_state(
-            ElementId::Name(SharedString::from(format!("history-ui:{}", self.tab))),
+        let (ui, search, query) = super::tab_search_memory::mount_history_ui(
+            &self.tab,
+            &self.window,
+            &self.url_query,
+            &p,
+            window,
             cx,
-            {
-                let tab = self.tab.clone();
-                let owner = self.window.clone();
-                move |_, cx| HistoryUi::new(&p, &tab, &owner, cx)
-            },
         );
-        let url_query = self.url_query.clone();
-        let search = ui.read(cx).search.clone();
-        if ui.read(cx).url_query.as_ref() != Some(&url_query) {
-            search.update(cx, |input, cx| input.set_text(url_query.clone(), false, cx));
-            ui.update(cx, |ui, _| ui.url_query = Some(url_query.clone()));
-        }
-        let query = search.read(cx).text().to_owned();
         let stale = {
             let state = ui.read(cx);
             !state.index.matches(self.history.as_ref())

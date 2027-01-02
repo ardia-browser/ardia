@@ -939,6 +939,38 @@ fn one_click_switches_site_controls_to_another_pane(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn a_reopened_panel_does_not_belong_to_the_previous_pane(cx: &mut TestAppContext) {
+    let (_scene, browser, tabs) = three_panes(cx, false);
+    resize(&browser, cx, 1600., 600.);
+    setting(&browser, cx, "addressBarButtons", "always");
+    browser.activate_tab(cx, &tabs[0]);
+    browser.redraw(cx);
+    let button = pane_button(&browser, cx, &tabs[0], "Site Controls").unwrap();
+    browser.click_at(cx, button.center());
+    assert!(browser.view(cx, |view| view.ui().toolbar_popover.is_some()));
+    let panel = |popover| Action::SetPopover {
+        window: browser.window.clone(),
+        popover,
+    };
+    browser
+        .host
+        .store()
+        .dispatch_batch(vec![
+            panel(None),
+            Action::ActivateTab {
+                tab: tabs[1].clone(),
+            },
+            panel(Some(Popover::SiteControls)),
+        ])
+        .unwrap();
+    cx.run_until_parked();
+    browser.redraw(cx);
+    assert_eq!(browser.active(), tabs[1]);
+    assert_eq!(popover(&browser), Some(Popover::SiteControls));
+    assert!(browser.view(cx, |view| view.ui().toolbar_popover.is_none()));
+}
+
+#[gpui::test]
 fn open_site_controls_follow_a_split_toolbar_resize(cx: &mut TestAppContext) {
     let (_scene, browser, tabs) = three_panes(cx, false);
     setting(&browser, cx, "addressBarButtons", "always");

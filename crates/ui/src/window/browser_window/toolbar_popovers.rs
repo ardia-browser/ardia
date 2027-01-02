@@ -27,15 +27,23 @@ impl BrowserWindowView {
         let Some((tab, popover, _)) = &self.ui.toolbar_popover else {
             return;
         };
-        let browser = next.window(self.window_id.as_str());
-        if browser.and_then(|browser| browser.chrome.popover.as_ref()) != Some(popover) {
+        let Some(browser) = next.window(self.window_id.as_str()) else {
             self.ui.toolbar_popover = None;
-        } else if browser.and_then(|browser| browser.active_tab()) != Some(tab) {
-            self.ui.toolbar_popover = None;
-            self.host.dispatch(Action::SetPopover {
-                window: self.window_id.clone(),
-                popover: None,
+            return;
+        };
+        let generation = browser.chrome.popover_generation;
+        let reopened = self
+            .state
+            .window(self.window_id.as_str())
+            .is_some_and(|old| {
+                old.chrome.popover.as_ref() == Some(popover)
+                    && old.chrome.popover_generation != generation
             });
+        if browser.chrome.popover.as_ref() != Some(popover) || reopened {
+            self.ui.toolbar_popover = None;
+        } else if browser.active_tab() != Some(tab) {
+            self.close_popover_still_shown(popover, generation);
+            self.ui.toolbar_popover = None;
             (*revision, *next) = self.host.store().current();
         }
     }

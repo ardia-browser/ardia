@@ -21,6 +21,7 @@ use crate::popovers::context_menu::{MenuEntry, MenuItem, sections};
 use crate::primitives::controls::{
     ButtonKind, IconButton, PushButton, pointed_popover, popover_arrow_x, progress_bar, separator,
 };
+use crate::primitives::hover_fill::HoverCut;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::virtual_list::{self, VirtualItem, virtual_list};
 use crate::window::chrome::Chrome;
@@ -227,12 +228,14 @@ fn row_button(
     glyph: Icon,
     tooltip: &'static str,
     msg: Msg,
+    cut: HoverCut,
 ) -> impl IntoElement {
     let id = SharedString::from(id);
     IconButton::new(id.clone(), glyph, c.p)
         .selector(id)
         .square(ROW_BUTTON, action_radius())
         .glyph(panel::ICON_SIZE)
+        .hover_cut(cut)
         .tooltip(tooltip, c.p)
         .on_click(c.emit.click(msg))
 }
@@ -243,8 +246,9 @@ pub(crate) enum FileDrag {
     LeavesSidebarAlone,
 }
 
-fn row(c: &Chrome, download: &Arc<Download>, drag: FileDrag) -> AnyElement {
+fn row(c: &Chrome, download: &Arc<Download>, drag: FileDrag, cut: HoverCut) -> AnyElement {
     let p = c.p;
+    let button = |id, glyph, tip, msg| row_button(c, id, glyph, tip, msg, cut);
     let id = download.id.to_string();
     let exists = file_exists(download);
     let done = download.state == DownloadState::Finished && exists;
@@ -271,6 +275,7 @@ fn row(c: &Chrome, download: &Arc<Download>, drag: FileDrag) -> AnyElement {
         })
         .group(group)
         .density(list::ListRowDensity::Panel)
+        .hover_cut(cut)
         .map(|row| {
             if done || (downloading && !blocked) {
                 row.trailing_icon_layout(ROW, panel::ROW_PADDING, ACTION_SIZE)
@@ -425,8 +430,7 @@ fn row(c: &Chrome, download: &Arc<Download>, drag: FileDrag) -> AnyElement {
             this.child(
                 div()
                     .flex()
-                    .child(row_button(
-                        c,
+                    .child(button(
                         format!("download-toggle:{id}"),
                         toggle.0,
                         toggle.2,
@@ -435,8 +439,7 @@ fn row(c: &Chrome, download: &Arc<Download>, drag: FileDrag) -> AnyElement {
                             command: toggle.1,
                         },
                     ))
-                    .child(row_button(
-                        c,
+                    .child(button(
                         format!("download-cancel:{id}"),
                         Icon::XMark,
                         "Cancel",
@@ -448,8 +451,7 @@ fn row(c: &Chrome, download: &Arc<Download>, drag: FileDrag) -> AnyElement {
             )
         })
         .when(done, |this| {
-            this.hover_accessory(div().w(px(ROW_BUTTON)).child(row_button(
-                c,
+            this.hover_accessory(div().w(px(ROW_BUTTON)).child(button(
                 format!("download-reveal:{id}"),
                 Icon::Search,
                 reveal,
@@ -903,13 +905,14 @@ pub(crate) fn rows(
     key: SharedString,
     shown: &crate::pages::downloads::ShownDownloads,
     drag: FileDrag,
+    cut: HoverCut,
 ) -> gpui::Stateful<gpui::Div> {
     let handle = virtual_list::scroll_handle(key.clone());
     let rows = virtual_list(key, &handle)
         .items_with(shown.revision, shown.keys.len(), |ix| {
             VirtualItem::new(shown.keys[ix].clone(), ROW)
         })
-        .render(|ix, _| row(c, &shown.items[ix], drag));
+        .render(|ix, _| row(c, &shown.items[ix], drag, cut));
     div()
         .id("downloads-list")
         .overflow_y_scroll()
@@ -1021,7 +1024,8 @@ pub fn downloads(c: &Chrome, appear: f32, closes_on_outside_press: bool) -> AnyE
     let list = if items.is_empty() {
         list::empty_line("No downloads yet", p).into_any_element()
     } else {
-        rows(c, list_key(&c.window.id), &shown, FileDrag::OpensOnSidebar)
+        let key = list_key(&c.window.id);
+        rows(c, key, &shown, FileDrag::OpensOnSidebar, HoverCut::Out)
             .max_h(px(list_max))
             .px(px(panel::ROW_INSET))
             .into_any_element()
@@ -1072,6 +1076,7 @@ fn view_all(c: &Chrome, tucked: bool) -> AnyElement {
                 .group("downloads-view-all")
                 .flex_none()
                 .panel_footer(tucked)
+                .hover_cut(HoverCut::Out)
                 .cursor_pointer()
                 .child(
                     div()

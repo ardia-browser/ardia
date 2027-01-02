@@ -17,7 +17,9 @@ use crate::icon_picker::symbols::SymbolWeight;
 use crate::look::{Look, Palette};
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::glass_states::GLASS_CONTROL_GROUP;
-use crate::primitives::hover_fill::{Interaction, press_state, resolve_interaction, track_press};
+use crate::primitives::hover_fill::{
+    HoverCut, Interaction, press_state, resolve_interaction, track_press,
+};
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::press_scale::{
     CONTROL as CONTROL_PRESS_SCALE, ICON as ICON_PRESS_SCALE,
@@ -105,12 +107,12 @@ fn interactive(
     window: &mut Window,
     cx: &mut App,
     shown: impl FnOnce(bool, bool) -> bool,
-    instant: bool,
+    cut: impl Into<HoverCut>,
 ) -> Pressable {
     let focus = keyboard_focus(&id, activatable, window, cx);
     let focused = activatable && focus.is_focused(window);
     let state = press_state(&id, window, cx);
-    let shown = resolve_interaction(&state, press_scale, shown, instant, window, cx);
+    let shown = resolve_interaction(&state, press_scale, shown, cut, window, cx);
     let element = keyboard_only(track_press(div().id(id), &state), &focus)
         .child(crate::primitives::hover_fill::bounds_probe(&state));
     Pressable {
@@ -194,6 +196,7 @@ pub struct IconButton {
     press_scale: Option<f32>,
     bar_border: Option<Hsla>,
     ring: Hsla,
+    hover_cut: HoverCut,
 }
 
 const PLAY_SYMBOL_OPTICAL_X: f32 = 1.0;
@@ -345,6 +348,7 @@ impl IconButton {
             press_scale: None,
             bar_border: None,
             ring: p.form_accent,
+            hover_cut: HoverCut::Never,
         }
     }
 
@@ -411,6 +415,11 @@ impl IconButton {
 
     pub fn weight(mut self, weight: SymbolWeight) -> Self {
         self.weight = weight;
+        self
+    }
+
+    pub fn hover_cut(mut self, cut: HoverCut) -> Self {
+        self.hover_cut = cut;
         self
     }
 
@@ -533,7 +542,8 @@ impl IconButton {
             window,
             cx,
             |hovered, pressed| (enabled && (hovered || pressed)) || toggled.is_some(),
-            self.bar_border.is_some() || toggled.is_some(),
+            self.hover_cut
+                .or_both(self.bar_border.is_some() || toggled.is_some()),
         );
         let ring = match &keyboard {
             Some((focus, ring)) => (enabled && focus.is_focused(window)).then_some(*ring),

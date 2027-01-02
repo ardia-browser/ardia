@@ -408,7 +408,12 @@ final class DownloadsPanel: NSObject, NSTableViewDataSource, NSTableViewDelegate
     let row = DownloadRow(
       content: content, status: status, bar: bar, icon: icon, item: item,
       style: style, rowHeight: rowHeight, verify: verify)
-    row.onHover = { hovering in reveal?.animator().alphaValue = hovering ? 1 : 0 }
+    row.onHover = { hovering in
+      NSAnimationContext.runAnimationGroup { context in
+        if !hovering { context.duration = 0 }
+        reveal?.animator().alphaValue = hovering ? 1 : 0
+      }
+    }
     if item.done { row.onClick = { [press = self.press] in press("open:\(item.id)") } }
     row.onSecondary = { [secondary = self.secondary] in secondary("row:\(item.id)") }
     row.setAccessibilityElement(true)

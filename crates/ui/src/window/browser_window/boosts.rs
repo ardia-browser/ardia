@@ -119,12 +119,16 @@ impl BrowserWindowView {
         self.save_boost(tab.profile_id, origin, boost, window, cx);
     }
 
-    pub(super) fn boost_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let shown = self
-            .state
+    pub(crate) fn boost_dock_shown(&self) -> bool {
+        self.state
             .active_tab(self.window_id.as_str())
-            .is_some_and(|tab| self.boosts.is_open_for(&tab.id));
-        if !shown {
+            .is_some_and(|tab| {
+                self.boosts.is_open_for(&tab.id) && state::boosts::offered(&self.state, tab)
+            })
+    }
+
+    pub(super) fn boost_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.boost_dock_shown() {
             return false;
         }
         let msg = if self.boosts.tray == BoostTray::None {
@@ -258,24 +262,35 @@ impl BrowserWindowView {
         cx: &mut Context<Self>,
     ) {
         let key = (profile.clone(), origin.to_owned(), self.boosts.code_tab);
-        if !force && self.boosts.synced_key.as_ref() == Some(&key) {
+        let same_target = self.boosts.synced_key.as_ref() == Some(&key);
+        let code = self.boosts.code_tab.code_of(boost).to_owned();
+        if !force && same_target && self.boosts.synced_code == code {
             return;
         }
+        let shown = self.boosts.code_input.read(cx).text() == code;
         self.boosts.synced_key = Some(key);
-        let (text, placeholder) = match self.boosts.code_tab {
-            BoostCodeTab::Css => (boost.css.clone(), "Custom CSS for this site…"),
-            BoostCodeTab::Js => (boost.js.clone(), "JavaScript to run on this page…"),
+        self.boosts.synced_code.clone_from(&code);
+        if same_target && shown {
+            return;
+        }
+        let placeholder = match self.boosts.code_tab {
+            BoostCodeTab::Css => "Custom CSS for this site…",
+            BoostCodeTab::Js => "JavaScript to run on this page…",
         };
         self.boosts.code_input.update(cx, |input, cx| {
             input.set_placeholder(placeholder, cx);
-            input.set_text(text, false, cx);
+            if same_target {
+                input.set_text(code, false, cx);
+            } else {
+                input.reset_text(code, cx);
+            }
         });
     }
 
     pub(super) fn boost_msg(&mut self, msg: BoostMsg, window: &mut Window, cx: &mut Context<Self>) {
         match msg {
             BoostMsg::Open(tab_id) => {
-                if let Some(prev) = self.boosts.open_tab.clone().filter(|t| *t != tab_id) {
+                if let Some(prev) = self.boosts.open_tab.clone() {
                     self.host
                         .send(HostCommand::Boost(BoostCommand::StopZap(prev.clone())));
                     self.host

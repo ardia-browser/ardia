@@ -83,26 +83,31 @@ impl ThemeEditor {
         ];
         let chosen = self.presets.chosen;
         let edited = (self.start.as_ref() != Some(&self.theme)).then(|| hsla(self.theme.accent()));
-        let arrow = |key: &'static str, glyph: Icon, title: &'static str, offset: usize| {
+        let arrow = |name: &'static str, glyph: Icon, title: &'static str, offset: usize| {
             let choose = self.presets.choose.clone();
             let host = self.host.clone();
             let subject = self.subject.clone();
+            let boosted = subject
+                .starts_with("boost:")
+                .then(|| chosen.unwrap_or(Neutral));
             IconButton::new(
-                SharedString::from(format!("{}-{key}", self.id)),
+                SharedString::from(format!("{}-{name}", self.id)),
                 glyph,
                 &self.p,
             )
+            .selector(name)
             .size(icon_button::M)
             .label(title)
             .tooltip(title, &self.p)
             .on_click(move |_, window, cx| {
                 let state = host.store().snapshot();
-                let Some(profile) = state.profile(subject.as_ref()) else {
+                let profile = state.profile(subject.as_ref()).map(|p| p.color.preset());
+                let Some(shown) = profile.or(boosted) else {
                     return;
                 };
                 let current = colors
                     .iter()
-                    .position(|&color| color == profile.color.preset())
+                    .position(|&color| color == shown)
                     .unwrap_or_default();
                 choose(colors[(current + offset) % colors.len()], window, cx);
             })
@@ -112,7 +117,7 @@ impl ThemeEditor {
             .items_center()
             .gap(px(space::XS))
             .child(arrow(
-                "previous",
+                "previous-color",
                 Icon::ChevronLeft,
                 "Previous color",
                 colors.len() - 1,
@@ -136,7 +141,7 @@ impl ThemeEditor {
                         )
                     })),
             )
-            .child(arrow("next", Icon::ChevronRight, "Next color", 1))
+            .child(arrow("next-color", Icon::ChevronRight, "Next color", 1))
             .into_any_element()
     }
 }

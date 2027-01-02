@@ -271,19 +271,12 @@ fn code_tray(
             toggle_emit.send(Msg::Boost(BoostMsg::SetCodeEnabled(on)), window, cx);
         });
 
+    let live = boost.enabled && boost.code_enabled;
     let action = match ui.code_tab {
         BoostCodeTab::Css => TextRole::CaptionEmphasis
             .apply(div())
-            .text_color(if boost.code_enabled {
-                p.accent
-            } else {
-                p.text_secondary
-            })
-            .child(if boost.code_enabled {
-                "● Live"
-            } else {
-                "Paused"
-            })
+            .text_color(if live { p.accent } else { p.text_secondary })
+            .child(if live { "● Live" } else { "Paused" })
             .into_any_element(),
         BoostCodeTab::Js => PushButton::new("boost-run-js", "Run", p)
             .selector("boost-run-js")

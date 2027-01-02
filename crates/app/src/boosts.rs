@@ -54,6 +54,7 @@ struct TabBoostState {
     zap_gen: u64,
     js_status: Option<String>,
     document: u64,
+    syncs: u64,
 }
 
 impl Default for TabBoostState {
@@ -65,6 +66,7 @@ impl Default for TabBoostState {
             zap_gen: 0,
             js_status: None,
             document: 0,
+            syncs: 0,
         }
     }
 }
@@ -109,6 +111,12 @@ impl BoostBook {
         }
     }
 
+    fn note_removed(&mut self, tab: &TabId, sync: u64) {
+        if let Some(entry) = self.tabs.get_mut(tab).filter(|entry| entry.syncs == sync) {
+            entry.applied = false;
+        }
+    }
+
     fn end_zap(&mut self, tab: &TabId) {
         self.tabs.entry(tab.clone()).or_default().zap_active = false;
     }
@@ -137,6 +145,13 @@ fn answered_elsewhere(reply: Option<&Value>) -> bool {
         .and_then(|value| value.get("elsewhere"))
         .and_then(Value::as_bool)
         == Some(true)
+}
+
+fn removed(reply: Option<&Value>) -> bool {
+    reply
+        .and_then(|value| value.get("applied"))
+        .and_then(Value::as_bool)
+        == Some(false)
 }
 
 fn undo_key() -> &'static str {
@@ -320,30 +335,34 @@ impl AppCoordinator {
         let engine_profile = state.engine_profile(&listed.profile_id);
         let boost = state.boosts.get(&engine_profile, &listed.url);
         let active = boost.is_some_and(|b| b.enabled && b.has_changes());
-        let (keys, should_send) = {
+        let (keys, sync) = {
             let mut bridge = self.bridge.lock();
-            let was_applied = bridge.boosts.tabs.get(tab).is_some_and(|s| s.applied);
+            let keys = bridge.boosts.keys();
             if active {
                 bridge.boosts.tabs.entry(tab.clone()).or_default().applied = true;
-            } else if was_applied && let Some(entry) = bridge.boosts.tabs.get_mut(tab) {
-                entry.applied = false;
             }
-            (bridge.boosts.keys(), active || was_applied)
+            let Some(entry) = bridge.boosts.tabs.get_mut(tab).filter(|s| s.applied) else {
+                return;
+            };
+            entry.syncs = entry.syncs.wrapping_add(1);
+            (keys, entry.syncs)
         };
-        if !should_send {
-            return;
-        }
         let ui_dark = state.app_dark(self.system_dark());
         let payload = boost_payload(boost, ui_dark);
         let call = runtime_call_on(keys, &origin, "apply", &[payload]);
         let reply = self.evaluate_page_within(tab, &call, CALL_DEADLINE);
         let (me, tab, retry) = (self.weak(), tab.clone(), refused_on.is_none());
         self.spawn(async move {
-            if answered_elsewhere(reply.await.as_ref())
-                && retry
-                && let Some(me) = me.upgrade()
-            {
-                me.sync_boost(&tab, Some(&origin));
+            let reply = reply.await;
+            let Some(me) = me.upgrade() else {
+                return;
+            };
+            if answered_elsewhere(reply.as_ref()) {
+                if retry {
+                    me.sync_boost(&tab, Some(&origin));
+                }
+            } else if removed(reply.as_ref()) {
+                me.bridge.lock().boosts.note_removed(&tab, sync);
             }
         });
     }

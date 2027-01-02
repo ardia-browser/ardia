@@ -8,6 +8,7 @@ use state::boosts::{
 use state::{ProfileId, TabId};
 use theme::{ProfileColor, ProfileTheme, ThemeMode, ThemeTexture};
 
+use crate::primitives::text_editing::Substitutions;
 use crate::primitives::text_input::TextInput;
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
@@ -29,6 +30,15 @@ pub enum BoostCodeTab {
     Js,
 }
 
+impl BoostCodeTab {
+    pub(crate) fn code_of(self, boost: &SiteBoost) -> &str {
+        match self {
+            Self::Css => &boost.css,
+            Self::Js => &boost.js,
+        }
+    }
+}
+
 pub struct BoostUiState {
     pub(crate) open_tab: Option<TabId>,
     pub(crate) tray: BoostTray,
@@ -37,11 +47,26 @@ pub struct BoostUiState {
     pub(crate) refused: bool,
     pub(crate) code_input: Entity<TextInput>,
     pub(crate) synced_key: Option<(ProfileId, String, BoostCodeTab)>,
+    pub(crate) synced_code: String,
 }
 
 impl BoostUiState {
     pub(crate) fn new(cx: &mut Context<crate::BrowserWindowView>) -> Self {
-        let code_input = cx.new(|cx| TextInput::new("Custom CSS for this site…", cx).multiline());
+        let code_input = cx.new(|cx| {
+            let mut input = TextInput::exact("Custom CSS for this site…", cx).multiline();
+            input.set_substitutions(
+                Substitutions {
+                    quotes: false,
+                    dashes: false,
+                    replacement: false,
+                    smart_insert: false,
+                    links: false,
+                    data: false,
+                },
+                cx,
+            );
+            input
+        });
         Self {
             open_tab: None,
             tray: BoostTray::None,
@@ -50,6 +75,7 @@ impl BoostUiState {
             refused: false,
             code_input,
             synced_key: None,
+            synced_code: String::new(),
         }
     }
 

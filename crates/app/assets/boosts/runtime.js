@@ -103,9 +103,13 @@ if (!window[KEY]) {
     const [h2, s2] = rgbToHsl(rgb2[0], rgb2[1], rgb2[2]);
     const t = clamp01(theme.intensity ?? 0.36);
     const dark = theme.mode === "dark" || (theme.mode === "auto" && !!uiDark);
-    const bg = dark
-      ? mix([0.09, 0.095, 0.11], hslToRgb(h1, Math.min(0.65, s1 * 0.85), 0.15), 0.18 + t * 0.62)
-      : mix([1, 1, 1], hslToRgb(h1, Math.min(0.72, s1 * 0.85), Math.max(0.86, 0.97 - t * 0.08)), t * 0.85);
+    const background = ([r, g, b]) => {
+      const [h, s] = rgbToHsl(r, g, b);
+      return dark
+        ? mix([0.09, 0.095, 0.11], hslToRgb(h, Math.min(0.65, s * 0.85), 0.15), 0.18 + t * 0.62)
+        : mix([1, 1, 1], hslToRgb(h, Math.min(0.72, s * 0.85), Math.max(0.86, 0.97 - t * 0.08)), t * 0.85);
+    };
+    const bg = background(rgb1);
     const surf = dark
       ? mix([0.135, 0.14, 0.16], hslToRgb(h1, Math.min(0.6, s1 * 0.78), 0.21), 0.2 + t * 0.62)
       : mix([0.965, 0.965, 0.96], hslToRgb(h1, Math.min(0.65, s1 * 0.78), Math.max(0.8, 0.94 - t * 0.08)), 0.15 + t * 0.8);
@@ -114,7 +118,8 @@ if (!window[KEY]) {
       : mix([0.086, 0.094, 0.114], hslToRgb(h1, Math.min(0.55, s1 * 0.7), 0.15), t * 0.55);
     const acc = hslToRgb(h1, Math.min(0.85, Math.max(0.36, s1)), dark ? Math.max(0.58, Math.min(0.74, l1 + 0.12)) : Math.max(0.36, Math.min(0.5, l1)));
     const acc2 = hslToRgb(h2, Math.min(0.85, Math.max(0.38, s2)), dark ? 0.64 : 0.46);
-    return `html[data-ardia-boost="1"]{color-scheme:${dark ? "dark" : "light"};--ardia-boost-bg:${hex(bg)};--ardia-boost-surface:${hex(surf)};--ardia-boost-ink:${hex(ink)};--ardia-boost-ink-2:${rgba(ink, 0.68)};--ardia-boost-border:${rgba(ink, 0.11)};--ardia-boost-accent:${hex(acc)};--ardia-boost-accent-2:${hex(acc2)};--ardia-boost-accent-soft:${rgba(acc, dark ? 0.16 : 0.12)};background-color:${hex(bg)}!important;color:${hex(ink)}!important}html[data-ardia-boost="1"] body{background-color:${hex(bg)}!important;color:${hex(ink)}!important}html[data-ardia-boost="1"] a{color:${hex(acc)}!important}html[data-ardia-boost="1"] article,html[data-ardia-boost="1"] aside,html[data-ardia-boost="1"] nav,html[data-ardia-boost="1"] header,html[data-ardia-boost="1"] footer{border-color:${rgba(ink, 0.11)}!important}`;
+    const wash = theme.stops.length < 2 ? "" : theme.stops.map((stop) => hex(background(stop))).join(",");
+    return `html[data-ardia-boost="1"]{color-scheme:${dark ? "dark" : "light"};--ardia-boost-bg:${hex(bg)};--ardia-boost-surface:${hex(surf)};--ardia-boost-ink:${hex(ink)};--ardia-boost-ink-2:${rgba(ink, 0.68)};--ardia-boost-border:${rgba(ink, 0.11)};--ardia-boost-accent:${hex(acc)};--ardia-boost-accent-2:${hex(acc2)};--ardia-boost-accent-soft:${rgba(acc, dark ? 0.16 : 0.12)};background-color:${hex(bg)}!important;color:${hex(ink)}!important}html[data-ardia-boost="1"] body{background-color:${hex(bg)}!important;color:${hex(ink)}!important}html[data-ardia-boost="1"] a{color:${hex(acc)}!important}html[data-ardia-boost="1"] article,html[data-ardia-boost="1"] aside,html[data-ardia-boost="1"] nav,html[data-ardia-boost="1"] header,html[data-ardia-boost="1"] footer{border-color:${rgba(ink, 0.11)}!important}${wash ? `html[data-ardia-boost="1"]{background-image:linear-gradient(135deg,${wash})!important;background-attachment:fixed!important}html[data-ardia-boost="1"] body{background-color:transparent!important}` : ""}`;
   };
   const pickable = (el) => !!el && el.nodeType === 1 && el !== document.documentElement && el !== document.body && !/^ARDIA-BOOST-/.test(el.tagName);
   const fitsArea = (el, frac) => {
@@ -208,6 +213,7 @@ if (!window[KEY]) {
   };
   let zap = null;
   let hasZaps = false;
+  let lastHovered = null;
   const editable = (el) => !!el && (el.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ""));
   let hiddenByZap = [];
   const showHiddenByZap = () => {
@@ -221,6 +227,19 @@ if (!window[KEY]) {
     if (zap) zap.finish({ kind: "done" });
     return true;
   };
+  let sizePct = 100;
+  const scaleText = () => {
+    setStyleNode("__ardia_boost_size", "");
+    if (sizePct === 100) return;
+    const sizeOf = (el) => parseFloat(getComputedStyle(el).fontSize) || 16;
+    const scaled = (size) => `${((size * sizePct) / 100).toFixed(2)}px`;
+    const root = `html[data-ardia-boost="1"]{font-size:${scaled(sizeOf(document.documentElement))}!important}`;
+    const body = document.body ? sizeOf(document.body) : 0;
+    setStyleNode("__ardia_boost_size", root);
+    if (body && sizeOf(document.body) === body) {
+      setStyleNode("__ardia_boost_size", `${root}html[data-ardia-boost="1"] body{font-size:${scaled(body)}!important}`);
+    }
+  };
   const api = {
     prove: (c) => (((SECRET ^ c) >>> 0) * 65537 + c),
     apply(cfg) {
@@ -230,6 +249,8 @@ if (!window[KEY]) {
         delete document.documentElement.dataset.ardiaBoost;
         setStyleNode("__ardia_boost_style", "");
         setStyleNode("__ardia_boost_user_css", "");
+        sizePct = 100;
+        scaleText();
         setGrain(0);
         return { applied: false };
       }
@@ -238,9 +259,6 @@ if (!window[KEY]) {
       if (cfg.theme) parts.push(buildThemeCss(cfg.theme, cfg.uiDark));
       if (cfg.font && cfg.font !== "system" && FONTS[cfg.font]) {
         parts.push(`html[data-ardia-boost="1"],html[data-ardia-boost="1"] body,html[data-ardia-boost="1"] button,html[data-ardia-boost="1"] input{font-family:${FONTS[cfg.font]}!important}`);
-      }
-      if (cfg.sizePct && cfg.sizePct !== 100) {
-        parts.push(`html[data-ardia-boost="1"]{font-size:${Math.max(85, Math.min(130, Number(cfg.sizePct) || 100))}%!important}`);
       }
       if (cfg.textCase && cfg.textCase !== "none") {
         parts.push(`html[data-ardia-boost="1"] body{text-transform:${cfg.textCase}!important}`);
@@ -251,6 +269,11 @@ if (!window[KEY]) {
       }
       setStyleNode("__ardia_boost_style", parts.join("\n"));
       setStyleNode("__ardia_boost_user_css", cfg.codeEnabled && cfg.css ? cfg.css : "");
+      sizePct = Math.max(85, Math.min(130, Number(cfg.sizePct) || 100));
+      scaleText();
+      if (sizePct !== 100 && document.readyState !== "complete") {
+        for (const loaded of ["DOMContentLoaded", "load"]) window.addEventListener(loaded, scaleText, { once: true });
+      }
       setGrain(cfg.theme ? cfg.theme.grain : 0);
       return { applied: true };
     },
@@ -360,6 +383,7 @@ if (!window[KEY]) {
           if (step && !held) {
             block(e);
             session.setLevel(session.level + step);
+            lastHovered = hovered;
             session.finish({ kind: "intensity", level: session.level });
           } else if (hasZaps && e.key.toLowerCase() === "z" && !e.altKey && !e.shiftKey && e.metaKey === (undoKey === "meta") && e.ctrlKey === (undoKey !== "meta")) {
             block(e);
@@ -382,6 +406,9 @@ if (!window[KEY]) {
         zap = session;
         document.documentElement.appendChild(host);
         listen(true);
+        hovered = lastHovered;
+        lastHovered = null;
+        draw();
       });
     },
   };

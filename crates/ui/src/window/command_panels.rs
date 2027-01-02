@@ -97,7 +97,7 @@ impl BrowserWindowView {
             crate::sidebar::icon_picker::is_open(key),
             crate::sidebar::tab_switcher::is_open(key),
             crate::onboarding::tour::active_for(&self.window_id, cx),
-            self.boosts.open_tab.is_some(),
+            self.boost_dock_shown(),
         ]
     }
 }

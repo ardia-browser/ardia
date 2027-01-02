@@ -112,3 +112,18 @@ fn calls_made_for_one_origin_do_nothing_on_another() {
     assert!(!answered_elsewhere(Some(&json!({ "applied": true }))));
     assert!(!answered_elsewhere(None));
 }
+
+#[test]
+fn a_boost_counts_as_applied_until_the_page_confirms_its_newest_removal() {
+    let tab = TabId::new("t1");
+    let mut book = BoostBook::default();
+    let entry = book.tabs.entry(tab.clone()).or_default();
+    (entry.applied, entry.syncs) = (true, 2);
+    book.note_removed(&tab, 1);
+    assert!(book.has_applied_tabs());
+    book.note_removed(&tab, 2);
+    assert!(!book.has_applied_tabs());
+    assert!(removed(Some(&json!({ "applied": false }))));
+    assert!(!removed(Some(&json!({ "applied": true }))));
+    assert!(!removed(None));
+}

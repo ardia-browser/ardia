@@ -192,3 +192,46 @@ fn a_boost_too_large_to_save_says_so_once(cx: &mut TestAppContext) {
         .count();
     assert_eq!(toasts, 1);
 }
+
+#[gpui::test]
+fn code_saved_in_another_window_replaces_what_the_editor_shows(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://one.example/");
+    save(&browser, cx, "https://one.example", "old{}");
+    browser.update(cx, |view, window, cx| {
+        view.boost_open_command(window, cx);
+        view.boost_msg(BoostMsg::SetTray(BoostTray::Code), window, cx);
+    });
+    save(&browser, cx, "https://one.example", "new{}");
+    browser.update(cx, |view, _, cx| {
+        assert_eq!(view.boosts.code_input.read(cx).text(), "new{}");
+    });
+}
+
+#[gpui::test]
+fn opening_boosts_again_ends_a_running_zap(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://one.example/");
+    let tab = browser.active();
+    browser.update(cx, |view, window, cx| {
+        view.boost_open_command(window, cx);
+        view.boost_msg(BoostMsg::SetTray(BoostTray::Zap), window, cx);
+        view.boost_msg(BoostMsg::Open(tab.clone()), window, cx);
+    });
+    let stopped = crate::mock::HostCall::Boost(BoostCommand::StopZap(tab));
+    assert!(browser.host.calls().contains(&stopped));
+}
+
+#[gpui::test]
+fn the_arrows_beside_the_colors_step_through_presets(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://one.example/");
+    browser.update(cx, |view, window, cx| view.boost_open_command(window, cx));
+    browser.redraw(cx);
+    browser.click(cx, "next-color");
+    let state = browser.state();
+    let tab = state.tab(browser.active().as_str()).unwrap();
+    let profile = state.engine_profile(&tab.profile_id);
+    let saved = state.boosts.get(&profile, "https://one.example").unwrap();
+    assert!(saved.theme.is_some());
+}

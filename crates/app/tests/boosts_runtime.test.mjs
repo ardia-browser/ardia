@@ -119,12 +119,21 @@ function makeMockDom() {
     elementFromPoint: () => hitEl,
   };
 
+  const fixed = { root: 10, body: null };
+  const sizeOf = (el) => {
+    const css = elements.find((e) => e.id === "__ardia_boost_size")?.textContent ?? "";
+    const own = (part) => Number(new RegExp(`${part}\\{font-size:([\\d.]+)px`).exec(css)?.[1]) || null;
+    const root = own('"1"\\]') ?? fixed.root;
+    return `${el === html ? root : own(" body") ?? fixed.body ?? root}px`;
+  };
+
   const sandbox = {
     window: null,
     document,
     innerWidth: 1280,
     innerHeight: 800,
     requestAnimationFrame: (fn) => fn(),
+    getComputedStyle: (el) => ({ fontSize: sizeOf(el) }),
     CSS: { escape: (s) => s },
     Symbol,
     Object,
@@ -149,6 +158,8 @@ function makeMockDom() {
   const src = RUNTIME_SRC.replace("__ARDIA_BOOST_SECRET__", "424242");
   vm.runInNewContext(src, sandbox);
   return {
+    fixed,
+    sizeOf: (name) => sizeOf(name === "root" ? html : body),
     api: sandbox[Symbol.for("ardia.boosts")],
     document,
     listeners,
@@ -179,7 +190,7 @@ test("Boost runtime proves challenge, applies theme/type/zaps/css, runs JS, and 
   const styleText = document.getElementById("__ardia_boost_style").textContent;
   assert.match(styleText, /--ardia-boost-bg:/);
   assert.match(styleText, /font-family:"Newsreader"/);
-  assert.match(styleText, /font-size:115%!important/);
+  assert.match(document.getElementById("__ardia_boost_size").textContent, /font-size:11\.50px!important/);
   assert.match(styleText, /text-transform:uppercase!important/);
   assert.match(styleText, /\.promo-banner:not\(\[data-ardia-boost-ghost="1"\]\)\{display:none!important\}/);
   assert.equal(document.getElementById("__ardia_boost_user_css").textContent, ".article-title { letter-spacing: -0.03em; }");
@@ -284,4 +295,40 @@ test("an element whose selector could not be stored stays visible", () => {
   listeners.get("click")[0]({ ...at, isTrusted: true, button: 0, preventDefault() {}, stopImmediatePropagation() {} });
   assert.equal(items[0].style.getPropertyValue("display"), "");
   assert.ok(document.querySelector("ardia-boost-zap"), "Zap goes on");
+});
+
+test("text size scales what the site set, in rem or in fixed pixels, and returns to it", () => {
+  const { api, fixed, sizeOf } = makeMockDom();
+  api.apply({ enabled: true, sizePct: 90 });
+  assert.equal(sizeOf("root"), "9px", "a 10px root gets smaller, not larger");
+  api.apply({ enabled: true, sizePct: 120 });
+  assert.equal(sizeOf("root"), "12px", "sizes never add up");
+  fixed.body = 15;
+  api.apply({ enabled: true, sizePct: 120 });
+  assert.equal(sizeOf("body"), "18px");
+  api.apply({ enabled: true, sizePct: 100, css: "a{}", codeEnabled: true });
+  assert.equal(sizeOf("root"), "10px");
+});
+
+test("every color of a theme reaches the page", () => {
+  const { api, document } = makeMockDom();
+  const css = (stops) => {
+    api.apply({ enabled: true, theme: { stops, intensity: 0.5, grain: 0, mode: "light" } });
+    return document.getElementById("__ardia_boost_style").textContent;
+  };
+  const [red, green, blue] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  assert.doesNotMatch(css([red]), /linear-gradient/);
+  assert.notEqual(css([red, green]), css([red, blue]));
+  assert.notEqual(css([red, green, blue]), css([red, green, red]));
+});
+
+test("a scope step from the page keeps the highlight", async () => {
+  const { api, document, listeners } = makeMockDom();
+  const pending = api.startZap(1, "meta");
+  listeners.get("pointermove")[0]({ clientX: 750, clientY: 300 });
+  listeners.get("keydown")[0](key({ key: "]" }));
+  const { level } = await pending;
+  api.startZap(level, "meta");
+  const [, , outline] = document.querySelector("ardia-boost-zap")._shadow.children;
+  assert.equal(outline.style.display, "block");
 });

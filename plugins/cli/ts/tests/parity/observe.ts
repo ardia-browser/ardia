@@ -248,7 +248,6 @@ export class Install {
 }
 
 type Listed = { pids: number[]; failure: string | undefined };
-type ProcessRow = { pid: number; text: string };
 
 function parseListing(listing: string): ProcessRow[] {
   const rows: ProcessRow[] = [];
@@ -403,38 +402,66 @@ export function reap(marker: string): void {
   if (failure !== undefined) throw unlisted(marker, failure);
 }
 
+export type ProcessRow = { pid: number; text: string };
+export type ProcessListing = { rows: ProcessRow[]; failure: string | undefined };
 type ReapRequest = { marker: string; resolve: () => void; reject: (error: Error) => void };
-const reapQueue: ReapRequest[] = [];
-let reaping = false;
 
-async function drainReapQueue(): Promise<void> {
-  if (reaping) return;
-  reaping = true;
-  try {
-    while (reapQueue.length > 0) {
-      const batch = reapQueue.splice(0);
-      const { rows, failure } = await listedAllAsync();
-      for (const item of batch) {
-        for (const pid of matchListing(rows, item.marker)) {
-          try {
-            process.kill(pid, "SIGKILL");
-          } catch {}
+export function createReaper(
+  listProcesses: () => Promise<ProcessListing> = listedAllAsync,
+  killPid: (pid: number) => void = (pid) => {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {}
+  },
+): (marker: string) => Promise<void> {
+  const queue: ReapRequest[] = [];
+  let scheduled = false;
+  let running = false;
+
+  const drain = async (): Promise<void> => {
+    if (running) return;
+    running = true;
+    try {
+      while (queue.length > 0) {
+        const batch = queue.splice(0);
+        let listing: ProcessListing;
+        try {
+          listing = await listProcesses();
+        } catch (error) {
+          listing = { rows: [], failure: error instanceof Error ? error.message : String(error) };
         }
-        if (failure !== undefined) item.reject(unlisted(item.marker, failure));
-        else item.resolve();
+        for (const item of batch) {
+          for (const pid of matchListing(listing.rows, item.marker)) killPid(pid);
+          if (listing.failure !== undefined) item.reject(unlisted(item.marker, listing.failure));
+          else item.resolve();
+        }
+      }
+    } finally {
+      running = false;
+      if (queue.length > 0 && !scheduled) {
+        scheduled = true;
+        queueMicrotask(() => {
+          scheduled = false;
+          void drain();
+        });
       }
     }
-  } finally {
-    reaping = false;
-  }
+  };
+
+  return (marker: string): Promise<void> =>
+    new Promise<void>((resolve, reject) => {
+      queue.push({ marker, resolve, reject });
+      if (!running && !scheduled) {
+        scheduled = true;
+        queueMicrotask(() => {
+          scheduled = false;
+          void drain();
+        });
+      }
+    });
 }
 
-export function reapAsync(marker: string): Promise<void> {
-  return new Promise<void>((resolve, reject) => {
-    reapQueue.push({ marker, resolve, reject });
-    void drainReapQueue();
-  });
-}
+export const reapAsync = createReaper();
 
 function writeSharedStub(directory: string, name: string): void {
   const script = "#!/bin/sh\n" +

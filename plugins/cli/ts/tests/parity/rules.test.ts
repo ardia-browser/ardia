@@ -7,7 +7,7 @@ import { test } from "bun:test";
 import { agedLikeCapture, caseFromRow, checkCaseFitsExec, LINUX_MAX_ARG_STRLEN, loadCases, PARITY, PLACEHOLDER_ROOM, UnsafeCase, type Case } from "./cases.ts";
 import { compare, datedFiles, decodeExpected, fallbackRequests, TODAY_MARK, type Comparable } from "./compare.ts";
 import { DEFAULT_HELLO, FakeArdia } from "./fakes.ts";
-import { Install, isoTime, materialize, reap, reapAsync, runSide, scrubTimes, timeMarker, translatePattern, writeStubForTest } from "./observe.ts";
+import { createReaper, Install, isoTime, materialize, type ProcessListing, reap, reapAsync, runSide, scrubTimes, timeMarker, translatePattern, writeStubForTest } from "./observe.ts";
 import { canonical, dumps, fromJs, loads, PyFloat, PyJsonError, type Py } from "./pyjson.ts";
 import { programPath, runCases } from "./run.ts";
 
@@ -238,6 +238,120 @@ test("the sandbox keeps writes, sockets and helpers inside", () => {
     install.close();
   }
 }, SLOW);
+
+test("createReaper preserves snapshot-after-enqueue ordering, coalescing, and settlement across all transition schedules", async () => {
+  type OutcomeKind = "ok" | "fail" | "throw";
+  type Op = "enqueue" | "finish_ok" | "finish_fail" | "finish_throw";
+  type PendingScan = { startedAt: number; rows: { pid: number; text: string }[]; resolve: (v: ProcessListing) => void; reject: (e: Error) => void };
+  const schedules: Op[][] = [];
+  const build = (seq: Op[], enqueued: number, maxEnqueues: number) => {
+    if (enqueued === maxEnqueues) {
+      schedules.push(seq);
+      return;
+    }
+    build([...seq, "enqueue"], enqueued + 1, maxEnqueues);
+    if (enqueued > 0) {
+      for (const finish of ["finish_ok", "finish_fail", "finish_throw"] as const) {
+        if (seq.length < 5) build([...seq, finish], enqueued, maxEnqueues);
+      }
+    }
+  };
+  build([], 0, 3);
+  const flushMicrotasks = async () => {
+    for (let i = 0; i < 6; i += 1) await Promise.resolve();
+  };
+  let coalescedBatches = 0;
+  for (const schedule of schedules) {
+    let tick = 0;
+    let nextId = 1;
+    const liveRows: { pid: number; text: string }[] = [];
+    const killed = new Set<number>();
+    const pendingScans: PendingScan[] = [];
+    const scanBatchSizes = new Map<number, number>();
+    const requests: {
+      id: number;
+      marker: string;
+      pid: number;
+      enqueuedAt: number;
+      settled: boolean;
+      status: "pending" | "resolved" | "rejected";
+      servedByScan: number | null;
+      killedAtResolve: boolean;
+    }[] = [];
+    const reaper = createReaper(
+      () =>
+        new Promise<ProcessListing>((resolve, reject) => {
+          tick += 1;
+          pendingScans.push({
+            startedAt: tick,
+            rows: liveRows.filter((row) => !killed.has(row.pid)).map((row) => ({ ...row })),
+            resolve,
+            reject,
+          });
+        }),
+      (pid) => {
+        killed.add(pid);
+      },
+    );
+    const completeScan = async (kind: OutcomeKind) => {
+      await flushMicrotasks();
+      const scan = pendingScans.shift();
+      if (scan === undefined) return;
+      const before = requests.filter((req) => !req.settled);
+      if (kind === "ok") scan.resolve({ rows: scan.rows, failure: undefined });
+      else if (kind === "fail") scan.resolve({ rows: [], failure: "EMFILE" });
+      else scan.reject(new Error("proc failure"));
+      await flushMicrotasks();
+      let settledNow = 0;
+      for (const req of before) {
+        if (req.settled && req.servedByScan === null) {
+          req.servedByScan = scan.startedAt;
+          settledNow += 1;
+          if (scan.startedAt < req.enqueuedAt) throw new Error(`stale scan ${scan.startedAt} served request enqueued at ${req.enqueuedAt}`);
+          if (kind === "ok" && req.status !== "resolved") throw new Error(`ok scan did not resolve request ${req.id}`);
+          if (kind === "ok" && !req.killedAtResolve) throw new Error(`request ${req.id} resolved before killing pid ${req.pid}`);
+          if (kind !== "ok" && req.status !== "rejected") throw new Error(`${kind} scan did not reject request ${req.id}`);
+        }
+      }
+      scanBatchSizes.set(scan.startedAt, settledNow);
+      if (settledNow >= 2) coalescedBatches += 1;
+    };
+    for (const op of schedule) {
+      if (op === "enqueue") {
+        tick += 1;
+        const id = nextId++;
+        const marker = `/tmp/reap-box-${id}`;
+        const pid = 10_000 + id;
+        liveRows.push({ pid, text: `ARDIA_PARITY_BOX=${marker}` });
+        const record = { id, marker, pid, enqueuedAt: tick, settled: false, status: "pending" as "pending" | "resolved" | "rejected", servedByScan: null as number | null, killedAtResolve: false };
+        requests.push(record);
+        void reaper(marker).then(
+          () => {
+            record.settled = true;
+            record.status = "resolved";
+            record.killedAtResolve = killed.has(pid);
+          },
+          () => {
+            record.settled = true;
+            record.status = "rejected";
+          },
+        );
+      } else if (op === "finish_ok") await completeScan("ok");
+      else if (op === "finish_fail") await completeScan("fail");
+      else await completeScan("throw");
+    }
+    for (let guard = 0; guard < 10; guard += 1) {
+      await flushMicrotasks();
+      if (pendingScans.length === 0) break;
+      await completeScan("ok");
+    }
+    for (const req of requests) {
+      if (!req.settled) throw new Error(`request ${req.id} never settled in schedule ${schedule.join(",")}`);
+    }
+    if (pendingScans.length !== 0) throw new Error(`leftover scan in schedule ${schedule.join(",")}`);
+  }
+  if (coalescedBatches === 0) throw new Error("exhaustive schedules never exercised a coalesced multi-request batch");
+}, QUICK);
 
 test("detached children are reaped asynchronously across concurrent boxes", async () => {
   const first = scratch("reapa");

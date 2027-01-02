@@ -128,12 +128,12 @@ describe("plugins/cli/build.sh", () => {
           build("signed", { ARDIA_SIGN_CMD: `"${sign}" "$1"` }),
           runBuild(refused, { ARDIA_SIGN_CMD: "exit 3" }),
         ]);
-        for (const settled of [plainResult, signedResult, failingResult]) {
-          if (settled.status === "rejected") throw settled.reason;
-        }
-        const plain = (plainResult as PromiseFulfilledResult<Record<string, ListedMember[]>>).value;
-        const signed = (signedResult as PromiseFulfilledResult<Record<string, ListedMember[]>>).value;
-        const failing = (failingResult as PromiseFulfilledResult<{ status: number | null; stderr: string }>).value;
+        if (plainResult.status === "rejected") throw plainResult.reason;
+        if (signedResult.status === "rejected") throw signedResult.reason;
+        if (failingResult.status === "rejected") throw failingResult.reason;
+        const plain = plainResult.value;
+        const signed = signedResult.value;
+        const failing = failingResult.value;
         const key = (member: ListedMember) => JSON.stringify(member);
         for (const name of names) {
           const markers = (signed[name] ?? []).filter((member) => member.name.endsWith("/signed-by-test"));

@@ -114,6 +114,8 @@ impl crate::BrowserWindowView {
             | HostTopics::PEOPLE;
         topics.intersects(HostTopics::ALL.without(transient))
             || (topics.contains(HostTopics::PICTURES)
-                && (self.thumbnail_visible.get() || self.host.has_retired_tab_pictures()))
+                && (self.thumbnail_visible.get()
+                    || self.host.has_retired_tab_pictures()
+                    || crate::sidebar::tab_overview::is_open(self.window_id.as_str())))
     }
 }

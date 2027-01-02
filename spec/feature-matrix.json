@@ -2471,6 +2471,13 @@
       "android": "shared",
       "mobileBasis": "mobile-store-spaces"
     },
+    "tabOverview": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
     "tabSwitcher": {
       "macos": "implemented",
       "windows": "implemented",

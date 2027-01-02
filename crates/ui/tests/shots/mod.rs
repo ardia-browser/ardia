@@ -24,6 +24,7 @@ mod site_controls;
 mod splits;
 mod tab_hover;
 mod tab_motion;
+mod tab_overview;
 mod tab_status;
 mod theme_ink;
 mod top_apps;
@@ -467,6 +468,7 @@ pub fn main() {
             splits::shoot_the_tab_switcher_over_a_split,
         ),
         ("split-top-apps", splits::shoot_split_top_apps),
+        ("tab-overview", tab_overview::shoot_the_tab_overview),
         (
             "pinned-folder-open",
             drag_and_drop::film_a_pinned_folder_opening,

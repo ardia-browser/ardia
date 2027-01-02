@@ -197,6 +197,18 @@ fn search_tabs_follows_the_appearance(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn the_tab_overview_search_follows_the_appearance(cx: &mut TestAppContext) {
+    let browser = open_dark(cx);
+    browser.new_tab(cx, "https://example.org/");
+    browser.run(cx, "tabOverview");
+    browser.redraw(cx);
+    let area = browser.drawn(cx, "tab-overview");
+    assert_follows(&browser, cx, "Tab overview", area, |look| {
+        (look.p.text, InputStyle::default().selection)
+    });
+}
+
+#[gpui::test]
 fn tile_letters_follow_the_appearance(cx: &mut TestAppContext) {
     let browser = open_dark(cx);
     let tab = browser.new_tab(cx, "https://example.org/");

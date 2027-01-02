@@ -1347,6 +1347,7 @@
         "synced_removals_returned",
         "tab_layout_switches_to_sidebar",
         "tab_layout_switches_to_top",
+        "tab_overview_opens",
         "tab_peeks_with_auto_hide_off",
         "tab_steps_to_unloaded",
         "tab_strip_close_motions",

@@ -146,6 +146,7 @@ pub fn home_on(platform: state::platform::Platform, command: Command) -> Command
         | TidyPins
         | SortTabs
         | SearchTabs
+        | TabOverview
         | RenameTab
         | ChangeTabIcon
         | ReturnToPinnedUrl

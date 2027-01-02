@@ -115,6 +115,7 @@ panel_commands! {
     the_profile_menu_closes_the_popup => OpenProfileMenu,
     the_pin_extensions_dialog_closes_the_popup => PinExtensions,
     tab_search_closes_the_popup => SearchTabs,
+    the_tab_overview_closes_the_popup => TabOverview,
     the_tab_switcher_closes_the_popup => TabSwitcher,
     the_tool_tour_closes_the_popup => ToolTour,
 }

@@ -254,6 +254,7 @@ mod sync_sheets;
 mod tab_hold;
 mod tab_layout_toggle;
 mod tab_number_keys;
+mod tab_overview;
 mod tab_speaker;
 mod tab_strip_close;
 mod tab_switch_parts;

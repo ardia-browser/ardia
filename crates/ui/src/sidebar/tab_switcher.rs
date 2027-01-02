@@ -163,7 +163,7 @@ pub fn switcher_colors(dark: bool) -> SwitcherColors {
     colors_for(theme::tokens::roles(dark))
 }
 
-fn colors_for(roles: &theme::tokens::ColorRoles) -> SwitcherColors {
+pub(super) fn colors_for(roles: &theme::tokens::ColorRoles) -> SwitcherColors {
     let dark = roles.dark;
     SwitcherColors {
         deck: theme::tokens::switcher::DeckColors::from_roles(roles),
@@ -652,7 +652,7 @@ fn pictures_for(c: &Chrome, ids: &[TabId]) -> Vec<(TabId, Arc<gpui::RenderImage>
     pictures
 }
 
-fn retired_picture_sweep(c: &Chrome) -> Option<AnyElement> {
+pub(super) fn retired_picture_sweep(c: &Chrome) -> Option<AnyElement> {
     if !c.host.has_retired_tab_pictures() {
         return None;
     }

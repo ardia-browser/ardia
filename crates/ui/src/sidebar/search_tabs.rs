@@ -607,7 +607,7 @@ thread_local! {
 }
 
 pub fn is_open(window: &str) -> bool {
-    OPEN.with(|o| o.borrow().contains_key(window))
+    OPEN.with(|o| o.borrow().contains_key(window)) || super::tab_overview::is_open(window)
 }
 
 #[cfg(test)]
@@ -616,11 +616,12 @@ pub(crate) fn query(window: &str) -> Option<String> {
 }
 
 pub fn close(window: &str) {
+    super::tab_overview::close(window);
     OPEN.with(|o| o.borrow_mut().remove(window));
     virtual_list::forget(&list_key(window));
 }
 
-fn field_style(p: &Palette) -> InputStyle {
+pub(super) fn field_style(p: &Palette) -> InputStyle {
     InputStyle {
         text: p.text,
         placeholder: p.placeholder,
@@ -631,6 +632,7 @@ fn field_style(p: &Palette) -> InputStyle {
 }
 
 pub(crate) fn restyle(window: &str, p: &Palette, cx: &mut App) {
+    super::tab_overview::restyle(window, p, cx);
     if let Some(input) = OPEN.with(|o| o.borrow().get(window).map(|s| s.input.clone())) {
         input.update(cx, |input, cx| input.set_style(field_style(p), cx));
     }
@@ -638,6 +640,7 @@ pub(crate) fn restyle(window: &str, p: &Palette, cx: &mut App) {
 
 pub fn open(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<BrowserWindowView>) {
     let key = view.window_id.as_str().to_owned();
+    super::tab_overview::close(&key);
     if is_open(&key) {
         if let Some(input) = OPEN.with(|o| o.borrow().get(&key).map(|s| s.input.clone())) {
             focus_input(&input, window, cx);

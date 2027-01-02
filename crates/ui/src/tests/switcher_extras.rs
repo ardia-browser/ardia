@@ -56,7 +56,7 @@ fn start_switching(browser: &Browser, cx: &mut TestAppContext) {
     cx.run_until_parked();
 }
 
-fn picture() -> Arc<gpui::RenderImage> {
+pub(super) fn picture() -> Arc<gpui::RenderImage> {
     Arc::new(gpui::RenderImage::new([image::Frame::new(
         image::RgbaImage::new(4, 3),
     )]))
@@ -401,7 +401,11 @@ fn cards_show_page_pictures_and_count_ones_that_come_late(cx: &mut TestAppContex
     );
 }
 
-fn in_atlas(browser: &Browser, cx: &mut TestAppContext, image: &gpui::RenderImage) -> bool {
+pub(super) fn in_atlas(
+    browser: &Browser,
+    cx: &mut TestAppContext,
+    image: &gpui::RenderImage,
+) -> bool {
     browser.update(cx, |_, window, _| window.has_image_atlas_entry(image))
 }
 

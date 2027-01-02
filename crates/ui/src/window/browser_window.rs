@@ -6643,7 +6643,7 @@ impl BrowserWindowView {
                 |this, switcher| this.child(deferred(switcher).with_priority(POPOVER_PRIORITY)),
             )
             .when_some(
-                crate::sidebar::search_tabs::panel(&chrome),
+                crate::sidebar::tab_overview::layer(&chrome),
                 |this, search| this.child(deferred(search).with_priority(POPOVER_PRIORITY)),
             )
             .when_some(

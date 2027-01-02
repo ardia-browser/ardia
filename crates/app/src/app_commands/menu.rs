@@ -38,6 +38,7 @@ pub fn leaves_webkit_full_screen(command: Command) -> bool {
             | ChangeTabIcon
             | TabSwitcher
             | SearchTabs
+            | TabOverview
             | NewTabInGroup
             | ToggleSidebar
             | ToggleFullScreen

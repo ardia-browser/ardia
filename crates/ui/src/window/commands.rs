@@ -805,6 +805,7 @@ impl BrowserWindowView {
                 }
                 crate::sidebar::search_tabs::open(self, window, cx)
             }
+            Command::TabOverview => crate::sidebar::tab_overview::toggle(self, window, cx),
             Command::ChangeTabIcon => {
                 use crate::sidebar::icon_picker::{Target, open};
                 let target = match arg {

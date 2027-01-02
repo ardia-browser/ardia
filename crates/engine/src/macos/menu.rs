@@ -732,6 +732,7 @@ pub fn app_menu_bar(context: &MenuContext) -> MenuBar {
         command("Search Tabs…", "searchTabs")
             .key("a", SHIFT | CMD)
             .item(),
+        command("Show All Tabs", "tabOverview").item(),
         command("Sort Tabs by Site", "sortTabs")
             .arg("site")
             .hidden()

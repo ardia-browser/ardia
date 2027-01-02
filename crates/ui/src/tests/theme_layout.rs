@@ -46,6 +46,52 @@ fn a_themes_layout_hides_the_sidebar_parts_it_names(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
+fn show_buttons_settings_hide_and_restore_only_their_own_sidebar_parts(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://row.test/");
+    let defaults = browser.state().settings.clone();
+    assert!(defaults.show_new_tab_button && defaults.show_nav_buttons);
+    for position in ["top", "bottom"] {
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("addressBar", "sidebar")
+                .set("newTabButtonPosition", position),
+        );
+        for (new_tab, nav) in [
+            (true, true),
+            (false, true),
+            (true, false),
+            (false, false),
+            (true, true),
+        ] {
+            browser.patch(
+                cx,
+                SettingsPatch::new()
+                    .set("showNewTabButton", new_tab)
+                    .set("showNavButtons", nav),
+            );
+            browser.redraw(cx);
+            browser.settle_rows(cx);
+            let case = format!("{position}: New Tab {new_tab}, Navigation {nav}");
+            assert_eq!(
+                browser.bounds(cx, "new-tab-row").is_some(),
+                new_tab,
+                "{case}"
+            );
+            for button in ["side-back", "side-reload"] {
+                assert_eq!(
+                    browser.bounds(cx, button).is_some(),
+                    nav,
+                    "{case}: {button}"
+                );
+            }
+            assert!(browser.bounds(cx, "side-toggle").is_some(), "{case}");
+        }
+    }
+}
+
+#[gpui::test]
 fn a_themes_layout_moves_the_sidebar_field_to_the_bottom_or_hides_it(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     browser.patch(cx, SettingsPatch::new().set("addressBar", "sidebar"));

@@ -2937,10 +2937,11 @@
     {
       "id": "rust-sync-adapter:mobile-sync/src/companion/adapters/history.rs#HistoryAdapter",
       "source": "sync",
-      "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter for the native iPhone: a peer's history value is read only for its visit times (kept_times keeps finite numbers, at most MAX_VISIT_TIMES) to decide whether this phone republishes its own visit, and a tombstone only removes this phone's own entry for that URL; nothing is opened on receipt",
+      "guard": "Port of sync-adapter:historyAdapter.ts#historyAdapter for the native iPhone: a peer's history value is read only for its visit times (kept_times keeps finite numbers, at most MAX_VISIT_TIMES) to decide whether this phone republishes its own visit, and a tombstone only removes this phone's own entry for that URL, and a cleared time range (cleared_range_ms refuses one that is backwards, older than the history window or ends more than a day ahead) only keeps visits from being sent; nothing is opened on receipt",
       "checks": [
         "crates/mobile-sync/src/companion/adapters/history.rs#impl Adapter for HistoryAdapter",
         "crates/mobile-sync/src/companion/adapters/history.rs#fn kept_times",
+        "crates/sync-protocol/src/history.rs#pub fn cleared_range_ms",
         "crates/sync-protocol/src/history.rs#pub const MAX_VISIT_TIMES"
       ]
     },

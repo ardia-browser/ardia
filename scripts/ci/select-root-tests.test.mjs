@@ -14,7 +14,7 @@ import "../lib/scratch-git.mjs";
 const YAML = requirePackage("yaml");
 
 const allGlobs = readRootTestGlobs();
-const fullShards = [1, 2, 3, 4];
+const fullShards = [1, 2];
 
 test("test:root reports a worker's exit code or signal even before it reports a test", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "worker-exit-"));
@@ -67,7 +67,7 @@ test("a scoped PR gets as many shards as its estimated seconds need, whatever it
   assert.equal(plan([slow[0]]), 1);
   assert.equal(plan([slow[0]], shardOnePenalty({ RUN_DOCS: "true", RUN_PIN: "true" })), 2);
   const agentAndRelease = globSync(["scripts/dev/agent/*.test.mjs", "scripts/release/*.test.mjs", "scripts/ci/*.test.mjs"]);
-  assert.ok(plan(agentAndRelease) >= 3, String(plan(agentAndRelease)));
+  assert.equal(plan(agentAndRelease), 2, String(plan(agentAndRelease)));
   assert.deepEqual(chooseShards({ full: false, files: globSync(allGlobs) }), fullShards);
 });
 
@@ -564,11 +564,11 @@ test("a full --run leaves out no file test:root names", (t) => {
 });
 
 test("the Mac shards together run every part of every Mac-only test exactly once", () => {
-  const { matrix } = YAML.parse(readFileSync(".github/workflows/_os-macos.yml", "utf8")).jobs.scripts.strategy;
+  const shards = YAML.parse(readFileSync(".github/workflows/_os-macos.yml", "utf8")).jobs.scripts.strategy?.matrix?.shard ?? [1];
   const asMac = `Object.defineProperty(process, "platform", { value: "darwin" });\n${listUnits}`;
   const args = ["--import", `data:text/javascript,${encodeURIComponent(asMac)}`, resolve("scripts/ci/select-root-tests.mjs"), "--run-mac"];
-  const run = (SHARD) => spawnSync(process.execPath, args, { env: { PATH: process.env.PATH, FULL_CI: "true", SHARD: String(SHARD), SHARDS: String(matrix.shard.length) }, encoding: "utf8" });
-  const units = matrix.shard.flatMap((shard) => {
+  const run = (SHARD) => spawnSync(process.execPath, args, { env: { PATH: process.env.PATH, FULL_CI: "true", SHARD: String(SHARD), SHARDS: String(shards.length) }, encoding: "utf8" });
+  const units = shards.flatMap((shard) => {
     const { status, stdout, stderr } = run(shard);
     assert.equal(status, 0, stderr);
     return listed(stdout);
@@ -577,9 +577,9 @@ test("the Mac shards together run every part of every Mac-only test exactly once
   assert.ok(files.length > 25);
   assert.deepEqual(units.sort(), macTestUnits(files).sort());
   assert.deepEqual([...new Set(units.map((unit) => unit.split("#")[0]))].sort(), files.sort());
-  const beyond = run(matrix.shard.length + 1);
+  const beyond = run(shards.length + 1);
   assert.equal(beyond.status, 1);
-  assert.match(beyond.stderr, /there is no shard 3 of 2/);
+  assert.match(beyond.stderr, new RegExp(`there is no shard ${shards.length + 1} of ${shards.length}`));
 });
 
 test("the Mac shards carry even work, start their slowest parts first and split every long file", () => {

@@ -8,27 +8,38 @@ const raw = (name) => source.match(new RegExp(`const val ${name} = """(.*?)"""`)
 const script = (name) => raw(name).replace("${PUT}", raw("PUT")).replace("${BACK}", raw("BACK")).replaceAll("ARDIA_SCROLL_Y", "0");
 const parse = (text) => new Map((text ?? "").split(";").filter(Boolean).map((rule) => [rule.split(":")[0], rule.slice(rule.indexOf(":") + 1)]));
 
-function element(attribute, position, attributeApplies) {
-  let rules = parse(attribute);
+function element(written, position, attributeApplies) {
+  let attribute = written;
+  let rules = parse(written);
+  let read = true;
   const text = () => [...rules].map(([name, value]) => `${name}:${value};`).join("");
   const own = (change) => {
     change();
-    self.attribute = text();
+    read = false;
   };
   const self = {
-    attribute,
     position,
-    getAttribute: () => self.attribute,
+    getAttribute() {
+      if (!read) attribute = text();
+      read = true;
+      return attribute;
+    },
     setAttribute(_, value) {
-      self.attribute = value;
+      attribute = value;
+      read = true;
       if (attributeApplies) rules = parse(value);
     },
     removeAttribute() {
-      self.attribute = null;
+      attribute = read ? null : "";
+      read = true;
       rules = new Map();
     },
     style: {
-      setProperty: (name, value, priority) => own(() => rules.set(name, priority ? `${value} !${priority}` : value)),
+      setProperty: (name, value, priority) =>
+        own(() => {
+          if (name === "transition-property" && rules.get("transition")?.startsWith("var(")) rules.delete("transition");
+          rules.set(name, priority ? `${value} !${priority}` : value);
+        }),
       removeProperty: (name) => own(() => rules.delete(name)),
       getPropertyValue: (name) => (rules.get(name) ?? "").replace(" !important", ""),
       getPropertyPriority: (name) => (rules.get(name)?.endsWith("!important") ? "important" : ""),
@@ -51,25 +62,25 @@ function page(attribute, { position = "fixed", attributeApplies = true } = {}) {
     document: { documentElement: root, scrollingElement: root },
     getComputedStyle: (of) => ({
       position: of.position,
-      get opacity() {
+      get clipPath() {
         measured.push(of.style.cssText);
-        return "1";
+        return "none";
       },
     }),
   });
   context.window = context;
   const run = (name) => vm.runInContext(script(name), context);
   assert.equal(run("MARK"), 1);
-  return { run, measured, bar, root, hidden: () => bar.style.getPropertyValue("opacity") === "0" };
+  return { run, measured, bar, root, hidden: () => bar.style.getPropertyValue("clip-path") === "inset(50%)" };
 }
 
-for (const attribute of [null, "top:0;", "opacity:0.5;transition-property:all;"]) {
+for (const attribute of [null, "top:0;", "clip-path:circle(9px);transition-property:all;", "transition:var(--t);"]) {
   test(`an element hidden in several pieces gets its own style back (${attribute})`, () => {
     const { run, bar, hidden } = page(attribute);
     assert.deepEqual([run("HIDE_FIXED"), run("HIDE_FIXED")], [1, 0]);
     assert.ok(hidden());
     assert.equal(run("SHOW_FIXED"), 1);
-    assert.equal(bar.attribute, attribute);
+    assert.equal(bar.getAttribute(), attribute);
     assert.equal(bar.style.cssText, attribute ?? "");
   });
 }
@@ -82,7 +93,7 @@ test("a header that becomes fixed on the way down is hidden, and shown again whe
   assert.ok(hidden());
   bar.position = "static";
   assert.equal(run("HIDE_FIXED"), 1);
-  assert.equal(bar.attribute, "top:0;");
+  assert.equal(bar.getAttribute(), "top:0;");
   assert.equal(run("SHOW_FIXED"), 0);
 });
 
@@ -94,6 +105,28 @@ test("what the page changes on a hidden element stays, and an element it shows a
   assert.ok(hidden());
   run("SHOW_FIXED");
   assert.equal(bar.style.cssText, "top:9px;");
+});
+
+test("a popup that fades in during the capture stays hidden in every piece and ends as the page left it", () => {
+  const { run, bar, hidden } = page("opacity:0;");
+  run("HIDE_FIXED");
+  for (const opacity of ["0.4", "1"]) {
+    bar.style.setProperty("opacity", opacity);
+    assert.ok(hidden());
+    assert.equal(run("HIDE_FIXED"), 0);
+  }
+  run("SHOW_FIXED");
+  assert.equal(bar.style.cssText, "opacity:1;");
+});
+
+test("a clip the page sets meanwhile is hidden again and kept", () => {
+  const { run, bar, hidden } = page(null);
+  run("HIDE_FIXED");
+  bar.style.setProperty("clip-path", "circle(1px)");
+  assert.equal(run("HIDE_FIXED"), 1);
+  assert.ok(hidden());
+  run("SHOW_FIXED");
+  assert.equal(bar.style.cssText, "clip-path:circle(1px);");
 });
 
 test("a page whose policy ignores style attributes gets its elements and its root back", () => {

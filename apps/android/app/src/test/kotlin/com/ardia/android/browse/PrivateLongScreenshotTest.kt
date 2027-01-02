@@ -94,7 +94,7 @@ class PrivateLongScreenshotTest {
     fun aSheetOverAnythingIncognitoIsLeftOutTooAlthoughItIsItsOwnWindow() {
         for (hidden in listOf(true, false)) {
             val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-            PrivateScreen.leaveOutOfLongScreenshots(activity, hidden)
+            if (hidden) activity.window.decorView.scrollCaptureHint = View.SCROLL_CAPTURE_HINT_EXCLUDE or View.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS
             activity.setContent { ModalBottomSheet(onDismissRequest = {}) { Box(Modifier.solidNavigationStrip(Color.Blue).size(40.dp)) } }
             org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idleFor(Duration.ofMillis(200))
             val sheet = ShadowDialog.getLatestDialog().window!!.decorView

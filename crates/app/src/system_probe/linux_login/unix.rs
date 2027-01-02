@@ -1,6 +1,6 @@
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, Permissions};
 use std::io::{ErrorKind, Read, Write};
-use std::os::unix::fs::OpenOptionsExt;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -187,11 +187,27 @@ pub(crate) fn linux_set_open_at_login_in(autostart_dir: &Path, exe: &Path, on: b
         log::warn!("open-at-login: couldn't create autostart folder: {err}");
         return false;
     }
+    write_autostart_file(autostart_dir, &contents, None)
+}
+
+pub(crate) fn write_autostart_file(
+    autostart_dir: &Path,
+    contents: &str,
+    keep: Option<Permissions>,
+) -> bool {
+    if contents.len() as u64 > MAX_DESKTOP_ENTRY_BYTES {
+        log::warn!("open-at-login: refusing a desktop entry larger than the login check reads");
+        return false;
+    }
+    let target = autostart_dir.join(LINUX_AUTOSTART_FILE);
     let Some((staging, mut file)) = create_temp_autostart_file(autostart_dir) else {
         return false;
     };
-    let written = file
-        .write_all(contents.as_bytes())
+    let written = keep
+        .map_or(Ok(()), |kept| {
+            file.set_permissions(Permissions::from_mode(kept.mode() & 0o755))
+        })
+        .and_then(|()| file.write_all(contents.as_bytes()))
         .and_then(|()| file.sync_all());
     drop(file);
     if let Err(err) = written {

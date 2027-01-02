@@ -3443,7 +3443,10 @@ These were open at the time of the PR.
 - **Ardia's notifications.** A desktop without a notification service falls back to Chromium's own popups, as sites'
   notifications do. A click activates the window through the same Wayland activation path as above.
 - **Launch at login** starts Ardia as any launch does; it doesn't start hidden. A system-wide
-  `/etc/xdg/autostart/ardia.desktop`, which Ardia doesn't install, is neither read nor overridden.
+  `/etc/xdg/autostart/ardia.desktop`, which Ardia doesn't install, is neither read nor overridden. The entry names
+  the AppImage file or the package's `ardia-launch`. A Nix package names the profile's `ardia`, through a
+  path only this account or root can change (its store `bin/ardia` without one), and moves an older entry
+  off the store path when it next starts (`crates/app/src/system_probe/README.md`).
 - **Ctrl-scroll zoom off** (`webView.setCommandScrollZoom`) stops the zoom, and the wheel then does nothing; on the
   Mac the page scrolls instead. A site that handles Ctrl-scroll itself still gets it either way.
 - **Links to other sites and new-tab links** (Links in pinned tabs and Little Ardia windows). None of it has run in

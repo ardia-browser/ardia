@@ -189,9 +189,17 @@ crates/app/src/saved_history.rs::retire_history_file from retire_saved_history r
 crates/app/src/shared_folders/storage.rs::save_folders from crates/app/src/shared_folders/bindings.rs::save replace saves the shared folder list with a disk flush when one is removed (#13501)
 crates/app/src/system_probe/linux.rs::is_flatpak from login_item_supported exists one check for /.flatpak-info, cached for the whole run
 crates/app/src/system_probe/linux.rs::is_flatpak from set_open_at_login exists one check for /.flatpak-info, cached for the whole run
-crates/app/src/system_probe/linux_login/unix.rs::create_temp_autostart_file from linux_set_open_at_login_in open writes the login entry with a disk flush when the person changes the setting (#13501)
+crates/app/src/system_probe/linux_login/unix.rs::create_temp_autostart_file from write_autostart_file open writes the login entry with a disk flush when the person changes the setting (#13501)
 crates/app/src/system_probe/linux_login.rs::linux_login_executable from crates/app/src/system_probe/linux.rs::resolved_executable is_runnable_file writes the login entry with a disk flush when the person changes the setting (#13501)
-crates/app/src/system_probe/linux_login/unix.rs::linux_set_open_at_login_in from crates/app/src/system_probe/linux.rs::set_open_at_login canonicalize+create_dir_all+is_runnable_file+remove_file*3+rename+sync_all+write_all writes the login entry with a disk flush when the person changes the setting (#13501)
+crates/app/src/system_probe/linux_login/unix.rs::linux_set_open_at_login_in from crates/app/src/system_probe/linux.rs::set_open_at_login canonicalize+create_dir_all+is_runnable_file+remove_file writes the login entry with a disk flush when the person changes the setting (#13501)
+crates/app/src/system_probe/linux_login/unix.rs::write_autostart_file from linux_set_open_at_login_in remove_file*2+rename+sync_all+write_all writes the login entry with a disk flush when the person changes the setting (#13501)
+crates/app/src/system_probe/linux_nix.rs::follow_as_this_account from no_other_account_can_repoint read_link+symlink_metadata checks who can repoint the profile link when the person changes the setting (#19226)
+crates/app/src/system_probe/linux_nix.rs::is_private_group from another_account_can_write read_to_string*3 reads who is in a folder's group to check the profile link when the person changes the setting (#19226)
+crates/app/src/system_probe/linux_nix.rs::linked_on_path from profile_link canonicalize*2 finds the profile's ardia on PATH for the login entry when the person changes the setting (#19226)
+crates/app/src/system_probe/linux_nix.rs::no_other_account_can_repoint from linked_on_path canonicalize+metadata checks who can repoint the profile link when the person changes the setting (#19226)
+crates/app/src/system_probe/linux_nix.rs::no_other_account_can_repoint from profile_link canonicalize+metadata checks who can repoint the profile link when the person changes the setting (#19226)
+crates/app/src/system_probe/linux_nix.rs::out_of_reach from another_account_can_write symlink_metadata checks who can repoint the profile link when the person changes the setting (#19226)
+crates/app/src/system_probe/linux_nix.rs::profile_link from login_command is_runnable_file checks the profile link kept from earlier in the run when the person changes the setting (#19226)
 crates/app/src/system_state/linux.rs::read_memory_now from crates/app/src/system_state/mod.rs::current_for_hub read_lossy /proc answers from memory, not from a disk
 crates/app/src/system_state/linux.rs::read_memory_now from crates/app/src/system_state/mod.rs::global read_lossy /proc answers from memory, not from a disk
 crates/app/src/system_state/linux/psi.rs::own_pressure_files from sampled_psi_pressure read_lossy the kernel's memory pressure files answer from memory, not from a disk

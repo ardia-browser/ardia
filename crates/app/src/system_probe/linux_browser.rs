@@ -49,7 +49,7 @@ fn starts_copy(command: &str, path: &OsStr, exe: &Path, launch: &Path) -> bool {
     program(command, path).is_some_and(|file| launches_copy(&file, exe, launch, nix_prefix(exe)))
 }
 
-fn nix_prefix(exe: &Path) -> Option<&Path> {
+pub(super) fn nix_prefix(exe: &Path) -> Option<&Path> {
     exe.ancestors().nth(3).filter(|prefix| {
         prefix.join("lib/ardia/ardia") == exe
             && read_desktop_entry(&exe.with_file_name(MARKER_NAME))
@@ -974,5 +974,434 @@ mod tests {
         assert!(!matches(&moved.join("ardia-launch"), &wrapper));
         fs::remove_file(&image).unwrap();
         assert!(!matches(&image, &plain));
+    }
+
+    mod nix_login {
+        use std::fs;
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        use std::path::{Path, PathBuf};
+
+        use super::executable;
+        use crate::platform::linux_login::linux_escape_exec;
+        use crate::platform::system_probe::{login_item, set_open_at_login};
+
+        const STEP: &str = "ARDIA_TEST_NIX_LOGIN_STEP";
+        const LINK: &str = "ARDIA_TEST_NIX_LOGIN_LINK";
+        const UPGRADE: &str = "ARDIA_TEST_NIX_LOGIN_UPGRADE";
+        const LOOSEN: &str = "ARDIA_TEST_NIX_LOGIN_LOOSEN";
+
+        #[test]
+        fn login_item_of_an_installed_copy() {
+            let Ok(step) = std::env::var(STEP) else {
+                return;
+            };
+            crate::control_peer::remember_own_executable();
+            if step == "upgraded-while-running" {
+                login_item();
+                let link = std::env::var_os(LINK).unwrap();
+                fs::remove_file(&link).unwrap();
+                symlink(std::env::var_os(UPGRADE).unwrap(), &link).unwrap();
+                if let Some(folder) = std::env::var_os(LOOSEN) {
+                    fs::set_permissions(folder, fs::Permissions::from_mode(0o777)).unwrap();
+                }
+            }
+            if step != "read" {
+                assert!(set_open_at_login(true));
+            }
+            println!("login item: {:?}", login_item());
+        }
+
+        struct Machine {
+            root: tempfile::TempDir,
+        }
+
+        impl Machine {
+            fn new() -> Self {
+                let root = tempfile::tempdir().unwrap();
+                fs::set_permissions(root.path(), fs::Permissions::from_mode(0o755)).unwrap();
+                fs::create_dir_all(root.path().join("config/autostart")).unwrap();
+                let machine = Self { root };
+                machine.folder("profile/bin", 0o755);
+                machine
+            }
+
+            fn path(&self, name: &str) -> PathBuf {
+                self.root.path().canonicalize().unwrap().join(name)
+            }
+
+            fn folder(&self, name: &str, mode: u32) -> PathBuf {
+                let folder = self.path(name);
+                fs::create_dir_all(&folder).unwrap();
+                let root = self.path("");
+                for part in folder.ancestors().skip(1).take_while(|part| *part != root) {
+                    fs::set_permissions(part, fs::Permissions::from_mode(0o755)).unwrap();
+                }
+                fs::set_permissions(&folder, fs::Permissions::from_mode(mode)).unwrap();
+                folder
+            }
+
+            fn package(&self, name: &str, manager: &str) -> PathBuf {
+                let package = self.path("store").join(name);
+                self.folder(&format!("store/{name}/lib/ardia"), 0o755);
+                self.folder(&format!("store/{name}/bin"), 0o755);
+                let program = std::env::current_exe().unwrap();
+                let copy = package.join("lib/ardia/ardia");
+                if fs::hard_link(&program, &copy).is_err() {
+                    fs::copy(&program, &copy).unwrap();
+                }
+                fs::write(package.join("lib/ardia/package-manager"), manager).unwrap();
+                for script in ["lib/ardia/ardia-launch", "bin/ardia"] {
+                    executable(&package.join(script), "#!/bin/sh\n");
+                }
+                package
+            }
+
+            fn link(&self) -> PathBuf {
+                self.path("profile/bin/ardia")
+            }
+
+            fn install(&self, package: &Path) {
+                let _ = fs::remove_file(self.link());
+                symlink(package.join("bin/ardia"), self.link()).unwrap();
+            }
+
+            fn entry(&self) -> PathBuf {
+                self.path("config/autostart/ardia.desktop")
+            }
+
+            fn save(&self, command: &str, rest: &str) {
+                let text = format!(
+                    "[Desktop Entry]\nType=Application\nName=Ardia\nExec={command}\nIcon=ardia\n{rest}"
+                );
+                fs::write(self.entry(), text).unwrap();
+            }
+
+            fn exec(&self) -> String {
+                let text = fs::read_to_string(self.entry()).unwrap();
+                text.lines()
+                    .find_map(|line| line.strip_prefix("Exec="))
+                    .unwrap()
+                    .to_owned()
+            }
+
+            fn run(&self, package: &Path, step: &str, environment: &[(&str, &str)]) -> String {
+                let search = std::env::join_paths([
+                    package.join("bin"),
+                    self.path("profile/bin"),
+                    "/usr/bin".into(),
+                    "/bin".into(),
+                ])
+                .unwrap();
+                let name = concat!(module_path!(), "::login_item_of_an_installed_copy");
+                let (_, name) = name.split_once("::").unwrap();
+                let mut copy = std::process::Command::new(package.join("lib/ardia/ardia"));
+                copy.args(["--exact", name, "--nocapture"])
+                    .env("HOME", self.path("home"))
+                    .env("XDG_CONFIG_HOME", self.path("config"))
+                    .env("PATH", search)
+                    .env_remove(::state::persistence::DATA_DIR_ENV)
+                    .env_remove("APPIMAGE")
+                    .env_remove("APPDIR")
+                    .env_remove("FLATPAK_ID")
+                    .env(STEP, step)
+                    .envs(environment.iter().copied())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped());
+                let output = crate::spawn::spawn(&mut copy)
+                    .unwrap()
+                    .wait_with_output()
+                    .unwrap();
+                let said = String::from_utf8_lossy(&output.stdout).into_owned();
+                assert!(
+                    output.status.success(),
+                    "{said}{}",
+                    String::from_utf8_lossy(&output.stderr)
+                );
+                let (_, item) = said.split_once("login item: ").expect(&said);
+                item.lines().next().unwrap().to_owned()
+            }
+        }
+
+        fn text(path: &Path) -> &str {
+            path.to_str().unwrap()
+        }
+
+        fn exec_of(path: &Path) -> String {
+            linux_escape_exec(text(path)).unwrap()
+        }
+
+        fn quoted(path: &Path) -> String {
+            let exec = exec_of(path);
+            if exec.starts_with('"') {
+                exec
+            } else {
+                format!("\"{exec}\"")
+            }
+        }
+
+        #[test]
+        fn a_nix_install_opens_at_login_through_the_profile_link_after_an_upgrade() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            machine.install(&first);
+            assert_eq!(machine.run(&first, "turn-on", &[]), "Enabled");
+            assert_eq!(
+                machine.exec(),
+                exec_of(&machine.link()),
+                "Open at Login must name the profile link, not a store path"
+            );
+
+            let second = machine.package("bbbb-ardia-2.0", "nix\n");
+            machine.install(&second);
+            fs::remove_dir_all(&first).unwrap();
+            assert_eq!(machine.run(&second, "read", &[]), "Enabled");
+            assert_eq!(machine.exec(), exec_of(&machine.link()));
+            assert_eq!(
+                machine.link().canonicalize().unwrap(),
+                second.join("bin/ardia")
+            );
+        }
+
+        #[test]
+        fn an_entry_saved_with_a_store_path_moves_to_the_profile_link() {
+            let machine = Machine::new();
+            let old = machine.package("aaaa-ardia-1.0", "nix\n");
+            let current = machine.package("bbbb-ardia-2.0", "nix\n");
+            machine.install(&current);
+            let gone = machine.path("store/cccc-ardia-0.9");
+            for saved in [
+                exec_of(&old.join("lib/ardia/ardia-launch")),
+                exec_of(&gone.join("lib/ardia/ardia-launch")),
+                exec_of(&gone.join("lib/ardia/ardia")),
+                exec_of(&gone.join("bin/ardia")),
+                quoted(&old.join("bin/ardia")),
+            ] {
+                machine.save(&saved, "X-Delay=5\n");
+                assert_eq!(machine.run(&current, "read", &[]), "Enabled", "{saved:?}");
+                assert_eq!(
+                    fs::read_to_string(machine.entry()).unwrap(),
+                    format!(
+                        "[Desktop Entry]\nType=Application\nName=Ardia\nExec={}\nIcon=ardia\nX-Delay=5\n",
+                        exec_of(&machine.link())
+                    ),
+                    "{saved:?}"
+                );
+            }
+
+            let saved = old.join("lib/ardia/ardia-launch");
+            let switch = r#"--ozone-platform=wayland "a\\\\b\tc""#;
+            machine.save(&format!("{} {switch}", quoted(&saved)), "Hidden=true\n");
+            assert_eq!(machine.run(&current, "read", &[]), "NotRegistered");
+            assert_eq!(
+                machine.exec(),
+                format!("{} {switch}", exec_of(&machine.link()))
+            );
+            assert!(
+                fs::read_to_string(machine.entry())
+                    .unwrap()
+                    .ends_with("Hidden=true\n")
+            );
+
+            let tabbed = "\t--incognito  \t\"a \tb\"";
+            machine.save(&format!("{}{tabbed}", exec_of(&saved)), "");
+            machine.run(&current, "read", &[]);
+            assert_eq!(
+                machine.exec(),
+                format!("{}{tabbed}", exec_of(&machine.link()))
+            );
+        }
+
+        #[test]
+        fn other_entries_keep_the_program_they_name() {
+            let machine = Machine::new();
+            let old = machine.package("aaaa-ardia-1.0", "nix\n");
+            let current = machine.package("bbbb-ardia-2.0", "nix\n");
+            let other = machine.package("cccc-helium-1.0", "nix\n");
+            let tarball = machine.package("dddd-ardia-3.0", "");
+            let own_wrapper = machine.package("eeee-my-ardia-wrapper", "nix\n");
+            machine.install(&current);
+            let launcher = old.join("lib/ardia/ardia-launch");
+
+            for saved in [
+                "ardia".to_owned(),
+                "/usr/bin/ardia".to_owned(),
+                "/opt/store/aaaa-ardia-1.0/lib/ardia/ardia-launch".to_owned(),
+                exec_of(&other.join("lib/ardia/ardia-launch")),
+                exec_of(&old.join("lib/ardia/chrome-sandbox")),
+                exec_of(&own_wrapper.join("bin/ardia")),
+            ] {
+                machine.save(&saved, "");
+                machine.run(&current, "read", &[]);
+                assert_eq!(machine.exec(), saved);
+            }
+
+            machine.save(&exec_of(&launcher), "");
+            let scratch = [(::state::persistence::DATA_DIR_ENV, "a-scratch-dir")];
+            machine.run(&current, "read", &scratch);
+            assert_eq!(machine.exec(), exec_of(&launcher));
+            machine.run(&tarball, "read", &[]);
+            assert_eq!(machine.exec(), exec_of(&launcher));
+
+            let managed = machine.path("home-manager.desktop");
+            fs::rename(machine.entry(), &managed).unwrap();
+            symlink(&managed, machine.entry()).unwrap();
+            machine.run(&current, "read", &[]);
+            assert!(machine.entry().is_symlink());
+            assert_eq!(machine.exec(), exec_of(&launcher));
+        }
+
+        #[test]
+        fn a_copy_still_running_after_an_upgrade_keeps_naming_the_profile_link() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            let second = machine.package("bbbb-ardia-2.0", "nix\n");
+            machine.install(&first);
+            let link = machine.link();
+            let upgrade = second.join("bin/ardia");
+            let environment = [(LINK, text(&link)), (UPGRADE, text(&upgrade))];
+            assert_eq!(
+                machine.run(&first, "upgraded-while-running", &environment),
+                "Enabled"
+            );
+            assert_eq!(machine.exec(), exec_of(&link));
+        }
+
+        #[test]
+        fn a_link_an_upgrade_left_behind_is_dropped_once_others_can_repoint_it() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            let second = machine.package("bbbb-ardia-2.0", "nix\n");
+            machine.install(&first);
+            let link = machine.link();
+            let upgrade = second.join("bin/ardia");
+            let folder = machine.path("profile/bin");
+            let environment = [
+                (LINK, text(&link)),
+                (UPGRADE, text(&upgrade)),
+                (LOOSEN, text(&folder)),
+            ];
+            assert_eq!(
+                machine.run(&first, "upgraded-while-running", &environment),
+                "Enabled"
+            );
+            assert_eq!(machine.exec(), exec_of(&first.join("bin/ardia")));
+        }
+
+        #[test]
+        fn a_link_reached_through_a_folder_others_can_change_is_not_saved() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            machine.install(&first);
+            let wrapper = first.join("bin/ardia");
+
+            let team = machine.folder("team/profile/bin", 0o755);
+            symlink(&wrapper, team.join("ardia")).unwrap();
+            let loose = machine.folder("loose", 0o755);
+            symlink(&wrapper, loose.join("ardia")).unwrap();
+            symlink(machine.path("team/profile"), loose.join("profile")).unwrap();
+            let chained = machine.folder("chained/bin", 0o755);
+            symlink("../../loose/ardia", chained.join("ardia")).unwrap();
+
+            for (folder, mode, search, accepted) in [
+                ("team", 0o757, &team, false),
+                ("team", 0o1777, &team, true),
+                ("loose", 0o777, &chained, false),
+                ("loose", 0o755, &chained, true),
+                ("loose", 0o777, &loose.join("profile/bin"), false),
+                ("loose", 0o755, &loose.join("profile/bin"), true),
+            ] {
+                machine.folder(folder, mode);
+                let path = std::env::join_paths([search, &machine.path("profile/bin")]).unwrap();
+                let environment = [("PATH", path.to_str().unwrap())];
+                assert_eq!(machine.run(&first, "turn-on", &environment), "Enabled");
+                let named = if accepted {
+                    search.join("ardia")
+                } else {
+                    machine.link()
+                };
+                assert_eq!(machine.exec(), exec_of(&named), "{folder} {mode:o}");
+                machine.folder(folder, 0o755);
+            }
+        }
+
+        #[test]
+        fn a_moved_entry_keeps_its_permissions_but_no_write_access_for_others() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            machine.install(&first);
+            for (saved, moved) in [(0o600, 0o600), (0o664, 0o644), (0o777, 0o755)] {
+                machine.save(&exec_of(&first.join("lib/ardia/ardia-launch")), "");
+                fs::set_permissions(machine.entry(), fs::Permissions::from_mode(saved)).unwrap();
+                assert_eq!(machine.run(&first, "read", &[]), "Enabled");
+                assert_eq!(machine.exec(), exec_of(&machine.link()));
+                let mode = fs::metadata(machine.entry()).unwrap().permissions().mode();
+                assert_eq!(mode & 0o7777, moved, "{saved:o}");
+            }
+        }
+
+        #[test]
+        fn a_profile_link_the_entry_cannot_hold_is_not_saved() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            machine.install(&first);
+            let unnamable = machine.folder("profile=work/bin", 0o755);
+            symlink(first.join("bin/ardia"), unnamable.join("ardia")).unwrap();
+            let search = std::env::join_paths([&unnamable, &machine.path("profile/bin")]).unwrap();
+            let environment = [("PATH", search.to_str().unwrap())];
+            assert_eq!(machine.run(&first, "turn-on", &environment), "Enabled");
+            assert_eq!(machine.exec(), exec_of(&machine.link()));
+
+            let long = machine.folder(&"long".repeat(50), 0o755);
+            symlink(first.join("bin/ardia"), long.join("ardia")).unwrap();
+            let command = exec_of(&first.join("lib/ardia/ardia-launch"));
+            machine.save(&command, "#");
+            let mut largest = fs::read(machine.entry()).unwrap();
+            largest.resize(64 * 1024, b'#');
+            fs::write(machine.entry(), &largest).unwrap();
+            let environment = [("PATH", text(&long))];
+            assert_eq!(machine.run(&first, "read", &environment), "Enabled");
+            assert_eq!(fs::read(machine.entry()).unwrap(), largest);
+        }
+
+        #[test]
+        fn a_link_another_account_could_repoint_is_not_saved() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            machine.install(&first);
+            let shared = machine.folder("shared/bin", 0o755);
+            symlink(first.join("bin/ardia"), shared.join("ardia")).unwrap();
+            let search = std::env::join_paths([&shared, &machine.path("profile/bin")]).unwrap();
+            let environment = [("PATH", search.to_str().unwrap())];
+            for (mode, named) in [
+                (0o757, machine.link()),
+                (0o1777, machine.link()),
+                (0o755, shared.join("ardia")),
+            ] {
+                machine.folder("shared/bin", mode);
+                assert_eq!(machine.run(&first, "turn-on", &environment), "Enabled");
+                assert_eq!(machine.exec(), exec_of(&named), "{mode:o}");
+            }
+        }
+
+        #[test]
+        fn without_a_profile_link_the_package_wrapper_is_saved() {
+            let machine = Machine::new();
+            let first = machine.package("aaaa-ardia-1.0", "nix\n");
+            assert_eq!(machine.run(&first, "turn-on", &[]), "Enabled");
+            let wrapper = first.join("bin/ardia");
+            assert_eq!(machine.exec(), exec_of(&wrapper));
+
+            let second = machine.package("bbbb-ardia-2.0", "nix\n");
+            machine.run(&second, "read", &[]);
+            assert_eq!(machine.exec(), exec_of(&wrapper));
+
+            machine.save(&exec_of(&first.join("lib/ardia/ardia-launch")), "");
+            assert_eq!(machine.run(&first, "read", &[]), "Enabled");
+            assert_eq!(machine.exec(), exec_of(&wrapper));
+
+            fs::remove_dir_all(&first).unwrap();
+            assert_eq!(machine.run(&second, "read", &[]), "Enabled");
+            assert_eq!(machine.exec(), exec_of(&second.join("bin/ardia")));
+        }
     }
 }

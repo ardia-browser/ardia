@@ -28,16 +28,39 @@ export function fromUtf8(bytes: Uint8Array): string {
     const first = bytes[index];
     let code = 0xfffd;
     let width = 1;
-    if (first < 0x80) code = first;
-    else if (first >= 0xc2 && first < 0xe0 && index + 1 < bytes.length) {
-      code = ((first & 31) << 6) | (bytes[index + 1] & 63);
-      width = 2;
-    } else if (first >= 0xe0 && first < 0xf0 && index + 2 < bytes.length) {
-      code = ((first & 15) << 12) | ((bytes[index + 1] & 63) << 6) | (bytes[index + 2] & 63);
-      width = 3;
-    } else if (first >= 0xf0 && first < 0xf5 && index + 3 < bytes.length) {
-      code = ((first & 7) << 18) | ((bytes[index + 1] & 63) << 12) | ((bytes[index + 2] & 63) << 6) | (bytes[index + 3] & 63);
-      width = 4;
+    if (first < 0x80) {
+      code = first;
+    } else if (first >= 0xc2 && first < 0xe0) {
+      if (index + 1 < bytes.length && (bytes[index + 1] & 0xc0) === 0x80) {
+        code = ((first & 31) << 6) | (bytes[index + 1] & 63);
+        width = 2;
+      }
+    } else if (first >= 0xe0 && first < 0xf0) {
+      const b1Min = first === 0xe0 ? 0xa0 : 0x80;
+      const b1Max = first === 0xed ? 0x9f : 0xbf;
+      if (index + 1 < bytes.length && bytes[index + 1] >= b1Min && bytes[index + 1] <= b1Max) {
+        if (index + 2 < bytes.length && (bytes[index + 2] & 0xc0) === 0x80) {
+          code = ((first & 15) << 12) | ((bytes[index + 1] & 63) << 6) | (bytes[index + 2] & 63);
+          width = 3;
+        } else {
+          width = 2;
+        }
+      }
+    } else if (first >= 0xf0 && first < 0xf5) {
+      const b1Min = first === 0xf0 ? 0x90 : 0x80;
+      const b1Max = first === 0xf4 ? 0x8f : 0xbf;
+      if (index + 1 < bytes.length && bytes[index + 1] >= b1Min && bytes[index + 1] <= b1Max) {
+        if (index + 2 < bytes.length && (bytes[index + 2] & 0xc0) === 0x80) {
+          if (index + 3 < bytes.length && (bytes[index + 3] & 0xc0) === 0x80) {
+            code = ((first & 7) << 18) | ((bytes[index + 1] & 63) << 12) | ((bytes[index + 2] & 63) << 6) | (bytes[index + 3] & 63);
+            width = 4;
+          } else {
+            width = 3;
+          }
+        } else {
+          width = 2;
+        }
+      }
     }
     out += String.fromCodePoint(code);
     index += width;

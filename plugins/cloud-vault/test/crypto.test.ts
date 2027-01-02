@@ -197,3 +197,22 @@ test("unsafe or unsupported code setups are refused", () => {
   assert.throws(() => parseTotp("JBSWY3DP", true), /too short/);
   assert.equal(parseTotp("JBSWY3DP").secret, "JBSWY3DP");
 });
+
+test("fromUtf8 matches TextDecoder on malformed, truncated, overlong, surrogate and out-of-range UTF-8", () => {
+  const decoder = new TextDecoder("utf-8");
+  for (const sample of [
+    new Uint8Array([0xf4, 0x90, 0x80, 0x80]),
+    new Uint8Array([0xe0, 0x80, 0x80]),
+    new Uint8Array([0xed, 0xa0, 0x80]),
+    new Uint8Array([0xc2, 0x41]),
+    new Uint8Array([0xf0, 0x80, 0x80, 0x80]),
+    new Uint8Array([0xe1, 0x80, 0x41]),
+    new Uint8Array([0xe2, 0x82]),
+    new Uint8Array([0xf1, 0x80, 0x41]),
+    new Uint8Array([0xf1, 0x80, 0x80, 0x41]),
+    new Uint8Array([0xf1, 0x80]),
+    new Uint8Array([0xf1, 0x80, 0x80]),
+  ]) {
+    assert.equal(fromUtf8(sample), decoder.decode(sample));
+  }
+});

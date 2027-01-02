@@ -120,6 +120,7 @@ impl Shell {
             ShellEffect::ActivateNotification { window, token } => {
                 if !self.coordinator.config().background
                     && let Some(handle) = self.coordinator.gpui_window(&window)
+                    && !Self::retarget_or_cancel_space_switch(handle, cx)
                 {
                     let _ = handle.update(cx, |_, window, _| {
                         window.activate_window_with_token(token.as_deref());

@@ -4765,6 +4765,11 @@ test("Wayland external links forward the launch token to the routed surface", ()
   assert.match(presentation, /if !background && !switches_space \{\s*crate::little_space::retarget_or_cancel\(None\);\s*\}[^]*?match crate::window_present::open_presentation/);
   const request = fn(`${app}/shell/effects.rs`, "request_focus");
   assert.match(request, /if background \{[^]*?else if !Self::retarget_or_cancel_space_switch\(handle, cx\) \{\s*Self::focus_window\(handle, token.as_deref\(\), cx\)/);
+  assert.match(fn(`${app}/shell/effects.rs`, "apply"), /ShellEffect::ActivateNotification \{ window, token \} => \{[^]*?!Self::retarget_or_cancel_space_switch\(handle, cx\)[^]*?activate_window_with_token/);
+  assert.match(fn(`${app}/shell/utility.rs`, "raise_utility"), /if activates \{\s*crate::little_space::retarget_or_cancel\(None\);\s*\}[^]*?bring_app_forward/);
+  assert.match(fn(`${app}/shell/utility.rs`, "show_utility"), /if self\.raise_utility\(kind, activates, cx\) \{\s*return;\s*\}\s*if activates \{\s*crate::little_space::retarget_or_cancel\(None\);\s*\}/);
+  assert.match(fn(`${app}/shell/utility.rs`, "toggle_little_search"), /if !background \{\s*crate::little_space::retarget_or_cancel\(None\);\s*\}[^]*?ui::little_search::open/);
+  assert.match(fn(`${app}/shell/downloads.rs`, "come_forward_to_ask"), /crate::little_space::retarget_or_cancel\(None\);\s*return Self::activate_app\(cx\);[^]*?crate::little_space::retarget_or_cancel\(None\);\s*Self::focus_window\(window, None, cx\);/);
   assert.match(fn(`${app}/shell/utility.rs`, "retarget_or_cancel_space_switch"), /crate::little_space::retarget_or_cancel\(Self::native_for_space_switch\(handle, cx\)\)/);
   assert.match(fn(`${app}/little_space/macos.rs`, "retarget_or_cancel"), /resolve_outcome\(SwitchOutcome::Cancel \{ survivors \}\)/);
   assert.match(request, /pending_focus\.take\(\)\.filter\(\|\(id, _\)\| id == &window\)[^]*?token\.or_else\(\|\| pending\.and_then\(\|\(_, token\)\| token\)\)[^]*?pending_focus = Some\(\(window, token\)\)/);

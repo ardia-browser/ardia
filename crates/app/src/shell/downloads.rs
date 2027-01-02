@@ -128,10 +128,12 @@ impl Shell {
                     .flatten()
             });
         let Some(window) = window else {
+            crate::little_space::retarget_or_cancel(None);
             return Self::activate_app(cx);
         };
         let front = ui::keybindings::page_keyboard::window_with_keyboard(cx);
         if Self::QUIT_QUESTIONS_ARE_APP_WIDE || front != Some(window.window_id()) {
+            crate::little_space::retarget_or_cancel(None);
             Self::focus_window(window, None, cx);
         }
     }

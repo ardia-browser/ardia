@@ -103,6 +103,9 @@ impl Shell {
             return;
         }
         let background = self.coordinator.config().background;
+        if !background {
+            crate::little_space::retarget_or_cancel(None);
+        }
         let ui: std::sync::Arc<dyn UiHost> = self.coordinator.clone();
         match ui::little_search::open(ui, background, cx) {
             Ok(handle) => {
@@ -160,6 +163,9 @@ impl Shell {
         let Some(handle) = self.utility.get(&kind).copied() else {
             return false;
         };
+        if activates {
+            crate::little_space::retarget_or_cancel(None);
+        }
         let _ = handle.update(cx, |_, window, _| {
             crate::window_roles::float_utility(window, kind)
         });
@@ -177,6 +183,9 @@ impl Shell {
         let activates = activate && !background;
         if self.raise_utility(kind, activates, cx) {
             return;
+        }
+        if activates {
+            crate::little_space::retarget_or_cancel(None);
         }
         let ui: std::sync::Arc<dyn UiHost> = self.coordinator.clone();
         let opening = match kind {

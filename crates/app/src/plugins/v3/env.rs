@@ -556,7 +556,7 @@ impl V3Env for CoordinatorV3Env {
             self.with(|c| {
                 c.theme_stale();
                 c.signal.emit(ui::host_data::HostTopics::PLUGINS);
-                c.wake();
+                c.mark_dirty();
             });
         }
     }

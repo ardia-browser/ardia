@@ -78,6 +78,20 @@ test("a key pair whose public half can't be written leaves no private key behind
   }
 });
 
+test("a write that fails partway leaves nothing, so the same command works again", { skip: skip || process.platform === "win32" }, () => {
+  const dir = testFolder("post-quantum-test-");
+  const [key, pub, manifest, signature] = ["key.pem", "pub.pem", "manifest", "signature"].map((name) => join(dir, name));
+  writeFileSync(manifest, MANIFESTS.linux);
+  const sign = ["sign", "--platform", "linux", "--key", key, "--public-key", pub, "--manifest", manifest, "--signature", signature];
+  for (const [args, made] of [[["keygen", "--key", key, "--public-key", pub], [key, pub]], [sign, [signature]]]) {
+    const full = spawnSync("/bin/bash", ["-c", 'ulimit -f 1 && exec "$@"', "bash", process.execPath, SCRIPT, ...args], { encoding: "utf8" });
+    assert.equal(full.status, 1, full.stderr);
+    assert.deepEqual(made.filter((path) => existsSync(path)), []);
+    assert.deepEqual(run(...args), { status: 0, stderr: "" });
+  }
+  assert.equal(statSync(signature).size, SIGNATURE_BYTES);
+});
+
 test("signing refuses another public key, a missing half and an unknown platform", { skip }, () => {
   const { privateKey, publicKey } = generateKeys();
   const manifest = Buffer.from(MANIFESTS.linux);

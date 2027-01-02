@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { createPrivateKey, createPublicKey, generateKeyPairSync, sign, verify } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
-import { readFile, rm, stat, writeFile } from "node:fs/promises";
+import { open, readFile, rm, stat } from "node:fs/promises";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
@@ -72,6 +72,16 @@ async function readPrivateKey(path) {
   return readFile(path, "utf8");
 }
 
+async function writeNew(path, data, mode = 0o666) {
+  const file = await open(path, "wx", mode);
+  try {
+    await file.writeFile(data).finally(() => file.close());
+  } catch (error) {
+    await rm(path);
+    throw error;
+  }
+}
+
 const OPTIONS = {
   keygen: ["key", "public-key"],
   sign: ["platform", "key", "public-key", "manifest", "signature"],
@@ -82,9 +92,9 @@ const COMMANDS = {
   async keygen(options) {
     for (const path of [options.key, options["public-key"]]) if (existsSync(path)) throw new Error(`${path} already exists`);
     const keys = generateKeys();
-    await writeFile(options.key, keys.privateKey, { mode: 0o600, flag: "wx" });
+    await writeNew(options.key, keys.privateKey, 0o600);
     try {
-      await writeFile(options["public-key"], keys.publicKey, { flag: "wx" });
+      await writeNew(options["public-key"], keys.publicKey);
     } catch (error) {
       await rm(options.key);
       throw error;
@@ -92,7 +102,7 @@ const COMMANDS = {
   },
   async sign(options) {
     const [manifest, privateKey, publicKey] = await Promise.all([readFile(options.manifest), readPrivateKey(options.key), readFile(options["public-key"], "utf8")]);
-    await writeFile(options.signature, signManifest(options.platform, manifest, privateKey, publicKey), { flag: "wx" });
+    await writeNew(options.signature, signManifest(options.platform, manifest, privateKey, publicKey));
   },
   async verify(options) {
     const [manifest, signature, publicKey] = await Promise.all([readFile(options.manifest), readFile(options.signature), readFile(options["public-key"], "utf8")]);

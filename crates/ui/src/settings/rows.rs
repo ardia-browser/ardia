@@ -436,10 +436,10 @@ use Control::{Button, Cards as CardChoice, Checklist, Link, Note, Popup, Segment
 use Custom as C;
 use Pane::{Advanced, Appearance, Automations, General, Plugins, Profiles, Shortcuts, Tabs};
 
-pub const CLI_PRIVATE_WINDOWS_LINE: &str = "A program can open a private window only it can see, which closes when it disconnects. It shares sign-ins with your other private windows.";
+pub const CLI_PRIVATE_WINDOWS_LINE: &str = "Let CLI clients open temporary private windows. Shares sessions with your other private windows.";
 
 pub const CONTROL_PILL_LINE: &str =
-    "While a program controls Ardia, a pill at the bottom of the page shows its icon and Stop.";
+    "Display a floating Stop button while a CLI client is using Ardia.";
 const NEEDS_SIDEBAR: &str = "Use vertical tabs to change this";
 const NEEDS_CALENDAR: &str = "Allow calendar access to use this";
 const NEEDS_AUTOMATIC: &str = "Set Engine to Automatic in General to use this";
@@ -1211,7 +1211,7 @@ pub const ROWS: &[Row] = &[
         .explains(CLI_PRIVATE_WINDOWS_LINE)
         .keys("private incognito window cli ardia command agent private browsing session open private windows programs")
         .when(When::NoOfficialCli, ""),
-    row("advanced.showCliPill", Advanced, "Automation", "Show the control pill", Toggle("showCliPill"))
+    row("advanced.showCliPill", Advanced, "Automation", "Show indicator", Toggle("showCliPill"))
         .explains(CONTROL_PILL_LINE)
         .keys("cli control pill is controlling agent claude code codex hide dismiss turn off banner indicator stop icon compact")
         .when(When::NoOfficialCli, ""),

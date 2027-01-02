@@ -859,11 +859,13 @@ fn what_it_gets_always_lists_the_plugins_access(cx: &mut TestAppContext) {
     listed[0].consent = vec![
         crate::host::PluginLine {
             icon: "terminal".into(),
-            text: "Ardia control: every tab".into(),
+            text: "Browser control: Access all tabs, signed-in sites, uploads, and downloads."
+                .into(),
         },
         crate::host::PluginLine {
             icon: "terminal".into(),
-            text: "Subprocesses: Puts the ardia command on your PATH".into(),
+            text: "CLI binary: Install ardia on your PATH so it can run even when Ardia is closed."
+                .into(),
         },
     ];
     host.set_plugin_details(listed);

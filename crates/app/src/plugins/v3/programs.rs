@@ -18,10 +18,11 @@ use crate::plugins::programs::{self, Places, Program, registry_refusal};
 use crate::plugins::records::approval_hash;
 
 pub const STORE: &str = "ProgramsV3";
-pub const SPOOFED_OFFICIAL: &str = "it says it's one of Ardia's official plugins, but it isn't the copy Ardia's catalog pins, so its programs stay off PATH";
-pub const NO_FOLDER: &str = "its folder couldn't be read";
-pub const ADOPTION_BUSY: &str = "the old ardia install's installer kept its folder locked, so nothing changed; quit it and try again";
-pub const UNREVIEWED: &str = "its plugin.json changed since you approved it, so its programs stay off PATH until you review it again";
+pub const SPOOFED_OFFICIAL: &str = "Plugin does not match Ardia's official catalog.";
+pub const NO_FOLDER: &str = "Plugin folder could not be read.";
+pub const ADOPTION_BUSY: &str =
+    "The previous ardia installer is still locking its folder. Quit it and retry.";
+pub const UNREVIEWED: &str = "plugin.json changed since approval. Review permissions to continue.";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LinkState {

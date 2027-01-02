@@ -13,8 +13,8 @@ use std::collections::HashMap;
 use std::time::Instant;
 
 use gpui::{
-    AnyElement, Context, Entity, IntoElement, ParentElement, SharedString, Styled, Subscription,
-    Window, div, prelude::*,
+    AnyElement, Context, Entity, FontWeight, HighlightStyle, IntoElement, ParentElement,
+    SharedString, Styled, StyledText, Subscription, Window, div, prelude::*,
 };
 use state::model::TabPin;
 use state::omnibox::url::host_of;
@@ -395,7 +395,7 @@ pub fn official_view(
                         },
                         None => OfficialView {
                             status: Some(format!(
-                                "Version {} is ready. Review what it gets to update.",
+                                "Version {} is ready. Review its permissions to update.",
                                 plugin.update.as_deref().unwrap_or_default()
                             )),
                             action: Some("update"),
@@ -470,25 +470,15 @@ pub fn official_view(
     }
 }
 
-fn programs_of(view: &SettingsWindowView, name: &str) -> Option<ProgramsStatus> {
+fn programs_of(view: &SettingsWindowView, name: &str) -> Option<PluginPrograms> {
     view.host
         .plugin_programs()
         .into_iter()
         .find(|entry| entry.plugin == name)
-        .map(|entry: PluginPrograms| entry.status)
 }
 
 pub fn link_problem(status: &ProgramsStatus) -> Option<String> {
-    let reasons = match status {
-        ProgramsStatus::Failed { reason } => reason.clone(),
-        ProgramsStatus::Linked { refused, .. } if !refused.is_empty() => refused
-            .iter()
-            .map(|(_, reason)| reason.as_str())
-            .collect::<Vec<_>>()
-            .join("; "),
-        ProgramsStatus::Linked { .. } | ProgramsStatus::Linking => return None,
-    };
-    Some(format!("Not on your PATH: {reasons}"))
+    status::link_problem_for(status, &[])
 }
 
 fn lists_commands(detail: &PluginDetail) -> bool {
@@ -670,7 +660,7 @@ pub(crate) fn official_shown(
     view: &SettingsWindowView,
     plugin: &OfficialPlugin,
     detail: Option<&PluginDetail>,
-    programs: Option<&ProgramsStatus>,
+    programs: Option<&PluginPrograms>,
 ) -> OfficialView {
     let name = &plugin.name;
     let failure = view
@@ -679,13 +669,20 @@ pub(crate) fn official_shown(
         .get(name)
         .map(String::as_str)
         .or(detail.is_some_and(|d| d.unsaved).then_some(UNSAVED));
-    official_view(
+    let mut shown = official_view(
         plugin,
-        programs,
+        programs.map(|entry| &entry.status),
         view.extras.official_busy.contains(name),
         failure,
         view.host.official_install_progress(name.clone()),
-    )
+    );
+    if shown.failed
+        && let Some(entry) = programs
+        && let Some(problem) = status::link_problem_for(&entry.status, &entry.programs)
+    {
+        shown.status = Some(problem);
+    }
+    shown
 }
 
 fn official_status_row(view: &SettingsWindowView, detail: &PluginDetail) -> Option<AnyElement> {
@@ -696,8 +693,8 @@ fn official_status_row(view: &SettingsWindowView, detail: &PluginDetail) -> Opti
         .find(|plugin| plugin.name == name)?;
     let programs = programs_of(view, name);
     let on_commands_row = lists_commands(detail)
-        && programs.as_ref().is_some_and(|status| {
-            matches!(status, ProgramsStatus::Linking) || link_problem(status).is_some()
+        && programs.as_ref().is_some_and(|entry| {
+            matches!(entry.status, ProgramsStatus::Linking) || link_problem(&entry.status).is_some()
         });
     let shown = official_shown(
         view,
@@ -923,6 +920,17 @@ pub fn plugin_title(view: &SettingsWindowView) -> Option<SharedString> {
     Some(SharedString::from(detail.title))
 }
 
+pub fn plugin_is_official(view: &SettingsWindowView) -> bool {
+    let Some(Detail::Plugin(name)) = view.sub.detail.as_ref() else {
+        return false;
+    };
+    view.pane == Pane::Plugins
+        && view
+            .host
+            .plugin_detail(name)
+            .is_some_and(|detail| detail.official)
+}
+
 pub(crate) fn section(_: &crate::look::Palette, title: &'static str) -> AnyElement {
     TextRole::Label
         .apply(div())
@@ -968,22 +976,12 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
         ));
     }
     let mut top: Vec<AnyElement> = Vec::new();
-    let state_title = if detail.enabled {
-        "On"
-    } else if detail.needs_review {
-        "Changed since you turned it on"
+    let state_title = if !detail.enabled && detail.needs_review {
+        "Changed since you turned it on".to_owned()
     } else {
-        "Off"
+        format!("Enable {}", detail.title)
     };
-    let state_line = joined(
-        [
-            origin_text(&detail),
-            Some(page_status(&detail)),
-            control_note(view, name, detail.official),
-        ]
-        .into_iter()
-        .flatten(),
-    );
+    let state_line = status::plugin_state_line(view, name, &detail);
     let mut state_row = row("plugin-state", &p).title(state_title);
     if !state_line.is_empty() {
         state_row = state_row.description(state_line);
@@ -1034,14 +1032,14 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
         top.push(tagged(
             "plugin-control-pill".into(),
             row("plugin-control-pill", &p)
-                .title("Show the control pill")
+                .title("Show indicator")
                 .description(crate::settings::rows::CONTROL_PILL_LINE)
                 .child(crate::settings::panes::setting_toggle(view, "showCliPill")),
         ));
         top.push(tagged(
             "plugin-private-windows".into(),
             row("plugin-private-windows", &p)
-                .title("Let it open private windows")
+                .title("Allow private windows")
                 .description(crate::settings::rows::CLI_PRIVATE_WINDOWS_LINE)
                 .child(crate::settings::panes::setting_toggle(
                     view,
@@ -1094,7 +1092,7 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
         ));
     }
     if detail.loads {
-        blocks.push(section(&p, "What it gets"));
+        blocks.push(section(&p, "Permissions"));
         let fallback = [crate::host::PluginLine {
             icon: NO_ACCESS_SYMBOL.to_owned(),
             text: NO_ACCESS_LINE.to_owned(),
@@ -1111,7 +1109,8 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
                 tagged(
                     format!("plugin-gets:{index}"),
                     row(format!("plugin-gets:{index}"), &p)
-                        .title(line.text.clone())
+                        .title_element(status::permission_text(&p, &line.text))
+                        .label(crate::i18n::tr(&line.text).to_owned())
                         .icon(
                             div()
                                 .size(px(PLUGIN_ICON_BOX))
@@ -1128,11 +1127,7 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
     if !detail.removable {
         return div().flex().flex_col().children(blocks).into_any_element();
     }
-    let remove_line = if detail.official {
-        "Removes its download and its commands on your PATH. Its data stays.".to_owned()
-    } else {
-        "Removes it and the access you gave it. Its data stays.".to_owned()
-    };
+    let remove_line = status::remove_description(&detail);
     blocks.push(
         div()
             .mt(px(subpages::SECTION_TOP))
@@ -1141,7 +1136,7 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
                 vec![tagged(
                     "plugin-remove".into(),
                     row("plugin-remove", &p)
-                        .title("Remove")
+                        .title("Remove plugin")
                         .description(remove_line)
                         .child(
                             PushButton::new("plugin-remove-button", "Remove…", &p)
@@ -1169,11 +1164,11 @@ fn intro(p: &crate::look::Palette, text: &str) -> AnyElement {
 }
 
 pub fn programs_text(entry: &PluginPrograms) -> String {
-    if let Some(problem) = link_problem(&entry.status) {
+    if let Some(problem) = status::link_problem_for(&entry.status, &entry.programs) {
         return problem;
     }
     match &entry.status {
-        ProgramsStatus::Linking => "Putting its commands on PATH…".to_owned(),
+        ProgramsStatus::Linking => "Adding commands to PATH…".to_owned(),
         ProgramsStatus::Linked {
             linked, bin_dir, ..
         } if !linked.is_empty() => {
@@ -2107,7 +2102,10 @@ mod tests {
             None,
             None,
         );
-        assert_eq!(failed.status.as_deref(), Some("Not on your PATH: no PATH"));
+        assert_eq!(
+            failed.status.as_deref(),
+            Some("Could not add to PATH: no PATH")
+        );
         assert_eq!(failed.action, Some("again"));
         assert!(failed.failed && failed.installed);
         let linked = official_view(
@@ -2130,7 +2128,7 @@ mod tests {
         let ready = official_view(&update, None, false, None, None);
         assert_eq!(
             ready.status.as_deref(),
-            Some("Version 0.7.0 is ready. Review what it gets to update.")
+            Some("Version 0.7.0 is ready. Review its permissions to update.")
         );
         assert_eq!(ready.action, Some("update"));
         let refused = official_view(&update, None, false, Some("Canceled."), None);
@@ -2517,27 +2515,40 @@ mod tests {
             programs: vec!["ardia".into(), "rda".into()],
             status,
         };
-        for status in [
-            ProgramsStatus::Failed {
-                reason: "its folder couldn't be read".into(),
-            },
-            ProgramsStatus::Linked {
-                linked: vec!["rda".into()],
-                refused: vec![("ardia".into(), "/bin/ardia is someone else's".into())],
-                bin_dir: "~/.local/bin".into(),
-            },
-        ] {
-            let listed = official_view(
+        let failed = ProgramsStatus::Failed {
+            reason: "its folder couldn't be read".into(),
+        };
+        assert_eq!(
+            programs_text(&entry(failed.clone())),
+            "Could not add ardia, rda to PATH: its folder couldn't be read"
+        );
+        let refused = ProgramsStatus::Linked {
+            linked: vec!["rda".into()],
+            refused: vec![("ardia".into(), "/bin/ardia is someone else's".into())],
+            bin_dir: "~/.local/bin".into(),
+        };
+        let listed = official_view(
+            &official(OfficialPluginState::Installed),
+            Some(&refused),
+            false,
+            None,
+            None,
+        );
+        let problem = listed.status.expect("a problem");
+        assert!(problem.starts_with("Could not add "), "{problem}");
+        assert_eq!(programs_text(&entry(refused)), problem);
+        assert!(
+            official_view(
                 &official(OfficialPluginState::Installed),
-                Some(&status),
+                Some(&failed),
                 false,
                 None,
                 None,
-            );
-            let problem = listed.status.expect("a problem");
-            assert!(problem.starts_with("Not on your PATH: "), "{problem}");
-            assert_eq!(programs_text(&entry(status)), problem);
-        }
+            )
+            .status
+            .expect("a problem")
+            .starts_with("Could not add ")
+        );
         assert_eq!(
             programs_text(&entry(ProgramsStatus::Linked {
                 linked: vec!["ardia".into(), "rda".into()],
@@ -2553,5 +2564,31 @@ mod tests {
     fn adding_a_plugin_never_names_a_folder_ardia_does_not_have() {
         assert!(how_to_add_text(Some("/config/plugins")).contains("in /config/plugins, then"));
         assert!(!how_to_add_text(None).contains("{folder}"));
+    }
+
+    #[test]
+    fn remove_description_names_installed_commands_without_jargon() {
+        let cli = PluginDetail {
+            official: true,
+            programs: vec!["ardia".into()],
+            ..PluginDetail::default()
+        };
+        assert_eq!(
+            status::remove_description(&cli),
+            "Removes the plugin and ardia from your PATH. Saved data is kept."
+        );
+        let official_no_bin = PluginDetail {
+            official: true,
+            ..PluginDetail::default()
+        };
+        assert_eq!(
+            status::remove_description(&official_no_bin),
+            "Removes the plugin. Saved data is kept."
+        );
+        let user_plugin = PluginDetail::default();
+        assert_eq!(
+            status::remove_description(&user_plugin),
+            "Removes the plugin and its permissions. Saved data is kept."
+        );
     }
 }

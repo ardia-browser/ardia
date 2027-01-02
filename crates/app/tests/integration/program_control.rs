@@ -79,7 +79,7 @@ fn a_start_that_works_stays_on_and_says_so() {
     assert!(app.store().snapshot().settings.cli_control);
     assert_eq!(
         UiHost::program_control_note(app.as_ref()).as_deref(),
-        Some("On. Nothing is connected.")
+        Some("No clients connected.")
     );
 }
 

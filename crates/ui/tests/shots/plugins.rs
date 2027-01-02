@@ -3,7 +3,7 @@ use super::*;
 fn plugins_host(host: &MockUiHost) {
     use ui::host::{OfficialPlugin, OfficialPluginState, PluginDetail, PluginLine};
     use ui::plugins::disclosure::{AccessDisclosure, AccessItem, AccessToggle, Blast, ToggleState};
-    let path_line = "Puts the ardia command on your PATH so terminals, scripts and agents can run it even while Ardia is closed";
+    let path_line = "Install ardia on your PATH so it can run even when Ardia is closed.";
     host.set_official_plugins(
         Some(vec![OfficialPlugin {
             name: "cli".into(),
@@ -28,12 +28,14 @@ fn plugins_host(host: &MockUiHost) {
             programs: vec!["ardia".into()],
             consent: vec![
                 PluginLine {
-                    icon: "terminal".into(),
-                    text: "Ardia control: the ardia command and programs you let in can use every tab and page, your signed-in sites, and uploads and downloads".into(),
+                    icon: "macwindow".into(),
+                    text:
+                        "Browser control: Access all tabs, signed-in sites, uploads, and downloads."
+                            .into(),
                 },
                 PluginLine {
                     icon: "terminal".into(),
-                    text: format!("Subprocesses: {path_line}"),
+                    text: format!("CLI binary: {path_line}"),
                 },
             ],
             removable: true,

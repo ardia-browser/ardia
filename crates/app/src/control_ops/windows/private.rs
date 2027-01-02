@@ -15,7 +15,7 @@ use crate::ipc::ControlError;
 
 static PRIVATE_OWNERS: PerScope<HashMap<String, u64>> = PerScope::new();
 
-const PRIVATE_WINDOWS_OFF: &str = "Programs can't open private windows. Turn on Let it open private windows in Settings › Plugins › Command Line (or Let programs open private windows in Settings › Advanced).";
+const PRIVATE_WINDOWS_OFF: &str = "Programs can't open private windows. Turn on Allow private windows in Settings › Plugins › Command Line (or Let programs open private windows in Settings › Advanced).";
 const PRIVATE_OPENED: &str = "cli_private_windows_opened";
 
 pub(super) fn create(

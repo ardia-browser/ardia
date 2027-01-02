@@ -516,9 +516,9 @@ impl ProgramControlBook {
             return Some(reason.clone());
         }
         (control_on && self.cdp_on).then(|| match self.cdp_connections {
-            0 => "On. Nothing is connected.".to_owned(),
-            1 => "Connected now: 1 session.".to_owned(),
-            n => format!("Connected now: {n} sessions."),
+            0 => "No clients connected.".to_owned(),
+            1 => "1 client connected.".to_owned(),
+            n => format!("{n} clients connected."),
         })
     }
 }
@@ -1352,7 +1352,7 @@ mod tests {
         assert!(app.program_control_on());
         assert_eq!(
             host.program_control_note().as_deref(),
-            Some("On. Nothing is connected.")
+            Some("No clients connected.")
         );
         let _ = std::fs::remove_dir_all(&data);
     }
@@ -1381,16 +1381,10 @@ mod tests {
         let mut book = ProgramControlBook::default();
         assert_eq!(book.note(true), None);
         book.server_changed(&json!({ "state": "on", "connections": 0 }));
-        assert_eq!(
-            book.note(true).as_deref(),
-            Some("On. Nothing is connected.")
-        );
+        assert_eq!(book.note(true).as_deref(), Some("No clients connected."));
         assert_eq!(book.note(false), None);
         book.server_changed(&json!({ "state": "on", "connections": 2 }));
-        assert_eq!(
-            book.note(true).as_deref(),
-            Some("Connected now: 2 sessions.")
-        );
+        assert_eq!(book.note(true).as_deref(), Some("2 clients connected."));
         book.server_changed(&json!({ "state": "external" }));
         assert_eq!(
             book.note(false).as_deref(),

@@ -149,9 +149,9 @@ fn removal_question(detail: &PluginDetail) -> Confirmation {
     Confirmation {
         title: format!("Remove {}?", detail.title),
         message: if detail.official {
-            "Its download and its commands on your PATH are removed. Its data and secrets stay, so installing it again picks up where you left off.".to_owned()
+            "Removes the plugin and its commands from your PATH. Saved data and secrets are kept, so reinstalling picks up where you left off.".to_owned()
         } else {
-            "It's deleted from Ardia's plugins folder along with the access you gave it. Its data stays."
+            "Deletes the plugin from Ardia's plugins folder along with its permissions. Saved data is kept."
                 .to_owned()
         },
         confirm: "Remove".to_owned(),

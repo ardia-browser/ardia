@@ -25,7 +25,8 @@ pub const MAX_RECEIPTS_BYTES: u64 = 64 * 1024;
 pub const NOT_IN_CATALOG: &str = "Ardia's catalog has no official plugin by that name";
 pub const NOT_FOR_PLATFORM: &str = "Ardia's catalog has no download of it for this computer";
 pub const FOLDER_TAKEN: &str = "a plugin folder by that name is already there and isn't Ardia's official copy, so it was left alone";
-pub const TAMPERED_OFFICIAL: &str = "its official copy changed after Ardia installed it, so it won't run; reinstall it from Settings › Plugins";
+pub const TAMPERED_OFFICIAL: &str =
+    "Installed files changed since installation. Reinstall from Settings › Plugins.";
 pub const NOT_OURS: &str = "isn't an official plugin Ardia installed";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

@@ -2579,8 +2579,15 @@ impl SettingsWindowView {
                     .flex()
                     .items_center()
                     .justify_center()
+                    .gap(px(space::S))
                     .truncate()
-                    .child(self.title()),
+                    .child(self.title())
+                    .when(extras::plugin_is_official(self), |this| {
+                        this.child(
+                            crate::primitives::controls::badge(crate::i18n::t("Official"), &p)
+                                .small(),
+                        )
+                    }),
             )
             .into_any_element()
     }

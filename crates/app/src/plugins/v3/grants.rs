@@ -507,10 +507,12 @@ pub fn access_items(manifest: &ManifestV3) -> Vec<AccessItem> {
     items
 }
 
-pub const CONTROLS_ARDIA_LINE: &str = "Ardia control: the ardia command and programs you let in can use every tab and page, your signed-in sites, and uploads and downloads";
-pub const FULL_ACCESS_LINE: &str = "Full access: enabled plugins can read and write files, run programs, and control tabs, private windows, and settings";
+pub const CONTROLS_ARDIA_LINE: &str =
+    "Browser control: Access all tabs, signed-in sites, uploads, and downloads.";
+pub const FULL_ACCESS_LINE: &str =
+    "System access: Read and write files, run programs, and change browser settings.";
 pub const PRIVATE_WINDOWS_LINE: &str =
-    "Private Windows: its panels and tab events reach private windows";
+    "Private windows: Panels and tab events can access private windows.";
 
 fn sentence_start(text: &str) -> String {
     let mut chars = text.chars();
@@ -520,37 +522,44 @@ fn sentence_start(text: &str) -> String {
         .unwrap_or_default()
 }
 
+fn plugin_line(blast: Blast, text: impl Into<String>) -> PluginLine {
+    PluginLine {
+        icon: blast.symbol().to_owned(),
+        text: text.into(),
+    }
+}
+
 pub fn what_it_gets(manifest: &ManifestV3, controls_ardia: bool) -> Vec<PluginLine> {
     let items = access_items(manifest);
+    let programs = &manifest.contributions.programs;
+    let programs_line = super::capabilities::programs_disclosure(programs);
     let mut lines = Vec::new();
     if controls_ardia {
-        lines.push(PluginLine {
-            icon: Blast::Subprocesses.symbol().to_owned(),
-            text: CONTROLS_ARDIA_LINE.to_owned(),
-        });
+        lines.push(plugin_line(Blast::BrowserTabs, CONTROLS_ARDIA_LINE));
     }
-    lines.push(PluginLine {
-        icon: Blast::Engine.symbol().to_owned(),
-        text: FULL_ACCESS_LINE.to_owned(),
-    });
+    lines.push(plugin_line(Blast::Engine, FULL_ACCESS_LINE));
     for blast in Blast::ALL {
         let details: Vec<String> = items
             .iter()
-            .filter(|item| item.blast == blast)
-            .map(|item| sentence_start(&item.detail))
+            .filter(|i| {
+                i.blast == blast
+                    && !(blast == Blast::Subprocesses
+                        && programs_line.as_deref() == Some(i.detail.as_str()))
+            })
+            .map(|i| sentence_start(&i.detail))
             .collect();
         if !details.is_empty() {
-            lines.push(PluginLine {
-                icon: blast.symbol().to_owned(),
-                text: format!("{}: {}", blast.title(), details.join("; ")),
-            });
+            lines.push(plugin_line(
+                blast,
+                format!("{}: {}", blast.title(), details.join("; ")),
+            ));
         }
     }
+    if let Some(text) = super::capabilities::programs_permission_line(programs) {
+        lines.push(plugin_line(Blast::Subprocesses, text));
+    }
     if manifest.capabilities.has(Capability::PrivateWindows) {
-        lines.push(PluginLine {
-            icon: Blast::BrowserTabs.symbol().to_owned(),
-            text: PRIVATE_WINDOWS_LINE.to_owned(),
-        });
+        lines.push(plugin_line(Blast::BrowserTabs, PRIVATE_WINDOWS_LINE));
     }
     lines
 }
@@ -709,6 +718,18 @@ mod tests {
             "{lines:?}"
         );
         assert!(!texts(what_it_gets(&declared, false)).contains(&CONTROLS_ARDIA_LINE.to_owned()));
+        let with_cli = parse(
+            r#"{"manifest":3,"id":"cli","name":"Command Line","official":true,"capabilities":{"programs":true},"contributes":{"programs":[{"name":"ardia","path":"bin/ardia"}]}}"#,
+        )
+        .unwrap();
+        let cli_lines = texts(what_it_gets(&with_cli, true));
+        assert!(
+            cli_lines.contains(
+                &"CLI binary: Install ardia on your PATH so it can run even when Ardia is closed."
+                    .to_owned()
+            ),
+            "{cli_lines:?}"
+        );
     }
 
     #[test]

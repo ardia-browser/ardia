@@ -2578,5 +2578,17 @@
  "Windows couldn't check this update, so it blocked it (error {code}). Your current version still works. Check your connection and update again later.": "Windows 无法检查此更新，因此将其阻止（错误 {code}）。当前版本仍可使用。请检查网络连接，稍后再更新。",
  "Windows blocked this update because of its reputation (error {code}). Your current version still works. The details are in Windows Security > Protection history.": "Windows 因信誉问题阻止了此更新（错误 {code}）。当前版本仍可使用。详情请见“Windows 安全中心 > 保护历史记录”。",
  "Ardia couldn't unpack this update, so nothing was changed. Your current version still works. Free some disk space, then update again.": "Ardia 无法解压此更新，因此未做任何更改。当前版本仍可使用。请释放一些磁盘空间，然后重新更新。",
- "A policy on this PC blocked this update (error {code}). Your current version still works. On a work or school PC, ask your administrator.": "此电脑上的策略阻止了此更新（错误 {code}）。当前版本仍可使用。如果是工作或学校电脑，请联系管理员。"
+ "A policy on this PC blocked this update (error {code}). Your current version still works. On a work or school PC, ask your administrator.": "此电脑上的策略阻止了此更新（错误 {code}）。当前版本仍可使用。如果是工作或学校电脑，请联系管理员。",
+ "Allow private windows": "允许无痕窗口",
+ "CLI command": "CLI 命令",
+ "CLI commands": "CLI 命令",
+ "Remove plugin": "移除插件",
+ "Show indicator": "显示指示器",
+ "Display a floating Stop button while a CLI client is using Ardia.": "当 CLI 客户端使用 Ardia 时，显示一个浮动的停止按钮。",
+ "Let CLI clients open temporary private windows. Shares sessions with your other private windows.": "允许 CLI 客户端打开临时无痕窗口。与其他无痕窗口共享会话。",
+ "Adding commands to PATH…": "正在将命令添加到 PATH…",
+ "Removes the plugin. Saved data is kept.": "移除该插件。已保存的数据会保留。",
+ "Removes the plugin and its permissions. Saved data is kept.": "移除该插件及其权限。已保存的数据会保留。",
+ "Removes the plugin and its commands from your PATH. Saved data and secrets are kept, so reinstalling picks up where you left off.": "移除该插件及其在 PATH 中的命令。已保存的数据和密钥会保留，因此重新安装后可以从上次的位置继续。",
+ "Deletes the plugin from Ardia's plugins folder along with its permissions. Saved data is kept.": "从 Ardia 的插件文件夹中删除该插件及其权限。已保存的数据会保留。"
 }

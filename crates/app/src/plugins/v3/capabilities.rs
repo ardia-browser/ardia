@@ -397,9 +397,6 @@ pub(super) fn read_capabilities(value: Option<&Value>, problems: &mut Vec<String
     }
 }
 
-const PROGRAMS_DISCLOSURE: &str =
-    "so terminals, scripts and agents can run it even while Ardia is closed";
-
 pub fn programs_disclosure(programs: &[super::program_decls::ProgramDecl]) -> Option<String> {
     let names: Vec<&str> = programs
         .iter()
@@ -408,13 +405,23 @@ pub fn programs_disclosure(programs: &[super::program_decls::ProgramDecl]) -> Op
     match names.as_slice() {
         [] => None,
         [one] => Some(format!(
-            "Puts the {one} command on your PATH {PROGRAMS_DISCLOSURE}"
+            "Install {one} on your PATH so it can run even when Ardia is closed."
         )),
         many => Some(format!(
-            "Puts the {} commands on your PATH {PROGRAMS_DISCLOSURE}",
+            "Install {} on your PATH so they can run even when Ardia is closed.",
             many.join(", ")
         )),
     }
+}
+
+pub fn programs_permission_line(programs: &[super::program_decls::ProgramDecl]) -> Option<String> {
+    let detail = programs_disclosure(programs)?;
+    let heading = if programs.len() == 1 {
+        "CLI binary"
+    } else {
+        "CLI binaries"
+    };
+    Some(format!("{heading}: {detail}"))
 }
 
 #[cfg(test)]

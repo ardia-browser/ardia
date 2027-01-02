@@ -67,3 +67,89 @@ pub fn plugin_row_line(detail: &PluginDetail) -> String {
         .flatten(),
     )
 }
+
+fn lower_first(text: &str) -> String {
+    let mut chars = text.chars();
+    chars
+        .next()
+        .map(|first| first.to_lowercase().chain(chars).collect())
+        .unwrap_or_default()
+}
+
+pub(super) fn plugin_state_line(
+    view: &SettingsWindowView,
+    name: &str,
+    detail: &PluginDetail,
+) -> String {
+    let ignored = detail.ignores_user_folder.then(|| {
+        format!(
+            "The folder of the same name in {} is ignored.",
+            detail.plugins_folder
+        )
+    });
+    let status = page_status(detail);
+    let note = control_note(view, name, detail.official);
+    let live = match (status.as_str(), note) {
+        ("Running", Some(note)) => Some(format!("Running, {}", lower_first(&note))),
+        ("", Some(note)) => Some(note),
+        ("", None) => None,
+        (_, Some(note)) => Some(format!("{status} · {note}")),
+        (_, None) => Some(status),
+    };
+    joined([live, ignored].into_iter().flatten())
+}
+
+pub(super) fn permission_text(p: &crate::look::Palette, text: &str) -> AnyElement {
+    let translated = crate::i18n::tr(text).to_owned();
+    let body = TextRole::Body.apply(div()).text_color(p.text);
+    if let Some((prefix, _)) = translated.split_once(": ") {
+        let prefix_len = prefix.len() + 1;
+        let highlight = HighlightStyle {
+            font_weight: Some(FontWeight::SEMIBOLD),
+            ..Default::default()
+        };
+        body.child(StyledText::new(translated).with_highlights([(0..prefix_len, highlight)]))
+            .into_any_element()
+    } else {
+        body.child(translated).into_any_element()
+    }
+}
+
+pub(super) fn link_problem_for(status: &ProgramsStatus, programs: &[String]) -> Option<String> {
+    match status {
+        ProgramsStatus::Failed { reason } => Some(if programs.is_empty() {
+            format!("Could not add to PATH: {reason}")
+        } else {
+            format!("Could not add {} to PATH: {reason}", programs.join(", "))
+        }),
+        ProgramsStatus::Linked { refused, .. } if !refused.is_empty() => {
+            let names = refused
+                .iter()
+                .map(|(name, _)| name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            let reasons = refused
+                .iter()
+                .map(|(_, reason)| reason.as_str())
+                .collect::<Vec<_>>()
+                .join("; ");
+            Some(format!("Could not add {names} to PATH: {reasons}"))
+        }
+        ProgramsStatus::Linked { .. } | ProgramsStatus::Linking => None,
+    }
+}
+
+pub(super) fn remove_description(detail: &PluginDetail) -> String {
+    if detail.official {
+        if detail.programs.is_empty() {
+            "Removes the plugin. Saved data is kept.".to_owned()
+        } else {
+            format!(
+                "Removes the plugin and {} from your PATH. Saved data is kept.",
+                detail.programs.join(", ")
+            )
+        }
+    } else {
+        "Removes the plugin and its permissions. Saved data is kept.".to_owned()
+    }
+}

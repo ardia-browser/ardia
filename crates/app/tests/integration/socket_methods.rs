@@ -967,7 +967,7 @@ fn the_control_pill_catches_up_when_the_engine_dropped_its_last_status() {
     control_status(&r, 1);
     assert_eq!(
         host.program_control_note().as_deref(),
-        Some("Connected now: 1 session.")
+        Some("1 client connected.")
     );
     r.engine.emit(service(
         "cliControl",
@@ -977,7 +977,7 @@ fn the_control_pill_catches_up_when_the_engine_dropped_its_last_status() {
     assert!(
         wait_pumping(
             &r,
-            || host.program_control_note().as_deref() == Some("On. Nothing is connected."),
+            || host.program_control_note().as_deref() == Some("No clients connected."),
             Duration::from_secs(5)
         ),
         "the pill still says {:?}",
@@ -2388,7 +2388,7 @@ fn off_screen_tabs_close_after_a_lost_connect_and_the_real_disconnect() {
     assert!(
         wait_pumping(
             &r,
-            || host.program_control_note().as_deref() == Some("Connected now: 1 session."),
+            || host.program_control_note().as_deref() == Some("1 client connected."),
             Duration::from_secs(5)
         ),
         "the app takes the count the engine reports after the loss, not the lost 2: {:?}",

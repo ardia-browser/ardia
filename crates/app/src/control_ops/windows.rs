@@ -664,7 +664,7 @@ pub const METHODS: &[SocketMethod] = &[
             "url": { "type": "string", "description": "The first tab's URL; a New Tab when left out" },
             "layout": layout_param(),
             "container": { "type": "string", "minLength": 1, "maxLength": 200, "description": "A container of the profile, by id or name (profiles.containers); its first tab opens in it" },
-            "private": { "type": "boolean", "description": "Open a private window that only this connection can see and close, and that closes when it disconnects; needs Let it open private windows in Settings" }
+            "private": { "type": "boolean", "description": "Open a private window that only this connection can see and close, and that closes when it disconnects; needs Allow private windows in Settings" }
         }, "required": [], "additionalProperties": false })
     },
     method! {

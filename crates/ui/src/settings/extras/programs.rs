@@ -16,16 +16,28 @@ pub(super) fn rows(
         .as_ref()
         .map(programs_text)
         .unwrap_or_else(|| detail.programs.join(", "));
-    let mut programs = row("plugin-programs", &p)
-        .title(if detail.programs.len() == 1 {
-            "Its command"
-        } else {
-            "Its commands"
-        })
-        .description(line);
+    let failed = entry
+        .as_ref()
+        .is_some_and(|entry| link_problem(&entry.status).is_some());
+    let mut programs = row("plugin-programs", &p).title(if detail.programs.len() == 1 {
+        "CLI command"
+    } else {
+        "CLI commands"
+    });
+    programs = if failed {
+        programs.description_element(
+            TextRole::Caption
+                .apply(div())
+                .mt(px(space::XXS))
+                .text_color(p.destructive)
+                .child(line),
+        )
+    } else {
+        programs.description(line)
+    };
     if entry.as_ref().is_some_and(PluginPrograms::can_relink) {
         programs = programs.child(
-            PushButton::new("plugin-programs-again", "Try Again", &p).on_click(view.emit.click(
+            PushButton::new("plugin-programs-again", "Retry", &p).on_click(view.emit.click(
                 Msg::Command(SharedString::from(format!(
                     "settings:relinkPrograms:{name}"
                 ))),

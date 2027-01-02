@@ -25,7 +25,7 @@ pub const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 pub const SHUTDOWN_BUDGET: Duration = Duration::from_secs(4);
 pub const CLOSING: &str = "Ardia is closing";
 pub const STALE_REVIEW: &str =
-    "It changed while you were reviewing it. Check What it gets on its page, then turn it on.";
+    "It changed while you were reviewing it. Check Permissions on its page, then turn it on.";
 
 #[cfg(test)]
 #[path = "manager_launch_tests.rs"]
@@ -435,7 +435,7 @@ impl Manager {
             .get(id)
             .is_some_and(|grants| !grants.approved.is_empty());
         (!approved).then_some(
-            "Not approved. In Settings › Plugins, review What it gets and turn the plugin on.",
+            "Not approved. In Settings › Plugins, review Permissions and turn the plugin on.",
         )
     }
 

@@ -50,8 +50,17 @@ impl PluginPrograms {
                     format!("On your PATH: {}", linked.join(", "))
                 }
             }
-            ProgramsStatus::Failed { reason } => format!("Not on your PATH: {reason}"),
-            ProgramsStatus::Linking => "Putting it on your PATH\u{2026}".to_owned(),
+            ProgramsStatus::Failed { reason } => {
+                if self.programs.is_empty() {
+                    format!("Could not add to PATH: {reason}")
+                } else {
+                    format!(
+                        "Could not add {} to PATH: {reason}",
+                        self.programs.join(", ")
+                    )
+                }
+            }
+            ProgramsStatus::Linking => "Adding to PATH\u{2026}".to_owned(),
         }
     }
 }

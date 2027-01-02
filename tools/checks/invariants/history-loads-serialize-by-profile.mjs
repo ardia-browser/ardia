@@ -1,0 +1,51 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { read } from "../../../scripts/lib/gpui-source.mjs";
+
+const sync = read("crates/app/src/history_sync.rs");
+const decode = read("crates/app/src/history_sync/decode.rs");
+
+const loadBody = (source) =>
+  source.match(/pub\(crate\) fn load_engine_history\(&self\) \{([\s\S]*?)\n    \}/)?.[1] ?? "";
+
+const reloadBody = (source) =>
+  source.match(/pub\(crate\) fn reload_engine_history\([^{]*\{([\s\S]*?)\n    \}/)?.[1] ?? "";
+
+const serializesLoads = (source) => {
+  const body = loadBody(source);
+  return (
+    /matches!\(load,\s*HistoryLoadState::Pending\(_\)\)[\s\S]*?return;/.test(body) &&
+    /ordered_history_profiles\(&state,\s*&shown_profiles\)/.test(body) &&
+    /mark_shared_engine_ready\(&mut bridge,\s*&state,\s*engine\)/.test(body) &&
+    !/for profile in state\.profile_order\.iter\(\)/.test(body)
+  );
+};
+
+const invalidatesSharedReload = (source) => {
+  const body = reloadBody(source);
+  return /state\.engine_profile\(owner\)\s*==\s*engine/.test(body);
+};
+
+const streamsDecode = (source) =>
+  /serde_json::from_slice::<StreamedHistoryReply<MAX_ENTRIES>>\(raw\)/.test(source) &&
+  /seq\.next_element::<WireHistoryRow>\(\)\?/.test(source) &&
+  /seq\.next_element::<IgnoredAny>\(\)\?/.test(source) &&
+  !/struct WireHistoryReply/.test(source);
+
+test("engine history loads serialize per profile, share folders, and stream JSON (#20908)", () => {
+  assert.ok(serializesLoads(sync), "load_engine_history must run one pending query at a time");
+  assert.ok(invalidatesSharedReload(sync), "reload_engine_history must clear sibling profiles sharing data");
+  assert.ok(streamsDecode(decode), "decode_history_bytes must stream rows without a Vec<WireHistoryRow>");
+});
+
+test("reintroducing parallel queries, duplicate shared loads, or buffered replies is caught (#20908)", () => {
+  for (const [source, check, from, to] of [
+    [sync, serializesLoads, "ordered_history_profiles(&state, &shown_profiles)", "state.profile_order.clone()"],
+    [sync, serializesLoads, "mark_shared_engine_ready(&mut bridge, &state, engine);", ""],
+    [sync, invalidatesSharedReload, "|| state.engine_profile(owner) == engine", ""],
+    [decode, streamsDecode, "while seq.next_element::<IgnoredAny>()?.is_some() {}", ""],
+  ]) {
+    assert.ok(source.includes(from));
+    assert.ok(!check(source.replace(from, to)), to || "removed");
+  }
+});

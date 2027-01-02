@@ -39,6 +39,19 @@ if [ "$source_sha" != "$GITHUB_SHA" ]; then
   changed=$(git diff --name-only "$source_sha" "$GITHUB_SHA" -- "${workflows[@]}" | paste -sd ' ' -)
   [ -z "$changed" ] || echo "::warning::this run uses $GITHUB_SHA's version of workflows that changed since $source_sha: $changed"
 fi
+# Only a fresh build fetches a Windows engine. Read both keys at the chosen
+# commit, which can be older than the checkout running this workflow.
+if [ -z "$from_run" ]; then
+  expected=$(engine/engine-key.sh --platform win "$source_sha") || fail "Can't compute the Windows engine key for $source_sha"
+  [[ "$expected" =~ ^[0-9a-f]{40}$ ]] || fail "Invalid Windows engine key for $source_sha"
+  pinned=$(git show "$source_sha:engine/windows/prebuilt.json" | node -e '
+    const key = JSON.parse(require("node:fs").readFileSync(0, "utf8")).key;
+    if (typeof key !== "string" || !/^[0-9a-f]{40}$/.test(key)) process.exit(1);
+    process.stdout.write(key);
+  ') || fail "Can't read the Windows engine key in engine/windows/prebuilt.json at $source_sha"
+  [ "$pinned" = "$expected" ] || fail "Windows engine at $source_sha is pinned to $pinned but needs $expected. Please wait for the engine tables to update and release the updated commit."
+fi
+
 echo "source_sha=$source_sha" >> "$out"
 [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "- Release commit: $source_sha" >> "$GITHUB_STEP_SUMMARY"
 echo "Releasing $source_sha"

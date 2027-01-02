@@ -35,7 +35,11 @@ const calls = (...paths) => paths.map((path) => `      - run: ${path}\n`).join("
 git(repo, "init", "-q", "-b", "main");
 mkdirSync(join(repo, "scripts/release"), { recursive: true });
 copyFileSync(script, join(repo, "scripts/release/release-source.sh"));
+const key = "a".repeat(40);
 const first = commit({
+  "engine/engine-key.sh": '#!/usr/bin/env bash\n[[ "$1 $2" == "--platform win" ]] || exit 1\ngit show "$3:engine/key"\n',
+  "engine/key": key,
+  "engine/windows/prebuilt.json": JSON.stringify({ key }),
   "scripts/release/promote-source.sh": '#!/usr/bin/env bash\necho "tag_sha=$PROMOTED" > "$1"\n',
   "scripts/build.sh": "",
   ".github/workflows/release.yml": calls("scripts/release/release-source.sh", "scripts/build.sh"),
@@ -86,6 +90,24 @@ test("commit must already be on main at or before the dispatched commit", () => 
 test("commit and from_run can't be combined, and from_run releases the commit its dry run built", () => {
   refused({ COMMIT: green, FROM_RUN: "42", PROMOTED: green }, /can't be combined/);
   assert.equal(pick({ FROM_RUN: "42", PROMOTED: green }).out, `tag_sha=${green}\nsource_sha=${green}\n`);
+});
+
+test("a Windows release needs the engine pinned for the selected commit", () => {
+  const next = "b".repeat(40);
+  const stale = commit({ "engine/key": next });
+  const fixed = commit({ "engine/windows/prebuilt.json": JSON.stringify({ key: next }) });
+  refused({ GITHUB_SHA: stale }, /Windows engine.*wait for the engine tables/);
+  refused({ GITHUB_SHA: fixed, COMMIT: stale }, /Windows engine.*wait for the engine tables/);
+  assert.equal(pick({ GITHUB_SHA: fixed, COMMIT: green }).out, `source_sha=${green}\n`);
+  assert.equal(pick({ GITHUB_SHA: fixed }).out, `source_sha=${fixed}\n`);
+});
+
+test("missing or unreadable Windows engine keys stop a release", () => {
+  for (const contents of ["{}", "broken", null]) {
+    const bad = commit({ "engine/windows/prebuilt.json": contents });
+    refused({ GITHUB_SHA: bad }, /Windows engine/);
+  }
+  commit({ "engine/windows/prebuilt.json": JSON.stringify({ key }), "engine/key": key });
 });
 
 test("a commit without a file the newer workflows call is refused, and other workflow changes only warn", () => {

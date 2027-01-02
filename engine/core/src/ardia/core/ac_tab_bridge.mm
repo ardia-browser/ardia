@@ -48,8 +48,15 @@ class PageQuestionObserver : public javascript_dialogs::AppModalDialogObserver {
     TabBridge* bridge =
         contents ? TabBridge::FromWebContents(contents) : nullptr;
     if (bridge) {
-      bridge->LeaveQuestionShown();
-      [bridge->tab() notify:@selector(tabDidShowQuestion:)];
+      const bool before_unload = dialog->is_before_unload_dialog();
+      if (before_unload) {
+        bridge->LeaveQuestionShown();
+      }
+      ArdiaCoreTab* tab = bridge->tab();
+      id<ArdiaCoreTabDelegate> delegate = tab.delegate;
+      if ([delegate respondsToSelector:@selector(tab:didShowQuestionBeforeUnload:)]) {
+        [delegate tab:tab didShowQuestionBeforeUnload:before_unload];
+      }
     }
   }
 };

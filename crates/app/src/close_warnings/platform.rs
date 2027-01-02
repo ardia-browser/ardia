@@ -819,10 +819,9 @@ mod tests {
         let rig = Rig::new();
         let caller = rig.caller();
         let (page, reply) = rig.silent_page(CALLER);
-        rig.engine.emit(engine::EngineEvent::ActivationRequested {
+        rig.engine.emit(engine::EngineEvent::PageQuestionShown {
             tab: page,
-            reason: "page".into(),
-            from_other_app: false,
+            before_unload: true,
         });
         rig.app.pump();
         rig.answer_time_passes();

@@ -4,7 +4,7 @@ use state::windows::WindowKind;
 use state::{BrowserState, TabId, WindowId};
 use ui::UiHost;
 
-use crate::coordinator::{AppCoordinator, LeaveState, ShellEffect};
+use crate::coordinator::{AppCoordinator, ShellEffect};
 
 impl AppCoordinator {
     pub(super) fn cli_blank_insert(
@@ -138,17 +138,6 @@ impl AppCoordinator {
     }
 
     pub(super) fn on_activation_requested(&self, engine_tab: EngineTabId, reason: &str) {
-        if reason != EXTENSION_ACTIVATION {
-            let mut bridge = self.bridge.lock();
-            if bridge.leave_states.get(&engine_tab) == Some(&LeaveState::Asking) {
-                bridge
-                    .leave_states
-                    .insert(engine_tab, LeaveState::Prompting);
-            }
-            if let Some(question) = bridge.open_questions.get_mut(&engine_tab) {
-                question.shown = true;
-            }
-        }
         let Some(tab) = self.state_tab(engine_tab) else {
             return;
         };

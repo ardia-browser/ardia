@@ -1195,7 +1195,10 @@ fn a_later_quit_brings_the_page_that_asks_to_the_front_until_it_is_answered() {
         app.request_quit();
         app.pump();
         assert_eq!(asking_windows(&app), [], "nothing asks yet");
-        mock.emit(EngineEvent::PageQuestionShown { tab: page });
+        mock.emit(EngineEvent::PageQuestionShown {
+            tab: page,
+            before_unload: true,
+        });
         app.pump();
         app.take_effects();
         for _ in 0..2 {

@@ -82,14 +82,14 @@ fn an_extension_selecting_a_tab_still_waiting_to_ask_leaves_the_open_dialog_firs
         })
     };
     close();
-    for (tab, reason) in [(&draft, "page"), (&silent, EXTENSION_ACTIVATION)] {
-        h.engine.emit(EngineEvent::ActivationRequested {
-            tab: h.live(tab),
-            reason: reason.into(),
-            from_other_app: false,
-        });
-        h.pump();
-    }
+    h.show_beforeunload_dialog(h.live(&draft));
+    h.engine.emit(EngineEvent::ActivationRequested {
+        tab: h.live(&silent),
+        reason: EXTENSION_ACTIVATION.into(),
+        from_other_app: false,
+    });
+    h.pump();
+    assert_eq!(h.active(&window), silent);
     h.act(Action::ActivateTab { tab: front });
     close();
     assert_eq!(h.active(&window), draft, "the tab with the open dialog");

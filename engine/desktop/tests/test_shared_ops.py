@@ -3674,6 +3674,8 @@ namespace content { class WebContents; }
 namespace javascript_dialogs {
 struct AppModalDialogController {
   content::WebContents* contents;
+  bool before_unload;
+  bool is_before_unload_dialog() const { return before_unload; }
   content::WebContents* web_contents() const { return contents; }
 };
 struct AppModalDialogObserver {
@@ -4512,16 +4514,17 @@ void TestPageQuestionsNameTheirTab() {
   DesktopTabObserverDelegate delegate;
   delegate.send = base::BindRepeating([&](std::string_view topic, base::DictValue payload) {
     assert(topic == "tab" && *payload.FindString("name") == "questionShown");
+    assert(payload.FindDict("data")->FindBool("beforeUnload") == asked.empty());
     asked.push_back(*payload.FindString("key"));
   });
   content::WebContents first(nullptr, 1), second(nullptr, 2), unwatched(nullptr, 3);
   auto* observer = DesktopTabObserver::Attach(&first, "first", delegate);
   DesktopTabObserver::Attach(&second, "second", delegate);
-  auto show = [](content::WebContents* contents) {
-    javascript_dialogs::AppModalDialogController dialog{contents};
+  auto show = [](content::WebContents* contents, bool before_unload = false) {
+    javascript_dialogs::AppModalDialogController dialog{contents, before_unload};
     javascript_dialogs::AppModalDialogObserver::installed->Notify(&dialog);
   };
-  show(&second);
+  show(&second, true);
   show(&first);
   assert((asked == std::vector<std::string>{"second", "first"}));
   observer->ReleaseKey();

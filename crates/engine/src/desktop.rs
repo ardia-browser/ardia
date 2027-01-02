@@ -1602,7 +1602,10 @@ impl DesktopShared {
                 }
                 "unresponsive" => events.push(EngineEvent::Unresponsive { tab }),
                 "responsive" => events.push(EngineEvent::Responsive { tab }),
-                "questionShown" => events.push(EngineEvent::PageQuestionShown { tab }),
+                "questionShown" => events.push(EngineEvent::PageQuestionShown {
+                    tab,
+                    before_unload: flag("beforeUnload"),
+                }),
                 "focus" => events.push(EngineEvent::FocusGained { tab }),
                 other => events.push(EngineEvent::Service(ServiceEvent {
                     topic: format!("tab.{other}"),
@@ -4104,6 +4107,29 @@ mod tests {
             drained.last(),
             Some(&EngineEvent::ZoomChanged { tab, zoom: 1.25 })
         );
+    }
+
+    #[test]
+    fn only_explicit_beforeunload_dialogs_are_leave_questions() {
+        let (engine, host, window, profile) = desktop();
+        let tab = open(&engine, window, profile, true);
+        let key = key_of(&engine, tab);
+        let events = engine.subscribe();
+        for (data, before_unload) in [
+            (json!({}), false),
+            (json!({"beforeUnload": false}), false),
+            (json!({"beforeUnload": true}), true),
+        ] {
+            send(
+                &host,
+                "tab",
+                json!({"key": key, "name": "questionShown", "data": data}),
+            );
+            assert_eq!(
+                events.drain(),
+                [EngineEvent::PageQuestionShown { tab, before_unload }]
+            );
+        }
     }
 
     #[test]

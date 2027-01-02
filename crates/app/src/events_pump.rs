@@ -28,12 +28,14 @@ use ui::host_data::HostTopics;
 mod activation;
 mod app_links;
 mod downloads;
+mod in_flight;
 mod new_tab_home;
 mod page_question;
 mod recovery;
 mod resync_page;
 
 pub use downloads::state_download;
+use in_flight::touches_the_ledger;
 
 const VISIT_TITLE_COALESCE: Duration = Duration::from_secs(5);
 
@@ -412,21 +414,6 @@ impl AppCoordinator {
         }
         telemetry::counts::count(PASSWORD_PROMPTS_LEFT_TO_OTHER_MANAGERS);
         true
-    }
-
-    pub(crate) fn quit_cancel_in_flight(&self) -> bool {
-        self.events_ahead
-            .lock()
-            .iter()
-            .any(|event| matches!(event, EngineEvent::QuitCancelled))
-            || self
-                .feed
-                .quit_cancellations_in_flight()
-                .is_some_and(|(_, queued)| queued > 0)
-    }
-
-    pub(crate) fn event_in_flight(&self, event: &EngineEvent) -> bool {
-        self.events_ahead.lock().contains(event) || self.feed.is_queued(event)
     }
 
     pub(crate) fn apply_counted_events(
@@ -1558,7 +1545,9 @@ impl AppCoordinator {
             | EngineEvent::AutofillSuggestionsShown { .. }
             | EngineEvent::ContextMenuShown { .. }
             | EngineEvent::Responsive { .. } => {}
-            EngineEvent::PageQuestionShown { tab } => self.page_question_shown(tab),
+            EngineEvent::PageQuestionShown { tab, before_unload } => {
+                self.page_question_shown(tab, before_unload)
+            }
             EngineEvent::NavigationBecameDownload { tab, url } => {
                 self.little_page_became_download(tab, url);
             }
@@ -3457,20 +3446,6 @@ impl Drop for RestoreAhead<'_> {
 
 fn trims_after_close(ours: bool, shutting_down: bool) -> bool {
     !ours && !shutting_down
-}
-
-fn touches_the_ledger(event: &EngineEvent) -> bool {
-    event.prompt().is_some()
-        || matches!(
-            event,
-            EngineEvent::QuitCancelled
-                | EngineEvent::WillShutDown
-                | EngineEvent::DiscardedChanged {
-                    discarded: false,
-                    ..
-                }
-        )
-        || matches!(event, EngineEvent::MenuCommand { command, .. } if command == "terminateUnanswered")
 }
 
 fn is_quit_request(event: &EngineEvent) -> bool {

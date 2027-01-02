@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use app::{AppCoordinator, CoordinatorConfig};
 use engine::mock::MockCall;
-use engine::{BrowserEngine, EngineTabId, MockBrowserEngine, TabCommand};
+use engine::{BrowserEngine, EngineEvent, EngineTabId, MockBrowserEngine, TabCommand};
 use state::actions::{Action, NewTab};
 use state::ids::IdGen;
 use state::persistence::session::{LoadOptions, SessionData};
@@ -188,6 +188,19 @@ impl Harness {
 
     pub(crate) fn live(&self, tab: &TabId) -> EngineTabId {
         self.app.engine_tab(tab).expect("an engine tab")
+    }
+
+    pub(crate) fn show_beforeunload_dialog(&self, tab: EngineTabId) {
+        self.engine.emit(EngineEvent::ActivationRequested {
+            tab,
+            reason: "page".into(),
+            from_other_app: false,
+        });
+        self.engine.emit(EngineEvent::PageQuestionShown {
+            tab,
+            before_unload: true,
+        });
+        self.pump();
     }
 
     pub(crate) fn url(&self, tab: &TabId) -> String {

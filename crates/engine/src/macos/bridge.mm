@@ -2103,8 +2103,8 @@ static uint64_t OwnerWindowIdent(ArdiaCoreTab *tab) {
   Emit(@{@"event" : @"responsive", @"tab" : @(TabIdent(tab))});
 }
 
-- (void)tabDidShowQuestion:(ArdiaCoreTab *)tab {
-  Emit(@{@"event" : @"questionShown", @"tab" : @(TabIdent(tab))});
+- (void)tab:(ArdiaCoreTab *)tab didShowQuestionBeforeUnload:(BOOL)beforeUnload {
+  Emit(@{@"event" : @"questionShown", @"tab" : @(TabIdent(tab)), @"beforeUnload" : @(beforeUnload)});
 }
 
 - (void)tab:(ArdiaCoreTab *)tab didChangeMediaAccess:(NSDictionary<NSString *, NSNumber *> *)access {

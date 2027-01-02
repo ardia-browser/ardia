@@ -55,6 +55,7 @@ public final class WebTab: NSObject {
   var summaryTask: Task<Void, Never>?
   var edgeSwipe: PastHistorySwipe?
   private var navigationCounter: UInt64 = 0
+  private var surfaceReading: UInt64 = 0
   private var savedNavigation: UInt64?
   private var isPageSaved: Bool { savedNavigation == navigationCounter && pageURL == lastCommittedURL }
   private var pendingTransition: CoreTransition?
@@ -1028,11 +1029,12 @@ public final class WebTab: NSObject {
   }
 
   private func measureSurface() {
+    surfaceReading &+= 1
     guard committedGeneration > 0, let webView = loadedView, let theme = state.themeColor, let background = state.backgroundColor,
       PageTone.of(theme) != PageTone.of(background) else { return showSurface(nil) }
-    let generation = committedGeneration
+    let reading = surfaceReading
     webView.callAsyncJavaScript(PageSurfaceScript.source, arguments: [:], in: nil, in: .defaultClient) { [weak self, weak webView] result in
-      guard let self, let webView, self.webView === webView, self.committedGeneration == generation, let answer = try? result.get() else { return }
+      guard let self, let webView, self.webView === webView, self.surfaceReading == reading, let answer = try? result.get() else { return }
       self.showSurface(PageSurfaceScript.color(answer))
     }
   }

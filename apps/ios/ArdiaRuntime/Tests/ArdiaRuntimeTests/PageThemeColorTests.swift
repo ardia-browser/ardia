@@ -37,6 +37,9 @@ import WebKit
     Page(
       theme: "#111111", style: "body { background: #ffffff } #app { background: linear-gradient(#111111, #222222); height: 2000px }",
       content: "<div id='app'></div>", tone: .dark),
+    Page(
+      theme: "#111111", style: "body { background: #ffffff } div { height: 2000px } #app { background: #111111 } #veil { background: rgba(180, 180, 180, 0.6) }",
+      content: "<div id='app'><div id='veil'></div></div>", tone: .dark),
     Page(theme: "#111111", tone: .dark),
   ]
 

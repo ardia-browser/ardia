@@ -1,5 +1,6 @@
 import json
 import unittest
+from unittest import mock
 import attention
 
 class AttentionTests(unittest.TestCase):
@@ -57,5 +58,20 @@ class AttentionTests(unittest.TestCase):
         self.c.execute('CREATE TABLE replies(id INTEGER,topic TEXT,note TEXT,target_url TEXT,requester TEXT,status TEXT)')
         self.c.execute("INSERT INTO replies VALUES(1,'Sync','hold before | recheck: UNHOLD kept','https://example.com','someone','drafted')")
         self.assertEqual(attention.refresh_holds(self.c), 0)
+
+    def test_outside_pull_requests_are_counted_in_plain_words(self):
+        def review(count):
+            prs = [dict(number=n, title='Fix a bug', url=f'https://example.com/{n}', isDraft=False, author={'login': 'someone'}) for n in range(1, count + 1)]
+            with mock.patch.object(attention.subprocess, 'run', return_value=mock.Mock(stdout=json.dumps(prs))):
+                attention.refresh_reviews(self.c)
+            return dict(self.c.execute("SELECT * FROM attention WHERE id='review:outside-prs'").fetchone())
+        one = review(1)
+        self.assertEqual(one['label'], 'Review 1 outside pull request')
+        self.assertIn('<h2>1 open PR</h2>', one['preview_html'])
+        self.assertTrue(one['report'].startswith('1 open, non-draft pull request from contributors and bots. This does not mean it is ready to merge.'))
+        two = review(2)
+        self.assertEqual(two['label'], 'Review 2 outside pull requests')
+        self.assertIn('<h2>2 open PRs</h2>', two['preview_html'])
+        self.assertTrue(two['report'].startswith('2 open, non-draft pull requests from contributors and bots. This does not mean they are ready to merge.'))
 
 if __name__ == '__main__': unittest.main()

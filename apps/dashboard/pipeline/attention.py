@@ -137,9 +137,10 @@ def refresh_reviews(c):
     rows = [r for r in json.loads(result.stdout) if not r['isDraft'] and r['author'].get('login') != 'mantrakp04']
     n = len(rows)
     if not n: return 0
-    upsert(c, dict(id='review:outside-prs', kind='review', label=f'Review {n} outside pull requests',
-      preview_html=f'<h2>{n} open PRs</h2><p>From contributors and bots. Check the demo, comments and tests before merging.</p>',
-      report=f'{n} open, non-draft pull requests from contributors and bots. This does not mean they are ready to merge.\n\nNext step\nPick a PR. Check the demo, unanswered review comments, linked issue and tests. Native changes still need a Mac check.\n\nOpen PRs\n' +
+    s = '' if n == 1 else 's'
+    upsert(c, dict(id='review:outside-prs', kind='review', label=f'Review {n} outside pull request{s}',
+      preview_html=f'<h2>{n} open PR{s}</h2><p>From contributors and bots. Check the demo, comments and tests before merging.</p>',
+      report=f'{n} open, non-draft pull request{s} from contributors and bots. This does not mean {"it is" if n == 1 else "they are"} ready to merge.\n\nNext step\nPick a PR. Check the demo, unanswered review comments, linked issue and tests. Native changes still need a Mac check.\n\nOpen PRs\n' +
         '\n'.join(f'#{r["number"]} · {r["title"]}' for r in rows),
       source_links=[{'label': f'PR #{r["number"]}', 'url': r['url']} for r in rows]))
     return n

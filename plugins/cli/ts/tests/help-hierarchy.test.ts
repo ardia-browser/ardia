@@ -119,6 +119,12 @@ function minimalCtx(): Ctx {
 }
 
 describe("layered CLI --help hierarchy", () => {
+  test("script help separates positional input from source flags", () => {
+    const help = commandHelp("script");
+    expect(help).toContain("ardia browse script [file.js | '<code>' | -e '<code>' | -f file.js]");
+    expect(help).toContain("If you pass both -e and -f, -e wins");
+  });
+
   test("ardia browse --help leads with the 3-layer mental model and stays concise", () => {
     const overview = commandHelp(undefined);
     expect(overview).toBe(OVERVIEW);

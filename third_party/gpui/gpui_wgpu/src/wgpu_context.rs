@@ -132,6 +132,76 @@ pub struct CompositorGpuHint {
 
 impl WgpuContext {
     #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn new_with_surface<W>(
+        window: &W,
+        raw_window_handle: raw_window_handle::RawWindowHandle,
+        config: &WgpuSurfaceConfig,
+        compositor_gpu: Option<CompositorGpuHint>,
+        reject_software: bool,
+        is_x11: bool,
+    ) -> anyhow::Result<(Self, wgpu::Surface<'static>)>
+    where
+        W: raw_window_handle::HasDisplayHandle + std::fmt::Debug + Send + Sync + Clone + 'static,
+    {
+        crate::fast::backend_selection::try_native_backend_attempts(reject_software, |attempt| {
+            let instance =
+                Self::instance_for_backends(attempt.backends, Some(Box::new(window.clone())));
+            let surface = match crate::wgpu_renderer::create_surface(&instance, raw_window_handle) {
+                Ok(surface) => surface,
+                Err(error) => {
+                    log::info!(
+                        "GPU backend pass {:?} could not create a surface: {error}",
+                        attempt.backends,
+                    );
+                    drop(instance);
+                    return Err(anyhow::anyhow!("Failed to create surface: {error}"));
+                }
+            };
+            let selected = gpui::block_on(Self::select_adapter_and_device(
+                &instance,
+                Self::device_id_filter(),
+                &surface,
+                config,
+                compositor_gpu.as_ref(),
+                attempt.reject_software,
+                is_x11,
+            ));
+            let (
+                adapter,
+                device,
+                queue,
+                dual_source_blending,
+                color_texture_format,
+                texture_instance_data,
+            ) = match selected {
+                Ok(selected) => selected,
+                Err(error) => {
+                    log::info!(
+                        "GPU backend pass {:?} (reject_software={}) found no usable adapter: {error}",
+                        attempt.backends,
+                        attempt.reject_software,
+                    );
+                    drop(surface);
+                    drop(instance);
+                    return Err(error);
+                }
+            };
+            let context = Self {
+                texture_instance_data,
+                ..Self::from_native_adapter_and_device(
+                    instance,
+                    adapter,
+                    device,
+                    queue,
+                    dual_source_blending,
+                    color_texture_format,
+                )
+            };
+            Ok((context, surface))
+        })
+    }
+
+    #[cfg(not(target_family = "wasm"))]
     pub fn new(
         instance: wgpu::Instance,
         surface: &wgpu::Surface<'_>,
@@ -139,36 +209,6 @@ impl WgpuContext {
         compositor_gpu: Option<CompositorGpuHint>,
     ) -> anyhow::Result<Self> {
         Self::new_with_options(instance, surface, config, compositor_gpu, false, false)
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn new_for_surface(
-        instance: wgpu::Instance,
-        surface: &wgpu::Surface<'_>,
-        config: &WgpuSurfaceConfig,
-        compositor_gpu: Option<CompositorGpuHint>,
-        is_x11: bool,
-    ) -> anyhow::Result<Self> {
-        Self::new_with_options(instance, surface, config, compositor_gpu, false, is_x11)
-    }
-
-    #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn recreate(
-        instance: wgpu::Instance,
-        surface: &wgpu::Surface<'_>,
-        config: &WgpuSurfaceConfig,
-        compositor_gpu: Option<CompositorGpuHint>,
-        reject_software: bool,
-        is_x11: bool,
-    ) -> anyhow::Result<Self> {
-        Self::new_with_options(
-            instance,
-            surface,
-            config,
-            compositor_gpu,
-            reject_software,
-            is_x11,
-        )
     }
 
     pub(crate) fn draws_in_software(&self) -> bool {
@@ -526,8 +566,16 @@ impl WgpuContext {
 
     #[cfg(not(target_family = "wasm"))]
     pub fn instance(display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>) -> wgpu::Instance {
+        Self::instance_for_backends(wgpu::Backends::VULKAN | wgpu::Backends::GL, display)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub fn instance_for_backends(
+        backends: wgpu::Backends,
+        display: Option<Box<dyn wgpu::wgt::WgpuHasDisplayHandle>>,
+    ) -> wgpu::Instance {
         wgpu::Instance::new(wgpu::InstanceDescriptor {
-            backends: wgpu::Backends::VULKAN | wgpu::Backends::GL,
+            backends,
             flags: wgpu::InstanceFlags::default(),
             backend_options: wgpu::BackendOptions::default(),
             memory_budget_thresholds: wgpu::MemoryBudgetThresholds::default(),

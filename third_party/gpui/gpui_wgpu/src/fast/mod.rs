@@ -8,6 +8,8 @@
 //! tests — is written here, one file per topic.
 
 pub(crate) mod atlas;
+#[cfg(not(target_family = "wasm"))]
+pub(crate) mod backend_selection;
 pub(crate) mod bind_groups;
 pub(crate) mod colr_v1;
 #[cfg(not(target_family = "wasm"))]

@@ -143,7 +143,8 @@ impl Tx<'_> {
                 }) {
                     self.outside_split(&w, self.after_panes_in_section(&w, after))
                 } else {
-                    self.insertion_index(&w, &tab, spec.background)
+                    let into_split = spec.opens_split || spec.source == NewTabSource::SplitPane;
+                    self.insertion_index(&w, &tab, spec.background, into_split)
                 }
             });
         drop(w);

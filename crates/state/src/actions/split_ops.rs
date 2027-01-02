@@ -134,6 +134,7 @@ impl Tx<'_> {
                 background: true,
                 index,
                 pin,
+                source: NewTabSource::SplitPane,
                 ..NewTab::default()
             },
         )?;

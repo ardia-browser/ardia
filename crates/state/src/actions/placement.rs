@@ -337,7 +337,13 @@ impl Tx<'_> {
             .map_or(w.tab_ids.len(), |i| i + 1)
     }
 
-    pub(super) fn insertion_index(&self, w: &BrowserWindow, tab: &Tab, background: bool) -> usize {
+    pub(super) fn insertion_index(
+        &self,
+        w: &BrowserWindow,
+        tab: &Tab,
+        background: bool,
+        into_split: bool,
+    ) -> usize {
         let opener = tab
             .opener_id
             .as_ref()
@@ -363,8 +369,16 @@ impl Tx<'_> {
                 }) {
                     Some(last) => last + 1,
                     None => {
-                        let start = self.first_regular(w, &tab.profile_id);
-                        self.after_family(w, tab, start, &opener.id, false)
+                        let by_the_pins = into_split
+                            || (background && self.s.settings.cmd_click_creates_tab_group);
+                        let position =
+                            crate::strip_mode::new_tab_position_in(self.s, w.id.as_str());
+                        if position == NewTabPosition::Bottom && !by_the_pins {
+                            w.tab_ids.len()
+                        } else {
+                            let start = self.first_regular(w, &tab.profile_id);
+                            self.after_family(w, tab, start, &opener.id, false)
+                        }
                     }
                 }
             }

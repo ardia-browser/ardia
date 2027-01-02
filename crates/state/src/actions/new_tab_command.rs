@@ -7,6 +7,7 @@ pub enum NewTabSource {
     #[default]
     Elsewhere,
     NewTabCommand,
+    SplitPane,
 }
 
 impl NewTab {
@@ -27,7 +28,7 @@ impl Tx<'_> {
         let target = self.require_window(window)?;
         let tab = self.require_tab(id)?;
         let current = target.active_tab_ids.get(&tab.profile_id).cloned();
-        let index = self.insertion_index(&target, &tab, false);
+        let index = self.insertion_index(&target, &tab, false, false);
         self.move_tab(id, window, index)?;
         if self.join_current_group(id, current.as_ref()) {
             self.reorder_window(window);

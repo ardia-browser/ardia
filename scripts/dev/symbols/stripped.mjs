@@ -32,7 +32,7 @@ export function maskedWords(words) {
 
 export function parseObjc(text, base) {
   const seen = new Map();
-  for (const m of text.matchAll(/^\s+0x([0-9A-F]+)\s+([-+]\[.*\])$/gm)) {
+  for (const m of text.matchAll(/^\s+0x([0-9a-fA-F]+)\s+([-+]\[.*\])$/gm)) {
     const offset = parseInt(m[1], 16) - base;
     seen.set(offset, (seen.get(offset) ?? new Set()).add(m[2]));
   }

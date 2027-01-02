@@ -5,12 +5,12 @@ use state::groups::{self, GroupColor};
 use state::model::TabPin;
 use state::sync_engine::IndexMap;
 use state::sync_engine::assign_positions;
-use state::sync_engine::scope::{ExtractContext, Extraction};
+use state::sync_engine::scope::{ExtractContext, Extraction, ScopeState};
 use state::{BrowserState, ProfileId};
 
 use super::homes::is_local_file;
 use super::{
-    PIN_GROUP, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, choice_still_out, choices,
+    PIN_GROUP, PIN_HOME, PIN_NEST_GROUP, PIN_NEST_TAB, PIN_ROW, PIN_TAB, choice_still_out, choices,
     group_choice_key, home_window, is_row, legacy_color, pin_sync, place_choice_key,
     settle_choices, windows_home_first,
 };
@@ -375,6 +375,162 @@ fn has_news(cx: &ExtractContext, key: &str) -> bool {
         || (own_address && changed("u"))
 }
 
+pub(super) fn lost_folder(scope: &ScopeState, was: &Value) -> bool {
+    was["g"]
+        .as_str()
+        .and_then(|g| scope.records.get(&format!("{PIN_GROUP}{g}")))
+        .is_some_and(|record| record.v.is_null())
+}
+
+fn pin_section(cx: &ExtractContext, id: &str) -> usize {
+    usize::from(cx.base(&format!("{PIN_ROW}{id}")).and_then(|v| v.as_i64()) == Some(super::ROW))
+}
+
+fn reordered_pins(cx: &ExtractContext, values: &IndexMap<String, Value>) -> HashSet<String> {
+    let mut sections = [Vec::new(), Vec::new()];
+    for (key, value) in values {
+        let Some(id) = key.strip_prefix(PIN_TAB) else {
+            continue;
+        };
+        if !value["g"].is_null() {
+            continue;
+        }
+        let Some(base) = cx.base(key) else { continue };
+        if !base["g"].is_null() && !lost_folder(cx.state(), &base) {
+            continue;
+        }
+        let Some(pos) = base["pos"].as_str() else {
+            continue;
+        };
+        sections[pin_section(cx, id)].push((pos.to_owned(), key));
+    }
+    let mut moved = HashSet::new();
+    for mut section in sections {
+        for crossing in [std::cmp::Ordering::Less, std::cmp::Ordering::Greater] {
+            let Some(mut bound) = section.first() else {
+                continue;
+            };
+            for pin in &section {
+                let order = pin
+                    .0
+                    .cmp(&bound.0)
+                    .then_with(|| state::sync_engine::canon::utf16_order(pin.1, bound.1));
+                if order == crossing {
+                    moved.insert(pin.1.clone());
+                } else {
+                    bound = pin;
+                }
+            }
+            section.reverse();
+        }
+    }
+    moved
+}
+
+fn defer_ungrouping(
+    cx: &ExtractContext,
+    values: &mut IndexMap<String, Value>,
+    kept: &HashSet<String>,
+    apply_after_publish: &mut HashMap<String, Value>,
+) -> HashSet<String> {
+    let mut adjusted = HashSet::new();
+    let mut pending = HashMap::new();
+    for (key, value) in values.iter() {
+        let Some(id) = key.strip_prefix(PIN_TAB) else {
+            continue;
+        };
+        if !value["g"].is_null() || kept.contains(key) {
+            continue;
+        }
+        let Some(was) = cx.base(key) else { continue };
+        if !lost_folder(cx.state(), &was) || value["t"] != was["t"] || value["i"] != was["i"] {
+            continue;
+        }
+        let home = super::synced_home(cx.base(&format!("{PIN_HOME}{id}")).as_ref());
+        let address = home.as_deref().or_else(|| was["u"].as_str());
+        let incoming = cx.remote(key).filter(|v| v["g"].is_null());
+        if value["u"].as_str() == address || incoming.is_some_and(|v| v["u"] == value["u"]) {
+            pending.insert(key.clone(), was);
+        }
+    }
+    if pending.is_empty() {
+        return adjusted;
+    }
+    let moved = reordered_pins(cx, values);
+    pending.retain(|key, _| !moved.contains(key));
+    if pending.is_empty() {
+        return adjusted;
+    }
+    let mut sections = [Vec::new(), Vec::new()];
+    for (key, value) in values {
+        let Some(id) = key.strip_prefix(PIN_TAB) else {
+            continue;
+        };
+        if !value["g"].is_null() {
+            continue;
+        }
+        if let Some(was) = pending.remove(key) {
+            *value = was;
+        }
+        sections[pin_section(cx, id)].push((key, value));
+    }
+    for mut section in sections {
+        if section.iter().all(|(_, v)| v["g"].is_null())
+            || section
+                .iter()
+                .map(|(_, v)| v["pos"].as_str())
+                .is_sorted_by(|a, b| a < b)
+        {
+            continue;
+        }
+        let slots: Vec<_> = section
+            .chunk_by_mut(|(_, a), (_, b)| {
+                !a["g"].is_null() && !b["g"].is_null() && a["pos"] == b["pos"]
+            })
+            .collect();
+        let anchors: Vec<_> = slots
+            .iter()
+            .map(|slot| {
+                let (key, v) = &slot[0];
+                if !v["g"].is_null() {
+                    v["pos"].as_str().map(str::to_owned)
+                } else {
+                    cx.base(key)
+                        .filter(|base| base["g"].is_null())
+                        .and_then(|base| base["pos"].as_str().map(str::to_owned))
+                }
+            })
+            .collect();
+        let positions = assign_positions(&anchors.iter().map(Option::as_deref).collect::<Vec<_>>());
+        for (slot, pos) in slots.into_iter().zip(positions) {
+            for (key, value) in slot {
+                if value["pos"] == pos {
+                    continue;
+                }
+                if !value["g"].is_null() {
+                    if let Some(remote) = cx.remote(key) {
+                        if !remote.is_object()
+                            || remote["g"] != value["g"]
+                            || remote["pos"] != value["pos"]
+                        {
+                            continue;
+                        }
+                        if remote != *value {
+                            let mut local = (**value).clone();
+                            local["pos"] = Value::String(pos.clone());
+                            apply_after_publish.insert((*key).clone(), local);
+                            **value = remote.clone();
+                        }
+                    }
+                    adjusted.insert((*key).clone());
+                }
+                value["pos"] = Value::String(pos.clone());
+            }
+        }
+    }
+    adjusted
+}
+
 fn names_a_local_file(pin: &Value) -> bool {
     let address = pin.get("u").and_then(Value::as_str);
     address.is_some_and(super::homes::is_local_file)
@@ -465,6 +621,8 @@ pub fn extract_pinned(
         .filter(|k| choice_of(k).is_some_and(|c| choice_still_out(&chosen, &c, cx.stamp(k))))
         .cloned()
         .collect();
+    let mut apply_after_publish = HashMap::new();
+    let adjusted = defer_ungrouping(cx, &mut values, &kept, &mut apply_after_publish);
     let local_depths = super::local_group_depths(&s, profile, true);
     let folded: HashSet<String> = cx
         .state()
@@ -483,7 +641,8 @@ pub fn extract_pinned(
     let settle = chosen;
     let cycle = cycle.clone();
     let profile = profile.clone();
-    let extraction = Extraction::of(values)
+    let mut extraction = Extraction::of(values)
+        .replacing(move |k| adjusted.contains(k))
         .ignoring(move |k| k.starts_with(PIN_ROW) || folded.contains(k) || local_files.hold(k))
         .republishing(move |k| republished.contains(k))
         .keeping_local(move |k| kept.contains(k))
@@ -502,17 +661,227 @@ pub fn extract_pinned(
                 .collect();
             settle_choices(&cycle, &profile, published);
         });
+    extraction.apply_after_publish = apply_after_publish;
     Some(extraction)
 }
 
 #[cfg(test)]
 mod tests {
+    use super::super::ROW;
     use super::*;
     use state::closed::ParkedPins;
     use state::persistence::session::{LoadOptions, SessionData};
+    use state::sync_engine::scope::{ScopeState, SyncRecord};
     use std::sync::Arc;
 
     const HOME: &str = "https://chat.example/channels/@me";
+
+    #[test]
+    fn only_automatic_ungrouping_waits_for_the_other_computers() {
+        let key = format!("{PIN_TAB}mail");
+        let was = json!({"g": "gone", "pos": "a1", "u": "https://chat.example/thread"});
+        let mut scope = ScopeState::default();
+        scope.put_base(&key, was.to_string());
+        scope.put_base(&format!("{PIN_HOME}mail"), json!(HOME).to_string());
+        scope.put_record(
+            &format!("{PIN_GROUP}gone"),
+            SyncRecord {
+                h: "0000000000002-0000-other".into(),
+                v: Value::Null,
+                o: ("other".into(), 2),
+            },
+        );
+        let cx = ExtractContext::new(&scope, 0);
+        for edits in 0..32 {
+            let mut local = json!({"g": null, "pos": "a0", "u": HOME, "ti": "Chat"});
+            for (bit, field, text) in [
+                (1, "t", "Handbook"),
+                (2, "i", "star"),
+                (4, "g", "new"),
+                (8, "u", "https://chat.example/new"),
+            ] {
+                if edits & bit != 0 {
+                    local[field] = json!(text);
+                }
+            }
+            let mut kept = HashSet::new();
+            if edits & 16 != 0 {
+                kept.insert(key.clone());
+            }
+            let mut values = IndexMap::from([(key.clone(), local.clone())]);
+            defer_ungrouping(&cx, &mut values, &kept, &mut HashMap::new());
+            let expected = if edits == 0 { &was } else { &local };
+            assert_eq!(&values[&key], expected, "edits={edits}");
+        }
+    }
+
+    #[test]
+    fn a_returning_pin_keeps_an_explicit_reorder_in_its_section() {
+        let key = format!("{PIN_TAB}mail");
+        let other = format!("{PIN_TAB}chat");
+        for old in ["U", "V", "W"] {
+            let mut scope = ScopeState::default();
+            let was = json!({"g": "gone", "pos": old, "u": HOME});
+            scope.put_base(&key, was.to_string());
+            scope.put_base(
+                &other,
+                json!({"g": null, "pos": "V", "u": HOME}).to_string(),
+            );
+            scope.put_record(
+                &format!("{PIN_GROUP}gone"),
+                SyncRecord {
+                    h: "0000000000002-0000-other".into(),
+                    v: Value::Null,
+                    o: ("other".into(), 2),
+                },
+            );
+            for separate in [false, true] {
+                if separate {
+                    scope.put_base(&format!("{PIN_ROW}chat"), ROW.to_string());
+                }
+                let cx = ExtractContext::new(&scope, 0);
+                for first in [true, false] {
+                    if separate && !first {
+                        continue;
+                    }
+                    let keys = if first {
+                        [&key, &other]
+                    } else {
+                        [&other, &key]
+                    };
+                    let existing = keys.map(|id| (id == &other).then_some("V"));
+                    let mut values = IndexMap::new();
+                    for (id, pos) in keys.into_iter().zip(assign_positions(&existing)) {
+                        values.insert(id.clone(), json!({"g": null, "pos": pos, "u": HOME}));
+                    }
+                    let local = values[&key].clone();
+                    defer_ungrouping(&cx, &mut values, &HashSet::new(), &mut HashMap::new());
+                    let moved = !separate && first != (old < "V");
+                    let expected = if moved { &local } else { &was };
+                    assert_eq!(&values[&key], expected, "{old} {first} {separate}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn three_returning_pins_keep_every_order_without_publishing_untouched_pins() {
+        let mut scope = ScopeState::default();
+        let keys = ["a", "b", "c"].map(|id| format!("{PIN_TAB}{id}"));
+        let base = ["G", "V", "d"].map(|pos| json!({"g": "gone", "pos": pos, "u": HOME}));
+        for (key, value) in keys.iter().zip(&base) {
+            scope.put_base(key, value.to_string());
+        }
+        scope.put_record(
+            &format!("{PIN_GROUP}gone"),
+            SyncRecord {
+                h: "0000000000002-0000-other".into(),
+                v: Value::Null,
+                o: ("other".into(), 2),
+            },
+        );
+        for rows in [false, true] {
+            if rows {
+                for id in ["a", "b", "c"] {
+                    scope.put_base(&format!("{PIN_ROW}{id}"), ROW.to_string());
+                }
+            }
+            let cx = ExtractContext::new(&scope, 0);
+            for (order, untouched) in [
+                ([0, 1, 2], &[0, 1, 2][..]),
+                ([0, 2, 1], &[0]),
+                ([1, 0, 2], &[2]),
+                ([1, 2, 0], &[]),
+                ([2, 0, 1], &[]),
+                ([2, 1, 0], &[]),
+            ] {
+                let mut values = IndexMap::new();
+                for (id, pos) in order.into_iter().zip(assign_positions(&[None; 3])) {
+                    values.insert(keys[id].clone(), json!({"g": null, "pos": pos, "u": HOME}));
+                }
+                defer_ungrouping(&cx, &mut values, &HashSet::new(), &mut HashMap::new());
+                for id in 0..3 {
+                    let value = &values[&keys[id]];
+                    if untouched.contains(&id) {
+                        assert_eq!(value, &base[id], "{order:?}");
+                    } else {
+                        assert!(value["g"].is_null(), "{order:?}");
+                    }
+                }
+                let mut received = [0, 1, 2];
+                received.sort_by_key(|&id| (values[&keys[id]]["pos"].as_str().unwrap(), &keys[id]));
+                assert_eq!(received, order, "rows={rows}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_new_pin_can_go_before_between_or_after_tied_returning_pins() {
+        for name in ["Manual", "Handbook"] {
+            let mut scope = ScopeState::default();
+            let base = json!({"g": "gone", "pos": "V", "u": HOME, "t": "Manual"});
+            for id in ["a", "b"] {
+                let key = format!("{PIN_TAB}{id}");
+                scope.put_base(&key, base.to_string());
+                let mut renamed = base.clone();
+                renamed["t"] = json!(name);
+                scope.put_record(
+                    &key,
+                    SyncRecord {
+                        h: "0000000000003-0000-other".into(),
+                        v: renamed,
+                        o: ("other".into(), 3),
+                    },
+                );
+            }
+            scope.put_record(
+                &format!("{PIN_GROUP}gone"),
+                SyncRecord {
+                    h: "0000000000002-0000-other".into(),
+                    v: Value::Null,
+                    o: ("other".into(), 2),
+                },
+            );
+            for rows in [false, true] {
+                if rows {
+                    for id in ["a", "b", "x"] {
+                        scope.put_base(&format!("{PIN_ROW}{id}"), ROW.to_string());
+                    }
+                }
+                let cx = ExtractContext::new(&scope, 0);
+                for order in [["a", "x", "b"], ["x", "a", "b"], ["a", "b", "x"]] {
+                    let keys = order.map(|id| format!("{PIN_TAB}{id}"));
+                    let mut values = IndexMap::new();
+                    for (key, pos) in keys.iter().zip(assign_positions(&[None; 3])) {
+                        values.insert(
+                            key.clone(),
+                            json!({"g": null, "pos": pos, "u": HOME, "t": "Manual"}),
+                        );
+                    }
+                    let adjusted =
+                        defer_ungrouping(&cx, &mut values, &HashSet::new(), &mut HashMap::new());
+                    assert_eq!(adjusted.len(), usize::from(order[1] == "x"));
+                    for key in adjusted {
+                        assert_eq!(values[&key]["t"], name);
+                        assert_eq!(values[&key]["g"], "gone");
+                    }
+                    let mut received = keys.clone();
+                    received.sort_by(|a, b| {
+                        values[a]["pos"]
+                            .as_str()
+                            .cmp(&values[b]["pos"].as_str())
+                            .then_with(|| state::sync_engine::canon::utf16_order(a, b))
+                    });
+                    assert_eq!(received, keys, "rows={rows}");
+                    let unchanged = ["a", "b"]
+                        .into_iter()
+                        .filter(|id| values[&format!("{PIN_TAB}{id}")] == base)
+                        .count();
+                    assert_eq!(unchanged, if order[1] == "x" { 1 } else { 2 });
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_parked_pin_in_a_folder_syncs_its_home_over_a_blank_address() {

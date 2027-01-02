@@ -813,7 +813,15 @@ impl Adapter for HomesAdapter {
         for (key, home) in homes {
             let k = format!("{PIN_HOME}{key}");
             match home {
-                LocalHome::OwnRow => {}
+                LocalHome::OwnRow => {
+                    if cx.base_json(&k).is_some()
+                        && cx
+                            .base(&format!("{PIN_TAB}{key}"))
+                            .is_some_and(|was| super::extract::lost_folder(cx.state(), &was))
+                    {
+                        held.insert(key);
+                    }
+                }
                 LocalHome::Blank => {
                     held.insert(key);
                 }
@@ -876,14 +884,26 @@ impl Adapter for HomesAdapter {
         host.update_state(|s| {
             let mut next = (*s).clone();
             let mut edited = false;
-            for id in pinned_members(s) {
-                let Some(t) = s.tabs.get(&id) else { continue };
-                if t.profile_id != self.profile || t.pin.is_some() {
+            let members = pinned_members(s);
+            for (id, t) in s.tabs.iter() {
+                if t.profile_id != self.profile || !incoming.contains_key(t.pin_key()) {
+                    continue;
+                }
+                if t.pin.is_some() {
+                    let Some(pin) = records.base(&format!("{PIN_TAB}{}", t.pin_key())) else {
+                        continue;
+                    };
+                    if !super::extract::lost_folder(records.state(), &pin)
+                        || pin["u"].as_str() != Some(t.pin_home())
+                    {
+                        continue;
+                    }
+                } else if !members.contains(id) {
                     continue;
                 }
                 if !super::homes::is_local_file(t.pin_home())
                     && let Some(home) = wanted(t.pin_key(), t.pinned_url.as_deref())
-                    && let Some(tab) = tab_mut(&mut next, &id)
+                    && let Some(tab) = tab_mut(&mut next, id)
                 {
                     tab.pinned_url = Some(home);
                     edited = true;

@@ -6,8 +6,8 @@ use state::actions::{Action, GroupPatch, PageUpdate, ProfilePatch};
 use state::groups::{MAX_GROUP_DEPTH, TabGroup, pinned_group_members};
 use state::model::TabPin;
 use state::settings::SettingsPatch;
-use state::sync_engine::IndexSet;
 use state::sync_engine::scope::{Adapter, ApplyRecords, ExtractContext, ScopeState, SyncRecord};
+use state::sync_engine::{IndexMap, IndexSet};
 use state::tabs::Tab;
 use state::{BrowserState, GroupId, TabId, WindowId};
 
@@ -2543,6 +2543,62 @@ fn a_change_that_has_arrived_survives_somebody_going_on_in_the_pin() {
 }
 
 #[test]
+fn a_second_rename_survives_the_return_of_the_only_pin_in_a_folder() {
+    for early in 0..8 {
+        let (macs, _folder) = three_with_a_pin(PinPlace::Loose, false);
+        let [a, b, c] = &macs;
+        put_into(a, "Inbox");
+        settle(&[a, b, c]);
+        let tab = pinned_tab(a, MAIL);
+        let key = a.store.snapshot().tabs[&tab].pin_key().to_owned();
+        if early & 4 == 0 {
+            show(a, &tab, CHANGED, "Changed");
+        }
+        unpin_by_hand(c);
+        settle(&[c, b]);
+        wait_for_later_time(&macs);
+        let rename = |name: &str| {
+            edit(
+                a,
+                Action::RenameTab {
+                    tab: tab.clone(),
+                    title: Some(name.into()),
+                },
+            );
+            a.cycles(1);
+        };
+        let name = |m: &Mac| {
+            let s = m.store.snapshot();
+            s.tabs
+                .values()
+                .find(|t| t.pin.is_some() && t.pin_key() == key)
+                .and_then(|t| t.custom_title.clone())
+        };
+        rename("Manual");
+        for (bit, peer) in [(1, c), (2, b)] {
+            if early & bit != 0 {
+                peer.cycles(1);
+                assert_eq!(name(peer).as_deref(), Some("Manual"));
+            }
+        }
+        rename("Handbook");
+        c.cycles(1);
+        settle(&[a, c, b]);
+        for m in &macs {
+            let s = m.store.snapshot();
+            let restored = &s.tabs[&pinned_tab(m, MAIL)];
+            assert_eq!(restored.pin_key(), key, "{} early={early}", m.name);
+            assert_eq!(
+                name(m).as_deref(),
+                Some("Handbook"),
+                "{} early={early}",
+                m.name
+            );
+        }
+    }
+}
+
+#[test]
 fn a_change_to_a_pin_that_came_back_is_not_undone_by_a_tab_that_was_left_over() {
     let mut undone = Vec::new();
     for way in 0..24 {
@@ -3659,5 +3715,240 @@ fn moving_a_loose_pin_into_a_folder_after_its_address_changed_sends_the_open_pag
         let tab = pinned_tab(m, NEWS);
         assert!(pinned_group_members(&s.groups).contains(&tab), "{}", m.name);
         assert_eq!(page_told_for(m, NEWS).0, MAIL, "{}", m.name);
+    }
+}
+
+#[test]
+fn a_second_rename_survives_delayed_delivery_after_offline_sync() {
+    for offline in [0, 1, 3] {
+        for delay in 0..=2 {
+            let (macs, folder) = three_with_a_pin(PinPlace::Loose, false);
+            let [a, b, c] = &macs;
+            put_into(a, "Inbox");
+            settle(&[a, b, c]);
+            let tab = pinned_tab(a, MAIL);
+            let key = a.store.snapshot().tabs[&tab].pin_key().to_owned();
+            let path = folder.path();
+            let before = files_in(path);
+            show(a, &tab, CHANGED, "Changed");
+            unpin_by_hand(c);
+            settle(&[c, b]);
+            let mut uploaded = files_in(path);
+            wait_for_later_time(&macs);
+            let rename = |name: &str| {
+                edit(
+                    a,
+                    Action::RenameTab {
+                        tab: tab.clone(),
+                        title: Some(name.into()),
+                    },
+                );
+            };
+            put_files(path, &before);
+            rename("Manual");
+            a.cycles(offline);
+            uploaded.extend(
+                files_in(path)
+                    .into_iter()
+                    .filter(|(k, v)| before.get(k) != Some(v)),
+            );
+            put_files(path, &uploaded);
+            a.cycles(1);
+            c.cycles(1);
+            let name = |m: &Mac| {
+                m.store
+                    .snapshot()
+                    .tabs
+                    .values()
+                    .find(|t| t.pin.is_some() && t.pin_key() == key)
+                    .and_then(|t| t.custom_title.clone())
+            };
+            assert_eq!(name(c).as_deref(), Some("Manual"));
+            let first = files_in(path);
+            rename("Handbook");
+            a.cycles(1);
+            let mut both = files_in(path);
+            put_files(path, &first);
+            c.cycles(delay);
+            both.extend(
+                files_in(path)
+                    .into_iter()
+                    .filter(|(k, v)| first.get(k) != Some(v)),
+            );
+            put_files(path, &both);
+            settle(&[c, a, b]);
+            for m in &macs {
+                assert_eq!(
+                    name(m).as_deref(),
+                    Some("Handbook"),
+                    "{} offline={offline} delay={delay}",
+                    m.name
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_late_home_for_a_returning_pin_does_not_publish_the_first_rename() {
+    let m = mac("pc-return");
+    open_win(&m.store, &default_profile(), Some(OTHER));
+    let pin = format!("{PIN_TAB}page");
+    let home = format!("{PIN_HOME}page");
+    let manual = json!({"g":"gone", "u":CHANGED, "t":"Manual", "pos":"V"});
+    let first = [
+        (pin.clone(), manual.clone()),
+        (format!("{PIN_GROUP}gone"), Value::Null),
+    ];
+    let returned = synced(&m.store.snapshot(), &first, std::slice::from_ref(&pin));
+    let mut scope = scope_of(&first);
+    scope.put_base(&pin, manual.to_string());
+    let incoming = IndexMap::from([(home.clone(), json!(MAIL))]);
+    let changed = IndexSet::from([home.clone()]);
+    for edited in [false, true] {
+        let mut local = returned.clone();
+        let tab = super::tab_mut(&mut local, "page").unwrap();
+        assert!(tab.pin.is_some());
+        assert_eq!(tab.pin_home(), CHANGED);
+        if edited {
+            tab.pinned_url = Some(NEWS.into());
+        }
+        let (cx, _engine) = crate::adapters::data_engine::fake::context(local, "AAAA");
+        let profile = default_profile();
+        let mut homes = super::small::HomesAdapter::new(&cx, &profile);
+        let records = ApplyRecords::new(&scope, 2, 0, true, &|| false);
+        assert!(homes.apply(&incoming, &changed, &records));
+        let state = cx.host.state();
+        let tab = &state.tabs["page"];
+        assert_eq!(tab.pin_home(), if edited { NEWS } else { MAIL });
+        assert_eq!(tab.url, CHANGED);
+        let mut settled = scope.clone();
+        settled.put_base(&home, json!(MAIL).to_string());
+        let mut pins = super::PinnedAdapter { cx, profile };
+        let sent = pins.extract(&ExtractContext::new(&settled, 3)).unwrap();
+        if edited {
+            assert_eq!(sent.values[&pin]["u"], NEWS);
+        } else {
+            assert_eq!(sent.values[&pin], manual);
+        }
+    }
+}
+
+#[test]
+fn a_late_folder_home_does_not_replace_a_loose_pins_address() {
+    let m = mac("pc-loose");
+    let profile = default_profile();
+    open_win(&m.store, &profile, Some(OTHER));
+    let pin = format!("{PIN_TAB}page");
+    let home = format!("{PIN_HOME}page");
+    let loose = json!({"g":null, "u":CHANGED, "pos":"V"});
+    let first = [(pin.clone(), loose.clone())];
+    let local = synced(&m.store.snapshot(), &first, std::slice::from_ref(&pin));
+    let mut scope = scope_of(&first);
+    scope.put_base(&pin, loose.to_string());
+    let (cx, _engine) = crate::adapters::data_engine::fake::context(local, "AAAA");
+    let mut homes = super::small::HomesAdapter::new(&cx, &profile);
+    let records = ApplyRecords::new(&scope, 2, 0, true, &|| false);
+    let incoming = IndexMap::from([(home.clone(), json!(MAIL))]);
+    assert!(homes.apply(&incoming, &IndexSet::from([home]), &records));
+    assert_eq!(cx.host.state().tabs["page"].pin_home(), CHANGED);
+}
+
+#[test]
+fn a_position_repair_does_not_consume_an_unapplied_rename() {
+    use crate::adapters::tests_support::{MemoryTransport, run_cycle};
+    use state::sync_engine::canon::canonical;
+
+    let m = mac("pc-order");
+    open_win(&m.store, &default_profile(), Some(OTHER));
+    let [a, x, b] = ["a", "x", "b"].map(|id| format!("{PIN_TAB}{id}"));
+    let pin =
+        |url: &str, pos: &str| json!({"g":"gone","pos":pos,"u":url,"t":"Manual","ti":"","i":null});
+    let gone = (format!("{PIN_GROUP}gone"), Value::Null);
+    let initial = [
+        (a.clone(), pin(MAIL, "V")),
+        (b.clone(), pin(DOCS, "V")),
+        gone.clone(),
+    ];
+    let local = synced(
+        &m.store.snapshot(),
+        &[
+            (a.clone(), pin(MAIL, "G")),
+            (x.clone(), json!({"g":null,"pos":"O","u":NEWS})),
+            (b.clone(), pin(DOCS, "V")),
+            gone,
+        ],
+        &[a.clone(), x, b],
+    );
+    for (delay, remote_pos) in [(None, "V"), (Some(0), "V"), (Some(1), "G"), (Some(2), "V")] {
+        let (cx, _engine) = crate::adapters::data_engine::fake::context(local.clone(), "AAAA");
+        let mut scope = scope_of(&initial);
+        scope.joined = true;
+        for (key, value) in &initial[..2] {
+            scope.put_base(key, canonical(value));
+        }
+        let transport = MemoryTransport::default();
+        let mut renamed = pin(MAIL, remote_pos);
+        renamed["t"] = json!("Handbook");
+        if delay.is_none() {
+            scope.put_record(
+                &a,
+                SyncRecord {
+                    h: "0000000000003-0000-BBBB".into(),
+                    v: renamed.clone(),
+                    o: ("BBBB".into(), 1),
+                },
+            );
+            scope.unapplied.push(a.clone());
+        }
+        for step in 0..5 {
+            if delay == Some(step) {
+                transport.inject("profile", "BBBB", vec![(&a, renamed.clone())]);
+            }
+            let adapters = super::adapters(&cx, &default_profile(), true)
+                .into_iter()
+                .filter(|adapter| adapter.prefix() == "pin")
+                .collect();
+            run_cycle(&transport, "profile", &mut scope, "AAAA", adapters);
+            let state = cx.host.state();
+            let tab = &state.tabs["a"];
+            let expected = if step < delay.unwrap_or(0) {
+                "Manual"
+            } else {
+                "Handbook"
+            };
+            assert_eq!(
+                tab.custom_title.as_deref(),
+                Some(expected),
+                "{delay:?} cycle {step}"
+            );
+            assert_eq!(scope.records[&a].v["t"], expected, "{delay:?} cycle {step}");
+            let order: Vec<_> = state.windows[&tab.window_id]
+                .tab_ids
+                .iter()
+                .filter_map(|id| {
+                    state.tabs[id]
+                        .pin
+                        .as_ref()
+                        .map(|_| state.tabs[id].pin_key())
+                })
+                .collect();
+            let expected_order =
+                if remote_pos == "V" && delay.is_some_and(|arrival| step >= arrival) {
+                    ["x", "a", "b"]
+                } else {
+                    ["a", "x", "b"]
+                };
+            assert_eq!(order, expected_order, "{delay:?} cycle {step}");
+        }
+        if delay.is_none() {
+            let ops = transport.all_ops();
+            let titles: Vec<_> = ops
+                .iter()
+                .filter(|(key, _)| key == &a)
+                .map(|(_, value)| &value["t"])
+                .collect();
+            assert_eq!(titles, [&json!("Handbook")]);
+        }
     }
 }

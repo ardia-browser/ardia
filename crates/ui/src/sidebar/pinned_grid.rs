@@ -754,6 +754,9 @@ fn tile(
         },
     )
     .a11y_tab(crate::sidebar::tab_row::shown_title(c, tab), active)
+    .when(single_tile, |this| {
+        this.child(crate::sidebar::spoken_tab::tab_pick_through(c, tab))
+    })
     .debug_selector({
         let id = tab.id.clone();
         move || format!("tile:{}", id.as_str())

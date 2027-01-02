@@ -195,6 +195,7 @@ pub fn forget_window(window: &WindowId, cx: &mut App) {
     }
     forget_registered(key);
     crate::sidebar::tab_strip::forget_window(window);
+    crate::window::browser_window::overlay_catcher::forget_window(window);
     crate::sidebar::tab_switcher::forget_window(key);
     crate::sidebar::search_tabs::close(key);
     crate::sidebar::dock_drag::forget_window(key);

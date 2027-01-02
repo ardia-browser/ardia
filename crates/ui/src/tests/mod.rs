@@ -26,6 +26,7 @@ mod command_bar_columns;
 mod command_bar_enter_keys;
 mod command_bar_footer;
 mod command_bar_soak;
+mod command_bar_tab_click;
 mod command_bar_theme;
 mod command_find_motion;
 mod command_menus;

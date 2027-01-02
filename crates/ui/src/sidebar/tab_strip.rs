@@ -654,10 +654,35 @@ fn press_handlers_in(
         }
     };
     let this = crate::sidebar::spoken_tab::spoken_tab(this, c, tab);
+    let pass_emit = c.emit.clone();
+    let pass_id = tab.id.clone();
+    let pass_window = c.window.id.clone();
+    let pass_window_key = c.window.id.as_str().to_owned();
     this.child(crate::sidebar::strip_hover::anchor_probe(
         c.window.id.as_str(),
         &tab.id,
     ))
+    .child(
+        crate::window::browser_window::overlay_catcher::tab_press_through(
+            c.window.id.clone(),
+            move |event, window, cx| {
+                crate::sidebar::strip_hover::chip_pressed(&pass_window_key, &pass_id, window, cx);
+                if press_switches {
+                    note_switch_press(&pass_window_key, &pass_id, event.position);
+                    crate::sidebar::strip_counts::note_pick(&pass_window, motion_clock::now());
+                }
+                pass_emit.send(
+                    Msg::PickTab {
+                        tab: pass_id.clone(),
+                        toggle: false,
+                        range: false,
+                    },
+                    window,
+                    cx,
+                );
+            },
+        ),
+    )
     .on_hover(move |hovered, window, cx| {
         crate::sidebar::row_look::set_hovered(
             &close_key,
@@ -1689,6 +1714,7 @@ fn split_chip(c: &Chrome, tabs: &[TabId], width: f32) -> AnyElement {
             });
             let part = div()
                 .id(row_id("strip-split-part", id.as_str()))
+                .relative()
                 .flex_1()
                 .min_w_0()
                 .h_full()

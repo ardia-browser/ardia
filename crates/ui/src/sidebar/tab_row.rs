@@ -1088,6 +1088,7 @@ pub fn tab_row(c: &Chrome, tab: &Arc<Tab>, depth: usize) -> AnyElement {
         Vec::new()
     };
     let row = paint_row(row, fill, glow, !renaming, Some(hovered))
+        .child(crate::sidebar::spoken_tab::tab_pick_through(c, tab))
         .when_some(container, |this, mark| {
             this.child(
                 row_look::container_wash(mark, row_look::chrome_radius()).debug_selector({
@@ -1668,6 +1669,8 @@ fn split_pane(
         c.layout.peek.is_some() || crate::window::active_switch::picks_on_release(c, &tab.id);
     let button = TabControl::frame(row_id("pane", tab.id.as_str()), shape.height, shape.corner);
     let chip = crate::sidebar::spoken_tab::spoken_tab(button, c, tab)
+        .relative()
+        .child(crate::sidebar::spoken_tab::tab_pick_through(c, tab))
         .debug_selector({
             let id = tab.id.clone();
             move || format!("split-pane:{}", id.as_str())

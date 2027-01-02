@@ -71,7 +71,7 @@ mod hot_reload;
 mod key_follow;
 mod menu_focus;
 mod new_tab_home;
-mod overlay_catcher;
+pub(crate) mod overlay_catcher;
 mod overlay_claims;
 mod owed_page_focus;
 mod own_copy;
@@ -1920,6 +1920,8 @@ impl BrowserWindowView {
         let only_a_picture = picked.is_some_and(|tab| crate::window::frozen_page::is_frozen(tab));
         if only_a_picture || browser.active_tab() != Some(&tab) {
             self.dispatch(Action::ActivateTab { tab }, window, cx);
+        } else if self.panel.is_open() && !self.panel.is_hero() {
+            self.close_panel(window, cx);
         } else {
             self.on_store(Topics::ALL, window, cx);
             self.return_focus_to_page(window, cx);
@@ -5960,6 +5962,13 @@ impl BrowserWindowView {
         let docked_resize = layout.resize.filter(|_| layout.peek.is_none());
         let press_away = !command_bar_open && !catcher_occludes && self.confirm_close.is_none();
         let downloads_press_away = downloads_open && press_away;
+        let pass_tabs = command_bar_open
+            && !catcher_occludes
+            && !modal_occludes
+            && self.ui.rename.is_none()
+            && self.report_sheet.is_none()
+            && !crate::bookmarks_bar::holds_keyboard(&self.window_id, cx)
+            && !crate::bookmarks_bar::menu_open_over(&self.window_id, active_id.as_ref(), cx);
         let catcher_emit = self.emit.clone();
         let catcher_closes_popover = self.ui.menu.is_none()
             && !self.overlays.history_open()
@@ -6318,6 +6327,12 @@ impl BrowserWindowView {
             .capture_any_mouse_down(cx.listener(|view, _, _, _| view.pointer_exited = false))
             .children(painted_backdrop)
             .child(pointer_tracker(cx))
+            .when(pass_tabs, |this| {
+                this.child(overlay_catcher::tab_pass_fallback(
+                    self.window_id.clone(),
+                    self.emit.clone(),
+                ))
+            })
             .child(crate::sidebar::tab_switcher::press_catcher(
                 self.window_id.as_str(),
             ))
@@ -6582,8 +6597,10 @@ impl BrowserWindowView {
             .when(command_bar_open || catcher_occludes, |this| {
                 this.child(
                     overlay_catcher::OverlayCatcher {
+                        window_id: self.window_id.clone(),
                         emit: catcher_emit,
                         occludes: catcher_occludes,
+                        pass_tabs,
                         closes_popover: catcher_closes_popover,
                         viewport: window.viewport_size(),
                         toolbar_controls,

@@ -1355,9 +1355,7 @@ impl DesktopShared {
             }
             let placement = asked_window.and_then(|_| match payload.get("before") {
                 Some(Value::Null) => Some(OfferPlacement::End),
-                Some(Value::String(key)) => {
-                    state.keys.get(key).copied().map(OfferPlacement::Before)
-                }
+                Some(Value::String(id)) => state.keys.get(id).copied().map(OfferPlacement::Before),
                 _ => None,
             });
             (opener, target_window, profile_id, asked_window, placement)

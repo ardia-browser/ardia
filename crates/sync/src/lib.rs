@@ -1859,11 +1859,7 @@ impl SyncEngine {
             }
             if retire {
                 let mut doc = inner.doc.lock();
-                if let Some(link) = doc.profiles.get_mut(&profile_id) {
-                    link.extra.shift_remove("retire");
-                }
-                if !self.host.state().profiles.contains_key(&profile) {
-                    doc.profiles.shift_remove(&profile_id);
+                if profile_sync::finish_retirement(&mut doc, &self.host.state(), &profile_id) {
                     if let Some(Value::Object(sends)) = doc.extra.get_mut("sends") {
                         sends.shift_remove(&scope);
                     }
@@ -2450,7 +2446,7 @@ impl SyncEngine {
         let profile = profile.clone();
         self.edit_setting(
             Arc::new(move |doc: &mut SyncDoc| {
-                if !doc.profiles.contains_key(profile.as_str()) {
+                if !profile_sync::can_choose(doc, &profile) {
                     return false;
                 }
                 crate::profile_sync::mark_open_tabs_synced(doc, &profile, on);

@@ -225,6 +225,30 @@ with their data, and the other computers it knows.
   the Space listed. If sync starts over in a folder that misses a record from the receipt, the phone never clears that Space
   again.
 
+## A deleted profile that an older session brings back
+
+When sync has finished with a deleted profile, its link is gone. If Ardia then starts with an older session, that profile is
+there without a link, like one that was just made, and would go to every computer again under a new id (#15036). So sync
+notes each deletion under `deletedProfile:<profile id>` in its own document, which doesn't go back with the session
+(`profile_sync.rs`). A profile with that note stays on this computer, with its sync switch off, until somebody turns it on.
+
+- The note is `true` while the profile stays local and `false` once it was turned on. Linking removes it. Until then another
+  deletion or turning it off counts, so the last choice wins.
+- A quit notes deletions too, because no sync may have run since. If a deletion was noted while the link was still there, the
+  link goes even though the older session has the profile.
+- The note names the profile's id, never its name or a time. A new profile with the same name syncs, and no clock matters.
+- It stays on this computer. Turning sync off drops it, so setting sync up again offers every profile that is there.
+
+What stays:
+
+- A deletion that sync finished with before this version has no note.
+- If Ardia crashes after a deletion and before the next sync, there is no note. The link is still there, so the profile goes on
+  under its old id and no second copy is offered.
+- The first profile's id is always `default`. If it was deleted and all sessions are lost later, the new first profile starts
+  with sync off.
+
+`tests/stateright_sync/deleted_profiles.rs` goes through every order of deletions, choices, quits, crashes and starts.
+
 ## A pin that opens a local file
 
 A pin whose saved address starts with `file:` stays on its own computer (#16578). Sync leaves its page (`pin:t:`), nested

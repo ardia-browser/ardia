@@ -269,7 +269,10 @@ pub fn link_profiles(doc: &mut SyncDoc, scopes: &mut Scopes, host: &SyncHost) {
         let Some(profile) = state.profiles.get(id) else {
             continue;
         };
-        if id.is_incognito() || doc.profiles.contains_key(id.as_str()) {
+        if id.is_incognito()
+            || doc.profiles.contains_key(id.as_str())
+            || !super::profile_sync::claim_link(doc, id.as_str())
+        {
             continue;
         }
         let matched = if doc.joining {

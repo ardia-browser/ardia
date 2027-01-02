@@ -161,7 +161,7 @@ pub fn write_choices_each(
                 )
             }
             SyncChoice::OpenTabs(profile, on) => {
-                if !doc.profiles.contains_key(profile.as_str()) {
+                if !crate::profile_sync::can_choose(&doc, profile) {
                     processed = at + 1;
                     continue;
                 }

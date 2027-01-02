@@ -17,7 +17,7 @@ const saveIndex = (job) => job.steps.findIndex((step) => step.uses === "./.githu
 
 test("macOS Clippy runs in its own CI job beside the native tests", () => {
   assert.ok(clippy, "Clippy needs its own job");
-  assert.equal(clippy.if, "inputs.mode == 'ci'");
+  assert.equal(clippy.if, "inputs.mode == 'ci' && inputs.build_app");
   assert.equal(clippy.needs, undefined);
   assert.equal(clippy["runs-on"], "blacksmith-12vcpu-macos-27");
   assert.equal(clippy["continue-on-error"], undefined);
@@ -89,7 +89,7 @@ test("a macOS release never starts or waits for the Clippy job", () => {
   assert.deepEqual(Object.keys(jobs).sort(), ["build", "clippy", "perf-gate-stable", "perf-round", "perf-verdict", "scripts", "sign", "test", "ubo-seed", "ux"]);
   assert.equal(jobs["ubo-seed"].if, "inputs.mode == 'release'");
   assert.equal(build.needs, "ubo-seed");
-  assert.equal(build.if, "!cancelled() && (inputs.mode == 'ci' || needs.ubo-seed.result == 'success')");
+  assert.equal(build.if, "!cancelled() && inputs.build_app && (inputs.mode == 'ci' || needs.ubo-seed.result == 'success')");
   assert.equal(jobs.sign.needs, "build");
   assert.deepEqual(jobs.test.needs, ["build", "sign"]);
   assert.equal(build.steps.find((step) => step.name === "Unsigned application").if, "inputs.mode == 'release'");

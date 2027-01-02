@@ -15,6 +15,9 @@ on:
       engine_floor:
         type: string
         default: ''
+      build_app:
+        type: boolean
+        default: true
       ref:
         type: string
         default: ''
@@ -120,7 +123,7 @@ jobs:
 
   build:
     needs: ubo-seed
-    if: "!cancelled() && (inputs.mode == 'ci' || needs.ubo-seed.result == 'success')"
+    if: "!cancelled() && inputs.build_app && (inputs.mode == 'ci' || needs.ubo-seed.result == 'success')"
     strategy:
       fail-fast: false
       matrix:
@@ -208,7 +211,7 @@ jobs:
           main_scope: ${{ steps.rust.outputs.main_scope }}
 
   clippy:
-    if: inputs.mode == 'ci'
+    if: inputs.mode == 'ci' && inputs.build_app
     runs-on: blacksmith-12vcpu-macos-27
     timeout-minutes: 60
     steps:

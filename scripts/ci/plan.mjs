@@ -2,10 +2,24 @@ import { execFileSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, realpathSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 
+const nativeDevInputs = new Set([
+  "scripts/dev/agent/engine-build",
+  "scripts/dev/agent/locked",
+  "scripts/dev/verify-packaged-features.mjs",
+  "scripts/dev/verify-packaged-features-client.c",
+]);
+
 export function plan(files, { full = false, draft = false, main = false } = {}) {
   const touches = (pattern) => files.some((path) => pattern.test(path));
   const mobilePath = /^(apps\/(ios|android)\/|mobile\/|crates\/(mobile(?:-ux)?|uniffi-bindgen|import-ffi)\/)/;
-  const shared = full || touches(/^(Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.cargo\/|\.config\/|\.github\/(actions\/|workflows\/(ci|release)\.yml)|scripts\/(build|ci|lib|release)\/|packaging\/cli\/|third_party\/|spec\/data\/|official-plugins\.json$|version\.env$)/);
+  const scriptCheck = (file) =>
+    (/^scripts\/(ci|lib|release|perf)\//.test(file) && /(?:\.test\.(mjs|py)|\.md)$/.test(file))
+    || (file.startsWith("scripts/dev/") && !nativeDevInputs.has(file))
+    || file === "scripts/native-popover.test.mjs"
+    || /^tools\/checks\/(invariants\/|(?:ux-)?invariants\.test\.mjs$)/.test(file);
+  const native = main ? files : files.filter((file) => !scriptCheck(file));
+  const builds = (pattern) => native.some((file) => pattern.test(file));
+  const shared = full || builds(/^(Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.cargo\/|\.config\/|\.github\/(actions\/|workflows\/(ci|release)\.yml)|scripts\/(build|ci|lib|release)\/|packaging\/cli\/|third_party\/|spec\/data\/|official-plugins\.json$|version\.env$)/);
   const cli = full || touches(/^(plugins\/cli\/|scripts\/release\/cli-|\.github\/(actions\/cli\/|workflows\/release-plugins\.yml)|crates\/app\/src\/(control_|ipc[._/]|coordinator\/control_socket\.rs$|plugins\/folders\/shared_table\.json$))/);
   const desktop = shared || files.some((file) => !mobilePath.test(file) && !file.startsWith("plugins/cli/") && /^(crates|plugins|engine)\//.test(file) && !/^engine\/(ios|linux|windows|prebuilt)\//.test(file));
   const ready = full || !draft;
@@ -13,8 +27,10 @@ export function plan(files, { full = false, draft = false, main = false } = {}) 
   const both = full || touches(/^(mobile\/|scripts\/mobile\/|\.github\/workflows\/_mobile\.yml$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|spec\/data\/(bangList\.json|tlds\.ts)$|crates\/(mobile[^/]*|uniffi-bindgen|import-ffi|import-core|engine-ffi|omnibox|browsing|content-rules|crypto|flight-recorder|sync-core|sync-merge|sync-protocol|theme)\/)/);
   const ios = both || touches(/^apps\/ios\//);
   const android = both || touches(/^apps\/android\//);
+  const macos = affected("macos") || (ready && builds(/^(scripts\/(?:dev|perf)\/|scripts\/native-popover\.test\.mjs$|tools\/checks\/(?:invariants|ux-invariants))/));
   return {
-    macos: affected("macos") || (ready && touches(/^(scripts\/(?:dev|perf)\/|scripts\/native-popover\.test\.mjs$|tools\/checks\/(?:invariants|ux-invariants))/)),
+    macos,
+    mac_tests: macos || (ready && files.some(scriptCheck)),
     linux: affected("linux") || (ready && touches(/^packaging\/nix\//)),
     windows: affected("windows"),
     parity: touches(/^(spec\/(feature-matrix\.json$|desktop-stubs\/)|engine\/desktop-unsupported-ops\.json$)/),

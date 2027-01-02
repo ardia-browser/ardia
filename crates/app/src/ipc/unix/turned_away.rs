@@ -2,8 +2,10 @@ use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::unix::net::UnixStream;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
+
+use super::{Open, connection};
 
 pub(super) const LEAVE_TIMEOUT: Duration = Duration::from_secs(1);
 pub(super) const MAX_LEAVING: usize = 32;
@@ -26,9 +28,27 @@ impl Drop for Place {
     }
 }
 
-pub(super) fn tell(mut stream: &UnixStream, reason: &serde_json::Value) {
+#[must_use]
+pub(super) struct Told(UnixStream);
+
+pub(super) fn tell(mut stream: UnixStream, reason: &serde_json::Value) -> Told {
     let _ = writeln!(stream, "{reason}");
     let _ = stream.shutdown(Shutdown::Write);
+    Told(stream)
+}
+
+impl Told {
+    pub(super) fn see_out(self, _place: Place, stop: &AtomicBool, streams: &Open) {
+        let connection = connection::next_id();
+        let Ok(copy) = self.0.try_clone() else {
+            return;
+        };
+        streams.lock().insert(connection, copy);
+        if !stop.load(Ordering::Acquire) {
+            wait_until_left(&self.0, LEAVE_TIMEOUT);
+        }
+        streams.lock().remove(&connection);
+    }
 }
 
 pub(super) fn wait_until_left(mut stream: &UnixStream, limit: Duration) {

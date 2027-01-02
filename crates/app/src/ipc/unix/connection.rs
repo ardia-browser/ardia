@@ -6,7 +6,8 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use super::{IDLE_TIMEOUT, Open, turned_away};
+use super::turned_away::{self, Told};
+use super::{IDLE_TIMEOUT, Open};
 use crate::control_doorbell::Grant;
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -22,48 +23,45 @@ pub(super) fn serve(
     coordinator: &Weak<AppCoordinator>,
     stop: &AtomicBool,
     streams: &Open,
-) {
+) -> Option<Told> {
     let connection = next_id();
-    let Ok(closer) = stream.try_clone() else {
-        return;
-    };
+    let closer = stream.try_clone().ok()?;
     if let Ok(copy) = stream.try_clone() {
         streams.lock().insert(connection, copy);
     }
     if stop.load(Ordering::Acquire) {
         streams.lock().remove(&connection);
-        return;
+        return None;
     }
     let owner = crate::control_ops::devtools::owner_of(connection);
-    let Some(grant) = admit_peer(connection, &stream, coordinator, stop) else {
-        streams.lock().remove(&connection);
-        return;
+    let (stream, grant) = match admit_peer(connection, stream, coordinator, stop) {
+        Ok(admitted) => admitted,
+        Err(told) => {
+            streams.lock().remove(&connection);
+            return told;
+        }
     };
     serve_connection(connection, stream, coordinator, stop, grant);
     crate::control_events::closed(connection);
     let _ = closer.shutdown(std::net::Shutdown::Both);
     streams.lock().remove(&connection);
     wire::connection_ended(connection, coordinator, owner);
+    None
 }
 
 fn admit_peer(
     connection: u64,
-    stream: &UnixStream,
+    stream: UnixStream,
     coordinator: &Weak<AppCoordinator>,
     stop: &AtomicBool,
-) -> Option<Grant> {
+) -> Result<(UnixStream, Grant), Option<Told>> {
     let verdict = coordinator
-        .upgrade()?
-        .admit_control_peer(connection, stream, stop);
+        .upgrade()
+        .ok_or(None::<Told>)?
+        .admit_control_peer(connection, &stream, stop);
     match verdict {
-        Ok(grant) => Some(grant),
-        Err(reason) => {
-            if let Some(reason) = reason {
-                turned_away::tell(stream, &reason.line());
-                turned_away::wait_until_left(stream, turned_away::LEAVE_TIMEOUT);
-            }
-            None
-        }
+        Ok(grant) => Ok((stream, grant)),
+        Err(reason) => Err(reason.map(|reason| turned_away::tell(stream, &reason.line()))),
     }
 }
 

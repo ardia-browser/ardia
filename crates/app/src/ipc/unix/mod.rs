@@ -265,13 +265,19 @@ fn admit(
     let stop = stop.clone();
     let counted = open.clone();
     let streams = streams.clone();
+    let leaving = leaving.clone();
     let scope = crate::control_scope::ControlScope::current();
     let spawned = std::thread::Builder::new()
         .name("ardia-control-client".into())
         .spawn(move || {
             let _scope = scope.enter();
-            connection::serve(stream, &coordinator, &stop, &streams);
+            let refused = connection::serve(stream, &coordinator, &stop, &streams);
             counted.fetch_sub(1, Ordering::AcqRel);
+            if let Some(told) = refused
+                && let Some(place) = leaving.place()
+            {
+                told.see_out(place, &stop, &streams);
+            }
         });
     if spawned.is_err() {
         open.fetch_sub(1, Ordering::AcqRel);
@@ -284,8 +290,8 @@ fn turn_away(
     stop: &Arc<AtomicBool>,
     streams: &Open,
 ) {
-    turned_away::tell(
-        &stream,
+    let told = turned_away::tell(
+        stream,
         &crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Full),
     );
     let Some(place) = leaving.place() else {
@@ -295,18 +301,7 @@ fn turn_away(
     let streams = streams.clone();
     let _ = std::thread::Builder::new()
         .name("ardia-control-refused".into())
-        .spawn(move || {
-            let _place = place;
-            let connection = connection::next_id();
-            let Ok(copy) = stream.try_clone() else {
-                return;
-            };
-            streams.lock().insert(connection, copy);
-            if !stop.load(Ordering::Acquire) {
-                turned_away::wait_until_left(&stream, turned_away::LEAVE_TIMEOUT);
-            }
-            streams.lock().remove(&connection);
-        });
+        .spawn(move || told.see_out(place, &stop, &streams));
 }
 
 #[cfg(test)]

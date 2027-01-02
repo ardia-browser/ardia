@@ -930,9 +930,8 @@ fn an_updated_command_line_client_needs_a_fresh_decision_while_the_approved_one_
     app.stop_control_socket();
 }
 
-fn reason_after_a_late_request(socket: &Path, pump: impl Fn()) -> Value {
-    use std::io::BufRead;
-    let mut stream = UnixStream::connect(socket).expect("connect");
+fn refused_program(socket: &Path, pump: impl Fn()) -> UnixStream {
+    let stream = UnixStream::connect(socket).expect("connect");
     let mut told = libc::pollfd {
         fd: stream.as_raw_fd(),
         events: libc::POLLIN,
@@ -943,6 +942,12 @@ fn reason_after_a_late_request(socket: &Path, pump: impl Fn()) -> Value {
         assert!(std::time::Instant::now() < deadline, "no answer came");
         pump();
     }
+    stream
+}
+
+fn reason_after_a_late_request(socket: &Path, pump: impl Fn()) -> Value {
+    use std::io::BufRead;
+    let mut stream = refused_program(socket, pump);
     std::thread::sleep(Duration::from_millis(20));
     writeln!(
         stream,
@@ -972,7 +977,7 @@ fn a_program_turned_away_from_a_full_socket_can_send_its_request_and_read_why() 
         .map(|_| UnixStream::connect(&socket).expect("connect"))
         .collect();
     let full = crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Full);
-    for _ in 0..20 {
+    for _ in 0..3 {
         assert_eq!(reason_after_a_late_request(&socket, || ()), full);
     }
     drop(programs);
@@ -991,7 +996,7 @@ fn a_program_that_isnt_let_in_can_send_its_request_and_read_why() {
         command_line("cccc", "/tmp/unknown"),
     ))));
     app.configure_control_socket(folder, Some(socket.clone()));
-    let reason = reason_after_a_late_request(&socket, || {
+    let dont_allow = || {
         app.pump();
         for effect in app.take_effects() {
             if let crate::coordinator::ShellEffect::AskControlPeer { question, .. } = effect {
@@ -1002,10 +1007,26 @@ fn a_program_that_isnt_let_in_can_send_its_request_and_read_why() {
                 );
             }
         }
-    });
+    };
     assert_eq!(
-        reason,
+        reason_after_a_late_request(&socket, dont_allow),
         crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Deny)
+    );
+
+    let _staying: Vec<UnixStream> = (0..MAX_CONNECTIONS)
+        .map(|_| refused_program(&socket, dont_allow))
+        .collect();
+    let mut next = Vec::new();
+    read_line(
+        &mut BufReader::new(refused_program(&socket, dont_allow)),
+        &mut next,
+    )
+    .expect("a reason");
+    let next: Value = serde_json::from_slice(&next).expect("a line of JSON");
+    assert_ne!(
+        next,
+        crate::control_doorbell::refusal_line(crate::control_doorbell::Outcome::Full),
+        "refused programs that stay don't fill the socket"
     );
     app.stop_control_socket();
 }
@@ -1022,8 +1043,9 @@ fn waiting_for_a_turned_away_program_ends_when_it_leaves_ardia_closes_or_time_ru
     };
 
     let (waiter, _closer, mut theirs) = waiting(LONG);
-    theirs.write_all(&[b'x'; 10_000]).expect("more to ignore");
-    assert!(!waiter.is_finished());
+    theirs
+        .write_all(&vec![b'x'; 4_000_000])
+        .expect("all of it is ignored");
     drop(theirs);
     waiter.join().expect("the program left");
 

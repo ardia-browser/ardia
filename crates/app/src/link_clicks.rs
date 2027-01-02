@@ -27,7 +27,11 @@ const BLANK_NOTES_KEPT: usize = 8;
 static LAST_INPUT: crate::control_scope::PerScope<Option<Instant>> =
     crate::control_scope::PerScope::new();
 
+mod modified;
+pub use modified::note_modified_link;
+
 pub fn note_input(at: Instant) {
+    modified::clear();
     LAST_INPUT.with(|last| *last = Some(at));
 }
 
@@ -337,7 +341,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn note_offered_link_click(&self, offer: &engine::TabOffer) {
-        let clicked = offer.click != OfferClick::None;
+        let clicked = offer.click.noted();
         let Some(opener) = offer.opener.filter(|_| clicked) else {
             return;
         };
@@ -439,7 +443,7 @@ impl AppCoordinator {
         }
     }
 
-    pub(crate) fn note_clicked_outside_ardia(&self, tab: EngineTabId) {
+    pub(crate) fn note_unmatched_link(&self, tab: EngineTabId) {
         self.bridge
             .lock()
             .link_clicks

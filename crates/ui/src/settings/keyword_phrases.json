@@ -92,6 +92,7 @@
   "tabs.newTabLinksOpenIn": ["peek", "new tab", "target blank", "links", "preview", "open links", "open new-tab links in"],
   "tabs.switchToExistingTab": ["duplicate tabs", "duplicates", "dedupe", "reuse tab", "already open", "links from other apps", "same window", "all windows"],
   "tabs.popupsOpenAsTabs": ["popup", "pop-up", "pop up", "window.open", "new window", "outlook", "sign in", "oauth", "as tab", "links", "open pop-up windows as tabs"],
+  "tabs.linksOpenInFront": ["background", "foreground", "command click", "cmd click", "control click", "ctrl click", "middle click", "switch to new tab", "open in front", "safari", "firefox", "links"],
   "tabs.peekButtons": ["peek", "buttons", "close", "expand", "split view", "left", "right", "side", "position", "arc", "zen", "glance", "open as tab", "title bar", "float", "beside"],
   "tabs.cleanUp": ["archive", "auto close", "inactive tabs", "duplicates", "custom", "minutes", "clean up tabs i haven't used in"],
   "tabs.suggestCleanUp": ["upsell", "tidy", "suggestion", "don't show again", "card", "inactive tabs", "suggest cleaning up when tabs pile up"],

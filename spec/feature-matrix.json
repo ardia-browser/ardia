@@ -761,6 +761,13 @@
       "iphone": "desktop-only:desktop-session-and-resource-policy",
       "android": "desktop-only:desktop-session-and-resource-policy"
     },
+    "linksOpenInFront": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
     "littleArdiaOpensNewTabLinks": {
       "macos": "implemented",
       "windows": "implemented",

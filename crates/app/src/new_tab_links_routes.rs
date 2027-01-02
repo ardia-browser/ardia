@@ -895,6 +895,58 @@ fn a_note_that_lands_during_the_wait_still_matches() {
 }
 
 #[test]
+fn modified_links_keep_their_click_while_waiting_for_an_address() {
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let f = Fixture::holding_time("modified-links");
+    let opener = page_opener(&f);
+    let main = f.window_of(WindowKind::Main);
+    let window = f.app.engine_window(&main).unwrap();
+    let page = f.app.engine_tab(&opener).unwrap();
+    let open = |shift, url: &str| {
+        let disposition = if shift {
+            "foreground_tab"
+        } else {
+            "background_tab"
+        };
+        crate::link_clicks::note_modified_link(Some(opener.clone()), shift, f.app.clock_now());
+        let link = f
+            .engine
+            .simulate_link_tab(window, page, disposition)
+            .unwrap();
+        f.pump();
+        crate::link_clicks::note_input(f.app.clock_now());
+        f.engine.set_page(link, url, false).unwrap();
+        f.engine.emit(EngineEvent::UrlChanged {
+            tab: link,
+            url: url.into(),
+        });
+        assert!(f.until(|| f.app.state_tab(link).is_some()));
+        f.app.state_tab(link).unwrap()
+    };
+    assert!(!f.app.store().snapshot().settings.links_open_in_front);
+    open(false, "https://a.example/default");
+    assert_eq!(f.active_in(&main), opener);
+    f.app
+        .dispatch_action(Action::UpdateSettings {
+            patch: SettingsPatch::new().set("linksOpenInFront", true),
+            from_sync: false,
+        })
+        .unwrap();
+    open(true, "https://a.example/shift");
+    assert_eq!(f.active_in(&main), opener);
+    open(
+        false,
+        &format!(
+            "chrome-extension://{}/document-blocked.html?details=x",
+            crate::content_blocker::scripts::EXTENSION_ID
+        ),
+    );
+    assert_eq!(f.active_in(&main), opener);
+    let front = open(false, "https://a.example/front");
+    assert_eq!(f.active_in(&main), front);
+}
+
+#[test]
 fn a_link_onto_the_blocked_page_opens_behind_its_page() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let _started = crate::telemetry::test_client::start_isolated(true);

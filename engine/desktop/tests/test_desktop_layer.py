@@ -1459,11 +1459,15 @@ int main() {
 struct DesktopTabObserver {
   std::string name;
   const std::string& profile_name() const { return name; }
+  bool TakeModifiedLink(bool) { return true; }
   std::string key() const { return "source"; }
   static DesktopTabObserver* FromWebContents(DesktopTabObserver* tab) { return tab; }
 };
 std::string Select(DesktopTabObserver* opener, [[maybe_unused]] const std::string& profile_name) {
-  struct { std::string opener_key; } opened;
+  struct OpenedByUser { static bool FromWebContents(int) { return true; } };
+  struct Payload { void Set(const char*, bool) {} };
+  int contents = 1;
+  struct { std::string opener_key; bool foreground{}, foreign{}, popup{}; Payload payload; } opened;
 """ + select + r"""
   return opened.opener_key;
 }

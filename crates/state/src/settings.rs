@@ -389,6 +389,7 @@ settings! {
     new_tab_links_open_in: "newTabLinksOpenIn" => NewTabLinksOpenIn = NewTabLinksOpenIn::Peek, any, true;
     switch_to_existing_tab: "switchToExistingTab" => SwitchToExistingTab = SwitchToExistingTab::Off, any, true;
     popups_open_as_tabs: "popupsOpenAsTabs" => bool = false, any, true;
+    links_open_in_front: "linksOpenInFront" => bool = false, any, true;
     peek_buttons: "peekButtons" => PeekButtons = PeekButtons::Top, any, true;
     split_link_modifier: "splitLinkModifier" => SplitLinkModifier = SplitLinkModifier::AltShift, any, true;
     auto_group_meeting_tabs: "autoGroupMeetingTabs" => bool = true, any, true;
@@ -836,7 +837,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 167);
+        assert_eq!(SETTINGS.len(), 168);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

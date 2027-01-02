@@ -459,8 +459,9 @@ impl PageDelegate {
             let middle = middle_pressed(action);
             if flags.contains(NSEventModifierFlags::Command) || middle {
                 self.emit(WebKitEvent::OpenUrl {
+                    background: self.link_disposition(action, false, &text)
+                        == Disposition::Background,
                     url: text,
-                    background: !flags.contains(NSEventModifierFlags::Shift),
                 });
                 return WKNavigationActionPolicy::Cancel;
             }

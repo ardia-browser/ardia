@@ -42,6 +42,7 @@
 #include "net/base/net_errors.h"
 #include "net/http/http_response_headers.h"
 #include "third_party/blink/public/common/input/web_keyboard_event.h"
+#include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/blink/public/mojom/input/input_event_result.mojom-shared.h"
 #include "third_party/skia/include/core/SkColor.h"
@@ -206,11 +207,7 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     }
     WatchPostedDocuments(contents);
     TrackDesktopAutofillFocus(contents);
-    if (observer->delegate_.watch_escape_shortcut) {
-      observer->WatchKeys();
-    } else {
-      observer->StopWatchingKeys();
-    }
+    observer->WatchKeys();
   }
   return observer;
 }
@@ -312,6 +309,7 @@ void DesktopTabObserver::SetDevToolsOpen(bool open) {
 }
 
 void DesktopTabObserver::ReleaseKey(bool notify_close) {
+  modified_link_at_ = {};
   SetDevToolsOpen(false);
   if (notify_close) {
     Send("windowClose", base::DictValue());
@@ -978,9 +976,7 @@ void DesktopTabObserver::BeforeUnloadFired(bool proceed) {
 }
 
 void DesktopTabObserver::RenderFrameCreated(content::RenderFrameHost* frame) {
-  if (delegate_.watch_escape_shortcut) {
-    WatchKeysOf(frame);
-  }
+  WatchKeysOf(frame);
   if (!frame->GetParentOrOuterDocument() && delegate_.renderer_ready) {
     delegate_.renderer_ready.Run(frame);
   }
@@ -989,9 +985,36 @@ void DesktopTabObserver::RenderFrameCreated(content::RenderFrameHost* frame) {
 void DesktopTabObserver::RenderFrameHostChanged(
     content::RenderFrameHost*,
     content::RenderFrameHost* new_host) {
-  if (delegate_.watch_escape_shortcut) {
-    WatchKeysOf(new_host);
+  WatchKeysOf(new_host);
+}
+
+void DesktopTabObserver::OnInputEvent(const content::RenderWidgetHost&,
+                                      const blink::WebInputEvent& event,
+                                      input::InputEventSource) {
+  using Event = blink::WebInputEvent;
+  using Button = blink::WebPointerProperties::Button;
+  const auto type = event.GetType();
+  if (type == Event::Type::kMouseDown || type == Event::Type::kRawKeyDown) {
+    modified_link_at_ = {};
   }
+  if (type != Event::Type::kMouseUp) {
+    return;
+  }
+  modified_link_at_ = {};
+  const auto button = static_cast<const blink::WebMouseEvent&>(event).button;
+  const int keys = event.GetModifiers() & Event::kKeyModifiers;
+  if ((button == Button::kLeft &&
+       (keys & ~Event::kShiftKey) == Event::kControlKey) ||
+      (button == Button::kMiddle && !keys)) {
+    modified_link_at_ = base::TimeTicks::Now();
+    modified_link_foreground_ = keys & Event::kShiftKey;
+  }
+}
+
+bool DesktopTabObserver::TakeModifiedLink(bool foreground) {
+  const auto at = std::exchange(modified_link_at_, base::TimeTicks());
+  return !at.is_null() && foreground == modified_link_foreground_ &&
+         base::TimeTicks::Now() - at <= base::Seconds(2);
 }
 
 void DesktopTabObserver::OnInputEventAck(

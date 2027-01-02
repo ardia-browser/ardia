@@ -69,6 +69,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
         "must be off, sameWindow or everywhere",
     ),
     ("popupsOpenAsTabs", "must be true or false"),
+    ("linksOpenInFront", "must be true or false"),
     ("peekButtons", "must be top, left or right"),
     ("splitLinkModifier", "must be altShift or alt"),
     ("autoGroupMeetingTabs", "must be true or false"),

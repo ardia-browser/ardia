@@ -15,6 +15,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
 #include "chrome/browser/ardia/ac_load_signals.h"
@@ -216,6 +217,10 @@ class DesktopTabObserver : public content::WebContentsObserver,
   void RenderFrameCreated(content::RenderFrameHost* frame) override;
   void RenderFrameHostChanged(content::RenderFrameHost* old_host,
                               content::RenderFrameHost* new_host) override;
+  bool TakeModifiedLink(bool foreground);
+  void OnInputEvent(const content::RenderWidgetHost& widget,
+                    const blink::WebInputEvent& event,
+                    input::InputEventSource source) override;
   void OnInputEventAck(const content::RenderWidgetHost& widget,
                        blink::mojom::InputEventResultSource source,
                        blink::mojom::InputEventResultState state,
@@ -272,6 +277,8 @@ class DesktopTabObserver : public content::WebContentsObserver,
   std::string profile_name_;
   bool closed_by_host_ = false;
   DesktopTabObserverDelegate delegate_;
+  base::TimeTicks modified_link_at_;
+  bool modified_link_foreground_ = false;
   bool navigation_pending_ = false;
   bool left_by_download_ = false;
   bool discarded_ = false;

@@ -938,6 +938,9 @@ pub const ROWS: &[Row] = &[
     row("tabs.popupsOpenAsTabs", Tabs, "Links", "Open pop-ups as tabs", Toggle("popupsOpenAsTabs"))
         .says("Pop-up windows from pages open as tabs instead.")
         .keys("popup pop-up pop up window.open new window outlook sign in oauth as tab links"),
+    row("tabs.linksOpenInFront", Tabs, "Links", "Open ⌘-clicked links in front", Toggle("linksOpenInFront"))
+        .says("Middle-click also switches to the new tab. ⇧⌘-click opens it in the background.")
+        .keys("background foreground command click cmd click control click ctrl click middle click switch to new tab open in front safari firefox links"),
     row("tabs.peekButtons", Tabs, "Links", "Show Peek buttons", Popup("peekButtons", link_options::PEEK_BUTTONS))
         .says("Close, Open as Tab and Split View, in the title bar or beside it.")
         .keys("peek buttons close expand split view left right side position arc zen glance open as tab title bar float beside"),
@@ -1681,6 +1684,11 @@ mod tests {
             ("edge", "shortcuts.mouseGestures"),
             ("dark", "appearance.theme"),
             ("borderless", "appearance.pageFrame"),
+            ("safari", "tabs.linksOpenInFront"),
+            ("firefox", "tabs.linksOpenInFront"),
+            ("command click", "tabs.linksOpenInFront"),
+            ("ctrl click", "tabs.linksOpenInFront"),
+            ("middle click", "tabs.linksOpenInFront"),
         ] {
             assert!(has_hit(query, &settings, id), "{query}");
         }

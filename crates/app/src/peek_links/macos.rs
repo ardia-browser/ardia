@@ -37,12 +37,25 @@ pub(crate) fn install() {
                     ui::press_telemetry::note_page_press(tab.as_str());
                 }
             }
-            NSEventType::LeftMouseUp => note_button(
-                PointerPhase::Up,
-                PointerButton::Left,
-                keys_of(shown.modifierFlags()),
-                Instant::now(),
-            ),
+            NSEventType::LeftMouseUp | NSEventType::OtherMouseUp => {
+                use crate::peek_links::{KEY_COMMAND, KEY_SHIFT};
+                let now = Instant::now();
+                let keys = keys_of(shown.modifierFlags());
+                let modified = if shown.r#type() == NSEventType::LeftMouseUp {
+                    note_button(PointerPhase::Up, PointerButton::Left, keys, now);
+                    keys.link_keys() & !KEY_SHIFT == KEY_COMMAND
+                } else {
+                    note_input(now);
+                    shown.buttonNumber() == 2 && keys.link_keys() == 0
+                };
+                if modified {
+                    crate::link_clicks::note_modified_link(
+                        crate::scroll_zoom::page_tab_under(shown),
+                        keys.link_keys() & KEY_SHIFT != 0,
+                        now,
+                    );
+                }
+            }
             NSEventType::RightMouseDown => {
                 let now = Instant::now();
                 note_button(

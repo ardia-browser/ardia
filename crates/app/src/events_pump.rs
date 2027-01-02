@@ -1024,8 +1024,8 @@ impl AppCoordinator {
                 disposition,
             } => {
                 self.note_page_of_waiting_window(window, tab);
-                self.finish_adopting_offer(tab, true);
-                self.on_tab_inserted(window, tab, opener, &disposition)
+                let modified = self.finish_adopting_offer(tab, true);
+                self.on_tab_inserted(window, tab, opener, &disposition, modified)
             }
             EngineEvent::TabRemoved { window, tab } => {
                 self.finish_adopting_offer(tab, false);
@@ -1947,6 +1947,7 @@ impl AppCoordinator {
         tab: EngineTabId,
         opener: Option<EngineTabId>,
         disposition: &str,
+        modified: bool,
     ) {
         if disposition == crate::screen_share::ENGINE_OPENED_POPUP {
             return;
@@ -2051,7 +2052,9 @@ impl AppCoordinator {
         } else {
             (opener, disposition, by_page)
         };
-        let disposition = if opener.is_some() {
+        let disposition = if let Some(source) = opener {
+            let disposition =
+                self.clicked_disposition(tab, source, disposition, &info.url, modified);
             behind_if_blocked(disposition, &info.url)
         } else {
             disposition

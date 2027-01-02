@@ -5,6 +5,7 @@ use state::TabId;
 pub trait PageHost: Send + Sync {
     fn capture(&self, profile: String, origin: String, id: u64);
     fn can_go_back(&self, tab: &TabId) -> bool;
+    fn reverse_link_click(&self, tab: &TabId, url: &str) -> bool;
     fn new_tab_click(&self, held: u8) -> Option<crate::NewTabClick>;
     fn open_link_beside(&self, tab: &TabId, url: &str, keys: u8, main_frame: bool) -> bool;
     fn search_engine(&self, tab: Option<&TabId>) -> (String, String);

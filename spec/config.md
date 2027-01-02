@@ -85,6 +85,9 @@ and `themes/*.json` from there (`crates/app/src/earlier_config.rs`, #19043):
   `websiteEngines`, `protectedVideoInWebKit`, `offerWebKitForProtectedVideo`, `engineSwitchKeepsPage`,
   `engineSwitchAsksAboutUnsavedWork`, `engineSwitchCarriesSiteData`, `webKitFraudWarnings`. `searchEngine` must name an engine that already exists (built in, or
   one the user added in Settings).
+- `linksOpenInFront` (default `false`, synced) is in **Settings › Tabs › Links**. Turn it on to switch to
+  the new tab when you Command-click a link on macOS, Ctrl-click on Windows or Linux, or middle-click.
+  Hold Shift with Command or Ctrl to open the tab behind the current one. Little Ardia keeps its usual behavior.
 - `switchToExistingTab` controls **Settings › Tabs › Links › Switch to existing tabs**. It defaults to `off`.
   Use `sameWindow` to look for an open tab in the link’s destination window or `everywhere` to include other
   windows in the same profile and container. Links routed to Peek, Little Ardia or installed apps keep their usual

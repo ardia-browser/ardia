@@ -18,10 +18,18 @@ pub enum OfferClick {
     None,
     Link,
     PlainMouse,
+    Modified,
 }
 
 impl OfferClick {
-    pub fn told(from_click: bool, plain_mouse: bool) -> Self {
+    pub fn noted(self) -> bool {
+        matches!(self, Self::Link | Self::PlainMouse)
+    }
+
+    pub fn told(from_click: bool, plain_mouse: bool, modified: bool) -> Self {
+        if modified && !from_click {
+            return Self::Modified;
+        }
         match (from_click, plain_mouse) {
             (false, _) => OfferClick::None,
             (true, false) => OfferClick::Link,

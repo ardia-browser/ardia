@@ -1481,6 +1481,8 @@
  "Open pages in": "网页引擎",
  "Default engine in Automatic mode": "自动模式下的默认引擎",
  "⌘O moves the page to Ardia. Closing the window discards it.": "按 ⌘O 将页面移至 Ardia。关闭窗口将丢弃页面。",
+ "Open ⌘-clicked links in front": "按住 ⌘ 点按链接时切换到新标签页",
+ "Middle-click also switches to the new tab. ⇧⌘-click opens it in the background.": "用鼠标中键点按也会切换到新标签页。按住 ⇧⌘ 点按可在后台打开。",
  "Open pop-ups as tabs": "在标签页中打开弹出窗口",
  "Open tabs": "打开的标签页",
  "Open to a clean window": "打开一个空白窗口",

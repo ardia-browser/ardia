@@ -635,6 +635,7 @@ struct TimeDelta {
   double InSecondsF() const { return s; }
   bool is_max() const { return max_val; }
   bool is_zero() const { return !max_val && s == 0.0; }
+  bool operator<=(TimeDelta other) const { return other.max_val || (!max_val && s <= other.s); }
 };
 struct Time {
   double ms = 0;
@@ -644,6 +645,8 @@ struct Time {
 struct TimeTicks {
   double s = 0;
   static TimeTicks Now() { return TimeTicks{g_test_ticks_s}; }
+  bool is_null() const { return !s; }
+  TimeDelta operator-(TimeTicks other) const { return TimeDelta{s - other.s}; }
 };
 inline TimeDelta Seconds(double s) { return TimeDelta{s, false}; }
 constexpr TimeDelta Milliseconds(double ms) { return TimeDelta{ms / 1000.0, false}; }
@@ -4116,6 +4119,7 @@ class RenderProcessHost {
 #include "content/public/browser/render_process_host.h"
 #include "third_party/blink/public/common/input/web_input_event.h"
 #include "third_party/blink/public/mojom/input/input_event_result.mojom-shared.h"
+namespace input { enum class InputEventSource { kTest }; }
 namespace content {
 class RenderWidgetHostView;
 class RenderWidgetHostObserver;
@@ -4124,6 +4128,8 @@ class RenderWidgetHost {
   class InputEventObserver {
    public:
     virtual ~InputEventObserver() = default;
+    virtual void OnInputEvent(const RenderWidgetHost&, const blink::WebInputEvent&,
+                              input::InputEventSource) {}
     virtual void OnInputEventAck(const RenderWidgetHost&, blink::mojom::InputEventResultSource,
                                  blink::mojom::InputEventResultState, const blink::WebInputEvent&) {}
   };
@@ -4263,13 +4269,23 @@ class HttpResponseHeaders {
 namespace blink {
 class WebInputEvent {
  public:
-  enum class Type { kRawKeyDown };
-  static constexpr int kKeyModifiers = 1;
-  Type GetType() const { return Type::kRawKeyDown; }
-  int GetModifiers() const { return 0; }
+  enum class Type { kRawKeyDown, kMouseDown, kMouseUp, kMouseMove };
+  enum { kShiftKey = 1, kControlKey = 2, kKeyModifiers = 15 };
+  Type type = Type::kRawKeyDown;
+  int modifiers = 0;
+  Type GetType() const { return type; }
+  int GetModifiers() const { return modifiers; }
 };
 }
 #endif
+''',
+    'third_party/blink/public/common/input/web_mouse_event.h': r'''
+#pragma once
+#include "third_party/blink/public/common/input/web_input_event.h"
+namespace blink {
+struct WebPointerProperties { enum class Button { kLeft, kMiddle, kRight }; };
+struct WebMouseEvent : WebInputEvent { WebPointerProperties::Button button; };
+}
 ''',
     'third_party/blink/public/common/input/web_keyboard_event.h': r'''
 #ifndef THIRD_PARTY_BLINK_PUBLIC_COMMON_INPUT_WEB_KEYBOARD_EVENT_H_
@@ -4323,6 +4339,7 @@ OBSERVER_TEST_MAIN = r'''
 #include <vector>
 
 #include "ardia/desktop/ac_desktop_tab_observer.h"
+#include "base/auto_reset.h"
 #include "base/functional/bind.h"
 #include "base/time/time.h"
 #include "base/task/single_thread_task_runner.h"
@@ -4333,6 +4350,7 @@ OBSERVER_TEST_MAIN = r'''
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
+#include "third_party/blink/public/common/input/web_mouse_event.h"
 #include "ui/gfx/image/image.h"
 
 #include "ardia/desktop/ac_desktop_host_core.h"
@@ -4389,6 +4407,35 @@ media_session::mojom::MediaSessionInfoPtr MakeInfo(
   info->is_controllable = controllable;
   info->audio_video_states = std::move(av_states);
   return info;
+}
+
+void TestModifiedLinkBelongsToOneMatchingTab() {
+  using Button = blink::WebPointerProperties::Button;
+  using Event = blink::WebInputEvent;
+  using Type = Event::Type;
+  content::WebContents page(nullptr, 1);
+  content::RenderWidgetHost widget;
+  auto* observer = DesktopTabObserver::Attach(&page, "source", {});
+  auto send = [&](const blink::WebInputEvent& event) {
+    observer->OnInputEvent(widget, event, input::InputEventSource::kTest);
+  };
+  for (auto button : {Button::kLeft, Button::kMiddle, Button::kRight})
+    for (int keys = 0; keys <= Event::kKeyModifiers; ++keys)
+      for (bool front : {true, false})
+        for (auto next : {Type::kMouseMove, Type::kMouseDown, Type::kRawKeyDown})
+          for (int age : {0, 2, 3}) {
+            base::AutoReset<double> clock(&base::g_test_ticks_s, 100.0);
+            send(blink::WebMouseEvent{{Type::kMouseUp, keys}, button});
+            send(blink::WebInputEvent{next});
+            base::g_test_ticks_s += age;
+            const int chord = Event::kControlKey | (front ? Event::kShiftKey : 0);
+            const bool matches = (button == Button::kLeft && keys == chord) ||
+                                 (button == Button::kMiddle && !keys && !front);
+            assert(observer->TakeModifiedLink(front) ==
+                   (matches && next == Type::kMouseMove && age <= 2));
+            assert(!observer->TakeModifiedLink(!front));
+            assert(!observer->TakeModifiedLink(front));
+          }
 }
 
 void TestPrivateLinks(DesktopExtensionWindowsDelegate& host, content::WebContents* page,
@@ -5081,6 +5128,7 @@ void TestCloseAfterUnloadHandlersRunsClosePageAndEnforcesDeadline() {
 }
 
 int main() {
+  TestModifiedLinkBelongsToOneMatchingTab();
   TestHostHooks();
   TestDesktopDevToolsLifetime();
   TestPageQuestionsNameTheirTab();

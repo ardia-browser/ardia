@@ -1373,7 +1373,7 @@ impl DesktopShared {
             popup: payload
                 .get("popup")
                 .map(|popup| serde_json::from_value(popup.clone()).unwrap_or_default()),
-            click: OfferClick::told(flag("fromClick"), flag("mouseClick")),
+            click: OfferClick::told(flag("fromClick"), flag("mouseClick"), flag("modifiedLink")),
             user_gesture: flag("userGesture"),
             target_window,
             before,
@@ -5785,6 +5785,11 @@ mod tests {
                 OfferClick::Link,
             ),
             (json!({ "fromClick": true }), OfferClick::Link),
+            (json!({ "modifiedLink": true }), OfferClick::Modified),
+            (
+                json!({ "modifiedLink": true, "fromClick": true }),
+                OfferClick::Link,
+            ),
             (
                 json!({ "fromClick": false, "mouseClick": true }),
                 OfferClick::None,

@@ -55,6 +55,7 @@
   "newTabLinksOpenIn": "peek",
   "switchToExistingTab": "off",
   "popupsOpenAsTabs": false,
+  "linksOpenInFront": false,
   "peekButtons": "top",
   "splitLinkModifier": "altShift",
   "autoGroupMeetingTabs": true,

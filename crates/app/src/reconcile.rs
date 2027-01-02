@@ -7223,6 +7223,47 @@ mod tests {
     }
 
     #[test]
+    fn modified_link_offers_reverse_only_by_request_on_linux_and_windows() {
+        for backend in [EngineBackend::Linux, EngineBackend::Windows] {
+            for (enabled, modified, gesture, foreground) in [
+                (false, true, true, false),
+                (true, false, true, false),
+                (true, true, false, false),
+                (true, true, true, false),
+                (true, true, true, true),
+            ] {
+                let _scope = crate::control_scope::ControlScope::isolated();
+                let h = SlotApp::build(backend, false);
+                h.slots(Vec::new());
+                h.app
+                    .dispatch_action(state::Action::UpdateSettings {
+                        patch: state::settings::SettingsPatch::new()
+                            .set("linksOpenInFront", enabled),
+                        from_sync: false,
+                    })
+                    .unwrap();
+                let page = &h.calls_of("tab.create")[0]["key"];
+                let state = || h.app.store().snapshot();
+                let count = state().tabs.len();
+                h.engine_sends(
+                    "tab.opened",
+                    json!({
+                        "adopt": "ardiacore:81", "url": "https://clicked.example/", "opener": page,
+                        "window": false, "profile": "", "foreground": foreground,
+                        "userGesture": gesture, "modifiedLink": modified
+                    }),
+                );
+                h.wait_until(|_| state().tabs.len() == count + 1);
+                let active = state().active_tab(h.window.as_str()).unwrap().id.clone();
+                assert_eq!(
+                    active != h.tab,
+                    foreground ^ (enabled && modified && gesture)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn two_clicked_links_offered_together_both_keep_their_click_on_linux() {
         const FIRST: &str = "https://first.example/";
         const SECOND: &str = "https://second.example/";

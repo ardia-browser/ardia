@@ -51,7 +51,7 @@ enum OfferPrivacy {
 }
 
 impl AppCoordinator {
-    pub(crate) fn finish_adopting_offer(&self, tab: engine::EngineTabId, inserted: bool) {
+    pub(crate) fn finish_adopting_offer(&self, tab: engine::EngineTabId, inserted: bool) -> bool {
         let (adopted, new_tab_page) = {
             let mut bridge = self.bridge.lock();
             if !inserted {
@@ -67,13 +67,14 @@ impl AppCoordinator {
             };
             (adopted, new_tab_page)
         };
-        if adopted && inserted {
+        if adopted.is_some() && inserted {
             telemetry::counts::count(if new_tab_page {
                 rerouted_count(self.backend())
             } else {
                 adopted_count(self.backend())
             });
         }
+        adopted.unwrap_or(false)
     }
 
     pub(crate) fn come_forward_for_web_app_link(&self, listed: &TabId, tab: engine::EngineTabId) {
@@ -127,10 +128,17 @@ impl AppCoordinator {
                 if from_a_page_here {
                     self.note_offered_plain_click(tab, offer.click);
                 } else {
-                    self.note_clicked_outside_ardia(tab);
+                    self.note_unmatched_link(tab);
                 }
                 let mut bridge = self.bridge.lock();
-                bridge.adopting_offers.insert(tab);
+                let modified = from_a_page_here
+                    && offer.click == OfferClick::Modified
+                    && offer.user_gesture
+                    && !new_tab_page
+                    && !offer.wants_window
+                    && offer.popup.is_none()
+                    && offer.target_window.is_none();
+                bridge.adopting_offers.insert(tab, modified);
                 if !from_a_page_here {
                     bridge.web_app_links.insert(tab, window.clone());
                 }
@@ -168,7 +176,7 @@ impl AppCoordinator {
             && offer.user_gesture
             && offer
                 .opener
-                .is_none_or(|page| offer.click != OfferClick::None && self.page_left_its_tab(page))
+                .is_none_or(|page| offer.click.noted() && self.page_left_its_tab(page))
             && offer.popup.is_none()
             && offer.target_window.is_none()
             && crate::host_window::behind_an_engine_window(self, window)
@@ -425,7 +433,7 @@ mod tests {
                 };
                 let offer = (case.offer)(offer, pages, engine_window);
                 let opener = offer.opener.and_then(|page| app.state_tab(page));
-                if let Some(page) = offer.opener.filter(|_| offer.click != OfferClick::None) {
+                if let Some(page) = offer.opener.filter(|_| offer.click.noted()) {
                     let note = PageMessage {
                         kind: "linkClick".into(),
                         json: serde_json::json!({ "url": offer.url, "mouse": true }).to_string(),

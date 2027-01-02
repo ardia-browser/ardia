@@ -180,7 +180,7 @@ impl AppCoordinator {
             if !me.page_popup_window(tab, asked, home, opener, info, rewrite) {
                 me.forget_stray_rewrite(tab);
                 telemetry::counts::count("popup_windows_listed_as_tabs");
-                me.on_tab_inserted(engine_home, tab, engine_opener, "foreground_tab");
+                me.on_tab_inserted(engine_home, tab, engine_opener, "foreground_tab", false);
             }
         });
         true

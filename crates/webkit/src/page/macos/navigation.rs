@@ -19,6 +19,28 @@ impl PageDelegate {
         matches
     }
 
+    pub(super) fn link_disposition(
+        &self,
+        action: &WKNavigationAction,
+        sized: bool,
+        url: &str,
+    ) -> Disposition {
+        let flags = unsafe { action.modifierFlags() };
+        let command = flags.contains(NSEventModifierFlags::Command);
+        let middle = middle_pressed(action);
+        let shift = flags.contains(NSEventModifierFlags::Shift);
+        let modified = if middle { !shift && !command } else { command };
+        let reverse = modified
+            && !sized
+            && !flags.intersects(NSEventModifierFlags::Option | NSEventModifierFlags::Control)
+            && unsafe { action.navigationType() } == WKNavigationType::LinkActivated
+            && user_initiated(action)
+            && self.ivars().tab.borrow().as_ref().is_some_and(|tab| {
+                crate::host::coordinator().is_some_and(|app| app.reverse_link_click(tab, url))
+            });
+        disposition(command, shift ^ reverse, middle, sized)
+    }
+
     pub(super) fn open_window(
         &self,
         _web: &WKWebView,
@@ -26,19 +48,13 @@ impl PageDelegate {
         action: &WKNavigationAction,
         features: &WKWindowFeatures,
     ) -> Option<Retained<WKWebView>> {
-        let flags = unsafe { action.modifierFlags() };
         let sized = unsafe { features.width().is_some() || features.height().is_some() };
-        let chosen = disposition(
-            flags.contains(NSEventModifierFlags::Command),
-            flags.contains(NSEventModifierFlags::Shift),
-            middle_pressed(action),
-            sized,
-        );
         let url = unsafe { action.request() }
             .URL()
             .and_then(|u| u.absoluteString())
             .map(|s| s.to_string())
             .unwrap_or_default();
+        let chosen = self.link_disposition(action, sized, &url);
         if popup_blocked(chosen, user_initiated(action)) && !popups_allowed(self, _web) {
             block_popup(self, _web, url, chosen == Disposition::Background);
             return None;
@@ -79,19 +95,13 @@ impl PageDelegate {
                 .map_or(std::ptr::null_mut(), |web| Retained::as_ptr(web).cast_mut());
             handler.call((pointer,));
         });
-        let flags = unsafe { action.modifierFlags() };
         let sized = unsafe { features.width().is_some() || features.height().is_some() };
-        let chosen = disposition(
-            flags.contains(NSEventModifierFlags::Command),
-            flags.contains(NSEventModifierFlags::Shift),
-            middle_pressed(action),
-            sized,
-        );
         let url = unsafe { action.request() }
             .URL()
             .and_then(|u| u.absoluteString())
             .map(|s| s.to_string())
             .unwrap_or_default();
+        let chosen = self.link_disposition(action, sized, &url);
         if !popup_blocked(chosen, user_initiated(action)) {
             let click = click_of(action, chosen);
             return reply.give(self.spawn_popup(configuration, url, chosen, click));

@@ -205,7 +205,8 @@ then the writer's bounded outbox, then the client's bounded queue, and the UI se
 Every engine process the supervisor starts gets a fresh `EngineEpoch(u64)`: 1 for the first, then strictly
 increasing. The shell assigns it (`ARDIA_ENGINE_EPOCH`), the engine stamps every message with it, and the reader
 thread drops any frame whose epoch differs from the one its process was started with, then stamps events with the
-shell's own value. The supervisor publishes a new epoch (release store) before it spawns that engine.
+shell's own value. For startup and recovery the supervisor publishes the epoch with a release store before spawn.
+For a standby it reserves the epoch and delays publication until promotion.
 
 `EpochFence` on the UI side admits an event only when its epoch is at least the highest epoch it has seen, and ratchets
 up when a newer one arrives. `SurfaceSlot` applies the same fence to surfaces and refuses an older frame sequence
@@ -214,6 +215,43 @@ earlier is delivered or drawn, whatever order the old reader's queued events arr
 returns `None` the moment the epoch advances, so a dead engine's `CAContext` id or DXGI handle is never composited.
 `SurfaceSlot` keeps the newest frame of each tab separately (at most `MAX_SURFACE_TABS`, so an engine cannot grow
 it without bound), and submitting `Close { tab }` forgets that tab's frame.
+
+## Replacing a running engine
+
+`EngineHost::start` and `EnginePool` keep exclusive ownership of a profile. Chromium opens its profile before
+the IPC endpoint starts. It cannot give up the lock and reopen its cookie jar, storage and other databases in a
+running standby. A profile change therefore requires a serial handoff. Shut down the owner, verify its whole tree
+is gone, then let the replacement open the same directory. Never copy live stores, delete lock files or promote
+an engine with an empty substitute profile. The shell must defer planned replacement while a session has state
+it cannot restore. The current protocol cannot attest that forms, media, calls and downloads are idle, so the
+normal host refuses concurrent replacement even when it has no open pages.
+
+`EngineHost::start_stateless` opts a launcher into concurrent replacement on macOS, Windows and Linux. Its
+contract requires an engine with no profile, shared stores or engine-only state, such as the reference engine.
+The constructor rejects the Chromium engine and user data switches. The phone apps use OS-managed engines.
+
+1. `EngineClient::request_hot_swap(visible)` returns whether it queued a request. Pass the whole visible set
+   (up to 16 tabs). The driver requires a running engine, every command acknowledged, and every open tab visible
+   with a known size and a commit covering its latest navigation. A hidden tab, missing size or pending load
+   leaves the current engine in place. Call `cancel_hot_swap` before a visibility change. Submitting a command
+   cancels automatically. Cancellation and promotion compete for the same atomic flag. If promotion won,
+   poll for the new `Started` before submitting to that engine.
+2. The supervisor reserves each epoch once, including failed launches. After an abort, both restart and
+   commands targeting recovery skip the reservation. The standby gets its own reader, bounded backlog, ledger
+   and surface slot. It has no delivery thread yet. On `Ready` the driver replays each URL and size once.
+   It requires a matching commit followed by a nonempty surface for every tab. A new selection needs a new
+   request and epoch, so frames from an earlier replay cannot satisfy the new request. No replay token is needed.
+3. On `CutOverTo` the driver rechecks the active pages, transfers supervision, publishes the new epoch and
+   sends `Started`, `Ready` and the saved surfaces before delivering subsequent events. If the active engine
+   dies first, the driver can promote the standby early. The shell gets the loss reason and pages in `Started`
+   and must restore them as on recovery. An unready promoted process still has a startup deadline.
+4. A failed replay, timeout, cancellation or lost standby discards the standby without moving the fence.
+   After normal cutover the old engine gets `Shutdown` and the shutdown grace period. Failed kills retain
+   their process handles, even if both engines fail teardown. No third engine can start until cleanup succeeds.
+
+The host tests enumerate all seven-step sequences of cancellation, cutover, early promotion and standby loss
+followed by recovery. The process test in `engine_host_on_every_os.rs` replays two tabs and submits a command
+to the promoted engine.
 
 ## Zero-copy surfaces
 
@@ -363,8 +401,8 @@ The UI never learns about a hang by blocking on it. The sequence on a hang:
    microseconds.
 2. After `hang_timeout_ms` with no frame, the supervisor thread kills the engine's process group, reaps it, emits
    `Lost { Hung }` and enters `Restarting`.
-3. After the backoff it publishes epoch N+1 and spawns a fresh engine. `Started { replacing: Some(Hung), pages }` arrives
-   stamped N+1; the client's fence ratchets and drops everything from N still queued.
+3. After the backoff it publishes the next unused epoch and spawns a fresh engine. `Started { replacing: Some(Hung), pages }` arrives
+   stamped with that epoch. The client's fence ratchets and drops everything from N still queued.
 4. The shell replays the visible tabs' state (URL, size, scroll restore token) as ordinary commands. The page area keeps
    showing the last surface (or the cached snapshot) until the new engine's first surface lands.
 

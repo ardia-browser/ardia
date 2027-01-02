@@ -4,6 +4,8 @@ mod js_flags;
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use engine_ipc::switches::chromium_whitespace;
+
 use crate::platform::launch as platform;
 
 pub const BACKGROUND_ENV: &str = "ARDIA_BACKGROUND";
@@ -309,10 +311,6 @@ fn feature_name(entry: &str) -> &str {
         .trim_start_matches(chromium_whitespace);
     let end = entry.find(['<', ':', '.']).unwrap_or(entry.len());
     entry[..end].trim_end_matches(chromium_whitespace)
-}
-
-fn chromium_whitespace(c: char) -> bool {
-    matches!(c, '\t' | '\n' | '\u{b}' | '\u{c}' | '\r' | ' ')
 }
 
 pub fn as_chromium_reads(arg: &str) -> String {

@@ -1,3 +1,4 @@
+use std::io::{self, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError};
 use std::sync::{Arc, Mutex};
@@ -6,6 +7,7 @@ use std::thread::{self, Thread};
 use super::ledger::{Ledger, locked};
 use super::{Clock, DELIVERY_RETRY};
 use crate::epoch::{EngineEpoch, Stamped};
+use crate::frame::FrameReader;
 use crate::message::{EngineEvent, EngineMessage};
 
 pub(super) struct Intake {
@@ -48,6 +50,55 @@ impl Intake {
         });
         self.delivering = !matches!(sent, Err(TrySendError::Disconnected(_)));
         sent.is_ok()
+    }
+}
+
+pub(super) fn read_loop(reader: Box<dyn io::Read + Send>, mut intake: Intake) {
+    let epoch = intake.epoch;
+    let mut frames = FrameReader::new(reader);
+    loop {
+        let (kind, payload) = match frames.next_frame() {
+            Ok(Some(frame)) => frame,
+            Ok(None) => return,
+            Err(error) => {
+                log::warn!(
+                    "engine ipc: closing the reader for epoch {}: {error}",
+                    epoch.get()
+                );
+                return;
+            }
+        };
+        let stamped = match EngineMessage::decode(kind, &payload) {
+            Ok(stamped) if stamped.epoch == epoch => stamped,
+            Ok(stamped) => {
+                log::warn!(
+                    "engine ipc: engine epoch {} sent a frame claiming epoch {}",
+                    epoch.get(),
+                    stamped.epoch.get()
+                );
+                continue;
+            }
+            Err(error) => {
+                log::warn!("engine ipc: dropping a malformed engine frame: {error}");
+                continue;
+            }
+        };
+        intake.accept(stamped.value);
+    }
+}
+
+pub(super) fn write_loop(inbox: Receiver<Vec<u8>>, mut writer: Box<dyn Write + Send>) {
+    if writer.flush().is_err() {
+        return;
+    }
+    while let Ok(bytes) = inbox.recv() {
+        if writer
+            .write_all(&bytes)
+            .and_then(|()| writer.flush())
+            .is_err()
+        {
+            return;
+        }
     }
 }
 

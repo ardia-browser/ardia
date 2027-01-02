@@ -685,7 +685,13 @@ class LaunchSwitchTests(unittest.TestCase):
             for source in (REPO / 'crates/engine/src/launch.rs', REPO / 'crates/engine/src/launch'):
                 (cls.root / source.name).symlink_to(source)
             rust = cls.root / 'mac'
-            subprocess.run(['rustc', '--edition=2024', '-Adead_code', '-Ccodegen-units=1', '-', '-o', rust],
+            (cls.root / 'switches.rs').symlink_to(REPO / 'crates/engine-ipc/src/switches.rs')
+            library = cls.root / 'libengine_ipc.rlib'
+            subprocess.run(['rustc', '--edition=2024', '--crate-type=rlib', '--crate-name=engine_ipc', '-', '-o', library],
+                           cwd=cls.root, check=True, text=True,
+                           input='pub mod switches;\n')
+            subprocess.run(['rustc', '--edition=2024', '-Adead_code', '-Ccodegen-units=1',
+                            '--extern', f'engine_ipc={library}', '-', '-o', rust],
                            cwd=cls.root, check=True, text=True, input="""
 #[path = "."]
 mod platform {

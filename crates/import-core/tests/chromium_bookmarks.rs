@@ -276,3 +276,17 @@ fn standard_folders_of_both_files_are_read_before_operas_own() {
         assert_eq!(roles(4, local, account), ["toolbar", "speedDial"]);
     }
 }
+
+#[test]
+fn empty_bookmark_roots_do_not_consume_node_budget() {
+    let raw = br#"{"roots":{"bookmark_bar":{"type":"folder","children":[]},"other":{"type":"folder","children":[{"type":"url","name":"A","url":"https://a.example/"}]}}}"#;
+    let limits = Limits {
+        max_nodes: 2,
+        ..Limits::default()
+    };
+    let tree = chromium_bookmarks_with(ProfileFile::Bytes(raw), ProfileFile::Missing, &limits)
+        .expect("empty root should not exhaust node budget");
+    let folders: Vec<_> = tree.children.into_iter().flatten().collect();
+    assert_eq!(folders.len(), 1);
+    assert_eq!(folders[0].children.as_ref().map_or(0, Vec::len), 1);
+}

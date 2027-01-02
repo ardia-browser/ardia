@@ -144,6 +144,13 @@ fn folders(
         let Some(json) = from.get(key).and_then(Value::as_object) else {
             continue;
         };
+        if json
+            .get("children")
+            .and_then(Value::as_array)
+            .is_none_or(Vec::is_empty)
+        {
+            continue;
+        }
         let Some(mut folder) = node(json, 0, limits, nodes) else {
             continue;
         };

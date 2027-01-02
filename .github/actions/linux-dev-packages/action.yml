@@ -1,0 +1,116 @@
+name: Linux development packages
+description: Restores and installs the Ubuntu development and optional runtime packages from linux-dev-packages.sh, optionally in the background
+inputs:
+  runtime:
+    description: Include the Xvfb, Vulkan, keyring, lld and bubblewrap runtime packages
+    required: false
+    default: "false"
+  background:
+    description: Start package installation in the background and return dir for a later wait call
+    required: false
+    default: "false"
+  save_cache:
+    description: Populate ~/.cache/ardia-dev-apt on trusted main pushes when the cache misses
+    required: false
+    default: "false"
+  wait_dir:
+    description: Directory returned by an earlier background call to wait for
+    required: false
+    default: ""
+outputs:
+  dir:
+    description: Temporary directory holding the background install log and exit status
+    value: ${{ steps.install.outputs.dir }}
+  cache_key:
+    description: Weekly apt cache key for the installed package list
+    value: ${{ steps.apt.outputs.prefix }}${{ steps.apt.outputs.week }}
+  cache_hit:
+    description: Whether the weekly apt cache key matched exactly
+    value: ${{ steps.apt-cache.outputs.cache-hit }}
+  save_ready:
+    description: Whether the wait step finished with a verified offline archive manifest to save
+    value: ${{ steps.wait.outputs.save_ready }}
+runs:
+  using: composite
+  steps:
+    - id: apt
+      if: inputs.wait_dir == ''
+      name: Linux package cache key
+      shell: bash
+      env:
+        RUNTIME: ${{ inputs.runtime }}
+      run: |
+        set -euo pipefail
+        . /etc/os-release
+        args=(--print-packages)
+        mode=dev
+        if [ "$RUNTIME" = true ]; then
+          args+=(--runtime)
+          mode=runtime
+        fi
+        packages=()
+        while IFS= read -r pkg; do
+          [ -n "$pkg" ] && packages+=("$pkg")
+        done < <(bash scripts/ci/linux-dev-packages.sh "${args[@]}")
+        list=$(printf '%s\n' "${packages[@]}" | LC_ALL=C sort -u | sha256sum | cut -c1-16)
+        {
+          echo "prefix=apt-dev-v1-$ID-$VERSION_ID-$(uname -m)-$mode-$list-"
+          echo "week=$(date -u +%G-%V)"
+          echo "packages=${packages[*]}"
+        } >> "$GITHUB_OUTPUT"
+    - id: apt-cache
+      if: inputs.wait_dir == ''
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      with:
+        path: ~/.cache/ardia-dev-apt
+        key: ${{ steps.apt.outputs.prefix }}${{ steps.apt.outputs.week }}
+        restore-keys: ${{ steps.apt.outputs.prefix }}
+    - id: install
+      if: inputs.wait_dir == ''
+      name: Install Linux packages
+      shell: bash
+      env:
+        PACKAGES: ${{ steps.apt.outputs.packages }}
+        BACKGROUND: ${{ inputs.background }}
+        ARDIA_APT_OFFLINE: "1"
+        ARDIA_APT_EATMYDATA: "1"
+        ARDIA_APT_CACHE_READ_ONLY: ${{ inputs.save_cache != 'true' || steps.apt-cache.outputs.cache-hit == 'true' || github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+        ARDIA_APT_REFRESH_CACHE: ${{ inputs.save_cache == 'true' && steps.apt-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+      run: |
+        set -euo pipefail
+        export ARDIA_APT_CACHE="$HOME/.cache/ardia-dev-apt"
+        read -r -a packages <<<"$PACKAGES"
+        if [ "$BACKGROUND" != true ]; then
+          exec bash scripts/build/linux/apt-install.sh "${packages[@]}"
+        fi
+        dir=$(mktemp -d "$RUNNER_TEMP/linux-dev-packages.XXXXXX")
+        echo "dir=$dir" >> "$GITHUB_OUTPUT"
+        nohup bash -c '
+          rc=0
+          bash scripts/build/linux/apt-install.sh "$@" || rc=$?
+          printf "%s\n" "$rc" > "$0/status.part"
+          mv "$0/status.part" "$0/status"
+        ' "$dir" "${packages[@]}" >"$dir/log" 2>&1 </dev/null &
+    - id: wait
+      if: inputs.wait_dir != ''
+      name: Wait for Linux packages
+      shell: bash
+      env:
+        DIR: ${{ inputs.wait_dir }}
+      run: |
+        set -euo pipefail
+        until [ -f "$DIR/status" ] || (( SECONDS >= 600 )); do sleep 0.2; done
+        [ -f "$DIR/log" ] && cat "$DIR/log"
+        if [ ! -f "$DIR/status" ]; then
+          echo "::error::Linux package installation did not finish within 10 minutes"
+          exit 1
+        fi
+        rc=$(cat "$DIR/status")
+        if [ "$rc" != 0 ]; then
+          exit "$rc"
+        fi
+        if [ -s "$HOME/.cache/ardia-dev-apt/manifest" ]; then
+          echo "save_ready=true" >> "$GITHUB_OUTPUT"
+        else
+          echo "save_ready=false" >> "$GITHUB_OUTPUT"
+        fi

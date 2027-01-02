@@ -1049,7 +1049,7 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
                 )),
         ));
     }
-    blocks.push(rows_group(&p, top));
+    blocks.push(tagged("plugin-main-card".into(), rows_group(&p, top)));
     if !detail.problems.is_empty() {
         blocks.push(section(&p, "Problems"));
         let lines = detail
@@ -1068,7 +1068,15 @@ pub fn plugin_page(view: &SettingsWindowView, name: &str) -> AnyElement {
     if control_plugin {
         let allowed = crate::settings::general_subpages::approval_rows(view);
         if !allowed.is_empty() {
-            blocks.push(rows_group(&p, allowed));
+            blocks.push(
+                div()
+                    .mt(px(subpages::SECTION_TOP))
+                    .child(tagged(
+                        "plugin-approvals-card".into(),
+                        rows_group(&p, allowed),
+                    ))
+                    .into_any_element(),
+            );
         }
     }
     if detail.password_manager && detail.active {

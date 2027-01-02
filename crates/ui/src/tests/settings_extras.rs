@@ -1009,6 +1009,18 @@ fn the_command_line_page_holds_the_control_pill_switch_and_the_programs_you_let_
     );
     handle.with_view(cx, |_, _, cx| cx.notify());
     assert!(shown(cx, handle.into(), "approval:k1"));
+    {
+        let mut visual = VisualTestContext::from_window(handle.into(), cx);
+        visual.run_until_parked();
+        let main = visual.debug_bounds("plugin-main-card").expect("main card");
+        let approvals = visual
+            .debug_bounds("plugin-approvals-card")
+            .expect("approvals card");
+        assert!(
+            approvals.top() > main.bottom(),
+            "the Command Line cards need a gap"
+        );
+    }
     let chinese = crate::i18n::with_locale(crate::i18n::Locale::SimplifiedChinese, || {
         crate::i18n::tr(crate::settings::data::ALLOWED_PROGRAMS_BASE).to_owned()
     });

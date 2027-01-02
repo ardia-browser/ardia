@@ -2717,16 +2717,16 @@ mod tests {
 
         dispatcher.post_quit();
         assert!(dispatcher.quit_posted.load(Ordering::SeqCst));
+        let mut msg = MSG::default();
+        assert!(unsafe { PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
+        assert_eq!(msg.message, WM_QUIT);
+
         platform.foreground_executor().spawn(async {}).detach();
         assert!(!dispatcher.wake_posted.load(Ordering::SeqCst));
         assert!(!unsafe { PeekMessageW(&mut msg, Some(hwnd), wake, wake, PM_REMOVE) }.as_bool());
         platform.inner.repost_foreground_tasks();
         assert!(!dispatcher.wake_posted.load(Ordering::SeqCst));
         assert!(!unsafe { PeekMessageW(&mut msg, Some(hwnd), wake, wake, PM_REMOVE) }.as_bool());
-
-        let mut msg = MSG::default();
-        assert!(unsafe { PeekMessageW(&mut msg, None, WM_QUIT, WM_QUIT, PM_REMOVE) }.as_bool());
-        assert_eq!(msg.message, WM_QUIT);
 
         dispatcher.repeat_quit();
         let mut msg = MSG::default();

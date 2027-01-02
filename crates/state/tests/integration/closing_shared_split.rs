@@ -285,9 +285,9 @@ fn walk(s: &BrowserState, key: &str, trace: &mut Vec<Action>) -> usize {
         trace.push(action.clone());
         next.apply(action.clone(), now, &ids)
             .unwrap_or_else(|e| panic!("{trace:?}: {e}"));
+        let lost = lost_for_good(s, &action, &next, now);
+        assert!(lost.is_empty(), "{lost:?} lost by {trace:?}");
         if let Action::CloseWindow { window } = &action {
-            let lost = lost_for_good(s, &action, &next, now);
-            assert!(lost.is_empty(), "{lost:?} lost by {trace:?}");
             on_their_own_page += check_close(s, window, &next, &format!("{trace:?}"));
         }
         on_their_own_page += walk(&next, key, trace);

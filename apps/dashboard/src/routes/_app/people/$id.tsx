@@ -180,7 +180,7 @@ function Sessions({ sessions }: { sessions: Session[] }) {
   );
 }
 
-const minutes = (ms: number) => (ms < 60_000 ? "under a minute" : ms < 3_600_000 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`);
+const minutes = (ms: number) => (ms < 60_000 ? "under a minute" : Math.round(ms / 60_000) < 60 ? `${Math.round(ms / 60_000)} min` : `${(ms / 3_600_000).toFixed(1)} h`);
 
 function SessionCard({ s }: { s: Session }) {
   return (

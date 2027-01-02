@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 
+import { runningState } from "../../scripts/lib/pid.mjs";
 import { dumpDom, dumpEnd, profileProcesses, stopTree, windowsArgs } from "./headless-dom.mjs";
 
 function fakeChrome(t, source) {
@@ -106,32 +107,7 @@ function killPidFile(path) {
   }
 }
 
-const signalable = (pid) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    return error.code === "EPERM";
-  }
-};
-
-const unixState = (pid) => {
-  if (existsSync(`/proc/${pid}/stat`)) {
-    try {
-      const stat = readFileSync(`/proc/${pid}/stat`, "utf8");
-      return stat.slice(stat.lastIndexOf(")") + 2).split(" ")[0];
-    } catch {
-      return "";
-    }
-  }
-  return spawnSync("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout.trim();
-};
-
-const alive = (pid) => {
-  if (process.platform === "win32") return signalable(pid);
-  const state = unixState(pid);
-  return state !== "" && !state.startsWith("Z") && !state.startsWith("X");
-};
+const alive = (pid) => runningState(pid) !== null;
 
 async function stops(pid, withinMs = 10_000) {
   const until = performance.now() + withinMs;

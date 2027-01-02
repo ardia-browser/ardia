@@ -26,7 +26,9 @@
 #include "components/find_in_page/find_notification_details.h"
 #include "components/find_in_page/find_tab_helper.h"
 #include "components/javascript_dialogs/app_modal_dialog_controller.h"
+#include "components/javascript_dialogs/app_modal_dialog_queue.h"
 #include "components/sessions/content/session_tab_helper.h"
+#include "components/tabs/public/tab_interface.h"
 #include "components/zoom/zoom_controller.h"
 #include "content/public/browser/media_session.h"
 #include "content/public/browser/navigation_controller.h"
@@ -123,15 +125,18 @@ std::string PrimaryFrameOrigin(content::WebContents* contents) {
   return origin.opaque() ? std::string() : origin.Serialize();
 }
 
+void SayQuestionShown(content::WebContents* contents) {
+  DesktopTabObserver* tab =
+      contents ? DesktopTabObserver::FromWebContents(contents) : nullptr;
+  if (tab) {
+    tab->Send("questionShown", base::DictValue());
+  }
+}
+
 class PageQuestionObserver : public javascript_dialogs::AppModalDialogObserver {
  public:
   void Notify(javascript_dialogs::AppModalDialogController* dialog) override {
-    content::WebContents* contents = dialog->web_contents();
-    DesktopTabObserver* tab =
-        contents ? DesktopTabObserver::FromWebContents(contents) : nullptr;
-    if (tab) {
-      tab->Send("questionShown", base::DictValue());
-    }
+    SayQuestionShown(dialog->web_contents());
   }
 };
 
@@ -208,6 +213,13 @@ DesktopTabObserver* DesktopTabObserver::Attach(
     }
   }
   return observer;
+}
+
+void DesktopTabObserver::NoteTabBlocked(tabs::TabInterface* tab) {
+  if (tab->IsBlocked() && !javascript_dialogs::AppModalDialogQueue::GetInstance()
+                               ->HasActiveDialog()) {
+    SayQuestionShown(tab->GetContents());
+  }
 }
 
 int DesktopTabObserver::TabIdOf(content::WebContents* contents) {

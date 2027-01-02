@@ -1,0 +1,33 @@
+id: list-row-id-from-position
+language: rust
+severity: error
+message: "An element ID made from a row's position passes to whatever row moves there, so a press from an accessibility tool can act on the wrong item"
+note: "GPUI hashes the element ID into the AccessKit node ID, and a tool's press carries only that ID. Make it from what the row shows: omnibox::row_id for a suggestion, the address, or the tab, bookmark or download ID. Positions stay fine in debug_selector (#19823)."
+files:
+  - crates/ui/src/omnibox/**
+  - crates/ui/src/little_search.rs
+  - crates/ui/src/pages/bookmarks.rs
+  - crates/ui/src/pages/downloads.rs
+  - crates/ui/src/pages/history.rs
+  - crates/ui/src/bookmarks_bar/dialog.rs
+  - crates/ui/src/sidebar/**
+rule:
+  all:
+    - any:
+        - kind: tuple_expression
+          regex: ^\(\s*"[^"]*"\s*,\s*(\w+\.)*(at|i|idx|index|ix|position|slot)(\s+as\s+\w+)?\s*,?\s*\)$
+        - kind: macro_invocation
+          regex: ^format!\(\s*"[^"]*\{(at|i|idx|index|ix|position|slot)\}[^"]*"\s*,?\s*\)$
+    - inside:
+        stopBy:
+          any:
+            - kind: closure_expression
+            - kind: block
+        kind: arguments
+        inside:
+          kind: call_expression
+          has:
+            field: function
+            regex: (::(new|base|link|raw|option)|^(tree_row|row_frame)|\.id)$
+    - not:
+        matches: in-test-code

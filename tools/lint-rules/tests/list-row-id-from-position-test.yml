@@ -1,0 +1,11 @@
+id: list-row-id-from-position
+valid:
+  - "fn row(s: &Suggestion) -> Stateful<Div> { suggestion::option(row_id(\"suggestion\", s), label, selected, look) }"
+  - "fn row(index: usize) -> Div { div().id(\"row\").debug_selector(move || format!(\"suggestion-{index}\")) }"
+  - "fn row(url: &str, p: &Palette) -> IconButton { IconButton::new(SharedString::from(format!(\"remove:{url}\")), Icon::XMark, p) }"
+invalid:
+  - "fn row(index: usize) -> Stateful<Div> { suggestion::option((\"suggestion\", index), label, selected, look) }"
+  - "fn row(index: usize, p: &Palette) -> IconButton { IconButton::new((\"suggestion-remove\", index), Icon::XMark, p) }"
+  - "fn row(row: &RowData, p: &Palette) -> ListRow { list::ListRow::new((\"bookmark-row\", row.index), p) }"
+  - "fn row(at: usize) -> Stateful<Div> { div().id((\"history-row\", at)) }"
+  - "fn row(index: usize, p: &Palette) -> ListRow { ListRow::new(SharedString::from(format!(\"search-row:{index}\")), p) }"

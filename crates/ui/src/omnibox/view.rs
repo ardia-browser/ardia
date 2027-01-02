@@ -34,7 +34,7 @@ use crate::omnibox::pulse::{
     FILL_DARK, FILL_LIGHT, REST, RING_DARK, RING_LIGHT, RING_WIDTH, RISE_MS, SETTLE_MS, pulse_ink,
     scope_brand_color,
 };
-use crate::omnibox::{CommandPanel, PanelKey, PanelMsg, other_open_tabs};
+use crate::omnibox::{CommandPanel, PanelKey, PanelMsg, other_open_tabs, suggestion_id};
 use crate::popovers::context_menu::{MenuEntry, MenuItem, entries_menu, sections};
 use crate::primitives::controls::{IconButton, PillButton, level_shadow};
 use crate::primitives::favicon::{favicon_of, render_favicon};
@@ -443,11 +443,10 @@ fn suggestion_row(
     live: bool,
 ) -> Stateful<Div> {
     let hint = trailing.or_else(|| row_hint(s));
-    let removable = live && removable_url(Some(s)).is_some();
+    let removable = removable_url(Some(s)).filter(|_| live).map(str::to_owned);
     let group = SharedString::from(format!("suggestion-row-{index}"));
     let pick = c.emit.clone();
     let remove = c.emit.clone();
-    let remove_shown = removable;
     let (title, detail) = suggestion_labels(s);
     let spoken = suggestion::spoken(&title, detail.as_deref());
     let parsed_hint = hint.map(|hint| {
@@ -465,7 +464,7 @@ fn suggestion_row(
         None => spoken,
     };
     suggestion::option(
-        ("suggestion", index),
+        suggestion_id(s, (!live).then_some(index)),
         crate::i18n::shared(spoken.into()),
         selected,
         c.look,
@@ -492,7 +491,7 @@ fn suggestion_row(
                 .debug_selector(move || format!("suggestion-hint-{index}")),
         )
     })
-    .when(remove_shown, |this| {
+    .when_some(removable, |this, url| {
         this.child(
             div()
                 .debug_selector(move || format!("suggestion-remove-{index}"))
@@ -502,11 +501,11 @@ fn suggestion_row(
                         .group_hover(group.clone(), |style| style.opacity(1.))
                 })
                 .child(
-                    IconButton::new(("suggestion-remove", index), Icon::XMark, c.p)
+                    IconButton::new("suggestion-remove", Icon::XMark, c.p)
                         .size(icon_button::S)
                         .tooltip("Remove from History", c.p)
                         .on_click(move |_, window, cx| {
-                            remove.send(Msg::Panel(PanelMsg::Remove(index)), window, cx);
+                            remove.send(Msg::Panel(PanelMsg::Remove(url.clone())), window, cx);
                         }),
                 ),
         )

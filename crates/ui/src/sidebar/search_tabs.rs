@@ -1,17 +1,20 @@
+mod target;
+
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
+use target::{chosen_msg, row_id};
 
 use crate::scale::px;
 use gpui::{
-    AnyElement, App, Context, Entity, IntoElement, MouseButton, ParentElement, SharedString,
-    Styled, Window, div, point, prelude::*,
+    AnyElement, App, Context, ElementId, Entity, IntoElement, MouseButton, ParentElement,
+    SharedString, Styled, Window, div, point, prelude::*,
 };
 use state::group_panel::fuzzy_score;
 use state::groups::GroupColor;
 use state::omnibox::url::{display_url, host_of};
 use state::tabs::Tab;
-use state::{Action, BrowserState, EntryId, Millis, TabId, WindowId};
+use state::{BrowserState, EntryId, Millis, TabId, WindowId};
 
 use crate::msg::Msg;
 use crate::primitives::fade_label::fade_label;
@@ -616,16 +619,6 @@ pub fn close(window: &str) {
     virtual_list::forget(&list_key(window));
 }
 
-fn chosen_msg(row: &Row, window: &WindowId) -> Msg {
-    match &row.kind {
-        RowKind::Tab { id, .. } => Msg::SwitchToTab(id.clone()),
-        RowKind::Closed { id, .. } => Msg::Store(Action::RestoreClosed {
-            id: id.clone(),
-            window: Some(window.clone()),
-        }),
-    }
-}
-
 pub fn open(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<BrowserWindowView>) {
     let key = view.window_id.as_str().to_owned();
     if is_open(&key) {
@@ -834,7 +827,7 @@ fn row_icon(c: &Chrome, row: &Row) -> AnyElement {
     crate::primitives::favicon::render_favicon(&favicon, 16.0, c.p)
 }
 
-fn result_row(c: &Chrome, row: &Row, index: usize, selected: bool) -> AnyElement {
+fn result_row(c: &Chrome, id: ElementId, row: &Row, index: usize, selected: bool) -> AnyElement {
     let p = *c.p;
     let key = c.window.id.as_str().to_owned();
     let msg = chosen_msg(row, &c.window.id);
@@ -842,7 +835,7 @@ fn result_row(c: &Chrome, row: &Row, index: usize, selected: bool) -> AnyElement
     let click_key = key.clone();
     let url = (!row.url.is_empty()).then(|| format!("— {}", display_url(&row.url)));
     let pick = select(key, index);
-    crate::primitives::list::ListRow::new(SharedString::from(format!("search-row:{index}")), &p)
+    crate::primitives::list::ListRow::new(id, &p)
         .label(row.title.clone())
         .selected(selected)
         .on_click(move |_, window, cx| {
@@ -961,7 +954,11 @@ pub fn panel(c: &Chrome) -> Option<AnyElement> {
                 section,
                 offset,
                 index,
-            } => result_row(c, &sections[section].1[offset], index, index == selected),
+            } => {
+                let (title, rows) = &sections[section];
+                let row = &rows[offset];
+                result_row(c, row_id(title, &row.kind), row, index, index == selected)
+            }
         });
     if needs_scroll && scroll.bounds().size.height > gpui::px(0.0) {
         if total > 0 {
@@ -1033,6 +1030,7 @@ pub fn panel(c: &Chrome) -> Option<AnyElement> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use state::Action;
     use state::ids::IdGen;
 
     fn row(title: &str, url: &str) -> Row {

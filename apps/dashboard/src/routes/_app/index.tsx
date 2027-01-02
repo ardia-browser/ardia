@@ -5,7 +5,7 @@ import { Delta, PageHeader, Panel, Stat } from "@/components/blocks";
 import { ListSkeleton, Loaded, StatsSkeleton, useRange, useSection } from "@/components/section";
 import { Skeleton } from "@/components/ui/skeleton";
 import { compareLabel, rangeSentence } from "@/lib/compare";
-import { formatCounted, formatExact, formatMs, formatPercent } from "@/lib/format";
+import { formatCounted, formatExact, formatMegabytes, formatMs, formatPercent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { SectionData } from "@/server/sections";
 import type { InsightCardData } from "@/server/sections/insights";
@@ -21,8 +21,6 @@ const TONE_DOT: Record<InsightCardData["tone"], string> = {
   critical: "bg-[var(--orchid-danger)]",
   discovery: "bg-[var(--orchid-accent)]",
 };
-
-const mb = (n: number | null) => (n === null ? "–" : n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`);
 
 function PulseCell({
   label,
@@ -174,7 +172,7 @@ function OverviewPage() {
                 <PulseCell
                   label="Warm launch"
                   value={p.warmLaunchMs !== null ? formatMs(p.warmLaunchMs) : "–"}
-                  sub={`${mb(p.memoryMb)} p50 RAM`}
+                  sub={`${p.memoryMb === null ? "–" : formatMegabytes(p.memoryMb)} p50 RAM`}
                   to="/performance"
                 />
               </div>

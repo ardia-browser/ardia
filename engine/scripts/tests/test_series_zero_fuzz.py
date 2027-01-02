@@ -1690,6 +1690,29 @@ class Extend(unittest.TestCase):
                 checker.replay_helium_patch(checkout, "mac", path, b"store\n", name,
                                             hashlib.sha256(b"patched\n").hexdigest())
 
+    def test_replay_reads_offsets_from_hunks_and_not_from_file_names(self):
+        path = "components/store/new_offset.cc"
+        name = "core/one.patch"
+        patches = pathlib.Path(self.helium, "patches")
+        (patches / "series").write_text(name + "\n")
+        (patches / name).write_text(f"--- a/{path}\n+++ b/{path}\n@@ -1 +1 @@\n-store\n+patched\n")
+        checkout = (self.helium, self.commit_all(self.helium))
+        digest = hashlib.sha256(b"patched\n").hexdigest()
+        step3 = checker.packer.load_step3()
+        apply = step3.run_patch
+
+        def replay(hunks):
+            def run(*args, **options):
+                result = apply(*args, **options)
+                result.stdout = f"patching file {path}\n{hunks}"
+                return result
+            with mock.patch.object(checker.packer, "load_step3", return_value=step3), mock.patch.object(step3, "run_patch", run):
+                return checker.replay_helium_patch(checkout, "mac", path, b"store\n", name, digest)
+
+        self.assertEqual(replay(""), b"patched\n")
+        with self.assertRaisesRegex(series_base.Problem, "does not apply exactly"):
+            replay("Hunk #1 succeeded at 2 (offset 1 line).\n")
+
     def test_pinned_extensions_match_the_packed_files_only_for_their_parent(self):
         _, archive = self.base_archive()
         path = "components/store/new.cc"

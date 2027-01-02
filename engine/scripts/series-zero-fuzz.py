@@ -553,7 +553,7 @@ def replay_helium_patch(checkout, platform, path, data, name, digest):
         tree = root / "tree"
         packer.write_files(tree, {path: data})
         result = step3.run_patch(argparse.Namespace(tree=tree), root / relative, dry=False)
-        if result.returncode or "offset" in result.stdout:
+        if result.returncode or parse_offsets(result.stdout):
             raise series_base.Problem(f"{name} does not apply exactly to {path}")
         patched = (tree / path).read_bytes()
         if hashlib.sha256(patched).hexdigest() != digest or patched == data:

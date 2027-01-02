@@ -13,6 +13,11 @@ valid:
         options.display_id = fitted.map(|(index, _)| ids[index]);
     }
   - |
+    fn resized(options: &mut WindowOptions, saved: Rect, size: [f64; 2]) {
+        let fitted = fit_resized(saved, size, None, &shapes, None);
+        options.display_id = fitted.map(|(index, _)| ids[index]);
+    }
+  - |
     #[cfg(test)]
     mod tests {
         fn opens(options: &mut WindowOptions) {

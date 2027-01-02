@@ -1069,7 +1069,14 @@ impl WindowsWindowInner {
 
         let is_maximized = self.state.is_maximized();
         let new_scale_factor = new_dpi / USER_DEFAULT_SCREEN_DPI as f32;
-        self.state.scale_factor.set(new_scale_factor);
+        let same_pixels = self.state.scale_factor.replace(new_scale_factor) / new_scale_factor;
+        self.state
+            .origin
+            .set(self.state.origin.get().map(|along| along * same_pixels));
+        let restored = self.state.fullscreen_restore_bounds.get();
+        self.state
+            .fullscreen_restore_bounds
+            .set(restored.map(|along| along * same_pixels));
         crate::fast::layers::release_tiles(&mut self.state.renderer.borrow_mut());
         self.state.border_offset.update(handle).log_err();
 

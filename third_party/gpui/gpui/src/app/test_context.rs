@@ -551,6 +551,11 @@ impl TestAppContext {
     }
 
     #[allow(missing_docs)]
+    pub fn simulate_display_scale(&self, display_id: DisplayId, scale: f32) {
+        self.test_platform.simulate_display_scale(display_id, scale);
+    }
+
+    #[allow(missing_docs)]
     pub fn simulate_pointer_position(&self, display: DisplayId, position: Point<Pixels>) {
         self.test_platform
             .pointer_position

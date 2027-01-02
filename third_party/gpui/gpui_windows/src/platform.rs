@@ -2438,7 +2438,10 @@ unsafe fn username_and_password(credential: &CREDENTIALW) -> Result<(String, Vec
 
 #[cfg(test)]
 mod tests {
-    use std::ffi::{OsStr, OsString};
+    use std::{
+        ffi::{OsStr, OsString},
+        rc::Rc,
+    };
 
     use gpui::{Platform, WindowingRequest};
     use windows::Win32::Foundation::HWND;
@@ -2450,8 +2453,8 @@ mod tests {
     use windows::core::{PCWSTR, PWSTR, w};
 
     use super::{
-        Early, WindowsPlatform, check_device_lost, encode_arguments, take_or_make,
-        username_and_password,
+        Early, WindowsDispatcher, WindowsPlatform, check_device_lost, encode_arguments,
+        take_or_make, username_and_password,
     };
 
     fn hidden_window() -> HWND {
@@ -2637,6 +2640,79 @@ mod tests {
         drop(platform);
         assert!(finished.load(Ordering::Acquire));
         drop(hurry);
+    }
+
+    #[test]
+    fn a_scaling_change_without_a_move_keeps_the_window_on_the_same_pixels() {
+        use crate::util::logical_point;
+        use gpui::{Bounds, EmptyView, WindowHandle, WindowId, WindowKind, WindowParams, px, size};
+        use windows::Win32::Foundation::{LPARAM, RECT, WPARAM};
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetWindowRect, IsWindow, SendMessageW, USER_DEFAULT_SCREEN_DPI, WM_DPICHANGED,
+        };
+
+        let platform = WindowsPlatform::new(false).unwrap();
+        platform.attach_gpu().unwrap();
+        let params = WindowParams {
+            bounds: Bounds::new(gpui::point(px(100.), px(100.)), size(px(800.), px(450.))),
+            restore_position: false,
+            titlebar: None,
+            kind: WindowKind::Normal,
+            is_movable: true,
+            app_owns_titlebar_drag: false,
+            is_resizable: true,
+            is_minimizable: true,
+            focus: false,
+            show: false,
+            icon: None,
+            display_id: None,
+            app_id: None,
+            window_min_size: None,
+            host_window: None,
+        };
+        let handle = WindowHandle::<EmptyView>::new(WindowId::from(1)).into();
+        let window = platform.open_window(handle, params).unwrap();
+        let hwnd = window.get_raw_handle();
+        let inner = platform.window_from_hwnd(hwnd).unwrap();
+        let state = &inner.state;
+        let area = |scale: f32| {
+            let at = |x, y| logical_point(x, y, scale);
+            Bounds::from_corners(at(1920., 60.), at(3520., 960.))
+        };
+        for (was, now) in [(1., 2.), (1., 1.25), (2., 1.)] {
+            state.scale_factor.set(was);
+            state.origin.set(area(was).origin);
+            state.fullscreen_restore_bounds.set(area(was));
+            let mut rect = RECT::default();
+            let dpi = (now * USER_DEFAULT_SCREEN_DPI as f32) as usize;
+            unsafe {
+                GetWindowRect(hwnd, &mut rect).unwrap();
+                let rect = LPARAM(&raw const rect as isize);
+                SendMessageW(
+                    hwnd,
+                    WM_DPICHANGED,
+                    Some(WPARAM(dpi | dpi << 16)),
+                    Some(rect),
+                );
+            }
+            assert_eq!(window.scale_factor(), now);
+            assert_eq!(window.bounds().origin, area(now).origin, "{was} to {now}");
+            assert_eq!(
+                state.fullscreen_restore_bounds.get(),
+                area(now),
+                "{was} to {now}"
+            );
+        }
+
+        let held = Rc::downgrade(&inner);
+        drop(inner);
+        drop(window);
+        let mut tasks = platform.inner.main_receiver.clone();
+        while let Ok(Some(task)) = tasks.spin_try_pop() {
+            WindowsDispatcher::execute_runnable(task);
+        }
+        assert!(!unsafe { IsWindow(Some(hwnd)) }.as_bool());
+        assert!(held.upgrade().is_none());
     }
 
     #[test]

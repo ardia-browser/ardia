@@ -14,6 +14,7 @@ pub struct Frame {
     pub y: f64,
     pub width: f64,
     pub height: f64,
+    pub scale: Option<f64>,
 }
 
 impl Frame {
@@ -23,7 +24,23 @@ impl Frame {
             y,
             width,
             height,
+            scale: None,
         }
+    }
+
+    pub const fn at_scale(self, scale: Option<f64>) -> Self {
+        Frame { scale, ..self }
+    }
+
+    pub fn scaled_parts(&self) -> Option<[f64; 5]> {
+        let scale = self.scale?;
+        Some([self.x, self.y, self.width, self.height, scale])
+    }
+
+    pub fn with_scale_from(self, [x, y, width, height, scale]: [f64; 5]) -> Self {
+        let still_here = Frame::new(x, y, width, height) == self.at_scale(None);
+        let usable = scale.is_finite() && scale > 0.0;
+        self.at_scale((still_here && usable).then_some(scale))
     }
 
     pub fn is_valid(&self) -> bool {
@@ -50,15 +67,50 @@ impl<'de> Deserialize<'de> for Frame {
         let parts = Vec::<f64>::deserialize(deserializer)?;
         match parts[..] {
             [x, y, width, height] if [x, y, width, height].iter().all(|v| v.is_finite()) => {
-                Ok(Frame {
-                    x,
-                    y,
-                    width,
-                    height,
-                })
+                Ok(Frame::new(x, y, width, height))
             }
             _ => Err(D::Error::custom("a frame is four finite numbers")),
         }
+    }
+}
+
+pub mod scaled_frame {
+    use super::{Deserialize, Deserializer, Frame, Serialize, Serializer, json};
+
+    #[derive(Serialize, Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Parts {
+        #[serde(default, deserialize_with = "json::lenient_option")]
+        frame: Option<Frame>,
+        #[serde(
+            default,
+            skip_serializing_if = "Option::is_none",
+            deserialize_with = "json::lenient_option"
+        )]
+        scaled_frame: Option<[f64; 5]>,
+    }
+
+    pub fn serialize<S: Serializer>(
+        frame: &Option<Frame>,
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        let scaled_frame = frame.and_then(|frame| frame.scaled_parts());
+        Parts {
+            frame: *frame,
+            scaled_frame,
+        }
+        .serialize(serializer)
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Option<Frame>, D::Error> {
+        let parts = Parts::deserialize(deserializer)?;
+        Ok(parts.frame.map(|frame| {
+            parts
+                .scaled_frame
+                .map_or(frame, |scaled| frame.with_scale_from(scaled))
+        }))
     }
 }
 

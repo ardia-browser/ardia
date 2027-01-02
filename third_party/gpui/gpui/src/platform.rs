@@ -820,6 +820,11 @@ pub trait PlatformDisplay: Debug {
         vec![(self.bounds(), self.visible_bounds())]
     }
 
+    #[allow(missing_docs)]
+    fn coordinate_scale(&self) -> Option<f32> {
+        None
+    }
+
     /// Get the default bounds for this display to place a window
     fn default_bounds(&self) -> Bounds<Pixels> {
         let bounds = self.bounds();

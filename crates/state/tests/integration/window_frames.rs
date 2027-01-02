@@ -1,4 +1,5 @@
 use crate::common::{World, check_invariants, reloaded};
+use serde_json::{Value, json};
 use state::WindowId;
 use state::actions::{Action, Topics};
 use state::model::Frame;
@@ -116,7 +117,7 @@ fn maximized(w: &mut World, window: &WindowId) -> WindowPlacement {
         fitted: false,
     });
     WindowPlacement {
-        frame,
+        frame: Some(frame),
         maximized: true,
     }
 }
@@ -157,8 +158,74 @@ fn only_the_last_window_to_close_sets_the_placement() {
     assert_eq!(
         w.state.last_window_placement(),
         Some(WindowPlacement {
-            frame,
+            frame: Some(frame),
             maximized: false
         })
     );
+}
+
+#[test]
+fn the_scaling_a_place_was_saved_at_survives_closing_and_a_relaunch() {
+    let mut w = World::new();
+    let win = w.open();
+    w.open_tab(&win, "https://example.com");
+    let frame = Frame::new(1050.0, 100.0, 800.5, 450.0).at_scale(Some(1.25));
+    w.act(framed(&win, frame, false));
+    assert_eq!(
+        reloaded(&w.state, w.now).windows[&win].frame,
+        Some(frame),
+        "an open window"
+    );
+    w.act(Action::CloseWindow { window: win });
+    let back = reloaded(&w.state, w.now);
+    assert_eq!(
+        back.closed.windows.last().unwrap().window.frame,
+        Some(frame)
+    );
+    assert_eq!(back.last_window_placement().unwrap().frame, Some(frame));
+}
+
+#[test]
+fn older_and_newer_versions_read_each_others_places() {
+    let place = |frame: Value| -> Option<Frame> {
+        let mut row = json!({ "maximized": false });
+        row.as_object_mut()
+            .unwrap()
+            .extend(frame.as_object().unwrap().clone());
+        serde_json::from_value::<WindowPlacement>(row)
+            .unwrap()
+            .frame
+    };
+    let frame = Frame::new(1050.0, 100.0, 800.0, 450.0);
+    let scaled = frame.at_scale(Some(2.0));
+    let written = serde_json::to_value(WindowPlacement {
+        frame: Some(scaled),
+        maximized: false,
+    })
+    .unwrap();
+    assert_eq!(
+        serde_json::from_value::<Frame>(written["frame"].clone()).unwrap(),
+        frame,
+        "an older version reads four numbers under the same name"
+    );
+    assert_eq!(place(written.clone()), Some(scaled));
+    let mut moved_by_older = written;
+    moved_by_older["frame"] = json!([10, 20, 800, 450]);
+    assert_eq!(
+        place(moved_by_older),
+        Some(Frame::new(10.0, 20.0, 800.0, 450.0)),
+        "a scaling left from another place is not used"
+    );
+    let four = json!([1050, 100, 800, 450]);
+    for scaling in [
+        json!([1050, 100, 800, 450, 0]),
+        json!([1050, 100, 800, 450, -2]),
+        json!([1050, 100, 800, 450]),
+        json!("broken"),
+        json!(null),
+    ] {
+        let read = place(json!({ "frame": four, "scaledFrame": scaling }));
+        assert_eq!(read, Some(frame));
+    }
+    assert_eq!(place(json!({ "frame": four })), Some(frame));
 }

@@ -191,6 +191,16 @@ impl TestPlatform {
     }
 
     #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn simulate_display_scale(&self, display_id: DisplayId, scale: f32) {
+        for display in self.displays.borrow_mut().iter_mut() {
+            if display.id() == display_id {
+                display.coordinate_scale = Some(scale);
+            }
+        }
+        self.report_displays_changed();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn simulate_display_removed(&self, display_id: DisplayId) {
         self.displays
             .borrow_mut()

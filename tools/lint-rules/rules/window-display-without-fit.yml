@@ -24,6 +24,6 @@ rule:
             kind: call_expression
             has:
               field: function
-              regex: (^|::)fit_on_displays$
+              regex: (^|::)(fit_on_displays|fit_resized)$
     - not:
         matches: in-test-code

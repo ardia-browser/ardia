@@ -99,6 +99,7 @@ pub fn utility_placement(
     Some(ui::UtilityPlacement {
         origin,
         size: [size[0] as f32, size[1] as f32],
+        saved: None,
         shown: false,
     })
 }

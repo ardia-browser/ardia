@@ -142,7 +142,7 @@ impl ClosedTab {
 pub struct ClosedWindowFrame {
     #[serde(default, deserialize_with = "json::lenient")]
     pub profile_id: Option<ProfileId>,
-    #[serde(default, deserialize_with = "json::lenient_option")]
+    #[serde(flatten, with = "crate::model::scaled_frame")]
     pub frame: Option<Frame>,
     #[serde(
         default,

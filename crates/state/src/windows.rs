@@ -227,7 +227,7 @@ pub struct BrowserWindow {
         deserialize_with = "json::lenient_option"
     )]
     pub auto_hide_tabs: Option<bool>,
-    #[serde(default, deserialize_with = "frame")]
+    #[serde(flatten, with = "crate::model::scaled_frame")]
     pub frame: Option<Frame>,
     #[serde(
         default,
@@ -297,7 +297,8 @@ pub const LAST_WINDOW_PLACEMENT: &str = "lastWindowPlacement";
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct WindowPlacement {
-    pub frame: Frame,
+    #[serde(flatten, with = "crate::model::scaled_frame")]
+    pub frame: Option<Frame>,
     #[serde(default)]
     pub maximized: bool,
 }

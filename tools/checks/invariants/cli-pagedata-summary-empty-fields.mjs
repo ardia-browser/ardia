@@ -126,9 +126,10 @@ function isPreviewVar(node, bucket) {
 function isLen(node, bucket, kind) {
   const inner = unwrap(node);
   if (!inner) return false;
-  if (ts.isPropertyAccessExpression(inner)) return inner.name.text === "length" && classifyExpr(inner.expression, bucket, kind) !== null;
-  if (ts.isElementAccessExpression(inner)) return strVal(inner.argumentExpression) === "length" && classifyExpr(inner.expression, bucket, kind) !== null;
-  return false;
+  const base = ts.isPropertyAccessExpression(inner) && inner.name.text === "length" ? unwrap(inner.expression)
+    : ts.isElementAccessExpression(inner) && strVal(inner.argumentExpression) === "length" ? unwrap(inner.expression)
+    : null;
+  return Boolean(base && ts.isIdentifier(base) && bucket.arrays.has(base.text));
 }
 
 function isNonEmptyTruthy(node, bucket, kind) {
@@ -325,6 +326,14 @@ test("the pagedata summary invariant accepts guarded equivalents and rejects emp
   );
   assert.deepEqual(
     pagedataSummaryProblems(wrap('if (value instanceof Map) { const keys = [...value.keys()]; const noKeys = keys.length === 0; if (noKeys) head += `: keys ${keys.join(", ")}`; } const fields = itemFields(items); if (fields.length) head += ` with ${fields.join(", ")}`;')),
+    ['unconditional ": keys " in summary() when object keys can be empty'],
+  );
+  assert.deepEqual(
+    pagedataSummaryProblems(wrap('if (value instanceof Map) { const keys = [...value.keys()]; if (keys.length) head += `: keys ${keys.join(", ")}`; } const fields = itemFields(items); if (itemFields(items).length) head += ` with ${fields.join(", ")}`;')),
+    ['unconditional " with " in summary() when field names can be empty'],
+  );
+  assert.deepEqual(
+    pagedataSummaryProblems(wrap('if (value instanceof Map) { const keys = [...value.keys()]; if (Array.from(value.keys()).length) head += `: keys ${keys.join(", ")}`; } const fields = itemFields(items); if (fields.length) head += ` with ${fields.join(", ")}`;')),
     ['unconditional ": keys " in summary() when object keys can be empty'],
   );
   assert.deepEqual(pagedataSummaryProblems("export function other() {}"), ["missing summary() in pagedata.ts"]);

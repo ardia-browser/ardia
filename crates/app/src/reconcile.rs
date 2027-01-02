@@ -1686,6 +1686,11 @@ impl AppCoordinator {
             .profiles
             .orphaned
             .retain(|_, current| *current != engine_profile);
+        let casts = bridge.cast_routes.len();
+        bridge
+            .cast_routes
+            .retain(|(from, _)| *from != Some(engine_profile));
+        let casts_ended = bridge.cast_routes.len() != casts;
         let forgotten = bridge.profiles.forget_engine(engine_profile);
         for profile in &forgotten {
             bridge.bump_profile_generation(profile);
@@ -1712,6 +1717,10 @@ impl AppCoordinator {
             }
         }
         bridge.forget_unused_download_folders();
+        drop(bridge);
+        if casts_ended {
+            self.signal.emit(ui::host_data::HostTopics::CAST);
+        }
         forgotten
     }
 

@@ -215,6 +215,107 @@ struct CustomFilterListsTests {
     #expect(lists(ListServer(answers: [:])).ids.isEmpty)
     scratch.remove()
   }
+
+  @Test("Unreadable custom filter lists hide only themselves and keep their place through every edit")
+  func unreadableEntriesStayInPlace() async throws {
+    let firstURL = try #require(URL(string: "https://lists.example.com/first.txt"))
+    let secondURL = try #require(URL(string: "https://lists.example.com/second.txt"))
+    let addedURL = "https://lists.example.com/added.txt"
+    let firstID = CustomFilterList.id(for: firstURL)
+    let secondID = CustomFilterList.id(for: secondURL)
+    let future = #"{ "id" : "future-1", "ratio" : 0.10, "big" : 1e999, "source" : {"kind":"ipfs"} }"#
+    let wrongScheme = #"{"id":"custom-111111111111","url":"ipfs://lists.example.com/future.txt","title":"Future"}"#
+    let tampered = #"{"id":"custom-000000000000","url":"https://lists.example.com/tampered.txt","title":"Tampered"}"#
+    let first = String(decoding: try JSONEncoder().encode(CustomListEntry(id: firstID, url: firstURL, title: "First")), as: UTF8.self)
+    let second = String(decoding: try JSONEncoder().encode(CustomListEntry(id: secondID, url: secondURL, title: "Second")), as: UTF8.self)
+    defaults.set(Data("[\(future),\(first),42,\(wrongScheme),\(second),\(tampered)]".utf8), forKey: CustomFilterLists.defaultsKey)
+
+    let server = ListServer(answers: [
+      firstURL.absoluteString: .success(Data("||first.example^\n".utf8)),
+      secondURL.absoluteString: .success(Data("||second.example^\n".utf8)),
+      addedURL: .success(Data("! Title: Added\n||added.example^\n".utf8)),
+    ])
+    let store = lists(server)
+    #expect(store.ids == [firstID, secondID])
+    await store.refresh()
+    #expect(store.ruleTexts[firstID] == "||first.example^\n")
+    let addedID = try await store.add(addedURL, known: []).get()
+    #expect(store.ids == [firstID, secondID, addedID])
+    #expect(lists(server).ids == [firstID, secondID, addedID])
+
+    store.remove(firstID)
+    store.remove(secondID)
+    store.remove(addedID)
+    await store.lastRemoval?.value
+    #expect(store.ids.isEmpty)
+    #expect(defaults.data(forKey: CustomFilterLists.defaultsKey) == Data("[\(future),42,\(wrongScheme),\(tampered)]".utf8))
+
+    let againID = try await store.add(addedURL, known: []).get()
+    #expect(store.ids == [againID])
+    store.removeAll()
+    await store.lastRemoval?.value
+    #expect(store.ids.isEmpty)
+    #expect(defaults.data(forKey: CustomFilterLists.defaultsKey) == Data("[\(future),42,\(wrongScheme),\(tampered)]".utf8))
+    scratch.remove()
+  }
+
+  @Test("Overflow custom filter lists stay stored and deduplicate without losing unreadable entries")
+  func overflowAndDuplicatesStayStored() async throws {
+    let count = CustomFilterList.mostLists + 2
+    let urls = try (0..<count).map { try #require(URL(string: "https://lists.example.com/list-\($0).txt")) }
+    let ids = urls.map(CustomFilterList.id(for:))
+    let encoded = try zip(ids, urls).enumerated().map { index, pair in
+      String(decoding: try JSONEncoder().encode(CustomListEntry(id: pair.0, url: pair.1, title: "List \(index)")), as: UTF8.self)
+    }
+    let future = #"{"id":"future","url":"https://lists.example.com/future.txt"}"#
+    let raw = ([future] + encoded + [encoded[1]]).joined(separator: ",")
+    defaults.set(Data("[\(raw)]".utf8), forKey: CustomFilterLists.defaultsKey)
+
+    let server = ListServer(answers: [
+      urls[count - 1].absoluteString: .success(Data("||overflow.example^\n".utf8)),
+    ])
+    let store = lists(server)
+    #expect(store.ids == Array(ids.prefix(CustomFilterList.mostLists)))
+    #expect(await store.add(urls[count - 1].absoluteString, known: []) == .failure(.alreadyAdded))
+
+    store.remove(ids[0])
+    await store.lastRemoval?.value
+    #expect(store.ids == Array(ids[1..<(CustomFilterList.mostLists + 1)]))
+    let reopened = lists(server)
+    #expect(reopened.ids == Array(ids[1..<(CustomFilterList.mostLists + 1)]))
+    reopened.remove(ids[1])
+    await reopened.lastRemoval?.value
+    #expect(reopened.ids == Array(ids[2..<count]))
+    reopened.removeAll()
+    await reopened.lastRemoval?.value
+    #expect(reopened.ids.isEmpty)
+    #expect(defaults.data(forKey: CustomFilterLists.defaultsKey) == Data("[\(future)]".utf8))
+    scratch.remove()
+  }
+
+  @Test("Stored text that is not a list is kept when a custom filter list is added")
+  func nonArrayStoredTextIsKept() async throws {
+    let addedURL = "https://lists.example.com/a.txt"
+    let server = ListServer(answers: [addedURL: .success(Data("||a.example^\n".utf8))])
+    for raw in ["nope", "{broken", #"{"id":"a"}"#, "\"text\""] {
+      defaults.set(Data(raw.utf8), forKey: CustomFilterLists.defaultsKey)
+      let store = lists(server)
+      #expect(store.ids.isEmpty)
+      let id = try await store.add(addedURL, known: []).get()
+      let saved = try #require(defaults.data(forKey: CustomFilterLists.defaultsKey))
+      let entries = storedListEntries(text: String(decoding: saved, as: UTF8.self))
+      #expect(entries.count == 2)
+      #expect(try JSONDecoder().decode(String.self, from: Data(entries[0].utf8)) == raw)
+      #expect(lists(server).ids == [id])
+      store.remove(id)
+      await store.lastRemoval?.value
+      let afterRemoval = try #require(defaults.data(forKey: CustomFilterLists.defaultsKey))
+      let remaining = storedListEntries(text: String(decoding: afterRemoval, as: UTF8.self))
+      #expect(remaining.count == 1)
+      #expect(try JSONDecoder().decode(String.self, from: Data(remaining[0].utf8)) == raw)
+    }
+    scratch.remove()
+  }
 }
 
 @Suite("Page menu gaps over the real core", .timeLimit(.minutes(1)))

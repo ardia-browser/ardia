@@ -5,6 +5,9 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonPrimitive
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -383,5 +386,65 @@ class FilterListsTest {
         assertTrue(FilterLists.looksLikeFilterList("0.0.0.0 ads.example\n"))
         assertFalse(FilterLists.looksLikeFilterList("<html><body>404</body></html>"))
         assertEquals("Neighbourhood", FilterLists.title("[Adblock Plus 2.0]\n! Title: Neighbourhood\n"))
+    }
+
+    @Test
+    fun unreadableCustomListsHideOnlyThemselvesAndKeepTheirPlaceThroughEveryEdit() = runBlocking {
+        Fixture().use { fixture ->
+            val future = """{"id":"future-1","ratio":0.10,"big":1e999,"source":{"kind":"ipfs"}}"""
+            val wrongType = """{"id":42,"url":"https://lists.test/num.txt","title":"Num"}"""
+            val blankId = """{"id":" ","url":"https://lists.test/blank.txt","title":"Blank"}"""
+            val futureScheme = """{"id":"custom-future","url":"ipfs://lists.test/future.txt","title":"Future"}"""
+            val first = """{"id":"custom-111111111111","url":"https://lists.test/first.txt","title":"First","extra":true}"""
+            val duplicate = """{"id":"custom-111111111111","url":"https://lists.test/dup.txt","title":"Dup"}"""
+            val second = """{"id":"custom-222222222222","url":"https://lists.test/second.txt","title":"Second"}"""
+            fixture.store.setString(
+                FilterLists.KEY_CUSTOM,
+                listOf(future, first, "42", wrongType, second, blankId, futureScheme, duplicate).joinToString(",", "[", "]"),
+            )
+            fixture.downloader.serve("https://lists.test/added.txt", "! Title: Added\n||added.example^")
+
+            val lists = fixture.lists()
+            assertEquals(listOf("custom-111111111111", "custom-222222222222"), lists.state.value.lists.filter { it.isCustom }.map { it.id })
+
+            val added = lists.addCustomList("https://lists.test/added.txt")
+            assertEquals(listOf("custom-111111111111", "custom-222222222222", added.id), lists.state.value.lists.filter { it.isCustom }.map { it.id })
+            assertEquals(
+                listOf("custom-111111111111", "custom-222222222222", added.id),
+                fixture.lists().state.value.lists.filter { it.isCustom }.map { it.id },
+            )
+            assertTrue(fixture.store.string(FilterLists.KEY_CUSTOM)!!.contains(first))
+
+            lists.removeList("custom-111111111111").join()
+            lists.removeList("custom-222222222222").join()
+            lists.removeList(added.id).join()
+            assertEquals(0, lists.state.value.customListCount)
+            assertEquals("[$future,42,$wrongType,$blankId,$futureScheme]", fixture.store.string(FilterLists.KEY_CUSTOM))
+
+            val again = lists.addCustomList("https://lists.test/added.txt")
+            assertEquals(listOf(again.id), lists.state.value.lists.filter { it.isCustom }.map { it.id })
+            lists.resetToDefaults()
+            assertEquals(0, lists.state.value.customListCount)
+            assertEquals("[$future,42,$wrongType,$blankId,$futureScheme]", fixture.store.string(FilterLists.KEY_CUSTOM))
+        }
+    }
+
+    @Test
+    fun textThatIsNotAListIsKeptWhenACustomListIsAdded() = runBlocking {
+        for (raw in listOf("nope", "{broken", """{"id":"a"}""", "\"text\"")) Fixture().use { fixture ->
+            fixture.store.setString(FilterLists.KEY_CUSTOM, raw)
+            fixture.downloader.serve("https://lists.test/a.txt", "||a.example^")
+            val lists = fixture.lists()
+            assertEquals(0, lists.state.value.customListCount)
+            val added = lists.addCustomList("https://lists.test/a.txt")
+            val stored = Json.parseToJsonElement(checkNotNull(fixture.store.string(FilterLists.KEY_CUSTOM))).jsonArray
+            assertEquals(2, stored.size)
+            assertEquals(raw, stored.first().jsonPrimitive.content)
+            assertEquals(listOf(added.id), fixture.lists().state.value.lists.filter { it.isCustom }.map { it.id })
+            lists.removeList(added.id).join()
+            val afterRemoval = Json.parseToJsonElement(checkNotNull(fixture.store.string(FilterLists.KEY_CUSTOM))).jsonArray
+            assertEquals(1, afterRemoval.size)
+            assertEquals(raw, afterRemoval.first().jsonPrimitive.content)
+        }
     }
 }

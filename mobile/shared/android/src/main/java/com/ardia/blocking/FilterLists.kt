@@ -22,7 +22,10 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonPrimitive
 
 sealed class FilterListState {
     data object Ready : FilterListState()
@@ -136,9 +139,12 @@ class FilterLists(
     private val workDispatcher: CoroutineDispatcher = BlockingWorker.dispatcher,
     val budget: ListBudget = ListBudget(),
 ) {
+    private class StoredCustomList(val text: String, val list: CustomFilterList?)
+
     private val serial = Dispatchers.Default.limitedParallelism(1)
     private var selection: MutableSet<String>
-    private var custom: MutableList<CustomFilterList>
+    private var storedCustom: MutableList<StoredCustomList>
+    private val custom: List<CustomFilterList> get() = storedCustom.mapNotNull { it.list }
     private var myFilters: String
     private var myFiltersResult = MyFiltersResult(0, 0)
     @Volatile
@@ -181,9 +187,7 @@ class FilterLists(
             if (selection.removeAll(FilterListCatalog.OVER_PHONE_BUDGET)) store.setStrings(KEY_SELECTION, selection.sorted())
             store.setBoolean(KEY_PHONE_DEFAULTS, true)
         }
-        custom = store.string(KEY_CUSTOM)?.let { text ->
-            runCatching { blockingJson.decodeFromString(ListSerializer(CustomFilterList.serializer()), text) }.getOrNull()
-        }.orEmpty().toMutableList()
+        storedCustom = loadCustom()
         myFilters = store.string(KEY_MINE).orEmpty()
         record = runCatching { blockingJson.decodeFromString(FilterBuildRecord.serializer(), recordFile.readText()) }.getOrNull() ?: FilterBuildRecord()
         lastUpdated = record.lists.values.mapNotNull { it.downloadedAt }.maxOrNull()
@@ -269,8 +273,9 @@ class FilterLists(
         val known = catalog.lists.flatMap { it.urls }.toSet() + custom.map { it.url }
         if (address in known) throw FilterListException(FilterListError.AlreadyAdded)
         val id = "custom-" + hash(address).take(12)
+        if (custom.any { it.id == id }) throw FilterListException(FilterListError.AlreadyAdded)
         if (isDemo) {
-            custom += CustomFilterList(id, address, host)
+            storedCustom += storedCustomList(CustomFilterList(id, address, host))
             selection += id
             record = record.copy(lists = record.lists + (id to FilterListRecord(downloadedAt = clock(), ruleCount = 1240, skipped = 12)))
             publish()
@@ -297,6 +302,7 @@ class FilterLists(
             }
         } ?: throw FilterListException(FilterListError.TooLarge)
         if (parsed.convertedLines == 0) throw FilterListException(FilterListError.NotAFilterList)
+        if (custom.any { it.id == id || it.url == address }) throw FilterListException(FilterListError.AlreadyAdded)
         val title = title(fetched.text) ?: host
         clearBuildFailures()
         bumpSourceGeneration(id)
@@ -306,7 +312,7 @@ class FilterLists(
                 id to FilterListRecord(fetched.etag, fetched.lastModified, clock(), ruleCount = 0, skipped = parsed.skippedLines)
                 ),
         )
-        custom += CustomFilterList(id, address, title)
+        storedCustom += storedCustomList(CustomFilterList(id, address, title))
         selection += id
         saveCustom()
         store.setStrings(KEY_SELECTION, selection.sorted())
@@ -319,7 +325,7 @@ class FilterLists(
     fun removeList(id: String): Job = scope.launch(serial) {
         if (custom.none { it.id == id }) return@launch
         clearBuildFailures()
-        custom.removeAll { it.id == id }
+        storedCustom.removeAll { it.list?.id == id }
         selection.remove(id)
         record = record.copy(lists = record.lists - id)
         sourceFile(id).delete()
@@ -355,7 +361,7 @@ class FilterLists(
             loaded.remove(list.id)
             loadedFingerprints.remove(list.id)
         }
-        custom = mutableListOf()
+        storedCustom.removeAll { it.list != null }
         saveCustom()
         store.setStrings(KEY_SELECTION, selection.sorted())
         publish()
@@ -794,7 +800,7 @@ class FilterLists(
     private fun enabledIds(): List<String> =
         catalog.lists.map { it.id }.filter { it in selection } + custom.map { it.id }.filter { it in selection }
 
-    private fun customList(id: String): CustomFilterList? = custom.firstOrNull { it.id == id }
+    private fun customList(id: String): CustomFilterList? = storedCustom.firstOrNull { it.list?.id == id }?.list
 
     private fun sourceUrls(id: String): List<String> =
         catalog.lists.firstOrNull { it.id == id }?.urls ?: customList(id)?.let { listOf(it.url) }.orEmpty()
@@ -854,7 +860,36 @@ class FilterLists(
         )
     }
 
-    private fun saveCustom() = store.setString(KEY_CUSTOM, blockingJson.encodeToString(ListSerializer(CustomFilterList.serializer()), custom))
+    private fun loadCustom(): MutableList<StoredCustomList> {
+        val stored = store.string(KEY_CUSTOM)
+        if (stored.isNullOrBlank()) return mutableListOf()
+        val seen = HashSet<String>()
+        val elements = runCatching { Json.parseToJsonElement(stored) }.getOrNull() as? JsonArray ?: listOf(JsonPrimitive(stored))
+        return elements.mapNotNull { element ->
+            val text = element.toString()
+            val decoded = decodeCustom(element)
+            if (decoded == null) {
+                StoredCustomList(text, null)
+            } else if (seen.add(decoded.id)) {
+                StoredCustomList(text, decoded)
+            } else {
+                null
+            }
+        }.toMutableList()
+    }
+
+    private fun decodeCustom(element: JsonElement): CustomFilterList? {
+        val item = runCatching { blockingJson.decodeFromJsonElement(CustomFilterList.serializer(), element) }.getOrNull() ?: return null
+        if (item.id.isBlank()) return null
+        val parsedUrl = runCatching { URI(item.url.trim()) }.getOrNull() ?: return null
+        if (parsedUrl.scheme?.lowercase() != "https" || parsedUrl.host.isNullOrEmpty()) return null
+        return item
+    }
+
+    private fun storedCustomList(list: CustomFilterList): StoredCustomList =
+        StoredCustomList(blockingJson.encodeToString(CustomFilterList.serializer(), list), list)
+
+    private fun saveCustom() = store.setString(KEY_CUSTOM, storedCustom.joinToString(",", "[", "]") { it.text })
 
     private fun saveRecord() {
         runCatching { writeText(recordFile, blockingJson.encodeToString(FilterBuildRecord.serializer(), record)) }

@@ -3,10 +3,7 @@ import { execFileSync } from "node:child_process";
 import { test } from "node:test";
 import { read, root, withoutComments } from "../../../scripts/lib/gpui-source.mjs";
 
-const READS_WHOLE_LIST = {
-  "apps/ios/ArdiaRuntime/Sources/ArdiaRuntime/CustomFilterLists.swift": 1,
-  "mobile/shared/android/src/main/java/com/ardia/blocking/FilterLists.kt": 1,
-};
+const READS_WHOLE_LIST = {};
 const wholeLists = (code) =>
   [...code.matchAll(/\bdefaults\s*\.data\(forKey:[^}]{0,200}?\.decode\(\s*\[|\bdecodeFromString\(\s*ListSerializer\(\s*(?!String\b)/g)].length;
 

@@ -1,3 +1,4 @@
+import ArdiaCoreKit
 import ArdiaSettings
 import ArdiaShell
 import Foundation
@@ -54,12 +55,18 @@ nonisolated final class HTTPSOnlyRedirects: NSObject, URLSessionTaskDelegate {
 public final class CustomFilterLists {
   static let defaultsKey = "filters.custom"
 
+  private struct StoredEntry {
+    var text: String
+    var list: CustomListEntry?
+  }
+
   private(set) var entries: [CustomListEntry]
   private(set) var ruleTexts: [String: String] = [:]
   private(set) var updated: [String: Date] = [:]
   private(set) var failures: [String: FilterListRefusal] = [:]
   private(set) var downloading: Set<String> = []
 
+  @ObservationIgnored private var storedEntries: [StoredEntry] = []
   @ObservationIgnored private let files: FilterListFiles
   @ObservationIgnored private let legacyDirectory: URL?
   @ObservationIgnored private let defaults: UserDefaults
@@ -86,12 +93,18 @@ public final class CustomFilterLists {
     self.legacyDirectory = legacyDirectory
     self.defaults = defaults
     self.download = download
-    let stored = defaults.data(forKey: Self.defaultsKey).flatMap { try? JSONDecoder().decode([CustomListEntry].self, from: $0) } ?? []
-    var seen: Set<String> = []
-    entries = stored.filter { entry in
-      guard case .success(let url) = CustomFilterList.address(entry.url.absoluteString), CustomFilterList.id(for: url) == entry.id else { return false }
-      return seen.insert(entry.id).inserted
-    }.prefix(CustomFilterList.mostLists).map(\.self)
+    if let data = defaults.data(forKey: Self.defaultsKey) {
+      var seen = Set<String>()
+      storedEntries = storedListEntries(text: String(decoding: data, as: UTF8.self)).compactMap { text in
+        guard let entry = try? JSONDecoder().decode(CustomListEntry.self, from: Data(text.utf8)),
+          case .success(let url) = CustomFilterList.address(entry.url.absoluteString),
+          CustomFilterList.id(for: url) == entry.id
+        else { return StoredEntry(text: text) }
+        guard seen.insert(entry.id).inserted else { return nil }
+        return StoredEntry(text: text, list: entry)
+      }
+    }
+    entries = Self.shown(storedEntries)
   }
 
   public static func standard() -> CustomFilterLists {
@@ -131,7 +144,9 @@ public final class CustomFilterLists {
     case .failure(let refusal): return .failure(refusal)
     }
     let id = CustomFilterList.id(for: url)
-    guard !known.contains(id), !entries.contains(where: { $0.id == id || $0.url == url }), !downloading.contains(id) else { return .failure(.alreadyAdded) }
+    guard !known.contains(id), !storedEntries.contains(where: { $0.list?.id == id || $0.list?.url == url }), !downloading.contains(id) else {
+      return .failure(.alreadyAdded)
+    }
     guard entries.count < CustomFilterList.mostLists else { return .failure(.tooMany) }
     downloading.insert(id)
     defer { downloading.remove(id) }
@@ -141,34 +156,34 @@ public final class CustomFilterLists {
     } catch {
       return .failure(CustomFilterList.refusal(for: error))
     }
-    guard !entries.contains(where: { $0.id == id }) else { return .failure(.alreadyAdded) }
+    guard !storedEntries.contains(where: { $0.list?.id == id }) else { return .failure(.alreadyAdded) }
+    guard entries.count < CustomFilterList.mostLists else { return .failure(.tooMany) }
+    let entry = CustomListEntry(id: id, url: url, title: CustomFilterList.title(in: text, fallback: url))
+    guard let stored = Self.stored(entry) else { return .failure(.couldNotSave) }
     guard await files.change(.write(text), at: files.take(id)) else { return .failure(.couldNotSave) }
-    entries.append(CustomListEntry(id: id, url: url, title: CustomFilterList.title(in: text, fallback: url)))
     ruleTexts[id] = text
     updated[id] = .now
     failures[id] = nil
-    save()
+    save(storedEntries + [stored])
     return .success(id)
   }
 
   func remove(_ id: String) {
     guard entries.contains(where: { $0.id == id }) else { return }
-    entries.removeAll { $0.id == id }
+    save(storedEntries.filter { $0.list?.id != id })
     ruleTexts[id] = nil
     updated[id] = nil
     failures[id] = nil
-    save()
     deleteFiles([id])
   }
 
   func removeAll() {
-    let ids = ids
+    let ids = storedEntries.compactMap(\.list?.id)
     guard !ids.isEmpty else { return }
-    entries = []
+    save(storedEntries.filter { $0.list == nil })
     ruleTexts = [:]
     updated = [:]
     failures = [:]
-    save()
     deleteFiles(ids)
   }
 
@@ -211,8 +226,18 @@ public final class CustomFilterLists {
     return text
   }
 
-  private func save() {
-    if let data = try? JSONEncoder().encode(entries) { defaults.set(data, forKey: Self.defaultsKey) }
+  private func save(_ next: [StoredEntry]) {
+    storedEntries = next
+    entries = Self.shown(next)
+    defaults.set(Data("[\(next.map(\.text).joined(separator: ","))]".utf8), forKey: Self.defaultsKey)
+  }
+
+  private static func shown(_ entries: [StoredEntry]) -> [CustomListEntry] {
+    Array(entries.compactMap(\.list).prefix(CustomFilterList.mostLists))
+  }
+
+  private static func stored(_ entry: CustomListEntry) -> StoredEntry? {
+    (try? JSONEncoder().encode(entry)).map { StoredEntry(text: String(decoding: $0, as: UTF8.self), list: entry) }
   }
 
   nonisolated struct StoredText: Sendable {

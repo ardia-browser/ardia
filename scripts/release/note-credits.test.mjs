@@ -37,6 +37,10 @@ const PULLS = {
   20806: { login: "mantrakp04", title: "Multi-PR list with commas and and", body: "Supersedes #20627, #20436, and #20437.", commits: [by("mantrakp04")] },
   20807: { login: "mantrakp04", title: "Multi-PR list with ampersand, slash, and URLs", body: "Supersedes #20627 & #20436.\nContinues #20604/#20706.\nSupersedes https://github.com/ardia-browser/ardia/pull/12840 and https://github.com/ardia-browser/ardia/pull/8678.", commits: [by("mantrakp04")] },
   20808: { login: "mantrakp04", title: "Trailing non-list refs", body: "Supersedes #20627; unrelated to #20436.\nContinues #20604 (not #20437).", commits: [by("mantrakp04")] },
+  20809: { login: "mantrakp04", title: "PR-prefixed shorthand refs", body: "Continues PR#20627 and pr#20436.\nSupersedes PR#20437/PR#20604.", commits: [by("mantrakp04")] },
+  20811: { login: "mantrakp04", title: "Rejected prefixed PR shorthand", body: "Continues fooPR#20627.\nSupersedes other/PR#20436 and other/repo#20437.", commits: [by("mantrakp04")] },
+  20812: { login: "mantrakp04", title: "Slash-separated list with separate foreign ref", body: "Continues #20604/#20706.", commits: [by("mantrakp04")] },
+  20813: { login: "mantrakp04", title: "Slash foreign ref does not satisfy credits", body: "Continues #12840/other/repo#11088.", commits: [by("mantrakp04")] },
 };
 const github = { pull: async (number) => PULLS[number], commits: async (number) => PULLS[number].commits, team: list("TEAM"), owner: list("OWNER") };
 
@@ -70,6 +74,10 @@ const CASES = [
   ["comma-and-and lists after a takeover verb capture every PR", thanks(["mantrakp04", 20806]), ["#20806 thanks @mantrakp04, but it continues #20627: thank @cristianuibar", "#20806 thanks @mantrakp04, but it continues #20436: thank @alice-dev", "#20806 thanks @mantrakp04, but it continues #20437: thank @bob-dev"]],
   ["ampersand, slash, and URL lists after a takeover verb capture every PR", thanks(["mantrakp04", 20807]), ["#20807 thanks @mantrakp04, but it continues #20627: thank @cristianuibar", "#20807 thanks @mantrakp04, but it continues #20436: thank @alice-dev", "#20807 thanks @mantrakp04, but it continues #20604: thank @Binoui", "#20807 thanks @mantrakp04, but it continues #20706: thank @mvanhorn", "#20807 thanks @mantrakp04, but it continues #12840: thank @slukedev", "#20807 thanks @mantrakp04, but it continues #8678: thank @deevee47"]],
   ["trailing PR refs after semicolons or parens are not treated as part of a list", thanks(["mantrakp04", 20808]), ["#20808 thanks @mantrakp04, but it continues #20627: thank @cristianuibar", "#20808 thanks @mantrakp04, but it continues #20604: thank @Binoui"]],
+  ["PR#N shorthand refs match in takeover phrases and chained lists", thanks(["mantrakp04", 20809]), ["#20809 thanks @mantrakp04, but it continues #20627: thank @cristianuibar", "#20809 thanks @mantrakp04, but it continues #20436: thank @alice-dev", "#20809 thanks @mantrakp04, but it continues #20437: thank @bob-dev", "#20809 thanks @mantrakp04, but it continues #20604: thank @Binoui"]],
+  ["word-prefixed and foreign-repo PR#N shorthand refs are rejected", thanks(["mantrakp04", 20811]), []],
+  ["a slash-separated takeover ref satisfies credits when thanked on another line", `${thanks(["Binoui", 20812])}\n${thanks(["mvanhorn", 20706])}`, []],
+  ["a foreign-repo ref after a slash does not satisfy credits elsewhere", `${thanks(["mantrakp04", 20813])}\n${thanks(["slukedev", 11088])}`, ["#20813 thanks @mantrakp04, but it continues #12840: thank @slukedev"]],
 ];
 for (const [name, notes, expected] of CASES) test(name, async () => assert.deepEqual(await missingCredits(notes, github), expected));
 

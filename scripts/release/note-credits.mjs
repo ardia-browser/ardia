@@ -11,7 +11,7 @@ Exits 0 when they are thanked, 1 when someone is missing, 64 for a wrong command
 const AT_ONCE = 8;
 const TOOLS = /\[bot\]$|^(?:claude|codex|copilot|cursoragent|web-flow)$/i;
 const REPO_PATTERN = REPO.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-const LOCAL_REF = `(?:(?:${REPO_PATTERN})?#|https://github\\.com/${REPO_PATTERN}/pull/)(\\d+)\\b`;
+const LOCAL_REF = `(?:(?:${REPO_PATTERN}|PR)?#|https://github\\.com/${REPO_PATTERN}/pull/)(\\d+)\\b`;
 const REF = `(?<![\\w./-])${LOCAL_REF}`;
 const CREDIT = new RegExp(`\\[@([\\w-]+)\\]\\(https://github\\.com/${REPO_PATTERN}/pull/(\\d+)\\)`, "g");
 const TAKEN_OVER = new RegExp(`(?<!\\b(?:cannot|not|never|without|no\\s+longer)\\s+(?:to\\s+)?)(?<!n['’]t\\s+(?:to\\s+)?)\\b(?:continu(?:es|ation|ing)|carr(?:y|ies|ied)|tak(?:es?|en|ing) over|takeover|supersed(?:es?|ing))\\b(?:(?!\\n|[.!?](?:\\s|$)).){0,90}?${REF}`, "gi");
@@ -45,14 +45,14 @@ async function writersOf(number, { pull, commits, team, owner }) {
   const merged = await pull(number);
   if (!merged) return [];
   const text = `${merged.title}\n${merged.body ?? ""}`;
-  const links = [number, ...[...text.matchAll(NAMED)].map((match) => match[1])];
+  const continued = takenOverRefs(text);
+  const links = [...new Set([number, ...[...text.matchAll(NAMED)].map((match) => match[1]), ...continued])];
   const writers = new Map();
   const add = (login, why) => {
     if (!login || TOOLS.test(login) || writers.has(login.toLowerCase())) return;
     writers.set(login.toLowerCase(), { login, why, links });
   };
   if (!team.includes(merged.login.toLowerCase())) add(merged.login, "someone else opened it");
-  const continued = takenOverRefs(text);
   for (const from of new Set(continued.filter((candidate) => candidate !== number))) {
     const original = await pull(from);
     if (original && !same(original.login, merged.login) && !owner.includes(original.login.toLowerCase())) add(original.login, `it continues #${from}`);

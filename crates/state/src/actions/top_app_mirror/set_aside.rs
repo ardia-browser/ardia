@@ -26,3 +26,18 @@ pub(super) fn before(
     });
     (closed && member.window.is_none()).then_some(aside)
 }
+
+pub(super) fn moves_to_home(
+    was: &ParkedTab,
+    tab: &Tab,
+    settings: &crate::settings::Settings,
+) -> bool {
+    let snapshot = &was.snapshot;
+    let home = tab.pin_home();
+    if snapshot.pinned_url.as_deref() == Some(home) || same_address(&snapshot.url, home) {
+        return false;
+    }
+    let mut choosing = parked_tile_tab(was, &snapshot.profile_id);
+    choosing.reopen_at_pinned_url = tab.reopen_at_pinned_url;
+    !keeps_last_page(settings, &choosing)
+}

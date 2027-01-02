@@ -2670,3 +2670,102 @@ fn a_moved_sleeping_tab_keeps_its_saved_history_only_with_the_same_data() {
         }
     }
 }
+
+const ARCHIVE: &str = "https://mail.example/#/archive";
+
+#[test]
+fn editing_a_shared_top_app_respects_the_parked_profiles_reopen_choice() {
+    for global in [false, true] {
+        for toggle in [false, true] {
+            for page in [NEWS, MAIL, ARCHIVE] {
+                for navigate in [false, true] {
+                    for reload in 0..4 {
+                        parked_edit(global, toggle, page, navigate, reload);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn parked_edit(global: bool, toggle: bool, page: &str, navigate: bool, reload: u8) {
+    let case =
+        format!("global {global}, toggle {toggle}, {page}, navigate {navigate}, reload {reload}");
+    let mut s = Shared::new(true, 1);
+    s.w.set_setting("pinnedTabsReopenAtPinnedUrl", global);
+    let window =
+        s.w.act(Action::OpenWindow {
+            kind: WindowKind::Main,
+            profile: Some(s.work.clone()),
+            url: Some("https://work.example/".into()),
+            frame: None,
+        })
+        .window
+        .unwrap();
+    let tab = s.mail_tile(&s.work);
+    s.w.act(Action::ActivateTab { tab: tab.clone() });
+    if toggle {
+        s.w.act(Action::ToggleReopenAtPinnedUrl { tab: tab.clone() });
+    }
+    s.go_to(&tab, page);
+    let history = s.w.state.tabs[&tab].history_key().to_string();
+    s.w.act(Action::CloseWindow { window });
+    let reopen_at_home = if toggle { !global } else { global };
+    let keep = page != MAIL && !reopen_at_home;
+    let parked = &s.w.state.persisted.parked_pins[&s.work].tabs[0];
+    assert_eq!(
+        parked.snapshot.url,
+        if keep { page } else { MAIL },
+        "{case}"
+    );
+    if keep {
+        assert_eq!(
+            parked.restore_from.as_deref(),
+            Some(history.as_str()),
+            "{case}"
+        );
+    }
+    if reload & 1 != 0 {
+        s.w.state = crate::common::reloaded(&s.w.state, s.w.now);
+    }
+    let tab = s.mail_tile(&s.home);
+    s.w.act(if navigate {
+        Action::SetPinnedUrl {
+            tab,
+            url: Some(ARCHIVE.into()),
+        }
+    } else {
+        Action::KeepPinnedUrl {
+            tab,
+            url: ARCHIVE.into(),
+        }
+    });
+    if reload & 2 != 0 {
+        s.w.state = crate::common::reloaded(&s.w.state, s.w.now);
+    }
+    let parked = &s.w.state.persisted.parked_pins[&s.work].tabs;
+    assert_eq!(parked.len(), 1, "{case}");
+    let pin = &parked[0];
+    let want = if keep { page } else { ARCHIVE };
+    assert_eq!(pin.id, s.mail, "{case}");
+    assert_eq!(pin.snapshot.pinned_url.as_deref(), Some(ARCHIVE), "{case}");
+    assert_eq!(pin.snapshot.url, want, "{case}");
+    assert_eq!(
+        pin.restore_from.as_deref(),
+        keep.then_some(history.as_str()),
+        "{case}"
+    );
+    s.w.act(Action::SwitchProfile {
+        window: s.window.clone(),
+        profile: s.work.clone(),
+    });
+    let copy = &s.w.state.tabs[&s.mail_tile(&s.work)];
+    assert_eq!(copy.pin_home(), ARCHIVE, "{case}");
+    assert_eq!(copy.url, want, "{case}");
+    assert_eq!(
+        copy.page.pending_restore(),
+        keep.then_some(history.as_str()),
+        "{case}"
+    );
+    check_invariants(&s.w.state);
+}

@@ -115,6 +115,7 @@ function main(args) {
   if (args[0] === "--update" || args[0] === "--add") {
     const issue = Number(args[1]);
     if (!Number.isInteger(issue) || issue <= 0) throw new Error(`${args[0]} takes an issue number`);
+    if (args[0] === "--update" && args.length !== 2) throw new Error("--update takes one issue number");
     if (args[0] === "--add" && args.length !== 4) throw new Error("--add takes <issue> <file> <test name>");
     const next = args[0] === "--update" ? update(ROOT, promises, issue) : add(ROOT, promises, issue, args[2], args[3]);
     writeFileSync(lockPath, formatLock(next));

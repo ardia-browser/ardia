@@ -13,12 +13,15 @@ interface Issue {
   updated_at: string;
 }
 
+class NotFound extends Error {}
+
 async function github<T>(path: string): Promise<T> {
   const response = await fetch(`https://api.github.com${path}`, {
     headers: { Accept: "application/vnd.github+json", "User-Agent": "Ardia-Discord-Bot" },
     redirect: "error",
     signal: AbortSignal.timeout(8_000),
   });
+  if (response.status === 404 || response.status === 410) throw new NotFound();
   if (!response.ok) throw new Error(`GitHub returned ${response.status}`);
   return await response.json() as T;
 }
@@ -49,10 +52,10 @@ export function createGitHubTools(canSearch?: () => Promise<boolean>): ToolSet {
             q: `${query} repo:${REPOSITORY}`,
             per_page: "8",
           });
-          const { items, incomplete_results } = await github<{ items: Issue[]; incomplete_results: boolean }>(
+          const { items, incomplete_results, total_count } = await github<{ items: Issue[]; incomplete_results: boolean; total_count: number }>(
             `/search/issues?${params}`,
           );
-          return { results: items.flatMap((issue) => summarize(issue, 600) ?? []), incomplete: incomplete_results };
+          return { results: items.flatMap((issue) => summarize(issue, 600) ?? []), incomplete: incomplete_results || total_count > items.length };
         }),
       }),
     }),
@@ -61,7 +64,11 @@ export function createGitHubTools(canSearch?: () => Promise<boolean>): ToolSet {
       inputSchema: z.object({ number: z.number().int().min(1).max(2_147_483_647) }),
       execute: ({ number }) => lookup("read_github", async () => {
         const path = `/repos/${REPOSITORY}/issues/${number}`;
-        const issue = await github<Issue & { comments: number }>(path);
+        const issue = await github<Issue & { comments: number }>(path).catch((error: unknown) => {
+          if (error instanceof NotFound) return undefined;
+          throw error;
+        });
+        if (!issue) return { error: `Ardia has no issue or pull request #${number}.` };
         const item = summarize(issue, 6_000);
         if (!item) return { error: "Issue or pull request is outside Ardia." };
         const page = Math.max(1, Math.floor((issue.comments - 5) / 5) + 1);

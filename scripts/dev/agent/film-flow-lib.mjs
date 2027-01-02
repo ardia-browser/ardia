@@ -195,8 +195,30 @@ export function settingsPage(page = "general", scroll = 0) {
   };
 }
 
+const tabKeys = (key, presses) => Array.from({ length: presses }, (_, n) => [
+  { type: "rpc", method: "input", params: inSettings([{ type: "key", key }]), label: `${key}-${n}` },
+  { type: "wait", ms: 220, label: `${key}-${n}-rest`, ...(n === presses - 1 ? { capture: key } : {}) },
+]).flat();
+
 export const SCENARIOS = Object.freeze({
   "settings-page": settingsPage(),
+  "settings-tab-keys": {
+    name: "settings-tab-keys",
+    description: "Walk the keyboard down Settings › General with Tab, then back up with Shift+Tab",
+    route: "ardia://settings/general",
+    fps: DEFAULT_FPS,
+    window: "settings",
+    seed: { sidebarOpen: true, settings: { tabLayout: "sidebar" }, env: {} },
+    actions: [
+      { type: "rpc", method: "open_url", params: { url: "ardia://settings/general" }, label: "open-page" },
+      { type: "wait", ms: 1800, label: "settle-page" },
+      ...tabKeys("tab", 24),
+      { type: "wait", ms: 800, label: "hold-below" },
+      ...tabKeys("shift-tab", 20),
+      { type: "wait", ms: 800, label: "hold-above" },
+    ],
+    keyframes: [{ label: "page", atSec: 1.5 }, { label: "tab", atSec: 7.5 }, { label: "shift-tab", atSec: 12.5 }],
+  },
   "sidebar-grain": {
     name: "sidebar-grain",
     description: "A dark profile theme with no grain, normal grain and full grain (on a Mac only with --visible)",
@@ -636,6 +658,45 @@ export const SCENARIOS = Object.freeze({
       { label: "merged", atSec: 4.0 },
     ],
   },
+  "group-header": {
+    name: "group-header",
+    description: "Hover a long-named tab group's header in the sidebar, leave it, then close and open the group from its folder",
+    route: "ardia://newtab",
+    fps: DEFAULT_FPS,
+    window: "main",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar" },
+      env: {},
+    },
+    actions: [
+      { type: "rpc", method: "new_tab", params: { url: "ardia://history", background: true }, saveAs: "first", label: "open-first-tab" },
+      { type: "rpc", method: "new_tab", params: { url: "ardia://bookmarks", background: true }, saveAs: "second", label: "open-second-tab" },
+      {
+        type: "rpc",
+        method: "apply",
+        params: { ops: [{ op: "group.create", tabs: ["$first.tab", "$second.tab"], name: "Kitchen renovation quotes", pinned: false }] },
+        label: "group-tabs",
+      },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }, { type: "move", x: 610, y: 320 }] }, label: "rest-pointer" },
+      { type: "wait", ms: 1500, label: "settle-resting" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 90, y: 115 }, { type: "move", x: 100, y: 115 }] }, label: "hover-header" },
+      { type: "wait", ms: 1200, label: "settle-hovered", capture: "hovered" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }, { type: "move", x: 610, y: 320 }] }, label: "leave-header" },
+      { type: "wait", ms: 900, label: "settle-left" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "click", x: 18, y: 115 }] }, label: "close-group" },
+      { type: "wait", ms: 300, label: "settle-closed", capture: "closed" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "click", x: 18, y: 115 }] }, label: "open-group" },
+      { type: "wait", ms: 900, label: "settle-open" },
+      { type: "rpc", method: "input", params: { actions: [{ type: "move", x: 600, y: 320 }, { type: "move", x: 610, y: 320 }] }, label: "leave-again" },
+      { type: "wait", ms: 900, label: "settle-final" },
+    ],
+    keyframes: [
+      { label: "resting", atSec: 1.2 },
+      { label: "hovered", atSec: 2.5 },
+      { label: "closed", atSec: 3.9 },
+    ],
+  },
   peek: {
     name: "peek",
     description: "Shift-click a link near the top left to Peek it, close it, then Peek and close a link near the bottom right, so the card grows out of and folds back into each link",
@@ -1071,6 +1132,32 @@ export const SCENARIOS = Object.freeze({
       { label: "pinned", atSec: 2.5 },
       { label: "typed", atSec: 4.6 },
       { label: "after-return", atSec: 6.8 },
+    ],
+  },
+  "incognito-rock-mode": {
+    name: "incognito-rock-mode",
+    description: "Open an Incognito tab and watch the eyes look around and raise an eyebrow above the search box",
+    route: "https://example.com/",
+    fps: DEFAULT_FPS,
+    window: "incognito",
+    seed: {
+      sidebarOpen: true,
+      settings: { tabLayout: "sidebar", addressBar: "toolbar", cliPrivateWindows: true },
+      env: {},
+    },
+    actions: [
+      { type: "wait", ms: 1500, label: "settle-start" },
+      { type: "rpc", method: "settings.set", params: { values: { newTabOpens: "page" } }, label: "new-tabs-open-a-page" },
+      { type: "wait", ms: 500, label: "settle-setting", capture: "start" },
+      { type: "rpc", method: "windows.create", params: { private: true }, saveAs: "private", label: "open-incognito-window" },
+      { type: "rpc", method: "windows.close", params: { window: "w1" }, label: "close-the-window-in-front" },
+      { type: "wait", ms: 700, label: "settle-incognito" },
+      { type: "rpc", method: "input", params: { window: "$private.id", actions: [{ type: "key", key: "cmd-t" }] }, label: "open-incognito-tab" },
+      { type: "wait", ms: 4000, label: "eyes-look-and-raise", capture: "raised" },
+    ],
+    keyframes: [
+      { label: "start", atSec: 1.8 },
+      { label: "raised", atSec: 5.5 },
     ],
   },
   "close-second-window": {

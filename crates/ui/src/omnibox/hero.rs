@@ -116,10 +116,7 @@ impl BrowserWindowView {
         if self.panel.is_open() || self.rename_input.read(cx).is_focused(window) {
             return;
         }
-        self.panel.incognito = self
-            .state
-            .window(self.window_id.as_str())
-            .is_some_and(|w| w.kind == WindowKind::Incognito);
+        self.panel.incognito = crate::pages::links::private_window(&self.state, &self.window_id);
         let style = field_style(&self.look, Variant::Hero);
         let state = std::sync::Arc::clone(&self.state);
         self.panel.warm_index(&state, &self.window_id, cx);
@@ -273,14 +270,12 @@ impl BrowserWindowView {
             }
             PanelMsg::Go => self.panel.submit(Disposition::Current, &engine, cx),
             PanelMsg::AddMenu(at) => {
-                let native = at.is_some() && self.host.native_menus();
-                if native {
+                self.panel.add_menu = at.filter(|_| {
                     let entries = crate::omnibox::view::add_menu_entries(&state, &self.window_id);
-                    crate::popovers::context_menu::show_native(
+                    !crate::popovers::context_menu::show_native(
                         &self.host, &self.emit, None, &entries, window, cx,
-                    );
-                }
-                self.panel.add_menu = if native { None } else { at };
+                    )
+                });
                 Outcome::Stay
             }
             PanelMsg::SwitchTo(tab) => {

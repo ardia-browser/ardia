@@ -62,16 +62,22 @@ struct DeckGridView: View {
       let point = CGPoint(x: tap.location.x, y: tap.location.y - contentTop)
       if layout.isBackground(point, count: deck.tabs.count, contentTop: contentTop, geometry: geometry) { onBackgroundTap() }
     })
-    .onAppear {
-      if let selected = deck.snapshot.selectedId, deck.tabs.contains(where: { $0.id == selected }) {
-        position.scrollTo(id: selected, anchor: .center)
-      } else if let last = deck.tabs.last {
-        position.scrollTo(id: last.id, anchor: .center)
-      }
-    }
+    .onAppear(perform: scrollToSelection)
     .onChange(of: deck.tabs.count) { old, new in absorbLostRows(from: old, to: new, layout: layout) }
     .onChange(of: deck.query) { _, _ in
-      if let last = deck.tabs.last { position.scrollTo(id: last.id) }
+      if deck.isSearching {
+        if let last = deck.tabs.last { position.scrollTo(id: last.id) }
+      } else {
+        scrollToSelection()
+      }
+    }
+  }
+
+  private func scrollToSelection() {
+    if let selected = deck.snapshot.selectedId, deck.tabs.contains(where: { $0.id == selected }) {
+      position.scrollTo(id: selected, anchor: .center)
+    } else if let last = deck.tabs.last {
+      position.scrollTo(id: last.id, anchor: .center)
     }
   }
 

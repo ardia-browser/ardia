@@ -12,23 +12,22 @@ const BURST_QUIET_MS = 3;
 const BURST_MAX_MS = 250;
 const options = new Map<string, string>();
 for (let index = 2; index < process.argv.length; index += 2) options.set(process.argv[index] ?? "", process.argv[index + 1] ?? "");
-const listen = Number(options.get("--listen"));
+const rawListen = options.get("--listen");
+const listen = rawListen !== undefined && /^\d+$/.test(rawListen) ? Number(rawListen) : Number.NaN;
 const out = options.get("--out") ?? "";
 const upstreamPort = options.get("--upstream");
 const replayPath = options.get("--replay");
 const chromePid = Number(options.get("--chrome-pid") ?? 0);
 const scratch = options.get("--scratch");
 const recorder = options.get("--recorder");
-if (!listen || !out || (!upstreamPort && !replayPath)) {
+if (!Number.isInteger(listen) || listen < 0 || listen > 65535 || !out || (!upstreamPort && !replayPath)) {
   process.stderr.write("tap.ts: --listen, --out and one of --upstream or --replay are required\n");
   process.exit(64);
 }
 
 const started = performance.now();
 const now = () => Math.round((performance.now() - started) * 1000) / 1000;
-writeFileSync(out, "");
 const record = (entry: Entry) => appendFileSync(out, `${JSON.stringify(entry)}\n`);
-record({ k: "meta", scratch: scratch ?? "", listen, mode: replayPath ? "replay" : "live", ...(recorder && !replayPath ? { recorder } : {}) });
 
 const fixtureFrom = options.get("--fixture-from");
 const fixtureTo = options.get("--fixture-to");
@@ -64,7 +63,7 @@ const links = new Set<Link>();
 let version: string | null = null;
 
 function browserUrl(): string {
-  return `ws://127.0.0.1:${listen}/devtools/browser/tap`;
+  return `ws://127.0.0.1:${boundPort}/devtools/browser/tap`;
 }
 
 async function versionBody(): Promise<string> {
@@ -295,8 +294,12 @@ const server = Bun.serve<Link>({
   },
 });
 
+const boundPort = server.port as number;
+writeFileSync(out, "");
+record({ k: "meta", scratch: scratch ?? "", listen: boundPort, mode: replayPath ? "replay" : "live", ...(recorder && !replayPath ? { recorder } : {}) });
+
 process.on("SIGTERM", () => {
   server.stop(true);
   process.exit(0);
 });
-process.stdout.write(`${JSON.stringify({ listening: server.port })}\n`);
+process.stdout.write(`${JSON.stringify({ listening: boundPort })}\n`);

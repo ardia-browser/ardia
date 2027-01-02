@@ -747,6 +747,9 @@ class FilterLists(
                     } catch (cancelled: CancellationException) {
                         if (downloads.remove(id, mark)) states.remove(id)
                         throw cancelled
+                    } catch (_: ExpensiveNetworkException) {
+                        outcome = null
+                        break
                     } catch (error: NetworkUnavailableException) {
                         offline = true
                         outcome = FilterListState.Offline

@@ -222,6 +222,8 @@ fn closing_a_window_drops_its_history_and_bookmarks_lists(cx: &mut TestAppContex
     let (id, handle) = open_second(&browser, cx);
     let history = add_tab(&browser, &id, "ardia://history");
     draw(handle, cx);
+    let downloads = add_tab(&browser, &id, "ardia://downloads");
+    draw(handle, cx);
     let bookmarks = add_tab(&browser, &id, "ardia://bookmarks");
     draw(handle, cx);
     let keys = [
@@ -234,6 +236,18 @@ fn closing_a_window_drops_its_history_and_bookmarks_lists(cx: &mut TestAppContex
             "the open page keeps {key}"
         );
     }
+    assert!(
+        crate::pages::bookmarks::remembers_tab(&bookmarks),
+        "the open bookmarks page remembers its tab state"
+    );
+    assert!(
+        crate::pages::tab_search_memory::remembers_history(&history),
+        "the open history page remembers its tab state"
+    );
+    assert!(
+        crate::pages::tab_search_memory::remembers_downloads(&downloads),
+        "the open downloads page remembers its tab state"
+    );
     browser.act(cx, Action::CloseWindow { window: id });
     for key in &keys {
         assert!(
@@ -241,6 +255,18 @@ fn closing_a_window_drops_its_history_and_bookmarks_lists(cx: &mut TestAppContex
             "a closed window still holds {key}"
         );
     }
+    assert!(
+        !crate::pages::bookmarks::remembers_tab(&bookmarks),
+        "a closed window forgets its bookmarks tab state"
+    );
+    assert!(
+        !crate::pages::tab_search_memory::remembers_history(&history),
+        "a closed window forgets its history tab state"
+    );
+    assert!(
+        !crate::pages::tab_search_memory::remembers_downloads(&downloads),
+        "a closed window forgets its downloads tab state"
+    );
 }
 
 #[gpui::test]

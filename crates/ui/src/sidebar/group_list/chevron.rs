@@ -1,10 +1,10 @@
 use gpui::{
-    AnyElement, App, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled,
-    Window,
+    AnyElement, App, Div, Hsla, InteractiveElement, IntoElement, ParentElement, RenderOnce, Styled,
+    Window, div,
 };
 use state::GroupId;
 
-use super::motion::group_ui;
+use super::motion::{group_ui, unhover_on_mount};
 use super::{CHEVRON_BOX, glyphs};
 
 #[derive(IntoElement)]
@@ -39,9 +39,47 @@ impl RenderOnce for Chevron {
         #[cfg(test)]
         CHEVRON_DRAWN.with(|drawn| drawn.borrow_mut().insert(self.group.clone(), open));
         let group = self.group;
-        gpui::div()
+        div()
             .flex_none()
             .debug_selector(move || format!("group-chevron:{group}"))
             .child(disclosure(self.color, open))
+    }
+}
+
+pub(crate) fn lead_layers(icon: Div, chevron: Div) -> Div {
+    div().relative().flex_none().child(icon).child(
+        chevron
+            .absolute()
+            .inset_0()
+            .flex()
+            .items_center()
+            .justify_center(),
+    )
+}
+
+#[derive(IntoElement)]
+pub(super) struct HeaderLead {
+    pub(super) hover_key: GroupId,
+    pub(super) icon: AnyElement,
+    pub(super) chevron: Chevron,
+}
+
+impl RenderOnce for HeaderLead {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        unhover_on_mount(&self.hover_key, window, cx);
+        let ui = group_ui(window, cx);
+        let hovered = ui.innermost(&self.hover_key);
+        let (shown, moving) = ui.box_opacity(&self.hover_key, hovered);
+        if moving {
+            window.request_animation_frame();
+        }
+        let group = self.chevron.group.clone();
+        lead_layers(
+            div().opacity(1.0 - shown).child(self.icon),
+            div()
+                .opacity(shown)
+                .children((shown > 0.0).then_some(self.chevron)),
+        )
+        .debug_selector(move || format!("group-lead:{group}"))
     }
 }

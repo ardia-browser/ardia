@@ -628,15 +628,8 @@ fn unix_permissions_locks_symlinks_and_fifos() {
 
     let d = session_dir();
     let fake = Temp::new();
-    let exe = fake.join("Ardia");
-    assert!(
-        std::process::Command::new("cp")
-            .args(["/bin/sleep", exe.to_str().unwrap()])
-            .status()
-            .unwrap()
-            .success()
-    );
-    let mut ardia = crate::spawn::spawn(std::process::Command::new(&exe).arg("30")).unwrap();
+    let exe = crate::test_programs::install_as(&fake, "Ardia");
+    let mut ardia = crate::test_programs::spawn_waiting(&exe);
     let deadline = Instant::now() + Duration::from_secs(10);
     while !platform::executable_of(ardia.id()).is_some_and(|p| is_app_executable(&p)) {
         assert!(Instant::now() < deadline);

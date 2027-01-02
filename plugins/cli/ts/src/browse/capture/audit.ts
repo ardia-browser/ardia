@@ -5,14 +5,14 @@ import type { Ctx } from "../commands/ctx.ts";
 import { register } from "../commands/index.ts";
 import { normalizeUrl, parse } from "../commands/parse.ts";
 import { currentOrNew } from "../commands/shared.ts";
-import { BrowseError } from "../daemon-errors.ts";
+import { BrowseError, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { AUDIT_RUN } from "../js/index.ts";
 import AXE_PATH from "../../../vendor/axe.min.js" with { type: "file" };
 import type { Page } from "../state/page.ts";
 import { type Json, record } from "../state/records.ts";
 import { plainStr } from "../../util/plain-values.ts";
-import { trimSpace } from "../../util/space.ts";
+import { splitCsv } from "../../util/space.ts";
 
 export const AXE_MISSING = "axe-core isn't bundled with this ardia command; reinstall it (plugins/cli/scripts/build.sh embeds ts/vendor/axe.min.js)";
 
@@ -53,6 +53,7 @@ export function auditLines(data: Json): string[] {
 
 export async function cmdA11y(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--tags": "value", "--selector": "value" });
+  if (args.length > 1) throw new Usage("Usage: ardia browse a11y [url] [--tags t1,t2] [--selector css]");
   let page: Page;
   if (args.length > 0) {
     page = await currentOrNew(ctx);
@@ -65,7 +66,7 @@ export async function cmdA11y(ctx: Ctx, argv: string[]): Promise<Result> {
     const result = await page.send("Runtime.evaluate", { expression: `${axeSource()}\n;true`, contextId: context, returnByValue: true }, { timeout: 60 });
     if (Object.hasOwn(result, "exceptionDetails")) throw new BrowseError("axe-core failed to load in this page");
   }
-  const tags = options["tags"] ? (options["tags"] as string).split(",").map((tag) => trimSpace(tag)) : [];
+  const tags = typeof options["tags"] === "string" ? splitCsv(options["tags"]) : [];
   const data = record(await page.call(AUDIT_RUN, [(options["selector"] as string | undefined) ?? null, tags], { frame, timeout: 120, read: true }));
   return new Result(data, auditLines(data).join("\n"), true);
 }

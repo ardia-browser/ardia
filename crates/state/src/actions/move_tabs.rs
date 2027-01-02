@@ -153,7 +153,7 @@ impl Tx<'_> {
             }
         }
         self.settle_peeks(&gone);
-        self.detach_closed_from_splits(&gone);
+        self.detach_closing_from_splits(&gone, |tab| gone.contains(tab));
         self.set_groups(groups::leave_groups(&self.s.groups, &gone));
         let source = self.require_window(from)?;
         let mut active = source.active_tab_ids.clone();
@@ -181,6 +181,7 @@ impl Tx<'_> {
                 t.move_to_window(window);
                 t.opener_id = None;
             }
+            self.leave_lost_family(id);
         }
         if self.s.windows[from].tab_ids.is_empty() {
             self.close_window(from, false);

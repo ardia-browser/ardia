@@ -44,7 +44,8 @@ void PageLinks::BindWinPageHost(
   content::WebContents* contents = content::WebContents::FromRenderFrameHost(frame);
   content::RenderFrameHost* main =
       contents ? contents->GetPrimaryMainFrame() : nullptr;
-  if (!main || frame->GetProcess() != main->GetProcess()) {
+  if (!main || (frame->GetProcess() != main->GetProcess() &&
+                !ScriptableDocument(frame))) {
     return;
   }
   if (PageLinks* links = FromWebContents(contents)) {
@@ -102,6 +103,9 @@ void PageLinks::FrameCommitted(content::RenderFrameHost* frame, bool restored) {
     frames_.erase(frame->GetGlobalId());
   } else if (frame && !ConfigCurrent()) {
     PushConfig();
+  } else if (frame && frame->GetProcess() !=
+                          GetWebContents().GetPrimaryMainFrame()->GetProcess()) {
+    if (auto agent = AgentFor(frame)) agent->Configure(ConfigJson());
   }
 }
 

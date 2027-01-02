@@ -52,18 +52,20 @@ fun AnswerBlocks(text: String, modifier: Modifier = Modifier, body: TextStyle = 
     SelectionContainer(modifier) {
         Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             for (block in blocks) {
-                when (block) {
-                    is ResearchAnswer.Block.Heading -> Text(
-                        citedText(block.text, scheme.primary, onCite),
-                        modifier = Modifier.padding(top = 4.dp).semantics { heading() },
-                        style = MaterialType.titleMedium,
-                        color = scheme.onSurface,
-                    )
-                    is ResearchAnswer.Block.Bullet -> Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text("•", style = body, color = scheme.onSurfaceVariant, modifier = Modifier.width(10.dp))
-                        Text(citedText(block.text, scheme.primary, onCite), style = body, color = scheme.onSurface)
+                InReadingDirection(block.text) {
+                    when (block) {
+                        is ResearchAnswer.Block.Heading -> Text(
+                            citedText(block.text, scheme.primary, onCite),
+                            modifier = Modifier.fillMaxWidth().padding(top = 4.dp).semantics { heading() },
+                            style = MaterialType.titleMedium,
+                            color = scheme.onSurface,
+                        )
+                        is ResearchAnswer.Block.Bullet -> Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("•", style = body, color = scheme.onSurfaceVariant, modifier = Modifier.width(10.dp))
+                            Text(citedText(block.text, scheme.primary, onCite), style = body, color = scheme.onSurface)
+                        }
+                        is ResearchAnswer.Block.Paragraph -> Text(citedText(block.text, scheme.primary, onCite), modifier = Modifier.fillMaxWidth(), style = body, color = scheme.onSurface)
                     }
-                    is ResearchAnswer.Block.Paragraph -> Text(citedText(block.text, scheme.primary, onCite), style = body, color = scheme.onSurface)
                 }
             }
         }

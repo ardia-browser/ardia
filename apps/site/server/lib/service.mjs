@@ -63,7 +63,7 @@ export function issueFor(report, dashboardUrl) {
   const version = report.source === "cli"
     ? `CLI ${report.cli_version}${report.app_version ? ` (app ${report.app_version})` : ""}`
     : `Ardia ${report.app_version}${report.app_build ? ` (${report.app_build})` : ""}${report.channel ? ` ${report.channel}` : ""}`;
-  const rows = [["Kind", report.kind], ["Version", version], ["macOS", report.os_version ?? "unknown"], ["Reference", report.id]];
+  const rows = [["Kind", report.kind], ["Version", version], ["OS", report.os_version ?? "unknown"], ["Reference", report.id]];
   const body = [
     scrubForIssue(report.description),
     "",
@@ -402,8 +402,9 @@ export function createService({ store: rawStore, events: rawEvents, issues: rawI
 
   return async function handle(req, res) {
     const ip = String(req.headers["x-real-ip"] || req.socket.remoteAddress || "unknown");
-    const path = new URL(req.url, "http://feedback").pathname;
+    const path = URL.parse(req.url, "http://feedback")?.pathname;
     try {
+      if (path === undefined) throw new HttpError(400, "invalid_url", "invalid request target");
       let match;
       if (path === "/healthz") return sendJson(res, 200, { ok: true });
       if (path === "/api/feedback") {

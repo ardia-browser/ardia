@@ -1,3 +1,4 @@
+import ArdiaLibrary
 import ArdiaSettings
 import ArdiaShell
 import ArdiaSystem
@@ -15,6 +16,7 @@ public final class LiveNotifications: NSObject {
   private let preferences: NotificationPreferences
   private let downloads: DownloadCenter
   private weak var model: AppModel?
+  weak var library: LiveLibrarySource?
   private var forward: (any DownloadObserving)?
   private var askedThisLaunch = false
   private var preview: FilePreview?
@@ -46,6 +48,7 @@ public final class LiveNotifications: NSObject {
   public func watch(_ downloads: DownloadCenter) {
     forward = downloads.observer
     downloads.observer = self
+    downloads.onPublicPassFinished = { [weak self] in self?.askIfUseful(.downloads) }
   }
 
   public func refresh() async {
@@ -132,11 +135,15 @@ public final class LiveNotifications: NSObject {
     guard let model else { return }
     switch response {
     case .openDownload(let id):
-      let isPrivate = downloads.items.contains(where: { $0.id == id && $0.isPrivate })
+      let item = downloads.items.first { $0.id == id }
+      if item == nil, let library, await Self.openSavedPass(id, library: library, downloads: downloads) { return }
+      let isPrivate = item?.isPrivate == true
       if isPrivate {
         guard Self.enterPrivateContext(model) else { return }
       }
-      guard let file = finishedFile(id), await present(file, isPrivate: isPrivate) else {
+      guard let file = finishedFile(id) else { return showDownloads(model) }
+      if let kind = item?.walletPass, downloads.openWalletPass(file, kind: kind, isPrivate: isPrivate) { return }
+      guard await present(file, isPrivate: isPrivate) else {
         showDownloads(model)
         return
       }
@@ -158,18 +165,29 @@ public final class LiveNotifications: NSObject {
       showDownloads(model)
     case .openTab(let url):
       guard let page = try? model.core.validateExternalUrl(url, source: .sync), page.kind == .web else { return }
-      model.isIncognito = false
-      model.send(.dismissAll)
+      model.send(.dismissForNavigation)
       if let open = model.tabs.tabs.first(where: { !$0.isPrivate && $0.url == page.url }) {
         model.selectTab(id: open.id)
       } else {
         model.openPage(page)
       }
     case .showTabs:
-      model.isIncognito = false
       model.send(.dismissAll)
+      model.isIncognito = false
       model.send(.openDeck)
     }
+  }
+
+  static func openSavedPass(_ id: UUID, library: LiveLibrarySource, downloads: DownloadCenter) async -> Bool {
+    guard let saved = try? await library.savedDownload(id: id.uuidString.lowercased()),
+      let file = saved.fileURL, let kind = saved.walletPass
+    else { return false }
+    return downloads.openWalletPass(file, kind: kind, isPrivate: false)
+  }
+
+  public static func openPass(_ file: URL, kind: WalletPassKind, isPrivate: Bool, model: AppModel, downloads: DownloadCenter) -> Bool {
+    guard kind.isSupported, !isPrivate || enterPrivateContext(model) else { return false }
+    return downloads.openWalletPass(file, kind: kind, isPrivate: isPrivate)
   }
 
   private func showDownloads(_ model: AppModel) {
@@ -178,15 +196,16 @@ public final class LiveNotifications: NSObject {
   }
 
   static func enterPrivateContext(_ model: AppModel) -> Bool {
-    if model.isShowingPrivate { return true }
-    guard let tab = model.tabs.tabs.first(where: \.isPrivate) else { return false }
+    if model.isShowingPrivate, model.showsPrivatePage { return true }
+    let selected = model.selectedTab
+    guard let tab = selected?.isPrivate == true ? selected : model.tabs.tabs.first(where: \.isPrivate) else { return false }
     let previous = model.isIncognito
     model.isIncognito = true
     guard model.selectTab(id: tab.id) else {
       model.isIncognito = previous
       return false
     }
-    return model.isShowingPrivate
+    return model.isShowingPrivate && model.showsPrivatePage
   }
 
   static func finishedFile(for id: UUID, in downloads: DownloadCenter, allowPrivate: Bool = true) -> URL? {
@@ -225,7 +244,7 @@ extension LiveNotifications: DownloadObserving {
     forward?.downloadChanged(item)
     switch item.phase {
     case .running:
-      if !item.isPrivate { askIfUseful(.downloads) }
+      if !item.isPrivate, item.walletPass?.isSupported != true { askIfUseful(.downloads) }
     case .finished:
       guard !isActive else { return }
       showFinishedDownload(id: item.id, name: item.name, isPrivate: item.isPrivate)

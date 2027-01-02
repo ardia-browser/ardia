@@ -1,0 +1,34 @@
+id: capture-command-never-counts-its-words
+language: TypeScript
+severity: error
+message: "This command reads its words but never refuses one too many, so `logpoint clear lp1` runs as `logpoint clear`."
+note: "Right after parse(...), throw Usage when $WORDS.length is more than the command takes, before it looks up the page."
+files:
+  - plugins/cli/ts/src/browse/capture/**/*.ts
+rule:
+  kind: function_declaration
+  all:
+    - has:
+        stopBy: end
+        any:
+          - pattern: const [$OPTIONS, $WORDS] = parse($$$)
+          - pattern: const [, $WORDS] = parse($$$)
+    - not:
+        has:
+          stopBy: end
+          kind: if_statement
+          all:
+            - has:
+                field: condition
+                has:
+                  stopBy: end
+                  any:
+                    - pattern: $WORDS.length > $MAX
+                    - pattern: $WORDS.length !== $COUNT
+                    - pattern: $OTHER + $WORDS.length !== $COUNT
+            - has:
+                field: consequence
+                any:
+                  - pattern: throw new Usage($$$);
+                  - has:
+                      pattern: throw new Usage($$$);

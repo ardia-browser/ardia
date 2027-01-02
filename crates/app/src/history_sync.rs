@@ -5,10 +5,9 @@ use std::time::Duration;
 use std::time::Instant;
 
 use engine::{EngineResult, ServiceEvent, Services};
-use serde::Deserialize;
 use serde_json::Value;
 use state::actions::Action;
-use state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES, earliest, same_entry};
+use state::history::{History, MAX_ENTRIES, MAX_VISIT_TIMES, same_entry};
 use state::store::ReplaceLibraryOutcome;
 use state::{BrowserState, ProfileId};
 
@@ -16,140 +15,13 @@ use crate::coordinator::AppCoordinator;
 
 pub use sync::adapters::history::is_web_page_url;
 
-#[derive(Deserialize)]
-struct WireHistoryReply {
-    entries: Vec<WireHistoryRow>,
-}
-
-#[derive(Default, Deserialize)]
-#[serde(default)]
-struct WireHistoryRow {
-    u: String,
-    t: String,
-    n: Option<u64>,
-    v: Vec<f64>,
-}
-
-impl WireHistoryRow {
-    fn into_entry(self) -> Option<HistoryEntry> {
-        if self.u.is_empty() || !is_web_page_url(&self.u) {
-            return None;
-        }
-        let visit_times: Vec<i64> = self
-            .v
-            .into_iter()
-            .filter(|at| at.is_finite() && *at > 0.0)
-            .map(|at| at as i64)
-            .collect();
-        let mut entry = HistoryEntry {
-            url: self.u,
-            title: self.t,
-            favicon: None,
-            visits: self.n.map_or(visit_times.len() as u32, |n| {
-                n.min(u64::from(u32::MAX)) as u32
-            }),
-            last_visit: visit_times.last().copied().unwrap_or(0),
-            visit_times,
-            earlier_visit: None,
-        };
-        entry.keep_newest_visits();
-        Some(entry)
-    }
-}
-
-pub fn engine_entries(answer: &Value) -> Vec<HistoryEntry> {
-    answer
-        .get("entries")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .take(MAX_ENTRIES)
-        .filter_map(|row| {
-            WireHistoryRow {
-                u: row.get("u")?.as_str()?.to_owned(),
-                t: row
-                    .get("t")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                n: row.get("n").and_then(Value::as_u64),
-                v: row
-                    .get("v")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_f64)
-                    .collect(),
-            }
-            .into_entry()
-        })
-        .collect()
-}
-
-fn decode_history(raw: &str) -> EngineResult<Vec<HistoryEntry>> {
-    match serde_json::from_str::<WireHistoryReply>(raw) {
-        Ok(reply) => Ok(reply
-            .entries
-            .into_iter()
-            .take(MAX_ENTRIES)
-            .filter_map(WireHistoryRow::into_entry)
-            .collect()),
-        Err(_) => engine::services::parse_service_reply("ac_history_query", Some(raw))
-            .map(|answer| engine_entries(&answer)),
-    }
-}
-
-fn merge_history_entry(existing: &mut HistoryEntry, incoming: HistoryEntry) {
-    let mut visit_times = std::mem::take(&mut existing.visit_times);
-    visit_times.extend(incoming.visit_times);
-    visit_times.sort_unstable();
-    visit_times.dedup();
-    existing.visit_times = visit_times;
-    existing.earlier_visit = earliest([existing.earlier_visit, incoming.earlier_visit]);
-    existing.keep_newest_visits();
-    existing.visits = existing
-        .visits
-        .max(incoming.visits)
-        .max(u32::try_from(existing.visit_times.len()).unwrap_or(u32::MAX));
-    if incoming.last_visit > existing.last_visit {
-        existing.url = incoming.url;
-        existing.last_visit = incoming.last_visit;
-        if !incoming.title.is_empty() {
-            existing.title = incoming.title;
-        }
-        if incoming.favicon.is_some() {
-            existing.favicon = incoming.favicon;
-        }
-    } else {
-        if existing.title.is_empty() && !incoming.title.is_empty() {
-            existing.title = incoming.title;
-        }
-        if existing.favicon.is_none() && incoming.favicon.is_some() {
-            existing.favicon = incoming.favicon;
-        }
-    }
-}
-
-pub fn merged_history<'a>(
-    engine: Vec<HistoryEntry>,
-    kept: impl IntoIterator<Item = &'a HistoryEntry>,
-) -> Vec<HistoryEntry> {
-    let mut by_page: HashMap<String, HistoryEntry> = HashMap::with_capacity(engine.len());
-    for entry in engine.into_iter().chain(kept.into_iter().cloned()) {
-        let key = state::omnibox::suggest::page_key(&entry.url);
-        match by_page.entry(key) {
-            std::collections::hash_map::Entry::Occupied(mut occupied) => {
-                merge_history_entry(occupied.get_mut(), entry);
-            }
-            std::collections::hash_map::Entry::Vacant(vacant) => {
-                vacant.insert(entry);
-            }
-        }
-    }
-    let mut list: Vec<HistoryEntry> = by_page.into_values().collect();
-    list.sort_by_key(|entry| std::cmp::Reverse(entry.last_visit));
-    list
-}
+mod decode;
+mod merge;
+#[cfg(test)]
+use decode::decode_history;
+pub use decode::engine_entries;
+use merge::merge_delta;
+pub use merge::merged_history;
 
 pub(crate) fn event_profile_folder(event: &ServiceEvent) -> &str {
     let named = event
@@ -184,7 +56,7 @@ fn owner_of(state: &BrowserState, event_folder: &str) -> Option<ProfileId> {
 }
 
 fn build_history(raw: Vec<u8>, expected: Option<&History>) -> EngineResult<Arc<History>> {
-    let entries = decode_history(&String::from_utf8_lossy(&raw))?;
+    let entries = decode::decode_history_bytes(&raw)?;
     drop(raw);
     let kept = expected.into_iter().flat_map(History::entries);
     Ok(Arc::new(History::from_entries(merged_history(
@@ -192,42 +64,12 @@ fn build_history(raw: Vec<u8>, expected: Option<&History>) -> EngineResult<Arc<H
     ))))
 }
 
-fn merge_delta(
-    mut built: Arc<History>,
-    expected: Option<&History>,
-    current: &History,
-) -> Option<Arc<History>> {
-    let empty = History::default();
-    let delta = current.changed_since(expected.unwrap_or(&empty))?;
-    if !load::can_rebase(delta.removed.len(), delta.changed.len()) {
-        return None;
-    }
-    let history = Arc::make_mut(&mut built);
-    for entry in delta.changed {
-        let merged = if let Some(existing) = history.get(&entry.url) {
-            let mut merged = existing.clone();
-            merge_history_entry(&mut merged, entry.clone());
-            if entry.last_visit == existing.last_visit
-                && let Some(base) = expected.and_then(|history| history.get(&entry.url))
-            {
-                if entry.title != base.title {
-                    merged.title.clone_from(&entry.title);
-                }
-                if entry.favicon != base.favicon {
-                    merged.favicon.clone_from(&entry.favicon);
-                }
-            }
-            merged
-        } else {
-            entry.clone()
-        };
-        history.upsert(merged);
-    }
-    Some(built)
-}
-
 mod load;
+mod schedule;
+#[cfg(test)]
+mod shared_retry_tests;
 mod worker;
+pub(crate) use load::HistoryQuerySlot;
 pub(crate) use worker::history_worker;
 #[cfg(test)]
 pub(crate) use worker::{HELD_WORK, RUNNING_WORK};
@@ -266,6 +108,12 @@ fn remove_range(history: &mut History, (since, until): ClearedRange) -> usize {
     history.remove_between(since, until.saturating_add(1))
 }
 
+use load::{is_history_load_due, next_due_load};
+use schedule::{
+    ActiveHistoryQuery, has_waiting_history_profile, mark_shared_engine_ready,
+    ordered_history_profiles, share_history_retries,
+};
+
 struct HistoryLoad {
     profile: ProfileId,
     engine: String,
@@ -274,8 +122,36 @@ struct HistoryLoad {
 }
 
 impl HistoryLoad {
+    #[cfg(test)]
     fn begin(app: &AppCoordinator, state: &BrowserState, profile: &ProfileId) -> Option<Self> {
         Self::reserve(app, state, profile, HistoryLoadState::Pending)
+    }
+
+    fn begin_query(
+        app: &AppCoordinator,
+        state: &BrowserState,
+        profile: &ProfileId,
+        bridge: &mut crate::coordinator::Bridge,
+    ) -> Option<(Self, ActiveHistoryQuery)> {
+        if bridge.history_query.is_active() {
+            return None;
+        }
+        if !is_history_load_due(bridge.history_loaded.get(profile), app.clock_now()) {
+            return None;
+        }
+        let token = bridge.history_query.acquire()?;
+        let ticket = Arc::new(());
+        bridge
+            .history_loaded
+            .insert(profile.clone(), HistoryLoadState::Pending(ticket.clone()));
+        let active = ActiveHistoryQuery::new(app.weak(), profile.clone(), ticket.clone(), token);
+        let load = Self {
+            profile: profile.clone(),
+            engine: state.engine_profile(profile),
+            generation: bridge.profile_generation(profile),
+            ticket,
+        };
+        Some((load, active))
     }
 
     fn reserve(
@@ -285,10 +161,8 @@ impl HistoryLoad {
         pending: impl FnOnce(Arc<()>) -> HistoryLoadState,
     ) -> Option<Self> {
         let mut bridge = app.bridge.lock();
-        match bridge.history_loaded.get(profile) {
-            None => {}
-            Some(HistoryLoadState::RetryAt(at)) if app.clock_now() >= *at => {}
-            Some(_) => return None,
+        if !is_history_load_due(bridge.history_loaded.get(profile), app.clock_now()) {
+            return None;
         }
         let ticket = Arc::new(());
         bridge
@@ -318,32 +192,52 @@ impl HistoryLoad {
                 Some(HistoryLoadState::Carrying { deleted, .. }) if !deleted.is_empty())
     }
 
+    #[cfg(test)]
     fn finish(&self, app: &AppCoordinator, result: EngineResult<ReplaceLibraryOutcome>) {
-        let mut bridge = app.bridge.lock();
-        if !self.owns_ticket(&bridge) {
-            return;
-        }
-        match result {
-            Ok(ReplaceLibraryOutcome::Applied) => {
-                bridge
-                    .history_loaded
-                    .insert(self.profile.clone(), HistoryLoadState::Ready);
-            }
-            Err(problem) => {
-                let retry = app.clock_now() + Duration::from_secs(5);
-                bridge
-                    .history_loaded
-                    .insert(self.profile.clone(), HistoryLoadState::RetryAt(retry));
-                drop(bridge);
-                log::warn!("{}'s history couldn't be read: {problem}", self.profile);
-            }
-            Ok(outcome) => {
-                bridge.history_loaded.remove(&self.profile);
-                drop(bridge);
-                if outcome == ReplaceLibraryOutcome::Stale {
-                    app.wake();
+        self.finish_query(app, result, None);
+    }
+
+    fn finish_query(
+        &self,
+        app: &AppCoordinator,
+        result: EngineResult<ReplaceLibraryOutcome>,
+        active: Option<ActiveHistoryQuery>,
+    ) {
+        let state = app.store.snapshot();
+        let now = app.clock_now();
+        let wake = {
+            let mut bridge = app.bridge.lock();
+            let released = active.is_some_and(|mut slot| slot.release_in(&mut bridge));
+            let owns = self.owns_ticket(&bridge);
+            if owns {
+                match result {
+                    Ok(ReplaceLibraryOutcome::Applied) => {
+                        bridge
+                            .history_loaded
+                            .insert(self.profile.clone(), HistoryLoadState::Ready);
+                        mark_shared_engine_ready(&mut bridge, &state, &self.engine);
+                    }
+                    Err(ref problem) => {
+                        let retry = now + Duration::from_secs(5);
+                        bridge
+                            .history_loaded
+                            .insert(self.profile.clone(), HistoryLoadState::RetryAt(retry));
+                        share_history_retries(&mut bridge, &state);
+                        log::warn!("{}'s history couldn't be read: {problem}", self.profile);
+                    }
+                    Ok(_) => {
+                        bridge.history_loaded.remove(&self.profile);
+                    }
                 }
             }
+            if !owns && !released {
+                return;
+            }
+            (owns && matches!(result, Ok(ReplaceLibraryOutcome::Stale)))
+                || (!app.is_shutting_down() && has_waiting_history_profile(&bridge, &state, now))
+        };
+        if wake {
+            app.wake();
         }
     }
 
@@ -486,58 +380,124 @@ impl AppCoordinator {
     }
 
     pub(crate) fn reload_engine_history(&self, profile: &ProfileId) {
+        let state = self.store.snapshot();
+        let engine = state.engine_profile(profile);
         let mut bridge = self.bridge.lock();
-        if !matches!(
-            bridge.history_loaded.get(profile),
-            Some(HistoryLoadState::Carrying { .. })
-        ) {
-            bridge.history_loaded.remove(profile);
+        for owner in state.profile_order.iter() {
+            if !owner.is_incognito()
+                && (owner == profile || state.engine_profile(owner) == engine)
+                && !matches!(
+                    bridge.history_loaded.get(owner),
+                    Some(HistoryLoadState::Carrying { .. })
+                )
+            {
+                bridge.history_loaded.remove(owner);
+            }
         }
         drop(bridge);
         self.wake();
     }
 
     pub(crate) fn load_engine_history(&self) {
-        let state = self.store.snapshot();
-        for profile in state.profile_order.iter() {
-            if profile.is_incognito() || self.engine_profile(profile).is_none() {
-                continue;
+        let Some(engine) = self.engine() else {
+            return;
+        };
+        let state = self.shown_state();
+        let shown_profiles: Vec<ProfileId> = state
+            .focus_order
+            .iter()
+            .chain(state.window_order.iter())
+            .filter_map(|id| state.window(id.as_str()))
+            .map(|window| window.profile_id.clone())
+            .collect();
+        let ordered = ordered_history_profiles(&state, &shown_profiles);
+        let now = self.clock_now();
+        let reservation = {
+            let mut bridge = self.bridge.lock();
+            {
+                let crate::coordinator::Bridge {
+                    history_loaded,
+                    profiles,
+                    ..
+                } = &mut *bridge;
+                history_loaded.retain(|owner, load| {
+                    !matches!(load, HistoryLoadState::Pending(_))
+                        || (state.profiles.contains_key(owner)
+                            && profiles.engine_of(owner).is_some())
+                });
             }
-            let Some(load) = HistoryLoad::begin(self, &state, profile) else {
-                continue;
+            let ready_engines: HashSet<String> = state
+                .profile_order
+                .iter()
+                .filter(|profile| {
+                    !profile.is_incognito()
+                        && bridge.profiles.engine_of(profile).is_some()
+                        && matches!(
+                            bridge.history_loaded.get(*profile),
+                            Some(HistoryLoadState::Ready)
+                        )
+                })
+                .map(|profile| state.engine_profile(profile))
+                .collect();
+            for engine in &ready_engines {
+                mark_shared_engine_ready(&mut bridge, &state, engine);
+            }
+            if bridge.history_query.is_active()
+                || bridge
+                    .history_loaded
+                    .values()
+                    .any(|load| matches!(load, HistoryLoadState::Pending(_)))
+            {
+                return;
+            }
+            share_history_retries(&mut bridge, &state);
+            let loads = ordered
+                .iter()
+                .filter(|profile| bridge.profiles.engine_of(profile).is_some())
+                .map(|profile| (profile, bridge.history_loaded.get(profile)));
+            let Some(profile) = next_due_load(loads, now) else {
+                return;
             };
-            let (Some(engine), Some(profile_dir)) =
-                (self.engine(), self.service_profile_dir(profile))
-            else {
-                load.finish(self, Ok(ReplaceLibraryOutcome::MissingProfile));
-                continue;
+            HistoryLoad::begin_query(self, &state, profile, &mut bridge)
+        };
+        let Some((load, active_query)) = reservation else {
+            return;
+        };
+        let Some(profile_dir) = self.service_profile_dir(&load.profile) else {
+            let result = if self.engine_profile(&load.profile).is_some() {
+                Err(engine::EngineError::failed("profile directory unavailable"))
+            } else {
+                Ok(ReplaceLibraryOutcome::MissingProfile)
             };
-            let expected = state.history_of(profile).cloned();
-            let watch = Services::new(engine.as_ref(), &profile_dir)
-                .history()
-                .watch();
-            let query = Services::new(engine.as_ref(), &profile_dir)
-                .history()
-                .query_raw(MAX_ENTRIES as u32, MAX_VISIT_TIMES as u32);
-            let me = self.weak();
-            self.spawn(async move {
-                let _ = watch.await;
-                let answer = query.await;
-                if !me.upgrade().is_some_and(|me| load.current(&me)) {
-                    return;
+            load.finish_query(self, result, Some(active_query));
+            return;
+        };
+        let expected = state.history_of(&load.profile).cloned();
+        let watch = Services::new(engine.as_ref(), &profile_dir)
+            .history()
+            .watch();
+        let query = Services::new(engine.as_ref(), &profile_dir)
+            .history()
+            .query_raw(MAX_ENTRIES as u32, MAX_VISIT_TIMES as u32);
+        let me = self.weak();
+        self.spawn(async move {
+            let active_query = active_query;
+            let _ = watch.await;
+            let answer = query.await;
+            if !me.upgrade().is_some_and(|me| load.current(&me)) {
+                return;
+            }
+            let result = match answer {
+                Ok(raw) => {
+                    load.apply(&me, move |base| build_history(raw, base), expected)
+                        .await
                 }
-                let result = match answer {
-                    Ok(raw) => {
-                        load.apply(&me, move |base| build_history(raw, base), expected)
-                            .await
-                    }
-                    Err(problem) => Err(problem),
-                };
-                if let Some(me) = me.upgrade() {
-                    load.finish(&me, result);
-                }
-            });
-        }
+                Err(problem) => Err(problem),
+            };
+            if let Some(me) = me.upgrade() {
+                load.finish_query(&me, result, Some(active_query));
+            }
+        });
     }
 
     pub(crate) fn engine_history_changed(&self, event: &ServiceEvent) {
@@ -630,6 +590,7 @@ mod tests {
     use engine::EngineError;
     use futures::executor::block_on;
     use serde_json::json;
+    use state::history::HistoryEntry;
     use sync::host::MainThread;
 
     #[test]
@@ -1275,5 +1236,423 @@ mod tests {
         );
         assert_eq!(replaced[0].visit_times, vec![10, 30]);
         assert_eq!(replaced[0].visits, 2);
+    }
+
+    #[test]
+    fn engine_history_rows_strip_bidi_overrides_and_keep_older_title_on_pure_controls() {
+        let answer = json!({ "entries": [
+            { "u": "https://invoice.example/", "t": "Invoice \u{202e}1234\u{2028}end", "v": [10] }
+        ]});
+        let decoded = decode_history(&answer.to_string()).unwrap();
+        assert_eq!(decoded[0].title, "Invoice 1234 end");
+        assert_eq!(engine_entries(&answer), decoded);
+
+        let pure_bidi = json!({ "entries": [
+            { "u": "https://invoice.example/", "t": "\u{202e}\u{2066}", "v": [20] }
+        ]});
+        let merged = merged_history(engine_entries(&pure_bidi), &decoded);
+        assert_eq!(merged[0].title, "Invoice 1234 end");
+    }
+
+    #[test]
+    fn engine_history_loads_one_profile_at_a_time_with_shown_profile_first() {
+        use engine::BrowserEngine as _;
+        use futures::task::LocalSpawnExt;
+        use parking_lot::Mutex;
+        use state::persistence::session::SessionData;
+        use state::profiles::Profile;
+        use state::{BrowserStore, ids::IdGen};
+
+        let mut state = BrowserState::from_session(SessionData::fresh(Default::default()), 0);
+        let default = state.profile_order[0].clone();
+        let extra = ["work", "study", "play"];
+        for id in extra {
+            let pid = ProfileId::new(id);
+            Arc::make_mut(&mut state.profiles).insert(
+                pid.clone(),
+                Arc::new(Profile::new(pid.clone(), id, theme::ProfileColor::Blue, 0)),
+            );
+            Arc::make_mut(&mut state.profile_order).push(pid);
+        }
+        let store = Arc::new(BrowserStore::in_memory(
+            state,
+            IdGen::with_launch("history-serial"),
+        ));
+        let study = ProfileId::new("study");
+        let work = ProfileId::new("work");
+        let play = ProfileId::new("play");
+        store
+            .dispatch(Action::OpenWindow {
+                kind: state::windows::WindowKind::Main,
+                profile: Some(study.clone()),
+                url: None,
+                frame: None,
+            })
+            .unwrap();
+        let engine = Arc::new(engine::MockBrowserEngine::started());
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let seen_in_handler = Arc::clone(&seen);
+        engine.set_service_handler("ac_history_query", move |dir, _| {
+            seen_in_handler.lock().push(dir.to_owned());
+            if dir.ends_with("work") {
+                return Err(EngineError::failed("busy"));
+            }
+            Ok(json!({ "entries": [{ "u": format!("https://{}.example/", dir.rsplit('/').next().unwrap_or("default")), "v": [10] }] }))
+        });
+        engine.gate().hold_services(&["ac_history_query"]);
+        let app = AppCoordinator::new(
+            store,
+            engine.clone(),
+            crate::coordinator::CoordinatorConfig {
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        let mut pool = futures::executor::LocalPool::new();
+        let spawner = pool.spawner();
+        app.attach_spawner(move |task| spawner.spawn_local(task).unwrap());
+        app.set_waker(|| {});
+        let default_engine = engine.default_profile().unwrap();
+        app.bridge
+            .lock()
+            .profiles
+            .insert(default.clone(), default_engine);
+        for (profile, dir) in [(&work, "work"), (&study, "study"), (&play, "play")] {
+            let loaded = block_on(engine.load_profile(dir)).unwrap();
+            app.bridge.lock().profiles.insert(profile.clone(), loaded);
+        }
+        let held_queries = || -> Vec<u64> {
+            engine
+                .gate()
+                .held()
+                .into_iter()
+                .filter(|item| item.kind.service_name() == Some("ac_history_query"))
+                .map(|item| item.id)
+                .collect()
+        };
+        let mut max_in_flight = 0usize;
+        let deadline = Instant::now() + Duration::from_secs(10);
+        for _ in 0..4 {
+            app.load_engine_history();
+            pool.run_until_stalled();
+            app.load_engine_history();
+            pool.run_until_stalled();
+            let held = held_queries();
+            max_in_flight = max_in_flight.max(held.len());
+            assert_eq!(held.len(), 1, "only one history query may run at once");
+            assert!(engine.gate().release(held[0]));
+            while {
+                pool.run_until_stalled();
+                let bridge = app.bridge.lock();
+                let pending = bridge.history_query.is_active()
+                    || bridge
+                        .history_loaded
+                        .values()
+                        .any(|load| matches!(load, HistoryLoadState::Pending(_)));
+                pending && Instant::now() < deadline
+            } {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        }
+        assert_eq!(max_in_flight, 1);
+        let order = seen.lock().clone();
+        assert_eq!(order.len(), 4);
+        assert!(
+            order[0].ends_with("study"),
+            "shown profile should load first, got {order:?}"
+        );
+        assert!(app.history_ready(&study));
+        assert!(app.history_ready(&default));
+        assert!(app.history_ready(&play));
+        assert!(!app.history_ready(&work));
+    }
+
+    #[test]
+    fn shared_engine_profiles_query_chromium_history_once() {
+        use engine::BrowserEngine as _;
+        use futures::task::LocalSpawnExt;
+        use state::BrowserStore;
+        use state::ids::{DEFAULT_PROFILE_ID, IdGen};
+        use state::persistence::session::SessionData;
+        use state::profiles::Profile;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let mut state = BrowserState::from_session(SessionData::fresh(Default::default()), 0);
+        let default = state.profile_order[0].clone();
+        let alias = ProfileId::new("work-shared");
+        let mut shared = Profile::new(alias.clone(), "Work", theme::ProfileColor::Blue, 0);
+        shared.data_id = Some(DEFAULT_PROFILE_ID.to_owned());
+        Arc::make_mut(&mut state.profiles).insert(alias.clone(), Arc::new(shared));
+        Arc::make_mut(&mut state.profile_order).push(alias.clone());
+        let store = Arc::new(BrowserStore::in_memory(
+            state,
+            IdGen::with_launch("history-shared"),
+        ));
+        let engine = Arc::new(engine::MockBrowserEngine::started());
+        let queries = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&queries);
+        engine.set_service_handler("ac_history_query", move |_, _| {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(json!({ "entries": [{ "u": "https://shared.example/", "v": [10] }] }))
+        });
+        let app = AppCoordinator::new(
+            store,
+            engine.clone(),
+            crate::coordinator::CoordinatorConfig {
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        let mut pool = futures::executor::LocalPool::new();
+        let spawner = pool.spawner();
+        app.attach_spawner(move |task| spawner.spawn_local(task).unwrap());
+        app.set_waker(|| {});
+        let engine_profile = engine.default_profile().unwrap();
+        for profile in [&default, &alias] {
+            app.bridge
+                .lock()
+                .profiles
+                .insert(profile.clone(), engine_profile);
+        }
+        let settle = |pool: &mut futures::executor::LocalPool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while Instant::now() < deadline {
+                app.load_engine_history();
+                pool.run_until_stalled();
+                if app.history_ready(&default) && app.history_ready(&alias) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            panic!("shared profiles never finished loading history");
+        };
+        settle(&mut pool);
+        assert_eq!(queries.load(Ordering::Relaxed), 1);
+        assert!(app.history_ready(&default));
+        assert!(app.history_ready(&alias));
+
+        app.reload_engine_history(&alias);
+        assert!(!app.history_ready(&default));
+        assert!(!app.history_ready(&alias));
+        settle(&mut pool);
+        assert_eq!(queries.load(Ordering::Relaxed), 2);
+    }
+
+    #[test]
+    fn invalidating_or_clearing_history_while_query_is_held_never_overlaps_queries() {
+        use engine::BrowserEngine as _;
+        use futures::task::LocalSpawnExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        for clear_with_forget in [false, true] {
+            let (app, profile, _) = history_app();
+            let engine = Arc::new(engine::MockBrowserEngine::started());
+            let queries = Arc::new(AtomicUsize::new(0));
+            let count = Arc::clone(&queries);
+            engine.set_service_handler("ac_history_query", move |_, _| {
+                let n = count.fetch_add(1, Ordering::Relaxed) + 1;
+                Ok(json!({ "entries": [{ "u": format!("https://round-{n}.example/"), "v": [10] }] }))
+            });
+            engine.gate().hold_services(&["ac_history_query"]);
+            let app = AppCoordinator::new(
+                app.store().clone(),
+                engine.clone(),
+                crate::coordinator::CoordinatorConfig {
+                    scratch: true,
+                    ..Default::default()
+                },
+            );
+            let mut pool = futures::executor::LocalPool::new();
+            let spawner = pool.spawner();
+            app.attach_spawner(move |task| spawner.spawn_local(task).unwrap());
+            let wakes = Arc::new(AtomicUsize::new(0));
+            let wake_count = Arc::clone(&wakes);
+            app.set_waker(move || {
+                wake_count.fetch_add(1, Ordering::Relaxed);
+            });
+            let engine_profile = engine.default_profile().unwrap();
+            app.bridge
+                .lock()
+                .profiles
+                .insert(profile.clone(), engine_profile);
+            let held_queries = || -> Vec<u64> {
+                engine
+                    .gate()
+                    .held()
+                    .into_iter()
+                    .filter(|item| item.kind.service_name() == Some("ac_history_query"))
+                    .map(|item| item.id)
+                    .collect()
+            };
+
+            app.load_engine_history();
+            pool.run_until_stalled();
+            let first = held_queries();
+            assert_eq!(first.len(), 1);
+            assert!(app.bridge.lock().history_query.is_active());
+
+            if clear_with_forget {
+                app.forget_visits_between(&profile, None, 100);
+            } else {
+                app.reload_engine_history(&profile);
+            }
+            assert!(!app.bridge.lock().history_loaded.contains_key(&profile));
+            assert!(app.bridge.lock().history_query.is_active());
+
+            app.load_engine_history();
+            pool.run_until_stalled();
+            assert_eq!(held_queries(), first);
+
+            wakes.store(0, Ordering::Relaxed);
+            assert!(engine.gate().release(first[0]));
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while {
+                pool.run_until_stalled();
+                app.bridge.lock().history_query.is_active() && Instant::now() < deadline
+            } {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(!app.bridge.lock().history_query.is_active());
+            assert!(!app.history_ready(&profile));
+            assert!(wakes.load(Ordering::Relaxed) >= 1);
+
+            let (resume_decode, held_decode) = std::sync::mpsc::channel();
+            HELD_WORK.set(Some(held_decode));
+            app.load_engine_history();
+            pool.run_until_stalled();
+            let second = held_queries();
+            assert_eq!(second.len(), 1);
+            assert!(engine.gate().release(second[0]));
+            while {
+                pool.run_until_stalled();
+                let took_hold = HELD_WORK.take();
+                let waiting = took_hold.is_some();
+                if let Some(hold) = took_hold {
+                    HELD_WORK.set(Some(hold));
+                }
+                waiting && Instant::now() < deadline
+            } {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(app.bridge.lock().history_query.is_active());
+
+            app.reload_engine_history(&profile);
+            app.load_engine_history();
+            pool.run_until_stalled();
+            assert!(held_queries().is_empty());
+            assert!(app.bridge.lock().history_query.is_active());
+
+            wakes.store(0, Ordering::Relaxed);
+            resume_decode.send(()).unwrap();
+            while {
+                pool.run_until_stalled();
+                app.bridge.lock().history_query.is_active() && Instant::now() < deadline
+            } {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(!app.bridge.lock().history_query.is_active());
+            assert!(!app.history_ready(&profile));
+            assert!(wakes.load(Ordering::Relaxed) >= 1);
+
+            engine.gate().stop_holding();
+            app.load_engine_history();
+            while {
+                pool.run_until_stalled();
+                !app.history_ready(&profile) && Instant::now() < deadline
+            } {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert!(app.history_ready(&profile));
+            assert_eq!(queries.load(Ordering::Relaxed), 3);
+        }
+    }
+
+    #[test]
+    fn unavailable_profile_dir_backs_off_without_starving_later_profiles() {
+        use engine::BrowserEngine as _;
+        use futures::task::LocalSpawnExt;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        let (app, first, second) = history_app();
+        let engine = Arc::new(engine::MockBrowserEngine::started());
+        let queries = Arc::new(AtomicUsize::new(0));
+        let count = Arc::clone(&queries);
+        engine.set_service_handler("ac_history_query", move |dir, _| {
+            count.fetch_add(1, Ordering::Relaxed);
+            Ok(json!({ "entries": [{ "u": format!("https://{}.example/", dir.rsplit('/').next().unwrap_or("default")), "v": [10] }] }))
+        });
+        let app = AppCoordinator::new(
+            app.store().clone(),
+            engine.clone(),
+            crate::coordinator::CoordinatorConfig {
+                scratch: true,
+                ..Default::default()
+            },
+        );
+        let now = Instant::now();
+        app.set_clock(move || now);
+        let mut pool = futures::executor::LocalPool::new();
+        let spawner = pool.spawner();
+        app.attach_spawner(move |task| spawner.spawn_local(task).unwrap());
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let wake_count = Arc::clone(&wakes);
+        app.set_waker(move || {
+            wake_count.fetch_add(1, Ordering::Relaxed);
+        });
+        let first_engine = engine.default_profile().unwrap();
+        let second_engine = block_on(engine.load_profile("work")).unwrap();
+        {
+            let mut bridge = app.bridge.lock();
+            bridge.profiles.insert(first.clone(), first_engine);
+            bridge.profiles.insert(second.clone(), second_engine);
+        }
+        engine.fail_profile_info(first_engine, Some(EngineError::failed("busy")));
+        wakes.store(0, Ordering::Relaxed);
+
+        app.load_engine_history();
+        assert!(!app.bridge.lock().history_query.is_active());
+        assert!(matches!(
+            app.bridge.lock().history_loaded.get(&first),
+            Some(HistoryLoadState::RetryAt(at)) if *at == now + Duration::from_secs(5)
+        ));
+        assert_eq!(wakes.load(Ordering::Relaxed), 1);
+
+        let deadline = Instant::now() + Duration::from_secs(10);
+        app.load_engine_history();
+        while {
+            pool.run_until_stalled();
+            !app.history_ready(&second) && Instant::now() < deadline
+        } {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.history_ready(&second));
+        assert!(!app.history_ready(&first));
+        assert_eq!(queries.load(Ordering::Relaxed), 1);
+
+        wakes.store(0, Ordering::Relaxed);
+        app.load_engine_history();
+        pool.run_until_stalled();
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        assert_eq!(queries.load(Ordering::Relaxed), 1);
+
+        app.set_clock(move || now + Duration::from_secs(5));
+        app.load_engine_history();
+        assert_eq!(wakes.load(Ordering::Relaxed), 0);
+        assert!(matches!(
+            app.bridge.lock().history_loaded.get(&first),
+            Some(HistoryLoadState::RetryAt(at)) if *at == now + Duration::from_secs(10)
+        ));
+
+        engine.fail_profile_info(first_engine, None);
+        app.set_clock(move || now + Duration::from_secs(10));
+        app.load_engine_history();
+        while {
+            pool.run_until_stalled();
+            !app.history_ready(&first) && Instant::now() < deadline
+        } {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert!(app.history_ready(&first));
+        assert_eq!(queries.load(Ordering::Relaxed), 2);
     }
 }

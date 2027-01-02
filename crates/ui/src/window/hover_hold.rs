@@ -104,6 +104,17 @@ impl ToolbarPopoverAnchor {
     }
 }
 
+pub fn share_button_bounds(window: &str, tab: &TabId) -> Option<Bounds<Pixels>> {
+    FIELD_BOUNDS.with(|map| {
+        let map = map.borrow();
+        let trigger = map
+            .get(window)?
+            .toolbar_triggers
+            .get(&(tab.clone(), "share"))?;
+        (trigger.rendered.strong_count() > 0).then_some(trigger.bounds)
+    })
+}
+
 pub fn other_toolbar_popover_bounds(window: &str, active: &TabId) -> Vec<Bounds<Pixels>> {
     FIELD_BOUNDS.with(|map| {
         let map = map.borrow();
@@ -261,10 +272,16 @@ pub fn retain_toolbar_fields(window: &str, keep: impl Fn(&TabId) -> bool) {
     });
 }
 
-pub fn retain_toolbar_popover_triggers(window: &str, keep: impl Fn(&TabId) -> bool) {
+pub fn retain_toolbar_popover_triggers(
+    window: &str,
+    peek: Option<&TabId>,
+    keep: impl Fn(&TabId) -> bool,
+) {
     FIELD_BOUNDS.with(|map| {
         if let Some(entry) = map.borrow_mut().get_mut(window) {
-            entry.toolbar_triggers.retain(|(tab, _), _| keep(tab));
+            entry
+                .toolbar_triggers
+                .retain(|(tab, _), _| Some(tab) == peek || keep(tab));
         }
     });
 }
@@ -397,7 +414,9 @@ pub fn address_field_buttons_held(c: &Chrome) -> bool {
         _ => false,
     };
     let sidebar_overlay = sidebar && c.host.extension_popup(&c.window.id).is_some();
-    popover_held || menu_held || sidebar_overlay
+    let sidebar_drag =
+        sidebar && crate::content::toolbar_extensions::drag_of(&c.window.id).is_some();
+    popover_held || menu_held || sidebar_overlay || sidebar_drag
 }
 
 pub fn address_field_held(c: &Chrome) -> bool {

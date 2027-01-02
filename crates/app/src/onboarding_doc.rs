@@ -46,12 +46,120 @@ fn merge_record(doc: &mut Onboarding, record: &OnboardingRecord, now: i64) {
     }
 }
 
+#[derive(Clone, Default)]
+pub(crate) struct PendingWrites {
+    state: std::sync::Arc<(parking_lot::Mutex<usize>, parking_lot::Condvar)>,
+}
+
+struct WriteGuard(std::sync::Arc<(parking_lot::Mutex<usize>, parking_lot::Condvar)>);
+
+impl Drop for WriteGuard {
+    fn drop(&mut self) {
+        let mut count = self.0.0.lock();
+        *count = count.saturating_sub(1);
+        if *count == 0 {
+            self.0.1.notify_all();
+        }
+    }
+}
+
+impl PendingWrites {
+    fn track(&self) -> WriteGuard {
+        *self.state.0.lock() += 1;
+        WriteGuard(self.state.clone())
+    }
+
+    pub(crate) fn write(&self, dir: std::path::PathBuf, record: OnboardingRecord) {
+        let guard = self.track();
+        if let Err(problem) = crate::counted::utility_under(
+            "ardia-onboarding-save",
+            crate::counted::token(),
+            move || {
+                let _guard = guard;
+                write(&dir, &record);
+            },
+        ) {
+            log::warn!("couldn't start onboarding save: {problem}");
+        }
+    }
+
+    pub(crate) fn advance_legacy_intro(&self, dir: std::path::PathBuf) {
+        let guard = self.track();
+        if let Err(problem) = crate::counted::utility_under(
+            "ardia-onboarding-save",
+            crate::counted::token(),
+            move || {
+                let _guard = guard;
+                advance_legacy_intro(&dir);
+            },
+        ) {
+            log::warn!("couldn't advance legacy onboarding intro: {problem}");
+        }
+    }
+
+    pub(crate) fn mark_dismissed(&self, dir: std::path::PathBuf) {
+        let guard = self.track();
+        if let Err(problem) = crate::counted::utility_under(
+            "ardia-onboarding-save",
+            crate::counted::token(),
+            move || {
+                let _guard = guard;
+                mark_dismissed(&dir);
+            },
+        ) {
+            log::warn!("couldn't dismiss onboarding: {problem}");
+        }
+    }
+
+    pub(crate) fn flush_by(&self, deadline: std::time::Instant) -> bool {
+        let mut count = self.state.0.lock();
+        while *count > 0 {
+            if self.state.1.wait_until(&mut count, deadline).timed_out() {
+                return *count == 0;
+            }
+        }
+        true
+    }
+}
+
 pub fn write(dir: &Path, record: &OnboardingRecord) {
     let data = DataDir::new(dir);
     if let Err(problem) = documents::update_onboarding(&data, |doc| {
         merge_record(doc, record, now_ms());
     }) {
         log::warn!("couldn't save onboarding progress: {problem}");
+    }
+}
+
+pub fn advance_legacy_intro(dir: &Path) {
+    let data = DataDir::new(dir);
+    if let Err(problem) = documents::update_onboarding(&data, |doc| {
+        if !doc.completed() && doc.step.as_deref().is_none_or(|step| step == "intro") {
+            if doc.started_at.is_none() {
+                doc.started_at = Some(now_ms());
+            }
+            doc.step = Some("source".to_owned());
+        }
+    }) {
+        log::warn!("couldn't advance legacy onboarding intro: {problem}");
+    }
+}
+
+pub fn mark_dismissed(dir: &Path) {
+    let data = DataDir::new(dir);
+    if let Err(problem) = documents::update_onboarding(&data, |doc| {
+        let now = now_ms();
+        if doc.started_at.is_none() {
+            doc.started_at = Some(now);
+        }
+        if doc.completed_at.is_none() {
+            doc.completed_at = Some(now);
+        }
+        if doc.step.as_deref().is_none_or(|step| step == "intro") {
+            doc.step = Some("source".to_owned());
+        }
+    }) {
+        log::warn!("couldn't dismiss onboarding: {problem}");
     }
 }
 
@@ -218,5 +326,76 @@ mod tests {
         mark_completed_for_existing_session(&dir);
         assert!(read(&dir).expect("saved").completed);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn advance_legacy_intro_migrates_intro_and_missing_step_without_completing() {
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(
+            dir.path().join(documents::ONBOARDING),
+            br#"{"version":1,"startedAt":1,"step":"intro"}"#,
+        )
+        .expect("seed");
+        advance_legacy_intro(dir.path());
+        let saved = documents::load_onboarding(&DataDir::new(dir.path())).expect("doc");
+        assert_eq!(saved.started_at, Some(1));
+        assert_eq!(saved.completed_at, None);
+        assert_eq!(saved.step.as_deref(), Some("source"));
+
+        std::fs::write(
+            dir.path().join(documents::ONBOARDING),
+            br#"{"version":1,"introMusicMuted":true}"#,
+        )
+        .expect("seed");
+        advance_legacy_intro(dir.path());
+        let saved = documents::load_onboarding(&DataDir::new(dir.path())).expect("doc");
+        assert!(saved.started_at.is_some());
+        assert_eq!(saved.completed_at, None);
+        assert_eq!(saved.step.as_deref(), Some("source"));
+        assert_eq!(
+            saved.extra.get("introMusicMuted"),
+            Some(&serde_json::json!(true))
+        );
+
+        std::fs::write(
+            dir.path().join(documents::ONBOARDING),
+            br#"{"version":1,"startedAt":1,"completedAt":5,"step":"intro"}"#,
+        )
+        .expect("seed");
+        advance_legacy_intro(dir.path());
+        let saved = documents::load_onboarding(&DataDir::new(dir.path())).expect("doc");
+        assert_eq!(saved.completed_at, Some(5));
+        assert_eq!(saved.step.as_deref(), Some("intro"));
+    }
+
+    #[test]
+    fn mark_dismissed_marks_completed_clears_legacy_intro_and_preserves_choices() {
+        let dir = tempfile::tempdir().expect("dir");
+        std::fs::write(
+            dir.path().join(documents::ONBOARDING),
+            br#"{"version":1,"startedAt":1,"step":"intro","source":"chrome","preset":"chrome","customSetup":true}"#,
+        )
+        .expect("seed");
+        mark_dismissed(dir.path());
+        let saved = read(dir.path()).expect("doc");
+        assert!(saved.completed);
+        assert_eq!(saved.step.as_deref(), Some("source"));
+        assert_eq!(saved.source.as_deref(), Some("chrome"));
+        assert_eq!(saved.preset.as_deref(), Some("chrome"));
+        assert_eq!(saved.mode, SetupMode::Custom);
+
+        write(
+            dir.path(),
+            &OnboardingRecord {
+                completed: false,
+                mode: SetupMode::Custom,
+                step: Some("source".into()),
+                source: Some("chrome".into()),
+                preset: Some("chrome".into()),
+            },
+        );
+        let after_late_save = read(dir.path()).expect("doc");
+        assert!(after_late_save.completed);
+        assert_eq!(after_late_save.step.as_deref(), Some("source"));
     }
 }

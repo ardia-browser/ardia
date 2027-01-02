@@ -18,6 +18,7 @@ mod foreign_window_shade;
 mod keyboard;
 mod native_views;
 mod platform;
+mod quit_wake;
 mod system_notifications;
 mod system_settings;
 mod taskbar_icon;

@@ -302,8 +302,8 @@ impl SlotTable {
         }
     }
 
-    fn allows_private(&self, owner: &SharedString) -> bool {
-        self.private_owners.contains(owner)
+    fn allows_private(&self, owner: &str) -> bool {
+        self.private_owners.iter().any(|id| id.as_ref() == owner)
     }
 
     fn private_entries(&self, slot: SlotId) -> bool {
@@ -915,12 +915,9 @@ pub fn sync_thread(cx: &App) {
         .try_global::<Registry>()
         .map(|registry| Rc::clone(&registry.table));
     THREAD_TABLE.with_borrow_mut(|thread| {
-        let same = match (&*thread, &current) {
-            (Some(a), Some(b)) => Rc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        if !same {
+        if !matches!((&*thread, &current), (Some(a), Some(b)) if Rc::ptr_eq(a, b))
+            && (thread.is_some() || current.is_some())
+        {
             *thread = current;
         }
     });
@@ -932,9 +929,8 @@ fn with_table<R>(read: impl FnOnce(&SlotTable) -> R) -> Option<R> {
 
 pub fn any() -> bool {
     inspection::is_open()
-        || with_table(|table| {
-            table.entries.iter().any(|entries| !entries.is_empty())
-                || table.panels.iter().any(|panels| !panels.is_empty())
+        || with_table(|t| {
+            t.entries.iter().any(|e| !e.is_empty()) || t.panels.iter().any(|p| !p.is_empty())
         })
         .unwrap_or(false)
 }
@@ -953,11 +949,23 @@ pub fn contributed_in(slot: SlotId, private: bool) -> bool {
 }
 
 pub fn shown_in(slot: SlotId, window: &str) -> bool {
-    visible(slot, window, |_| true)
+    shown_matching(slot, window, |_| true)
 }
 
 pub fn shown_for(slot: SlotId, window: &str, key: Option<&str>) -> bool {
     visible(slot, window, |entry| entry.contribution.matches(key))
+}
+
+pub fn shown_matching(slot: SlotId, window: &str, ok: impl Fn(&str) -> bool) -> bool {
+    visible(slot, window, |e| {
+        e.contribution.key.as_deref().is_none_or(&ok)
+    })
+}
+
+pub fn replaced_for(slot: SlotId, window: &str, key: &str) -> bool {
+    visible(slot, window, |entry| {
+        entry.contribution.mode == Composition::Replace && entry.contribution.matches(Some(key))
+    })
 }
 
 fn visible(slot: SlotId, window: &str, matches: impl Fn(&Entry) -> bool) -> bool {
@@ -974,13 +982,7 @@ fn visible(slot: SlotId, window: &str, matches: impl Fn(&Entry) -> bool) -> bool
 }
 
 pub fn private_allowed(owner: &str) -> bool {
-    with_table(|table| {
-        table
-            .private_owners
-            .iter()
-            .any(|kept| kept.as_ref() == owner)
-    })
-    .unwrap_or(false)
+    with_table(|table| table.allows_private(owner)).unwrap_or(false)
 }
 
 pub fn replaced(slot: SlotId) -> bool {
@@ -1632,6 +1634,24 @@ mod tests {
             assert!(second.dispose(cx));
             assert!(!active(SlotId::ToolbarRoot));
             assert!(revision(SlotId::ToolbarRoot) > 0);
+        });
+    }
+
+    #[gpui::test]
+    fn only_a_replacement_for_that_tab_covers_its_page(cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            let covers = |tab: &str| replaced_for(SlotId::ContentRoot, "w", tab);
+            let page = |mode, key: &'static str| {
+                Contribution::new("viewer", SlotId::ContentRoot, mode, label("page")).for_key(key)
+            };
+            let around = register(page(Composition::Wrap, "pdf"), cx);
+            assert!(!covers("pdf"), "a wrapped page still shows itself");
+            let instead = register(page(Composition::Replace, "pdf"), cx);
+            assert!(covers("pdf"));
+            assert!(!covers("article"));
+            assert!(instead.dispose(cx));
+            assert!(!covers("pdf"));
+            assert!(around.dispose(cx));
         });
     }
 

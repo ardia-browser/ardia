@@ -12,6 +12,7 @@ use state::{Action, ProfileId};
 use super::support::{Browser, OpenWindow, active_profile as profile, open_settings as settings};
 use crate::UiHost;
 use crate::mock::MockUiHost;
+use crate::primitives::virtual_list;
 use crate::settings::SettingsWindowView;
 use crate::settings::data::SettingsQuery;
 
@@ -21,7 +22,7 @@ fn frame_cost(cx: &mut TestAppContext, window: AnyWindowHandle) -> Duration {
     for _ in 0..5 {
         cx.update_window(window, |_, w, cx| {
             w.refresh();
-            w.draw(cx).clear(cx);
+            w.draw(cx);
         })
         .unwrap();
     }
@@ -31,7 +32,7 @@ fn frame_cost(cx: &mut TestAppContext, window: AnyWindowHandle) -> Duration {
             .update_window(window, |_, w, cx| {
                 w.refresh();
                 let at = Instant::now();
-                w.draw(cx).clear(cx);
+                w.draw(cx);
                 at.elapsed()
             })
             .unwrap();
@@ -104,7 +105,7 @@ fn list_perf_favicon(cx: &mut TestAppContext) {
     });
     cx.update_window(browser.handle.into(), |_, window, cx| {
         window.refresh();
-        window.draw(cx).clear(cx);
+        window.draw(cx);
         report("sidebar", 100, start.elapsed());
     })
     .unwrap();
@@ -138,6 +139,15 @@ fn download(i: usize) -> Download {
     }
 }
 
+fn assert_list_drawn(key: &str) {
+    let viewport = virtual_list::scroll_handle(key.to_owned()).bounds();
+    assert!(!viewport.is_empty(), "{key} has a laid out viewport");
+    assert!(
+        !virtual_list::visible_items(key).is_empty(),
+        "{key} shows rows"
+    );
+}
+
 fn history_case(cx: &mut TestAppContext, n: usize, query: &str) -> Duration {
     let browser = Browser::open(cx);
     let profile = profile(&browser);
@@ -159,9 +169,9 @@ fn history_case(cx: &mut TestAppContext, n: usize, query: &str) -> Duration {
     } else {
         format!("ardia://history?q={query}")
     };
-    browser.new_tab(cx, &url);
+    let tab = browser.new_tab(cx, &url);
     browser.redraw(cx);
-    assert!(browser.bounds(cx, "history-list").is_some());
+    assert_list_drawn(&format!("history-page:{tab}"));
     frame_cost(cx, browser.handle.into())
 }
 
@@ -195,9 +205,9 @@ fn downloads_case(cx: &mut TestAppContext, n: usize) -> Duration {
         });
     }
     cx.run_until_parked();
-    browser.new_tab(cx, "ardia://downloads");
+    let tab = browser.new_tab(cx, "ardia://downloads");
     browser.redraw(cx);
-    assert!(browser.bounds(cx, "downloads-page").is_some());
+    assert_list_drawn(&format!("downloads-page:{}:{tab}", browser.window));
     frame_cost(cx, browser.handle.into())
 }
 
@@ -442,8 +452,7 @@ fn list_perf_omnibox(cx: &mut TestAppContext) {
     };
     press(cx, "open", "cmd-t");
     let at = Instant::now();
-    cx.update_window(window, |_, w, cx| w.draw(cx).clear(cx))
-        .unwrap();
+    cx.update_window(window, |_, w, cx| w.draw(cx)).unwrap();
     report("open-draw", n, at.elapsed());
     press(cx, "first", "s");
     cx.run_until_parked();
@@ -543,7 +552,7 @@ pub(super) fn cold_omnibox(cx: &mut TestAppContext) -> Browser {
         view.on_store(state::Topics::HISTORY, window, cx);
     });
     press_without_workers(&browser, cx, "cmd-t");
-    cx.update_window(browser.handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+    cx.update_window(browser.handle.into(), |_, w, cx| w.draw(cx))
         .unwrap();
     browser
 }
@@ -606,7 +615,7 @@ fn typing_during_a_profile_switch_uses_the_destination_history_once(cx: &mut Tes
     browser.switch_profile(cx, &work);
     let before = browser.active();
     press_without_workers(&browser, cx, "cmd-t");
-    cx.update_window(browser.handle.into(), |_, w, cx| w.draw(cx).clear(cx))
+    cx.update_window(browser.handle.into(), |_, w, cx| w.draw(cx))
         .unwrap();
     for key in ["s", "i", "enter"] {
         press_without_workers(&browser, cx, key);
@@ -707,7 +716,7 @@ fn list_perf_tab_strip(cx: &mut TestAppContext) {
                     }
                     w.refresh();
                     let at = Instant::now();
-                    w.draw(cx).clear(cx);
+                    w.draw(cx);
                     at.elapsed()
                 })
                 .unwrap();

@@ -285,12 +285,7 @@ impl MockState {
             ..MockTab::default()
         };
         if !url.is_empty() {
-            tab.history.push(NavigationEntry {
-                url: url.to_owned(),
-                title: title_for(url),
-                last_committed: true,
-                current: true,
-            });
+            tab.history.push(navigation::history_entry(url, true));
         }
         self.note_request(profile, url);
         let extensions = (self.profiles.get(&profile)).map_or(0, |entry| entry.extensions.len());
@@ -424,17 +419,17 @@ impl MockState {
 }
 
 fn title_for(url: &str) -> String {
-    url.split("://")
-        .nth(1)
-        .and_then(|rest| rest.split(['/', '?', '#']).next())
-        .filter(|host| !host.is_empty())
-        .unwrap_or(url)
-        .to_owned()
+    let origin = origin_of(url).unwrap_or_default();
+    origin.split_once("://").map_or(url, |(_, h)| h).to_owned()
 }
 
 fn origin_of(url: &str) -> Option<String> {
     let (scheme, rest) = url.split_once("://")?;
-    let host = rest.split(['/', '?', '#']).next()?;
+    let rest = match scheme.to_ascii_lowercase().as_str() {
+        "http" | "https" => rest.trim_start_matches(['/', '\\']),
+        _ => rest,
+    };
+    let host = rest.split(['/', '\\', '?', '#']).next()?;
     (!host.is_empty()).then(|| format!("{scheme}://{host}"))
 }
 
@@ -902,23 +897,29 @@ impl MockBrowserEngine {
     pub fn simulate_link_tab(
         &self,
         window: EngineWindowId,
-        opener: EngineTabId,
+        opener: impl Into<Option<EngineTabId>>,
         disposition: &str,
     ) -> EngineResult<EngineTabId> {
+        let opener = opener.into();
         let mut ignored = Vec::new();
         let tab = {
             let mut state = self.state.lock();
-            let profile = state
-                .tab(opener)?
-                .info
-                .profile
-                .ok_or_else(|| EngineError::bad_argument("the opener has no profile"))?;
+            let profile_source = match opener {
+                Some(tab) => tab,
+                None => state
+                    .window(window)?
+                    .active
+                    .ok_or_else(|| EngineError::bad_argument("the window has no active tab"))?,
+            };
+            let profile = state.tab(profile_source)?.info.profile.ok_or_else(|| {
+                EngineError::bad_argument("the opener or active tab has no profile")
+            })?;
             state.add_tab(window, "", profile, false, &mut ignored)
         };
         self.bus.publish(EngineEvent::TabInserted {
             window,
             tab,
-            opener: Some(opener),
+            opener,
             disposition: disposition.to_owned(),
         });
         Ok(tab)
@@ -1420,7 +1421,7 @@ impl BrowserEngine for MockBrowserEngine {
         hosted_tabs: &[EngineTabId],
     ) -> EngineResult<Option<String>> {
         let state = self.state.lock();
-        state.profile(profile)?;
+        state.check_idle_sleep(profile)?;
         let stray = state.tabs.iter().any(|(id, t)| {
             !t.info.closed && t.info.profile == Some(profile) && !hosted_tabs.contains(id)
         });
@@ -1759,12 +1760,7 @@ impl BrowserEngine for MockBrowserEngine {
             entry.history = urls
                 .iter()
                 .filter(|url| !url.is_empty())
-                .map(|url| NavigationEntry {
-                    url: url.clone(),
-                    title: title_for(url),
-                    last_committed: false,
-                    current: false,
-                })
+                .map(|url| navigation::history_entry(url, false))
                 .collect();
             entry.index = entry.history.len().saturating_sub(1);
             state.note_request(profile, &last);
@@ -1988,12 +1984,7 @@ impl BrowserEngine for MockBrowserEngine {
                         entry.index + 1
                     };
                     entry.history.truncate(keep);
-                    entry.history.push(NavigationEntry {
-                        url: url.clone(),
-                        title: title_for(url),
-                        last_committed: true,
-                        current: true,
-                    });
+                    entry.history.push(navigation::history_entry(url, true));
                     entry.index = entry.history.len() - 1;
                     state.note_tab_request(tab, url);
                     state.finish_load(tab, &mut events);

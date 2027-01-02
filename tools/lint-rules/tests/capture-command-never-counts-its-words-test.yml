@@ -1,0 +1,13 @@
+id: capture-command-never-counts-its-words
+valid:
+  - 'async function cmd(argv) { const [options, args] = parse(argv); if (args.length > 1) throw new Usage(USAGE); return run(args[0]); }'
+  - 'async function cmd(argv) { const [, args] = parse(argv); if (args.length !== 1) { throw new Usage(USAGE); } return run(args[0]); }'
+  - 'async function cmd(argv) { const [options, words] = parse(argv); if (words[0] !== "stop" || words.length > (options.a ? 2 : 1)) throw new Usage(USAGE); }'
+  - 'async function cmd(argv) { const [options, args] = parse(argv); if (selectors.length + args.length !== 1) throw new Usage(USAGE); }'
+  - 'function helper(text) { const [head, tail] = split(text); return head; }'
+invalid:
+  - 'async function cmd(argv) { const [options, args] = parse(argv); const action = args[0] ?? "list"; return run(action); }'
+  - 'async function cmd(argv) { const [options, args] = parse(argv, { "--port": "value" }); need(args, 1, "trace start|stop [path]"); return run(args[0]); }'
+  - 'async function cmd(argv) { const [, args] = parse(argv); if (args.length > 1) flag("extra", true); return run(args[0]); }'
+  - 'async function cmd(argv) { const [, args] = parse(argv); if (args.length === 0) throw new Usage(USAGE); return run(args[0]); }'
+  - 'async function cmd(argv) { const [, args] = parse(argv); if (others.length > 1) throw new Usage(USAGE); return run(args[0]); }'

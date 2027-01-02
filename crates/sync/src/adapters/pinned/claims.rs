@@ -99,6 +99,58 @@ pub fn claim_unsynced<'v>(
     visible: &'v IndexMap<String, Value>,
     records: &ApplyRecords,
 ) -> Cow<'v, IndexMap<String, Value>> {
+    let mut view = joining_view(s, profile, visible, records);
+    if !s
+        .tabs
+        .values()
+        .any(|t| t.profile_id == *profile && super::homes::is_local_file(t.pin_home()))
+    {
+        return view;
+    }
+    let base = |key: &str| records.base(key);
+    let local = super::extract::pinned_values(s, profile, &base, &HashMap::new(), records.now);
+    let files = super::extract::LocalFilePins::of(&local);
+    if files.tabs.is_empty() {
+        return view;
+    }
+    let merged = view.to_mut();
+    merged.retain(|k, _| !files.tabs.contains(k));
+    for (k, v) in local {
+        if files.tabs.contains(&k) || (files.groups.contains(&k) && !records.known(&k)) {
+            merged.insert(k, v);
+        }
+    }
+    for page in files
+        .tabs
+        .iter()
+        .filter_map(|k| k.strip_prefix(PIN_NEST_TAB))
+    {
+        update_root(merged, page);
+    }
+    view
+}
+
+fn update_root(view: &mut IndexMap<String, Value>, page: &str) {
+    let inner = view.get(&format!("{PIN_NEST_TAB}{page}"));
+    let Some(folder) = inner.and_then(|inner| text(inner, "g")) else {
+        return;
+    };
+    if !records_of(folder).iter().any(|key| view.contains_key(key)) {
+        return;
+    }
+    let root = root_in(view, folder);
+    let placed = view.get_mut(&format!("{PIN_TAB}{page}"));
+    if let Some(placed) = placed.and_then(Value::as_object_mut) {
+        placed.insert("g".into(), Value::String(root));
+    }
+}
+
+fn joining_view<'v>(
+    s: &mut BrowserState,
+    profile: &ProfileId,
+    visible: &'v IndexMap<String, Value>,
+    records: &ApplyRecords,
+) -> Cow<'v, IndexMap<String, Value>> {
     if !joining(records.state()) {
         return Cow::Borrowed(visible);
     }
@@ -120,14 +172,7 @@ pub fn claim_unsynced<'v>(
     let mut view = view.into_owned();
     view.extend(kept);
     for page in pages {
-        let inner = view.get(&format!("{PIN_NEST_TAB}{page}"));
-        let root = inner
-            .and_then(|inner| text(inner, "g"))
-            .map(|folder| root_in(&view, folder));
-        let placed = view.get_mut(&format!("{PIN_TAB}{page}"));
-        if let Some((placed, root)) = placed.and_then(Value::as_object_mut).zip(root) {
-            placed.insert("g".into(), Value::String(root));
-        }
+        update_root(&mut view, &page);
     }
     Cow::Owned(view)
 }
@@ -437,7 +482,8 @@ fn claim_pins(
             return same_address(&local.home, home);
         }
         let matches = |url: &str| !url.is_empty() && same_address(url, remote.url);
-        matches(&local.home) || (local.group.is_some() && matches(&local.url))
+        let page_counts = local.group.is_some() && !super::homes::is_local_file(&local.home);
+        matches(&local.home) || (page_counts && matches(&local.url))
     };
     pair_up(&locals, &remotes, same)
         .into_iter()

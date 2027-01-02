@@ -76,6 +76,10 @@
     "scripts/dev/agent/locked": 1
   },
   "mktemp-cd": {},
+  "mac-tool": {
+    "packaging/cli/install.sh": 4,
+    "plugins/cli/install.sh": 4
+  },
   "test-folder": {
     "scripts/release/artifact-entry-fetch.test.mjs": 6,
     "scripts/release/feed-sh.test.mjs": 2,

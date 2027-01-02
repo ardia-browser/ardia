@@ -59,7 +59,7 @@ function reuseOrClone(source, dir, copy, bundle) {
   }
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  execFileSync("cp", ["-cR", source, copy], { timeout: COPY_TIMEOUT_MS });
+  execFileSync("/bin/cp", ["-cR", source, copy], { timeout: COPY_TIMEOUT_MS });
   if (!sealIntact(copy)) throw resignNeeded(source);
   writeFileSync(stampFile, stamp);
   return copy;
@@ -82,7 +82,7 @@ export function prepareApp(app, dir, { bundle = null, entitlements: extra = [], 
   if (!adhoc && untouchedCopy({ source, bundle, granted, missing })) return reuseOrClone(source, dir, copy, bundle);
   rmSync(dir, { recursive: true, force: true });
   mkdirSync(dir, { recursive: true });
-  execFileSync("cp", ["-cR", source, copy], { timeout: COPY_TIMEOUT_MS });
+  execFileSync("/bin/cp", ["-cR", source, copy], { timeout: COPY_TIMEOUT_MS });
   copiesToUnregister.add(copy);
   const shipped = join(copy, "Contents/Resources/main.jsbundle");
   const swapped = !!bundle && !(existsSync(shipped) && readFileSync(bundle).equals(readFileSync(shipped)));

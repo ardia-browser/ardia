@@ -77,7 +77,7 @@ publish() {
   for short in "$@"; do
     channel_args=()
     case "$short" in *-nightly.*) channel_args=(--channel nightly) ;; esac
-    cp -c "$work/candidates/Ardia-$short.zip" "$feed/archives/"
+    /bin/cp -c "$work/candidates/Ardia-$short.zip" "$feed/archives/"
     "$sparkle_home/bin/generate_appcast" --ed-key-file "$work/key" ${channel_args[@]+"${channel_args[@]}"} \
       --download-url-prefix "http://127.0.0.1:$port/$(basename "$feed")/" "$feed/archives" > "$feed/generate.log" 2>&1 \
       || { cat "$feed/generate.log" >&2; exit 1; }
@@ -97,7 +97,7 @@ scenario() {
   local what="$1" feed="$2" expected="$3" channels="${4:-}" copy="$work/run/$2-${4:-stable}"
   ardia_ls_forget "$copy"
   rm -rf "$copy" && mkdir -p "$copy"
-  cp -cR "$work/installed/$installed_name" "$copy/"
+  /bin/cp -cR "$work/installed/$installed_name" "$copy/"
   defaults delete "$test_id" >/dev/null 2>&1 || true
   if HOME="$work/home" CFFIXED_USER_HOME="$work/home" timeout 300 "$work/sparkle-host" "$copy/$installed_name" \
     "http://127.0.0.1:$port/$feed/appcast.xml" "$expected" $channels > "$copy.log" 2>&1; then

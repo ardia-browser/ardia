@@ -79,7 +79,7 @@ describe() {
     base=$data
     [[ $label == group ]] && base=$group
     if [[ -f "$base/$file" ]]; then
-      printf '%s\t%s\t%s\t%s\n' "$label" "$file" "$(shasum -a 256 "$base/$file" | cut -d' ' -f1)" "$(stat -f '%i %m' "$base/$file")"
+      printf '%s\t%s\t%s\t%s\n' "$label" "$file" "$(shasum -a 256 "$base/$file" | cut -d' ' -f1)" "$(/usr/bin/stat -f '%i %m' "$base/$file")"
     else
       printf '%s\t%s\tmissing\tmissing\n' "$label" "$file"
     fi

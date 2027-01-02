@@ -75,7 +75,7 @@ mv "$chromium_zip.part" "$chromium_zip"
 
 old_pin="$(cat "$pin")"
 restore_pin() { printf '%s\n' "$old_pin" > "$pin"; echo "error: uBOL $latest didn't convert; the pin stays at $current" >&2; exit 1; }
-sed -i '' "s/^UBOL_VERSION=\".*\"$/UBOL_VERSION=\"$latest\"/; s/^UBOL_SHA256=\".*\"$/UBOL_SHA256=\"$sha\"/; s/^UBOL_CHROMIUM_SHA256=\".*\"$/UBOL_CHROMIUM_SHA256=\"$chromium_sha\"/" "$pin"
+/usr/bin/sed -i '' "s/^UBOL_VERSION=\".*\"$/UBOL_VERSION=\"$latest\"/; s/^UBOL_SHA256=\".*\"$/UBOL_SHA256=\"$sha\"/; s/^UBOL_CHROMIUM_SHA256=\".*\"$/UBOL_CHROMIUM_SHA256=\"$chromium_sha\"/" "$pin"
 UBOL_VENDOR_DIR="$ubol" "$pin" || restore_pin
 [ "$(cut -d- -f1 "$ubol/.version")" = "$latest" ] || restore_pin
 echo "uBOL $current -> $latest (sha256 $sha)"

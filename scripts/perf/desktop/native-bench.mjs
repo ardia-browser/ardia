@@ -216,7 +216,7 @@ import { closeSample, countWindows, swipeStats } from "./vitals/invariants.mjs";
 import { energyRun, ownEnergyCounter } from "./energy-phase.mjs";
 import { frameTable, framesLibrary, framesRun } from "./frames-phase.mjs";
 import { LOADING_FIXTURE, summary } from "./native-summary.mjs";
-import { appIdentity, copyCachedTemplate, defaultCacheDir, fileSha256, keyProblems, lookupTemplate, sourceChanged, storePair, TEMPLATE_MAX_AGE_HOURS, templateKey, cachedAgeHours, uboSeeded, uboVersion } from "./template-cache.mjs";
+import { appIdentity, cloneTree, copyCachedTemplate, defaultCacheDir, fileSha256, keyProblems, lookupTemplate, sourceChanged, storePair, TEMPLATE_MAX_AGE_HOURS, templateKey, cachedAgeHours, uboSeeded, uboVersion } from "./template-cache.mjs";
 import { sideLaunchEnv, startupTrace } from "./launch-env.mjs";
 import { premainOf } from "./premain.mjs";
 import { keepMissingMark, waitForContentMarks } from "./content-marks.mjs";
@@ -922,7 +922,7 @@ function freshDir(side, name) {
   rmSync(dir, { recursive: true, force: true });
   rmSync(`${dir}.log`, { force: true });
   mkdirSync(dirname(dir), { recursive: true });
-  execFileSync("cp", ["-Rc", side.template, dir]);
+  cloneTree(side.template, dir);
   if (side.gpui) writeGpuiAccess(dir);
   return dir;
 }
@@ -932,7 +932,7 @@ async function launchRun(side, i) {
   if (copy) {
     rmSync(copy, { recursive: true, force: true });
     mkdirSync(copy, { recursive: true });
-    execFileSync("cp", ["-Rc", side.app, join(copy, "Ardia.app")]);
+    cloneTree(side.app, join(copy, "Ardia.app"));
   }
   const app = new Instance(copy ? { ...side, app: join(copy, "Ardia.app") } : side, freshDir(side, `launch-${i}`));
   const traceFile = join(app.dataDir, "startup-trace.json");

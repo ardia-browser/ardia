@@ -129,13 +129,13 @@ explain_launch() {
   if [ -s "$output" ]; then tail -25 "$output" | sed 's/^/      app: /'; else echo "      app: (no output)"; fi
   for report in "$HOME"/Library/Logs/DiagnosticReports/"$executable"*; do
     [ -f "$report" ] || continue
-    [ "$(stat -f %m "$report")" -ge "$since" ] || continue
+    [ "$(/usr/bin/stat -f %m "$report")" -ge "$since" ] || continue
     echo "      crash report $(basename "$report"):"
     head -c 2000 "$report" | sed 's/^/        /'
     echo
   done
   if [ "${EXPLAIN_LAUNCH_SYSTEM_LOG:-1}" = 1 ]; then
-    timeout 60 log show --style compact --start "$(date -r "$since" '+%Y-%m-%d %H:%M:%S')" \
+    timeout 60 log show --style compact --start "$(/bin/date -r "$since" '+%Y-%m-%d %H:%M:%S')" \
       --predicate '((process == "amfid" OR process == "taskgated" OR process == "syspolicyd" OR process == "kernel") AND (eventMessage CONTAINS[c] "ardia" OR eventMessage CONTAINS[c] "signature" OR eventMessage CONTAINS[c] "entitlement")) OR process == "SecurityAgent" OR (process == "securityd" AND eventMessage CONTAINS[c] "ardia")' \
       2>/dev/null | tail -20 | sed 's/^/      log: /' || true
   fi

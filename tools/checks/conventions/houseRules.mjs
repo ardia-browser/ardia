@@ -234,6 +234,38 @@ export function shellUncheckedFolders(code) {
   return [...code.matchAll(/(?<![\w./-])mktemp\b/g)].filter(({ index }) => /(?:^|[\s;&|(`{])(?:cd|pushd)\s+(?:-[A-Za-z@]+\s+|--\s+)*["']?(?:\$\(|`)[^()`]*$/.test(code.slice(0, index))).length;
 }
 
+const MAC_FLAG = /(?<![\w./-])(?:(cp)\s+(?:-\w+\s+)*-\w*c\w*|(ln|mv)\s+(?:-\w+\s+)*-\w*h\w*|(stat)\s+(?:-\w+\s+)*-\w*f|(date)\s+(?:-\w+\s+)*-\w*j\w*|(sed)\s+(?:-\w+\s+)*-i\s+(?:''|""))(?=\s)/g;
+const REST_OF_COMMAND = String.raw`(?:[^\n;&|()]|>&|\$\([^()\n]*\))*`;
+const RUNS_ITS_ARGUMENTS = new Set(["run", "env", "command", "exec", "sudo", "nice", "nohup", "timeout", "caffeinate", "xargs"]);
+const OWN_FOLDER = String.raw`(?<![\w./-])(?:/(?:usr/)?bin/)?`;
+
+function isCommandAfter(before) {
+  const words = before.match(/[^;&|()\n{}`]*$/)[0].match(/\S+/g) ?? [];
+  const first = words.find((word) => !SHELL_PREFIX_WORDS.has(word) && !/^\w+=/.test(word));
+  return first === undefined || RUNS_ITS_ARGUMENTS.has(first) || /^-(?:exec|ok)/.test(words.at(-1));
+}
+
+export function shellMacTools(source) {
+  const code = source.replaceAll("\\\n", "  ");
+  return [...code.matchAll(MAC_FLAG)].filter((match) => {
+    const tool = match.slice(1).find(Boolean);
+    const before = code.slice(0, match.index);
+    const after = code.slice(match.index + match[0].length);
+    if (!isCommandAfter(before)) return false;
+    const replaces = new RegExp(String.raw`${OWN_FOLDER}${tool}\s${REST_OF_COMMAND}\|\|\s*$`).test(before.slice(-400));
+    const replaced = new RegExp(String.raw`^${REST_OF_COMMAND}\|\|\s*(?:\{\s*(?:[^\s;][^\n;]*;\s*)*)?${OWN_FOLDER}(?:${tool}|ditto)\s`).test(after);
+    const retried = /!\s+$/.test(before)
+      && new RegExp(String.raw`^${REST_OF_COMMAND};?\s*then\b(?:(?!\b(?:fi|else)\b)[^])*?${OWN_FOLDER}(?:${tool}|ditto)\s`).test(after);
+    return !replaces && !replaced && !retried;
+  }).length;
+}
+
+const MAC_TOOL_CALL = /(["'`])(?:cp\1\s*,\s*(\[)\s*(?:(["'`])-\w*\3\s*,\s*)*(["'`])-\w*c\w*\4|stat\1\s*,\s*(\[)\s*(?:(["'`])-\w*\6\s*,\s*)*(["'`])-\w*f)/dg;
+
+export function jsMacTools(code, codeAndStrings) {
+  return [...codeAndStrings.matchAll(MAC_TOOL_CALL)].filter(({ indices }) => code[(indices[2] ?? indices[5])[0]] === "[").length;
+}
+
 const SHELL_DASH_C = /(?:^|[\s;&|(`])(?:[\w./-]*\/)?(?:ba|da|z|k)?sh\s+(?:-[A-Za-z]+\s+)*-[A-Za-z]*c[A-Za-z]*\s+/g;
 
 export function shellInlineScripts({ src, code, codeAndStrings, strings }) {

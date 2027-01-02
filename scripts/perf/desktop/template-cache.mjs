@@ -57,7 +57,7 @@ export function defaultCacheDir(src, out) {
 const sameSizes = (a, b) => ["uboStoreMB", "uboBlobsMB", "uboLogMB"].every((k) => Number.isFinite(a?.[k]) && Math.abs(a[k] - b?.[k]) < 1e-9);
 
 export function cloneTree(from, to) {
-  if (process.platform === "darwin") execFileSync("cp", ["-Rc", from, to]);
+  if (process.platform === "darwin") execFileSync("/bin/cp", ["-Rc", from, to]);
   else cpSync(from, to, { recursive: true });
 }
 

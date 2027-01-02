@@ -209,8 +209,8 @@ export class Ardia {
 
 export function copyCase(from, to) {
   mkdirSync(to, { recursive: true });
-  const how = process.platform === "darwin" ? ["-Rpc"] : ["-Rp", "--reflink=auto"];
-  const copied = spawnSync("cp", [...how, `${from}/.`, to], { encoding: "utf8" });
+  const [cp, ...how] = process.platform === "darwin" ? ["/bin/cp", "-Rpc"] : ["cp", "-Rp", "--reflink=auto"];
+  const copied = spawnSync(cp, [...how, `${from}/.`, to], { encoding: "utf8" });
   if (copied.status !== 0) throw new Error(`couldn't copy the prepared folder: ${copied.stderr}`);
   return new Case(to);
 }

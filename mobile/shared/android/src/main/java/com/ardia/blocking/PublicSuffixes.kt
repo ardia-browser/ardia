@@ -1,5 +1,7 @@
 package com.ardia.blocking
 
+import android.util.Log
+import java.io.InputStream
 import java.net.IDN
 
 internal class PublicSuffixes private constructor(
@@ -7,8 +9,10 @@ internal class PublicSuffixes private constructor(
     private val wildcards: LongHashSet,
     private val exceptions: LongHashSet,
 ) {
+    val isLoaded: Boolean = rules.size > 0 || wildcards.size > 0
+
     fun registrableStart(chars: CharArray, start: Int, end: Int, labels: IntArray): Int {
-        if (isAddress(chars, start, end)) return start
+        if (!isLoaded || isAddress(chars, start, end)) return start
         var count = 0
         labels[count++] = start
         for (index in start until end) {
@@ -42,7 +46,7 @@ internal class PublicSuffixes private constructor(
     }
 
     fun isSuffix(hashes: LongArray, index: Int, count: Int): Boolean =
-        index == count - 1 || rules.contains(hashes[index]) || wildcards.contains(hashes[index]) ||
+        !isLoaded || index == count - 1 || rules.contains(hashes[index]) || wildcards.contains(hashes[index]) ||
             (wildcards.contains(hashes[index + 1]) && !exceptions.contains(hashes[index]))
 
     fun registrableDomain(host: String): String {
@@ -61,23 +65,45 @@ internal class PublicSuffixes private constructor(
     }
 
     companion object {
-        val shared: PublicSuffixes by lazy { load() }
+        private const val TAG = "PublicSuffixes"
+        private const val RESOURCE_PATH = "/com/ardia/blocking/public_suffix_list.dat"
 
-        private fun load(): PublicSuffixes {
+        val shared: PublicSuffixes by lazy {
+            load(PublicSuffixes::class.java.getResourceAsStream(RESOURCE_PATH)) { reason ->
+                runCatching { Log.e(TAG, "Public suffix list unavailable; failing safe: $reason") }
+            }
+        }
+
+        private fun empty(): PublicSuffixes = PublicSuffixes(LongHashSet(0), LongHashSet(0), LongHashSet(0))
+
+        internal fun load(stream: InputStream?, onFailure: (String) -> Unit = {}): PublicSuffixes {
+            if (stream == null) {
+                onFailure("bundled public_suffix_list.dat is missing")
+                return empty()
+            }
             val rules = LongHashSet(16384)
             val wildcards = LongHashSet(512)
             val exceptions = LongHashSet(32)
-            val stream = PublicSuffixes::class.java.getResourceAsStream("/com/ardia/blocking/public_suffix_list.dat")
-            stream?.bufferedReader(Charsets.UTF_8)?.useLines { lines ->
-                for (raw in lines) {
-                    val line = raw.trim()
-                    if (line.isEmpty() || line.startsWith("//")) continue
-                    when {
-                        line.startsWith("!") -> exceptions.add(HostHash.of(ascii(line.substring(1))))
-                        line.startsWith("*.") -> wildcards.add(HostHash.of(ascii(line.substring(2))))
-                        else -> rules.add(HostHash.of(ascii(line)))
+            val error = runCatching {
+                stream.bufferedReader(Charsets.UTF_8).useLines { lines ->
+                    for (raw in lines) {
+                        val line = raw.trim()
+                        if (line.isEmpty() || line.startsWith("//")) continue
+                        when {
+                            line.startsWith("!") -> exceptions.add(HostHash.of(ascii(line.substring(1))))
+                            line.startsWith("*.") -> wildcards.add(HostHash.of(ascii(line.substring(2))))
+                            else -> rules.add(HostHash.of(ascii(line)))
+                        }
                     }
                 }
+            }.exceptionOrNull()
+            if (error != null) {
+                onFailure("could not read public_suffix_list.dat: ${error.message ?: error.javaClass.simpleName}")
+                return empty()
+            }
+            if (rules.size == 0 && wildcards.size == 0) {
+                onFailure("public_suffix_list.dat contained no rules")
+                return empty()
             }
             return PublicSuffixes(rules, wildcards, exceptions)
         }

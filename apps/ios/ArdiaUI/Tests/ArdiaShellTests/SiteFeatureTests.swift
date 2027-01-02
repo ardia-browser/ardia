@@ -168,6 +168,9 @@ struct SiteStoreTests {
   }
 
   @Test func blockingIsOffOnlyForTheSiteItWasTurnedOffOn() throws {
+    #expect(PublicSuffixes.shared.isLoaded)
+    #expect(PublicSuffixes.contains("co.uk"))
+    #expect(!PublicSuffixes.contains("example.com"))
     let rows: [[String: [String]]] = try sharedTable("site-coverage")
     #expect(rows.count > 8)
     for row in rows {
@@ -176,6 +179,33 @@ struct SiteStoreTests {
         for host in off { #expect(!SiteBlockers(host: host, trustedHosts: [stored]).enabled, "\(stored) \(host)") }
         for host in on { #expect(SiteBlockers(host: host, trustedHosts: [stored]).enabled, "\(stored) \(host)") }
         #expect(SiteBlockers.setting(true, for: off[0], in: [stored, "b.example"]) == ["b.example"])
+      }
+    }
+  }
+
+  @Test func unreadablePublicSuffixListLogsAndFailsSafe() throws {
+    let tempDir = FileManager.default.temporaryDirectory.appending(path: "psl-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: tempDir) }
+    let missingFile = tempDir.appending(path: "missing.dat")
+    let emptyFile = tempDir.appending(path: "empty.dat")
+    try "// only comments\n   \n".write(to: emptyFile, atomically: true, encoding: .utf8)
+
+    for url in [nil, missingFile, emptyFile] as [URL?] {
+      var failures: [String] = []
+      let suffixes = PublicSuffixes.load(from: url) { failures.append($0) }
+      #expect(!suffixes.isLoaded)
+      #expect(failures.count == 1)
+      #expect(!failures[0].isEmpty)
+      #expect(suffixes.contains("co.uk"))
+      #expect(suffixes.contains("gov.uk"))
+      #expect(suffixes.contains("github.io"))
+      #expect(suffixes.contains("example.com"))
+      for (stored, sub) in [("co.uk", "bbc.co.uk"), ("gov.uk", "example.gov.uk"), ("github.io", "someone.github.io"), ("example.com", "news.example.com")] {
+        #expect(!SiteBlockers(host: stored, trustedHosts: [stored], suffixes: suffixes).enabled)
+        #expect(!SiteBlockers(host: stored, trustedHosts: [stored], suffixes: suffixes).inherited)
+        #expect(SiteBlockers(host: sub, trustedHosts: [stored], suffixes: suffixes).enabled)
+        #expect(!SiteBlockers(host: sub, trustedHosts: [stored], suffixes: suffixes).inherited)
       }
     }
   }

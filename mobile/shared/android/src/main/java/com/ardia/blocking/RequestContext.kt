@@ -105,19 +105,18 @@ internal class RequestContext {
         pageSuffixCount = if (pageKnown) suffixes(buffer, 0, pageHostEnd, pageSuffixHashes, pageSuffixStarts) else 0
     }
 
-    fun pageIsPartOf(index: Int): Boolean {
+    fun pageIsPartOf(index: Int, suffixes: PublicSuffixes = PublicSuffixes.shared): Boolean {
         if (index == 0) return true
         val before = pageSuffixStarts[index - 1]
         val afterWww = pageSuffixStarts[index] - before == 4 && (before..before + 2).all { pageChars[it] == 'w' }
-        return afterWww || !PublicSuffixes.shared.isSuffix(pageSuffixHashes, index, pageSuffixCount)
+        return afterWww || !suffixes.isSuffix(pageSuffixHashes, index, pageSuffixCount)
     }
 
-    fun thirdParty(): Int {
+    fun thirdParty(suffixes: PublicSuffixes = PublicSuffixes.shared): Int {
         if (party != PARTY_UNCOMPUTED) return party
         party = if (!pageKnown) {
             PARTY_UNKNOWN
         } else {
-            val suffixes = PublicSuffixes.shared
             val requestSite = suffixes.registrableStart(lower, hostStart, hostEnd, labels)
             val pageSite = suffixes.registrableStart(pageChars, pageHostStart, pageHostEnd, labels)
             if (sameRegion(lower, requestSite, hostEnd, pageChars, pageSite, pageHostEnd)) Party.FIRST else Party.THIRD

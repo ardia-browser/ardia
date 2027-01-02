@@ -28,7 +28,7 @@ internal class SettingsSnapshot(
     val privateExempt: LongHashSet,
     val privateNotExempt: LongHashSet,
 ) {
-    fun isExempt(context: RequestContext, isPrivate: Boolean): Boolean {
+    fun isExempt(context: RequestContext, isPrivate: Boolean, suffixes: PublicSuffixes = PublicSuffixes.shared): Boolean {
         val checksOverrides = isPrivate && (privateExempt.size > 0 || privateNotExempt.size > 0)
         if (exemptHosts.size == 0 && !checksOverrides) return false
         for (index in 0 until context.pageSuffixCount) {
@@ -39,7 +39,7 @@ internal class SettingsSnapshot(
                 exemptHosts.contains(hash) -> true
                 else -> continue
             }
-            if (context.pageIsPartOf(index)) return exempt
+            if (context.pageIsPartOf(index, suffixes)) return exempt
         }
         return false
     }
@@ -90,11 +90,14 @@ class BlockingSettings(private val store: BlockingStore) {
         BlockingCategory.COOKIE_BANNERS -> hidesCookieBanners
     }
 
-    fun isExempt(host: String?, isPrivate: Boolean = false): Boolean {
+    fun isExempt(host: String?, isPrivate: Boolean = false): Boolean =
+        isExempt(host, isPrivate, PublicSuffixes.shared)
+
+    internal fun isExempt(host: String?, isPrivate: Boolean, suffixes: PublicSuffixes): Boolean {
         val site = host?.let(::normalize) ?: return false
         val context = RequestContext.current()
         context.loadHost(site)
-        return snapshot.isExempt(context, isPrivate)
+        return snapshot.isExempt(context, isPrivate, suffixes)
     }
 
     fun setExempt(host: String, exempt: Boolean, isPrivate: Boolean = false) {

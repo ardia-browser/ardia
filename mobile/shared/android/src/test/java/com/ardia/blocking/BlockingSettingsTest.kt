@@ -1,6 +1,9 @@
 package com.ardia.blocking
 
+import java.io.ByteArrayInputStream
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -34,6 +37,7 @@ class BlockingSettingsTest {
 
     @Test
     fun blockingIsOffOnlyForTheSiteItWasTurnedOffOn() {
+        assertTrue(PublicSuffixes.shared.isLoaded)
         fun JSONObject.hosts(key: String) = getJSONArray(key).let { list -> List(list.length(), list::getString) }
         val rows = JSONArray(sharedTable("site-coverage"))
         assertTrue(rows.length() > 8)
@@ -130,6 +134,56 @@ class BlockingSettingsTest {
         assertFalse(blocker.blocks(ad, "https://news.example.com/story", false))
         settings.blocksAds = true
         assertTrue(blocker.blocks(ad, "https://news.example.com/story", false))
+    }
+
+    @Test
+    fun unreadablePublicSuffixListLogsAndFailsSafe() {
+        val throwingStream = {
+            object : InputStream() {
+                override fun read(): Int = throw IOException("disk error")
+            }
+        }
+        val midStreamFailure = {
+            val prefix = "co.uk\n".toByteArray(Charsets.UTF_8)
+            object : InputStream() {
+                private var offset = 0
+                override fun read(): Int {
+                    if (offset < prefix.size) return prefix[offset++].toInt() and 0xFF
+                    throw IOException("truncated")
+                }
+            }
+        }
+        val inputs = listOf(
+            { null },
+            throwingStream,
+            midStreamFailure,
+            { ByteArrayInputStream("// comments only\n   \n".toByteArray(Charsets.UTF_8)) },
+        )
+        for (source in inputs) {
+            val failures = mutableListOf<String>()
+            val suffixes = PublicSuffixes.load(source()) { failures.add(it) }
+            assertFalse(suffixes.isLoaded)
+            assertEquals(1, failures.size)
+            assertTrue(failures[0].isNotEmpty())
+            for (name in listOf("co.uk", "gov.uk", "github.io", "example.com")) {
+                val hashes = longArrayOf(HostHash.of(name), HostHash.of(name.substringAfter('.')))
+                assertTrue(name, suffixes.isSuffix(hashes, 0, hashes.size))
+            }
+            assertEquals("a.co.uk", suffixes.registrableDomain("a.co.uk"))
+            assertEquals("b.co.uk", suffixes.registrableDomain("b.co.uk"))
+            val request = RequestContext().apply {
+                loadRequest("https://a.co.uk/script.js")
+                loadPage("https://b.co.uk/", isMainFrame = false)
+            }
+            assertEquals(Party.THIRD, request.thirdParty(suffixes))
+            for ((stored, sub) in listOf("co.uk" to "bbc.co.uk", "gov.uk" to "example.gov.uk", "github.io" to "someone.github.io", "example.com" to "news.example.com")) {
+                val settings = BlockingSettings(InMemoryBlockingStore()).apply { setExempt(stored, true) }
+                assertTrue("$stored exact", settings.isExempt(stored, isPrivate = false, suffixes = suffixes))
+                assertFalse("$stored subdomain $sub", settings.isExempt(sub, isPrivate = false, suffixes = suffixes))
+                val page = RequestContext().apply { loadHost(sub) }
+                assertFalse("$stored page $sub", settings.snapshot.isExempt(page, isPrivate = false, suffixes = suffixes))
+            }
+        }
     }
 
     private fun ContentBlocker.blocksAfterPrivateCheck(url: String, page: String, isPrivate: Boolean) =

@@ -5,6 +5,10 @@ nonisolated public struct SiteBlockers {
   public let inherited: Bool
 
   public init(host: String, trustedHosts: [String]) {
+    self.init(host: host, trustedHosts: trustedHosts, suffixes: .shared)
+  }
+
+  init(host: String, trustedHosts: [String], suffixes: PublicSuffixes) {
     let key = SiteStore.normalize(host)
     var direct = false
     var inherited = false
@@ -12,7 +16,7 @@ nonisolated public struct SiteBlockers {
       let parent = SiteStore.normalize(trusted)
       guard !parent.isEmpty else { continue }
       if key == parent { direct = true }
-      if key.hasSuffix("." + parent), !PublicSuffixes.contains(parent) || key.hasSuffix(".www." + parent) {
+      if key.hasSuffix("." + parent), !suffixes.contains(parent) || key.hasSuffix(".www." + parent) {
         inherited = true
         break
       }
@@ -22,8 +26,12 @@ nonisolated public struct SiteBlockers {
   }
 
   public static func setting(_ enabled: Bool, for host: String, in trustedHosts: [String]) -> [String]? {
+    setting(enabled, for: host, in: trustedHosts, suffixes: .shared)
+  }
+
+  static func setting(_ enabled: Bool, for host: String, in trustedHosts: [String], suffixes: PublicSuffixes) -> [String]? {
     let key = SiteStore.normalize(host)
-    guard !key.isEmpty, !SiteBlockers(host: host, trustedHosts: trustedHosts).inherited else { return nil }
+    guard !key.isEmpty, !SiteBlockers(host: host, trustedHosts: trustedHosts, suffixes: suffixes).inherited else { return nil }
     var hosts = trustedHosts.filter { SiteStore.normalize($0) != key }
     if !enabled { hosts.append(host) }
     return hosts

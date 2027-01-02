@@ -260,3 +260,23 @@ test("workspace cache preference retains main builds when releasing storage", ()
   }));
   assert.deepEqual(plan({ ...cachesOptions(), caches, openPulls: [] }).map(({ id }) => id), [1]);
 });
+
+test("desktop-ubo seed caches keep only the newest per branch and stay preferred on main under the ceiling", () => {
+  const options = cachesOptions();
+  assert.ok(options.preferMain.includes("desktop-ubo-"));
+  assert.ok(options.newestOnly.includes("desktop-ubo-v2-"));
+  assert.ok(options.newestOnly.includes("desktop-ubo-win-v2-"));
+  const caches = [
+    { ...cache(1, "workspace-Linux-X64-tests", MAIN, "2027-01-01T00:00:00Z"), size: 2.5 * GB, lastAccessedAt: "2027-01-01T05:00:00Z" },
+    { ...cache(2, "desktop-ubo-v2-old", MAIN, "2026-12-30T00:00:00Z"), size: 25e6, lastAccessedAt: "2026-12-30T01:00:00Z" },
+    { ...cache(3, "desktop-ubo-v2-new", MAIN, "2027-01-01T00:00:00Z"), size: 25e6, lastAccessedAt: "2026-12-31T01:00:00Z" },
+    { ...cache(4, "desktop-ubo-win-v2-old", MAIN, "2026-12-30T00:00:00Z"), size: 25e6, lastAccessedAt: "2026-12-30T01:00:00Z" },
+    { ...cache(5, "desktop-ubo-win-v2-new", MAIN, "2027-01-01T00:00:00Z"), size: 25e6, lastAccessedAt: "2026-12-31T01:00:00Z" },
+    { ...cache(6, "ordinary-main-older", MAIN, "2027-01-01T00:00:00Z"), size: 2.5 * GB, lastAccessedAt: "2027-01-01T06:00:00Z" },
+    { ...cache(7, "desktop-ubo-v2-pr-old", "refs/pull/42/merge", "2026-12-30T00:00:00Z"), size: 25e6, lastAccessedAt: "2027-01-01T07:00:00Z" },
+    { ...cache(8, "desktop-ubo-v2-pr-new", "refs/pull/42/merge", "2027-01-01T00:00:00Z"), size: 25e6, lastAccessedAt: "2027-01-01T07:00:00Z" },
+    { ...cache(9, "ordinary-main-newer", MAIN, "2027-01-01T00:00:00Z"), size: 2.5 * GB, lastAccessedAt: "2027-01-01T08:00:00Z" },
+  ];
+  const doomed = plan({ ...options, caches, openPulls: [42] });
+  assert.deepEqual(doomed.map(({ id }) => id).sort((a, b) => a - b), [2, 4, 6, 7, 8]);
+});

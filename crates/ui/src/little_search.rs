@@ -507,7 +507,7 @@ impl LittleSearchView {
         let (title, subtitle) = row_labels(s);
         let spoken = suggestion::spoken(&title, subtitle.as_deref());
         suggestion::option(
-            ("little-search-row", index),
+            crate::omnibox::row_id("little-search-row", s),
             crate::i18n::shared(spoken.into()),
             selected,
             &self.look,

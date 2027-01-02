@@ -128,7 +128,7 @@ fn same_tree(a: Option<&Arc<BookmarkTree>>, b: Option<&Arc<BookmarkTree>>) -> bo
     }
 }
 
-fn item_key(id: &BookmarkId) -> SharedString {
+pub(crate) fn item_key(id: &BookmarkId) -> SharedString {
     SharedString::from(id.as_str().to_owned())
 }
 
@@ -889,7 +889,7 @@ fn folder_tree(
                         .when(highlighted, |this| this.bg(list::drop_target_fill(&p)))
                         .child(tree_row(
                             ctx.host.as_ref(),
-                            ("bookmarks-tree-row", index),
+                            "bookmarks-tree-row",
                             row,
                             model::TREE_ROW,
                             chosen,
@@ -913,7 +913,7 @@ fn folder_tree(
                                 })
                             },
                         ))
-                        .id(("bookmarks-tree-target", index))
+                        .id(item_key(&row.id))
                         .relative()
                         .map(|this| aims_drops(this, &mover, target, &probe))
                         .child(marker)
@@ -1356,7 +1356,7 @@ fn bookmark_row(
             .when(top, |this| this.top(px(-model::DROP_LINE / 2.)))
             .when(!top, |this| this.bottom(px(-model::DROP_LINE / 2.)))
     };
-    list::ListRow::new(("bookmark-row", row.index), &p)
+    list::ListRow::new(item_key(&row.id), &p)
         .label(row.title.clone())
         .selected(selected)
         .a11y_set_item(row.index)
@@ -1424,7 +1424,7 @@ fn bookmark_row(
                 .size(px(more_size.box_size))
                 .when(!far && (state.selected || state.hovered), |slot| {
                     slot.child(
-                        IconButton::new(("bookmark-more", index), Icon::Ellipsis, &p)
+                        IconButton::new("bookmark-more", Icon::Ellipsis, &p)
                             .selector(format!("bookmark-more-{index}"))
                             .size(more_size)
                             .glyph(crate::primitives::controls::ROW_GLYPH)

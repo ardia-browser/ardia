@@ -228,6 +228,7 @@ impl GroupsData {
                     })
                     .collect();
                 ids.sort_unstable();
+                ids.dedup();
                 let first = ids.first()?.0;
                 Some((
                     first,
@@ -463,5 +464,16 @@ mod tests {
         assert_eq!(view[1].tab_ids, vec!["t1".to_owned(), "t3".to_owned()]);
         assert_eq!(view[2].tab_ids, vec!["p1".to_owned()]);
         assert!(view.iter().all(|g| !g.tab_ids.is_empty()));
+    }
+
+    #[test]
+    fn view_deduplicates_repeated_member_tab_ids() {
+        let data = GroupsData {
+            groups: vec![stored("g1", "One", false, 1, &["t2", "t1", "t2", "t1"])],
+        };
+        let order = [("t1", false), ("t2", false)];
+        let view = data.view(&order);
+        assert_eq!(view.len(), 1);
+        assert_eq!(view[0].tab_ids, vec!["t1".to_owned(), "t2".to_owned()]);
     }
 }

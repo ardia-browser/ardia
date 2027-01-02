@@ -168,6 +168,8 @@ pub fn with<R>(f: impl FnOnce(&mut CrossDrag) -> R) -> R {
 }
 
 pub(crate) fn forget_window(window: &WindowId) {
+    cancel_cross(window);
+    cancel_local(window);
     with(|c| {
         c.windows.remove(window);
         c.floating_windows.remove(window);
@@ -175,7 +177,6 @@ pub(crate) fn forget_window(window: &WindowId) {
         c.inserts.remove(window);
         c.external.remove(window);
         c.snapshots.remove(window);
-        c.locals.remove(window);
         c.landed.remove(window);
     });
 }
@@ -185,6 +186,7 @@ pub(crate) fn kept_for(window: &WindowId) -> Vec<(&'static str, usize)> {
     with(|c| {
         let kept = |name, present: bool| (name, usize::from(present));
         vec![
+            kept("strip_drag::CROSS.from", c.from.as_ref() == Some(window)),
             kept("strip_drag::CROSS.windows", c.windows.contains_key(window)),
             kept(
                 "strip_drag::CROSS.floating_windows",
@@ -357,9 +359,7 @@ pub fn local_hidden_slot(window: &WindowId) -> Option<usize> {
 }
 
 pub fn cancel_local(window: &WindowId) {
-    with(|c| {
-        c.locals.remove(window);
-    });
+    with(|c| c.locals.remove(window));
 }
 
 pub fn take_local_drop(window: &WindowId, now: Instant) -> Option<LocalDrop> {

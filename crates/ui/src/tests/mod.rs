@@ -297,5 +297,6 @@ mod whats_sent_frame_reports;
 mod window_buttons;
 mod window_forget;
 mod window_frame_drag;
+mod window_interleavings;
 mod window_keys;
 mod windows;

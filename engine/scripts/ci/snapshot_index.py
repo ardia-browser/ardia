@@ -23,6 +23,7 @@ import argparse
 import hashlib
 import hmac
 import json
+import multiprocessing
 import os
 import pathlib
 import re
@@ -38,24 +39,78 @@ import tree_scan
 KEY = re.compile(r"[A-Za-z0-9._-]{1,400}")
 SLOTS = 6
 SKIP = {"lost+found"}
+PROCESS_POOL_MIN_SHARDS = 16
+
+
+def init_walk_worker():
+    interruptible.let_go()
+    os.environ.pop("TRIPWIRE_KEY", None)
+
+
+def make_walk_pool(max_workers, shard_count):
+    if max_workers > 1 and shard_count >= PROCESS_POOL_MIN_SHARDS:
+        methods = multiprocessing.get_all_start_methods()
+        if sys.platform == "linux" and "fork" in methods:
+            return interruptible.executor(
+                max_workers,
+                mp_context=multiprocessing.get_context("fork"),
+                initializer=init_walk_worker,
+            )
+        if "spawn" in methods:
+            return interruptible.executor(
+                max_workers,
+                mp_context=multiprocessing.get_context("spawn"),
+                initializer=init_walk_worker,
+            )
+    return interruptible.executor(max_workers)
 
 
 def list_shard(job, excludes, collect_dirs):
     rows = []
     dirs = [] if collect_dirs else None
+    modes = {}
+    ifmt = stat.S_IFMT
+    islnk = stat.S_ISLNK
+    readlink = os.readlink
     for rel, path, st in tree_scan.entries(job, excludes, dirs):
-        target = os.readlink(path) if stat.S_ISLNK(st.st_mode) else ""
-        rows.append((rel, oct(stat.S_IFMT(st.st_mode)), oct(st.st_mode & 0o7777), str(st.st_size), str(st.st_mtime_ns), target))
+        mode = st.st_mode
+        pair = modes.get(mode)
+        if pair is None:
+            pair = (oct(ifmt(mode)), oct(mode & 0o7777))
+            modes[mode] = pair
+        target = readlink(path) if islnk(mode) else ""
+        rows.append((rel, pair[0], pair[1], str(st.st_size), str(st.st_mtime_ns), target))
     return rows, dirs
 
 
-def listing(root, excludes, directories=None):
+def list_text_shard(job, excludes):
+    lines = []
+    modes = {}
+    ifmt = stat.S_IFMT
+    islnk = stat.S_ISLNK
+    readlink = os.readlink
+    for rel, path, st in tree_scan.entries(job, excludes, None):
+        mode = st.st_mode
+        pair = modes.get(mode)
+        if pair is None:
+            pair = f"{oct(ifmt(mode))}\t{oct(mode & 0o7777)}"
+            modes[mode] = pair
+        target = readlink(path) if islnk(mode) else ""
+        lines.append(f"{rel}\t{pair}\t{st.st_size}\t{st.st_mtime_ns}\t{target}\n")
+    return "".join(lines)
+
+
+def listing(root, excludes, directories=None, on_submitted=None):
     if not os.path.isdir(root):
+        if on_submitted is not None:
+            on_submitted()
         return []
     jobs = list(tree_scan.shards(tree_scan.root_task(root), SKIP, excludes))
     rows = []
-    with interruptible.Pool(tree_scan.workers(jobs)) as pool:
+    with interruptible.Pool(make_walk_pool(tree_scan.workers(jobs), len(jobs))) as pool:
         futures = [pool.submit(list_shard, job, excludes, directories is not None) for job in jobs]
+        if on_submitted is not None:
+            on_submitted()
         for future in futures:
             chunk, dirs = interruptible.result(future)
             rows.extend(chunk)
@@ -64,12 +119,31 @@ def listing(root, excludes, directories=None):
     return rows
 
 
+def emit_listing(root, excludes):
+    if not os.path.isdir(root):
+        return
+    jobs = list(tree_scan.shards(tree_scan.root_task(root), SKIP, excludes))
+    with interruptible.Pool(make_walk_pool(tree_scan.workers(jobs), len(jobs))) as pool:
+        futures = [pool.submit(list_text_shard, job, excludes) for job in jobs]
+        for future in futures:
+            sys.stdout.write(interruptible.result(future))
+
+
 def read(path):
     out = {}
     with open(path, encoding="utf-8", errors="surrogateescape") as f:
         for line in f:
             row = line.rstrip("\n").split("\t")
             out[row[0]] = tuple(row[1:])
+    return out
+
+
+def read_lines(path):
+    out = {}
+    with open(path, encoding="utf-8", errors="surrogateescape") as f:
+        for line in f:
+            rel, _, rest = line.rstrip("\n").partition("\t")
+            out[rel] = rest
     return out
 
 
@@ -114,11 +188,13 @@ def legacy_base(paths):
 
 def reconcile(root, listing_path):
     root = str(root)
-    want = read(listing_path)
+    want_box = []
     directories = []
     nonempty = set()
     differ = []
-    for rel, *fields in listing(root, [], directories):
+    rows = listing(root, [], directories, on_submitted=lambda: want_box.append(read(listing_path)))
+    want = want_box[0] if want_box else read(listing_path)
+    for rel, *fields in rows:
         expected = want.pop(rel, None)
         if expected is None:
             os.unlink(os.path.join(root, rel))
@@ -344,17 +420,17 @@ def main():
     a = p.parse_args()
 
     if a.command == "list":
-        emit(listing(a.root, a.exclude))
+        emit_listing(a.root, a.exclude)
     elif a.command == "hash-write":
         if not a.out or not a.digest_out:
             sys.exit("snapshot: hash-write needs --out and --digest-out")
         hash_write(sys.stdin.buffer, a.out, a.digest_out)
     elif a.command == "overlay":
-        base, now = read(a.base), read(a.now)
-        for rel, row in sorted(now.items()):
+        base, now = read_lines(a.base), read_lines(a.now)
+        for rel in sorted(now):
             if any(rel == e or rel.startswith(e.rstrip("/") + "/") for e in a.exclude):
                 continue
-            if base.get(rel) != row:
+            if base.get(rel) != now[rel]:
                 print(rel)
     elif a.command == "reconcile":
         reconcile(a.root, a.listing)

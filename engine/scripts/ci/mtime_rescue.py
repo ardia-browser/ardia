@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import pathlib
+import stat
 import subprocess
 import sys
 import threading
@@ -26,14 +27,17 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/bu
 import interruptible
 
 FILE, SYMLINK = 1, 3
+DRIFT_LIMIT = 64
 
 
 def sha256(path):
-    h = hashlib.sha256()
     with open(path, "rb") as f:
+        if hasattr(hashlib, "file_digest"):
+            return hashlib.file_digest(f, "sha256").hexdigest()
+        h = hashlib.sha256()
         for chunk in iter(lambda: f.read(1 << 22), b""):
             h.update(chunk)
-    return h.hexdigest()
+        return h.hexdigest()
 
 
 def judge(entry, writable):
@@ -62,37 +66,199 @@ def judge(entry, writable):
     return "patch", entry
 
 
-def mtimes_match(record, state):
-    if record["out"] != str(state.parent) or record["state"] != sha256(state):
-        return False
-    entries = record["entries"]
+def scan_mtimes(entries, max_mismatches=0):
     if len(entries) <= 512:
+        right = 0
+        missing = 0
+        mismatched = []
         for name, recorded in entries:
             try:
                 if os.lstat(name).st_mtime_ns != recorded:
-                    return False
+                    if len(mismatched) >= max_mismatches:
+                        return 0, 0, None
+                    mismatched.append((name, recorded))
+                else:
+                    right += 1
             except FileNotFoundError:
-                continue
-        return True
+                missing += 1
+        return right, missing, mismatched
     workers = min(16, (os.cpu_count() or 6) * 2)
     chunk_size = max(256, (len(entries) + workers * 4 - 1) // (workers * 4))
     chunks = [entries[i:i + chunk_size] for i in range(0, len(entries), chunk_size)]
-    mismatch = threading.Event()
+    overflow = threading.Event()
 
     def check_chunk(chunk):
+        right = 0
+        missing = 0
+        mismatched = []
         for name, recorded in chunk:
-            if mismatch.is_set():
-                return False
+            if overflow.is_set():
+                return 0, 0, None
             try:
                 if os.lstat(name).st_mtime_ns != recorded:
-                    mismatch.set()
-                    return False
+                    if len(mismatched) >= max_mismatches:
+                        overflow.set()
+                        return 0, 0, None
+                    mismatched.append((name, recorded))
+                else:
+                    right += 1
             except FileNotFoundError:
-                continue
-        return True
+                missing += 1
+        return right, missing, mismatched
 
+    total_right = 0
+    total_missing = 0
+    all_mismatched = []
     with interruptible.Pool(workers) as pool:
-        return all(pool.ordered(check_chunk, chunks))
+        for right, missing, mismatched in pool.ordered(check_chunk, chunks):
+            if mismatched is None or overflow.is_set():
+                return 0, 0, None
+            total_right += right
+            total_missing += missing
+            all_mismatched.extend(mismatched)
+            if len(all_mismatched) > max_mismatches:
+                overflow.set()
+                return 0, 0, None
+    return total_right, total_missing, all_mismatched
+
+
+def mtimes_match(record, state):
+    if record.get("out") != str(state.parent) or record.get("state") != sha256(state):
+        return False
+    _, _, mismatched = scan_mtimes(record["entries"], max_mismatches=0)
+    return mismatched == []
+
+
+def collect_drift(entries, writable, limit=DRIFT_LIMIT):
+    candidates = [
+        e for e in entries
+        if e.get("kind") in (FILE, SYMLINK) and any(e["name"].startswith(prefix) for prefix in writable)
+    ]
+    if not candidates:
+        return []
+
+    def check_entry(entry, overflow=None):
+        if overflow is not None and overflow.is_set():
+            return None
+        name = entry["name"]
+        recorded = int(entry.get("id", {}).get("mod_time", 0))
+        try:
+            st = os.lstat(name)
+        except FileNotFoundError:
+            return None
+        if st.st_mtime_ns == recorded:
+            return None
+        return entry
+
+    if len(candidates) <= 512:
+        drifted = []
+        for entry in candidates:
+            hit = check_entry(entry)
+            if hit is not None:
+                drifted.append(hit)
+                if len(drifted) > limit:
+                    return []
+    else:
+        workers = min(16, (os.cpu_count() or 6) * 2)
+        chunk_size = max(256, (len(candidates) + workers * 4 - 1) // (workers * 4))
+        chunks = [candidates[i:i + chunk_size] for i in range(0, len(candidates), chunk_size)]
+        overflow = threading.Event()
+
+        def check_chunk(chunk):
+            found = []
+            for entry in chunk:
+                if overflow.is_set():
+                    return None
+                hit = check_entry(entry, overflow)
+                if hit is not None:
+                    found.append(hit)
+                    if len(found) > limit:
+                        overflow.set()
+                        return None
+            return found
+
+        drifted = []
+        with interruptible.Pool(workers) as pool:
+            for found in pool.ordered(check_chunk, chunks):
+                if found is None or overflow.is_set():
+                    return []
+                drifted.extend(found)
+                if len(drifted) > limit:
+                    overflow.set()
+                    return []
+
+    drift = []
+    for e in drifted:
+        name = e["name"]
+        recorded = int(e.get("id", {}).get("mod_time", 0))
+        kind = e.get("kind")
+        if kind == FILE:
+            digest = e.get("digest")
+            if isinstance(digest, dict) and isinstance(digest.get("hash"), str) and digest.get("size_bytes") is not None:
+                drift.append({
+                    "name": name,
+                    "mod_time": recorded,
+                    "kind": FILE,
+                    "hash": digest["hash"],
+                    "size_bytes": int(digest["size_bytes"]),
+                })
+        elif kind == SYMLINK:
+            if isinstance(e.get("target"), str):
+                drift.append({
+                    "name": name,
+                    "mod_time": recorded,
+                    "kind": SYMLINK,
+                    "target": e["target"],
+                })
+    return drift
+
+
+def rescue_from_record(record, state_path, writable, dry_run):
+    if record.get("out") != str(state_path.parent) or record.get("state") != sha256(state_path):
+        return None
+    drift_by_name = {
+        item["name"]: item
+        for item in record.get("drift") or []
+        if isinstance(item, dict) and isinstance(item.get("name"), str)
+    }
+    right, missing, mismatched = scan_mtimes(record["entries"], max_mismatches=len(drift_by_name))
+    if mismatched is None:
+        return None
+    if not mismatched:
+        return "mtime_rescue: all present entries match"
+    verified = []
+    for name, recorded in mismatched:
+        spec = drift_by_name.get(name)
+        if spec is None or spec.get("mod_time") != recorded:
+            return None
+        if not any(name.startswith(prefix) for prefix in writable):
+            return None
+        try:
+            st = os.lstat(name)
+        except FileNotFoundError:
+            return None
+        kind = spec.get("kind")
+        if kind == SYMLINK:
+            target = spec.get("target")
+            if not stat.S_ISLNK(st.st_mode) or not isinstance(target, str) or os.readlink(name) != target:
+                return None
+        elif kind == FILE:
+            size_bytes = spec.get("size_bytes")
+            digest = spec.get("hash")
+            if (not stat.S_ISREG(st.st_mode)
+                    or not isinstance(size_bytes, int)
+                    or isinstance(size_bytes, bool)
+                    or not isinstance(digest, str)
+                    or st.st_size != size_bytes
+                    or sha256(name) != digest):
+                return None
+        else:
+            return None
+        verified.append((name, recorded, st.st_atime_ns))
+    if not dry_run:
+        for name, recorded, atime in verified:
+            os.utime(name, ns=(atime, recorded), follow_symlinks=False)
+    return f"mtime_rescue: {right} right, {len(verified)} restore, 0 patch, 0 changed, {missing} missing" + (" (dry run)" if dry_run else "")
 
 
 def main():
@@ -119,8 +285,9 @@ def main():
             if sha256(path) != expected:
                 sys.exit("mtime_rescue: recorded mtimes don't match their SHA-256")
             with gzip.open(path) as f:
-                if mtimes_match(json.load(f), state_path):
-                    print("mtime_rescue: all present entries match")
+                summary = rescue_from_record(json.load(f), state_path, writable, a.dry_run)
+                if summary is not None:
+                    print(summary)
                     return
     exported = subprocess.run([siso, "fs", "export", "-C", str(out)], capture_output=True, check=True).stdout
     state = json.loads(exported)
@@ -131,6 +298,9 @@ def main():
             (e["name"], int(e.get("id", {}).get("mod_time", 0))) for e in state["entries"]
             if e.get("kind") in (FILE, SYMLINK)
         ]}
+        drift = collect_drift(state["entries"], writable)
+        if drift:
+            record["drift"] = drift
         with gzip.open(a.save_mtimes, "wb", compresslevel=1) as f:
             f.write(json.dumps(record, separators=(",", ":")).encode())
         return

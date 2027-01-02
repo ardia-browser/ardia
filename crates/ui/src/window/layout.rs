@@ -50,6 +50,12 @@ impl Rect {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PageUnderPeek {
+    Covered,
+    MakesRoom,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct LayoutInput {
     pub width: f32,
@@ -68,6 +74,7 @@ pub struct LayoutInput {
     pub address: AddressChrome,
     pub window_radius: f32,
     pub window_edge_radius: f32,
+    pub page_under_peek: PageUnderPeek,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -104,6 +111,7 @@ pub struct ChromeLayout {
     pub sidebar_clip: Option<Rect>,
     pub float_morph: f32,
     pub float_peek: f32,
+    pub page_under_peek: PageUnderPeek,
 }
 
 pub const DOCK_ROOM_SHARE: f32 = 0.6;
@@ -474,6 +482,7 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
             sidebar_clip: None,
             float_morph: 0.0,
             float_peek: 0.0,
+            page_under_peek: PageUnderPeek::Covered,
         };
     }
     let dock = ease(input.dock);
@@ -579,6 +588,11 @@ fn docked_layout(input: LayoutInput, morph: FloatMorph) -> ChromeLayout {
         sidebar_clip,
         float_morph: if peek_rect.is_some() { float } else { 0.0 },
         float_peek,
+        page_under_peek: if peek_rect.is_some() {
+            input.page_under_peek
+        } else {
+            PageUnderPeek::Covered
+        },
     }
 }
 
@@ -737,6 +751,7 @@ mod fixtures {
                 address: AddressChrome::Field,
                 window_radius: WINDOW_CORNER_RADIUS,
                 window_edge_radius: WINDOW_CORNER_RADIUS,
+                page_under_peek: PageUnderPeek::Covered,
             }
         }
     }

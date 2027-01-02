@@ -13,7 +13,7 @@ use crate::sidebar::edge_peek::{
     SidebarEdgeWatch, edge_event_reveals, edge_watch, edge_watch_width, reveal_band,
 };
 use crate::window::browser_window::BrowserWindowView;
-use crate::window::layout::ChromeLayout;
+use crate::window::layout::{ChromeLayout, PageUnderPeek};
 
 pub(crate) struct SidebarEdge {
     pub(crate) peek: EdgePeek,
@@ -67,11 +67,18 @@ fn watches_edge(layout: &ChromeLayout) -> bool {
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct NewTabRoom {
+    made: bool,
+    moved_bar: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EmptyWindowPeek {
     seen: Option<bool>,
     pub(crate) shown: bool,
     asked: bool,
     pub(super) pressed_away: bool,
+    room: NewTabRoom,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +113,22 @@ impl EmptyWindowPeek {
 
     pub(crate) fn by_hand(&mut self) {
         self.asked = false;
+    }
+
+    pub(crate) fn new_tab_room(&mut self, peek_out: bool) -> PageUnderPeek {
+        self.room.made = self.shown || (self.room.made && peek_out);
+        if self.room.made {
+            PageUnderPeek::MakesRoom
+        } else {
+            PageUnderPeek::Covered
+        }
+    }
+
+    pub(crate) fn note_new_tab_room(&mut self, moved: bool) {
+        if moved && !self.room.moved_bar {
+            telemetry::counts::count("sidebar_empty_window_new_tab_moves");
+        }
+        self.room.moved_bar = moved;
     }
 
     fn opened(&mut self) {

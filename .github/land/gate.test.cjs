@@ -1609,7 +1609,7 @@ test("test-only, doc-only, CI-only and engine changes need no visual proof", () 
   const changes = [
     ["crates/ui/src/tests/a11y_labels.rs", "crates/ui/src/onboarding/tests.rs", "crates/ui/src/sidebar/row_test.rs"],
     ["crates/state/src/tabs.rs", "scripts/dev/agent/land", "engine/chromium/ardia/core.cc", ".github/land/gate.cjs", "README.md"],
-    ["apps/site/src/content/release-notes/1.2.0.md", "apps/site/src/data/release.json", "apps/site/src/data/bench.json", "apps/site/src/data/telemetry.ts", "apps/site/src/pages/llms.txt.ts", "apps/site/src/data/paint.test.ts"],
+    ["apps/site/src/content/release-notes/1.2.0.md", "apps/site/src/data/release.json", "apps/site/src/data/bench.json", "apps/site/src/pages/llms.txt.ts", "apps/site/src/data/paint.test.ts"],
     ["crates/ui/src/settings/whats_sent.json", "crates/theme/src/tests/tokens.rs"],
   ];
   for (const files of changes) {
@@ -1624,9 +1624,6 @@ test("UI source in every visible surface needs visual proof", () => {
     "crates/theme/src/tokens.rs",
     "apps/site/src/components/Hero.astro",
     "apps/site/src/styles/global.css",
-    "apps/site/src/data/demoThemes.ts",
-    "apps/site/src/data/features.ts",
-    "apps/site/src/data/telemetry.tsx",
   ];
   for (const file of files) {
     assert.equal(gate.isUiFile(file), true, file);

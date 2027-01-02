@@ -289,12 +289,12 @@ function countSignals(text) {
       div = null;
       i += 2;
     } else if (token === "," && stack.at(-1)?.wrap && !stack.at(-1).done) {
-      stack.at(-1).inner = div || { visible: true, painted: false };
+      stack.at(-1).inner = div;
       stack.at(-1).done = true;
       div = null;
     } else if (")]}".includes(token)) {
       const open = stack.pop();
-      div = open?.wrap ? (open.done ? open.inner : div || { visible: true, painted: false }) : open;
+      div = open?.wrap ? (open.done ? open.inner : div) : open;
     } else {
       const wrapOpen = followsTabOpen(tokens, i);
       if (wrapOpen !== -1) {
@@ -310,10 +310,7 @@ function countSignals(text) {
       }
     }
   }
-  for (const open of stack) {
-    const entry = open?.wrap ? open.inner : open;
-    if (entry && !entry.visible && !entry.painted) counts.new_element++;
-  }
+  for (const open of stack) if (open && !open.wrap && !open.visible && !open.painted) counts.new_element++;
   return counts;
 }
 

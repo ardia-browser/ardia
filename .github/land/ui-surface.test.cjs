@@ -1128,9 +1128,38 @@ test("wrapping an existing scroll container in follows_tab passes while new visi
     checkBothSources(before, wrapped.replace(".overflow_y_scroll(),", ".overflow_y_scroll().bg(fill),"), "needs_approval");
     checkBothSources(before, wrapped.replace(".child(body),", ".bg(fill).child(body),"), "needs_approval");
     checkBothSources(
-      `${fn}(scroll_area, &self.scroll, Pixels::ZERO, Pixels::ZERO).child(body)`,
+      "scroll_area.bg(fill).child(body)",
       `${fn}(scroll_area, &self.scroll, Pixels::ZERO, Pixels::ZERO).bg(fill).child(body)`,
+      "clean",
+    );
+    const boundedPatch = [
+      "@@ -1,6 +1,6 @@",
+      " div().child(",
+      `     ${fn}(`,
+      '-        div().id("s").flex(),',
+      '+        div().id("s").flex().child("New"),',
+      "         &self.scroll,",
+      "         Pixels::ZERO,",
+      "         Pixels::ZERO,",
+    ].join("\n");
+    assert.equal(
+      uiSurface.analyzeFiles([{ filename: "crates/ui/src/view.rs", patch: boundedPatch }]).state,
       "needs_approval",
+      fn,
+    );
+    const standaloneBoundedPatch = [
+      "@@ -1,5 +1,5 @@",
+      ` ${fn}(`,
+      '-    div().id("s").flex(),',
+      '+    div().id("s").flex().child("New"),',
+      "     &self.scroll,",
+      "     Pixels::ZERO,",
+      "     Pixels::ZERO,",
+    ].join("\n");
+    assert.equal(
+      uiSurface.analyzeFiles([{ filename: "crates/ui/src/view.rs", patch: standaloneBoundedPatch }]).state,
+      "needs_approval",
+      fn,
     );
   }
   checkBothSources(

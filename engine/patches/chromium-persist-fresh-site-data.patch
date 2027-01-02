@@ -1,0 +1,145 @@
+Shortens the uncommitted window for low-volume site data on Linux and macOS (#16181).
+
+diff --git a/components/services/storage/dom_storage/local_storage_impl.cc b/components/services/storage/dom_storage/local_storage_impl.cc
+index 44a4168d4fa74c651e0315d26eafea21548099d0..da98a6bf7b336b646e424ff7f4c47916388c6e2a 100644
+--- a/components/services/storage/dom_storage/local_storage_impl.cc
++++ b/components/services/storage/dom_storage/local_storage_impl.cc
+@@ -59,7 +59,8 @@ std::string WithoutFolders(const DbStatus& status) {
+ StorageAreaImpl::Options createOptions() {
+   // Delay for a moment after a value is set in anticipation
+   // of other values being set, so changes are batched.
+-  static constexpr base::TimeDelta kCommitDefaultDelaySecs = base::Seconds(5);
++  static constexpr base::TimeDelta kCommitDefaultDelay =
++      base::Milliseconds(150);
+ 
+   // To avoid excessive IO we apply limits to the amount of data being written
+   // and the frequency of writes.
+@@ -68,7 +69,7 @@ StorageAreaImpl::Options createOptions() {
+ 
+   StorageAreaImpl::Options options;
+   options.max_size = kPerStorageAreaQuota + kPerStorageAreaOverQuotaAllowance;
+-  options.default_commit_delay = kCommitDefaultDelaySecs;
++  options.default_commit_delay = kCommitDefaultDelay;
+   options.max_bytes_per_hour = kMaxBytesPerHour;
+   options.max_commits_per_hour = kMaxCommitsPerHour;
+ #if BUILDFLAG(IS_ANDROID)
+diff --git a/net/extras/sqlite/sqlite_persistent_cookie_store.cc b/net/extras/sqlite/sqlite_persistent_cookie_store.cc
+index 2d8514c06513c5f7279e03c37b49ec10cc712ef5..e5fa206a4e13c5369ae92715268c9df7a976c742 100644
+--- a/net/extras/sqlite/sqlite_persistent_cookie_store.cc
++++ b/net/extras/sqlite/sqlite_persistent_cookie_store.cc
+@@ -58,6 +58,38 @@ using base::Time;
+ 
+ namespace {
+ 
++class ScheduledCookieCommit {
++ public:
++  enum class Kind { kNone, kMutation, kAccessTime };
++
++  Kind Plan(bool mutation) {
++    if (mutation) {
++      if (mutation_pending_) {
++        return Kind::kNone;
++      }
++      mutation_pending_ = true;
++      return Kind::kMutation;
++    }
++    if (mutation_pending_ || access_time_pending_) {
++      return Kind::kNone;
++    }
++    access_time_pending_ = true;
++    return Kind::kAccessTime;
++  }
++
++  void OnTimerFired(Kind kind) {
++    if (kind == Kind::kMutation) {
++      mutation_pending_ = false;
++    } else if (kind == Kind::kAccessTime) {
++      access_time_pending_ = false;
++    }
++  }
++
++ private:
++  bool mutation_pending_ = false;
++  bool access_time_pending_ = false;
++};
++
+ static constexpr int kHoursInOneWeek = 24 * 7;
+ static constexpr int kHoursInOneYear = 24 * 365;
+ 
+@@ -488,6 +520,7 @@ class SQLitePersistentCookieStore::Backend
+   // Batch a cookie operation (add or delete)
+   void BatchOperation(PendingOperation::OperationType op,
+                       const CanonicalCookie& cc);
++  void CommitScheduledBatch(ScheduledCookieCommit::Kind kind);
+   // Commit our pending operations to the database.
+   void DoCommit() override;
+ 
+@@ -512,7 +545,7 @@ class SQLitePersistentCookieStore::Backend
+       PendingOperationsMap;
+   PendingOperationsMap pending_ GUARDED_BY(lock_);
+   PendingOperationsMap::size_type num_pending_ GUARDED_BY(lock_) = 0;
+-  // Guard |cookies_|, |pending_|, |num_pending_|.
++  ScheduledCookieCommit scheduled_commit_ GUARDED_BY(lock_);
+   base::Lock lock_;
+ 
+   // Temporary buffer for cookies loaded from DB. Accumulates cookies to reduce
+@@ -1232,8 +1265,10 @@ void SQLitePersistentCookieStore::Backend::DeleteCookie(
+ void SQLitePersistentCookieStore::Backend::BatchOperation(
+     PendingOperation::OperationType op,
+     const CanonicalCookie& cc) {
+-  // Commit every 30 seconds.
+   constexpr base::TimeDelta kCommitInterval = base::Seconds(30);
++  constexpr base::TimeDelta kWriteCommitInterval = base::Milliseconds(150);
++  const bool accelerated =
++      op != PendingOperation::OperationType::kUpdateLastAccessTime;
+   // Commit right away if we have more than 512 outstanding operations.
+   constexpr size_t kCommitAfterBatchSize = 512;
+   DCHECK(!background_task_runner()->RunsTasksInCurrentSequence());
+@@ -1242,6 +1277,7 @@ void SQLitePersistentCookieStore::Backend::BatchOperation(
+   auto po = std::make_unique<PendingOperation>(op, cc);
+ 
+   PendingOperationsMap::size_type num_pending;
++  ScheduledCookieCommit::Kind scheduled;
+   {
+     base::AutoLock locked(lock_);
+     // When queueing the operation, see if it overwrites any already pending
+@@ -1277,21 +1313,31 @@ void SQLitePersistentCookieStore::Backend::BatchOperation(
+     // the current length of the queue; this is intentional to guarantee
+     // progress, as the length of the queue may decrease in some cases.
+     num_pending = ++num_pending_;
++    scheduled = scheduled_commit_.Plan(accelerated);
+   }
+ 
+-  if (num_pending == 1) {
+-    // We've gotten our first entry for this batch, fire off the timer.
+-    if (!background_task_runner()->PostDelayedTask(
+-            FROM_HERE, base::BindOnce(&Backend::Commit, this),
+-            kCommitInterval)) {
+-      DUMP_WILL_BE_NOTREACHED() << "background_task_runner() is not running.";
+-    }
+-  } else if (num_pending == kCommitAfterBatchSize) {
++  if (scheduled != ScheduledCookieCommit::Kind::kNone &&
++      !background_task_runner()->PostDelayedTask(
++          FROM_HERE,
++          base::BindOnce(&Backend::CommitScheduledBatch, this, scheduled),
++          accelerated ? kWriteCommitInterval : kCommitInterval)) {
++    DUMP_WILL_BE_NOTREACHED() << "background_task_runner() is not running.";
++  }
++  if (num_pending == kCommitAfterBatchSize) {
+     // We've reached a big enough batch, fire off a commit now.
+     PostBackgroundTask(FROM_HERE, base::BindOnce(&Backend::Commit, this));
+   }
+ }
+ 
++void SQLitePersistentCookieStore::Backend::CommitScheduledBatch(
++    ScheduledCookieCommit::Kind kind) {
++  {
++    base::AutoLock locked(lock_);
++    scheduled_commit_.OnTimerFired(kind);
++  }
++  Commit();
++}
++
+ void SQLitePersistentCookieStore::Backend::DoCommit() {
+   DCHECK(background_task_runner()->RunsTasksInCurrentSequence());
+ 

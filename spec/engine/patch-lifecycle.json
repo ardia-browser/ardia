@@ -180,6 +180,7 @@
     "chromium-os-crypt-decrypt-erase.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Decrypted temporaries aren't zeroed"},
     "chromium-page-prompt-hooks.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Permission and page prompts in Ardia's UI"},
     "chromium-page-storage-open-retry.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "One failed opening deletes every site's localStorage"},
+    "chromium-persist-fresh-site-data.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "Reduce the uncommitted site-data window before an OS session ends its utility processes"},
     "chromium-page-window-drag-listeners.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Decides if a press on a page header may move the window"},
     "chromium-password-bubble-hook.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Password offers in Ardia's UI"},
     "chromium-password-generation-local.patch": {"class": "permanent-core", "area": "data-safety", "why": "Suggested passwords without password sync"},

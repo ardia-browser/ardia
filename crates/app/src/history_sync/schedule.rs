@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 use std::time::Instant;
 
@@ -105,6 +105,34 @@ pub(super) fn mark_shared_engine_ready(
             bridge
                 .history_loaded
                 .insert(owner.clone(), HistoryLoadState::Ready);
+        }
+    }
+}
+
+pub(super) fn share_history_retries(bridge: &mut crate::coordinator::Bridge, state: &BrowserState) {
+    let mut latest = HashMap::new();
+    for (owner, load) in &bridge.history_loaded {
+        if let HistoryLoadState::RetryAt(at) = load {
+            let deadline = latest.entry(state.engine_profile(owner)).or_insert(*at);
+            *deadline = (*deadline).max(*at);
+        }
+    }
+    if latest.is_empty() {
+        return;
+    }
+    for owner in state.profile_order.iter() {
+        if owner.is_incognito() || bridge.profiles.engine_of(owner).is_none() {
+            continue;
+        }
+        if let Some(at) = latest.get(&state.engine_profile(owner))
+            && matches!(
+                bridge.history_loaded.get(owner),
+                None | Some(HistoryLoadState::RetryAt(_))
+            )
+        {
+            bridge
+                .history_loaded
+                .insert(owner.clone(), HistoryLoadState::RetryAt(*at));
         }
     }
 }

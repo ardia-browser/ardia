@@ -30,6 +30,10 @@ const invalidatesSharedReload = (source) => {
   return /state\.engine_profile\(owner\)\s*==\s*engine/.test(body);
 };
 
+const sharesRetries = (source) =>
+  /HistoryLoadState::RetryAt\(retry\)\);\s*share_history_retries\(&mut bridge,\s*&state\);/.test(source) &&
+  /share_history_retries\(&mut bridge,\s*&state\);\s*let loads = ordered/.test(loadBody(source));
+
 const streamsDecode = (source) =>
   /serde_json::from_slice::<StreamedHistoryReply<MAX_ENTRIES>>\(raw\)/.test(source) &&
   /seq\.next_element::<WireHistoryRow>\(\)\?/.test(source) &&
@@ -39,6 +43,7 @@ const streamsDecode = (source) =>
 test("engine history loads serialize per profile, share folders, and stream JSON (#20908)", () => {
   assert.ok(serializesLoads(sync), "load_engine_history must run one active query at a time");
   assert.ok(invalidatesSharedReload(sync), "reload_engine_history must clear sibling profiles sharing data");
+  assert.ok(sharesRetries(sync), "a failed load must delay every profile sharing the folder (#20993)");
   assert.ok(streamsDecode(decode), "decode_history_bytes must stream rows without a Vec<WireHistoryRow>");
 });
 
@@ -52,6 +57,8 @@ test("reintroducing parallel queries, duplicate shared loads, or buffered replie
     [sync, serializesLoads, "next_due_load(loads, now)", "loads.map(|(profile, _)| profile).next()"],
     [sync, serializesLoads, "mark_shared_engine_ready(&mut bridge, &state, engine);", ""],
     [sync, invalidatesSharedReload, "|| state.engine_profile(owner) == engine", ""],
+    [sync, sharesRetries, "HistoryLoadState::RetryAt(retry));\n                        share_history_retries(&mut bridge, &state);", "HistoryLoadState::RetryAt(retry));"],
+    [sync, sharesRetries, "share_history_retries(&mut bridge, &state);\n            let loads", "let loads"],
     [decode, streamsDecode, "while seq.next_element::<IgnoredAny>()?.is_some() {}", ""],
   ]) {
     assert.ok(source.includes(from));

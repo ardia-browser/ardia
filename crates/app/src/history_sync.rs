@@ -66,6 +66,8 @@ fn build_history(raw: Vec<u8>, expected: Option<&History>) -> EngineResult<Arc<H
 
 mod load;
 mod schedule;
+#[cfg(test)]
+mod shared_retry_tests;
 mod worker;
 pub(crate) use load::HistoryQuerySlot;
 pub(crate) use worker::history_worker;
@@ -109,7 +111,7 @@ fn remove_range(history: &mut History, (since, until): ClearedRange) -> usize {
 use load::{is_history_load_due, next_due_load};
 use schedule::{
     ActiveHistoryQuery, has_waiting_history_profile, mark_shared_engine_ready,
-    ordered_history_profiles,
+    ordered_history_profiles, share_history_retries,
 };
 
 struct HistoryLoad {
@@ -220,6 +222,7 @@ impl HistoryLoad {
                         bridge
                             .history_loaded
                             .insert(self.profile.clone(), HistoryLoadState::RetryAt(retry));
+                        share_history_retries(&mut bridge, &state);
                         log::warn!("{}'s history couldn't be read: {problem}", self.profile);
                     }
                     Ok(_) => {
@@ -447,6 +450,7 @@ impl AppCoordinator {
             {
                 return;
             }
+            share_history_retries(&mut bridge, &state);
             let loads = ordered
                 .iter()
                 .filter(|profile| bridge.profiles.engine_of(profile).is_some())

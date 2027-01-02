@@ -3,11 +3,13 @@ import "../../src/browse/commands/all.ts";
 import { withSignal } from "../../src/browse/cdp/cancel.ts";
 import { Ctx } from "../../src/browse/commands/ctx.ts";
 import { handlerOf, OWNERS } from "../../src/browse/commands/index.ts";
+import { SCRIPT_USAGE } from "../../src/browse/commands/parse.ts";
 import { Usage } from "../../src/browse/daemon-errors.ts";
 import { parseConfig } from "../../src/browse/daemon/config.ts";
 import { Daemon } from "../../src/browse/daemon/server.ts";
 import { runLocal, scriptSource } from "../../src/browse/local.ts";
 import { closeFd } from "../../src/browse/paths.ts";
+import { cmdScript } from "../../src/browse/script/script.ts";
 import { dumps } from "../../src/json.ts";
 import { cleanup, rig, scratchDir } from "./capture-helpers.ts";
 import { config, quietWatchdog, scratch } from "./daemon-helpers.ts";
@@ -71,7 +73,7 @@ const COUNTED_BEFORE: readonly (readonly [string, ...string[]])[] = [
   ["tools"], ["tool", "a", "{}"], ["links", "a"], ["session", "info"], ["a11y", "a.test"], ["console"], ["errors"], ["network", "har", "start"], ["trace", "start"],
   ["profiler", "start"], ["record", "stop"], ["stream", "status"], ["cdp", "events"], ["cdp", "wait", "Page.*"], ["perf", "trace", "a.test"], ["styles", "#a"], ["issues"],
   ["logpoint", "clear"], ["here"], ["form", "#a"], ["query", "#a"], ["check-layout"], ["diff", "snapshot"], ["diff", "url", "a.test", "b.test"], ["wait", "#a"],
-  ["flow", "steps"], ["flow", "save", "a"], ["flow", "run", "a"], ["flow", "list", "a.test"], ["flow", "heal", "a"],
+  ["flow", "steps"], ["flow", "save", "a"], ["flow", "run", "a"], ["flow", "list", "a.test"], ["flow", "heal", "a"], ["script", "a.js"],
 ];
 
 const TAKES_EVERY_WORD: Readonly<Record<string, string>> = {
@@ -89,7 +91,6 @@ const TAKES_EVERY_WORD: Readonly<Record<string, string>> = {
   "read-urls": "addresses",
   text: "addresses",
   batch: "command lines",
-  script: "the client reads the source and refuses a second word",
 };
 
 function guarded(): { ctx: Ctx; touched: () => number; sent: () => number } {
@@ -181,11 +182,19 @@ test("auth and plugin refuse a word too many in the client", async () => {
   }
 });
 
-test("script refuses a file named beside --eval or --file", () => {
+test("script refuses a file named beside --eval or --file, also when the source comes with the request", async () => {
   const source = (args: string[]) => scriptSource(args, ".", (file) => file);
   for (const args of [["-e", "1", "a.js"], ["a.js", "--eval", "1"], ["-f", "a.js", "b.js"], ["a.js", "b.js"]]) {
-    expect(() => source(args), args.join(" ")).toThrow("Usage: ardia repl [file.js | '<code>' | --file path | --eval code] [--timeout 90s] [--close] [--reset]");
+    expect(() => source(args), args.join(" ")).toThrow(SCRIPT_USAGE);
   }
+  const { ctx, touched } = guarded();
+  const supplied = new Ctx(ctx.state, {}, ctx.cwd, {}, "return 2", "script");
+  for (const args of [["-e", "1", "a.js"], ["-f", "a.js", "b.js"], ["--repl", "--reset", "-e", "1", "a.js"], ["a.js", "b.js"]]) {
+    const error = await cmdScript(supplied, args).catch((thrown: unknown) => thrown);
+    expect(error, args.join(" ")).toBeInstanceOf(Usage);
+    expect((error as Usage).text).toBe(SCRIPT_USAGE);
+  }
+  expect(touched()).toBe(0);
   expect(source(["-e", "1 + 1", "--close"])).toBe("1 + 1");
   expect(source(["1 + 1"])).toBe("1 + 1");
 });

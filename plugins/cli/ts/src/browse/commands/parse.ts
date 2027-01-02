@@ -154,6 +154,12 @@ export function refuseCloseWords(argv: readonly string[]): void {
   need(parse(argv, { "--all": "bool", "--timeout": "value" })[1], 0, "close [--all]", 0);
 }
 
+export const SCRIPT_USAGE = "Usage: ardia repl [file.js | '<code>' | --file path | --eval code] [--timeout 90s] [--close] [--reset]";
+
+export function scriptWordLimit(options: Parsed): number {
+  return options["eval"] === undefined && options["file"] === undefined ? 1 : 0;
+}
+
 export function normalizeUrl(given: string): string {
   const url = trimSpace(given);
   const match = SCHEME.exec(url);

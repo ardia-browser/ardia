@@ -477,3 +477,137 @@ async fn incremental_index_matches_fresh_build_across_anchor_and_slash_mutations
 
     core.close().await.unwrap();
 }
+
+async fn record_visits(
+    history: &crate::core::History,
+    url: &str,
+    title: &str,
+    start_ms: i64,
+    count: i64,
+) {
+    for i in 0..count {
+        history
+            .record_visit(visit_input(url, title, start_ms + i))
+            .await
+            .unwrap();
+    }
+}
+
+fn page_urls_in(result: &SuggestResult) -> Vec<&str> {
+    result
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Suggestion::Page { url, .. } => Some(url.as_str()),
+            _ => None,
+        })
+        .collect()
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn spa_routes_stay_distinct_and_cross_key_amend_matches_rebuild() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let history = core.history();
+    let omnibox = core.omnibox();
+    omnibox.configure(google()).unwrap();
+
+    record_visits(
+        &history,
+        "https://example.com/alpha#/inbox",
+        "Alpha Inbox",
+        1_000,
+        100,
+    )
+    .await;
+    record_visits(
+        &history,
+        "https://example.com/alpha#!/settings",
+        "Alpha Settings",
+        2_000,
+        50,
+    )
+    .await;
+    record_visits(
+        &history,
+        "https://example.com/alpine/team",
+        "Alpine Team",
+        3_000,
+        3,
+    )
+    .await;
+    let moved = history
+        .record_visit(visit_input(
+            "https://example.com/alpha#overview",
+            "Alpha Overview",
+            4_000,
+        ))
+        .await
+        .unwrap()
+        .unwrap();
+    refresh_index(&core.inner).unwrap();
+
+    let after_patch = omnibox
+        .suggest("example.com/al".to_owned(), typed(8), None)
+        .await
+        .unwrap();
+    assert_eq!(after_patch.completion, "pine/", "{:?}", after_patch.items);
+    let patched_urls = page_urls_in(&after_patch);
+    for url in [
+        "https://example.com/alpha#overview",
+        "https://example.com/alpha#/inbox",
+        "https://example.com/alpha#!/settings",
+    ] {
+        assert!(patched_urls.contains(&url), "{patched_urls:?}");
+    }
+    assert!(
+        core.inner
+            .omnibox
+            .index_is(&build_index(&core.inner).unwrap())
+    );
+
+    history
+        .amend_visit(
+            moved.id,
+            Some("https://example.com/beta".to_owned()),
+            Some("Beta".to_owned()),
+        )
+        .await
+        .unwrap();
+    refresh_index(&core.inner).unwrap();
+    assert!(
+        core.inner
+            .omnibox
+            .index_is(&build_index(&core.inner).unwrap())
+    );
+    let summary = history.summary(10, None).await.unwrap();
+    let visits_of = |url: &str| {
+        summary
+            .iter()
+            .find(|row| row.url == url)
+            .map(|row| row.visits)
+    };
+    assert_eq!(visits_of("https://example.com/alpha#overview"), None);
+    assert_eq!(visits_of("https://example.com/alpha#/inbox"), Some(100));
+    assert_eq!(visits_of("https://example.com/alpha#!/settings"), Some(50));
+    assert_eq!(visits_of("https://example.com/beta"), Some(1));
+
+    core.inner.omnibox.rebuild();
+    refresh_index(&core.inner).unwrap();
+    let after_rebuild = omnibox
+        .suggest("example.com/al".to_owned(), typed(8), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        after_rebuild.completion, "pine/",
+        "{:?}",
+        after_rebuild.items
+    );
+    assert!(
+        core.inner
+            .omnibox
+            .index_is(&build_index(&core.inner).unwrap())
+    );
+
+    core.close().await.unwrap();
+}

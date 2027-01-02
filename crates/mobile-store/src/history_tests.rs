@@ -126,10 +126,16 @@ const VARIANT_URLS: &[&str] = &[
     "https://a.example/page",
     "https://a.example/page/",
     "https://a.example/page//",
+    "https://a.example/page#",
+    "https://a.example/page#!",
     "https://a.example/page#intro",
     "https://a.example/page/#details",
+    "https://a.example/page//#top",
     "https://a.example/page#/inbox",
     "https://a.example/page/#/inbox",
+    "https://a.example/page//#/inbox",
+    "https://a.example/page#/a#b",
+    "https://a.example/page#a#/b",
     "https://a.example/page#!/settings",
     "https://a.example/page/#!/settings",
     "https://a.example/page?tab=1",
@@ -206,6 +212,20 @@ fn summary_of_uses_the_url_index_for_anchors_and_spa_routes() {
     );
     assert!(route_plan.contains("visits_url_visited"), "{route_plan}");
     assert!(!route_plan.contains("SCAN visits"), "{route_plan}");
+
+    let bang_route_plan = plan_of_params(
+        &conn,
+        SUMMARY_OF_ROUTE,
+        params!["https://a.example/page", "#!/settings"],
+    );
+    assert!(
+        bang_route_plan.contains("visits_url_visited"),
+        "{bang_route_plan}"
+    );
+    assert!(
+        !bang_route_plan.contains("SCAN visits"),
+        "{bang_route_plan}"
+    );
 }
 
 #[test]
@@ -215,11 +235,19 @@ fn summary_merges_anchors_and_trailing_slashes_while_keeping_spa_routes_separate
         visit_at(2, "https://a.example/page/", "", 20),
         visit_at(3, "https://a.example/page#/inbox", "Inbox", 15),
         visit_at(4, "https://a.example/page/#/inbox", "", 25),
+        visit_at(5, "https://a.example/page#!/settings", "Settings", 18),
+        visit_at(6, "https://a.example/page/#!/settings", "", 30),
     ]);
     let rows = summary(&conn, 10).unwrap();
     assert_eq!(
         rows,
         vec![
+            HistoryRow {
+                url: "https://a.example/page/#!/settings".to_owned(),
+                title: "Settings".to_owned(),
+                visits: 2,
+                last_visit_ms: 30,
+            },
             HistoryRow {
                 url: "https://a.example/page/#/inbox".to_owned(),
                 title: "Inbox".to_owned(),
@@ -236,16 +264,54 @@ fn summary_merges_anchors_and_trailing_slashes_while_keeping_spa_routes_separate
     );
     assert_eq!(
         summary_of(&conn, "https://a.example/page").unwrap(),
-        Some(rows[1].clone())
+        Some(rows[2].clone())
     );
     assert_eq!(
         summary_of(&conn, "https://a.example/page#other").unwrap(),
-        Some(rows[1].clone())
+        Some(rows[2].clone())
     );
     assert_eq!(
         summary_of(&conn, "https://a.example/page#/inbox").unwrap(),
+        Some(rows[1].clone())
+    );
+    assert_eq!(
+        summary_of(&conn, "https://a.example/page#!/settings").unwrap(),
         Some(rows[0].clone())
     );
+}
+
+#[test]
+fn summary_skips_pure_bidi_title_on_newer_variant_and_keeps_summed_visits() {
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::schema::migrate(&mut conn).unwrap();
+    conn.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![1, "https://invoice.example/page#section", "Invoice \u{202e}1234", 10],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![2, "https://invoice.example/page/", "\u{202e}\u{2066}", 20],
+    )
+    .unwrap();
+    let expected_row = HistoryRow {
+        url: "https://invoice.example/page/".to_owned(),
+        title: "Invoice 1234".to_owned(),
+        visits: 2,
+        last_visit_ms: 20,
+    };
+    assert_eq!(summary(&conn, 10).unwrap(), vec![expected_row.clone()]);
+    for query in [
+        "https://invoice.example/page",
+        "https://invoice.example/page/",
+        "https://invoice.example/page#section",
+    ] {
+        assert_eq!(
+            summary_of(&conn, query).unwrap(),
+            Some(expected_row.clone()),
+            "{query}"
+        );
+    }
 }
 
 fn visit_at(id: i64, url: &str, title: &str, visited_ms: i64) -> Visit {

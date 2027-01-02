@@ -302,11 +302,6 @@ impl Candidate {
         }
     }
 
-    fn add_visits(&mut self, visits: u32) {
-        self.visits = self.visits.saturating_add(visits);
-        self.visit_score = log_visits(self.visits);
-    }
-
     fn merge_mark(&mut self, mark: &Candidate, slash: &str) {
         self.bookmarked = true;
         if !mark.title.is_empty()

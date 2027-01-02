@@ -146,6 +146,9 @@ impl IncrementalIndex {
             .then(|| self.recent.last().cloned())
             .flatten();
         let target_key: Arc<str> = page_key(url).into();
+        if row.is_some_and(|row| page_key(row.url) != target_key.as_ref()) {
+            return false;
+        }
         let existing: Vec<Arc<str>> = self
             .by_key
             .range((target_key.clone(), Rank::Start)..)
@@ -161,7 +164,7 @@ impl IncrementalIndex {
                 changed.push((gone.key, gone.slash));
             }
         }
-        if let Some(row) = row.filter(|row| page_key(row.url) == target_key.as_ref()) {
+        if let Some(row) = row {
             let inserted_url = row.url;
             self.insert(row);
             let Some(added) = self.history.get(inserted_url) else {
@@ -561,5 +564,113 @@ mod tests {
             super::super::build_suggestions("example.com/al", &incremental.ranking, &[], &options);
         assert_eq!(full_result.completion, "pha");
         assert_eq!(inc_result, full_result);
+    }
+
+    #[test]
+    fn update_page_rejects_mismatched_page_key_without_mutating_index() {
+        let mut index = IncrementalIndex::build(
+            [PageRow {
+                url: "https://example.com/alpha#overview",
+                title: "Alpha",
+                favicon: None,
+                visits: 5,
+                last_visit: 10,
+            }],
+            [],
+        );
+        let before = index.clone();
+        let mismatched = PageRow {
+            url: "https://example.com/beta",
+            title: "Beta",
+            favicon: None,
+            visits: 1,
+            last_visit: 20,
+        };
+        assert!(!index.update_page("https://example.com/alpha", Some(mismatched), 10));
+        assert_eq!(index, before);
+    }
+
+    #[test]
+    fn build_deduplicates_exact_urls_keeps_spa_routes_distinct_and_updates_filter_bounds() {
+        let mut rows: Vec<PageRow<'_>> = Vec::new();
+        let distractors: Vec<String> = (0..70)
+            .map(|n| format!("https://example.com/alp{n:02}"))
+            .collect();
+        for url in &distractors {
+            rows.push(PageRow {
+                url,
+                title: "Distractor",
+                favicon: None,
+                visits: 20,
+                last_visit: 50,
+            });
+        }
+        rows.extend([
+            PageRow {
+                url: "https://example.com/target",
+                title: "Target",
+                favicon: None,
+                visits: 2,
+                last_visit: 1,
+            },
+            PageRow {
+                url: "https://example.com/target",
+                title: "Target Duplicate",
+                favicon: None,
+                visits: 2,
+                last_visit: 2,
+            },
+            PageRow {
+                url: "https://example.com/target#section",
+                title: "Target Section",
+                favicon: None,
+                visits: 500,
+                last_visit: 1,
+            },
+            PageRow {
+                url: "https://example.com/target#!/bang",
+                title: "Target Bang",
+                favicon: None,
+                visits: 1,
+                last_visit: 1,
+            },
+            PageRow {
+                url: "https://example.com/target#/route",
+                title: "Target Route",
+                favicon: None,
+                visits: 1,
+                last_visit: 1,
+            },
+        ]);
+        let full = SuggestionIndex::build(rows.clone(), []);
+        let incremental = IncrementalIndex::build(rows, []);
+        assert_eq!(full.pages.len(), distractors.len() + 3);
+        let target_at = *full.by_key.get("https://example.com/target").unwrap();
+        assert_eq!(full.pages[target_at].visits, 502);
+        let route_at = *full
+            .by_key
+            .get("https://example.com/target#/route")
+            .unwrap();
+        assert_eq!(full.pages[route_at].visits, 1);
+        let bang_at = *full
+            .by_key
+            .get("https://example.com/target#!/bang")
+            .unwrap();
+        assert_eq!(full.pages[bang_at].visits, 1);
+        let mut unpruned = full.clone();
+        unpruned.filters = full.filters.unpruned();
+        let engines = crate::engines::built_in_engines();
+        let options = super::super::SuggestOptions::new(&engines[0], 60);
+        for query in ["target", "example.com/t"] {
+            let pruned = super::super::build_suggestions(query, &full, &[], &options);
+            let exact = super::super::build_suggestions(query, &unpruned, &[], &options);
+            let inc = super::super::build_suggestions(query, &incremental.ranking, &[], &options);
+            assert_eq!(pruned, exact, "{query}");
+            assert_eq!(inc, exact, "{query}");
+        }
+        assert_eq!(
+            super::super::build_suggestions("example.com/t", &full, &[], &options).completion,
+            "arget"
+        );
     }
 }

@@ -307,12 +307,19 @@ fn anchor_and_trailing_slash_variants_sum_visits_while_spa_routes_stay_separate(
         page("https://example.com/alpha", "Alpha", 1, 0),
         page("https://example.com/alpine/team", "Alpine Team", 3, 1),
         page("https://example.com/alpha#/inbox", "Alpha Inbox", 100, 2),
+        page(
+            "https://example.com/alpha#!/settings",
+            "Alpha Settings",
+            50,
+            3,
+        ),
     ];
     let spa_result = answer("example.com/al", &spa_route, true);
     let spa_urls = page_urls(&spa_result.items);
     assert!(
         spa_urls.contains(&"https://example.com/alpha")
-            && spa_urls.contains(&"https://example.com/alpha#/inbox"),
+            && spa_urls.contains(&"https://example.com/alpha#/inbox")
+            && spa_urls.contains(&"https://example.com/alpha#!/settings"),
         "{spa_urls:?}"
     );
     let spa_ranked = answer("alpha", &spa_route, false);
@@ -320,7 +327,20 @@ fn anchor_and_trailing_slash_variants_sum_visits_while_spa_routes_stay_separate(
         page_urls(&spa_ranked.items),
         [
             "https://example.com/alpha#/inbox",
+            "https://example.com/alpha#!/settings",
             "https://example.com/alpha"
         ]
+    );
+
+    let duplicate_url = [
+        page("https://example.com/alpha", "Alpha", 2, 0),
+        page("https://example.com/alpha", "Alpha Again", 2, 0),
+        page("https://example.com/alpine/team", "Alpine Team", 3, 1),
+    ];
+    let duplicate_result = answer("example.com/al", &duplicate_url, true);
+    assert_eq!(
+        duplicate_result.completion, "pine/",
+        "{:?}",
+        duplicate_result.items
     );
 }

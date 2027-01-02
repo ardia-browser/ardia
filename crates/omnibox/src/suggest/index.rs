@@ -98,24 +98,23 @@ impl SuggestionIndex {
                 );
             }
         }
-        let mut seen_history_urls: HashSet<&'a str> = HashSet::new();
+        let mut merged_history_urls: HashSet<&'a str> = HashSet::new();
         let mut add = |index: &mut Self, h: PageRow<'a>, merge_visits: bool| {
             let row = SavedRow::of(&h);
             let key = row.key();
             let slash = row.slash();
             if let Some(&at) = index.by_key.get(&key) {
                 if merge_visits
-                    && seen_history_urls.insert(h.url)
                     && let Some(c) = index.pages.get_mut(at)
+                    && c.url.as_ref() != h.url
+                    && merged_history_urls.insert(h.url)
                 {
-                    c.add_visits(h.visits);
+                    c.visits = c.visits.saturating_add(h.visits);
+                    c.visit_score = log_visits(c.visits);
                     c.last_visit = c.last_visit.max(h.last_visit);
                     index.filters.set(at, c, false);
                 }
             } else {
-                if merge_visits {
-                    seen_history_urls.insert(h.url);
-                }
                 let mut c = Candidate::from_saved(&row, h.last_visit, key);
                 if let Some(mark) = marked.get(&c.key) {
                     c.merge_mark(mark, &slash);

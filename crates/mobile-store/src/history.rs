@@ -182,6 +182,21 @@ pub fn summary(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>> {
     Ok(summary)
 }
 
+fn tally_matching(
+    rows: &mut rusqlite::Rows<'_>,
+    doc: &str,
+    route: &str,
+    tally: &mut PageTally,
+) -> StoreResult<()> {
+    while let Some(row) = rows.next()? {
+        let row_url = text_at(row, 0)?;
+        if document_key(row_url) == doc && route_of(row_url) == route {
+            tally.count(row_url, row.get(1)?, row.get(2)?, text_at(row, 3)?);
+        }
+    }
+    Ok(())
+}
+
 pub fn summary_of(conn: &Connection, url: &str) -> StoreResult<Option<HistoryRow>> {
     let doc = document_key(url);
     let route = route_of(url);
@@ -189,21 +204,11 @@ pub fn summary_of(conn: &Connection, url: &str) -> StoreResult<Option<HistoryRow
     if route.is_empty() {
         let mut statement = conn.prepare_cached(SUMMARY_OF_DOCUMENT)?;
         let mut rows = statement.query(params![doc])?;
-        while let Some(row) = rows.next()? {
-            let row_url = text_at(row, 0)?;
-            if document_key(row_url) == doc && route_of(row_url) == route {
-                tally.count(row_url, row.get(1)?, row.get(2)?, text_at(row, 3)?);
-            }
-        }
+        tally_matching(&mut rows, doc, route, &mut tally)?;
     } else {
         let mut statement = conn.prepare_cached(SUMMARY_OF_ROUTE)?;
         let mut rows = statement.query(params![doc, route])?;
-        while let Some(row) = rows.next()? {
-            let row_url = text_at(row, 0)?;
-            if document_key(row_url) == doc && route_of(row_url) == route {
-                tally.count(row_url, row.get(1)?, row.get(2)?, text_at(row, 3)?);
-            }
-        }
+        tally_matching(&mut rows, doc, route, &mut tally)?;
     }
     Ok((tally.visits() > 0).then(|| tally.into_row()))
 }

@@ -142,8 +142,8 @@ export async function cmdEval(ctx: Ctx, argv: string[]): Promise<Result> {
   else {
     need(args, 1, "eval <js> | -b <base64> | --stdin [--timeout 2m] [--isolated]");
     script = args.join(" ");
-    if (options["base64"]) script = decodeBase64(script);
   }
+  if (options["base64"]) script = decodeBase64(script);
   const page = await ctx.state.page();
   if (FETCHING.test(script)) hintOnce(ctx.state, "fetch", FETCH_HINT);
   const [fixed, quoted] = quoteSelectorLiterals(script);

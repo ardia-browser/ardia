@@ -69,14 +69,6 @@ struct World {
     apart: f64,
 }
 
-fn notify(host: &AnyObject, name: &CStr) {
-    unsafe {
-        let name = ns_string(name);
-        let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
-        let _: () = msg_send![center, postNotificationName: &*name, object: host];
-    }
-}
-
 impl World {
     fn open(platform: &Rc<dyn Platform>, id: u64, apart: f64) -> Self {
         let host = display_link_host();

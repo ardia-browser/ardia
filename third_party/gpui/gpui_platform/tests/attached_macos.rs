@@ -146,6 +146,7 @@ mod macos {
         a_full_screen_page_moved_to_another_window_moves_its_placeholder_registration,
         hosted_window_can_be_replaced_at_once,
         hosted_window_will_close_stops_display_link_immediately,
+        a_screen_change_replaces_an_attached_display_link,
         recovery_draws_the_owed_frame_without_a_display_link,
         a_key_that_asks_for_a_frame_draws_it_without_waiting_for_the_display_link,
         a_restarted_frame_source_never_shows_an_older_sidebar,
@@ -2967,8 +2968,12 @@ mod macos {
 
     fn set_host_visible(host: &AnyObject, visible: bool) {
         HOST_VISIBLE.set(visible);
+        notify(host, c"NSWindowDidChangeOcclusionStateNotification");
+    }
+
+    fn notify(host: &AnyObject, name: &CStr) {
         unsafe {
-            let name = ns_string(c"NSWindowDidChangeOcclusionStateNotification");
+            let name = ns_string(name);
             let center: *mut AnyObject = msg_send![class!(NSNotificationCenter), defaultCenter];
             let _: () = msg_send![center, postNotificationName: &*name, object: host];
         }
@@ -3012,6 +3017,34 @@ mod macos {
         let state = window.debug_state();
         assert_eq!(state["frame_source"]["attached"], false, "{state}");
         assert_eq!(state["renderer"]["display_link_attached"], false);
+    }
+
+    fn a_screen_change_replaces_an_attached_display_link() {
+        let platform = MacPlatform::new_attached();
+        let host = display_link_host();
+        let (window, _) = open_hosted(&platform, 186, &host, None);
+        set_host_visible(&host, true);
+        if window.debug_state()["frame_source"]["kind"] != "CAMetalDisplayLink" {
+            println!(
+                "attached_macos: no CAMetalDisplayLink here, skipping the screen change check"
+            );
+            let _: () = unsafe { msg_send![&*host, close] };
+            return;
+        }
+        start_link_burst(&*window);
+        let before = window.debug_state()["frame_source"]["links_attached"]
+            .as_u64()
+            .expect("a Metal frame source counts its links");
+        notify(&host, c"NSWindowDidChangeScreenNotification");
+        let state = window.debug_state();
+        assert_eq!(
+            state["frame_source"]["links_attached"].as_u64(),
+            Some(before + 1),
+            "a screen change kept the link made for the previous screen: {state}"
+        );
+        assert_eq!(state["frame_source"]["attached"], true, "{state}");
+        assert_eq!(state["renderer"]["display_link_attached"], true, "{state}");
+        let _: () = unsafe { msg_send![&*host, close] };
     }
 
     fn recovery_draws_the_owed_frame_without_a_display_link() {

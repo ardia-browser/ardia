@@ -528,7 +528,7 @@ pub fn validate_custom_engine(
     }
     let unchanged = engines
         .iter()
-        .any(|e| Some(e.id.as_str()) == ignore_id && same_shortcut(&e.keyword, keyword));
+        .any(|e| Some(e.id.as_str()) == ignore_id && e.keyword.trim().to_lowercase() == *keyword);
     if keyword.contains('!') && !unchanged {
         return Err("The shortcut can't contain !.".into());
     }
@@ -595,7 +595,9 @@ mod tests {
         }
         let engines = all_engines(&[saved], &[], "");
         assert_eq!(check(&engines, "docs!", Some("e1")), Ok("docs!".into()));
-        assert_eq!(check(&engines, "rust!", Some("e1")), refused);
+        for keyword in ["rust!", "www.docs!", "docs!/"] {
+            assert_eq!(check(&engines, keyword, Some("e1")), refused);
+        }
         assert_eq!(check(&engines, "docs", Some("e1")), Ok("docs".into()));
     }
 

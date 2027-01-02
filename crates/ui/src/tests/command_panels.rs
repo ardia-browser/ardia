@@ -102,6 +102,8 @@ macro_rules! panel_commands {
 }
 
 panel_commands! {
+    the_boost_dock_closes_the_popup => BoostThisSite,
+    toggling_an_empty_boost_opens_the_dock_and_closes_the_popup => ToggleBoost,
     find_closes_the_popup => FindInPage,
     find_and_replace_closes_the_popup => FindAndReplace,
     find_next_closes_the_popup => FindNext,

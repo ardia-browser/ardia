@@ -165,6 +165,18 @@ impl AppCoordinator {
                 self.toggle_reader_in(&need_tab()?);
                 ran
             }
+            cmd @ (Command::BoostThisSite | Command::ToggleBoost) => {
+                let tab = need_tab()?;
+                if cmd == Command::ToggleBoost
+                    && let Some(edit) = state::boosts::toggled(state, tab.as_str())
+                {
+                    return act(Action::Boost(edit));
+                }
+                if state.active_tab(need_window()?.as_str()).map(|t| &t.id) != Some(&tab) {
+                    return Err("activate the tab first: Boosts open on the active tab".into());
+                }
+                self.for_ui(window, command, arg)
+            }
             Command::CaptureVisiblePage => {
                 self.capture_visible_page_in(&need_tab()?)?;
                 ran

@@ -92,6 +92,8 @@ fn each_page_is_offered_exactly_the_commands_that_run_on_it(cx: &mut gpui::TestA
         EmailPageLocation,
         TogglePageEngine,
         HideElement,
+        BoostThisSite,
+        ToggleBoost,
         ToggleAdaptiveDarkModeForSite,
     ];
     let of_an_address = [

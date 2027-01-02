@@ -123,6 +123,8 @@ pub fn home_on(platform: state::platform::Platform, command: Command) -> Command
         | ToggleMute
         | TogglePageEngine
         | ToggleReader
+        | BoostThisSite
+        | ToggleBoost
         | ToggleAdaptiveDarkMode
         | ToggleAdaptiveDarkModeForSite
         | Downloads

@@ -168,6 +168,7 @@ impl AppCoordinator {
             HostCommand::RefreshSitePanel(tab) => self.refresh_site_panel_for(tab),
             HostCommand::SiteAnswer(tab, answer) => self.site_answer_for(tab, answer),
             HostCommand::ToggleReader(tab) => self.toggle_reader_in(&tab),
+            HostCommand::Boost(command) => self.boost_command(command),
         }
     }
 

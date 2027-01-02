@@ -3,6 +3,7 @@ mod common;
 
 mod apply_closes;
 mod apply_moves;
+mod boosts;
 mod capture_target;
 mod content_blocker;
 #[cfg(debug_assertions)]

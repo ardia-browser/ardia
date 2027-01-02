@@ -20,6 +20,7 @@ pub const READERABLE: &str = include_str!("../assets/reader/readerable.js");
 const READER: PageWorld = PageWorld {
     name: "ardia-reader",
     deadline: CALL_DEADLINE,
+    awaits: false,
 };
 pub const CHECK_DELAY: Duration = Duration::from_millis(250);
 pub const RECHECK_AFTER: Duration = Duration::from_millis(1500);

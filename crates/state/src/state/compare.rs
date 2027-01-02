@@ -57,6 +57,7 @@ impl BrowserState {
             history: _,
             bookmarks,
             typed_redirects: _,
+            boosts: _,
             air_traffic: _,
             cleared,
             private_site_mutes,

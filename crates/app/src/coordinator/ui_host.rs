@@ -1127,12 +1127,20 @@ impl UiHost for AppCoordinator {
         self.reader_status_of(tab_id)
     }
 
+    fn boost_session(&self, tab_id: &TabId) -> ui::host::boost::BoostSessionView {
+        self.boost_session_of(tab_id)
+    }
+
     fn installed_app(&self, tab_id: &TabId) -> Option<String> {
         self.shown_installed_app(tab_id).map(|app| app.name)
     }
 
     fn note_system_dark(&self, dark: bool) {
+        let changed = self.system_dark() != dark;
         self.note_reader_system_dark(dark);
+        if changed && self.bridge.lock().boosts.has_applied_tabs() {
+            self.sync_all_open_boosts();
+        }
         self.theme_stale();
     }
 

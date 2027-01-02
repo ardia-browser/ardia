@@ -16,6 +16,7 @@ pub use dispatched_new_tab::DispatchedNewTab;
 pub use extension_command::ExtensionCommand;
 pub use window_corner::WindowCorner;
 
+pub mod boost;
 mod dispatched_new_tab;
 mod extension_command;
 mod window_corner;
@@ -229,6 +230,7 @@ pub enum HostCommand {
     RefreshSitePanel(TabId),
     SiteAnswer(TabId, crate::site::SiteAnswer),
     ToggleReader(TabId),
+    Boost(boost::BoostCommand),
 }
 
 pub type ConditionalDispatch =
@@ -879,6 +881,10 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
     fn reader_status(&self, tab_id: &TabId) -> ReaderStatus {
         let _ = tab_id;
         ReaderStatus::default()
+    }
+
+    fn boost_session(&self, _tab_id: &TabId) -> boost::BoostSessionView {
+        boost::BoostSessionView::default()
     }
 
     fn installed_app(&self, tab_id: &TabId) -> Option<String> {

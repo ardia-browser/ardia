@@ -1025,6 +1025,7 @@ impl<'a> Tx<'a> {
                 index,
             } => self.move_bookmark(profile, id, parent, index),
             Action::SetAirTraffic { config } => self.set_air_traffic(config),
+            Action::Boost(edit) => self.edit_boost(edit),
             Action::RenameBookmark { profile, id, title } => {
                 self.rename_bookmark(profile, id, title)
             }

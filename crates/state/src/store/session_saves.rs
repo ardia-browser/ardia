@@ -46,7 +46,7 @@ impl BrowserStore {
         if queue.abandoned || queue.stopped {
             return;
         }
-        let after = match (queue.dirty.session, queue.saving) {
+        let after = match (queue.dirty.has(Dirty::SESSION), queue.saving) {
             (true, _) => queue.session_waiters.started + 1,
             (false, true) => queue.session_waiters.started,
             (false, false) => {
@@ -54,7 +54,7 @@ impl BrowserStore {
                 return told(true);
             }
         };
-        queue.flush_requested += u64::from(queue.dirty.session);
+        queue.flush_requested += u64::from(queue.dirty.has(Dirty::SESSION));
         queue.session_waiters.waiting.push(Waiter {
             after,
             told: Box::new(told),

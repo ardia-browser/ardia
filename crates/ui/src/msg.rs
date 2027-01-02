@@ -229,6 +229,7 @@ pub enum Msg {
     DropInBar(TabId, Vec<String>),
     People(crate::profiles::layer::PeopleMsg),
     Site(crate::site::SiteMsg),
+    Boost(crate::boosts::BoostMsg),
     Live(state::live::LiveCommand),
     Calendar(crate::live::CalendarCommand),
     Report(crate::report::state::ReportCommand),

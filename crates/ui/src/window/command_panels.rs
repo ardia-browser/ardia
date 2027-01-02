@@ -84,7 +84,7 @@ impl BrowserWindowView {
         }
     }
 
-    fn open_panels(&self, cx: &App) -> [bool; 10] {
+    fn open_panels(&self, cx: &App) -> [bool; 11] {
         let key = self.window_id.as_str();
         [
             self.ui.menu.is_some(),
@@ -97,6 +97,7 @@ impl BrowserWindowView {
             crate::sidebar::icon_picker::is_open(key),
             crate::sidebar::tab_switcher::is_open(key),
             crate::onboarding::tour::active_for(&self.window_id, cx),
+            self.boost_dock_shown(),
         ]
     }
 }

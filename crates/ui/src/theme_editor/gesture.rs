@@ -376,8 +376,9 @@ impl Gesture {
         control: Stateful<Div>,
         part: Part,
         editor: &ThemeEditor,
-        centers: Option<[Option<Position>; MAX_THEME_STOPS]>,
+        pad: Option<([Option<Position>; MAX_THEME_STOPS], f32)>,
     ) -> Stateful<Div> {
+        let (centers, inset) = pad.unzip();
         let bounds = Rc::new(Cell::new(Bounds::default()));
         let recorded = bounds.clone();
         let gesture = self.clone();
@@ -403,11 +404,7 @@ impl Gesture {
                     !matches!(part, Part::Lightness(_) | Part::Color(_))
                         || s.look.stops.len() == before.look.stops.len()
                 });
-                let bounds = if matches!(part, Part::Color(_)) {
-                    bounds.get().inset(px(surface::INSET))
-                } else {
-                    bounds.get()
-                };
+                let bounds = bounds.get().inset(px(inset.unwrap_or(0.0)));
                 let pointer = local(e.position, bounds);
                 let mut part = part;
                 let mut grab = None;

@@ -34,6 +34,7 @@ pub fn runs_on(command: Command, url: &str) -> bool {
             is_web_page(url)
         }
         ToggleReader => is_web_page(url) || starts_with(url, "file:"),
+        BoostThisSite | ToggleBoost => state::boosts::canonical_origin(url).is_some(),
         HideElement => crate::site::model::hiding_host(url).is_some(),
         ToggleAdaptiveDarkModeForSite => state::adaptive_dark::site_of(url).is_some(),
         BookmarkPage | Share | CopyUrl | CopyUrlAsMarkdown | ZoomIn | ZoomOut | ZoomReset
@@ -61,6 +62,11 @@ fn runs_in(state: &BrowserState, window: &WindowId, id: &str) -> bool {
         return state
             .active_tab(window)
             .is_some_and(|tab| state::actions::can_replace_pinned_url(state, tab));
+    }
+    if matches!(command, Command::BoostThisSite | Command::ToggleBoost) {
+        return state
+            .active_tab(window)
+            .is_some_and(|tab| state::boosts::offered(state, tab));
     }
     let copies_selected_tabs = matches!(command, Command::CopyUrl | Command::CopyUrlAsMarkdown)
         && state.shown_peek(window).is_none()

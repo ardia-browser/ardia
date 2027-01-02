@@ -61,7 +61,14 @@ function launch() {
       else settle?.[0](message.result);
     }
   });
+  const fail = (error) => {
+    for (const [, reject] of waiting.values()) reject(error);
+    waiting.clear();
+  };
+  child.on("error", fail).on("exit", (code, signal) => fail(new Error(`Chromium ended early (${code ?? signal})`)));
+  child.stdio[3].on("error", fail);
   const send = (method, params = {}, sessionId = undefined) => new Promise((resolve, reject) => {
+    if (child.exitCode !== null || child.signalCode !== null) return reject(new Error("Chromium has ended"));
     waiting.set(++id, [resolve, reject]);
     child.stdio[3].write(`${JSON.stringify({ id, method, params, sessionId })}\0`);
   });
@@ -305,6 +312,43 @@ describe("Boosts in a real page", { skip: CHROMIUM_MISSING, concurrency: 4 }, ()
     assert.deepEqual(await shown(view), ["block", "block", "block"]);
     await view.click(100, 20);
     assert.equal((await result).kind, "zapped");
+  });
+
+  test("an old stop leaves a newer Zap alone", async () => {
+    const view = await open(LIST);
+    view.boosts(`ardiaBoosts.startZap(1, "meta", 3)`).catch(() => {});
+    const zapping = () => view.page(`!!document.querySelector("ardia-boost-zap")`);
+    await until(zapping, Boolean, "Zap starts");
+    await view.boosts("ardiaBoosts.stopZap(1)");
+    assert.equal(await zapping(), true);
+    await view.boosts("ardiaBoosts.stopZap(3)");
+    assert.equal(await zapping(), false);
+    assert.deepEqual(await view.boosts(`ardiaBoosts.startZap(1, "meta", 2)`), { kind: "done" });
+  });
+
+  test("an element with an important display of its own is hidden and comes back", async () => {
+    const view = await open(`<!doctype html><div id="ad" style="display: block !important; width: 200px; height: 100px">Ad</div><p>After</p>`);
+    const top = `document.querySelector("p").getBoundingClientRect().top`;
+    const hit = `document.elementFromPoint(50, 50)?.id ?? ""`;
+    const [before, under] = [await view.page(top), await view.page(hit)];
+    assert.equal(under, "ad");
+    await view.apply({ zappedSelectors: ["#ad"] });
+    assert.ok((await view.page(top)) < before, "the page closes the gap");
+    assert.notEqual(await view.page(hit), "ad");
+    await view.apply({ enabled: false });
+    assert.deepEqual([await view.page(top), await view.page(hit)], [before, under]);
+  });
+
+  test("shadow roots that leave the page are let go and themed again on return", async () => {
+    const view = await open(MIXED);
+    await view.apply({ theme: GREEN });
+    await view.readable("at rest");
+    assert.equal(await view.boosts("ardiaBoosts.readable.watched()"), 1);
+    await view.page(`window.kept = document.getElementById("host"); kept.remove()`);
+    await until(() => view.boosts("ardiaBoosts.readable.watched()"), (count) => count === 0, "the root is let go");
+    await view.page("document.body.append(kept)");
+    await until(() => view.boosts("ardiaBoosts.readable.watched()"), (count) => count === 1, "the root is back");
+    await view.readable("after its return");
   });
 
   test("a newer world takes the page over from an older one", async () => {

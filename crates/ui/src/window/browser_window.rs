@@ -418,7 +418,7 @@ impl BrowserWindowView {
         let replace_input =
             cx.new(|cx| TextInput::exact(crate::content::find_bar::REPLACE_PLACEHOLDER, cx));
         let rename_input = cx.new(|cx| TextInput::new("Name", cx));
-        let boosts = crate::boosts::BoostUiState::new(cx);
+        let boosts = crate::boosts::BoostUiState::new(window, cx);
         let people = cx.new(|_| {
             crate::profiles::layer::PeopleLayer::new(Arc::clone(&host), window_id.clone())
         });
@@ -451,7 +451,6 @@ impl BrowserWindowView {
             cx.subscribe_in(&find_input, window, Self::on_find_input),
             cx.subscribe_in(&replace_input, window, Self::on_replace_input),
             cx.subscribe_in(&rename_input, window, Self::on_rename_input),
-            cx.subscribe_in(&boosts.code_input, window, Self::on_boost_code_input),
             cx.on_blur(&rename_focus, window, |this, window, cx| {
                 this.commit_rename(window, cx)
             }),

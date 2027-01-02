@@ -1013,6 +1013,7 @@ export const SCENARIOS = Object.freeze({
       ...inBoosts("pick-serif", clickAt(749, 599), 800),
       ...inBoosts("larger-text", clickAt(891, 660), 1200, "type"),
       ...inBoosts("open-zap", clickAt(760, 750), 900),
+      ...inPage("approach-promo", "move", 690, 30, 200),
       ...inPage("hover-promo", "move", 710, 24, 1300, "zap-hover"),
       ...inPage("zap-promo", "click", 710, 24, 1200, "zapped"),
       ...inBoosts("pick-similar", clickAt(749, 750), 700),

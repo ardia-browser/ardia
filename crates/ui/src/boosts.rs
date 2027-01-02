@@ -1,7 +1,7 @@
 mod dock;
 mod trays;
 
-use gpui::{AnyElement, App, AppContext, Context, Entity, SharedString, Window};
+use gpui::{AnyElement, App, AppContext, Context, Entity, SharedString, Subscription, Window};
 use state::boosts::{
     BoostCase, BoostFont, MAX_SIZE_PCT, MIN_SIZE_PCT, SiteBoost, canonical_origin,
 };
@@ -46,12 +46,13 @@ pub struct BoostUiState {
     pub(crate) selected_stop: usize,
     pub(crate) refused: bool,
     pub(crate) code_input: Entity<TextInput>,
+    _typing: Subscription,
     pub(crate) synced_key: Option<(ProfileId, String, BoostCodeTab)>,
     pub(crate) synced_code: String,
 }
 
 impl BoostUiState {
-    pub(crate) fn new(cx: &mut Context<crate::BrowserWindowView>) -> Self {
+    pub(crate) fn new(window: &mut Window, cx: &mut Context<crate::BrowserWindowView>) -> Self {
         let code_input = cx.new(|cx| {
             let mut input = TextInput::exact("Custom CSS for this site…", cx).multiline();
             input.set_substitutions(
@@ -73,6 +74,11 @@ impl BoostUiState {
             code_tab: BoostCodeTab::Css,
             selected_stop: 0,
             refused: false,
+            _typing: cx.subscribe_in(
+                &code_input,
+                window,
+                crate::BrowserWindowView::on_boost_code_input,
+            ),
             code_input,
             synced_key: None,
             synced_code: String::new(),

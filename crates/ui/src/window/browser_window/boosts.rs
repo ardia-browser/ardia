@@ -51,7 +51,7 @@ impl BrowserWindowView {
         render_overlay(chrome, &self.boosts, tab, pane, window, cx)
     }
 
-    pub(super) fn on_boost_code_input(
+    pub(crate) fn on_boost_code_input(
         &mut self,
         _: &Entity<TextInput>,
         event: &InputEvent,
@@ -219,12 +219,20 @@ impl BrowserWindowView {
                 cx.notify();
             }
             BoostTray::Code => {
+                self.style_code_editor(cx);
                 if let Some((tab, origin, boost)) = self.active_boost_target() {
                     self.sync_code_editor(&tab.profile_id, &origin, &boost, false, cx);
                 }
             }
             _ => {}
         }
+    }
+
+    fn style_code_editor(&self, cx: &mut Context<Self>) {
+        let style = text_input::text_field_style(&self.look);
+        self.boosts
+            .code_input
+            .update(cx, |input, cx| input.set_style(style, cx));
     }
 
     fn close_boosts(&mut self) {
@@ -236,6 +244,7 @@ impl BrowserWindowView {
         }
         self.boosts.tray = BoostTray::None;
         self.boosts.synced_key = None;
+        self.boosts.refused = false;
     }
 
     fn refuse_boost(&mut self, why: &'static str, window: &mut Window, cx: &mut Context<Self>) {
@@ -345,6 +354,7 @@ impl BrowserWindowView {
     pub(super) fn boost_msg(&mut self, msg: BoostMsg, window: &mut Window, cx: &mut Context<Self>) {
         match msg {
             BoostMsg::Open(tab_id) => {
+                self.boosts.refused = false;
                 if let Some(prev) = self.boosts.open_tab.clone() {
                     self.host
                         .send(HostCommand::Boost(BoostCommand::StopZap(prev.clone())));
@@ -387,6 +397,7 @@ impl BrowserWindowView {
                     }));
                 }
                 if tray == BoostTray::Code {
+                    self.style_code_editor(cx);
                     self.sync_code_editor(&tab.profile_id, &origin, &boost, true, cx);
                 }
                 cx.notify();
@@ -560,6 +571,7 @@ impl BrowserWindowView {
                 }
             }
             BoostMsg::ResetAll => {
+                self.boosts.refused = false;
                 if let Some((tab, origin, _)) = self.active_boost_target() {
                     self.host
                         .send(HostCommand::Boost(BoostCommand::StopZap(tab.id.clone())));

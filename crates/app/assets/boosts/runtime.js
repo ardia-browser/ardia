@@ -260,12 +260,12 @@ if (!globalThis.ardiaBoosts) {
   let hasZaps = false;
   let lastHovered = null;
   const editable = (el) => !!el && (el.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ""));
-  const stopZap = (generation = 0) => {
-    endedZap = Math.max(endedZap, generation);
-    if (zap) zap.finish({ kind: "done" });
+  const stopZap = (generation = Infinity) => {
+    if (generation !== Infinity) endedZap = Math.max(endedZap, generation);
+    if (zap && zap.generation <= generation) zap.finish({ kind: "done" });
     return true;
   };
-  const HIDE = ":not([data-ardia-boost-ghost=\"1\"]){display:none!important}";
+  const HIDE = ":not([data-ardia-boost-ghost=\"1\"]){display:none!important;position:absolute!important;clip-path:inset(50%)!important;opacity:0!important;pointer-events:none!important}";
   const api = {
     async apply(cfg, sync = lastSync) {
       await rooted();
@@ -335,6 +335,7 @@ if (!globalThis.ardiaBoosts) {
         let hovered = null;
         let targets = [];
         const session = {
+          generation: generation === Infinity ? 0 : generation,
           level: Math.max(1, Math.min(4, Math.round(initialLevel || 1))),
           setLevel(next) {
             session.level = Math.max(1, Math.min(4, Math.round(next || 1)));

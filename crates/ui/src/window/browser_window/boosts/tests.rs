@@ -252,6 +252,10 @@ fn code_past_the_limit_is_refused_and_the_editor_shows_what_is_saved(cx: &mut Te
         view.boost_msg(BoostMsg::InsertSnippet(0), window, cx);
         assert_eq!(view.boosts.code_input.read(cx).text(), full);
         assert!(view.boosts.refused);
+        let caret = text_input::text_field_style(&view.look);
+        assert!(*view.boosts.code_input.read(cx).style() == caret);
+        view.boost_msg(BoostMsg::Close, window, cx);
+        assert!(!view.boosts.refused, "the next refusal says why again");
     });
     assert_eq!(saved_css(&browser, "https://one.example/"), Some(full));
 }

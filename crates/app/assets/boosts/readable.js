@@ -195,7 +195,13 @@ const makeReadable = (sheets) => {
     const changed = [...waiting].filter((el) => el.isConnected);
     waiting.clear();
     if (changed.some((el) => el === document.documentElement || el === document.body)) return restart();
-    const tops = changed.filter((el) => !changed.some((other) => other !== el && other.contains(el)));
+    for (const root of shadows) if (!root.host.isConnected) shadows.delete(root);
+    const all = new Set(changed);
+    const inside = (el) => {
+      for (let up = above(el); up; up = above(up)) if (all.has(up)) return true;
+      return false;
+    };
+    const tops = changed.filter((el) => !inside(el));
     for (const top of tops) {
       for (const el of walk(top)) {
         natural.delete(el);
@@ -221,7 +227,7 @@ const makeReadable = (sheets) => {
         }
       }
     }
-    if (waiting.size && !timer) timer = setTimeout(flush, 30);
+    if ((waiting.size || (shadows.size && records.some((record) => record.removedNodes.length))) && !timer) timer = setTimeout(flush, 30);
   };
   const clear = () => {
     for (const root of [document, ...shadows]) {
@@ -321,5 +327,5 @@ const makeReadable = (sheets) => {
     sizes = new Set();
     for (const name of ["still", "root", "sizes", "marks"]) sheets.set(name, "");
   };
-  return { start, stop, running: () => observer !== null };
+  return { start, stop, running: () => observer !== null, watched: () => shadows.size };
 };

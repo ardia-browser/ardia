@@ -47,12 +47,12 @@ pub(crate) fn tab_from(
     window: &mut Window,
     cx: &mut App,
 ) -> bool {
-    let Some(back) = crate::popovers::toast::plain_tab(event) else {
+    let Some(back) = super::sheets::sheet_tab_back(&event.keystroke) else {
         return false;
     };
-    if !crate::sidebar::app_menu::shown_on(crate::platform::current(cx))
-        || !focus.is_focused(window)
-    {
+    let tabs_chrome = crate::platform::PlatformCapabilities::for_os(crate::platform::current(cx))
+        .app_menu_button();
+    if !tabs_chrome || !focus.is_focused(window) {
         return false;
     }
     cx.stop_propagation();

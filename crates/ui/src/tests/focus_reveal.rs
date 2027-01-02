@@ -305,7 +305,12 @@ fn tab_keeps_below_the_fold_bookmarks_controls_in_view(cx: &mut TestAppContext) 
     } else {
         "ctrl-a"
     };
-    browser.keys(cx, select_all);
+    cx.simulate_keystrokes(window, select_all);
+    browser.redraw(cx);
+    assert!(
+        browser.bounds(cx, "bookmark-more-1").is_some(),
+        "selecting all bookmarks exposes per-row actions across the list"
+    );
     check_page_tab_scroll(
         cx,
         &browser,

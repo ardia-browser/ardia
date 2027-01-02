@@ -322,7 +322,7 @@ pub fn pose(
     list_height: f32,
 ) -> Pose {
     let frame = view::panel_frame(c, variant, list_height > 0.0);
-    pose_for_frame(c, spec, variant, frame, presence, list_height)
+    pose_for_frame(c, spec, variant, frame, presence, list_height, false)
 }
 
 fn pose_for_frame(
@@ -332,8 +332,13 @@ fn pose_for_frame(
     frame: Frame,
     (shown, field_fade_end): (f32, f32),
     list_height: f32,
+    compact: bool,
 ) -> Pose {
-    let height = view::panel_height(c, variant, list_height);
+    let height = if compact {
+        view::field_height(c, variant) + list_height
+    } else {
+        view::panel_height(c, variant, list_height)
+    };
     let full = Rect::new(frame.left, frame.top, frame.width, height);
     let scale = spec.shrunk + (1.0 - spec.shrunk) * shown;
     let trailing = variant == Variant::Dropdown && c.layout.trailing;
@@ -578,6 +583,7 @@ pub(crate) fn panel_layer_with_owner(
         frame,
         (shown, field_fade_end),
         look_list.height,
+        shown_panel.compact_at_start(&c.state.settings),
     );
     LOOK.with(|l| {
         *l.borrow_mut() = Some(Look {
@@ -601,6 +607,36 @@ pub(crate) fn panel_layer_with_owner(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn compact_opening_never_exceeds_the_settled_panel_height(cx: &mut gpui::TestAppContext) {
+        use crate::tests::support::{Browser, SteppedClock};
+        use state::settings::SettingsPatch;
+
+        let _clock = SteppedClock::start();
+        let browser = Browser::open(cx);
+        browser.new_tab(cx, "https://active.example");
+        browser.patch(
+            cx,
+            SettingsPatch::new()
+                .set("newTabOpens", "commandBar")
+                .set("newTabCommandBar", "compact")
+                .set("commandBarShowPinned", false),
+        );
+        browser.keys(cx, "cmd-t");
+        browser.redraw(cx);
+        motion_clock::advance(Duration::from_millis(80));
+        browser.redraw(cx);
+        let opening = browser.drawn(cx, "command-panel");
+        motion_clock::advance(Duration::from_secs(1));
+        browser.redraw(cx);
+        let settled = browser.drawn(cx, "command-panel");
+        assert!(
+            opening.size.height <= settled.size.height,
+            "{opening:?} > {settled:?}"
+        );
+        assert!(browser.bounds(cx, "command-go").is_none());
+    }
 
     #[gpui::test]
     fn closing_panel_reuses_unchanged_results_and_tracks_selection(cx: &mut gpui::TestAppContext) {

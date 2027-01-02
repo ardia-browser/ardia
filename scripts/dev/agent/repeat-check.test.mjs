@@ -393,6 +393,17 @@ test("each Node report of one wrapper is checked by itself, and their tests are 
   assert.match(notTheSame([run(parent + empty)], [run(parent + empty)]), /empty suites/, "one report can't hide another's empty suite");
 });
 
+test("a complete Node report counts after another framework's names, and a lone check mark doesn't", () => {
+  const python = "test_a (m.C.test_a) ... ok\nRan 1 test in 0.1s\n\nOK\n";
+  const name = "test_a (m.C.test_a)";
+  const tests = (output) => read(output).tests;
+  assert.deepEqual(tests(`${python}✔ race (1ms)\nℹ tests 1\nℹ suites 0\n`), identities(["race", name]));
+  assert.deepEqual(tests(`${python}▶ a\n  ✖ race (1ms)\n✖ a (2ms)\nℹ tests 1\nℹ suites 1\n✖ failing tests:\n✖ race (1ms)\n`), [id(["a", "race"]), id(["a"]), id([name])].sort());
+  for (const mark of ["✔ log (1ms)", "▶ log", "▶ log\n  ✔ part (1ms)"]) assert.deepEqual(tests(`${python}${mark}\ntest_b (m.C.test_b) ... FAIL\n`), identities([name, "test_b (m.C.test_b)"]), mark);
+  assert.deepEqual(tests(`${python}✔ log (1ms)\n${"more\n".repeat(100_001)}test_b (m.C.test_b) ... FAIL\n`), identities([name, "test_b (m.C.test_b)"]), "a long log");
+  assert.equal(tests(`${python}✔ race (1ms)\nℹ tests 2\nℹ suites 0\n`), null, "an incomplete report");
+});
+
 test("an empty Node report hides no test of another framework, and alone it ran nothing", () => {
   const none = "ℹ tests 0\nℹ suites 0\n";
   const python = "test_race (m.C.test_race) ... FAIL\nRan 1 test in 0.1s\n";

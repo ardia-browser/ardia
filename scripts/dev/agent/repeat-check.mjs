@@ -49,6 +49,7 @@ function showName(id) {
 const MAX_NAME_BYTES = 64 * 1024;
 const SWIFT_PASS = /^✔ (?:Test|Suite) .+ passed after [\d.]+ seconds\.$/;
 const NODE_ROW = /^((?: {2})*)(?:\u001b\[[\d;]*m)*([▶✔✖﹣⚠]) (.*)$/s;
+const LONGEST_TRIAL = 100_000;
 const FAILURES = "✖ failing tests:";
 const NODE_END = /^(.*?) (?:\u001b\[[\d;]*m)*\([\d.]+ms\)(?:\u001b\[[\d;]*m)*( # .*)?\r?$/s;
 
@@ -59,6 +60,7 @@ export function reader(command = []) {
   let [rows, opened, testCount, suiteCount] = [0, 0, null, null];
   let [nodeNames, failures, ambiguous] = [0, false, false];
   const reports = [];
+  let [trial, tried] = [null, false];
   const words = command.flatMap((word) => word.split(/[\s'"]+/));
   let framework = words.includes("--test") && words.some((word) => /(^|[\\/])node(\.exe)?$/i.test(word));
   let [none, panicked, panic, error, last] = [false, false, "", "", ""];
@@ -80,6 +82,22 @@ export function reader(command = []) {
     const repeated = failures && (last === FAILURES || last.startsWith("test at "));
     return indent === "" && !repeated && (mark === "▶" || NODE_END.test(raw));
   };
+  const startTrial = (raw) => {
+    if (tried || !startsReport(raw)) return false;
+    trial = { names: names.length, seen: [...seen], tail: tail.slice(0, -1), last, lines: [] };
+    return true;
+  };
+  const endTrial = () => {
+    const { lines, ...before } = trial;
+    [trial, tried, node, invalid, pending, rows, opened, nodeNames] = [null, true, false, false, null, 0, 0, 0];
+    names.length = before.names;
+    suites.length = 0;
+    seen.clear();
+    for (const [key, occurrence] of before.seen) seen.set(key, occurrence);
+    tail.splice(0, tail.length, ...before.tail);
+    last = before.last;
+    lines.forEach(line);
+  };
   const spec = (raw, text) => {
     if (invalid) return;
     const total = text.match(/^ℹ tests (\d+)$/);
@@ -88,6 +106,7 @@ export function reader(command = []) {
       invalid ||= pending !== null || suites.length > 0;
       testCount = Number(total[1]);
       node = true;
+      trial = null;
       return;
     }
     if (testCount !== null) {
@@ -98,7 +117,7 @@ export function reader(command = []) {
       endReport();
       if (invalid) return;
     }
-    if (!node && (seen.size || SWIFT_PASS.test(text))) return;
+    if (!node && (SWIFT_PASS.test(text) || (seen.size && !startTrial(raw)))) return;
     const row = raw.match(NODE_ROW);
     if (row) {
       node = true;
@@ -164,8 +183,11 @@ export function reader(command = []) {
     panicked = /panicked at .*:$/.test(text);
     error ||= text.match(/^\s*(?:error: ['"]?)?((?:\w+\.)*\w*(?:Error|Exception)\b.*)/)?.[1].trim() ?? "";
     if (text.trim()) last = text.trim();
+    trial?.lines.push(raw);
+    if (trial?.lines.length > LONGEST_TRIAL) endTrial();
   };
   const result = (failed) => {
+    if (trial) endTrial();
     names.sort();
     if (node) endReport();
     const ran = names.length > nodeNames || reports.some((report) => report.testCount);

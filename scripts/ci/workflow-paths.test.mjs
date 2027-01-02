@@ -690,25 +690,26 @@ test("Windows verifies signatures in CI and checks the release installer hash be
 });
 
 test("every platform job that restores uBlock Origin seeds and conditionally saves its cache", () => {
+  const expected = {
+    "_os-linux/package": "${{ matrix.cpu == 'x64' && steps.ubo.outputs.cache_hit != 'true' }}",
+    "_os-linux/test": "${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.ubo.outputs.cache_hit != 'true' }}",
+    "_os-macos/ubo-seed": "${{ steps.ubo.outputs.cache_hit != 'true' }}",
+    "_os-windows/package": "${{ steps.ubo.outputs.cache_hit != 'true' }}",
+    "_os-windows/test": "${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && steps.ubo.outputs.cache_hit != 'true' }}",
+  };
   const checked = [];
   for (const name of ["_os-linux", "_os-windows", "_os-macos"]) {
     for (const [id, job] of Object.entries(workflows[name].jobs)) {
       const ubo = job.steps.findIndex((step) => step.uses === "./.github/actions/ubo");
       if (ubo < 0) continue;
-      checked.push(`${name}/${id}`);
+      const key = `${name}/${id}`;
+      checked.push(key);
       const seed = job.steps.findIndex((step, index) => index > ubo && step.uses === "./.github/actions/ubo-seed");
-      assert.ok(seed > ubo, `${name}/${id} must run ubo-seed after ubo`);
-      const save = String(job.steps[seed].with?.save ?? "");
-      assert.ok(save.includes("steps.ubo.outputs.cache_hit != 'true'"), `${name}/${id} must save ubo-seed on cache miss`);
-      if (id === "test") {
-        assert.ok(
-          save.includes("github.ref == 'refs/heads/main' && github.event_name != 'pull_request'"),
-          `${name}/${id} must gate ubo-seed cache saves to main pushes`,
-        );
-      }
+      assert.ok(seed > ubo, `${key} must run ubo-seed after ubo`);
+      assert.equal(job.steps[seed].with?.save, expected[key], `${key} must use the exact ubo-seed save expression`);
     }
   }
-  assert.deepEqual(checked.sort(), ["_os-linux/package", "_os-linux/test", "_os-macos/ubo-seed", "_os-windows/package", "_os-windows/test"]);
+  assert.deepEqual(checked.sort(), Object.keys(expected).sort());
 });
 
 test("Linux CI fetches the engine and installs runtime packages concurrently and waits for both", { skip: process.platform === "win32" && "drives bash scripts" }, (t) => {
@@ -757,10 +758,10 @@ echo "done" > "$STATE_DIR/apt.done"
 exit "$APT_RC"
 `, { mode: 0o755 });
   const cases = [
-    { name: "success", env: { CHECK_OVERLAP: "1", APT_FAIL_WAIT: "0", FETCH_OUT: "/engine path\n", FETCH_ERR: "fetch note", FETCH_RC: "0", APT_RC: "0" }, ok: true, output: "dir=/engine path\n", errMatch: /fetch note/ },
-    { name: "apt fails", env: { CHECK_OVERLAP: "0", APT_FAIL_WAIT: "1", FETCH_OUT: "/engine path\n", FETCH_ERR: "fetch stderr line", FETCH_RC: "0", APT_RC: "7" }, ok: false, output: "", errMatch: /fetch stderr line/, waited: true },
-    { name: "fetch fails", env: { CHECK_OVERLAP: "0", APT_FAIL_WAIT: "0", FETCH_OUT: "/partial\n", FETCH_ERR: "fetch broke", FETCH_RC: "9", APT_RC: "0" }, ok: false, output: "", errMatch: /fetch broke/ },
-    { name: "fetch empty", env: { CHECK_OVERLAP: "0", APT_FAIL_WAIT: "0", FETCH_OUT: "", FETCH_ERR: "empty note", FETCH_RC: "0", APT_RC: "0" }, ok: false, output: "", errMatch: /empty note/ },
+    { name: "success", env: { CHECK_OVERLAP: "1", APT_FAIL_WAIT: "0", FETCH_OUT: "/engine path\n", FETCH_ERR: "fetch note", FETCH_RC: "0", APT_RC: "0" }, status: 0, output: "dir=/engine path\n", errMatch: /fetch note/ },
+    { name: "apt fails", env: { CHECK_OVERLAP: "0", APT_FAIL_WAIT: "1", FETCH_OUT: "/engine path\n", FETCH_ERR: "fetch stderr line", FETCH_RC: "0", APT_RC: "7" }, status: 7, output: "", errMatch: /fetch stderr line/, waited: true },
+    { name: "fetch fails", env: { CHECK_OVERLAP: "0", APT_FAIL_WAIT: "0", FETCH_OUT: "/partial\n", FETCH_ERR: "fetch broke", FETCH_RC: "9", APT_RC: "0" }, status: 9, output: "", errMatch: /fetch broke/ },
+    { name: "fetch empty", env: { CHECK_OVERLAP: "0", APT_FAIL_WAIT: "0", FETCH_OUT: "", FETCH_ERR: "empty note", FETCH_RC: "0", APT_RC: "0" }, status: 1, output: "", errMatch: /empty note/ },
   ];
   for (const c of cases) {
     const stateDir = join(dir, c.name.replaceAll(" ", "-"));
@@ -773,7 +774,7 @@ exit "$APT_RC"
       timeout: STUCK,
       env: { ...process.env, CPU: "x64", RUNNER_TEMP: stateDir, STATE_DIR: stateDir, GITHUB_OUTPUT: output, ...c.env },
     });
-    assert.equal(run.status === 0, c.ok, `${c.name}: status=${run.status} stderr=${run.stderr}`);
+    assert.equal(run.status, c.status, `${c.name}: status=${run.status} stderr=${run.stderr}`);
     assert.equal(readFileSync(output, "utf8"), c.output, c.name);
     assert.match(run.stderr, c.errMatch, c.name);
     if (c.waited) assert.ok(existsSync(join(stateDir, "fetch.done")), `${c.name} must wait for background fetch`);

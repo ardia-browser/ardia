@@ -4,13 +4,20 @@ through WaylandToplevelExtension, which only an xdg_toplevel window is, but ever
 host is a WaylandHostedWindow with no shell role. DesktopWindowTreeHostLinux::SupportsMouseLock() was false for every
 page, so a game's pointer lock never reached the compositor: the cursor left the page, reached the sidebar's edge and
 the next monitor. SupportsPointerLock() and LockPointer() move to WaylandExtension, which every WaylandWindow is.
-Compositors differ on which surface activates a pointer constraint for a subsurface: Mutter and Hyprland match the
-pointer-focused subsurface (root_surface), while Sway/wlroots and KWin match the keyboard-focused / active toplevel
-(host_surface) and intersect the constraint with host_surface's input region. For a hosted window,
+Compositors differ on which surface activates a pointer constraint for a subsurface: Mutter matches the
+pointer-focused subsurface (root_surface), while Hyprland, Sway/wlroots and KWin match the keyboard-focused / active
+toplevel (host_surface) and intersect the constraint with host_surface's input region. For a hosted window,
 WaylandZwpPointerConstraints notifies the GPUI host via g_ardia_wayland_hosted_pointer_lock before requesting locks on
 both surfaces (so GPUI lifts the locking subsurface above host_surface and restores a full host input region for the
 lock duration), drops the unused constraint once either activates, unlocks only for the owning page when it detaches,
 reattaches, or closes, and guards missing seat/pointer handles so touch or mouse-disconnect paths never dereference null.
+Hyprland is the one compositor that moves pointer focus to the surface whose constraint activates, and its wl_pointer.leave
+releases every held button first, so a host lock asked for mid-press ended the press for good (#21275). It is recognized by
+its hyprland_* globals. There, a lock asked for with a button down goes to the page surface alone, relative motion starts
+at once in place of wl_pointer.motion, and the host lock follows on the first pointer frame with no button down. Once
+the host lock has pulled the pointer onto host_surface, WaylandPointer keeps the owning page as the focused window, so
+relative motion and buttons still reach it. Sway and KWin lock only through host_surface and keep the pointer where it
+is, so they get both locks at once, held button or not.
 --- a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 @@ -37,6 +37,8 @@
@@ -46,6 +53,148 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
    pending_activation_ = false;
    SetHostedKeyboardFocus(false);
    HideChildPopups();
+--- a/ui/ozone/platform/wayland/host/wayland_pointer.cc
++++ b/ui/ozone/platform/wayland/host/wayland_pointer.cc
+@@ -8,6 +8,7 @@
+ #include <wayland-util.h>
+ 
+ #include <optional>
++#include <utility>
+ 
+ #include "base/logging.h"
+ #include "base/notimplemented.h"
+@@ -25,6 +26,7 @@
+ #include "ui/ozone/platform/wayland/host/wayland_window.h"
+ #include "ui/ozone/platform/wayland/host/wayland_window_drag_controller.h"
+ #include "ui/ozone/platform/wayland/host/wayland_window_manager.h"
++#include "ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h"
+ 
+ uint64_t (*g_ardia_wayland_pointer_target)(uint64_t, float*, float*) = nullptr;
+ 
+@@ -75,6 +77,7 @@ bool WaylandPointer::RoutedPress(const WaylandWindow& origin,
+ }
+ 
+ void WaylandPointer::RefreshHostedPointer() {
++  RefreshPageLockedOnHost(false);
+   if (!entered_page_ || !g_ardia_wayland_pointer_target ||
+       connection_->IsDragInProgress() || HasPressedButton()) {
+     return;
+@@ -132,6 +135,42 @@ void WaylandPointer::RefreshHostedPointer() {
+   }
+ }
+ 
++void WaylandPointer::FocusPageLockedOnHost(WaylandHostedWindow& page) {
++  if (!entered_surface_ || entered_surface_ != page.host_surface()) {
++    return;
++  }
++  auto weak_page = page.AsWeakPtr();
++  delegate_->OnPointerFrameEvent();
++  if (!weak_page) {
++    return;
++  }
++  on_locked_host_ = true;
++  delegate_->OnPointerFocusChanged(weak_page.get(),
++                                   delegate_->GetPointerLocation(),
++                                   EventTimeForNow(),
++                                   wl::EventDispatchPolicy::kImmediate);
++}
++
++void WaylandPointer::RefreshPageLockedOnHost(bool moved) {
++  if (!on_locked_host_) {
++    return;
++  }
++  auto* focused =
++      connection_->window_manager()->GetCurrentPointerFocusedWindow();
++  auto* page = focused ? focused->AsWaylandHostedWindow() : nullptr;
++  auto* constraints = connection_->zwp_pointer_constraints();
++  if (page && (HasPressedButton() ||
++               (page->host_surface() == entered_surface_ &&
++                (!moved || (constraints && constraints->host_locked()))))) {
++    return;
++  }
++  on_locked_host_ = false;
++  delegate_->OnPointerFrameEvent();
++  delegate_->OnPointerFocusChanged(nullptr, delegate_->GetPointerLocation(),
++                                   EventTimeForNow(),
++                                   wl::EventDispatchPolicy::kImmediate);
++}
++
+ WaylandPointer::~WaylandPointer() {
+   // If a cursor already exists, we need to reset it first before
+   // destroying the pointer to prevent dangling references.
+@@ -198,6 +237,13 @@ void WaylandPointer::OnLeave(void* data,
+                       window ? window->GetBoundsInDIP().ToString() : "null");
+ 
+   self->connection_->serial_tracker().ResetSerial(wl::SerialType::kMouseEnter);
++  if (std::exchange(self->on_locked_host_, false)) {
++    self->delegate_->OnPointerFrameEvent();
++    self->delegate_->OnPointerFocusChanged(
++        nullptr, self->delegate_->GetPointerLocation(), timestamp,
++        wl::EventDispatchPolicy::kImmediate);
++    return;
++  }
+   self->delegate_->OnPointerFocusChanged(nullptr,
+                                          self->delegate_->GetPointerLocation(),
+                                          timestamp, GetEventDispatchPolicy());
+@@ -215,6 +261,12 @@ void WaylandPointer::OnMotion(void* data,
+ 
+   self->entered_location_ =
+       gfx::PointF(wl_fixed_to_double(surface_x), wl_fixed_to_double(surface_y));
++  self->RefreshPageLockedOnHost(true);
++  auto* constraints = self->connection_->zwp_pointer_constraints();
++  if (self->on_locked_host_ ||
++      (constraints && constraints->relative_motion_only())) {
++    return;
++  }
+   if (self->routed_page_.get() != self->entered_page_.get()) {
+     self->RefreshHostedPointer();
+   }
+@@ -303,6 +355,9 @@ void WaylandPointer::OnFrame(void* data, wl_pointer* pointer) {
+   // next frame will set it when necessary.
+   self->axis_source_received_ = false;
+   self->delegate_->OnPointerFrameEvent();
++  if (auto* constraints = self->connection_->zwp_pointer_constraints()) {
++    constraints->OnPointerFrame(self->entered_surface_);
++  }
+ }
+ 
+ // static
+--- a/ui/ozone/platform/wayland/host/wayland_pointer.h
++++ b/ui/ozone/platform/wayland/host/wayland_pointer.h
+@@ -32,6 +32,7 @@ enum class EventDispatchPolicy;
+ namespace ui {
+ 
+ class WaylandConnection;
++class WaylandHostedWindow;
+ class WaylandWindow;
+ 
+ // Wraps the wl_pointer object and injects event data through
+@@ -53,6 +54,8 @@ class WaylandPointer {
+   wl_pointer* wl_object() const { return obj_.get(); }
+   wl_surface* entered_surface() const { return entered_surface_; }
+   bool RoutedPress(const WaylandWindow& origin, uint32_t serial) const;
++  bool HasPressedButton() const;
++  void FocusPageLockedOnHost(WaylandHostedWindow& page);
+ 
+  private:
+   // wl_pointer_listener callbacks:
+@@ -107,14 +110,15 @@ class WaylandPointer {
+                                       uint32_t axis,
+                                       uint32_t direction);
+ 
+-  bool HasPressedButton() const;
+   void RefreshHostedPointer();
++  void RefreshPageLockedOnHost(bool moved);
+ 
+   std::optional<uint32_t> press_serial_;
+   base::WeakPtr<WaylandWindow> entered_page_;
+   gfx::PointF entered_location_;
+   gfx::Vector2dF page_offset_;
+   base::WeakPtr<WaylandWindow> routed_page_;
++  bool on_locked_host_ = false;
+   wl::Object<wl_pointer> obj_;
+   raw_ptr<wl_surface> entered_surface_ = nullptr;
+   const raw_ptr<WaylandConnection> connection_;
 --- a/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_toplevel_window.cc
 @@ -38,7 +38,6 @@
@@ -145,8 +294,20 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
    bool CanAcceptEvent(const Event& event) override;
 --- a/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.cc
-@@ -13,6 +13,9 @@
+@@ -6,17 +6,32 @@
+ 
+ #include <pointer-constraints-unstable-v1-client-protocol.h>
+ 
++#include <algorithm>
++#include <utility>
++
+ #include "base/logging.h"
+ #include "ui/ozone/platform/wayland/host/wayland_connection.h"
++#include "ui/ozone/platform/wayland/host/wayland_hosted_window.h"
+ #include "ui/ozone/platform/wayland/host/wayland_pointer.h"
+ #include "ui/ozone/platform/wayland/host/wayland_seat.h"
  #include "ui/ozone/platform/wayland/host/wayland_surface.h"
++#include "ui/ozone/platform/wayland/host/wayland_window.h"
  #include "ui/ozone/platform/wayland/host/wayland_zwp_relative_pointer_manager.h"
  
 +extern void (*g_ardia_wayland_hosted_pointer_lock)(void* page_surface,
@@ -155,16 +316,22 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
  namespace ui {
  
  namespace {
-@@ -57,23 +60,63 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
+ constexpr uint32_t kMinVersion = 1;
++
++bool LockMovesPointerFocus(const WaylandConnection& connection) {
++  return std::ranges::any_of(
++      connection.available_globals(), [](const auto& global) {
++        return global.first.starts_with("hyprland_");
++      });
++}
+ }
+ 
+ // static
+@@ -57,23 +72,116 @@ WaylandZwpPointerConstraints::WaylandZwpPointerConstraints(
  
  WaylandZwpPointerConstraints::~WaylandZwpPointerConstraints() = default;
  
 -void WaylandZwpPointerConstraints::LockPointer(WaylandSurface* surface) {
--  locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(
--      obj_.get(), surface->surface(),
--      connection_->seat()->pointer()->wl_object(), nullptr,
--      ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT));
--
 +void WaylandZwpPointerConstraints::LockPointer(WaylandSurface* surface,
 +                                               wl_surface* host_surface) {
 +  UnlockPointer();
@@ -182,32 +349,38 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
 +      g_ardia_wayland_hosted_pointer_lock(surface->surface(), true);
 +    }
 +  }
-   static constexpr zwp_locked_pointer_v1_listener kLockedPointerListener = {
-       .locked = &OnLocked,
-       .unlocked = &OnUnlocked,
-   };
 +  locked_owner_ = reinterpret_cast<uintptr_t>(surface);
-+  locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(
+   locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(
+-      obj_.get(), surface->surface(),
+-      connection_->seat()->pointer()->wl_object(), nullptr,
 +      obj_.get(), surface->surface(), pointer, nullptr,
-+      ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT));
-   zwp_locked_pointer_v1_add_listener(locked_pointer_.get(),
-                                      &kLockedPointerListener, this);
+       ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT));
++  Listen(locked_pointer_.get());
 +  if (host_surface) {
-+    host_locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(
-+        obj_.get(), host_surface, pointer, nullptr,
-+        ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT));
-+    zwp_locked_pointer_v1_add_listener(host_locked_pointer_.get(),
-+                                       &kLockedPointerListener, this);
++    hosted_page_ = surface->root_window()->AsWeakPtr();
++    wl_surface* entered = connection_->seat()->pointer()->entered_surface();
++    if (LockMovesPointerFocus(*connection_) && entered != host_surface &&
++        connection_->seat()->pointer()->HasPressedButton()) {
++      host_lock_deferred_ = true;
++      if (entered == surface->surface()) {
++        relative_motion_only_ = true;
++        EnableRelativeMotion();
++      }
++    } else {
++      LockHost(host_surface);
++    }
 +  }
 +  connection_->Flush();
- }
++}
  
- void WaylandZwpPointerConstraints::UnlockPointer() {
++void WaylandZwpPointerConstraints::UnlockPointer() {
 +  uintptr_t notify_page = host_lock_page_surface_;
 +  host_lock_page_surface_ = 0;
 +  locked_owner_ = 0;
-   locked_pointer_.reset();
--  connection_->zwp_relative_pointer_manager()->DisableRelativePointer();
++  hosted_page_.reset();
++  host_lock_deferred_ = false;
++  relative_motion_only_ = false;
++  locked_pointer_.reset();
 +  host_locked_pointer_.reset();
 +  if (auto* rel = connection_->zwp_relative_pointer_manager()) {
 +    rel->DisableRelativePointer();
@@ -223,22 +396,82 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
 +  if (owner && reinterpret_cast<uintptr_t>(owner) == locked_owner_) {
 +    UnlockPointer();
 +  }
++}
++
++void WaylandZwpPointerConstraints::OnPointerFrame(wl_surface* entered) {
++  if (!hosted_page_ || (!host_lock_deferred_ && !relative_motion_only_)) {
++    return;
++  }
++  auto* page = hosted_page_->AsWaylandHostedWindow();
++  const bool on_page =
++      page->root_surface() && page->root_surface()->surface() == entered;
++  const bool on_locked_host =
++      host_locked_pointer_ && page->host_surface() == entered;
++  if (!on_page && !on_locked_host) {
++    if (relative_motion_only_) {
++      relative_motion_only_ = false;
++      connection_->zwp_relative_pointer_manager()->DisableRelativePointer();
++    }
++    return;
++  }
++  if (!host_lock_deferred_ ||
++      connection_->seat()->pointer()->HasPressedButton()) {
++    return;
++  }
++  host_lock_deferred_ = false;
++  LockHost(page->host_surface());
++  connection_->Flush();
++}
++
++void WaylandZwpPointerConstraints::Listen(
++    zwp_locked_pointer_v1* locked_pointer) {
+   static constexpr zwp_locked_pointer_v1_listener kLockedPointerListener = {
+       .locked = &OnLocked,
+       .unlocked = &OnUnlocked,
+   };
+-  zwp_locked_pointer_v1_add_listener(locked_pointer_.get(),
+-                                     &kLockedPointerListener, this);
++  zwp_locked_pointer_v1_add_listener(locked_pointer, &kLockedPointerListener,
++                                     this);
+ }
+ 
+-void WaylandZwpPointerConstraints::UnlockPointer() {
+-  locked_pointer_.reset();
+-  connection_->zwp_relative_pointer_manager()->DisableRelativePointer();
++void WaylandZwpPointerConstraints::LockHost(wl_surface* host_surface) {
++  host_locked_pointer_.reset(zwp_pointer_constraints_v1_lock_pointer(
++      obj_.get(), host_surface, connection_->seat()->pointer()->wl_object(),
++      nullptr, ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_ONESHOT));
++  Listen(host_locked_pointer_.get());
++}
++
++void WaylandZwpPointerConstraints::EnableRelativeMotion() {
++  if (auto* rel = connection_->zwp_relative_pointer_manager()) {
++    rel->EnableRelativePointer();
++  }
  }
  
  // static
-@@ -81,7 +124,17 @@ void WaylandZwpPointerConstraints::OnLocked(
+@@ -81,7 +189,24 @@ void WaylandZwpPointerConstraints::OnLocked(
      void* data,
      struct zwp_locked_pointer_v1* locked_pointer) {
    auto* self = static_cast<WaylandZwpPointerConstraints*>(data);
 -  self->connection_->zwp_relative_pointer_manager()->EnableRelativePointer();
 +  if (locked_pointer == self->locked_pointer_.get()) {
 +    self->host_locked_pointer_.reset();
++    self->host_lock_deferred_ = false;
 +  } else {
 +    self->locked_pointer_.reset();
 +  }
-+  if (self->connection_->seat() && self->connection_->seat()->pointer()) {
-+    if (auto* rel = self->connection_->zwp_relative_pointer_manager()) {
-+      rel->EnableRelativePointer();
++  auto* seat = self->connection_->seat();
++  if (seat && seat->pointer()) {
++    if (!std::exchange(self->relative_motion_only_, false)) {
++      self->EnableRelativeMotion();
++    }
++    if (self->host_locked_pointer_ && self->hosted_page_ &&
++        LockMovesPointerFocus(*self->connection_)) {
++      seat->pointer()->FocusPageLockedOnHost(
++          *self->hosted_page_->AsWaylandHostedWindow());
 +    }
 +  }
 +  self->connection_->Flush();
@@ -247,13 +480,14 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
  // static
 --- a/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h
 +++ b/ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.h
-@@ -5,9 +5,13 @@
+@@ -5,13 +5,19 @@
  #ifndef UI_OZONE_PLATFORM_WAYLAND_HOST_WAYLAND_ZWP_POINTER_CONSTRAINTS_H_
  #define UI_OZONE_PLATFORM_WAYLAND_HOST_WAYLAND_ZWP_POINTER_CONSTRAINTS_H_
  
 +#include <cstdint>
 +
  #include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
  #include "ui/ozone/platform/wayland/common/wayland_object.h"
  
 +struct wl_surface;
@@ -261,7 +495,12 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
  namespace ui {
  
  class WaylandConnection;
-@@ -33,8 +37,10 @@ class WaylandZwpPointerConstraints
+ class WaylandSurface;
++class WaylandWindow;
+ 
+ // Wraps the zwp_pointer_constraints_v1 object.
+ class WaylandZwpPointerConstraints
+@@ -33,8 +39,14 @@ class WaylandZwpPointerConstraints
        delete;
    ~WaylandZwpPointerConstraints();
  
@@ -270,16 +509,29 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
 +                   wl_surface* host_surface = nullptr);
    void UnlockPointer();
 +  void UnlockOwner(WaylandSurface* owner);
++
++  void OnPointerFrame(wl_surface* entered);
++  bool relative_motion_only() const { return relative_motion_only_; }
++  bool host_locked() const { return !!host_locked_pointer_; }
  
   private:
    // zwp_locked_pointer_v1_listener callbacks:
-@@ -45,6 +51,9 @@ class WaylandZwpPointerConstraints
+@@ -43,8 +55,18 @@ class WaylandZwpPointerConstraints
+   static void OnUnlocked(void* data,
+                          struct zwp_locked_pointer_v1* locked_pointer);
  
++  void Listen(zwp_locked_pointer_v1* locked_pointer);
++  void LockHost(wl_surface* host_surface);
++  void EnableRelativeMotion();
++
    wl::Object<zwp_pointer_constraints_v1> obj_;
    wl::Object<zwp_locked_pointer_v1> locked_pointer_;
 +  wl::Object<zwp_locked_pointer_v1> host_locked_pointer_;
 +  uintptr_t locked_owner_ = 0;
 +  uintptr_t host_lock_page_surface_ = 0;
++  base::WeakPtr<WaylandWindow> hosted_page_;
++  bool host_lock_deferred_ = false;
++  bool relative_motion_only_ = false;
    const raw_ptr<WaylandConnection> connection_;
  };
  

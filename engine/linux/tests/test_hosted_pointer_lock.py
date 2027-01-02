@@ -1,6 +1,8 @@
+import pathlib
 import re
+import tempfile
 import unittest
-from support import ROOT
+from support import ROOT, compile_and_run
 
 PATCHES = ROOT.parent / 'patches'
 PATCH = PATCHES / 'chromium-linux-wayland-hosted-pointer-lock.patch'
@@ -10,6 +12,7 @@ EXTENSION = 'ui/platform_window/extensions/wayland_extension.h'
 WINDOW = 'ui/ozone/platform/wayland/host/wayland_window.'
 TOPLEVEL = 'ui/ozone/platform/wayland/host/wayland_toplevel_window.'
 CONSTRAINTS = 'ui/ozone/platform/wayland/host/wayland_zwp_pointer_constraints.'
+POINTER = 'ui/ozone/platform/wayland/host/wayland_pointer.cc'
 HOSTED_WINDOW = 'ui/ozone/platform/wayland/host/wayland_hosted_window.cc'
 MOUSE_LOCK_ENTRY_POINTS = ('SupportsMouseLock', 'LockMouse', 'UnlockMouse')
 POINTER_LOCK_DECLARATIONS = ('  virtual bool SupportsPointerLock() = 0;', '  virtual void LockPointer(bool enabled) = 0;')
@@ -53,6 +56,41 @@ def hunks(patch_text):
 
 def after(text, marker):
     return text[text.index(marker):]
+
+
+def functions(files, path, prefix):
+    text = ''.join(hunk.text('after') for hunk in files.get(path, []))
+    found = re.findall(rf'^(?:void|bool) {prefix}\w*\([^;{{]*\) {{\n.*?^}}\n', text, re.M | re.S)
+    return '\n'.join(found)
+
+
+def between(files, path, start, end, otherwise):
+    text = ''.join(hunk.text('after') for hunk in files.get(path, []))
+    if start not in text:
+        return otherwise
+    found = after(text, start)
+    return found[:found.index(end) + len(end)]
+
+
+def pointer_lock_model(files):
+    restores = 'WaylandPointer::RefreshPageLockedOnHost(' in functions(files, POINTER, 'WaylandPointer::')
+    return {
+        'pointer_lock.inc': '\n'.join([
+            f'#define RESTORES_FOCUS {int(restores)}',
+            functions(files, CONSTRAINTS + 'cc', 'LockMovesPointerFocus'),
+            functions(files, CONSTRAINTS + 'cc', 'WaylandZwpPointerConstraints::'),
+            functions(files, POINTER, 'WaylandPointer::(?:FocusPageLockedOnHost|RefreshPageLockedOnHost)')
+            if restores else 'void WaylandPointer::RefreshPageLockedOnHost(bool) {}',
+        ]),
+        'pointer_leave.inc': between(
+            files, POINTER, '  if (std::exchange(self->on_locked_host_, false)) {', 'GetEventDispatchPolicy());\n',
+            '  self->delegate_->OnPointerFocusChanged(nullptr, {}, timestamp, GetEventDispatchPolicy());\n'),
+        'pointer_motion.inc': between(
+            files, POINTER, '  self->RefreshPageLockedOnHost(true);\n', '    return;\n  }\n', ''),
+        'pointer_frame.inc': between(
+            files, POINTER, '  if (auto* constraints = self->connection_->zwp_pointer_constraints()) {\n',
+            '(self->entered_surface_);\n  }\n', ''),
+    }
 
 
 class HostedPointerLockTests(unittest.TestCase):
@@ -125,6 +163,14 @@ class HostedPointerLockTests(unittest.TestCase):
         hosted_cc = ''.join(hunk.text('after') for hunk in self.files[HOSTED_WINDOW])
         self.assertIn('void (*g_ardia_wayland_hosted_pointer_lock)(void* page_surface,', hosted_cc)
         self.assertEqual(hosted_cc.count('LockPointer(false);'), 3)
+
+    def test_a_held_button_survives_the_lock_in_every_state_on_every_kind_of_compositor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            for name, text in pointer_lock_model(self.files).items():
+                pathlib.Path(directory, name).write_text(text)
+            output = compile_and_run(self, 'hosted-pointer-lock', [ROOT / 'tests/fixtures/hosted_pointer_lock.cc'],
+                                     extra_includes=[directory])
+        self.assertRegex(output, r'^ok \d{4,}\n$')
 
     def test_hosted_pages_keep_the_lock_they_inherit(self):
         hosted = HOSTED.read_text()

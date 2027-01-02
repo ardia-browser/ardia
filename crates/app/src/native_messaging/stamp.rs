@@ -152,6 +152,7 @@ fn places_digest(places: &Places) -> String {
     };
     hasher.update(STAMP_VERSION.to_le_bytes());
     push_bytes(&mut hasher, places.system_dir.as_os_str().as_bytes());
+    push_bytes(&mut hasher, places.cryptex_dir.as_os_str().as_bytes());
     hasher.update((places.known.len() as u64).to_le_bytes());
     for host in &places.known {
         push_bytes(&mut hasher, host.name.as_bytes());
@@ -179,17 +180,17 @@ pub(super) fn capture_source_fingerprint(
     referenced_helper_paths: &[String],
 ) -> SourceFingerprint {
     let system_dir = stat_followed(&places.system_dir);
-    let system_manifests = if system_dir.is_some() {
-        watched
-            .iter()
-            .map(|name| {
-                let stat = stat_followed(&manifest_path(&places.system_dir, name));
-                (name.clone(), stat)
-            })
-            .collect()
-    } else {
-        BTreeMap::new()
-    };
+    let system_manifests = watched
+        .iter()
+        .filter_map(|name| {
+            let path = places.cryptex_manifest(name).or_else(|| {
+                system_dir
+                    .as_ref()
+                    .map(|_| manifest_path(&places.system_dir, name))
+            })?;
+            Some((name.clone(), stat_followed(&path)))
+        })
+        .collect();
     let known_helpers = places
         .known
         .iter()

@@ -28,6 +28,9 @@ fn scratch() -> Scratch {
     crate::test_folders::create_dir_all(&system_dir).expect("system");
     let places = Places {
         system_dir,
+        cryptex_dir: root
+            .path()
+            .join("System/Cryptexes/App/Library/Google/Chrome/NativeMessagingHosts"),
         known: vec![
             known("com.vault.one", "One", &helper(&apps, "One"), &["aaaa"]),
             known(
@@ -149,6 +152,36 @@ fn apples_host_comes_only_from_its_own_registration() {
     .expect("system");
     assert_eq!(sync_hosts(&s.data, &s.places).registered, 1);
     assert_eq!(manifest(&s, "com.apple.passwordmanager"), Some(apple));
+}
+
+#[test]
+fn apple_passwords_tracks_the_cryptex_manifest_without_chrome() {
+    let s = scratch();
+    let name = "com.apple.passwordmanager";
+    let tool = helper(&s.apps, "Passwords");
+    install(&tool, 0o755);
+    let apple = json!({"name": name, "path": tool, "type": "stdio", "allowed_origins": ["chrome-extension://apple/"]});
+    crate::test_folders::create_dir_all(&s.places.cryptex_dir).expect("cryptex");
+    let path = manifest_path(&s.places.cryptex_dir, name);
+    std::fs::remove_dir(&s.places.system_dir).expect("no Chrome");
+    sync_hosts_if_stale(&s.data, &s.places);
+    std::fs::write(&path, apple.to_string()).expect("Apple manifest");
+    sync_hosts_if_stale(&s.data, &s.places);
+    assert_eq!(manifest(&s, name), Some(apple.clone()));
+
+    crate::test_folders::create_dir_all(&s.places.system_dir).expect("Chrome");
+    let mut legacy = apple.clone();
+    legacy["description"] = json!("legacy");
+    std::fs::write(
+        manifest_path(&s.places.system_dir, name),
+        legacy.to_string(),
+    )
+    .expect("legacy");
+    sync_hosts_if_stale(&s.data, &s.places);
+    assert_eq!(manifest(&s, name), Some(apple));
+    std::fs::remove_file(path).expect("remove cryptex manifest");
+    sync_hosts_if_stale(&s.data, &s.places);
+    assert_eq!(manifest(&s, name), Some(legacy));
 }
 
 #[test]
@@ -497,6 +530,7 @@ fn adguard_host_is_registered_when_installed_with_its_expected_origins() {
 
     let places = Places {
         system_dir,
+        cryptex_dir: root.path().join("cryptex"),
         known: vec![local_adguard.clone()],
         system_registered: vec![],
     };

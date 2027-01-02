@@ -101,6 +101,7 @@ pub const SYSTEM_REGISTERED: &[&str] = &["com.apple.passwordmanager"];
 #[derive(Clone, Debug)]
 pub struct Places {
     pub system_dir: PathBuf,
+    pub cryptex_dir: PathBuf,
     pub known: Vec<KnownHost>,
     pub system_registered: Vec<String>,
 }
@@ -109,8 +110,24 @@ impl Default for Places {
     fn default() -> Self {
         Places {
             system_dir: PathBuf::from(CHROME_SYSTEM_DIR),
+            cryptex_dir: PathBuf::from(
+                "/System/Cryptexes/App/Library/Google/Chrome/NativeMessagingHosts",
+            ),
             known: known_hosts(),
             system_registered: SYSTEM_REGISTERED.iter().map(|s| (*s).to_owned()).collect(),
+        }
+    }
+}
+
+impl Places {
+    pub(super) fn cryptex_manifest(&self, name: &str) -> Option<PathBuf> {
+        if name != "com.apple.passwordmanager" {
+            return None;
+        }
+        let path = manifest_path(&self.cryptex_dir, name);
+        match std::fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            _ => Some(path),
         }
     }
 }
@@ -160,12 +177,15 @@ fn read_system_manifest(path: &Path) -> SystemManifestRead {
 }
 
 fn inspect_system_manifest(
-    system_dir: &Path,
+    places: &Places,
     name: &str,
     expected_stamp: Option<&FileStamp>,
     known_helpers: &[HelperStamp],
 ) -> SystemManifestInspection {
-    let (bytes, stamp) = match read_system_manifest(&manifest_path(system_dir, name)) {
+    let path = places
+        .cryptex_manifest(name)
+        .unwrap_or_else(|| manifest_path(&places.system_dir, name));
+    let (bytes, stamp) = match read_system_manifest(&path) {
         SystemManifestRead::Missing => {
             return SystemManifestInspection {
                 usable: None,
@@ -263,7 +283,7 @@ fn discover_hosts(places: &Places, watched: &BTreeSet<String>) -> DiscoveredHost
             .get(&host.name)
             .and_then(Option::as_ref);
         let inspection = inspect_system_manifest(
-            &places.system_dir,
+            places,
             &host.name,
             expected_stamp,
             &pre_source.known_helpers,
@@ -297,12 +317,8 @@ fn discover_hosts(places: &Places, watched: &BTreeSet<String>) -> DiscoveredHost
             .system_manifests
             .get(name)
             .and_then(Option::as_ref);
-        let inspection = inspect_system_manifest(
-            &places.system_dir,
-            name,
-            expected_stamp,
-            &pre_source.known_helpers,
-        );
+        let inspection =
+            inspect_system_manifest(places, name, expected_stamp, &pre_source.known_helpers);
         if inspection.read_error {
             unreadable.insert(name.clone());
         }

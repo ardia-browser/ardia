@@ -4,7 +4,9 @@ use std::path::Path;
 use base64::Engine as _;
 use rusqlite::{Connection, OpenFlags, params};
 
-use omnibox::safety::{LONGEST_ID, LONGEST_TITLE, clamp_text, is_clean_id, is_clean_url};
+use omnibox::safety::{
+    LONGEST_ID, LONGEST_TITLE, clamp_text, clean_title, is_clean_id, is_clean_url,
+};
 
 use super::{Baseline, ImportBatches, Phase, SHARE_KEY_PREFIX};
 use crate::history::{Transition, keeps_url};
@@ -338,7 +340,7 @@ fn read_visits(
                 if keeps_url(&url) {
                     visits.push((
                         url,
-                        clamp_text(&title.unwrap_or_default(), LONGEST_TITLE),
+                        clean_title(&title.unwrap_or_default()),
                         at,
                         space.filter(|s| is_clean_id(s)),
                         Transition::from_key(transition.as_deref().unwrap_or("other")),

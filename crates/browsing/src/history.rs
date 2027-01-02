@@ -1,4 +1,4 @@
-use omnibox::safety::{LONGEST_TITLE, LONGEST_URL, clamp_text};
+use omnibox::safety::{LONGEST_URL, clamp_text, clean_title};
 
 use crate::url::is_syncable_url;
 
@@ -118,10 +118,10 @@ impl PageTally {
             self.last_visit_ms = visited_ms;
         }
         self.visits = self.visits.saturating_add(1);
+        let title = stored_title(title);
         if !title.is_empty() && self.titled_at.is_none_or(|at| (visited_ms, id) > at) {
             self.titled_at = Some((visited_ms, id));
-            self.title.clear();
-            self.title.push_str(title);
+            self.title = title;
         }
     }
 
@@ -148,7 +148,7 @@ pub fn stored_text(text: &str) -> &str {
 
 #[must_use]
 pub fn stored_title(title: &str) -> String {
-    clamp_text(stored_text(title), LONGEST_TITLE)
+    clean_title(stored_text(title))
 }
 
 #[must_use]
@@ -216,6 +216,7 @@ pub fn search_words(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use omnibox::safety::LONGEST_TITLE;
 
     fn visit(id: i64, url: &str, visited_ms: i64) -> Visit {
         Visit {
@@ -394,5 +395,32 @@ mod tests {
         assert_eq!(words[0], "one");
         assert_eq!(words[7].len(), LONGEST_SEARCH_WORD);
         assert_eq!(search_words("   "), Vec::<String>::new());
+    }
+
+    #[test]
+    fn stored_title_build_visit_and_page_tally_strip_bidi_overrides() {
+        assert_eq!(stored_title("Invoice \u{202e}1234\0tail"), "Invoice 1234");
+        assert_eq!(stored_title("\u{202e}\u{2066}"), "");
+        let built = build_visit(
+            1,
+            &VisitInput {
+                url: "https://invoice.example/".to_owned(),
+                title: "Invoice \u{202e}1234\u{2028}end".to_owned(),
+                transition: Transition::Link,
+                space_id: None,
+                visited_ms: 100,
+                is_private: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(built.title, "Invoice 1234 end");
+
+        let mut tally = PageTally::default();
+        tally.count(100, 1, "Invoice \u{202e}1234");
+        tally.count(200, 2, "\u{202e}\u{2066}");
+        assert_eq!(
+            tally.into_row("https://invoice.example/".to_owned()).title,
+            "Invoice 1234"
+        );
     }
 }

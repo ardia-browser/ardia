@@ -474,18 +474,20 @@ pub fn plan_apply(
             .into_iter()
             .filter(|t| *t >= since && !near(&known, *t))
             .collect();
+        let title = state::omnibox::safety::clean_title(&v.t);
         if !fresh.is_empty() {
-            plan.add.push((url.to_owned(), v.t.clone(), fresh.clone()));
+            plan.add
+                .push((url.to_owned(), title.clone(), fresh.clone()));
         }
         let mut times: Vec<i64> = have.iter().chain(fresh.iter()).copied().collect();
         times.sort_unstable();
         let Some(last) = times.last().copied() else {
             continue;
         };
-        let title = if v.t.is_empty() {
+        let title = if title.is_empty() {
             old.map(|o| o.title.clone()).unwrap_or_default()
         } else {
-            v.t.clone()
+            title
         };
         let visits =
             (v.n.max(0.0).min(f64::from(u32::MAX)) as u32).max(old.map_or(0, |o| o.visits));

@@ -90,7 +90,7 @@ fn bounded_url(value: Option<&Value>) -> Option<&str> {
 }
 
 fn bounded_title(title: &str) -> String {
-    title.chars().take(MAX_TITLE_CHARS).collect()
+    crate::safety::clean_title(title)
 }
 
 fn positive(value: Option<&Value>) -> Option<f64> {
@@ -229,12 +229,13 @@ impl TypedRedirects {
         let slot = rows.iter_mut().find(|row| row.url == url);
         let existing = slot.as_deref();
         let same_landing = existing.filter(|row| row.target_url == visit.target_url);
-        let title = if visit.title.is_empty() {
+        let clean = crate::safety::clean_title(visit.title);
+        let title = if clean.is_empty() {
             same_landing
                 .map(|row| row.title.clone())
                 .unwrap_or_default()
         } else {
-            bounded_title(visit.title)
+            clean
         };
         let favicon = visit
             .favicon
@@ -626,5 +627,31 @@ mod tests {
         assert!(list.clear_between("", None, Millis::MAX));
         assert!(list.is_empty());
         assert!(!list.forget(""));
+    }
+
+    #[test]
+    fn typed_redirect_titles_strip_bidi_overrides_and_keep_existing_on_pure_controls() {
+        let mut list = TypedRedirects::default();
+        assert!(list.upsert(
+            "",
+            RedirectVisit {
+                title: "Invoice \u{202e}1234",
+                ..visit(GMAIL, INBOX, 10)
+            },
+        ));
+        assert_eq!(list.of("")[0].title, "Invoice 1234");
+        assert!(!list.upsert(
+            "",
+            RedirectVisit {
+                title: "\u{202e}\u{2066}",
+                counts_visit: false,
+                ..visit(GMAIL, INBOX, 11)
+            },
+        ));
+        assert_eq!(list.of("")[0].title, "Invoice 1234");
+        let parsed = TypedRedirects::from_value(&doc(
+            r#"{"version":1,"profiles":{"":[{"url":"https://gmail.com/","targetUrl":"https://mail.google.com/mail/u/0/","title":"Invoice \u202e1234","visits":1,"lastVisit":10}]}}"#,
+        ));
+        assert_eq!(parsed.of("")[0].title, "Invoice 1234");
     }
 }

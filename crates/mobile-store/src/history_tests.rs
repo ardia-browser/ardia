@@ -251,3 +251,57 @@ fn equal_last_visits_order_by_url_and_limits_clamp_to_the_summary_limit() {
 fn site_of_trims_leading_backslash_and_slash_separators() {
     assert_eq!(site_of("https://\\user@example.com/x"), "example.com");
 }
+
+#[test]
+fn mobile_history_strips_bidi_overrides_on_write_and_legacy_read() {
+    let url = "https://invoice.example/";
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::schema::migrate(&mut conn).unwrap();
+    let tx = conn.transaction().unwrap();
+    let recorded = record(
+        &tx,
+        &VisitInput {
+            url: url.to_owned(),
+            title: "Invoice \u{202e}1234".to_owned(),
+            transition: Transition::Typed,
+            space_id: None,
+            visited_ms: 10,
+            is_private: false,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(recorded.title, "Invoice 1234");
+    update_visit(&tx, recorded.id, None, Some("Order \u{2067}56")).unwrap();
+    assert_eq!(by_id(&tx, recorded.id).unwrap().unwrap().title, "Order 56");
+    amend(&tx, recorded.id, None, Some("Receipt \u{202e}78")).unwrap();
+    insert_visit(
+        &tx,
+        &visit_at(99, "https://inserted.example/", "Bill \u{202e}90", 20),
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![100, "https://legacy.example/", "Invoice \u{202e}1234", 30],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+
+    assert_eq!(
+        by_id(&conn, recorded.id).unwrap().unwrap().title,
+        "Receipt 78"
+    );
+    assert_eq!(by_id(&conn, 99).unwrap().unwrap().title, "Bill 90");
+    assert_eq!(by_id(&conn, 100).unwrap().unwrap().title, "Invoice 1234");
+    assert_eq!(newest(&conn, 1).unwrap()[0].title, "Invoice 1234");
+    assert_eq!(page(&conn, None, &[], 1).unwrap()[0].title, "Invoice 1234");
+    assert_eq!(summary_by_seek(&conn, 1).unwrap()[0].title, "Invoice 1234");
+    assert_eq!(summary_by_scan(&conn, 10).unwrap()[0].title, "Invoice 1234");
+    assert_eq!(
+        summary_of(&conn, "https://legacy.example/")
+            .unwrap()
+            .unwrap()
+            .title,
+        "Invoice 1234"
+    );
+}

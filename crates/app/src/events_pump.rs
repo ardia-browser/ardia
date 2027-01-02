@@ -851,6 +851,7 @@ impl AppCoordinator {
             return;
         };
         let url = waiting_url.unwrap_or(&tab.url);
+        let title = clean_title(title);
         let web = url.starts_with("https://") || url.starts_with("http://");
         if !web || tab.is_incognito() || title.is_empty() {
             return;
@@ -886,19 +887,23 @@ impl AppCoordinator {
                 .get_mut(&tab.id)
                 .filter(|recorded| recorded.url == url)
             {
-                let title_changed = recorded.title != title;
+                let stored_dirty = state
+                    .history_of(&tab.profile_id)
+                    .and_then(|history| history.get(url))
+                    .is_some_and(|entry| entry.title != clean_title(&entry.title));
+                let title_changed = recorded.title != title || stored_dirty;
                 let icon_changed = favicon.is_some() && recorded.favicon != favicon;
                 if !title_changed && !icon_changed {
                     VisitDecision::Noop
                 } else {
-                    recorded.title = title.to_owned();
+                    recorded.title = title.clone();
                     if favicon.is_some() {
                         recorded.favicon = favicon;
                     }
                     let update = crate::coordinator::DeferredVisitUpdate {
                         profile: tab.profile_id.clone(),
                         url: url.to_owned(),
-                        title: title.to_owned(),
+                        title: title.clone(),
                         favicon: recorded.favicon.clone(),
                     };
                     let now = Instant::now();
@@ -937,7 +942,7 @@ impl AppCoordinator {
                     crate::coordinator::RecordedVisit {
                         url: url.to_owned(),
                         page,
-                        title: title.to_owned(),
+                        title: title.clone(),
                         favicon: favicon.clone(),
                         superseded: false,
                         recorded_seq,
@@ -965,7 +970,7 @@ impl AppCoordinator {
                 self.dispatch_quietly(Action::RecordVisit {
                     profile: tab.profile_id.clone(),
                     url: url.to_owned(),
-                    title: title.to_owned(),
+                    title,
                     favicon,
                 });
             }
@@ -4007,5 +4012,57 @@ mod title_dedup_tests {
                 )
                 .is_some()
         );
+    }
+
+    #[test]
+    fn record_visit_cleans_bidi_titles_deduplicates_and_recovers_dirty_recorded_state() {
+        let world = World::new(1);
+        let tab = &world.hidden[0];
+        let profile = world.app.store().snapshot().tabs[tab].profile_id.clone();
+        let url = "https://invoice.example/";
+
+        world
+            .app
+            .record_visit(tab, "Invoice \u{202e}1234", Some(url), None);
+        let stored = |app: &crate::coordinator::AppCoordinator| {
+            app.store()
+                .snapshot()
+                .history_of(&profile)
+                .and_then(|h| h.get(url))
+                .map(|e| (e.visits, e.title.clone()))
+        };
+        assert_eq!(stored(&world.app), Some((1, "Invoice 1234".into())));
+        let rev = world.app.store().revision();
+
+        world
+            .app
+            .record_visit(tab, "Invoice \u{202e}1234", Some(url), None);
+        world.app.record_visit(tab, "Invoice 1234", Some(url), None);
+        world
+            .app
+            .record_visit(tab, "\u{202e}\u{2066}", Some(url), None);
+        assert_eq!(world.app.store().revision(), rev);
+        assert_eq!(stored(&world.app), Some((1, "Invoice 1234".into())));
+
+        if let Some(recorded) = world.app.bridge.lock().recorded_visit_pages.get_mut(tab) {
+            recorded.title = "Invoice \u{202e}1234".into();
+            recorded.last_meta_at = None;
+        }
+        world
+            .app
+            .record_visit(tab, "Invoice \u{202e}1234", Some(url), None);
+        assert_eq!(
+            world.app.bridge.lock().recorded_visit_pages[tab].title,
+            "Invoice 1234"
+        );
+        assert_eq!(stored(&world.app), Some((1, "Invoice 1234".into())));
+
+        if let Some(recorded) = world.app.bridge.lock().recorded_visit_pages.get_mut(tab) {
+            recorded.last_meta_at = None;
+        }
+        world
+            .app
+            .record_visit(tab, "Order \u{2067}99", Some(url), None);
+        assert_eq!(stored(&world.app), Some((1, "Order 99".into())));
     }
 }

@@ -311,6 +311,28 @@ fn the_expo_database_imports_once_and_is_never_deleted() {
 }
 
 #[test]
+fn legacy_import_strips_bidi_overrides_from_visit_titles() {
+    let dir = tempfile::tempdir().unwrap();
+    let legacy = tempfile::tempdir().unwrap();
+    let source = legacy.path().join("browser.db");
+    expo_db(&source);
+    let conn = Connection::open(&source).unwrap();
+    conn.execute(
+        "INSERT INTO visits VALUES (3, 'https://invoice.example/', 'Invoice ' || char(8238) || '1234', 50, NULL, 'typed')",
+        [],
+    )
+    .unwrap();
+    drop(conn);
+    let store = open_store(dir.path());
+    let ImportOutcome::Imported(_) = store.import_legacy(&source, 100).unwrap() else {
+        panic!("expected an import");
+    };
+    let page = store.history_page(None, "", 10).unwrap();
+    assert_eq!(page[0].url, "https://invoice.example/");
+    assert_eq!(page[0].title, "Invoice 1234");
+}
+
+#[test]
 fn a_partial_expo_database_imports_what_it_has() {
     let dir = tempfile::tempdir().unwrap();
     let legacy = tempfile::tempdir().unwrap();

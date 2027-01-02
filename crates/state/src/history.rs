@@ -1,5 +1,6 @@
 use crate::json;
 use crate::model::Millis;
+use crate::omnibox::safety::clean_title;
 use crate::omnibox::suggest::PageRow;
 use rows::Rows;
 pub use rows::{SharedEntry, key as page_key, same_entry};
@@ -97,11 +98,18 @@ fn contains_ci(haystack: &str, needle_lower: &str, needle_is_ascii: bool) -> boo
     }
 }
 
+fn clean_history_title<'de, D>(deserializer: D) -> Result<String, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    json::lenient::<D, String>(deserializer).map(|title| clean_title(&title))
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
     pub url: String,
-    #[serde(default, deserialize_with = "json::lenient")]
+    #[serde(default, deserialize_with = "clean_history_title")]
     pub title: String,
     #[serde(default, deserialize_with = "json::lenient")]
     pub favicon: Option<String>,
@@ -230,7 +238,8 @@ impl History {
         let mut history = History {
             entries: Rows::with_capacity(entries.size_hint().0.min(MAX_ENTRIES)),
         };
-        for entry in entries {
+        for mut entry in entries {
+            entry.title = clean_title(&entry.title);
             history.entries.insert(entry);
         }
         history.trim();
@@ -253,7 +262,8 @@ impl History {
         self.entries.changed_since(&old.entries)
     }
 
-    pub fn upsert(&mut self, entry: HistoryEntry) {
+    pub fn upsert(&mut self, mut entry: HistoryEntry) {
+        entry.title = clean_title(&entry.title);
         self.entries.insert(entry);
         self.trim();
     }
@@ -276,6 +286,7 @@ impl History {
         if url.is_empty() || crate::omnibox::url::is_javascript_url(url) {
             return;
         }
+        let title = clean_title(title);
         let entry = if let Some(entry) = self.entries.get_mut_if(url, |_| true) {
             url.clone_into(&mut entry.url);
             if entry.visit_times.is_empty() && entry.visits > 0 {
@@ -294,7 +305,7 @@ impl History {
             })
         };
         if !title.is_empty() {
-            title.clone_into(&mut entry.title);
+            entry.title = title;
         }
         if favicon.is_some() {
             entry.favicon = favicon.map(str::to_owned);
@@ -306,14 +317,16 @@ impl History {
     }
 
     pub fn set_title(&mut self, url: &str, title: &str) -> bool {
+        let title = clean_title(title);
         let Some(entry) = self.entries.get_mut_if(url, |entry| entry.title != title) else {
             return false;
         };
-        title.clone_into(&mut entry.title);
+        entry.title = title;
         true
     }
 
     pub fn update_visit_metadata(&mut self, url: &str, title: &str, favicon: Option<&str>) -> bool {
+        let title = clean_title(title);
         let Some(entry) = self.entries.get_mut_if(url, |entry| {
             (!title.is_empty() && entry.title != title)
                 || (favicon.is_some() && entry.favicon.as_deref() != favicon)
@@ -321,7 +334,7 @@ impl History {
             return false;
         };
         if !title.is_empty() && entry.title != title {
-            title.clone_into(&mut entry.title);
+            entry.title = title;
         }
         if favicon.is_some() && entry.favicon.as_deref() != favicon {
             entry.favicon = favicon.map(str::to_owned);
@@ -806,5 +819,74 @@ mod tests {
         let entry = newer.get(PAGE).unwrap();
         assert_eq!((entry.last_visit, &entry.visit_times), (300, &vec![300]));
         assert_eq!(entry.earlier_visit, None);
+    }
+
+    #[test]
+    fn history_titles_strip_bidi_overrides_across_writes_loads_and_metadata_updates() {
+        let kept = "עברית\u{200e} العربية\u{200f}\u{61c} می\u{200c}روم 👩‍💻";
+        let dirty =
+            format!("Invoice \u{202e}{kept}\u{2066}\u{2067}\u{2068}\u{2069}\u{2028}end\u{2029}");
+        let expected = format!("Invoice {kept} end");
+        let url = "https://invoice.example/";
+
+        let mut history = History::default();
+        history.record_visit(url, &dirty, None, NOW);
+        assert_eq!(history.get(url).unwrap().title, expected);
+
+        history.record_visit(url, "\u{202e}\u{2066}", None, NOW + 1);
+        assert_eq!(history.get(url).unwrap().title, expected);
+
+        let before = history.clone();
+        assert!(!history.set_title(url, &dirty));
+        assert!(!history.update_visit_metadata(url, &dirty, None));
+        assert!(!history.update_visit_metadata(url, "\u{202e}", None));
+        assert!(std::ptr::eq(
+            history.get(url).unwrap(),
+            before.get(url).unwrap()
+        ));
+
+        let next_dirty = "Order \u{202e}9876";
+        assert!(history.set_title(url, next_dirty));
+        assert_eq!(history.get(url).unwrap().title, "Order 9876");
+        assert!(history.update_visit_metadata(url, "Receipt \u{2067}42", None));
+        assert_eq!(history.get(url).unwrap().title, "Receipt 42");
+
+        let legacy = HistoryEntry {
+            url: url.into(),
+            title: "Invoice \u{202e}1234".into(),
+            favicon: None,
+            visits: 1,
+            last_visit: NOW,
+            visit_times: vec![NOW],
+            earlier_visit: None,
+        };
+        history.upsert(legacy.clone());
+        assert_eq!(history.get(url).unwrap().title, "Invoice 1234");
+        let restored = History::from_entries([legacy]);
+        assert_eq!(restored.get(url).unwrap().title, "Invoice 1234");
+
+        let decoded: HistoryEntry = serde_json::from_str(
+            r#"{"url":"https://invoice.example/","title":"Invoice \u202e1234"}"#,
+        )
+        .unwrap();
+        assert_eq!(decoded.title, "Invoice 1234");
+
+        let mut dirty_stored = History::default();
+        dirty_stored.record_visit(url, "Clean", None, NOW);
+        dirty_stored
+            .entries
+            .get_mut_if(url, |_| true)
+            .unwrap()
+            .title = "Invoice \u{202e}1234".into();
+        assert!(dirty_stored.set_title(url, "Invoice \u{202e}1234"));
+        assert_eq!(dirty_stored.get(url).unwrap().title, "Invoice 1234");
+
+        dirty_stored
+            .entries
+            .get_mut_if(url, |_| true)
+            .unwrap()
+            .title = "Invoice \u{202e}1234".into();
+        assert!(dirty_stored.update_visit_metadata(url, "Invoice \u{202e}1234", None));
+        assert_eq!(dirty_stored.get(url).unwrap().title, "Invoice 1234");
     }
 }

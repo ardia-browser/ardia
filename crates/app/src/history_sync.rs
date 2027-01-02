@@ -9,6 +9,7 @@ use serde::Deserialize;
 use serde_json::Value;
 use state::actions::Action;
 use state::history::{History, HistoryEntry, MAX_ENTRIES, MAX_VISIT_TIMES, earliest, same_entry};
+use state::omnibox::safety::clean_title;
 use state::store::ReplaceLibraryOutcome;
 use state::{BrowserState, ProfileId};
 
@@ -43,7 +44,7 @@ impl WireHistoryRow {
             .collect();
         let mut entry = HistoryEntry {
             url: self.u,
-            title: self.t,
+            title: clean_title(&self.t),
             favicon: None,
             visits: self.n.map_or(visit_times.len() as u32, |n| {
                 n.min(u64::from(u32::MAX)) as u32
@@ -1275,5 +1276,21 @@ mod tests {
         );
         assert_eq!(replaced[0].visit_times, vec![10, 30]);
         assert_eq!(replaced[0].visits, 2);
+    }
+
+    #[test]
+    fn engine_history_rows_strip_bidi_overrides_and_keep_older_title_on_pure_controls() {
+        let answer = json!({ "entries": [
+            { "u": "https://invoice.example/", "t": "Invoice \u{202e}1234\u{2028}end", "v": [10] }
+        ]});
+        let decoded = decode_history(&answer.to_string()).unwrap();
+        assert_eq!(decoded[0].title, "Invoice 1234 end");
+        assert_eq!(engine_entries(&answer), decoded);
+
+        let pure_bidi = json!({ "entries": [
+            { "u": "https://invoice.example/", "t": "\u{202e}\u{2066}", "v": [20] }
+        ]});
+        let merged = merged_history(engine_entries(&pure_bidi), &decoded);
+        assert_eq!(merged[0].title, "Invoice 1234 end");
     }
 }

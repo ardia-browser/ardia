@@ -21,7 +21,7 @@ fn visit_from_row(row: &Row<'_>) -> rusqlite::Result<Visit> {
     Ok(Visit {
         id: row.get(0)?,
         url: row.get(1)?,
-        title: row.get(2)?,
+        title: stored_title(&row.get::<_, String>(2)?),
         visited_ms: row.get(3)?,
         space_id: row.get(4)?,
         transition: Transition::from_key(&row.get::<_, String>(5)?),
@@ -45,7 +45,7 @@ pub fn insert_visit(tx: &Transaction<'_>, visit: &Visit) -> StoreResult<()> {
     .execute(params![
         visit.id,
         visit.url,
-        visit.title,
+        stored_title(&visit.title),
         visit.visited_ms,
         visit.space_id,
         visit.transition.key()
@@ -151,7 +151,7 @@ fn history_row(row: &Row<'_>) -> rusqlite::Result<HistoryRow> {
         url: row.get(0)?,
         visits: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(u32::MAX),
         last_visit_ms: row.get(2)?,
-        title: row.get(3)?,
+        title: stored_title(&row.get::<_, String>(3)?),
     })
 }
 

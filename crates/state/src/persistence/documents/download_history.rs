@@ -65,7 +65,7 @@ pub fn load_downloads(dir: &DataDir) -> (DownloadList, bool) {
     let mut list = DownloadList::from_saved(parsed);
     list.engine_listed = engine_listed;
     list.engine_history_legacy = legacy;
-    list.engine_removals = engine_removals;
+    list.restore_engine_removals(engine_removals);
     list.loaded_at = launched_at();
     (list, refused)
 }

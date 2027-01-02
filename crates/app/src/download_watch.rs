@@ -197,12 +197,15 @@ impl AppCoordinator {
     }
 
     fn engine_download_seen(&self, profile: Option<String>, item: DownloadItem, listed: bool) {
+        let before = self.store().snapshot();
+        if before.downloads.was_removed(&item.id) {
+            return;
+        }
         crate::app_icon_choice::reclaim_dock_tile();
         let engine_path = item.path.clone();
         let item = self.note_download_item(item);
         let moved_by_mover = item.path != engine_path;
         let mut download = state_download(profile, &item);
-        let before = self.store().snapshot();
         let shown = before.downloads.get(&item.id).cloned();
         if let Some(saved) = shown
             .as_ref()

@@ -601,6 +601,70 @@ fn a_removed_engine_download_waits_for_the_engine_to_let_it_go() {
 }
 
 #[test]
+fn late_reports_cannot_restore_removed_downloads() {
+    use state::persistence::documents::{load_downloads, save_downloads};
+
+    let dir = tempfile::tempdir().unwrap();
+    let disk = state::DataDir::new(dir.path());
+    let id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+    for terminal in ["finished", "failed", "cancelled"] {
+        for removal in [
+            Action::RemoveDownload { id: id.into() },
+            Action::RemoveDownloads {
+                ids: vec![DownloadId::new(id)],
+            },
+            Action::ClearDownloads { window: None },
+        ] {
+            let mut w = World::new();
+            let row = |state| download(id, Some(""), None, state);
+            upsert(&mut w, row("downloading"));
+            upsert(&mut w, row(terminal));
+            w.act(removal);
+            assert!(w.state.downloads.is_empty());
+            save_downloads(&disk, &w.state.downloads).unwrap();
+            let (reloaded, refused) = load_downloads(&disk);
+            assert!(!refused);
+            for list in [w.state.downloads.clone(), std::sync::Arc::new(reloaded)] {
+                for acknowledged in [false, true] {
+                    let mut branch = World::from_state(w.state.clone());
+                    branch.state.downloads = list.clone();
+                    if acknowledged {
+                        branch.act(Action::ForgetEngineRemovals {
+                            ids: vec![id.into()],
+                        });
+                    }
+                    for (state, paused) in [
+                        ("downloading", false),
+                        ("downloading", true),
+                        ("cancelled", false),
+                        ("failed", false),
+                        ("finished", false),
+                    ] {
+                        let late = Download {
+                            paused,
+                            ..row(state)
+                        };
+                        assert!(!branch.state.downloads.adopts_from_engine(&late));
+                        let outcome = upsert(&mut branch, late);
+                        assert!(
+                            branch.state.downloads.is_empty(),
+                            "{terminal} revived by {state}"
+                        );
+                        assert!(outcome.changes.is_empty());
+                    }
+                    let retry = Download {
+                        id: DownloadId::new("retry"),
+                        ..row("downloading")
+                    };
+                    upsert(&mut branch, retry);
+                    assert!(branch.state.downloads.get("retry").unwrap().is_active());
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_listing_marks_restored_rows_heard_once_without_copying_per_row() {
     let id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
     let mut state = World::new().state;
@@ -900,4 +964,27 @@ fn a_saved_row_without_its_address_never_takes_one_from_a_report_after_a_restart
     upsert(&mut w, Download { id, ..reported });
     assert_eq!(w.state.downloads.len(), 1);
     assert!(w.state.downloads.items().iter().all(|d| d.url.is_empty()));
+}
+
+#[test]
+fn a_pending_address_clear_allows_the_download_to_finish_after_restart() {
+    use state::persistence::documents::{load_downloads, save_downloads};
+
+    let (mut w, _, _, _) = two_profiles();
+    let id = "3f2504e0-4f89-41d3-9a0c-0305e82c3301";
+    upsert(&mut w, download(id, Some(""), None, "downloading"));
+    w.act(Action::ClearDownloadAddresses {
+        engine_profile: String::new(),
+        since: None,
+        until: None,
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let disk = state::DataDir::new(dir.path());
+    save_downloads(&disk, &w.state.downloads).unwrap();
+    w.state.downloads = std::sync::Arc::new(load_downloads(&disk).0);
+    assert!(w.state.downloads.engine_removals().contains_key(id));
+    upsert(&mut w, download(id, Some(""), None, "finished"));
+    let kept = w.state.downloads.get(id).expect("kept");
+    assert_eq!(kept.state, state::downloads::DownloadState::Finished);
+    assert!(kept.url.is_empty());
 }

@@ -509,6 +509,14 @@ impl DownloadList {
         &self.engine_removals
     }
 
+    pub(crate) fn restore_engine_removals(&mut self, pending: BTreeMap<String, String>) {
+        let removed = pending
+            .keys()
+            .filter(|id| !self.restored_unheard.contains(id.as_str()));
+        self.removed.extend(removed.map(DownloadId::new));
+        self.engine_removals = pending;
+    }
+
     pub fn adopts_from_engine(&self, download: &Download) -> bool {
         self.get(download.id.as_str()).is_some() || self.adopts_new_from_engine(download)
     }

@@ -10,6 +10,9 @@ impl Tx<'_> {
         mut download: Box<Download>,
     ) -> Result<(), ActionError> {
         let shown = self.s.downloads.get(download.id.as_str());
+        if shown.is_none() && self.s.downloads.was_removed(download.id.as_str()) {
+            return Ok(());
+        }
         download.keep_address_cleared(shown);
         if shown == Some(&*download) {
             return Ok(());

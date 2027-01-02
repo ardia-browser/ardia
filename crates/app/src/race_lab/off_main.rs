@@ -91,7 +91,7 @@ mod trash {
         let dir = scratch("trash-lab");
         let path = dir.join("a.zip").to_string_lossy().into_owned();
         finish_in_engine(&lab, "trash-d1", &path);
-        let chosen = lab
+        let mut chosen = lab
             .app
             .store()
             .snapshot()
@@ -113,9 +113,15 @@ mod trash {
                 id: "trash-d1".into(),
             })
             .expect("removed");
-        assert!(!ask(&lab, request.clone()), "the row is gone");
+        assert!(!ask(&lab, request), "the row is gone");
         assert!(!moved(&path));
+        lab.app
+            .engine_download_changed(None, engine_item("trash-d1", &path, "finished"));
+        let state = lab.app.store().snapshot();
+        assert!(state.downloads.get("trash-d1").is_none());
+        chosen.id = "trash-d2".into();
         upsert(&lab, &chosen);
+        let request = TrashRequest { download: chosen };
         std::fs::remove_file(&path).expect("gone");
         std::fs::write(&path, b"a different file").expect("replaced");
         assert!(!ask(&lab, request.clone()), "another file took its place");

@@ -320,7 +320,7 @@ fn clicking_a_profiles_checkbox_toggles_it_once(cx: &mut TestAppContext) {
     assert_eq!(picked_profiles(cx, handle), vec!["Default"]);
 }
 
-fn arc() -> ImportBrowser {
+pub(super) fn arc() -> ImportBrowser {
     let space = |id: &str, name: &str| crate::host_data::ImportSpace {
         id: id.into(),
         name: name.into(),

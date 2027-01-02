@@ -93,6 +93,14 @@ pub(crate) fn linux_corner_on_its_bar(c: &Chrome, corner: [f32; 2]) -> Option<([
     fit_on_bar(corner, &bar, corner_metrics()).map(|corner| (corner, bar.fade))
 }
 
+pub(super) fn clip_strip_corner(c: &Chrome, group: gpui::Div) -> gpui::Div {
+    div()
+        .debug_selector(|| "caption-corner-clip".into())
+        .place_at(c.layout.chrome_beside_card())
+        .overflow_hidden()
+        .child(group)
+}
+
 pub fn window_controls_beside_card(
     c: &Chrome,
     platform: Platform,

@@ -849,7 +849,7 @@ pub fn panel_corner_room(layout: &crate::window::layout::ChromeLayout, platform:
 pub fn corner_in_strip(layout: &crate::window::layout::ChromeLayout) -> bool {
     layout
         .caption_corner
-        .is_some_and(|corner| layout.strip.is_some() && corner[1] < layout.card.y)
+        .is_some_and(|corner| layout.strip.is_some() && corner[1] < layout.strip_cover(0.0))
 }
 
 pub fn strip_corner_room(layout: &crate::window::layout::ChromeLayout, platform: Platform) -> f32 {
@@ -1094,7 +1094,8 @@ pub fn corner_captions(
     if shown.is_empty() {
         return Vec::new();
     }
-    let p = if corner_in_strip(c.layout) {
+    let in_strip = corner_in_strip(c.layout);
+    let p = if in_strip {
         c.look.ink().p
     } else {
         corner_toolbar_palette(
@@ -1132,6 +1133,10 @@ pub fn corner_captions(
                 inked_caption_button(control, center, ink, m, closes_the_browser_window(c))
             }
         }))
+        .when(
+            in_strip && c.layout.strip_cover(0.0) < top + m.height,
+            |group| crate::window::caption_fit::clip_strip_corner(c, group),
+        )
         .into_any_element();
     plate.into_iter().chain([group]).collect()
 }

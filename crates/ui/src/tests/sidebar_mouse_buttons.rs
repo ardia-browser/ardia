@@ -394,40 +394,85 @@ fn middle_click_closes_a_tab_only_when_released_on_the_same_tab(cx: &mut TestApp
 }
 
 #[gpui::test]
-fn escape_cancels_sidebar_resize_and_cross_window_strip_drag(cx: &mut TestAppContext) {
+fn escape_returns_the_sidebar_to_its_saved_width(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
+    for (cancel, reduce) in [(true, false), (true, true), (false, false)] {
+        for offset in [-150.0, 60.0, 240.0] {
+            let browser = Browser::open(cx);
+            cx.update(|cx| cx.set_reduce_motion(reduce));
+            browser.redraw(cx);
+            let original = browser.state().settings.sidebar_width;
+            let width = |cx: &mut TestAppContext| {
+                browser.view(cx, |view| view.chrome_layout().unwrap().sidebar_width)
+            };
+            let saved = width(cx);
+            let start = browser.drawn(cx, "sidebar-resize").center();
+            let point = |dx| gpui::point(start.x + gpui::px(dx), start.y);
+            let mut visual = browser.visual(cx);
+            visual.simulate_mouse_move(start, None, Modifiers::none());
+            visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
+            for dx in [offset / 2.0, offset] {
+                visual.simulate_mouse_move(point(dx), Some(MouseButton::Left), Modifiers::none());
+            }
+            visual.run_until_parked();
+            browser.redraw(cx);
+            let dragged = width(cx);
+            assert!((dragged - saved) * offset > 0.0);
+            let edge = browser.drawn(cx, "sidebar-resize").center();
+            assert_ne!(edge.x, start.x);
+            if cancel {
+                browser.keys(cx, "escape");
+                assert!(!cx.update(|cx| cx.has_active_drag()));
+            }
+            visual.simulate_mouse_up(point(offset), MouseButton::Left, Modifiers::none());
+            visual.run_until_parked();
+            browser.redraw(cx);
+            if !cancel {
+                let limit = browser.update(cx, |_, window, _| {
+                    theme::layout::sidebar_width_limit(Some(crate::scale::points(
+                        window.viewport_size().width,
+                    )))
+                });
+                let expected = dragged
+                    .clamp(theme::layout::SIDEBAR_MIN_WIDTH, limit)
+                    .round();
+                assert_eq!(width(cx), expected);
+                assert_eq!(browser.state().settings.sidebar_width, f64::from(expected));
+                browser.remove_window(cx);
+                continue;
+            }
+            assert_eq!(
+                browser.drawn(cx, "sidebar-resize").center().x,
+                if reduce { start.x } else { edge.x }
+            );
+            assert_eq!(width(cx), if reduce { saved } else { dragged });
+            if !reduce {
+                let mut previous = dragged;
+                for frame in 1..=10 {
+                    motion_clock::advance(FRAME);
+                    browser.redraw(cx);
+                    let current = width(cx);
+                    assert!((saved.min(previous)..=saved.max(previous)).contains(&current));
+                    if frame == 1 {
+                        assert!(current != dragged && current != saved);
+                    }
+                    previous = current;
+                }
+            }
+            assert_eq!(width(cx), saved);
+            assert_eq!(browser.drawn(cx, "sidebar-resize").center().x, start.x);
+            assert_eq!(browser.state().settings.sidebar_width, original);
+            browser.remove_window(cx);
+        }
+    }
+}
+
+#[gpui::test]
+fn escape_cancels_split_resize_and_cross_window_strip_drag(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let browser = Browser::open(cx);
     let tab = browser.new_tab(cx, "https://a.test/");
-    browser.redraw(cx);
-    let original_width = browser.state().settings.sidebar_width;
-    let handle = browser.drawn(cx, "sidebar-resize");
     let mut visual = browser.visual(cx);
-    let start = handle.center();
-    let mid = gpui::point(start.x + gpui::px(20.0), start.y);
-    let dragged = gpui::point(start.x + gpui::px(60.0), start.y);
-    visual.simulate_mouse_move(start, None, Modifiers::none());
-    visual.simulate_mouse_down(start, MouseButton::Left, Modifiers::none());
-    visual.simulate_mouse_move(mid, Some(MouseButton::Left), Modifiers::none());
-    visual.simulate_mouse_move(dragged, Some(MouseButton::Left), Modifiers::none());
-    visual.run_until_parked();
-    browser.redraw(cx);
-    let resized_handle = browser.drawn(cx, "sidebar-resize");
-    assert!(
-        resized_handle.origin.x > handle.origin.x,
-        "drag must visibly widen the sidebar before Escape cancels it"
-    );
-    browser.keys(cx, "escape");
-    visual.simulate_mouse_up(dragged, MouseButton::Left, Modifiers::none());
-    visual.run_until_parked();
-    browser.redraw(cx);
-    assert_eq!(
-        browser.state().settings.sidebar_width,
-        original_width,
-        "Escape cancels sidebar resize drag and restores original width"
-    );
-    let restored_handle = browser.drawn(cx, "sidebar-resize");
-    assert_eq!(restored_handle.origin.x, handle.origin.x);
-
-    let _clock = super::support::SteppedClock::start();
     let second = browser.new_tab(cx, "https://b.test/");
     browser.split_tabs(
         cx,

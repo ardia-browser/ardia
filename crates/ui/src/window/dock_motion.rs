@@ -14,9 +14,62 @@ pub(super) struct DockSlide {
     duration: Duration,
     resize_ack: Option<Duration>,
     held_counted: bool,
+    strip: Option<StripLanding>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct StripLanding {
+    pub inset: f32,
+    pub page: f32,
+    pub cover: f32,
+}
+
+impl StripLanding {
+    fn position(self, inset: f32, target: f32, dock: f32) -> Self {
+        let top = theme::layout::tab_strip::CARD_TOP;
+        let showing = target > 0.5;
+        let t = if showing { dock } else { 1.0 - dock };
+        let to = if showing { top } else { inset };
+        let mix = |from: f32, to: f32| (from + (to - from) * t).round();
+        Self {
+            inset: mix(self.inset, inset),
+            page: mix(self.page, to),
+            cover: mix(self.cover, to),
+        }
+    }
 }
 
 impl BrowserWindowView {
+    pub(super) fn cancel_sidebar_resize(&mut self, window: &gpui::Window, cx: &gpui::App) {
+        let Some(dragged) = self.ui.sidebar_drag.take() else {
+            return;
+        };
+        if self.reduce_motion(cx) {
+            return;
+        }
+        let width = crate::scale::points(window.viewport_size().width);
+        let saved = self.state.sidebar_width(Some(width));
+        let drawn = self.layout.map_or(dragged, |layout| layout.sidebar_width);
+        self.sidebar_return.snap(drawn);
+        let (duration, curve) = PEEK_MOVE;
+        self.sidebar_return
+            .go(saved, duration, curve, crate::sidebar::motion_clock::now());
+    }
+
+    pub(super) fn sidebar_width_at(&mut self, width: f32, now: Instant) -> f32 {
+        if let Some(dragged) = self.ui.sidebar_drag {
+            return dragged;
+        }
+        let saved = self.state.sidebar_width(Some(width));
+        if !self.sidebar_return.running(now) {
+            return saved;
+        }
+        if crate::sidebar::motion_clock::still() || self.sidebar_return.target() != saved {
+            self.sidebar_return.snap(saved);
+        }
+        self.sidebar_return.value(now)
+    }
+
     pub(super) fn refresh_dock_resize_ack(&mut self, now: Instant) {
         if self.dock.running(now) {
             let ack = self.single_page_resize_ack();
@@ -53,6 +106,27 @@ impl BrowserWindowView {
         self.host.resize_ack_latency(&tab.id)
     }
 
+    pub(super) fn moving_strip(&self, inset: f32, now: Instant) -> Option<StripLanding> {
+        if !self.dock.running(now) {
+            return None;
+        }
+        let strip = self.dock_slide.as_ref()?.strip?;
+        Some(strip.position(inset, self.dock.target(), self.dock.value(now)))
+    }
+
+    fn strip_landing(&self) -> Option<StripLanding> {
+        let layout = self
+            .layout
+            .filter(|l| l.layout == EffectiveLayout::TopStrip)?;
+        let slide = crate::sidebar::tab_strip::with_peek(&self.window_id, |peek| peek.drawn);
+        let cover = layout.strip_cover(slide);
+        (cover > layout.card.y || layout.strip_landing.is_some()).then_some(StripLanding {
+            inset: layout.frame.inset,
+            page: layout.card.y,
+            cover,
+        })
+    }
+
     pub(super) fn move_dock(
         &mut self,
         movement: DockMove,
@@ -61,6 +135,7 @@ impl BrowserWindowView {
         now: Instant,
     ) {
         let floating = self.float_morph.value(now) > 0.0;
+        let mut strip = None;
         match movement {
             DockMove::Jump => {
                 self.dock.snap(target);
@@ -68,6 +143,11 @@ impl BrowserWindowView {
                 self.float_peek.snap(0.0);
             }
             DockMove::Slide => {
+                strip = self.strip_landing();
+                if strip.is_some() {
+                    self.dock.snap(1.0 - target);
+                    crate::sidebar::tab_strip::reset_peek(&self.window_id);
+                }
                 self.dock.go_spring(target, Spring::STRIP_DOCK, now);
             }
             DockMove::HoverToDock if !floating => {
@@ -103,6 +183,7 @@ impl BrowserWindowView {
                 duration: end.saturating_duration_since(now),
                 resize_ack,
                 held_counted: false,
+                strip,
             }
         });
         if target > 0.5 {
@@ -183,5 +264,38 @@ impl BrowserWindowView {
 
     pub(crate) fn dock_moving(&self, now: Instant) -> bool {
         self.dock.running(now) || self.float_morph.running(now) || self.float_peek.running(now)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::StripLanding;
+
+    #[test]
+    fn every_peek_landing_keeps_the_page_under_the_toolbar_through_a_reversal() {
+        let top = theme::layout::tab_strip::CARD_TOP;
+        for inset in [0.0, 9.0, 12.0] {
+            for cover in inset as u32..=top as u32 {
+                let start = StripLanding {
+                    inset,
+                    page: inset,
+                    cover: cover as f32,
+                };
+                for turn in 0..=100 {
+                    let at = start.position(9.0, 1.0, turn as f32 / 100.0);
+                    assert!((inset..=top).contains(&at.page));
+                    assert!((start.cover..=top).contains(&at.cover));
+                    assert_eq!(at.position(inset, 0.0, 1.0), at);
+                    let mut last = at;
+                    for step in 1..=100 {
+                        let next = at.position(inset, 0.0, 1.0 - step as f32 / 100.0);
+                        assert!((next.inset..=last.page).contains(&next.page));
+                        assert!((next.page..=last.cover).contains(&next.cover));
+                        last = next;
+                    }
+                    assert_eq!((last.inset, last.page, last.cover), (inset, inset, inset));
+                }
+            }
+        }
     }
 }

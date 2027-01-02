@@ -41,6 +41,9 @@ impl ChromeLayout {
     }
 
     pub fn strip_cover(&self, peek: f32) -> f32 {
+        if let Some(cover) = self.strip_landing {
+            return cover.max(self.card.y);
+        }
         if !self.strip_hidden() {
             return self.card.y;
         }

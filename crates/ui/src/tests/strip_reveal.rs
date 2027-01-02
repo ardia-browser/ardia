@@ -307,7 +307,7 @@ fn auto_hidden_top_strip_with_open_peek(cx: &mut TestAppContext) -> Browser {
             peek.out,
             "hovering the top edge opens the auto-hidden strip"
         );
-        peek.moved_at = Some(std::time::Instant::now() - crate::sidebar::tab_strip::PEEK_IN);
+        peek.moved_at = Some(motion_clock::now() - crate::sidebar::tab_strip::PEEK_IN);
     });
     browser.redraw(cx);
     assert!(browser.bounds(cx, "strip-peek").is_some());
@@ -369,22 +369,124 @@ fn page_full_screen_closes_a_peeked_strip_instead_of_bringing_it_back(cx: &mut T
 }
 
 #[gpui::test]
-fn showing_tabs_from_a_peeked_strip_lands_the_strip_at_once_instead_of_popping_the_card(
+fn docking_a_peeked_strip_keeps_the_toolbar_over_the_page_until_it_catches_up(
     cx: &mut TestAppContext,
 ) {
-    use state::settings::SettingsPatch;
+    use super::support::SteppedClock;
+    use crate::sidebar::tab_strip::{PEEK_IN, with_peek};
 
+    let _clock = SteppedClock::start();
+    for (elapsed, closing, reduce) in [
+        (PEEK_IN, false, false),
+        (FRAME * 3, false, false),
+        (FRAME * 3, true, false),
+        (PEEK_IN, false, true),
+    ] {
+        let browser = auto_hidden_top_strip_with_open_peek(cx);
+        cx.update(|cx| cx.set_reduce_motion(reduce));
+        if closing {
+            browser.patch(
+                cx,
+                state::settings::SettingsPatch::new().set("pageFrameZeroWhenTabsHidden", true),
+            );
+        }
+        with_peek(&browser.window, |peek| {
+            peek.out = !closing;
+            peek.from = if closing { 1.0 } else { 0.0 };
+            peek.moved_at = Some(motion_clock::now() - elapsed);
+        });
+        browser.redraw(cx);
+        let landed = theme::layout::tab_strip::CARD_TOP;
+        let top = |cx: &mut TestAppContext| f32::from(browser.drawn(cx, "toolbar").top());
+        let page = |cx: &mut TestAppContext| {
+            browser.view(cx, |view| view.chrome_layout().expect("layout").card.y)
+        };
+        let (mut edge, mut covered) = (page(cx), top(cx));
+        assert!(covered > edge);
+        browser.toggle_sidebar(cx);
+        browser.redraw(cx);
+        if !reduce {
+            assert_eq!((page(cx), top(cx)), (edge, covered));
+            for _ in 0..40 {
+                motion_clock::advance(FRAME);
+                browser.redraw(cx);
+                let (next, cover) = (page(cx), top(cx));
+                assert!((edge..=edge + 8.0).contains(&next));
+                assert!((covered..=landed).contains(&cover));
+                assert!(cover >= next);
+                assert_eq!(browser.drawn(cx, "tab-strip").top(), gpui::px(0.0));
+                (edge, covered) = (next, cover);
+            }
+        }
+        assert_eq!((page(cx), top(cx)), (landed, landed));
+        assert!(browser.bounds(cx, "strip-peek").is_none());
+        browser.update(cx, |_, window, _| window.remove_window());
+    }
+}
+
+#[gpui::test]
+fn linux_corner_captions_clip_to_a_partially_docked_strip(cx: &mut TestAppContext) {
+    use super::support::{DrawnPlatform, SteppedClock};
+    use crate::sidebar::tab_strip::with_peek;
+    use state::shortcuts::Platform;
+
+    let _linux = DrawnPlatform::on(cx, Platform::Linux);
+    let _clock = SteppedClock::start();
     let browser = auto_hidden_top_strip_with_open_peek(cx);
-    browser.patch(cx, SettingsPatch::new().set("autoHideTabs", false));
-    let (dock, running) = browser.update(cx, |view, _, _| {
-        let now = crate::sidebar::motion_clock::now();
-        (view.dock.value(now), view.dock.running(now))
+    browser.patch(
+        cx,
+        state::settings::SettingsPatch::new().set("windowButtons", "native"),
+    );
+    with_peek(&browser.window, |peek| {
+        peek.from = 0.45;
+        peek.moved_at = Some(motion_clock::now());
     });
-    assert_eq!((dock, running), (1.0, false));
     browser.redraw(cx);
-    assert!(browser.bounds(cx, "strip-peek").is_none());
-    let strip = browser.drawn(cx, "tab-strip");
-    assert_eq!(strip.origin.y, gpui::px(0.0));
+    browser.toggle_sidebar(cx);
+    browser.redraw(cx);
+    let cover = browser.drawn(cx, "toolbar").top();
+    let menu = browser.drawn(cx, "app-menu");
+    let close = browser.drawn(cx, "caption-close");
+    assert!(close.center().y < cover && cover < close.bottom());
+    browser.click_at(cx, gpui::point(menu.center().x, cover + gpui::px(2.0)));
+    assert!(browser.view(cx, |view| view.ui.menu.is_none()));
+    assert_eq!(browser.drawn(cx, "caption-corner-clip").bottom(), cover);
+    browser.click_at(cx, menu.center());
+    assert!(browser.view(cx, |view| view.ui.menu.is_some()));
+}
+
+#[gpui::test]
+fn reversing_a_peeked_strip_landing_keeps_both_edges_in_place(cx: &mut TestAppContext) {
+    let _clock = super::support::SteppedClock::start();
+    for turn in [0, 1, 4, 8] {
+        let browser = auto_hidden_top_strip_with_open_peek(cx);
+        let edges = |cx: &mut TestAppContext| {
+            let layout = browser.view(cx, |view| view.chrome_layout().expect("layout"));
+            (layout.card.y, f32::from(browser.drawn(cx, "toolbar").top()))
+        };
+        let hidden = edges(cx).0;
+        browser.toggle_sidebar(cx);
+        motion_clock::advance(FRAME * turn);
+        browser.redraw(cx);
+        let mut last = edges(cx);
+        let clip = browser.view(cx, |view| {
+            view.chrome_layout().expect("layout").chrome_beside_card()
+        });
+        assert_eq!(clip.bottom(), last.1);
+        browser.toggle_sidebar(cx);
+        browser.redraw(cx);
+        assert_eq!(last, edges(cx));
+        for _ in 0..40 {
+            motion_clock::advance(FRAME);
+            browser.redraw(cx);
+            let next = edges(cx);
+            assert!((hidden..=last.0).contains(&next.0));
+            assert!((next.0..=last.1).contains(&next.1));
+            last = next;
+        }
+        assert_eq!(last, (hidden, hidden));
+        browser.update(cx, |_, window, _| window.remove_window());
+    }
 }
 
 #[gpui::test]

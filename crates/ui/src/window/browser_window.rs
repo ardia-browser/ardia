@@ -180,6 +180,7 @@ pub struct BrowserWindowView {
     pub(crate) backdrop: BackdropDriver,
     pub(crate) ui: ChromeUi,
     pub(crate) dock: Motion,
+    pub(super) sidebar_return: Motion,
     pub(super) dock_slide: Option<super::dock_motion::DockSlide>,
     slide_frames: Option<crate::window::slide_frames::SlideFrames>,
     pub(crate) peek: Motion,
@@ -619,6 +620,7 @@ impl BrowserWindowView {
             backdrop: BackdropDriver::default(),
             ui: ChromeUi::default(),
             dock: Motion::rest(if shown { 1.0 } else { 0.0 }),
+            sidebar_return: Motion::rest(0.0),
             dock_slide: None,
             slide_frames: None,
             peek: Motion::rest(0.0),
@@ -1223,16 +1225,8 @@ impl BrowserWindowView {
             crate::sidebar::row_look::clear_hovered(self.window_id.as_str());
             let layout = self.state.effective_layout(self.window_id.as_str());
             let strip = layout == EffectiveLayout::TopStrip;
-            let lands_from_strip_peek = shown
-                && strip
-                && crate::sidebar::tab_strip::with_peek(&self.window_id, |peek| peek.out);
             let peek_out = self.peek.value(now);
-            let movement = dock_move(
-                shown,
-                !self.reduce_motion(cx) && !lands_from_strip_peek,
-                strip,
-                peek_out > 0.01,
-            );
+            let movement = dock_move(shown, !self.reduce_motion(cx), strip, peek_out > 0.01);
             let animated = movement != DockMove::Jump;
             if animated {
                 crate::window::motion::begin_chrome_motion(window);
@@ -1771,6 +1765,7 @@ impl BrowserWindowView {
                 self.sidebar_peek_press_away_ended(release, window, cx)
             }
             Msg::SidebarWidth(width) => {
+                self.sidebar_return.snap(0.0);
                 if self.ui.sidebar_drag.is_none() && self.peek.target() > 0.5 {
                     telemetry::counts::count("sidebar_peek_resizes");
                 }
@@ -3001,7 +2996,7 @@ impl BrowserWindowView {
             return;
         }
         if crate::sidebar::resize::cancel(self.window_id.as_str(), window, cx) {
-            self.ui.sidebar_drag = None;
+            self.cancel_sidebar_resize(window, cx);
             cx.notify();
             return;
         }
@@ -4289,23 +4284,22 @@ impl BrowserWindowView {
     ) -> ChromeLayout {
         self.settle_float_morph(now);
         let (width, height) = crate::scale::logical_size(window.viewport_size());
+        let sidebar_width = self.sidebar_width_at(width, now);
         let id = self.window_id.as_str();
         let layout = self.state.effective_layout(id);
-        let sidebar_width = self
-            .ui
-            .sidebar_drag
-            .unwrap_or_else(|| self.state.sidebar_width(Some(width)));
         let corner = crate::window::layout::window_corner_in(self.host.window_corner(window));
+        let inset = self.inset(window, menu_bar_shown);
         let morph = FloatMorph {
             float: self.float_morph.value(now),
             peek: self.float_peek.value(now),
+            strip: self.moving_strip(inset, now),
         };
         let mut computed = chrome_layout_morphing(
             LayoutInput {
                 width,
                 height,
                 layout,
-                inset: self.inset(window, menu_bar_shown),
+                inset,
                 sidebar_width,
                 trailing: self.state.sidebar_side(id) == SidebarSide::Right,
                 dock: self.dock.value(now),
@@ -5581,7 +5575,7 @@ impl BrowserWindowView {
             && crate::content::auto_hide::with_motion(&self.window_id, |m| m.gliding(now));
         let dock_moving = self.dock_moving(now);
         self.follow_theme_blend(&layout, strip_cover, window, cx);
-        if toolbar_gliding || self.peek.running(now) {
+        if toolbar_gliding || self.peek.running(now) || self.sidebar_return.running(now) {
             window.request_interactive_frame();
         } else if fading
             || toast_motion

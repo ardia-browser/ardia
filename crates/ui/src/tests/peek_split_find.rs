@@ -1629,3 +1629,80 @@ fn peek_commands_close_promote_zoom_mute_and_find_act_on_the_peek(cx: &mut TestA
     h.keys("escape");
     assert!(!h.find_of(&peeked).open && h.peek_open());
 }
+
+#[test]
+fn a_closing_link_peek_follows_the_moving_page_until_its_own_last_frame() {
+    use crate::content::peek_motion::{
+        PeekMotion, PeekOutcome, StageInput, WarpReach, stage_geometry,
+    };
+    use state::settings::PeekButtons;
+
+    for reach in [WarpReach::Zoom, WarpReach::Page, WarpReach::Card] {
+        for (reduce, interrupt) in [(false, false), (false, true), (true, false)] {
+            let stage = |step: f32| {
+                stage_geometry(StageInput {
+                    width: 1200.0 - step * 3.0,
+                    height: 800.0 - step,
+                    page_top: 40.0,
+                    inset: 9.0,
+                    radius: 10.0,
+                    rounds_top: false,
+                    buttons: PeekButtons::Top,
+                    from: Some([200.0 - step, 150.0 - step]),
+                    at_tab_size: false,
+                })
+            };
+            let mut still = PeekMotion::default();
+            still.reduce = reduce;
+            still.warp.reach(reach);
+            still.begin(0.0, interrupt);
+            still.set_geometry(stage(0.0), 0.0);
+            still.mark_ready(0.0);
+            let start = if interrupt { 0.07 } else { 1.0 };
+            still.advance(start);
+            assert_eq!(still.phase() == PeekPhase::Entering, interrupt);
+            assert!(still.close(start));
+            for change in 1..=48 {
+                let mut moving = still.clone();
+                let mut control = still.clone();
+                for frame in 1..=120 {
+                    let now = start + f64::from(frame) / 120.0;
+                    let changed = (frame >= change).then(|| stage((frame - change + 1) as f32));
+                    if let Some(next) = changed {
+                        moving.set_geometry(next, now);
+                        assert_eq!(moving.geometry(), Some(&next));
+                    }
+                    moving.advance(now);
+                    control.advance(now);
+                    if reduce && frame >= change {
+                        assert_eq!(moving.phase(), PeekPhase::Finished);
+                    } else {
+                        assert_eq!(moving.phase(), control.phase());
+                        let actual = moving.frame(now);
+                        let expected = control.frame(now);
+                        assert_eq!(actual.mesh.is_some(), expected.mesh.is_some());
+                        assert_eq!(actual.card_alpha, expected.card_alpha);
+                        assert_eq!(actual.scrim_alpha, expected.scrim_alpha);
+                        if let Some(next) = changed
+                            && moving.phase() == PeekPhase::Closing
+                        {
+                            assert_ne!(actual.shown_page, expected.shown_page);
+                            assert_eq!(actual.shown_page, actual.card.apply(next.rest));
+                            if reach != WarpReach::Zoom {
+                                let mesh = actual.mesh.expect("moving fold");
+                                let fixed = expected.mesh.expect("stationary fold");
+                                assert_eq!(mesh.card, next.card);
+                                assert!(mesh.points != fixed.points);
+                            }
+                        }
+                    }
+                    if moving.phase() == PeekPhase::Finished {
+                        break;
+                    }
+                }
+                assert_eq!(moving.take_outcome(), Some(PeekOutcome::Closed));
+                assert_eq!(moving.take_outcome(), None);
+            }
+        }
+    }
+}

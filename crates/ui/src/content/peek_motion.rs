@@ -455,7 +455,7 @@ impl PeekMotion {
         }
         match self.phase {
             PeekPhase::Entering | PeekPhase::Gesture | PeekPhase::Settling => self.snap_open(now),
-            PeekPhase::Closing => self.finish(PeekOutcome::Closed),
+            PeekPhase::Closing if self.reduce => self.finish(PeekOutcome::Closed),
             PeekPhase::Promoting => self.finish(PeekOutcome::Promoted),
             _ => {}
         }

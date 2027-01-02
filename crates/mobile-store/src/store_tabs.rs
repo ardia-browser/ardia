@@ -8,7 +8,7 @@ use omnibox::url::same_page;
 use crate::{
     Delta, IncomingTab, LONGEST_TAB_STATE, OpenRequest, SharedTab, Store, StoreError, StoreEvent,
     StoreResult, Tab, TabAction, TabOrigin, TabPatch, TabSpaces, TabsData, TabsDeck, TabsOutcome,
-    TabsSnapshot, check_id, check_url, history, ids, navigation, rows, tabs,
+    TabsSnapshot, ThemeColorPatch, check_id, check_url, history, ids, navigation, rows, tabs,
 };
 
 const LONGEST_SNAPSHOT_NAME: usize = 1024;
@@ -46,16 +46,13 @@ fn clean_patch(patch: TabPatch) -> StoreResult<TabPatch> {
         Some(_) => return Err(StoreError::Invalid("favicon url")),
         None => None,
     };
-    let theme_color = match patch.theme_color {
-        Some(color)
-            if color.len() <= LONGEST_THEME_COLOR
-                && color.chars().all(|c| c.is_ascii_graphic()) =>
-        {
-            Some(color)
-        }
-        Some(_) => return Err(StoreError::Invalid("theme color")),
-        None => None,
-    };
+    if let Some(ThemeColorPatch::Set { color }) = &patch.theme_color
+        && (color.is_empty()
+            || color.len() > LONGEST_THEME_COLOR
+            || !color.chars().all(|c| c.is_ascii_graphic()))
+    {
+        return Err(StoreError::Invalid("theme color"));
+    }
     let snapshot_file = match patch.snapshot_file {
         Some(name) if name.len() <= LONGEST_SNAPSHOT_NAME && is_clean_url(&name) => Some(name),
         Some(_) => return Err(StoreError::Invalid("snapshot file")),
@@ -64,7 +61,6 @@ fn clean_patch(patch: TabPatch) -> StoreResult<TabPatch> {
     Ok(TabPatch {
         title: patch.title.map(|title| clean_title(&title)),
         favicon_url,
-        theme_color,
         snapshot_file,
         ..patch
     })

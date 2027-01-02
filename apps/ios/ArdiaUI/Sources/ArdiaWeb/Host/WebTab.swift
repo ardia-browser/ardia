@@ -1019,20 +1019,10 @@ public final class WebTab: NSObject {
     return RGB(red: Double(red), green: Double(green), blue: Double(blue)).clamped
   }
 
-  private func themeChanged(_ color: UIColor?) {
-    guard let color else {
-      state.themeColor = nil
-      state.tone = nil
-      return
-    }
-    var red: CGFloat = 0
-    var green: CGFloat = 0
-    var blue: CGFloat = 0
-    var alpha: CGFloat = 0
-    guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha), alpha > 0.5 else { return }
-    let rgb = RGB(red: Double(red), green: Double(green), blue: Double(blue)).clamped
+  func themeChanged(_ color: UIColor?) {
+    let rgb = color.flatMap(Self.rgb)
     state.themeColor = rgb
-    state.tone = PageTone.of(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    state.tone = rgb.map { PageTone.of(red: $0.red, green: $0.green, blue: $0.blue) }
   }
 
   private func receiveMedia(_ message: WKScriptMessage) {

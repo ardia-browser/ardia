@@ -4,7 +4,8 @@ use browsing::tab_lifecycle::{OpenTab, TabCommand, TabScope};
 
 use super::{
     Delta, IncomingTab, OpenRequest, Received, SharedTab, Tab, TabOrigin, TabPatch, TabSpaces,
-    TabsData, by_position, insert_sorted, is_syncable_url, most_recent, recency_order,
+    TabsData, ThemeColorPatch, by_position, insert_sorted, is_syncable_url, most_recent,
+    recency_order,
 };
 
 impl TabsData {
@@ -405,7 +406,13 @@ fn patch_tab(tab: &mut Tab, patch: &TabPatch, delta: &mut Delta) -> bool {
         false
     };
     changed |= set_optional(&mut tab.favicon_url, &patch.favicon_url);
-    changed |= set_optional(&mut tab.theme_color, &patch.theme_color);
+    changed |= match &patch.theme_color {
+        None => false,
+        Some(ThemeColorPatch::Clear) => tab.theme_color.take().is_some(),
+        Some(ThemeColorPatch::Set { color }) => {
+            set_optional(&mut tab.theme_color, &Some(color.clone()))
+        }
+    };
     changed |= set_optional(&mut tab.snapshot_file, &patch.snapshot_file);
     if !tab.is_private {
         changed |= set_optional(&mut tab.pinned_key, &patch.pinned_key);

@@ -2240,7 +2240,17 @@
       "source": "frame",
       "guard": "Android accepts only the exact bottomControlsChanged signal from the current WebView's main frame. The signal supplies no layout values. One pending check per page re-reads the current web document after 100 ms and discards stale navigation results.",
       "checks": [
-        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#isMainFrame && web === webView && !bottomCheckPending",
+        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#if (isMainFrame) lookChanged(web, themeOnly = false)",
+        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#mutableState.value.navigationGeneration != generation"
+      ],
+      "detected": false
+    },
+    {
+      "id": "phone-page:themeChanged",
+      "source": "frame",
+      "guard": "Android accepts only the exact themeChanged signal from the current WebView's main frame. The signal supplies no color or layout values. One pending check per page re-reads only theme and background colors after 100 ms and discards stale navigation results.",
+      "checks": [
+        "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#if (isMainFrame) lookChanged(web, themeOnly = true)",
         "mobile/shared/android/src/main/java/com/ardia/browser/WebViewPage.kt#mutableState.value.navigationGeneration != generation"
       ],
       "detected": false

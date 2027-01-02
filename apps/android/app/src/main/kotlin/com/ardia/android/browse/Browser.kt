@@ -18,11 +18,13 @@ import com.ardia.android.telemetry.NativeTelemetry
 import com.ardia.browser.DevelopmentWebViewEngine
 import com.ardia.browser.FullscreenVideo
 import com.ardia.browser.Page
+import com.ardia.browser.PageColors
 import com.ardia.browser.PageEvent
 import com.ardia.browser.PageMediaPublisher
 import com.ardia.browser.PageMediaSettings
 import com.ardia.browser.PageMediaSettingsStore
 import com.ardia.browser.PageSetup
+import com.ardia.browser.PageState
 import com.ardia.browser.PopupRequest
 import com.ardia.browser.PressTarget
 import com.ardia.browser.VisitKind
@@ -41,6 +43,7 @@ import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.TabPatch
 import com.ardia.mobile.TabSpaces
 import com.ardia.mobile.TabsSnapshot
+import com.ardia.mobile.ThemeColorPatch
 import com.ardia.mobile.Transition
 import com.ardia.mobile.UrlSource
 import com.ardia.mobile.readableUrl
@@ -53,6 +56,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -979,16 +983,19 @@ class Browser(
                 var previousIcon: String? = null
                 var icon: String? = null
                 page.state
-                    .map { Triple(it.title, it.faviconUrl, it.themeColor) }
+                    .map { it.title to it.faviconUrl }
                     .distinctUntilChanged()
-                    .collect { (title, favicon, theme) ->
+                    .collect { (title, favicon) ->
                         if (favicon != previousIcon) {
                             previousIcon = favicon
                             icon = storableFaviconUrl(favicon)
                             if (favicon != null && icon == null) NativeTelemetry.countPublic(Counted.FaviconsSkipped, tab(id)?.isPrivate != false)
                         }
-                        describe(id, page, title, icon, theme)
+                        describe(id, page, title, icon)
                     }
+            }
+            launch {
+                page.state.map { it.themeColorPatch() }.saveChanges { saveLook(id, page, storableFaviconUrl(page.state.value.faviconUrl)) }
             }
         }
     }
@@ -1005,13 +1012,17 @@ class Browser(
         }
     }
 
-    private fun describe(id: String, page: Page, title: String, icon: String?, theme: Int?) {
+    private fun describe(id: String, page: Page, title: String, icon: String?) {
         val url = committed[id]
         val navigation = navigations[id]
         if (url != null && navigation != null && title.isNotBlank() && page.state.value.url == url) {
             commit(id, page, navigation, url, title, Transition.OTHER)
         }
-        val color = theme?.let { String.format("#%06X", it and 0xFFFFFF) }
+        saveLook(id, page, icon)
+    }
+
+    private fun saveLook(id: String, page: Page, icon: String?) {
+        val color = page.state.value.themeColorPatch()
         val last = patched[id]
         if (icon == last?.faviconUrl && color == last?.themeColor) return
         val patch = TabPatch(url = null, title = null, faviconUrl = icon, themeColor = color, snapshotFile = null, pinnedKey = null)
@@ -1038,7 +1049,7 @@ class Browser(
                 commit(id, page, navigation, event.url, event.title, transitionOf(event.kind))
                 patched.remove(id)
                 val look = page.state.value
-                describe(id, page, look.title, storableFaviconUrl(look.faviconUrl), look.themeColor)
+                describe(id, page, look.title, storableFaviconUrl(look.faviconUrl))
             }
             is PageEvent.OpenWindow -> openPopup(page, event.popup)
             is PageEvent.Download -> retries.ask(id, event.download)
@@ -1204,7 +1215,23 @@ class Browser(
 }
 
 private const val LONGEST_PICTURE_WAIT_MS = 150L
+internal const val THEME_SAVE_GAP_MS = 1_000L
 private const val LONGEST_STORED_URL_BYTES = 32 * 1024
+
+internal suspend fun <T> Flow<T>.saveChanges(saveLatest: () -> Unit) = distinctUntilChanged().collect {
+    saveLatest()
+    delay(THEME_SAVE_GAP_MS)
+    saveLatest()
+}
+
+internal data class PageTones(val live: Int? = null, val measured: Boolean = false) {
+    fun orStored(hex: String?): Int? = live ?: if (measured) null else parseTone(hex)
+}
+
+internal fun PageState.tones() = PageTones(themeColor ?: backgroundColor, colorsMeasured)
+
+internal fun PageState.themeColorPatch(): ThemeColorPatch? =
+    themeColor?.let { ThemeColorPatch.Set(PageColors.hex(it)) } ?: ThemeColorPatch.Clear.takeIf { colorsMeasured }
 
 internal fun storableFaviconUrl(url: String?): String? {
     if (url == null || url.length !in 8..LONGEST_STORED_URL_BYTES) return null

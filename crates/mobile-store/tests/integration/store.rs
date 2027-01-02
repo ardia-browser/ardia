@@ -8,7 +8,7 @@ use mobile_store::navigation::NavigationCommit;
 use mobile_store::outbox::{self, OutboxAction};
 use mobile_store::{
     DATABASE_FILE, IncomingTab, OpenRequest, SettingKey, SettingValue, SharedTab, Store,
-    StoreError, StoreEvent, TabAction, TabOrigin, TabPatch, TabSpaces,
+    StoreError, StoreEvent, TabAction, TabOrigin, TabPatch, TabSpaces, ThemeColorPatch,
 };
 use parking_lot::Mutex;
 use rusqlite::Connection;
@@ -674,11 +674,11 @@ fn a_tab_keeps_its_icon_and_color_only_while_it_stays_on_the_same_page() {
     let store = open_store(dir.path());
     for private in [false, true] {
         let tab = open_tab(&store, "https://start.example/", private);
-        let look = |icon: Option<&str>, color: Option<&str>| TabAction::Update {
+        let look = |icon: Option<&str>, theme_color| TabAction::Update {
             id: tab.clone(),
             patch: TabPatch {
                 favicon_url: icon.map(str::to_owned),
-                theme_color: color.map(str::to_owned),
+                theme_color,
                 ..TabPatch::default()
             },
         };
@@ -704,7 +704,29 @@ fn a_tab_keeps_its_icon_and_color_only_while_it_stays_on_the_same_page() {
             let look_now = (now.favicon_url.as_deref(), now.theme_color.as_deref());
             assert_eq!(look_now, shown, "{url}");
             if url.starts_with("https://a.example/") {
-                store.apply(look(ICON, RED), 3_000).unwrap();
+                let shown = || {
+                    let now = store.snapshot();
+                    let mut tabs = now.open.into_iter().chain(now.privates);
+                    let now = tabs.find(|t| t.id == tab).unwrap();
+                    (now.favicon_url, now.theme_color)
+                };
+                let (icon, red) = (ICON.map(str::to_owned), RED.map(str::to_owned));
+                let set = |color: &str| {
+                    Some(ThemeColorPatch::Set {
+                        color: color.into(),
+                    })
+                };
+                store.apply(look(ICON, set("#FF0000")), 3_000).unwrap();
+                store.apply(look(None, None), 3_001).unwrap();
+                assert_eq!(shown(), (icon.clone(), red.clone()));
+                store
+                    .apply(look(None, Some(ThemeColorPatch::Clear)), 3_002)
+                    .unwrap();
+                assert_eq!(shown(), (icon.clone(), None));
+                assert!(store.apply(look(None, set("")), 3_003).is_err());
+                assert_eq!(shown(), (icon.clone(), None));
+                store.apply(look(None, set("#FF0000")), 3_004).unwrap();
+                assert_eq!(shown(), (icon, red));
             }
         }
         store

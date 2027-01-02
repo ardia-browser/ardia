@@ -66,7 +66,8 @@ import com.ardia.android.Launch
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.selected
 import com.ardia.android.browse.Surface
-import com.ardia.android.browse.parseTone
+import com.ardia.android.browse.PageTones
+import com.ardia.android.browse.tones
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
@@ -186,10 +187,10 @@ private fun BrowserRoot(browser: Browser, chooseFiles: (PageRequest) -> Unit, on
     val onboarded = (values[SettingKey.FINISHED_ONBOARDING] as? SettingValue.Bool)?.v1 ?: false
     val request = page?.request?.collectAsState()?.value
     val rootPageChrome by remember(page) {
-        page?.state?.map { Triple(it.themeColor ?: it.backgroundColor, it.hasBottomBar, it.trayBackground()) }?.distinctUntilChanged()
-            ?: flowOf(Triple<Int?, Boolean, Int?>(null, false, null))
-    }.collectAsState(initial = Triple<Int?, Boolean, Int?>(null, false, null))
-    val pageTone = rootPageChrome.first ?: parseTone(selected?.themeColor)
+        page?.state?.map { Triple(it.tones(), it.hasBottomBar, it.trayBackground()) }?.distinctUntilChanged()
+            ?: flowOf(Triple<PageTones, Boolean, Int?>(PageTones(), false, null))
+    }.collectAsState(initial = Triple<PageTones, Boolean, Int?>(PageTones(), false, null))
+    val pageTone = rootPageChrome.first.orStored(selected?.themeColor)
     val restoreState by remember(page, restoring) {
         if (restoring && page != null) {
             page.state.map { restorePhase(it.failure != null, it.visibleCommits) }.distinctUntilChanged()

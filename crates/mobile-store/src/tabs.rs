@@ -65,12 +65,18 @@ pub struct Tab {
     pub is_private: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ThemeColorPatch {
+    Clear,
+    Set { color: String },
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TabPatch {
     pub url: Option<String>,
     pub title: Option<String>,
     pub favicon_url: Option<String>,
-    pub theme_color: Option<String>,
+    pub theme_color: Option<ThemeColorPatch>,
     pub snapshot_file: Option<String>,
     pub pinned_key: Option<String>,
 }

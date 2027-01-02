@@ -15,7 +15,7 @@ use mobile_store::tab_groups::{TabGroup, TidyOutcome};
 use mobile_store::tabs::Received;
 use mobile_store::{
     AutoArchiveInterval, OpenRequest, SettingKey, SettingValue, Tab, TabAction, TabOrigin,
-    TabPatch, TabSpaces, TabsDeck, TabsSnapshot,
+    TabPatch, TabSpaces, TabsDeck, TabsSnapshot, ThemeColorPatch,
 };
 use omnibox::safety::{DisplayUrl, UrlKind, UrlSource, ValidatedUrl};
 
@@ -60,12 +60,18 @@ pub struct Tab {
     pub is_private: bool,
 }
 
+#[uniffi::remote(Enum)]
+pub enum ThemeColorPatch {
+    Clear,
+    Set { color: String },
+}
+
 #[uniffi::remote(Record)]
 pub struct TabPatch {
     pub url: Option<String>,
     pub title: Option<String>,
     pub favicon_url: Option<String>,
-    pub theme_color: Option<String>,
+    pub theme_color: Option<ThemeColorPatch>,
     pub snapshot_file: Option<String>,
     pub pinned_key: Option<String>,
 }

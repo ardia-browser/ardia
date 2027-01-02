@@ -62,7 +62,7 @@ pub use crate::settings::{SettingKey, SettingValue};
 pub use crate::store_sites::TakenEngine;
 pub use crate::tabs::{
     AutoArchiveInterval, Delta, IncomingTab, OpenRequest, SharedTab, Tab, TabOrigin, TabPatch,
-    TabSpaces, TabsData,
+    TabSpaces, TabsData, ThemeColorPatch,
 };
 
 pub const LONGEST_TAB_STATE: usize = 8 * 1024 * 1024;

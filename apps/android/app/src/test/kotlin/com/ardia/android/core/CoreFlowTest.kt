@@ -26,6 +26,7 @@ import com.ardia.mobile.Suggestion
 import com.ardia.mobile.TabAction
 import com.ardia.mobile.TabOrigin
 import com.ardia.mobile.TabPatch
+import com.ardia.mobile.ThemeColorPatch
 import com.ardia.mobile.ThemeEdit
 import com.ardia.mobile.Transition
 import com.ardia.mobile.editTheme
@@ -112,7 +113,7 @@ class CoreFlowTest {
         val tabs = first.tabs()
         val a = checkNotNull(tabs.apply(open("https://a.example/"), now).opened)
         val b = checkNotNull(tabs.apply(open("https://b.example/", after = a.id), now).opened)
-        tabs.apply(TabAction.Update(b.id, TabPatch(url = null, title = "Bee", faviconUrl = null, themeColor = "#336699", snapshotFile = "${b.id}.webp", pinnedKey = null)), now)
+        tabs.apply(TabAction.Update(b.id, TabPatch(url = null, title = "Bee", faviconUrl = null, themeColor = ThemeColorPatch.Set("#336699"), snapshotFile = "${b.id}.webp", pinnedKey = null)), now)
         tabs.apply(TabAction.Select(a.id), now)
         tabs.saveState(a.id, byteArrayOf(1, 2, 3, 4))
         first.settings().set(SettingKey.SEARCH_ENGINE, SettingValue.Text("duckduckgo"))

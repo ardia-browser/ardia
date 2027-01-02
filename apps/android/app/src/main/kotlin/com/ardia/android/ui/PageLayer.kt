@@ -66,7 +66,8 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.Surface
 import com.ardia.android.browse.selected
-import com.ardia.android.browse.parseTone
+import com.ardia.android.browse.PageTones
+import com.ardia.android.browse.tones
 import com.ardia.android.media.shownTabs
 import com.ardia.android.reading.PinchPageHost
 import com.ardia.android.theme.LocalBarLook
@@ -346,19 +347,19 @@ internal fun Modifier.blockPreviewTouches() = pointerInput(Unit) {
 @Composable
 fun PageLayer(browser: Browser, page: Page?, uncovered: Boolean) {
     val selectedTheme by remember(browser) {
-        browser.selectedTab.map { parseTone(it?.themeColor) }.distinctUntilChanged()
-    }.collectAsState(initial = parseTone(browser.selectedTab.value?.themeColor))
+        browser.selectedTab.map { it?.themeColor }.distinctUntilChanged()
+    }.collectAsState(initial = browser.selectedTab.value?.themeColor)
     val pageToneFlow = remember(page) {
-        page?.state?.map { it.themeColor ?: it.backgroundColor }?.distinctUntilChanged()
+        page?.state?.map { it.tones() }?.distinctUntilChanged()
     }
-    val pageTone = pageToneFlow?.collectAsState(initial = page?.state?.value?.let { it.themeColor ?: it.backgroundColor })?.value
+    val pageTone = pageToneFlow?.collectAsState(initial = page?.state?.value?.tones() ?: PageTones())?.value
     val swipe by remember(browser) {
         browser.store.settingValues
             .map { swipeModeOf((it[SettingKey.SWIPE_NAVIGATION] as? SettingValue.Text)?.v1) }
             .distinctUntilChanged()
     }.collectAsState(initial = swipeModeOf((browser.store.settingValues.value[SettingKey.SWIPE_NAVIGATION] as? SettingValue.Text)?.v1))
     val scheme = MaterialTheme.colorScheme
-    val tone = pageTone ?: selectedTheme
+    val tone = (pageTone ?: PageTones()).orStored(selectedTheme)
     Box(Modifier.fillMaxSize().background(scheme.surface)) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(tone?.let { Color(it) } ?: scheme.surface))

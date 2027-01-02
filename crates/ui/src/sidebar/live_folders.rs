@@ -1228,6 +1228,7 @@ pub fn live_folder_block(
 #[derive(Debug, Default)]
 pub struct LiveFeed {
     pub folders: Vec<(Folder, FolderData)>,
+    pub(crate) drawn: crate::live::feed::DrawnState,
 }
 
 impl PartialEq for LiveFeed {

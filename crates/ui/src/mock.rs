@@ -863,6 +863,7 @@ impl MockUiHost {
         self.stage(|staged| {
             staged.live_feed = Some(Arc::new(crate::sidebar::live_folders::LiveFeed {
                 folders: vec![(folder, data)],
+                ..Default::default()
             }));
         });
     }

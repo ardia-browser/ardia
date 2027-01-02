@@ -771,3 +771,87 @@ fn a_folded_pinned_section_keeps_swipe_layers_for_keyed_slots_in_hidden_pinned_e
     cx.update(|cx| kept_handle.dispose(cx));
     browser.remove_window(cx);
 }
+
+#[gpui::test]
+fn a_keyed_row_kept_by_an_outer_folded_group_keeps_its_page_live(cx: &mut TestAppContext) {
+    use gpui::AppContext as _;
+    let _clock = SteppedClock::start();
+    let browser = two_pages_of_tiles(cx, true);
+    let home = browser.profile();
+    let work = browser.state().profile_order[1].clone();
+    browser.switch_profile(cx, &work);
+    let kept = browser.new_tab(cx, "https://kept.example/");
+    let inner_sibling = browser.new_tab(cx, "https://inner.example/");
+    let outer_sibling = browser.new_tab(cx, "https://outer.example/");
+    let group = |cx: &mut TestAppContext, tabs: Vec<state::TabId>, name: &str| {
+        let action = Action::GroupTabs {
+            tabs,
+            name: name.into(),
+            pinned: false,
+        };
+        browser.act(cx, action);
+    };
+    let inner_tabs = vec![kept.clone(), inner_sibling.clone()];
+    group(
+        cx,
+        vec![kept.clone(), inner_sibling, outer_sibling.clone()],
+        "Outer",
+    );
+    group(cx, inner_tabs, "Inner");
+    let id_of = |tab: &state::TabId| {
+        let state = browser.state();
+        state.group_of(tab.as_str()).expect("a group").id.clone()
+    };
+    let (inner, outer) = (id_of(&kept), id_of(&outer_sibling));
+    assert_ne!(inner, outer, "the groups nest");
+    let active = browser.new_tab(cx, "https://active.example/");
+    browser.activate_tab(cx, &active);
+    for (group, shown) in [(&outer, vec![kept.clone()]), (&inner, Vec::new())] {
+        browser.act(
+            cx,
+            Action::UpdateGroup {
+                group: group.clone(),
+                patch: state::GroupPatch {
+                    collapsed: Some(true),
+                    shown_tab_ids: Some(shown),
+                    ..Default::default()
+                },
+            },
+        );
+    }
+    let state = browser.state();
+    let shown = |id: &state::GroupId| state.groups[id].shown_tab_ids.clone().unwrap_or_default();
+    assert_eq!(shown(&outer), [kept.clone()]);
+    assert!(shown(&inner).is_empty() && state.groups[&inner].collapsed);
+    browser.settle_rows(cx);
+    browser.redraw(cx);
+    let row: &'static str = Box::leak(format!("tab-row:{}", kept.as_str()).into_boxed_str());
+    assert!(browser.bounds(cx, row).is_some(), "the kept row is drawn");
+
+    let view = cx.update(|cx| cx.new(|_| DummySlotView));
+    let handle = cx.update(|cx| {
+        crate::chrome_slots::register(
+            crate::chrome_slots::view_contribution(
+                "t3-code",
+                crate::chrome_slots::SlotId::SidebarTabRow,
+                crate::chrome_slots::Composition::Replace,
+                view.into(),
+            )
+            .for_key(kept.as_str().to_owned()),
+            cx,
+        )
+    });
+    browser.switch_profile(cx, &home);
+    browser.settle_rows(cx);
+    browser.redraw(cx);
+    swipe(&browser, cx, 0.0, ScrollPhase::Began);
+    for _ in 0..4 {
+        swipe(&browser, cx, -40.0, ScrollPhase::Changed);
+    }
+    assert!(
+        slides(&browser, cx).is_empty(),
+        "a row the outer folded group keeps on screen must render live"
+    );
+    cx.update(|cx| handle.dispose(cx));
+    browser.remove_window(cx);
+}

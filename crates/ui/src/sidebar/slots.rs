@@ -55,9 +55,18 @@ fn entry_shows_tab(
             let rows = model::FoldedRows::new(state, window, group);
             children
                 .iter()
-                .filter(|child| rows.keeps(child))
-                .any(|child| entry_shows_tab(state, window, child, key))
+                .any(|child| folded_entry_shows_tab(&rows, child, key))
         }
+    }
+}
+
+fn folded_entry_shows_tab(rows: &model::FoldedRows, entry: &model::Entry, key: &str) -> bool {
+    match entry {
+        model::Entry::Tab { tab, .. } => tab.id.as_str() == key && rows.keeps(entry),
+        model::Entry::Split { .. } => false,
+        model::Entry::Group { children, .. } => children
+            .iter()
+            .any(|child| folded_entry_shows_tab(rows, child, key)),
     }
 }
 

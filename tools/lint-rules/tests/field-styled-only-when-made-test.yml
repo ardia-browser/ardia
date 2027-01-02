@@ -1,0 +1,14 @@
+id: field-styled-only-when-made
+valid:
+  - "fn field(p: &Palette, cx: &mut App) { let field = cx.new(|cx| TextInput::new(\"Name\", cx)); field.update(cx, |field, cx| field.set_style(InputStyle::palette(p), cx)); }"
+  - "fn draw(&self, p: &Palette, cx: &mut App) { self.field.update(cx, |field, cx| field.set_style(InputStyle::palette(p), cx)); }"
+  - "fn field(cx: &mut App) { cx.new(|cx| { let mut field = TextInput::new(\"Name\", cx); field.set_text(text, true, cx); field }); }"
+  - |
+    #[cfg(test)]
+    mod tests {
+        fn field(cx: &mut Context<TextInput>) -> TextInput { let mut input = TextInput::new("", cx); input.set_style(style, cx); input }
+    }
+invalid:
+  - "fn field(p: &Palette, cx: &mut App) { cx.new(|cx| { let mut field = TextInput::new(\"Name\", cx); field.set_style(InputStyle::palette(p), cx); field }); }"
+  - "fn field(style: InputStyle, cx: &mut Context<TextInput>) -> TextInput { let mut input = TextInput::new(\"Search\", cx).tab_to_next(); input.set_label(\"Search\"); input.set_style(style, cx); input }"
+  - "fn field(cx: &mut App) { cx.new(|cx| { let mut input = crate::primitives::text_input::TextInput::exact(\"Code\", cx); input.set_style(InputStyle { caret: ink, ..InputStyle::default() }, cx); input }); }"

@@ -216,7 +216,6 @@ pub struct HistoryUi {
 
 impl HistoryUi {
     pub(super) fn from_remembered(
-        p: &Palette,
         tab: &TabId,
         window: &WindowId,
         initial: String,
@@ -224,7 +223,7 @@ impl HistoryUi {
         reset_scroll: bool,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = super::tab_search_memory::new_search_input("Search history", initial, p, cx);
+        let search = super::tab_search_memory::new_search_input("Search history", initial, cx);
         super::tab_search_memory::subscribe_history_search(&search, tab, cx);
         let list_key = SharedString::from(format!("history-page:{tab}"));
         let scroll = virtual_list::owned_scroll_handle(list_key.clone(), window.as_str());

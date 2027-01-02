@@ -828,6 +828,8 @@ impl BrowserWindowView {
             self.rename_input
                 .update(cx, |input, cx| input.set_style(style, cx));
         }
+        crate::sidebar::search_tabs::restyle(self.window_id.as_str(), &self.look.p, cx);
+        self.restyle_split_empty(cx);
     }
 
     fn find_style(&self) -> InputStyle {

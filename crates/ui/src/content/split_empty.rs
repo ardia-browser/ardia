@@ -215,11 +215,23 @@ pub fn shows_split_empty(state: &BrowserState, tab: &Tab) -> bool {
 }
 
 impl BrowserWindowView {
-    pub(crate) fn sync_split_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chrome_style = InputStyle {
+    fn split_empty_style(&self) -> InputStyle {
+        InputStyle {
             font_size: crate::primitives::tokens::type_size::title(),
             ..InputStyle::themed(&self.look, FieldSurface::Field)
-        };
+        }
+    }
+
+    pub(crate) fn restyle_split_empty(&self, cx: &mut Context<Self>) {
+        let style = self.split_empty_style();
+        for pane in self.split_empty.panes.values() {
+            pane.panel
+                .input
+                .update(cx, |input, cx| input.set_style(style, cx));
+        }
+    }
+
+    pub(crate) fn sync_split_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = std::sync::Arc::clone(&self.state);
         let wanted: Vec<TabId> = self
             .active_tab()
@@ -247,7 +259,7 @@ impl BrowserWindowView {
                         text: "",
                         new_tab: None,
                         placement: CommandBarPlacementState::Field,
-                        style: chrome_style,
+                        style: self.split_empty_style(),
                     },
                     window,
                     cx,

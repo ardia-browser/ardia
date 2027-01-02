@@ -16,6 +16,7 @@ use state::omnibox::url::{display_url, host_of};
 use state::tabs::Tab;
 use state::{BrowserState, EntryId, Millis, TabId, WindowId};
 
+use crate::look::Palette;
 use crate::msg::Msg;
 use crate::primitives::fade_label::fade_label;
 use crate::primitives::icons::{Icon, icon};
@@ -619,6 +620,22 @@ pub fn close(window: &str) {
     virtual_list::forget(&list_key(window));
 }
 
+fn field_style(p: &Palette) -> InputStyle {
+    InputStyle {
+        text: p.text,
+        placeholder: p.placeholder,
+        caret: p.text,
+        font_size: title_size(),
+        ..InputStyle::default()
+    }
+}
+
+pub(crate) fn restyle(window: &str, p: &Palette, cx: &mut App) {
+    if let Some(input) = OPEN.with(|o| o.borrow().get(window).map(|s| s.input.clone())) {
+        input.update(cx, |input, cx| input.set_style(field_style(p), cx));
+    }
+}
+
 pub fn open(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<BrowserWindowView>) {
     let key = view.window_id.as_str().to_owned();
     if is_open(&key) {
@@ -627,7 +644,7 @@ pub fn open(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<Brow
         }
         return;
     }
-    let look = view.look.p;
+    let style = field_style(&view.look.p);
     let cache = SearchCache::build(&view.state, &key);
     let first = first_selected_in(&cache.sections().sections);
     let initial_scroll = cache.sections().scroll_estimate(first);
@@ -637,20 +654,8 @@ pub fn open(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<Brow
     if initial_scroll > 0.0 {
         scroll.set_offset(point(gpui::px(0.0), px(-initial_scroll)));
     }
-    let input = cx.new(|cx| {
-        let mut input = TextInput::new("Search Tabs", cx);
-        input.set_style(
-            InputStyle {
-                text: look.text,
-                placeholder: look.placeholder,
-                caret: look.text,
-                font_size: title_size(),
-                ..InputStyle::default()
-            },
-            cx,
-        );
-        input
-    });
+    let input = cx.new(|cx| TextInput::new("Search Tabs", cx));
+    input.update(cx, |input, cx| input.set_style(style, cx));
     let events_key = key.clone();
     cx.subscribe_in(
         &input,

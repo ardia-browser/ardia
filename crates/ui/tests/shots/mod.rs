@@ -398,6 +398,7 @@ pub fn main() {
             copy_url::film_the_copy_url_hint_arriving,
         ),
         ("tab-speakers", tab_status::shoot_tab_speakers),
+        ("tab-media", tab_status::film_sound_and_pip_on_one_tab),
         ("nested-fold", tab_motion::film_nested_fold),
         (
             "share-native-picker",

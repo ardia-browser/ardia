@@ -90,6 +90,7 @@ mod load_and_drag_counts;
 mod main_window_corner;
 mod media;
 mod media_sessions;
+mod media_status;
 mod meeting_alert_view;
 mod menu_focus_return;
 mod menu_target_gone;

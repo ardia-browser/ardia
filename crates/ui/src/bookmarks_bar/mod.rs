@@ -33,6 +33,7 @@ pub use self::fit::bar_height;
 use self::fit::{Spot, ZoneItem};
 use crate::content::toolbar::{ToolbarInk, ink, top_band};
 use crate::host::{HostCommand, NativeMenuItem, UiHost, UtilityWindowKind};
+use crate::icon_picker::symbols::{SymbolWeight, display_symbol};
 use crate::look::Palette;
 use crate::msg::{Emit, Msg};
 use crate::pages::bookmarks::edits;
@@ -913,14 +914,7 @@ pub fn bookmark_favicon(
 }
 
 pub fn sf(host: &dyn UiHost, name: &str, size: f32, frame: f32, color: Hsla) -> AnyElement {
-    crate::icon_picker::symbols::symbol(
-        host,
-        name,
-        size,
-        frame,
-        crate::icon_picker::symbols::SymbolWeight::Regular,
-        color,
-    )
+    display_symbol(host, name, size, frame, SymbolWeight::Regular, color)
 }
 
 pub fn sf_semibold(
@@ -930,14 +924,7 @@ pub fn sf_semibold(
     frame: f32,
     color: Hsla,
 ) -> AnyElement {
-    crate::icon_picker::symbols::symbol(
-        host,
-        name,
-        size,
-        frame,
-        crate::icon_picker::symbols::SymbolWeight::Semibold,
-        color,
-    )
+    display_symbol(host, name, size, frame, SymbolWeight::Semibold, color)
 }
 
 pub fn measure(ui: &Entity<BarUi>, key: String) -> impl IntoElement {

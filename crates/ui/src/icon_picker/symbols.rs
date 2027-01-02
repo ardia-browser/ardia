@@ -4,7 +4,8 @@ use gpui::StyledImage;
 use gpui::{AnyElement, Hsla, IntoElement, ObjectFit, ParentElement, Rgba, Styled, div, img};
 
 use crate::host::UiHost;
-use crate::primitives::icons::{Icon, icon};
+use crate::primitives::icons::{self, Icon, icon};
+use crate::primitives::symbol_glyphs::has_symbol_renderer;
 use crate::scale::px;
 
 const SYMBOL_PREFIX: &str = "symbol:";
@@ -63,6 +64,34 @@ pub fn fallback_icon(name: &str) -> Option<Icon> {
         .or_else(|| name.strip_suffix(".lefthalf.filled").and_then(wanted))
 }
 
+fn symbol_frame(box_size: f32) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(px(box_size))
+        .flex()
+        .items_center()
+        .justify_center()
+}
+
+pub(crate) fn display_symbol(
+    host: &dyn UiHost,
+    name: &str,
+    point_size: f32,
+    box_size: f32,
+    weight: SymbolWeight,
+    color: Hsla,
+) -> AnyElement {
+    if has_symbol_renderer()
+        && let Some(fallback) = fallback_icon(name)
+    {
+        let glyph = icons::symbol_icon(name.to_owned(), fallback, point_size, color);
+        return symbol_frame(box_size)
+            .child(glyph.weight(weight))
+            .into_any_element();
+    }
+    symbol(host, name, point_size, box_size, weight, color)
+}
+
 pub fn symbol(
     host: &dyn UiHost,
     name: &str,
@@ -71,12 +100,7 @@ pub fn symbol(
     weight: SymbolWeight,
     color: Hsla,
 ) -> AnyElement {
-    let frame = div()
-        .flex_none()
-        .size(px(box_size))
-        .flex()
-        .items_center()
-        .justify_center();
+    let frame = symbol_frame(box_size);
     let request = SymbolRequest {
         name,
         point_size,

@@ -54,7 +54,7 @@ const exceptionValue = (p: Record<string, string>) => {
 
 const ms = (value: string | undefined) => {
   const n = Number(value);
-  return Number.isFinite(n) ? (n >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`) : "";
+  return Number.isFinite(n) ? (Math.round(n) >= 1000 ? `${(n / 1000).toFixed(1)} s` : `${Math.round(n)} ms`) : "";
 };
 
 export function describeEvent(event: string, p: Record<string, string>, builds: BuildVersions): Pick<TimelineEvent, "title" | "detail" | "tone"> {

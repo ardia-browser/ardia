@@ -5,17 +5,6 @@ import { requirePackage } from "../../../scripts/lib/packages.cjs";
 
 const ts = requirePackage("typescript");
 
-const KNOWN = {
-  "apps/dashboard/src/components/people-ui.tsx": ["b >= 1_048_576"],
-  "apps/dashboard/src/lib/format.ts": ["ms >= 1000"],
-  "apps/dashboard/src/routes/_app/index.tsx": ["n >= 1024"],
-  "apps/dashboard/src/routes/_app/people/$id.tsx": ["ms < 3_600_000"],
-  "apps/dashboard/src/routes/_app/performance.tsx": ["n >= 1024", "n >= 1024"],
-  "apps/dashboard/src/routes/_app/regressions.tsx": ["n >= 1024", "n >= 1_048_576"],
-  "apps/dashboard/src/routes/_app/replays/index.tsx": ["b >= 1_048_576"],
-  "apps/dashboard/src/server/people-timeline.ts": ["n >= 1000"],
-  "apps/dashboard/src/server/sections/attention-signals.ts": ["n >= 1000"],
-};
 const SMALLEST_UNIT_LIMIT = 60;
 const AT_LEAST = new Set([ts.SyntaxKind.GreaterThanEqualsToken, ts.SyntaxKind.GreaterThanToken]);
 const BELOW = new Set([ts.SyntaxKind.LessThanToken, ts.SyntaxKind.LessThanEqualsToken]);
@@ -65,7 +54,7 @@ test("the dashboard picks a value's unit after rounding it", () => {
     const conditions = unitsChosenBeforeRounding(read(path), path);
     if (conditions.length) found[path] = conditions;
   }
-  assert.deepEqual(found, KNOWN, "compare the rounded value with the unit's limit, or 999.6 is shown as 1000 ms; drop a fixed formatter from KNOWN");
+  assert.deepEqual(found, {}, "compare the rounded value with the unit's limit, or 999.6 is shown as 1000 ms");
 });
 
 test("the unit check tells a raw comparison from a rounded one", () => {

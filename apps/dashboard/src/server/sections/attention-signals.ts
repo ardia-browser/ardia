@@ -26,7 +26,7 @@ export type Item = {
 };
 
 const pct = (n: number | null | undefined, digits = 1) => (n == null ? "–" : `${(n * 100).toFixed(digits)}%`);
-const ms = (n: number) => (n >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)} s` : `${Math.round(n)} ms`);
+const ms = (n: number) => (Math.round(n) >= 1000 ? `${(n / 1000).toFixed(n >= 10_000 ? 0 : 1)} s` : `${Math.round(n)} ms`);
 const whole = (n: number) => new Intl.NumberFormat("en-US").format(Math.round(n));
 const RANK: Record<Severity, number> = { high: 0, medium: 1, low: 2 };
 

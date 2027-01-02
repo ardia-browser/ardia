@@ -22,7 +22,7 @@ const TONE_DOT: Record<InsightCardData["tone"], string> = {
   discovery: "bg-[var(--orchid-accent)]",
 };
 
-const mb = (n: number | null) => (n === null ? "–" : n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`);
+const mb = (n: number | null) => (n === null ? "–" : Math.round(n) >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${Math.round(n)} MB`);
 
 function PulseCell({
   label,

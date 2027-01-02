@@ -25,8 +25,8 @@ type Q = { count: number; p50: number; p90: number; p99: number } | null;
 type Group = { group: string; count: number; p50: number; p90: number; p99: number };
 
 const LAUNCH_LABEL: Record<string, string> = { warm: "Normal", cold: "Cold, after reboot", first: "First after update", "first-cold": "First after update, cold" };
-const mb = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${formatExact(Math.round(n))} MB`);
-const mbTick = (n: number) => (n >= 1024 ? `${Number((n / 1024).toFixed(1))} GB` : `${Math.round(n)} MB`);
+const mb = (n: number) => (Math.round(n) >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${formatExact(Math.round(n))} MB`);
+const mbTick = (n: number) => (Math.round(n) >= 1024 ? `${Number((n / 1024).toFixed(1))} GB` : `${Math.round(n)} MB`);
 const profilesLabel = (g: string) => `${g} ${g === "1" ? "profile" : "profiles"}`;
 
 const pick = (q: Q) => (q ? { count: q.count, p50: q.p50, p90: q.p90, p99: q.p99 } : null);

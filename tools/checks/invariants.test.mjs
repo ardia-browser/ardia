@@ -6600,6 +6600,7 @@ test("a video in Picture in Picture never pulls the browser past a Little Ardia 
   assert.match(functionBody(pip, "became_active"), /came_forward\(\)[^]*?settle_focus\(generation, came\)/);
   assert.match(functionBody(pip, "came_forward"), /little_ardia_expected\(\)[^]*?activation_may_bring_a_link\(\)/);
   assert.match(functionBody(pip, "settle_focus"), /came\.next\([^]*?browser_candidates\(/);
+  assert.match(functionBody(pip, "will_become_active"), /came_forward\(\) != CameForward::ForArdia\s*\{\s*return;[^]*?show_in_front\(/);
   assert.match(functionBody(links, "little_ardia_expected"), /shortcut_at[^]*?little_link_expected/);
   assert.match(functionBody(links, "will_become_active"), /let expected = little_ardia_expected\(\);/);
 });

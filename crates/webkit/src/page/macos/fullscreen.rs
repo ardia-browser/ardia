@@ -234,6 +234,7 @@ pub fn focus_fullscreen_window(
     tab: &TabId,
     owner_window: Option<engine::NativeWindowHandle>,
     pip_key_window: Option<usize>,
+    activating: bool,
 ) -> bool {
     if background() {
         return false;
@@ -249,7 +250,7 @@ pub fn focus_fullscreen_window(
                 return false;
             }
             let active: bool = msg_send![app, isActive];
-            if !active {
+            if !active && !activating {
                 return false;
             }
             let key: *mut AnyObject = msg_send![app, keyWindow];

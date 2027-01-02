@@ -8,7 +8,7 @@ const APP_READS = {
   "crates/app/src/hosted_input.rs": 1,
   "crates/app/src/link_activation/mac/order.rs": 3,
   "crates/app/src/meadow/macos.rs": 1,
-  "crates/app/src/pip_activation/macos.rs": 2,
+  "crates/app/src/pip_activation/macos.rs": 3,
   "crates/app/src/scripting/mac.rs": 3,
   "crates/engine/src/macos/pip/ArdiaPiPController+Swipe.mm": 1,
   "crates/engine/src/macos/sheets/kept_panels.mm": 1,

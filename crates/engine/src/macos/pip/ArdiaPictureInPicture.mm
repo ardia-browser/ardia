@@ -261,8 +261,10 @@ void MarkBackToTabActivation() {
   if (!ardia_host::Background() && !NSApp.isActive) gBackToTabActivationUntil = NSProcessInfo.processInfo.systemUptime + 2;
 }
 
+BOOL BackToTabActivationPending() { return NSProcessInfo.processInfo.systemUptime <= gBackToTabActivationUntil; }
+
 BOOL ConsumeBackToTabActivation() {
-  const BOOL pending = NSProcessInfo.processInfo.systemUptime <= gBackToTabActivationUntil;
+  const BOOL pending = BackToTabActivationPending();
   gBackToTabActivationUntil = 0;
   return pending;
 }

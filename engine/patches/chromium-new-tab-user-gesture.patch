@@ -3,7 +3,7 @@ so the app can tell a clicked link from a tab a page or an extension opened by i
 too: Chromium sets user_gesture for every tab the popup blocker let through. The hook is null until a host installs it.
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -131,6 +131,8 @@
+@@ -132,6 +132,8 @@
  using WebExposedIsolationLevel = content::WebExposedIsolationLevel;
  
  #if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
@@ -12,7 +12,7 @@ too: Chromium sets user_gesture for every tab the popup blocker let through. The
  bool (*g_ardia_linux_off_the_record_navigation)(WebContents* source,
                                                   const GURL& url) = nullptr;
  #endif
-@@ -1251,6 +1253,13 @@
+@@ -1259,6 +1261,13 @@
      // navigation happens in a different tab to the link click.
      apps::SetLinkCapturingSourceDisposition(tab_to_insert->GetContents(),
                                              params->disposition);

@@ -71,7 +71,38 @@
    // determine where to insert a new tab and whether or not it should be
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -1252,7 +1252,15 @@
+@@ -89,6 +89,7 @@
+ #include "content/public/browser/storage_partition_config.h"
+ #include "content/public/browser/web_contents.h"
+ #include "extensions/buildflags/buildflags.h"
++#include "extensions/common/constants.h"  // nogncheck
+ #include "third_party/blink/public/common/features_generated.h"
+ #include "third_party/blink/public/common/permissions/permission_utils.h"
+ #include "third_party/blink/public/mojom/window_features/window_features.mojom.h"
+@@ -663,12 +664,19 @@
+                           params.browser->GetProfile(), url,
+                           containers::GetStoragePartitionConfigToInherit(
+                               params));
++  content::SiteInstance* partition_source = params.source_site_instance.get();
++  if (params.tabstrip_opener &&
++      !url.SchemeIs(extensions::kExtensionScheme) &&
++      params.browser->GetTabStripModel()->GetIndexOfWebContents(
++          params.tabstrip_opener.get()) != TabStripModel::kNoTab) {
++    partition_source = params.tabstrip_opener->GetSiteInstance();
++  }
+   content::StoragePartition* source_partition =
+-      !params.opener && params.source_site_instance &&
+-              params.source_site_instance->GetBrowserContext() ==
++      !params.opener && partition_source &&
++              partition_source->GetBrowserContext() ==
+                   params.browser->GetProfile()
+           ? params.browser->GetProfile()->GetStoragePartition(
+-                params.source_site_instance.get(), false)
++                partition_source, false)
+           : nullptr;
+   if (source_partition &&
+       base::StartsWith(source_partition->GetConfig().partition_domain(),
+@@ -1260,7 +1260,15 @@
          }
        }
        // The navigation should insert a new tab into the target Browser.

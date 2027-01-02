@@ -164,6 +164,7 @@ pub(super) fn header_end(
         key: header_hover_key(group.id.as_str()),
         rest,
         over,
+        keeps_room: false,
     }
     .into_any_element()
 }

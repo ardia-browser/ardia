@@ -140,7 +140,7 @@ impl Tx<'_> {
                                 t.page.wake = None;
                             }
                             t.url = url;
-                            t.title = spec.title.clone();
+                            t.title = omnibox::safety::clean_title(&spec.title);
                             t.favicon = spec.favicon.clone();
                             t.container_id = container;
                         }
@@ -153,7 +153,7 @@ impl Tx<'_> {
                     let mut tab =
                         Tab::new(id.clone(), window.clone(), profile.clone(), "", self.now);
                     tab.url = url;
-                    tab.title = spec.title.clone();
+                    tab.title = omnibox::safety::clean_title(&spec.title);
                     tab.favicon = spec.favicon.clone();
                     tab.zoom = zoom;
                     tab.pin = pin;
@@ -697,3 +697,94 @@ impl Tx<'_> {
 
 #[cfg(kani)]
 mod proofs;
+
+#[cfg(test)]
+mod tests {
+    use crate::actions::{Action, NewTab};
+    use crate::ids::IdGen;
+    use crate::model::TabPin;
+    use crate::persistence::session::{LoadOptions, SessionData};
+    use crate::saved_layout::{LayoutPin, LayoutTab, SavedLayout};
+    use crate::state::BrowserState;
+    use crate::windows::WindowKind;
+
+    #[test]
+    fn restore_layout_strips_bidi_overrides_from_restored_and_new_tab_titles() {
+        let mut state = BrowserState::from_session(SessionData::fresh(LoadOptions::default()), 0);
+        let ids = IdGen::with_launch("layout-title");
+        let window = state
+            .apply(
+                Action::OpenWindow {
+                    kind: WindowKind::Main,
+                    profile: None,
+                    url: None,
+                    frame: None,
+                },
+                1,
+                &ids,
+            )
+            .unwrap()
+            .window
+            .unwrap();
+        let existing = state
+            .apply(
+                Action::NewTab {
+                    window: window.clone(),
+                    tab: NewTab {
+                        url: Some("https://pin.example/".into()),
+                        background: true,
+                        pin: Some(TabPin::Row),
+                        ..Default::default()
+                    },
+                },
+                2,
+                &ids,
+            )
+            .unwrap()
+            .tab
+            .unwrap();
+        state
+            .apply(
+                Action::SleepTabs {
+                    tabs: vec![existing.clone()],
+                },
+                3,
+                &ids,
+            )
+            .unwrap();
+        let pin_key = state.tabs[&existing].pin_key().to_owned();
+        let restored = state
+            .apply(
+                Action::RestoreLayout {
+                    window,
+                    layout: Box::new(SavedLayout {
+                        tabs: vec![
+                            LayoutTab {
+                                pin_key: Some(pin_key),
+                                url: "https://pin.example/".into(),
+                                title: "Invoice \u{202e}1234".into(),
+                                pin: Some(LayoutPin::Row),
+                                ..Default::default()
+                            },
+                            LayoutTab {
+                                url: "https://fresh.example/".into(),
+                                title: "a\u{202e}b\u{2067}c".into(),
+                                ..Default::default()
+                            },
+                        ],
+                        ..Default::default()
+                    }),
+                    close_others: false,
+                },
+                4,
+                &ids,
+            )
+            .unwrap()
+            .layout
+            .unwrap();
+        assert_eq!(restored.tabs[0], existing);
+        assert_eq!(state.tabs[&restored.tabs[0]].title, "Invoice 1234");
+        assert_ne!(restored.tabs[1], existing);
+        assert_eq!(state.tabs[&restored.tabs[1]].title, "abc");
+    }
+}

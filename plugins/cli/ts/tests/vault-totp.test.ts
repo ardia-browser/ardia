@@ -60,6 +60,59 @@ describe("one-time codes", () => {
     expect(() => parseSeed("GEZDG")).toThrow(BrowseError);
   });
 
+  test("otpauth links with empty or valueless optional params fall back to defaults", () => {
+    const plain = parseSeed("otpauth://totp/Acme:ana?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    expect(plain).toEqual({
+      secret: Buffer.from("12345678901234567890"),
+      digits: 6,
+      period: 30,
+      algorithm: "SHA1",
+    });
+    for (const extra of [
+      "&algorithm=",
+      "&digits=",
+      "&period=",
+      "&algorithm=&digits=&period=",
+      "&algorithm",
+      "&algorithm&digits&period",
+    ]) {
+      const seed = parseSeed(`otpauth://totp/Acme:ana?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ${extra}`);
+      expect(seed).toEqual(plain);
+      expect(totpAt(seed, 59)).toBe(totpAt(plain, 59));
+    }
+    expect(parseSeed("otpauth://totp/Acme:ana?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=&digits=8&period=60")).toEqual({
+      ...plain,
+      digits: 8,
+      period: 60,
+    });
+    expect(parseSeed("otpauth://totp/Acme:ana?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=sha256&digits=&period=")).toEqual({
+      ...plain,
+      algorithm: "SHA256",
+    });
+  });
+
+  test("unknown algorithms and missing or empty secrets still throw BrowseError", () => {
+    const expectBadTotp = (input: string, message: RegExp) => {
+      let caught: unknown;
+      try {
+        parseSeed(input);
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(BrowseError);
+      expect((caught as BrowseError).code).toBe("bad_totp");
+      expect((caught as BrowseError).message).toMatch(message);
+    };
+    expectBadTotp("otpauth://totp/Acme:ana?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=MD5", /algorithm MD5/);
+    expectBadTotp("otpauth://totp/Acme:ana?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&algorithm=%20", /algorithm/);
+    expectBadTotp("otpauth://totp/Acme:ana?secret=", /secret is empty/);
+    expectBadTotp("otpauth://totp/Acme:ana?secret=&algorithm=&digits=&period=", /secret is empty/);
+    expectBadTotp("otpauth://totp/Acme:ana?secret", /secret is empty/);
+    expectBadTotp("otpauth://totp/Acme:ana?algorithm=", /no secret/);
+    expectBadTotp("otpauth://totp/Acme:ana?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&digits=0", /digit count/);
+    expectBadTotp("otpauth://totp/Acme:ana?secret=GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ&period=0", /period/);
+  });
+
   test("a code with under 5 s left waits for the next window", async () => {
     const seed = parseSeed("GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
     let now = 1_000_000_017;

@@ -221,6 +221,7 @@ fun StartScreen(browser: Browser, searchProgress: State<Float>) {
             ink = ink,
             incognito = incognito,
             canReopen = snapshot.canReopen,
+            onlyIncognitoTabs = snapshot.open.isEmpty() && snapshot.privates.isNotEmpty(),
             searching = obscured,
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -318,6 +319,7 @@ private fun StartButtons(
     ink: Color,
     incognito: Boolean,
     canReopen: Boolean,
+    onlyIncognitoTabs: Boolean,
     searching: Boolean,
     modifier: Modifier,
 ) {
@@ -364,6 +366,7 @@ private fun StartButtons(
                     menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { menu = false; browser.newTab() })
                 } else {
                     menuItem(text = { Text("New Incognito Tab") }, leadingIcon = { Symbol(ArdiaSymbols.eyes) }, onClick = { menu = false; browser.newIncognitoTab() })
+                    if (onlyIncognitoTabs) menuItem(text = { Text("Incognito Tabs") }, leadingIcon = { Symbol(StartGlyphs.tabs) }, onClick = { menu = false; browser.showTabs() })
                 }
                 if (canReopen) {
                     menuItem(text = { Text("Reopen Closed Tab") }, leadingIcon = { Symbol(ArdiaSymbols.arrowUturnBackward) }, onClick = { menu = false; browser.reopenLastClosed() })

@@ -210,18 +210,21 @@ export class Service {
         delay = Math.min(delay * 2, this.backoffMax);
         continue;
       }
-      delay = this.backoffStart;
       reported = undefined;
       this.connections += 1;
       const gap = this.connections > 1 ? " (events in between may have been missed)" : "";
       const version = connection.info.get("version");
       this.log.write(`connected to Ardia ${version === undefined ? "" : strOf(version)}`.trimEnd() + gap);
+      this.subscribed = false;
       this.connection = connection;
       try {
         await this.serve(connection);
+        if (this.subscribed) delay = this.backoffStart;
       } catch (error) {
+        if (this.subscribed) delay = this.backoffStart;
         if (error instanceof Unreachable) this.log.write(`lost Ardia: ${error.message}`);
         else if (error instanceof MethodError) {
+          if (this.stopping) return;
           this.log.write(`Ardia refused the subscription (${error.code}: ${error.message}); retrying`);
           await this.pause(delay);
           delay = Math.min(delay * 2, this.backoffMax);

@@ -7,7 +7,7 @@ use state::{Action, GroupPatch};
 use theme::layout::sidebar;
 
 use super::nested_fold::{Active, Nested, nested, set_folded};
-use super::support::{SteppedClock, id_selector, release, tab_row};
+use super::support::{SteppedClock, hover, id_selector, release, tab_row};
 use crate::scale::px;
 use crate::sidebar::drag::live_spot;
 use crate::sidebar::group_list::{BRANCH_ENDS, folder_art::FOLDER_TARGETS};
@@ -57,6 +57,16 @@ fn drawn_folder(nested: &Nested, cx: &mut TestAppContext, kind: &str) -> Option<
     })
 }
 
+fn point_at_header(nested: &Nested, cx: &mut TestAppContext) {
+    let first = tab_row(&nested.browser, cx, &nested.tabs[1]);
+    let header = first.center() - point(px(0.0), px(sidebar::row_pitch()));
+    hover(&mut nested.browser.visual(cx), header);
+    for _ in 0..20 {
+        advance(Duration::from_millis(16));
+        nested.browser.redraw(cx);
+    }
+}
+
 #[gpui::test]
 fn minimalism_draws_branches_and_the_standard_sidebar_keeps_its_folder_and_chevron(
     cx: &mut TestAppContext,
@@ -64,17 +74,18 @@ fn minimalism_draws_branches_and_the_standard_sidebar_keeps_its_folder_and_chevr
     let _clock = SteppedClock::start();
     let nested = minimal(cx, Active::Outer);
     let browser = &nested.browser;
+    let chevron = id_selector("group-chevron", nested.outer.as_str());
+    point_at_header(&nested, cx);
+    assert!(browser.bounds(cx, "group-close").is_some(), "hovered");
+    assert!(browser.bounds(cx, chevron).is_none());
     assert_eq!(drawn_folder(&nested, cx, "group-outline"), Some(1.0));
     assert_eq!(drawn_folder(&nested, cx, "group-folder"), None);
     assert!(browser.bounds(cx, "group-branches").is_some());
     set_minimal(&nested, cx, false);
+    point_at_header(&nested, cx);
     assert_eq!(drawn_folder(&nested, cx, "group-outline"), None);
     assert_eq!(drawn_folder(&nested, cx, "group-folder"), Some(1.0));
-    assert!(
-        browser
-            .bounds(cx, id_selector("group-chevron", nested.outer.as_str()))
-            .is_some()
-    );
+    assert!(browser.bounds(cx, chevron).is_some());
     for part in ["group-branches", "group-count"] {
         assert!(browser.bounds(cx, part).is_none(), "{part}");
     }
@@ -149,6 +160,7 @@ fn a_custom_icon_stands_in_for_the_folder(cx: &mut TestAppContext) {
     }
     settle(&nested, cx);
     assert_eq!(drawn_folder(&nested, cx, "group-outline"), None);
+    assert!(browser.bounds(cx, "favicon-emoji:🐜").is_some());
     assert!(browser.bounds(cx, "group-branches").is_some());
 }
 

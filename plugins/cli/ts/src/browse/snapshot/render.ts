@@ -1,6 +1,6 @@
 import { maskedUrl } from "../changes/urls.ts";
 import { flag } from "../metrics.ts";
-import { FRAME_HANDLE, FRAME_SRC, type Node } from "./tree.ts";
+import { FRAME_HANDLE, FRAME_SRC, type Node, plural } from "./tree.ts";
 import { equalsFalse, equalsTrue, plainStr, truthy } from "../../util/plain-values.ts";
 import { codePointCount, headPoints } from "../../util/codepoints.ts";
 import { joinedWords, trimSpace, trimSpaceEnd } from "../../util/space.ts";
@@ -240,7 +240,7 @@ export function interactiveListed(rows: readonly Row[], urls: boolean, near: Rea
       if (hiding) {
         flag("snapshot_disabled_folded", true);
         if (!noted) {
-          lines.push(listedSummary(`${"  ".repeat(level)}- ${off.length} disabled ${row.role}${off.length > 1 ? "s" : ""} (${runSpan(off)})`, level));
+          lines.push(listedSummary(`${"  ".repeat(level)}- ${off.length} disabled ${plural(row.role, off.length)} (${runSpan(off)})`, level));
           noted = true;
         }
         continue;

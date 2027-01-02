@@ -181,6 +181,7 @@ pub(crate) struct HoverSwap {
     pub(crate) key: GroupId,
     pub(crate) rest: Option<AnyElement>,
     pub(crate) over: Option<AnyElement>,
+    pub(crate) keeps_room: bool,
 }
 
 impl RenderOnce for HoverSwap {
@@ -193,10 +194,11 @@ impl RenderOnce for HoverSwap {
         if moving {
             window.request_animation_frame();
         }
+        let has_room = self.keeps_room || (self.over.is_some() && (hovered || shown > 0.0));
         div()
             .relative()
             .flex_none()
-            .min_w(px(SLOT))
+            .when(has_room, |this| this.min_w(px(SLOT)))
             .h_full()
             .flex()
             .items_center()
@@ -587,6 +589,7 @@ fn live_item_row(x: &Ctx, item: &Item, in_stack: bool) -> AnyElement {
                 key,
                 rest: slot_rest,
                 over: slot_over,
+                keeps_room: true,
             })
         });
     let hover = {
@@ -856,6 +859,7 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
         key: key.clone(),
         rest: Some(badge(items.len().to_string(), c.p).into_any_element()),
         over: hide,
+        keeps_room: true,
     }))
     .child(StackChevron {
         key: key.clone(),
@@ -1010,6 +1014,7 @@ fn header(x: &Ctx) -> AnyElement {
             key: key.clone(),
             rest,
             over: Some(over),
+            keeps_room: true,
         }
         .into_any_element()
     };

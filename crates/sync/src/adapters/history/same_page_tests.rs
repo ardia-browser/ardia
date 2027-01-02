@@ -736,3 +736,30 @@ fn the_deletion_of_an_address_unused_for_long_is_kept_as_long_as_any_other() {
         assert_eq!(hlc_wall(&deletion.h) < at, is_dated_back, "{days} days");
     }
 }
+
+#[test]
+fn synced_history_titles_strip_bidi_overrides_and_keep_existing_on_pure_controls() {
+    let url = "https://invoice.example/";
+    let key = format!("h:{url}");
+    let history = History::default();
+    let mut visible = IndexMap::new();
+    visible.insert(
+        key.clone(),
+        json!({ "t": "Invoice \u{202e}1234", "n": 1, "vt": [START] }),
+    );
+    let changed = IndexSet::from([key.clone()]);
+    let plan = plan_apply(&history, &visible, &changed, START + STEP).unwrap();
+    assert_eq!(plan.add[0].1, "Invoice 1234");
+    assert_eq!(plan.updates[url].as_ref().unwrap().title, "Invoice 1234");
+
+    let mut existing = History::default();
+    existing.record_visit(url, "Invoice 1234", None, START);
+    let mut pure_bidi = IndexMap::new();
+    pure_bidi.insert(
+        key,
+        json!({ "t": "\u{202e}\u{2066}", "n": 2, "vt": [START, START + 1000] }),
+    );
+    let plan = plan_apply(&existing, &pure_bidi, &changed, START + STEP).unwrap();
+    assert_eq!(plan.add[0].1, "");
+    assert_eq!(plan.updates[url].as_ref().unwrap().title, "Invoice 1234");
+}

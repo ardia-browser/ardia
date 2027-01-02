@@ -58,6 +58,7 @@ const cli = join(here, "film-flow");
 
 const EXPECTED_SCENARIOS = [
   "settings-page",
+  "settings-tab-keys",
   "sidebar-grain",
   "omnibox",
   "sidebar",
@@ -70,6 +71,7 @@ const EXPECTED_SCENARIOS = [
   "settings-general",
   "settings-profile-theme",
   "group-merge",
+  "group-header",
   "peek",
   "split-view",
   "profile-switch",

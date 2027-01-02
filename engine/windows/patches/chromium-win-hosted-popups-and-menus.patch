@@ -1,6 +1,6 @@
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -123,6 +123,17 @@
+@@ -124,6 +124,17 @@
                                                   const GURL& url) = nullptr;
  #endif
  
@@ -18,7 +18,7 @@
  namespace {
  
  struct AdditionalParams {
-@@ -1323,6 +1334,25 @@
+@@ -1325,6 +1336,25 @@
  
  base::WeakPtr<content::NavigationHandle> Navigate(NavigateParams* params) {
    AdditionalParams additional_params;

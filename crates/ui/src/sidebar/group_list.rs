@@ -39,8 +39,8 @@ pub use folder_art::{FolderPalette, folder_art, folder_palette, group_tint};
 pub(crate) use branches::BRANCH_ENDS;
 #[cfg(test)]
 pub(crate) use chevron::CHEVRON_DRAWN;
-use chevron::Chevron;
-pub(crate) use chevron::disclosure;
+use chevron::{Chevron, HeaderLead};
+pub(crate) use chevron::{disclosure, lead_layers};
 use folder_icon::ghost_folder_art;
 pub(crate) use folder_icon::{folder_or_icon, folder_or_icon_ajar, sidebar_folder};
 
@@ -286,13 +286,6 @@ fn title(c: &Chrome, group: &TabGroup, label: SharedString) -> AnyElement {
                     ),
             )
         })
-        .when(!quiet, |this| {
-            this.child(Chevron {
-                group: group.id.clone(),
-                open: !group.collapsed,
-                color: color.alpha(opacity::HALF),
-            })
-        })
         .into_any_element()
 }
 
@@ -439,6 +432,19 @@ struct HeaderState {
     holds_a_shown_tab: bool,
 }
 
+fn header_lead(c: &Chrome, group: &TabGroup, icon: AnyElement) -> AnyElement {
+    HeaderLead {
+        hover_key: header_hover_key(group.id.as_str()),
+        icon,
+        chevron: Chevron {
+            group: group.id.clone(),
+            open: !group.collapsed,
+            color: c.p.icon,
+        },
+    }
+    .into_any_element()
+}
+
 fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
     let HeaderState {
         height,
@@ -484,6 +490,19 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
             crate::sidebar::drag::DropContext::new(c),
         )
     });
+    let quiet = row_look::quiet(c);
+    let icon = if quiet {
+        branches::marker(c, group, !collapsed || into_now)
+    } else {
+        folder_or_icon_ajar(
+            c,
+            group.id.as_str(),
+            group.icon.as_deref(),
+            group.color,
+            !collapsed || into_now,
+            collapsed && holds_a_shown_tab,
+        )
+    };
     group_header(row_id("group", group.id.as_str()))
         .a11y_button(label.clone())
         .aria_expanded(!collapsed)
@@ -630,17 +649,10 @@ fn header(c: &Chrome, group: &Arc<TabGroup>, state: HeaderState) -> AnyElement {
         .on_drag_move(crate::sidebar::drag::link_left_rows(c))
         .on_dropped_links(crate::sidebar::drag::folder_link_drop(c, &group.id))
         .when(into_now, |this| this.bg(p.tab_pressed))
-        .child(if row_look::quiet(c) {
-            branches::marker(c, group, !collapsed || into_now)
+        .child(if renaming || quiet {
+            icon
         } else {
-            folder_or_icon_ajar(
-                c,
-                group.id.as_str(),
-                group.icon.as_deref(),
-                group.color,
-                !collapsed || into_now,
-                collapsed && holds_a_shown_tab,
-            )
+            header_lead(c, group, icon)
         })
         .child(if renaming {
             div()

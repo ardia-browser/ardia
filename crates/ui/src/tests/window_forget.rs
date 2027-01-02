@@ -234,6 +234,10 @@ fn closing_a_window_drops_its_history_and_bookmarks_lists(cx: &mut TestAppContex
             "the open page keeps {key}"
         );
     }
+    assert!(
+        crate::pages::bookmarks::remembers_tab(&bookmarks),
+        "the open bookmarks page remembers its tab state"
+    );
     browser.act(cx, Action::CloseWindow { window: id });
     for key in &keys {
         assert!(
@@ -241,6 +245,10 @@ fn closing_a_window_drops_its_history_and_bookmarks_lists(cx: &mut TestAppContex
             "a closed window still holds {key}"
         );
     }
+    assert!(
+        !crate::pages::bookmarks::remembers_tab(&bookmarks),
+        "a closed window forgets its bookmarks tab state"
+    );
 }
 
 #[gpui::test]

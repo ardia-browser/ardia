@@ -26,5 +26,6 @@ pub mod settings;
 pub mod shared_hosts;
 pub mod tab_groups;
 pub mod tab_lifecycle;
+pub mod tab_sort;
 pub mod theme_edit;
 pub mod url;

@@ -63,3 +63,78 @@ test("no Node test looks once for a process it had killed, unless the code under
   assert.deepEqual(found.filter(({ path }) => !waitsItself[path]).map(({ path, line }) => `${path}:${line}`), [], "wait for it with ended() from scripts/lib/ended.mjs");
   assert.deepEqual(Object.keys(waitsItself).filter((path) => !found.some((look) => look.path === path)), [], "remove the exceptions that no longer look once");
 });
+
+const escapeRe = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+const braceBlock = (source, open) => {
+  let depth = 0;
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === "{") depth++;
+    else if (source[i] === "}" && --depth === 0) return source.slice(open, i + 1);
+  }
+  return source.slice(open);
+};
+
+const checkKillAwaits = (body, issue, issues) => {
+  for (const match of body.matchAll(/\b([A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*)\.kill\s*\(/g)) {
+    if (!new RegExp(`\\bawait\\s+${escapeRe(match[1])}\\.exited\\b`).test(body)) issues.push(issue);
+  }
+};
+
+const unwaitedBunSpawn = (source) => {
+  const issues = [];
+  if (/["']tap\.ts["']/.test(source)) {
+    for (const match of source.matchAll(/\bspawn\s*\(\s*\[[^\]]*"--listen"\s*,\s*([^,\]]+)/g)) {
+      const value = match[1].trim();
+      if (value !== '"0"' && value !== "'0'") {
+        issues.push("fixed-tap-port");
+        break;
+      }
+    }
+  }
+  if (/import\s*\{[^}]*\bspawn\b[^}]*\}\s*from\s*"bun"/.test(source)) {
+    for (const match of source.matchAll(/cleanups\.push\(\s*(async\s*)?\([^)]*\)\s*=>\s*(\{|[^\n;)]+)/g)) {
+      const isAsync = Boolean(match[1]);
+      const body = match[2] === "{" ? braceBlock(source, match.index + match[0].length - 1) : match[2];
+      if (/\.kill\s*\(/.test(body)) {
+        if (!isAsync) issues.push("sync-cleanup-kill");
+        checkKillAwaits(body, "unawaited-cleanup-kill", issues);
+      }
+    }
+    for (const match of source.matchAll(/\b(?:afterEach|afterAll)\(\s*(async\s*)?\([^)]*\)\s*=>\s*(\{|[^\n;)]+)/g)) {
+      const isAsync = Boolean(match[1]);
+      const body = match[2] === "{" ? braceBlock(source, match.index + match[0].length - 1) : match[2];
+      if (!isAsync && (/\.kill\s*\(/.test(body) || /\bcleanups\b/.test(body))) issues.push("sync-after-hook");
+      if (/\bcleanups\b/.test(body) && !/\bawait\b/.test(body)) issues.push("unawaited-after-cleanups");
+      checkKillAwaits(body, "unawaited-after-kill", issues);
+    }
+  }
+  return [...new Set(issues)];
+};
+
+test("Bun-spawned CLI tests await subprocess exit and tap.ts tests bind an ephemeral port", () => {
+  assert.deepEqual(
+    unwaitedBunSpawn('import { spawn } from "bun";\nconst TAP = "tap.ts";\nspawn([x, TAP, "--listen", String(PORT)]);\ncleanups.push(() => { tap.kill(); });\nafterEach(() => { for (const c of cleanups) c(); });'),
+    ["fixed-tap-port", "sync-cleanup-kill", "unawaited-cleanup-kill", "sync-after-hook", "unawaited-after-cleanups"],
+  );
+  assert.deepEqual(
+    unwaitedBunSpawn('import { spawn } from "bun";\nconst TAP = "tap.ts";\nspawn([x, TAP, "--listen", "0"]);\ncleanups.push(async () => { if (tap.exitCode === null) tap.kill(); fs.rmSync(folder, { recursive: true, force: true }); });\nconst code = await tap.exited;\nafterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });'),
+    ["unawaited-cleanup-kill"],
+  );
+  assert.deepEqual(
+    unwaitedBunSpawn('import { spawn } from "bun";\nafterEach(async () => { for (const c of cleanups) c(); });'),
+    ["unawaited-after-cleanups"],
+  );
+  assert.deepEqual(
+    unwaitedBunSpawn('import { spawn } from "bun";\nconst code = await other.exited;\nafterEach(async () => { tap.kill(); });'),
+    ["unawaited-after-kill"],
+  );
+  assert.deepEqual(
+    unwaitedBunSpawn('import { spawn } from "bun";\nconst TAP = "tap.ts";\nspawn([x, TAP, "--listen", "0"]);\ncleanups.push(async () => { if (tap.exitCode === null) tap.kill(); await tap.exited; fs.rmSync(folder, { recursive: true, force: true }); });\nafterEach(async () => { for (const c of cleanups.splice(0).reverse()) await c(); });'),
+    [],
+  );
+  const tests = execFileSync("git", ["ls-files", "plugins/cli/ts/tests/**/*.test.ts"], { cwd: root, encoding: "utf8" }).split("\n").filter(Boolean);
+  assert.ok(tests.includes("plugins/cli/ts/tests/m3/tap.test.ts"));
+  const found = tests.flatMap((path) => unwaitedBunSpawn(read(path)).map((issue) => `${path}:${issue}`));
+  assert.deepEqual(found, [], "use --listen 0 for tap.ts and await .exited inside each async cleanup/afterEach hook");
+});

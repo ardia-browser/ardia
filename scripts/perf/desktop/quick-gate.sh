@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Quick nightly perf gate: a nightly candidate against the previous published nightly, seven rows, two interleaved
-# rounds of `native-bench --quick` under the perflab lock (about 12-15 minutes on mini).
+# rounds of `native-bench --quick` under the perflab lock (about 12-15 minutes on mini, 11 on a GitHub-hosted runner).
 #
 #   scripts/perf/desktop/quick-gate.sh <candidate: Ardia.app, .dmg or .zip> [options]
 #     --previous <version>   the control nightly (default: the newest published nightly that isn't the candidate)
@@ -8,10 +8,15 @@
 #     --out <dir>            work folder (default: $HOME/ardia-scratch/qg-<candidate version, -nightly. as n>); its
 #                            deepest control socket path must fit macOS's 103-byte Unix socket limit
 #     --port <n>             DevTools port for the instances (default 9387)
+#     --only-round <1|2>     prepare and time one round only, without a verdict: a release times each round on its own Mac
+#   scripts/perf/desktop/quick-gate.sh --verdict <round 1 dir> <round 2 dir> --out <dir>
+#                            judge two such rounds, on any host, and write verdict.md and verdict.json to --out
 #
 # Rows: launch → window shown with its content, tab switch → shown, idle wakeups/s at 1 tab (browser process),
 # profile swipe → main-thread run-loop turn p99, swipe to an unopened and to an opened profile → page shown, new window → on screen. A row fails when the pooled ranges separate
 # or the candidate is worse in both rounds by more than the control's own round-to-round spread (gate-verdict.mjs).
+# On a GitHub-hosted runner (RUNNER_ENVIRONMENT) fileproviderd, which has no account to sync there, must be still for 10 s
+# before a round instead of 60 (GATE_STILL_SECONDS overrides it). Every judged row is sampled the same on any host.
 # Both copies are signed ad hoc (scratch launches use the mock keychain), so it runs over ssh with a locked keychain.
 # INT, TERM or HUP (scripts/dev/agent/locked passes them to this script alone) stops the running bench's whole process group
 # (HUP reaches it as TERM, which native-bench quits its instances on), waits for it, stops the app instances under --out
@@ -24,7 +29,8 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 root="$(git -C "$here" rev-parse --show-toplevel)"
 usage() { sed -n '2,/^set /p' "$0" | sed '$d; s/^# \{0,1\}//'; exit "${1:-64}"; }
-candidate="" previous="" control="" out="" port=9387
+args=("$@")
+candidate="" previous="" control="" out="" port=9387 only_round="" rounds=() notes=()
 while [ $# -gt 0 ]; do
   case "$1" in
     -h | --help) usage 0 ;;
@@ -32,21 +38,67 @@ while [ $# -gt 0 ]; do
     --control) control="${2:?}"; shift 2 ;;
     --out) out="${2:?}"; shift 2 ;;
     --port) port="${2:?}"; shift 2 ;;
+    --only-round) case "${2:-}" in 1 | 2) only_round="$2"; shift 2 ;; *) usage ;; esac ;;
+    --verdict) [[ $# -ge 3 && "$2" != "$3" && ! "$2" -ef "$3" ]] || usage; rounds=("$2" "$3"); shift 3 ;;
     -*) usage ;;
     *) [ -z "$candidate" ] || usage; candidate="$1"; shift ;;
   esac
 done
+die() { echo "quick-gate: $*" >&2; exit "${code:-10}"; }
+judge() {
+  local verdict status
+  verdict="$(node "$here/gate-verdict.mjs" --quick --control control --candidate candidate --json "$out/verdict.json" "${rounds[@]}")"
+  status=$?
+  printf '%s\n' "$verdict"
+  grep -q '^gate: ' <<<"$verdict" || code=15 die "gate-verdict.mjs printed no verdict (exit $status)"
+  rm -f "$out/verdict.md"
+  printf '%s\n' "$verdict" ${notes[@]+"${notes[@]}"} > "$out/verdict.md" || code=15 die "couldn't save the verdict to $out/verdict.md"
+  exit "$status"
+}
+if [ "${#rounds[@]}" -gt 0 ]; then
+  [ -n "$out" ] && [ -z "$candidate$previous$control$only_round" ] || usage
+  mkdir -p "$out" || code=64 die "couldn't create --out $out"
+  for dir in "${rounds[@]}"; do
+    [ -s "$dir.notes.txt" ] || { notes+=("quick-gate: $dir left no notes"); continue; }
+    while IFS= read -r note; do notes+=("$note"); done < "$dir.notes.txt"
+  done
+  printf '%s\n' "${notes[@]}"
+  judge
+fi
 [ -n "$candidate" ] || usage
 if [ -z "${QUICK_GATE_LOCKED:-}" ]; then
-  exec "$root/scripts/dev/agent/locked" perflab --wait "${GATE_LOCK_WAIT:-1800}" -- python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); signal.signal(signal.SIGPIPE, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' env QUICK_GATE_LOCKED=1 "$0" "$candidate" \
-    ${previous:+--previous "$previous"} ${control:+--control "$control"} ${out:+--out "$out"} --port "$port"
+  exec "$root/scripts/dev/agent/locked" perflab --wait "${GATE_LOCK_WAIT:-1800}" -- python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGINT, signal.SIG_DFL); signal.signal(signal.SIGPIPE, signal.SIG_DFL); os.execvp(sys.argv[1], sys.argv[1:])' env QUICK_GATE_LOCKED=1 "$0" "${args[@]}"
 fi
 info() {
   local value
   value="$(/usr/libexec/PlistBuddy -c "Print :$2" "$1/Contents/Info.plist" 2>/dev/null)" && printf '%s\n' "$value"
 }
-die() { echo "quick-gate: $*" >&2; exit "${code:-10}"; }
-trap '"$root/scripts/dev/agent/unregister-builds" >/dev/null 2>&1 || true' EXIT
+download=""
+stop_download() {
+  [ -n "$download" ] || return 0
+  kill "$download" 2>/dev/null || true
+  wait "$download" 2>/dev/null || true
+  download=""
+}
+trap 'stop_download; "$root/scripts/dev/agent/unregister-builds" >/dev/null 2>&1 || true' EXIT
+find_previous() {
+  previous="$(node "$here/quick-gate-previous.mjs" "$1")" || die "couldn't list the published nightlies (above)"
+  [ -n "$previous" ] || die "no published nightly other than $1 to compare with"
+}
+start_download() {
+  dmg="$out/Ardia-$previous.dmg"
+  [ -s "$dmg" ] && return
+  curl -fsSL -o "$dmg.part" "https://github.com/ardia-browser/ardia/releases/download/v$previous/Ardia-$previous.dmg" &
+  download=$!
+}
+finish_download() {
+  [ -n "$download" ] || return 0
+  if ! wait "$download" || ! mv -f "$dmg.part" "$dmg"; then
+    download=""
+    die "couldn't download v$previous's DMG"
+  fi
+  download=""
+}
 unpack() {
   local from="$1" into="$2"
   rm -rf "$into" && mkdir -p "$into"
@@ -86,23 +138,33 @@ sweep_refusal="$(node --input-type=module -e 'const { pathToFileURL } = await im
   code=64 die "couldn't check --out $out against bench-sweep.mjs"
 [ -z "$sweep_refusal" ] ||
   code=64 die "--out: $sweep_refusal, so bench-sweep.mjs would refuse to stop a cancelled gate's app instances there; pass a folder of the gate's own"
+named=""
+if [ -z "$control" ]; then
+  if [ -z "$previous" ] && [[ "$work_name" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-nightly\.[0-9]+)?$ ]]; then
+    named="$work_name"
+    previous="$(node "$here/quick-gate-previous.mjs" "$named" 2>/dev/null)" || previous=""
+  fi
+  [ -z "$previous" ] || start_download
+fi
 cand_app="$(unpack "$candidate" "$out/candidate")" || exit 10
 version="$(info "$cand_app" CFBundleShortVersionString)"
 if [ -n "$control" ]; then
   ctrl_app="$(unpack "$control" "$out/control")" || exit 10
 else
-  if [ -z "$previous" ]; then
-    previous="$(node "$here/quick-gate-previous.mjs" "$version")" || die "couldn't list the published nightlies (above)"
-    [ -n "$previous" ] || die "no published nightly other than $version to compare with"
+  if [ -z "$previous" ] || { [ -n "$named" ] && [ "$named" != "$version" ]; }; then
+    stop_download
+    find_previous "$version"
+    start_download
   fi
-  dmg="$out/Ardia-$previous.dmg"
-  [ -s "$dmg" ] || curl -fsSL -o "$dmg" "https://github.com/ardia-browser/ardia/releases/download/v$previous/Ardia-$previous.dmg" ||
-    die "couldn't download v$previous's DMG"
+  finish_download
   ctrl_app="$(unpack "$dmg" "$out/control")" || exit 10
 fi
 control_version="$(info "$ctrl_app" CFBundleShortVersionString)"
 echo "quick-gate: $version (candidate) against $control_version (control) in $out"
 bench=(node "$here/native-bench.mjs" --port "$port" --quick --template-cache "$out/templates")
+if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
+  export GATE_STILL_SECONDS="${GATE_STILL_SECONDS:-10}"
+fi
 labels=(--label candidate --control-label control)
 child="" launching="" pending_signal="" pending_code=""
 # shellcheck disable=SC2329
@@ -157,15 +219,14 @@ in_own_group() {
 code=12
 in_own_group "$out/prep.log" "${bench[@]}" --adhoc --only prepare --app "$cand_app" --control "$ctrl_app" "${labels[@]}" --out "$out/prep" ||
   die "the prepare failed ($out/prep.log)"
-rounds=()
-notes=()
-for r in 1 2; do
+for r in ${only_round:-1 2}; do
   dir="$out/round$r"
   rm -rf "$dir"
   in_own_group "$dir.quiet.log" node "$here/quiet-mac.mjs" wait "$dir.quiet.json" || echo "couldn't check whether this Mac is quiet ($dir.quiet.log)" >> "$dir.quiet.log"
   note="quick-gate: round $r: $(tail -1 "$dir.quiet.log")"
   echo "$note"
   notes+=("$note")
+  printf '%s\n' "$note" > "$dir.notes.txt"
   if ! in_own_group "$dir.log" caffeinate -d -i "${bench[@]}" --prepared --app "$out/prep/candidate/app/Ardia.app" \
     --control "$out/prep/control/app/Ardia.app" "${labels[@]}" --out "$dir"; then
     code=$((12 + r)) die "round $r failed ($dir.log)"
@@ -175,13 +236,9 @@ for r in 1 2; do
   if [ -n "$disturbed" ]; then
     echo "quick-gate: round $r: $disturbed"
     notes+=("quick-gate: round $r: $disturbed")
+    printf '%s\n' "quick-gate: round $r: $disturbed" >> "$dir.notes.txt"
   fi
   rounds+=("$dir")
 done
-verdict="$(node "$here/gate-verdict.mjs" --quick --control control --candidate candidate --json "$out/verdict.json" "${rounds[@]}")"
-status=$?
-printf '%s\n' "$verdict"
-grep -q '^gate: ' <<<"$verdict" || code=15 die "gate-verdict.mjs printed no verdict (exit $status)"
-rm -f "$out/verdict.md"
-printf '%s\n' "$verdict" ${notes[@]+"${notes[@]}"} > "$out/verdict.md" || code=15 die "couldn't save the verdict to $out/verdict.md"
-exit "$status"
+[ -z "$only_round" ] || exit 0
+judge

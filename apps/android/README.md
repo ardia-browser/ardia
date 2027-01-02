@@ -102,6 +102,13 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Usage sharing is optional. Only a release build with the store package can send reports. General
   settings lists the fields under What's Sent.
 
+## Right-to-left text
+
+Reader, page summaries and Browse for Me put text on the side its own letters start from, not the side of the phone's
+language: wrap it in `InReadingDirection` with that same text (#20055). The side with more letters wins, not the first
+letter, so a Hebrew line that starts with "iPhone" stays on the right. Non-letters such as digits and directional marks
+are skipped, and a tie goes right.
+
 ## Interface styles
 
 Classic is laid out like the iPhone app and drawn with solid fills. Its bars are separate floating shapes with the page
@@ -130,6 +137,19 @@ after a call is over, because WebView doesn't report when a page stops capturing
 playing an audio or video element aloud, is also never unloaded for memory (#14406). Sound made only with Web Audio
 isn't heard (#13833).
 
+## The last tab
+
+With no tabs left, Start is the home screen, as on iPhone. Tabs gives way to it once it has nothing to show: no regular
+tab in any Space, and on the Incognito side no Incognito tab either. That holds for closing, archiving, turning Incognito
+off and leaving a search (#20109). Only Close All Tabs closes the Incognito tabs as well. When only
+Incognito tabs are open, holding + on Start offers Incognito Tabs, which opens them. Start's left button stays as it is.
+Reached this way, Start shows its icon and not the keyboard, also when Home Opens is New Tab.
+
+## History on the start page
+
+Recent History is off for a new install, and iPhone's start page has no such section. A profile that finished onboarding
+or visited a page before this default keeps it on. The first launch saves which one applies, and a saved choice is never changed (#20530).
+
 ## Pictures of tabs
 
 A tab's picture is a file in `files/pictures`. Pictures of Incognito tabs stay in memory (`PictureShelf`), and every
@@ -143,6 +163,13 @@ Retry opens the address in a background tab. `DownloadRetries` remembers which f
 tab asks for the file it closes again and leaves the Archive, unless it showed a page before. The failed row goes when the
 retried download starts, not at the tap, so a declined retry can be tried again. iPhone does the same (`DownloadRetry.swift`),
 but keeps the last Incognito tab open: closing it ends Incognito, which deletes its downloads.
+
+## Sending a download once
+
+A download tries each of a site's addresses, but the site gets the request only once, since some links work a single time.
+`OneNetworkAttempt` stops a second send and sets `Retry-After: 1` on `408` and `503` replies so OkHttp never repeats them
+at once and loses the reply, while leaving other replies untouched. Once sending starts, `requestFailed` and
+`responseFailed` cancel the OkHttp call so a dropped request does not open a second connection (#20435).
 
 ## Finding a download's file
 

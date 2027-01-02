@@ -693,6 +693,9 @@ export function save(root: string, flow: Json, clearEpisodes = false): string {
     );
   }
   const temp = `.${name}.${process.pid}.tmp`;
+  const sidecar = episodesFile(valid);
+  const staged = `.${sidecar}.${process.pid}.rm.tmp`;
+  let stagedEpisodes = false;
   try {
     const fd = openPrivateFile(temp, folder, O_WRONLY | O_CREAT | O_TRUNC);
     try {
@@ -701,14 +704,30 @@ export function save(root: string, flow: Json, clearEpisodes = false): string {
       } finally {
         closeFd(fd);
       }
-      if (clearEpisodes) unlinkQuietly(episodesFile(valid), folder);
+      if (clearEpisodes) {
+        try {
+          if ((entryInfo(folder, sidecar).mode & 0o170000) === 0o040000) {
+            throw new BrowseError(`Can't remove recorded runs ${sidecar} for ${flow["site"]}: it's a folder`);
+          }
+          renameAt(folder, sidecar, staged);
+          stagedEpisodes = true;
+        } catch (error) {
+          if (codeOf(error) !== "ENOENT") throw error;
+        }
+      }
       renameAt(folder, temp, name);
     } catch (error) {
+      if (stagedEpisodes) {
+        try {
+          renameAt(folder, staged, sidecar);
+        } catch {}
+      }
       try {
         unlinkAt(folder, temp);
       } catch {}
       throw error;
     }
+    if (stagedEpisodes) unlinkQuietly(staged, folder);
   } finally {
     closeFd(folder);
   }

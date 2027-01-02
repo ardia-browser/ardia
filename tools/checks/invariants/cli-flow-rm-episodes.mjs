@@ -186,19 +186,92 @@ function checkSave(saveFn, found) {
   const clearParam = saveFn.parameters[2];
   if (!clearParam || !ts.isIdentifier(clearParam.name) || clearParam.initializer?.kind !== ts.SyntaxKind.FalseKeyword) {
     found.push("save must take a third boolean flag defaulting to false");
-  } else {
-    const flagName = clearParam.name.text;
-    const renameCall = findCalls(saveFn.body, "renameAt")[0];
-    let clearsBeforeRename = false;
-    walk(saveFn.body, (node) => {
-      if (!ts.isIfStatement(node) || !isIdent(node.expression, flagName)) return;
-      const unlinkCall = findCalls(node.thenStatement, "unlinkQuietly").find((call) => isEpisodesFileCall(call.arguments[0]));
-      if (unlinkCall && renameCall && unlinkCall.pos < renameCall.pos) clearsBeforeRename = true;
-    });
-    if (!clearsBeforeRename) found.push("save must unlink episodesFile before renameAt when its clear flag is true");
+    return;
   }
-  if (!hasTempCleanup(saveFn, "folder", "temp")) {
+  const flagName = clearParam.name.text;
+  let sidecarVar = null;
+  walk(saveFn.body, (node) => {
+    if (sidecarVar === null && ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isEpisodesFileCall(node.initializer)) {
+      sidecarVar = node.name.text;
+    }
+  });
+  if (!sidecarVar) {
+    found.push("save must bind episodesFile to a sidecar variable");
+    return;
+  }
+  let rollbackTry = null;
+  let replaceCall = null;
+  walk(saveFn.body, (node) => {
+    if (rollbackTry !== null || !ts.isTryStatement(node) || !node.catchClause) return;
+    const directRenames = [];
+    const scanDirect = (current) => {
+      if (!current || ts.isTryStatement(current)) return;
+      if (isCallTo(current, "renameAt")) directRenames.push(unwrap(current));
+      ts.forEachChild(current, scanDirect);
+    };
+    scanDirect(node.tryBlock);
+    const hit = directRenames.find((call) => call.arguments.length === 3 && isIdent(call.arguments[0], "folder") && isIdent(call.arguments[1], "temp") && isIdent(call.arguments[2], "name"));
+    if (hit) {
+      rollbackTry = node;
+      replaceCall = hit;
+    }
+  });
+  if (!rollbackTry || !replaceCall) {
+    found.push("save must replace the flow inside a rollback try/catch");
+    return;
+  }
+  if (!findCalls(rollbackTry.catchClause.block, "unlinkAt").some((call) => call.arguments.length === 2 && isIdent(call.arguments[0], "folder") && isIdent(call.arguments[1], "temp"))) {
     found.push("save must unlink temp in a catch block on failure");
+  }
+  let clearIf = null;
+  walk(rollbackTry.tryBlock, (node) => {
+    if (clearIf === null && ts.isIfStatement(node) && isIdent(node.expression, flagName)) clearIf = node;
+  });
+  if (!clearIf || clearIf.pos >= replaceCall.pos) {
+    found.push("save must stage sidecar with renameAt before replacing the flow");
+    return;
+  }
+  const directUnlink = [...findCalls(clearIf.thenStatement, "unlinkQuietly"), ...findCalls(clearIf.thenStatement, "unlinkAt")].some((call) =>
+    call.arguments.some((arg) => isIdent(arg, sidecarVar) || isEpisodesFileCall(arg)),
+  );
+  if (directUnlink) {
+    found.push("save must stage sidecar with renameAt instead of unlinking before replacement");
+  }
+  const guardsDir = findCalls(clearIf.thenStatement, "entryInfo").some((call) => call.arguments.length === 2 && isIdent(call.arguments[0], "folder") && isIdent(call.arguments[1], sidecarVar));
+  if (!guardsDir) {
+    found.push("save must check entryInfo before staging the sidecar");
+  }
+  const stageCall = findCalls(clearIf.thenStatement, "renameAt").find((call) => call.arguments.length === 3 && isIdent(call.arguments[0], "folder") && isIdent(call.arguments[1], sidecarVar) && ts.isIdentifier(unwrap(call.arguments[2])));
+  if (!stageCall || stageCall.pos >= replaceCall.pos) {
+    found.push("save must stage sidecar with renameAt before replacing the flow");
+    return;
+  }
+  const stagedVar = unwrap(stageCall.arguments[2]).text;
+  const stageCatches = [];
+  walk(clearIf.thenStatement, (node) => {
+    if (ts.isCatchClause(node)) stageCatches.push(node);
+  });
+  if (stageCatches.length === 0 || stageCatches.some((clause) => {
+    let checked = false;
+    walk(clause.block, (node) => {
+      if (ts.isIfStatement(node) && hasEnoentCheck(node.expression)) checked = true;
+    });
+    return !checked;
+  })) {
+    found.push("save sidecar staging catch must only ignore ENOENT");
+  }
+  const restoresSidecar = findCalls(rollbackTry.catchClause.block, "renameAt").some((call) => call.arguments.length === 3 && isIdent(call.arguments[0], "folder") && isIdent(call.arguments[1], stagedVar) && isIdent(call.arguments[2], sidecarVar));
+  if (!restoresSidecar) {
+    found.push("save rollback catch must restore the staged sidecar");
+  }
+  const postUnlink = [...findCalls(saveFn.body, "unlinkQuietly"), ...findCalls(saveFn.body, "unlinkAt")].some((call) => {
+    if (call.pos < rollbackTry.end) return false;
+    const isQuiet = isCallTo(call, "unlinkQuietly") && call.arguments.length === 2 && isIdent(call.arguments[0], stagedVar) && isIdent(call.arguments[1], "folder");
+    const isAt = isCallTo(call, "unlinkAt") && call.arguments.length === 2 && isIdent(call.arguments[0], "folder") && isIdent(call.arguments[1], stagedVar);
+    return isQuiet || isAt;
+  });
+  if (!postUnlink) {
+    found.push("save must unlink the staged sidecar after replacing the flow");
   }
 }
 
@@ -283,6 +356,18 @@ test("flow sidecar invariant catches stale episodes, ordering, error handling, a
   const flowrun = read(FLOWRUN_FILE);
   const episodes = read(EPISODES_FILE);
 
+  const clearBlock = `      if (clearEpisodes) {
+        try {
+          if ((entryInfo(folder, sidecar).mode & 0o170000) === 0o040000) {
+            throw new BrowseError(\`Can't remove recorded runs \${sidecar} for \${flow["site"]}: it's a folder\`);
+          }
+          renameAt(folder, sidecar, staged);
+          stagedEpisodes = true;
+        } catch (error) {
+          if (codeOf(error) !== "ENOENT") throw error;
+        }
+      }`;
+
   const cases = [
     ["drop episodes unlink", flows.replace("unlinkQuietly(episodesFile(valid), folder);", ""), record, flowrun, episodes, "unlink episodesFile"],
     [
@@ -327,23 +412,79 @@ test("flow sidecar invariant catches stale episodes, ordering, error handling, a
       "return false",
     ],
     [
-      "drop clearEpisodes unlink in save",
-      flows.replace("if (clearEpisodes) unlinkQuietly(episodesFile(valid), folder);", ""),
+      "drop clearEpisodes staging in save",
+      flows.replace(clearBlock, ""),
       record,
       flowrun,
       episodes,
-      "unlink episodesFile before renameAt",
+      "stage sidecar with renameAt before replacing",
     ],
     [
-      "clearEpisodes after renameAt",
+      "direct unlink before renameAt in save",
+      flows.replace(clearBlock, "      if (clearEpisodes) unlinkQuietly(episodesFile(valid), folder);"),
+      record,
+      flowrun,
+      episodes,
+      "instead of unlinking before replacement",
+    ],
+    [
+      "drop entryInfo directory guard in save",
       flows.replace(
-        "if (clearEpisodes) unlinkQuietly(episodesFile(valid), folder);\n      renameAt(folder, temp, name);",
-        "renameAt(folder, temp, name);\n      if (clearEpisodes) unlinkQuietly(episodesFile(valid), folder);",
+        "          if ((entryInfo(folder, sidecar).mode & 0o170000) === 0o040000) {\n            throw new BrowseError(`Can't remove recorded runs ${sidecar} for ${flow[\"site\"]}: it's a folder`);\n          }\n",
+        "",
       ),
       record,
       flowrun,
       episodes,
-      "before renameAt",
+      "check entryInfo before staging",
+    ],
+    [
+      "stage sidecar after renameAt",
+      flows.replace(
+        `${clearBlock}\n      renameAt(folder, temp, name);`,
+        `      renameAt(folder, temp, name);\n${clearBlock}`,
+      ),
+      record,
+      flowrun,
+      episodes,
+      "before replacing the flow",
+    ],
+    [
+      "blanket catch staging sidecar",
+      flows.replace('if (codeOf(error) !== "ENOENT") throw error;', ""),
+      record,
+      flowrun,
+      episodes,
+      "only ignore ENOENT",
+    ],
+    [
+      "drop restore renameAt in save catch",
+      flows.replace("renameAt(folder, staged, sidecar);", ""),
+      record,
+      flowrun,
+      episodes,
+      "restore the staged sidecar",
+    ],
+    [
+      "drop post-rename staged unlink in save",
+      flows.replace("    if (stagedEpisodes) unlinkQuietly(staged, folder);\n", ""),
+      record,
+      flowrun,
+      episodes,
+      "unlink the staged sidecar after replacing",
+    ],
+    [
+      "move staged unlink inside rollback try",
+      flows
+        .replace("    if (stagedEpisodes) unlinkQuietly(staged, folder);\n", "")
+        .replace(
+          `${clearBlock}\n      renameAt(folder, temp, name);`,
+          `${clearBlock}\n      if (stagedEpisodes) unlinkQuietly(staged, folder);\n      renameAt(folder, temp, name);`,
+        ),
+      record,
+      flowrun,
+      episodes,
+      "unlink the staged sidecar after replacing",
     ],
     ["cmdFlow save without clear", flows.replace("const path = save(root, flow, true);", "const path = save(root, flow);"), record, flowrun, episodes, "cmdFlow save"],
     ["record save without clear", flows, record.replace("const path = save(root, flow, true);", "const path = save(root, flow);"), flowrun, episodes, "recordInteractions"],
@@ -353,6 +494,7 @@ test("flow sidecar invariant catches stale episodes, ordering, error handling, a
   ];
 
   for (const [label, f, r, fr, ep, expected] of cases) {
+    assert.ok(f !== flows || r !== record || fr !== flowrun || ep !== episodes, `mutation did not change fixture: ${label}`);
     const violations = checkFlowSidecars(f, r, fr, ep);
     assert.ok(violations.some((item) => item.includes(expected)), `expected ${label} to fail with ${expected}, got: ${violations.join("; ")}`);
   }

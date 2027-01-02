@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Ctx } from "../../src/browse/commands/ctx.ts";
 import { BrowseError, Usage } from "../../src/browse/daemon-errors.ts";
-import { addEpisodes, writeEpisodes } from "../../src/browse/flows/episodes.ts";
+import { addEpisodes, loadEpisodes, writeEpisodes } from "../../src/browse/flows/episodes.ts";
 import { logOf, type Step } from "../../src/browse/flows/flowlog.ts";
 import { buildFlow, cmdFlow, load, remove, runLocal, save } from "../../src/browse/flows/flows.ts";
 import type { Episode } from "../../src/browse/flows/replay.ts";
@@ -18,7 +18,7 @@ function step(seq: number, replay: string[], url = PAGE): Step {
   return { seq, command: replay, before: url, replay, url, ok: true, origins: [], unkept: [], requests: [] };
 }
 
-function makeFlow(name = "find", url = PAGE, description: string | null = null): Record<string, any> {
+function makeFlow(name = "find", url = PAGE, description: string | null = null) {
   return buildFlow(name, [step(1, ["open", url], url), step(2, ["click", "#go"], url)], {}, null, description, "", [], true)[0];
 }
 
@@ -160,6 +160,40 @@ test("failed save with clearEpisodes keeps the old flow and leaves no temp file 
   expect(() => save(root, makeFlow("find", PAGE, "replacement"), true)).toThrow();
   expect(load(root, "example.com", "find")["description"]).toBe("original");
   expect(dirEntries(root).filter((entry) => entry.endsWith(".tmp"))).toEqual([]);
+});
+
+test("save with clearEpisodes restores recorded runs if replacing the flow fails", () => {
+  const root = scratchDir();
+  const folder = path.join(root, "Flows", "example.com");
+  const episode = failedEpisode("find");
+  save(root, makeFlow("find", PAGE, "original"));
+  addEpisodes(root, "example.com", "find", [episode]);
+  fs.unlinkSync(path.join(folder, "find.json"));
+  fs.mkdirSync(path.join(folder, "find.json"), { mode: 0o700 });
+  fs.writeFileSync(path.join(folder, "find.json", "marker"), "keep", { mode: 0o600 });
+
+  expect(() => save(root, makeFlow("find", PAGE, "replacement"), true)).toThrow();
+  expect(fs.statSync(path.join(folder, "find.json")).isDirectory()).toBe(true);
+  expect(fs.readFileSync(path.join(folder, "find.json", "marker"), "utf8")).toBe("keep");
+  expect(loadEpisodes(root, "example.com", "find")).toEqual([episode]);
+  expect(dirEntries(root)).toEqual(["find.episodes.json", "find.json"]);
+
+  fs.rmSync(path.join(folder, "find.json"), { recursive: true });
+  save(root, makeFlow("find", PAGE, "original"));
+  expect(runLocal(root, ["heal", "find"]).text).toContain("1 recorded fallback");
+});
+
+test("save with clearEpisodes unlinks a symlinked episodes file without touching its target", () => {
+  const root = scratchDir();
+  const outside = scratchDir();
+  const sentinel = path.join(outside, "sentinel.json");
+  fs.writeFileSync(sentinel, '{"keep":true}', { mode: 0o600 });
+  save(root, makeFlow("find", PAGE, "original"));
+  fs.symlinkSync(sentinel, path.join(root, "Flows", "example.com", "find.episodes.json"), "file");
+  save(root, makeFlow("find", PAGE, "replacement"), true);
+  expect(load(root, "example.com", "find")["description"]).toBe("replacement");
+  expect(dirEntries(root)).toEqual(["find.json"]);
+  expect(fs.readFileSync(sentinel, "utf8")).toBe('{"keep":true}');
 });
 
 test("failed writeEpisodes leaves no temp file behind", () => {

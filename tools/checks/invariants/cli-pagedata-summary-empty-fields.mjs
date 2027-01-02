@@ -35,6 +35,7 @@ function strVal(node) {
 
 const ARRAY_METHODS = new Set(["slice", "filter", "map"]);
 const NON_EMPTY_METHODS = new Set(["map", "join"]);
+const MUTATING_METHODS = new Set(["splice", "pop", "shift"]);
 
 function isKeysCall(node) {
   const inner = unwrap(node);
@@ -126,9 +127,35 @@ function parse(source) {
   const written = new Set();
   const walk = (node) => {
     if (ts.isIdentifier(node) && isWritten(node)) written.add(symbolOf(node));
+    if (ts.isBinaryExpression(node)) {
+      const op = node.operatorToken.kind;
+      if (op >= ts.SyntaxKind.FirstAssignment && op <= ts.SyntaxKind.LastAssignment) {
+        const target = unwrap(node.left);
+        if (ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) {
+          const obj = unwrap(target.expression);
+          if (ts.isIdentifier(obj)) written.add(symbolOf(obj));
+        }
+      }
+    }
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && MUTATING_METHODS.has(node.expression.name.text)) {
+      const obj = unwrap(node.expression.expression);
+      if (ts.isIdentifier(obj)) written.add(symbolOf(obj));
+    }
     ts.forEachChild(node, walk);
   };
   walk(sf);
+  let prevSize = 0;
+  while (prevSize !== written.size) {
+    prevSize = written.size;
+    for (const sym of [...written]) {
+      if (!sym?.declarations) continue;
+      for (const decl of sym.declarations) {
+        if (!ts.isVariableDeclaration(decl) || !decl.initializer) continue;
+        const init = unwrap(decl.initializer);
+        if (ts.isIdentifier(init)) written.add(symbolOf(init));
+      }
+    }
+  }
   const resolve = (id) => {
     const symbol = symbolOf(id);
     if (symbol?.declarations?.length !== 1 || written.has(symbol)) return null;
@@ -504,4 +531,36 @@ test("a guard only counts when it checks the list printed after the label (#2084
   for (const cycle of ["var cache = cache;", "var cache = cache.slice();", "var a = b; var b = a;", "var a = [...b]; var b = a.map(String);"]) {
     assert.deepEqual(check(keysOk, `${cycle} ${fieldsOk}`), [], cycle);
   }
+});
+
+test("in-place mutation of a guarded list invalidates the guard (#21168)", () => {
+  const keysOk = 'const keys = [...value.keys()]; if (keys.length) head += `: keys ${keys.join(", ")}`;';
+  const fieldsOk = 'const fields = itemFields(items); if (fields.length) head += ` with ${fields.join(", ")}`;';
+  const check = (keys, fields, top = "") => pagedataSummaryProblems(`${top}\nexport function summary(block) {\nif (value instanceof Map) { ${keys} }\n${fields}\n}\n`);
+  const fieldsProblem = ['unconditional " with " in summary() when field names can be empty'];
+  const keysProblem = ['unconditional ": keys " in summary() when object keys can be empty'];
+
+  for (const fields of [
+    'const fields = itemFields(items); if (fields.length) { fields.length = 0; head += ` with ${fields.join(", ")}`; }',
+    'const fields = itemFields(items); if (fields.length) { fields[0] = "x"; head += ` with ${fields.join(", ")}`; }',
+    'const fields = itemFields(items); if (fields.length) { fields.splice(0, 1); head += ` with ${fields.join(", ")}`; }',
+    'const fields = itemFields(items); if (fields.length) { fields.pop(); head += ` with ${fields.join(", ")}`; }',
+    'const fields = itemFields(items); if (fields.length) { fields.shift(); head += ` with ${fields.join(", ")}`; }',
+    'const fields = itemFields(items); const f2 = fields; if (fields.length) { f2.pop(); head += ` with ${fields.join(", ")}`; }',
+  ]) assert.deepEqual(check(keysOk, fields), fieldsProblem, fields);
+
+  for (const keys of [
+    'const keys = [...value.keys()]; if (keys.length) { keys.length = 0; head += `: keys ${keys.join(", ")}`; }',
+    'const keys = [...value.keys()]; const k2 = keys; if (keys.length) { k2.splice(0); head += `: keys ${keys.join(", ")}`; }',
+  ]) assert.deepEqual(check(keys, fieldsOk), keysProblem, keys);
+
+  for (const fields of [
+    'let fields = itemFields(items); options.fields = []; if (fields.length) head += ` with ${fields.join(", ")}`;',
+    'let fields = itemFields(items); options[fields] = 1; if (fields.length) head += ` with ${fields.join(", ")}`;',
+  ]) assert.deepEqual(check(keysOk, fields), [], fields);
+
+  for (const keys of [
+    'let keys = [...value.keys()]; options.keys = []; if (keys.length) head += `: keys ${keys.join(", ")}`;',
+    'let keys = [...value.keys()]; options[keys] = 1; if (keys.length) head += `: keys ${keys.join(", ")}`;',
+  ]) assert.deepEqual(check(keys, fieldsOk), [], keys);
 });

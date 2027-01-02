@@ -1,5 +1,5 @@
 use std::cell::RefCell;
-use std::collections::{HashMap, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -237,7 +237,7 @@ pub struct AppCoordinator {
     platform_focus_waiters: Mutex<Vec<futures::channel::oneshot::Sender<()>>>,
     pub(crate) key_utility: Mutex<Option<UtilityWindowKind>>,
     pub(crate) onboarding_writes: crate::onboarding_doc::PendingWrites,
-    first_setup_window: Mutex<Option<gpui::WindowId>>,
+    first_setup_windows: Mutex<HashSet<gpui::WindowId>>,
     store_subscription: Mutex<Option<state::Subscription>>,
     pub(crate) signal: HostSignal,
     pub(crate) icon_disk: Option<crate::favicons::DiskCache>,
@@ -381,7 +381,7 @@ impl AppCoordinator {
             platform_focus_waiters: Mutex::new(Vec::new()),
             key_utility: Mutex::new(None),
             onboarding_writes: Default::default(),
-            first_setup_window: Mutex::new(None),
+            first_setup_windows: Mutex::new(HashSet::new()),
             store_subscription: Mutex::new(None),
             signal: HostSignal::new(),
             plugins_v3: Mutex::new(None),

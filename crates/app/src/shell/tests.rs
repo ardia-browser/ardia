@@ -2194,3 +2194,62 @@ fn quitting_while_first_setup_is_open_keeps_onboarding_unfinished_past_intro(
     assert!(!record.completed);
     assert_eq!(record.step.as_deref(), Some("source"));
 }
+
+#[gpui::test]
+fn closing_original_reduce_motion_setup_after_opening_second_setup_still_dismisses_onboarding(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::time::{Duration, Instant};
+    use ui::host::UtilityWindowKind;
+
+    let dir = tempfile::tempdir().expect("dir");
+    let (app, mut shell) = setup_shell_with_data_dir(dir.path(), "setup-reduce-motion-redo", cx);
+    cx.update(|cx| {
+        cx.set_reduce_motion(true);
+        shell.show_utility(UtilityWindowKind::Intro, true, cx);
+    });
+    cx.run_until_parked();
+    let first = *shell
+        .utility
+        .get(&UtilityWindowKind::Intro)
+        .expect("reduce-motion first setup opened");
+    assert!(
+        first
+            .downcast::<ui::onboarding::OnboardingWindowView>()
+            .is_some()
+    );
+    cx.update(|cx| shell.open_utility(UtilityWindowKind::Onboarding, cx));
+    cx.run_until_parked();
+    let second = *shell
+        .utility
+        .get(&UtilityWindowKind::Onboarding)
+        .expect("second setup opened");
+    assert_ne!(second.window_id(), first.window_id());
+    assert!(
+        second
+            .downcast::<ui::onboarding::OnboardingWindowView>()
+            .is_some()
+    );
+    first
+        .update(cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(app.begin_shutdown());
+    app.first_setup_window_closed(second.window_id());
+    assert!(
+        app.onboarding_writes
+            .flush_by(Instant::now() + Duration::from_secs(5))
+    );
+    let record = crate::onboarding_doc::read(dir.path()).expect("saved onboarding");
+    assert!(record.completed);
+    assert_eq!(
+        crate::onboarding_launch::launch_window(
+            true,
+            false,
+            Some(crate::onboarding_launch::SavedOnboarding::of_record(
+                &record
+            ))
+        ),
+        None
+    );
+}

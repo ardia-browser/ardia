@@ -23,7 +23,7 @@ function checkLegacyIntroSkip(onboardingLaunch, boot) {
   assert.doesNotMatch(boot, /step == "intro"/);
 }
 
-function checkFirstSetupDismissAndFlush(utility, shellMod, launch, extras, doc) {
+function checkFirstSetupDismissAndFlush(utility, shellMod, launch, extras, shutdown, doc) {
   const showUtility = block(
     utility,
     /pub\(super\) fn show_utility\([^{]+\{([\s\S]*?)\n    \}\n\}/,
@@ -47,6 +47,7 @@ function checkFirstSetupDismissAndFlush(utility, shellMod, launch, extras, doc) 
     /pub\(crate\) fn first_setup_window_opened\([^{]+\{([\s\S]*?)\n    \}/,
     "first_setup_window_opened",
   );
+  assert.match(opened, /\.insert\(window\)/);
   assert.match(opened, /advance_legacy_intro/);
 
   const closed = block(
@@ -54,6 +55,7 @@ function checkFirstSetupDismissAndFlush(utility, shellMod, launch, extras, doc) 
     /pub\(crate\) fn first_setup_window_closed\([^{]+\{([\s\S]*?)\n    \}/,
     "first_setup_window_closed",
   );
+  assert.match(closed, /\.remove\(&closed\)/);
   assert.match(closed, /shutting_down\.load\(Ordering::Acquire\)/);
   assert.match(closed, /mark_dismissed/);
 
@@ -64,6 +66,17 @@ function checkFirstSetupDismissAndFlush(utility, shellMod, launch, extras, doc) 
   );
   assert.match(stopExtras, /self\.onboarding_writes\.flush_by\(deadline\)/);
   assert.match(stopExtras, /onboarding_ended\s*&&/);
+
+  const drain = block(
+    shutdown,
+    /fn persist_and_stop_by\(([\s\S]*?)\n\}/,
+    "persist_and_stop_by",
+  );
+  const flushAt = drain.indexOf("coordinator.onboarding_writes.flush_by(deadline)");
+  const closeFolderAt = drain.indexOf("close_files_by(deadline)");
+  const sendAt = drain.lastIndexOf("done.send(");
+  assert.ok(flushAt >= 0 && closeFolderAt >= 0 && sendAt >= 0 && flushAt < closeFolderAt && flushAt < sendAt);
+  assert.match(drain, /\.and\(Settled::of\(onboarding,\s*true\)\)/);
 
   const advance = block(
     doc,
@@ -91,10 +104,11 @@ test("closing first setup dismisses onboarding and legacy intro records never re
   const shellMod = production(read(`${app}/shell/mod.rs`));
   const launch = production(read(`${app}/coordinator/launch.rs`));
   const extras = production(read(`${app}/coordinator/quit/extras.rs`));
+  const shutdown = production(read(`${app}/boot/shutdown.rs`));
   const doc = production(read(`${app}/onboarding_doc.rs`));
 
   checkLegacyIntroSkip(onboardingLaunch, boot);
-  checkFirstSetupDismissAndFlush(utility, shellMod, launch, extras, doc);
+  checkFirstSetupDismissAndFlush(utility, shellMod, launch, extras, shutdown, doc);
 
   assert.throws(() =>
     checkLegacyIntroSkip(
@@ -117,6 +131,7 @@ test("closing first setup dismisses onboarding and legacy intro records never re
       shellMod,
       launch,
       extras,
+      shutdown,
       doc,
     ),
   );
@@ -131,6 +146,17 @@ test("closing first setup dismisses onboarding and legacy intro records never re
         ),
       launch,
       extras,
+      shutdown,
+      doc,
+    ),
+  );
+  assert.throws(() =>
+    checkFirstSetupDismissAndFlush(
+      utility,
+      shellMod,
+      launch.replace("self.first_setup_windows.lock().insert(window);", "*self.first_setup_windows.lock() = Some(window);"),
+      extras,
+      shutdown,
       doc,
     ),
   );
@@ -140,6 +166,7 @@ test("closing first setup dismisses onboarding and legacy intro records never re
       shellMod,
       launch.replace("if self.shutting_down.load(Ordering::Acquire) {\n            return;\n        }", ""),
       extras,
+      shutdown,
       doc,
     ),
   );
@@ -149,6 +176,7 @@ test("closing first setup dismisses onboarding and legacy intro records never re
       shellMod,
       launch,
       extras.replace("let onboarding_ended = self.onboarding_writes.flush_by(deadline);", "let onboarding_ended = true;"),
+      shutdown,
       doc,
     ),
   );
@@ -158,6 +186,35 @@ test("closing first setup dismisses onboarding and legacy intro records never re
       shellMod,
       launch,
       extras,
+      shutdown
+        .replace(
+          "    let onboarding = during(Step::StateFiles, || {\n        coordinator.onboarding_writes.flush_by(deadline)\n    });\n",
+          "",
+        )
+        .replace(
+          "    coordinator.stop_extras_here(deadline);",
+          "    let onboarding = during(Step::StateFiles, || {\n        coordinator.onboarding_writes.flush_by(deadline)\n    });\n    coordinator.stop_extras_here(deadline);",
+        ),
+      doc,
+    ),
+  );
+  assert.throws(() =>
+    checkFirstSetupDismissAndFlush(
+      utility,
+      shellMod,
+      launch,
+      extras,
+      shutdown.replace("        .and(Settled::of(onboarding, true))\n", ""),
+      doc,
+    ),
+  );
+  assert.throws(() =>
+    checkFirstSetupDismissAndFlush(
+      utility,
+      shellMod,
+      launch,
+      extras,
+      shutdown,
       doc.replace(
         "if doc.completed_at.is_none() {\n            doc.completed_at = Some(now);\n        }",
         "",

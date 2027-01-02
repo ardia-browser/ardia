@@ -194,19 +194,16 @@ impl AppCoordinator {
     }
 
     pub(crate) fn first_setup_window_opened(&self, window: gpui::WindowId) {
-        *self.first_setup_window.lock() = Some(window);
+        self.first_setup_windows.lock().insert(window);
         if let Some(dir) = self.config.data_dir.clone() {
             self.onboarding_writes.advance_legacy_intro(dir);
         }
     }
 
     pub(crate) fn first_setup_window_closed(&self, closed: gpui::WindowId) {
-        let mut active = self.first_setup_window.lock();
-        if *active != Some(closed) {
+        if !self.first_setup_windows.lock().remove(&closed) {
             return;
         }
-        *active = None;
-        drop(active);
         if self.shutting_down.load(Ordering::Acquire) {
             return;
         }

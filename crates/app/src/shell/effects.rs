@@ -92,13 +92,7 @@ impl Shell {
                 self.open_browser_window(window, kind, host, cx)
             }
             ShellEffect::CloseWindow { window } => {
-                if self
-                    .pending_focus
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == &window)
-                {
-                    self.pending_focus = None;
-                }
+                self.pending_focus.take_if(|(id, _)| id == &window);
                 if let Some(handle) = self.coordinator.gpui_window(&window) {
                     let _ = handle.update(cx, |_, window, _| window.remove_window());
                 }

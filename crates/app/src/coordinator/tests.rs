@@ -996,15 +996,12 @@ fn external_little_ardia_links_follow_the_configured_presentation() {
         app.pump();
         let state = app.store.snapshot();
         let tab = state.tabs.values().find(|t| t.url == url).unwrap();
-        let focused: Vec<_> = app
-            .take_effects()
-            .into_iter()
-            .filter_map(|e| match e {
-                ShellEffect::FocusWindow { window } => Some(window),
-                _ => None,
-            })
-            .collect();
-        assert!(focused.is_empty(), "window opening owns presentation");
+        assert!(
+            !app.take_effects()
+                .into_iter()
+                .any(|e| matches!(e, ShellEffect::FocusWindow { .. })),
+            "window opening owns presentation"
+        );
         assert_eq!(
             app.window_presentation(&tab.window_id),
             if is_bg || hidden {

@@ -142,6 +142,8 @@ FIXUPS = [
      '      kAutofillProfileEnabled, false,', '      kAutofillProfileEnabled, true,'),
     ('components/autofill/core/common/autofill_prefs.cc',
      '      kAutofillCreditCardEnabled, false,', '      kAutofillCreditCardEnabled, true,'),
+    ('chrome/browser/ui/browser_ui_prefs.cc',
+     '      prefs::kHttpsOnlyModeEnabled, false,', '      prefs::kHttpsOnlyModeEnabled, true,'),
 ]
 
 OMITTED = ('third_party/ublock/', 'components/helium_onboarding/', 'third_party/search_engines_data/resources_internal/')
@@ -469,7 +471,7 @@ def stage_fixups(ctx):
         if s.count(old) != 1:
             raise StageError(f'fixup anchor {old.strip()!r} is not in {rel} exactly once')
         f.write_text(s.replace(old, new, 1))
-    print(f'{len(FIXUPS)} default prefs turned back on')
+    print(f'{len(FIXUPS)} default prefs turned on')
 
 
 def keep_patterns():

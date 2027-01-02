@@ -186,6 +186,7 @@ pub fn flag_key(flag: crate::host::ProfileFlagKind) -> &'static str {
         crate::host::ProfileFlagKind::AddressesAutofilled => "addressesAutofilled",
         crate::host::ProfileFlagKind::CardsAutofilled => "cardsAutofilled",
         crate::host::ProfileFlagKind::PreloadPages => "preloadPages",
+        crate::host::ProfileFlagKind::HttpsOnly => "httpsOnly",
     }
 }
 
@@ -2657,28 +2658,23 @@ fn custom_control(view: &SettingsWindowView, row: &'static Row, which: Custom) -
         Custom::UpdateChannel => crate::settings::updates::channel_picker(view),
         Custom::ProfileFlag(flag) => {
             let profile = selected_profile(view).unwrap_or_else(|| default_profile(view));
-            let flags = view.host.profile_flags(&profile).unwrap_or_default();
+            let loaded = view.host.profile_flags(&profile);
+            let handed_over = flag == crate::host::ProfileFlagKind::PasswordsOffered
+                && crate::settings::extras::handed_over(view, &profile).is_some();
+            let usable = loaded.is_some() && !handed_over;
+            let flags = loaded.unwrap_or_default();
             let on = match flag {
                 crate::host::ProfileFlagKind::PasswordsOffered => flags.passwords_offered,
                 crate::host::ProfileFlagKind::AddressesAutofilled => flags.addresses_autofilled,
                 crate::host::ProfileFlagKind::CardsAutofilled => flags.cards_autofilled,
-                crate::host::ProfileFlagKind::PreloadPages => flags.preload_pages,
+                crate::host::ProfileFlagKind::PreloadPages => flags.page_loads.preload_pages,
+                crate::host::ProfileFlagKind::HttpsOnly => flags.page_loads.https_only,
             };
-            if flag == crate::host::ProfileFlagKind::PasswordsOffered
-                && crate::settings::extras::handed_over(view, &profile).is_some()
-            {
-                return div()
-                    .debug_selector(|| "toggle:passwordsOffered".into())
-                    .child(
-                        Toggle::new("toggle:passwordsOffered", false, &view.look.p)
-                            .label(toggle_label("passwordsOffered"))
-                            .disabled(true),
-                    )
-                    .into_any_element();
-            }
-            let command = format!("settings:profileFlag:{}", flag_key(flag));
-            toggle(view, flag_key(flag), on, move |on| {
-                Msg::Command(SharedString::from(format!("{command}:{on}")))
+            let key = flag_key(flag);
+            toggle_in(view, key, on && usable, !usable, None, move |on| {
+                Msg::Command(SharedString::from(format!(
+                    "settings:profileFlag:{key}:{on}"
+                )))
             })
         }
         Custom::NewTabUrl => {

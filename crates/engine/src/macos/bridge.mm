@@ -2782,6 +2782,7 @@ NSDictionary *ProfileInfo(ArdiaCoreProfile *profile) {
     @"addressesAutofilled" : @(profile.addressesAutofilled),
     @"cardsAutofilled" : @(profile.cardsAutofilled),
     @"preloadPages" : @(profile.preloadPages),
+    @"httpsOnly" : @(profile.httpsOnly),
   };
 }
 
@@ -2808,6 +2809,7 @@ NSDictionary<NSString *, ProfileOp> *ProfileOps() {
         else if ([flag isEqualToString:@"addressesAutofilled"]) profile.addressesAutofilled = on;
         else if ([flag isEqualToString:@"cardsAutofilled"]) profile.cardsAutofilled = on;
         else if ([flag isEqualToString:@"preloadPages"]) profile.preloadPages = on;
+        else if ([flag isEqualToString:@"httpsOnly"]) profile.httpsOnly = on;
         else Bad(@"unknown profile flag");
         return nil;
       },

@@ -32,6 +32,7 @@
   "profiles.syncThisProfile": ["sync profile", "sync"],
   "profiles.profileDownloadsFolder": ["download location", "save to", "folder"],
   "profiles.preloadPages": ["preload", "prerender", "preconnect", "prefetch", "speed", "faster", "slow connection", "latency", "network predictions"],
+  "profiles.httpsOnly": ["always use secure connections", "https only", "https first", "http warning", "insecure site", "not secure", "encrypted connection", "strict https"],
   "profiles.siteSettings": ["camera", "microphone", "location", "popups", "cookies", "javascript", "clear site data", "website settings", "site permissions", "autoplay", "auto play", "videos playing", "stop videos", "media autoplay", "muted autoplay", "block autoplay on every site", "push notifications", "notification prompts", "notification requests", "stop asking", "notification spam", "block requests to send notifications", "zoom levels", "permissions", "notifications"],
   "general.searchEngine": ["google", "duckduckgo", "bing", "kagi", "ecosia", "default search engine"],
   "general.siteSearch": ["site search", "tab to search", "shortcut", "custom site", "keyword", "host", "brand color"],

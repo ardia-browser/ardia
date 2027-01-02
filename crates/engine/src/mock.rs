@@ -1376,12 +1376,7 @@ impl BrowserEngine for MockBrowserEngine {
         let entry = state.profiles.get_mut(&profile).expect("checked above");
         match &command {
             ProfileCommand::Release => entry.released = true,
-            ProfileCommand::SetFlag { flag, on } => match flag {
-                ProfileFlag::PasswordsOffered => entry.info.passwords_offered = *on,
-                ProfileFlag::AddressesAutofilled => entry.info.addresses_autofilled = *on,
-                ProfileFlag::CardsAutofilled => entry.info.cards_autofilled = *on,
-                ProfileFlag::PreloadPages => entry.info.preload_pages = *on,
-            },
+            ProfileCommand::SetFlag { flag, on } => entry.info.set_flag(*flag, *on),
             _ => {}
         }
         state.note_hold(profile, &command);
@@ -3050,7 +3045,7 @@ mod tests {
         engine
             .set_profile_flag(work, ProfileFlag::PreloadPages, true)
             .unwrap();
-        assert!(engine.profile_info(work).unwrap().preload_pages);
+        assert!(engine.profile_info(work).unwrap().page_loads.preload_pages);
         assert_eq!(engine.sleep_idle_profile(work, &[]), Ok(Some("tab".into())));
         assert_eq!(engine.sleep_idle_profile(work, &[tab]), Ok(None));
         assert_eq!(engine.unload_idle_profile(work), Ok("busy".into()));

@@ -666,6 +666,37 @@ fn passwords_offered(host: &MockUiHost, offered: bool) {
     );
 }
 
+#[gpui::test]
+fn the_insecure_site_switch_starts_off_and_reaches_the_profile(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    let strict = || {
+        let flags = host.profile_flags(&profile(&host)).unwrap_or_default();
+        flags.page_loads.https_only
+    };
+    assert!(!strict());
+    send(cx, handle, "settings:profileFlag:httpsOnly:true");
+    assert!(strict());
+    send(cx, handle, "settings:profileFlag:httpsOnly:false");
+    assert!(!strict());
+}
+
+#[gpui::test]
+fn a_profile_switch_waits_until_the_profile_s_choices_are_known(cx: &mut TestAppContext) {
+    let (host, handle) = settings(cx);
+    let flags = || host.profile_flags(&profile(&host));
+    click(cx, handle.into(), "settings-search");
+    cx.simulate_input(handle.into(), "strict https");
+    cx.run_until_parked();
+    click(cx, handle.into(), "settings-result:profiles.httpsOnly");
+    click(cx, handle.into(), "toggle:httpsOnly");
+    assert_eq!(flags(), None);
+    host.set_profile_flags(profile(&host), crate::host::ProfileFlags::default());
+    handle.with_view(cx, |_, _, cx| cx.notify());
+    cx.run_until_parked();
+    click(cx, handle.into(), "toggle:httpsOnly");
+    assert!(flags().is_some_and(|flags| flags.page_loads.https_only));
+}
+
 const ICLOUD_NOTE: &str = "iCloud Passwords can change this setting. If it won't stay on, turn off iCloud Passwords in Extensions.";
 
 #[gpui::test]

@@ -14,10 +14,12 @@ pub use crate::onboarding::OnboardingRecord;
 use crate::pages::reader::ReaderStatus;
 pub use dispatched_new_tab::DispatchedNewTab;
 pub use extension_command::ExtensionCommand;
+pub use profile_flags::{ProfileFlagKind, ProfileFlags};
 pub use window_corner::WindowCorner;
 
 mod dispatched_new_tab;
 mod extension_command;
+mod profile_flags;
 mod window_corner;
 
 pub type PipTabs = smallvec::SmallVec<[TabId; 1]>;
@@ -1478,22 +1480,6 @@ pub struct AppIconChoice {
 pub struct AboutInfo {
     pub app_version: String,
     pub chromium_version: Option<String>,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ProfileFlags {
-    pub passwords_offered: bool,
-    pub addresses_autofilled: bool,
-    pub cards_autofilled: bool,
-    pub preload_pages: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ProfileFlagKind {
-    PasswordsOffered,
-    AddressesAutofilled,
-    CardsAutofilled,
-    PreloadPages,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

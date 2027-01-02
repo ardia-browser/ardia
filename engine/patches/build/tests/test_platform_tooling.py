@@ -431,6 +431,15 @@ cp "$here/../external.h" "$src/shared/external.h"
         self.assertEqual((self.tree / 'shared/external.h').read_text(), 'replacement header\n')
         self.run_command('check')
 
+    def test_a_preceding_mac_layer_can_make_a_patch_needed_again(self):
+        (self.here / 'mac.patch').write_text(
+            '--- a/shared/external.h\n+++ b/shared/external.h\n@@ -1 +1 @@\n-replacement header\n+patched header\n')
+        (self.here / 'series').write_text('layer engine/linux mac\nchromium mac.patch mac\nchromium linux.patch linux\n')
+        self.run_command('capture-base', platform='mac')
+        for _ in range(2):
+            self.run_command('apply', platform='mac')
+            self.assertEqual((self.tree / 'shared/external.h').read_text(), 'patched header\n')
+
     def test_mac_delete_only_patch_does_not_skip_on_fuzzy_reverse_match(self):
         original = 'topA\nshared\nremove this\nshared\nbottomA\nmiddle\ntopB\nshared\nshared\nbottomB\n'
         (self.tree / 'value').write_text(original)
@@ -462,6 +471,31 @@ cp "$here/../external.h" "$src/shared/external.h"
         with (self.here / 'series').open('a') as stream:
             stream.write('chromium linux.patch windows\n')
         self.run_command('files', success=False)
+
+
+    def test_a_patch_whose_context_a_later_patch_rewrote_reads_as_applied_on_mac(self):
+        for name in ('mac.patch', 'linux.patch'):
+            (self.here / name).unlink()
+        base = [f'L{n}\n' for n in range(1, 11)]
+        after_early = list(base)
+        after_early[1] = 'X2\n'
+        after_late = list(after_early)
+        for n in (2, 3, 4):
+            after_late[n] = f'Y{n + 1}\n'
+        import difflib
+        def patch(old, new):
+            return ''.join(difflib.unified_diff(old, new, 'a/lines.txt', 'b/lines.txt'))
+        (self.here / 'early.patch').write_text(patch(base, after_early))
+        (self.here / 'late.patch').write_text(patch(after_early, after_late))
+        (self.here / 'series').write_text('chromium early.patch\nchromium late.patch\n')
+        (self.tree / 'lines.txt').write_text(''.join(base))
+        self.run_command('capture-base', platform='mac')
+        self.run_command('apply', platform='mac')
+        self.assertEqual((self.tree / 'lines.txt').read_text(), ''.join(after_late))
+        again = self.run_command('apply', platform='mac')
+        self.assertIn('already applied early.patch', again.stdout)
+        self.assertIn('already applied late.patch', again.stdout)
+        self.assertEqual((self.tree / 'lines.txt').read_text(), ''.join(after_late))
 
 
 class HeliumTests(unittest.TestCase):

@@ -271,9 +271,14 @@ impl AppCoordinator {
         let window = window.ok_or("there's no window to show it in")?;
         self.finish_switch_before_command(&window, command);
         self.refuse_shared_change_by_window(command, &window)?;
+        let origin = if crate::control_ops::shared_folders::guarded() {
+            ui::window::commands::FROM_CLI
+        } else {
+            ""
+        };
         let name = match arg {
-            Some(arg) => format!("command:{command}:{arg}"),
-            None => format!("command:{command}"),
+            Some(arg) => format!("command:{origin}{command}:{arg}"),
+            None => format!("command:{origin}{command}"),
         };
         self.dispatch_quietly(Action::SetPopover {
             window,

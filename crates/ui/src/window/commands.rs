@@ -33,7 +33,7 @@ fn flip(settings: &state::settings::Settings, key: &str) -> SettingsPatch {
 
 #[path = "command_origin.rs"]
 mod origin;
-pub use origin::close_kept_window_field;
+pub use origin::{FROM_CLI, close_kept_window_field};
 pub(crate) use origin::{from_menu, running_from_menu};
 
 impl BrowserWindowView {

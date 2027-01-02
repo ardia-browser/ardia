@@ -254,3 +254,38 @@ fn a_clone_kept_in_a_shared_folder_outlives_the_session_that_made_it() {
     assert_eq!(clone(false).unwrap()["closed"], true);
     mac.app.begin_shutdown();
 }
+
+#[test]
+fn a_command_the_window_runs_later_is_checked_again_when_it_runs() {
+    use ui::UiHost as _;
+    let _scope = crate::control_scope::ControlScope::isolated();
+    let (mac, _) = mac("command-late", false);
+    mac.pump_until(Mac::bound);
+    let local = local_tab(&mac, "https://local.example/");
+    show(&mac, &local);
+    let window = mac.app.store.snapshot().tabs[&local].window_id.clone();
+    let handed = || {
+        let s = mac.app.store.snapshot();
+        s.window(window.as_str()).unwrap().chrome.popover.clone()
+    };
+    let popover = |name: &str| Some(state::windows::Popover::Custom(name.into()));
+    mac.app
+        .answer_control("run", &json!({ "command": "newTabInGroup" }))
+        .unwrap();
+    assert_eq!(handed(), popover("command:cli/newTabInGroup"));
+    show(&mac, &mac.members[0]);
+    let before = folder(&mac);
+    let add = || {
+        mac.app.dispatch(Action::AddToGroup {
+            group: mac.group.clone(),
+            tabs: vec![local.clone()],
+        })
+    };
+    mac.app.guarding_shared_folders(&mut || add());
+    assert_eq!(folder(&mac), before);
+    mac.app.run_command("newTabInGroup", None).unwrap();
+    assert_eq!(handed(), popover("command:newTabInGroup"));
+    add();
+    assert_ne!(folder(&mac), before, "a person can still add it");
+    mac.app.begin_shutdown();
+}

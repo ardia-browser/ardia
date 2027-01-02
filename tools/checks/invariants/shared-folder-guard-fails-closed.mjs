@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { app, functionBody, production, read, rust } from "../../../scripts/lib/gpui-source.mjs";
+import { app, functionBody, production, read, rust, ui } from "../../../scripts/lib/gpui-source.mjs";
 
 const GUARD = `${app}/control_ops/shared_folders.rs`;
 const LOOKUP = /\bshared_folders\(|\.shared_folders\b|\bshared_group_of\(/g;
@@ -43,7 +43,9 @@ test("every action the ardia command dispatches is checked against shared folder
   assert.equal(rust(app).flatMap((path) => production(read(path)).match(/\.answer_admitted\(/g) ?? []).length, 1, "answer_admitted runs only inside guarding");
   const batch = production(read(`${app}/control_apply/batch.rs`));
   assert.equal(batch.match(/\.run_op\(/g)?.length, batch.match(/guarding\(\|\| runner\.run_op\(/g)?.length, "each apply operation runs inside guarding");
-  assert.match(functionBody(production(read(`${app}/menu_bridge.rs`)), "for_ui"), /self\.refuse_shared_change_by_window\(command, &window\)\?;[\s\S]*Action::SetPopover/);
+  assert.match(functionBody(production(read(`${app}/menu_bridge.rs`)), "for_ui"), /self\.refuse_shared_change_by_window\(command, &window\)\?;[\s\S]*shared_folders::guarded\(\)[\s\S]*FROM_CLI[\s\S]*Action::SetPopover/);
+  assert.match(production(read(`${ui}/window/browser_window.rs`)), /strip_prefix\(crate::window::commands::FROM_CLI\)[\s\S]{0,400}Some\(command\) => host\.guarding_shared_folders\(/);
+  assert.match(functionBody(production(read(`${app}/coordinator/ui_host.rs`)), "guarding_shared_folders"), /shared_folders::guarding\(/);
 });
 
 test("no command handler writes the store past the shared folder check (#21287)", () => {

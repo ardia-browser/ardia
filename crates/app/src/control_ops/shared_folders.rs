@@ -42,6 +42,10 @@ pub(crate) fn guarding<T, E: From<ControlError>>(
     }
 }
 
+pub(crate) fn guarded() -> bool {
+    COMMAND.with_borrow(Option::is_some)
+}
+
 #[derive(PartialEq)]
 struct Contents {
     name: String,
@@ -92,7 +96,7 @@ fn run_by_window(s: &BrowserState, command: &str, window: &WindowId) -> Option<A
 
 impl AppCoordinator {
     pub(crate) fn refuse_shared_change(&self, action: &Action) -> Result<(), ActionError> {
-        if COMMAND.with_borrow(Option::is_none)
+        if !guarded()
             || matches!(action, Action::UpdatePage { .. })
             || crate::sync_engine::pin_choices::writing_from_sync()
         {

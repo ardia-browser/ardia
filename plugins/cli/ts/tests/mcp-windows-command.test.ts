@@ -3,8 +3,8 @@ import "./libc-loaded.ts";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
-import { type Installed, savedCommand, windowsExtensions } from "../src/mcp/command.ts";
+import { dirname, join, win32 } from "node:path";
+import { type CommandCheck, type Installed, savedCommand, windowsExtensions } from "../src/mcp/command.ts";
 import { MCP_HELP } from "../src/mcp/index.ts";
 import { CLIENTS, configPaths, manage, type ManageArgs, manageMain, outcomeLine, tomlEntry } from "../src/mcp/install.ts";
 
@@ -76,7 +76,7 @@ test("status points out a bare name only on Windows", () => {
 });
 
 test("status flags missing, quoted, and PATHEXT-unmatched absolute commands across platforms", () => {
-  const status = (command: string, isWin: boolean, check?: { exists?: (file: string) => boolean; pathext?: string }) =>
+  const status = (command: string, isWin: boolean, check?: CommandCheck) =>
     outcomeLine({ client: "claude", name: "Claude Code", path: "/c.json", change: "unchanged", written: false, matches: false, entry: { command, args: ["mcp"] } }, "status", false, isWin, check);
 
   const present = new Set([
@@ -206,6 +206,43 @@ posix("status checks real executables, modes, directories, and symlinks on macOS
   expect(parsed.success).toBe(true);
   expect(parsed.action).toBe("status");
   expect(parsed.clients.map((item) => item.client)).toEqual([...CLIENTS]);
+});
+
+test("managed launcher lookup handles semicolon folders and foreign launchers across platforms", () => {
+  const self = "C:\\root\\ours;v1\\ProgramsV3\\cli\\0.1.0\\bin\\ardia.exe";
+  const ours = "C:\\root\\ours;v1\\bin\\ardia.exe";
+  const decoy = "C:\\root\\ours\\ardia.exe";
+  const custom = "C:\\root\\custom;v2\\ardia.exe";
+  const foreign = "C:\\root\\foreign\\ardia.exe";
+  const relative = "relative\\ardia.exe";
+  const cmd = (climb: string) => `@setlocal DisableDelayedExpansion\r\n@set "ARDIA_LAUNCHER=cli/current/bin/ardia.exe"\r\n@set "ARDIA_VERSION="\r\n@set /p ARDIA_VERSION=<"%~dp0${climb}cli\\current"\r\n`;
+  const scripts = new Map<string, string>([
+    ["C:\\root\\ours;v1\\bin\\ardia.cmd", cmd("..\\ProgramsV3\\")],
+    ["C:\\root\\ours\\ardia.cmd", cmd("..\\ours;v1\\ProgramsV3\\")],
+    ["C:\\root\\custom;v2\\ardia.cmd", cmd("..\\ours;v1\\ProgramsV3\\")],
+    ["C:\\root\\foreign\\ardia.cmd", cmd("..\\other\\ProgramsV3\\")],
+    ["relative\\ardia.cmd", cmd("..\\ours;v1\\ProgramsV3\\")],
+  ]);
+  const targets = new Map<string, string>([
+    ["c:\\root\\ours;v1\\programsv3\\cli\\current", "C:\\root\\ours;v1\\ProgramsV3\\cli\\0.1.0"],
+    ["c:\\root\\other\\programsv3\\cli\\current", "C:\\root\\other\\ProgramsV3\\cli\\0.1.0"],
+  ]);
+  const realpath = (file: string) => targets.get(win32.normalize(file).toLowerCase()) ?? null;
+  const readFile = (file: string) => {
+    const text = scripts.get(file);
+    if (text === undefined) throw new Error(`missing ${file}`);
+    return text;
+  };
+  const withFiles = (files: readonly string[], onPath: string | null = null): Installed => {
+    const present = new Set(files);
+    return { self, onPath: () => onPath, isFile: (file) => present.has(file), readFile, realpath };
+  };
+
+  expect(savedCommand(null, true, withFiles([ours, decoy]))).toBe(ours);
+  expect(savedCommand(null, true, withFiles([decoy]))).toBe(self);
+  expect(savedCommand(null, true, withFiles([custom, decoy], custom))).toBe(custom);
+  expect(savedCommand(null, true, withFiles([foreign, decoy], foreign))).toBe(self);
+  expect(savedCommand(null, true, withFiles([relative, decoy], relative))).toBe(self);
 });
 
 windows("status checks the exact saved executable after a standalone install moves", () => {

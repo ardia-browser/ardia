@@ -11,7 +11,13 @@ const WINDOWS_ABSOLUTE_DIR = /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/iu;
 const WINDOWS_DRIVE_ABSOLUTE = /^(?:[\\/]{2}[?.][\\/])?[a-z]:[\\/]/iu;
 const QUOTED = /^(?:"([^"]+)"|'([^']+)')$/u;
 
-export type Installed = { self: string | null; onPath: () => string | null };
+export type Installed = {
+  self: string | null;
+  onPath: () => string | null;
+  isFile?: (path: string) => boolean;
+  readFile?: (path: string) => string;
+  realpath?: (path: string) => string | null;
+};
 
 const RUNNING: Installed = {
   self: isCompiledPath(import.meta.path) ? process.execPath : null,
@@ -30,18 +36,22 @@ function real(path: string): string | null {
   }
 }
 
-function launcherFor(self: string, onPath: string | null): string | null {
+function launcherFor(self: string, installed: Installed): string | null {
+  const onPath = installed.onPath();
+  const isFile = installed.isFile ?? isWindowsFile;
+  const readFile = installed.readFile ?? ((file: string) => readFileSync(file, "utf8"));
+  const resolveReal = installed.realpath ?? real;
   const plugin = win32.resolve(self, "..", "..", "..");
-  const pointer = real(win32.join(plugin, "current"));
+  const pointer = resolveReal(win32.join(plugin, "current"));
   if (pointer === null) return null;
   for (const folder of [win32.resolve(plugin, "..", "..", "bin"), ...(onPath === null ? [] : [win32.dirname(onPath)])]) {
     if (!WINDOWS_ABSOLUTE_DIR.test(folder)) continue;
     const launcher = win32.join(folder, "ardia.exe");
-    if (!isWindowsFile(launcher)) continue;
+    if (!isFile(launcher)) continue;
     try {
-      const text = readFileSync(win32.join(folder, "ardia.cmd"), "utf8");
+      const text = readFile(win32.join(folder, "ardia.cmd"));
       const target = LAUNCHER_POINTER.exec(text)?.[1];
-      if (text.includes(LAUNCHER_MARKER) && target !== undefined && real(win32.join(folder, target)) === pointer) return launcher;
+      if (text.includes(LAUNCHER_MARKER) && target !== undefined && resolveReal(win32.join(folder, target)) === pointer) return launcher;
     } catch {}
   }
   return null;
@@ -101,5 +111,5 @@ export function missingCommand(command: string, windows: boolean = WINDOWS, chec
 export function savedCommand(given: string | null, windows: boolean = WINDOWS, installed: Installed = RUNNING): string | null {
   if (!windows) return given;
   if (given !== null && given.trim()) return isBareName(given) ? windowsProgram(given) : win32.resolve(expandUser(given));
-  return installed.self === null ? null : launcherFor(installed.self, installed.onPath()) ?? installed.self;
+  return installed.self === null ? null : launcherFor(installed.self, installed) ?? installed.self;
 }

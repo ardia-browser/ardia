@@ -64,6 +64,7 @@ function violations(installSource, commandSource) {
   if (!/\bX_OK\b/.test(posixBody)) found.push("isPosixExecutable must check X_OK");
 
   const launcherBody = tsFunctionBody(commandSource, "launcherFor");
+  if (!/\bisWindowsFile\b/.test(launcherBody)) found.push("launcherFor must default to isWindowsFile");
   if (/\bwindowsProgram\s*\(/.test(launcherBody)) found.push("launcherFor must not call windowsProgram(");
 
   return found;
@@ -83,5 +84,6 @@ test("the mcp status executable check rejects missing, windows-only, existsSync,
   assert.ok(violations(install, command.replace("accessSync(file, fsConstants.X_OK);", "")).some((item) => item.includes("must check X_OK")));
   assert.ok(violations(install, command.replace("windowsExtensions(check.pathext)", "WINDOWS_EXTENSIONS")).some((item) => item.includes("must call windowsExtensions")));
   assert.ok(violations(install, command.replace("QUOTED.exec(command)", "null")).some((item) => item.includes("must check QUOTED")));
-  assert.ok(violations(install, command.replace("if (!isWindowsFile(launcher))", "if (windowsProgram(\"ardia.exe\", folder) === null)")).some((item) => item.includes("launcherFor must not call windowsProgram")));
+  assert.ok(violations(install, command.replace("if (!isFile(launcher))", "if (windowsProgram(\"ardia.exe\", folder) === null)")).some((item) => item.includes("launcherFor must not call windowsProgram")));
+  assert.ok(violations(install, command.replace("installed.isFile ?? isWindowsFile", "installed.isFile ?? (() => false)")).some((item) => item.includes("launcherFor must default to isWindowsFile")));
 });

@@ -1,6 +1,7 @@
 use std::sync::Weak;
+use std::time::Duration;
 
-use engine::{EngineProfileId, ProfileCommand, Services};
+use engine::{BrowserEngine, EngineProfileId, ProfileCommand, Services};
 use serde_json::Value;
 use state::ProfileId;
 use ui::site::model::ContentBlockerCommand;
@@ -9,8 +10,7 @@ use crate::coordinator::AppCoordinator;
 use crate::reconcile::{chromium_profile_folder, engine_default_in};
 
 use super::{
-    LAUNCH_READ_FOR, NAVIGATION_HOLD_FOR, SETTLE_AFTER_LAUNCH, blocker_owner, delay, hold, scripts,
-    upgrade,
+    LAUNCH_READ_FOR, RETRY_AFTER, SETTLE_AFTER_LAUNCH, blocker_owner, delay, hold, scripts, upgrade,
 };
 
 pub(super) async fn lists_settled(
@@ -117,23 +117,40 @@ impl AppCoordinator {
         let Some(generation) = self.bridge.lock().blocker.holds.hold(profile) else {
             return;
         };
-        let held = engine.profile_command(
-            profile,
-            ProfileCommand::HoldNavigationsUntilRulesetsOf {
-                extension_id: scripts::EXTENSION_ID.into(),
-            },
-        );
-        if let Err(problem) = held {
+        let ask = move |engine: &dyn BrowserEngine, renew: bool| {
+            let extension_id = scripts::EXTENSION_ID.into();
+            engine.profile_command(
+                profile,
+                ProfileCommand::HoldNavigationsUntilRulesetsOf {
+                    extension_id,
+                    renew,
+                },
+            )
+        };
+        if let Err(problem) = ask(engine.as_ref(), false) {
             self.bridge.lock().blocker.holds.release(profile);
             log::info!("[blocker] profile {profile} can't hold pages for uBlock Origin: {problem}");
             return;
         }
         let me = self.weak();
         let clock = self.clock();
-        let due = clock.now() + NAVIGATION_HOLD_FOR;
+        let began = clock.now();
         self.spawn(async move {
-            if clock.sleep_until("ardia-blocker-hold", due).await.is_err() {
-                return;
+            loop {
+                let due = hold::next_look(began, clock.now());
+                if clock.sleep_until("ardia-blocker-hold", due).await.is_err() {
+                    return;
+                }
+                let Some(me) = me.upgrade() else {
+                    return;
+                };
+                let waited = clock.now().saturating_duration_since(began);
+                if !me.hold_goes_on(profile, generation, waited) {
+                    break;
+                }
+                if let Some(engine) = me.engine() {
+                    let _ = ask(engine.as_ref(), true);
+                }
             }
             let Some(me) = me.upgrade() else {
                 return;
@@ -147,6 +164,19 @@ impl AppCoordinator {
             }
         });
         self.end_holds_if_stored_off();
+    }
+
+    fn hold_goes_on(&self, profile: EngineProfileId, generation: u64, waited: Duration) -> bool {
+        let blocker = &self.bridge.lock().blocker;
+        blocker.holds.generation(profile) == Some(generation)
+            && hold::may_wait_on(waited, blocker.loaded.contains_key(&profile))
+    }
+
+    fn still_starts(&self, profile: EngineProfileId, generation: Option<u64>) -> bool {
+        let blocker = &self.bridge.lock().blocker;
+        generation.is_some()
+            && blocker.holds.generation(profile) == generation
+            && blocker.loaded.contains_key(&profile)
     }
 
     pub(super) fn end_holds_if_stored_off(&self) {
@@ -283,19 +313,49 @@ impl AppCoordinator {
             if !pages_wait {
                 let _ = delay(SETTLE_AFTER_LAUNCH).await;
             }
-            let warmed = warm.await;
-            if let Some(me) = me.upgrade() {
-                me.finish_blocker_hold(
-                    profile,
-                    generation,
-                    warmed
-                        .map(|_| ())
-                        .map_err(|error| format!("uBlock Origin didn't start: {error}")),
-                );
+            let mut warmed = warm.await.map(|_| ());
+            {
+                let Some(me) = me.upgrade() else {
+                    return;
+                };
+                if warmed.is_ok() || !me.still_starts(profile, generation) {
+                    me.finish_warm_hold(profile, generation, warmed.clone());
+                }
                 me.blocker_default_settled();
                 me.follow_after_a_stand_in(profile);
             }
+            while warmed.is_err() {
+                let _ = delay(RETRY_AFTER).await;
+                if !(me.upgrade()).is_some_and(|me| me.still_starts(profile, generation)) {
+                    break;
+                }
+                warmed = lists_settled(&me, profile, generation).await;
+            }
+            if let Some(me) = me.upgrade() {
+                me.finish_warm_hold(profile, generation, warmed);
+            }
         });
+    }
+
+    pub(super) fn finish_inherited_hold(
+        &self,
+        profile: EngineProfileId,
+        generation: Option<u64>,
+        error: Option<&String>,
+    ) {
+        if error.is_none() || !self.still_starts(profile, generation) {
+            self.finish_blocker_hold(profile, generation, error.cloned().map_or(Ok(()), Err));
+        }
+    }
+
+    fn finish_warm_hold(
+        &self,
+        profile: EngineProfileId,
+        generation: Option<u64>,
+        warmed: Result<(), String>,
+    ) {
+        let outcome = warmed.map_err(|error| format!("uBlock Origin didn't start: {error}"));
+        self.finish_blocker_hold(profile, generation, outcome);
     }
 
     fn follow_after_a_stand_in(&self, warmed: EngineProfileId) {

@@ -65,6 +65,39 @@ BOOL FollowsToActiveSpace(NSWindow *opener) {
   return MarkedToJoinFullScreenSpaces(opener) && (opener.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace);
 }
 
+void FollowLittleMenu(NSMenu *menu) API_AVAILABLE(macos(27.0)) {
+  NSWindow *opener = NSApp.keyWindow;
+  if (!opener || !FollowsToActiveSpace(opener)) return;
+  NSHashTable<NSWindow *> *existing = NSHashTable.weakObjectsHashTable;
+  for (NSWindow *window in NSApp.windows) {
+    if (window.level == NSPopUpMenuWindowLevel && window.visible) [existing addObject:window];
+  }
+  NSMapTable<NSWindow *, NSNumber *> *saved = NSMapTable.weakToStrongObjectsMapTable;
+  __block id token = [NSNotificationCenter.defaultCenter
+      addObserverForName:NSMenuDidEndTrackingNotification
+                  object:menu
+                   queue:nil
+              usingBlock:^(NSNotification *note) {
+                [NSNotificationCenter.defaultCenter removeObserver:token];
+                token = nil;
+                for (NSWindow *window in saved) {
+                  objc_setAssociatedObject(window, kJoinsFullScreenSpacesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                  window.collectionBehavior = [saved objectForKey:window].unsignedIntegerValue;
+                }
+              }];
+  [NSRunLoop.mainRunLoop performInModes:@[ NSEventTrackingRunLoopMode ] block:^{
+    if (!token) return;
+    for (NSWindow *window in NSApp.windows) {
+      if (window.level != NSPopUpMenuWindowLevel || !window.visible || [existing containsObject:window] ||
+          MarkedToJoinFullScreenSpaces(window)) continue;
+      [saved setObject:@(window.collectionBehavior) forKey:window];
+      const auto exclusive = NSWindowCollectionBehaviorPrimary | NSWindowCollectionBehaviorAuxiliary;
+      window.collectionBehavior = LittleWindowBehavior(window, window.collectionBehavior & ~exclusive) |
+                                  NSWindowCollectionBehaviorCanJoinAllApplications;
+    }
+  }];
+}
+
 void FloatWithOpener(NSWindow *popup, NSWindow *opener) {
   if (opener.level < NSFloatingWindowLevel) return;
   if (popup.level < opener.level) popup.level = opener.level;
@@ -224,6 +257,15 @@ void ardia_host::ChromeAppWindowFrom(NSWindow *opener) {
 @implementation ArdiaPiPController (Workspaces)
 
 + (void)installWorkspaceHooks {
+  if (@available(macOS 27.0, *)) {
+    [NSNotificationCenter.defaultCenter addObserverForName:NSMenuDidBeginTrackingNotification
+                                                    object:nil
+                                                     queue:nil
+                                                usingBlock:^(NSNotification *note) {
+                                                  if (NSThread.isMainThread && [note.object isKindOfClass:NSMenu.class])
+                                                    FollowLittleMenu(note.object);
+                                                }];
+  }
   Class chrome = NSClassFromString(@"NativeWidgetMacNSWindow");
   FollowLittleWindow(chrome);
   FloatWhileAttached(chrome);

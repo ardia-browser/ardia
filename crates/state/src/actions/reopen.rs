@@ -131,7 +131,7 @@ impl Tx<'_> {
         for (at, id) in snapshot.tab_order.iter().enumerate() {
             place.entry(id).or_insert(at);
         }
-        let mut restored = Vec::new();
+        let mut restored = HashSet::with_capacity(snapshot.entries.len());
         self.order_held = true;
         for entry in &snapshot.entries {
             let original = entry
@@ -178,19 +178,17 @@ impl Tx<'_> {
                 }
                 None => new,
             };
-            restored.push(id);
+            restored.insert(id);
         }
         self.order_held = false;
-        let back: HashSet<TabId> = restored
-            .iter()
-            .filter(|t| {
-                self.s
+        let back_in_group = |id: &TabId| {
+            restored.contains(id)
+                && self
+                    .s
                     .tabs
-                    .get(*t)
+                    .get(id)
                     .is_some_and(|tab| tab.pin.is_none() && tab.window_id == *window)
-            })
-            .cloned()
-            .collect();
+        };
         let mut groups = (*self.s.groups).clone();
         let saved: HashMap<&GroupId, &TabGroup> =
             snapshot.groups.iter().map(|g| (&g.id, g)).collect();
@@ -211,7 +209,7 @@ impl Tx<'_> {
             let members: Vec<TabId> = g
                 .tab_ids
                 .iter()
-                .filter(|t| back.contains(*t))
+                .filter(|t| back_in_group(t))
                 .cloned()
                 .collect();
             if members.is_empty() {
@@ -245,14 +243,18 @@ impl Tx<'_> {
         }
         self.set_groups(groups);
         for split in &snapshot.splits {
+            if let Some(current) = self.s.splits.get(&split.id)
+                && **current != split.without_panes(&restored)
+            {
+                continue;
+            }
             let usable = split.tab_ids().iter().all(|t| {
                 self.s.tabs.get(t).is_some_and(|tab| {
                     tab.window_id == *window && tab.profile_id == snapshot.profile_id
-                }) && self.s.split_of(t.as_str()).is_none()
+                }) && self.s.split_of(t.as_str()).is_none_or(|s| s.id == split.id)
             });
-            if usable && !self.s.splits.contains_key(&split.id) {
-                self.splits_mut()
-                    .insert(split.id.clone(), Arc::new(split.clone()));
+            if usable {
+                self.replace_split(&split.id, Some(split.clone()));
             }
         }
         if let Some(w) = self.window_mut(window) {

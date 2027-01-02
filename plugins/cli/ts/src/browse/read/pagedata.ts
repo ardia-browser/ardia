@@ -94,7 +94,7 @@ export function summary(block: Block): string {
   if (found && found[1].length) {
     const [path, items] = found;
     const fields = itemFields(items);
-    head += `\n    main list ${path || "(the block itself)"}: ${items.length} items with ${fields.slice(0, FIELD_PREVIEW).join(", ")}${fields.length > FIELD_PREVIEW ? " …" : ""}`;
+    head += `\n    main list ${path || "(the block itself)"}: ${items.length} items${fields.length ? " with " : ""}${fields.slice(0, FIELD_PREVIEW).join(", ")}${fields.length > FIELD_PREVIEW ? " …" : ""}`;
   }
   return head;
 }

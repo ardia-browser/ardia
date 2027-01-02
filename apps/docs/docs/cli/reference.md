@@ -4,7 +4,7 @@ description: "Every ardia command and subcommand with its usage line and every a
 date: "2026-12-31"
 ---
 
-This reference covers Command Line 0.12.3. Run `ardia --version` to check your installed version.
+This reference covers Command Line 0.12.4. Run `ardia --version` to check your installed version.
 
 On Linux, the default config folder is `~/.config/ardia`. Command Line 0.12.1 and older use `~/.config/ardia/config` instead. See [Config and themes](../config.md#the-config-folder).
 
@@ -251,7 +251,7 @@ ardia browse query <sel> [--fields name=<sel>,price=<sel>,url=<sel>@href] [--fie
 Lists every visible field on the page (or inside a selector): role, label, type, value, state, validation message and a ref. Secret fields show as `••••`. Up to 200 fields.
 
 ```text
-ardia browse form [<sel>] [-s <sel>] [--all] [--scroll]
+ardia browse form [<sel> | -s <sel>] [--all] [--scroll]
 ```
 
 | Argument or option | Description |

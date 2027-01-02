@@ -101,9 +101,24 @@ struct Widget {
   void SetCanProcessEventsWithinSubtree(bool value) { enabled = value; }
   bool GetCanProcessEventsWithinSubtree() const { return enabled; }
   bool IsVisible() const { return visible; }
-  bool IsClosed() const { return false; }
-  void ShowInactive() { visible = true; }
-  void Hide() { visible = false; }
+  bool close_requested = false;
+  bool IsClosed() const { return close_requested; }
+  std::function<void()> on_show;
+  bool destroyed = false;
+  bool destroy_on_hide = false;
+  struct WeakWidget {
+    Widget* widget;
+    explicit operator bool() const { return !widget->destroyed; }
+  };
+  WeakWidget GetWeakPtr() { return {this}; }
+  void ShowInactive() {
+    visible = true;
+    if (on_show) std::exchange(on_show, {})();
+  }
+  void Hide() {
+    visible = false;
+    if (destroy_on_hide) destroyed = true;
+  }
   void OnMouseCaptureLost() {
     if (pressed && control == "seek") progress.OnMouseCaptureLost();
     pressed = false;
@@ -127,6 +142,7 @@ struct VideoOverlayWindowViews : views::Widget {
   Button* play_pause_controls_view_ = &play;
   int other = 0;
 #include "playback.inc"
+  void Close() { close_requested = true; }
   void CloseAndPauseIfAvailable() { ++other; }
   Controller session;
   Controller* controller_ = &session;
@@ -185,10 +201,36 @@ int main(int argc, char** argv) {
   ArdiaVideoOverlayWindow window;
   window.control = argv[1];
   const std::string_view scenario = argv[2];
+  if (scenario == "close-during-show") {
+    window.on_show = [&window] { window.Close(); };
+    window.ShowInactive();
+    Require(window.IsClosed() && !window.visible && !window.enabled);
+    return 0;
+  }
   window.ShowInactive();
+  if (scenario == "destroy-during-hide") {
+    window.destroy_on_hide = true;
+    window.Close();
+    Require(window.destroyed && !window.close_requested);
+    return 0;
+  }
   if (scenario != "during" && scenario != "before-reset") {
     window.Send(ui::Press);
     window.Send(ui::Drag);
+  }
+  if (scenario == "tab-closed" || scenario == "tab-closed-during-fade") {
+    if (scenario == "tab-closed-during-fade") {
+      window.Hide();
+      Require(window.ac_hide_timer_.IsRunning());
+    }
+    window.Close();
+    Require(window.IsClosed() && !window.visible && !window.enabled);
+    window.ShowInactive();
+    Require(!window.visible && !window.enabled);
+    Require(!window.ac_hide_timer_.IsRunning() && !window.capture && !window.pressed);
+    window.Send(ui::Release);
+    Require(window.calls() == 0);
+    return 0;
   }
   if (scenario != "player-gone") {
     window.Hide();

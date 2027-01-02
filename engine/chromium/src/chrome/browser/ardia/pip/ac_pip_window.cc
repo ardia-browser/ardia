@@ -434,25 +434,49 @@ gfx::Rect ArdiaVideoOverlayWindow::CalculateAndUpdateWindowBounds() {
 void ArdiaVideoOverlayWindow::SetForcedTucking(bool tuck) {}
 
 void ArdiaVideoOverlayWindow::ShowInactive() {
+  if (IsClosed()) {
+    return;
+  }
   ac_hide_timer_.Stop();
   GetRootView()->SetCanProcessEventsWithinSubtree(true);
   ResetArdiaPictureInPictureFade(GetNativeWindow());
   SetVisibilityChangedAnimationsEnabled(false);
   SetOpacity(1.0f);
+  auto weak_this = views::Widget::GetWeakPtr();
   views::Widget::ShowInactive();
+  if (!weak_this || IsClosed()) {
+    return;
+  }
   VideoOverlayWindowViews::ShowInactive();
+  if (!weak_this || IsClosed()) {
+    return;
+  }
   if (fade_animator_) {
     fade_animator_->CancelAndReset();
   }
   SetOpacity(1.0f);
 }
 
-void ArdiaVideoOverlayWindow::Hide() {
+void ArdiaVideoOverlayWindow::StopInputAndSaveBounds() {
   GetRootView()->SetCanProcessEventsWithinSubtree(false);
   hide_controls_timer_.Stop();
   OnMouseCaptureLost();
   ReleaseCapture();
   SavePendingBounds();
+}
+
+void ArdiaVideoOverlayWindow::Close() {
+  ac_hide_timer_.Stop();
+  StopInputAndSaveBounds();
+  auto weak_this = views::Widget::GetWeakPtr();
+  views::Widget::Hide();
+  if (weak_this && !IsClosed()) {
+    VideoOverlayWindowViews::Close();
+  }
+}
+
+void ArdiaVideoOverlayWindow::Hide() {
+  StopInputAndSaveBounds();
   RemoveOverlayViewIfExists();
   if (fade_animator_) {
     fade_animator_->CancelAndReset();

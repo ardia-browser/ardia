@@ -38,6 +38,7 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
 
   void ShowInactive() override;
   void SetForcedTucking(bool tuck) override;
+  void Close() override;
   void Hide() override;
   bool CanHandleInput() const override;
   void OnKeyEvent(ui::KeyEvent* event) override;
@@ -64,6 +65,7 @@ class ArdiaVideoOverlayWindow : public VideoOverlayWindowViews {
   void HideIdleControlsUnlessPointerOnControl();
   void MaybeSaveBounds();
   void SavePendingBounds();
+  void StopInputAndSaveBounds();
   void FinishHide();
   void PushGlassState();
 

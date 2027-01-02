@@ -1,5 +1,5 @@
 import { arriving } from "../changes/observe.ts";
-import { BrowseError, ConnectionLost } from "../daemon-errors.ts";
+import { BrowseError, ConnectionLost, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { type Page } from "../state/page.ts";
 import { waitPageEvents } from "../state/wait.ts";
@@ -46,7 +46,8 @@ async function clearMissingFrameAfterError(
   if (page.navigations !== before || page.loader(page.mainFrame) !== beforeLoader) clearMissingFrame(state, page);
 }
 
-export async function cmdHistory(ctx: Ctx, _argv: string[]): Promise<Result> {
+export async function cmdHistory(ctx: Ctx, argv: string[]): Promise<Result> {
+  if (parse(argv)[1].length > 0) throw new Usage(`${ctx.command} goes one step, so it takes nothing after it`);
   const page = await ctx.state.page();
   const step = ctx.command === "back" ? -1 : 1;
   const borrowed = borrowedTab(ctx.state) === page.targetId ? page.targetId : null;

@@ -100,6 +100,7 @@ pub struct SubState {
     pub filters_busy: bool,
     pub filters_conflict: bool,
     pub filters_note: Option<(String, bool)>,
+    pub(crate) history_index: crate::settings::history_index::HistoryIndexPage,
     pub data_status: Option<String>,
     pub data_busy: bool,
     pub blocker_asked: std::cell::Cell<bool>,
@@ -152,7 +153,7 @@ impl SubState {
         if let Some(filters_input) = &self.filters_input {
             filters_input.update(cx, |input, cx| input.set_style(style, cx));
         }
-        for field in &self.fields {
+        for field in self.fields.iter().chain(self.history_index.inputs()) {
             field.update(cx, |input, cx| input.set_style(style, cx));
         }
     }
@@ -211,6 +212,9 @@ pub fn prepare_detail(
     if detail == Some(&Detail::CrashDetails) {
         view.sub.data_status = None;
     }
+    if detail == Some(&Detail::HistoryIndex) {
+        crate::settings::history_index::prepare(view, window, cx);
+    }
 }
 
 pub(crate) fn drop_search(
@@ -245,6 +249,7 @@ pub fn blocks(view: &SettingsWindowView) -> Option<Vec<Block>> {
         }
         Detail::FilterLists => crate::settings::general_subpages::filter_lists_page(view),
         Detail::CrashDetails => crate::settings::general_subpages::crash_details_page(view),
+        Detail::HistoryIndex => crate::settings::history_index::page(view),
         Detail::Plugin(name) => crate::settings::extras::plugin_page(view, &name),
         detail => profile_detail(view, detail)?,
     };
@@ -265,9 +270,11 @@ fn profile_detail(view: &SettingsWindowView, detail: Detail) -> Option<AnyElemen
         Detail::SiteSearch => site_search_page(view),
         Detail::OtherEngines => other_engines_page(view),
         Detail::Extension(id) => extension_page(view, &profile, &id),
-        Detail::Preferences(_) | Detail::FilterLists | Detail::CrashDetails | Detail::Plugin(_) => {
-            return None;
-        }
+        Detail::Preferences(_)
+        | Detail::FilterLists
+        | Detail::CrashDetails
+        | Detail::HistoryIndex
+        | Detail::Plugin(_) => return None,
     })
 }
 

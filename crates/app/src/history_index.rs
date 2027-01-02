@@ -27,7 +27,7 @@ use host::{
 const ENGINE_KEEPS_HISTORY_MS: i64 = 90 * 24 * 60 * 60 * 1000;
 const CLOCK_SLACK_MS: i64 = 60 * 1000;
 
-pub type IndexReply<T> = oneshot::Receiver<Result<T, IndexStatus>>;
+pub use ui::host::IndexReply;
 
 impl AppCoordinator {
     fn history_index_path(&self) -> Option<PathBuf> {
@@ -208,11 +208,14 @@ impl AppCoordinator {
 
     pub(super) fn history_index_changed(&self) {
         self.history_index.lock().revision += 1;
+        self.signal.emit(ui::host_data::HostTopics::PAGE_TEXT);
         self.wake();
     }
 
     pub(super) fn history_index_grew(&self) {
-        self.wake();
+        self.history_index.lock().revision += 1;
+        self.signal
+            .emit(ui::host_data::HostTopics::PAGE_TEXT_STORED);
     }
 
     fn with_history_index(&self, urgency: Urgency, job: Job) {

@@ -1,6 +1,7 @@
 mod extensions;
 pub(crate) mod keyboard;
 mod menus;
+mod page_text;
 mod site_icons;
 
 use std::collections::{HashMap, HashSet};
@@ -446,6 +447,7 @@ struct Recorded {
     readers: HashMap<TabId, ReaderStatus>,
     installed_apps: HashMap<TabId, String>,
     confirm_answer: bool,
+    page_text: page_text::PageTextMock,
     data_clears_to_fail: usize,
     sync_actions: Vec<crate::sync_api::SyncAction>,
     sync_answers: std::collections::VecDeque<crate::sync_api::SyncAnswer>,
@@ -2612,6 +2614,22 @@ impl UiHost for MockUiHost {
         let (answer, reply) = futures::channel::oneshot::channel();
         let _ = answer.send(self.recorded.lock().confirm_answer);
         reply
+    }
+
+    fn search_page_text(&self, _: &ProfileId, query: &str, limit: usize) -> page_text::Found {
+        self.page_text(|mock| mock.search(query, limit))
+    }
+
+    fn page_text_stats(&self) -> crate::host::IndexReply<state::history_index::IndexStats> {
+        self.page_text(|mock| mock.answer(mock.stats))
+    }
+
+    fn retry_page_text(&self) -> crate::host::IndexReply<state::history_index::IndexStats> {
+        self.page_text(page_text::PageTextMock::retry)
+    }
+
+    fn delete_page_text(&self, since_ms: Option<i64>) -> crate::host::IndexReply<usize> {
+        self.page_text(|mock| mock.delete(since_ms))
     }
 
     fn clear_browsing_data(

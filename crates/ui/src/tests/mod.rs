@@ -127,6 +127,7 @@ mod page_focus_wait;
 mod page_focus_while_away;
 mod page_focus_without_its_page;
 mod page_made_blank_tab;
+mod page_text;
 mod pages;
 mod pane_animations;
 mod pane_drop_release;

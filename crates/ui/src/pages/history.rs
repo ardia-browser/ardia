@@ -17,6 +17,8 @@ use state::{Action, ProfileId, TabId, WindowId};
 use theme::layout::panel;
 use theme::tokens::icon_button;
 
+pub use super::history_menu::{ClearRange, row_menu_choice};
+use super::history_menu::{SEARCH_PAGE_TEXT, native_row_menu};
 use super::history_model::{
     DAY_HEADER, HistoryIndex, HistoryLayout, HistoryRow, ROW_HEIGHT, RowMenuItem, RowSelection,
     RowUrls, all_rows, cleared, history_row_menu, host_label, moved_cursor, searched_rows,
@@ -113,55 +115,6 @@ fn take_clear_request(window: &WindowId) -> bool {
     })
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ClearRange {
-    Hour,
-    Day,
-    Week,
-    Month,
-    All,
-}
-
-impl ClearRange {
-    pub const ALL: [ClearRange; 5] = [
-        ClearRange::Hour,
-        ClearRange::Day,
-        ClearRange::Week,
-        ClearRange::Month,
-        ClearRange::All,
-    ];
-
-    pub fn title(self) -> &'static str {
-        match self {
-            ClearRange::Hour => "Last hour",
-            ClearRange::Day => "Last 24 hours",
-            ClearRange::Week => "Last 7 days",
-            ClearRange::Month => "Last 4 weeks",
-            ClearRange::All => "All time",
-        }
-    }
-
-    pub fn key(self) -> &'static str {
-        match self {
-            ClearRange::Hour => "hour",
-            ClearRange::Day => "day",
-            ClearRange::Week => "week",
-            ClearRange::Month => "month",
-            ClearRange::All => "all",
-        }
-    }
-
-    pub fn span_ms(self) -> Option<i64> {
-        match self {
-            ClearRange::Hour => Some(3_600_000),
-            ClearRange::Day => Some(86_400_000),
-            ClearRange::Week => Some(7 * 86_400_000),
-            ClearRange::Month => Some(28 * 86_400_000),
-            ClearRange::All => None,
-        }
-    }
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct ClearDialog {
     pub range: ClearRange,
@@ -189,6 +142,7 @@ impl Default for ClearDialog {
 pub struct RowMenu {
     pub at: Point<Pixels>,
     pub links: Vec<(String, String)>,
+    pub removable: bool,
     pub alternate: bool,
     pub open_in: bool,
 }
@@ -212,6 +166,7 @@ pub struct HistoryUi {
     pub resting: Option<String>,
     pub last_scroll: Option<Instant>,
     settle: Option<Task<()>>,
+    pub(super) page_text: super::history_full_text::PageTextHits,
 }
 
 impl HistoryUi {
@@ -252,6 +207,7 @@ impl HistoryUi {
             resting: None,
             last_scroll: None,
             settle: None,
+            page_text: Default::default(),
         }
     }
 
@@ -319,7 +275,7 @@ impl HistoryUi {
         }
     }
 
-    fn menu_targets(&self, url: &str, title: &str) -> Vec<(String, String)> {
+    pub(super) fn menu_targets(&self, url: &str, title: &str) -> Vec<(String, String)> {
         if self.selection.selected.len() < 2 || !self.selection.selected.contains(url) {
             return vec![(url.to_owned(), title.to_owned())];
         }
@@ -336,13 +292,13 @@ impl HistoryUi {
 }
 
 #[derive(Clone)]
-struct Ctx {
-    tab: TabId,
-    window: WindowId,
-    profile: ProfileId,
-    host: Arc<dyn UiHost>,
-    ui: Entity<HistoryUi>,
-    p: Palette,
+pub(super) struct Ctx {
+    pub(super) tab: TabId,
+    pub(super) window: WindowId,
+    pub(super) profile: ProfileId,
+    pub(super) host: Arc<dyn UiHost>,
+    pub(super) ui: Entity<HistoryUi>,
+    pub(super) p: Palette,
 }
 
 impl Ctx {
@@ -443,7 +399,7 @@ impl Ctx {
         }
     }
 
-    fn open(&self, url: &str, mode: OpenMode) {
+    pub(super) fn open(&self, url: &str, mode: OpenMode) {
         open_url(&self.host, &self.window, &self.tab, url, mode);
     }
 }
@@ -457,6 +413,7 @@ pub struct HistoryPage {
     url_query: String,
     active: bool,
     profile_name: Option<String>,
+    state: Arc<state::BrowserState>,
     host: Arc<dyn UiHost>,
     p: Palette,
 }
@@ -479,6 +436,7 @@ impl HistoryPage {
             url_query: url_query.to_owned(),
             active: c.is_active(&tab.id),
             profile_name,
+            state: Arc::clone(c.state),
             host: Arc::clone(c.host),
             p: *c.p,
         }
@@ -523,6 +481,15 @@ impl RenderOnce for HistoryPage {
                 ui.last_query = Some(query.clone());
             });
         }
+        super::history_full_text::follow_query(
+            &ui,
+            &self.host,
+            &self.state,
+            &self.profile,
+            self.history.as_ref(),
+            &query,
+            cx,
+        );
         if self.active && take_clear_request(&self.window) {
             let focus = ui.read(cx).dialog_focus.clone();
             ui.update(cx, |ui, _| ui.clear = Some(ClearDialog::default()));
@@ -530,6 +497,8 @@ impl RenderOnce for HistoryPage {
         } else if self.active && take_search_focus_request(&self.window) {
             telemetry::counts::count("history_search_focused");
             search.update(cx, |input, cx| input.select_all_text(cx));
+            crate::primitives::text_input::focus_input(&search, window, cx);
+        } else if ui.update(cx, |ui, _| std::mem::take(&mut ui.page_text.focus_search)) {
             crate::primitives::text_input::focus_input(&search, window, cx);
         }
         let ctx = Ctx {
@@ -578,23 +547,9 @@ impl RenderOnce for HistoryPage {
                 if event.keystroke.key != "down" {
                     return;
                 }
-                let focus = search_keys.ui.read(cx).list_focus.clone();
-                let has_rows = !search_keys.ui.read(cx).layout.is_empty();
-                if !has_rows {
-                    return;
+                if enter_rows(&search_keys, window, cx) {
+                    cx.stop_propagation();
                 }
-                cx.stop_propagation();
-                window.focus(&focus, cx);
-                search_keys.ui.update(cx, |ui, cx| {
-                    let reset = RowSelection {
-                        cursor: None,
-                        ..(*ui.selection).clone()
-                    };
-                    let next = moved_cursor(&ui.layout, &reset, 1, false);
-                    ui.set_selection(next);
-                    ui.reveal_cursor();
-                    cx.notify();
-                });
             })
             .child(search.clone());
         let header = page_header(
@@ -607,7 +562,8 @@ impl RenderOnce for HistoryPage {
             Some(actions),
             &p,
         );
-        let body = if state.layout.is_empty() {
+        let text_hits = super::history_full_text::page_text_hits(&ctx, state);
+        let body = if state.layout.is_empty() && text_hits.is_none() {
             list::empty_state(
                 Icon::History,
                 if query.is_empty() {
@@ -621,7 +577,26 @@ impl RenderOnce for HistoryPage {
             .size_full()
             .into_any_element()
         } else {
-            history_list(&ctx, state, window.scale_factor())
+            history_list(&ctx, state, text_hits, window.scale_factor())
+        };
+        let unscoped = (
+            search.clone(),
+            super::history_full_text::without_scope(&query),
+        );
+        let banner = super::history_full_text::scope_banner(&query, &p, move |cx| {
+            let (search, query) = unscoped.clone();
+            search.update(cx, |input, cx| input.set_text(query, false, cx));
+        })
+        .filter(|_| self.state.settings.history_full_text_enabled);
+        let body = match banner {
+            None => body,
+            Some(banner) => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(banner)
+                .child(div().flex_1().min_h_0().child(body))
+                .into_any_element(),
         };
         let menu = state.menu.clone().map(|menu| row_menu(&ctx, menu));
         let dialog = state.clear.clone().map(|dialog| {
@@ -649,7 +624,31 @@ impl RenderOnce for HistoryPage {
     }
 }
 
-fn history_list(ctx: &Ctx, state: &HistoryUi, display: f32) -> AnyElement {
+pub(super) fn enter_rows(ctx: &Ctx, window: &mut Window, cx: &mut App) -> bool {
+    if ctx.ui.read(cx).layout.is_empty() {
+        return false;
+    }
+    let focus = ctx.ui.read(cx).list_focus.clone();
+    window.focus(&focus, cx);
+    ctx.ui.update(cx, |ui, cx| {
+        let reset = RowSelection {
+            cursor: None,
+            ..(*ui.selection).clone()
+        };
+        let next = moved_cursor(&ui.layout, &reset, 1, false);
+        ui.set_selection(next);
+        ui.reveal_cursor();
+        cx.notify();
+    });
+    true
+}
+
+fn history_list(
+    ctx: &Ctx,
+    state: &HistoryUi,
+    text_hits: Option<AnyElement>,
+    display: f32,
+) -> AnyElement {
     let layout = &state.layout;
     let sections = layout.sections().drawn_on(display);
     let selection = RowView {
@@ -687,16 +686,30 @@ fn history_list(ctx: &Ctx, state: &HistoryUi, display: f32) -> AnyElement {
         })
         .on_key_down(move |event: &KeyDownEvent, window, cx| list_key(&keys, event, window, cx))
         .on_action(move |_: &Dismiss, _, cx| dismiss_selection(&dismiss, cx))
-        .child(div().w_full().pb(px(LIST_END_PAD)).child(rows))
+        .child(
+            div()
+                .w_full()
+                .pb(px(LIST_END_PAD))
+                .children(text_hits)
+                .child(rows),
+        )
         .into_any_element()
 }
 
-fn list_key(ctx: &Ctx, event: &KeyDownEvent, _: &mut Window, cx: &mut App) {
+fn list_key(ctx: &Ctx, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
     let key = event.keystroke.key.as_str();
     let modifiers = event.keystroke.modifiers;
     match key {
         "down" | "up" => {
             let step = if key == "down" { 1 } else { -1 };
+            let above = (step < 0 && !modifiers.shift && ctx.ui.read(cx).cursor_row == Some(0))
+                .then(|| ctx.ui.read(cx).page_text.last_row().cloned())
+                .flatten();
+            if let Some(row) = above {
+                cx.stop_propagation();
+                focus_reveal::go_to(&row, window, cx);
+                return;
+            }
             ctx.ui.update(cx, |ui, cx| {
                 let next = moved_cursor(&ui.layout, &ui.selection, step, modifiers.shift);
                 ui.set_selection(next);
@@ -971,69 +984,6 @@ fn history_row(ctx: &Ctx, row: &HistoryRow, at: usize, view: &RowView) -> AnyEle
         .into_any_element()
 }
 
-fn native_row_menu(count: usize) -> Vec<NativeMenuItem> {
-    if count > 1 {
-        return vec![
-            NativeMenuItem::new("openAll", format!("Open {count} in New Tabs"), "plus.app"),
-            NativeMenuItem::new(
-                "openAllWindow",
-                format!("Open {count} in New Window"),
-                "macwindow.badge.plus",
-            ),
-            NativeMenuItem::new(
-                "openAllIncognito",
-                format!("Open {count} in Incognito Window"),
-                "ardia.eyes",
-            ),
-            NativeMenuItem::separator(),
-            NativeMenuItem::new("copy", format!("Copy {count} Links"), "link"),
-            NativeMenuItem::new(
-                "copyMarkdown",
-                format!("Copy {count} Links as Markdown"),
-                "link",
-            )
-            .alternate(),
-            NativeMenuItem::separator(),
-            NativeMenuItem::new(
-                "remove",
-                format!("Remove {count} Pages from History…"),
-                "trash",
-            ),
-        ];
-    }
-    vec![
-        NativeMenuItem::new("tab", "Open in New Tab", "plus.app"),
-        NativeMenuItem::new("split", "Open in Split View", "rectangle.split.2x1"),
-        NativeMenuItem::new("openIn", "Open in", "macwindow").children(vec![
-            NativeMenuItem::new("window", "New Window", "macwindow.badge.plus"),
-            NativeMenuItem::new("incognito", "Incognito Window", "ardia.eyes"),
-        ]),
-        NativeMenuItem::separator(),
-        NativeMenuItem::new("copy", "Copy Link", "link"),
-        NativeMenuItem::new("copyMarkdown", "Copy Link as Markdown", "link").alternate(),
-        NativeMenuItem::new("more", "More from This Site", "magnifyingglass"),
-        NativeMenuItem::separator(),
-        NativeMenuItem::new("remove", "Remove from History", "trash"),
-    ]
-}
-
-pub fn row_menu_choice(id: &str) -> Option<RowMenuItem> {
-    Some(match id {
-        "tab" => RowMenuItem::OpenInNewTab,
-        "split" => RowMenuItem::OpenInSplitView,
-        "window" => RowMenuItem::OpenInNewWindow,
-        "incognito" => RowMenuItem::OpenInIncognitoWindow,
-        "openAll" => RowMenuItem::OpenAllInNewTabs,
-        "openAllWindow" => RowMenuItem::OpenAllInNewWindow,
-        "openAllIncognito" => RowMenuItem::OpenAllInIncognitoWindow,
-        "copy" => RowMenuItem::CopyLink,
-        "copyMarkdown" => RowMenuItem::CopyLinkAsMarkdown,
-        "more" => RowMenuItem::MoreFromThisSite,
-        "remove" => RowMenuItem::Remove,
-        _ => return None,
-    })
-}
-
 fn open_row_menu(
     ctx: &Ctx,
     url: &str,
@@ -1043,13 +993,29 @@ fn open_row_menu(
     cx: &mut App,
 ) {
     let links = ctx.ui.read(cx).menu_targets(url, title);
+    show_row_menu(ctx, links, true, at, alternate, cx);
+}
+
+pub(super) fn show_row_menu(
+    ctx: &Ctx,
+    links: Vec<(String, String)>,
+    removable: bool,
+    at: Point<Pixels>,
+    alternate: bool,
+    cx: &mut App,
+) {
     let menu = RowMenu {
         at,
         links,
+        removable,
         alternate,
         open_in: false,
     };
-    if let Some(answer) = ctx.host.show_menu(native_row_menu(menu.links.len())) {
+    if let Some(answer) = ctx.host.show_menu(native_row_menu(
+        menu.links.len(),
+        searches_page_text(ctx),
+        removable,
+    )) {
         let run = ctx.clone();
         cx.spawn(async move |cx: &mut AsyncApp| {
             if let Ok(Some(choice)) = answer.await
@@ -1065,6 +1031,16 @@ fn open_row_menu(
         ui.menu = Some(menu);
         cx.notify();
     });
+}
+
+fn searches_page_text(ctx: &Ctx) -> bool {
+    !ctx.profile.is_incognito()
+        && ctx
+            .host
+            .store()
+            .snapshot()
+            .settings
+            .history_full_text_enabled
 }
 
 fn close_menu(ctx: &Ctx, cx: &mut App) {
@@ -1116,6 +1092,15 @@ fn run_menu_item(ctx: &Ctx, menu: &RowMenu, item: &RowMenuItem, cx: &mut App) {
             let search = ctx.ui.read(cx).search.clone();
             search.update(cx, |input, cx| input.set_text(host, false, cx));
         }
+        RowMenuItem::SearchPageText => {
+            let search = ctx.ui.read(cx).search.clone();
+            let scope = format!("url:{} ", state::history_index::canonical_url(&first));
+            search.update(cx, |input, cx| input.set_text(scope, false, cx));
+            ctx.ui.update(cx, |ui, cx| {
+                ui.page_text.focus_search = true;
+                cx.notify();
+            });
+        }
         RowMenuItem::Remove if urls.len() > 1 => ctx.remove_after_asking(urls, cx),
         RowMenuItem::Remove => ctx.remove(urls, cx),
     }
@@ -1123,7 +1108,16 @@ fn run_menu_item(ctx: &Ctx, menu: &RowMenu, item: &RowMenuItem, cx: &mut App) {
 
 fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
     let p = ctx.p;
-    let sections = history_row_menu(menu.links.len(), menu.alternate);
+    let mut sections = history_row_menu(menu.links.len(), menu.alternate);
+    if menu.links.len() == 1
+        && searches_page_text(ctx)
+        && let Some(section) = sections.iter_mut().rev().nth(1)
+    {
+        section.push((RowMenuItem::SearchPageText, SEARCH_PAGE_TEXT.to_owned()));
+    }
+    if !menu.removable {
+        sections.pop();
+    }
     let single = menu.links.len() == 1;
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut open_in_index = 0;
@@ -1148,7 +1142,7 @@ fn row_menu(ctx: &Ctx, menu: RowMenu) -> AnyElement {
                     Icon::Incognito
                 }
                 RowMenuItem::CopyLink | RowMenuItem::CopyLinkAsMarkdown => Icon::Link,
-                RowMenuItem::MoreFromThisSite => Icon::Search,
+                RowMenuItem::MoreFromThisSite | RowMenuItem::SearchPageText => Icon::Search,
                 RowMenuItem::Remove => Icon::Trash,
             };
             let run = ctx.clone();

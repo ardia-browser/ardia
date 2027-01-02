@@ -41,6 +41,13 @@ pub(crate) fn tab(scope: Option<&FocusHandle>, back: bool, window: &mut Window, 
     SOUGHT.replace(landed.map(|focus| (here, focus.downgrade())));
 }
 
+pub(crate) fn go_to(focus: &FocusHandle, window: &mut Window, cx: &mut App) {
+    window.focus(focus, cx);
+    let here = window.window_handle().window_id();
+    SOUGHT.replace(Some((here, focus.downgrade())));
+    window.refresh();
+}
+
 pub(crate) fn probe() -> impl IntoElement {
     canvas(found, |_, _, _, _| {}).absolute().inset_0()
 }

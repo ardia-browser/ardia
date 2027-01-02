@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use futures::FutureExt as _;
+use futures::{FutureExt as _, StreamExt as _};
 use gpui::{Context, Window};
 use state::omnibox::SuggestRequest;
 use state::omnibox::engines::SearchEngine;
@@ -8,12 +8,16 @@ use state::omnibox::providers::{PluginProvider, ProviderRow};
 use state::{BrowserState, ProfileId, WindowId};
 
 use crate::host::UiHost;
+use crate::host_data::{HostSubscription, HostTopics};
 use crate::omnibox::hero::{HOOK_PROVIDER_PREFIX, PROVIDER_DEADLINE_MS};
 use crate::omnibox::{
     ActiveProvider, CommandPanel, ProviderAnswer, ProviderQuery, SearchScope, active_providers,
 };
 
 pub const REMOTE_DEBOUNCE_MS: u64 = 120;
+pub const PAGE_TEXT_PROVIDER: &str = "builtin:pageText";
+const PAGE_TEXT_ROWS: usize = 3;
+const PAGE_TEXT_SHORTEST: usize = 3;
 
 pub fn scoped_engine(
     state: &BrowserState,
@@ -33,14 +37,65 @@ pub fn discover_providers(
     state: &BrowserState,
     window: &WindowId,
 ) -> Vec<ActiveProvider> {
-    let plugins: Vec<PluginProvider> = if crate::pages::links::private_window(state, window) {
+    let private = crate::pages::links::private_window(state, window);
+    let mut plugins: Vec<PluginProvider> = if private {
         Vec::new()
     } else {
         host.hook_omnibox_providers()
     };
+    if !private && state.settings.history_full_text_enabled {
+        plugins.push(PluginProvider {
+            id: PAGE_TEXT_PROVIDER.to_owned(),
+            title: crate::i18n::t("On the page").to_owned(),
+            keyword: None,
+            global: true,
+        });
+    }
     active_providers(state, window, &plugins, &|key| {
-        host.automation_approved(key)
+        key == PAGE_TEXT_PROVIDER || host.automation_approved(key)
     })
+}
+
+fn page_text_row(hit: state::history_index::FullTextHit) -> ProviderRow {
+    let snippet: String = hit.snippet.iter().map(|part| part.text.as_str()).collect();
+    ProviderRow {
+        title: if hit.title.is_empty() {
+            hit.url.clone()
+        } else {
+            hit.title
+        },
+        url: hit.url,
+        subtitle: (!snippet.is_empty()).then_some(snippet),
+        icon: None,
+    }
+}
+
+fn page_text_rows(
+    host: &Arc<dyn UiHost>,
+    profile: &ProfileId,
+    query: &str,
+) -> futures::future::LocalBoxFuture<'static, Option<Vec<ProviderRow>>> {
+    host.search_page_text(profile, query, PAGE_TEXT_ROWS)
+        .map(|found| {
+            let hits = found.ok().and_then(Result::ok).unwrap_or_default();
+            Some(hits.into_iter().map(page_text_row).collect())
+        })
+        .boxed_local()
+}
+
+type PageTextChanges = (
+    HostSubscription,
+    futures::channel::mpsc::UnboundedReceiver<()>,
+);
+
+fn page_text_changes(host: &dyn UiHost) -> Option<PageTextChanges> {
+    let (changed, changes) = futures::channel::mpsc::unbounded();
+    let subscription = host
+        .host_signal()?
+        .subscribe(HostTopics::PAGE_TEXT, move |_| {
+            let _ = changed.unbounded_send(());
+        });
+    Some((subscription, changes))
 }
 
 pub fn window_profile(state: &BrowserState, window: &WindowId) -> ProfileId {
@@ -121,6 +176,12 @@ pub fn query_providers<V: 'static>(
     let round = panel.begin_provider_round();
     for (id, query, ask) in panel.provider_requests() {
         let rows: futures::future::LocalBoxFuture<'static, Option<Vec<ProviderRow>>> = match ask {
+            ProviderQuery::Plugin if id == PAGE_TEXT_PROVIDER => {
+                if query.trim().chars().count() < PAGE_TEXT_SHORTEST {
+                    continue;
+                }
+                page_text_rows(host, &profile, &query)
+            }
             ProviderQuery::Plugin if id.starts_with(HOOK_PROVIDER_PREFIX) => host
                 .query_hook_omnibox_provider(&id, &query)
                 .map(Result::ok)
@@ -161,24 +222,39 @@ pub fn query_providers<V: 'static>(
             }
         };
         let deliver = deliver.clone();
+        let mut changes = (id == PAGE_TEXT_PROVIDER)
+            .then(|| page_text_changes(host.as_ref()))
+            .flatten();
+        let (host, profile) = (Arc::clone(host), profile.clone());
         let task = cx.spawn_in(window, async move |view, cx| {
-            let deadline = std::time::Duration::from_millis(PROVIDER_DEADLINE_MS);
-            let timer = cx.background_executor().timer(deadline);
-            let answer = futures::future::select(rows, Box::pin(timer)).await;
-            if let futures::future::Either::Left((Some(rows), _)) = answer {
-                let _ = view.update_in(cx, |view, window, cx| {
-                    deliver(
-                        view,
-                        ProviderAnswer {
-                            id,
-                            query,
-                            rows,
-                            round,
-                        },
-                        window,
-                        cx,
-                    );
-                });
+            let mut rows = rows;
+            loop {
+                let deadline = std::time::Duration::from_millis(PROVIDER_DEADLINE_MS);
+                let timer = cx.background_executor().timer(deadline);
+                let answer = futures::future::select(rows, Box::pin(timer)).await;
+                if let futures::future::Either::Left((Some(rows), _)) = answer {
+                    let (id, query) = (id.clone(), query.clone());
+                    let _ = view.update_in(cx, |view, window, cx| {
+                        deliver(
+                            view,
+                            ProviderAnswer {
+                                id,
+                                query,
+                                rows,
+                                round,
+                            },
+                            window,
+                            cx,
+                        );
+                    });
+                }
+                let Some((_subscription, changed)) = &mut changes else {
+                    return;
+                };
+                if changed.next().await.is_none() {
+                    return;
+                }
+                rows = page_text_rows(&host, &profile, &query);
             }
         });
         panel.keep_provider_task(task);

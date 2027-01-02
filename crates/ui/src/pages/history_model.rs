@@ -510,6 +510,7 @@ pub enum RowMenuItem {
     CopyLink,
     CopyLinkAsMarkdown,
     MoreFromThisSite,
+    SearchPageText,
     Remove,
 }
 

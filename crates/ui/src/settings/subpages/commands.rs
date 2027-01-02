@@ -48,6 +48,10 @@ pub fn run(
         }
         return;
     }
+    if let Some(action) = rest.strip_prefix("historyIndex:") {
+        crate::settings::history_index::run(view, action, window, cx);
+        return;
+    }
     if let Some(key) = rest.strip_prefix("open:") {
         if let Some(detail) = Detail::parse(key) {
             open_detail(view, Some(detail), window, cx);

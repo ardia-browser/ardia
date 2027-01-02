@@ -573,6 +573,7 @@ fn settings_sections_arrive_and_default_keybindings_build_cleanly(cx: &mut TestA
     for (section, expected_pane, expected_detail) in [
         ("filterlists", Pane::General, Some(Detail::FilterLists)),
         ("crashdetails", Pane::General, Some(Detail::CrashDetails)),
+        ("historyindex", Pane::General, Some(Detail::HistoryIndex)),
         ("otherengines", Pane::General, Some(Detail::OtherEngines)),
     ] {
         let dest = SettingsDestination::from_section(section, None)

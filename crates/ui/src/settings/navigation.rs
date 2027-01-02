@@ -92,6 +92,7 @@ pub enum Detail {
     Extension(String),
     FilterLists,
     CrashDetails,
+    HistoryIndex,
     Plugin(String),
 }
 
@@ -103,6 +104,7 @@ impl Detail {
             Self::OtherEngines => "Other search engines",
             Self::FilterLists => "Filters and exceptions",
             Self::CrashDetails => "What's sent",
+            Self::HistoryIndex => "Page text",
             Self::Passwords => "Saved passwords",
             Self::Addresses => "Saved addresses",
             Self::Cards => "Saved cards",
@@ -124,6 +126,7 @@ impl Detail {
             Detail::Extension(id) => format!("extension:{id}"),
             Detail::FilterLists => "filterLists".into(),
             Detail::CrashDetails => "crashDetails".into(),
+            Detail::HistoryIndex => "historyIndex".into(),
             Detail::Plugin(name) => format!("plugin:{name}"),
         }
     }
@@ -141,6 +144,7 @@ impl Detail {
             "otherEngines" => Detail::OtherEngines,
             "filterLists" => Detail::FilterLists,
             "crashDetails" => Detail::CrashDetails,
+            "historyIndex" => Detail::HistoryIndex,
             other => {
                 if let Some(origin) = other.strip_prefix("site:").filter(|o| !o.is_empty()) {
                     Detail::Site(origin.to_owned())

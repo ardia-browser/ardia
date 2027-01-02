@@ -172,6 +172,7 @@ pub enum When {
     SharedDownloads,
     SeparateDownloads,
     KeptSites,
+    HistoryIndex,
     MemorySaver,
     CalendarSource,
     Calendar,
@@ -192,6 +193,8 @@ pub enum When {
     Haptics,
     KeepOnTop,
 }
+
+pub const INDEX_PAGE_TEXT: &str = "Search the text of pages";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct System {
@@ -296,6 +299,7 @@ impl Row {
             | When::SharedDownloads
             | When::SeparateDownloads
             | When::KeptSites
+            | When::HistoryIndex
             | When::MemorySaver
             | When::TabHoverMenu
             | When::SyncOn
@@ -366,6 +370,7 @@ impl Row {
             When::NotDefaultBrowser => system.default_browser == Some(false),
             When::SharedDownloads => !settings.separate_download_folders,
             When::KeptSites => settings.memory_saver || settings.busy_tab_warnings,
+            When::HistoryIndex => settings.history_full_text_enabled,
             When::MemorySaver => settings.memory_saver,
             When::ExtensionSearch => system.search_controlled == Some(true),
             When::SeparateDownloads => settings.separate_download_folders,
@@ -718,6 +723,13 @@ pub const ROWS: &[Row] = &[
         .keys("version update about check for updates now engine chromium license"),
     row("general.secureDns", General, "Privacy", "Use secure DNS", Control::Custom(C::SecureDns))
         .keys("dns over https doh custom dns provider encrypted cloudflare google quad9 nextdns"),
+    row("general.historyIndex", General, "Privacy", INDEX_PAGE_TEXT, Toggle("historyFullTextEnabled"))
+        .says("Find a page by the words on it, in History and the address bar. Page text is encrypted and stays on this device. Turning this off deletes it.")
+        .keys("full text search page content words on pages index remember what I read find a post tweet"),
+    row("general.historyIndexManage", General, "Privacy", "Manage page text", Link(Act::Command(crate::settings::history_index::OPEN)))
+        .says("What's stored, how long it's kept, and which pages are left out.")
+        .keys("index rules allow block exclude site pattern regex retention delete page text storage size")
+        .when(When::HistoryIndex, "Turn on Search the text of pages to use this"),
     row("general.shareDiagnostics", General, "Privacy", crate::settings::data::SHARING_TOGGLE, Control::Custom(C::ShareDiagnostics))
         .keys("telemetry analytics diagnostics crash share anonymous crash reports and usage stats"),
     row("general.crashDetails", General, "Privacy", "What's sent", Link(Act::Command(crate::settings::general_subpages::OPEN_CRASH_DETAILS)))

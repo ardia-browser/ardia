@@ -559,6 +559,19 @@ fn deleting_one_page_never_costs_the_rest_when_the_key_is_locked() {
 }
 
 #[test]
+fn a_stored_page_moves_the_revision() {
+    let f = fixture(on());
+    until("the index", || {
+        f.app.history_index_status() == IndexStatus::Ready
+    });
+    let seen = f.app.history_index_revision();
+    f.capture(&feed());
+    until("the storing to be told", || {
+        f.app.history_index_revision() > seen
+    });
+}
+
+#[test]
 fn every_change_to_what_is_stored_moves_the_revision() {
     let f = fixture(on());
     f.capture(&feed());

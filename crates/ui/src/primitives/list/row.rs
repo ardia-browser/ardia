@@ -1,4 +1,7 @@
+use gpui::FocusHandle;
+
 use super::*;
+use crate::primitives::controls::{focus_ring, keyboard_only};
 use crate::primitives::reveal_highlight::{RevealFit, reveal_highlight, reveal_layer};
 use crate::primitives::tokens::concentric;
 
@@ -25,6 +28,7 @@ pub struct Row {
     wrapping: bool,
     p: Palette,
     on_click: Option<ClickHandler>,
+    keyboard: Option<FocusHandle>,
     children: SmallVec<[AnyElement; 2]>,
 }
 
@@ -43,6 +47,7 @@ impl Row {
             wrapping: false,
             p: *p,
             on_click: None,
+            keyboard: None,
             children: SmallVec::new(),
         }
     }
@@ -121,6 +126,13 @@ impl Row {
     }
 }
 
+impl Row {
+    pub fn keyboard(mut self, focus: FocusHandle) -> Self {
+        self.keyboard = Some(focus);
+        self
+    }
+}
+
 impl ParentElement for Row {
     fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
         self.children.extend(elements);
@@ -178,6 +190,10 @@ impl RenderOnce for Row {
         let (min_height, pad_x, pad_y) = row_padding(self.native);
         let linked = self.on_click.is_some();
         let id = self.id.clone();
+        let focused = self
+            .keyboard
+            .as_ref()
+            .is_some_and(|focus| focus.is_focused(window));
         let fill = linked.then(|| {
             let now = motion_clock::now();
             let state = window.use_keyed_state(self.id.clone(), cx, |_, _| HoverMotion::new());
@@ -223,6 +239,14 @@ impl RenderOnce for Row {
             })
             .when_some(self.on_click, |this, handler| {
                 this.on_click(move |event, window, cx| handler(event, window, cx))
+            })
+            .when_some(self.keyboard, |this, focus| keyboard_only(this, &focus))
+            .when(focused, |this| {
+                this.child(focus_ring(
+                    p.form_accent,
+                    concentric(radius::card(), THICK_HAIRLINE),
+                    true,
+                ))
             })
             .children(self.icon)
             .child(

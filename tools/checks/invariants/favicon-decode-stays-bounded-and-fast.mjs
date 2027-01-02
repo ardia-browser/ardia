@@ -1,10 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { app, functionBody, production, read, rust, ui } from "../../../scripts/lib/gpui-source.mjs";
+import { allFiles, app, functionBody, production, read, rust, ui } from "../../../scripts/lib/gpui-source.mjs";
 
 const FAVICONS = `${app}/favicons.rs`;
 const WEB_IMAGE = `${ui}/primitives/web_image.rs`;
 const WEB_IMAGE_MACOS = `${ui}/primitives/web_image/macos.rs`;
+const IPHONE_WEB_IMAGE = "apps/ios/ArdiaUI/Sources/ArdiaDesign/Components/WebImage.swift";
+const IPHONE_TAB_PICTURES = "apps/ios/ArdiaUI/Sources/ArdiaDesign/Snapshots/TabThumbnails.swift";
+const IPHONE_SHARE_ICON = "apps/ios/Extensions/Share/SharePreviewIcon.swift";
 
 function checkFaviconDecodePath(source) {
   const favicons = production(source(FAVICONS));
@@ -81,6 +84,38 @@ function checkFaviconDecodePath(source) {
     "the macOS downscale must average premultiplied pixels like downscale_rgba",
   );
 
+  const iphone = source(IPHONE_WEB_IMAGE);
+  assert.match(
+    iphone,
+    /guard\s+hasAlpha,\s*max\(width,\s*height\)\s*>\s*maxSide,\s*let\s+sampling\s*=\s*sampling\(width:\s*width,\s*height:\s*height,\s*mostDrawn:\s*mostDrawn\)\s*else\s*\{\s*return\s+scaledByImageIO\(/,
+    "on iPhone too, ImageIO may scale only images that are opaque, already small or too large to draw within the pixel limit",
+  );
+  assert.equal(iphone.match(/\bscaledByImageIO\(/g)?.length, 2, "no other iPhone branch may let ImageIO shrink an image");
+  assert.match(
+    iphone,
+    /kCGImageSourceSubsampleFactor:\s*sampling\b/,
+    "a transparent image too large to draw whole must be read at a fraction of its size, or it can end the Share extension",
+  );
+  assert.match(iphone, /\.interpolationQuality\s*=\s*\.medium/, "the iPhone downscale must average premultiplied pixels");
+  assert.match(
+    iphone,
+    /if\s+largest\.isHeavy\s*\{\s*return\s+await\s+LargePictures\.shared\.shrink\(/,
+    "a page can show many large transparent pictures at once, so the iPhone must decode those one at a time",
+  );
+  assert.match(
+    source(IPHONE_SHARE_ICON),
+    /WebImage\.shrink\([^)]*mostDrawn:\s*WebImage\.mostDrawnPixelsInExtension\)/,
+    "the Share extension has little memory, so its preview must use the lower pixel limit",
+  );
+  assert.deepEqual(
+    ["apps/ios/App", "apps/ios/ArdiaRuntime/Sources", "apps/ios/ArdiaUI/Sources", "apps/ios/Extensions"]
+      .flatMap((folder) => allFiles(folder, (path) => path.endsWith(".swift")))
+      .filter((path) => /\bCGImageSourceCreateThumbnailAtIndex\b/.test(source(path)))
+      .sort(),
+    [IPHONE_WEB_IMAGE, IPHONE_TAB_PICTURES],
+    "iPhone code must shrink pictures with WebImage.shrink; only tab pictures, which are opaque, may use ImageIO directly",
+  );
+
   const floatLanczos = rust("crates").filter((path) => {
     const code = production(source(path));
     return /\bRgba32FImage\b/.test(code) && /\bFilterType::Lanczos3\b/.test(code);
@@ -134,6 +169,41 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
       WEB_IMAGE_MACOS,
       "CGContextSetInterpolationQuality(context.0, INTERPOLATION_MEDIUM);",
       "",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "guard hasAlpha, max(width, height) > maxSide, let sampling",
+      "guard false, let sampling",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "CGImageSourceCreateImageAtIndex(source, index, options).flatMap",
+      "scaledByImageIO(source, index: index, maxSide: maxSide).flatMap",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "kCGImageSourceSubsampleFactor: sampling",
+      "kCGImageSourceSubsampleFactor: 1",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "if largest.isHeavy { return await LargePictures.shared.shrink(data, index: largest.index, maxSide: shownSide) }",
+      "",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "context.interpolationQuality = .medium",
+      "",
+    ],
+    [
+      IPHONE_SHARE_ICON,
+      ", mostDrawn: WebImage.mostDrawnPixelsInExtension",
+      "",
+    ],
+    [
+      IPHONE_SHARE_ICON,
+      "WebImage.shrink(source, index: 0, maxSide: pixelSide, mostDrawn: WebImage.mostDrawnPixelsInExtension)",
+      "CGImageSourceCreateThumbnailAtIndex(source, 0, options)",
     ],
   ]) {
     assert.ok(read(path).includes(now), `${path}: ${now}`);

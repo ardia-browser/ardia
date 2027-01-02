@@ -418,6 +418,12 @@ Security (every external input is untrusted)
   longer lists. It must list every row that draws a `Favicon`, so add new kinds of rows there. Icons and
   Reader images load only through `PageImageFetcher`, which allows public addresses on every redirect and DNS answer and
   caps sizes. `FaviconLoaderTests` fails on `URLSession.shared`, `AsyncImage` or a new file that opens a `URLSession`.
+- ImageIO darkens soft edges when it shrinks an image with alpha, also through `kCGImageSourceSubsampleFactor`. Shrink
+  pictures with `WebImage.shrink`, which draws those into a premultiplied bitmap. Above 4096 x 4096 pixels it still
+  subsamples first, and leaves what 8x can't bring under that to ImageIO. Extensions pass the lower
+  `mostDrawnPixelsInExtension`: a transparent 4096 px HEIC takes 160 MB drawn whole, more than a Share extension may
+  use (#21051). `WebImage.decode` takes transparent images above 1024 x 1024 one at a time, because a Reader page
+  loads all its images at once.
 - Pasted and fetched sizes are capped. Research fetches check the resolved IP.
 - `ardiaMedia` and the password scripts run in isolated content worlds. Password fill is main frame only, https
   only, origin checked, fills on tap, and is off in private tabs.

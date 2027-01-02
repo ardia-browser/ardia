@@ -666,7 +666,7 @@ fn import_replacing_on_ask(
         if app.held_confirmations() > 0 {
             asked += app.held_confirmations();
             while_asked(app);
-            app.answer_held_confirmations(::platform::OsKind::current().is_linux());
+            app.answer_held_confirmations(!::platform::OsKind::current().is_mac());
             app.hold_confirmations();
         }
         app.pump();
@@ -790,7 +790,7 @@ fn a_cancelled_import_asks_about_no_further_profile() {
     }
     assert_eq!(app.held_confirmations(), 1);
     cancel.store(true, Ordering::Release);
-    app.answer_held_confirmations(!::platform::OsKind::current().is_linux());
+    app.answer_held_confirmations(::platform::OsKind::current().is_mac());
     app.hold_confirmations();
     for _ in 0..40 {
         app.pump();

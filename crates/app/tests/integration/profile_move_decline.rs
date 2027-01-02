@@ -324,10 +324,10 @@ fn reimporting_a_profile_whose_name_is_taken_asks_before_making_another() {
     });
     let before = h.state().profile_order.len();
 
-    let (replace, new) = if ::platform::OsKind::current().is_linux() {
-        ("confirm", "cancel")
-    } else {
+    let (replace, new) = if ::platform::OsKind::current().is_mac() {
         ("cancel", "confirm")
+    } else {
+        ("confirm", "cancel")
     };
     answer_next_dialog(dir.path(), replace);
     import_two(&h, " work ");

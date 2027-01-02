@@ -127,7 +127,7 @@ impl PlatformCapabilities {
     }
 
     pub const fn offers_the_safe_choice_as_cancel(self) -> bool {
-        matches!(self.0, Platform::Linux)
+        !self.0.is_mac()
     }
 
     pub const fn file_names_ignore_case(self) -> bool {
@@ -406,7 +406,7 @@ mod tests {
         assert!(!windows.capabilities.updater_explains_not_set_up());
         assert!(!windows.capabilities.password_app_pairs_by_command());
         assert!(!windows.capabilities.sync_uses_icloud_drive());
-        assert!(!windows.capabilities.offers_the_safe_choice_as_cancel());
+        assert!(windows.capabilities.offers_the_safe_choice_as_cancel());
         assert!(windows.capabilities.file_names_ignore_case());
         assert!(!windows.capabilities.answers_file_panels());
         assert!(!windows.capabilities.notifier_knows_app_activity());

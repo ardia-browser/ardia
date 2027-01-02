@@ -38,15 +38,6 @@ export function realSteps({ method, params }) {
   return native.filter(({ dy }) => dy).map(({ x, y, dy }) => `wheel window:${x},${y} ${dy < 0 ? "down" : "up"}`);
 }
 
-export function withoutNativeButtons(params) {
-  if (!Array.isArray(params?.actions)) return params;
-  return { ...params, actions: params.actions.map((action) => {
-    if (action.type !== "click" && action.type !== "drag") return action;
-    const { native, ...ordinary } = action;
-    return ordinary;
-  }) };
-}
-
 export function prepareData(side, data) {
   for (const name of SEEDS.filter((seed) => existsSync(join(side.dataDir, seed)))) cpSync(join(side.dataDir, name), join(data, name));
   const session = JSON.parse(readFileSync(join(data, "session.json"), "utf8"));
@@ -83,7 +74,7 @@ export function windowsDeps() {
   const recordings = new Map();
   const { prefersReducedMotion, forgetLaunchServices, markAppCopyForgotten } = linuxDeps();
   return {
-    asPressed: (params) => withoutNativeButtons(pressAsLinux(params)),
+    asPressed: pressAsLinux,
     prefersReducedMotion,
     forgetLaunchServices,
     markAppCopyForgotten,

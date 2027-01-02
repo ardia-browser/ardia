@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 pub(crate) struct PageWorld {
     pub name: &'static str,
     pub deadline: Duration,
+    pub awaits: bool,
 }
 
 async fn open_world(
@@ -57,7 +58,12 @@ pub(crate) async fn evaluate_in_world(
             .devtools_call(
                 engine_tab,
                 "Runtime.evaluate",
-                Some(json!({ "expression": code, "contextId": id, "returnByValue": true })),
+                Some(json!({
+                    "expression": code,
+                    "contextId": id,
+                    "returnByValue": true,
+                    "awaitPromise": world.awaits,
+                })),
                 world.deadline,
             )
             .await;
@@ -70,4 +76,24 @@ pub(crate) async fn evaluate_in_world(
         }
     }
     (None, None)
+}
+
+pub(crate) async fn await_in_world(
+    engine: &dyn BrowserEngine,
+    engine_tab: EngineTabId,
+    context: i64,
+    code: &str,
+    deadline: Duration,
+) -> Option<Value> {
+    let params = json!({
+        "expression": code,
+        "contextId": context,
+        "returnByValue": true,
+        "awaitPromise": true,
+    });
+    let answer = engine
+        .devtools_call(engine_tab, "Runtime.evaluate", Some(params), deadline)
+        .await
+        .ok()?;
+    answer.pointer("/result/value").cloned()
 }

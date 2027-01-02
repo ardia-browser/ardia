@@ -358,7 +358,19 @@ fn entry_payload_bytes(origin: &str, boost: &SiteBoost) -> usize {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BoostRejected;
+pub enum BoostRejected {
+    TooLarge,
+    TooManySites,
+}
+
+impl BoostRejected {
+    pub const fn message(self) -> &'static str {
+        match self {
+            Self::TooLarge => "This Boost is too large to save",
+            Self::TooManySites => "This profile has no room for another Boost. Reset one first.",
+        }
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct BoostStore {
@@ -390,6 +402,28 @@ impl BoostStore {
             .sum()
     }
 
+    pub fn refusal(&self, profile: &str, origin: &str, boost: &SiteBoost) -> Option<BoostRejected> {
+        let sites = self.profiles.get(profile);
+        let existing = sites.and_then(|sites| sites.get(origin));
+        let full = match sites {
+            Some(sites) => existing.is_none() && sites.len() >= MAX_ORIGINS_PER_PROFILE,
+            None => self.profiles.len() >= MAX_PROFILES,
+        };
+        if full {
+            return Some(BoostRejected::TooManySites);
+        }
+        let bytes = self
+            .payload_bytes()
+            .saturating_sub(existing.map_or(0, |b| entry_payload_bytes(origin, b)))
+            .saturating_add(if sites.is_none() {
+                profile.len() + 16
+            } else {
+                0
+            })
+            .saturating_add(entry_payload_bytes(origin, boost));
+        (bytes > MAX_STORE_BYTES).then_some(BoostRejected::TooLarge)
+    }
+
     pub fn upsert(
         &mut self,
         profile: &str,
@@ -399,40 +433,20 @@ impl BoostStore {
         let Some(origin) = canonical_origin(url_or_origin) else {
             return Ok(false);
         };
-        if profile.len() > MAX_ORIGIN_BYTES
-            || profile.chars().any(char::is_control)
-            || (!self.profiles.contains_key(profile) && self.profiles.len() >= MAX_PROFILES)
-        {
-            return Err(BoostRejected);
-        }
-        let clean = boost.sanitized();
-        let existing = self.profiles.get(profile).and_then(|o| o.get(&origin));
-        if existing == Some(&clean) {
+        if profile.len() > MAX_ORIGIN_BYTES || profile.chars().any(char::is_control) {
             return Ok(false);
         }
-        let existing_bytes = existing.map_or(0, |b| entry_payload_bytes(&origin, b));
-        let adding_profile =
-            usize::from(!self.profiles.contains_key(profile)) * (profile.len() + 16);
-        let evicted = self
-            .profiles
-            .get(profile)
-            .filter(|o| !o.contains_key(&origin) && o.len() >= MAX_ORIGINS_PER_PROFILE)
-            .and_then(|o| o.iter().min_by_key(|(_, b)| b.updated_at))
-            .map(|(k, b)| (k.clone(), entry_payload_bytes(k, b)));
-        let removed_bytes = existing_bytes + evicted.as_ref().map_or(0, |(_, n)| *n);
-        let next_bytes = self
-            .payload_bytes()
-            .saturating_sub(removed_bytes)
-            .saturating_add(adding_profile)
-            .saturating_add(entry_payload_bytes(&origin, &clean));
-        if next_bytes > MAX_STORE_BYTES {
-            return Err(BoostRejected);
+        let clean = boost.sanitized();
+        if self.profiles.get(profile).and_then(|o| o.get(&origin)) == Some(&clean) {
+            return Ok(false);
         }
-        let origins = self.profiles.entry(profile.to_owned()).or_default();
-        if let Some((oldest, _)) = evicted {
-            origins.shift_remove(&oldest);
+        if let Some(refused) = self.refusal(profile, &origin, &clean) {
+            return Err(refused);
         }
-        origins.insert(origin, clean);
+        self.profiles
+            .entry(profile.to_owned())
+            .or_default()
+            .insert(origin, clean);
         Ok(true)
     }
 

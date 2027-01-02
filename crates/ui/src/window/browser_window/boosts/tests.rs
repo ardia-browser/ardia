@@ -181,8 +181,7 @@ fn a_boost_too_large_to_save_says_so_once(cx: &mut TestAppContext) {
         for _ in 0..2 {
             let (tab, origin, mut boost) = view.active_boost_target().unwrap();
             (boost.css, boost.js) = (full.clone(), full.clone());
-            view.save_boost(tab.profile_id, origin, boost, window, cx);
-            assert!(view.boosts.refused);
+            assert!(!view.save_boost(tab.profile_id, origin, boost, window, cx));
         }
     });
     let state = browser.state();
@@ -234,4 +233,99 @@ fn the_arrows_beside_the_colors_step_through_presets(cx: &mut TestAppContext) {
     let profile = state.engine_profile(&tab.profile_id);
     let saved = state.boosts.get(&profile, "https://one.example").unwrap();
     assert!(saved.theme.is_some());
+}
+
+#[gpui::test]
+fn code_past_the_limit_is_refused_and_the_editor_shows_what_is_saved(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://one.example/");
+    let full = "a".repeat(MAX_CODE_BYTES);
+    save(&browser, cx, "https://one.example", &full);
+    browser.update(cx, |view, window, cx| {
+        view.boost_open_command(window, cx);
+        view.boost_msg(BoostMsg::SetTray(BoostTray::Code), window, cx);
+        let target = view.active_boost_target().unwrap();
+        view.save_code(target, format!("{full}b"), window, cx);
+        assert_eq!(view.boosts.code_input.read(cx).text(), full);
+        view.boost_msg(BoostMsg::InsertSnippet(0), window, cx);
+        assert_eq!(view.boosts.code_input.read(cx).text(), full);
+        assert!(view.boosts.refused);
+    });
+    assert_eq!(saved_css(&browser, "https://one.example/"), Some(full));
+}
+
+#[gpui::test]
+fn a_theme_drag_that_outlives_its_site_changes_nothing(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://two.example/");
+    browser.update(cx, |view, window, cx| {
+        view.boost_open_command(window, cx);
+        let (tab, origin, boost) = view.active_boost_target().unwrap();
+        let profile = view.state.engine_profile(&tab.profile_id);
+        let theme = active_theme_or_default(&boost);
+        let left = theme_subject(&profile, "https://one.example");
+        view.boost_msg(BoostMsg::SetTheme(left, theme.clone()), window, cx);
+        assert!(view.active_boost_target().unwrap().2.theme.is_none());
+        let here = theme_subject(&profile, &origin);
+        view.boost_msg(BoostMsg::SetTheme(here, theme), window, cx);
+        assert!(view.active_boost_target().unwrap().2.theme.is_some());
+    });
+}
+
+#[gpui::test]
+fn zap_leaves_its_keys_to_a_dialog_in_front(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://one.example/");
+    let steps = || {
+        let calls = browser.host.calls();
+        calls
+            .iter()
+            .filter(|call| {
+                matches!(
+                    call,
+                    crate::mock::HostCall::Boost(BoostCommand::SetZapIntensity { .. })
+                )
+            })
+            .count()
+    };
+    let zapping = |cx: &mut TestAppContext, asks: bool| {
+        browser.update(cx, |view, window, cx| {
+            if view.boosts.open_tab.is_none() {
+                view.boost_open_command(window, cx);
+            }
+            view.boosts.tray = BoostTray::Zap;
+            view.confirm_close = asks
+                .then(|| crate::window::close_question::CloseQuestion::begin(None))
+                .flatten();
+            assert_eq!(view.confirm_close.is_some(), asks);
+        });
+        browser.keys(cx, "]");
+    };
+    zapping(cx, false);
+    assert_eq!(steps(), 1, "Zap takes the key");
+    zapping(cx, true);
+    assert_eq!(steps(), 1, "the dialog keeps the key");
+}
+
+#[gpui::test]
+fn the_dock_and_zap_end_when_their_tab_leaves_the_window(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    browser.new_tab(cx, "https://one.example/");
+    let tab = browser.active();
+    browser.new_tab(cx, "https://two.example/");
+    browser.activate_tab(cx, &tab);
+    browser.update(cx, |view, window, cx| {
+        view.boost_open_command(window, cx);
+        view.boost_msg(BoostMsg::SetTray(BoostTray::Zap), window, cx);
+    });
+    browser.act(
+        cx,
+        Action::TearOffTabs {
+            tabs: vec![tab.clone()],
+            frame: None,
+        },
+    );
+    browser.update(cx, |view, _, _| assert!(view.boosts.open_tab.is_none()));
+    let stopped = crate::mock::HostCall::Boost(BoostCommand::StopZap(tab));
+    assert!(browser.host.calls().contains(&stopped));
 }

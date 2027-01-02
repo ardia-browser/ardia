@@ -274,7 +274,10 @@ fn boost_store_caps_total_document_size_below_loader_limit() {
         let origin = format!("https://site-{i}.example");
         match store.upsert("", &origin, big.clone()) {
             Ok(changed) => accepted += usize::from(changed),
-            Err(BoostRejected) => break,
+            Err(refused) => {
+                assert_eq!(refused, BoostRejected::TooLarge);
+                break;
+            }
         }
     }
     assert!(accepted > 0 && accepted < 40);
@@ -402,4 +405,22 @@ fn toggling_names_the_given_tabs_site_and_needs_a_saved_boost() {
     let edit = toggled(&state, "t1").unwrap();
     assert_eq!(edit.origin, "https://meridian.press");
     assert!(!edit.boost.unwrap().enabled);
+}
+
+#[test]
+fn a_full_profile_refuses_another_site_and_keeps_every_saved_one() {
+    let mut store = BoostStore::default();
+    let boost = |css: &str| SiteBoost {
+        css: css.into(),
+        ..SiteBoost::default()
+    };
+    let site = |n: usize| format!("https://site-{n}.example");
+    for n in 0..MAX_ORIGINS_PER_PROFILE {
+        assert_eq!(store.upsert("", &site(n), boost("a{}")), Ok(true));
+    }
+    let refused = store.upsert("", "https://one-more.example", boost("b{}"));
+    assert_eq!(refused, Err(BoostRejected::TooManySites));
+    assert_eq!(store.of("").unwrap().len(), MAX_ORIGINS_PER_PROFILE);
+    assert!(store.get("", &site(0)).is_some());
+    assert_eq!(store.upsert("", &site(0), boost("c{}")), Ok(true));
 }

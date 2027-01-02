@@ -73,11 +73,6 @@ test("only a swipe is refused, because Windows has none to film", () => {
   assert.deepEqual(refused, ["profile-switch", "swipe-history"]);
 });
 
-test("a real click becomes an ordinary one on Windows, and a real scroll stays real", () => {
-  const scroll = { type: "scroll", native: true, x: 1, y: 2, dy: -3 };
-  assert.deepEqual(windowsDeps().asPressed({ actions: [{ type: "click", native: true, x: 1, y: 2 }, scroll] }), { actions: [{ type: "click", x: 1, y: 2 }, scroll] });
-});
-
 test("the recorder refuses a data folder that could be a real profile, and sharing that could leave the machine", { skip: noPwsh }, async (t) => {
   const [root, other] = [scratch(t), scratch(t)];
   const [temp, app] = [join(root, "temp"), join(root, "app")];

@@ -1,20 +1,45 @@
+use super::pages::page_script;
+use super::world::{call_on, installing};
 use super::*;
 use crate::page_script::{posts_its_result, posts_only_strings};
 use serde_json::json;
 use state::boosts::{BoostCase, BoostFont, SiteBoost};
 
 #[test]
-fn runtime_call_satisfies_page_script_guard_and_proves_challenge() {
-    let keys = BoostKeys {
-        secret: 98765,
-        challenge: 4321,
-    };
-    let script = runtime_call(keys, "apply", &[json!({"enabled": true})]);
+fn page_script_satisfies_page_script_guard_and_names_its_origin() {
+    let script = page_script("https://one.example", "return \"</script>\"");
     assert!(posts_its_result(&script));
     assert!(posts_only_strings(&script));
-    assert!(script.contains("98765"));
-    assert!(script.contains(&format!("b.prove(4321) !== {}", keys.answer())));
-    assert!(script.contains("b.apply(...[{\"enabled\":true}])"));
+    assert!(script.starts_with("if (location.origin !== \"https://one.example\") return"));
+    assert!(script.contains(r#"new Function("return \"</script>\"")"#));
+}
+
+#[test]
+fn boosts_run_apart_from_the_page_and_install_only_when_missing() {
+    let call = call_on(
+        Some("https://one.example"),
+        "apply",
+        &[json!({"enabled": true})],
+    );
+    assert!(
+        call.contains(
+            "if (location.origin !== \"https://one.example\") return { elsewhere: true };"
+        )
+    );
+    assert!(call.contains("if (!globalThis.ardiaBoosts) return { missing: true };"));
+    assert!(call.contains("ardiaBoosts.apply(...[{\"enabled\":true}])"));
+    assert!(!call.contains("makeReadable"));
+    assert!(installing(&call).contains("const makeReadable"));
+    assert!(installing(&call).ends_with(&call));
+    assert_eq!(
+        answered(Some(&json!({ "missing": true })), "missing"),
+        Some(true)
+    );
+    assert_eq!(
+        answered(Some(&json!({ "applied": false })), "applied"),
+        Some(false)
+    );
+    assert_eq!(answered(None, "applied"), None);
 }
 
 #[test]
@@ -99,21 +124,6 @@ fn new_zaps_never_reuse_the_id_of_a_saved_one_after_a_restart() {
 }
 
 #[test]
-fn calls_made_for_one_origin_do_nothing_on_another() {
-    let keys = BoostKeys {
-        secret: 7,
-        challenge: 9,
-    };
-    let script = runtime_call_on(keys, "https://one.example", "runJs", &[json!("return 1")]);
-    assert!(posts_its_result(&script));
-    assert!(posts_only_strings(&script));
-    assert!(script.starts_with("if (location.origin !== \"https://one.example\")"));
-    assert!(answered_elsewhere(Some(&json!({ "elsewhere": true }))));
-    assert!(!answered_elsewhere(Some(&json!({ "applied": true }))));
-    assert!(!answered_elsewhere(None));
-}
-
-#[test]
 fn a_boost_counts_as_applied_until_the_page_confirms_its_newest_removal() {
     let tab = TabId::new("t1");
     let mut book = BoostBook::default();
@@ -123,7 +133,25 @@ fn a_boost_counts_as_applied_until_the_page_confirms_its_newest_removal() {
     assert!(book.has_applied_tabs());
     book.note_removed(&tab, 2);
     assert!(!book.has_applied_tabs());
-    assert!(removed(Some(&json!({ "applied": false }))));
-    assert!(!removed(Some(&json!({ "applied": true }))));
-    assert!(!removed(None));
+}
+
+#[test]
+fn a_new_document_ends_what_the_old_one_was_doing_and_keeps_the_boost_to_take_off() {
+    let tab = TabId::new("t1");
+    let mut book = BoostBook::default();
+    assert!(
+        !book.note_document(&tab),
+        "a tab without Boosts stays unknown"
+    );
+    let entry = book.tabs.entry(tab.clone()).or_default();
+    (entry.applied, entry.zap_active, entry.zap_gen) = (true, true, 4);
+    entry.js_status = Some("done".into());
+    assert!(book.note_document(&tab));
+    let entry = &book.tabs[&tab];
+    assert!(entry.applied && !entry.zap_active && entry.js_status.is_none());
+    assert_eq!((entry.document, entry.zap_gen, entry.world), (1, 5, None));
+    assert!(
+        !book.note_document(&tab),
+        "nothing is left to tell the window"
+    );
 }

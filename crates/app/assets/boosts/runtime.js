@@ -1,6 +1,5 @@
-const KEY = Symbol.for("ardia.boosts");
-if (!window[KEY]) {
-  const SECRET = __ARDIA_BOOST_SECRET__;
+if (!globalThis.ardiaBoosts) {
+  const SELF = Math.random().toString(36).slice(2);
   const FONTS = {
     system: '-apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif',
     serif: '"Newsreader", "Iowan Old Style", Georgia, serif',
@@ -75,16 +74,59 @@ if (!window[KEY]) {
     const last = parts.join(" > ");
     return matchesOnly(last, el) ? last : null;
   };
-  const setStyleNode = (id, css) => {
-    let el = document.getElementById(id);
-    if (!css) { if (el) el.remove(); return; }
-    if (!el) {
-      el = document.createElement("style");
-      el.id = id;
-      (document.head || document.documentElement).appendChild(el);
-    }
-    el.textContent = css;
+  const SHEETS = ["still", "theme", "hidden", "ghost", "root", "sizes", "marks", "user", "picked", "cursor"];
+  const SHARED = ["still", "sizes", "marks"];
+  const owned = new Map();
+  const sheet = (name) => {
+    if (!owned.has(name)) owned.set(name, new CSSStyleSheet());
+    return owned.get(name);
   };
+  const withOurs = (root, names) => {
+    const ours = names.map(sheet);
+    const now = [...root.adoptedStyleSheets];
+    if (now.slice(-ours.length).every((one, at) => one === ours[at]) && now.length >= ours.length) return;
+    root.adoptedStyleSheets = [...now.filter((one) => !ours.includes(one)), ...ours];
+  };
+  const sheets = {
+    set(name, css) {
+      const one = sheet(name);
+      if (one.ardiaText === css) return;
+      one.ardiaText = css;
+      one.replaceSync(css);
+      if (css) withOurs(document, SHEETS);
+    },
+    pause(names, paused) {
+      for (const name of names) sheet(name).disabled = paused;
+    },
+    keep: () => withOurs(document, SHEETS),
+    share: (root) => withOurs(root, SHARED),
+    unshare(root) {
+      const ours = SHARED.map(sheet);
+      root.adoptedStyleSheets = [...root.adoptedStyleSheets].filter((one) => !ours.includes(one));
+    },
+  };
+  const readable = makeReadable(sheets);
+  const setUserCss = (css) => {
+    const imports = /@import\b/i.test(css);
+    sheets.set("user", imports ? "" : css);
+    let node = document.getElementById("__ardia_boost_user_css");
+    if (!imports) return node?.remove();
+    if (!node) {
+      node = Object.assign(document.createElement("style"), { id: "__ardia_boost_user_css" });
+      (document.head || document.documentElement).appendChild(node);
+    }
+    if (node.textContent !== css) node.textContent = css;
+  };
+  const rooted = () => document.documentElement ? Promise.resolve() : new Promise((ready) => {
+    const waiting = new MutationObserver(() => {
+      if (!document.documentElement) return;
+      waiting.disconnect();
+      ready();
+    });
+    waiting.observe(document, { childList: true });
+  });
+  const take = () => { document.documentElement.dataset.ardiaBoostBy = SELF; };
+  const mine = () => document.documentElement?.dataset.ardiaBoostBy === SELF;
   const setGrain = (amount) => {
     let g = document.querySelector("ardia-boost-grain");
     if (!amount || amount <= 0.005) { if (g) g.remove(); return; }
@@ -95,8 +137,8 @@ if (!window[KEY]) {
     const op = (clamp01(amount) * 0.42).toFixed(3);
     g.style.cssText = `all:initial!important;position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483645!important;mix-blend-mode:overlay!important;opacity:${op}!important;background-image:url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.88' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.55'/%3E%3C/svg%3E")!important;`;
   };
-  const buildThemeCss = (theme, uiDark) => {
-    if (!theme || !Array.isArray(theme.stops) || !theme.stops.length) return "";
+  const buildTheme = (theme, uiDark) => {
+    if (!theme || !Array.isArray(theme.stops) || !theme.stops.length) return null;
     const rgb1 = theme.stops[0];
     const rgb2 = theme.stops[1] || rgb1;
     const [h1, s1, l1] = rgbToHsl(rgb1[0], rgb1[1], rgb1[2]);
@@ -119,7 +161,8 @@ if (!window[KEY]) {
     const acc = hslToRgb(h1, Math.min(0.85, Math.max(0.36, s1)), dark ? Math.max(0.58, Math.min(0.74, l1 + 0.12)) : Math.max(0.36, Math.min(0.5, l1)));
     const acc2 = hslToRgb(h2, Math.min(0.85, Math.max(0.38, s2)), dark ? 0.64 : 0.46);
     const wash = theme.stops.length < 2 ? "" : theme.stops.map((stop) => hex(background(stop))).join(",");
-    return `html[data-ardia-boost="1"]{color-scheme:${dark ? "dark" : "light"};--ardia-boost-bg:${hex(bg)};--ardia-boost-surface:${hex(surf)};--ardia-boost-ink:${hex(ink)};--ardia-boost-ink-2:${rgba(ink, 0.68)};--ardia-boost-border:${rgba(ink, 0.11)};--ardia-boost-accent:${hex(acc)};--ardia-boost-accent-2:${hex(acc2)};--ardia-boost-accent-soft:${rgba(acc, dark ? 0.16 : 0.12)};background-color:${hex(bg)}!important;color:${hex(ink)}!important}html[data-ardia-boost="1"] body{background-color:${hex(bg)}!important;color:${hex(ink)}!important}html[data-ardia-boost="1"] a{color:${hex(acc)}!important}html[data-ardia-boost="1"] article,html[data-ardia-boost="1"] aside,html[data-ardia-boost="1"] nav,html[data-ardia-boost="1"] header,html[data-ardia-boost="1"] footer{border-color:${rgba(ink, 0.11)}!important}${wash ? `html[data-ardia-boost="1"]{background-image:linear-gradient(135deg,${wash})!important;background-attachment:fixed!important}html[data-ardia-boost="1"] body{background-color:transparent!important}` : ""}`;
+    const css = `html[data-ardia-boost="1"]{color-scheme:${dark ? "dark" : "light"};--ardia-boost-bg:${hex(bg)};--ardia-boost-surface:${hex(surf)};--ardia-boost-ink:${hex(ink)};--ardia-boost-ink-2:${rgba(ink, 0.68)};--ardia-boost-border:${rgba(ink, 0.11)};--ardia-boost-accent:${hex(acc)};--ardia-boost-accent-2:${hex(acc2)};--ardia-boost-accent-soft:${rgba(acc, dark ? 0.16 : 0.12)};background-color:${hex(bg)}!important;color:${hex(ink)}!important}html[data-ardia-boost="1"] body{background-color:${hex(bg)}!important;color:${hex(ink)}!important}html[data-ardia-boost="1"] a{color:${hex(acc)}!important}html[data-ardia-boost="1"] article,html[data-ardia-boost="1"] aside,html[data-ardia-boost="1"] nav,html[data-ardia-boost="1"] header,html[data-ardia-boost="1"] footer{border-color:${rgba(ink, 0.11)}!important}${wash ? `html[data-ardia-boost="1"]{background-image:linear-gradient(135deg,${wash})!important;background-attachment:fixed!important}html[data-ardia-boost="1"] body{background-color:transparent!important}` : ""}`;
+    return { css, look: { dark, background: bg, surface: surf, ink, accent: acc } };
   };
   const pickable = (el) => !!el && el.nodeType === 1 && el !== document.documentElement && el !== document.body && !/^ARDIA-BOOST-/.test(el.tagName);
   const fitsArea = (el, frac) => {
@@ -212,78 +255,51 @@ if (!window[KEY]) {
     return true;
   };
   let zap = null;
+  let lastSync = 0;
+  let endedZap = 0;
   let hasZaps = false;
   let lastHovered = null;
   const editable = (el) => !!el && (el.isContentEditable || /^(?:INPUT|TEXTAREA|SELECT)$/.test(el.tagName || ""));
-  let hiddenByZap = [];
-  const showHiddenByZap = () => {
-    for (const [el, value, priority] of hiddenByZap) {
-      if (value) el.style.setProperty("display", value, priority);
-      else el.style.removeProperty("display");
-    }
-    hiddenByZap = [];
-  };
-  const stopZap = () => {
+  const stopZap = (generation = 0) => {
+    endedZap = Math.max(endedZap, generation);
     if (zap) zap.finish({ kind: "done" });
     return true;
   };
-  let sizePct = 100;
-  const scaleText = () => {
-    setStyleNode("__ardia_boost_size", "");
-    if (sizePct === 100) return;
-    const sizeOf = (el) => parseFloat(getComputedStyle(el).fontSize) || 16;
-    const scaled = (size) => `${((size * sizePct) / 100).toFixed(2)}px`;
-    const root = `html[data-ardia-boost="1"]{font-size:${scaled(sizeOf(document.documentElement))}!important}`;
-    const body = document.body ? sizeOf(document.body) : 0;
-    setStyleNode("__ardia_boost_size", root);
-    if (body && sizeOf(document.body) === body) {
-      setStyleNode("__ardia_boost_size", `${root}html[data-ardia-boost="1"] body{font-size:${scaled(body)}!important}`);
-    }
-  };
+  const HIDE = ":not([data-ardia-boost-ghost=\"1\"]){display:none!important}";
   const api = {
-    prove: (c) => (((SECRET ^ c) >>> 0) * 65537 + c),
-    apply(cfg) {
-      showHiddenByZap();
+    async apply(cfg, sync = lastSync) {
+      await rooted();
+      if (sync < lastSync) return { stale: true };
+      lastSync = sync;
+      take();
       hasZaps = !!(cfg && cfg.zappedSelectors && cfg.zappedSelectors.length);
+      sheets.set("picked", "");
       if (!cfg || !cfg.enabled) {
+        readable.stop();
         delete document.documentElement.dataset.ardiaBoost;
-        setStyleNode("__ardia_boost_style", "");
-        setStyleNode("__ardia_boost_user_css", "");
-        sizePct = 100;
-        scaleText();
+        for (const name of ["theme", "hidden", "ghost"]) sheets.set(name, "");
+        setUserCss("");
         setGrain(0);
         return { applied: false };
       }
       document.documentElement.dataset.ardiaBoost = "1";
-      const parts = [];
-      if (cfg.theme) parts.push(buildThemeCss(cfg.theme, cfg.uiDark));
+      const theme = buildTheme(cfg.theme, cfg.uiDark);
+      const parts = theme ? [theme.css] : [];
       if (cfg.font && cfg.font !== "system" && FONTS[cfg.font]) {
         parts.push(`html[data-ardia-boost="1"],html[data-ardia-boost="1"] body,html[data-ardia-boost="1"] button,html[data-ardia-boost="1"] input{font-family:${FONTS[cfg.font]}!important}`);
       }
       if (cfg.textCase && cfg.textCase !== "none") {
         parts.push(`html[data-ardia-boost="1"] body{text-transform:${cfg.textCase}!important}`);
       }
-      parts.push(`[data-ardia-boost-ghost="1"]{opacity:0.48!important;outline:2px dashed #E5484D!important;outline-offset:2px!important;background:rgba(229,72,77,0.06)!important;pointer-events:none!important}`);
-      if (Array.isArray(cfg.zappedSelectors) && cfg.zappedSelectors.length) {
-        parts.push(cfg.zappedSelectors.map((s) => `${s}:not([data-ardia-boost-ghost="1"]){display:none!important}`).join("\n"));
-      }
-      setStyleNode("__ardia_boost_style", parts.join("\n"));
-      setStyleNode("__ardia_boost_user_css", cfg.codeEnabled && cfg.css ? cfg.css : "");
-      sizePct = Math.max(85, Math.min(130, Number(cfg.sizePct) || 100));
-      scaleText();
-      if (sizePct !== 100 && document.readyState !== "complete") {
-        for (const loaded of ["DOMContentLoaded", "load"]) window.addEventListener(loaded, scaleText, { once: true });
-      }
+      sheets.set("theme", parts.join("\n"));
+      sheets.set("ghost", `[data-ardia-boost-ghost="1"]{opacity:0.48!important;outline:2px dashed #E5484D!important;outline-offset:2px!important;background:rgba(229,72,77,0.06)!important;pointer-events:none!important}`);
+      sheets.set("hidden", (cfg.zappedSelectors || []).map((selector) => selector + HIDE).join("\n"));
+      setUserCss(cfg.codeEnabled && cfg.css ? cfg.css : "");
       setGrain(cfg.theme ? cfg.theme.grain : 0);
+      const sizePct = Math.max(85, Math.min(130, Number(cfg.sizePct) || 100));
+      if (theme || sizePct !== 100) readable.start({ theme: theme && theme.look, sizePct, owns: mine });
+      else readable.stop();
       return { applied: true };
-    },
-    runJs(code) {
-      try {
-        const out = (new Function(String(code || "")))();
-        return { ok: true, output: out === undefined ? "Executed on page" : String(out).slice(0, 240) };
-      } catch (err) {
-        return { ok: false, error: String((err && err.message) || err).slice(0, 240) };
-      }
     },
     ghostPreview,
     clearGhostPreview,
@@ -292,9 +308,13 @@ if (!window[KEY]) {
       if (zap) zap.setLevel(level);
       return zap ? zap.level : Math.max(1, Math.min(4, Math.round(level || 1)));
     },
-    resolveTargetsForTest: resolveTargets,
-    startZap(initialLevel, undoKey) {
+    resolveTargets,
+    readable,
+    async startZap(initialLevel, undoKey, generation = Infinity) {
+      await rooted();
+      if (generation <= endedZap) return { kind: "done" };
       if (zap) zap.finish({ kind: "replaced" });
+      take();
       return new Promise((resolve) => {
         const host = document.createElement("ardia-boost-zap");
         host.style.cssText = "all:initial!important;position:fixed!important;inset:0!important;pointer-events:none!important;z-index:2147483647!important;";
@@ -310,7 +330,7 @@ if (!window[KEY]) {
         root.appendChild(secWrap);
         root.appendChild(primary);
         root.appendChild(tag);
-        setStyleNode("__ardia_boost_cursor", `*,*::before,*::after{cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24'%3E%3Cpath d='M13.2 2L4 13.6h6.4L9.2 22 20 10.4h-6.4L13.2 2Z' fill='%23E5484D' stroke='%23FFFFFF' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E") 6 4,crosshair!important}`);
+        sheets.set("cursor", `*,*::before,*::after{cursor:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='22' height='22' viewBox='0 0 24 24'%3E%3Cpath d='M13.2 2L4 13.6h6.4L9.2 22 20 10.4h-6.4L13.2 2Z' fill='%23E5484D' stroke='%23FFFFFF' stroke-width='1.8' stroke-linejoin='round'/%3E%3C/svg%3E") 6 4,crosshair!important}`);
         let hovered = null;
         let targets = [];
         const session = {
@@ -324,7 +344,7 @@ if (!window[KEY]) {
             zap = null;
             listen(false);
             host.remove();
-            setStyleNode("__ardia_boost_cursor", "");
+            sheets.set("cursor", "");
             resolve(result);
           },
         };
@@ -363,14 +383,10 @@ if (!window[KEY]) {
           block(e);
           if (!e.isTrusted || e.button !== 0) return;
           onMove(e);
-          const found = targets.map((el) => [el, selectorFor(el)]).filter(([, selector]) => selector);
-          const selectors = [...new Set(found.map(([, selector]) => selector))];
+          const selectors = [...new Set(targets.map(selectorFor).filter(Boolean))];
           if (!selectors.length) return;
           const label = labelFor(targets[0], session.level, targets.length);
-          for (const [el] of found) {
-            hiddenByZap.push([el, el.style.getPropertyValue("display"), el.style.getPropertyPriority("display")]);
-            el.style.setProperty("display", "none", "important");
-          }
+          sheets.set("picked", selectors.map((selector) => selector + HIDE).join("\n"));
           session.finish({ kind: "zapped", selectors, label });
         };
         const onKey = (e) => {
@@ -412,5 +428,5 @@ if (!window[KEY]) {
       });
     },
   };
-  Object.defineProperty(window, KEY, { value: api, configurable: false, enumerable: false, writable: false });
+  globalThis.ardiaBoosts = api;
 }

@@ -1418,7 +1418,6 @@ impl AppCoordinator {
                         self.focused_link_frames.remove(&tab);
                     }
                     self.tell_page_scroll_direction(tab);
-                    self.sync_boost_in_engine_tab(tab);
                 } else if message.kind == crate::page_scroll_direction::ASK && message.main_frame {
                     self.answer_page_scroll_direction(tab);
                 } else if message.kind == "scroll" && message.main_frame {
@@ -1566,6 +1565,7 @@ impl AppCoordinator {
             EngineEvent::LoadFailed { tab, .. } => self.show_toolbar_over_load_error(tab),
             EngineEvent::DocumentCommitted { tab: page } => {
                 self.page_committed_in_waiting_window(page);
+                self.boost_document_committed(page);
                 self.note_document_committed_for_file_arms();
                 let tab = self.state_tab(page);
                 self.drop_app_link_asks_of_left_document(tab.as_ref(), Some(page));

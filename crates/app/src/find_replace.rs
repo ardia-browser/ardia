@@ -131,6 +131,7 @@ impl AppCoordinator {
         let world = PageWorld {
             name: WORLD,
             deadline,
+            awaits: false,
         };
         let me = self.weak();
         let tab = tab.clone();

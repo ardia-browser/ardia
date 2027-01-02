@@ -58,6 +58,7 @@ const cli = join(here, "film-flow");
 
 const EXPECTED_SCENARIOS = [
   "boosts",
+  "boosts-reload",
   "settings-page",
   "settings-tab-keys",
   "sidebar-grain",

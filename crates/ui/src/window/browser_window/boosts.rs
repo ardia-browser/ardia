@@ -1,11 +1,11 @@
 use gpui::{AnyElement, Context, Entity, KeyDownEvent, Keystroke, Window};
 use state::Action;
-use state::boosts::{BoostEdit, SiteBoost, canonical_origin};
+use state::boosts::{BoostEdit, MAX_CODE_BYTES, SiteBoost, canonical_origin};
 use theme::ThemeMode;
 
 use crate::boosts::{
     BoostCodeTab, BoostMsg, BoostTray, active_theme_or_default, clamp_zap_intensity,
-    render_overlay, snippet_for, step_size_pct,
+    render_overlay, snippet_for, step_size_pct, theme_subject,
 };
 use crate::host::HostCommand;
 use crate::host::boost::BoostCommand;
@@ -15,6 +15,8 @@ use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
 use super::BrowserWindowView;
+
+const CODE_TOO_LONG: &str = "Custom code for a site can be up to 64 KB";
 
 type BoostTarget = (state::tabs::Tab, String, SiteBoost);
 
@@ -63,30 +65,19 @@ impl BrowserWindowView {
         if !matches!(event, InputEvent::Changed { .. }) {
             return;
         }
-        let Some((tab, origin, mut boost)) = self.active_boost_target() else {
+        let Some(target) = self.active_boost_target() else {
             return;
         };
+        let (tab, origin, boost) = &target;
         let shown = (tab.profile_id.clone(), origin.clone(), self.boosts.code_tab);
         if self.boosts.synced_key.as_ref() != Some(&shown) {
-            self.sync_code_editor(&tab.profile_id, &origin, &boost, true, cx);
+            self.sync_code_editor(&tab.profile_id, origin, boost, true, cx);
             return;
         }
-        let text = self.boosts.code_input.read(cx).text().to_owned();
-        match self.boosts.code_tab {
-            BoostCodeTab::Css => {
-                if boost.css == text {
-                    return;
-                }
-                boost.css = text;
-            }
-            BoostCodeTab::Js => {
-                if boost.js == text {
-                    return;
-                }
-                boost.js = text;
-            }
+        let code = self.boosts.code_input.read(cx).text().to_owned();
+        if self.boosts.code_tab.code_of(boost) != code {
+            self.save_code(target, code, window, cx);
         }
-        self.save_boost(tab.profile_id, origin, boost, window, cx);
     }
 
     pub(crate) fn boost_open_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -150,7 +141,7 @@ impl BrowserWindowView {
             .state
             .active_tab(self.window_id.as_str())
             .is_some_and(|tab| self.boosts.is_zap_open_for(&tab.id));
-        if !zapping || self.panel.is_open() || typing(window) {
+        if !zapping || self.boost_keys_held_elsewhere() || typing(window) {
             return;
         }
         let Some(msg) = zap_key(&event.keystroke, self.can_undo_zap()) else {
@@ -158,6 +149,19 @@ impl BrowserWindowView {
         };
         cx.stop_propagation();
         self.boost_msg(msg, window, cx);
+    }
+
+    fn boost_keys_held_elsewhere(&self) -> bool {
+        self.panel.is_open()
+            || self.confirm_close.is_some()
+            || self.ui.menu.is_some()
+            || self.ui.rename.is_some()
+            || self.host.pin_dialog_open(&self.window_id)
+            || self.host.extension_install(&self.window_id).is_some()
+            || self
+                .state
+                .window(self.window_id.as_str())
+                .is_some_and(|window| window.chrome.popover.is_some())
     }
 
     fn can_undo_zap(&self) -> bool {
@@ -172,6 +176,13 @@ impl BrowserWindowView {
             .and_then(|id| self.state.tab(id.as_str()))
             .or_else(|| self.state.active_tab(self.window_id.as_str()))
             .and_then(|tab| self.boost_target(tab))
+    }
+
+    fn boost_target_of(&self, subject: &str) -> Option<BoostTarget> {
+        self.active_boost_target().filter(|(tab, origin, _)| {
+            let profile = self.state.engine_profile(&tab.profile_id);
+            theme_subject(&profile, origin) == subject
+        })
     }
 
     fn boost_target(&self, tab: &state::tabs::Tab) -> Option<BoostTarget> {
@@ -193,6 +204,15 @@ impl BrowserWindowView {
         let Some(tab) = self.boosts.open_tab.as_ref() else {
             return;
         };
+        let here = self
+            .state
+            .tab(tab.as_str())
+            .is_some_and(|tab| tab.window_id == self.window_id);
+        if !here {
+            self.close_boosts();
+            cx.notify();
+            return;
+        }
         match self.boosts.tray {
             BoostTray::Zap if !self.host.boost_session(tab).zap_active => {
                 self.boosts.tray = BoostTray::None;
@@ -207,6 +227,36 @@ impl BrowserWindowView {
         }
     }
 
+    fn close_boosts(&mut self) {
+        if let Some(tab) = self.boosts.open_tab.take() {
+            self.host
+                .send(HostCommand::Boost(BoostCommand::StopZap(tab.clone())));
+            self.host
+                .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(tab)));
+        }
+        self.boosts.tray = BoostTray::None;
+        self.boosts.synced_key = None;
+    }
+
+    fn refuse_boost(&mut self, why: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.boosts.refused, true) {
+            return;
+        }
+        self.dispatch(
+            Action::PushToast {
+                window: self.window_id.clone(),
+                toast: crate::popovers::toast::toast(
+                    why,
+                    state::windows::ToastKind::Error,
+                    None,
+                    crate::sidebar::motion_clock::now_ms(),
+                ),
+            },
+            window,
+            cx,
+        );
+    }
+
     fn save_boost(
         &mut self,
         profile: state::ProfileId,
@@ -214,43 +264,48 @@ impl BrowserWindowView {
         boost: SiteBoost,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         let engine_profile = self.state.engine_profile(&profile);
-        let mut wanted = boost.clone().sanitized();
+        let boost = boost.sanitized();
+        let refusal = self.state.boosts.refusal(&engine_profile, &origin, &boost);
+        if let Some(refused) = refusal {
+            self.refuse_boost(refused.message(), window, cx);
+            return false;
+        }
+        self.boosts.refused = false;
         self.dispatch(
             Action::Boost(BoostEdit {
                 profile,
-                origin: origin.clone(),
+                origin,
                 boost: Some(boost),
             }),
             window,
             cx,
         );
-        let saved = self.host.store().snapshot();
-        let refused = saved
-            .boosts
-            .get(&engine_profile, &origin)
-            .is_none_or(|saved| {
-                wanted.updated_at = saved.updated_at;
-                *saved != wanted
-            });
-        if refused && !self.boosts.refused {
-            self.dispatch(
-                Action::PushToast {
-                    window: self.window_id.clone(),
-                    toast: crate::popovers::toast::toast(
-                        "This Boost is too large to save",
-                        state::windows::ToastKind::Error,
-                        None,
-                        crate::sidebar::motion_clock::now_ms(),
-                    ),
-                },
-                window,
-                cx,
-            );
-        }
-        self.boosts.refused = refused;
         cx.notify();
+        true
+    }
+
+    fn save_code(
+        &mut self,
+        (tab, origin, mut boost): BoostTarget,
+        code: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let saved = if code.len() > MAX_CODE_BYTES {
+            self.refuse_boost(CODE_TOO_LONG, window, cx);
+            false
+        } else {
+            match self.boosts.code_tab {
+                BoostCodeTab::Css => boost.css = code,
+                BoostCodeTab::Js => boost.js = code,
+            }
+            self.save_boost(tab.profile_id, origin, boost, window, cx)
+        };
+        if !saved && let Some((tab, origin, kept)) = self.active_boost_target() {
+            self.sync_code_editor(&tab.profile_id, &origin, &kept, true, cx);
+        }
     }
 
     fn sync_code_editor(
@@ -306,14 +361,7 @@ impl BrowserWindowView {
                 }
             }
             BoostMsg::Close => {
-                if let Some(tab) = self.boosts.open_tab.take() {
-                    self.host
-                        .send(HostCommand::Boost(BoostCommand::StopZap(tab.clone())));
-                    self.host
-                        .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(tab)));
-                }
-                self.boosts.tray = BoostTray::None;
-                self.boosts.synced_key = None;
+                self.close_boosts();
                 self.return_focus_to_page(window, cx);
                 cx.notify();
             }
@@ -349,8 +397,8 @@ impl BrowserWindowView {
                     self.save_boost(tab.profile_id, origin, boost, window, cx);
                 }
             }
-            BoostMsg::SetTheme(theme) => {
-                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+            BoostMsg::SetTheme(subject, theme) => {
+                if let Some((tab, origin, mut boost)) = self.boost_target_of(&subject) {
                     boost.theme = Some(theme);
                     self.save_boost(tab.profile_id, origin, boost, window, cx);
                 }
@@ -377,8 +425,8 @@ impl BrowserWindowView {
                 self.boosts.selected_stop = index;
                 cx.notify();
             }
-            BoostMsg::SetTexture(texture) => {
-                if let Some((tab, origin, mut boost)) = self.active_boost_target() {
+            BoostMsg::SetTexture(subject, texture) => {
+                if let Some((tab, origin, mut boost)) = self.boost_target_of(&subject) {
                     let next = crate::theme_editor::with_texture(
                         &active_theme_or_default(&boost),
                         texture,
@@ -490,19 +538,15 @@ impl BrowserWindowView {
                 }
             }
             BoostMsg::InsertSnippet(index) => {
-                if let Some((_, code)) = snippet_for(self.boosts.code_tab, index)
-                    && let Some((tab, origin, mut boost)) = self.active_boost_target()
+                if let Some((_, snippet)) = snippet_for(self.boosts.code_tab, index)
+                    && let Some(target) = self.active_boost_target()
                 {
-                    let target = match self.boosts.code_tab {
-                        BoostCodeTab::Css => &mut boost.css,
-                        BoostCodeTab::Js => &mut boost.js,
-                    };
-                    if !target.trim().is_empty() {
-                        target.push('\n');
+                    let mut code = self.boosts.code_tab.code_of(&target.2).to_owned();
+                    if !code.trim().is_empty() {
+                        code.push('\n');
                     }
-                    target.push_str(code);
-                    self.sync_code_editor(&tab.profile_id, &origin, &boost, true, cx);
-                    self.save_boost(tab.profile_id, origin, boost, window, cx);
+                    code.push_str(snippet);
+                    self.save_code(target, code, window, cx);
                 }
             }
             BoostMsg::RunJs => {

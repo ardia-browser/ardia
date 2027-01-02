@@ -20,7 +20,7 @@ use crate::window::chrome::Chrome;
 
 use super::{
     BoostCodeTab, BoostMsg, BoostRender, BoostTray, BoostUiState, active_theme_or_default,
-    snippet_for,
+    snippet_for, theme_subject,
 };
 
 const TYPE_TRAY_WIDTH: f32 = 468.0;
@@ -52,7 +52,8 @@ fn theme_tray(
     let p = chrome.p;
     let theme = active_theme_or_default(boost);
     let app_dark = chrome.look.app_dark(chrome.state);
-    let subject = SharedString::from(format!("boost:{engine_profile}\n{origin}"));
+    let subject = theme_subject(engine_profile, origin);
+    let (changed, textured) = (subject.clone(), subject.clone());
 
     let mode_idx = match theme.mode {
         ThemeMode::Light => 0,
@@ -103,14 +104,22 @@ fn theme_tray(
         host: chrome.host.clone(),
         shown: Rc::new(move |t| t.shown(app_dark, LookSource::Own)),
         on_change: Rc::new(move |next, _settle, window, cx| {
-            change_emit.send(Msg::Boost(BoostMsg::SetTheme(next)), window, cx);
+            change_emit.send(
+                Msg::Boost(BoostMsg::SetTheme(changed.clone(), next)),
+                window,
+                cx,
+            );
         }),
         on_select: Rc::new(move |idx, window, cx| {
             select_emit.send(Msg::Boost(BoostMsg::SelectStop(idx)), window, cx);
         }),
         on_reset: None,
         on_texture: Rc::new(move |texture, window, cx| {
-            texture_emit.send(Msg::Boost(BoostMsg::SetTexture(texture)), window, cx);
+            texture_emit.send(
+                Msg::Boost(BoostMsg::SetTexture(textured.clone(), texture)),
+                window,
+                cx,
+            );
         }),
         native_form: false,
     }

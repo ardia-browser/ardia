@@ -138,8 +138,20 @@ const inBoosts = (label, actions, ms, capture) => [
   { type: "wait", ms, label: `${label}-settle`, ...(capture ? { capture } : {}) },
 ];
 const clickAt = (x, y) => [{ type: "move", x, y }, { type: "click", x, y }];
-const hoverPage = (x, y) => [{ type: "drag", native: true, x: x - 12, y }, { type: "drag", native: true, x, y }];
-const clickPage = (x, y) => [{ type: "click", native: true, x, y }];
+const inPage = (label, action, x, y, ms, capture) => [
+  { type: "rpc", method: "tabs.input", params: { tab: "$article.tab", action, x, y }, beforeParams: { tab: "$article.tab", action: "move", x, y }, label },
+  { type: "wait", ms, label: `${label}-settle`, capture },
+];
+const boostFromBar = [
+  { type: "rpc", method: "new_tab", params: { url: "$fixture.url", background: false }, saveAs: "article", label: "open-article" },
+  { type: "wait", ms: 2500, label: "settle-article" },
+  { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-l" }] }, label: "open-command-bar" },
+  { type: "wait", ms: 500, label: "settle-command-bar" },
+  { type: "rpc", method: "input", params: { actions: [{ type: "text", text: "boost this site" }] }, label: "type-command" },
+  { type: "wait", ms: 1200, label: "settle-command", capture: "command" },
+  { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "enter" }] }, beforeParams: { actions: [{ type: "key", key: "escape" }] }, label: "run-command" },
+  { type: "wait", ms: 1200, label: "settle-dock", capture: "dock" },
+];
 const ruleFrom = { x: 520, y: 205 };
 const ruleTo = { x: 520, y: 300 };
 const addRule = (text) => ({
@@ -995,24 +1007,17 @@ export const SCENARIOS = Object.freeze({
     drawnByMacOS: true,
     seed: { sidebarOpen: true, settings: { tabLayout: "sidebar", addressBar: "toolbar" }, env: {} },
     actions: [
-      { type: "rpc", method: "new_tab", params: { url: "$fixture.url", background: false }, label: "open-article" },
-      { type: "wait", ms: 2500, label: "settle-article" },
-      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "cmd-l" }] }, label: "open-command-bar" },
-      { type: "wait", ms: 500, label: "settle-command-bar" },
-      { type: "rpc", method: "input", params: { actions: [{ type: "text", text: "boost this site" }] }, label: "type-command" },
-      { type: "wait", ms: 1200, label: "settle-command", capture: "command" },
-      { type: "rpc", method: "input", params: { actions: [{ type: "key", key: "enter" }] }, beforeParams: { actions: [{ type: "key", key: "escape" }] }, label: "run-command" },
-      { type: "wait", ms: 1200, label: "settle-dock", capture: "dock" },
+      ...boostFromBar,
       ...inBoosts("pick-preset", clickAt(816, 549), 1400, "theme"),
       ...inBoosts("open-type", clickAt(700, 750), 800),
       ...inBoosts("pick-serif", clickAt(749, 599), 800),
       ...inBoosts("larger-text", clickAt(891, 660), 1200, "type"),
       ...inBoosts("open-zap", clickAt(760, 750), 900),
-      ...inBoosts("hover-promo", hoverPage(900, 74), 900, "zap-hover"),
-      ...inBoosts("zap-promo", clickPage(900, 74), 1200, "zapped"),
+      ...inPage("hover-promo", "move", 710, 24, 1300, "zap-hover"),
+      ...inPage("zap-promo", "click", 710, 24, 1200, "zapped"),
       ...inBoosts("pick-similar", clickAt(749, 750), 700),
-      ...inBoosts("hover-cards", hoverPage(465, 430), 900, "zap-similar"),
-      ...inBoosts("zap-cards", clickPage(465, 430), 1200, "zapped-similar"),
+      ...inPage("hover-cards", "move", 275, 300, 1300, "zap-similar"),
+      ...inPage("zap-cards", "click", 275, 300, 1200, "zapped-similar"),
       ...inBoosts("preview-hidden", [{ type: "move", x: 700, y: 701 }], 1200, "ghost"),
       ...inBoosts("restore-hidden", clickAt(700, 701), 1200, "restored"),
       ...inBoosts("undo-zap", clickAt(900, 750), 1200, "undone"),
@@ -1024,9 +1029,32 @@ export const SCENARIOS = Object.freeze({
       ...inBoosts("run-js", clickAt(905, 539), 1200, "js"),
       ...inBoosts("boost-off", clickAt(567, 750), 1300, "off"),
       ...inBoosts("boost-on", clickAt(567, 750), 1300, "on"),
+      { type: "rpc", method: "tabs.reload", params: { tab: "$article.tab" }, label: "reload" },
+      { type: "wait", ms: 2000, label: "reload-settle", capture: "reloaded" },
     ],
-    keyframes: ["article", "command", "dock", "theme", "type", "zap-hover", "zapped", "zap-similar", "zapped-similar", "ghost", "restored", "undone", "css", "js", "off", "on"]
+    keyframes: ["article", "command", "dock", "theme", "type", "zap-hover", "zapped", "zap-similar", "zapped-similar", "ghost", "restored", "undone", "css", "js", "off", "on", "reloaded"]
       .map((label, at) => ({ label, atSec: 2 + at * 1.8 })),
+  },
+  "boosts-reload": {
+    name: "boosts-reload",
+    description: "Theme a site with a Boost, close the dock and reload the page twice, so the Boost has to come back by itself (on a Mac only with --visible --retina)",
+    route: "ardia://newtab",
+    fixture: "boosts-page",
+    fps: DEFAULT_FPS,
+    window: "main",
+    drawnByMacOS: true,
+    seed: { sidebarOpen: true, settings: { tabLayout: "sidebar", addressBar: "toolbar" }, env: {} },
+    actions: [
+      ...boostFromBar,
+      ...inBoosts("pick-preset", clickAt(816, 549), 1400, "theme"),
+      ...inBoosts("close-tray", [{ type: "key", key: "escape" }], 500),
+      ...inBoosts("close-dock", [{ type: "key", key: "escape" }], 900, "boosted"),
+      { type: "rpc", method: "tabs.reload", params: { tab: "$article.tab" }, label: "reload" },
+      { type: "wait", ms: 2500, label: "reload-settle", capture: "reloaded" },
+      { type: "rpc", method: "tabs.reload", params: { tab: "$article.tab" }, label: "reload-again" },
+      { type: "wait", ms: 2500, label: "reload-again-settle", capture: "reloaded-again" },
+    ],
+    keyframes: [{ label: "theme", atSec: 7 }, { label: "boosted", atSec: 9 }, { label: "reloaded", atSec: 11.5 }, { label: "reloaded-again", atSec: 14 }],
   },
   "page-loading": {
     name: "page-loading",

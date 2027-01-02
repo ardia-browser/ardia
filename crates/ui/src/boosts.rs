@@ -1,7 +1,7 @@
 mod dock;
 mod trays;
 
-use gpui::{AnyElement, App, AppContext, Context, Entity, Window};
+use gpui::{AnyElement, App, AppContext, Context, Entity, SharedString, Window};
 use state::boosts::{
     BoostCase, BoostFont, MAX_SIZE_PCT, MIN_SIZE_PCT, SiteBoost, canonical_origin,
 };
@@ -94,11 +94,11 @@ pub enum BoostMsg {
     Close,
     SetTray(BoostTray),
     SetEnabled(bool),
-    SetTheme(ProfileTheme),
+    SetTheme(SharedString, ProfileTheme),
     ChoosePreset(ProfileColor),
     SetThemeMode(ThemeMode),
     SelectStop(usize),
-    SetTexture(ThemeTexture),
+    SetTexture(SharedString, ThemeTexture),
     SetFont(BoostFont),
     SetSizePct(u16),
     StepSizePct(i16),
@@ -145,6 +145,10 @@ pub(crate) fn snippet_for(tab: BoostCodeTab, index: usize) -> Option<(&'static s
         )),
         _ => None,
     }
+}
+
+pub(crate) fn theme_subject(engine_profile: &str, origin: &str) -> SharedString {
+    format!("boost:{engine_profile}\n{origin}").into()
 }
 
 pub(crate) struct BoostRender<'a> {

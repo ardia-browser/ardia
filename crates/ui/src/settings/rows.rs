@@ -891,6 +891,7 @@ pub const ROWS: &[Row] = &[
         .when(PIP_CAPTIONS, ""),
     command_bar::TABS_NEW_TAB_OPENS,
     command_bar::TABS_NEW_TAB_URL,
+    command_bar::TABS_REUSE_EMPTY_NEW_TAB,
     row("tabs.newTabPosition", Tabs, "New tabs", "Add new tabs", Control::Custom(C::NewTabPosition))
         .says("Where ⌘T puts the new tab.")
         .keys("new tab position next to current tab after current tab beside right of below adjacent end left top bottom order cmd t new tab button plus position"),

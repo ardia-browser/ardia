@@ -122,21 +122,24 @@ impl BrowserWindowView {
             window,
             cx,
         );
-        self.note_fresh_tab(before.clone());
         let opened = self
             .host
             .store()
             .snapshot()
             .active_tab(self.window_id.as_str())
             .map(|t| t.id.clone());
-        self.panel.came_from = opened
-            .clone()
-            .zip(before)
-            .filter(|(opened, before)| opened != before)
-            .map(|(opened, from)| crate::omnibox::CommandTOrigin { opened, from });
+        let switched = opened != before;
+        if switched {
+            self.note_fresh_tab(before.clone());
+            self.panel.came_from = opened
+                .clone()
+                .zip(before)
+                .map(|(opened, from)| crate::omnibox::CommandTOrigin { opened, from });
+        }
         let state = std::sync::Arc::clone(&self.state);
         self.panel.warm_index(&state, &self.window_id, cx);
         if home.waits
+            && switched
             && let Some(tab) = opened
             && self.panel.came_from.is_some()
         {

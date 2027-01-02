@@ -79,6 +79,7 @@ mod recently_closed;
 mod reduce_scale;
 mod removed_tabs_reopen;
 mod requested_navigation;
+mod reuse_empty_new_tab;
 mod routing;
 mod runtime_bench;
 mod session_compat;

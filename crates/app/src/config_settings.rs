@@ -45,6 +45,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("showTabMenuButton", "must be true or false"),
     ("appLinksFirst", "must be true or false"),
     ("newTabOpens", "must be page or commandBar"),
+    ("reuseEmptyNewTab", "must be true or false"),
     ("warnBeforeClosingLastTab", "must be true or false"),
     (
         "afterClosingTab",

@@ -353,6 +353,15 @@
   "synced": true
  },
  {
+  "key": "reuseEmptyNewTab",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": false,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "warnBeforeClosingLastTab",
   "schema": {
    "type": "boolean"

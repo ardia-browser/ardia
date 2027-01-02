@@ -37,9 +37,15 @@ impl Tx<'_> {
             w.profile_id.clone()
         } else {
             spec.profile
+                .take()
                 .filter(|p| self.s.profiles.contains_key(p))
                 .unwrap_or_else(|| w.profile_id.clone())
         };
+        if let Some(empty) = self.empty_tab_to_reuse(&w, &profile, &spec) {
+            self.activate(&empty);
+            self.out.tab = Some(empty.clone());
+            return Ok(empty);
+        }
         spec.background |= spec.by_page && profile != w.profile_id;
         if spec.opener.is_some() && !spec.background {
             self.forget_openers(window, &profile);

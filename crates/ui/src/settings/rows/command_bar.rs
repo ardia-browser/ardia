@@ -23,6 +23,17 @@ pub(super) const TABS_NEW_TAB_URL: Row = row(
 .keys("custom new tab new tab url home page homepage start page custom url cmd t new tab page address extension chrome-extension speed dial")
 .when(When::NewTabPage, "Set New tab opens to New Tab page");
 
+pub(super) const TABS_REUSE_EMPTY_NEW_TAB: Row = row(
+    "tabs.reuseEmptyNewTab",
+    Pane::Tabs,
+    "New tabs",
+    "Reuse an empty New Tab page",
+    Control::Toggle("reuseEmptyNewTab"),
+)
+.says("⌘T goes to the empty New Tab you already have instead of opening another.")
+.keys("reuse empty new tab only one new tab single duplicate blank tabs pile up cmd t")
+.when(When::NewTabPage, "Set New tab opens to New Tab page");
+
 pub(super) const COMMAND_BAR_PLACEMENT: Row = row(
     "appearance.commandBarPlacement",
     Pane::Appearance,

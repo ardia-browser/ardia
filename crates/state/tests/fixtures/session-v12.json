@@ -920,6 +920,7 @@
   "readerTextSize": "medium",
   "restoreSession": true,
   "restoreTabsUnloaded": false,
+  "reuseEmptyNewTab": false,
   "searchEngine": "google",
   "searchSuggestions": true,
   "selectedTabGlow": "off",

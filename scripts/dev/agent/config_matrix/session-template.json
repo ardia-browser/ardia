@@ -40,6 +40,7 @@
   "appLinksFirst": false,
   "newTabOpens": "page",
   "newTabUrl": "",
+  "reuseEmptyNewTab": false,
   "warnBeforeClosingLastTab": true,
   "afterClosingTab": "previouslyActive",
   "tabReorderHaptics": true,

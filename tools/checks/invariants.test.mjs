@@ -6889,7 +6889,7 @@ test("a save dialog whose window closes asks again, and no popover covers a dial
   assert.match(kept, /void StandAlone\([\s\S]*if \(question\.session\.isPrivate\)\s*sessionWatch = [\s\S]*NSWindowWillCloseNotification[\s\S]*beginWithCompletionHandler:/, "a private dialog that stands alone leaves with its session");
   assert.match(kept, /Dismiss\(panel\);[\s\S]*AskAgain\(question, panel, parent, desk\)[\s\S]*watch\(NSWindowWillCloseNotification, recover\);[\s\S]*watch\(NSWindowDidEndSheetNotification[\s\S]*recover\(\)/);
   const popovers = withoutComments(read("crates/app/swift/popovers/Popovers.swift"));
-  assert.match(popovers, /anchorWindow\.sheetParent == nil, anchorWindow\.attachedSheet == nil,[\s\S]*?else \{\s*Self\.send\("closed"/);
+  assert.match(popovers, /anchorWindow\.sheetParent == nil, anchorWindow\.attachedSheet == nil,[^{]*else \{\s*Self\.send\("closed"/);
 });
 
 test("opening or closing a sheet never spins AppKit's slide animation on the main thread", () => {

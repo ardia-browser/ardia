@@ -500,7 +500,7 @@ function submitLine(submits: readonly SubmitControl[]): string {
 
 export async function cmdForm(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--selector": "value", "--all": "bool", "--scroll": "bool", "--no-scroll": "bool" }, { "-s": "--selector" });
-  if (args.length > 1) throw new Usage("Usage: ardia browse form [<selector>] [-s <selector>] [--all] [--scroll]");
+  if (args.length > (options["selector"] === undefined ? 1 : 0)) throw new Usage("Usage: ardia browse form [<selector> | -s <selector>] [--all] [--scroll]");
   const scope = (options["selector"] as string | undefined) ?? args[0] ?? null;
   const page = await ctx.state.page();
   await page.refreshFrames();

@@ -9,7 +9,9 @@ export const MARKDOWN_TYPES = ["text/markdown", "text/x-markdown"];
 const LINK = new RegExp(`\\[([^\\]]+)\\]\\(([^)${SPACE_CLASS}]+)\\)`, "g");
 const SKIP_BASE = new Set(["script", "style", "noscript", "template", "svg", "head"]);
 const SKIP = new Set([...SKIP_BASE, "nav", "footer"]);
-const BLOCK = new Set(["p", "div", "section", "article", "main", "header", "ul", "ol", "table", "tr", "blockquote", "pre", "br", "hr", "form", "dl", "dt", "dd"]);
+export const BLOCK = new Set(["p", "div", "section", "article", "main", "header", "ul", "ol", "table", "tr", "blockquote", "pre", "br", "hr", "form", "dl", "dt", "dd"]);
+export const LIKE_DIV = new Set(["address", "aside", "caption", "center", "details", "dialog", "dir", "fieldset", "figcaption", "figure", "footer", "hgroup", "legend", "listing", "menu", "nav", "optgroup", "option", "plaintext", "search", "summary", "xmp"]);
+const LIST = new Set(["dir", "menu"]);
 const HEADING = /^h[1-6]$/;
 const MARKDOWN_HEADING = /^#{1,6} /;
 
@@ -96,6 +98,7 @@ function linkLabel(label: string): string {
 export class TextExtractor {
   readonly lines: string[] = [];
   private buffer: string[] = [];
+  private marker = false;
   private skip = 0;
   private heading: number | null = null;
   private rowCells: string[] | null = null;
@@ -162,11 +165,29 @@ export class TextExtractor {
     this.lines.push(`${fence}${lang}`, code, fence);
   }
 
-  private flush(): void {
+  private takeText(): string {
     this.finishLink();
     const text = trimSpace(collapseSpaces(this.buffer.join("")));
-    if (text) this.lines.push(text);
     this.buffer = [];
+    if (!text || !this.marker) return text;
+    this.marker = false;
+    return `- ${text}`;
+  }
+
+  private flush(): void {
+    const text = this.takeText();
+    if (text) this.lines.push(text);
+    else if (!this.readable) this.dropMarker();
+  }
+
+  private dropMarker(): void {
+    if (this.marker) this.lines.push("-");
+    this.marker = false;
+  }
+
+  private finishItem(): void {
+    this.flush();
+    this.dropMarker();
   }
 
   private finishCell(): void {
@@ -185,6 +206,13 @@ export class TextExtractor {
     }
   }
 
+  private likeDiv(tag: string): string {
+    if (!this.readable || !LIKE_DIV.has(tag)) return tag;
+    if (this.heading === null || this.preDepth > 0) return LIST.has(tag) ? "ul" : "div";
+    this.data(" ");
+    return tag;
+  }
+
   private starttag(tag: string, attrs?: Attr[]): void {
     if (tag === "title") this.inTitle = true;
     if (this.skipTags.has(tag)) {
@@ -192,6 +220,7 @@ export class TextExtractor {
       return;
     }
     if (this.readable && this.skip) return;
+    tag = this.likeDiv(tag);
     if (this.readable && this.preDepth > 0) {
       if (tag === "pre") this.preDepth += 1;
       else if (tag === "br") this.preBuf.push("\n");
@@ -208,7 +237,7 @@ export class TextExtractor {
         this.finishRow();
         this.nestedTable = 0;
       }
-      this.flush();
+      this.finishItem();
       this.preDepth = 1;
       this.preBuf = [];
       this.preLang = codeLanguage(attrs);
@@ -250,13 +279,13 @@ export class TextExtractor {
     }
     if (this.readable && tag === "tr") {
       this.finishRow();
-      this.flush();
+      this.finishItem();
       this.rowCells = [];
       return;
     }
     if (this.readable && (tag === "td" || tag === "th")) {
       if (this.rowCells === null) {
-        this.flush();
+        this.finishItem();
         this.rowCells = [];
       }
       this.finishCell();
@@ -264,11 +293,11 @@ export class TextExtractor {
       return;
     }
     if (HEADING.test(tag)) {
-      this.flush();
+      this.finishItem();
       this.heading = Number(tag[1]);
     } else if (tag === "li") {
-      this.flush();
-      this.buffer.push("- ");
+      this.finishItem();
+      this.marker = true;
     } else if (BLOCK.has(tag)) this.flush();
   }
 
@@ -279,6 +308,7 @@ export class TextExtractor {
       return;
     }
     if (this.readable && this.skip) return;
+    tag = this.likeDiv(tag);
     if (this.readable && this.preDepth > 0) {
       if (tag === "pre") {
         this.preDepth -= 1;
@@ -317,12 +347,11 @@ export class TextExtractor {
       return;
     }
     if (HEADING.test(tag) && this.heading) {
-      this.finishLink();
-      const text = trimSpace(collapseSpaces(this.buffer.join("")));
-      this.buffer = [];
+      const text = this.takeText();
       if (text) this.lines.push("", `${"#".repeat(this.heading)} ${text}`, "");
       this.heading = null;
-    } else if (BLOCK.has(tag) || tag === "li") this.flush();
+    } else if (tag === "li" || tag === "ul" || tag === "ol") this.finishItem();
+    else if (BLOCK.has(tag)) this.flush();
   }
 
   private data(text: string): void {
@@ -340,7 +369,7 @@ export class TextExtractor {
       if (this.preDepth > 0) this.finishPre();
       this.finishRow();
     }
-    this.flush();
+    this.finishItem();
     const out: string[] = [];
     for (const line of this.lines) {
       if (line === "" && (out.length === 0 || out.at(-1) === "")) continue;

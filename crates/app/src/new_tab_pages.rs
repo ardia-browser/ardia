@@ -6,6 +6,7 @@ use std::sync::atomic::AtomicBool;
 use futures::channel::oneshot;
 use serde_json::Value;
 use state::actions::{Action, PageUpdate};
+use state::json::JsonFields;
 use state::new_tab_extensions::{
     NewTabCandidate, NewTabChoice, NewTabExtensions, NewTabPlace, NewTabVia, is_extension_id,
     new_tab_override_ranks, new_tab_place, same_page_address,
@@ -207,30 +208,23 @@ pub fn new_tab_candidates(reply: &Value, profile_dir: Option<&Path>) -> Vec<NewT
     let mut named: Vec<(String, NewTabCandidate)> = rows
         .iter()
         .filter_map(|row| {
-            let id = row.get("id").and_then(Value::as_str)?.to_owned();
+            let id = row.str_at("id")?.to_owned();
             let folder = row
-                .get("path")
-                .and_then(Value::as_str)
+                .str_at("path")
                 .filter(|path| !path.is_empty())
                 .map(PathBuf::from)
                 .or_else(|| {
-                    profile_dir.and_then(|dir| {
-                        store_folder(dir, &id, row.get("version").and_then(Value::as_str))
-                    })
+                    profile_dir.and_then(|dir| store_folder(dir, &id, row.str_at("version")))
                 });
             let new_tab_page = folder
                 .as_deref()
                 .and_then(crate::extension_package::new_tab_page);
             let new_tab_rank = new_tab_page.as_ref().and_then(|_| ranks.get(&id).copied());
-            let name = row
-                .get("name")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_lowercase();
+            let name = row.text_at("name").to_lowercase();
             Some((
                 name,
                 NewTabCandidate {
-                    enabled: row.get("enabled").and_then(Value::as_bool) == Some(true),
+                    enabled: row.flag_at("enabled"),
                     id,
                     new_tab_page,
                     new_tab_rank,

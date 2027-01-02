@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use engine::{BrowserEngine, EngineError, EngineTabId, LinkActivation, PageMessage};
 use serde_json::{Value, json};
+use state::json::JsonFields;
 use state::settings::{PeekModifier, SplitLinkModifier};
 use state::splits::SplitSide;
 use state::windows::WindowKind;
@@ -83,11 +84,11 @@ pub fn engine_link_open(data: &Value) -> Option<(EngineLinkOpen, String)> {
     if data.get("adoptId").is_some() || data.get("linkWait").is_some() {
         return None;
     }
-    if data.get("userGesture").and_then(Value::as_bool) != Some(true) {
+    if data.bool_at("userGesture") != Some(true) {
         return None;
     }
-    let url = data.get("url").and_then(Value::as_str)?;
-    let disposition = data.get("disposition").and_then(Value::as_str)?;
+    let url = data.str_at("url")?;
+    let disposition = data.str_at("disposition")?;
     if disposition == "incognito" {
         return private_link_url(url).then(|| (EngineLinkOpen::Private, url.to_owned()));
     }
@@ -216,8 +217,7 @@ pub fn click_px(data: &Value, main: bool) -> Option<[f32; 2]> {
         return None;
     }
     let at = |key: &str| {
-        data.get(key)
-            .and_then(Value::as_f64)
+        data.f64_at(key)
             .filter(|v| v.is_finite() && *v >= 0.0)
             .map(|v| v as f32)
     };
@@ -233,11 +233,10 @@ pub fn decide(
     now: Instant,
 ) -> Result<(LinkAction, String), &'static str> {
     let url = data
-        .get("url")
-        .and_then(Value::as_str)
+        .str_at("url")
         .filter(|u| u.len() <= MAX_PEEK_URL)
         .ok_or("no url")?;
-    let key = data.get("key").and_then(Value::as_str).unwrap_or_default();
+    let key = data.text_at("key");
     let other_site = key == "site";
     let action = if other_site {
         peeks_other_sites(state, tab).then_some(LinkAction::Peek)
@@ -320,7 +319,7 @@ impl AppCoordinator {
                 return;
             }
         };
-        if data.get("key").and_then(Value::as_str) != Some("site") {
+        if data.str_at("key") != Some("site") {
             MOUSE.with(|held| held.used = held.seq);
         }
         self.open_link(tab, action, url, click_px(&data, message.main_frame));
@@ -365,11 +364,7 @@ impl AppCoordinator {
     }
 
     pub(crate) fn engine_link_opened(&self, payload: &Value) {
-        let Some(engine_tab) = payload
-            .get("tab")
-            .and_then(Value::as_u64)
-            .and_then(EngineTabId::from_raw)
-        else {
+        let Some(engine_tab) = payload.u64_at("tab").and_then(EngineTabId::from_raw) else {
             return;
         };
         let data = payload.get("data");

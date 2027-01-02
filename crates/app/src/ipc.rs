@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use state::actions::{Action, NewTab};
+use state::json::JsonFields;
 use state::pin_share::page_tab_of;
 use state::{TabId, WindowId};
 
@@ -46,10 +47,7 @@ pub fn control_window(state: &state::BrowserState) -> Option<WindowId> {
 }
 
 fn text<'a>(params: &'a Value, key: &str) -> Option<&'a str> {
-    params
-        .get(key)
-        .and_then(Value::as_str)
-        .filter(|value| !value.is_empty())
+    params.str_at(key).filter(|value| !value.is_empty())
 }
 
 fn alias_url(url: &str) -> Result<String, ControlError> {
@@ -277,10 +275,7 @@ impl AppCoordinator {
                         window: window.clone(),
                         tab: NewTab {
                             url,
-                            background: params
-                                .get("background")
-                                .and_then(Value::as_bool)
-                                .unwrap_or(false),
+                            background: params.flag_at("background"),
                             ..NewTab::default()
                         },
                     })

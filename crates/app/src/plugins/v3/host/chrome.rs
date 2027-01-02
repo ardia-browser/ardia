@@ -3,6 +3,7 @@ use std::sync::Arc;
 use serde_json::{Map, Value, json};
 use shell::{HostModule, MountSpec, Signature};
 use state::docks::{DockEdge, DockOp, valid_panel_id};
+use state::json::JsonFields;
 use ui::chrome_slots::{Composition, SlotId, SlotPolicy, valid_panel_title};
 
 use super::super::manifest::valid_entry;
@@ -21,8 +22,7 @@ pub fn policy(ctx: &PluginCtx) -> SlotPolicy {
 
 fn view_of(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<ViewMount, String> {
     let view = options
-        .get("view")
-        .and_then(Value::as_str)
+        .str_at("view")
         .filter(|view| valid_entry(view))
         .ok_or("view must be a relative .ts, .tsx, .js or .jsx path inside the plugin")?;
     let export = match options.get("export") {
@@ -47,8 +47,7 @@ fn view_of(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<ViewMou
 
 pub fn slot_mount(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<SlotMount, String> {
     let slot = options
-        .get("slot")
-        .and_then(Value::as_str)
+        .str_at("slot")
         .and_then(SlotId::parse)
         .ok_or("slot must name a chrome slot like sidebar.footer")?;
     let mode = match options.get("mode") {
@@ -58,11 +57,7 @@ pub fn slot_mount(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<
             .and_then(Composition::parse)
             .ok_or("mode must be prepend, append, wrap or replace")?,
     };
-    let priority = options
-        .get("priority")
-        .and_then(Value::as_i64)
-        .unwrap_or(0)
-        .clamp(-1000, 1000) as i32;
+    let priority = options.i64_at("priority").unwrap_or(0).clamp(-1000, 1000) as i32;
     let key = super::super::manifest::slot_key(Some(slot), options.get("key"))?;
     super::super::manifest::check_page(&ctx.id, slot, mode, key.as_deref())?;
     Ok(SlotMount {
@@ -77,18 +72,15 @@ pub fn slot_mount(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<
 
 pub fn dock_mount(ctx: &Arc<PluginCtx>, options: &Map<String, Value>) -> Result<DockMount, String> {
     let id = options
-        .get("id")
-        .and_then(Value::as_str)
+        .str_at("id")
         .filter(|id| valid_panel_id(id))
         .ok_or("id must be 1 to 128 bytes with no spaces")?;
     let title = options
-        .get("title")
-        .and_then(Value::as_str)
+        .str_at("title")
         .filter(|title| !title.is_empty() && valid_panel_title(title))
         .ok_or("title must be 1 to 256 bytes")?;
     let edge = options
-        .get("edge")
-        .and_then(Value::as_str)
+        .str_at("edge")
         .and_then(DockEdge::parse)
         .ok_or("edge must be left, right, top or bottom")?;
     Ok(DockMount {

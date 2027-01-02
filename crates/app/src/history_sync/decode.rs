@@ -3,6 +3,7 @@ use serde::Deserialize;
 use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde_json::Value;
 use state::history::{HistoryEntry, MAX_ENTRIES};
+use state::json::JsonFields;
 use state::omnibox::safety::clean_title;
 use sync::adapters::history::is_web_page_url;
 
@@ -127,27 +128,14 @@ impl<'de, const LIMIT: usize> Deserialize<'de> for StreamedHistoryReply<LIMIT> {
 
 pub fn engine_entries(answer: &Value) -> Vec<HistoryEntry> {
     answer
-        .get("entries")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .items_at("entries")
         .take(MAX_ENTRIES)
         .filter_map(|row| {
             WireHistoryRow {
                 u: row.get("u")?.as_str()?.to_owned(),
-                t: row
-                    .get("t")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
-                n: row.get("n").and_then(Value::as_u64),
-                v: row
-                    .get("v")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
-                    .filter_map(Value::as_f64)
-                    .collect(),
+                t: row.text_at("t").to_owned(),
+                n: row.u64_at("n"),
+                v: row.items_at("v").filter_map(Value::as_f64).collect(),
             }
             .into_entry()
         })

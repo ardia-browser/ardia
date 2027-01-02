@@ -327,28 +327,18 @@ pub fn connected_with(connection: u64, writer: Writer, permit: Permit) {
 
 pub fn closed(connection: u64) {
     crate::control_decide::drop_responder(connection);
-    let stop = with_book(|book| {
-        book.writers.remove(&connection);
-        book.queues.remove(&connection);
-        book.pending_replay
-            .retain(|(listed, _), _| *listed != connection);
-        book.launch_sent.remove(&connection);
-        book.subs.remove(&connection);
-        if !wants(book, "bookmarks.changed")
-            && let Some(prev) = &mut book.prev
-        {
-            prev.bookmarks = None;
-        }
-        book.subs.is_empty()
-    });
-    refresh_user_idle();
-    if stop {
-        stop_watching();
-    }
+    leave(connection, true);
 }
 
 pub fn retire_connection(connection: u64) {
+    leave(connection, false);
+}
+
+fn leave(connection: u64, hung_up: bool) {
     let stop = with_book(|book| {
+        if hung_up {
+            book.writers.remove(&connection);
+        }
         book.queues.remove(&connection);
         book.pending_replay
             .retain(|(listed, _), _| *listed != connection);

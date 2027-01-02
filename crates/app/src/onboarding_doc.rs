@@ -1,5 +1,6 @@
 use std::path::Path;
 
+use state::json::JsonFields;
 use state::persistence::DataDir;
 use state::persistence::documents::{self, Onboarding};
 use state::store::now_ms;
@@ -10,12 +11,7 @@ pub fn read(dir: &Path) -> Option<OnboardingRecord> {
     let doc = documents::load_onboarding(&DataDir::new(dir))?;
     Some(OnboardingRecord {
         completed: doc.completed(),
-        mode: if doc
-            .extra
-            .get("customSetup")
-            .and_then(serde_json::Value::as_bool)
-            == Some(true)
-        {
+        mode: if doc.extra.flag_at("customSetup") {
             SetupMode::Custom
         } else {
             SetupMode::Quick
@@ -165,11 +161,7 @@ pub fn mark_dismissed(dir: &Path) {
 
 pub fn intro_music_muted(dir: &Path) -> bool {
     documents::load_onboarding(&DataDir::new(dir))
-        .and_then(|doc| {
-            doc.extra
-                .get("introMusicMuted")
-                .and_then(serde_json::Value::as_bool)
-        })
+        .and_then(|doc| doc.extra.bool_at("introMusicMuted"))
         .unwrap_or(false)
 }
 

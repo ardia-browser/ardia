@@ -1,4 +1,5 @@
 use crate::ids::{ProfileId, RuleId};
+use crate::json::JsonFields;
 use crate::macros::string_enum;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
@@ -83,10 +84,7 @@ impl Target {
             _ => return None,
         };
         let open = OpenAs::from_key(fields.get("open")?.as_str()?)?;
-        let group_key = fields
-            .get("groupKey")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let group_key = fields.string_at("groupKey");
         Some(
             Target {
                 profile_id,
@@ -141,7 +139,7 @@ pub struct Route {
 
 fn condition_from_value(value: &Value) -> Option<LinkCondition> {
     let fields = value.as_object()?;
-    let text = |key: &str| fields.get(key).and_then(Value::as_str).map(str::to_owned);
+    let text = |key: &str| fields.string_at(key);
     let condition = match fields.get("kind")?.as_str()? {
         "any" => LinkCondition::Any,
         "site" => LinkCondition::Site(text("host")?),
@@ -200,8 +198,7 @@ impl AirTrafficConfig {
     pub fn from_value(doc: &Value) -> AirTrafficConfig {
         let mut seen = std::collections::HashSet::new();
         let rules = doc
-            .get("rules")
-            .and_then(Value::as_array)
+            .array_at("rules")
             .map(|rows| {
                 rows.iter()
                     .filter_map(Rule::from_value)
@@ -210,10 +207,7 @@ impl AirTrafficConfig {
                     .collect()
             })
             .unwrap_or_default();
-        let fallback = doc
-            .get("fallback")
-            .and_then(Value::as_object)
-            .and_then(Target::from_fields);
+        let fallback = doc.object_at("fallback").and_then(Target::from_fields);
         AirTrafficConfig {
             rules,
             fallback,

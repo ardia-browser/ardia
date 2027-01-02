@@ -385,10 +385,20 @@ pub(super) fn pinned_chain(
 }
 
 pub(crate) fn section_of(s: &BrowserState, w: &BrowserWindow, profile: &ProfileId) -> Section {
+    section_where(s, w, profile, true, |_| true)
+}
+
+pub(super) fn section_where(
+    s: &BrowserState,
+    w: &BrowserWindow,
+    profile: &ProfileId,
+    pinned: bool,
+    holds: impl Fn(&Tab) -> bool,
+) -> Section {
     let mine: Vec<Arc<TabGroup>> = s
         .groups
         .values()
-        .filter(|g| g.pinned && g.window_id == w.id && g.profile_id == *profile)
+        .filter(|g| g.pinned == pinned && g.window_id == w.id && g.profile_id == *profile)
         .cloned()
         .collect();
     let own_ids: HashSet<GroupId> = mine.iter().map(|g| g.id.clone()).collect();
@@ -399,15 +409,12 @@ pub(crate) fn section_of(s: &BrowserState, w: &BrowserWindow, profile: &ProfileI
         let Some(t) = s.tabs.get(id) else {
             continue;
         };
-        if t.profile_id != *profile {
+        if t.profile_id != *profile || !holds(t) {
             continue;
         }
-        let g = if t.pin.is_some() {
-            None
-        } else {
-            inner.get(id).cloned()
-        };
-        if t.pin.is_none() && g.is_none() {
+        let tile = pinned && t.pin.is_some();
+        let g = inner.get(id).filter(|_| !tile).cloned();
+        if pinned && !tile && g.is_none() {
             continue;
         }
         if let Some(g) = g.as_ref() {

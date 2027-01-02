@@ -89,11 +89,7 @@ impl EffectiveLayout {
 pub struct TileFolder {
     pub id: String,
     pub name: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::option_millis"
-    )]
+    #[serde(default, with = "json::stamp", skip_serializing_if = "Option::is_none")]
     pub renamed_at: Option<Millis>,
 }
 
@@ -330,12 +326,7 @@ pub fn page_from_disk<'de, D: Deserializer<'de>>(deserializer: D) -> Result<TabP
 pub struct LiveItem {
     pub folder_id: String,
     pub item_id: String,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub completed: bool,
 }
 

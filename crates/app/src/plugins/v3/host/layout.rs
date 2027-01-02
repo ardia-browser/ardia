@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use serde_json::{Map, Value, json};
 use state::groups::GroupColor;
+use state::json::JsonFields;
 use state::model::Orientation;
 use state::saved_layout::{
     LayoutFolder, LayoutGroup, LayoutPin, LayoutSlot, LayoutSplit, LayoutTab, MAX_LAYOUT_GROUPS,
@@ -162,14 +163,11 @@ fn safe_favicon(raw: &str) -> Option<String> {
 }
 
 fn text<'a>(fields: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
-    fields
-        .get(name)
-        .and_then(Value::as_str)
-        .filter(|t| !t.is_empty())
+    fields.str_at(name).filter(|t| !t.is_empty())
 }
 
 fn flag(fields: &Map<String, Value>, name: &str) -> bool {
-    fields.get(name).and_then(Value::as_bool).unwrap_or(false)
+    fields.flag_at(name)
 }
 
 fn size(value: Option<&Value>) -> f64 {
@@ -318,10 +316,7 @@ pub fn parse_restore(
             container,
             pin_key,
             url,
-            title: clip(
-                fields.get("title").and_then(Value::as_str).unwrap_or(""),
-                MAX_LAYOUT_TITLE_BYTES,
-            ),
+            title: clip(fields.text_at("title"), MAX_LAYOUT_TITLE_BYTES),
             favicon: text(fields, "favicon").and_then(safe_favicon),
             profile: checked_profile(text(fields, "profile")).map_err(|e| format!("{at}: {e}"))?,
             pin: pin_of(fields),
@@ -380,12 +375,12 @@ pub fn parse_restore(
                 .enumerate()
                 .map(|(n, slot)| {
                     let at = format!("splits[{i}].slots[{n}]");
-                    match slot.get("stack").and_then(Value::as_array) {
+                    match slot.array_at("stack") {
                         Some(stack) => {
                             let [a, b] = stack.as_slice() else {
                                 return Err(format!("{at}.stack must name two tabs"));
                             };
-                            let shares = slot.get("stackSizes").and_then(Value::as_array);
+                            let shares = slot.array_at("stackSizes");
                             let share = |k: usize| size(shares.and_then(|s| s.get(k)));
                             Ok(LayoutSlot::Stack {
                                 size: size(slot.get("size")),

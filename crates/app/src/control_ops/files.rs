@@ -4,6 +4,7 @@ use std::time::Duration;
 use engine::{ArmedPanel, EngineTabId, EngineWindowId, FileChooserAsk, FilePanelAsk};
 use serde_json::{Value, json};
 use state::downloads::Download;
+use state::json::JsonFields;
 use state::tabs::Tab;
 use state::{BrowserState, TabId, WindowId};
 
@@ -81,7 +82,7 @@ fn arm_id() -> Option<String> {
 }
 
 fn id_list(p: &Value) -> Option<Vec<String>> {
-    p.get("arms").and_then(Value::as_array).map(|arms| {
+    p.array_at("arms").map(|arms| {
         arms.iter()
             .filter_map(Value::as_str)
             .map(str::to_owned)
@@ -92,8 +93,7 @@ fn id_list(p: &Value) -> Option<Vec<String>> {
 fn arm_upload(c: &AppCoordinator, _: u64, p: Value, done: Done) {
     let tab = or_done!(tab_of(&now(c), p.get("tab")), done);
     let paths = p
-        .get("paths")
-        .and_then(Value::as_array)
+        .array_at("paths")
         .map(|paths| {
             paths
                 .iter()
@@ -113,11 +113,7 @@ fn arm_download(c: &AppCoordinator, _: u64, p: Value, done: Done) {
         },
         None => None,
     };
-    let path = p
-        .get("path")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let path = p.text_at("path").to_owned();
     arm(c, Kind::Download, tab, vec![path], &p, done);
 }
 
@@ -151,11 +147,8 @@ fn arm(
         window: tab.as_ref().map(|t| t.window_id.as_str().to_owned()),
         document,
         paths,
-        once: p.get("once").and_then(Value::as_bool).unwrap_or(true),
-        seconds: p
-            .get("seconds")
-            .and_then(Value::as_u64)
-            .unwrap_or(DEFAULT_ARM_SECONDS),
+        once: p.bool_at("once").unwrap_or(true),
+        seconds: p.u64_at("seconds").unwrap_or(DEFAULT_ARM_SECONDS),
         engine_profile: tab.as_ref().map(|t| s.engine_profile(&t.profile_id)),
         profile_dir: tab
             .as_ref()

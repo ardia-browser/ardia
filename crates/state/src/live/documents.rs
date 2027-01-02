@@ -1,3 +1,4 @@
+use crate::json::JsonFields;
 use serde_json::{Value, json};
 
 use super::github::parse_time;
@@ -44,7 +45,7 @@ pub fn notion_search_body() -> Value {
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {
-    value.get(key).and_then(Value::as_str)
+    value.str_at(key)
 }
 
 fn rich(value: Option<&Value>) -> String {
@@ -63,8 +64,7 @@ fn notion_title(page: &Value) -> String {
     let title = match page.get("title") {
         Some(title) => rich(Some(title)),
         None => page
-            .get("properties")
-            .and_then(Value::as_object)
+            .object_at("properties")
             .and_then(|props| props.values().find(|v| text(v, "type") == Some("title")))
             .map(|v| rich(v.get("title")))
             .unwrap_or_default(),
@@ -99,14 +99,8 @@ pub fn map_notion(search: &Value, users: Option<&Value>, workspace: Option<&str>
             .and_then(|(_, n)| n.clone())
     };
     search
-        .get("results")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|p| {
-            p.get("archived").and_then(Value::as_bool) != Some(true)
-                && p.get("in_trash").and_then(Value::as_bool) != Some(true)
-        })
+        .items_at("results")
+        .filter(|p| p.bool_at("archived") != Some(true) && p.bool_at("in_trash") != Some(true))
         .filter_map(|p| {
             let icon = p.get("icon").and_then(|i| match text(i, "type") {
                 Some("emoji") => text(i, "emoji").map(str::to_owned),
@@ -155,10 +149,7 @@ pub fn map_confluence(search: &Value, site: &str) -> Vec<LiveItem> {
         .map(str::to_owned)
         .unwrap_or_else(|| format!("{}/wiki", site.trim_end_matches('/')));
     search
-        .get("results")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .items_at("results")
         .filter_map(|r| {
             let space = r
                 .pointer("/space/name")
@@ -227,7 +218,7 @@ fn drive_recency(file: &Value) -> i64 {
 }
 
 pub fn map_drive_reply(reply: &Value) -> Result<Vec<LiveItem>, super::LiveError> {
-    if reply.get("incompleteSearch").and_then(Value::as_bool) == Some(true) {
+    if reply.flag_at("incompleteSearch") {
         return Err(super::LiveError::new(
             super::LiveErrorKind::Other,
             "Google Drive returned an incomplete search across shared drives",
@@ -238,10 +229,7 @@ pub fn map_drive_reply(reply: &Value) -> Result<Vec<LiveItem>, super::LiveError>
 
 pub fn map_drive(files: &Value) -> Vec<LiveItem> {
     files
-        .get("files")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .items_at("files")
         .filter_map(|f| {
             let kind = drive_kind(text(f, "mimeType").unwrap_or_default());
             Some(LiveItem {
@@ -272,14 +260,13 @@ pub fn map_drive(files: &Value) -> Vec<LiveItem> {
 }
 
 pub fn map_bitbucket(pr: &Value, statuses: Option<&Value>) -> Option<LiveItem> {
-    let id = pr.get("id").and_then(Value::as_u64)?;
+    let id = pr.u64_at("id")?;
     let repo = pr
         .pointer("/destination/repository/full_name")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let reviewers: Vec<&Value> = pr
-        .get("participants")
-        .and_then(Value::as_array)
+        .array_at("participants")
         .map(|p| {
             p.iter()
                 .filter(|p| text(p, "role") == Some("REVIEWER"))
@@ -345,7 +332,7 @@ pub fn map_bitbucket(pr: &Value, statuses: Option<&Value>) -> Option<LiveItem> {
                 .pointer("/author/links/avatar/href")
                 .and_then(Value::as_str)
                 .map(str::to_owned),
-            draft: pr.get("draft").and_then(Value::as_bool).unwrap_or(false),
+            draft: pr.flag_at("draft"),
             head_ref: pr
                 .pointer("/source/branch/name")
                 .and_then(Value::as_str)
@@ -359,7 +346,7 @@ pub fn map_bitbucket(pr: &Value, statuses: Option<&Value>) -> Option<LiveItem> {
             review,
             mergeable: Mergeable::Unknown,
             checks,
-            comments: pr.get("comment_count").and_then(Value::as_u64).unwrap_or(0),
+            comments: pr.u64_at("comment_count").unwrap_or(0),
             comments_unknown: false,
             unresolved_threads: 0,
             additions: 0,

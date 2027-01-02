@@ -4,6 +4,7 @@ use std::time::Duration;
 use base64::Engine as _;
 use serde_json::{Map, Value, json};
 use shell::Responder;
+use state::json::JsonFields;
 
 use super::super::process::decode;
 use super::{
@@ -22,8 +23,7 @@ pub(super) struct FetchInit {
 
 pub(super) fn fetch_init(options: &Map<String, Value>) -> Result<FetchInit, String> {
     let method = options
-        .get("method")
-        .and_then(Value::as_str)
+        .str_at("method")
         .unwrap_or("GET")
         .to_ascii_uppercase();
     if method.is_empty() || method.len() > 16 || !method.chars().all(|c| c.is_ascii_alphabetic()) {
@@ -40,7 +40,7 @@ pub(super) fn fetch_init(options: &Map<String, Value>) -> Result<FetchInit, Stri
         (None | Some(Value::Null), None | Some(Value::Null)) => None,
         _ => return Err("body must be a string".into()),
     };
-    let timeout = match options.get("timeoutMs").and_then(Value::as_u64) {
+    let timeout = match options.u64_at("timeoutMs") {
         Some(ms) => Duration::from_millis(ms).min(MAX_TIMEOUT),
         None => DEFAULT_TIMEOUT,
     };
@@ -56,10 +56,7 @@ pub(super) fn fetch_init(options: &Map<String, Value>) -> Result<FetchInit, Stri
         headers,
         body,
         timeout,
-        stream: options
-            .get("stream")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        stream: options.flag_at("stream"),
     })
 }
 

@@ -6,6 +6,7 @@ use engine::{Adoption, EngineTabId, EngineWindowId, Rect};
 use serde_json::{Value, json};
 use state::TabId;
 use state::actions::Action;
+use state::json::JsonFields;
 
 use super::kit::{failed, no_window, refused};
 use super::table::{Done, SocketMethod, method};
@@ -75,13 +76,10 @@ impl ControlIdle {
 }
 
 fn connections_in(payload: &Value) -> u64 {
-    if payload.get("state").and_then(Value::as_str) != Some("on") {
+    if payload.str_at("state") != Some("on") {
         return 0;
     }
-    payload
-        .get("connections")
-        .and_then(Value::as_u64)
-        .unwrap_or(0)
+    payload.u64_at("connections").unwrap_or(0)
 }
 
 fn with_book<R>(c: &AppCoordinator, run: impl FnOnce(&mut Offscreen) -> R) -> R {
@@ -200,8 +198,7 @@ fn count(field: &'static str) {
 fn offscreen(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let state = c.store().snapshot();
     let Some(tab) = params
-        .get("tab")
-        .and_then(Value::as_str)
+        .str_at("tab")
         .filter(|tab| eligible_tab(&state, tab))
         .map(TabId::new)
     else {

@@ -66,11 +66,7 @@ impl AppCoordinator {
             "ac_autofill_cards",
             json!({}),
             move |c, reply| {
-                let saved = reply
-                    .get("cards")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+                let saved = reply.array_at("cards").cloned().unwrap_or_default();
                 if saved
                     .iter()
                     .any(|s| text(s, "last4") == last4 && text(s, "network") == network)
@@ -119,11 +115,7 @@ impl AppCoordinator {
             "ac_autofill_addresses",
             json!({}),
             move |c, reply| {
-                let saved = reply
-                    .get("addresses")
-                    .and_then(Value::as_array)
-                    .cloned()
-                    .unwrap_or_default();
+                let saved = reply.array_at("addresses").cloned().unwrap_or_default();
                 if let Some((kind, payload, fields)) = address_offer(&saved, &address) {
                     c.webkit_enqueue_offer(
                         &tab,

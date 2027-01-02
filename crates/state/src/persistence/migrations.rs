@@ -1,4 +1,5 @@
 use crate::ids::ProfileId;
+use crate::json::JsonFields;
 use crate::omnibox::url::host_of;
 use serde_json::{Map, Value, json};
 
@@ -20,7 +21,7 @@ pub struct RowShape {
 }
 
 fn filed_under(key: &str, row: &Value) -> bool {
-    row.get("id").and_then(Value::as_str) == Some(key)
+    row.str_at("id") == Some(key)
 }
 
 pub fn table_rows(table: &Map<String, Value>) -> Vec<Value> {
@@ -32,11 +33,7 @@ pub fn table_rows(table: &Map<String, Value>) -> Vec<Value> {
     table
         .iter()
         .filter(|(k, row)| {
-            filed_under(k, row)
-                || !row
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .is_some_and(|id| filed.contains(id))
+            filed_under(k, row) || !row.str_at("id").is_some_and(|id| filed.contains(id))
         })
         .map(|(_, row)| row.clone())
         .collect()
@@ -164,12 +161,10 @@ fn own_tab_mutes(doc: &mut Map<String, Value>) {
     }
     each_snapshot(doc, |tab| {
         let incognito = tab
-            .get("profileId")
-            .and_then(Value::as_str)
+            .str_at("profileId")
             .is_some_and(|p| p.starts_with("incognito:"));
         let muted_site = tab
-            .get("url")
-            .and_then(Value::as_str)
+            .str_at("url")
             .map(host_of)
             .is_some_and(|host| !host.is_empty() && sites.contains(&host));
         if tab.get("muted") == Some(&Value::Bool(true)) && !incognito && muted_site {
@@ -187,8 +182,7 @@ fn tab_pages(doc: &mut Map<String, Value>) {
         }
         let asleep = tab.get("unloaded") == Some(&Value::Bool(true));
         let wake = tab
-            .get("wakeAdoptId")
-            .and_then(Value::as_str)
+            .str_at("wakeAdoptId")
             .filter(|w| w.starts_with(crate::model::RESTORE_PREFIX))
             .map(str::to_owned);
         for key in LEGACY_PAGE_FIELDS {
@@ -266,15 +260,11 @@ fn slots_from_panes(ids: &[String], sizes: Option<&Value>, stack: Option<&Value>
 }
 
 fn with_slots(split: &mut Map<String, Value>, ids_key: &str) {
-    let Some(ids) = split
-        .get(ids_key)
-        .and_then(Value::as_array)
-        .and_then(|list| {
-            list.iter()
-                .map(|v| v.as_str().map(str::to_owned))
-                .collect::<Option<Vec<String>>>()
-        })
-    else {
+    let Some(ids) = split.array_at(ids_key).and_then(|list| {
+        list.iter()
+            .map(|v| v.as_str().map(str::to_owned))
+            .collect::<Option<Vec<String>>>()
+    }) else {
         return;
     };
     let slots = slots_from_panes(&ids, split.get("sizes"), split.get("stack"));
@@ -325,7 +315,7 @@ fn settings_meta(doc: &mut Map<String, Value>) {
     let mut chosen = strings_of(settings.get("chosen"));
     let mut inferred = strings_of(settings.get("inferred"));
     if settings.get("newTabButtonPosition").is_none()
-        && settings.get("newTabPosition").and_then(Value::as_str) == Some("top")
+        && settings.str_at("newTabPosition") == Some("top")
     {
         settings.insert("newTabButtonPosition".into(), "top".into());
         for keys in [chosen.as_mut(), inferred.as_mut()].into_iter().flatten() {
@@ -409,7 +399,7 @@ fn pin_choice_stamps(doc: &mut Map<String, Value>) {
 }
 
 fn without_untouched_setting(doc: &mut Map<String, Value>, key: &str, old: Value) {
-    let Some(settings) = doc.get("settings").and_then(Value::as_object) else {
+    let Some(settings) = doc.object_at("settings") else {
         return;
     };
     if settings.get(key) != Some(&old) {

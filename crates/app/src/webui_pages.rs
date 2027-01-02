@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use state::json::JsonFields;
 use state::{BrowserState, BrowserStore, Interest, Subscription, Topics};
 
 pub const MAX_RECENT_PAGES: usize = 3;
@@ -131,11 +132,7 @@ pub fn saved_value(sample: &Sample) -> Value {
 pub fn read_saved(value: &Value) -> Option<Sample> {
     let at = value.get("at")?.as_i64()?;
     let session_start = value.get("session_start")?.as_i64()?;
-    let pages = value
-        .get("pages")
-        .and_then(Value::as_str)
-        .map(read_pages)
-        .unwrap_or_default();
+    let pages = value.str_at("pages").map(read_pages).unwrap_or_default();
     Some(Sample {
         at,
         session_start,

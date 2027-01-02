@@ -87,11 +87,23 @@ struct OpSpec {
     fields: &'static [(&'static str, Kind)],
 }
 
-const SPECS: &[OpSpec] = &[
+const fn op(
+    name: &'static str,
+    required: &'static [&'static str],
+    fields: &'static [(&'static str, Kind)],
+) -> OpSpec {
     OpSpec {
-        name: "open",
-        required: &["urls"],
-        fields: &[
+        name,
+        required,
+        fields,
+    }
+}
+
+const SPECS: &[OpSpec] = &[
+    op(
+        "open",
+        &["urls"],
+        &[
             ("urls", Kind::Urls),
             ("window", Kind::Id),
             ("profile", Kind::Profile),
@@ -102,11 +114,11 @@ const SPECS: &[OpSpec] = &[
             ("activate", Kind::Bool),
             ("container", Kind::Text),
         ],
-    },
-    OpSpec {
-        name: "tab.move",
-        required: &["tabs"],
-        fields: &[
+    ),
+    op(
+        "tab.move",
+        &["tabs"],
+        &[
             ("tabs", Kind::Refs),
             ("group", Kind::GroupOrNull),
             ("before", Kind::Ref),
@@ -114,61 +126,33 @@ const SPECS: &[OpSpec] = &[
             ("window", Kind::Id),
             ("profile", Kind::Profile),
         ],
-    },
-    OpSpec {
-        name: "tab.pin",
-        required: &["tabs"],
-        fields: &[("tabs", Kind::Refs), ("as", Kind::PinAs)],
-    },
-    OpSpec {
-        name: "tab.unpin",
-        required: &["tabs"],
-        fields: &[("tabs", Kind::Refs)],
-    },
-    OpSpec {
-        name: "tab.activate",
-        required: &["tab"],
-        fields: &[("tab", Kind::Ref)],
-    },
-    OpSpec {
-        name: "tab.mute",
-        required: &["tabs"],
-        fields: &[("tabs", Kind::Refs)],
-    },
-    OpSpec {
-        name: "tab.unmute",
-        required: &["tabs"],
-        fields: &[("tabs", Kind::Refs)],
-    },
-    OpSpec {
-        name: "tab.sleep",
-        required: &["tabs"],
-        fields: &[("tabs", Kind::Refs)],
-    },
-    OpSpec {
-        name: "tab.wake",
-        required: &["tabs"],
-        fields: &[("tabs", Kind::Refs)],
-    },
-    OpSpec {
-        name: "tab.close",
-        required: &["tabs"],
-        fields: &[("tabs", Kind::Refs)],
-    },
-    OpSpec {
-        name: "tab.rename",
-        required: &["tab", "title"],
-        fields: &[("tab", Kind::Ref), ("title", Kind::TextOrNull)],
-    },
-    OpSpec {
-        name: "tab.icon",
-        required: &["tab", "icon"],
-        fields: &[("tab", Kind::Ref), ("icon", Kind::Icon)],
-    },
-    OpSpec {
-        name: "group.create",
-        required: &[],
-        fields: &[
+    ),
+    op(
+        "tab.pin",
+        &["tabs"],
+        &[("tabs", Kind::Refs), ("as", Kind::PinAs)],
+    ),
+    op("tab.unpin", &["tabs"], &[("tabs", Kind::Refs)]),
+    op("tab.activate", &["tab"], &[("tab", Kind::Ref)]),
+    op("tab.mute", &["tabs"], &[("tabs", Kind::Refs)]),
+    op("tab.unmute", &["tabs"], &[("tabs", Kind::Refs)]),
+    op("tab.sleep", &["tabs"], &[("tabs", Kind::Refs)]),
+    op("tab.wake", &["tabs"], &[("tabs", Kind::Refs)]),
+    op("tab.close", &["tabs"], &[("tabs", Kind::Refs)]),
+    op(
+        "tab.rename",
+        &["tab", "title"],
+        &[("tab", Kind::Ref), ("title", Kind::TextOrNull)],
+    ),
+    op(
+        "tab.icon",
+        &["tab", "icon"],
+        &[("tab", Kind::Ref), ("icon", Kind::Icon)],
+    ),
+    op(
+        "group.create",
+        &[],
+        &[
             ("tabs", Kind::Refs),
             ("urls", Kind::Urls),
             ("window", Kind::Id),
@@ -182,22 +166,22 @@ const SPECS: &[OpSpec] = &[
             ("before", Kind::Ref),
             ("after", Kind::Ref),
         ],
-    },
-    OpSpec {
-        name: "group.update",
-        required: &["group"],
-        fields: &[
+    ),
+    op(
+        "group.update",
+        &["group"],
+        &[
             ("group", Kind::Group),
             ("name", Kind::Text),
             ("icon", Kind::Icon),
             ("color", Kind::Color),
             ("collapsed", Kind::Bool),
         ],
-    },
-    OpSpec {
-        name: "group.move",
-        required: &["group"],
-        fields: &[
+    ),
+    op(
+        "group.move",
+        &["group"],
+        &[
             ("group", Kind::Group),
             ("parent", Kind::GroupOrNull),
             ("pinned", Kind::Bool),
@@ -206,22 +190,10 @@ const SPECS: &[OpSpec] = &[
             ("window", Kind::Id),
             ("profile", Kind::Profile),
         ],
-    },
-    OpSpec {
-        name: "group.ungroup",
-        required: &["group"],
-        fields: &[("group", Kind::Group)],
-    },
-    OpSpec {
-        name: "group.close",
-        required: &["group"],
-        fields: &[("group", Kind::Group)],
-    },
-    OpSpec {
-        name: "group.delete",
-        required: &["group"],
-        fields: &[("group", Kind::Group)],
-    },
+    ),
+    op("group.ungroup", &["group"], &[("group", Kind::Group)]),
+    op("group.close", &["group"], &[("group", Kind::Group)]),
+    op("group.delete", &["group"], &[("group", Kind::Group)]),
 ];
 
 #[derive(Clone, Debug, PartialEq)]

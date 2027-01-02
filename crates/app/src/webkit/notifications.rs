@@ -8,6 +8,7 @@ use std::time::Duration;
 
 use engine::{PermissionRequest, PermissionResult};
 use serde_json::{Value, json};
+use state::json::JsonFields;
 use state::windows::WindowKind;
 use state::{Action, TabId};
 
@@ -246,10 +247,7 @@ pub fn reply_script(detail: &Value) -> String {
 }
 
 fn text(data: &Value, key: &str) -> String {
-    data.get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+    data.text_at(key).to_owned()
 }
 
 pub fn scope_of(data: &Value, origin: &str) -> Option<String> {
@@ -963,10 +961,7 @@ impl AppCoordinator {
 
     pub(crate) fn webkit_notification(&self, tab: &TabId, message: &PageMessage) {
         let data = message.data.clone();
-        let (Some(kind), Some(id)) = (
-            data.get("type").and_then(Value::as_str).map(str::to_owned),
-            data.get("id").and_then(Value::as_str).map(str::to_owned),
-        ) else {
+        let (Some(kind), Some(id)) = (data.string_at("type"), data.string_at("id")) else {
             return;
         };
         let page = self.webkit_page_site(tab);
@@ -988,7 +983,7 @@ impl AppCoordinator {
                 if private {
                     return;
                 }
-                let persistent = data.get("persistent").and_then(Value::as_bool) == Some(true);
+                let persistent = data.flag_at("persistent");
                 let scope = scope_of(&data, &origin);
                 if persistent && scope.is_none() {
                     return;
@@ -1014,8 +1009,8 @@ impl AppCoordinator {
                             "icon": text(&data, "icon"),
                             "tag": text(&data, "tag"),
                             "data": data.get("data").cloned().unwrap_or(Value::Null),
-                            "silent": data.get("silent").and_then(Value::as_bool).unwrap_or(false),
-                            "requireInteraction": data.get("requireInteraction").and_then(Value::as_bool).unwrap_or(false),
+                            "silent": data.flag_at("silent"),
+                            "requireInteraction": data.flag_at("requireInteraction"),
                             "timestamp": data.get("timestamp").cloned().unwrap_or_else(|| json!(now_ms())),
                         });
                         let replaced = remember_shown(ShownEntry {
@@ -1039,7 +1034,7 @@ impl AppCoordinator {
                             body: text(&data, "body"),
                             icon,
                             tag: text(&data, "tag"),
-                            silent: data.get("silent").and_then(Value::as_bool).unwrap_or(false),
+                            silent: data.flag_at("silent"),
                             origin,
                         },
                     );
@@ -1521,14 +1516,8 @@ impl AppCoordinator {
                 &page.profile,
                 &page.origin,
                 &page.scope,
-                page.entry
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-                page.entry
-                    .get("body")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
+                page.entry.text_at("title"),
+                page.entry.text_at("body"),
                 &page.tag,
                 action,
             );

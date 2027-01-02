@@ -3,9 +3,10 @@ use std::sync::Arc;
 
 use engine::Services;
 use parking_lot::Mutex;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use state::bookmarks::{BookmarkNode, BookmarkTree, bookmark_uuid_for, is_bookmark_uuid};
 use state::ids::BookmarkId;
+use state::json::JsonFields;
 use state::store::ReplaceBookmarksOutcome;
 use state::sync_engine::IndexMap;
 use state::{Action, BrowserState, ProfileId};
@@ -26,6 +27,12 @@ pub struct FlatNode {
     pub url: Option<String>,
     pub added_at: i64,
     pub key: Option<String>,
+}
+
+impl FlatNode {
+    fn sync_key(&self) -> Option<&str> {
+        self.key.as_deref().filter(|key| !key.is_empty())
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -103,32 +110,20 @@ fn engine_node(value: &Value, id: &str, parent: Option<&str>, flat: &mut Flat, d
     if depth > state::bookmarks::MAX_BOOKMARK_DEPTH + 1 || flat.nodes.contains_key(id) {
         return;
     }
-    let folder = value.get("k").and_then(Value::as_str) != Some("u");
+    let folder = value.str_at("k") != Some("u");
     flat.nodes.insert(
         id.to_owned(),
         FlatNode {
             folder,
             parent: parent.map(str::to_owned),
-            title: value
-                .get("t")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned(),
-            url: (!folder).then(|| {
-                value
-                    .get("u")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned()
-            }),
+            title: value.text_at("t").to_owned(),
+            url: (!folder).then(|| value.text_at("u").to_owned()),
             added_at: value
-                .get("a")
-                .and_then(Value::as_f64)
+                .f64_at("a")
                 .filter(|a| a.is_finite())
                 .map_or(0, |a| a as i64),
             key: value
-                .get("key")
-                .and_then(Value::as_str)
+                .str_at("key")
                 .filter(|k| !k.is_empty())
                 .map(str::to_owned),
         },
@@ -138,13 +133,8 @@ fn engine_node(value: &Value, id: &str, parent: Option<&str>, flat: &mut Flat, d
     }
     let mut kids = Vec::new();
     if depth <= state::bookmarks::MAX_BOOKMARK_DEPTH {
-        for child in value
-            .get("c")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let Some(child_id) = child.get("id").and_then(Value::as_str) else {
+        for child in value.items_at("c") {
+            let Some(child_id) = child.str_at("id") else {
                 continue;
             };
             if flat.nodes.contains_key(child_id) {
@@ -345,10 +335,10 @@ fn rebase_ops_for_target(
     let mut ops = bookmark_ops(from, to, engine);
     let mut reused = HashSet::new();
     ops.retain(|op| {
-        if op.get("op").and_then(Value::as_str) != Some("remove") {
+        if op.str_at("op") != Some("remove") {
             return true;
         }
-        let Some(id) = op.get("id").and_then(Value::as_str) else {
+        let Some(id) = op.str_at("id") else {
             return true;
         };
         let Some(to_node) = to.nodes.get(id) else {
@@ -521,26 +511,32 @@ fn rebase_ops_for_target(
 }
 
 fn bookmark_update(id: &str, was: &FlatNode, node: &FlatNode, allow_url: bool) -> Option<Value> {
-    let title_changed = was.title != node.title;
-    let url_changed = allow_url && !node.folder && node.url.is_some() && was.url != node.url;
-    let key = node.key.as_deref().filter(|key| !key.is_empty());
-    let key_changed = was.key.as_deref().filter(|key| !key.is_empty()) != key;
-    if !(title_changed || url_changed || key_changed) {
-        return None;
+    let mut op = json!({ "op": "update", "id": id });
+    if was.title != node.title {
+        op["t"] = json!(node.title);
     }
-    let mut op = Map::new();
-    op.insert("op".into(), "update".into());
-    op.insert("id".into(), id.into());
-    if title_changed {
-        op.insert("t".into(), node.title.clone().into());
+    if allow_url && !node.folder && node.url.is_some() && was.url != node.url {
+        op["u"] = json!(node.url);
     }
-    if url_changed && let Some(url) = &node.url {
-        op.insert("u".into(), url.clone().into());
+    if was.sync_key() != node.sync_key() {
+        op["key"] = json!(node.sync_key());
     }
-    if key_changed {
-        op.insert("key".into(), json!(key));
+    op.as_object().is_some_and(|op| op.len() > 2).then_some(op)
+}
+
+fn add_op(id: &str, node: &FlatNode, key: Option<Value>, parent: String, index: usize) -> Value {
+    let kind = if node.folder { "f" } else { "u" };
+    let mut op = json!({ "op": "add", "id": id, "k": kind, "t": node.title });
+    if let Some(url) = &node.url {
+        op["u"] = json!(url);
     }
-    Some(Value::Object(op))
+    op["a"] = node.added_at.into();
+    if let Some(key) = key {
+        op["key"] = key;
+    }
+    op["parent"] = parent.into();
+    op["index"] = index.into();
+    op
 }
 
 pub fn bookmark_ops(from: &Flat, to: &Flat, engine: &str) -> Vec<Value> {
@@ -609,33 +605,16 @@ pub fn bookmark_ops(from: &Flat, to: &Flat, engine: &str) -> Vec<Value> {
             let was = from.nodes.get(id);
             let place = places.as_mut().and_then(|p| p.take(id));
             if !parent_of.contains_key(id) {
-                let mut op = Map::new();
-                op.insert("op".into(), "add".into());
-                op.insert("id".into(), id.clone().into());
-                op.insert("k".into(), if node.folder { "f" } else { "u" }.into());
-                op.insert("t".into(), node.title.clone().into());
-                if let Some(url) = &node.url {
-                    op.insert("u".into(), url.clone().into());
-                }
-                op.insert("a".into(), node.added_at.into());
-                if node.key.is_some() || was.is_some() {
-                    op.insert(
-                        "key".into(),
-                        json!(node.key.as_deref().filter(|key| !key.is_empty())),
-                    );
-                }
-                op.insert("parent".into(), op_parent(engine, &folder).into());
-                op.insert("index".into(), place.unwrap_or(0).into());
-                ops.push(Value::Object(op));
+                let key = (node.key.is_some() || was.is_some()).then(|| json!(node.sync_key()));
+                let parent = op_parent(engine, &folder);
+                ops.push(add_op(id, node, key, parent, place.unwrap_or(0)));
                 parent_of.insert(id.clone(), Some(folder.clone()));
             } else {
                 if let Some(index) = place {
                     ops.push(json!({ "op": "move", "id": id, "parent": op_parent(engine, &folder), "index": index }));
                     parent_of.insert(id.clone(), Some(folder.clone()));
                 }
-                if let Some(op) = was.and_then(|was| bookmark_update(id, was, node, true)) {
-                    ops.push(op);
-                }
+                ops.extend(was.and_then(|was| bookmark_update(id, was, node, true)));
             }
             if node.folder {
                 queue.push(id.clone());
@@ -662,55 +641,57 @@ pub fn bookmark_ops(from: &Flat, to: &Flat, engine: &str) -> Vec<Value> {
 }
 
 fn insert_batch_children(list: &mut Vec<String>, batch: Vec<(String, Option<usize>)>) {
-    let base_len = list.len();
-    let mut clamped = Vec::with_capacity(batch.len());
-    let mut all_append = true;
-    for (j, (_, index)) in batch.iter().enumerate() {
-        let cur_len = base_len + j;
-        let at = index.unwrap_or(cur_len).min(cur_len);
-        if at != cur_len {
-            all_append = false;
+    let end = list.len();
+    let slots: Vec<usize> = batch
+        .iter()
+        .enumerate()
+        .map(|(j, (_, index))| index.map_or(end + j, |at| at.min(end + j)))
+        .collect();
+    let ids = batch.into_iter().map(|(id, _)| id);
+    if slots.iter().enumerate().all(|(j, at)| *at == end + j) {
+        list.extend(ids);
+    } else if slots.windows(2).all(|w| w[0] < w[1]) {
+        let mut existing = std::mem::take(list).into_iter();
+        for (id, at) in ids.zip(slots) {
+            let before = at.saturating_sub(list.len());
+            list.extend(existing.by_ref().take(before));
+            list.push(id);
         }
-        clamped.push(at);
-    }
-    if all_append {
-        list.reserve(batch.len());
-        list.extend(batch.into_iter().map(|(id, _)| id));
-        return;
-    }
-    if clamped.windows(2).all(|w| w[0] < w[1]) {
-        let existing = std::mem::take(list);
-        let mut next = Vec::with_capacity(existing.len() + batch.len());
-        let mut src = 0usize;
-        for ((id, _), at) in batch.into_iter().zip(clamped) {
-            let take = at.saturating_sub(next.len());
-            let end = (src + take).min(existing.len());
-            next.extend_from_slice(&existing[src..end]);
-            src = end;
-            next.push(id);
+        list.extend(existing);
+    } else if slots.iter().all(|at| *at == 0) {
+        list.splice(0..0, ids.rev());
+    } else {
+        for (id, at) in ids.zip(slots) {
+            list.insert(at, id);
         }
-        next.extend_from_slice(&existing[src..]);
-        *list = next;
-        return;
     }
-    if clamped.iter().all(|&at| at == 0) {
-        let existing = std::mem::take(list);
-        let mut next = Vec::with_capacity(existing.len() + batch.len());
-        for (id, _) in batch.into_iter().rev() {
-            next.push(id);
-        }
-        next.extend(existing);
-        *list = next;
-        return;
-    }
-    for ((id, _), at) in batch.into_iter().zip(clamped) {
-        list.insert(at, id);
+}
+
+fn op_index(op: &Value) -> Option<usize> {
+    op.u64_at("index").map(|i| i as usize)
+}
+
+fn add_node(flat: &mut Flat, id: &str, op: &Value, parent: &str) {
+    let folder = op.str_at("k") != Some("u");
+    flat.nodes.insert(
+        id.to_owned(),
+        FlatNode {
+            folder,
+            parent: Some(parent.to_owned()),
+            title: op.text_at("t").to_owned(),
+            url: (!folder).then(|| op.text_at("u").to_owned()),
+            added_at: op.f64_at("a").map_or(0, |a| a as i64),
+            key: op.string_at("key"),
+        },
+    );
+    if folder {
+        flat.children.insert(id.to_owned(), Vec::new());
     }
 }
 
 pub fn apply_ops(tree: &Flat, ops: &[Value], engine: &str) -> Flat {
     let mut flat = tree.clone();
-    let text = |op: &Value, key: &str| op.get(key).and_then(Value::as_str).map(str::to_owned);
+    let text = |op: &Value, key: &str| op.string_at(key);
     let detach = |flat: &mut Flat, id: &str| {
         if let Some(parent) = flat.nodes.get(id).and_then(|n| n.parent.clone())
             && let Some(list) = flat.children.get_mut(&parent)
@@ -785,7 +766,7 @@ pub fn apply_ops(tree: &Flat, ops: &[Value], engine: &str) -> Flat {
                 if !flat.nodes.get(&parent).is_some_and(|n| n.folder) {
                     continue;
                 }
-                let index = op.get("index").and_then(Value::as_u64).map(|i| i as usize);
+                let index = op_index(op);
                 if kind == "add" && node.is_some() && op.get("ifAbsent") == Some(&Value::Bool(true))
                 {
                     continue;
@@ -817,84 +798,21 @@ pub fn apply_ops(tree: &Flat, ops: &[Value], engine: &str) -> Flat {
                     }
                     continue;
                 }
-                let folder = text(op, "k").as_deref() != Some("u");
-                let url = text(op, "u").unwrap_or_default();
-                flat.nodes.insert(
-                    id.clone(),
-                    FlatNode {
-                        folder,
-                        parent: Some(parent.clone()),
-                        title: text(op, "t").unwrap_or_default(),
-                        url: (!folder).then_some(url),
-                        added_at: op.get("a").and_then(Value::as_f64).map_or(0, |a| a as i64),
-                        key: text(op, "key"),
-                    },
-                );
-                if folder {
-                    flat.children.insert(id.clone(), Vec::new());
-                }
-                if kind == "add"
-                    && let Some(next_op) = ops.get(op_idx)
-                    && next_op.get("op").and_then(Value::as_str) == Some("add")
-                    && next_op
-                        .get("id")
-                        .and_then(Value::as_str)
-                        .is_some_and(|next_id| !flat.nodes.contains_key(next_id))
-                    && flat_parent(
-                        engine,
-                        next_op
-                            .get("parent")
-                            .and_then(Value::as_str)
-                            .unwrap_or_default(),
-                    ) == parent
+                add_node(&mut flat, &id, op, &parent);
+                let mut batch = vec![(id, index)];
+                while kind == "add"
+                    && let Some(next) = ops.get(op_idx)
+                    && next.str_at("op") == Some("add")
+                    && let Some(id) = next.string_at("id")
+                    && !flat.nodes.contains_key(&id)
+                    && flat_parent(engine, next.text_at("parent")) == parent
                 {
-                    let mut batch = vec![(id, index)];
-                    while let Some(cand) = ops.get(op_idx) {
-                        if cand.get("op").and_then(Value::as_str) != Some("add") {
-                            break;
-                        }
-                        let Some(cand_id) = text(cand, "id") else {
-                            break;
-                        };
-                        if flat.nodes.contains_key(&cand_id) {
-                            break;
-                        }
-                        let cand_parent =
-                            flat_parent(engine, &text(cand, "parent").unwrap_or_default());
-                        if cand_parent != parent {
-                            break;
-                        }
-                        op_idx += 1;
-                        let cand_index = cand
-                            .get("index")
-                            .and_then(Value::as_u64)
-                            .map(|i| i as usize);
-                        let cand_folder = text(cand, "k").as_deref() != Some("u");
-                        let cand_url = text(cand, "u").unwrap_or_default();
-                        flat.nodes.insert(
-                            cand_id.clone(),
-                            FlatNode {
-                                folder: cand_folder,
-                                parent: Some(parent.clone()),
-                                title: text(cand, "t").unwrap_or_default(),
-                                url: (!cand_folder).then_some(cand_url),
-                                added_at: cand
-                                    .get("a")
-                                    .and_then(Value::as_f64)
-                                    .map_or(0, |a| a as i64),
-                                key: text(cand, "key"),
-                            },
-                        );
-                        if cand_folder {
-                            flat.children.insert(cand_id.clone(), Vec::new());
-                        }
-                        batch.push((cand_id, cand_index));
-                    }
-                    if let Some(list) = flat.children.get_mut(&parent) {
-                        insert_batch_children(list, batch);
-                    }
-                } else {
-                    attach(&mut flat, &id, &parent, index);
+                    op_idx += 1;
+                    add_node(&mut flat, &id, next, &parent);
+                    batch.push((id, op_index(next)));
+                }
+                if let Some(list) = flat.children.get_mut(&parent) {
+                    insert_batch_children(list, batch);
                 }
             }
         }
@@ -1147,29 +1065,18 @@ fn normalize_non_uuid_ids(
             || known.is_some_and(|f| f.nodes.contains_key(id))
             || fetched.is_some_and(|f| f.nodes.contains_key(id))
     };
-    let mut needs = false;
-    for node in tree.nodes() {
-        if !is_preserved(node.id().as_str()) {
-            needs = true;
-            break;
-        }
-    }
-    if !needs {
+    if tree.nodes().all(|node| is_preserved(node.id().as_str())) {
         return None;
     }
     let mut existing_by_key: HashMap<&str, &str> = HashMap::new();
-    if let Some(flat) = known {
-        for (nid, node) in &flat.nodes {
-            if let Some(k) = node.key.as_deref().filter(|k| !k.is_empty()) {
-                existing_by_key.entry(k).or_insert(nid.as_str());
-            }
+    for (id, node) in known.iter().flat_map(|flat| &flat.nodes) {
+        if let Some(key) = node.sync_key() {
+            existing_by_key.entry(key).or_insert(id);
         }
     }
-    if let Some(flat) = fetched {
-        for (nid, node) in &flat.nodes {
-            if let Some(k) = node.key.as_deref().filter(|k| !k.is_empty()) {
-                existing_by_key.insert(k, nid.as_str());
-            }
+    for (id, node) in fetched.iter().flat_map(|flat| &flat.nodes) {
+        if let Some(key) = node.sync_key() {
+            existing_by_key.insert(key, id);
         }
     }
     let mut used: HashSet<String> = tree
@@ -1178,10 +1085,7 @@ fn normalize_non_uuid_ids(
         .map(|n| n.id().as_str().to_owned())
         .collect();
     let tree_preserved = used.clone();
-    if let Some(flat) = known {
-        used.extend(flat.nodes.keys().cloned());
-    }
-    if let Some(flat) = fetched {
+    for flat in known.into_iter().chain(fetched) {
         used.extend(flat.nodes.keys().cloned());
     }
     let mut remap: HashMap<String, String> = HashMap::new();
@@ -1192,7 +1096,7 @@ fn normalize_non_uuid_ids(
         if is_preserved(id) {
             continue;
         }
-        let lookup_key = node_sync_key(node).filter(|k| !k.is_empty()).unwrap_or(id);
+        let lookup_key = node_sync_key(node).unwrap_or(id);
         if let Some(&chrome_id) = existing_by_key.get(lookup_key)
             && !tree_preserved.contains(chrome_id)
             && matched_existing.insert(chrome_id.to_owned())
@@ -1214,58 +1118,51 @@ fn normalize_non_uuid_ids(
             .get(id.as_str())
             .map_or_else(|| id.clone(), |mapped| BookmarkId::new(mapped.as_str()))
     };
-    let mut nodes = Vec::with_capacity(tree.len());
-    for node in tree.nodes() {
-        let old = node.id().as_str();
-        let renamed = remap.contains_key(old);
-        match node {
-            BookmarkNode::Url {
-                id,
-                parent_id,
-                title,
-                url,
-                favicon,
-                added_at,
-                sync_key,
-            } => {
-                nodes.push(BookmarkNode::Url {
-                    id: map_id(id),
-                    parent_id: map_id(parent_id),
-                    title: title.clone(),
-                    url: url.clone(),
-                    favicon: favicon.clone(),
-                    added_at: *added_at,
-                    sync_key: sync_key.clone().or_else(|| renamed.then(|| old.to_owned())),
-                });
+    let nodes = tree
+        .nodes()
+        .cloned()
+        .map(|mut node| {
+            let (id, sync_key) = match &mut node {
+                BookmarkNode::Url {
+                    id,
+                    parent_id,
+                    sync_key,
+                    ..
+                } => {
+                    *parent_id = map_id(parent_id);
+                    (id, sync_key)
+                }
+                BookmarkNode::Folder {
+                    id,
+                    parent_id,
+                    children,
+                    sync_key,
+                    ..
+                } => {
+                    for linked in parent_id.iter_mut().chain(children) {
+                        *linked = map_id(linked);
+                    }
+                    (id, sync_key)
+                }
+            };
+            if remap.contains_key(id.as_str()) {
+                sync_key.get_or_insert_with(|| id.as_str().to_owned());
+                *id = map_id(id);
             }
-            BookmarkNode::Folder {
-                id,
-                parent_id,
-                title,
-                children,
-                added_at,
-                sync_key,
-            } => {
-                nodes.push(BookmarkNode::Folder {
-                    id: map_id(id),
-                    parent_id: parent_id.as_ref().map(&map_id),
-                    title: title.clone(),
-                    children: children.iter().map(&map_id).collect(),
-                    added_at: *added_at,
-                    sync_key: sync_key.clone().or_else(|| renamed.then(|| old.to_owned())),
-                });
-            }
-        }
-    }
+            node
+        })
+        .collect();
     let mut pending_engine: HashSet<BookmarkId> = tree
         .pending_engine()
         .iter()
         .map(&map_id)
         .filter(|id| !matched_existing.contains(id.as_str()))
         .collect();
-    for new_id in &newly_allocated {
-        pending_engine.insert(BookmarkId::new(new_id.as_str()));
-    }
+    pending_engine.extend(
+        newly_allocated
+            .iter()
+            .map(|id| BookmarkId::new(id.as_str())),
+    );
     Some(NormalizedTree {
         tree: BookmarkTree::from_nodes_with_pending(
             &tree.engine_profile,
@@ -1335,7 +1232,7 @@ fn flat_without_rejected(
 }
 
 fn fetched_matches_tree_node(fetched_node: &FlatNode, tree_node: &BookmarkNode) -> bool {
-    if fetched_node.key.as_deref().filter(|key| !key.is_empty()) != node_sync_key(tree_node) {
+    if fetched_node.sync_key() != node_sync_key(tree_node) {
         return false;
     }
     match tree_node {
@@ -1355,13 +1252,13 @@ fn flat_node_content_eq(a: &FlatNode, b: &FlatNode) -> bool {
 fn collect_url_updates(base: &Flat, ops: &[Value]) -> HashMap<String, PendingUrlUpdate> {
     let mut out = HashMap::new();
     for op in ops {
-        if op.get("op").and_then(Value::as_str) != Some("update") {
+        if op.str_at("op") != Some("update") {
             continue;
         }
-        let Some(id) = op.get("id").and_then(Value::as_str) else {
+        let Some(id) = op.str_at("id") else {
             continue;
         };
-        let Some(attempted_url) = op.get("u").and_then(Value::as_str) else {
+        let Some(attempted_url) = op.str_at("u") else {
             continue;
         };
         let old_url = base
@@ -1385,12 +1282,50 @@ fn collect_url_updates(base: &Flat, ops: &[Value]) -> HashMap<String, PendingUrl
 
 fn collect_added_url_ids(ops: &[Value]) -> Vec<String> {
     ops.iter()
-        .filter(|op| {
-            op.get("op").and_then(Value::as_str) == Some("add")
-                && op.get("k").and_then(Value::as_str) == Some("u")
-        })
-        .filter_map(|op| op.get("id").and_then(Value::as_str).map(str::to_owned))
+        .filter(|op| op.str_at("op") == Some("add") && op.str_at("k") == Some("u"))
+        .filter_map(|op| op.string_at("id"))
         .collect()
+}
+
+fn reachable<'a>(
+    roots: &[&'a str],
+    children: &'a HashMap<String, Vec<String>>,
+) -> HashSet<&'a str> {
+    let mut seen = HashSet::new();
+    let mut stack = roots.to_vec();
+    while let Some(id) = stack.pop() {
+        if seen.insert(id) {
+            stack.extend(children.get(id).into_iter().flatten().map(String::as_str));
+        }
+    }
+    seen
+}
+
+fn swapped_upward<'k>(
+    id: &'k str,
+    memo: &mut HashMap<&'k str, bool>,
+    swapped: impl Fn(&str) -> bool,
+    parent: impl Fn(&str) -> Option<&'k str>,
+) -> bool {
+    let mut seen = HashSet::new();
+    let mut found = false;
+    let mut at = Some(id);
+    while let Some(id) = at {
+        if let Some(known) = memo.get(id) {
+            found = *known;
+            break;
+        }
+        if !seen.insert(id) {
+            break;
+        }
+        if swapped(id) {
+            found = true;
+            break;
+        }
+        at = parent(id);
+    }
+    memo.extend(seen.into_iter().map(|id| (id, found)));
+    found
 }
 
 fn collect_pending_recreation_descendants<'a>(
@@ -1410,32 +1345,12 @@ fn collect_pending_recreation_descendants<'a>(
             roots.push(id.as_str());
         }
     }
-    if roots.is_empty() {
-        return HashSet::new();
-    }
-    let mut out: HashSet<&'a str> = HashSet::new();
-    let mut stack = roots.clone();
-    while let Some(cur) = stack.pop() {
-        if !out.insert(cur) {
-            continue;
-        }
-        if let Some(kids) = target.children.get(cur) {
-            stack.extend(kids.iter().map(String::as_str));
-        }
-    }
-    let mut fetched_stack = roots;
-    let mut seen_fetched: HashSet<&'a str> = HashSet::new();
-    while let Some(cur) = fetched_stack.pop() {
-        if !seen_fetched.insert(cur) {
-            continue;
-        }
-        if let Some((target_id, _)) = target.nodes.get_key_value(cur) {
-            out.insert(target_id.as_str());
-        }
-        if let Some(kids) = fetched.children.get(cur) {
-            fetched_stack.extend(kids.iter().map(String::as_str));
-        }
-    }
+    let mut out = reachable(&roots, &target.children);
+    out.extend(
+        reachable(&roots, &fetched.children)
+            .into_iter()
+            .filter(|id| target.nodes.contains_key(*id)),
+    );
     out
 }
 
@@ -1467,70 +1382,18 @@ fn tree_pending_recreation_descendants<'a>(
         };
         shadow_node.folder != matches!(tree_node, BookmarkNode::Folder { .. })
     };
-    let mut tree_memo: HashMap<&'a str, bool> = HashMap::new();
-    let mut shadow_memo: HashMap<&str, bool> = HashMap::new();
-    let mut tree_path: Vec<&'a str> = Vec::new();
-    let mut tree_seen: HashSet<&'a str> = HashSet::new();
-    let mut shadow_path: Vec<&str> = Vec::new();
-    let mut shadow_seen: HashSet<&str> = HashSet::new();
-    let mut out: HashSet<&'a str> = HashSet::new();
-    for id in tree.pending_engine() {
-        let mut blocked = false;
-        tree_path.clear();
-        tree_seen.clear();
-        let mut cur = Some(id.as_str());
-        while let Some(node_id) = cur {
-            if let Some(&cached) = tree_memo.get(node_id) {
-                blocked = cached;
-                break;
-            }
-            if !tree_seen.insert(node_id) {
-                break;
-            }
-            tree_path.push(node_id);
-            if is_kind_swap(node_id) {
-                blocked = true;
-                break;
-            }
-            cur = match tree.get(node_id) {
-                Some(BookmarkNode::Url { parent_id, .. }) => Some(parent_id.as_str()),
-                Some(BookmarkNode::Folder { parent_id, .. }) => {
-                    parent_id.as_ref().map(BookmarkId::as_str)
-                }
-                None => None,
-            };
-        }
-        for &node_id in &tree_path {
-            tree_memo.insert(node_id, blocked);
-        }
-        if !blocked {
-            shadow_path.clear();
-            shadow_seen.clear();
-            let mut cur = Some(id.as_str());
-            while let Some(node_id) = cur {
-                if let Some(&cached) = shadow_memo.get(node_id) {
-                    blocked = cached;
-                    break;
-                }
-                if !shadow_seen.insert(node_id) {
-                    break;
-                }
-                shadow_path.push(node_id);
-                if is_kind_swap(node_id) {
-                    blocked = true;
-                    break;
-                }
-                cur = shadow.nodes.get(node_id).and_then(|n| n.parent.as_deref());
-            }
-            for &node_id in &shadow_path {
-                shadow_memo.insert(node_id, blocked);
-            }
-        }
-        if blocked {
-            out.insert(id.as_str());
-        }
-    }
-    out
+    let mut tree_memo = HashMap::new();
+    let mut shadow_memo = HashMap::new();
+    let tree_parent = |id: &str| tree.get(id)?.parent().map(BookmarkId::as_str);
+    let shadow_parent = |id: &str| shadow.nodes.get(id)?.parent.as_deref();
+    tree.pending_engine()
+        .iter()
+        .map(BookmarkId::as_str)
+        .filter(|id| {
+            swapped_upward(id, &mut tree_memo, is_kind_swap, tree_parent)
+                || swapped_upward(id, &mut shadow_memo, is_kind_swap, shadow_parent)
+        })
+        .collect()
 }
 
 fn confirmed_pending<'a>(
@@ -1568,32 +1431,12 @@ fn collect_recreated_subtree_ids<'a>(
             }
         }
     }
-    if roots.is_empty() {
-        return HashSet::new();
-    }
-    let mut ids: HashSet<&'a str> = HashSet::new();
-    let mut stack = roots.clone();
-    while let Some(cur) = stack.pop() {
-        if !ids.insert(cur) {
-            continue;
-        }
-        if let Some(kids) = attempt.children.get(cur) {
-            stack.extend(kids.iter().map(String::as_str));
-        }
-    }
-    let mut base_stack = roots;
-    let mut base_seen: HashSet<&'a str> = HashSet::new();
-    while let Some(cur) = base_stack.pop() {
-        if !base_seen.insert(cur) {
-            continue;
-        }
-        if attempt.nodes.contains_key(cur) {
-            ids.insert(cur);
-        }
-        if let Some(kids) = base.children.get(cur) {
-            base_stack.extend(kids.iter().map(String::as_str));
-        }
-    }
+    let mut ids = reachable(&roots, &attempt.children);
+    ids.extend(
+        reachable(&roots, &base.children)
+            .into_iter()
+            .filter(|id| attempt.nodes.contains_key(*id)),
+    );
     ids
 }
 
@@ -1602,92 +1445,57 @@ fn merge_siblings_linear(
     desired_kids: &[String],
     insert_set: &HashSet<&str>,
 ) -> (Vec<String>, Vec<(String, usize)>) {
-    if insert_set.is_empty() {
-        return (existing.to_vec(), Vec::new());
-    }
-    if existing.is_empty() {
-        let mut merged = Vec::with_capacity(insert_set.len());
-        let mut placements = Vec::with_capacity(insert_set.len());
-        for id in desired_kids {
-            if insert_set.contains(id.as_str()) {
-                let idx = merged.len();
-                merged.push(id.clone());
-                placements.push((id.clone(), idx));
-            }
-        }
-        return (merged, placements);
-    }
     let existing_pos: HashMap<&str, usize> = existing
         .iter()
         .enumerate()
         .map(|(i, id)| (id.as_str(), i))
         .collect();
-    let mut before_first: Option<(usize, Vec<&str>)> = None;
+    let mut first_pos = existing.len();
     let mut leading: Vec<&str> = Vec::new();
     let mut after: Vec<Vec<&str>> = vec![Vec::new(); existing.len()];
-    let mut trailing: Vec<&str> = Vec::new();
     let mut last_anchor: Option<usize> = None;
     for id in desired_kids {
-        let s = id.as_str();
-        if let Some(&pos) = existing_pos.get(s) {
-            if last_anchor.is_none() && !leading.is_empty() {
-                before_first = Some((pos, std::mem::take(&mut leading)));
+        let id = id.as_str();
+        if let Some(&pos) = existing_pos.get(id) {
+            if last_anchor.is_none() {
+                first_pos = pos;
             }
             last_anchor = Some(pos);
-        } else if insert_set.contains(s) {
-            if let Some(anchor) = last_anchor {
-                after[anchor].push(s);
-            } else {
-                leading.push(s);
-            }
+        } else if insert_set.contains(id) {
+            last_anchor
+                .map_or(&mut leading, |anchor| &mut after[anchor])
+                .push(id);
         }
-    }
-    if !leading.is_empty() {
-        trailing = leading;
     }
     let mut merged = Vec::with_capacity(existing.len() + insert_set.len());
     let mut placements = Vec::with_capacity(insert_set.len());
+    let mut place = |merged: &mut Vec<String>, ids: &[&str]| {
+        for id in ids {
+            placements.push(((*id).to_owned(), merged.len()));
+            merged.push((*id).to_owned());
+        }
+    };
     for (i, id) in existing.iter().enumerate() {
-        if let Some((first_pos, ref items)) = before_first
-            && first_pos == i
-        {
-            for &item in items {
-                let idx = merged.len();
-                merged.push(item.to_owned());
-                placements.push((item.to_owned(), idx));
-            }
+        if first_pos == i {
+            place(&mut merged, &leading);
         }
         merged.push(id.clone());
-        for &item in &after[i] {
-            let idx = merged.len();
-            merged.push(item.to_owned());
-            placements.push((item.to_owned(), idx));
-        }
+        place(&mut merged, &after[i]);
     }
-    for item in trailing {
-        let idx = merged.len();
-        merged.push(item.to_owned());
-        placements.push((item.to_owned(), idx));
+    if first_pos == existing.len() {
+        place(&mut merged, &leading);
     }
     (merged, placements)
 }
 
 fn rescue_add_op(id: &str, node: &FlatNode, parent: String, index: usize) -> Value {
-    let mut op = Map::new();
-    op.insert("op".into(), "add".into());
-    op.insert("id".into(), id.into());
-    op.insert("k".into(), if node.folder { "f" } else { "u" }.into());
-    op.insert("t".into(), node.title.clone().into());
-    if let Some(url) = &node.url {
-        op.insert("u".into(), url.clone().into());
-    }
-    op.insert("a".into(), node.added_at.into());
-    if let Some(key) = &node.key {
-        op.insert("key".into(), key.clone().into());
-    }
-    op.insert("parent".into(), parent.into());
-    op.insert("index".into(), index.into());
-    Value::Object(op)
+    add_op(
+        id,
+        node,
+        node.key.as_deref().map(Value::from),
+        parent,
+        index,
+    )
 }
 
 fn rescue_pending_ops(
@@ -1724,84 +1532,63 @@ fn rescue_pending_ops(
             let Some(node) = desired.nodes.get(id) else {
                 continue;
             };
-            let in_target = target.nodes.contains_key(id) && !removed_from_target.contains(id);
-            if in_target {
-                if rescue_ids.contains(id.as_str())
-                    && let Some(existing) = target.nodes.get(id)
+            let refused = !node.folder
+                && rejected_urls
+                    .get(id)
+                    .is_some_and(|r| Some(r.desired.as_str()) == node.url.as_deref());
+            let in_target = target.nodes.get(id);
+            if let Some(existing) = in_target.filter(|_| !removed_from_target.contains(id)) {
+                if !rescue_ids.contains(id.as_str()) {
+                    continue;
+                }
+                if existing.folder == node.folder {
+                    ops.extend(bookmark_update(id, existing, node, !refused));
+                    continue;
+                }
+                if refused {
+                    continue;
+                }
+                ops.push(json!({ "op": "remove", "id": id }));
+                if existing.parent.as_deref() == Some(folder.as_str()) {
+                    removed_in_folder = true;
+                } else if let Some(prev_parent) = &existing.parent
+                    && let Some(prev_kids) = working_children.get_mut(prev_parent)
                 {
-                    if existing.folder != node.folder {
-                        let rejected_add = !node.folder
-                            && rejected_urls
-                                .get(id)
-                                .is_some_and(|r| Some(r.desired.as_str()) == node.url.as_deref());
-                        if !rejected_add {
-                            ops.push(json!({ "op": "remove", "id": id }));
-                            if existing.parent.as_deref() == Some(folder.as_str()) {
-                                removed_in_folder = true;
-                            } else if let Some(prev_parent) = &existing.parent
-                                && let Some(prev_kids) = working_children.get_mut(prev_parent)
-                            {
-                                prev_kids.retain(|c| c != id);
-                            }
-                            let mut dropping = vec![id.clone()];
-                            while let Some(gone) = dropping.pop() {
-                                if !removed_from_target.insert(gone.clone()) {
-                                    continue;
-                                }
-                                known_folders.remove(&gone);
-                                if let Some(sub) = working_children.remove(&gone) {
-                                    dropping.extend(sub);
-                                }
-                            }
-                            let parent = node
-                                .parent
-                                .as_deref()
-                                .filter(|p| known_folders.contains(*p))
-                                .unwrap_or(other.as_str());
-                            if parent == folder {
-                                add_into_folder.insert(id.as_str());
-                            } else {
-                                fallback_adds.push(id.as_str());
-                            }
-                            if node.folder {
-                                replaced_folders.insert(id.clone());
-                            }
-                        }
-                    } else {
-                        let rejected_url = !node.folder
-                            && rejected_urls
-                                .get(id)
-                                .is_some_and(|r| Some(r.desired.as_str()) == node.url.as_deref());
-                        if let Some(op) = bookmark_update(id, existing, node, !rejected_url) {
-                            ops.push(op);
-                        }
+                    prev_kids.retain(|c| c != id);
+                }
+                let mut dropping = vec![id.clone()];
+                while let Some(gone) = dropping.pop() {
+                    if !removed_from_target.insert(gone.clone()) {
+                        continue;
                     }
+                    known_folders.remove(&gone);
+                    if let Some(sub) = working_children.remove(&gone) {
+                        dropping.extend(sub);
+                    }
+                }
+                if node.folder {
+                    replaced_folders.insert(id.clone());
                 }
             } else {
                 let eligible = rescue_ids.contains(id.as_str())
                     || removed_from_target.contains(id)
                     || replaced_folders.contains(&folder);
-                if eligible {
-                    let rejected_add = !node.folder
-                        && rejected_urls
-                            .get(id)
-                            .is_some_and(|r| Some(r.desired.as_str()) == node.url.as_deref());
-                    if !rejected_add {
-                        let parent = node
-                            .parent
-                            .as_deref()
-                            .filter(|p| known_folders.contains(*p))
-                            .unwrap_or(other.as_str());
-                        if parent == folder {
-                            add_into_folder.insert(id.as_str());
-                        } else {
-                            fallback_adds.push(id.as_str());
-                        }
-                        if node.folder && replaced_folders.contains(&folder) {
-                            replaced_folders.insert(id.clone());
-                        }
-                    }
+                if !eligible || refused {
+                    continue;
                 }
+                if node.folder && replaced_folders.contains(&folder) {
+                    replaced_folders.insert(id.clone());
+                }
+            }
+            let parent = node
+                .parent
+                .as_deref()
+                .filter(|p| known_folders.contains(*p))
+                .unwrap_or(other.as_str());
+            if parent == folder {
+                add_into_folder.insert(id.as_str());
+            } else {
+                fallback_adds.push(id.as_str());
             }
         }
         if removed_in_folder && let Some(existing_kids) = working_children.get_mut(&folder) {
@@ -1933,15 +1720,14 @@ fn filter_rejected_ops(
     }
     let mut out = Vec::with_capacity(ops.len());
     for mut op in ops {
-        let kind = op.get("op").and_then(Value::as_str).unwrap_or_default();
-        let id = op.get("id").and_then(Value::as_str).unwrap_or_default();
+        let kind = op.text_at("op");
+        let id = op.text_at("id");
         let Some(rejected) = rejected_urls.get(id) else {
             out.push(op);
             continue;
         };
         let op_url = op
-            .get("u")
-            .and_then(Value::as_str)
+            .str_at("u")
             .or_else(|| desired.nodes.get(id).and_then(|n| n.url.as_deref()));
         if op_url != Some(rejected.desired.as_str()) {
             out.push(op);
@@ -2965,12 +2751,9 @@ impl AppCoordinator {
         };
         match reply {
             Ok(value) => {
-                let skipped = value.get("skipped").and_then(Value::as_u64).unwrap_or(0);
+                let skipped = value.u64_at("skipped").unwrap_or(0);
                 let invalid: Vec<String> = value
-                    .get("invalid")
-                    .and_then(Value::as_array)
-                    .into_iter()
-                    .flatten()
+                    .items_at("invalid")
                     .filter_map(Value::as_str)
                     .map(str::to_owned)
                     .collect();
@@ -3796,13 +3579,8 @@ impl AppCoordinator {
 }
 
 fn missing_in_chrome(reply: &Value) -> bool {
-    let none_invalid = reply
-        .get("invalid")
-        .and_then(Value::as_array)
-        .is_some_and(Vec::is_empty);
-    none_invalid
-        && reply.get("applied").and_then(Value::as_u64) == Some(0)
-        && reply.get("skipped").and_then(Value::as_u64) == Some(1)
+    let none_invalid = reply.array_at("invalid").is_some_and(Vec::is_empty);
+    none_invalid && reply.u64_at("applied") == Some(0) && reply.u64_at("skipped") == Some(1)
 }
 
 fn next_turn() -> impl std::future::Future<Output = ()> {

@@ -96,36 +96,15 @@ pub struct TabGroup {
     pub tab_ids: Vec<TabId>,
     #[serde(default, deserialize_with = "json::millis")]
     pub created_at: Millis,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub auto_ungroup: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub pinned_opener_id: Option<TabId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub pin_key: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub parent_id: Option<GroupId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub shown_tab_ids: Option<Vec<TabId>>,
     #[serde(flatten)]
     pub extra: Fields,
@@ -188,12 +167,7 @@ pub struct ClosedGroupInfo {
     pub icon: Option<String>,
     #[serde(default, deserialize_with = "group_color")]
     pub color: Option<GroupColor>,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub pinned: bool,
     #[serde(
         default,

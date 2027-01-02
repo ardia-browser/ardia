@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use state::json::JsonFields;
 
 use super::kit::{no_window, refused};
 use super::schema::{empty, id, obj, text};
@@ -137,12 +138,11 @@ fn bar(app: &AppCoordinator, _: u64, _: &Value) -> Result<Value, ControlError> {
 
 pub fn find_row<'a>(rows: &'a [Value], reference: &str) -> Option<&'a Value> {
     for row in rows {
-        if row.get("ref").and_then(Value::as_str) == Some(reference) {
+        if row.str_at("ref") == Some(reference) {
             return Some(row);
         }
         if let Some(found) = row
-            .get("submenu")
-            .and_then(Value::as_array)
+            .array_at("submenu")
             .and_then(|below| find_row(below, reference))
         {
             return Some(found);
@@ -153,28 +153,21 @@ pub fn find_row<'a>(rows: &'a [Value], reference: &str) -> Option<&'a Value> {
 
 fn run_bar(app: &AppCoordinator, connection: u64, params: &Value) -> Result<Value, ControlError> {
     refuse_private(app)?;
-    let reference = params
-        .get("ref")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let reference = params.text_at("ref");
     let rows = app.menu_catalog()?;
     let row = find_row(&rows, reference)
         .filter(|row| row.get("path") == params.get("path"))
         .ok_or_else(|| no_window(NO_SUCH_ITEM))?;
-    let title = row
-        .get("title")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    if row.get("dynamic").and_then(Value::as_bool) == Some(true) {
+    let title = row.text_at("title").to_owned();
+    if row.flag_at("dynamic") {
         return Err(refused(DYNAMIC_ROW_REFUSED));
     }
-    if row.get("separator").and_then(Value::as_bool) == Some(true) || row.get("submenu").is_some() {
+    if row.flag_at("separator") || row.get("submenu").is_some() {
         let named = if title.is_empty() { "That row" } else { &title };
         return Err(no_window(format!("{named} isn't an item that runs.")));
     }
-    let window = params.get("window").and_then(Value::as_str);
-    if let Some(command) = row.get("command").and_then(Value::as_str) {
+    let window = params.str_at("window");
+    if let Some(command) = row.str_at("command") {
         if command == "toggleKeepOnTop" {
             return app.run_window_item(&title, command, window);
         }
@@ -191,7 +184,7 @@ fn run_bar(app: &AppCoordinator, connection: u64, params: &Value) -> Result<Valu
         app.control_run(connection, &run)?;
         return Ok(json!({ "ok": true, "title": title, "command": command }));
     }
-    let Some(action) = row.get("action").and_then(Value::as_str) else {
+    let Some(action) = row.str_at("action") else {
         return Err(no_window(format!("{title} isn't an item that runs.")));
     };
     app.run_window_item(&title, action, window)

@@ -27,11 +27,7 @@ pub enum BookmarkNode {
         favicon: Option<String>,
         #[serde(default, deserialize_with = "json::millis")]
         added_at: Millis,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "json::lenient"
-        )]
+        #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
         sync_key: Option<String>,
     },
     #[serde(rename_all = "camelCase")]
@@ -45,11 +41,7 @@ pub enum BookmarkNode {
         children: Vec<BookmarkId>,
         #[serde(default, deserialize_with = "json::millis")]
         added_at: Millis,
-        #[serde(
-            default,
-            skip_serializing_if = "Option::is_none",
-            deserialize_with = "json::lenient"
-        )]
+        #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
         sync_key: Option<String>,
     },
 }

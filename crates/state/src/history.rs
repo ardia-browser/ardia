@@ -117,17 +117,9 @@ pub struct HistoryEntry {
     pub visits: u32,
     #[serde(default, deserialize_with = "json::millis")]
     pub last_visit: Millis,
-    #[serde(
-        default,
-        skip_serializing_if = "Vec::is_empty",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Vec::is_empty")]
     pub visit_times: Vec<Millis>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub earlier_visit: Option<Millis>,
 }
 

@@ -4,6 +4,7 @@ use std::time::Duration;
 use engine::TabInfo;
 use serde_json::{Value, json};
 use state::TabId;
+use state::json::JsonFields;
 
 use crate::control_methods::{automation_windows, params_problem};
 use crate::control_scope::{ControlScope, PerScope};
@@ -112,7 +113,7 @@ pub fn with_targets(mut windows: Value, targets: &HashMap<String, (Option<String
             .into_iter()
             .flatten()
         {
-            let id = tab.get("id").and_then(Value::as_str).unwrap_or_default();
+            let id = tab.text_at("id");
             let (target, generation) = targets.get(id).cloned().unwrap_or((None, 0));
             if let Some(fields) = tab.as_object_mut() {
                 fields.insert("targetId".into(), json!(target));
@@ -128,13 +129,8 @@ fn tab_ids(windows: &Value) -> Vec<String> {
         .as_array()
         .into_iter()
         .flatten()
-        .flat_map(|w| {
-            w.get("tabs")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-        })
-        .filter_map(|t| t.get("id").and_then(Value::as_str).map(str::to_owned))
+        .flat_map(|w| w.items_at("tabs"))
+        .filter_map(|t| t.string_at("id"))
         .collect()
 }
 

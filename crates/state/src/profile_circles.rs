@@ -10,6 +10,43 @@ fn data_of(state: &BrowserState, id: &ProfileId) -> Option<String> {
     )
 }
 
+pub(crate) fn top_app_circles(state: &BrowserState) -> Vec<Vec<ProfileId>> {
+    let mut groups: Vec<(String, Vec<ProfileId>)> = Vec::new();
+    for id in state.profile_order.iter() {
+        let (Some(profile), Some(data)) = (state.profiles.get(id), data_of(state, id)) else {
+            continue;
+        };
+        let known = groups.iter().position(|(listed, _)| *listed == data);
+        let at = known.unwrap_or_else(|| {
+            groups.push((data, Vec::new()));
+            groups.len() - 1
+        });
+        if profile.share_top_apps {
+            groups[at].1.push(profile.id.clone());
+        }
+    }
+    groups
+        .into_iter()
+        .map(|(_, ids)| ids)
+        .filter(|ids| ids.len() > 1)
+        .collect()
+}
+
+pub(crate) fn circle_key(ids: &[ProfileId]) -> String {
+    let mut keys: Vec<&str> = ids.iter().map(ProfileId::as_str).collect();
+    keys.sort_unstable();
+    keys.join(",")
+}
+
+pub(crate) fn circles_key(state: &BrowserState) -> String {
+    let mut keys: Vec<String> = top_app_circles(state)
+        .iter()
+        .map(|ids| circle_key(ids))
+        .collect();
+    keys.sort();
+    keys.join("|")
+}
+
 pub fn sharing_profiles(state: &BrowserState, id: &ProfileId) -> Vec<ProfileId> {
     let Some(data) = data_of(state, id) else {
         return Vec::new();

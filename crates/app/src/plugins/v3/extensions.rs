@@ -3,6 +3,7 @@ use std::path::{Path, PathBuf};
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use state::json::JsonFields;
 
 use super::crx;
 use super::extensions_round::{Round, under};
@@ -66,25 +67,19 @@ pub struct Synced {
 pub fn listed(host: &dyn ExtensionHost, profile: &str) -> Result<Vec<Listed>, String> {
     let reply = host.call(profile, LIST, json!({}))?;
     Ok(reply
-        .get("extensions")
-        .and_then(Value::as_array)
+        .array_at("extensions")
         .map(|items| {
             items
                 .iter()
                 .filter_map(|item| {
-                    let text = |key: &str| {
-                        item.get(key)
-                            .and_then(Value::as_str)
-                            .unwrap_or_default()
-                            .to_owned()
-                    };
+                    let text = |key: &str| item.text_at(key).to_owned();
                     let id = text("id");
                     valid_extension_id(&id).then(|| Listed {
                         id,
                         path: text("path"),
                         location: text("location"),
                         name: text("name"),
-                        enabled: item.get("enabled").and_then(Value::as_bool) == Some(true),
+                        enabled: item.flag_at("enabled"),
                     })
                 })
                 .collect()

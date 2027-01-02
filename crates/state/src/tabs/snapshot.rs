@@ -37,36 +37,16 @@ pub struct TabSnapshot {
         deserialize_with = "pins::pinned_favicon_from_disk"
     )]
     pub pinned_favicon: Option<Arc<PinnedFavicon>>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub engine: Option<PageEngine>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub tile_letters: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub reopen_at_pinned_url: Option<bool>,
     pub profile_id: ProfileId,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub container_id: Option<ContainerId>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::option_millis"
-    )]
+    #[serde(default, with = "json::stamp", skip_serializing_if = "Option::is_none")]
     pub last_active_at: Option<Millis>,
     #[serde(flatten)]
     pub extra: Fields,

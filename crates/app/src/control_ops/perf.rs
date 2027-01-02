@@ -3,6 +3,7 @@ use std::time::{Duration, Instant};
 
 use futures::channel::oneshot;
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 
 use super::devtools::{Loss, Taken};
 use super::devtools_inspect::{Inspection, SESSION_ENDED};
@@ -140,7 +141,7 @@ fn js_number(value: Option<&Value>) -> Option<f64> {
 }
 
 fn metric_of(raw: &Value) -> Value {
-    let histogram = raw.get("histogram").and_then(Value::as_array);
+    let histogram = raw.array_at("histogram");
     let density = |i: usize| {
         histogram
             .and_then(|h| h.get(i))
@@ -365,19 +366,10 @@ fn perf_trace(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let state = c.store().snapshot();
     let tab = or_done!(tab_of(&state, params.get("tab")), done);
     let reload = params.get("reload") == Some(&Value::Bool(true));
-    let duration_ms = params
-        .get("durationMs")
-        .and_then(Value::as_u64)
-        .unwrap_or(5000);
+    let duration_ms = params.u64_at("durationMs").unwrap_or(5000);
     let ask = if params.get("includeFieldData") == Some(&Value::Bool(true)) {
-        match params.get("fieldDataKey").and_then(Value::as_str) {
-            Some(key) => Some((
-                key.to_owned(),
-                params
-                    .get("formFactor")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-            )),
+        match params.str_at("fieldDataKey") {
+            Some(key) => Some((key.to_owned(), params.string_at("formFactor"))),
             None => {
                 return done(Err(bad("includeFieldData needs fieldDataKey.")));
             }
@@ -400,7 +392,7 @@ fn perf_trace(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         let outcome = async {
             if reload {
                 let owned = match owns {
-                    Some(reply) => reply.await.ok().and_then(|r| r.get("owned").and_then(Value::as_bool)).unwrap_or(false),
+                    Some(reply) => reply.await.ok().and_then(|r| r.bool_at("owned")).unwrap_or(false),
                     None => false,
                 };
                 if !owned {

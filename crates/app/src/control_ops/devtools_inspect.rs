@@ -1,6 +1,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
+use state::json::JsonFields;
 
 use super::devtools::{
     Loss, TRANSPORT_LOSS, Taken, forget_inspection, inspect_owner, inspection_events,
@@ -30,10 +31,7 @@ pub fn stack_trace(params: &Value) -> Result<Value, ControlError> {
             "error must be an error ({name, message, stack, cause}), a list of them, or {exceptionDetails}.",
         ));
     }
-    let mut resolver = Resolver::new(
-        params.get("sourceMaps").and_then(Value::as_object),
-        params.get("scripts").and_then(Value::as_object),
-    );
+    let mut resolver = Resolver::new(params.object_at("sourceMaps"), params.object_at("scripts"));
     let resolved = resolve_chain(&chain, &mut resolver);
     count(
         "cli_devtools_source_maps_resolved",
@@ -110,7 +108,7 @@ impl Inspection {
                 return Err(failed("The tab didn't open an inspection session in time."));
             }
         };
-        let session = opened.get("session").and_then(Value::as_i64).unwrap_or(0);
+        let session = opened.i64_at("session").unwrap_or(0);
         if !super::devtools::opened_alive(
             engine.as_ref(),
             session,
@@ -244,7 +242,7 @@ fn issues(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         return done(Err(bad("Give tab or issues, not both.")));
     }
     let Some(tab_param) = params.get("tab") else {
-        let Some(list) = params.get("issues").and_then(Value::as_array) else {
+        let Some(list) = params.array_at("issues") else {
             return done(Err(bad(
                 "Give a tab to collect its issues, or issues to explain.",
             )));
@@ -259,7 +257,7 @@ fn issues(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     };
     let state = c.store().snapshot();
     let tab = or_done!(tab_of(&state, Some(tab_param)), done);
-    let wait = Duration::from_millis(params.get("waitMs").and_then(Value::as_u64).unwrap_or(500));
+    let wait = Duration::from_millis(params.u64_at("waitMs").unwrap_or(500));
     let serving = Serving::new(c, connection, "devtools.issues");
     let weak = c.weak();
     c.spawn(async move {
@@ -352,11 +350,7 @@ async fn styles_in(
 fn styles(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
     let state = c.store().snapshot();
     let tab = or_done!(tab_of(&state, params.get("tab")), done);
-    let selector = params
-        .get("selector")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let selector = params.text_at("selector").to_owned();
     if selector.trim().is_empty()
         || selector.encode_utf16().count() > super::cascade::SELECTOR_LIMIT
         || selector.contains('\0')
@@ -366,17 +360,13 @@ fn styles(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
             super::cascade::SELECTOR_LIMIT
         ))));
     }
-    let properties: Option<Vec<String>> =
-        params
-            .get("properties")
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(str::to_owned)
-                    .collect()
-            });
+    let properties: Option<Vec<String>> = params.array_at("properties").map(|items| {
+        items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect()
+    });
     let serving = Serving::new(c, connection, "devtools.styles");
     let weak = c.weak();
     c.spawn(async move {

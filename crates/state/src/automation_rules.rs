@@ -4,6 +4,7 @@ use serde_json::{Map, Value, json};
 use sha2::Digest;
 
 use crate::air_traffic::parse_match_pattern;
+use crate::json::JsonFields;
 
 mod events;
 use events::IDLE_EVENTS;
@@ -391,8 +392,7 @@ fn omnibox_of(value: &Value) -> Result<OmniboxSpec, String> {
         })
         .ok_or("omnibox is {\"title\", \"keyword\"} or {\"title\", \"global\": true}")?;
     let title = fields
-        .get("title")
-        .and_then(Value::as_str)
+        .str_at("title")
         .map(str::trim)
         .filter(|t| !t.is_empty())
         .ok_or("omnibox needs a title")?;
@@ -569,7 +569,7 @@ fn parse_hook(name: &str, item: &Map<String, Value>) -> Result<HookSpec, String>
 }
 
 pub fn parse_hooks_document(doc: &Value) -> HooksRead {
-    let Some(list) = doc.get("hooks").and_then(Value::as_array) else {
+    let Some(list) = doc.array_at("hooks") else {
         return HooksRead {
             hooks: Vec::new(),
             problems: vec![format!(
@@ -591,11 +591,7 @@ pub fn parse_hooks_document(doc: &Value) -> HooksRead {
             problems.push(format!("hook {} must be an object", index + 1));
             continue;
         };
-        let Some(name) = fields
-            .get("name")
-            .and_then(Value::as_str)
-            .filter(|n| !n.trim().is_empty())
-        else {
+        let Some(name) = fields.str_at("name").filter(|n| !n.trim().is_empty()) else {
             problems.push(format!("hook {} needs a name", index + 1));
             continue;
         };
@@ -732,7 +728,7 @@ fn number_of(value: f64) -> Value {
 }
 
 fn rule_of(value: &Value) -> Option<(ApprovalRule, f64)> {
-    let text = |k: &str| value.get(k).and_then(Value::as_str).map(str::to_owned);
+    let text = |k: &str| value.string_at(k);
     Some((
         ApprovalRule {
             key: text("key")?,
@@ -746,25 +742,18 @@ fn rule_of(value: &Value) -> Option<(ApprovalRule, f64)> {
 
 impl Approvals {
     pub fn from_value(doc: &Value) -> Approvals {
-        let readable = doc
-            .get("version")
-            .and_then(Value::as_u64)
-            .is_none_or(|v| v <= APPROVALS_VERSION);
+        let readable = doc.u64_at("version").is_none_or(|v| v <= APPROVALS_VERSION);
         if !readable {
             return Approvals::default();
         }
         let approved = doc
-            .get("approved")
-            .and_then(Value::as_object)
+            .object_at("approved")
             .into_iter()
             .flatten()
             .filter_map(|(key, rule)| rule_of(rule).filter(|(r, _)| &r.key == key))
             .collect();
         let dismissed = doc
-            .get("dismissed")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+            .items_at("dismissed")
             .filter_map(|d| d.as_str().map(str::to_owned))
             .collect();
         Approvals {

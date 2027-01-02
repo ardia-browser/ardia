@@ -15,12 +15,7 @@ pub const MAX_CLEARED_HISTORIES: usize = 10_000;
 pub struct LeftHistory {
     pub profile_id: ProfileId,
     pub key: String,
-    #[serde(
-        default,
-        skip_serializing_if = "json::is_false",
-        serialize_with = "json::serialize_true",
-        deserialize_with = "json::true_flag"
-    )]
+    #[serde(default, with = "json::flag", skip_serializing_if = "json::is_false")]
     pub cleared: bool,
 }
 

@@ -8,6 +8,7 @@ use parking_lot::Mutex;
 use crate::control_approvals::StoredApproval;
 use crate::control_peer::{ControlPeer, HALF_HOUR_SECONDS, PeerToken, Policy};
 use crate::coordinator::AppCoordinator;
+use state::json::JsonFields;
 
 mod admission;
 mod coordinator;
@@ -572,12 +573,7 @@ pub(crate) fn now_seconds() -> f64 {
 }
 
 fn approval_untils(approvals: &serde_json::Value) -> impl Iterator<Item = Option<f64>> + '_ {
-    approvals
-        .get("approvals")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .map(|a| a.get("until").and_then(serde_json::Value::as_f64))
+    approvals.items_at("approvals").map(|a| a.f64_at("until"))
 }
 
 #[derive(Clone, Debug, PartialEq)]

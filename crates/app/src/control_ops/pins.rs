@@ -2,6 +2,7 @@ use std::collections::HashSet;
 
 use serde_json::{Value, json};
 use state::actions::Action;
+use state::json::JsonFields;
 use state::model::{TabPin, TileFolder};
 use state::tabs::Tab;
 use state::{BrowserState, TabId, WindowId};
@@ -85,11 +86,7 @@ fn located(
     near: Option<&WindowId>,
 ) -> Result<(WindowId, String), ControlError> {
     let s = now(c);
-    let folder = p
-        .get("folder")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
+    let folder = p.text_at("folder").to_owned();
     let windows: Vec<WindowId> = match p.get("window") {
         Some(w) => vec![window_or_focused(&s, Some(w), NORMAL)?.id.clone()],
         None => {
@@ -121,12 +118,7 @@ fn located(
 }
 
 fn name_of(p: &Value) -> Result<String, ControlError> {
-    let name = p
-        .get("name")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .trim()
-        .to_owned();
+    let name = p.text_at("name").trim().to_owned();
     if p.get("name").is_some() && name.encode_utf16().count() > MAX_NAME {
         return Err(bad(format!("name is at most {MAX_NAME} characters.")));
     }
@@ -134,10 +126,7 @@ fn name_of(p: &Value) -> Result<String, ControlError> {
 }
 
 fn tab_list(p: &Value) -> Vec<Value> {
-    p.get("tabs")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+    p.array_at("tabs").cloned().unwrap_or_default()
 }
 
 fn same_space(s: &BrowserState, given: &[Value]) -> Result<Vec<TabId>, ControlError> {

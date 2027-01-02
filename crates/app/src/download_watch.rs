@@ -4,6 +4,7 @@ use engine::{DownloadEvent, DownloadItem, Services, TabInfo};
 use serde_json::Value;
 use state::actions::Action;
 use state::downloads::{Download, DownloadList};
+use state::json::JsonFields;
 use state::windows::{Popover, WindowKind};
 use state::{BrowserState, WindowId};
 
@@ -121,10 +122,7 @@ pub fn closes_little_on_download(
 
 pub fn listed_items(answer: &Value) -> Vec<DownloadItem> {
     answer
-        .get("downloads")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .items_at("downloads")
         .filter(|row| row.is_object())
         .filter_map(|row| serde_json::from_value::<DownloadItem>(row.clone()).ok())
         .filter(|item| !item.id.is_empty())
@@ -133,11 +131,7 @@ pub fn listed_items(answer: &Value) -> Vec<DownloadItem> {
 
 async fn keep_downloads_in(engine: &dyn engine::BrowserEngine, dir: &str, data_dir: Option<&Path>) {
     let current = match Services::new(engine, dir).downloads().settings().await {
-        Ok(settings) => settings
-            .get("folder")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned(),
+        Ok(settings) => settings.text_at("folder").to_owned(),
         Err(problem) => {
             log::warn!("a scratch profile's download folder wasn't read: {problem}");
             return;
@@ -548,7 +542,7 @@ impl AppCoordinator {
 }
 
 pub fn listed_through(answer: &Value, items: &[DownloadItem]) -> Option<f64> {
-    if answer.get("historyLoaded").and_then(Value::as_bool) != Some(true) {
+    if answer.bool_at("historyLoaded") != Some(true) {
         return None;
     }
     items

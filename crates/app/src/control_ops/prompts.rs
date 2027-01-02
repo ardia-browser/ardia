@@ -1,5 +1,6 @@
 use engine::AutofillPromptAction;
 use serde_json::{Value, json};
+use state::json::JsonFields;
 use state::{BrowserState, TabId};
 
 use super::kit::{failed, no_window, refused};
@@ -120,7 +121,7 @@ pub fn autofill_summary(kind: &str, changes: &[Value]) -> Value {
     let mut fields: Vec<String> = Vec::new();
     if kind == "updateAddress" {
         for change in changes {
-            if let Some(field) = change.get("field").and_then(Value::as_str)
+            if let Some(field) = change.str_at("field")
                 && !fields.iter().any(|f| f == field)
             {
                 fields.push(field.to_owned());
@@ -177,7 +178,7 @@ fn autofill_prompts(c: &AppCoordinator, _: u64, _: &Value) -> Result<Value, Cont
 }
 
 fn respond_permission(c: &AppCoordinator, _: u64, params: &Value) -> Result<Value, ControlError> {
-    let id = params.get("id").and_then(Value::as_str).unwrap_or_default();
+    let id = params.text_at("id");
     let state = c.store().snapshot();
     let on_screen = shown(c, &state)
         .iter()
@@ -194,7 +195,7 @@ fn respond_permission(c: &AppCoordinator, _: u64, params: &Value) -> Result<Valu
 fn respond_password(c: &AppCoordinator, _: u64, params: &Value) -> Result<Value, ControlError> {
     let state = c.store().snapshot();
     let tab = tab_of(&state, params.get("tab"))?;
-    let id = params.get("id").and_then(Value::as_str);
+    let id = params.str_at("id");
     let showing = {
         let bridge = c.bridge.lock();
         bridge.prompts.entries(&tab).iter().any(|entry| {
@@ -218,13 +219,8 @@ fn autofill_action(decision: &str) -> AutofillPromptAction {
 fn respond_autofill(c: &AppCoordinator, _: u64, params: &Value) -> Result<Value, ControlError> {
     let state = c.store().snapshot();
     let tab = tab_of(&state, params.get("tab"))?;
-    let id = params.get("id").and_then(Value::as_i64).unwrap_or(0);
-    let decision = autofill_action(
-        params
-            .get("decision")
-            .and_then(Value::as_str)
-            .unwrap_or("dismiss"),
-    );
+    let id = params.i64_at("id").unwrap_or(0);
+    let decision = autofill_action(params.str_at("decision").unwrap_or("dismiss"));
     let showing = {
         let bridge = c.bridge.lock();
         bridge.prompts.entries(&tab).iter().any(

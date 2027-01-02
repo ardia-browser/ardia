@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 use engine::EngineTabId;
 use serde_json::{Value, json};
 use state::actions::Action;
+use state::json::JsonFields;
 use state::model::{Millis, PageKind};
 use state::settings::SettingsPatch;
 use state::tabs::Tab;
@@ -677,27 +678,15 @@ impl AppCoordinator {
                 )
             })
             .collect();
-        let rows = tasks
-            .get("tasks")
-            .and_then(Value::as_array)
-            .or_else(|| tasks.as_array());
+        let rows = tasks.array_at("tasks").or_else(|| tasks.as_array());
         for task in rows.into_iter().flatten() {
-            let Some(pid) = task
-                .get("pid")
-                .and_then(Value::as_i64)
-                .and_then(|p| i32::try_from(p).ok())
-            else {
+            let Some(pid) = task.i64_at("pid").and_then(|p| i32::try_from(p).ok()) else {
                 continue;
             };
             let Some(owner) = found.get_mut(&pid) else {
                 continue;
             };
-            for id in task
-                .get("tabIds")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
-            {
+            for id in task.items_at("tabIds") {
                 let Some(tab) = id.as_i64().and_then(|n| sessions.get(&n)) else {
                     continue;
                 };
@@ -1156,7 +1145,7 @@ impl AppCoordinator {
             let valid = reply
                 .await
                 .ok()
-                .and_then(|v| v.get("valid").and_then(Value::as_bool))
+                .and_then(|v| v.bool_at("valid"))
                 .unwrap_or(false);
             let Some(me) = me.upgrade() else {
                 return;

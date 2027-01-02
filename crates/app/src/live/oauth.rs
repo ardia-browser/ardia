@@ -5,6 +5,7 @@ use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
+use state::json::JsonFields;
 use state::live::{LiveError, LiveErrorKind, LiveSourceId};
 use state::{Action, NewTab, WindowId};
 
@@ -143,11 +144,8 @@ pub fn device_start_of(json: &Value) -> Option<DeviceStart> {
         device_code: json.get("device_code")?.as_str()?.to_owned(),
         user_code: json.get("user_code")?.as_str()?.to_owned(),
         verification_uri: json.get("verification_uri")?.as_str()?.to_owned(),
-        expires_in: json
-            .get("expires_in")
-            .and_then(Value::as_u64)
-            .unwrap_or(900),
-        interval: json.get("interval").and_then(Value::as_u64).unwrap_or(5),
+        expires_in: json.u64_at("expires_in").unwrap_or(900),
+        interval: json.u64_at("interval").unwrap_or(5),
     })
 }
 
@@ -159,14 +157,9 @@ pub enum DevicePoll {
 }
 
 pub fn device_poll_of(json: &Value, interval: u64, client_id: &str, now: i64) -> DevicePoll {
-    if let Some(access_token) = json
-        .get("access_token")
-        .and_then(Value::as_str)
-        .filter(|s| !s.is_empty())
-    {
+    if let Some(access_token) = json.str_at("access_token").filter(|s| !s.is_empty()) {
         let refresh_token = json
-            .get("refresh_token")
-            .and_then(Value::as_str)
+            .str_at("refresh_token")
             .filter(|s| !s.is_empty())
             .map(str::to_owned);
         return DevicePoll::Token(GithubTokens {
@@ -176,12 +169,8 @@ pub fn device_poll_of(json: &Value, interval: u64, client_id: &str, now: i64) ->
             client_id: (!client_id.is_empty()).then(|| client_id.to_owned()),
         });
     }
-    match json.get("error").and_then(Value::as_str) {
-        Some("slow_down") => DevicePoll::SlowDown(
-            json.get("interval")
-                .and_then(Value::as_u64)
-                .unwrap_or(interval + 5),
-        ),
+    match json.str_at("error") {
+        Some("slow_down") => DevicePoll::SlowDown(json.u64_at("interval").unwrap_or(interval + 5)),
         Some("authorization_pending") | None => DevicePoll::Wait,
         Some("access_denied") => DevicePoll::Failed("Access was denied"),
         Some(_) => DevicePoll::Failed("GitHub didn't finish signing in"),
@@ -468,18 +457,10 @@ impl LiveHub {
             Some(body.into_bytes()),
         )?;
         let refresh = json
-            .get("refresh_token")
-            .and_then(Value::as_str)
+            .str_at("refresh_token")
             .ok_or_else(|| signed_out("Google didn't return a refresh token"))?;
-        let access = json
-            .get("access_token")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
-        let expires_in = json
-            .get("expires_in")
-            .and_then(Value::as_i64)
-            .unwrap_or(3600);
+        let access = json.text_at("access_token").to_owned();
+        let expires_in = json.i64_at("expires_in").unwrap_or(3600);
         let tokens = GoogleTokens {
             access_token: access.clone(),
             refresh_token: refresh.to_owned(),

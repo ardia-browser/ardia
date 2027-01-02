@@ -3,6 +3,7 @@ use std::sync::LazyLock;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
+use state::json::JsonFields;
 
 use super::contributions::valid_relative;
 use super::manifest::{clean_text, object_list};
@@ -56,25 +57,13 @@ impl Reservations {
     pub fn of_catalog(text: &str) -> Reservations {
         let doc: Value = serde_json::from_str(text).unwrap_or_default();
         let mut found = Reservations::default();
-        for plugin in doc
-            .get("plugins")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-        {
-            let Some(name) = plugin
-                .get("name")
-                .and_then(Value::as_str)
-                .filter(|n| is_name(n))
-            else {
+        for plugin in doc.items_at("plugins") {
+            let Some(name) = plugin.str_at("name").filter(|n| is_name(n)) else {
                 continue;
             };
             found.plugins.insert(name.to_owned());
             for program in plugin
-                .get("reservedPrograms")
-                .and_then(Value::as_array)
-                .into_iter()
-                .flatten()
+                .items_at("reservedPrograms")
                 .filter_map(Value::as_str)
                 .filter(|p| is_name(p))
             {
@@ -167,13 +156,13 @@ pub fn read_programs(
                     problems.push(format!("{at}.{key} is not a program field Ardia knows"));
                 }
             }
-            let name = item.get("name").and_then(Value::as_str).unwrap_or_default();
+            let name = item.text_at("name");
             if !is_name(name) || seen.iter().any(|known| known == name) {
                 problems.push(format!(
                     "{at}.name must be a unique 1 to 40 lowercase letters, digits and dashes"
                 ));
             }
-            let path = item.get("path").and_then(Value::as_str).unwrap_or_default();
+            let path = item.text_at("path");
             if !valid_relative(path) {
                 problems.push(format!(
                     "{at}.path must be a file in the plugin's folder, like bin/tool"
@@ -235,8 +224,7 @@ fn read_telemetry(
     );
     let parsed = value.as_object().and_then(|doc| {
         let title = doc
-            .get("title")
-            .and_then(Value::as_str)
+            .str_at("title")
             .filter(|t| !t.is_empty() && clean_text(t, MAX_TELEMETRY_TITLE_BYTES))?;
         let items = doc.get("items")?.as_array()?;
         if items.is_empty() || items.len() > MAX_TELEMETRY_ITEMS {

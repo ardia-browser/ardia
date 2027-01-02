@@ -2,6 +2,7 @@ use std::sync::{Arc, Weak};
 
 use engine::{BrowserEngine, EngineProfileId, Services};
 use serde_json::Value;
+use state::json::JsonFields;
 use state::{BrowserState, ProfileId};
 
 use super::{
@@ -19,11 +20,9 @@ fn without_private(path: &str) -> &str {
 }
 
 fn loaded_from(ext: &Value, path: &str) -> bool {
-    ext.get("path")
-        .and_then(Value::as_str)
-        .is_some_and(|loaded| {
-            !loaded.is_empty() && without_private(loaded) == without_private(path)
-        })
+    ext.str_at("path").is_some_and(|loaded| {
+        !loaded.is_empty() && without_private(loaded) == without_private(path)
+    })
 }
 
 async fn list_extensions(
@@ -35,11 +34,7 @@ async fn list_extensions(
         .list()
         .await
         .map_err(|e| e.to_string())?;
-    Ok(reply
-        .get("extensions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default())
+    Ok(reply.array_at("extensions").cloned().unwrap_or_default())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -87,7 +82,7 @@ async fn load_in_profile(
             );
         }
     };
-    let Some(id) = installed.get("id").and_then(Value::as_str) else {
+    let Some(id) = installed.str_at("id") else {
         return Some(
             Finished::settled(ScriptsOutcome::Error("The extension didn't load.".into()))
                 .owing_disable(disable),
@@ -103,18 +98,14 @@ async fn load_in_profile(
         Ok(list) => list,
         Err(error) => return Some(Finished::engine_failed(error)),
     };
-    let Some(loaded) = after
-        .iter()
-        .find(|ext| ext.get("id").and_then(Value::as_str) == Some(id))
-    else {
+    let Some(loaded) = after.iter().find(|ext| ext.str_at("id") == Some(id)) else {
         return Some(Finished::settled(ScriptsOutcome::Error(
             "The extension didn't load.".into(),
         )));
     };
     if loaded.get("blockedByPolicy") == Some(&Value::Bool(true)) {
         let message = loaded
-            .get("errors")
-            .and_then(Value::as_array)
+            .array_at("errors")
             .and_then(|errors| errors.first())
             .and_then(Value::as_str)
             .unwrap_or(BLOCKED_MESSAGE);
@@ -123,10 +114,7 @@ async fn load_in_profile(
     if loaded.get("enabled") == Some(&Value::Bool(true)) {
         return Some(Finished::settled(ScriptsOutcome::Ok));
     }
-    let state = loaded
-        .get("state")
-        .and_then(Value::as_str)
-        .unwrap_or("UNKNOWN");
+    let state = loaded.str_at("state").unwrap_or("UNKNOWN");
     Some(Finished::settled(if state == "DISABLED" {
         ScriptsOutcome::Disabled
     } else {
@@ -164,10 +152,7 @@ async fn disable_new_copy(
         Ok(list) => list,
         Err(error) => return Some(Finished::engine_failed(error).owing_disable(true)),
     };
-    let finished = match after
-        .iter()
-        .find(|ext| ext.get("id").and_then(Value::as_str) == Some(id))
-    {
+    let finished = match after.iter().find(|ext| ext.str_at("id") == Some(id)) {
         Some(loaded) if loaded.get("blockedByPolicy") == Some(&Value::Bool(true)) => {
             Finished::settled(ScriptsOutcome::Error(BLOCKED_MESSAGE.to_owned())).owing_disable(owed)
         }
@@ -197,7 +182,7 @@ async fn unload_in_profile(
         if halted() {
             return None;
         }
-        if let Some(id) = ext.get("id").and_then(Value::as_str)
+        if let Some(id) = ext.str_at("id")
             && let Err(error) = Services::new(engine.as_ref(), profile)
                 .extensions()
                 .uninstall(id)

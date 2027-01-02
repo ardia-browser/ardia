@@ -1,4 +1,4 @@
-use std::ffi::{CStr, CString};
+use std::ffi::CString;
 use std::fs::File;
 use std::io;
 use std::os::unix::ffi::OsStrExt;
@@ -11,7 +11,9 @@ use crate::bundle_icon::{
     finder_info_has_custom_icon, has_custom_icon,
 };
 
-fn read_finder_info(path: &CStr, name: &CStr) -> ([u8; 32], isize) {
+fn finder_info(bundle: &Path) -> io::Result<(CString, CString, [u8; 32], isize)> {
+    let path = CString::new(bundle.as_os_str().as_bytes())?;
+    let name = CString::new(FINDER_INFO)?;
     let mut info = [0u8; 32];
     let read = unsafe {
         libc::getxattr(
@@ -23,28 +25,19 @@ fn read_finder_info(path: &CStr, name: &CStr) -> ([u8; 32], isize) {
             libc::XATTR_NOFOLLOW,
         )
     };
-    (info, read)
+    Ok((path, name, info, read))
 }
 
 pub fn has_custom_icon_flag(bundle: &Path) -> bool {
-    let (Ok(path), Ok(name)) = (
-        CString::new(bundle.as_os_str().as_bytes()),
-        CString::new(FINDER_INFO),
-    ) else {
-        return false;
-    };
-    let (info, read) = read_finder_info(&path, &name);
-    read > 0 && finder_info_has_custom_icon(&info[..read as usize])
+    finder_info(bundle).is_ok_and(|(_, _, info, read)| {
+        read > 0 && finder_info_has_custom_icon(&info[..read as usize])
+    })
 }
 
 pub fn clear_bare_custom_icon_flag(bundle: &Path) -> bool {
-    let (Ok(path), Ok(name)) = (
-        CString::new(bundle.as_os_str().as_bytes()),
-        CString::new(FINDER_INFO),
-    ) else {
+    let Ok((path, name, mut info, read)) = finder_info(bundle) else {
         return false;
     };
-    let (mut info, read) = read_finder_info(&path, &name);
     if read < 0 {
         let absent = std::io::Error::last_os_error().raw_os_error() == Some(libc::ENOATTR);
         return absent && !has_custom_icon(bundle);
@@ -69,9 +62,7 @@ pub fn clear_bare_custom_icon_flag(bundle: &Path) -> bool {
 }
 
 pub fn set_custom_icon_flag(bundle: &Path) -> io::Result<()> {
-    let path = CString::new(bundle.as_os_str().as_bytes())?;
-    let name = CString::new(FINDER_INFO)?;
-    let (mut info, read) = read_finder_info(&path, &name);
+    let (path, name, mut info, read) = finder_info(bundle)?;
     if read < 0 {
         let problem = io::Error::last_os_error();
         if problem.raw_os_error() != Some(libc::ENOATTR) {

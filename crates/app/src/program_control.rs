@@ -4,6 +4,7 @@ use std::sync::Arc;
 use engine::ServiceEvent;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use state::json::JsonFields;
 use telemetry::Consent;
 use ui::host_data::HostTopics;
 use ui::window::page_overlays::{ControlCaller, ProgramControl as ProgramControlView};
@@ -85,7 +86,7 @@ impl DragsEnded {
             };
         self.period = SeenPeriod::Period(period);
         for (seen, (key, field)) in self.seen.iter_mut().zip(DRAG_ENDS) {
-            let total = totals.get(key).and_then(Value::as_u64).unwrap_or(0);
+            let total = totals.u64_at(key).unwrap_or(0);
             let fresh = total.saturating_sub(*seen);
             *seen = (*seen).max(total);
             if counts {
@@ -345,24 +346,18 @@ impl ProgramControlBook {
     }
 
     fn shown_of(&self, payload: &Value) -> StatusShown {
-        let state = payload
-            .get("state")
-            .and_then(Value::as_str)
-            .unwrap_or("off")
-            .to_owned();
-        let generation = match payload.get("generation").and_then(Value::as_u64) {
+        let state = payload.str_at("state").unwrap_or("off").to_owned();
+        let generation = match payload.u64_at("generation") {
             Some(generation) if state != "external" => generation,
             _ => self.newest_generation,
         };
         StatusShown {
             connections: payload
-                .get("connections")
-                .and_then(Value::as_u64)
+                .u64_at("connections")
                 .unwrap_or(0)
                 .min(u64::from(u32::MAX)) as u32,
             reason: payload
-                .get("reason")
-                .and_then(Value::as_str)
+                .str_at("reason")
                 .map(str::trim)
                 .filter(|reason| !reason.is_empty())
                 .map(str::to_owned),
@@ -431,11 +426,8 @@ impl ProgramControlBook {
 
     fn apply(&mut self, payload: &Value, may_reconcile: bool) -> Applied {
         self.drags_ended.note(payload.get("dragsEnded"));
-        let state = payload
-            .get("state")
-            .and_then(Value::as_str)
-            .unwrap_or("off");
-        let generation = match payload.get("generation").and_then(Value::as_u64) {
+        let state = payload.str_at("state").unwrap_or("off");
+        let generation = match payload.u64_at("generation") {
             Some(generation) if state != "external" => generation,
             _ => self.newest_generation,
         };
@@ -447,21 +439,18 @@ impl ProgramControlBook {
         self.last_status = Some(self.shown_of(payload));
         let on = state == "on";
         let connections = payload
-            .get("connections")
-            .and_then(Value::as_u64)
+            .u64_at("connections")
             .unwrap_or(0)
             .min(u64::from(u32::MAX)) as u32;
         let reason = payload
-            .get("reason")
-            .and_then(Value::as_str)
+            .str_at("reason")
             .map(str::trim)
             .filter(|reason| !reason.is_empty())
             .map(str::to_owned);
         let changed = on != self.cdp_on || connections != self.cdp_connections;
         let note_before = self.note(true);
         let stop = payload
-            .get("reason")
-            .and_then(Value::as_str)
+            .str_at("reason")
             .filter(|raw| {
                 may_reconcile && !raw.is_empty() && matches!(state, "off" | NO_ANSWER_STATE)
             })

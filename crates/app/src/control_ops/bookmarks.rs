@@ -4,6 +4,7 @@ use std::sync::Arc;
 use serde_json::{Value, json};
 use state::actions::Action;
 use state::bookmarks::{BookmarkNode, BookmarkTree, MAX_BOOKMARK_DEPTH};
+use state::json::JsonFields;
 use state::{BookmarkId, BrowserState, ProfileId};
 
 use super::kit::{act, bad, didnt, expect, failed, no_window, now, profile_arg, refused, shown};
@@ -147,9 +148,7 @@ fn roots_holding(s: &BrowserState, profile: &ProfileId, id: &str) -> Result<(), 
 }
 
 fn depth_param(p: &Value) -> i64 {
-    p.get("depth")
-        .and_then(Value::as_i64)
-        .unwrap_or(MAX_BOOKMARK_DEPTH as i64)
+    p.i64_at("depth").unwrap_or(MAX_BOOKMARK_DEPTH as i64)
 }
 
 fn tree(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
@@ -262,17 +261,13 @@ fn search(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
         }
         (None, None) => return Err(didnt("no bookmarks to search.")),
     };
-    let q = p
-        .get("query")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_lowercase();
+    let q = p.text_at("query").to_lowercase();
     Ok(search_page(&tree, &roots, &q, p))
 }
 
 fn search_page(tree: &BookmarkTree, roots: &[BookmarkId], q: &str, p: &Value) -> Value {
-    let offset = p.get("offset").and_then(Value::as_u64).unwrap_or(0) as usize;
-    let limit = p.get("limit").and_then(Value::as_u64).unwrap_or(100) as usize;
+    let offset = p.u64_at("offset").unwrap_or(0) as usize;
+    let limit = p.u64_at("limit").unwrap_or(100) as usize;
     let mut total = 0;
     let hits = matches_in(tree, roots, q).inspect(|_| total += 1);
     let newest = state::omnibox::suggest::best_by_key(hits, offset.saturating_add(limit), |n| {
@@ -351,7 +346,7 @@ fn add_row(
 }
 
 fn index_param(p: &Value) -> Option<usize> {
-    p.get("index").and_then(Value::as_u64).map(|i| i as usize)
+    p.u64_at("index").map(|i| i as usize)
 }
 
 fn add(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
@@ -425,11 +420,7 @@ fn update(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
 fn move_(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let s = now(c);
     let (found, parent) = folder_of(&s, p.get("parent"))?;
-    let listed = p
-        .get("ids")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let listed = p.array_at("ids").cloned().unwrap_or_default();
     let nodes = listed
         .iter()
         .map(|id| node_of(&s, Some(id)))
@@ -495,11 +486,7 @@ fn move_(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
 
 fn remove(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> {
     let s = now(c);
-    let listed = p
-        .get("ids")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+    let listed = p.array_at("ids").cloned().unwrap_or_default();
     let nodes = listed
         .iter()
         .map(|id| node_of(&s, Some(id)))

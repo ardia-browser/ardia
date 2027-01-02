@@ -1,5 +1,6 @@
 use engine::EngineEvent;
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 use telemetry::{Consent, counts};
 
 use crate::coordinator::AppCoordinator;
@@ -55,10 +56,7 @@ pub fn activity_fields(name: &str, payload: &Value) -> Vec<&'static str> {
     let mut fields = Vec::new();
     match name {
         "pictureInPictureSkip" => {
-            let seconds = payload
-                .get("seconds")
-                .and_then(Value::as_f64)
-                .unwrap_or(0.0);
+            let seconds = payload.f64_at("seconds").unwrap_or(0.0);
             if seconds < 0.0 {
                 fields.push("pip_click_skips_back");
             } else if seconds > 0.0 {
@@ -72,11 +70,7 @@ pub fn activity_fields(name: &str, payload: &Value) -> Vec<&'static str> {
             }
         }
         "pictureInPictureReleased" => {
-            if let Some(field) = payload
-                .get("outcome")
-                .and_then(Value::as_str)
-                .and_then(release_field)
-            {
+            if let Some(field) = payload.str_at("outcome").and_then(release_field) {
                 fields.push(field);
             }
         }
@@ -113,7 +107,7 @@ pub fn activity_fields(name: &str, payload: &Value) -> Vec<&'static str> {
             }
         }
         "autoPictureInPictureKept" => {
-            let reason = match payload.get("reason").and_then(Value::as_str) {
+            let reason = match payload.str_at("reason") {
                 Some(reason) => Some(reason),
                 None => payload.get("appSwitch").map(|_| {
                     if flag(payload, "appSwitch") {
@@ -136,7 +130,7 @@ pub fn shown_props(payload: &Value) -> Option<Map<String, Value>> {
     if !flag(payload, "active") || payload.get("fullScreenSpaces").is_none() {
         return None;
     }
-    let kind = match payload.get("kind").and_then(Value::as_str) {
+    let kind = match payload.str_at("kind") {
         Some("document") => "document",
         _ => "video",
     };

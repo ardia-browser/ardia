@@ -1,6 +1,7 @@
 use serde_json::{Map, Value};
 
 use state::docks::{DockEdge, valid_panel_id};
+use state::json::JsonFields;
 use ui::chrome_slots::{Composition, MAX_PANEL_TITLE_BYTES, SlotId};
 
 use super::capabilities::read_capabilities;
@@ -245,7 +246,7 @@ fn entry_field(
     where_: &str,
     problems: &mut Vec<String>,
 ) -> String {
-    match item.get(key).and_then(Value::as_str) {
+    match item.str_at(key) {
         Some(path) if valid_entry(path) => path.to_owned(),
         _ => {
             problems.push(format!(
@@ -278,21 +279,15 @@ fn read_docks(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> V
         .filter_map(|(index, item)| {
             let at = format!("contributes.docks[{index}]");
             let before = problems.len();
-            let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
+            let id = item.text_at("id");
             if !valid_panel_id(id) {
                 problems.push(format!("{at}.id must be 1 to 128 bytes with no spaces"));
             }
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let title = item.text_at("title");
             if title.is_empty() || !clean_text(title, MAX_PANEL_TITLE_BYTES) {
                 problems.push(format!("{at}.title must be 1 to 256 bytes"));
             }
-            let edge = item
-                .get("edge")
-                .and_then(Value::as_str)
-                .and_then(DockEdge::parse);
+            let edge = item.str_at("edge").and_then(DockEdge::parse);
             if edge.is_none() {
                 problems.push(format!("{at}.edge must be left, right, top or bottom"));
             }
@@ -316,10 +311,7 @@ fn read_slots(contributes: &Map<String, Value>, problems: &mut Vec<String>) -> V
         .filter_map(|(index, item)| {
             let at = format!("contributes.slots[{index}]");
             let before = problems.len();
-            let slot = item
-                .get("slot")
-                .and_then(Value::as_str)
-                .and_then(SlotId::parse);
+            let slot = item.str_at("slot").and_then(SlotId::parse);
             if slot.is_none() {
                 problems.push(format!(
                     "{at}.slot must name a chrome slot like sidebar.footer"
@@ -376,8 +368,8 @@ fn read_shortcuts(
         .enumerate()
         .filter_map(|(index, item)| {
             let at = format!("contributes.shortcuts[{index}]");
-            let command = item.get("command").and_then(Value::as_str).unwrap_or_default();
-            let keys = item.get("keys").and_then(Value::as_str).unwrap_or_default();
+            let command = item.text_at("command");
+            let keys = item.text_at("keys");
             if !valid_command(command) {
                 problems.push(format!("{at}.command must be a command id"));
                 return None;
@@ -413,11 +405,8 @@ fn read_commands(contributes: &Map<String, Value>, problems: &mut Vec<String>) -
         .into_iter()
         .enumerate()
         .filter_map(|(index, item)| {
-            let id = item.get("id").and_then(Value::as_str).unwrap_or_default();
-            let title = item
-                .get("title")
-                .and_then(Value::as_str)
-                .unwrap_or_default();
+            let id = item.text_at("id");
+            let title = item.text_at("title");
             if !valid_command(id) || title.is_empty() || !clean_text(title, 128) {
                 problems.push(format!(
                     "contributes.commands[{index}] needs an id and a title of at most 128 bytes"
@@ -444,7 +433,7 @@ pub fn parse(text: &str) -> Result<ManifestV3, Vec<String>> {
     let Value::Object(doc) = doc else {
         return Err(vec![format!("{MANIFEST_FILE} must be an object")]);
     };
-    if doc.get("manifest").and_then(Value::as_i64) != Some(MANIFEST_VERSION) {
+    if doc.i64_at("manifest") != Some(MANIFEST_VERSION) {
         return Err(vec![format!("manifest must be {MANIFEST_VERSION}")]);
     }
     let mut reader = Reader {

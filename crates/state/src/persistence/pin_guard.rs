@@ -1,5 +1,6 @@
 use crate::closed::ParkedPins;
 use crate::ids::ProfileId;
+use crate::json::JsonFields;
 use crate::model::Millis;
 use crate::persistence::documents::{MAX_PIN_BACKUPS, PINS_BACKUP, PINS_BACKUP_VERSION, PinBackup};
 use crate::persistence::{DataDir, JsonProblem, Limits, PersistError, version_field, versioned};
@@ -157,7 +158,7 @@ fn strict_pin_valid(value: &Value) -> bool {
     let Some(obj) = value.as_object() else {
         return false;
     };
-    match obj.get("as").and_then(Value::as_str) {
+    match obj.str_at("as") {
         Some("row") => true,
         Some("tile") => match obj.get("folder") {
             None | Some(Value::Null) => true,
@@ -251,13 +252,10 @@ fn strict_split_valid(raw_split: &Value) -> bool {
     let Some(obj) = raw_split.as_object() else {
         return false;
     };
-    if !matches!(
-        obj.get("orientation").and_then(Value::as_str),
-        Some("horizontal" | "vertical")
-    ) {
+    if !matches!(obj.str_at("orientation"), Some("horizontal" | "vertical")) {
         return false;
     }
-    let Some(slots) = obj.get("slots").and_then(Value::as_array) else {
+    let Some(slots) = obj.array_at("slots") else {
         return false;
     };
     if slots.is_empty() {
@@ -281,7 +279,7 @@ fn strict_split_valid(raw_split: &Value) -> bool {
                 return false;
             }
             panes += 1;
-        } else if let Some(stack) = slot_obj.get("stack").and_then(Value::as_array) {
+        } else if let Some(stack) = slot_obj.array_at("stack") {
             if stack.len() != 2
                 || !stack
                     .iter()
@@ -354,8 +352,7 @@ fn read_backup_target(dir: &DataDir) -> (Vec<Value>, BackupTarget) {
                 .is_some_and(|version| version <= PINS_BACKUP_VERSION) =>
         {
             match doc
-                .get("backups")
-                .and_then(Value::as_array)
+                .array_at("backups")
                 .and_then(|rows| strict_parse_backups(rows))
             {
                 Some(base) => (base, BackupTarget::PrimaryExisting),

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use engine::{BrowserEngine, Services};
 use serde_json::{Value, json};
 use state::extension_rules::ExtensionInstallSource;
+use state::json::JsonFields;
 use state::platform_copy::EXTENSION_FOLDER_STAYS;
 
 use super::kit::{
@@ -21,21 +22,19 @@ use crate::ipc::ControlError;
 const NO_FOLDER_INSTALLS: &str = "installing an unpacked folder from the socket isn't supported; use Settings › Extensions › Load Unpacked";
 
 fn flag(row: &Value, key: &str) -> bool {
-    row.get(key).and_then(Value::as_bool).unwrap_or(false)
+    row.flag_at(key)
 }
 
 fn name_of(row: &Value) -> String {
-    row.get("name")
-        .and_then(Value::as_str)
+    row.str_at("name")
         .filter(|n| !n.is_empty())
-        .or_else(|| row.get("id").and_then(Value::as_str))
+        .or_else(|| row.str_at("id"))
         .unwrap_or_default()
         .to_owned()
 }
 
 fn site_access(row: &Value) -> Value {
-    row.get("siteAccess")
-        .and_then(Value::as_str)
+    row.str_at("siteAccess")
         .filter(|s| !s.is_empty())
         .map(|s| Value::String(s.to_owned()))
         .unwrap_or(Value::Null)
@@ -73,11 +72,7 @@ async fn fresh(engine: Arc<dyn BrowserEngine>, dir: String) -> Result<Vec<Value>
                 "Ardia couldn't read the profile's extensions from Chromium: {e}"
             ))
         })?;
-    Ok(reply
-        .get("extensions")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default())
+    Ok(reply.array_at("extensions").cloned().unwrap_or_default())
 }
 
 async fn extension_of(t: &EngineTarget, id: &Value) -> Result<Value, ControlError> {
@@ -276,7 +271,7 @@ fn install(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
     if p.get("folder").is_some() {
         return done(Err(refused(NO_FOLDER_INSTALLS)));
     }
-    let Some(typed) = p.get("webStore").and_then(Value::as_str) else {
+    let Some(typed) = p.str_at("webStore") else {
         return done(Err(bad(
             "extensions.install takes webStore, a Chrome Web Store link or extension id.",
         )));
@@ -392,16 +387,13 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
                 )));
             }
             ("siteAccess", json!({ "siteAccess": access }))
-        } else if let Some(on) = p.get("incognito").and_then(Value::as_bool) {
-            let Some(allowed) = x.get("incognitoAllowed").and_then(Value::as_bool) else {
+        } else if let Some(on) = p.bool_at("incognito") {
+            let Some(allowed) = x.bool_at("incognitoAllowed") else {
                 return Err(refused(format!(
                     "Ardia can't confirm incognito eligibility for {name}, so Allow in Incognito stays as it is."
                 )));
             };
-            if x.get("path")
-                .and_then(Value::as_str)
-                .is_some_and(|p| !p.is_empty())
-            {
+            if x.str_at("path").is_some_and(|p| !p.is_empty()) {
                 return Err(refused(format!(
                     "Allow in Incognito for {name}, an unpacked extension, needs engine support: Chromium doesn't report whether the loaded copy may run there."
                 )));
@@ -413,10 +405,7 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             }
             ("incognito", json!({ "incognito": on }))
         } else {
-            let on = p
-                .get("userScripts")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
+            let on = p.flag_at("userScripts");
             if !flag(&x, "userScriptsAvailable") {
                 return Err(refused(format!("{name} doesn't use user scripts.")));
             }
@@ -474,10 +463,7 @@ fn configure(c: &AppCoordinator, connection: u64, p: Value, done: Done) {
             };
             return Err(failed(format!(
                 "Ardia didn't do that: Chromium didn't leave {name}'s {what} as asked ({}, {shown_sites}, incognito {}).",
-                after
-                    .get("siteAccess")
-                    .and_then(Value::as_str)
-                    .unwrap_or("no site access"),
+                after.str_at("siteAccess").unwrap_or("no site access"),
                 flag(&after, "incognito")
             )));
         }

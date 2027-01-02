@@ -51,25 +51,14 @@ pub(super) fn check_files_budget(
     append: bool,
     limit: u64,
 ) -> Result<(), String> {
-    let current = dir_files_bytes(files_root);
-    let existing = if append {
-        0
-    } else {
-        std::fs::symlink_metadata(target)
-            .ok()
-            .filter(|meta| meta.file_type().is_file())
-            .map_or(0, |meta| meta.len())
-    };
-    let next = current
-        .saturating_sub(existing)
-        .saturating_add(incoming_bytes);
-    if next > limit {
-        return Err(format!(
-            "plugin file storage is limited to {} MB per scope",
-            limit / 1024 / 1024
-        ));
+    let used = dir_files_bytes(files_root);
+    if fits(used, target, incoming_bytes, append, limit) {
+        return Ok(());
     }
-    Ok(())
+    Err(format!(
+        "plugin file storage is limited to {} MB per scope",
+        limit / 1024 / 1024
+    ))
 }
 
 pub(super) fn check_plugin_total_budget(
@@ -79,23 +68,20 @@ pub(super) fn check_plugin_total_budget(
     append: bool,
     limit: u64,
 ) -> Result<(), String> {
-    let current = dir_files_bytes(storage_root).saturating_sub(kept_aside_bytes(storage_root));
-    let existing = if append {
-        0
-    } else {
-        std::fs::symlink_metadata(target)
-            .ok()
-            .filter(|meta| meta.file_type().is_file())
-            .map_or(0, |meta| meta.len())
-    };
-    let next = current
-        .saturating_sub(existing)
-        .saturating_add(incoming_bytes);
-    if next > limit {
-        return Err(format!(
-            "plugin total storage is limited to {} MB",
-            limit / 1024 / 1024
-        ));
+    let used = dir_files_bytes(storage_root).saturating_sub(kept_aside_bytes(storage_root));
+    if fits(used, target, incoming_bytes, append, limit) {
+        return Ok(());
     }
-    Ok(())
+    Err(format!(
+        "plugin total storage is limited to {} MB",
+        limit / 1024 / 1024
+    ))
+}
+
+fn fits(used: u64, target: &Path, incoming_bytes: u64, append: bool, limit: u64) -> bool {
+    let replaced = std::fs::symlink_metadata(target)
+        .ok()
+        .filter(|meta| !append && meta.file_type().is_file())
+        .map_or(0, |meta| meta.len());
+    used.saturating_sub(replaced).saturating_add(incoming_bytes) <= limit
 }

@@ -44,57 +44,25 @@ pub struct Download {
     #[serde(default, deserialize_with = "json::lenient")]
     pub path: String,
     pub state: DownloadState,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub failure_reason: Option<DownloadFailureReason>,
     #[serde(default, deserialize_with = "json::lenient")]
     pub paused: bool,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub dangerous: Option<bool>,
-    #[serde(
-        default,
-        deserialize_with = "json::finite_f64",
-        serialize_with = "json::serialize_f64"
-    )]
+    #[serde(default, with = "json::finite")]
     pub received: f64,
-    #[serde(
-        default,
-        deserialize_with = "json::finite_f64",
-        serialize_with = "json::serialize_f64"
-    )]
+    #[serde(default, with = "json::finite")]
     pub total: f64,
-    #[serde(
-        default,
-        deserialize_with = "json::finite_f64",
-        serialize_with = "json::serialize_f64"
-    )]
+    #[serde(default, with = "json::finite")]
     pub speed: f64,
     #[serde(default, deserialize_with = "json::lenient")]
     pub mime_type: String,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub off_the_record: Option<bool>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub staging: Option<String>,
     #[serde(
         default,
@@ -103,11 +71,7 @@ pub struct Download {
         serialize_with = "json::serialize_option_f64"
     )]
     pub start_time: Option<f64>,
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "json::lenient_option"
-    )]
+    #[serde(default, with = "json::loose", skip_serializing_if = "Option::is_none")]
     pub file: Option<FileIdentity>,
     #[serde(skip)]
     pub tab: Option<i32>,

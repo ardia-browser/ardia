@@ -1,11 +1,12 @@
 use gpui::{Keystroke, Modifiers, MouseButton, OperatingSystem, TouchPhase};
 use serde_json::Value;
+use state::json::JsonFields;
 
 use super::key_codes::native_key_code;
 use super::{MAX_STEPS, NativeKey, NativeMouse, NativeScroll, NativeText, Step, platform};
 
 fn scroll_phase(action: &Value, key: &str) -> Result<gpui::ScrollPhase, String> {
-    Ok(match action.get(key).and_then(Value::as_str) {
+    Ok(match action.str_at(key) {
         None | Some("none") => gpui::ScrollPhase::None,
         Some("may_begin" | "mayBegin") => gpui::ScrollPhase::MayBegin,
         Some("began") => gpui::ScrollPhase::Began,
@@ -18,8 +19,7 @@ fn scroll_phase(action: &Value, key: &str) -> Result<gpui::ScrollPhase, String> 
 
 fn number(action: &Value, key: &str) -> Result<f32, String> {
     action
-        .get(key)
-        .and_then(Value::as_f64)
+        .f64_at(key)
         .filter(|value| value.is_finite() && value.abs() <= 100_000.0)
         .map(|value| value as f32)
         .ok_or_else(|| format!("{key} must be a finite number"))
@@ -33,11 +33,7 @@ fn optional_number(action: &Value, key: &str) -> Result<f32, String> {
 }
 
 fn button(action: &Value) -> Result<MouseButton, String> {
-    match action
-        .get("button")
-        .and_then(Value::as_str)
-        .unwrap_or("left")
-    {
+    match action.str_at("button").unwrap_or("left") {
         "left" => Ok(MouseButton::Left),
         "right" => Ok(MouseButton::Right),
         "middle" => Ok(MouseButton::Middle),
@@ -82,30 +78,25 @@ fn typed_keystroke(character: char) -> Keystroke {
 }
 
 fn modifiers(action: &Value) -> Result<Modifiers, String> {
-    match action.get("mods").and_then(Value::as_str) {
+    match action.str_at("mods") {
         None | Some("") => Ok(Modifiers::default()),
         Some(mods) => keystroke(&format!("{mods}-a")).map(|parsed| parsed.modifiers),
     }
 }
 
 fn parse_action(action: &Value, steps: &mut Vec<Step>) -> Result<(), String> {
-    let kind = action
-        .get("type")
-        .and_then(Value::as_str)
-        .ok_or("every action needs a type")?;
+    let kind = action.str_at("type").ok_or("every action needs a type")?;
     let mods = modifiers(action)?;
     match kind {
-        "drag" if action.get("native").and_then(Value::as_bool) == Some(true) => {
-            steps.push(Step::NativeMouse(NativeMouse {
-                x: number(action, "x")?,
-                y: number(action, "y")?,
-                button: button(action)?,
-                clicks: 1,
-                down: true,
-                dragged: true,
-                modifiers: mods,
-            }))
-        }
+        "drag" if action.flag_at("native") => steps.push(Step::NativeMouse(NativeMouse {
+            x: number(action, "x")?,
+            y: number(action, "y")?,
+            button: button(action)?,
+            clicks: 1,
+            down: true,
+            dragged: true,
+            modifiers: mods,
+        })),
         "move" => steps.push(Step::Move {
             x: number(action, "x")?,
             y: number(action, "y")?,
@@ -123,7 +114,7 @@ fn parse_action(action: &Value, steps: &mut Vec<Step>) -> Result<(), String> {
             pressed: Some(button(action)?),
             modifiers: mods,
         }),
-        "down" | "up" | "click" if action.get("native").and_then(Value::as_bool) == Some(true) => {
+        "down" | "up" | "click" if action.flag_at("native") => {
             let (x, y, button, clicks) = (
                 number(action, "x")?,
                 number(action, "y")?,
@@ -187,22 +178,20 @@ fn parse_action(action: &Value, steps: &mut Vec<Step>) -> Result<(), String> {
                 }
             }
         }
-        "scroll" if action.get("native").and_then(Value::as_bool) == Some(true) => {
-            steps.push(Step::NativeScroll(NativeScroll {
-                x: number(action, "x")?,
-                y: number(action, "y")?,
-                dx: optional_number(action, "dx")?,
-                dy: optional_number(action, "dy")?,
-                modifiers: mods,
-                phase: scroll_phase(action, "phase")?,
-                momentum: scroll_phase(action, "momentum")?,
-            }))
-        }
+        "scroll" if action.flag_at("native") => steps.push(Step::NativeScroll(NativeScroll {
+            x: number(action, "x")?,
+            y: number(action, "y")?,
+            dx: optional_number(action, "dx")?,
+            dy: optional_number(action, "dy")?,
+            modifiers: mods,
+            phase: scroll_phase(action, "phase")?,
+            momentum: scroll_phase(action, "momentum")?,
+        })),
         "pinch" => steps.push(Step::Pinch {
             x: number(action, "x")?,
             y: number(action, "y")?,
             delta: optional_number(action, "delta")?.clamp(-1.0, 1.0),
-            phase: match action.get("phase").and_then(Value::as_str) {
+            phase: match action.str_at("phase") {
                 Some("began") => TouchPhase::Started,
                 None | Some("changed") => TouchPhase::Moved,
                 Some("ended") => TouchPhase::Ended,
@@ -218,13 +207,8 @@ fn parse_action(action: &Value, steps: &mut Vec<Step>) -> Result<(), String> {
             modifiers: mods,
             phase: scroll_phase(action, "phase")?,
         }),
-        "key" | "keydown" | "keyup"
-            if action.get("native").and_then(Value::as_bool) == Some(true) =>
-        {
-            let text = action
-                .get("key")
-                .and_then(Value::as_str)
-                .ok_or("key actions need a key")?;
+        "key" | "keydown" | "keyup" if action.flag_at("native") => {
+            let text = action.str_at("key").ok_or("key actions need a key")?;
             let parsed = keystroke(text)?;
             if native_key_code(&parsed.key).is_none() {
                 return Err(format!("{text} has no native key code"));
@@ -243,10 +227,7 @@ fn parse_action(action: &Value, steps: &mut Vec<Step>) -> Result<(), String> {
             }
         }
         "insert_text" | "mark_text" => {
-            let text = action
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or("text input needs text")?;
+            let text = action.str_at("text").ok_or("text input needs text")?;
             if text.chars().count() > MAX_STEPS {
                 return Err(format!("at most {MAX_STEPS} characters of text input"));
             }
@@ -275,10 +256,7 @@ fn parse_action(action: &Value, steps: &mut Vec<Step>) -> Result<(), String> {
         "cursorUpdate" if platform::DELIVERS_NATIVE_INPUT => steps.push(Step::CursorUpdate),
         "focus_view" => steps.push(Step::FocusGpuiView),
         "key" | "keydown" | "keyup" => {
-            let text = action
-                .get("key")
-                .and_then(Value::as_str)
-                .ok_or("key actions need a key")?;
+            let text = action.str_at("key").ok_or("key actions need a key")?;
             let parsed = keystroke(text)?;
             if kind != "keyup" {
                 steps.push(Step::KeyDown(parsed.clone()));
@@ -288,10 +266,7 @@ fn parse_action(action: &Value, steps: &mut Vec<Step>) -> Result<(), String> {
             }
         }
         "text" => {
-            let text = action
-                .get("text")
-                .and_then(Value::as_str)
-                .ok_or("text actions need text")?;
+            let text = action.str_at("text").ok_or("text actions need text")?;
             if text.chars().count() > MAX_STEPS / 2 {
                 return Err(format!(
                     "at most {} characters per text action",

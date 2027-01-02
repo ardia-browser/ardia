@@ -82,8 +82,7 @@ impl BlockerBook {
             Ok(read) => match parse_state(&read) {
                 Some(view) => (
                     view,
-                    read.get("userFilters")
-                        .and_then(Value::as_str)
+                    read.str_at("userFilters")
                         .map(|text| self.filters(source, text.to_owned())),
                 ),
                 None => (unavailable(String::new(), "unavailable".into()), None),

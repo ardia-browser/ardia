@@ -14,6 +14,7 @@ use base64::Engine as _;
 use parking_lot::Mutex;
 use serde_json::{Value, json};
 use shell::{HostModule, Signature};
+use state::json::JsonFields;
 
 use self::watched::{Seen, Watched, Written};
 use super::super::ui::{FileDialog, UiOp};
@@ -431,9 +432,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
             path_call(ctx, |ctx, path, args| {
                 ctx.audit.record("fs", &format!("write {}", path.display()));
                 let append = options_arg(args, 2)
-                    .get("append")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+                    .flag_at("append");
                 let text = text_arg(args, 1, "text")?;
                 write(&path, &text, "utf8", append).map(|()| Value::Null)
             }),
@@ -478,8 +477,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 .returns("void"),
             path_call(ctx, |_ctx, path, args| {
                 let recursive = options_arg(args, 1)
-                    .get("recursive")
-                    .and_then(Value::as_bool)
+                    .bool_at("recursive")
                     .unwrap_or(true);
                 let result = if recursive {
                     std::fs::create_dir_all(&path)
@@ -497,9 +495,7 @@ pub fn module(ctx: &Arc<PluginCtx>) -> HostModule {
                 .returns("void"),
             path_call(ctx, |_ctx, path, args| {
                 let recursive = options_arg(args, 1)
-                    .get("recursive")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false);
+                    .flag_at("recursive");
                 remove_path(&path, recursive).map(|()| Value::Null)
             }),
         )

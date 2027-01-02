@@ -1,5 +1,6 @@
 use engine::Services;
 use serde_json::{Value, json};
+use state::json::JsonFields;
 
 use super::kit::{
     EngineTarget, didnt, engine_failed, engine_target, failed, later, no_window, now, or_done,
@@ -37,10 +38,7 @@ fn ardia_keeps_passwords(c: &AppCoordinator, t: &EngineTarget) -> Result<(), Con
 
 fn logins(reply: &Value) -> Vec<Value> {
     reply
-        .get("passwords")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .items_at("passwords")
         .map(|row| {
             json!({
                 "origin": row.get("origin").cloned().unwrap_or(json!("")),
@@ -125,10 +123,7 @@ fn autofill_list(c: &AppCoordinator, _: u64, p: Value, done: Done) {
         let cards = cards.await.map_err(engine_failed)?;
         let field = |row: &Value, key: &str| row.get(key).cloned().unwrap_or(Value::Null);
         let cards: Vec<Value> = cards
-            .get("cards")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
+            .items_at("cards")
             .map(|c| {
                 json!({
                     "id": field(c, "id"),

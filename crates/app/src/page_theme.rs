@@ -4,6 +4,7 @@ use std::time::Duration;
 use engine::{CaptureFrame, EngineTabId};
 use state::TabId;
 use state::actions::{Action, PageUpdate};
+use state::json::JsonFields;
 use theme::RgbaColor;
 
 use crate::coordinator::AppCoordinator;
@@ -99,14 +100,8 @@ impl AppCoordinator {
             return;
         };
         self.bridge.lock().take_theme_stale(&state_tab);
-        let color = value
-            .get("color")
-            .and_then(serde_json::Value::as_str)
-            .and_then(RgbaColor::parse);
-        let picture = value
-            .get("picture")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(false);
+        let color = value.str_at("color").and_then(RgbaColor::parse);
+        let picture = value.flag_at("picture");
         self.dispatch_quietly(Action::UpdatePage {
             tab: state_tab.clone(),
             update: PageUpdate {

@@ -4,6 +4,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use engine::{EngineTabId, ExtensionActionStates, ExtensionViewKind, Services, TabCommand};
 use serde_json::{Value, json};
 use state::extension_rules::ExtensionInstallSource;
+use state::json::JsonFields;
 use state::{ProfileId, TabId, WindowId};
 use ui::host_data::{ExtensionItem, ExtensionList, ExtensionPopupView, HostTopics};
 use ui::primitives::favicon::{PreparedImage, encoded_data_uri, prepared_data_uri};
@@ -220,15 +221,11 @@ pub struct PopupEntry {
 }
 
 fn text(value: &Value, key: &str) -> String {
-    value
-        .get(key)
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned()
+    value.text_at(key).to_owned()
 }
 
 fn flag(value: &Value, key: &str) -> bool {
-    value.get(key).and_then(Value::as_bool).unwrap_or(false)
+    value.flag_at(key)
 }
 
 fn image_of(url: &str) -> Option<Arc<gpui::Image>> {
@@ -265,13 +262,9 @@ fn parse_rows(
                 enabled: flag(row, "enabled"),
                 pinned: flag(row, "pinned"),
                 pinned_index: row
-                    .get("pinnedIndex")
-                    .and_then(Value::as_u64)
+                    .u64_at("pinnedIndex")
                     .and_then(|index| u32::try_from(index).ok()),
-                has_action: row
-                    .get("hasAction")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(true),
+                has_action: row.bool_at("hasAction").unwrap_or(true),
                 action_title: text(row, "actionTitle"),
                 badge: String::new(),
                 badge_color: None,
@@ -318,7 +311,7 @@ fn popup_url(states: &ExtensionActionStates, extension_id: &str) -> Option<Strin
     let url = popup
         .as_str()
         .map(str::to_owned)
-        .or_else(|| popup.get("url").and_then(Value::as_str).map(str::to_owned))?;
+        .or_else(|| popup.string_at("url"))?;
     url.starts_with("chrome-extension://").then_some(url)
 }
 
@@ -671,7 +664,7 @@ impl AppCoordinator {
         let Some((profile, id)) = install_notice_identity(service) else {
             return;
         };
-        let Some(name) = service.payload.get("name").and_then(Value::as_str) else {
+        let Some(name) = service.payload.str_at("name") else {
             return;
         };
         let name: String = name
@@ -716,7 +709,7 @@ impl AppCoordinator {
             return;
         };
         let mut bridge = self.bridge.lock();
-        if service.payload.get("reason").and_then(Value::as_str) == Some("update") {
+        if service.payload.str_at("reason") == Some("update") {
             if let Some(notice) = bridge
                 .extension_install_notices
                 .get_mut(folder)
@@ -2085,7 +2078,7 @@ pub fn parse_last_loads(json: Option<&str>) -> LastLoads {
         return out;
     };
     out.consent = Some(consent.to_owned());
-    if let Some(profiles) = fields.get("profiles").and_then(Value::as_object) {
+    if let Some(profiles) = fields.object_at("profiles") {
         for (profile, value) in profiles {
             let (Some(dropped), Some(enabled)) = (
                 saved_count(value.get("dropped")),

@@ -2,6 +2,7 @@ use std::collections::HashMap;
 
 use parking_lot::Mutex;
 use serde_json::{Value, json};
+use state::json::JsonFields;
 use state::live::documents::{
     CONFLUENCE_CQL, DRIVE_QUERY, map_bitbucket, map_confluence, map_drive_reply, map_notion,
     notion_search_body,
@@ -46,12 +47,7 @@ pub fn github_tokens_of(stored: &str) -> Result<GithubTokens, LiveError> {
             });
         }
     };
-    let text = |key: &str| {
-        raw.get(key)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
+    let text = |key: &str| raw.str_at(key).filter(|s| !s.is_empty()).map(str::to_owned);
     let access_token = text("access_token").ok_or_else(|| {
         LiveError::new(
             LiveErrorKind::SignedOut,
@@ -656,11 +652,9 @@ impl GithubClient {
     fn observe_body(&mut self, body: &Value, now: i64) {
         if let Some(rate) = body.pointer("/data/rateLimit")
             && let (Some(limit), Some(remaining), Some(reset)) = (
-                rate.get("limit").and_then(Value::as_i64),
-                rate.get("remaining").and_then(Value::as_i64),
-                rate.get("resetAt")
-                    .and_then(Value::as_str)
-                    .and_then(gh::parse_rfc3339),
+                rate.i64_at("limit"),
+                rate.i64_at("remaining"),
+                rate.str_at("resetAt").and_then(gh::parse_rfc3339),
             )
             && limit > 0
             && remaining >= 0
@@ -784,8 +778,7 @@ impl GithubClient {
         let text = |key: &str| {
             object
                 .as_ref()?
-                .get(key)
-                .and_then(Value::as_str)
+                .str_at(key)
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned)
         };
@@ -982,10 +975,7 @@ impl GithubClient {
         if self.pause.is_some_and(|p| p.retry_at <= at) {
             self.pause = None;
         }
-        let has_error = json
-            .get("errors")
-            .and_then(Value::as_array)
-            .is_some_and(|e| !e.is_empty());
+        let has_error = json.array_at("errors").is_some_and(|e| !e.is_empty());
         if has_error && json.get("data").is_none_or(Value::is_null) {
             return Err((
                 LiveError::new(LiveErrorKind::Other, "GitHub couldn't answer that request"),
@@ -1162,7 +1152,7 @@ impl GithubClient {
             for id in page {
                 let item = by_id
                     .get(id.as_str())
-                    .filter(|n| n.get("state").and_then(Value::as_str) == Some("OPEN"))
+                    .filter(|n| n.str_at("state") == Some("OPEN"))
                     .and_then(|n| gh::pr_item(n, None));
                 let key = listing.keys.get(id).cloned().flatten();
                 self.details.insert(id.clone(), Detail { key, at, item });
@@ -1276,14 +1266,10 @@ impl GithubClient {
             .into_iter()
             .flatten()
         {
-            let Some(item) = node
-                .get("id")
-                .and_then(Value::as_str)
-                .and_then(|id| by_id.get(id))
-            else {
+            let Some(item) = node.str_at("id").and_then(|id| by_id.get(id)) else {
                 continue;
             };
-            match node.get("state").and_then(Value::as_str) {
+            match node.str_at("state") {
                 Some("MERGED") => {
                     out.insert(item.id.clone(), CompletionState::Merged);
                 }
@@ -1318,10 +1304,8 @@ impl GithubClient {
         Ok(json.pointer("/data/viewer").and_then(|v| {
             Some((
                 v.get("login")?.as_str()?.to_owned(),
-                v.get("name").and_then(Value::as_str).map(str::to_owned),
-                v.get("avatarUrl")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                v.string_at("name"),
+                v.string_at("avatarUrl"),
             ))
         }))
     }
@@ -1356,16 +1340,13 @@ pub fn fetch_bitbucket(
         None,
     )?;
     Ok(page
-        .get("values")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+        .items_at("values")
         .filter_map(|pr| {
             let repo = pr
                 .pointer("/destination/repository/full_name")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            let id = pr.get("id").and_then(Value::as_u64).unwrap_or(0);
+            let id = pr.u64_at("id").unwrap_or(0);
             let statuses = net
                 .request(
                     "GET",
@@ -1403,7 +1384,7 @@ pub fn resolve_bitbucket(
         ) else {
             continue;
         };
-        match value.get("state").and_then(Value::as_str) {
+        match value.str_at("state") {
             Some("MERGED") => {
                 out.insert(it.id.clone(), CompletionState::Merged);
             }
@@ -1506,20 +1487,12 @@ pub fn google_tokens_of(stored: &str) -> Result<GoogleTokens, LiveError> {
         )
     };
     let raw: Value = serde_json::from_str(stored).map_err(|_| bad())?;
-    let text = |k: &str| {
-        raw.get(k)
-            .and_then(Value::as_str)
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned)
-    };
+    let text = |k: &str| raw.str_at(k).filter(|s| !s.is_empty()).map(str::to_owned);
     Ok(GoogleTokens {
         access_token: text("access_token").ok_or_else(bad)?,
         refresh_token: text("refresh_token").ok_or_else(bad)?,
         client_secret: text("client_secret").ok_or_else(bad)?,
-        expires_at: raw
-            .get("expires_at")
-            .and_then(Value::as_f64)
-            .ok_or_else(bad)? as i64,
+        expires_at: raw.f64_at("expires_at").ok_or_else(bad)? as i64,
     })
 }
 
@@ -1551,8 +1524,7 @@ pub fn google_access_token(net: &Net, state: &LiveState, now: i64) -> Result<Str
         Some(body.into_bytes()),
     )?;
     let access = json
-        .get("access_token")
-        .and_then(Value::as_str)
+        .str_at("access_token")
         .ok_or_else(|| {
             LiveError::new(
                 LiveErrorKind::SignedOut,
@@ -1560,10 +1532,7 @@ pub fn google_access_token(net: &Net, state: &LiveState, now: i64) -> Result<Str
             )
         })?
         .to_owned();
-    let expires_in = json
-        .get("expires_in")
-        .and_then(Value::as_i64)
-        .unwrap_or(3600);
+    let expires_in = json.i64_at("expires_in").unwrap_or(3600);
     let next = GoogleTokens {
         access_token: access.clone(),
         expires_at: now + expires_in * 1000,

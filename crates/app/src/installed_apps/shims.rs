@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use super::{InstalledApp, ShimsFolder};
 use crate::control_scope::PerScope;
+use state::json::JsonFields;
 
 const SHIMS_RECHECK_AFTER: Duration = Duration::from_secs(2);
 const MULTI_PROFILE_DIR: &str = "-";
@@ -294,17 +295,11 @@ fn read_app_shim_profiles(path: &Path) -> std::io::Result<ShimProfiles> {
     let parsed: serde_json::Value = serde_json::from_str(&raw)
         .map_err(|err| std::io::Error::new(std::io::ErrorKind::InvalidData, err))?;
     let mut out = HashMap::new();
-    let Some(shims) = parsed
-        .get("app_shims")
-        .and_then(serde_json::Value::as_object)
-    else {
+    let Some(shims) = parsed.object_at("app_shims") else {
         return Ok(out);
     };
     for (app_id, entry) in shims {
-        let Some(profiles) = entry
-            .get("installed_profiles")
-            .and_then(serde_json::Value::as_array)
-        else {
+        let Some(profiles) = entry.array_at("installed_profiles") else {
             continue;
         };
         let names = profiles

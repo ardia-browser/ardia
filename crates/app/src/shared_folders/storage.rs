@@ -1,4 +1,5 @@
 use super::*;
+use state::json::JsonFields;
 
 fn identity_value(identity: &Identity) -> Value {
     json!({"device": identity.device, "inode": identity.inode})
@@ -15,9 +16,7 @@ fn valid_doc(bytes: &[u8]) -> bool {
     let Some(obj) = doc.as_object() else {
         return false;
     };
-    obj.get("version")
-        .and_then(Value::as_u64)
-        .is_some_and(|v| v > DOC_VERSION)
+    obj.u64_at("version").is_some_and(|v| v > DOC_VERSION)
         || obj.get("folders").is_some_and(Value::is_object)
 }
 
@@ -49,32 +48,19 @@ pub fn load_folders(data_dir: &Path) -> std::io::Result<HashMap<(String, String)
         }
         None => return Ok(HashMap::new()),
     };
-    if doc
-        .get("version")
-        .and_then(Value::as_u64)
-        .is_some_and(|v| v > DOC_VERSION)
-    {
+    if doc.u64_at("version").is_some_and(|v| v > DOC_VERSION) {
         return Err(Error::new(
             ErrorKind::Unsupported,
             "a newer version of Ardia wrote it",
         ));
     }
     let mut out = HashMap::new();
-    for (profile, by_key) in doc
-        .get("folders")
-        .and_then(Value::as_object)
-        .into_iter()
-        .flatten()
-    {
+    for (profile, by_key) in doc.object_at("folders").into_iter().flatten() {
         for (key, f) in by_key.as_object().into_iter().flatten() {
-            let Some(path) = f
-                .get("path")
-                .and_then(Value::as_str)
-                .filter(|p| !p.is_empty())
-            else {
+            let Some(path) = f.str_at("path").filter(|p| !p.is_empty()) else {
                 continue;
             };
-            let Some(base) = f.get("base").and_then(Value::as_array) else {
+            let Some(base) = f.array_at("base") else {
                 continue;
             };
             let identity = f.get("identity").and_then(|i| {
@@ -88,7 +74,7 @@ pub fn load_folders(data_dir: &Path) -> std::io::Result<HashMap<(String, String)
                 Folder {
                     path: path.to_owned(),
                     base: sf::clean_base(base),
-                    added_at: f.get("addedAt").and_then(Value::as_i64).unwrap_or(0),
+                    added_at: f.i64_at("addedAt").unwrap_or(0),
                     identity,
                 },
             );

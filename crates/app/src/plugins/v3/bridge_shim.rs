@@ -1,6 +1,7 @@
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 use webkit::plugin_bridge::MAX_PENDING;
 
 use crate::fs_modes::UnixMode as _;
@@ -258,13 +259,7 @@ pub fn worker_inside(path: &str) -> Result<String, String> {
 
 fn prepend(entry: &mut Map<String, Value>, file: &str) {
     let mut js = vec![Value::String(file.to_owned())];
-    js.extend(
-        entry
-            .get("js")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default(),
-    );
+    js.extend(entry.array_at("js").cloned().unwrap_or_default());
     entry.insert("js".into(), Value::Array(js));
 }
 
@@ -273,7 +268,7 @@ pub fn patch_manifest(
     plugin_id: &str,
     scope: &str,
 ) -> Result<Vec<(String, String)>, String> {
-    if manifest.get("manifest_version").and_then(Value::as_i64) != Some(3) {
+    if manifest.i64_at("manifest_version") != Some(3) {
         return Err("only Manifest V3 extensions can use the plugin bridge".into());
     }
     if exposes_shim(manifest) {
@@ -282,11 +277,10 @@ pub fn patch_manifest(
         ));
     }
     let background = manifest
-        .get("background")
-        .and_then(Value::as_object)
+        .object_at("background")
         .cloned()
         .unwrap_or_default();
-    let module = background.get("type").and_then(Value::as_str) == Some("module");
+    let module = background.str_at("type") == Some("module");
     let original = match background.get("service_worker") {
         None => None,
         Some(Value::String(path)) => Some(worker_inside(path)?),
@@ -313,7 +307,7 @@ pub fn patch_manifest(
     manifest.insert("background".into(), Value::Object(next_background));
     if let Some(Value::Array(entries)) = manifest.get_mut("content_scripts") {
         for entry in entries.iter_mut().filter_map(Value::as_object_mut) {
-            if entry.get("world").and_then(Value::as_str) != Some("MAIN") {
+            if entry.str_at("world") != Some("MAIN") {
                 prepend(entry, CONTENT_FILE);
             }
         }

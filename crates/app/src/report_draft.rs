@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 use ui::report::identity::anonymous_identity;
 use ui::report::state::{
     Created, FailedStage, FailureClass, Recorded, RecordingState, ReportView, TraceState,
@@ -229,8 +230,7 @@ fn recording_from(value: Option<&Value>, exists: &dyn Fn(&str) -> bool) -> Optio
         return None;
     }
     let thumbnail = value
-        .get("thumbnail")
-        .and_then(Value::as_str)
+        .str_at("thumbnail")
         .filter(|t| exists(t))
         .map(str::to_owned);
     Some(Recorded {
@@ -272,8 +272,7 @@ fn created_from(value: Option<&Value>) -> Option<Created> {
         .filter_map(|(k, v)| v.as_str().map(|v| (k.clone(), v.to_owned())))
         .collect();
     let declared: BTreeMap<String, u64> = value
-        .get("declared")
-        .and_then(Value::as_object)
+        .object_at("declared")
         .map(|d| {
             d.iter()
                 .filter_map(|(k, v)| v.as_f64().map(|n| (k.clone(), n.max(0.0) as u64)))
@@ -282,7 +281,7 @@ fn created_from(value: Option<&Value>) -> Option<Created> {
         .unwrap_or_default();
     Some(Created {
         id,
-        name: value.get("name").and_then(Value::as_str).map(str::to_owned),
+        name: value.string_at("name"),
         token,
         upload_urls,
         uploaded,
@@ -295,14 +294,8 @@ fn pending_from(value: Option<&Value>) -> UploadState {
     let Some(value) = value.filter(|v| v.is_object()) else {
         return UploadState::Idle;
     };
-    let stage = value
-        .get("stage")
-        .and_then(Value::as_str)
-        .and_then(stage_of);
-    let class = value
-        .get("errorClass")
-        .and_then(Value::as_str)
-        .and_then(class_of);
+    let stage = value.str_at("stage").and_then(stage_of);
+    let class = value.str_at("errorClass").and_then(class_of);
     let (Some(stage), Some(class)) = (stage, class) else {
         return UploadState::Idle;
     };
@@ -359,10 +352,7 @@ pub fn restored_draft(bytes: Option<&[u8]>, exists: &dyn Fn(&str) -> bool) -> Op
     };
     Some(Restored {
         draft,
-        draft_dir: saved
-            .get("draftDir")
-            .and_then(Value::as_str)
-            .map(PathBuf::from),
+        draft_dir: saved.str_at("draftDir").map(PathBuf::from),
         recording: recording.map_or(RecordingState::None, RecordingState::Ready),
         trace: trace.unwrap_or(TraceState::None),
         upload,

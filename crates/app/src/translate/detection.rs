@@ -5,6 +5,7 @@ use std::time::Duration;
 use engine::EngineEvent;
 use serde_json::Value;
 use state::TabId;
+use state::json::JsonFields;
 
 use super::native::{LanguageStatus, Translator};
 use super::page::PageOp;
@@ -29,15 +30,9 @@ impl Sample {
     fn of(value: &Value) -> Option<Self> {
         let object = value.as_object()?;
         let mut left = SAMPLE_CHARS;
-        let parts = object.get("parts").and_then(Value::as_array);
+        let parts = object.array_at("parts");
         Some(Self {
-            lang: object
-                .get("lang")
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .chars()
-                .take(20)
-                .collect(),
+            lang: object.text_at("lang").chars().take(20).collect(),
             parts: parts
                 .into_iter()
                 .flatten()
@@ -49,8 +44,8 @@ impl Sample {
                 })
                 .filter(|part| !part.is_empty())
                 .collect(),
-            active: object.get("active").and_then(Value::as_bool) == Some(true),
-            born: object.get("born").and_then(Value::as_f64),
+            active: object.flag_at("active"),
+            born: object.f64_at("born"),
         })
     }
 

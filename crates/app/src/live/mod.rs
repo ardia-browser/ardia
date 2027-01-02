@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use parking_lot::Mutex;
 use serde_json::{Map, Value, json};
+use state::json::JsonFields;
 use state::live::{
     CompletionState, FolderError, FolderState, LiveCommand, LiveError, LiveErrorKind, LiveFilters,
     LiveFolder, LiveItem, LiveSourceId, LiveState, order_items,
@@ -364,11 +365,7 @@ impl LiveHub {
             return true;
         }
         let mut envelope = self.envelope.lock();
-        let revision = envelope
-            .get("revision")
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-            + 1;
+        let revision = envelope.u64_at("revision").unwrap_or(0) + 1;
         envelope.entry("format").or_insert(json!(1));
         envelope.insert("revision".into(), json!(revision));
         envelope.insert("payload".into(), payload.clone());
@@ -674,12 +671,8 @@ impl LiveHub {
                     |s| s.config.bitbucket_user = user.clone(),
                 );
                 sources::account(
-                    me.get("account_id")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                    me.get("display_name")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
+                    me.text_at("account_id"),
+                    me.string_at("display_name"),
                     me.pointer("/links/avatar/href")
                         .and_then(Value::as_str)
                         .map(str::to_owned),
@@ -703,7 +696,7 @@ impl LiveHub {
                     .map(str::to_owned);
                 let login = workspace
                     .clone()
-                    .or_else(|| me.get("name").and_then(Value::as_str).map(str::to_owned))
+                    .or_else(|| me.string_at("name"))
                     .unwrap_or_else(|| "Notion".into());
                 sources::account(login, workspace, None, now)
             }
@@ -728,12 +721,8 @@ impl LiveHub {
                     },
                 );
                 sources::account(
-                    me.get("accountId")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default(),
-                    me.get("displayName")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
+                    me.text_at("accountId"),
+                    me.string_at("displayName"),
                     None,
                     now,
                 )

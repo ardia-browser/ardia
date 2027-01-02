@@ -4,6 +4,7 @@ use crate::control_ops::interceptors::with_tab;
 use engine::{EngineError, EngineResult};
 use serde_json::{Map, Value, json};
 use state::TabId;
+use state::json::JsonFields;
 
 use super::kit::{bad, failed, or_done};
 use super::redact::{redact_text, redact_url};
@@ -285,7 +286,7 @@ const ACT: Forward = Forward {
 pub fn redact_network_delta(mut value: Value) -> Value {
     if let Some(entries) = value.get_mut("entries").and_then(Value::as_array_mut) {
         for entry in entries {
-            if let Some(url) = entry.get("url").and_then(Value::as_str).map(str::to_owned) {
+            if let Some(url) = entry.string_at("url") {
                 entry["url"] = json!(redact_url(&url, false));
             }
         }
@@ -296,14 +297,10 @@ pub fn redact_network_delta(mut value: Value) -> Value {
 fn redact_console_delta(mut value: Value) -> Value {
     if let Some(entries) = value.get_mut("entries").and_then(Value::as_array_mut) {
         for entry in entries {
-            if let Some(text) = entry.get("text").and_then(Value::as_str).map(str::to_owned) {
+            if let Some(text) = entry.string_at("text") {
                 entry["text"] = json!(redact_text(&text, false));
             }
-            if let Some(source) = entry
-                .get("source")
-                .and_then(Value::as_str)
-                .map(str::to_owned)
-            {
+            if let Some(source) = entry.string_at("source") {
                 entry["source"] = json!(redact_url(&source, false));
             }
         }
@@ -543,10 +540,9 @@ fn act_as(c: &AppCoordinator, connection: u64, mut params: Value, done: Done, re
         return done(Err(problem));
     }
     if reader == PageReader::Plugin
-        && params.get("action").and_then(Value::as_str) == Some("navigate")
+        && params.str_at("action") == Some("navigate")
         && params
-            .get("url")
-            .and_then(Value::as_str)
+            .str_at("url")
             .is_some_and(|u| u.to_ascii_lowercase().starts_with("file://"))
     {
         return done(Err(ControlError::new("refused", PLUGIN_LOCAL_PAGE)));
@@ -581,13 +577,9 @@ fn is_refusal(reply: &Value) -> bool {
 }
 
 fn refused(reply: &Value) -> ControlError {
-    let code = reply
-        .get("code")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let code = reply.text_at("code");
     let reason = reply
-        .get("reason")
-        .and_then(Value::as_str)
+        .str_at("reason")
         .map(|r| r.chars().take(200).collect::<String>())
         .unwrap_or_else(|| "Ardia couldn't do that.".to_owned());
     ControlError::new(refusal_code(code), reason)
@@ -626,13 +618,9 @@ pub fn console_kind(level: &str, message: &str) -> &'static str {
 }
 
 fn console_row(entry: &Value) -> Value {
-    let message = entry
-        .get("message")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let message = entry.text_at("message");
     let level = entry
-        .get("level")
-        .and_then(Value::as_str)
+        .str_at("level")
         .filter(|l| ["debug", "info", "warning", "error"].contains(l))
         .unwrap_or("info");
     let clipped = entry.get("clipped") == Some(&Value::Bool(true));
@@ -642,9 +630,9 @@ fn console_row(entry: &Value) -> Value {
         "level": level,
         "kind": console_kind(level, message),
         "message": redact_text(message, clipped),
-        "source": redact_url(entry.get("source").and_then(Value::as_str).unwrap_or_default(), false),
+        "source": redact_url(entry.text_at("source"), false),
         "line": number(finite(entry.get("line"), 0.0)),
-        "frame": if entry.get("frame").and_then(Value::as_str) == Some("sub") { "sub" } else { "main" },
+        "frame": if entry.str_at("frame") == Some("sub") { "sub" } else { "main" },
     });
     if entry.get("clipped").is_some_and(truthy) {
         row["clipped"] = json!(true);
@@ -666,20 +654,16 @@ fn network_row(entry: &Value) -> Value {
     let mut row = json!({
         "seq": number(finite(entry.get("seq"), 0.0)),
         "time": number(finite(entry.get("time"), 0.0)),
-        "method": entry.get("method").and_then(Value::as_str).map_or("GET".to_owned(), |m| utf16_take(m, 16)),
-        "url": redact_url(entry.get("url").and_then(Value::as_str).unwrap_or_default(), false),
+        "method": entry.str_at("method").map_or("GET".to_owned(), |m| utf16_take(m, 16)),
+        "url": redact_url(entry.text_at("url"), false),
         "status": number(finite(entry.get("status"), 0.0)),
-        "type": entry.get("type").and_then(Value::as_str).map_or("other".to_owned(), |t| utf16_take(t, 32)),
-        "frame": if entry.get("frame").and_then(Value::as_str) == Some("sub") { "sub" } else { "main" },
+        "type": entry.str_at("type").map_or("other".to_owned(), |t| utf16_take(t, 32)),
+        "frame": if entry.str_at("frame") == Some("sub") { "sub" } else { "main" },
     });
-    if let Some(ms) = entry
-        .get("durationMs")
-        .and_then(Value::as_f64)
-        .filter(|v| v.is_finite())
-    {
+    if let Some(ms) = entry.f64_at("durationMs").filter(|v| v.is_finite()) {
         row["durationMs"] = number(ms);
     }
-    if let Some(error) = entry.get("error").and_then(Value::as_str) {
+    if let Some(error) = entry.str_at("error") {
         row["error"] = json!(utf16_take(error, 64));
     }
     row["failed"] = json!(entry.get("failed").is_some_and(truthy));
@@ -690,21 +674,18 @@ fn network_row(entry: &Value) -> Value {
 }
 
 fn is_problem(row: &Value) -> bool {
-    match row.get("level").and_then(Value::as_str) {
+    match row.str_at("level") {
         Some(level) => level == "warning" || level == "error",
         None => row.get("failed") == Some(&Value::Bool(true)),
     }
 }
 
 fn seq_of(row: &Value) -> f64 {
-    row.get("seq").and_then(Value::as_f64).unwrap_or(0.0)
+    row.f64_at("seq").unwrap_or(0.0)
 }
 
 fn entries(read: &Value, key: &str) -> Vec<Value> {
-    read.get(key)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
+    read.array_at(key).cloned().unwrap_or_default()
 }
 
 pub fn dropped_since(read: &Value, since: f64, until: f64) -> f64 {
@@ -806,17 +787,10 @@ fn diagnostics(c: &AppCoordinator, connection: u64, params: Value, done: Done) {
         count(&consent, "cli_tab_tools_engine_missing");
         return done(Err(failed(MISSING)));
     };
-    let since = params.get("since").and_then(Value::as_f64).unwrap_or(0.0);
-    let kind = params
-        .get("kind")
-        .and_then(Value::as_str)
-        .unwrap_or("all")
-        .to_owned();
+    let since = params.f64_at("since").unwrap_or(0.0);
+    let kind = params.str_at("kind").unwrap_or("all").to_owned();
     let only_errors = params.get("onlyErrors") == Some(&Value::Bool(true));
-    let limit = params
-        .get("limit")
-        .and_then(Value::as_u64)
-        .unwrap_or(DEFAULT_DIAGNOSTICS_LIMIT);
+    let limit = params.u64_at("limit").unwrap_or(DEFAULT_DIAGNOSTICS_LIMIT);
     let clear = params.get("clear") == Some(&Value::Bool(true));
     let ask = |since: f64, clear_before: Option<f64>| {
         let mut args = json!({ "tab": target.chrome_tab, "since": number(since) });
@@ -949,8 +923,7 @@ pub fn is_key_name(key: &str) -> bool {
 
 pub fn checked_input(params: &Value) -> Result<Map<String, Value>, ControlError> {
     let action = params
-        .get("action")
-        .and_then(Value::as_str)
+        .str_at("action")
         .filter(|a| INPUT_ACTIONS.contains(a))
         .ok_or_else(|| {
             bad(format!(
@@ -991,8 +964,7 @@ pub fn checked_input(params: &Value) -> Result<Map<String, Value>, ControlError>
     let has = |m: &str| modifiers.as_ref().is_some_and(|list| list.contains(&m));
     if action == "text" {
         let text = params
-            .get("text")
-            .and_then(Value::as_str)
+            .str_at("text")
             .filter(|t| !t.is_empty())
             .ok_or_else(|| bad("text needs at least one character."))?;
         if text.encode_utf16().count() > MAX_TEXT_LENGTH {
@@ -1005,10 +977,7 @@ pub fn checked_input(params: &Value) -> Result<Map<String, Value>, ControlError>
         return Ok(out);
     }
     if action == "key" {
-        let key = params
-            .get("key")
-            .and_then(Value::as_str)
-            .filter(|k| is_key_name(k));
+        let key = params.str_at("key").filter(|k| is_key_name(k));
         let Some(key) = key else {
             return Err(bad(
                 "key must be one character or a key name such as Enter, Tab, Backspace or ArrowLeft.",
@@ -1208,69 +1177,24 @@ pub(super) fn coord() -> Value {
     json!({ "type": "number", "minimum": -100000, "maximum": 100000 })
 }
 
-fn target_props(props: &mut Map<String, Value>) {
-    props.insert(
-        "ref".into(),
-        json!({ "type": "string", "pattern": "^e[0-9]{1,9}$", "description": "A ref from tabs.snapshot (e12)" }),
-    );
-    props.insert(
-        "x".into(),
-        json!({ "type": "number", "minimum": -100000, "maximum": 100000, "description": "A point in CSS pixels from the viewport's top left; give y too" }),
-    );
-    props.insert(
-        "y".into(),
-        json!({ "type": "number", "minimum": -100000, "maximum": 100000, "description": "The point's y in CSS pixels" }),
-    );
-}
-
-pub(super) fn object(props: Map<String, Value>, required: &[&str]) -> Value {
+pub(super) fn object(props: Value, required: &[&str]) -> Value {
     json!({ "type": "object", "properties": props, "required": required, "additionalProperties": false })
 }
 
 fn snapshot_params() -> Value {
-    let mut p = Map::new();
-    p.insert("tab".into(), tab_param());
-    p.insert(
-        "maxRefs".into(),
-        int("List at most this many elements (default 400)", 1, 2000),
-    );
-    p.insert(
-        "maxTextBytes".into(),
-        int(
-            "Stop once names and values take this many bytes (default 65536)",
-            1024,
-            524288,
-        ),
-    );
-    p.insert(
-        "interactiveOnly".into(),
-        flag("List only elements you can act on"),
-    );
-    p.insert(
-        "wholePage".into(),
-        flag("List the whole page even when a modal dialog is open"),
-    );
-    p.insert(
-        "occlusion".into(),
-        flag("Hit-test elements in view to find covered ones (default true)"),
-    );
-    p.insert(
-        "sinceGen".into(),
-        int(
-            "Return an incremental diff since this snapshotGen when available, falling back to a full snapshot when stale or oversized",
-            0,
-            9_007_199_254_740_991,
-        ),
-    );
-    p.insert(
-        "maxDeltaBytes".into(),
-        int(
-            "Fall back to a full snapshot if the incremental diff would exceed this many bytes (default 262144)",
-            4096,
-            262144,
-        ),
-    );
-    object(p, &["tab"])
+    object(
+        json!({
+            "tab": tab_param(),
+            "maxRefs": int("List at most this many elements (default 400)", 1, 2000),
+            "maxTextBytes": int("Stop once names and values take this many bytes (default 65536)", 1024, 524288),
+            "interactiveOnly": flag("List only elements you can act on"),
+            "wholePage": flag("List the whole page even when a modal dialog is open"),
+            "occlusion": flag("Hit-test elements in view to find covered ones (default true)"),
+            "sinceGen": int("Return an incremental diff since this snapshotGen when available, falling back to a full snapshot when stale or oversized", 0, 9_007_199_254_740_991),
+            "maxDeltaBytes": int("Fall back to a full snapshot if the incremental diff would exceed this many bytes (default 262144)", 4096, 262144),
+        }),
+        &["tab"],
+    )
 }
 
 fn page_delta_params() -> Value {
@@ -1278,186 +1202,90 @@ fn page_delta_params() -> Value {
 }
 
 fn network_delta_params() -> Value {
-    let mut p = Map::new();
-    p.insert("tab".into(), tab_param());
-    p.insert(
-        "after".into(),
-        int(
-            "The next of the previous reply; 0 or absent reads the whole ring",
-            0,
-            9_007_199_254_740_991,
-        ),
-    );
-    p.insert(
-        "generation".into(),
-        int(
-            "The generation of the previous reply",
-            0,
-            9_007_199_254_740_991,
-        ),
-    );
-    p.insert("limit".into(), int("At most this many entries", 1, 200));
-    object(p, &["tab"])
+    object(
+        json!({
+            "tab": tab_param(),
+            "after": int("The next of the previous reply; 0 or absent reads the whole ring", 0, 9_007_199_254_740_991),
+            "generation": int("The generation of the previous reply", 0, 9_007_199_254_740_991),
+            "limit": int("At most this many entries", 1, 200),
+        }),
+        &["tab"],
+    )
 }
 
 fn wait_params() -> Value {
-    let mut p = Map::new();
-    p.insert("tab".into(), tab_param());
-    p.insert(
-        "timeoutMs".into(),
-        int("Give up after this long (default 10000)", 100, 60000),
-    );
-    p.insert(
-        "quietMs".into(),
-        int(
-            "How long the network must stay quiet (default 500)",
-            0,
-            5000,
-        ),
-    );
-    p.insert(
-        "longRequestMs".into(),
-        int(
-            "Requests running longer than this don't hold the wait (default 10000)",
-            500,
-            60000,
-        ),
-    );
-    p.insert(
-        "maxInflight".into(),
-        int("Requests that may still run (default 0)", 0, 16),
-    );
-    p.insert(
-        "idle".into(),
-        flag("Wait for the main thread to be idle (default true)"),
-    );
-    p.insert(
-        "frame".into(),
-        flag("Wait for the next frame to commit (default true)"),
-    );
-    object(p, &["tab"])
+    object(
+        json!({
+            "tab": tab_param(),
+            "timeoutMs": int("Give up after this long (default 10000)", 100, 60000),
+            "quietMs": int("How long the network must stay quiet (default 500)", 0, 5000),
+            "longRequestMs": int("Requests running longer than this don't hold the wait (default 10000)", 500, 60000),
+            "maxInflight": int("Requests that may still run (default 0)", 0, 16),
+            "idle": flag("Wait for the main thread to be idle (default true)"),
+            "frame": flag("Wait for the next frame to commit (default true)"),
+        }),
+        &["tab"],
+    )
 }
 
 fn hit_params() -> Value {
-    let mut p = Map::new();
-    p.insert("tab".into(), tab_param());
-    target_props(&mut p);
-    object(p, &["tab"])
+    object(
+        json!({
+            "tab": tab_param(),
+            "ref": { "type": "string", "pattern": "^e[0-9]{1,9}$", "description": "A ref from tabs.snapshot (e12)" },
+            "x": { "type": "number", "minimum": -100000, "maximum": 100000, "description": "A point in CSS pixels from the viewport's top left; give y too" },
+            "y": { "type": "number", "minimum": -100000, "maximum": 100000, "description": "The point's y in CSS pixels" },
+        }),
+        &["tab"],
+    )
 }
 
 fn click_params() -> Value {
-    let mut p = Map::new();
-    p.insert("tab".into(), tab_param());
-    target_props(&mut p);
-    p.insert(
-        "force".into(),
-        flag("Click even when something covers the element"),
-    );
-    p.insert(
-        "button".into(),
-        json!({ "type": "string", "enum": ["left", "right", "middle"], "description": "Which button (default left)" }),
-    );
-    p.insert(
-        "clickCount".into(),
-        int("1, 2 for a double click or 3", 1, 3),
-    );
-    p.insert(
-        "modifiers".into(),
-        int(
-            "Alt 1, Ctrl 2, Meta/Command 4, Shift 8, added together",
-            0,
-            15,
-        ),
-    );
-    object(p, &["tab"])
+    object(
+        json!({
+            "tab": tab_param(),
+            "ref": { "type": "string", "pattern": "^e[0-9]{1,9}$", "description": "A ref from tabs.snapshot (e12)" },
+            "x": { "type": "number", "minimum": -100000, "maximum": 100000, "description": "A point in CSS pixels from the viewport's top left; give y too" },
+            "y": { "type": "number", "minimum": -100000, "maximum": 100000, "description": "The point's y in CSS pixels" },
+            "force": flag("Click even when something covers the element"),
+            "button": { "type": "string", "enum": ["left", "right", "middle"], "description": "Which button (default left)" },
+            "clickCount": int("1, 2 for a double click or 3", 1, 3),
+            "modifiers": int("Alt 1, Ctrl 2, Meta/Command 4, Shift 8, added together", 0, 15),
+        }),
+        &["tab"],
+    )
 }
 
 fn screenshot_params() -> Value {
-    let mut p = Map::new();
-    p.insert("tab".into(), tab_param());
-    p.insert(
-        "format".into(),
-        json!({ "type": "string", "enum": ["jpeg", "png", "webp"], "description": "Image format (default jpeg)" }),
-    );
-    p.insert(
-        "quality".into(),
-        int("JPEG or WebP quality (default 80)", 1, 100),
-    );
-    let mut clip = Map::new();
-    clip.insert("x".into(), coord());
-    clip.insert("y".into(), coord());
-    clip.insert(
-        "width".into(),
-        json!({ "type": "number", "minimum": 1, "maximum": 100000 }),
-    );
-    clip.insert(
-        "height".into(),
-        json!({ "type": "number", "minimum": 1, "maximum": 100000 }),
-    );
-    p.insert("clip".into(), object(clip, &["x", "y", "width", "height"]));
-    p.insert(
-        "scale".into(),
-        json!({ "type": "number", "minimum": 0.1, "maximum": 4, "description": "Scale the image (default 1, the screen's pixels)" }),
-    );
-    p.insert(
-        "maxEdge".into(),
-        int(
-            "Shrink on the GPU so the longest edge is at most this many pixels (64 to 8192)",
-            64,
-            8192,
-        ),
-    );
-    p.insert(
-        "freshFrame".into(),
-        json!({ "type": "boolean", "description": "Ask the page for a fresh compositor frame before copying a visible tab; false reuses the active surface only when a frame has already committed for the current frame tree (default true)" }),
-    );
-    p.insert(
-        "ref".into(),
-        json!({ "type": "string", "pattern": "^@?e[0-9]{1,9}$", "description": "Crop directly on the GPU to this ref's box from tabs.snapshot (mutually exclusive with clip)" }),
-    );
-    p.insert(
-        "marks".into(),
-        json!({ "type": "boolean", "description": "Draw numbered Set-of-Marks boxes onto the copied bitmap with Skia without touching the page DOM, and return their output-scaled boxes" }),
-    );
-    p.insert(
-        "ifHashMatches".into(),
-        json!({ "type": "string", "pattern": "^[0-9a-fA-F]{1,64}$", "description": "Skip encoding and return unchanged: true when the post-scale/post-overlay bitmapHash matches this hash" }),
-    );
-    object(p, &["tab"])
+    object(
+        json!({
+            "tab": tab_param(),
+            "format": { "type": "string", "enum": ["jpeg", "png", "webp"], "description": "Image format (default jpeg)" },
+            "quality": int("JPEG or WebP quality (default 80)", 1, 100),
+            "clip": object(json!({ "x": coord(), "y": coord(), "width": { "type": "number", "minimum": 1, "maximum": 100000 }, "height": { "type": "number", "minimum": 1, "maximum": 100000 } }), &["x", "y", "width", "height"]),
+            "scale": { "type": "number", "minimum": 0.1, "maximum": 4, "description": "Scale the image (default 1, the screen's pixels)" },
+            "maxEdge": int("Shrink on the GPU so the longest edge is at most this many pixels (64 to 8192)", 64, 8192),
+            "freshFrame": { "type": "boolean", "description": "Ask the page for a fresh compositor frame before copying a visible tab; false reuses the active surface only when a frame has already committed for the current frame tree (default true)" },
+            "ref": { "type": "string", "pattern": "^@?e[0-9]{1,9}$", "description": "Crop directly on the GPU to this ref's box from tabs.snapshot (mutually exclusive with clip)" },
+            "marks": { "type": "boolean", "description": "Draw numbered Set-of-Marks boxes onto the copied bitmap with Skia without touching the page DOM, and return their output-scaled boxes" },
+            "ifHashMatches": { "type": "string", "pattern": "^[0-9a-fA-F]{1,64}$", "description": "Skip encoding and return unchanged: true when the post-scale/post-overlay bitmapHash matches this hash" },
+        }),
+        &["tab"],
+    )
 }
 
 fn diagnostics_params() -> Value {
-    let mut p = Map::new();
-    p.insert("tab".into(), tab_param());
-    p.insert(
-        "since".into(),
-        int(
-            "Only entries with seq at or after this: the previous reply's nextSeq (default 0, everything kept)",
-            0,
-            9_007_199_254_740_991,
-        ),
-    );
-    p.insert(
-        "kind".into(),
-        json!({ "type": "string", "enum": ["all", "console", "network"], "description": "all (default), console or network" }),
-    );
-    p.insert(
-        "onlyErrors".into(),
-        flag("Only console warnings and errors and failed requests (a network error or a status of 400 or more)"),
-    );
-    p.insert(
-        "limit".into(),
-        int(
-            "At most this many entries in all (default 200)",
-            1,
-            MAX_DIAGNOSTICS_LIMIT as i64,
-        ),
-    );
-    p.insert(
-        "clear".into(),
-        flag("Forget what this read covered, up to its nextSeq; cleared says whether it took"),
-    );
-    object(p, &["tab"])
+    object(
+        json!({
+            "tab": tab_param(),
+            "since": int("Only entries with seq at or after this: the previous reply's nextSeq (default 0, everything kept)", 0, 9_007_199_254_740_991),
+            "kind": { "type": "string", "enum": ["all", "console", "network"], "description": "all (default), console or network" },
+            "onlyErrors": flag("Only console warnings and errors and failed requests (a network error or a status of 400 or more)"),
+            "limit": int("At most this many entries in all (default 200)", 1, MAX_DIAGNOSTICS_LIMIT as i64),
+            "clear": flag("Forget what this read covered, up to its nextSeq; cleared says whether it took"),
+        }),
+        &["tab"],
+    )
 }
 
 fn number_param(description: &str, minimum: f64, maximum: f64) -> Value {
@@ -1465,73 +1293,23 @@ fn number_param(description: &str, minimum: f64, maximum: f64) -> Value {
 }
 
 fn input_params() -> Value {
-    let mut p = Map::new();
-    p.insert("tab".into(), tab_param());
-    p.insert(
-        "action".into(),
-        json!({ "type": "string", "enum": INPUT_ACTIONS, "description": "click, dblclick, move, down, up, wheel, key or text" }),
-    );
-    p.insert(
-        "x".into(),
-        number_param(
-            "CSS pixels from the viewport's left (pointer actions)",
-            0.0,
-            MAX_COORDINATE,
-        ),
-    );
-    p.insert(
-        "y".into(),
-        number_param(
-            "CSS pixels from the viewport's top (pointer actions)",
-            0.0,
-            MAX_COORDINATE,
-        ),
-    );
-    p.insert(
-        "button".into(),
-        json!({ "type": "string", "enum": INPUT_BUTTONS, "description": "left (default) or middle; right clicks and control-clicks are refused, as they open Ardia's own menu" }),
-    );
-    p.insert(
-        "clickCount".into(),
-        int(
-            "1, 2 or 3, for down and up only; click and dblclick set their own",
-            1,
-            3,
-        ),
-    );
-    p.insert(
-        "modifiers".into(),
-        json!({ "type": "array", "items": { "type": "string", "enum": INPUT_MODIFIERS }, "maxItems": INPUT_MODIFIERS.len(), "description": "Keys held: shift, control, alt, meta" }),
-    );
-    p.insert(
-        "deltaX".into(),
-        number_param(
-            "Wheel: CSS pixels to scroll right (negative scrolls left)",
-            -MAX_WHEEL_DELTA,
-            MAX_WHEEL_DELTA,
-        ),
-    );
-    p.insert(
-        "deltaY".into(),
-        number_param(
-            "Wheel: CSS pixels to scroll down (negative scrolls up)",
-            -MAX_WHEEL_DELTA,
-            MAX_WHEEL_DELTA,
-        ),
-    );
-    p.insert(
-        "key".into(),
-        json!({ "type": "string", "description": "Key: a key value, at most 32 characters" }),
-    );
-    p.insert(
-        "code".into(),
-        json!({ "type": "string", "description": "Key: a key code such as KeyA" }),
-    );
-    p.insert(
-        "text".into(),
-        json!({ "type": "string", "description": "Text: at most 4096 UTF-16 code units" }),
-    );
-    object(p, &["tab", "action"])
+    object(
+        json!({
+            "tab": tab_param(),
+            "action": { "type": "string", "enum": INPUT_ACTIONS, "description": "click, dblclick, move, down, up, wheel, key or text" },
+            "x": number_param("CSS pixels from the viewport's left (pointer actions)", 0.0, MAX_COORDINATE),
+            "y": number_param("CSS pixels from the viewport's top (pointer actions)", 0.0, MAX_COORDINATE),
+            "button": { "type": "string", "enum": INPUT_BUTTONS, "description": "left (default) or middle; right clicks and control-clicks are refused, as they open Ardia's own menu" },
+            "clickCount": int("1, 2 or 3, for down and up only; click and dblclick set their own", 1, 3),
+            "modifiers": { "type": "array", "items": { "type": "string", "enum": INPUT_MODIFIERS }, "maxItems": INPUT_MODIFIERS.len(), "description": "Keys held: shift, control, alt, meta" },
+            "deltaX": number_param("Wheel: CSS pixels to scroll right (negative scrolls left)", -MAX_WHEEL_DELTA, MAX_WHEEL_DELTA),
+            "deltaY": number_param("Wheel: CSS pixels to scroll down (negative scrolls up)", -MAX_WHEEL_DELTA, MAX_WHEEL_DELTA),
+            "key": { "type": "string", "description": "Key: a key value, at most 32 characters" },
+            "code": { "type": "string", "description": "Key: a key code such as KeyA" },
+            "text": { "type": "string", "description": "Text: at most 4096 UTF-16 code units" },
+        }),
+        &["tab", "action"],
+    )
 }
 
 const ENGINE_WAIT: Option<Duration> = Some(Duration::from_secs(70));

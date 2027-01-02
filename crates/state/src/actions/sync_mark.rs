@@ -5,6 +5,7 @@ use serde_json::Value;
 use super::Tx;
 use super::changes::Topics;
 use crate::ids::ProfileId;
+use crate::json::JsonFields;
 use crate::state::BrowserState;
 
 const SYNC_MARK: &str = "syncMark";
@@ -13,11 +14,7 @@ const SYNC_DELETED: &str = "syncDeleted";
 
 impl BrowserState {
     pub fn sync_mark(&self) -> &str {
-        self.persisted
-            .extra
-            .get(SYNC_MARK)
-            .and_then(Value::as_str)
-            .unwrap_or_default()
+        self.persisted.extra.text_at(SYNC_MARK)
     }
 
     pub fn sync_retired(&self) -> Vec<String> {
@@ -31,8 +28,7 @@ impl BrowserState {
     fn sync_list(&self, name: &str) -> Vec<String> {
         self.persisted
             .extra
-            .get(name)
-            .and_then(Value::as_array)
+            .array_at(name)
             .map(|ids| {
                 ids.iter()
                     .filter_map(|id| id.as_str().map(str::to_owned))

@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde_json::Value;
 use state::ProfileId;
+use state::json::JsonFields;
 use ui::DownloadSettings;
 use ui::host_data::HostTopics;
 
@@ -34,14 +35,8 @@ pub fn download_settings_of(reply: &Value) -> Option<DownloadSettings> {
     let folder = reply.get("folder")?.as_str()?.to_owned();
     Some(DownloadSettings {
         folder,
-        ask_where_to_save: reply
-            .get("askWhereToSave")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
-        managed: reply
-            .get("managed")
-            .and_then(Value::as_bool)
-            .unwrap_or(false),
+        ask_where_to_save: reply.flag_at("askWhereToSave"),
+        managed: reply.flag_at("managed"),
     })
 }
 

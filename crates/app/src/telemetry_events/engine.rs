@@ -3,6 +3,7 @@ use std::sync::atomic::Ordering;
 use engine::EngineEvent;
 use serde_json::{Map, Value, json};
 use state::BrowserState;
+use state::json::JsonFields;
 use telemetry::{Consent, still_valid};
 
 use super::{HANGS, MINUTE_MS, PAGE_GONE, STARTED_AT, memory_pressure, now_ms, process_start_ms};
@@ -206,14 +207,10 @@ const ENGINE_COUNTS: [(&str, &str); 4] = [
 const MOST_PER_ENGINE_COUNT: u64 = 10_000;
 
 pub(crate) fn note_engine_counts(payload: &Value) {
-    let Some(counts) = payload.get("counts").and_then(Value::as_object) else {
+    let Some(counts) = payload.object_at("counts") else {
         return;
     };
-    let Some(at) = payload
-        .get("at")
-        .and_then(Value::as_f64)
-        .filter(|at| at.is_finite())
-    else {
+    let Some(at) = payload.f64_at("at").filter(|at| at.is_finite()) else {
         return;
     };
     let Some(consent) = telemetry::consent::consent_for_engine_count(at) else {
@@ -223,7 +220,7 @@ pub(crate) fn note_engine_counts(payload: &Value) {
         return;
     }
     for (key, field) in ENGINE_COUNTS {
-        if let Some(by) = counts.get(key).and_then(Value::as_u64) {
+        if let Some(by) = counts.u64_at(key) {
             telemetry::counts::add_for(Some(&consent), field, by.min(MOST_PER_ENGINE_COUNT));
         }
     }

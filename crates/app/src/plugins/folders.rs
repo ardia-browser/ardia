@@ -1,6 +1,7 @@
 use std::path::{Path, PathBuf};
 
 use serde_json::Value;
+use state::json::JsonFields;
 
 mod platform;
 pub use platform::{PLATFORM_ARTIFACT, account_home, folder_id};
@@ -81,10 +82,7 @@ pub fn parse_coming_soon(text: &str) -> Vec<ComingSoonEntry> {
     let Ok(doc) = serde_json::from_str::<Value>(text) else {
         return Vec::new();
     };
-    doc.get("comingSoon")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
+    doc.items_at("comingSoon")
         .filter_map(|entry| {
             let name = entry.get("name")?.as_str().filter(|n| is_name(n))?;
             Some(ComingSoonEntry {
@@ -124,7 +122,7 @@ fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
     let Ok(doc) = serde_json::from_str::<Value>(text) else {
         return Vec::new();
     };
-    let Some(plugins) = doc.get("plugins").and_then(Value::as_array) else {
+    let Some(plugins) = doc.array_at("plugins") else {
         return Vec::new();
     };
     plugins
@@ -134,13 +132,11 @@ fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
             let artifact = plugin.get("artifacts")?.get(platform)?;
             let sha = artifact.get("sha256")?.as_str().filter(|s| is_sha(s))?;
             let file = artifact
-                .get("file")
-                .and_then(Value::as_str)
+                .str_at("file")
                 .filter(|f| is_component(f))
                 .map(str::to_owned);
             let url = plugin
-                .get("release")
-                .and_then(Value::as_str)
+                .str_at("release")
                 .zip(file.as_deref())
                 .map(|(release, file)| format!("{}/{file}", release.trim_end_matches('/')))
                 .filter(|u| {
@@ -162,8 +158,7 @@ fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
                 trusted.extend(TRUSTED_HISTORY.iter().map(|s| (*s).to_owned()));
             }
             let reserved_programs: Vec<String> = plugin
-                .get("reservedPrograms")
-                .and_then(Value::as_array)
+                .array_at("reservedPrograms")
                 .map(|list| {
                     list.iter()
                         .filter_map(Value::as_str)
@@ -177,35 +172,19 @@ fn parse_pin_for(text: &str, platform: &str) -> Vec<PinEntry> {
                 .and_then(|spec| super::legacy_install::parse_spec(spec, &reserved_programs));
             Some(PinEntry {
                 name: name.to_owned(),
-                title: plugin
-                    .get("title")
-                    .and_then(Value::as_str)
-                    .unwrap_or(name)
-                    .to_owned(),
-                icon: plugin
-                    .get("icon")
-                    .and_then(Value::as_str)
-                    .unwrap_or("puzzlepiece")
-                    .to_owned(),
-                version: plugin
-                    .get("version")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
+                title: plugin.str_at("title").unwrap_or(name).to_owned(),
+                icon: plugin.str_at("icon").unwrap_or("puzzlepiece").to_owned(),
+                version: plugin.text_at("version").to_owned(),
                 sha256: sha.to_owned(),
                 trusted,
                 preselected: plugin.get("preselected") == Some(&Value::Bool(true)),
-                blurb: plugin
-                    .get("blurb")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default()
-                    .to_owned(),
+                blurb: plugin.text_at("blurb").to_owned(),
                 url,
                 file,
                 example: short_text(plugin.get("example"), 200),
                 reserved_programs,
                 legacy_install,
-                v3: plugin.get("manifest").and_then(Value::as_i64) == Some(3),
+                v3: plugin.i64_at("manifest") == Some(3),
             })
         })
         .collect()

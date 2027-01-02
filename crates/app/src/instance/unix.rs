@@ -10,6 +10,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use ::fs::atomic;
 use ::platform::OsKind;
 use serde_json::{Value, json};
+use state::json::JsonFields;
 
 use crate::cli::LaunchConfig;
 
@@ -587,8 +588,7 @@ impl RunningArdia {
             };
         };
         let message = error
-            .get("message")
-            .and_then(Value::as_str)
+            .str_at("message")
             .unwrap_or("the running Ardia refused")
             .to_owned();
         if is_full_refusal(&reply) {
@@ -600,11 +600,7 @@ impl RunningArdia {
         if message == crate::control_protocol::NO_ANSWER_IN_TIME {
             return Ok(Reply::Later);
         }
-        let code = error
-            .get("code")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_owned();
+        let code = error.text_at("code").to_owned();
         Ok(Reply::Refused { code, message })
     }
 }

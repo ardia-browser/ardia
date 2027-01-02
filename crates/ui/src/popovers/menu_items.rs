@@ -1,4 +1,5 @@
 mod profiles;
+mod split_selection;
 
 use std::sync::Arc;
 
@@ -1065,9 +1066,12 @@ pub fn tab_menu_full(
 pub fn multi_tab_menu(
     state: &BrowserState,
     window: &BrowserWindow,
-    ids: &[TabId],
+    selection: &[TabId],
 ) -> Vec<MenuEntry> {
-    let tabs: Vec<&Arc<Tab>> = ids.iter().filter_map(|id| state.tab(id.as_str())).collect();
+    let tabs: Vec<&Arc<Tab>> = selection
+        .iter()
+        .filter_map(|id| state.tab(id.as_str()))
+        .collect();
     let ids: Vec<TabId> = tabs.iter().map(|t| t.id.clone()).collect();
     let n = ids.len();
     let all_pinned = tabs.iter().all(|t| t.pin.is_some());
@@ -1182,21 +1186,25 @@ pub fn multi_tab_menu(
         })
         .cloned()
         .collect();
-    sections(vec![
-        vec![
-            copy_items(&refs, (&copy_title, &copy_md_title), [None, None]),
-            with_msgs(
-                MenuItem::new("duplicate", format!("Duplicate {n} Tabs")).icon(Icon::Copy),
-                ids.iter()
-                    .map(|tab| {
-                        store(Action::DuplicateTab {
-                            tab: tab.clone(),
-                            background: false,
-                        })
+    let mut quick = vec![
+        copy_items(&refs, (&copy_title, &copy_md_title), [None, None]),
+        with_msgs(
+            MenuItem::new("duplicate", format!("Duplicate {n} Tabs")).icon(Icon::Copy),
+            ids.iter()
+                .map(|tab| {
+                    store(Action::DuplicateTab {
+                        tab: tab.clone(),
+                        background: false,
                     })
-                    .collect(),
-            ),
-        ],
+                })
+                .collect(),
+        ),
+    ];
+    if let Some(item) = split_selection::item(state, window, selection) {
+        quick.push(item.msg(clear.clone()).entry());
+    }
+    sections(vec![
+        quick,
         vec![
             if all_pinned {
                 with_msgs(

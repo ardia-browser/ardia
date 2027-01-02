@@ -32,7 +32,8 @@
     "search-engine": "the reply body of the chosen search engine's suggestion endpoint, fetched by the app's URLSession",
     "engine-process": "the separate Chromium engine process the shell starts, which a compromised or crashing engine could make send anything",
     "feedback-report": "a problem report sent to the feedback service for public issue creation",
-    "telemetry-upload": "any client on the internet posting to the telemetry endpoint with the app's public ingest key, which can name any event, field, value, version or system"
+    "telemetry-upload": "any client on the internet posting to the telemetry endpoint with the app's public ingest key, which can name any event, field, value, version or system",
+    "dashboard-admin": "SQL text from a dashboard admin's session or from a program holding an admin's MCP token, sent to the workbench or the /mcp endpoint"
   },
   "customEvents": {
     "ardia:media-element": "Page-world shim names a media element for the isolated world to track; only an HTMLMediaElement is taken, and only its own playback state is read",
@@ -172,6 +173,18 @@
         "scripts/perf/replay.test.mjs#loading stops at each limit and keeps what came before it",
         "scripts/perf/replay.test.mjs#only a list of recorded events is accepted, and a refusal never repeats the recorded text",
         "apps/dashboard/src/server/replays.ts#function recordedEvents"
+      ],
+      "detected": false
+    },
+    {
+      "id": "dashboard-admin:read-only-sql",
+      "source": "dashboard-admin",
+      "guard": "validateReadOnlySql checks every workbench and MCP query or explain before ClickHouse sees it. It takes one statement whose first keyword, after any spaces, comments and opening parentheses, is on the read-only list. It refuses write keywords, inline SETTINGS, FORMAT, INTO OUTFILE, external table functions and comment or string syntax its lexer can't see through. Queries also run with readonly=2, so the validator is a second line.",
+      "checks": [
+        "apps/dashboard/src/server/mcp-sql.ts#export function validateReadOnlySql",
+        "apps/dashboard/src/server/mcp-sql.test.ts#blocks multi-statement smuggling, mutations, comments hiding DDL, and external table functions",
+        "apps/dashboard/src/server/mcp-sql.test.ts#comment and string syntaxes the stripper cannot see through are refused, so inline SETTINGS cannot hide",
+        "apps/dashboard/src/server/mcp-sql.test.ts#parentheses before the first keyword are skipped however they are spaced, and hide nothing"
       ],
       "detected": false
     },

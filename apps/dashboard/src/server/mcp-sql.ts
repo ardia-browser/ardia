@@ -178,7 +178,7 @@ export function validateReadOnlySql(rawSql: string): ValidatedSql {
   if (!clean) return { ok: false, error: "SQL query is empty after stripping comments" };
   if (hasSemicolonInside) return { ok: false, error: "Multiple statements are not allowed" };
 
-  const firstMatch = /^\s*\(?([A-Za-z]+)/.exec(unquoted);
+  const firstMatch = /^[\s(]*([A-Za-z]+)/.exec(unquoted);
   const leading = firstMatch?.[1]?.toUpperCase() ?? "";
   if (!ALLOWED_STARTS.has(leading)) {
     return { ok: false, error: `Only read-only queries (${[...ALLOWED_STARTS].join(", ")}) are allowed` };

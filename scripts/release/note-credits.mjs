@@ -11,7 +11,7 @@ Exits 0 when they are thanked, 1 when someone is missing, 64 for a wrong command
 const AT_ONCE = 8;
 const TOOLS = /\[bot\]$|^(?:claude|codex|copilot|cursoragent|web-flow)$/i;
 const CREDIT = new RegExp(`\\[@([\\w-]+)\\]\\(https://github\\.com/${REPO}/pull/(\\d+)\\)`, "g");
-const TAKEN_OVER = /\b(?:continu(?:es|ation|ing)|carr(?:y|ies|ied)|tak(?:es?|en|ing) over|takeover)\b[^\n]{0,90}?(?:#|\/pull\/)(\d+)\b/gi;
+const TAKEN_OVER = /\b(?:continu(?:es|ation|ing)|carr(?:y|ies|ied)|tak(?:es?|en|ing) over|takeover|supersed(?:es?|ing))\b[^\n]{0,90}?(?:#|\/pull\/)(\d+)\b/gi;
 const NAMED = /(?:#|\/pull\/)(\d+)\b/g;
 const NOREPLY = /^co-authored-by:.*<(?:\d+\+)?([\w-]+)@users\.noreply\.github\.com>/gim;
 

@@ -19,6 +19,16 @@ const PULLS = {
   400: { login: "shivamhwp", title: "Part two", body: "Continues #401.", commits: [by("shivamhwp"), by("someone")] },
   401: { login: "shivamhwp", title: "Part one", body: "", commits: [by("shivamhwp")] },
   302: { login: "mantrakp04", title: "Plan", body: "", commits: [] },
+  20739: { login: "mantrakp04", title: "Run History benchmarks in release builds", body: "Closes #12266\nSupersedes #20627; credits @cristianuibar", commits: [by("mantrakp04")] },
+  20627: { login: "cristianuibar", title: "Run History benchmarks in release builds", body: "", commits: [by("cristianuibar")] },
+  20525: { login: "mantrakp04", title: "Android download address", body: "To supersede external PR https://github.com/ardia-browser/ardia/pull/20436.\nAlso superseding #20437.", commits: [by("mantrakp04")] },
+  20436: { login: "alice-dev", title: "Android download address", body: "", commits: [by("alice-dev")] },
+  20437: { login: "bob-dev", title: "Android download follow-up", body: "", commits: [by("bob-dev")] },
+  20667: { login: "mantrakp04", title: "Expose history entry IDs", body: "Supersedes #20604 (originally contributed by @Binoui).\nOpen PRs: only #20604 (superseded by this PR) overlaps; #11062 touches something else.", commits: [by("mantrakp04")] },
+  20604: { login: "Binoui", title: "Expose history entry IDs", body: "", commits: [by("Binoui")] },
+  11062: { login: "Pruthvirajcodes", title: "Report documentCount on navigation events", body: "", commits: [by("Pruthvirajcodes")] },
+  20724: { login: "mantrakp04", title: "Default empty algorithm query param in TOTP parser", body: "Open PRs checked: Only #20718 (and superseded #20706) in cloud-vault.\nAlso replaces it, as in #11062.", commits: [by("mantrakp04")] },
+  20706: { login: "mvanhorn", title: "Accept otpauth links with empty settings", body: "", commits: [by("mvanhorn")] },
 };
 const github = { pull: async (number) => PULLS[number], commits: async (number) => PULLS[number].commits, team: list("TEAM"), owner: list("OWNER") };
 
@@ -39,6 +49,11 @@ const CASES = [
   ["a sentence names an issue, and the owner's PR is continued", thanks(["narasaka", 300]), []],
   ["the PR isn't there", thanks(["someone", 1]), []],
   ["nobody is thanked", "- **It works.**", []],
+  ["a replacement PR written as Supersedes #N thanks the maintainer instead of the author", thanks(["mantrakp04", 20739]), ["#20739 thanks @mantrakp04, but it continues #20627: thank @cristianuibar"]],
+  ["a replacement PR written as Supersedes #N thanks the contributor", thanks(["cristianuibar", 20739]), []],
+  ["supersede with a PR URL and superseding #N both credit their authors", thanks(["mantrakp04", 20525]), ["#20525 thanks @mantrakp04, but it continues #20436: thank @alice-dev", "#20525 thanks @mantrakp04, but it continues #20437: thank @bob-dev"]],
+  ["passive superseded in a blast-radius note does not pull in an unrelated PR", thanks(["Binoui", 20667]), []],
+  ["adjectival superseded and prose replaces do not pull in unrelated PRs", thanks(["mantrakp04", 20724]), []],
 ];
 for (const [name, notes, expected] of CASES) test(name, async () => assert.deepEqual(await missingCredits(notes, github), expected));
 

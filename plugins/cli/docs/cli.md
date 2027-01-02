@@ -74,8 +74,9 @@ that is CPython 3.13 behaviour the program reproduces on purpose, in the shared 
   written from ardia's history up to the commit it names, which no history holds any more). Anything else, a foreign skill named ardia
   included, is refused with the folder's path; `--replace` removes that one folder (a link itself, never its target)
   and installs fresh. Each folder it wrote goes into `$ARDIA_CLI_HOME/skills.json`. `ardia skills refresh` never
-  adopts: it rewrites every marked folder in that list and every marked user-level folder above, prints
-  `skipped <folder>` for the rest, refuses a linked subfolder, and keeps our folders in the list plus every user-level one it
+  adopts: it rewrites every marked folder in that list, every marked user-level folder above and any copy in the current
+  project whose update was cut off on Windows (its marker says `"unfinished": true`), prints
+  `skipped <folder>` for the rest, reports a marker it can't read as an error and keeps that folder in the list, refuses a linked subfolder, and keeps our folders in the list plus every user-level one it
   recorded, so `install --auto` keeps skipping a copy the user removed, or took over by deleting its marker, after later
   updates. `install.sh` runs it after each upgrade, so installed copies follow the CLI. Both also install cua-driver's
   skill next to ours (see Computer use); `--no-cua` skips it and records `"companions": []` in the marker. `refresh` and `install --auto` keep
@@ -167,7 +168,8 @@ that is CPython 3.13 behaviour the program reproduces on purpose, in the shared 
   to the terminal untouched; event data such as `ARDIA_TITLE` and `ARDIA_URL` comes from pages, so a program that
   prints it should escape control characters, as the CLI's own output does.
 - `ardia hooks run|install|uninstall|list` runs the hooks in `hooks.json`, at login through a LaunchAgent on macOS
-  or a systemd user service on Linux (see Linux below and `docs/automation.md`).
+  or a systemd user service on Linux (see Linux below and `docs/automation.md`). Windows has no background service for
+  them yet: `install` refuses, and hooks run while `ardia hooks run` is open in a terminal.
 - `ardia plugins list|install|check|remove|enable|disable|call|path` installs and manages plugins in the config
   folder's `plugins/`; `enable`, `disable` and `call` need Ardia running with control on, and `enable` only opens the
   consent sheet in Ardia (see `docs/plugins.md`).
@@ -1351,13 +1353,15 @@ XHR, and open → `get text` on three pages in a row, print a one-time tip on st
 script sees only its API: `page`, `browse`, `read`, `log`, `sleep`, `state`, `console`, timers, `URL`,
 `URLSearchParams`, `atob`, `btoa` and `structuredClone`, in a `node:vm` context whose global has no prototype from the
 runner (every object it can reach is its own realm's, and `import()` is refused with its own error). The runner talks
-to the daemon only over its IPC channel, starts with an empty environment and `/` as its folder, and confines itself
-before it runs anything: on macOS a Seatbelt profile (`ardia-libc.so` `confineProcess`) denies network, file writes,
-file reads outside `/usr` and `/System`, process exec and fork, Mach lookups and POSIX IPC; on Linux Landlock (where
-the kernel has it) denies the file system, TCP and, from ABI 6, abstract sockets and signals. A runner that can't
-confine itself on macOS refuses the script. Each script gets a fresh runner; the daemon keeps one started and
-waiting (killed after 5 idle minutes), so a script starts without a tab or a page load. A script past its
-`--timeout`, one using more than 1 GB (polled every 200 ms: `proc_pid_rusage` on macOS, `/proc` on Linux) and one
+to the daemon only over its IPC channel, starts with only the time zone and locale in its environment and `/` as its
+folder (on Windows the folder of its own program), and confines itself before it runs anything: on macOS a Seatbelt
+profile (`ardia-libc.so` `confineProcess`) denies network, file writes, file reads outside `/usr` and `/System`,
+process exec and fork, Mach lookups and POSIX IPC; on Linux Landlock (where the kernel has it) denies the file system,
+TCP and, from ABI 6, abstract sockets and signals. Windows has no system sandbox here, so there, as on Linux without
+Landlock, only the `node:vm` context and the bare environment hold a script back. A runner that can't confine itself
+on macOS refuses the script. Each script gets a fresh runner; the daemon keeps one started and waiting (killed after 5
+idle minutes), so a script starts without a tab or a page load. A script past its `--timeout`, one using more than
+1 GB (polled every 200 ms: `proc_pid_rusage` on macOS, `/proc` on Linux) and one
 interrupted are killed with SIGKILL; `state` survives each, since the runner sends it as it goes.
 
 When a script fails, the error names the line and the call (`✗ line 3: Element not found: #go (in call 3, \`click\`)`) and
@@ -1411,7 +1415,8 @@ Ardia runs no AI and never reads them itself.
   punycode). Without it, it's the session's tab's site, so that form needs Ardia (and auto-attaches like any command);
   with it, or for `list`, it runs without the browser. For `set` and `append` the first of two or more arguments is
   taken as the site only when it looks like one (a dot, a port or `localhost`), else all of them are the text.
-- One markdown file per site, `<data dir>/Notes/<host[:port]>.md`: the folder is made 0700 and must be a real folder
+- One markdown file per site, `<data dir>/Notes/<host[:port]>.md` (on Windows `:` is written `%3A` and the first letter of
+  a reserved name is escaped, so `aux.example` is `%61ux.example.md`): the folder is made 0700 and must be a real folder
   the user owns, files are 0600 and opened relative to it with `O_NOFOLLOW` (a link or anything but a regular file is
   refused), writes go to a temp
   file that's renamed over the old one, and each site holds at most 8 KB (`code: "notes_too_large"`, nothing
@@ -1571,8 +1576,9 @@ plain rule, and what a rule can't fix is kept as structured data for whoever fix
   fingerprint is no longer in the flow proposes nothing); `--apply` writes them
   and drops those episodes. `--step n --selector <sel>`, `--step n --role <role> --name <name>` or `--patch
   file.json` (`{"steps": [{"seq": n, "candidates": [...], "fingerprint": {...}, "intent": "..."}]}`) set new
-  locators; `--clear` forgets the episodes. `--json` returns every episode whole, so a plugin can work out a fix for a
-  step no rule could and hand it back as a patch. A malformed patch (unknown fields, a repeated or missing `seq`,
+  locators. `--selector`, `--role` or `--name` without `--step`, `--role` without `--name` (or the reverse), and `--patch`
+  next to any of them or `--step` are usage errors that change nothing. `--clear` forgets the episodes. `--json`
+  returns every episode whole, so a plugin can work out a fix for a step no rule could and hand it back as a patch. A malformed patch (unknown fields, a repeated or missing `seq`,
   a candidate of an unknown kind) is a usage error before anything is read. A patch is refused whole (`heal_rejected`) when a candidate keys on
   a generated id (`ember123`, `:r4:`, a UUID, a long hex run, a mixed letter and digit run), a hashed class (`css-…`,
   `sc-…`, `jsx-…`, CSS-module and atomic class names), a far `nth-child`, or holds a value from one run: a param's
@@ -1970,7 +1976,17 @@ Console messages (1,000 and 16 MB), errors (500 and 16 MB) and network requests 
 buffers that count what they drop; each record's text is cut at 64 KB, header values at 8 KB and a record's headers at
 64 KB. Response bodies are capped at 1 MB for `network request`, 2 MB each and 64 MB in all for a HAR, trace events at
 2 million, a request to the daemon at 16 MB and its answer at 256 MB. `network requests` and `har` start capturing
-at their first use (`Network.enable`).
+at their first use (`Network.enable`). A word a `network` command doesn't take (`network requests api`, `har start out.har`,
+a second `unroute` pattern) is a usage error that changes nothing, and so is any word after `console` or `errors`
+(`errors clear` for `errors --clear`), or one too many for `trace`, `profiler`, `stream`,
+`logpoint list`, `clear` and `scripts`, `session`, `tools`, `check-layout` or `flow steps`: `logpoint clear lp1`
+removes nothing, and `logpoint rm lp1` removes that one.
+
+Every other `browse` command refuses a word it doesn't use in the same way, with its usage line and before it touches the page:
+`click #save #cancel`, `check Accept terms` (quote the label), `open a.test b.test` (`read` takes several), `pdf a.pdf b.pdf`,
+`screenshot #card a.png b.png`, `mouse move 1 2 3`, `find role button click Save`, `react tree x`, `flow rm a b`, `auth delete a b`,
+`plugin list x`, and a file named beside `script -e` or `-f`. `close t2` closes nothing (`tab close t2` closes that tab). Commands that use every word still take
+them unquoted: the text of `fill`, `type`, `keyboard` and `edit-cell`, the code of `eval`, the values of `select`, the files of `upload`.
 
 `stream enable [--port N] [--input] [--url-file PATH]` (once allowed) binds 127.0.0.1 only, with its own random token in the URL (never
 the CDP token), checks `Host` and `Origin` exactly (localhost or 127.0.0.1 on its port, or no Origin; `null` is refused), takes at most
@@ -2326,7 +2342,7 @@ nothing else runs the command against a real token connection.
 
 The a11y command uses axe-core 4.10.3 embedded in the program from `ts/vendor/axe.min.js` (its tarball's sha256 and
 npm's sha512 and the file's own sha256 in `ts/vendor/axe.json`, checked by `ts/tests/m3/capture.test.ts`); it never
-looks on disk.
+looks on disk. It takes one address: a second word (`a11y a.test b.test`) is a usage error before any page opens.
 
 ## Browsing data
 
@@ -2527,6 +2543,16 @@ and the process answering it runs as the user (peer credentials); otherwise it s
 recycled pid never sends its token anywhere, and the line says why: no socket, nothing accepting, a socket someone
 else owns or serves, or a refusal a sandbox or the folder's permissions may cause.
 
+On Linux a CLI in its own PID namespace (`bwrap --unshare-pid`, a container; `/proc/self/ns/pid` isn't the initial one)
+can't see Ardia's pid, so there a `pid` that `kill(pid, 0)` can't find gets the same socket check (`hidesPids` in
+`ts/src/pid-namespace.ts`). `SO_PEERCRED` reports pid 0 for a server outside the namespace, so there, and only there, 0
+counts as the control file's process (`servedByPid`); any other pid that differs still means another Ardia. The user
+check stays: a container running as another user is refused, and so is a CLI whose own uid has no mapping (65534), where
+other users' processes look like its own. When no socket passes, the line says why, as above. The sandbox has to share
+the data folder and the host's loopback network, because the DevTools connection goes to 127.0.0.1.
+The daemon's instance check while it is idle reads the file without the socket check, as it does for a pid it can't
+signal, so an idle daemon there stays up for the next command.
+
 The token comes from the control socket, not the file (`fromControl` in `ts/src/browse/endpoint.ts`). The CLI asks
 `control.devtoolsEndpoint` (ardia-browser/ardia #3908), which answers `{port, token, generation}` only to a program the
 socket admits, so the token connection sits behind the same approval as every socket method. The file still gives the
@@ -2636,9 +2662,9 @@ from a checkout), `$geoip_disable`, `$process_person_profile: false` and `$sessi
   change report because the script didn't ask for one) and the flags `script_runner_warm` (it started on the daemon's
   waiting runner), `script_eval_args` (`page.evaluate` got more than one argument), `script_selector_eval`
   (`page.$eval` or `page.$$eval`), `script_frames_listed`, `script_frame_eval`, `script_missing_api` (it called a
-  `page` method the API doesn't have; the name isn't sent), `script_runner_unconfined` (Linux without Landlock),
-  `script_runner_crashed`, `script_memory_limit` and `script_sandbox_hint` (a `require`, `fetch` or `process` the
-  sandbox lacks got a hint), and for `script --repl` the flag `script_repl`, `script_repl_runs` (which call this is in
+  `page` method the API doesn't have; the name isn't sent), `script_runner_unconfined` (Windows, or
+  Linux without Landlock), `script_runner_crashed`, `script_memory_limit` and `script_sandbox_hint` (a
+  `require`, `fetch` or `process` the sandbox lacks got a hint), and for `script --repl` the flag `script_repl`, `script_repl_runs` (which call this is in
   the session's scope), `script_repl_auto_tab` (a fresh REPL auto-adopted the user's active tab on first page access),
   `script_repl_lost` (the scope was gone and a fresh one started), `script_repl_reset`,
   `script_repl_value_spilled` and `script_repl_logs_spilled` (a result or logs over 8,192 characters went to `$outN`),
@@ -3122,7 +3148,7 @@ own environment minus every `ARDIA_*` variable, plus `ARDIA_CLI_HOME`, `ARDIA_CL
   then `installed <bin path>` or `uninstalled`, or `error <message>` with exit 1.
 
 `$ARDIA_CLI_HOME` defaults to `~/Library/Application Support/Ardia/CLI` (on Linux
-`${XDG_DATA_HOME:-~/.local/share}/ardia/cli`). The installed version is
+`${XDG_DATA_HOME:-~/.local/share}/ardia/cli`, on Windows `%LOCALAPPDATA%\Ardia\CLI`). The installed version is
 `basename "$(readlink "$ARDIA_CLI_HOME/current")"`. Ardia on Linux installs the copy its package bundles, named
 `ardia-cli-<app version>-linux-x64.tar.gz` (the name its engine's installer expects; ardia's
 `scripts/release/official-plugins.py linux-cli` renames the pinned tarball), so there the folder is named after the app's
@@ -3268,7 +3294,9 @@ program printed and sent before comparing (the frozen outcomes are never edited)
 tag, the `remedy:` lines, a `--json` failure's `remedy` key and the `remedy_shown` and `did_you_mean` flags;
 `skill-docs` reads the shipped skill's current `SKILL.md` and `references/troubleshooting.md` as their captured
 text (`ts/tests/parity/fixtures/frozen`), drops `references/commands.md` and the marker's `hash`, and moves
-`output_chars` by the difference; `help-text` does the same for the browse overview and changed help entries.
+`output_chars` by the difference; `help-text` does the same for the browse overview and changed help entries;
+`events-added` takes the events added since the capture out of the lists that `ardia events --help` and an unknown
+event's refusal print.
 The `linux-gpui` rule covers `pinned`, `history` and `scripts uninstall` cases with a nested
 `Chromium/ArdiaControl.json` and no flat control file. When the captured Linux CLI missed that file and
 reported Ardia offline, the runner checks the complete outcome recorded for the nested profile on macOS,
@@ -3791,9 +3819,9 @@ commands in `browse/commands/act.ts` and `batch.ts`) follows the Python act side
   shortcut also carries its command (ardia#2812 row 20): Meta with c, x and v (`copy`, `cut`, `paste`), Meta and Alt
   with the arrows (line and word movement, with `AndModifySelection` under Shift), and with Backspace and Delete (line
   and word deletion); Linux and Windows send only Python's three.
-- `click --touch` (new) taps only when the page itself reports touch (`navigator.maxTouchPoints` above 0 and
-  `ontouchstart` present, so whichever client turned emulation on); otherwise it is a mouse click and the answer says
-  so (ardia#2812 row 1). No other command sends a touch event.
+- `click --touch` taps when the page reports `navigator.maxTouchPoints` above 0. This works immediately after
+  `set device 'iphone 14'`, even if the loaded document lacks `window.ontouchstart`. Otherwise the CLI sends a
+  mouse click and says so (ardia#2812 row 1). No other command sends a touch event.
 - A click, hover, tap or drag first makes one page call in the element's frame (`PREPARE_ACTION` in `browse/act/pointer.ts`):
   whether it is still in the page and disabled, the frame's size, whether it sits outside its frame's view or a
   clipping scroller (then it is scrolled to the middle, instantly), whether it or an ancestor is animating, and the
@@ -4031,15 +4059,17 @@ the `js/*` recordings:
   or a known type name (else `other`), and stack frames are sent empty. Python's flusher sends what the spool holds. The TS flusher also notes the events the service took before it rewrites the
   spool, so a crash in between doesn't send them twice.
 - Skill copies are replaced in one atomic swap (`renameatx_np`/`renameat2`); where the filesystem can't swap, the old
-  folder waits beside it as `.<name>.old`, which the next run restores or removes. `ardia scripts install` and
+  folder waits beside it as `.<name>.old`, which the next run restores or removes. Windows can't swap folders, so there
+  the installed copy is updated in place, file by file: its marker says `unfinished` until the last file has landed, and
+  `ardia skills refresh` finishes one that was cut off. `ardia scripts install` and
   `uninstall` commit the script record before publishing the extension, so a crash between the two is completed by
   the next repair (`ardia scripts list`) or install. Python moves the old skill folder aside under a random name and
   publishes the extension first.
 - `ardia skills install --replace` over a folder ardia didn't install overwrites only the files the skill ships and
   keeps every other file in it (Python deleted the folder first); a linked folder is still replaced by a real one, its
-  target untouched. Every install and refresh is built in a staging folder beside the destination and swapped in whole,
-  marker last, so a failure leaves the old copy as it was, and nothing is done through a symbolic link below the home
-  or project folder (`.agents`, `skills`, …): such a destination is refused or skipped.
+  target untouched. Every install and refresh is built in a staging folder beside the destination and, except on
+  Windows (above), swapped in whole, marker last, so a failure leaves the old copy as it was. Nothing is done through a
+  symbolic link below the home or project folder (`.agents`, `skills`, …): such a destination is refused or skipped.
 - A cached cua-driver skill (`<CLI home>/cua-driver/<version>/skills`) is used only when its files match the pinned
   release's hashes; otherwise it's downloaded again. The download is capped in size, expanded size and entries.
 

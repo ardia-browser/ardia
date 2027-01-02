@@ -101,7 +101,7 @@ test("a conflict is reported without running tests, and a crash still removes th
 test("changed tests and the tests beside changed scripts run, except slow ones that never scan the repository", () => {
   const picks = (changed, source = "one fixture") => testsToRun({ changed, globs: ["scripts/**/*.test.mjs", "tools/checks/**/*.test.mjs", "apps/site/src/**/*.test.ts"], read: (file) => (file.includes("deleted") ? "" : file.includes("conventions") ? RULE : source) }).filter((file) => !file.includes("conventions"));
   assert.deepEqual(picks(["scripts/a.test.mjs", "scripts/deleted.test.mjs", "docs/a.md"]), ["scripts/a.test.mjs"]);
-  assert.deepEqual(picks(["tools/checks/lint-pipefail-readers.mjs", "scripts/build/linux/apt.sh"]), ["scripts/build/linux/apt.test.mjs", "tools/checks/lint-pipefail-readers.test.mjs"]);
+  assert.deepEqual(picks(["tools/checks/lint-pipefail-readers.mjs", "scripts/platform/linux/apt.sh"]), ["scripts/platform/linux/apt.test.mjs", "tools/checks/lint-pipefail-readers.test.mjs"]);
   assert.deepEqual(picks(["scripts/dev/agent/pick-host", "apps/site/src/data/benchDates.ts"]), ["apps/site/src/data/benchDates.test.ts", "scripts/dev/agent/pick-host.test.mjs"]);
   const slow = "scripts/ci/workflow-paths.test.mjs";
   assert.deepEqual([picks([slow]), picks([slow], RULE), picks([slow], "readdirSync(WORKFLOWS)")], [[], [slow], [slow]]);

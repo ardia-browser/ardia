@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { connectControlSocket } from "../dev/agent/film-flow-lib.mjs";
 import { waitStarted } from "../dev/verify-packaged-features.mjs";
 import { START_LIMIT_MS, waitForStart } from "./control-start.mjs";
+import { noPwsh, pwshOutput } from "./pwsh.mjs";
 
 const NOT_IN_TIME = Object.assign(new Error("control method hello failed: failed - Ardia didn't answer in time; the request may still run."), { code: "failed" });
 const HELLO = { app: "Ardia", version: "0.2.53" };
@@ -100,7 +100,7 @@ test("the packaged feature checks wait for a busy app within the same limit", as
 
 test("no script asks a starting Ardia for hello only once", () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const waits = new Set(["perf/desktop/driver.mjs", "lib/control-start.mjs", "build/linux/reauth-check.mjs", "build/linux/smoke.mjs", "dev/verify-packaged-features.mjs", "dev/film-windows.ps1", "build/windows/peek-clicks.ps1", "build/windows/smoke.ps1"]);
+  const waits = new Set(["perf/desktop/driver.mjs", "lib/control-start.mjs", "platform/linux/reauth-check.mjs", "platform/linux/smoke.mjs", "dev/verify-packaged-features.mjs", "dev/film-windows.ps1", "platform/windows/peek-clicks.ps1", "platform/windows/smoke.ps1"]);
   const asking = readdirSync(root, { recursive: true })
     .filter((path) => /\.(?:mjs|ps1)$/.test(path) && !/\.test\.mjs$|fixtures/.test(path))
     .filter((path) => /"hello",? *(?:@?\{)/.test(readFileSync(join(root, path), "utf8")))
@@ -130,10 +130,7 @@ test("every Windows script waits for the first frame before it opens a tab", () 
   assert.deepEqual(early, ["dev/film-windows.ps1"], "only film-windows.ps1 may still open a tab without waiting; once it waits, drop it from this list");
 });
 
-test("the Windows first-frame wait bounds every query and rejects late frames", (t) => {
-  const script = fileURLToPath(new URL("../build/windows/first-frame.test.ps1", import.meta.url));
-  const result = spawnSync("pwsh", ["-NoProfile", "-File", script], { encoding: "utf8", timeout: 15_000 });
-  if (result.error?.code === "ENOENT") return t.skip("needs pwsh");
-  assert.ifError(result.error);
-  assert.equal(result.status, 0, result.stderr);
+test("the Windows first-frame wait bounds every query and rejects late frames", { skip: noPwsh }, () => {
+  const script = fileURLToPath(new URL("../platform/windows/first-frame.test.ps1", import.meta.url));
+  pwshOutput(["-NoProfile", "-File", script], { timeout: 15_000 });
 });

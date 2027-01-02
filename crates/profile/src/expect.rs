@@ -3,6 +3,7 @@ pub mod gate;
 mod gates;
 mod health;
 mod kinds;
+mod marker;
 #[cfg(kani)]
 mod proofs;
 mod registry;
@@ -25,6 +26,7 @@ pub use health::{
 pub use kinds::{Category, HELD_BUCKETS_MS, Kind, Stage, held_bucket_ms};
 pub use registry::{Surface, Token};
 
+use crate::culprit::{IDLE_TRANSACTIONS_STUCK, count_since};
 use crate::record::{ENABLED, now_ns};
 use crate::trace::flight::{EventKind, Tail, note as record_flight};
 
@@ -46,6 +48,7 @@ pub(crate) struct Watchdog {
     gates: gates::Gates,
     frustration: frustration::Frustration,
     health: health::Table,
+    focused: Option<u64>,
     carried: Option<frustration::Carried>,
     carried_until_ns: u64,
     carried_retry_ns: Option<u64>,
@@ -60,6 +63,7 @@ impl Watchdog {
             gates: gates::Gates::new(),
             frustration: frustration::Frustration::new(),
             health: health::Table::new(),
+            focused: None,
             carried: None,
             carried_until_ns: 0,
             carried_retry_ns: None,
@@ -159,6 +163,15 @@ impl Watchdog {
         self.health.presented(window, at_ns);
         self.registry
             .fulfil_where(Kind::WindowFirstFrame, |surface| surface.window == window);
+    }
+
+    fn follow_focus(&mut self, window: Option<u64>) -> bool {
+        self.health.set_focused(window);
+        if let Some(window) = window {
+            self.registry
+                .fulfil_where(Kind::FocusFollow, |surface| surface.window == window);
+        }
+        std::mem::replace(&mut self.focused, window) != window
     }
 
     pub(crate) fn drain(
@@ -314,18 +327,24 @@ pub fn ardia_focused(window: Option<u64>) {
     if !ENABLED {
         return;
     }
-    record_flight(EventKind::FocusChange, u16::from(window.is_some()), 0);
-    let mut watchdog = WATCHDOG.lock();
-    watchdog.health.set_focused(window);
-    if let Some(window) = window {
-        watchdog
-            .registry
-            .fulfil_where(Kind::FocusFollow, |surface| surface.window == window);
+    let changed = WATCHDOG.lock().follow_focus(window);
+    if changed {
+        record_flight(EventKind::FocusChange, u16::from(window.is_some()), 0);
     }
 }
 
 pub fn update_health(window: u64, change: impl FnOnce(&mut Health)) -> bool {
-    ENABLED && WATCHDOG.lock().health.update(window, change)
+    if !ENABLED {
+        return false;
+    }
+    let mut watchdog = WATCHDOG.lock();
+    let updated = watchdog.health.update(window, change);
+    let stuck = watchdog.health.idle_transaction_stuck(window, now_ns());
+    drop(watchdog);
+    if let Some(since_ns) = stuck {
+        count_since(&IDLE_TRANSACTIONS_STUCK, since_ns);
+    }
+    updated
 }
 
 pub fn note(signal: Signal) -> bool {
@@ -399,10 +418,8 @@ pub(crate) fn before_stall(at_ns: u64) -> Tail {
 
 pub(crate) fn launched(data_dir: &Path, now_ms: u64) {
     let path = data_dir.join(EXIT_MARKER);
-    if let Ok(marker) = std::fs::read_to_string(&path) {
-        let _ = std::fs::remove_file(&path);
-        let carried = frustration::read_exit_marker(&marker, now_ms);
-        with_watchdog(|watchdog, now| watchdog.carry(carried, now));
+    if let Some(carried) = marker::read_file(&path, now_ms) {
+        with_watchdog(|watchdog, now| watchdog.carry(Some(carried), now));
     }
     let _ = MARKER_PATH.set(path);
 }
@@ -414,8 +431,12 @@ pub(crate) fn quitting(now_ms: u64, epoch: Option<&str>) {
     let Some(marker) = WATCHDOG.lock().exit_marker(now_ns(), now_ms, epoch) else {
         return;
     };
-    if let Err(problem) = std::fs::write(path, marker) {
-        log::debug!("the exit marker wasn't written: {problem}");
+    if let Err(problem) = marker::write_file(path, &marker) {
+        if problem.leftover.is_some() {
+            log::warn!("the exit marker wasn't written: {problem}");
+        } else {
+            log::debug!("the exit marker wasn't written: {problem}");
+        }
     }
 }
 

@@ -23,7 +23,7 @@ pub(crate) fn private_dir(dir: &Path) -> Result<()> {
         fs::symlink_metadata(dir).with_context(|| format!("couldn't read {}", dir.display()))?;
     if !metadata.is_dir() || metadata.uid() != effective_uid() || metadata.mode() & 0o077 != 0 {
         bail!(
-            "{} must be a folder only this user can open (mode 0700); scripts/build/dev-hot makes one with mktemp -d",
+            "{} must be a folder only this user can open (mode 0700); scripts/platform/dev-hot makes one with mktemp -d",
             dir.display()
         );
     }

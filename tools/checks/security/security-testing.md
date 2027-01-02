@@ -71,8 +71,9 @@ WebKit script message handlers (`method(userContentController:didReceiveScriptMe
 `sel!(…)`), of URL scheme handlers (`webView:startURLSchemeTask:`) and of `ExternalPaths`/`ExternalItems` and
 `.on_dropped_files`/`.on_dropped_links`/`.on_dropped_items` (files, links and text dropped or pasted from another app); a row per `impl Adapter for <Type>` sync adapter; and per area, a count
 of the control socket's `MethodSpec` entries in `control_protocol.rs` and its `SocketMethod` table
-entries in `control_ops/` (by the area before the first dot of the method name). Other Rust entry points (plugin channel
-methods, page message kinds inside a handler, Apple Events) need a hand-kept row.
+entries in `control_ops/` (by the area before the first dot of the method name). The test also counts direct
+`import_readers::<module>::read(…)` calls per file and module. Aliased readers, other import functions, plugin
+channel methods, page message kinds inside a handler and Apple Events need hand-kept rows.
 
 **Other tables, by pattern:** `ShellEvents.Channel` cases, exported sync adapters, `case "…":` in the plugin channel,
 `SOCKET_FAMILIES`, and spreads of the settings object outside the settings writer.
@@ -121,6 +122,10 @@ plaintext. None of these types implements `Serialize`, so putting one in a paylo
 - Control socket: `crates/app/src/control_ops/redact.rs` scrubs page console text and addresses with its own
   redaction rules (separate from telemetry's `sanitize.rs`, so unlabeled tokens such as bare `sk-` keys are covered by
   telemetry rather than the socket redactor), with its cases in `control_ops/fixtures/redaction.json`.
+- Logs: a page's path and query can hold a sign-in code or a reset link, and a Linux desktop session usually keeps stderr
+  in the system journal. A log line names a page through `origin_only` (`crates/app/src/logging.rs`), which keeps the
+  scheme, host and port. The `page-address-in-log` lint rule refuses a whole address by the name of its variable, so it
+  can't see one that was first built into another string, such as an error's text.
 
 Passwords and recovery phrases have no shape a scrubber can find, so for them the type is the only guard.
 

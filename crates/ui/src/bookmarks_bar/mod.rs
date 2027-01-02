@@ -29,8 +29,8 @@ use state::windows::{BrowserWindow, Popover};
 use state::{Action, BookmarkId, BrowserState, ProfileId, TabId, WindowId};
 
 use self::drag_aim::{clear_covered_spot, track_bar};
-pub use self::fit::bar_height;
 use self::fit::{Spot, ZoneItem};
+pub use self::fit::{bar_height, room_in_any_tab};
 use crate::content::toolbar::{ToolbarInk, ink, top_band};
 use crate::host::{HostCommand, NativeMenuItem, UiHost, UtilityWindowKind};
 use crate::look::Palette;
@@ -628,6 +628,7 @@ pub fn restore_arc(
     groups::restore_arc_folders(host, holder, Some(window), profile);
 }
 
+#[must_use]
 pub fn show_native(
     host: &Arc<dyn UiHost>,
     items: Vec<NativeMenuItem>,

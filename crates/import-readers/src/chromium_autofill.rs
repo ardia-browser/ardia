@@ -7,6 +7,7 @@ use super::sqlite::Snapshot;
 use super::{ImportedAddress, ImportedCard, card_digit_count};
 
 const NAME_FIRST: i64 = 3;
+const NAME_MIDDLE: i64 = 4;
 const NAME_LAST: i64 = 5;
 const NAME_FULL: i64 = 7;
 const EMAIL: i64 = 9;
@@ -118,10 +119,12 @@ fn token_addresses(
         .filter_map(|guid| {
             let f = values.get(&guid)?;
             let address = ImportedAddress {
-                name: f
-                    .get(&NAME_FULL)
-                    .cloned()
-                    .or_else(|| joined(&[f.get(&NAME_FIRST), f.get(&NAME_LAST)], " ")),
+                name: f.get(&NAME_FULL).cloned().or_else(|| {
+                    joined(
+                        &[f.get(&NAME_FIRST), f.get(&NAME_MIDDLE), f.get(&NAME_LAST)],
+                        " ",
+                    )
+                }),
                 organization: f.get(&COMPANY).cloned(),
                 street: f
                     .get(&STREET)
@@ -447,6 +450,31 @@ mod tests {
         let outcome = load(dir.path(), None, &AtomicBool::new(false)).unwrap();
         assert_eq!(outcome.addresses.len(), MAX_ADDRESSES);
         assert_eq!(outcome.addresses[0].city.as_deref(), Some("City 1"));
+    }
+
+    #[test]
+    fn a_name_saved_in_parts_keeps_its_middle_name() {
+        let dir = tempfile::tempdir().unwrap();
+        super::super::sqlite::write_database(
+            &dir.path().join("Web Data"),
+            "CREATE TABLE addresses(guid TEXT);\
+             CREATE TABLE address_type_tokens(guid TEXT, type INTEGER, value TEXT);\
+             INSERT INTO addresses VALUES ('a'), ('b'), ('c'), ('d');\
+             INSERT INTO address_type_tokens VALUES \
+             ('a', 5, 'Example'), ('a', 4, 'Jordan'), ('a', 3, 'Alex'), \
+             ('b', 3, 'Sam'), ('b', 4, ''), ('b', 5, 'Smith'), \
+             ('c', 4, 'Robin'), ('c', 7, 'Lee Full'), ('d', 4, 'Kim');",
+        );
+        let outcome = load(dir.path(), None, &AtomicBool::new(false)).unwrap();
+        let names: Vec<_> = outcome
+            .addresses
+            .iter()
+            .filter_map(|address| address.name.as_deref())
+            .collect();
+        assert_eq!(
+            names,
+            ["Alex Jordan Example", "Sam Smith", "Lee Full", "Kim"]
+        );
     }
 
     #[test]

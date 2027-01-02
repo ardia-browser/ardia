@@ -4,7 +4,8 @@ use browsing::tab_lifecycle::{OpenTab, TabCommand, TabScope};
 
 use super::{
     Delta, IncomingTab, OpenRequest, Received, SharedTab, Tab, TabOrigin, TabPatch, TabSpaces,
-    TabsData, by_position, insert_sorted, is_syncable_url, most_recent, recency_order,
+    TabsData, ThemeColorPatch, by_position, insert_sorted, is_syncable_url, most_recent,
+    recency_order,
 };
 
 impl TabsData {
@@ -180,6 +181,11 @@ impl TabsData {
         );
     }
 
+    pub fn arrange(&mut self, ids: Vec<String>, delta: &mut Delta) -> bool {
+        self.run_lifecycle(TabCommand::Arrange { ids }, delta)
+            .changed
+    }
+
     pub fn open_tab(
         &mut self,
         request: &OpenRequest,
@@ -197,7 +203,7 @@ impl TabsData {
                 |opener| opener.space_id.clone(),
             );
         let mut lifecycle = self.to_lifecycle();
-        let transition = lifecycle.apply(TabCommand::Open(OpenTab {
+        let open = OpenTab {
             id: id.clone(),
             scope: if request.is_private {
                 TabScope::Private
@@ -208,7 +214,12 @@ impl TabsData {
             space_id: inherited_space,
             selecting: request.selecting,
             now,
-        }));
+        };
+        let transition = lifecycle.apply(if request.origin == TabOrigin::Link {
+            TabCommand::OpenLink(open)
+        } else {
+            TabCommand::Open(open)
+        });
         let opened = transition.opened.as_ref();
         let is_private = opened.is_some_and(|entry| entry.scope == TabScope::Private);
         let position = opened.map_or(0.0, |entry| entry.position);
@@ -267,6 +278,7 @@ impl TabsData {
             self.touch(touched_id, *ts, delta);
         }
         self.spaces = lifecycle.space_filter;
+        self.openers = lifecycle.openers;
         self.selected_id = transition.selected_id;
         self.find(&tab_id).cloned().unwrap_or(tab)
     }
@@ -394,7 +406,13 @@ fn patch_tab(tab: &mut Tab, patch: &TabPatch, delta: &mut Delta) -> bool {
         false
     };
     changed |= set_optional(&mut tab.favicon_url, &patch.favicon_url);
-    changed |= set_optional(&mut tab.theme_color, &patch.theme_color);
+    changed |= match &patch.theme_color {
+        None => false,
+        Some(ThemeColorPatch::Clear) => tab.theme_color.take().is_some(),
+        Some(ThemeColorPatch::Set { color }) => {
+            set_optional(&mut tab.theme_color, &Some(color.clone()))
+        }
+    };
     changed |= set_optional(&mut tab.snapshot_file, &patch.snapshot_file);
     if !tab.is_private {
         changed |= set_optional(&mut tab.pinned_key, &patch.pinned_key);

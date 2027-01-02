@@ -113,6 +113,9 @@ impl AppCoordinator {
             }
             "forward" => tab.is_some_and(|t| t.live.can_go_forward),
             "returnToPinnedUrl" => tab.is_some_and(|t| state::actions::left_home(t)),
+            "replacePinnedUrl" => {
+                tab.is_some_and(|t| state::actions::can_replace_pinned_url(state, t))
+            }
             "toggleReader" => tab.is_some_and(|t| {
                 let reader = self.reader_status_of(&t.id);
                 reader.active || reader.available

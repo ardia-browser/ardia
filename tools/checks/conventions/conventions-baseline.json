@@ -23,7 +23,6 @@
   "file-names": {},
   "bare-sleep": {
     "engine/chromium/src/chrome/browser/ardia/tests/test_pip_hyprland.py": 1,
-    "scripts/dev/agent/cpu-cap": 3,
     "scripts/dev/agent/locked": 1,
     "scripts/perf/desktop/processes.test.mjs": 1,
     "scripts/release/cli-bootstrap-smoke.sh": 5
@@ -58,11 +57,11 @@
     "scripts/perf/desktop/xbench.mjs": 3,
     "scripts/ci/cache-trust.mjs": 2,
     "scripts/perf/fps-drops.mjs": 1,
-    "scripts/build/linux/smoke-webui.mjs": 1,
-    "scripts/page-stretch-check.mjs": 4,
-    "scripts/page-window-drag-check.mjs": 4,
+    "scripts/platform/linux/smoke-webui.mjs": 1,
+    "scripts/check/page-stretch-check.mjs": 4,
+    "scripts/check/page-window-drag-check.mjs": 4,
     "tools/checks/parity-check.mjs": 1,
-    "scripts/password-edit-check.mjs": 1,
+    "scripts/check/password-edit-check.mjs": 1,
     "scripts/release/feed-check.mjs": 3,
     "scripts/release/quick-profiles.mjs": 1,
     "scripts/perf/replay.mjs": 3,

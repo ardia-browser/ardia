@@ -162,6 +162,7 @@ fn watch_closed_windows(coordinator: Arc<AppCoordinator>, cx: &mut App) {
         if let Some(window) = coordinator.state_window_for_gpui(closed) {
             coordinator.unregister_gpui_window(window);
         }
+        coordinator.first_setup_window_closed(closed);
         crate::window_roles::restack_utilities(&coordinator, cx);
         if cx.windows().is_empty() {
             coordinator.effect(ShellEffect::WindowsRanOut);
@@ -271,11 +272,14 @@ impl Shell {
         for window in report.refresh {
             if let Some(handle) = self.browser_or_little_search(&window) {
                 let repaint = report.repaint.contains(&window);
+                let page = report.page.contains(&window);
                 if let Some(browser) = handle.downcast::<ui::BrowserWindowView>() {
                     let _ = browser.update(cx, |view, window, cx| {
                         view.sync_store(window, cx);
                         if repaint {
                             window.refresh();
+                        } else if page {
+                            view.redraw_page(cx);
                         }
                         if hidden {
                             crate::hidden_frames::request_frame(window);

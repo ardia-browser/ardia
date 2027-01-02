@@ -17,6 +17,7 @@ pub struct Applied {
     pub zoom: f64,
     pub pinned: bool,
     pub asleep: bool,
+    pub(crate) frozen_refusals: u8,
     pub contents_background: Option<engine::Rgba>,
 }
 
@@ -27,16 +28,17 @@ impl Default for Applied {
             zoom: 1.0,
             pinned: false,
             asleep: false,
+            frozen_refusals: 0,
             contents_background: None,
         }
     }
 }
 
 impl Applied {
-    pub fn for_fresh_page(zoom: f64, kept: Applied) -> Self {
+    pub fn for_fresh_page(zoom: f64, asleep: bool) -> Self {
         Self {
             zoom,
-            asleep: kept.asleep,
+            asleep,
             ..Self::default()
         }
     }
@@ -180,6 +182,13 @@ impl TabRuntime {
 }
 
 impl Bridge {
+    pub(crate) fn clear_applied_sleep(&mut self, tab: &TabId) -> bool {
+        self.tab_runtime
+            .get_mut(tab)
+            .and_then(|runtime| runtime.engine.applied.as_mut())
+            .is_some_and(|applied| std::mem::take(&mut applied.asleep))
+    }
+
     pub(crate) fn runtime(&self, tab: &TabId) -> &TabRuntime {
         static EMPTY: std::sync::LazyLock<TabRuntime> =
             std::sync::LazyLock::new(TabRuntime::default);
@@ -303,6 +312,7 @@ pub struct Bridge {
     pub tabs: crate::maps::MirroredBiMap<TabId, EngineTabId>,
     pub tab_bindings: HashMap<TabId, TabBinding>,
     pub(crate) tab_runtime: HashMap<TabId, TabRuntime>,
+    pub(crate) frozen_retry_pending: bool,
     pub(crate) pending_openings: HashMap<TabId, Option<state::new_tab_extensions::NewTabChoice>>,
     pub(crate) link_peek_count: usize,
     pub(super) may_have_reloads: bool,
@@ -347,6 +357,7 @@ pub struct Bridge {
     pub(crate) page_notes: crate::page_notifications::Book,
     pub shown: HashMap<WindowId, Vec<TabId>>,
     pub(crate) page_slots: HashMap<WindowId, Vec<(TabId, PageSlot)>>,
+    pub(crate) page_areas: HashMap<WindowId, crate::hidden_page_state::area::PageArea>,
     pub(crate) page_holes: HashMap<WindowId, Vec<(TabId, engine::PageHole)>>,
     pub(crate) mounted_viewports: HashMap<WindowId, Vec<TabId>>,
     pub resize_acks: crate::resize_acks::ResizeAcks,
@@ -388,8 +399,9 @@ pub struct Bridge {
     pub readers: crate::reader::ReaderBook,
     pub open_when_done: HashSet<String>,
     pub(crate) history_loaded: HashMap<ProfileId, crate::history_sync::HistoryLoadState>,
+    pub(crate) history_query: crate::history_sync::HistoryQuerySlot,
     pub(crate) range_clears: crate::history_sync::RangeClears,
-    pub downloads_watched: HashSet<String>,
+    pub downloads_watched: HashMap<String, EngineProfileId>,
     pub(crate) downloads_relist_pending: HashMap<String, crate::counted::Counted<()>>,
     pub(crate) downloads_shown: HashSet<(String, bool)>,
     pub(crate) downloads_panel_batches: HashMap<(WindowId, ProfileId), f64>,

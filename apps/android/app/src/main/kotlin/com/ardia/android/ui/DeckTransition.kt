@@ -35,7 +35,9 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
-import com.ardia.android.browse.parseTone
+import com.ardia.android.browse.PageTones
+import com.ardia.android.browse.tones
+import com.ardia.android.media.shownTabs
 import com.ardia.browser.PageState
 import com.ardia.design.Corners
 import com.ardia.mobile.Tab
@@ -310,7 +312,7 @@ fun DeckFlyingCard(
     val statusHeightPx = (statusBarHeightPx * (1f - progress.coerceIn(0f, 1f))).coerceAtLeast(0f)
     val title = tab.title.ifBlank { shownHost(tab.url).ifBlank { "Untitled Tab" } }
     val liveState = browser.pageOf(tab.id)?.state?.collectAsState()?.value
-    val tone = (liveState?.let { it.themeColor ?: it.backgroundColor } ?: parseTone(tab.themeColor))?.let { Color(it) }
+    val tone = (liveState?.tones() ?: PageTones()).orStored(tab.themeColor)?.let { Color(it) }
     val widthDp = with(density) { frame.width.toDp() }
     val heightDp = with(density) { frame.height.toDp() }
     val statusHeightDp = with(density) { statusHeightPx.toDp() }
@@ -354,13 +356,12 @@ fun DeckTransitionPageBar(browser: Browser, tab: Tab, modifier: Modifier) {
     val page by browser.shownPage.collectAsState()
     val matchingPage = page?.takeIf { it.id == tab.id }
     val state = matchingPage?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
-    val line = if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate }
-    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
+    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, snapshot.shownTabs(tab.isPrivate).size)
     PageBarTheme {
         PageBar(
             model = model,
             recentTabs = emptyList(),
-            onTabs = browser::showDeck,
+            onTabs = browser::showTabs,
             onPickTab = browser::showTab,
             onNewTab = { browser.newTabLike(tab) },
             onCloseTab = { browser.closeTab(tab.id) },

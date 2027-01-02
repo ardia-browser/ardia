@@ -5,7 +5,7 @@
 #   release-eligible.sh --dir <engine dir> [--key <engine key> --table <*.tsv>]
 #
 # <engine dir> is the folder holding the framework and its engine-match (or .complete) record. With --table, the release
-# named there must be the table's row for <key>: only main's publishers (scripts/publish-engine.sh, Engine CI's main
+# named there must be the table's row for <key>: only main's publishers (scripts/check/publish-engine.sh, Engine CI's main
 # jobs) add rows, and a pull request's engine lives only in the private engines repo under ci-pr-* versions.
 set -euo pipefail
 dir="" key="" table=""

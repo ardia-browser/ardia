@@ -4,6 +4,7 @@ chromium-browser-tests-without-background-mode-linux-win.patch
 chromium-private-profile-browser-lifetime.patch
 chromium-tab-strip-colors-without-active-tab.patch
 chromium-autofill-address-bubble-window.patch
+chromium-fedcm-sign-in-prompt.patch
 chromium-device-chooser-hook.patch
 chromium-media-access-hook.patch
 chromium-cast-dialog-hook.patch
@@ -77,6 +78,7 @@ chromium-tab-sharing-capturer.patch
 chromium-desktop-capture-window-audio.patch
 chromium-video-super-resolution.patch
 chromium-windowless-page-screen-rects.patch
+chromium-hidden-page-sizes.patch
 chromium-freeze-spares-live-connections.patch
 chromium-memory-saver-pinned-tabs.patch
 chromium-embedder-discard-veto.patch
@@ -156,6 +158,8 @@ chromium-page-storage-open-retry.patch
 chromium-blank-page-embedded-document.patch
 chromium-restored-form-state-until-restored.patch
 chromium-webrtc-audio-extension-renumber.patch
+chromium-back-to-opener-deferred-activation.patch
+chromium-web-request-auth-headers.patch
 chromium-win-rtl-unittest-domsub.patch
 chromium-win-mac-host-sdk-any-toolchain.patch
 chromium-win-app-message-pump.patch

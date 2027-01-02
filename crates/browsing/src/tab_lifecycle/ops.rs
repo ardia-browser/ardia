@@ -3,7 +3,7 @@ use std::collections::HashSet;
 
 use crate::archive::is_auto_archive_due;
 
-use super::position::{place_after, renumber};
+use super::position::{insert_sorted, place_after, renumber};
 use super::{
     OpenTab, ReopenedTab, SpaceFilter, TabCommand, TabEntry, TabLifecycle, TabScope, TabTransition,
     UndoEntry, after_close, after_reopen, end_position, position_between,
@@ -17,9 +17,14 @@ impl TabLifecycle {
         };
         match command {
             TabCommand::Open(open) => {
-                self.apply_open(open, &mut transition);
+                let behind = open.after.clone();
+                self.apply_open(open, behind.as_deref(), &mut transition);
+            }
+            TabCommand::OpenLink(open) => {
+                self.apply_open_link(open, &mut transition);
             }
             TabCommand::Select { id, now } => {
+                self.leave_links(id.as_deref());
                 self.apply_select(id.as_deref(), now, &mut transition);
             }
             TabCommand::Close {
@@ -49,6 +54,7 @@ impl TabLifecycle {
             TabCommand::MoveBefore { id, before } => {
                 self.apply_move_before(&id, before.as_deref(), &mut transition);
             }
+            TabCommand::Arrange { ids } => self.apply_arrange(&ids, &mut transition),
             TabCommand::MoveToSpace { ids, space_id, now } => {
                 self.apply_move_to_space(&ids, space_id.as_ref(), now, &mut transition);
             }
@@ -91,7 +97,12 @@ impl TabLifecycle {
         transition
     }
 
-    fn apply_open(&mut self, open: OpenTab, transition: &mut TabTransition) {
+    pub(super) fn apply_open(
+        &mut self,
+        open: OpenTab,
+        behind: Option<&str>,
+        transition: &mut TabTransition,
+    ) {
         let after = open.after.as_deref();
         let after_private = after.is_some_and(|after_id| self.is_private(after_id));
         let effective_scope = if open.scope == TabScope::Private || after_private {
@@ -110,9 +121,9 @@ impl TabLifecycle {
         let relaunch_tab = self.relaunch_tab().cloned();
         let position = match effective_scope {
             TabScope::Private => {
-                place_after(&mut self.privates, after, &mut transition.repositioned)
+                place_after(&mut self.privates, behind, &mut transition.repositioned)
             }
-            TabScope::Regular => place_after(&mut self.open, after, &mut transition.repositioned),
+            TabScope::Regular => place_after(&mut self.open, behind, &mut transition.repositioned),
         };
         let entry = TabEntry {
             id: open.id.clone(),
@@ -242,6 +253,7 @@ impl TabLifecycle {
                 self.touch(&neighbour, now, transition);
             }
         }
+        self.forget_gone_links();
         transition.changed = true;
     }
 
@@ -272,6 +284,7 @@ impl TabLifecycle {
             self.reselect_for_space(now, transition);
         }
         transition.ended_pages.extend(ended);
+        self.forget_gone_links();
         transition.changed = true;
     }
 
@@ -462,6 +475,7 @@ impl TabLifecycle {
                 transition
                     .reassigned_space
                     .push((tab.id.clone(), space_id.cloned()));
+                self.openers.remove(&tab.id);
                 moved = true;
             }
         }
@@ -487,6 +501,7 @@ impl TabLifecycle {
         self.privates.clear();
         self.selected_id = None;
         self.undo.clear();
+        self.openers.clear();
     }
 
     fn reselect_for_space(&mut self, now: i64, transition: &mut TabTransition) {
@@ -590,7 +605,7 @@ fn record_touch(touched: &mut Vec<(String, i64)>, id: &str, now: i64) {
     }
 }
 
-fn by_position(a: &TabEntry, b: &TabEntry) -> Ordering {
+pub(super) fn by_position(a: &TabEntry, b: &TabEntry) -> Ordering {
     a.position.total_cmp(&b.position)
 }
 
@@ -599,13 +614,4 @@ pub(super) fn most_recent<'a>(tabs: impl Iterator<Item = &'a TabEntry>) -> Optio
         Some(best) if tab.last_active_ms <= best.last_active_ms => Some(best),
         _ => Some(tab),
     })
-}
-
-fn insert_sorted(list: &mut Vec<TabEntry>, tab: TabEntry) {
-    list.retain(|existing| existing.id != tab.id);
-    let index = list
-        .iter()
-        .position(|existing| existing.position > tab.position)
-        .unwrap_or(list.len());
-    list.insert(index, tab);
 }

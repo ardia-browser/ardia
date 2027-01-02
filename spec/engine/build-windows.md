@@ -69,7 +69,7 @@ Helium and our series apply, `gn gen` passes, and `base_unittests.exe` and `chro
 `chrome.dll` (332 MB) are PE32+ x86-64; the output has 525 runtime files (472 MB of `.exe` and `.dll`), and
 `helium-check-build.py`, run against `chrome.dll` and the paks, finds no Helium uBlock Origin, onboarding page, non-free
 search data or Helium hosts (703,485 resources in 232 paks; 8 still say "Helium"). It runs: the app is hosted in it on
-x64 and ARM64 (`scripts/build/windows/windows.md`, The engine in the app), and CI launches both from the published packages. The exe's product
+x64 and ARM64 (`scripts/platform/windows/windows.md`, The engine in the app), and CI launches both from the published packages. The exe's product
 name is "Chromium", as the Mac framework's is (`chromium-branding.patch`). Not built yet: the official configuration (below). The Windows side of
 ArdiaCore is `//ardia/win` (`engine/windows/src/ardia/win`), not the Mac's `engine/core`. Packaged: `ardia-chromium-win-x64.zip` ([Packaging](#packaging)). ARM64 (for Windows on
 ARM, where x64 runs emulated): `gn gen` passes and `chrome` was at 51,230 of 54,203 steps with no failures when the 2026-11-11 run ended at
@@ -302,7 +302,7 @@ The layers:
   `accepted-patches.txt` and `accepted-layer-sources.txt`; a change to either is taken on purpose with
   `check_inputs.py --accept`. `chrome.dll` depends on it.
 - `series_win.py layer` copies to `//ardia/linux` the `engine/linux` files `//ardia/win/BUILD.gn` and
-  `linux-hooks.gn` name: the WebUI shell (`--ardia-shell=webui`, `scripts/build/windows/windows.md`, WebUI pilot) compiles the first as
+  `linux-hooks.gn` name: the WebUI shell (`--ardia-shell=webui`, `scripts/platform/windows/windows.md`, WebUI pilot) compiles the first as
   they are, and `linux-hooks.gn` becomes `//ardia/linux/BUILD.gn` with the hook targets the taken patches depend on
   (`close_hooks` for `chromium-linux-document-close.patch`, the `content_hooks` header for
   `chromium-linux-media-player-pip.patch`). `check_inputs.py`
@@ -338,6 +338,7 @@ a Windows build needs.
 | `chromium-tab-strip-colors-without-active-tab.patch` | applies | OS-neutral | Gives empty strips a colour provider |
 | `chromium-cef-carryover-mac.patch` | left out (`mac`) | Mac only | Remote Cocoa and Mac key conversion build only on macOS. Bubble placement is the same on Windows either way, and only the Mac host supplies a ResourceBundle delegate to `LoadLocalState` |
 | `chromium-autofill-address-bubble-window.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
+| `chromium-fedcm-sign-in-prompt.patch` | applies | OS-neutral | Shared; companion Browsers' prompts go to the window that shows their tabs' dialogs |
 | `chromium-device-chooser-hook.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-media-access-hook.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-cast-dialog-hook.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
@@ -427,6 +428,7 @@ a Windows build needs.
 | `chromium-mac-async-root-frame-sink-teardown.patch` | left out (`mac`) | Mac only | Its only change, the root frame sink's `maybe_wait_on_destruction` (#3688), is compiled for macOS alone, so taking it would move the Windows engine key and change nothing |
 | `chromium-share-picker-finishes-once.patch` | left out (`mac`) | Mac only | Its only file, `content/app_shim_remote_cocoa/sharing_service_picker.mm`, is the macOS share sheet's delegate and isn't compiled on Windows |
 | `chromium-windowless-page-screen-rects.patch` | applies (`mac,win`) | Mac and shared | Its `render_widget_host_impl.cc` half builds and stays inert until a host hides a page's widget; the `_mac.mm` half isn't compiled on Windows |
+| `chromium-hidden-page-sizes.patch` | applies (`linux,win`) | OS-neutral | One condition in `render_widget_host_impl.cc`: hidden pages take each `setPageArea` size without waiting for a frame |
 | `chromium-mac-soft-navigation-time-origin.patch` | left out (`mac`) | Mac only | Its only change widens `soft_navigation_heuristics.cc`'s `#if BUILDFLAG(IS_FUCHSIA)` to the Mac (#4318), so on Windows it would only move the engine key |
 | `chromium-mac-mouse-move-cursor-check.patch` | left out (`mac`) | Mac only | Its only file, `content/app_shim_remote_cocoa/render_widget_host_view_cocoa.mm`, is the macOS page view and isn't compiled on Windows |
 | `chromium-mac-page-surface-size.patch` | left out (`mac`) | Mac only | The Cocoa render widget is absent from Windows |
@@ -439,7 +441,7 @@ a Windows build needs.
 | `chromium-closed-tabs-file-forgets.patch` | applies | OS-neutral | Shared; the file of closed tabs keeps no older copy after history is removed or cleared |
 | `chromium-hosted-browsers-no-session-service.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-favicon-peek-without-recovery.patch` | applies | OS-neutral | Shared; the shared layer's `ac_favicons.cc` (compiled on Windows) calls the function it adds |
-| `chromium-auto-pip-global-switch.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-auto-pip-global-switch.patch` | applies | OS-neutral | The Windows app reads the same site block before requesting PiP. The shared window manager also checks hidden page requests. |
 | `chromium-linux-auto-pip.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_tab_shown`, `-auto_pip_requested`: null hooks in the auto picture-in-picture helpers; the feature switches it adds in `BasicStartupComplete` stay `IS_LINUX`, so Windows keeps Chrome's own |
 | `chromium-linux-pip-placement.patch` | applies (`linux,win`) | OS-neutral | `PrepareArdiaPictureInPicture` stays `IS_LINUX` (the Linux layer defines it), so Windows compiles stock |
 | `chromium-linux-page-status.patch` | applies (`linux,win`) | OS-neutral | Null hooks for the status URL, hang dialogs and drag end in `BrowserWebContentsDelegate`; inert until the desktop host sets them |
@@ -471,6 +473,8 @@ a Windows build needs.
 | `chromium-mac-window-restoration.patch` | left out (`mac`) | Mac only | Remote Cocoa handles AppKit window restoration only on macOS. |
 | `chromium-mac-battery-read-off-main.patch` | left out (`mac`) | Mac only | `battery_level_provider_mac.mm` and `power_monitor_device_source_mac.mm` are compiled for macOS alone; Chromium’s Windows provider already reads on a worker (#14267). |
 | `chromium-mac-known-screens-off-main.patch` | left out (`mac`) | Mac only | Its only file, `ui/display/mac/screen_mac.mm`, isn't compiled on Windows |
+| `chromium-mac-new-screen-built-once.patch` | left out (`mac`) | Mac only | Its only file, `ui/display/mac/screen_mac.mm`, isn't compiled on Windows |
+| `chromium-mac-sandbox-pipe-failure.patch` | left out (`mac`) | Mac and shared | Every change is in a file only the Mac compiles or behind `IS_MAC`; Windows starts helpers without a pipe or a descriptor limit like the Mac's |
 | `chromium-mac-frame-adjustment-skips-space-query.patch` | left out (`mac`) | Mac only | Only AppKit asks about Spaces when it fits a window to a changed screen. |
 | `chromium-mac-window-order-only-when-used.patch` | left out (`mac`) | Mac only | Its only file, `components/remote_cocoa/app_shim/window_occlusion_checker_mac.mm`, isn't compiled on Windows |
 | `chromium-zombie-dealloc-tagged-pointers.patch` | left out (`mac`) | Mac only | `components/crash/core/common/objc_zombie.mm` hooks the Objective-C runtime and is compiled only on Apple platforms. |
@@ -487,6 +491,7 @@ a Windows build needs.
 | `chromium-linux-page-prompts.patch` | applies (`linux,win`) | OS-neutral | Null hooks for the autofill and password bubbles drawn by the shell; inert until the desktop host sets them |
 | `chromium-linux-navigation-hold-hook.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_navigation_throttles`, widened; `Host::Start` sets it through `ardia::desktop::InstallDesktopNavigationHold` for the content blocker's 10 s ruleset hold |
 | `chromium-linux-autoplay-policy.patch` | left out (`linux`) | OS-neutral | Linux only |
+| `chromium-linux-file-picker-window-size.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-web-store-uninstall.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_store_uninstall`, widened; null until the host sets it |
 | `chromium-linux-media-player-pip.patch` | applies (`linux,win`) | OS-neutral | The content-side candidates and request calls (`ArdiaLinuxPictureInPictureCandidates`), widened; called only by the host. `linux-hooks.gn` copies `ac_linux_content_hooks.h` |
 | `chromium-linux-shell-above-input.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_shell_passes_point` in `BrowserView::ShouldDescendIntoChildForEventHandling`; null until a BrowserView-hosted shell sets it |
@@ -511,6 +516,7 @@ a Windows build needs.
 | `chromium-linux-wayland-scroll-without-focus.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-accessibility-check-never-blocks.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-lost-zygote-report-waits.patch` | left out (`linux`) | OS-neutral | Linux only |
+| `chromium-linux-userns-refusal.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-linux-wayland-hosted-pointer-lock.patch` | left out (`linux`) | OS-neutral | Linux only |
 | `chromium-blink-page-snapshot.patch` | applies | OS-neutral | Shared; adds `CaptureArdiaPageSnapshot` and `RunArdiaHitProbe` to `blink.mojom.Widget` and `RenderWidgetHost` so Windows compiles the Blink Mojo patch and `ac_cli_mojo_hit_probe.{cc,h}`, while browser-side `ac_cli_mojo_snapshot.{cc,h}` follows `ac_cli_page_reader.cc` (`!is_win`) |
 | `chromium-agent-tab-interceptors.patch` | applies | OS-neutral | Shared; hooks `BrowserWebContentsDelegate` and `WebContentsImpl::RunFileChooser` for `ac_cli_tab_interceptors.cc`, which Windows builds and registers in `ardia/win/main.cc` |
@@ -557,6 +563,8 @@ a Windows build needs.
 | `chromium-mac-page-menu-without-spelling-wait.patch` | left out (`mac`) | Mac only | Its only files, `chrome/browser/ui/cocoa/renderer_context_menu/render_view_context_menu_mac.{h,mm}`, are the macOS page menu and aren't compiled on Windows |
 | `chromium-restored-form-state-until-restored.patch` | applies | OS-neutral | Shared; a tab reopened and closed again keeps its form values, and a ticked checkbox or chosen radio button survives closing the tab, on Windows as on macOS and Linux |
 | `chromium-webrtc-audio-extension-renumber.patch` | applies | OS-neutral | Shared; a call that gives an audio header extension a new number no longer crashes the page |
+| `chromium-back-to-opener-deferred-activation.patch` | applies | OS-neutral | Shared; `back_to_opener::TabCloseObserver::WebContentsDestroyed` runs the same `TabStripModel` teardown path on Windows (`DesktopHostCore::DeleteClosedTab` -> `DetachAndDeleteWebContentsAt`), so opener activation is deferred there too (#20226) |
+| `chromium-web-request-auth-headers.patch` | applies | OS-neutral | Shared; Windows uses the same Chromium webRequest response-header helpers for authentication challenges without response headers (#20229) |
 
 The plan (`series_win.py`) applies the shared patches marked "applies" in series order, followed by the
 [Windows-only patches](#windows-only-patches) in `series-win`. `test_patch_docs.py` fails when a
@@ -580,8 +588,8 @@ names a line `series-win` no longer has.
 | `chromium-win-hosted-browser-windows.patch` | The app path's hooks for every normal browser window, which `//ardia/win` sets at startup when `ArdiaApp.dll` (the GPUI app, `crates/app-host`) is beside the launcher: with `g_ardia_win_hosts_normal_windows` the window has no tab strip, toolbar or bookmark bar and is custom drawn with no system frame, and `g_ardia_win_frame_view` gives it the host's frameless frame view. (The app's main parts joining the browser's is `chromium-win-app-in-browser-process.patch`) | Never while the GPUI app hosts Chromium's page windows on Windows; the `--ardia-shell=webui` shell returns before `//ardia/win` sets them |
 | `chromium-win-app-in-browser-process.patch` | `chrome.dll` links `//ardia/win` and calls it before Chrome's main and after it: with `ArdiaApp.dll` beside the launcher the browser process runs the app, and ends as soon as Chromium's shutdown returns, without running exit handlers (#1706). Its `g_ardia_win_add_main_parts` adds the host's parts to `ChromeBrowserMainParts`; the app path and the `--ardia-shell=webui` shell both set it | Never while Ardia's Windows host runs in the browser process, whichever shell it starts |
 | `chromium-win-install-names.patch` | The install is named Ardia (`%LOCALAPPDATA%\Ardia\User Data`), and `ARDIA_DATA_DIR` moves Chromium's data | Never: Ardia's Windows names |
-| `chromium-win-webui-user-data-dir.patch` | In the WebUI shell (a browser process with no `ArdiaApp.dll` beside the launcher and without `--ardia-shell=rnw`; beside the app the switch chooses nothing, since old shortcuts still pass `--ardia-shell=webui` (#18837); a `--type=` child never; the switch read as `base::CommandLine` reads it: any case, `--`, `-` or `/`), `install_static` picks `%LOCALAPPDATA%\Ardia WebUI\Chromium`, exits before Crashpad starts if the chosen folder (from any source) resolves into the React Native app's folders (their `User Data` included), can't be created, has any link inside it or a `UserDataDir` policy is set, then holds the folder open (`FILE_LIST_DIRECTORY`, no delete sharing) and hands Chromium its final path; `install_static_unittests` checks its parser against `base::CommandLine`, so neither the profile nor Crashpad ever lands there (`scripts/build/windows/windows.md`, WebUI pilot) | When the WebUI build gets its own install mode at the cutover |
-| `chromium-win-data-dir-picks-profile.patch` | When the launch runs the GPUI app, `ARDIA_DATA_DIR` picks the profile over `--user-data-dir`, as `crates/app/src/hosted_desktop` reads it, so a test instance's crash dumps never land in another profile. A folder that can't be made, one whose path is too long, or a `UserDataDir` policy that names another ends the launch before Crashpad starts. With `ArdiaApp.dll` beside the launcher `BREAKPAD_DUMP_LOCATION` is ignored, so dumps always go to `Crashpad` in the profile the engine opens. `host.info` says so with `crashesStayInProfile`. `engine/windows/tests/test_crash_folder.py` compiles the rule out of this patch and runs it | Never while `ARDIA_DATA_DIR` names a launch's own data folder |
+| `chromium-win-webui-user-data-dir.patch` | In the WebUI shell (a browser process with no `ArdiaApp.dll` beside the launcher and without `--ardia-shell=rnw`; beside the app the switch chooses nothing, since old shortcuts still pass `--ardia-shell=webui` (#18837); a `--type=` child never; the switch read as `base::CommandLine` reads it: any case, `--`, `-` or `/`), `install_static` picks `%LOCALAPPDATA%\Ardia WebUI\Chromium`, exits before Crashpad starts if the chosen folder (from any source) resolves into the React Native app's folders (their `User Data` included), can't be created, has any link inside it or a `UserDataDir` policy is set, then holds the folder open (`FILE_LIST_DIRECTORY`, no delete sharing) and hands Chromium its final path; `install_static_unittests` checks its parser against `base::CommandLine`, so neither the profile nor Crashpad ever lands there (`scripts/platform/windows/windows.md`, WebUI pilot) | When the WebUI build gets its own install mode at the cutover |
+| `chromium-win-data-dir-picks-profile.patch` | When the launch runs the GPUI app, `ARDIA_DATA_DIR` picks the profile over `--user-data-dir`, as `crates/app/src/hosted_desktop` reads it, so a test instance's crash dumps never land in another profile. A start with `ARDIA_DATA_DIR` also skips Chromium's fast start, which looks only at the default profile and handed a start without switches to the Ardia open there (#19415). A folder that can't be made, one whose path is too long, or a `UserDataDir` policy that names another ends the launch before Crashpad starts. With `ArdiaApp.dll` beside the launcher `BREAKPAD_DUMP_LOCATION` is ignored, so dumps always go to `Crashpad` in the profile the engine opens. `host.info` says so with `crashesStayInProfile`. `engine/windows/tests/test_crash_folder.py` compiles the rule out of this patch and runs it | Never while `ARDIA_DATA_DIR` names a launch's own data folder |
 | `chromium-win-hosted-page-fills-window.patch` | A window the app path hosts (`g_ardia_win_hosts_normal_windows`) has no rounded page frame or insets: the page fills it | Never while the GPUI app hosts Chromium's page windows on Windows; the `--ardia-shell=webui` shell never sets the hook |
 | `chromium-win-hosted-no-browser-shortcuts.patch` | Chrome's own accelerators are off in hosted windows, so Ctrl+L and the rest reach the app | Never while the app owns the shortcuts of hosted windows |
 | `chromium-win-relaunch-to-app.patch` | A second launch's command line goes to `//ardia/win` instead of Chrome's startup, which would open nothing under `--no-startup-window` | Never while the app opens its own windows under `--no-startup-window` |

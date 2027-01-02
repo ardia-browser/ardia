@@ -16,7 +16,7 @@ def callback(source, constructor):
 
 
 class PipLifecycleTests(unittest.TestCase):
-    def test_hide_blocks_input_and_cancels_the_press_across_reopen(self):
+    def test_reopen_cancels_stale_input_and_rejoins_spaces_after_fullscreen(self):
         compiler = shutil.which('c++')
         if not compiler:
             self.skipTest('C++ compiler unavailable')
@@ -40,12 +40,16 @@ class PipLifecycleTests(unittest.TestCase):
             (root / 'progress.inc').write_text(progress[progress.index('bool ArdiaProgressBar::OnMousePressed'):
                                                         progress.index('ui::Cursor ArdiaProgressBar::GetCursor')])
             binary = root / 'fixture'
-            subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-I', directory,
-                            str(tests / 'pip_fade.cc'), '-o', str(binary)], check=True)
-            for control in ('play', 'replay', 'forward', 'seek', 'mute', 'back', 'close'):
-                for scenario in ('before-reset', 'during', 'held', 'reopen', 'player-gone'):
-                    with self.subTest(control=control, scenario=scenario):
-                        subprocess.run([str(binary), control, scenario], check=True, timeout=3)
+            for mac in (0, 1):
+                subprocess.run([compiler, '-std=c++20', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-I', directory,
+                                f'-DIS_MAC={mac}', str(tests / 'pip_fade.cc'), '-o', str(binary)], check=True)
+                for control in ('play', 'replay', 'forward', 'seek', 'mute', 'back', 'close'):
+                    for scenario in ('before-reset', 'during', 'held', 'reopen', 'player-gone'):
+                        with self.subTest(mac=mac, control=control, scenario=scenario):
+                            subprocess.run([str(binary), control, scenario], check=True, timeout=3)
+                if mac:
+                    with self.subTest(scenario='fullscreen-exit'):
+                        subprocess.run([str(binary), 'video', 'fullscreen-exit'], check=True, timeout=3)
 
     def test_pending_placement_cancels_on_hide_destroy_input_drag_resize_and_timeout(self):
         compiler = shutil.which('c++')

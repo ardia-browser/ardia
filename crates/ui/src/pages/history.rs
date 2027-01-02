@@ -28,15 +28,16 @@ use crate::host::{ClearBrowsingData, Confirmation, NativeMenuItem, UiHost};
 use crate::keybindings::Dismiss;
 use crate::look::Palette;
 
-use crate::primitives::a11y::{Accessible, Role};
+use crate::primitives::a11y::{Accessible, InSet, Role};
 use crate::primitives::controls::{
     ButtonKind, Checkbox, IconButton, MenuRow, PUSH_HEIGHT, PopUp, PushButton, popover, separator,
 };
 use crate::primitives::favicon::{render_favicon, resolve_history_favicon};
+use crate::primitives::focus_reveal;
 use crate::primitives::icons::Icon;
 use crate::primitives::list::{self, ListRowState, Row, group};
 use crate::primitives::sheets::{dialog_actions, dialog_title};
-use crate::primitives::text_input::{InputEvent, InputStyle, TextInput};
+use crate::primitives::text_input::TextInput;
 use crate::primitives::tokens::{SheetSize, space};
 use crate::primitives::virtual_list::{self, sections::Place, virtual_list};
 use crate::window::chrome::Chrome;
@@ -194,6 +195,7 @@ pub struct RowMenu {
 
 pub struct HistoryUi {
     pub search: Entity<TextInput>,
+    pub(super) window: WindowId,
     pub list_focus: FocusHandle,
     pub dialog_focus: FocusHandle,
     pub list_key: SharedString,
@@ -213,31 +215,28 @@ pub struct HistoryUi {
 }
 
 impl HistoryUi {
-    fn new(p: &Palette, tab: &TabId, window: &WindowId, cx: &mut Context<Self>) -> Self {
-        let style = InputStyle::palette(p);
-        let search = cx.new(|cx| {
-            let mut input = TextInput::new("Search history", cx);
-            input.set_style(style, cx);
-            input
-        });
-        cx.subscribe(&search, |ui, _, event: &InputEvent, cx| match event {
-            InputEvent::Changed { .. } => cx.notify(),
-            InputEvent::Cancel if !ui.selection.selected.is_empty() => {
-                let next = cleared(&ui.selection);
-                ui.set_selection(next);
-                cx.notify();
-            }
-            _ => {}
-        })
-        .detach();
+    pub(super) fn from_remembered(
+        p: &Palette,
+        tab: &TabId,
+        window: &WindowId,
+        initial: String,
+        url_query: String,
+        reset_scroll: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let search = super::tab_search_memory::new_search_input("Search history", initial, p, cx);
+        super::tab_search_memory::subscribe_history_search(&search, tab, cx);
         let list_key = SharedString::from(format!("history-page:{tab}"));
-        virtual_list::forget(&list_key);
         let scroll = virtual_list::owned_scroll_handle(list_key.clone(), window.as_str());
+        if reset_scroll {
+            scroll.set_offset(gpui::point(px(0.), px(0.)));
+        }
         let list_focus = cx.focus_handle();
         #[cfg(test)]
         LIST_FOCUS.with(|focus| *focus.borrow_mut() = Some(list_focus.clone()));
         HistoryUi {
             search,
+            window: window.clone(),
             list_focus,
             dialog_focus: cx.focus_handle(),
             list_key,
@@ -247,7 +246,7 @@ impl HistoryUi {
             layout: HistoryLayout::default(),
             selection: Rc::new(RowSelection::default()),
             cursor_row: None,
-            url_query: None,
+            url_query: Some(url_query),
             menu: None,
             clear: None,
             hovered: None,
@@ -296,6 +295,11 @@ impl HistoryUi {
                 }
             });
         }));
+    }
+
+    pub(super) fn clear_selection(&mut self, cx: &mut Context<Self>) {
+        self.set_selection(cleared(&self.selection));
+        cx.notify();
     }
 
     fn set_selection(&mut self, next: RowSelection) {
@@ -486,22 +490,14 @@ impl RenderOnce for HistoryPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let _icons = crate::primitives::favicon::readers::resume(window.current_view());
         let p = self.p;
-        let ui = window.use_keyed_state(
-            ElementId::Name(SharedString::from(format!("history-ui:{}", self.tab))),
+        let (ui, search, query) = super::tab_search_memory::mount_history_ui(
+            &self.tab,
+            &self.window,
+            &self.url_query,
+            &p,
+            window,
             cx,
-            {
-                let tab = self.tab.clone();
-                let owner = self.window.clone();
-                move |_, cx| HistoryUi::new(&p, &tab, &owner, cx)
-            },
         );
-        let url_query = self.url_query.clone();
-        let search = ui.read(cx).search.clone();
-        if ui.read(cx).url_query.as_ref() != Some(&url_query) {
-            search.update(cx, |input, cx| input.set_text(url_query.clone(), false, cx));
-            ui.update(cx, |ui, _| ui.url_query = Some(url_query.clone()));
-        }
-        let query = search.read(cx).text().to_owned();
         let stale = {
             let state = ui.read(cx);
             !state.index.matches(self.history.as_ref())
@@ -668,7 +664,7 @@ fn history_list(ctx: &Ctx, state: &HistoryUi, display: f32) -> AnyElement {
     let rows = virtual_list(state.list_key.clone(), &state.scroll)
         .sections(sections.clone())
         .small_list_rows(0)
-        .overscan(ROW_HEIGHT)
+        .overscan(DAY_HEADER + ROW_HEIGHT)
         .keep(state.cursor_key())
         .render(|index, _| match sections.place(index) {
             Some(Place::Header(day)) => day_header(day, layout.day_label(day), &ctx.p),
@@ -681,10 +677,12 @@ fn history_list(ctx: &Ctx, state: &HistoryUi, display: f32) -> AnyElement {
         .id("history-list")
         .debug_selector(|| "history-list".into())
         .a11y(Role::List, "History")
+        .a11y_set_size(sections.rows)
+        .key_context(super::LIST_CONTEXT)
         .track_focus(&state.list_focus)
         .size_full()
         .overflow_y_scroll()
-        .track_scroll(&state.scroll)
+        .map(|list| focus_reveal::follows_tab(list, &state.scroll, px(space::XS), px(space::XS)))
         .on_scroll(move |_, _, cx| {
             scrolled.update(cx, |ui, _| ui.last_scroll = Some(motion_clock::now()));
         })
@@ -811,7 +809,7 @@ fn history_row(ctx: &Ctx, row: &HistoryRow, at: usize, view: &RowView) -> AnyEle
         .justify_center()
         .child(
             div()
-                .id(("history-row-frame", at))
+                .id(SharedString::from(format!("history-row:{}", row.url)))
                 .w(px(PAGE_WIDTH))
                 .max_w_full()
                 .h(px(ROW_HEIGHT))
@@ -831,7 +829,7 @@ fn history_row(ctx: &Ctx, row: &HistoryRow, at: usize, view: &RowView) -> AnyEle
                 .child(
                     state
                         .grouped(&p, row.first, row.last)
-                        .id(("history-row", at))
+                        .id("history-row")
                         .debug_selector(move || format!("history-row-{at}"))
                         .size_full()
                         .pl(px(ROW_PAD_X))
@@ -859,11 +857,12 @@ fn history_row(ctx: &Ctx, row: &HistoryRow, at: usize, view: &RowView) -> AnyEle
                                 .w(px(CHECKBOX_SLOT))
                                 .when(show_controls || selecting, |this| {
                                     this.child(
-                                        Checkbox::new(("history-check", at), selected, "", &p)
-                                            .on_toggle(move |_, window, cx| {
+                                        Checkbox::new("history-check", selected, "", &p).on_toggle(
+                                            move |_, window, cx| {
                                                 let shift = window.modifiers().shift;
                                                 toggle.toggle(&toggle_url, shift, window, cx)
-                                            }),
+                                            },
+                                        ),
                                     )
                                 }),
                         )
@@ -877,7 +876,7 @@ fn history_row(ctx: &Ctx, row: &HistoryRow, at: usize, view: &RowView) -> AnyEle
                         )
                         .child(
                             crate::primitives::list::ListRow::base(
-                                ("history-link", at),
+                                "history-link",
                                 theme::tokens::radius::NONE,
                             )
                             .a11y_raw(
@@ -889,6 +888,7 @@ fn history_row(ctx: &Ctx, row: &HistoryRow, at: usize, view: &RowView) -> AnyEle
                                 SharedString::from(title.clone()),
                             )
                             .when(selecting, |link| link.a11y_toggled(selected))
+                            .a11y_set_item(at)
                             .when(highlighted, |link| link.aria_active_descendant())
                             .debug_selector(move || format!("history-link-{at}"))
                             .flex_1()
@@ -938,7 +938,7 @@ fn history_row(ctx: &Ctx, row: &HistoryRow, at: usize, view: &RowView) -> AnyEle
                                 })
                                 .when(show_controls, |this| {
                                     this.child(
-                                        IconButton::new(("history-more", at), Icon::Ellipsis, &p)
+                                        IconButton::new("history-more", Icon::Ellipsis, &p)
                                             .size(icon_button::L)
                                             .glyph(crate::primitives::controls::ROW_GLYPH)
                                             .tooltip("More actions", &p)

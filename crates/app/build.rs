@@ -189,9 +189,39 @@ fn build_launcher() {
     );
 }
 
+fn build_unix_test_program() {
+    let source = "src/control_peer/tests/wait_program.rs";
+    println!("cargo:rerun-if-changed={source}");
+    let mut compiler = Command::new(env::var_os("RUSTC").unwrap());
+    if let Ok(linker) = env::var("RUSTC_LINKER") {
+        compiler.arg(format!("-Clinker={linker}"));
+    }
+    let status = compiler
+        .args([
+            "--edition=2024",
+            "-Copt-level=s",
+            "-Cpanic=abort",
+            "-Cdebuginfo=0",
+            "-Cstrip=symbols",
+            "--target",
+        ])
+        .arg(env::var_os("TARGET").unwrap())
+        .arg(source)
+        .arg("-o")
+        .arg(PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("unix-test-program"))
+        .status()
+        .expect("compile the Unix test program");
+    assert!(status.success(), "couldn't build the Unix test program");
+}
+
 fn main() {
     if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         build_launcher();
+    }
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux")
+        || env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("macos")
+    {
+        build_unix_test_program();
     }
     println!("cargo:rustc-check-cfg=cfg(translate_shim)");
     println!("cargo:rustc-check-cfg=cfg(popover_shim)");

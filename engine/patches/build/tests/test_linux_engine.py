@@ -14,22 +14,22 @@ import unittest
 from unittest import mock
 
 REPO = pathlib.Path(__file__).resolve().parents[4]
-LINUX = REPO / 'scripts/build/linux'
+LINUX = REPO / 'scripts/platform/linux'
 sys.path.insert(0, str(REPO / 'scripts/lib'))
 from scratch_git import SCRATCH_GIT_CONFIG  # noqa: E402
 
 MAC_FETCH = 'engine/scripts/fetch-engine.sh'
 DISPATCH = '''if [ "${1:-}" = --arch ]; then
   case "${2:-}" in
-    linux-x86_64) shift 2; exec "$root/scripts/build/linux/fetch-engine.sh" --cpu x64 "$@" ;;
-    linux-arm64|linux-aarch64) shift 2; exec "$root/scripts/build/linux/fetch-engine.sh" --cpu arm64 "$@" ;;
+    linux-x86_64) shift 2; exec "$root/scripts/platform/linux/fetch-engine.sh" --cpu x64 "$@" ;;
+    linux-arm64|linux-aarch64) shift 2; exec "$root/scripts/platform/linux/fetch-engine.sh" --cpu arm64 "$@" ;;
     *) die "usage: fetch-engine.sh [--nearest] | fetch-engine.sh --arch linux-x86_64|linux-arm64 [--nearest]" ;;
   esac
 fi
 
 '''
-FIXTURE_FILES = ('engine/engine-key.sh', 'engine/engine-key.py', 'scripts/build/linux/fetch-engine.sh', 'scripts/build/linux/runtime_files.py', 'scripts/build/linux/publish-engine.sh',
-                 'scripts/build/linux/publish_engine.py', 'scripts/build/linux/package.py', 'scripts/dev/agent/locked', MAC_FETCH)
+FIXTURE_FILES = ('engine/engine-key.sh', 'engine/engine-key.py', 'scripts/platform/linux/fetch-engine.sh', 'scripts/platform/linux/runtime_files.py', 'scripts/platform/linux/publish-engine.sh',
+                 'scripts/platform/linux/publish_engine.py', 'scripts/platform/linux/interruptible.py', 'scripts/platform/linux/package.py', 'scripts/dev/agent/locked', MAC_FETCH)
 GIT_ENV = {'GIT_CONFIG_GLOBAL': SCRATCH_GIT_CONFIG, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_AUTHOR_NAME': 'Test', 'GIT_AUTHOR_EMAIL': 'test@example.com',
            'GIT_COMMITTER_NAME': 'Test', 'GIT_COMMITTER_EMAIL': 'test@example.com'}
 ELF = pathlib.Path(shutil.which('true') or '/usr/bin/true')
@@ -541,7 +541,7 @@ class PublisherTests(unittest.TestCase):
         self.scratch.cleanup()
 
     def publish(self, source, dest, *extra):
-        return run([self.fixture.repo / 'scripts/build/linux/publish-engine.sh', '--out', self.out, '--source', source, '--dest', dest, '--cpu', self.cpu, *extra], env=self.fixture.env)
+        return run([self.fixture.repo / 'scripts/platform/linux/publish-engine.sh', '--out', self.out, '--source', source, '--dest', dest, '--cpu', self.cpu, *extra], env=self.fixture.env)
 
     def snapshot(self, directory):
         return {str(path.relative_to(directory)): (path.stat().st_mtime_ns, hashlib.sha256(path.read_bytes()).hexdigest())
@@ -633,7 +633,7 @@ class PublisherTests(unittest.TestCase):
             for prefix in ('aarch64-linux-gnu-', 'x86_64-linux-gnu-'):
                 (tools / f'{prefix}{tool}').symlink_to(shutil.which(tool))
         env = dict(self.fixture.env, PATH=f'{tools}:{self.fixture.env["PATH"]}')
-        publish = lambda dest: run([self.fixture.repo / 'scripts/build/linux/publish-engine.sh', '--out', self.out, '--source', self.fixture.repo,
+        publish = lambda dest: run([self.fixture.repo / 'scripts/platform/linux/publish-engine.sh', '--out', self.out, '--source', self.fixture.repo,
                                     '--dest', dest, '--cpu', 'arm64'], env=env)
         (self.out / 'args.gn').write_text('target_cpu="x64"\ntarget_os="linux"\n')
         result = publish(self.root / 'dest-args')
@@ -705,7 +705,7 @@ class PublisherTests(unittest.TestCase):
         self.assertEqual(manifest['engine_key'], self.fixture.commit_game('changed'))
 
     def test_help_and_missing_outputs(self):
-        usage = run([self.fixture.repo / 'scripts/build/linux/publish-engine.sh', '--help'], env=self.fixture.env)
+        usage = run([self.fixture.repo / 'scripts/platform/linux/publish-engine.sh', '--help'], env=self.fixture.env)
         self.assertEqual(usage.returncode, 0)
         self.assertIn('--upload', usage.stdout)
         (self.out / 'icudtl.dat').unlink()
@@ -727,7 +727,7 @@ class FetcherTests(unittest.TestCase):
     def tearDown(self):
         self.scratch.cleanup()
 
-    def fetch(self, *args, script='scripts/build/linux/fetch-engine.sh'):
+    def fetch(self, *args, script='scripts/platform/linux/fetch-engine.sh'):
         return run([self.fixture.repo / script, *args], env=self.env)
 
     def assert_fetched(self, result, key):
@@ -770,9 +770,9 @@ class FetcherTests(unittest.TestCase):
         self.assertEqual(again.stdout, f'{engine}\n')
         self.assertIn('cached', again.stderr)
         self.assertEqual((self.fixture.repo / 'engine/prebuilt/linux-x64.tsv').read_text(), '')
-        serves = run([sys.executable, '-I', self.fixture.repo / 'scripts/build/linux/runtime_files.py', 'serves', '--engine', engine, '--key', key])
+        serves = run([sys.executable, '-I', self.fixture.repo / 'scripts/platform/linux/runtime_files.py', 'serves', '--engine', engine, '--key', key])
         self.assertEqual(serves.returncode, 0, serves.stderr)
-        other = run([sys.executable, '-I', self.fixture.repo / 'scripts/build/linux/runtime_files.py', 'serves', '--engine', engine, '--key', older])
+        other = run([sys.executable, '-I', self.fixture.repo / 'scripts/platform/linux/runtime_files.py', 'serves', '--engine', engine, '--key', older])
         self.assertEqual(other.returncode, 0, other.stderr)
 
     def test_a_cached_engine_fetched_through_a_carried_over_row_needs_no_table_again(self):

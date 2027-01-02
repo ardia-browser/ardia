@@ -8,7 +8,7 @@ import { QuantileRows } from "@/components/quantiles";
 import { ListSkeleton, Loaded, StatsSkeleton, TableSkeleton, useRange, useSection } from "@/components/section";
 import { Card } from "@/components/ui/card";
 import { rangeSentence } from "@/lib/compare";
-import { formatExact, formatMs } from "@/lib/format";
+import { formatExact, formatMegabytes, formatMs } from "@/lib/format";
 import { THRESHOLDS } from "@/lib/thresholds";
 import { cn } from "@/lib/utils";
 import { compareVersions } from "@/lib/versions";
@@ -25,8 +25,7 @@ type Q = { count: number; p50: number; p90: number; p99: number } | null;
 type Group = { group: string; count: number; p50: number; p90: number; p99: number };
 
 const LAUNCH_LABEL: Record<string, string> = { warm: "Normal", cold: "Cold, after reboot", first: "First after update", "first-cold": "First after update, cold" };
-const mb = (n: number) => (n >= 1024 ? `${(n / 1024).toFixed(1)} GB` : `${formatExact(Math.round(n))} MB`);
-const mbTick = (n: number) => (n >= 1024 ? `${Number((n / 1024).toFixed(1))} GB` : `${Math.round(n)} MB`);
+const mbTick = (n: number) => formatMegabytes(n).replace(".0 GB", " GB");
 const profilesLabel = (g: string) => `${g} ${g === "1" ? "profile" : "profiles"}`;
 
 const pick = (q: Q) => (q ? { count: q.count, p50: q.p50, p90: q.p90, p99: q.p99 } : null);
@@ -47,7 +46,7 @@ function specs(p: Perf) {
   return {
     launch: launchSpec,
     switching: (group: string): TrendSpec => ({ family: "switch", group, context: "Profile switch time", color: "var(--chart-4)", format: formatMs, options: switching }),
-    memory: (group: string): TrendSpec => ({ family: "memory", group, context: "Memory across all Ardia processes", color: "var(--chart-5)", format: mb, tickUnit: 1024, tick: mbTick, options: memory }),
+    memory: (group: string): TrendSpec => ({ family: "memory", group, context: "Memory across all Ardia processes", color: "var(--chart-5)", format: formatMegabytes, tickUnit: 1024, tick: mbTick, options: memory }),
     omnibox: (group: string): TrendSpec => ({ family: "omnibox", group, context: "Omnibox time, one value per session", color: "var(--chart-2)", format: formatMs, options: omnibox }),
     launchCount: (): TrendSpec => ({
       family: "launch",
@@ -118,7 +117,7 @@ function PerformancePage() {
           {(p) => (
             <QuantileRows
               dimension="Open tabs"
-              format={mb}
+              format={formatMegabytes}
               color="var(--chart-5)"
               rows={p.memory.map((g) => ({ key: g.group, label: `${g.group} tabs`, ...g }))}
               wrapRow={(r, node) => <TrendTarget spec={specs(p).memory(r.key)}>{node}</TrendTarget>}
@@ -166,7 +165,7 @@ function Summary({ p }: { p: Perf }) {
         <Stat source="app" label="Profile switch" value={o.switching ? formatMs(o.switching.p50) : "–"} sub={o.switching ? `p90 ${formatMs(o.switching.p90)} · p99 ${formatMs(o.switching.p99)}` : undefined} />
       </TrendTile>
       <TrendTile spec={s.memory("all")} name="Memory">
-        <Stat source="app" label="Memory" value={o.memory ? mb(o.memory.p50) : "–"} sub={o.memory ? `p90 ${mb(o.memory.p90)} · p99 ${mb(o.memory.p99)}` : undefined} />
+        <Stat source="app" label="Memory" value={o.memory ? formatMegabytes(o.memory.p50) : "–"} sub={o.memory ? `p90 ${formatMegabytes(o.memory.p90)} · p99 ${formatMegabytes(o.memory.p99)}` : undefined} />
       </TrendTile>
       <TrendTile spec={s.launchCount()} name="Launches timed">
         <Stat source="app" label="Launches timed" value={o.launch ? formatExact(o.launch.count) : "–"} sub={o.memory ? `${formatExact(o.memory.count)} memory samples` : undefined} />
@@ -182,7 +181,7 @@ const METRICS: { key: string; header: string; pick: (r: Row) => Q; format: (n: n
   { key: "omnibox50", header: "Omnibox p50", pick: (r) => r.omnibox50, format: formatMs, minDelta: D.omnibox },
   { key: "omnibox95", header: "Omnibox p95", pick: (r) => r.omnibox95, format: formatMs, minDelta: D.omnibox },
   { key: "switching", header: "Profile switch", pick: (r) => r.switching, format: formatMs, minDelta: D.switch },
-  { key: "memory", header: "Memory", pick: (r) => r.memory, format: mb, minDelta: D.memory },
+  { key: "memory", header: "Memory", pick: (r) => r.memory, format: formatMegabytes, minDelta: D.memory },
 ];
 
 function Versions({ rows }: { rows: Row[] }) {

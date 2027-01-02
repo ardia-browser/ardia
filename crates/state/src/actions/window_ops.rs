@@ -213,7 +213,7 @@ impl Tx<'_> {
     ) -> Option<ClosedWindow> {
         let group_index = groups::group_index_arc(&self.s.groups);
         let shares = crate::tab_share::shares_tabs(self.s) && w.kind == WindowKind::Main;
-        let other_shared: HashSet<(&ProfileId, &str)> = if shares {
+        let other_shared: HashSet<(&ProfileId, &str, pin_homes::AddressForm<'_>)> = if shares {
             self.s
                 .tabs
                 .values()
@@ -225,7 +225,7 @@ impl Tx<'_> {
                             .get(&x.window_id)
                             .is_some_and(|other| other.kind == WindowKind::Main)
                 })
-                .map(|x| (&x.profile_id, x.pin_key()))
+                .map(|x| (&x.profile_id, x.pin_key(), pin_homes::address_form(&x.url)))
                 .collect()
         } else {
             HashSet::new()
@@ -236,16 +236,14 @@ impl Tx<'_> {
             .filter_map(|t| self.s.tabs.get(t))
             .filter(|t| !t.is_pinned() && !group_index.pinned.contains(&t.id))
             .filter(|t| {
-                if t.window_id != w.id {
-                    !crate::tab_share::shared_elsewhere(self.s, t)
-                } else {
-                    !(shares
-                        && !other_shared.is_empty()
-                        && !t.url.is_empty()
-                        && t.live_item.is_none()
-                        && !t.live.peek
-                        && other_shared.contains(&(&t.profile_id, t.pin_key())))
-                }
+                t.url.is_empty()
+                    || t.live_item.is_some()
+                    || t.live.peek
+                    || !other_shared.contains(&(
+                        &t.profile_id,
+                        t.pin_key(),
+                        pin_homes::address_form(&t.url),
+                    ))
             })
             .cloned()
             .collect();
@@ -355,6 +353,7 @@ impl Tx<'_> {
                     self.closed_mut().drop_last_window_marks();
                 }
                 if let Some(entry) = entry {
+                    self.keep_lost_openers_of_window(&w);
                     self.closed_mut().push_window(entry);
                 }
                 if last {

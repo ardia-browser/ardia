@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
-import { DEFAULT_PUBLIC_KEY, windowsEnvelope } from "../build/windows/sign-update.mjs";
+import { DEFAULT_PUBLIC_KEY, windowsEnvelope } from "../platform/windows/sign-update.mjs";
 import { checkWindowsFeed, isAppVersion, parseWindowsManifest, verifyWindowsManifest, WindowsFeedError } from "./windows-feed-check.mjs";
 
 const SCRIPT = fileURLToPath(new URL("./windows-feed-check.mjs", import.meta.url));

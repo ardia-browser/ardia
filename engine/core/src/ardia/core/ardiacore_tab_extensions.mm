@@ -6,10 +6,12 @@
 #include "chrome/browser/ardia/ac_engine.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
 #include "chrome/browser/extensions/extension_action_runner.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/web_contents.h"
 #include "extensions/browser/extension_action.h"
 #include "extensions/browser/extension_action_manager.h"
 #include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_util.h"
 #include "extensions/common/extension.h"
 #include "third_party/skia/include/core/SkColor.h"
 #import "ardia/core/ardiacore_api_internal.h"
@@ -28,6 +30,22 @@ id HexColor(SkColor color) {
                                     SkColorGetG(color), SkColorGetB(color)];
 }
 
+const extensions::Extension* EnabledExtension(content::BrowserContext* context,
+                                              const std::string& id) {
+  if (!context) {
+    return nullptr;
+  }
+  extensions::ExtensionRegistry* registry =
+      extensions::ExtensionRegistry::Get(context);
+  const extensions::Extension* extension =
+      registry ? registry->enabled_extensions().GetByID(id) : nullptr;
+  if (extension && context->IsOffTheRecord() &&
+      !extensions::util::IsIncognitoEnabled(id, context)) {
+    return nullptr;
+  }
+  return extension;
+}
+
 }
 
 @implementation ArdiaCoreTab (Extensions)
@@ -36,10 +54,8 @@ id HexColor(SkColor color) {
   if (!_contents) {
     return @"none";
   }
-  const extensions::Extension* extension =
-      extensions::ExtensionRegistry::Get(_contents->GetBrowserContext())
-          ->enabled_extensions()
-          .GetByID(base::SysNSStringToUTF8(extensionId));
+  const extensions::Extension* extension = EnabledExtension(
+      _contents->GetBrowserContext(), base::SysNSStringToUTF8(extensionId));
   auto* runner = extensions::ExtensionActionRunner::GetForWebContents(_contents);
   if (!extension || !runner) {
     return @"none";
@@ -65,8 +81,7 @@ id HexColor(SkColor color) {
   const int tab_id = self.tabId;
   for (NSString* extensionId in extensionIds) {
     const extensions::Extension* extension =
-        extensions::ExtensionRegistry::Get(context)->enabled_extensions().GetByID(
-            base::SysNSStringToUTF8(extensionId));
+        EnabledExtension(context, base::SysNSStringToUTF8(extensionId));
     extensions::ExtensionAction* action =
         extension ? extensions::ExtensionActionManager::Get(context)
                         ->GetExtensionAction(*extension)
@@ -94,8 +109,7 @@ id HexColor(SkColor color) {
   }
   content::BrowserContext* context = _contents->GetBrowserContext();
   const extensions::Extension* extension =
-      extensions::ExtensionRegistry::Get(context)->enabled_extensions().GetByID(
-          base::SysNSStringToUTF8(extensionId));
+      EnabledExtension(context, base::SysNSStringToUTF8(extensionId));
   auto* service = extension ? extensions::SidePanelService::Get(context) : nullptr;
   if (!service) {
     return nil;

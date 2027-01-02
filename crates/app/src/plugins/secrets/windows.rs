@@ -9,10 +9,10 @@ pub const INDEX_UNREADABLE: &str =
 pub fn leftover(plugin: &str, count: usize) -> String {
     let _ = plugin;
     match count {
-        0 => "Its secrets may still be saved in Ardia's Secrets folder. Remove the plugin again to delete them.".to_owned(),
-        1 => "1 secret is still saved in Ardia's Secrets folder. Remove the plugin again to delete it.".to_owned(),
+        0 => "Its secrets may still be saved in Ardia's Secrets folder. Add the plugin again, then remove it to delete them.".to_owned(),
+        1 => "1 secret is still saved in Ardia's Secrets folder. Add the plugin again, then remove it to delete the secret.".to_owned(),
         count => format!(
-            "{count} secrets are still saved in Ardia's Secrets folder. Remove the plugin again to delete them."
+            "{count} secrets are still saved in Ardia's Secrets folder. Add the plugin again, then remove it to delete them."
         ),
     }
 }
@@ -33,4 +33,20 @@ pub fn set(account: &str, value: &str) -> Result<(), String> {
 
 pub fn delete(account: &str) -> Result<(), String> {
     folder().delete(account)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::leftover;
+
+    #[test]
+    fn what_a_removal_left_says_to_add_the_plugin_back_before_removing_it() {
+        for count in [0, 1, 3] {
+            let said = leftover("v3.mine", count);
+            assert!(
+                said.contains("Add the plugin again, then remove it"),
+                "{said}"
+            );
+        }
+    }
 }

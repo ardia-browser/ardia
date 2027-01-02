@@ -1,5 +1,7 @@
 use crate::platform::bundle_icon as platform;
 
+#[path = "bundle_icon/carry.rs"]
+mod carry;
 #[cfg(unix)]
 #[path = "bundle_icon/unix.rs"]
 mod identity;
@@ -13,6 +15,7 @@ use std::thread::JoinHandle;
 
 use sha2::{Digest, Sha256};
 
+pub use carry::carried;
 pub use identity::{bundle_identity, icon_identity};
 pub use platform::*;
 
@@ -342,6 +345,9 @@ pub trait IconDisk: Send + Sync {
     fn identity(&self) -> IconIdentity;
     fn exclusive(&self) -> Turn<'_>;
     fn set_icon(&self, turn: &Turn<'_>, id: Option<&str>, planned: &Planned) -> bool;
+    fn copy_icon(&self, turn: &Turn<'_>, update: &Path) -> bool;
+    fn clear_copied_icon(&self, turn: &Turn<'_>, update: &Path);
+    fn artwork(&self, id: &str) -> Option<String>;
     fn reregister(&self) -> Registration {
         Registration::Registered
     }
@@ -386,7 +392,7 @@ impl BundleIconWriter {
     }
 
     fn disk_now(&self) -> Disk {
-        disk_of_probe(&self.disk.probe(), &self.disk.written())
+        disk_of_probe(&self.disk.probe(), &self.written())
     }
 
     pub fn state_now(&self, shown: &str) -> &'static str {
@@ -429,7 +435,7 @@ impl BundleIconWriter {
             return None;
         }
         let probe = self.disk.probe();
-        let disk = disk_of_probe(&probe, &self.disk.written());
+        let disk = disk_of_probe(&probe, &self.written());
         let planned = Planned {
             probe,
             identity: self.disk.identity(),
@@ -448,7 +454,7 @@ impl BundleIconWriter {
                 let ok = can_write && self.disk.set_icon(&exclusive, Some(shown), &planned);
                 if ok && let IconProbe::Valid(written) = self.disk.probe() {
                     self.disk
-                        .remember(remembered(&self.disk.written(), &written, shown));
+                        .remember(remembered(&self.written(), &written, shown));
                 }
                 ok
             }

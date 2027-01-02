@@ -77,7 +77,7 @@ fn password_update_offers_username_choices(cx: &mut TestAppContext) {
     );
     browser.redraw(cx);
     assert!(browser.bounds(cx, "password-never").is_none());
-    browser.click(cx, "password-choice:1");
+    browser.click(cx, "password-choice:1/1:grace");
     browser.click(cx, "password-save");
     assert!(browser.host.calls().iter().any(|call| matches!(
         call,
@@ -220,7 +220,7 @@ fn device_chooser_selects_then_connects(cx: &mut TestAppContext) {
     browser.redraw(cx);
     browser.click(cx, "device-connect");
     assert!(answers(&browser).is_empty());
-    browser.click(cx, "device:1");
+    browser.click(cx, "device:1/1:name:Mouse");
     browser.click(cx, "device-connect");
     browser.click(cx, "device-rescan");
     let answers = answers(&browser);

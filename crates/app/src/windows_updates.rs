@@ -17,6 +17,7 @@ use update_core::{
 };
 
 use crate::desktop_update_worker::{SignedAsset, download_signed, prune_entries};
+use crate::logging::origin_only;
 use crate::net::{NetError, Transport};
 use crate::updater::lifecycle::{self, DesktopBackend, UpdateInstaller};
 
@@ -327,7 +328,7 @@ pub fn fetch_following(
     deadline: Duration,
     sink: &mut dyn FnMut(&[u8]) -> std::io::Result<()>,
 ) -> Result<Result<u16, NetError>, Failure> {
-    let mut current = url::Url::parse(url).map_err(|_| Failure::Redirect(url.to_owned()))?;
+    let mut current = url::Url::parse(url).map_err(|_| Failure::Redirect(origin_only(url)))?;
     let give_up_at = std::time::Instant::now() + deadline;
     for _ in 0..=MAX_REDIRECTS {
         let left = give_up_at.saturating_duration_since(std::time::Instant::now());
@@ -342,11 +343,11 @@ pub fn fetch_following(
             return Ok(Ok(fetched.status));
         }
         let location = fetched.location.unwrap_or_default();
-        current = current
-            .join(&location)
-            .ok()
-            .filter(|target| follows_redirects && allowed_redirect(target))
-            .ok_or(Failure::Redirect(location))?;
+        current = match current.join(&location) {
+            Ok(target) if follows_redirects && allowed_redirect(&target) => target,
+            Ok(target) => return Err(Failure::Redirect(origin_only(target.as_str()))),
+            Err(_) => return Err(Failure::Redirect(origin_only(&location))),
+        };
     }
     Err(Failure::Redirect("more than five redirects".to_owned()))
 }
@@ -920,6 +921,33 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_installed_0_2_53_stamped_with_a_commit_count_updates_only_to_a_higher_build() {
+        let shipped = installed_at("0.2.53", 12_919);
+        let offered = |version: &str, build: u64, channel: UpdateChannel| {
+            let manifest = manifest(version, build, b"installer");
+            verify_offer(
+                &test_feed(),
+                &manifest,
+                &signed(&manifest),
+                &shipped,
+                channel,
+            )
+        };
+        assert_eq!(
+            offered("0.2.54-nightly.1", 178, UpdateChannel::Nightly),
+            Ok(UP_TO_DATE)
+        );
+        assert!(matches!(
+            offered("0.2.54-nightly.2", 15_001, UpdateChannel::Nightly),
+            Ok(Checked::Offer(Offer { build: 15_001, .. }))
+        ));
+        assert!(matches!(
+            offered("0.2.54", 15_002, UpdateChannel::Stable),
+            Ok(Checked::Offer(Offer { build: 15_002, .. }))
+        ));
+    }
+
+    #[test]
     fn a_feed_for_another_cpu_only_fails_the_check_when_its_release_is_newer() {
         for (cpu, listed) in [(WindowsCpu::Arm64, "x64"), (WindowsCpu::X64, "arm64")] {
             let running = Install {
@@ -1110,7 +1138,7 @@ pub(crate) mod tests {
                 "scripts/release/windows-feeds.sh publishes {name}"
             );
         }
-        let signer_script = include_str!("../../../scripts/build/windows/sign-update.mjs");
+        let signer_script = include_str!("../../../scripts/platform/windows/sign-update.mjs");
         assert!(signer_script.contains(&format!(
             "{:?}",
             std::str::from_utf8(ENVELOPE_MAGIC).unwrap()
@@ -1175,11 +1203,14 @@ pub(crate) mod tests {
             download(&*gone, &feed, &offer, folder.path()),
             Err(Failure::Download("status 404".to_owned()))
         );
-        let elsewhere = serving(vec![(offer.url.clone(), moved("https://evil.test/x.exe"))]);
-        assert!(matches!(
+        let elsewhere = serving(vec![(
+            offer.url.clone(),
+            moved("https://me:secret@evil.test/login?token=abc#top"),
+        )]);
+        assert_eq!(
             download(&*elsewhere, &feed, &offer, folder.path()),
-            Err(Failure::Redirect(_))
-        ));
+            Err(Failure::Redirect("https://evil.test".to_owned()))
+        );
         let left: Vec<_> = std::fs::read_dir(folder.path())
             .unwrap()
             .flatten()

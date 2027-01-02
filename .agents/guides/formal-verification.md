@@ -27,6 +27,7 @@ node scripts/ci/kani.mjs run app --harness placement
 - Kani 0.68.0 gets `min_by_key` wrong when the key is a `(bool, u64)` tuple: it reports a smallest element that isn't the smallest, although the same input is right in `cargo test` (#17765). Pick by the flag first, then call `min_by_key` on the number alone. When a counterexample contradicts the code, run that exact state as a unit test before changing either side.
 - A new proof in a listed package or included module needs nothing else. For a module in `app` or `ui`, which are too big to build under Kani, include it with `#[path]` from `crates/app/proofs/lib.rs` or `crates/ui/proofs/lib.rs`.
 - CI proves on Linux x64 with 16 GB. A proof over about 10 GB needs a smaller fixture. `std::collections::HashMap` with `String` keys is what usually costs most: prove the decision on plain values, or walk every case in `cargo test`.
+- Adding `land` or `full-ci` skips a Kani job only when it already passed on the same merge commit in the last day. The proofs check the merged code, not the pull request's head, so every planned proof runs again once GitHub rebuilds that commit on a newer `main`, which can lag a few commits behind (#18505).
 - Changing a type a proof builds by hand breaks the proof, not the product. Update the fixture in the same pull request.
 
 ## PDD Kit

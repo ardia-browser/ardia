@@ -1,10 +1,9 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
 use futures::future::{Either, select};
 use gpui::{Context, Window};
 
-use super::RemovalNote;
+use super::{Extras, RemovalNote};
 use crate::host::{Confirmation, PluginCommand, PluginDetail};
 use crate::plugins::model::{PluginRemoval, SecretsLeft};
 use crate::settings::SettingsWindowView;
@@ -24,7 +23,6 @@ pub(super) fn remove_plugin(
     let official = detail.official;
     let title = detail.title.clone();
     let consent = telemetry::counts::consent_in_scope();
-    view.extras.removal_notes.remove(&name);
     let confirmed = view.host.plugin_removal_identity(&name);
     let answer = view
         .host
@@ -37,6 +35,9 @@ pub(super) fn remove_plugin(
         let Ok(Some(removing)) = this.update(cx, |view, cx| {
             if view.extras.removing.contains(&name) {
                 return None;
+            }
+            if !official {
+                view.extras.clear_removal_reason(&name);
             }
             view.extras.removing.push(name.clone());
             view.extras.relinking.remove(&name);
@@ -62,7 +63,10 @@ pub(super) fn remove_plugin(
         }
         let Ok(secrets) = this.update(cx, |view, cx| {
             view.extras.removing.retain(|removing| *removing != name);
-            if removal.removed && view.detail() == Some(&Detail::Plugin(name.clone())) {
+            let copy_remains =
+                !official && removal.reason.is_some() && view.host.plugin_detail(&name).is_some();
+            let left_the_list = removal.removed && !copy_remains;
+            if left_the_list && view.detail() == Some(&Detail::Plugin(name.clone())) {
                 view.leave_detail(cx);
             }
             match (official, removal.reason) {
@@ -73,23 +77,23 @@ pub(super) fn remove_plugin(
                     view.extras.official_failures.remove(&name);
                 }
                 (false, Some(reason)) => {
-                    view.extras.removal_notes.insert(
-                        name.clone(),
-                        RemovalNote {
-                            removed: removal.removed,
-                            title,
-                            reason,
-                        },
-                    );
+                    let note = user_note(&mut view.extras, &name, &title);
+                    note.removed = left_the_list;
+                    note.reason = reason;
                 }
                 (false, None) => {}
             }
             cx.notify();
-            removal.secrets
+            removal.secrets.map(|secrets| {
+                view.extras.clearings += 1;
+                let clearing = view.extras.clearings;
+                view.extras.clearing.insert(name.clone(), clearing);
+                (secrets, clearing)
+            })
         }) else {
             return;
         };
-        let Some(secrets) = secrets else {
+        let Some((secrets, clearing)) = secrets else {
             return;
         };
         let SecretsLeft {
@@ -105,8 +109,11 @@ pub(super) fn remove_plugin(
             Some(answer) => answer,
             None => {
                 let _ = this.update(cx, |view, cx| {
-                    if view.host.plugin_detail(&name).is_none() {
-                        say(&mut view.extras.official_failures, &name, &meanwhile);
+                    if view.extras.clearing.get(&name) == Some(&clearing)
+                        && (!official || view.host.plugin_detail(&name).is_none())
+                    {
+                        view.extras
+                            .set_secret_warning(&name, &title, official, Some(&meanwhile));
                         cx.notify();
                     }
                 });
@@ -115,33 +122,65 @@ pub(super) fn remove_plugin(
         };
         let answer = answer.unwrap_or_else(|_| Some(meanwhile.clone()));
         let _ = this.update(cx, |view, cx| {
-            unsay(&mut view.extras.official_failures, &name, &meanwhile);
-            if let Some(left) = answer {
-                say(&mut view.extras.official_failures, &name, &left);
+            if view.extras.clearing.get(&name) != Some(&clearing) {
+                return;
             }
+            view.extras.clearing.remove(&name);
+            view.extras
+                .set_secret_warning(&name, &title, official, answer.as_deref());
             cx.notify();
         });
     })
     .detach();
 }
 
-fn say(notes: &mut HashMap<String, String>, name: &str, text: &str) {
-    let note = notes.entry(name.to_owned()).or_default();
-    if !note.is_empty() {
-        note.push(' ');
-    }
-    note.push_str(text);
+fn user_note<'a>(extras: &'a mut Extras, name: &str, title: &str) -> &'a mut RemovalNote {
+    let note = extras
+        .removal_notes
+        .entry(name.to_owned())
+        .or_insert_with(|| RemovalNote {
+            removed: true,
+            title: String::new(),
+            reason: String::new(),
+            secrets: String::new(),
+        });
+    title.clone_into(&mut note.title);
+    note
 }
 
-fn unsay(notes: &mut HashMap<String, String>, name: &str, text: &str) {
-    let Some(kept) = notes.get(name).and_then(|note| note.strip_suffix(text)) else {
-        return;
-    };
-    let kept = kept.trim_end().to_owned();
-    if kept.is_empty() {
-        notes.remove(name);
-    } else {
-        notes.insert(name.to_owned(), kept);
+impl Extras {
+    pub(super) fn clear_removal_reason(&mut self, name: &str) {
+        if let Some(note) = self.removal_notes.get_mut(name) {
+            note.removed = true;
+            note.reason.clear();
+            if note.secrets.is_empty() {
+                self.removal_notes.remove(name);
+            }
+        }
+    }
+
+    fn set_secret_warning(
+        &mut self,
+        name: &str,
+        title: &str,
+        official: bool,
+        warning: Option<&str>,
+    ) {
+        self.official_secret_warnings.remove(name);
+        if let Some(note) = self.removal_notes.get_mut(name) {
+            note.secrets.clear();
+            if note.reason.is_empty() {
+                self.removal_notes.remove(name);
+            }
+        }
+        if let Some(warning) = warning {
+            if official {
+                self.official_secret_warnings
+                    .insert(name.to_owned(), warning.to_owned());
+            } else {
+                warning.clone_into(&mut user_note(self, name, title).secrets);
+            }
+        }
     }
 }
 
@@ -151,7 +190,7 @@ fn removal_question(detail: &PluginDetail) -> Confirmation {
         message: if detail.official {
             "Its download and its commands on your PATH are removed. Its data and secrets stay, so installing it again picks up where you left off.".to_owned()
         } else {
-            "It's deleted from Ardia's plugins folder along with the access you gave it. Its data stays."
+            "It's deleted from Ardia's plugins folder, along with the access you gave it and the secrets it saved, such as sign-ins. Its other data stays."
                 .to_owned()
         },
         confirm: "Remove".to_owned(),

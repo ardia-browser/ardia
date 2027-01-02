@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { createServer } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { createInterface } from "node:readline";
 import { after, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import { githubIssues, localEvents, localIssues, localStore, otlpEvents, seaweedStore } from "../lib/backends.mjs";
 import { APP_INGEST_KEY, CLI_INGEST_KEY, SITE_INGEST_KEY, anonymousIdentity } from "../lib/core.mjs";
 import { createService } from "../lib/service.mjs";
@@ -86,6 +91,8 @@ test("local mode: create, upload, complete, and complete again", async () => {
   assert.equal((await stat(join(folder, "recording.mp4"))).size, 2048);
   const issue = await readFile(join(folder, "issue.md"), "utf8");
   assert.match(issue, /Labels: feedback, bug/);
+  assert.match(issue, /\| OS \| 26\.1 \|/);
+  assert.doesNotMatch(issue, /\| macOS \|/);
   assert.match(issue, /mail me at \[email\]/);
   assert.ok(!issue.includes("a@b.co"));
   const lines = (await readFile(join(dir, "events.jsonl"), "utf8")).trim().split("\n");
@@ -331,4 +338,90 @@ test("unreachable storage is blamed on storage, and a bug in the service answers
   assert.equal(bug.status, 500);
   assert.equal((await bug.json()).error, "internal");
   assert.ok(broken.logs.some((l) => l.includes("failed (internal): TypeError: boom")));
+});
+
+test("handle validates request target URLs and answers 400 invalid_url when parsing fails", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "ardia-feedback-test-"));
+  dirs.push(dir);
+  const logs = [];
+  const handle = createService({
+    store: localStore(dir), events: localEvents(dir), issues: localIssues(dir), secret: SECRET,
+    publicUrl: () => "https://ardia.example", dashboardUrl: "https://dash.example", rateLimits: false, log: (l) => logs.push(l),
+  });
+  const invoke = async (url, { method = "GET", headers = {}, complete = true } = {}) => {
+    let status;
+    let body = "";
+    let resumed = false;
+    const responseHeaders = {};
+    const req = { method, url, headers, socket: { remoteAddress: "127.0.0.1" }, complete, resume: () => { resumed = true; } };
+    const res = {
+      headersSent: false,
+      setHeader(k, v) { responseHeaders[k.toLowerCase()] = v; },
+      writeHead(code, extra = {}) {
+        status = code;
+        this.headersSent = true;
+        for (const [k, v] of Object.entries(extra)) responseHeaders[k.toLowerCase()] = v;
+      },
+      end(chunk = "") { body += chunk; },
+      destroy() { throw new Error("unexpected destroy"); },
+    };
+    await handle(req, res);
+    return { status, headers: responseHeaders, body: body ? JSON.parse(body) : null, resumed };
+  };
+
+  const health = await invoke("/healthz?check=1");
+  assert.equal(health.status, 200);
+  assert.deepEqual(health.body, { ok: true });
+
+  for (const target of ["http://[invalid", "//[::1"]) {
+    const invalid = await invoke(target, { headers: { "content-length": "0" }, complete: false });
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.headers["cache-control"], "no-store");
+    assert.equal(invalid.headers.connection, "close");
+    assert.equal(invalid.resumed, true);
+    assert.deepEqual(invalid.body, { error: "invalid_url", message: "invalid request target" });
+  }
+  assert.deepEqual(logs, []);
+
+  const afterInvalid = await invoke("/healthz");
+  assert.equal(afterInvalid.status, 200);
+  assert.deepEqual(afterInvalid.body, { ok: true });
+
+  assert.equal((await invoke(undefined)).status, 404);
+
+  const missing = await invoke("/api/nope");
+  assert.equal(missing.status, 404);
+  assert.deepEqual(missing.body, { error: "not_found", message: "no such route" });
+});
+
+test("a malformed request target over TCP answers 400 and the server process keeps serving", { timeout: 30_000 }, async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), "ardia-feedback-test-"));
+  dirs.push(dir);
+  const child = spawn(process.execPath, [fileURLToPath(new URL("../server.mjs", import.meta.url)), "--local", dir, "--port", "0"], { stdio: ["ignore", "pipe", "inherit"] });
+  const exited = once(child, "exit");
+  t.after(async () => {
+    child.kill("SIGKILL");
+    await exited;
+  });
+  const [line] = await Promise.race([
+    once(createInterface({ input: child.stdout }), "line"),
+    exited.then(([code]) => assert.fail(`the server exited with ${code} before listening`)),
+  ]);
+  const port = Number(/:(\d+)$/.exec(line)[1]);
+  const send = async (target) => {
+    const socket = connect(port, "127.0.0.1");
+    socket.setEncoding("utf8");
+    socket.write(`GET ${target} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n`);
+    let answer = "";
+    for await (const chunk of socket) answer += chunk;
+    return answer;
+  };
+
+  for (const target of ["//[/../api/sponsors", "http://[invalid"]) {
+    const answer = await send(target);
+    assert.match(answer, /^HTTP\/1\.1 400 /, `${target} got ${JSON.stringify(answer)}`);
+    assert.ok(answer.endsWith(JSON.stringify({ error: "invalid_url", message: "invalid request target" })));
+    assert.match(await send("/healthz"), /^HTTP\/1\.1 200 /);
+  }
+  assert.equal(child.exitCode, null);
 });

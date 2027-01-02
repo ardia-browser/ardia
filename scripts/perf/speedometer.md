@@ -408,7 +408,7 @@ scripts/dev/agent/engine-build --out-dir PGO_Instrument_arm64 --pgo-phase 1 --pr
 scripts/dev/agent/engine-build --out-dir PGO_Instrument_arm64 --pgo-phase 1
 
 # 2. Instrumented Ardia, and the llvm-profdata that matches the tree's clang
-scripts/build/macos.sh --release --out $PGO/apps/instrumented \
+scripts/platform/macos.sh --release --out $PGO/apps/instrumented \
   --framework "$SRC/out/PGO_Instrument_arm64/Chromium Framework.framework"
 node scripts/perf/desktop/pgo-train.mjs fetch-llvm
 
@@ -424,9 +424,9 @@ node scripts/perf/desktop/pgo-train.mjs run --app $PGO/apps/instrumented/Ardia.a
 #    about 5 h), and an Ardia for each
 scripts/dev/agent/engine-build --print-args
 scripts/dev/agent/engine-build
-scripts/build/macos.sh --release --out $PGO/apps/main --local-engine
+scripts/platform/macos.sh --release --out $PGO/apps/main --local-engine
 scripts/dev/agent/engine-build --out-dir PGO_Optimized_arm64 --pgo-phase 2 --pgo-data $PGO/ardia.profdata
-scripts/build/macos.sh --release --out $PGO/apps/optimized \
+scripts/platform/macos.sh --release --out $PGO/apps/optimized \
   --framework "$SRC/out/PGO_Optimized_arm64/Chromium Framework.framework"
 
 # 5. Interleaved Speedometer 3.1: main's engine, the trained one, Chrome and Helium

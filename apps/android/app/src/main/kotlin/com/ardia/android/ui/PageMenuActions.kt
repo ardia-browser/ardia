@@ -29,6 +29,7 @@ import com.ardia.android.browse.SiteDarkChoice
 import com.ardia.android.theme.LocalAppDark
 import com.ardia.browser.BrowserUrl
 import com.ardia.browser.Page
+import com.ardia.browser.VisitKind
 import com.ardia.mobile.UrlSource
 import com.ardia.mobile.validateExternalUrl
 import kotlinx.coroutines.CoroutineScope
@@ -115,7 +116,7 @@ object TranslationConsent {
     fun translate(context: Context, page: Page?, url: String, isPrivate: Boolean): Boolean {
         val target = PageTranslation.url(url, PageTranslation.systemLanguage()) ?: return false
         if (!isPrivate) confirm(context)
-        page?.load(target) ?: return false
+        page?.load(target, VisitKind.Link) ?: return false
         return true
     }
 

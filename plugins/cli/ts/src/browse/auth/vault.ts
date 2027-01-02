@@ -505,7 +505,7 @@ export async function otpFields(page: Page, frame: string, digits: number, scope
 
 export async function login(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, LOGIN_FLAGS);
-  if (args.length === 0) throw new Usage("Usage: ardia browse auth login <name> [--username-selector S] [--password-selector S] [--submit-selector S]");
+  if (args.length !== 1) throw new Usage("Usage: ardia browse auth login <name> [--username-selector S] [--password-selector S] [--submit-selector S]");
   const actions = loginHooks.actions;
   const pageFor = loginHooks.currentOrNew;
   const name = args[0] as string;

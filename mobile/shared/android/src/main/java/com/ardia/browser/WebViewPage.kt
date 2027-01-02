@@ -146,6 +146,10 @@ internal class WebViewPage(
     private var unvisited: Pair<String, VisitKind>? = savedBundle?.let(::readUnvisited)
     private val coverNavigation = PageCoverNavigation<Navigation, NavigationPage>(SystemClock::uptimeMillis)
     internal val coverNavigationAborted = coverNavigation.aborted
+    internal var appLinksClock: () -> Long = SystemClock::elapsedRealtime
+    private val appLinks = PageAppLinks({ appLinksClock() }).also {
+        if (popup?.isUserGesture == true) it.startedFromPopup(popup?.openerHost)
+    }
 
     internal fun hasPendingCoverNavigation(web: WebView): Boolean =
         web === webView && coverNavigation.isPending
@@ -177,6 +181,7 @@ internal class WebViewPage(
 
             override fun onNavigationCompleted(navigation: Navigation) {
                 if (web !== webView) return
+                if (!navigation.isSameDocument && !navigation.didCommit()) appLinks.reset()
                 coverNavigation.navigationCompleted(navigation, navigation.didCommit(), navigation.didCommitErrorPage(), navigation.page)
                 if (engine.supportsDocumentStartScripts) {
                     scriptlets.navigationCompleted(navigation, navigation.url, navigation.didCommit(), navigation.isSameDocument)
@@ -208,7 +213,7 @@ internal class WebViewPage(
     private val pageTouched = MutableStateFlow(false)
     private var touchReleasedAt = Long.MIN_VALUE
     private var lastScrolledAt = 0L
-    private var bottomCheckPending = false
+    private val pendingLookChecks = mutableSetOf<Boolean>()
     private var footerClearanceDp = 0f
     private val mutableScrollRevision = MutableStateFlow(0L)
     override val scrollRevision: StateFlow<Long> = mutableScrollRevision
@@ -348,7 +353,7 @@ internal class WebViewPage(
 
     override fun close() = engine.close(id)
 
-    override fun load(url: String) {
+    override fun load(url: String, kind: VisitKind) {
         processRecovery.personOpened()
         failedUrl = null
         update { it.copy(failure = null) }
@@ -377,7 +382,7 @@ internal class WebViewPage(
             beginInitialLoad(web)
             return
         }
-        navigate(web, url, VisitKind.Typed)
+        navigate(web, url, kind)
     }
 
     override fun reload() {
@@ -411,6 +416,7 @@ internal class WebViewPage(
     override fun stop() {
         launchGate.cancel()
         coverNavigation.stopped()
+        appLinks.reset()
         webView?.stopLoading()
         finishStoppedNavigation()
     }
@@ -869,16 +875,8 @@ internal class WebViewPage(
                 when {
                     blobs.heard(data, origin.toString(), isMainFrame, reply) { reply.postMessage(it) } -> Unit
                     documents?.heard(reply, isMainFrame, data) == true -> Unit
-                    data == "bottomControlsChanged" -> {
-                        if (isMainFrame && web === webView && !bottomCheckPending) {
-                            val generation = mutableState.value.navigationGeneration
-                            bottomCheckPending = true
-                            mainHandler.postDelayed({
-                                bottomCheckPending = false
-                                if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web)
-                            }, 100L)
-                        }
-                    }
+                    data == "bottomControlsChanged" -> if (isMainFrame) lookChanged(web, themeOnly = false)
+                    data == "themeChanged" -> if (isMainFrame) lookChanged(web, themeOnly = true)
                     data == PageScripts.NIGHT_SHADE_MESSAGE -> {
                         val host = BrowserUrl.host(origin.toString())
                         val sites = engine.sitePreferences
@@ -980,6 +978,7 @@ internal class WebViewPage(
     private fun tearDown(web: WebView) {
         launchGate.cancel()
         coverNavigation.reset()
+        appLinks.reset()
         mediaDocument?.close()
         mediaDocument = null
         media.ended()
@@ -1027,6 +1026,7 @@ internal class WebViewPage(
         pageLoadStarted(url)
         update(PageState::nextNavigation)
         coverNavigation.prepareAppNavigation(web.url, url)
+        appLinks.reset()
         prepareNavigation(web, url)
     }
 
@@ -1161,6 +1161,7 @@ internal class WebViewPage(
                 canGoForward = web.canGoForward(),
                 faviconUrl = null,
                 favicon = null,
+                colorsMeasured = false,
                 themeColor = null,
                 backgroundColor = null,
                 hasBottomBar = false,
@@ -1224,6 +1225,7 @@ internal class WebViewPage(
     internal fun historyUpdated(web: WebView, url: String, isReload: Boolean) {
         if (web !== webView) return
         coverNavigation.legacyHistoryUpdated(url, isReload)
+        appLinks.committed(url, isReload)
         mediaDocument?.committed()
         processRecovery.pageCommitted(PageHost.key(url))
         viewMoved()
@@ -1325,6 +1327,7 @@ internal class WebViewPage(
     internal fun failed(web: WebView, url: String, reason: NetworkFailure, visitToken: String? = null) {
         if (web !== webView) return
         coverNavigation.legacyFailed(url)
+        appLinks.reset()
         logins.navigated()
         processRecovery.loadFailed()
         val token = visitToken ?: keptVisitToken(url, reason)
@@ -1334,6 +1337,7 @@ internal class WebViewPage(
             it.copy(
                 failure = PageLoadFailure.Network(reason, token),
                 title = ErrorPages.titleOnFailure(pageTitle.at(url), pageTitle.url, url),
+                colorsMeasured = false,
                 themeColor = null,
                 backgroundColor = null,
                 hasBottomBar = false,
@@ -1447,7 +1451,22 @@ internal class WebViewPage(
         }
     }
 
+    internal fun resetAppLinks() = appLinks.reset()
+
     internal fun newTabOpensInApp(url: String): Boolean = !ExternalLinks.isSameSite(url, mutableState.value.host) && opensInApp(url)
+
+    internal fun tryOpenInApp(url: String, isRedirect: Boolean, hasGesture: Boolean): Boolean {
+        val currentHost = mutableState.value.host
+        val opened = appLinks.canTryApp(url, currentHost, isRedirect, hasGesture) &&
+            engine.sitePreferences.opensLinksInApps(BrowserUrl.host(url), isPrivate) &&
+            (ExternalLauncher.tappedLinkIntent(engine.appContext, url)?.let(::launch) ?: false)
+        if (opened) {
+            appLinks.opened()
+            return true
+        }
+        appLinks.navigationAllowed(currentHost, isRedirect, hasGesture)
+        return false
+    }
 
     internal fun opensInApp(url: String): Boolean {
         if (!ExternalLinks.triesAppFirst(url, mutableState.value.host) || !engine.sitePreferences.opensLinksInApps(BrowserUrl.host(url), isPrivate)) return false
@@ -1477,6 +1496,7 @@ internal class WebViewPage(
     }
 
     internal fun downloadStarted(web: WebView, url: String, userAgent: String?, contentDisposition: String?, mimeType: String?, contentLength: Long) {
+        appLinks.reset()
         emitDownload(url, userAgent, contentDisposition, mimeType, contentLength)
         if (BrowserUrl.isWeb(url)) closeIfNeverShown(web)
     }
@@ -1629,26 +1649,55 @@ internal class WebViewPage(
         if (ErrorPages.takesFromPage(failedUrl)) webView?.let { readPageLook(it) }
     }
 
-    private fun readPageLook(web: WebView, pageFinished: Boolean = false) {
+    private var finishedWhileHeld = false
+    internal var lookHeld = false
+        set(held) {
+            if (field == held) return
+            field = held
+            if (held) return
+            val finished = finishedWhileHeld
+            finishedWhileHeld = false
+            if (ErrorPages.takesFromPage(failedUrl)) webView?.let { readPageLook(it, pageFinished = finished) }
+        }
+
+    internal fun lookChanged(web: WebView, themeOnly: Boolean) {
+        if (web !== webView || !pendingLookChecks.add(themeOnly)) return
+        val generation = mutableState.value.navigationGeneration
+        mainHandler.postDelayed({
+            pendingLookChecks.remove(themeOnly)
+            if (web === webView && mutableState.value.navigationGeneration == generation && ErrorPages.takesFromPage(failedUrl)) readPageLook(web, themeOnly = themeOnly)
+        }, 100L)
+    }
+
+    private fun readPageLook(web: WebView, pageFinished: Boolean = false, themeOnly: Boolean = false) {
+        if (lookHeld) {
+            finishedWhileHeld = finishedWhileHeld || pageFinished
+            return
+        }
         val url = web.url ?: return
         if (!BrowserUrl.isWeb(url)) return
         val generation = mutableState.value.navigationGeneration
-        web.evaluateJavascript("${engine.scripts.pageLook}($footerClearanceDp)") { raw ->
+        val script = if (themeOnly) "window.__ardiaReadThemeColors?.()" else "${engine.scripts.pageLook}($footerClearanceDp)"
+        web.evaluateJavascript(script) { raw ->
             if (web !== webView || web.url != url || mutableState.value.navigationGeneration != generation) return@evaluateJavascript
             if (!ErrorPages.takesFromPage(failedUrl)) return@evaluateJavascript
             val look = PageScripts.decodeEvaluationResult(raw)?.let { runCatching { JSONObject(it) }.getOrNull() } ?: return@evaluateJavascript
             fun text(key: String): String? = if (look.isNull(key)) null else look.optString(key).ifEmpty { null }
-            val hasBottomBar = look.optBoolean("bottomBar", false)
-            val bottomBarColor = PageColors.parseCss(text("bottomBarColor"))
-            if (!pageFinished) {
-                update { it.copy(hasBottomBar = hasBottomBar, bottomBarColor = bottomBarColor) }
-                return@evaluateJavascript
-            }
-            val favicon = text("icon") ?: Uri.parse(url).buildUpon().encodedPath("/favicon.ico").encodedQuery(null).fragment(null).build().toString()
             val theme = PageColors.parseCss(text("theme"))
             val background = PageColors.parseCss(text("background"))
-            reportsContent = look.optBoolean("content", false)
-            update { it.copy(faviconUrl = favicon, themeColor = theme, backgroundColor = background, hasBottomBar = hasBottomBar, bottomBarColor = bottomBarColor) }
+            if (pageFinished) reportsContent = look.optBoolean("content", false)
+            val favicon = if (!pageFinished) null else text("icon") ?: Uri.parse(url).buildUpon().encodedPath("/favicon.ico").encodedQuery(null).fragment(null).build().toString()
+            update {
+                val measured = it.colorsMeasured || pageFinished || theme != null
+                it.copy(
+                    faviconUrl = favicon ?: it.faviconUrl,
+                    colorsMeasured = measured,
+                    themeColor = theme,
+                    backgroundColor = if (measured) background else it.backgroundColor,
+                    hasBottomBar = if (themeOnly) it.hasBottomBar else look.optBoolean("bottomBar", false),
+                    bottomBarColor = if (themeOnly) it.bottomBarColor else PageColors.parseCss(text("bottomBarColor")),
+                )
+            }
         }
     }
 

@@ -36,7 +36,7 @@ function parseTestJobSteps(workflowText) {
 function aptPackages(script, beforeIndex = script.length) {
   const slice = script.slice(0, beforeIndex).replace(/\\\n/g, " ");
   const packages = new Set();
-  for (const match of slice.matchAll(/(?:^|\n|&&|\|\||[;&|])[ \t]*(?:[A-Z_][A-Z0-9_]*=\S*[ \t]+)*scripts\/build\/linux\/apt-install\.sh[ \t]+([^\n;&|]+)/g)) {
+  for (const match of slice.matchAll(/(?:^|\n|&&|\|\||[;&|])[ \t]*(?:[A-Z_][A-Z0-9_]*=\S*[ \t]+)*scripts\/platform\/linux\/apt-install\.sh[ \t]+([^\n;&|]+)/g)) {
     for (const token of match[1].trim().split(/\s+/)) {
       if (token && !token.startsWith("-")) packages.add(token);
     }
@@ -103,7 +103,7 @@ function covers(installerCondition, consumerCondition) {
 function smokeRuntimeProblems(workflowText) {
   const steps = parseTestJobSteps(workflowText);
   const smokeSteps = steps
-    .map((step, index) => ({ step, index, smokeAt: step.run.search(/(?:scripts\/ci\/desktop\.sh\s+linux-smoke|scripts\/build\/linux\/smoke\.mjs)\b/) }))
+    .map((step, index) => ({ step, index, smokeAt: step.run.search(/(?:scripts\/ci\/desktop\.sh\s+linux-smoke|scripts\/platform\/linux\/smoke\.mjs)\b/) }))
     .filter(({ smokeAt }) => smokeAt >= 0);
   const problems = [];
   const entries = [];
@@ -147,7 +147,7 @@ test("the Linux smoke runtime check catches release-only omissions, cpu-narrow i
   assert.equal(covers("\"inputs.mode == 'release'\"", "inputs.mode == 'release'"), true);
 
   const allRuntime = REQUIRED_SMOKE_RUNTIME_PACKAGES.join(" ");
-  const makeWorkflow = ({ releaseInstall = `      - name: Install runtime\n        if: inputs.mode == 'release'\n        run: scripts/build/linux/apt-install.sh ${allRuntime}\n`, ciPackages = `strace gcc ${allRuntime}`, releaseRun = "          scripts/ci/desktop.sh linux-smoke --package app.AppImage", extraSteps = "" } = {}) =>
+  const makeWorkflow = ({ releaseInstall = `      - name: Install runtime\n        if: inputs.mode == 'release'\n        run: scripts/platform/linux/apt-install.sh ${allRuntime}\n`, ciPackages = `strace gcc ${allRuntime}`, releaseRun = "          scripts/ci/desktop.sh linux-smoke --package app.AppImage", extraSteps = "" } = {}) =>
     [
       "jobs:",
       "  test:",
@@ -156,7 +156,7 @@ test("the Linux smoke runtime check catches release-only omissions, cpu-narrow i
       "      - name: CI smoke",
       "        if: inputs.mode == 'ci' && matrix.cpu == 'x64'",
       "        run: |-",
-      `          scripts/build/linux/apt-install.sh ${ciPackages}`,
+      `          scripts/platform/linux/apt-install.sh ${ciPackages}`,
       "          scripts/ci/desktop.sh linux-smoke --app app",
       releaseInstall.trimEnd(),
       "      - name: Release smoke",
@@ -169,33 +169,33 @@ test("the Linux smoke runtime check catches release-only omissions, cpu-narrow i
   assert.deepEqual(smokeRuntimeProblems(makeWorkflow()), []);
   assert.deepEqual(
     smokeRuntimeProblems(makeWorkflow({
-      releaseInstall: `      - name: Install runtime\n        if: \${{ inputs.mode == 'release' }}\n        run: scripts/build/linux/apt-install.sh ${allRuntime}\n`,
+      releaseInstall: `      - name: Install runtime\n        if: \${{ inputs.mode == 'release' }}\n        run: scripts/platform/linux/apt-install.sh ${allRuntime}\n`,
     })),
     [],
   );
   assert.match(smokeRuntimeProblems(makeWorkflow({ releaseInstall: "" })).join("\n"), /Release smoke.*missing xvfb.*mesa-vulkan-drivers/);
   assert.match(
     smokeRuntimeProblems(makeWorkflow({
-      releaseInstall: `      - name: Install runtime\n        if: inputs.mode == 'release'\n        run: echo scripts/build/linux/apt-install.sh ${allRuntime}\n`,
+      releaseInstall: `      - name: Install runtime\n        if: inputs.mode == 'release'\n        run: echo scripts/platform/linux/apt-install.sh ${allRuntime}\n`,
     })).join("\n"),
     /Release smoke.*missing xvfb/,
   );
   assert.match(
     smokeRuntimeProblems(makeWorkflow({
-      releaseInstall: `      - name: Install runtime\n        if: inputs.mode == 'release' && matrix.cpu == 'x64'\n        run: scripts/build/linux/apt-install.sh ${allRuntime}\n`,
+      releaseInstall: `      - name: Install runtime\n        if: inputs.mode == 'release' && matrix.cpu == 'x64'\n        run: scripts/platform/linux/apt-install.sh ${allRuntime}\n`,
     })).join("\n"),
     /Release smoke.*missing xvfb/,
   );
   assert.match(
     smokeRuntimeProblems(makeWorkflow({
       releaseInstall: "",
-      releaseRun: `          scripts/ci/desktop.sh linux-smoke --package app.AppImage\n          scripts/build/linux/apt-install.sh ${allRuntime}`,
+      releaseRun: `          scripts/ci/desktop.sh linux-smoke --package app.AppImage\n          scripts/platform/linux/apt-install.sh ${allRuntime}`,
     })).join("\n"),
     /Release smoke.*missing xvfb/,
   );
   assert.match(
     smokeRuntimeProblems(makeWorkflow({
-      releaseInstall: `      - name: Install runtime\n        if: inputs.mode == 'release'\n        run: scripts/build/linux/apt-install.sh ${REQUIRED_SMOKE_RUNTIME_PACKAGES.filter((p) => p !== "mesa-vulkan-drivers" && p !== "libxtst6").join(" ")}\n`,
+      releaseInstall: `      - name: Install runtime\n        if: inputs.mode == 'release'\n        run: scripts/platform/linux/apt-install.sh ${REQUIRED_SMOKE_RUNTIME_PACKAGES.filter((p) => p !== "mesa-vulkan-drivers" && p !== "libxtst6").join(" ")}\n`,
     })).join("\n"),
     /missing mesa-vulkan-drivers, libxtst6/,
   );
@@ -209,7 +209,7 @@ test("the Linux smoke runtime check catches release-only omissions, cpu-narrow i
         "      - name: CI arm64 smoke",
         "        if: inputs.mode == 'ci' && matrix.cpu == 'arm64'",
         "        run: |-",
-        `          scripts/build/linux/apt-install.sh strace gcc libextra-runtime0 ${allRuntime}`,
+        `          scripts/platform/linux/apt-install.sh strace gcc libextra-runtime0 ${allRuntime}`,
         "          scripts/ci/desktop.sh linux-smoke --app app",
       ].join("\n"),
     })).join("\n"),
@@ -222,7 +222,7 @@ test("the Linux smoke runtime check catches release-only omissions, cpu-narrow i
       "    steps:",
       "      - name: Release-only runtime",
       "        if: inputs.mode == 'release'",
-      `        run: scripts/build/linux/apt-install.sh ${allRuntime}`,
+      `        run: scripts/platform/linux/apt-install.sh ${allRuntime}`,
       "      - name: CI smoke",
       "        if: inputs.mode == 'ci' && matrix.cpu == 'x64'",
       "        run: |-",

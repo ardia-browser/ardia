@@ -274,10 +274,13 @@ test("code that doesn't load without the change is no failing test", () => {
   assert.match(check(works, [6, 3, 0], ["node", "--test", "a.test.mjs"]).said, /PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
 });
 
+const id = (path, occurrence = 1, note = "", kind = "node") => JSON.stringify([kind, path, occurrence, note]);
+const identities = (names, kind = "node") => names?.map((name) => id([name], 1, "", kind));
+
 test("only the same tests from one test program are compared", () => {
   const lib = "/t/deps/demo-0123456789abcdef";
-  const ran = (program, tests, why = "") => [{ ms: 1, why: "stopped by SIGABRT", ended: false, program }, { ms: 1, why, tests, ended: true, program }, { ms: 1, why, same: true, ended: true, program }];
-  const run = (more) => ({ ms: 1, why: "", ended: true, program: lib, ...more });
+  const ran = (program, tests, why = "") => [{ ms: 1, why: "stopped by SIGABRT", ended: false, program }, { ms: 1, why, tests: identities(tests), ended: true, program }, { ms: 1, why, same: true, ended: true, program }];
+  const run = (more) => ({ ms: 1, why: "", ended: true, program: lib, ...more, tests: identities(more.tests) });
   assert.equal(notTheSame(ran(lib, ["race"]), ran("/u/demo-fedcba9876543210", ["race"])), "");
   assert.match(notTheSame(ran(lib, ["calm", "race"]), ran(lib, ["calm"])), /^with the change this didn't run: race$/);
   assert.match(notTheSame(ran(lib, ["calm"]), ran(lib, ["calm", "race"])), /^without the change this didn't run: race\./);
@@ -294,29 +297,305 @@ test("only the same tests from one test program are compared", () => {
 
 test("the tests that ran are read from Rust, Node and Python output, and skipped ones aren't among them", () => {
   const tests = (output, command) => read(output, { command }).tests;
-  assert.deepEqual(tests("running 4 tests\ntest a::two ... FAILED\ntest a::one ... ok\ntest b - should panic ... ok\ntest c ... ignored\n"), ["a::one", "a::two", "b"]);
-  assert.deepEqual(tests("✖ race: it's late (3.5ms)\n  ✔ inner (1ms)\n✔ later (1ms) # SKIP\nℹ tests 2\n✖ failing tests:\n✖ race: it's late (3.5ms)\n"), ["inner", "race: it's late"]);
-  assert.deepEqual(tests("▶ a\n  ✖ race (1ms)\n  ▶ deep\n    ✔ race (1ms)\n  ✔ deep (1ms)\n✖ a (2ms)\n▶ b\n  ✔ race (1ms)\n✔ b (1ms)\n✔ race (1ms)\n✔ race (1ms)\nℹ tests 5\n✖ failing tests:\n✖ race (1ms)\n"), ["a", "a > deep", "a > deep > race", "a > race", "b", "b > race", "race", "race (2)"]);
-  assert.deepEqual(tests("test_a (m.C.test_a) ... ok\r\ntest_b (m.C.test_b)\r\nSays more ... FAIL\r\ntest_c (m.C.test_c) ... skipped 'no'\r\nRan 3 tests in 0.1s\r\n"), ["test_a (m.C.test_a)", "test_b (m.C.test_b)"]);
-  assert.deepEqual(tests("a.py::test_a PASSED [ 50%]\na.py::test_b SKIPPED [100%]\n=== 1 passed, 1 skipped in 0.01s ===\n"), ["a.py::test_a"]);
-  assert.deepEqual(tests("a b.py::test_a[hello world] PASSED [ 33%]\na b.py::test_a[it PASSED twice] FAILED [ 66%]\na b.py::test_c SKIPPED (not now) [100%]\nFAILED a b.py::test_a[it PASSED twice] - assert 0\n"), ["a b.py::test_a[hello world]", "a b.py::test_a[it PASSED twice]"]);
+  assert.deepEqual(tests("running 4 tests\ntest a::two ... FAILED\ntest a::one ... ok\ntest b - should panic ... ok\ntest c ... ignored\n"), identities(["a::one", "a::two", "b"], "rust"));
+  assert.deepEqual(tests("✖ race: it's late (3.5ms)\n✔ inner (1ms)\n﹣ later (1ms) # SKIP\nℹ tests 3\nℹ suites 0\n✖ failing tests:\n✖ race: it's late (3.5ms)\n"), identities(["inner", "race: it's late"]));
+  assert.deepEqual(tests("▶ a\n  ✖ race (1ms)\n  ▶ deep\n    ✔ race (1ms)\n  ✔ deep (1ms)\n✖ a (2ms)\n▶ b\n  ✔ race (1ms)\n✔ b (1ms)\n✔ race (1ms)\n✔ race (1ms)\nℹ tests 5\nℹ suites 3\n✖ failing tests:\n✖ race (1ms)\n"), [id(["a", "deep", "race"]), id(["a", "deep"]), id(["a", "race"]), id(["a"]), id(["b", "race"]), id(["b"]), id(["race"]), id(["race"], 2)]);
+  assert.deepEqual(tests("test_a (m.C.test_a) ... ok\r\ntest_b (m.C.test_b)\r\nSays more ... FAIL\r\ntest_c (m.C.test_c) ... skipped 'no'\r\nRan 3 tests in 0.1s\r\n"), identities(["test_a (m.C.test_a)", "test_b (m.C.test_b)"], "unittest"));
+  assert.deepEqual(tests("a.py::test_a PASSED [ 50%]\na.py::test_b SKIPPED [100%]\n=== 1 passed, 1 skipped in 0.01s ===\n"), identities(["a.py::test_a"], "pytest"));
+  assert.deepEqual(tests("a b.py::test_a[hello world] PASSED [ 33%]\na b.py::test_a[it PASSED twice] FAILED [ 66%]\na b.py::test_c SKIPPED (not now) [100%]\nFAILED a b.py::test_a[it PASSED twice] - assert 0\n"), identities(["a b.py::test_a[hello world]", "a b.py::test_a[it PASSED twice]"], "pytest"));
+  assert.deepEqual(tests("test_a (m.C.test_a) ... ok\n✔ log\ntest_b (m.C.test_b) ... FAIL\n"), identities(["test_a (m.C.test_a)", "test_b (m.C.test_b)"], "unittest"));
+  assert.deepEqual(tests("running 1 test\ntest race ... ok\n", ["cargo", "test", "--test", "node"]), identities(["race"], "rust"));
   assert.deepEqual(tests("anything else\n"), ["the command itself"]);
   for (const output of ["running 1 test\n.\ntest result: ok. 1 passed\n", "F\nRan 1 test in 0.0s\n", "TAP version 13\nok 1 - race\n", "=== 1 passed in 0.01s ==="]) assert.equal(tests(output), null, output);
-  assert.equal(tests(".\n", ["node", "--test", "--test-reporter=dot", "a.mjs"]), null);
+  for (const command of [["node", "--test", "--test-reporter=dot", "a.mjs"], ["env", "-S", "node --test --test-reporter=dot a.mjs"], ["bash", "-c", "'/x/node' --test --test-reporter=dot a.mjs"]]) assert.equal(tests(".\n", command), null, command.join(" "));
+  assert.equal(tests('<?xml version="1.0" encoding="utf-8"?>\n<testsuites>\n\t<testcase name="race" time="0.001" classname="test"/>\n</testsuites>\n', ["npm", "test"]), null);
 });
 
-const sides = (before, after) => ({ "case.test.mjs": `import test from "node:test";\nimport { readdirSync, mkdirSync } from "node:fs";\nimport { state } from "./state.mjs";\nconst run = readdirSync(process.env.RUNS).length;\nmkdirSync(process.env.RUNS + "/" + run);\nif (state === "old") { ${before} } else { ${after} }\n` });
+test("Swift Testing results compare as whole commands despite sharing Node's check mark", () => {
+  const run = (output) => ({ ended: true, program: "swift", ...read(output, { command: ["swift", "test"] }) });
+  const before = run("✘ Test race() failed after 0.001 seconds with 1 issue.");
+  const after = run("✔ Test race() passed after 0.002 seconds.\n✔ Suite Cases passed after 0.002 seconds.\n✔ Test run with 1 test in 1 suite passed after 0.002 seconds.");
+  assert.deepEqual(after.tests, ["the command itself"]);
+  assert.equal(notTheSame([before], [after]), "");
+  const name = "Test race() passed after 0.002 seconds.";
+  assert.deepEqual(read(`✔ ${name} (1ms)\nℹ tests 1\nℹ suites 0`).tests, identities([name]));
+});
+
+test("Node paths and occurrence numbers stay distinct with LF and CRLF output", () => {
+  const names = ["race", "race (2)", "a > race", "a\nb", "a\nc", "a (1ms)", "a\r\nb", "a\r", "a\u001b[31mb"];
+  for (const suite of names) for (const leaf of names) {
+    for (const first of [true, false]) {
+      const rows = first ? ["﹣", "✔"] : ["✔", "﹣"];
+      const output = [`▶ ${suite}`, ...rows.map((mark) => `  ${mark} ${leaf} (1ms)`), `✔ ${suite} (2ms)`, "ℹ tests 2", "ℹ suites 1"];
+      const expected = [id([suite, leaf], first ? 2 : 1), id([suite])].sort();
+      const log = output.join("\n") + "\n";
+      assert.deepEqual(read(log).tests, expected);
+      assert.deepEqual(read(log.replaceAll("\n", "\r\n")).tests, expected);
+    }
+  }
+});
+
+test("Node annotations distinguish executed tests without changing their occurrence numbers", () => {
+  const output = "✔ race (1ms) # TODO\n⚠ race (1ms) # TODO\n﹣ race (1ms) # reason\n✔ race (1ms) # SKIP\n✔ race (1ms)\nℹ tests 5\nℹ suites 0";
+  assert.deepEqual(read(output).tests, [id(["race"], 1, " # TODO"), id(["race"], 2, " # TODO"), id(["race"], 4, " # SKIP"), id(["race"], 5)]);
+});
+
+test("a duration in a Node annotation or suite name isn't taken for the row's own", () => {
+  const notes = ["takes (100ms)", "(100ms)"];
+  for (const note of notes) for (const end of ["\n", "\r\n"]) {
+    const tests = (ms, output) => read(output.replaceAll("MS", `(${ms}ms)`).replaceAll("\n", end)).tests;
+    for (const ms of [0.5, 12.25]) {
+      assert.deepEqual(tests(ms, `✔ race MS # ${note}\nℹ tests 1\nℹ suites 0\nℹ todo 1\n`), [id(["race"], 1, ` # ${note}`)]);
+      for (const suite of ["suite", "suite (1ms) # b", "suite (1ms) # b\nc", "suite\nc (1ms) # b"]) {
+        assert.deepEqual(tests(ms, `▶ ${suite}\n  ✔ race MS\n✔ ${suite} MS # ${note}\nℹ tests 1\nℹ suites 1\n`), [id([suite, "race"]), id([suite], 1, ` # ${note}`)].sort(), suite);
+      }
+    }
+  }
+  assert.equal(read("▶ a (1ms) # b\n  ✔ race (1ms)\n✔ a (2ms)\nℹ tests 1\nℹ suites 1").tests, null);
+});
+
+test("wrapped Node runs require complete names, matching suites and totals", () => {
+  const tests = (output) => read(output, { command: ["npm", "test"] }).tests;
+  for (const output of [
+    "▶ a", "✔ race", "✔ race (1ms)", "✔ race (1ms)\nℹ tests 1",
+    "✔ race (1ms)\nℹ tests 2\nℹ suites 0",
+    "✔ race (1ms)\ntiming (2ms)\nℹ tests 1\nℹ suites 0",
+    "▶ a\nb\n  ✔ race (1ms)\n✔ a\nc (2ms)\nℹ tests 1\nℹ suites 1",
+    "▶ a\n  ✔ race (1ms)\nℹ tests 1\nℹ suites 0",
+    `✔ ${"界".repeat(70000)} (1ms)\nℹ tests 1\nℹ suites 0`,
+    "✔ empty (1ms)\nℹ tests 0\nℹ suites 1",
+  ]) assert.equal(tests(output), null, output);
+  assert.deepEqual(tests("running 1 test\n✔ race (1ms)\nℹ tests 1\nℹ suites 0\nℹ start of coverage report\nℹ end of coverage report"), identities(["race"]));
+});
+
+test("each Node report of one wrapper is checked by itself, and their tests are compared together", () => {
+  const report = (name, mark = "✔") => `${mark} ${name} (1ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\n`;
+  const broken = `${report("race", "✖")}\n✖ failing tests:\n\ntest at a.test.mjs:1:1\n✖ race (1ms)\n  Error: lost\n  ✔ fake (1ms)\n\ntest at a.test.mjs:2:1\n✖ again (1ms)\n  Error: lost\n`;
+  const inSuite = "▶ a\n  ✔ race (1ms)\n✔ a (2ms)\nℹ tests 1\nℹ suites 1\n";
+  const tests = (output) => read(output, { command: ["npm", "test"] }).tests;
+  assert.deepEqual(tests(report("control") + report("race")), identities(["control", "race"]));
+  assert.deepEqual(tests(report("race") + report("race")), [id(["race"]), id(["race"], 2)]);
+  assert.deepEqual(tests(report("control") + inSuite), [id(["a", "race"]), id(["a"]), id(["control"])].sort());
+  assert.deepEqual(tests(report("control") + broken), identities(["control", "race"]));
+  assert.deepEqual(tests(broken + report("control")), identities(["control", "race"]), "a repeated failure is no new report");
+  assert.deepEqual(tests(`${report("control")}✔ built\n`), identities(["control"]));
+  for (const output of [
+    `${report("control")}✔ race (1ms)\n`,
+    `${report("control")}ℹ tests 1\nℹ suites 0\n`,
+    `${report("control")}✔ race (1ms)\nℹ tests 2\nℹ suites 0\n`,
+    `✔ control (1ms)\nℹ tests 2\nℹ suites 0\n✔ race (1ms)\n✔ calm (1ms)\nℹ tests 1\nℹ suites 0\n`,
+    `✔ control (1ms)\nℹ tests 1\n${report("race")}`,
+    `${report("control")}▶ a\n  ✔ race (1ms)\nℹ tests 1\nℹ suites 0\n`,
+  ]) assert.equal(tests(output), null, output);
+  const run = (output) => ({ ended: true, program: "bash", ...read(output) });
+  const parent = "▶ b\n  ✔ c (1ms)\n✔ b (2ms)\nℹ tests 2\nℹ suites 0\n";
+  const empty = "✔ b (1ms)\n✔ c (1ms)\nℹ tests 1\nℹ suites 1\n";
+  assert.match(notTheSame([run(parent + empty)], [run(parent + empty)]), /an empty suite/, "one report can't hide another's empty suite");
+  assert.equal(notTheSame([run(inSuite + report("control"))], [run(report("control") + inSuite)]), "", "report order must not change suite count comparison");
+});
+
+test("a complete Node report counts after another framework's names, and a lone check mark doesn't", () => {
+  const python = "test_a (m.C.test_a) ... ok\nRan 1 test in 0.1s\n\nOK\n";
+  const name = "test_a (m.C.test_a)";
+  const tests = (output) => read(output).tests;
+  assert.deepEqual(tests(`${python}✔ race (1ms)\nℹ tests 1\nℹ suites 0\n`), [id(["race"]), id([name], 1, "", "unittest")].sort());
+  assert.deepEqual(tests(`${python}▶ a\n  ✖ race (1ms)\n✖ a (2ms)\nℹ tests 1\nℹ suites 1\n✖ failing tests:\n✖ race (1ms)\n`), [id(["a", "race"]), id(["a"]), id([name], 1, "", "unittest")].sort());
+  for (const mark of ["✔ log", "▶ log", "✔ log\n✔ more"]) assert.deepEqual(tests(`${python}${mark}\ntest_b (m.C.test_b) ... FAIL\n`), identities([name, "test_b (m.C.test_b)"], "unittest"), mark);
+  assert.deepEqual(tests(`${python}✔ log\n${"more\n".repeat(20_000)}test_b (m.C.test_b) ... FAIL\n`), identities([name, "test_b (m.C.test_b)"], "unittest"), "a long log");
+  assert.deepEqual(tests("✔ prepared\ntest_a (m.C.test_a) ... ok\nRan 1 test in 0.1s\n"), identities([name], "unittest"), "a stray status line before the first Python result");
+  assert.equal(tests(`${python}✔ race (1ms)\nℹ tests 2\nℹ suites 0\n`), null, "an incomplete report");
+  for (const cut of ["✔ race (1ms)", "▶ a\n  ✔ race (1ms)", "✔ built\n✔ race (1ms)", "✔ race\nlost (1ms)"]) for (const output of [`${python}${cut}\n`, `${cut}\n${python}`]) assert.equal(tests(output), null, output);
+});
+
+test("an empty Node report hides no test of another framework, and alone it ran nothing", () => {
+  const none = "ℹ tests 0\nℹ suites 0\n";
+  const python = "test_race (m.C.test_race) ... FAIL\nRan 1 test in 0.1s\n";
+  const name = "test_race (m.C.test_race)";
+  for (const [output, expected] of [[none + python, identities([name], "unittest")], [python + none, identities([name], "unittest")], [`${none}✔ race (1ms)\nℹ tests 1\nℹ suites 0\n`, identities(["race"])]]) {
+    const { none: empty, tests } = read(output);
+    assert.deepEqual([empty, tests], [false, expected], output);
+  }
+  for (const output of [none, none + none, `${none}test_race (m.C.test_race) ... skipped 'no'\nRan 1 test in 0.1s\n`, `${none}Ran 0 tests in 0.0s\n`]) assert.equal(read(output).none, true, output);
+});
+
+test("tests another framework names after Node's stay in the comparison", () => {
+  const run = (output) => ({ ended: true, program: "bash", ...read(`✔ control (1ms)\nℹ tests 1\nℹ suites 0\n${output}`, { command: ["npm", "test"] }) });
+  for (const [kind, name, ran, skipped] of [
+    ["unittest", "test_race (m.C.test_race)", "test_race (m.C.test_race) ... FAIL", "test_race (m.C.test_race) ... skipped 'no'"],
+    ["pytest", "a.py::test_race", "a.py::test_race FAILED [100%]", "a.py::test_race SKIPPED [100%]"],
+    ["rust", "race", "test race ... FAILED", "test race ... ignored"],
+  ]) {
+    assert.deepEqual(run(ran).tests, [id(["control"]), id([name], 1, "", kind)].sort());
+    assert.equal(notTheSame([run(ran)], [run(ran)]), "");
+    assert.equal(notTheSame([run(ran)], [run(skipped)]), `with the change this didn't run: ${name} [${kind}]`);
+  }
+  const other = (output) => ({ ended: true, program: "bash", ...read(output) });
+  assert.match(notTheSame([run("test race ... FAILED")], [other("✔ control (1ms)\n✔ race (1ms)\nℹ tests 2\nℹ suites 0")]), /without the change this didn't run: race \[node\]/, "a Node test can't stand in for a Rust one");
+  const named = "✖ a::b PASSED (1ms)";
+  assert.deepEqual(read(`${named}\nℹ tests 1\nℹ suites 0\n✖ failing tests:\n${named}`).tests, [id(["a::b PASSED"])]);
+});
+
+test("tests from different frameworks never collide in either execution order", () => {
+  const run = (output) => ({ ended: true, program: "bash", ...read(output) });
+  const rustFirst = run("running 1 test\ntest race ... FAILED\n✔ control (1ms)\nℹ tests 1\nℹ suites 0\n");
+  const nodeSameName = run("✔ control (1ms)\n✔ race (1ms)\nℹ tests 2\nℹ suites 0\n");
+  assert.match(notTheSame([rustFirst], [nodeSameName]), /without the change this didn't run: race \[node\]/);
+  const nodeFirst = run("✔ control (1ms)\nℹ tests 1\nℹ suites 0\nrunning 1 test\ntest race ... FAILED\n");
+  assert.match(notTheSame([nodeFirst], [nodeSameName]), /without the change this didn't run: race \[node\]/);
+  const pyFirst = run("test_race (m.C.test_race) ... FAIL\nRan 1 test in 0.1s\n✔ control (1ms)\nℹ tests 1\nℹ suites 0\n");
+  const nodeWithPyName = run("✔ control (1ms)\n✔ test_race (m.C.test_race) (1ms)\nℹ tests 2\nℹ suites 0\n");
+  assert.match(notTheSame([pyFirst], [nodeWithPyName]), /without the change this didn't run: test_race \(m\.C\.test_race\) \[node\]/);
+});
+
+test("a Node duration is taken only when the row leaves one reading", () => {
+  const colored = "\u001b[32m✔ race (100ms) # detail \u001b[90m(0.3ms)\u001b[39m # takes (200ms)\u001b[39m\n\u001b[34mℹ tests 1\u001b[39m\n\u001b[34mℹ suites 0\u001b[39m\n\u001b[34mℹ todo 1\u001b[39m\n";
+  assert.deepEqual(read(colored).tests, [id(["race (100ms) # detail"], 1, " # takes (200ms)")]);
+  const report = (rows, todo) => read(`${rows.join("\n")}\nℹ tests ${rows.length}\nℹ suites 0\nℹ todo ${todo}\n`);
+  assert.deepEqual(report(["✔ race (100ms) # detail (0.3ms)"], 0).tests, [id(["race (100ms) # detail"])]);
+  assert.deepEqual(report(["✔ race (100ms) # detail (0.3ms) # EXPECTED FAILURE"], 0).tests, [id(["race (100ms) # detail"], 1, " # EXPECTED FAILURE")]);
+  assert.deepEqual(report(["⚠ race (0.3ms) # takes (100ms)", "✔ calm (1ms)"], 1).tests, [id(["calm"]), id(["race"], 1, " # takes (100ms)")]);
+  for (const rows of [
+    ["✔ race (100ms) # detail (0.944909ms)", "✔ other (0.144789ms) # takes (200ms)"],
+    ["✔ race (0.3ms) # takes (100ms) # TODO"],
+    ["⚠ race (100ms) # detail (0.3ms) # TODO"],
+  ]) {
+    const { tests, problem } = report(rows, 1);
+    assert.equal(tests, null, rows[0]);
+    assert.ok(problem.includes(rows[0]), problem);
+  }
+});
+
+test("a line that may belong to a Node test's name stops the comparison and is named", () => {
+  const run = (output) => ({ ended: true, program: "node", ...read(output) });
+  const totals = (count) => `\nℹ tests ${count}\nℹ suites 0\nℹ todo 0\n`;
+  const [before, after] = ["before", "after"].map((name) => run(`✔ race (100ms)\nℹ ${name} (0.3ms)${totals(1)}`));
+  assert.equal(notTheSame([before], [after]), `Node's report can't be read for certain at "ℹ before (0.3ms)", so the two sides can't be compared`);
+  for (const log of ["✔ built", "⚠ deprecated option"]) {
+    const logged = run(`${log}\n✔ race (1ms)${totals(1)}`);
+    assert.equal(logged.tests, null);
+    assert.ok(notTheSame([logged], [logged]).includes(`at "${log}", so`), log);
+  }
+});
+
+test("a stray check mark changes neither the reason nor the tests of another framework", () => {
+  const output = [
+    "test_a (m.C.test_a) ... ok",
+    "✔ log",
+    "thread 'main' panicked at src/a.rs:3:9:",
+    "real panic message",
+    "running 0 tests",
+  ].join("\n");
+  const parsed = read(output);
+  assert.deepEqual(parsed.tests, identities(["test_a (m.C.test_a)"], "unittest"));
+  assert.equal(parsed.why, "real panic message");
+  assert.equal(parsed.none, false);
+});
+
+test("wrapped --test-name-pattern catches file-only unmatched Node output", () => {
+  const wrapped = read("✔ a.test.mjs (1ms)\nℹ tests 1\nℹ suites 0\n", {
+    command: ["env", "-S", "node --test --test-name-pattern=nope a.test.mjs"],
+    failed: false,
+  });
+  assert.equal(wrapped.none, true);
+});
+
+test("an empty suite cannot stand in for a passing test", () => {
+  const run = (a, b) => ({ ended: true, program: "node", ...read(`✔ ${a} (1ms)\n✔ ${b} (1ms)\nℹ tests 1\nℹ suites 1`) });
+  assert.match(notTheSame([run("suite", "race")], [run("race", "suite")]), /an empty suite/);
+  const skippedSuite = { ended: true, program: "node", ...read("﹣ s (1ms) # SKIP\n✔ race (1ms)\nℹ tests 1\nℹ suites 1\nℹ skipped 0\n") };
+  assert.equal(skippedSuite.ambiguous, false);
+  assert.equal(notTheSame([skippedSuite], [skippedSuite]), "");
+  const emptyWithSkippedTest = { ended: true, program: "node", ...read("✔ s (1ms)\n﹣ t (1ms) # SKIP\n✔ race (1ms)\nℹ tests 2\nℹ suites 1\nℹ skipped 1\n") };
+  assert.equal(emptyWithSkippedTest.ambiguous, true);
+  assert.match(notTheSame([emptyWithSkippedTest], [emptyWithSkippedTest]), /an empty suite/);
+});
+
+const sides = (before, after) => ({ "case.test.mjs": `import test, { describe } from "node:test";\nimport { readdirSync, mkdirSync } from "node:fs";\nimport { state } from "./state.mjs";\nconst run = readdirSync(process.env.RUNS).length;\nmkdirSync(process.env.RUNS + "/" + run);\nif (state === "old") { ${before} } else { ${after} }\n` });
 const BROKEN = 'test("race", () => { throw new Error("lost"); });';
+const compareNode = (before, after, words = []) => check(checkout("old", "new", sides(before, after)), [6, 1, 0], ["node", "--test", ...words, "case.test.mjs"]);
+
+const FIXED = 'test("race", () => {});';
+const suite = (name, body) => `describe(${JSON.stringify(name)}, () => { ${body} });`;
+
+for (const [what, before, after] of [
+  ["multiline suites", suite("a\nb", BROKEN), suite("a\nc", FIXED)],
+  ["literal separators", suite("a", "") + BROKEN.replace("race", "a > race"), suite("a", FIXED)],
+  ["literal occurrence numbers", FIXED + BROKEN, FIXED + FIXED.replace("race", "race (2)")],
+]) {
+  test(`Node comparison distinguishes ${what}`, () => {
+    const { status, said } = compareNode(before, after);
+    assert.equal(status, 1, said);
+    assert.match(said, /repeat before: 6 of 6 runs failed[\s\S]*repeat after: NOT PROVEN: without the change this didn't run:/);
+  });
+}
+
+test("Node comparison accepts the same multiline suite on both sides", () => {
+  const { status, said } = compareNode(suite("a\nb", BROKEN), suite("a\nb", FIXED));
+  assert.equal(status, 0, said);
+  assert.match(said, /repeat after: PROVEN:/);
+});
+
+for (const [how, wrap, skip] of [
+  ["run directly", (words) => words],
+  ["behind env -S", (words) => ["env", "-S", words.join(" ")], process.platform === "win32" && "Windows has no env"],
+]) {
+  test(`a JUnit report of Node tests ${how} names no tests, so it proves nothing`, { skip }, () => {
+    const files = sides(BROKEN.replace("race", "removed failing test"), FIXED.replace("race", "different passing test"));
+    const { status, said } = check(checkout("old", "new", files), [6, 1, 0], wrap(["node", "--test", "--test-reporter=junit", "case.test.mjs"]));
+    assert.equal(status, 1, said);
+    assert.match(said, /repeat before: 6 of 6 runs failed[\s\S]*repeat after: NOT PROVEN: its output doesn't name the tests that ran/);
+  });
+}
+
+test("skipping an expected failure cannot prove a fix", () => {
+  const control = 'test("control", () => {});';
+  const { status, said } = compareNode(control + 'test("race", { expectFailure: true }, () => {});', control + 'test.skip("race", () => {});');
+  assert.equal(status, 1, said);
+  assert.match(said, /repeat before: 6 of 6 runs failed[\s\S]*NOT PROVEN: with the change this didn't run: race/);
+});
+
+test("skipping an executed TODO cannot hide an error after the test returns", () => {
+  const run = (option) => `test("control", () => {}); test("race", { ${option}: true }, () => { setImmediate(() => { throw Error("lost"); }); });`;
+  const { status, said } = check(checkout("old", "new", sides(run("todo"), run("skip"))), [6, 1, 0], ["node", "--test-reporter=spec", "case.test.mjs"]);
+  assert.equal(status, 1, said);
+  assert.match(said, /repeat before: 6 of 6 runs failed[\s\S]*NOT PROVEN: with the change this didn't run: race/);
+});
+
+test("a fix behind a TODO whose note holds a duration is proven", () => {
+  const options = '{ todo: "takes (100ms)" }';
+  const late = (body) => `test("race", ${options}, () => { ${body} }); describe("suite", () => { test("inner", () => {}); });`;
+  const compare = (after) => check(checkout("old", "new", sides(late('setImmediate(() => { throw Error("lost"); });'), after)), [6, 1, 0], ["node", "--test-reporter=spec", "case.test.mjs"]).said;
+  assert.match(compare(late("")), /repeat after: PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+  assert.match(compare(late("").replace("100ms", "200ms")), /NOT PROVEN: without the change this didn't run: race # takes \(200ms\)/);
+});
+
+test("a Node test named with a duration and # detail compares equal across runs", () => {
+  const failing = 'test("race (100ms) # detail", () => { throw new Error("lost"); });';
+  const passing = 'test("race (100ms) # detail", () => {});';
+  const same = check(checkout("old", "new", sides(failing, passing)), [6, 1, 0], ["node", "--test-reporter=spec", "case.test.mjs"]);
+  assert.equal(same.status, 0, same.said);
+  assert.match(same.said, /repeat after: PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+  const withTodo = check(checkout("old", "new", sides(`${failing} test.todo("other");`, `${passing} test.todo("other");`)), [6, 1, 0], ["node", "--test-reporter=spec", "case.test.mjs"]);
+  assert.equal(withTodo.status, 1, withTodo.said);
+  assert.match(withTodo.said, /repeat after: NOT PROVEN: Node's report can't be read for certain at ".* race \(100ms\) # detail/);
+  const renamed = check(checkout("old", "new", sides(failing, passing.replace("100ms", "200ms"))), [6, 1, 0], ["node", "--test-reporter=spec", "case.test.mjs"]);
+  assert.equal(renamed.status, 1, renamed.said);
+  assert.match(renamed.said, /repeat after: NOT PROVEN: without the change this didn't run: race \(200ms\) # detail/);
+  const withSkippedSuite = check(checkout("old", "new", sides(`describe.skip("s", () => { test("inner", () => {}); }); ${BROKEN}`, `describe.skip("s", () => { test("inner", () => {}); }); ${FIXED}`)), [6, 1, 0], ["node", "--test-reporter=spec", "case.test.mjs"]);
+  assert.equal(withSkippedSuite.status, 0, withSkippedSuite.said);
+  assert.match(withSkippedSuite.said, /repeat after: PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+});
 
 test("a test that is skipped, renamed or gone with the change is never proof", () => {
-  const compare = (after, words = []) => check(checkout("old", "new", sides(BROKEN, after)), [6, 1, 0], ["node", "--test", ...words, "case.test.mjs"]).said;
-  assert.match(compare('test("race", () => {});'), /PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+  const compare = (after, words = []) => compareNode(BROKEN, after, words).said;
+  assert.match(compare(BROKEN.replace("test(", "test.todo(")), /NOT PROVEN: without the change this didn't run: race # TODO/);
+  assert.match(compare(FIXED), /PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
   assert.match(compare('test("race", { skip: true }, () => {});'), /NOT PROVEN: with the change, the command ran no test/);
   const suites = (first) => `describe("a", () => { ${first} }); describe("b", () => { test("race", () => {}); });`;
-  const gone = check(checkout("old", "new", { "case.test.mjs": sides(suites(BROKEN), suites("")) ["case.test.mjs"].replace("import test from", "import test, { describe } from") }), [6, 1, 0], ["node", "--test", "case.test.mjs"]).said;
+  const gone = compareNode(suites(BROKEN), suites("")).said;
   assert.match(gone, /repeat before: 6 of 6 runs failed[\s\S]*NOT PROVEN: with the change this didn't run: a > race$/m);
   assert.match(compare('test("other", () => {});'), /NOT PROVEN: without the change this didn't run: other/);
-  assert.match(compare('test("race", () => {});', ["--test-reporter=tap"]), /NOT PROVEN: its output doesn't name the tests that ran/);
+  assert.match(compare(FIXED, ["--test-reporter=tap"]), /NOT PROVEN: its output doesn't name the tests that ran/);
   const later = compare('if (run === 0) test("race", () => {}); else test("race", { skip: true }, () => {});');
   assert.match(later, /NOT PROVEN: with the change, run 2 ran no test/);
   assert.match(compare('if (run % 2) test("calm", () => {}); test("race", () => {});'), /NOT PROVEN: with the change, not every run had the same tests: calm/);
@@ -331,6 +610,56 @@ test("Python counts as proof only when its output names the tests", () => {
   assert.match(said, /repeat before: {3}6x AssertionError: True is not false/);
   const setup = { "case_test.py": 'import unittest\nold = "old" in open("state.mjs").read()\nclass T(unittest.TestCase):\n    def setUp(self):\n        __import__("no_such_module" if old else "json")\n    def test_race(self):\n        pass\n' };
   assert.match(check(checkout("old", "new", setup), [6, 3, 0], [python, "-m", "unittest", "-v", "case_test"]).said, /NOT PROVEN: without the change the code doesn't load: ModuleNotFoundError: No module named 'no_such_module'/);
+  const banner = { "case_test.py": 'import sys, unittest\nprint("✔ prepared", file=sys.stderr)\nold = "old" in open("state.mjs").read()\nclass T(unittest.TestCase):\n    def test_race(self):\n        self.assertFalse(old)\n' };
+  const afterBanner = check(checkout("old", "new", banner), [6, 3, 0], [python, "-m", "unittest", "-v", "case_test"]);
+  assert.equal(afterBanner.status, 0, afterBanner.said);
+  assert.match(afterBanner.said, /repeat after: PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+});
+
+test("skipping a Python test cannot prove a fix behind a passing Node test", () => {
+  const python = process.platform === "win32" ? "python" : "python3";
+  const files = {
+    "control.test.mjs": 'import test from "node:test"; test("control", () => {});',
+    "case_test.py": 'import unittest\nstate = open("state.mjs").read()\nclass T(unittest.TestCase):\n    @unittest.skipIf("skipped" in state, "no")\n    def test_race(self):\n        self.assertNotIn("old", state)\n',
+    "both.mjs": `import { spawnSync } from "node:child_process";\nfor (const [program, ...words] of [[process.execPath, "--test", "--test-reporter=spec", "control.test.mjs"], [${JSON.stringify(python)}, "-m", "unittest", "-v", "case_test"]]) process.exitCode ||= spawnSync(program, words, { stdio: "inherit" }).status;\n`,
+  };
+  const skipped = check(checkout("old", "skipped", files), [6, 1, 0], ["node", "both.mjs"]);
+  assert.equal(skipped.status, 1, skipped.said);
+  assert.match(skipped.said, /repeat before: 6 of 6 runs failed[\s\S]*NOT PROVEN: with the change this didn't run: test_race \(case_test\.T[.\w]*\) \[unittest\]/);
+  const fixed = check(checkout("old", "new", files), [6, 1, 0], ["node", "both.mjs"]);
+  assert.equal(fixed.status, 0, fixed.said);
+  assert.match(fixed.said, /repeat after: PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+});
+
+test("a wrapper's second command is proven after a passing or an empty Node run", () => {
+  const python = process.platform === "win32" ? "python" : "python3";
+  const node = [process.execPath, "--test", "--test-reporter=spec"];
+  const wrapper = (...commands) => `import { spawnSync } from "node:child_process";\nfor (const [program, ...words] of ${JSON.stringify(commands)}) process.exitCode ||= spawnSync(program, words, { stdio: "inherit" }).status;\n`;
+  const files = {
+    ...sides(BROKEN, FIXED),
+    "control.test.mjs": 'import test from "node:test"; test("control", () => {});',
+    "none.mjs": "",
+    "case_test.py": 'import unittest\nclass T(unittest.TestCase):\n    def test_race(self):\n        self.assertNotIn("old", open("state.mjs").read())\n',
+    "twice.mjs": wrapper([...node, "control.test.mjs"], [...node, "case.test.mjs"]),
+    "empty.mjs": wrapper([...node, "--test-isolation=none", "none.mjs"], [python, "-m", "unittest", "-v", "case_test"]),
+  };
+  for (const file of ["twice.mjs", "empty.mjs"]) {
+    const { status, said } = check(checkout("old", "new", files), [6, 1, 0], ["node", file]);
+    assert.equal(status, 0, said);
+    assert.match(said, /repeat after: PROVEN: 6 of 6 runs failed without the change, 0 of 6 with it/);
+  }
+});
+
+test("removing a Node run that dies before its totals is no fix", () => {
+  const python = process.platform === "win32" ? "python" : "python3";
+  const files = {
+    "case_test.py": "import unittest\nclass T(unittest.TestCase):\n    def test_calm(self):\n        pass\n",
+    "dies.mjs": 'import test from "node:test"; test("control", () => {}); test("race", async () => { await new Promise((next) => setTimeout(next, 100)); process.exit(1); });',
+    "both.mjs": `import { spawnSync } from "node:child_process";\nimport { state } from "./state.mjs";\nconst commands = [[${JSON.stringify(python)}, "-m", "unittest", "-v", "case_test"]];\nif (state === "old") commands.push([process.execPath, "--test-reporter=spec", "dies.mjs"]);\nfor (const [program, ...words] of commands) process.exitCode ||= spawnSync(program, words, { stdio: "inherit" }).status;\n`,
+  };
+  const { status, said } = check(checkout("old", "new", files), [6, 1, 0], ["node", "both.mjs"]);
+  assert.equal(status, 1, said);
+  assert.match(said, /repeat before: 6 of 6 runs failed[\s\S]*NOT PROVEN: Node's report can't be read for certain at "✔ control/);
 });
 
 test("output of many megabytes is read to its end", () => {

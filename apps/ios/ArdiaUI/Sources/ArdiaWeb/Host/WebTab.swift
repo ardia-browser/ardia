@@ -42,6 +42,7 @@ public final class WebTab: NSObject {
   private var refusedSite: UntrustedSite?
   private var committedGeneration = 0
   private var startedGeneration = 0
+  var loads: [Int] { [startedGeneration, committedGeneration] }
   private let mediaProxy = ScriptMessageProxy()
   let loginProxy = ScriptMessageProxy()
   let zapProxy = ScriptMessageProxy()
@@ -1018,20 +1019,10 @@ public final class WebTab: NSObject {
     return RGB(red: Double(red), green: Double(green), blue: Double(blue)).clamped
   }
 
-  private func themeChanged(_ color: UIColor?) {
-    guard let color else {
-      state.themeColor = nil
-      state.tone = nil
-      return
-    }
-    var red: CGFloat = 0
-    var green: CGFloat = 0
-    var blue: CGFloat = 0
-    var alpha: CGFloat = 0
-    guard color.getRed(&red, green: &green, blue: &blue, alpha: &alpha), alpha > 0.5 else { return }
-    let rgb = RGB(red: Double(red), green: Double(green), blue: Double(blue)).clamped
+  func themeChanged(_ color: UIColor?) {
+    let rgb = color.flatMap(Self.rgb)
     state.themeColor = rgb
-    state.tone = PageTone.of(red: rgb.red, green: rgb.green, blue: rgb.blue)
+    state.tone = rgb.map { PageTone.of(red: $0.red, green: $0.green, blue: $0.blue) }
   }
 
   private func receiveMedia(_ message: WKScriptMessage) {
@@ -1243,7 +1234,9 @@ extension WebTab: WKNavigationDelegate {
     let canView = navigationResponse.canShowMIMEType
     let name = DownloadName.shown(suggested: navigationResponse.response.suggestedFilename, url: navigationResponse.response.url)
     let earlierEnds = processEnds
-    let answer = await ask(.download(fileName: name, canView: canView), host: navigationResponse.response.url?.host() ?? state.barHost)
+    let answer = await ask(
+      .download(fileName: name, canView: canView, mimeType: navigationResponse.response.mimeType),
+      host: navigationResponse.response.url?.host() ?? state.barHost)
     guard webView === self.webView else { return .cancel }
     switch answer {
     case .accepted: return .download
@@ -1385,8 +1378,9 @@ extension WebTab: WKNavigationDelegate {
 
   public func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
     let host = navigationResponse.response.url?.host() ?? state.barHost
+    let mimeType = navigationResponse.response.mimeType
     let confirm: DownloadCenter.Confirmation = { [weak self] name in
-      guard let self, case .accepted = await self.ask(.download(fileName: name, canView: false), host: host) else { return false }
+      guard let self, case .accepted = await self.ask(.download(fileName: name, canView: false, mimeType: mimeType), host: host) else { return false }
       return true
     }
     session?.downloads.track(download, isPrivate: isPrivate, site: isPrivate ? nil : state.barHost, confirm: navigationResponse.isForMainFrame ? nil : confirm)

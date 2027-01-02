@@ -36,7 +36,8 @@ use wayland_protocols_wlr::layer_shell::v1::client::zwlr_layer_surface_v1;
 use crate::linux::open_pickers::OpenPickers;
 use crate::linux::wayland::{display::WaylandDisplay, serial::SerialKind};
 use crate::linux::{
-    Globals, Output, PendingActivation, WaylandClientStatePtr, WindowMoveStart, get_window,
+    Globals, ImeInput, Output, PendingActivation, WaylandClientStatePtr, WindowMoveStart,
+    get_window,
 };
 use gpui::{
     AnyWindowHandle, Bounds, Capslock, Corners, Decorations, DevicePixels, ExternalDragPayload,
@@ -160,6 +161,7 @@ pub struct WaylandWindowState {
     kde_blur: Option<org_kde_kwin_blur::OrgKdeKwinBlur>,
     background_effects: Option<ext_background_effect_surface_v1::ExtBackgroundEffectSurfaceV1>,
     viewport: Option<wp_viewport::WpViewport>,
+    fractional_scale: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
     outputs: HashMap<ObjectId, Output>,
     display: Option<(ObjectId, Output)>,
     pub(crate) globals: Globals,
@@ -693,6 +695,7 @@ impl WaylandWindowState {
         mut surface_state: WaylandSurfaceState,
         appearance: WindowAppearance,
         viewport: Option<wp_viewport::WpViewport>,
+        fractional_scale: Option<wp_fractional_scale_v1::WpFractionalScaleV1>,
         client: WaylandClientStatePtr,
         globals: Globals,
         gpu_context: gpui_wgpu::GpuContext,
@@ -731,10 +734,7 @@ impl WaylandWindowState {
                     decoration.destroy();
                 }
                 surface_state.destroy();
-                if let Some(viewport) = &viewport {
-                    viewport.destroy();
-                }
-                surface.destroy();
+                destroy_surface(&surface, viewport.as_ref(), fractional_scale.as_ref());
                 return Err(error);
             }
         };
@@ -764,6 +764,7 @@ impl WaylandWindowState {
             kde_blur: None,
             background_effects: None,
             viewport,
+            fractional_scale,
             globals,
             outputs: HashMap::default(),
             display: None,
@@ -1075,6 +1076,23 @@ enum FrameLoop {
     Parked,
 }
 
+impl FrameLoop {
+    fn finish_resize_before_configure(
+        self,
+        interactive_resize: bool,
+        redraw_requested: bool,
+        next_resizing: Option<bool>,
+    ) -> bool {
+        interactive_resize
+            && redraw_requested
+            && next_resizing == Some(false)
+            && matches!(
+                self,
+                Self::Scheduled | Self::AwaitingCallback | Self::RetryScheduled
+            )
+    }
+}
+
 #[derive(Default)]
 struct PageInput {
     keeps_pointer: bool,
@@ -1287,9 +1305,37 @@ impl<T: PartialEq> FrameCallbacks<T> {
 #[cfg(test)]
 mod frame_callback_tests {
     use super::{
-        FRAME_CALLBACK_TIMEOUT as TIMEOUT, FrameCallbacks, Instant, PresentationState,
+        FRAME_CALLBACK_TIMEOUT as TIMEOUT, FrameCallbacks, FrameLoop, Instant, PresentationState,
         WindowVisibility, frame_timeout, wgpu::PresentMode,
     };
+
+    #[test]
+    fn resize_end_preserves_the_last_unpresented_configure() {
+        for (phase, queued) in [
+            (FrameLoop::Unconfigured, false),
+            (FrameLoop::Ticking, false),
+            (FrameLoop::RescheduleRequested, false),
+            (FrameLoop::PresentationFailed, false),
+            (FrameLoop::AwaitingCallback, true),
+            (FrameLoop::Holding, false),
+            (FrameLoop::Scheduled, true),
+            (FrameLoop::RetryScheduled, true),
+            (FrameLoop::Parked, false),
+        ] {
+            for resizing in [false, true] {
+                for dirty in [false, true] {
+                    for next in [None, Some(true), Some(false)] {
+                        let finish = phase.finish_resize_before_configure(resizing, dirty, next);
+                        if queued && resizing && dirty && next == Some(false) {
+                            assert!(finish, "the resize serial was superseded in {phase:?}");
+                        } else {
+                            assert!(!finish, "unexpected extra draw in {phase:?}");
+                        }
+                    }
+                }
+            }
+        }
+    }
 
     fn pending() -> FrameCallbacks<u32> {
         FrameCallbacks {
@@ -1419,11 +1465,19 @@ mod frame_callback_tests {
 }
 
 pub(crate) struct WaylandWindow(pub WaylandWindowStatePtr);
-pub enum ImeInput {
-    InsertText(String),
-    SetMarkedText(String),
-    UnmarkText,
-    DeleteText,
+
+pub(super) fn destroy_surface(
+    surface: &wl_surface::WlSurface,
+    viewport: Option<&wp_viewport::WpViewport>,
+    fractional_scale: Option<&wp_fractional_scale_v1::WpFractionalScaleV1>,
+) {
+    if let Some(viewport) = viewport {
+        viewport.destroy();
+    }
+    if let Some(fractional_scale) = fractional_scale {
+        fractional_scale.destroy();
+    }
+    surface.destroy();
 }
 
 impl Drop for WaylandWindow {
@@ -1470,14 +1524,11 @@ impl Drop for WaylandWindow {
         // decorations are gone. layer_surface has no dependencies.
         state.surface_state.destroy();
 
-        // Viewport must be destroyed before the wl_surface.
-        // See https://wayland.app/protocols/viewporter#wp_viewport
-        if let Some(viewport) = &state.viewport {
-            viewport.destroy();
-        }
-
-        // The wl_surface itself should always be destroyed last.
-        state.surface.destroy();
+        destroy_surface(
+            &state.surface,
+            state.viewport.as_ref(),
+            state.fractional_scale.as_ref(),
+        );
 
         client.drop_window(&surface_id);
         let state_ptr = self.0.clone();
@@ -1524,9 +1575,10 @@ impl WaylandWindow {
         )
         .inspect_err(|_| surface.destroy())?;
 
-        if let Some(fractional_scale_manager) = globals.fractional_scale_manager.as_ref() {
-            fractional_scale_manager.get_fractional_scale(&surface, &globals.qh, surface.id());
-        }
+        let fractional_scale = globals
+            .fractional_scale_manager
+            .as_ref()
+            .map(|manager| manager.get_fractional_scale(&surface, &globals.qh, surface.id()));
 
         let viewport = globals
             .viewporter
@@ -1583,6 +1635,7 @@ impl WaylandWindow {
                 surface_state,
                 appearance,
                 viewport,
+                fractional_scale,
                 client,
                 globals,
                 gpu_context,
@@ -1657,8 +1710,14 @@ impl WaylandWindowStatePtr {
 
     pub(crate) fn begin_window_move(&self, press: Option<u32>) {
         let state = self.state.borrow();
-        let serial =
-            press.unwrap_or_else(|| state.client.get_serial(SerialKind::MousePress).as_raw());
+        let Some(serial) = press.or_else(|| {
+            state
+                .client
+                .get_serial(SerialKind::MousePress)
+                .map(|s| s.as_raw())
+        }) else {
+            return;
+        };
         if let (Some(toplevel), Some(seat)) =
             (state.surface_state.toplevel(), state.globals.seat.get())
         {
@@ -2148,6 +2207,20 @@ impl WaylandWindowStatePtr {
 
     pub fn handle_xdg_surface_event(&self, event: xdg_surface::Event) {
         if let xdg_surface::Event::Configure { serial } = event {
+            let finish_resize = {
+                let state = self.state.borrow();
+                self.frame_loop.get().finish_resize_before_configure(
+                    state.interactive_resize,
+                    state.redraw_requested,
+                    state
+                        .in_progress_configure
+                        .as_ref()
+                        .map(|next| next.resizing),
+                )
+            };
+            if finish_resize {
+                self.frame(None, FrameRequestSource::LocalSchedule);
+            }
             {
                 let mut state = self.state.borrow_mut();
                 if let Some(window_controls) = state.in_progress_window_controls.take() {
@@ -2557,29 +2630,14 @@ impl WaylandWindowStatePtr {
         }
     }
 
-    pub fn handle_ime(&self, ime: ImeInput) {
+    pub(crate) fn handle_ime(&self, input: ImeInput) {
         if self.is_blocked() {
             return;
         }
         let mut state = self.state.borrow_mut();
         if let Some(mut input_handler) = state.input_handler.take() {
             drop(state);
-            match ime {
-                ImeInput::InsertText(text) => {
-                    input_handler.replace_text_in_range(None, &text);
-                }
-                ImeInput::SetMarkedText(text) => {
-                    input_handler.replace_and_mark_text_in_range(None, &text, None);
-                }
-                ImeInput::UnmarkText => {
-                    input_handler.unmark_text();
-                }
-                ImeInput::DeleteText => {
-                    if let Some(marked) = input_handler.marked_text_range() {
-                        input_handler.replace_text_in_range(Some(marked), "");
-                    }
-                }
-            }
+            input.dispatch(&mut input_handler);
             self.state.borrow_mut().input_handler = Some(input_handler);
         }
     }
@@ -3238,23 +3296,7 @@ impl PlatformWindow for WaylandWindow {
         }
         let mut state = self.borrow_mut();
         let state = &mut *state;
-        let window_area = inset_by_tiling(
-            state.bounds.map_origin(|_| px(0.0)),
-            state.inset(),
-            state.tiling,
-        );
-        let round = state.client_corner_radii;
-        let square_area = native_window_area(window_area, round);
-        let shape =
-            self.0
-                .native_views
-                .rounds_page_corners()
-                .then(|| super::native_views::WindowShape {
-                    area: native_window_area(window_area, Corners::default()),
-                    square_area,
-                    radii: round.map(|radius| f32::from(*radius)),
-                });
-        let window_area = shape.map_or(square_area, |shape| shape.area);
+        let (window_area, shape) = page_window(state, self.0.native_views.rounds_page_corners());
         let Some(renderer) = &mut state.renderer else {
             return false;
         };
@@ -3415,7 +3457,9 @@ impl PlatformWindow for WaylandWindow {
 
     fn show_window_menu(&self, position: Point<Pixels>) {
         let state = self.borrow();
-        let serial = state.client.get_serial(SerialKind::MousePress);
+        let Some(serial) = state.client.get_serial(SerialKind::MousePress) else {
+            return;
+        };
         if let (Some(toplevel), Some(seat)) =
             (state.surface_state.toplevel(), state.globals.seat.get())
         {
@@ -3461,12 +3505,9 @@ impl PlatformWindow for WaylandWindow {
         }
         if let (Some(toplevel), Some(seat)) =
             (state.surface_state.toplevel(), state.globals.seat.get())
+            && let Some(serial) = state.client.get_serial(SerialKind::MousePress)
         {
-            toplevel.resize(
-                &seat,
-                state.client.get_serial(SerialKind::MousePress).as_raw(),
-                edge.to_xdg(),
-            )
+            toplevel.resize(&seat, serial.as_raw(), edge.to_xdg());
         }
     }
 
@@ -3605,6 +3646,12 @@ impl PlatformWindow for WaylandWindow {
 
     fn shapes_native_window(&self) -> bool {
         self.0.native_views.rounds_page_corners()
+    }
+
+    fn native_view_size(&self, bounds: Bounds<gpui::ScaledPixels>) -> Option<Size<i32>> {
+        let state = self.borrow();
+        let (window, _) = page_window(&state, self.0.native_views.rounds_page_corners());
+        super::native_views::lone_page_size(bounds, state.scale, window)
     }
 
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
@@ -4357,6 +4404,25 @@ fn compute_outer_size(
     })
 }
 
+fn page_window(
+    state: &WaylandWindowState,
+    rounds_page_corners: bool,
+) -> (Bounds<i32>, Option<super::native_views::WindowShape>) {
+    let window_area = inset_by_tiling(
+        state.bounds.map_origin(|_| px(0.0)),
+        state.inset(),
+        state.tiling,
+    );
+    let round = state.client_corner_radii;
+    let square_area = native_window_area(window_area, round);
+    let shape = rounds_page_corners.then(|| super::native_views::WindowShape {
+        area: native_window_area(window_area, Corners::default()),
+        square_area,
+        radii: round.map(|radius| f32::from(*radius)),
+    });
+    (shape.map_or(square_area, |shape| shape.area), shape)
+}
+
 fn native_window_area(window_area: Bounds<Pixels>, radii: Corners<Pixels>) -> Bounds<i32> {
     let window_area = gpui::native_view_area(window_area, radii);
     Bounds::from_corners(
@@ -4393,14 +4459,10 @@ fn inset_by_tiling(mut bounds: Bounds<Pixels>, inset: Pixels, tiling: Tiling) ->
 const MAX_WAYLAND_WIRE_STRING_BYTES: usize = 2048;
 
 fn truncate_wayland_wire_string(value: &str) -> String {
-    if value.len() <= MAX_WAYLAND_WIRE_STRING_BYTES {
-        return value.to_owned();
-    }
-    let mut end = MAX_WAYLAND_WIRE_STRING_BYTES;
-    while end > 0 && !value.is_char_boundary(end) {
-        end -= 1;
-    }
-    value[..end].to_owned()
+    let prefix = &value[..value.floor_char_boundary(MAX_WAYLAND_WIRE_STRING_BYTES)];
+    let mut encoded = prefix.replace('\0', "\u{fffd}");
+    encoded.truncate(encoded.floor_char_boundary(MAX_WAYLAND_WIRE_STRING_BYTES));
+    encoded
 }
 
 #[cfg(test)]
@@ -4413,6 +4475,30 @@ mod wayland_wire_string_tests {
         let payload_with_nul = value.len() + 1;
         let padded_payload = (payload_with_nul + 3) & !3;
         8 + 4 + padded_payload
+    }
+
+    #[test]
+    fn xdg_can_encode_titles_with_embedded_nuls() {
+        use super::xdg_toplevel::{Request, XdgToplevel};
+        use wayland_client::{Connection, Proxy};
+
+        let (client, _server) = std::os::unix::net::UnixStream::pair().unwrap();
+        let connection = Connection::from_socket(client).unwrap();
+        let window = XdgToplevel::inert(connection.backend().downgrade());
+        for input in ["a\0🦀", "\0", "x\0".repeat(2048).as_str()] {
+            let title = truncate_wayland_wire_string(input);
+            window
+                .write_request(
+                    &connection,
+                    Request::SetTitle {
+                        title: title.clone(),
+                    },
+                )
+                .unwrap();
+            assert!(title.len() <= MAX_WAYLAND_WIRE_STRING_BYTES);
+            assert!(input.replace('\0', "\u{fffd}").starts_with(&title));
+        }
+        assert_eq!(truncate_wayland_wire_string("a\0🦀"), "a\u{fffd}🦀");
     }
 
     #[test]

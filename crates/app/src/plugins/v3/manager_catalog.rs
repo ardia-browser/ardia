@@ -521,23 +521,23 @@ impl Manager {
 
     pub fn remove_confirmed_user(&self, id: &str, confirmed: &RemovalIdentity) -> PluginRemoval {
         let _serial = self.removal_turn();
+        let changed = || PluginRemoval {
+            reason: Some("It changed while you were deciding. Try again.".into()),
+            ..PluginRemoval::default()
+        };
         if self.user_removal_identity_on_disk(id).as_ref() != Some(confirmed) {
-            return PluginRemoval {
-                removed: false,
-                reason: Some("It changed while you were deciding. Try again.".into()),
-                secrets: None,
-            };
+            return changed();
         }
-        match self.uninstall_locked(id) {
-            Ok(()) => PluginRemoval {
+        match self.remove_installed_folder_locked(id) {
+            Ok(true) => PluginRemoval {
                 removed: true,
-                reason: None,
-                secrets: None,
+                reason: self.forget_uninstalled_locked(id).err(),
+                secrets: self.clear_secrets_later(id),
             },
+            Ok(false) => changed(),
             Err(problem) => PluginRemoval {
-                removed: !self.ids().iter().any(|known| known == id),
                 reason: Some(problem),
-                secrets: None,
+                ..PluginRemoval::default()
             },
         }
     }

@@ -108,6 +108,7 @@ nonisolated public struct AirTrafficRule: Identifiable, Hashable, Sendable, Coda
 public nonisolated protocol AirTrafficMatching: Sendable {
   func firstMatch(in rules: [AirTrafficRule], href: String) -> String?
   func problem(with condition: AirTrafficCondition) -> String?
+  func storedEntries(in text: String) -> [String]
 }
 
 public nonisolated struct SimpleAirTrafficMatcher: AirTrafficMatching {
@@ -134,6 +135,14 @@ public nonisolated struct SimpleAirTrafficMatcher: AirTrafficMatching {
         return String(localized: "it matches every link; pick Any link for that")
       }
       return text.utf8.count > 2048 ? String(localized: "keep it under 2048 characters") : nil
+    }
+  }
+
+  public func storedEntries(in text: String) -> [String] {
+    guard !text.allSatisfy(\.isWhitespace) else { return [] }
+    let list = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [Any] ?? [text]
+    return list.compactMap { entry in
+      (try? JSONSerialization.data(withJSONObject: entry, options: [.fragmentsAllowed, .sortedKeys, .withoutEscapingSlashes])).map { String(decoding: $0, as: UTF8.self) }
     }
   }
 

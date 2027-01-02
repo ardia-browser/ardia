@@ -1,5 +1,5 @@
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
 
@@ -7,6 +7,7 @@ use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, Bool};
 use objc2::{class, msg_send};
 use objc2_foundation::{NSArray, NSData, NSString};
+use sha2::{Digest, Sha256};
 
 use super::{bundle_path, defaults, image_of};
 use crate::app_icon_choice::REGISTERS_WITH_LAUNCH_SERVICES;
@@ -56,7 +57,7 @@ unsafe extern "C" {
     fn LSRegisterURL(url: *const c_void, update: u8) -> i32;
 }
 
-fn register_with_launch_services(path: &std::path::Path) -> bool {
+fn register_with_launch_services(path: &Path) -> bool {
     let url = objc2_foundation::NSURL::fileURLWithPath_isDirectory(
         &NSString::from_str(&path.to_string_lossy()),
         true,
@@ -73,7 +74,7 @@ fn register_with_launch_services(path: &std::path::Path) -> bool {
 
 static WORKSPACE_ICON_LOCK: Mutex<()> = Mutex::new(());
 
-pub fn probe(bundle: &std::path::Path) -> IconProbe {
+pub fn probe(bundle: &Path) -> IconProbe {
     crate::bundle_icon::probe_icon(bundle, icns_decodes)
 }
 
@@ -225,6 +226,27 @@ impl IconDisk for BundleDisk {
             }
             done.as_bool()
         })
+    }
+
+    fn artwork(&self, id: &str) -> Option<String> {
+        let digest = Sha256::digest(super::artwork(id)?);
+        Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    }
+
+    fn copy_icon(&self, _turn: &Turn<'_>, update: &Path) -> bool {
+        crate::bundle_icon::copy_custom_icon(&self.path, update)
+            .inspect_err(|problem| {
+                log::warn!(
+                    "[app-icon] couldn't copy the picked icon to the update; Finder and the Dock show the default one until Ardia opens again: {problem}"
+                );
+            })
+            .is_ok()
+    }
+
+    fn clear_copied_icon(&self, _turn: &Turn<'_>, update: &Path) {
+        if let Err(problem) = crate::bundle_icon::clear_custom_icon(update) {
+            log::warn!("[app-icon] couldn't take an earlier pick off the update: {problem}");
+        }
     }
 
     fn reregister(&self) -> Registration {

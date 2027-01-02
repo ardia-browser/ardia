@@ -1,0 +1,16 @@
+id: browse-command-counts-only-missing-words
+language: TypeScript
+severity: error
+message: "This refuses a missing word but not one too many, so `auth show work extra` runs as `auth show work`."
+note: "Call need($WORDS, least, usage, most), or compare with !== when the command takes an exact number of words."
+files:
+  - plugins/cli/ts/src/browse/**/*.ts
+rule:
+  any:
+    - pattern: if ($WORDS.length < $LEAST) throw new Usage($TEXT);
+    - pattern: if ($WORDS.length === 0) throw new Usage($TEXT);
+constraints:
+  WORDS:
+    regex: ^(args|given|positional|positionals|words)$
+  TEXT:
+    regex: "^[\"`]Usage:"

@@ -129,6 +129,7 @@ class WaylandHostTests(unittest.TestCase):
         self.assertIn('IsRunningOnWayland()', create)
         self.assertRegex(create, r'ShownBrowserIn\(\s*hosted_, extension_view_browsers_, parent, profile\)')
         self.assertIn('InheritWaylandViewport(browser, shown, parent)', create)
+        self.assertRegex(create, r'InheritWaylandViewport\(browser, shown, parent\);\s*SizeHiddenPage\(browser\);')
         wayland = (LINUX / 'ac_linux_wayland_host.cc').read_text()
         self.assertRegex(wayland, r'if \(WaylandPageAttachedTo\(shown, parent\)\) \{\s*'
                                   r'ui::ArdiaWaylandHostedInheritViewport\(WidgetOf\(browser\), WidgetOf\(shown\)\)')
@@ -191,6 +192,16 @@ class WaylandHostTests(unittest.TestCase):
             platform[shared:],
             r'if \(shares_display\) \{\s*connection_->event_source\(\)->StartProcessingEvents\(\);\s*\}',
         )
+
+    def test_a_fatal_display_error_stops_polling_and_requests_shutdown_once(self):
+        text = PATCH.read_text()
+        watcher = 'ui/events/platform/wayland/wayland_event_watcher.cc'
+        method = patched_function(text, watcher, 'void WaylandEventWatcher::WlDisplayCheckForErrors()')
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, 'display_error.inc').write_text(method)
+            output = compile_and_run(self, 'wayland-display-error', [ROOT / 'tests/fixtures/wayland_display_error.cc'],
+                                     extra_includes=[directory])
+        self.assertEqual(output, 'ok\n')
 
     def test_the_polling_thread_never_waits_on_a_ui_thread_that_is_stopping_it(self):
         watcher = added_lines(PATCH.read_text(), 'ui/events/platform/wayland/wayland_event_watcher.cc')

@@ -600,3 +600,48 @@ fn moving_a_private_tab_to_a_new_window_is_refused_before_a_window_opens() {
         assert_eq!(window_of(&tab), Some(private.clone()), "{command}");
     }
 }
+
+#[test]
+fn replace_pinned_url_runs_only_on_a_pinned_tab_that_left_its_address() {
+    let app = routed_app();
+    let window = app.focused_window().expect("a window");
+    let tab = app
+        .store()
+        .snapshot()
+        .active_tab(window.as_str())
+        .expect("a page")
+        .id
+        .clone();
+    let home = "https://routes.example/";
+    let section = "https://routes.example/#section";
+    let away = "https://elsewhere.example/";
+    for (pinned, url, replaced) in [
+        (false, away, None),
+        (true, home, Some(home)),
+        (true, section, Some(home)),
+        (true, away, Some(away)),
+    ] {
+        let show = |url: &str| {
+            app.dispatch_action(Action::UpdatePage {
+                tab: tab.clone(),
+                update: state::PageUpdate {
+                    url: Some(url.into()),
+                    ..state::PageUpdate::default()
+                },
+            })
+            .expect("the page moved");
+        };
+        show(home);
+        app.dispatch_action(Action::SetPin {
+            tab: tab.clone(),
+            pin: pinned.then_some(state::model::TabPin::Row),
+        })
+        .expect("the pin changed");
+        show(url);
+        let ran = app.run_command("replacePinnedUrl", None).is_ok();
+        assert_eq!(ran, url == away && pinned, "{url}, pinned: {pinned}");
+        let state = app.store().snapshot();
+        let address = state.tabs[&tab].pinned_url.as_deref();
+        assert_eq!(address, replaced, "{url}, pinned: {pinned}");
+    }
+}

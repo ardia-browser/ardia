@@ -3,7 +3,6 @@ package com.ardia.android.ui
 import android.app.role.RoleManager
 import android.content.Context
 import android.content.Intent
-import android.text.format.DateUtils
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -33,7 +32,6 @@ import com.ardia.android.BuildConfig
 import com.ardia.android.update.AppUpdates
 import com.ardia.android.browse.Browser
 import com.ardia.android.filtering.AndroidBlocking
-import com.ardia.android.filtering.BlockingOverview
 import com.ardia.android.reading.ModelReadiness
 import com.ardia.android.reading.SummaryWriterChoice
 import com.ardia.android.media.isSplit
@@ -53,7 +51,6 @@ import com.ardia.mobile.SettingKey
 import com.ardia.mobile.SettingValue
 import com.ardia.mobile.TabOrigin
 import kotlinx.coroutines.launch
-import java.text.NumberFormat
 import java.util.Calendar
 
 private val archiveChoices = listOf(
@@ -372,31 +369,14 @@ private object BlockingWords {
     const val turnOn = "Turn On Content Blocking"
     const val offFooter = "Content blocking is off, so ads, trackers and cookie banners load on every site."
     const val update = "Update Filter Lists"
-    const val trustedHeader = "Trusted sites"
-    const val trustedFooter = "Ads, trackers and cookie banners load on these sites."
-    const val unblock = "Block Again"
-    const val offline = "You’re offline. Filter lists update when you’re back online."
-}
-
-private fun listsFooter(overview: BlockingOverview, now: Long): String {
-    val numbers = NumberFormat.getIntegerInstance()
-    val lists = if (overview.listCount == 1) "1 filter list" else "${numbers.format(overview.listCount)} filter lists"
-    val rules = if (overview.ruleCount == 1) "1 rule" else "${numbers.format(overview.ruleCount)} rules"
-    val updated = when {
-        overview.isUpdating -> "Updating…"
-        overview.lastUpdated != null -> "Updated ${DateUtils.getRelativeTimeSpanString(overview.lastUpdated, now, DateUtils.MINUTE_IN_MILLIS)}."
-        else -> null
-    }
-    val trouble = overview.problem ?: if (overview.isOffline) BlockingWords.offline else null
-    return listOfNotNull("$lists, $rules.", updated, trouble).joinToString(" ")
 }
 
 @Composable
-private fun ContentBlockingGroups(blocking: AndroidBlocking, openFilterLists: () -> Unit) {
+private fun ContentBlockingGroup(blocking: AndroidBlocking, open: (SettingsPane) -> Unit) {
     val overview by blocking.overview.collectAsState()
     val scope = rememberCoroutineScope()
-    val now = remember(overview.lastUpdated, overview.isUpdating) { System.currentTimeMillis() }
-    SettingsGroup(header = BlockingWords.header, footer = if (overview.isEnabled) listsFooter(overview, now) else BlockingWords.offFooter) {
+    val footer = if (overview.isEnabled) listOfNotNull(filterListsStatus(blocking), overview.problem).joinToString("\n") else BlockingWords.offFooter
+    SettingsGroup(header = BlockingWords.header, footer = footer) {
         if (!overview.isEnabled) {
             item { SettingsButtonRow(BlockingWords.turnOn) { blocking.turnOn() } }
         } else {
@@ -421,19 +401,9 @@ private fun ContentBlockingGroups(blocking: AndroidBlocking, openFilterLists: ()
                     leading = { SettingsIconBadge(ArdiaSymbols.eraserFill, SettingsBadgeTints.teal) },
                 ) { blocking.setCategory(BlockingCategory.COOKIE_BANNERS, it) }
             }
-            item { FilterListsRow(blocking, open = openFilterLists) }
+            item { FilterListsRow(blocking) { open(SettingsPane.FilterLists) } }
+            item { SettingsNavRow(TrustedSitesWords.title, value = TrustedSitesWords.value(overview.trustedSites.size)) { open(SettingsPane.TrustedSites) } }
             item { SettingsButtonRow(BlockingWords.update, busy = overview.isUpdating) { scope.launch { blocking.updateNow() } } }
-        }
-    }
-    if (overview.isEnabled && overview.trustedSites.isNotEmpty()) {
-        SettingsGroup(header = BlockingWords.trustedHeader, footer = BlockingWords.trustedFooter) {
-            overview.trustedSites.forEach { host ->
-                item {
-                    SettingsNavRow(host, value = BlockingWords.unblock, valueActs = true) {
-                        blocking.blockOnSiteAgain(host)
-                    }
-                }
-            }
         }
     }
 }
@@ -442,7 +412,7 @@ private fun ContentBlockingGroups(blocking: AndroidBlocking, openFilterLists: ()
 internal fun SiteSettingsPane(browser: Browser, open: (SettingsPane) -> Unit) {
     val swipe = settingText(browser, SettingKey.SWIPE_NAVIGATION, "screenEdges")
     val collapses = settingFlag(browser, SettingKey.COLLAPSE_BOTTOM_BAR, true)
-    ContentBlockingGroups(browser.blocking) { open(SettingsPane.FilterLists) }
+    ContentBlockingGroup(browser.blocking, open)
     SettingsGroup(header = "Browsing") {
         item {
             SettingsPickerRow(

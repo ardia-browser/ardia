@@ -74,7 +74,7 @@ class DesktopCoreTests(unittest.TestCase):
 
     def test_the_packaged_desktop_entry_is_the_one_the_engine_looks_for(self):
         desktop_id = re.search(r'kDesktopId\[\] = "([^"]+)"', (LINUX / 'ac_linux_desktop_core.h').read_text()).group(1)
-        spec = importlib.util.spec_from_file_location('linux_formats', REPO / 'scripts/build/linux/linux_formats.py')
+        spec = importlib.util.spec_from_file_location('linux_formats', REPO / 'scripts/platform/linux/linux_formats.py')
         formats = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(formats)
         entries = formats.desktop_entries()
@@ -83,10 +83,10 @@ class DesktopCoreTests(unittest.TestCase):
         for needed in ('Type=Application', 'Exec=ardia %U', 'x-scheme-handler/http;', 'x-scheme-handler/https;'):
             self.assertIn(needed, main)
         self.assertNotIn('NoDisplay=true', main)
-        package = (REPO / 'scripts/build/linux/package.py').read_text()
+        package = (REPO / 'scripts/platform/linux/package.py').read_text()
         self.assertIn("root / 'share/applications'", package)
         self.assertIn('linux_formats.desktop_entries().items()', package)
-        install = (REPO / 'scripts/build/linux/install.sh').read_text()
+        install = (REPO / 'scripts/platform/linux/install.sh').read_text()
         self.assertIn('"$source_root"/share/applications/ardia*.desktop', install)
         self.assertIn('s|^Exec=ardia |Exec=$prefix/bin/ardia |', install)
         self.assertIn('"$target/share/applications/${entry##*/}"', install)

@@ -19,14 +19,14 @@ const onMac = { skip: process.platform !== "darwin" && "archive.sh archives a ma
 function fakePort() {
   const tree = realpathSync(testFolder("archive-port-"));
   mkdirSync(join(tree, "crates/app/resources"), { recursive: true });
-  mkdirSync(join(tree, "scripts/build"), { recursive: true });
+  mkdirSync(join(tree, "scripts/platform"), { recursive: true });
   mkdirSync(dirname(join(tree, PLUGINS)), { recursive: true });
   writeFileSync(join(tree, "crates/app/Cargo.toml"), "[package]\nname = \"app\"\n");
   writeFileSync(join(tree, "crates/app/resources/Ardia.entitlements"), `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict/></plist>`);
   copyFileSync(join(root, PLUGINS), join(tree, PLUGINS));
   writeFileSync(join(tree, "rust-toolchain.toml"), "[toolchain]\nchannel = \"1.100.0\"\n");
-  writeFileSync(join(tree, "scripts/build/macos.sh"), `#!/usr/bin/env bash\npwd -P > ${JSON.stringify(join(tree, "built-from"))}\nprintf "%s\\n" "$@" > ${JSON.stringify(join(tree, "built-with"))}\necho "error[E0658]: the reason the build failed"\nexit 1\n`);
-  chmodSync(join(tree, "scripts/build/macos.sh"), 0o755);
+  writeFileSync(join(tree, "scripts/platform/macos.sh"), `#!/usr/bin/env bash\npwd -P > ${JSON.stringify(join(tree, "built-from"))}\nprintf "%s\\n" "$@" > ${JSON.stringify(join(tree, "built-with"))}\necho "error[E0658]: the reason the build failed"\nexit 1\n`);
+  chmodSync(join(tree, "scripts/platform/macos.sh"), 0o755);
   return tree;
 }
 
@@ -90,7 +90,7 @@ test("a release missing a downloaded resource shows why the download failed, not
   const tree = fakePort();
   const dist = testFolder("archive-dist-");
   writeFileSync(
-    join(tree, "scripts/build/macos.sh"),
+    join(tree, "scripts/platform/macos.sh"),
     `#!/usr/bin/env bash
 out=""
 while [[ $# -gt 0 ]]; do case "$1" in --out) out="$2"; shift 2 ;; *) shift ;; esac; done
@@ -167,7 +167,7 @@ test("release archives strip Ardia after capturing dSYM and preserve UUID and co
   chmodSync(fakeShasum, 0o755);
 
   writeFileSync(
-    join(tree, "scripts/build/macos.sh"),
+    join(tree, "scripts/platform/macos.sh"),
     `#!/usr/bin/env bash
 set -euo pipefail
 out=""
@@ -209,7 +209,7 @@ codesign --force --sign - "$app/Frameworks/Chromium Framework.framework"
 codesign --force --sign - "$app/MacOS/ardia"
 `,
   );
-  chmodSync(join(tree, "scripts/build/macos.sh"), 0o755);
+  chmodSync(join(tree, "scripts/platform/macos.sh"), 0o755);
 
   const archiveWith = (path) =>
     spawnSync(
@@ -328,8 +328,8 @@ if [ "\${ARDIA_DEFER_SIGNING:-0}" != 1 ]; then codesign --force --sign - "$fw" "
 function archiveFor({ arch, binaryArch, defer = "0" }) {
   const work = realpathSync(testFolder("archive-arch-"));
   const tree = fakePort();
-  writeFileSync(join(tree, "scripts/build/macos.sh"), archBundler);
-  chmodSync(join(tree, "scripts/build/macos.sh"), 0o755);
+  writeFileSync(join(tree, "scripts/platform/macos.sh"), archBundler);
+  chmodSync(join(tree, "scripts/platform/macos.sh"), 0o755);
   const target = join(work, "target");
   const built = join(target, arch === "x86_64" ? "x86_64-apple-darwin/release" : "release");
   mkdirSync(built, { recursive: true });
@@ -368,6 +368,29 @@ test("an Apple Silicon archive keeps appcast.xml and the bundler's arguments", o
   const app = join(dist, "Ardia.xcarchive/Products/Applications/Ardia.app");
   assert.equal(runTool("plutil", ["-extract", "SUFeedURL", "raw", join(app, "Contents/Info.plist")]).trim(), "https://ardia.dev/appcast.xml");
   assert.doesNotMatch(readFileSync(join(dist, "provenance.txt"), "utf8"), /^arch /m);
+});
+
+test("verify.sh refuses an app that would unpack an update before checking its signature", onMac, () => {
+  const { result, dist, work } = archiveFor({ arch: "arm64", binaryArch: "arm64" });
+  assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
+  const archived = join(dist, "Ardia.xcarchive");
+  const app = join(archived, "Products/Applications/Ardia.app");
+  const plist = join(app, "Contents/Info.plist");
+  for (const use of ["Camera", "Microphone", "BluetoothAlways", "Location", "LocalNetwork"]) runTool("plutil", ["-replace", `NS${use}UsageDescription`, "-string", "a", plist]);
+  const fakeBin = join(work, "bin");
+  writeFileSync(join(fakeBin, "python3"), "#!/bin/sh\nexit 0\n");
+  chmodSync(join(fakeBin, "python3"), 0o755);
+  const refusal = () =>
+    spawnSync("bash", [join(root, "scripts/release/verify.sh"), app, archived, "0.2.52-nightly.1", "150"], {
+      cwd: root,
+      encoding: "utf8",
+      env: { ...process.env, ARDIA_ARCH: "arm64", PATH: `${fakeBin}:${process.env.PATH}` },
+    }).stderr;
+  assert.match(refusal(), /the GPUI app has no HSTS preload list/, "an app archived from the release Info.plist passes the update checks");
+  runTool("plutil", ["-replace", "SUVerifyUpdateBeforeExtraction", "-bool", "NO", plist]);
+  assert.match(refusal(), /SUVerifyUpdateBeforeExtraction isn't on/);
+  runTool("plutil", ["-remove", "SUVerifyUpdateBeforeExtraction", plist]);
+  assert.match(refusal(), /SUVerifyUpdateBeforeExtraction isn't on/);
 });
 
 test("an Intel archive refuses binaries without an x86_64 slice", onMac, (t) => {

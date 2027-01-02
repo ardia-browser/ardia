@@ -157,10 +157,11 @@ fn a_draft_in_a_new_tab_is_copied_as_it_was_typed(cx: &mut TestAppContext) {
 fn saved_passwords_are_found_by_the_name_they_show() {
     use crate::settings::{data::SavedPassword, subpages::PasswordRow};
     let row = |origin: &str| {
-        PasswordRow::new(SavedPassword {
+        PasswordRow::list(vec![SavedPassword {
             origin: origin.to_owned(),
             username: "Ida".to_owned(),
-        })
+        }])
+        .remove(0)
     };
     let site = row("https://xn--blbr-roah.dk:8443");
     for wanted in [

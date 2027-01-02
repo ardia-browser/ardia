@@ -118,6 +118,15 @@
       "iphone": "implemented",
       "android": "implemented"
     },
+    "full-page-capture": {
+      "title": "Capture a whole page (Full Page in the iPhone screenshot editor, Capture more on Android)",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "implemented",
+      "android": "implemented"
+    },
     "history": {
       "title": "Browsing history",
       "core": "browsing, mobile-store",
@@ -235,6 +244,15 @@
       "macos": "implemented",
       "windows": "implemented",
       "linux": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
+    },
+    "sliding-layers": {
+      "title": "Slides the system compositor moves without a window redraw",
+      "core": "platform-native",
+      "macos": "implemented",
+      "windows": "tracked:#18093",
+      "linux": "tracked:#18093",
       "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
       "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
     },
@@ -589,7 +607,7 @@
     },
     "dragWindowFromAnySite": {
       "macos": "implemented",
-      "windows": "tracked:#13144",
+      "windows": "implemented",
       "linux": "tracked:#13144",
       "iphone": "desktop-only:desktop-windowing",
       "android": "desktop-only:desktop-windowing",
@@ -1091,6 +1109,13 @@
       "linux": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
+    "pressTwiceToQuit": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-windowing",
+      "android": "desktop-only:desktop-windowing"
     },
     "protectedVideoInWebKit": {
       "macos": "implemented",
@@ -2180,6 +2205,13 @@
       "linux": "implemented",
       "iphone": "desktop-only:desktop-windowing-and-splits",
       "android": "desktop-only:desktop-windowing-and-splits"
+    },
+    "replacePinnedUrl": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-sidebar-and-desktop-tabs",
+      "android": "desktop-only:desktop-sidebar-and-desktop-tabs"
     },
     "reportProblem": {
       "macos": "implemented",

@@ -345,9 +345,15 @@
       const activation = apply(userActivationGet, navigator, []);
       return !!activation && !!apply(isActiveGet, activation, []);
     };
+    const MAX_FRAMES_IN_PAGE = 1000;
     const chain = [window];
     try {
-      while (chain[chain.length - 1] !== window.top && chain[chain.length - 1].parent.document) chain.push(chain[chain.length - 1].parent);
+      const frameElementGet = Object.getOwnPropertyDescriptor(window, "frameElement").get;
+      for (let w = window, above = 0; w !== window.top && above < MAX_FRAMES_IN_PAGE; above++) {
+        w = apply(frameElementGet, w, []).ownerDocument.defaultView;
+        if (!w || chain.includes(w)) break;
+        chain.push(w);
+      }
     } catch (e) {}
     const embed = chain[chain.length - 1];
     if (embed === window.top) return isActive;

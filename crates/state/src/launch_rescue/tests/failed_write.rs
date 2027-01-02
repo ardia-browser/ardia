@@ -20,7 +20,7 @@ fn the_guard_fires_again(dir: &DataDir) -> GuardNote {
 fn a_session_that_couldnt_be_written_is_tried_again_even_if_the_guard_fires_again() {
     for fires_again in [true, false] {
         let (_folder, dir) = data_dir();
-        put_aside(&dir, STAMP, b"set aside");
+        put_aside(&dir, STAMP, &session_named("set aside"));
         let failed = prepare_with(&dir, JUST_SET_ASIDE, |_| {
             assert!(dir.exists(TRIED), "the note comes before the session");
             Err(no_space())
@@ -33,26 +33,26 @@ fn a_session_that_couldnt_be_written_is_tried_again_even_if_the_guard_fires_agai
             UNFINISHED
         };
         assert!(prepare(&next_start(&dir), note).unwrap());
-        assert_eq!(saved_session(&dir).unwrap(), b"set aside");
+        assert_eq!(saved_session(&dir).unwrap(), session_named("set aside"));
     }
 }
 
 #[test]
 fn a_note_that_may_not_be_on_disk_doesnt_use_up_the_try() {
     let (_folder, dir) = data_dir();
-    put_aside(&dir, STAMP, b"set aside");
+    put_aside(&dir, STAMP, &session_named("set aside"));
     assert!(refusing_to_settle(TRIED, || prepare(&dir, JUST_SET_ASIDE)).is_err());
     assert!(!dir.exists(TRIED) && !dir.exists(SESSION));
     let note = the_guard_fires_again(&dir);
     assert!(prepare(&next_start(&dir), note).unwrap());
-    assert_eq!(saved_session(&dir).unwrap(), b"set aside");
+    assert_eq!(saved_session(&dir).unwrap(), session_named("set aside"));
 }
 
 #[test]
 fn a_note_that_cant_be_cleared_either_stops_only_a_try_after_the_guard_fires_again() {
     for fires_again in [true, false] {
         let (_folder, dir) = data_dir();
-        put_aside(&dir, STAMP, b"set aside");
+        put_aside(&dir, STAMP, &session_named("set aside"));
         let failed = prepare_with(&dir, JUST_SET_ASIDE, |_| {
             assert!(dir.fence().close(Duration::from_secs(1)));
             Err(no_space())

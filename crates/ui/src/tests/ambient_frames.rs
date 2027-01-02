@@ -537,3 +537,138 @@ fn the_tour_ring_pulses_alone_and_holds_through_gestures(cx: &mut TestAppContext
         },
     );
 }
+
+#[gpui::test]
+fn a_completing_live_row_waits_for_its_fold_without_redrawing_the_sidebar(cx: &mut TestAppContext) {
+    use crate::sidebar::live_folders::rows::fixtures::{folder, pr};
+    use crate::sidebar::live_folders::rows::{
+        COMPLETION_WINDOW, Completion, FetchState, FolderData, FolderKind, Section, Status,
+    };
+
+    let _clock = SteppedClock::start();
+    let mut f = folder(FolderKind::PullRequests);
+    f.after = Some(None);
+    let mut data = FolderData {
+        items: vec![pr("1", Section::Authored, None)],
+        status: Some(Status {
+            state: FetchState::Idle,
+            last_fetch: Some(0),
+            error: None,
+        }),
+        ..Default::default()
+    };
+    data.completing.insert("1".into(), Completion::Merged);
+    let browser = Browser::open_with(cx, |host| host.set_live_folder(f, data));
+    for _ in 0..24 {
+        step(&browser, cx, FRAME);
+    }
+    gpui::take_frame_request_sites();
+    let before = browser.update(cx, |v, _, cx| v.pane_render_counts(cx)[0].0);
+    for _ in 0..FRAMES {
+        step(&browser, cx, FRAME);
+    }
+    let after_hold = browser.update(cx, |v, _, cx| v.pane_render_counts(cx)[0].0);
+    assert_eq!(
+        after_hold - before,
+        0,
+        "a completing live row holds still before its fold without redrawing the sidebar"
+    );
+    let sites = gpui::take_frame_request_sites();
+    assert!(
+        !sites
+            .iter()
+            .any(|s| matches_source_path(s.file(), "sidebar/live_folders.rs")),
+        "the static hold requests no 120 Hz frames from live_folders.rs: {sites:?}"
+    );
+
+    step(&browser, cx, COMPLETION_WINDOW - Duration::from_millis(950));
+    step(&browser, cx, FRAME);
+    let fold_sites = gpui::take_frame_request_sites();
+    assert!(
+        fold_sites
+            .iter()
+            .any(|s| matches_source_path(s.file(), "sidebar/live_folders.rs")),
+        "the fold wakes on time and animates smoothly once the delay elapses"
+    );
+    browser.remove_window(cx);
+}
+
+#[gpui::test]
+fn a_leaving_completed_footer_waits_for_its_debounce_without_redrawing_the_sidebar(
+    cx: &mut TestAppContext,
+) {
+    use crate::sidebar::completed_footer::{CompletedRow, LEAVE_DEBOUNCE};
+    use crate::sidebar::live_folders::rows::fixtures::{folder, pr};
+    use crate::sidebar::live_folders::rows::{
+        Completion, FetchState, FolderData, FolderKind, Section, Status,
+    };
+
+    let _clock = SteppedClock::start();
+    let now = crate::sidebar::group_list::panel::now_millis();
+    let mut f = folder(FolderKind::PullRequests);
+    f.after = Some(None);
+    let data = FolderData {
+        items: vec![pr("1", Section::Authored, None)],
+        completed: vec![CompletedRow {
+            item: "done-1".into(),
+            title: "done PR".into(),
+            state: Completion::Merged,
+            at: now - 1_000,
+        }],
+        status: Some(Status {
+            state: FetchState::Idle,
+            last_fetch: Some(now),
+            error: None,
+        }),
+        ..Default::default()
+    };
+    let browser = Browser::open_with(cx, |host| host.set_live_folder(f, data));
+    for _ in 0..SETTLE_FRAMES {
+        step(&browser, cx, FRAME);
+    }
+    let footer_bounds = browser.drawn(cx, "completed-footer");
+    browser
+        .visual(cx)
+        .simulate_mouse_move(footer_bounds.center(), None, gpui::Modifiers::none());
+    for _ in 0..SETTLE_FRAMES {
+        step(&browser, cx, FRAME);
+    }
+    let open_height = browser.drawn(cx, "completed-footer").size.height;
+    let away = gpui::point(gpui::px(0.0), gpui::px(0.0));
+    browser
+        .visual(cx)
+        .simulate_mouse_move(away, None, gpui::Modifiers::none());
+    for _ in 0..8 {
+        step(&browser, cx, FRAME);
+    }
+
+    gpui::take_frame_request_sites();
+    let before = browser.update(cx, |v, _, cx| v.pane_render_counts(cx)[0].0);
+    for _ in 0..5 {
+        step(&browser, cx, FRAME);
+    }
+    let after_wait = browser.update(cx, |v, _, cx| v.pane_render_counts(cx)[0].0);
+    assert_eq!(
+        after_wait - before,
+        0,
+        "a leaving completed footer waits for its debounce without redrawing the sidebar at 120 Hz"
+    );
+    let sites = gpui::take_frame_request_sites();
+    assert!(
+        !sites
+            .iter()
+            .any(|s| matches_source_path(s.file(), "sidebar/mod.rs")),
+        "the leave debounce requests no ambient 120 Hz frames: {sites:?}"
+    );
+
+    step(&browser, cx, LEAVE_DEBOUNCE);
+    for _ in 0..SETTLE_FRAMES {
+        step(&browser, cx, FRAME);
+    }
+    let closed_height = browser.drawn(cx, "completed-footer").size.height;
+    assert!(
+        closed_height < open_height,
+        "the completed footer still folds shut once its debounce elapses"
+    );
+    browser.remove_window(cx);
+}

@@ -288,7 +288,7 @@ impl BrowserWindowView {
         );
     }
 
-    pub(super) fn restore_address_hover_after_overlay(
+    pub(super) fn restore_address_hover(
         &mut self,
         sidebar_address_visible: bool,
         toolbar_address_visible: bool,

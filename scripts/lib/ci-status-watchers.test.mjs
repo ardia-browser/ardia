@@ -7,7 +7,7 @@ import { dirname, join, relative } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkedScratchFolder, endCiStatusWatchers, scratchFolder, watchersIn } from "./ci-status-watchers.mjs";
-import { groupAlive } from "./pid.mjs";
+import { groupAlive, hasEnded } from "./pid.mjs";
 
 const repo = fileURLToPath(new URL("../..", import.meta.url));
 const skip = process.platform === "win32" && "ci-status needs a Unix file lock";
@@ -150,7 +150,7 @@ test("a watcher that dies between the look and the signal is ended, not reported
     signalled.push(target);
     kill(target, signal);
     const left = () => execFileSync("ps", ["-A", "-o", "pid=,pgid=,stat="], { encoding: "utf8" }).split("\n").map((line) => line.trim().split(/\s+/)).filter(([, pgid]) => Number(pgid) === -target);
-    for (const deadline = Date.now() + 20_000; left().some(([, , stat]) => !stat.startsWith("Z")); ) assert.ok(Date.now() < deadline, "the group still runs");
+    for (const deadline = Date.now() + 20_000; left().some(([, , stat]) => !hasEnded(stat)); ) assert.ok(Date.now() < deadline, "the group still runs");
     assert.ok(left().some(([pid]) => Number(pid) === -target), "the dead watcher waits for this process to collect it");
     if (process.platform === "darwin") assert.throws(() => kill(target, signal), { code: "EPERM" });
     throw Object.assign(new Error("kill EPERM"), { code: "EPERM" });

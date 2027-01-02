@@ -119,7 +119,7 @@ class CoreStore internal constructor(
                         if (patched != null) publishSnapshot(patched) else refreshTabs()
                     }
                     is CoreEvent.SettingsChanged -> {
-                        settingState.value = readSettings()
+                        refreshSettings()
                         if (event.keys.contains(SettingKey.SEARCH_ENGINE) || event.keys.contains(SettingKey.SWITCH_TO_OPEN_TAB)) configureSearch()
                     }
                     is CoreEvent.HistoryChanged -> historyState.value += 1
@@ -169,7 +169,7 @@ class CoreStore internal constructor(
     private fun refreshAll() {
         tabsCache.invalidate()
         refreshTabs()
-        settingState.value = readSettings()
+        refreshSettings()
         configureSearch()
         historyState.value += 1
         unlistedIconsState.value += 1
@@ -217,6 +217,15 @@ class CoreStore internal constructor(
         }
     }
 
+    private val settingsLock = Any()
+    private var settingsGeneration = 0L
+
+    private fun refreshSettings() = synchronized(settingsLock) {
+        val generation = ++settingsGeneration
+        val values = readSettings()
+        if (generation == settingsGeneration) settingState.value = values
+    }
+
     private fun readSettings(): Map<SettingKey, SettingValue> {
         val all = settings.all()
         val explicit = all.filter { it.isExplicit }.map { it.key }.toSet()
@@ -249,7 +258,7 @@ class CoreStore internal constructor(
 
     fun trySet(key: SettingKey, value: SettingValue): Boolean = try {
         settings.set(key, value)
-        settingState.value = readSettings()
+        refreshSettings()
         true
     } catch (error: CoreException) {
         Log.w(TAG, "settings.set ${key.name} failed: $error")

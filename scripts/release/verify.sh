@@ -59,6 +59,7 @@ release_feed="$(plutil -extract SUFeedURL raw "$release_plist")"
 [ "$arch" = arm64 ] || release_feed="$(mac_feed_url "$release_feed" "$arch")"
 [ "$(info SUFeedURL)" = "$release_feed" ] || die "the GPUI app's feed is $(info SUFeedURL), not the $arch release's $release_feed ($release_plist)"
 [ "$(info SUPublicEDKey)" = "$(plutil -extract SUPublicEDKey raw "$release_plist")" ] || die "the GPUI app's update key isn't the release's ($release_plist)"
+[ "$(info SUVerifyUpdateBeforeExtraction)" = true ] || die "SUVerifyUpdateBeforeExtraction isn't on, so Sparkle would unpack an update before checking its signature ($release_plist)"
 [ ! -e "$app/Contents/Helpers/ArdiaPluginHost" ] || die "the retired plugin host is still in the app"
 [ -f "$app/Contents/Resources/HSTS/subdomains.hosts" ] || [ -n "$(ls "$app/Contents/Resources/HSTS" 2>/dev/null)" ] || die "the GPUI app has no HSTS preload list"
 [ ! -e "$app/Contents/Helpers/ArdiaFairPlay.app" ] || die "the removed FairPlay helper is still in the app"
@@ -91,8 +92,15 @@ if grants_browser_passkeys "$app/Contents/embedded.provisionprofile"; then
 else
   [[ "$app_ents" != *web-browser.public-key-credential* ]] || die "the app is signed with com.apple.developer.web-browser.public-key-credential, which its profile doesn't grant"
 fi
-for helper in "$fwv"/Helpers/*"Renderer).app" "$fwv"/Helpers/*"GPU).app"; do
+for helper in "$fwv"/Helpers/*"Renderer).app"; do
   [[ "$(entitlements "$helper")" == *cs.allow-jit* ]] || die "$(basename "$helper") lost allow-jit"
+done
+for helper in "$fwv"/Helpers/*"GPU).app"; do
+  if [ -e "$fwv/Libraries/libvk_swiftshader.dylib" ]; then
+    [[ "$(entitlements "$helper")" == *cs.allow-jit* ]] || die "$(basename "$helper") lost allow-jit, which the bundled SwiftShader needs"
+  else
+    [[ "$(entitlements "$helper")" != *cs.allow-jit* ]] || die "$(basename "$helper") has allow-jit, which only SwiftShader needs"
+  fi
 done
 for helper in "$fwv"/Helpers/*"Alerts).app"; do
   for key in CFBundleName CFBundleDisplayName; do

@@ -74,6 +74,7 @@ export class Controller {
   clip: { text: string; at: number } | null = null;
   listeners = new Set<() => void>();
   private transitions: Promise<unknown> = Promise.resolve();
+  private starting: Promise<void> | null = null;
   private syncing: Promise<void> | null = null;
   private syncAgain = false;
 
@@ -184,16 +185,27 @@ export class Controller {
     this.settings.server = this.api.server;
   }
 
-  async start(): Promise<void> {
-    this.settings = settingsOf(await this.deps.storage.get(SETTINGS_KEY));
-    this.useServer(this.settings.server);
-    const session = await this.auth.restore();
-    if (session) {
-      this.settings.email = session.email;
-      this.vault = await Vault.load(this.deps.backend, this.deps.storage, session.server, session.userId, this.deps.now);
-      if (!this.vault.state.key) await this.endSession();
-    }
-    this.changed();
+  start(): Promise<void> {
+    if (this.starting) return this.starting;
+    let settled = false;
+    const running = (async () => {
+      try {
+        this.settings = settingsOf(await this.deps.storage.get(SETTINGS_KEY));
+        this.useServer(this.settings.server);
+        const session = await this.auth.restore();
+        if (session) {
+          this.settings.email = session.email;
+          this.vault = await Vault.load(this.deps.backend, this.deps.storage, session.server, session.userId, this.deps.now);
+          if (!this.vault.state.key) await this.endSession();
+        }
+        this.changed();
+      } finally {
+        settled = true;
+        this.starting = null;
+      }
+    })();
+    if (!settled) this.starting = running;
+    return running;
   }
 
   async configure(server: string, idleMinutes = this.settings.idleMinutes): Promise<boolean> {
@@ -421,7 +433,13 @@ export class Controller {
   }
 
   sync(): Promise<void | null> {
-    return this.run("Syncing", () => this.syncQuietly());
+    this.unlockedNow();
+    return this.run("Syncing", async () => {
+      if (this.starting) await this.starting;
+      if (!this.vault) throw new Error("sign in first");
+      if (!this.unlockedNow()) throw new Error("unlock Cloud Vault first");
+      await this.syncQuietly();
+    });
   }
 
   list(query: string): Summary[] {

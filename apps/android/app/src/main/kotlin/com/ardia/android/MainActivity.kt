@@ -97,7 +97,12 @@ class MainActivity : ComponentActivity() {
             ready.becameActive()
         }
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) ready.engine.enterFront()
-        lifecycleScope.launch { PrivateScreen.shown(ready).collect { PrivateScreen.hideFromRecents(this@MainActivity, it) } }
+        lifecycleScope.launch {
+            PrivateScreen.shown(ready).collect {
+                PrivateScreen.leaveOutOfLongScreenshots(this@MainActivity, it)
+                PrivateScreen.hideFromRecents(this@MainActivity, it)
+            }
+        }
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
                 launch { ready.externalLinks.collect(::openOutside) }

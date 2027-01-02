@@ -34,6 +34,33 @@ companion or a host.
  
    sessions::TabRestoreService* service =
        TabRestoreServiceFactory::GetForProfile(browser_->GetProfile());
+--- a/chrome/browser/ui/tabs/tab_dialog_manager.cc
++++ b/chrome/browser/ui/tabs/tab_dialog_manager.cc
+@@ -41,6 +41,9 @@
+ #include "ui/ozone/public/ozone_platform.h"
+ #endif
+
++extern BrowserWindowInterface* (*g_ardia_linux_companion_owner)(
++    const BrowserWindowInterface*);
++
+ namespace constrained_window {
+ extern const void* kConstrainedWindowWidgetIdentifier;
+ }  // namespace constrained_window
+@@ -568,6 +571,14 @@ void TabDialogManager::TabDidEnterForegr
+     // Check if the tab was detached and dragged to a new browser window. This
+     // ensures the widget is properly reparented.
+     auto* parent_widget = GetHostWidget();
++    if (BrowserWindowInterface* owner =
++            g_ardia_linux_companion_owner
++                ? g_ardia_linux_companion_owner(
++                      tab_interface_->GetBrowserWindowInterface())
++                : nullptr) {
++      auto* elements = BrowserElementsViews::From(owner);
++      parent_widget = elements ? elements->GetPrimaryWindowWidget() : nullptr;
++    }
+     if (parent_widget && parent_widget != widget_->parent()) {
+       widget_->Reparent(parent_widget);
+     }
 --- a/chrome/browser/ui/unload_controller.cc
 +++ b/chrome/browser/ui/unload_controller.cc
 @@ -72,6 +72,9 @@

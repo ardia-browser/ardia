@@ -231,10 +231,12 @@ test("deleted and binary files are reverted, and neither run sees the check's ow
 
 test("check.sh is refused, since a failed build inside it looks like a failed test", notWindows, () => {
   fresh(FIX);
-  const { status, stderr, dispatch } = agentRun("--fail-on-revert", "src", "--", "scripts/check.sh", "test");
-  assert.equal(status, 64, stderr);
-  assert.match(stderr, /give it the cargo test command itself/);
-  assert.equal(dispatch, undefined);
+  for (const command of [["scripts/check/check.sh", "test"], ["bash", "-c", "cd scripts/check && ./check.sh --crates state test"]]) {
+    const { status, stderr, dispatch } = agentRun("--fail-on-revert", "src", "--", ...command);
+    assert.equal(status, 64, stderr);
+    assert.match(stderr, /give it the cargo test command itself/);
+    assert.equal(dispatch, undefined);
+  }
 });
 
 const mutantsFile = join(scratch, "mutants.txt");
@@ -243,7 +245,7 @@ const withMutants = (text, ...rest) => {
   return agentRun("--mutants", mutantsFile, ...rest);
 };
 const ended = (pid) =>
-  spawnSync("bash", ["-c", 'for _ in $(seq 400); do state="$(ps -o stat= -p "$1")"; [[ -z "$state" || "$state" == Z* ]] && exit 0; sleep 0.05; done; exit 1', "-", pid]).status === 0;
+  spawnSync("bash", ["-c", 'for _ in $(seq 400); do state="$(ps -o stat= -p "$1")"; [[ -z "$state" || "$state" == [ZXx]* ]] && exit 0; sleep 0.05; done; exit 1', "-", pid]).status === 0;
 const LIMITS = { "src/limit.txt": "low 10\nhigh 200\n", "src/unrelated.txt": "same\n", "test.sh": 'cat src/limit.txt; grep -qx "low 10" src/limit.txt && grep -qx "high 200" src/limit.txt\n' };
 
 test("each mutant runs on its own, and the run passes only when the command notices them all", notWindows, () => {
@@ -415,7 +417,7 @@ test("mutants that can't be applied are refused before anything is sent", notWin
     assert.match(stderr, /--mutants/);
     assert.equal(dispatch, undefined);
   }
-  assert.match(withMutants("== x\nsrc/limit.txt\n-10\n+11\n", "--", "scripts/check.sh", "test").stderr, /--mutants can't tell a failing test/);
+  assert.match(withMutants("== x\nsrc/limit.txt\n-10\n+11\n", "--", "scripts/check/check.sh", "test").stderr, /--mutants can't tell a failing test/);
   assert.match(agentRun("--mutants", join(scratch, "absent"), "--", "true").stderr, /takes one readable file/);
 });
 
@@ -502,6 +504,6 @@ test("--repeat refuses what it can't do before anything is sent", notWindows, ()
     assert.match(stderr, expected);
     assert.equal(dispatch, undefined);
   }
-  const wrapped = agentRun("--repeat", "5", "--", "scripts/check.sh", "test");
+  const wrapped = agentRun("--repeat", "5", "--", "scripts/check/check.sh", "test");
   assert.match(wrapped.stderr, /give it the cargo test command itself/);
 });

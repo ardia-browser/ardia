@@ -263,21 +263,19 @@ impl BrowserWindowView {
                 self.panel
                     .choose(Some(index), Disposition::Current, &engine, cx)
             }
-            PanelMsg::Remove(index) => self.panel.remove_at(index),
+            PanelMsg::Remove(url) => Outcome::Remove(url),
             PanelMsg::RowsHovered(over) => {
                 self.panel.rows_hovered(over, cx);
                 Outcome::Stay
             }
             PanelMsg::Go => self.panel.submit(Disposition::Current, &engine, cx),
             PanelMsg::AddMenu(at) => {
-                let native = at.is_some() && self.host.native_menus();
-                if native {
+                self.panel.add_menu = at.filter(|_| {
                     let entries = crate::omnibox::view::add_menu_entries(&state, &self.window_id);
-                    crate::popovers::context_menu::show_native(
+                    !crate::popovers::context_menu::show_native(
                         &self.host, &self.emit, None, &entries, window, cx,
-                    );
-                }
-                self.panel.add_menu = if native { None } else { at };
+                    )
+                });
                 Outcome::Stay
             }
             PanelMsg::SwitchTo(tab) => {

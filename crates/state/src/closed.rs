@@ -11,12 +11,14 @@ mod deleted_profile;
 mod forgotten;
 mod history_keys;
 mod left_histories;
+mod lost_openers;
 mod shared_list;
 mod split_shape;
 mod whole_closes;
 pub(crate) use whole_closes::settle_closed_tabs;
 
 pub use cleared::ClearedTabs;
+pub(crate) use clearing::tabs_closed_before_clear;
 pub use clearing::{RECENTLY_CLOSED_SHOWN, history_keys_to_clear, recently_closed_to_clear};
 pub use forgotten::{Removed, forget_deleted_pages, forget_removed_pages};
 pub use history_keys::{HistoryKeys, drop_history_keys_in_use};
@@ -24,6 +26,7 @@ pub use left_histories::{
     LeftHistory, MAX_CLEARED_HISTORIES, MAX_LEFT_HISTORIES, cleared_histories_of,
     without_left_histories,
 };
+pub use lost_openers::{LostOpener, LostOpeners, MAX_LOST_OPENERS, Opened};
 pub use shared_list::SharedList;
 pub use split_shape::SplitShape;
 use split_shape::split_shapes;
@@ -454,6 +457,7 @@ pub struct ClosedLists {
     pub cleaned_tabs: SharedList<ClosedTab>,
     pub private_cleaned: indexmap::IndexMap<WindowId, Vec<ClosedTab>>,
     pub left_histories: SharedList<LeftHistory>,
+    pub lost_openers: LostOpeners,
 }
 
 impl ClosedLists {

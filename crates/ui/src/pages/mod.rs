@@ -18,6 +18,7 @@ pub mod history_model;
 pub mod links;
 pub mod reader;
 mod shell;
+pub(crate) mod tab_search_memory;
 
 use gpui::{AnyElement, IntoElement, Styled};
 use state::omnibox::url::encode_uri_component;
@@ -29,6 +30,7 @@ use crate::window::chrome::Chrome;
 
 pub const SCHEME: &str = "ardia://";
 pub const MAX_QUERY: usize = 512;
+pub(crate) const LIST_CONTEXT: &str = "PageList";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InternalPage {
@@ -100,7 +102,7 @@ impl InternalPage {
     pub fn of(url: &str) -> Option<Self> {
         let url = state::tabs::app_new_tab_address(url.trim().to_owned());
         let rest = after_scheme(&url)?;
-        let host_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+        let host_end = rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len());
         let host = rest[..host_end].to_ascii_lowercase();
         let query = rest[host_end..]
             .split_once('?')

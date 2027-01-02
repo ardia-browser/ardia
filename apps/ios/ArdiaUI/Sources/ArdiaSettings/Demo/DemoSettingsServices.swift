@@ -47,6 +47,10 @@ public final class DemoSettingsServices: SettingsServices {
     siteEntries[key] = entry.isEmpty ? nil : entry
   }
 
+  public func deleteSite(_ host: String) {
+    siteEntries[SiteStore.normalize(host)] = nil
+  }
+
   public func setTrustedHosts(_ hosts: [String]) -> Bool {
     trustedHosts = hosts
     return true

@@ -37,7 +37,7 @@ pub fn is_chromium_new_tab_page(url: &str) -> bool {
     else {
         return false;
     };
-    let host = &rest[..rest.find(['/', '?', '#']).unwrap_or(rest.len())];
+    let host = &rest[..rest.find(['/', '\\', '?', '#']).unwrap_or(rest.len())];
     CHROMIUM_NEW_TAB_HOSTS
         .iter()
         .any(|known| host.eq_ignore_ascii_case(known))
@@ -94,7 +94,7 @@ impl AppCoordinator {
         if !adopts_engine_offers(self.backend()) {
             log::info!(
                 "the engine offered a tab for {} that this host doesn't adopt",
-                offer.url
+                crate::logging::origin_only(&offer.url)
             );
             return;
         }
@@ -526,6 +526,7 @@ mod tests {
     fn every_spelling_of_chromiums_new_tab_page_counts() {
         for url in [
             "chrome://newtab/",
+            "chrome://newtab\\x",
             "chrome://new-tab-page/",
             "CHROME://New-Tab-Page",
             "chrome://new-tab-page-third-party/?x=1",

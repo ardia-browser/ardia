@@ -120,7 +120,7 @@ public static class FilmInput {
 }
 "@
 [void][FilmInput]::SetProcessDPIAware()
-if ((Get-Content -LiteralPath $Plan -Raw | ConvertFrom-Json).displays -eq 2) { & (Join-Path $PSScriptRoot "..\build\windows\second-display.ps1") }
+if ((Get-Content -LiteralPath $Plan -Raw | ConvertFrom-Json).displays -eq 2) { & (Join-Path $PSScriptRoot "..\platform\windows\second-display.ps1") }
 
 function Rest([int]$milliseconds) {
   $until = (Get-Date).AddMilliseconds($milliseconds)

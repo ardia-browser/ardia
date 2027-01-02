@@ -10,7 +10,7 @@ use state::ids::DEFAULT_PROFILE_ID;
 use state::sync::{ProfileLink, SyncDoc};
 use state::sync_engine::canonical;
 use state::sync_engine::clocks::Clocks;
-use state::sync_engine::scope::{ScopeState, SyncRecord, holds_back, pull_settled};
+use state::sync_engine::scope::{ScopeState, SyncRecord, holds_back, keeps_record, pull_settled};
 use state::{BrowserState, ProfileId};
 use theme::{ProfileColor, ProfileTheme};
 
@@ -269,7 +269,10 @@ pub fn link_profiles(doc: &mut SyncDoc, scopes: &mut Scopes, host: &SyncHost) {
         let Some(profile) = state.profiles.get(id) else {
             continue;
         };
-        if id.is_incognito() || doc.profiles.contains_key(id.as_str()) {
+        if id.is_incognito()
+            || doc.profiles.contains_key(id.as_str())
+            || !super::profile_sync::claim_link(doc, id.as_str())
+        {
             continue;
         }
         let matched = if doc.joining {
@@ -552,23 +555,21 @@ pub fn fresh_scope_after(before: Option<ScopeState>, device: &str) -> ScopeState
                 .map(|op| (op, device.to_owned(), outbox_seq)),
         );
     for (op, from, seq) in queued {
-        if records.get(&op.k).is_none_or(|known| known.h < op.h) {
-            records.insert(
-                op.k.clone(),
-                SyncRecord {
-                    h: op.h.clone(),
-                    v: op.v.clone(),
-                    o: (from, seq),
-                },
-            );
+        let record = SyncRecord {
+            h: op.h.clone(),
+            v: op.v.clone(),
+            o: (from, seq),
+        };
+        if !keeps_record(records.get(&op.k), &record) {
+            records.insert(op.k.clone(), record);
         }
     }
     ScopeState {
         seq: before.seq,
-        outbox: before.outbox.clone(),
+        outbox: before.outbox,
         unapplied: records.keys().cloned().collect(),
         records,
-        journal: before.journal.clone().filter(|j| !j.is_empty()),
+        journal: before.journal.filter(|j| !j.is_empty()),
         ..fresh
     }
 }
@@ -1071,3 +1072,6 @@ fn settle_device_removals(doc: &mut SyncDoc, app: &ScopeState) {
 #[cfg(test)]
 #[path = "links_clock_tests.rs"]
 mod clock_tests;
+
+#[cfg(test)]
+mod reconnect_tests;

@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use serde_json::{Value, json};
 use shell::{HostModule, Signature};
 
-use self::watched::{Seen, Watched};
+use self::watched::{Seen, Watched, Written};
 use super::super::ui::{FileDialog, UiOp};
 use super::{PluginCtx, STOPPED, number_arg, options_arg, text_arg};
 use crate::folder_watch::FolderWatcher;
@@ -188,11 +188,13 @@ fn listing(
 fn rescan(
     root: PathBuf,
     before: Arc<Mutex<Watched>>,
+    written: Arc<Mutex<Written>>,
     emit: impl Fn(PathBuf, &'static str) + Send + Sync + 'static,
 ) -> impl Fn() -> bool + Send + Sync + 'static {
     move || {
         let (changed, whole) = {
             let mut before = before.lock();
+            before.written = std::mem::take(&mut *written.lock());
             let changed = before.update(Seen::at(&root), watched::stamp);
             (changed, before.whole())
         };
@@ -207,17 +209,31 @@ fn watch_path(
     path: PathBuf,
     emit: impl Fn(PathBuf, &'static str) + Send + Sync + 'static,
 ) -> Result<FolderWatcher, String> {
+    watch_into(Arc::default(), path, emit)
+}
+
+fn watch_into(
+    baseline: Arc<Mutex<Watched>>,
+    path: PathBuf,
+    emit: impl Fn(PathBuf, &'static str) + Send + Sync + 'static,
+) -> Result<FolderWatcher, String> {
     let root = path
         .to_str()
         .ok_or("the watch path must be UTF-8")?
         .to_owned();
-    let baseline = Arc::new(Mutex::new(Watched::default()));
     let mut initial = baseline.lock();
-    let scan = rescan(path.clone(), Arc::clone(&baseline), emit);
+    let written = Arc::<Mutex<Written>>::default();
+    let scan = rescan(
+        path.clone(),
+        Arc::clone(&baseline),
+        Arc::clone(&written),
+        emit,
+    );
     let scan = Arc::new(scan::coalesced(scan)?);
     let on_change = Arc::clone(&scan);
-    let watcher = FolderWatcher::with_latency(
+    let watcher = FolderWatcher::with_writes(
         Duration::from_millis(100),
+        Box::new(move |path| written.lock().note(path)),
         Box::new(move |paths| on_change(paths)),
     );
     watcher.watch_entries(root);
@@ -631,7 +647,8 @@ mod tests {
                 loop {
                     let left = until.saturating_duration_since(std::time::Instant::now());
                     let (changed, reported) = recv.recv_timeout(left).unwrap();
-                    if changed == path {
+                    let late_write = (reported, kind) == ("modified", "removed");
+                    if changed == path && !late_write {
                         assert_eq!(reported, kind, "{path:?}");
                         break;
                     }
@@ -645,11 +662,11 @@ mod tests {
             let file = root.join("file");
             std::fs::write(&file, "").unwrap();
             expect(&file, "created");
-            std::fs::write(&file, "longer").unwrap();
-            expect(&file, "modified");
             let replacement = dir.path().join("replacement");
             std::fs::write(&replacement, "second").unwrap();
             std::fs::rename(replacement, &file).unwrap();
+            expect(&file, "modified");
+            std::fs::write(&file, "longer than the second").unwrap();
             expect(&file, "modified");
             std::fs::remove_file(&file).unwrap();
             expect(&file, "removed");
@@ -685,6 +702,62 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_rewrite_that_keeps_the_length_and_time_is_reported_once_and_an_open_alone_never() {
+        use std::io::Write as _;
+        if !FolderWatcher::NAMES_WRITES {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let real = dir.path().join("real");
+        std::fs::create_dir(&real).unwrap();
+        #[cfg(unix)]
+        let link = {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&real, &link).unwrap();
+            Some(link)
+        };
+        #[cfg(not(unix))]
+        let link: Option<PathBuf> = None;
+        let times = std::fs::FileTimes::new()
+            .set_accessed(SystemTime::UNIX_EPOCH)
+            .set_modified(SystemTime::UNIX_EPOCH);
+        for root in std::iter::once(real).chain(link) {
+            let file = root.join("a");
+            std::fs::write(&file, "0").unwrap();
+            let open = || std::fs::File::options().write(true).open(&file).unwrap();
+            open().set_times(times).unwrap();
+            let (send, recv) = std::sync::mpsc::channel();
+            let baseline = Arc::<Mutex<Watched>>::default();
+            let watcher = watch_into(Arc::clone(&baseline), root.clone(), move |path, kind| {
+                let _ = send.send((path, kind));
+            })
+            .unwrap();
+            let until_created = |name: &str| {
+                let last = root.join(name);
+                std::fs::create_dir(&last).unwrap();
+                let mut seen = Vec::new();
+                while seen.last() != Some(&(last.clone(), "created")) {
+                    let change = recv.recv_timeout(Duration::from_secs(60)).unwrap();
+                    seen.extend((change.0 != root).then_some(change));
+                }
+                seen.pop();
+                seen
+            };
+            let held = baseline.lock();
+            open().write_all(b"1").unwrap();
+            open().set_times(times).unwrap();
+            drop(held);
+            assert_eq!(until_created("b"), [(file.clone(), "modified")]);
+            drop(open());
+            assert_eq!(until_created("c"), []);
+            assert!(watcher.stop());
+            for name in ["b", "c"] {
+                std::fs::remove_dir(root.join(name)).unwrap();
+            }
+        }
+    }
+
     #[cfg(unix)]
     #[test]
     fn a_folder_that_cant_be_listed_for_a_moment_reports_only_real_changes() {
@@ -699,7 +772,7 @@ mod tests {
         };
         let (send, recv) = std::sync::mpsc::channel();
         let before = Arc::new(Mutex::new(Watched::starting_at(Seen::at(&root))));
-        let scan = rescan(root.clone(), before, move |path, kind| {
+        let scan = rescan(root.clone(), before, Arc::default(), move |path, kind| {
             send.send((path, kind)).unwrap();
         });
         mode(0o300);

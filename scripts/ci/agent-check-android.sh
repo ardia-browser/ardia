@@ -33,7 +33,7 @@ case "${1:-}" in
     echo "ARDIA_MOBILE_PROFILE=mobile-ci" >> "$GITHUB_ENV"
     if [[ ! -d "$core" ]]; then
       echo "No finished Android core for these sources, so the command builds it"
-    elif ! env -u ARDIA_MOBILE_PREBUILT scripts/mobile/build-android-core.sh --check --abi arm64-v8a,x86_64 --host; then
+    elif ! env -u ARDIA_MOBILE_PREBUILT scripts/platform/mobile/build-android-core.sh --check --abi arm64-v8a,x86_64 --host; then
       rm -rf "$core"
       echo "::warning::The restored Android core doesn't match the sources, so it was removed and the command builds it"
     fi

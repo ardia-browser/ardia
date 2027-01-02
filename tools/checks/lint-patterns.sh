@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: tools/checks/lint-patterns.sh [--test] [--update-ratchet] [paths...]
-# Runs the ast-grep rules in tools/lint-rules over crates/ and our engine code, plus the gpui_rules ones over third_party/gpui, and exits 1 on any error.
+# Runs the ast-grep rules in tools/lint-rules over crates/, plugins/cli/ and our engine code, plus the gpui_rules ones over third_party/gpui, and exits 1 on any error.
 # Warnings are printed and counted but do not fail. Findings listed in tools/lint-rules/pending.txt ("<rule> <path> <reason>")
 # are reported as pending, for code another change is replacing. Statics and consts listed in tools/lint-rules/allow.txt
 # ("<rule> <path>::<NAME> <reason>") are accepted; NAME is the static or const a finding sits on, else its enclosing fn.
@@ -33,7 +33,7 @@ for arg in "$@"; do
 done
 scope=partial
 [ ${#paths[@]} -eq 0 ] && { paths=(crates); scope=full; }
-gpui_rules='^(active-window-from-main-window-alone|apartment-exit-outside-drop|clipboard-outside-private-sink|compose-table-read-on-main|gesture-present-anchored-to-delivery|glass-view-outside-constructor|low-qos-gpui-timer|metal-layer-presentation-outside-renderer|no-per-frame-channel-alloc|no-placeholder-macro|no-pointer-address-map-key|no-sync-gpu-wait-on-high-refresh|pasteboard-with-unique-name|phase-match-drops-cancel|unbounded-retained-cache|unsafe-value-before-its-check|vec-remove-zero|x11-sync-on-another-connection)$'
+gpui_rules='^(active-window-from-main-window-alone|apartment-exit-outside-drop|byte-copy-from-field-reference|clipboard-outside-private-sink|compose-table-read-on-main|gesture-present-anchored-to-delivery|glass-view-outside-constructor|low-qos-gpui-timer|mac-screen-assumed-present|metal-layer-presentation-outside-renderer|no-per-frame-channel-alloc|no-placeholder-macro|no-pointer-address-map-key|no-sync-gpu-wait-on-high-refresh|pasteboard-with-unique-name|phase-match-drops-cancel|unbounded-retained-cache|unsafe-value-before-its-check|vec-remove-zero|wide-pointer-to-data-bytes|x11-sync-on-another-connection)$'
 
 if ! rule_tests="$(ast-grep test -c .config/sgconfig.yml --skip-snapshot-tests 2>&1)"; then
   grep -v '^PASS ' <<<"$rule_tests" || true
@@ -41,32 +41,44 @@ if ! rule_tests="$(ast-grep test -c .config/sgconfig.yml --skip-snapshot-tests 2
   exit 1
 fi
 
-[ "$scope" = full ] && paths+=(engine/linux/src/ardia/linux/ac_linux_app_host.cc engine/windows/src/ardia/win)
-
 scan_out="$(mktemp "${TMPDIR:-/tmp}/lint-patterns-scan.XXXXXX")"
-trap 'rm -f "$scan_out"' EXIT
+gpui_out=""
+traits_out=""
+trap 'rm -f "$scan_out" ${gpui_out:+"$gpui_out"} ${traits_out:+"$traits_out"}' EXIT
+traits_status=0
 if [ "$scope" = full ]; then
-  paths+=(engine/chromium/src engine/core/src engine/desktop/src engine/linux/src engine/windows/src)
-fi
-scan_status=0
-ast-grep scan -c .config/sgconfig.yml --json=stream "${paths[@]}" >"$scan_out" 2>/dev/null || scan_status=$?
-if [ "$scan_status" -gt 1 ] || { [ "$scan_status" -eq 1 ] && [ ! -s "$scan_out" ]; }; then
-  echo "lint-patterns: ast-grep scan failed (exit $scan_status)" >&2
-  exit 2
-fi
-if [ "$scope" = full ]; then
+  paths+=(plugins/cli engine/chromium/src engine/core/src engine/desktop/src engine/linux/src engine/windows/src)
   gpui_out="$(mktemp "${TMPDIR:-/tmp}/lint-patterns-gpui.XXXXXX")"
-  trap 'rm -f "$scan_out" "$gpui_out"' EXIT
+  traits_out="$(mktemp "${TMPDIR:-/tmp}/lint-patterns-traits.XXXXXX")"
+  ast-grep scan -c .config/sgconfig.yml --json=stream "${paths[@]}" >"$scan_out" 2>/dev/null &
+  scan_pid=$!
+  ast-grep scan -c .config/sgconfig.yml --json=stream --filter "$gpui_rules" third_party/gpui >"$gpui_out" 2>/dev/null &
+  gpui_pid=$!
+  node tools/lint-rules/adapter-traits.cjs >"$traits_out" &
+  traits_pid=$!
+  scan_status=0
+  wait "$scan_pid" || scan_status=$?
   gpui_status=0
-  ast-grep scan -c .config/sgconfig.yml --json=stream --filter "$gpui_rules" third_party/gpui >"$gpui_out" 2>/dev/null || gpui_status=$?
+  wait "$gpui_pid" || gpui_status=$?
+  wait "$traits_pid" || traits_status=$?
+  if [ "$scan_status" -gt 1 ] || { [ "$scan_status" -eq 1 ] && [ ! -s "$scan_out" ]; }; then
+    echo "lint-patterns: ast-grep scan failed (exit $scan_status)" >&2
+    exit 2
+  fi
   if [ "$gpui_status" -gt 1 ] || { [ "$gpui_status" -eq 1 ] && [ ! -s "$gpui_out" ]; }; then
     echo "lint-patterns: ast-grep scan of third_party/gpui failed (exit $gpui_status)" >&2
     exit 2
   fi
   cat "$gpui_out" >>"$scan_out"
+  cat "$traits_out"
+else
+  scan_status=0
+  ast-grep scan -c .config/sgconfig.yml --json=stream "${paths[@]}" >"$scan_out" 2>/dev/null || scan_status=$?
+  if [ "$scan_status" -gt 1 ] || { [ "$scan_status" -eq 1 ] && [ ! -s "$scan_out" ]; }; then
+    echo "lint-patterns: ast-grep scan failed (exit $scan_status)" >&2
+    exit 2
+  fi
 fi
-traits_status=0
-[ "$scope" = full ] && { node tools/lint-rules/adapter-traits.cjs || traits_status=1; }
 node -e '
 const fs = require("fs");
 const pending = new Map();

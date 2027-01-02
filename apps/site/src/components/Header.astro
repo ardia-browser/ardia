@@ -5,12 +5,12 @@ import paintedWinter from "../assets/winter-flat.png";
 import paintedMidnight from "../assets/midnight-flat.png";
 import Button from "./Button.astro";
 import DownloadLabel from "./DownloadLabel.astro";
-import DownloadButton from "./DownloadButton.astro";
+import DesktopDownload from "./DesktopDownload.astro";
 import Donate from "./Donate.astro";
 import { DISCORD_PATH as discordPath, GITHUB_PATH as githubPath, HEART_PATH } from "../data/icons";
 import { DONATE_POP_PICKER } from "../data/donate";
 import { STARS } from "../data/github";
-import { DISCORD, LINUX_NIGHTLY, MIN_MACOS_MAJOR, REPO, WINDOWS_LABEL } from "../data/release";
+import { DISCORD, LINUX_ARM_NIGHTLY, LINUX_NIGHTLY, MIN_MACOS_MAJOR, REPO, WINDOWS_LABEL } from "../data/release";
 
 const starPath =
   "M8 .75l2.22 4.5 4.97.72-3.6 3.5.85 4.95L8 12.08l-4.44 2.34.85-4.95-3.6-3.5 4.97-.72L8 .75z";
@@ -151,13 +151,10 @@ const pages: { page?: Page; href: string; section?: string; label: string; label
         >
       </div>
       <div class="menu-cta">
-        <DownloadButton location="menu" class="not-pc" />
-        <DownloadButton location="menu" platform="windows-x64" />
-        <DownloadButton location="menu" platform="windows-arm64" />
-        <DownloadButton location="menu" platform="linux" />
+        <DesktopDownload location="menu" />
         <p class="label menu-fine bits not-pc"><span class="phone-only">For your Mac</span><span>Apple Silicon</span><span>macOS {MIN_MACOS_MAJOR}+</span></p>
         <p class="label menu-fine bits windows-only"><span>{WINDOWS_LABEL}</span><span>x64 and Arm</span></p>
-        <p class="label menu-fine bits linux-only">{LINUX_NIGHTLY && <span>Nightly</span>}<span>x86-64</span><span>Wayland or X11</span></p>
+        <p class="label menu-fine bits linux-only">{LINUX_NIGHTLY && <span class="x64-only">Nightly</span>}{LINUX_ARM_NIGHTLY && <span class="arm-only">Nightly</span>}<span>x86-64 and Arm</span><span>Wayland or X11</span></p>
       </div>
     </div>
   </nav>

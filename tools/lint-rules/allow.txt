@@ -57,7 +57,7 @@ no-raw-spacing-const crates/ui/src/sidebar/footer.rs::FOOTER_BOTTOM_GAP the foot
 no-raw-spacing-const crates/ui/src/primitives/unread.rs::TILE_DOT_INSET the unread dot's position on a tile, not a spacing step
 no-raw-spacing-const crates/ui/src/sidebar/tab_switcher.rs::WINDOW_MARGIN a window-scale margin, beyond the spacing scale
 no-raw-spacing-const crates/ui/src/sidebar/tab_switcher.rs::LIST_LINE_GAP a hairline offset below the spacing scale
-no-raw-spacing-const crates/ui/src/sidebar/mod.rs::SLIDE_CAPTURE_MARGIN an offscreen capture margin, not a spacing step
+no-raw-spacing-const crates/ui/src/sidebar/page_snapshots.rs::SLIDE_CAPTURE_MARGIN an offscreen capture margin, not a spacing step
 no-raw-spacing-const crates/ui/src/sidebar/header.rs::INDICATOR_PAD the sidebar header's measured geometry
 no-raw-spacing-const crates/ui/src/sidebar/header.rs::TOOLS_NAV_GAP a hairline offset below the spacing scale
 no-raw-spacing-const crates/ui/src/sidebar/header.rs::TOOLS_TOGGLE_GAP a hairline offset below the spacing scale
@@ -151,3 +151,19 @@ folder-read-error-dropped crates/app/src/linux_updates.rs::release_folder clears
 folder-read-error-dropped crates/hotpatch/src/cgu_graph.rs::scan reads the build output of the developer hot patch tool, which never ships
 no-raw-libc-dup crates/shell-migration/src/fsafe/unix.rs::list The migration CLI rewinds the stream and owns the duplicate through closedir.
 readdir-without-errno-check crates/shell-migration/src/fsafe/unix.rs::list The migration CLI clears *errno() before readdir and saves it before closedir.
+list-row-id-from-position crates/ui/src/alert.rs::render an alert keeps its buttons for as long as it is open
+list-row-id-from-position crates/ui/src/primitives/text_editing.rs::text_menu_items an item of a native menu, which is built anew each time it opens
+list-row-id-from-position crates/ui/src/popovers/context_menu.rs::blank_row a blank menu row only tracks hover and takes no press
+list-row-id-from-position crates/ui/src/site/model.rs::from_prompts the id of a prompt in the tab, not of an element
+list-row-id-from-position crates/ui/src/primitives/controls/navigation.rs::render always Back then Forward
+list-row-id-from-position crates/ui/src/onboarding/mod.rs::section_stack the onboarding steps are one fixed list
+list-row-id-from-position crates/ui/src/primitives/controls/forms/select.rs::render a Select is only given compiled-in choices
+list-row-id-from-position crates/ui/src/alert/text_prompt.rs::render an alert keeps its buttons for as long as it is open
+list-row-id-from-position crates/ui/src/alert/prompt.rs::render an alert keeps its buttons for as long as it is open
+list-row-id-from-position crates/ui/src/primitives/controls/forms/segmented.rs::render a segmented control is only given compiled-in choices
+list-row-id-from-position crates/ui/src/theme_editor/surface.rs::pad a stop is named and edited by its number, so Color 2 is whichever stop is second
+list-row-id-from-position crates/ui/src/settings/general_subpages.rs::crash_details_page the list of what is sent is compiled in and its rows take no press
+list-row-id-from-position crates/ui/src/settings/general_subpages.rs::whats_sent_pieces the list of what is sent is compiled in and its rows take no press
+list-row-id-from-position crates/ui/src/settings/extras.rs::plugin_page a plugin page line of text, which takes no press
+list-row-id-from-position crates/ui/src/settings/mini_window.rs::style three sample tiles in a picture, which take no press
+list-row-id-from-position crates/ui/src/content/slots.rs::divider_mark a split divider is its place between two panes

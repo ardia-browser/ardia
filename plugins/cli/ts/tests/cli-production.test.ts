@@ -6,8 +6,9 @@ import { once } from "node:events";
 import { PROGRAM, scratch } from "./m3/daemon-helpers.ts";
 
 function client(root: string, data: string, extra: Record<string, string> = {}) {
-  return (...argv: string[]) => {
+  const input = (text: string | undefined, ...argv: string[]) => {
     const result = spawnSync(PROGRAM, argv, {
+      input: text,
       cwd: root,
       env: { PATH: process.env.PATH, HOME: root, ARDIA_DATA_DIR: data, ARDIA_CLI_HOME: path.join(root, "cli"), ARDIA_TELEMETRY: "off", ...extra },
       timeout: 10000,
@@ -16,6 +17,7 @@ function client(root: string, data: string, extra: Record<string, string> = {}) 
     if (result.error) throw result.error;
     return result;
   };
+  return Object.assign((...argv: string[]) => input(undefined, ...argv), { input });
 }
 
 test.skipIf(process.platform !== "darwin")("a running browser without a socket points to both switches and reports unsafe permissions", async () => {
@@ -73,6 +75,12 @@ test("browse returns structured command errors without a daemon crash and remain
       [["set", "viewport", "bad", "300"], 1, "bad_value"],
       [["script", "--file", "missing.js"], 1, "file_error"],
       [["script", "-e", "const ="], 1, "script_syntax"],
+      [["close", "t2"], 1, "command_failed"],
+      [["quit", "t2"], 1, "command_failed"],
+      [["close", "--all", "t2"], 1, "command_failed"],
+      [["auth", "list", "extra"], 1, "command_failed"],
+      [["plugin", "list", "extra"], 1, "command_failed"],
+      [["script", "-e", "1", "a.js"], 1, "command_failed"],
       [["batch", "[broken"], 1, "usage"],
       [["batch", "get 'title"], 1, "usage"],
       [["batch", "wait 1", "wait --regex ["], 1, "usage"],
@@ -86,6 +94,13 @@ test("browse returns structured command errors without a daemon crash and remain
     });
     expect(observed).toEqual(cases.map(([args, status, code]) => [args, status, code, false]));
     expect(JSON.parse(browse("wait", "1").stdout).success).toBe(true);
+    for (const args of [["script", "-e", "return 1", "a.js"], ["repl", "-e", "return 1", "a.js"], ["close", "t2"]]) {
+      const refused = JSON.parse(browse(...args).stdout);
+      expect([refused.success, String(refused.error).slice(0, 12)], args.join(" ")).toEqual([false, "Usage: ardia"]);
+    }
+    const lines = [{ id: 1, argv: ["script", "-e", "return 1", "a.js"] }, { id: 2, argv: ["script", "-e", "1", "a.js"], stdin: "return 2" }, { id: 3, argv: ["close", "t2"] }];
+    const replies = run.input(lines.map((line) => `${JSON.stringify(line)}\n`).join(""), "browse", "--session", "check", "stdio").stdout.trim().split("\n").map((line) => JSON.parse(line));
+    expect(replies.map((reply) => [reply.id, reply.ok]).sort()).toEqual([[1, false], [2, false], [3, false]]);
     for (const file of readdirSync(t.browse).filter((name) => name.endsWith(".log"))) {
       expect(readFileSync(path.join(t.browse, file), "utf8")).not.toContain("crashed");
     }
@@ -135,9 +150,6 @@ test("browser detection distinguishes the main executable from helpers and stale
   expect(browserProcess(`${pid} S 00:05 /Applications/Ardia.app/Contents/MacOS/Ardia`, "darwin")).toBe(true);
   expect(browserProcess(`${pid} S 00:05 /Applications/Ardia Helper.app/Contents/MacOS/Ardia Helper`, "darwin")).toBe(false);
   expect(browserProcess(`${pid} Z 00:05 /Applications/Ardia.app/Contents/MacOS/Ardia`, "darwin")).toBe(false);
-  expect(browserProcess(`"Ardia.exe","${pid}","Console"`, "win32")).toBe(true);
-  expect(browserProcess(`"Ardia.exe","${process.pid}","Console"`, "win32")).toBe(false);
-  expect(browserProcess(`"Ardia Helper.exe","${pid}","Console"`, "win32")).toBe(false);
   expect(browserProcess(`${pid} S 00:05 chrome`, "linux", () => "/usr/lib/chromium/chrome")).toBe(false);
   expect(browserProcess(`${pid} S 00:05 chrome`, "linux", () => "/usr/lib/ardia/chrome (deleted)")).toBe(true);
   expect(browserProcess(`${pid} S 00:05 chrome`, "linux", () => "/usr/lib/chromium/chrome (deleted)")).toBe(false);

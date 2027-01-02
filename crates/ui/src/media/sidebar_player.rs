@@ -727,15 +727,15 @@ fn chip(
 ) -> AnyElement {
     let title = session_title(tab, session);
     let run = switch_to(c, motion_key, profile, tab_id);
-    let id = gpui::ElementId::from(SharedString::from(format!("{key}:chip:{index}")));
-    let button = ArtworkButton::disc(id.clone(), format!("Switch to {title}"), CHIP, c.p)
+    let id = SharedString::from(format!("{key}:chip:{tab_id}"));
+    let button = ArtworkButton::disc(id, format!("Switch to {title}"), CHIP, c.p)
         .selector(format!("sidebar-player-chip-{index}"))
         .enabled(enabled)
         .tooltip(title)
         .backing(surface(c, CHIP / 2.0, false))
         .child(art_tile(c, "chip-art", (tab, session), ART, ART / 2.0))
         .on_click(move |_, window, cx| run(window, cx));
-    keyboard_switch(id, button, enabled, None)
+    keyboard_switch(format!("{key}:chip:{index}"), button, enabled, None)
 }
 
 fn overflow_chip(
@@ -749,9 +749,9 @@ fn overflow_chip(
 ) -> AnyElement {
     let title = session_title(tab, session);
     let run = switch_to(c, motion_key, profile, tab_id);
-    let id = gpui::ElementId::from(SharedString::from(format!("{key}:chip-more")));
+    let id = SharedString::from(format!("{key}:chip-more:{tab_id}"));
     let label = format!("{count} more playing, switch to {title}");
-    let button = ArtworkButton::disc(id.clone(), label, CHIP, c.p)
+    let button = ArtworkButton::disc(id, label, CHIP, c.p)
         .selector("sidebar-player-chip-more")
         .enabled(enabled)
         .tooltip(title)
@@ -769,7 +769,7 @@ fn overflow_chip(
                 )),
         )
         .on_click(move |_, window, cx| run(window, cx));
-    keyboard_switch(id, button, enabled, None)
+    keyboard_switch(format!("{key}:chip-more"), button, enabled, None)
 }
 
 fn state_glyph(c: &Chrome, tab: &Tab, session: &Session) -> AnyElement {
@@ -803,9 +803,8 @@ fn stack_row(
     let title = session_title(tab, session);
     let artist = session_artist(tab, session);
     let run = switch_to(c, motion_key, profile, tab_id);
-    let id = gpui::ElementId::from(SharedString::from(format!("{key}:stack:{index}")));
     let button = ArtworkButton::plate(
-        id.clone(),
+        SharedString::from(format!("{key}:stack:{tab_id}")),
         format!("Switch to {title}"),
         radius::card(),
         c.p,
@@ -864,7 +863,8 @@ fn stack_row(
             )
             .child(state_glyph(c, tab, session)),
     );
-    keyboard_switch(id, button, enabled, Some((motion_key.to_owned(), index)))
+    let hold = Some((motion_key.to_owned(), index));
+    keyboard_switch(format!("{key}:stack:{index}"), button, enabled, hold)
 }
 
 #[allow(clippy::too_many_arguments)]

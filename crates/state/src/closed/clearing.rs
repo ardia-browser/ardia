@@ -1,5 +1,5 @@
 use super::{ClosedTab, ClosedWindow, HistoryKeys};
-use crate::ids::{EntryId, ProfileId, WindowId};
+use crate::ids::{EntryId, ProfileId, TabId, WindowId};
 use crate::model::Millis;
 use crate::state::BrowserState;
 use crate::windows::{BrowserWindow, WindowKind};
@@ -83,6 +83,27 @@ pub fn recently_closed_to_clear(
             .map(|g| g.id.clone()),
     );
     gone
+}
+
+pub(crate) fn tabs_closed_before_clear(
+    state: &BrowserState,
+    window: Option<&WindowId>,
+    now: Millis,
+) -> Vec<TabId> {
+    let Some(w) = cleared_window(state, window) else {
+        return Vec::new();
+    };
+    let closed = &state.closed;
+    let tabs = closed.tabs.iter().chain(&closed.cleaned_tabs);
+    let tabs = tabs
+        .filter(|c| c.closed_at == now)
+        .filter(|c| state.lists_closed_in(w, Some(&c.tab.profile_id), Some(&c.window_id)))
+        .filter_map(|c| c.tab_id.as_ref());
+    let groups = closed.groups.iter().chain(&closed.deleted_groups);
+    let grouped = groups
+        .filter(|g| g.closed_at == now && state.lists_closed_group_in(w, g))
+        .flat_map(|g| &g.closed_tab_ids);
+    tabs.chain(grouped).cloned().collect()
 }
 
 pub fn history_keys_to_clear(state: &BrowserState, window: Option<&WindowId>) -> HistoryKeys {

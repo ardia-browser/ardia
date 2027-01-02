@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { ended } from "../../lib/ended.mjs";
 import { requirePackage } from "../../lib/packages.cjs";
 import "../../lib/scratch-git.mjs";
 
@@ -79,12 +80,12 @@ function lab(t) {
   const repo = join(dir, "repo");
   const git = (...args) => execFileSync("git", ["-C", repo, "-c", "user.name=t", "-c", "user.email=t@t", ...args], { encoding: "utf8" }).trim();
   mkdirSync(join(repo, "scripts/dev/agent"), { recursive: true });
-  mkdirSync(join(repo, "scripts/build/linux"), { recursive: true });
+  mkdirSync(join(repo, "scripts/platform/linux"), { recursive: true });
   cpSync(script, join(repo, "scripts/dev/agent/film-linux-app"));
   cpSync(join(root, "scripts/dev/agent/deadline"), join(repo, "scripts/dev/agent/deadline"));
   cpSync(join(root, "scripts/lib/git-fetch"), join(repo, "scripts/lib/git-fetch"));
   for (const helper of ["package.py", "glibc_baseline.py", "interruptible.py", "linux_formats.py", "runtime_files.py"]) {
-    cpSync(join(root, "scripts/build/linux", helper), join(repo, "scripts/build/linux", helper));
+    cpSync(join(root, "scripts/platform/linux", helper), join(repo, "scripts/platform/linux", helper));
   }
   const builder = `#!/bin/bash
 set -e
@@ -95,7 +96,7 @@ printf '%s%s' "$(cat source)" "\${ARDIA_RELEASE_VERSION:+:$ARDIA_RELEASE_VERSION
 if [ -e "${dir}/read" ]; then mkdir -p "${dir}/target/x86_64-unknown-linux-gnu/ci-package"; echo "${dir}/target/built.so: $(cat "${dir}/read")" > "${dir}/target/x86_64-unknown-linux-gnu/ci-package/libardia_app_host.d"; fi
 echo "${dir}/target/built.so"
 `;
-  writeFileSync(join(repo, "scripts/build/linux/build.sh"), builder, { mode: 0o755 });
+  writeFileSync(join(repo, "scripts/platform/linux/build.sh"), builder, { mode: 0o755 });
   const commit = (source) => {
     writeFileSync(join(repo, "source"), source);
     git("add", ".");
@@ -196,7 +197,7 @@ test("both sides build with the same flags, and files the before build left olde
   const films = lab(t);
   const old = new Date("2020-01-01");
   utimesSync(join(films.repo, "source"), old, old);
-  utimesSync(join(films.repo, "scripts/build/linux/build.sh"), old, old);
+  utimesSync(join(films.repo, "scripts/platform/linux/build.sh"), old, old);
   keepFirst(films);
   const before = readFileSync(join(films.dir, "env"), "utf8");
   const after = films.run(["after", "--out", films.out], { env: { RUSTFLAGS: "-C x", CARGO_INCREMENTAL: "1", CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: "-C y", CARGO_PROFILE_DEV_DEBUG: "0" } });
@@ -205,7 +206,7 @@ test("both sides build with the same flags, and files the before build left olde
   assert.equal(before, "CARGO_INCREMENTAL=0\nCARGO_PROFILE_CI_PACKAGE_OPT_LEVEL=2\n");
   assert.equal(readFileSync(join(films.dir, "env"), "utf8"), before);
   const fresh = (path) => answer(`print(json.dumps(pathlib.Path(${JSON.stringify(join(films.repo, path))}).stat().st_mtime > 1600000000))`);
-  assert.deepEqual([fresh("source"), fresh("scripts/build/linux/build.sh")], [true, false]);
+  assert.deepEqual([fresh("source"), fresh("scripts/platform/linux/build.sh")], [true, false]);
   assert.match(after.stderr, /isn't kept, because it read files unknown/, "cargo has to say what it read");
 });
 
@@ -356,19 +357,18 @@ test("the workflow keeps only a before build this run made, and a missing one do
   assert.notEqual(download("7/unsigned-linux-x64"), 0);
 });
 
-test("a build that hangs is stopped with everything it started, says what was running and keeps nothing", (t) => {
+test("a build that hangs is stopped with everything it started, says what was running and keeps nothing", async (t) => {
   const films = lab(t);
   const pid = join(films.dir, "helper.pid");
-  writeFileSync(join(films.repo, "scripts/build/linux/build.sh"), `#!/bin/bash\nsleep 600 & echo $! > "${pid}"\nwait\n`, { mode: 0o755 });
+  writeFileSync(join(films.repo, "scripts/platform/linux/build.sh"), `#!/bin/bash\nsleep 600 & echo $! > "${pid}"\nwait\n`, { mode: 0o755 });
   const hung = python(`film.system = lambda: tuple(${JSON.stringify(UBUNTU)})\nfilm.LONGEST_STEP = 2\nsys.argv = ["film-linux-app", "after", "--out", ${JSON.stringify(films.out)}]\nsys.exit(film.main())`, {
     file: join(films.repo, "scripts/dev/agent/film-linux-app"),
     env: { GITHUB_ACTIONS: "true", RUNNER_TEMP: films.dir, AGENT_DOWNLOADS: join(films.dir, "downloads"), CARGO_TARGET_DIR: join(films.dir, "target") },
   });
   assert.equal(hung.status, 1, hung.stderr);
   assert.match(hung.stderr, /still running after 2 s[^]*sleep 600/);
-  assert.match(hung.stderr, /film-linux-app: scripts\/build\/linux\/build\.sh app-lib --cpu was stopped after 2 seconds/);
-  const state = spawnSync("ps", ["-o", "stat=", "-p", readFileSync(pid, "utf8").trim()], { encoding: "utf8" }).stdout.trim();
-  assert.ok(!state || state.startsWith("Z"), `its helper still runs: ${state}`);
+  assert.match(hung.stderr, /film-linux-app: scripts\/platform\/linux\/build\.sh app-lib --cpu was stopped after 2 seconds/);
+  assert.ok(await ended(Number(readFileSync(pid, "utf8"))), "its helper still runs");
   assert.equal(existsSync(films.out), false);
 });
 
@@ -425,7 +425,7 @@ test("every change to a file outside the film folders gives an after build anoth
     "a new folder at the top": () => films.write("tool/build.sh", ""),
     "a new file at the top": () => films.write("Cargo.toml", ""),
     "a name that only starts like a film folder": () => films.write("films/a.rs", ""),
-    "a script outside scripts/dev/agent": () => films.write("scripts/build/linux/other.sh", ""),
+    "a script outside scripts/dev/agent": () => films.write("scripts/platform/linux/other.sh", ""),
     "a deleted file": () => rmSync(at("crates/app/lib.rs")),
     "a moved file": () => (cpSync(at("crates/app/lib.rs"), at("crates/app/moved.rs")), rmSync(at("crates/app/lib.rs"))),
     "a file made executable": () => chmodSync(at("crates/app/lib.rs"), 0o755),
@@ -476,7 +476,7 @@ test("an after build isn't kept or reused when its name wouldn't tell what is in
 });
 
 test("the build scripts use nothing from the film folders on CI, because a change there doesn't build the app again", () => {
-  const builders = ["scripts/build/macos.sh", "scripts/build/linux/build.sh", "scripts/build/linux/app_symbols.py", "scripts/lib/cargo-path.sh", "scripts/lib/runtime-shaders.sh", "scripts/lib/releases.sh", "engine/engine-key.sh", "scripts/release/premain-dylibs.mjs", "scripts/build/ubo/seed.mjs"];
+  const builders = ["scripts/platform/macos.sh", "scripts/platform/linux/build.sh", "scripts/platform/linux/app_symbols.py", "scripts/lib/cargo-path.sh", "scripts/lib/runtime-shaders.sh", "scripts/lib/releases.sh", "engine/engine-key.sh", "scripts/release/premain-dylibs.mjs", "scripts/platform/ubo/seed.mjs"];
   const uses = builders.flatMap((path) => readFileSync(join(root, path), "utf8").split("\n").filter((line) => !line.startsWith("  ") || line.includes("$repo") || line.includes("$root")).filter((line) => /(^|[\s"'/])(scripts\/dev\/agent|\.agents|film)\//.test(line)).map((line) => line.trim()));
   assert.deepEqual(uses, ['[[ -z "${CI:-}" && -x "$repo/scripts/dev/agent/locked" ]] && slot=("$repo/scripts/dev/agent/locked" cargo --wait 1500 --)']);
 });
@@ -531,7 +531,7 @@ test("release films reject invalid versions before lookup or build and leave mac
 test("release films report import and syntax errors in the package validator without a traceback", (t) => {
   const films = lab(t);
   for (const broken of ["import missing_film_module", "def broken("]) {
-    writeFileSync(join(films.repo, "scripts/build/linux/package.py"), broken);
+    writeFileSync(join(films.repo, "scripts/platform/linux/package.py"), broken);
     const result = films.run(["find", "--release-version", "0.2.50"]);
     assert.equal(result.status, 1, result.stderr);
     assert.equal(result.stdout, "--film-find-failed\n");
@@ -580,4 +580,14 @@ film.APP = film.APP._replace(build=guarded(film.APP.build), keep=guarded(film.AP
       assert.match(result.stdout, /built and kept/);
     }
   }
+});
+
+test("a before build of a commit from before scripts/platform runs that commit's own build script", (t) => {
+  const tree = mkdtempSync(join(tmpdir(), "film-layout-"));
+  t.after(() => rmSync(tree, { recursive: true, force: true }));
+  const chosen = () => answer(`print(json.dumps(film.script(${JSON.stringify(tree)}, "scripts/platform/linux/build.sh", "scripts/build/linux/build.sh")))`);
+  assert.equal(chosen(), "scripts/build/linux/build.sh");
+  mkdirSync(join(tree, "scripts/platform/linux"), { recursive: true });
+  writeFileSync(join(tree, "scripts/platform/linux/build.sh"), "");
+  assert.equal(chosen(), "scripts/platform/linux/build.sh");
 });

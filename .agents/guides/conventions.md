@@ -60,7 +60,7 @@ never import `platform/` or call native functions directly — they call actions
   so claiming an OS that refuses or stubs one fails the check.
 - Every function or constant that Linux or Windows builds, macOS doesn't, and that does nothing is listed in its own
   `spec/desktop-stubs/<module>.json`, whatever its file is called, as `tracked:#N` (an issue about that gap, never one from
-  `scripts/umbrella-issues.json`) or `desktop-only:<reason>`. Implement a stub on Linux and Windows and delete its entry:
+  `scripts/check/umbrella-issues.json`) or `desktop-only:<reason>`. Implement a stub on Linux and Windows and delete its entry:
   these baselines only shrink.
 - Shared logic lives in one core (`crates/browsing`, `crates/omnibox`, `crates/mobile`). A raw
   `target_os` split outside an adapter file fails the `os-split-outside-adapter` ast-grep rule.
@@ -84,7 +84,10 @@ Desktop persistence lives in `crates/state` (with schema-versioned JSON document
   branching on shape.
 - **Session safety and backups**: a damaged, empty, unreadable or partly dropped `session.json` or `downloads.json` is
   never overwritten until its raw bytes have been copied aside (`<name>-unreadable-<ms>-<n>.json`) and synced to disk.
-  Writes wait until that copy lands; recovery, also from a missing `session.json` (#15861), falls back to immutable numbered backups (`session-backup-<n>.json` daily,
+  Writes wait until that copy lands. A document saved through `documents.rs` keeps the new copy and up to 2 older ones.
+  Downloads and the bookmarks cache share a 64 MiB limit for loading, checking the previous version and saving.
+  A larger save leaves the previous file in place and returns the same skipped-write result as a newer version.
+  Recovery, also from a missing `session.json` (#15861), falls back to immutable numbered backups (`session-backup-<n>.json` daily,
   `session-premigration-<n>.json` before migrations from source versions below `WRITTEN_SESSION_VERSION` (11), per
   `crates/state/src/persistence/session.rs`), keeping the 7 newest daily backups and 3 newest pre-migration
   snapshots without pruning during recovery.
@@ -130,6 +133,11 @@ Desktop persistence lives in `crates/state` (with schema-versioned JSON document
 - **Shell scripts that run on a Mac** get bash 3.2. There, replacing or cutting text of any length with `${text//a/b}`,
   `${text#./}` or `${text%%;*}` takes far longer as the text grows: 109 seconds for a 13,656 character command (#18750). Use
   `tr` or `awk` for text without a known small size. Matching it with `=~` or `==` is fast.
+- **Node code starts `pwsh` through `scripts/lib/pwsh.mjs`** (`pwshOutput`, `runPwsh`, `spawnPwsh`), which
+  `tools/checks/invariants/tests-start-pwsh-through-the-helper.mjs` checks. Every `pwsh` of a user reads and rewrites one
+  startup profile without a lock, and off Windows a start that reads a torn one crashes (#20370, dotnet/runtime#121977).
+  The helper sets `DOTNET_MultiCoreJitMinNumCpus=FFFF`, which turns that profile off for the process and its children.
+  A cache folder for each call would still be shared by the children. Drop the setting once PowerShell ships a .NET with the fix.
 
 ## Names
 
@@ -191,7 +199,7 @@ any other read in those files still counts:
 | `ARDIA_INSTANCE` | `key=value,…` | The few other instance settings (downloads dir, update feed, extra Chromium switches, …) |
 | `ARDIA_TAB_FREEZING` | `off` | macOS only: background tabs stop freezing, as `InfiniteTabsFreezing` (on by default in the Helium engine) goes into `--disable-features` (`crates/engine/src/launch.rs`). Hosted Linux and Windows start Chromium before the app and set its features natively (`ac_main_delegate.cc`, `engine/windows/src/ardia/win/main.cc`), so the variable does nothing there |
 | `ARDIA_SWITCHES` | `name=on,…` | Feature switch and experiment overrides (`.agents/guides/kill-switches.md`) |
-| `ARDIA_CORE_DUMPS` | `full` | Linux only: page, GPU and helper processes keep their memory in the system's core dumps ([linux-port.md](../../scripts/build/linux/linux-port.md#telemetry), Core dumps) |
+| `ARDIA_CORE_DUMPS` | `full` | Linux only: page, GPU and helper processes keep their memory in the system's core dumps ([linux-port.md](../../scripts/platform/linux/linux-port.md#telemetry), Core dumps) |
 | `ARDIA_TRACE` | `pip,visibility,…` | Trace logging per area |
 | `ARDIA_TEST` | `keychain=file,reauth=granted,…` | All test fakes and fixtures |
 | `ARDIA_FEEDBACK_URL` | URL | Where Report a Problem sends (`https://ardia.dev/api/feedback` otherwise); the `ardia` CLI reads the same variable (`spec/feedback.md`) |
@@ -203,7 +211,7 @@ any other read in those files still counts:
   so a test instance there is an absolute scratch `ARDIA_DATA_DIR` that isn't, inside or around the real profile
   folders (compared by final path) and an `Ardia.test-build` marker beside `Ardia.exe`, which only test harnesses
   write and no installer ships. The test-only `ARDIA_INSTANCE` keys need it too
-  (`scripts/build/windows/windows.md` › Test instances).
+  (`scripts/platform/windows/windows.md` › Test instances).
 - An experiment ends by keeping the winning path and deleting the other branch and its toggle.
 
 ## The check
@@ -242,7 +250,7 @@ The CLI snapshot from `ardia-browser/plugins` at `aa7a51790c7d7c60d912dc0530d80f
 | `bash-rc` | in a JS test, a `spawnSync`/`spawn`/`execFileSync`/`execFile` of `bash` whose `env` is an inline literal with no spread, without `"--norc"`. Node hands the child a socket for stdin and a bare `env` drops `SHLVL`, so bash sources `~/.bashrc` (the runner's, through the password database when `HOME` is unset), whose output lands in the test's stderr: a macOS runner's `brew shellenv` printed `Error: $HOME must be set to run brew.` and failed a release |
 | `exit-output` | in a JS test, a child process whose stdout or stderr the test collects (`+=` in a `data` listener) and whose end the function that starts it waits for only as `exit`. Node can emit `exit` before the last output has been read, so under load the message under test is missing (#16938). Wait for `close`; a test that must not wait for a grandchild holding the pipe keeps `exit` beside it for the status alone |
 | `process-exit` | `process.exit(` in JS outside tests, also in Node code a shell script or a workflow's `run:` block holds. In Node 24 it can freeze the process for good (nodejs/node#66171, #19083), so set `process.exitCode`, return, and let Node end by itself; close servers, timers and child processes first. A script that may be stopped while a browser or server still runs calls `endSoon(code)` from `scripts/lib/end-soon.mjs`, which gives it 5 s to end by itself and is the one file that may call `process.exit(`. Remove the rule once every Node 24 in use has Node's fix |
-| `mkdir-lock` | in shell (and a workflow's `run:` block, and any script string a `bash -c`/`sh -c` runs, inline or through the variable it was assigned to), a `mkdir` without `-p` used as the condition of `if`, `elif`, `while` or `until`, or silenced with `2>/dev/null` and followed by `&&` or `||` (other than `|| true`/`|| :`): a lock directory that only its holder's trap removes, so a SIGKILLed or powered-off holder leaves it behind and every later caller waits on it or fails until someone removes it by hand (#12140, #12194, #12208). Take a kernel lock that dies with its holder instead: `scripts/dev/agent/locked`, or `lockf -k` on macOS and `flock` on Linux around the critical command. A lock held for a whole session (`scripts/build/dev-hot`) is an `flock` on a shell fd, opened on a file in a folder only the caller writes (never shared `/tmp`, where another user can plant a symlink), opened with `O_NOFOLLOW`, never unlinked and written only through that fd, with `N<&-` on every long-lived child so nothing outlives the shell holding it |
+| `mkdir-lock` | in shell (and a workflow's `run:` block, and any script string a `bash -c`/`sh -c` runs, inline or through the variable it was assigned to), a `mkdir` without `-p` used as the condition of `if`, `elif`, `while` or `until`, or silenced with `2>/dev/null` and followed by `&&` or `||` (other than `|| true`/`|| :`): a lock directory that only its holder's trap removes, so a SIGKILLed or powered-off holder leaves it behind and every later caller waits on it or fails until someone removes it by hand (#12140, #12194, #12208). Take a kernel lock that dies with its holder instead: `scripts/dev/agent/locked`, or `lockf -k` on macOS and `flock` on Linux around the critical command. A lock held for a whole session (`scripts/platform/dev-hot`) is an `flock` on a shell fd, opened on a file in a folder only the caller writes (never shared `/tmp`, where another user can plant a symlink), opened with `O_NOFOLLOW`, never unlinked and written only through that fd, with `N<&-` on every long-lived child so nothing outlives the shell holding it |
 | `mktemp-cd` | in shell (as for `mkdir-lock`), a `cd` or `pushd` straight into the output of `mktemp`: if `mktemp` fails, `cd ""` stays in the current folder, and a clean-up that deletes "the work folder" deletes the checkout (#14590). Make the folder first, stop if that fails, then resolve it: `made="$(mktemp -d …)" \|\| exit 1`, `work="$(cd "${made:?}" && pwd -P)" \|\| exit 1`, then set the trap. The clean-up deletes only a folder whose name starts with the script's own prefix |
 | `test-folder` | in `scripts/release/*.test.mjs`, a direct `mkdtempSync` or `mkdtemp`: such folders pile up on shared and developers' Macs (#14622). `testFolder(prefix, parent)` from `scripts/lib/test-folder.mjs` deletes them when the test file ends, unless `ARDIA_KEEP_TEST_FOLDERS=1` |
 | `expiring-skip` | an unconditional skip, `todo`, quarantine or accepted risk without an owner and an expiry (below), or any `.only`; a passed expiry only warns |

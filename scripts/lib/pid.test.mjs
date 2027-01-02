@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { groupAlive, isAlive, processTableHidden, signalState } from "./pid.mjs";
+import { groupAlive, hasEnded, isAlive, processTableHidden, runningState, signalState, statState } from "./pid.mjs";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../..");
 const failing = (code) => () => {
@@ -174,6 +174,39 @@ test("groupAlive returns true when the process-group leader is a zombie but a ch
   assert.equal(groupAlive(leader), false);
 });
 
+test("a zombie and a process being reaped have ended, and every other state still runs", () => {
+  for (const state of ["Z", "Z+", "X", "x"]) assert.equal(hasEnded(state), true, state);
+  for (const state of ["R", "S", "Ss+", "D", "T", "t", "I", ""]) assert.equal(hasEnded(state), false, state);
+});
+
+test("a process's state follows the last parenthesis of its stat line, whatever its name holds", () => {
+  assert.equal(statState("42 (builder) X 1 42 42"), "X");
+  assert.equal(statState("42 (worker) Z name) S 1 42 42"), "S");
+  assert.equal(statState("42 (worker) S name) Z 1 42 42"), "Z");
+  assert.equal(statState(""), "");
+});
+
+test("runningState names the state of a running process and gives null once it has ended", () => {
+  const linux = (stat, signal = () => true) => runningState(42, { platform: "linux", signal, readFile: () => stat });
+  for (const state of ["Z", "X", "x"]) assert.equal(linux(`42 (builder) ${state} 1 42 42`), null, state);
+  for (const state of ["R", "S", "D", "T"]) assert.equal(linux(`42 (worker) Z name) ${state} 1 42 42`), state);
+  assert.equal(linux(""), "unknown");
+
+  const reaped = [() => true, failing("ESRCH")];
+  assert.equal(runningState(42, { platform: "linux", signal: () => reaped.shift()(), readFile: failing("ENOENT") }), null);
+  assert.equal(runningState(42, { platform: "linux", signal: () => true, readFile: failing("ENOENT") }), "unknown", "a hidden /proc proves nothing");
+
+  const mac = (ps) => runningState(42, { platform: "darwin", signal: () => true, spawn: () => ps });
+  assert.equal(mac({ status: 0, stdout: "Z+\n" }), null);
+  assert.equal(mac({ status: 0, stdout: "Ss\n" }), "Ss");
+  assert.equal(mac({ status: null, stdout: null }), "unknown");
+
+  assert.equal(runningState(42, { platform: "win32", signal: () => true }), "running");
+  assert.equal(runningState(42, { signal: failing("ESRCH") }), null);
+  assert.equal(runningState(0), null);
+  assert.match(runningState(process.pid), /^[RS]|^running$/);
+});
+
 const procStat = (pid, state, pgid, threads = 1, comm = "proc") =>
   `${pid} (${comm}) ${[state, 1, pgid, pgid, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 0, threads, 0, 1].join(" ")}`;
 
@@ -253,6 +286,8 @@ test("groupAlive treats Linux /proc PID-namespace mismatches and inconclusive ta
   });
   assert.equal(processTableHidden(matchingZombie), false);
   assert.equal(groupAlive(100, matchingZombie), false);
+
+  assert.equal(groupAlive(100, linuxDeps({ procs: { 100: procStat(100, "X", 100, 0) } })), false, "a group whose last process is being reaped has ended");
 
   const matchingZombieLeaderWithLiveMember = linuxDeps({
     procs: {

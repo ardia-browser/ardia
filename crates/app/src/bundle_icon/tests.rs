@@ -1,6 +1,9 @@
 use super::*;
 use std::sync::atomic::Ordering;
 
+#[path = "tests/carry.rs"]
+mod carry;
+
 #[test]
 fn steps_and_states_match_the_old_writer() {
     let ours = |id: &str| Disk::Ours(id.into());
@@ -88,6 +91,8 @@ struct FakeDisk {
     touched: Mutex<Option<String>>,
     turn: Mutex<()>,
     queued: Mutex<Option<std::sync::mpsc::Sender<()>>>,
+    update: Mutex<Option<String>>,
+    artwork: Mutex<&'static str>,
 }
 
 impl IconDisk for FakeDisk {
@@ -153,6 +158,19 @@ impl IconDisk for FakeDisk {
         *self.icon.lock().unwrap() = id.map(str::to_owned);
         true
     }
+    fn artwork(&self, id: &str) -> Option<String> {
+        (["plum", "noir"].contains(&id)).then(|| format!("{id}-{}", self.artwork.lock().unwrap()))
+    }
+    fn copy_icon(&self, _turn: &Turn<'_>, _update: &Path) -> bool {
+        if self.fails_writes.load(Ordering::SeqCst) {
+            return false;
+        }
+        *self.update.lock().unwrap() = self.icon.lock().unwrap().clone();
+        true
+    }
+    fn clear_copied_icon(&self, _turn: &Turn<'_>, _update: &Path) {
+        *self.update.lock().unwrap() = None;
+    }
     fn reregister(&self) -> Registration {
         self.reregistered.fetch_add(1, Ordering::SeqCst);
         if self.skips_registration.load(Ordering::SeqCst) {
@@ -201,6 +219,8 @@ fn fake(icon: Option<&str>, writable: bool) -> Arc<FakeDisk> {
         touched: Mutex::new(None),
         turn: Mutex::new(()),
         queued: Mutex::new(None),
+        update: Mutex::new(None),
+        artwork: Mutex::new("old"),
     })
 }
 

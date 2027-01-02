@@ -606,7 +606,7 @@ pub(crate) fn shared_run_refusal(
     if let Some(what) = crate::control_methods::shared_link_change(command) {
         return shared_link_refusal(c, state, &target, what);
     }
-    if command != "closeTab" && command != "closeTabGroup" {
+    if !matches!(command, "closeTab" | "closeTabGroup" | "replacePinnedUrl") {
         return Ok(());
     }
     let chrome = window

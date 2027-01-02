@@ -18,10 +18,10 @@ ARCH_SIGNING_SUBKEY=$(gpg --batch --pinentry-mode loopback --passphrase "$ARCH_S
 export ARCH_SIGNING_SUBKEY
 gpgconf --kill gpg-agent
 unset GNUPGHOME
-mkdir -p packaging/linux/arch scripts/linux ardia
+mkdir -p packaging/linux/arch scripts/platform/linux ardia
 cp "$here"/{PKGBUILD,update-pkgbuild.sh,build-package.sh} packaging/linux/arch/
 openssl genpkey -algorithm ed25519 -out private.pem
-openssl pkey -in private.pem -pubout -out scripts/linux/linux-update.pem
+openssl pkey -in private.pem -pubout -out scripts/platform/linux/linux-update.pem
 printf '%s\n' '#!/bin/sh' 'mkdir -p "$4/usr/lib/ardia"' > ardia/install.sh
 chmod +x ardia/install.sh
 

@@ -35,10 +35,13 @@ Ardia builds on and ships third-party software under its own licenses, including
   https://github.com/ardia-browser/ardia-voices when Talk to Me is turned on. The iPhone app links ptts' compiled core,
   PhononCore.xcframework; the licence of each Rust crate it is built from is in
   apps/ios/ArdiaUI/Sources/ArdiaSettings/Resources/PhononCrateNotices.json, written by
-  scripts/mobile/phonon/phonon-notices-ios and shown in the app under Settings › About Ardia › Open Source Licenses ›
+  scripts/platform/mobile/phonon/phonon-notices-ios and shown in the app under Settings › About Ardia › Open Source Licenses ›
   Talk to Me's Engine. The Android app carries ptts' C library,
-  libptts_ffi.so, built from source by scripts/mobile/phonon/build-phonon-android; the licence of each Rust crate linked
-  into it is in the APK at assets/phonon/THIRD_PARTY_NOTICES.txt, written by scripts/mobile/phonon/phonon-notices.py
+  libptts_ffi.so, built from source by scripts/platform/mobile/phonon/build-phonon-android; the licence of each Rust crate linked
+  into it is in the APK at assets/phonon/THIRD_PARTY_NOTICES.txt, written by scripts/platform/mobile/phonon/phonon-notices.py
 - liquid-dom by Andras Prifer (MIT, see third_party/licenses/liquid-dom.LICENSE), https://github.com/AndrewPrifer/liquid-dom:
   Android's Liquid Glass lens and rim light are a port of its glass shader's height profile, refraction
   and specular math (mobile/shared/android/src/main/java/com/ardia/phone/LiquidGlass.kt)
+- GPUI Kit by Longbridge (Apache-2.0, see third_party/licenses/gpui-kit.LICENSE), https://github.com/longbridge/gpui-kit:
+  scrolling the control Tab lands on into view (crates/ui/src/primitives/focus_reveal.rs) is adapted from
+  https://github.com/longbridge/gpui-kit/blob/v1.2.0/crates/base/src/reveal_tab_focus.rs

@@ -1229,11 +1229,11 @@ fn the_committed_vectors_are_current() {
 fn the_production_key_is_the_linux_installs_key() {
     for (relative, expected) in [
         (
-            "../../scripts/linux/linux-update.pem",
+            "../../scripts/platform/linux/linux-update.pem",
             update_core::LINUX_UPDATE_PUBLIC_KEY,
         ),
         (
-            "../../scripts/build/windows/windows-update.pem",
+            "../../scripts/platform/windows/windows-update.pem",
             update_core::WINDOWS_UPDATE_PUBLIC_KEY,
         ),
     ] {

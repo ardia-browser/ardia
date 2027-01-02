@@ -22,7 +22,7 @@ const COMMAND_IDS: &[(&str, Id)] = &[
     ("profile", Id::Profile),
 ];
 
-fn payload_of(command: &impl Serialize) -> EngineResult<Value> {
+pub(super) fn payload_of(command: &impl Serialize) -> EngineResult<Value> {
     serde_json::to_value(command).map_err(|e| EngineError::bad_argument(e.to_string()))
 }
 
@@ -1223,6 +1223,32 @@ mod tests {
     }
 
     #[test]
+    fn a_page_area_goes_to_the_window_with_the_keys_of_the_kept_tabs() {
+        let s = setup(true);
+        let gone = EngineTabId::from_raw(987_654).unwrap();
+        s.engine
+            .window_command(
+                s.window,
+                WindowCommand::SetPageArea {
+                    width: 1401.0,
+                    height: 941.0,
+                    width_dip: 1121.0,
+                    height_dip: 753.0,
+                    keep: vec![s.tab, gone],
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            last(&s.host),
+            (
+                "window.op".into(),
+                json!({ "op": "setPageArea", "width": 1401.0, "height": 941.0, "widthDip": 1121.0, "heightDip": 753.0, "keep": [key_of(&s)] }),
+                WINDOW
+            )
+        );
+    }
+
+    #[test]
     fn commands_go_out_with_desktop_ids() {
         let s = setup(true);
         let key = key_of(&s);
@@ -2098,6 +2124,33 @@ mod tests {
             Err(EngineError::Unsupported(_))
         ));
         assert_eq!(v2.engine.unsupported_ops(), 6);
+    }
+
+    #[test]
+    fn a_page_says_whether_its_top_moves_the_window() {
+        let s = setup(true);
+        for (value, movable) in [
+            (json!(true), true),
+            (json!(false), false),
+            (json!(null), false),
+        ] {
+            answer(
+                &s.host,
+                "tab.op devToolsCall",
+                json!({ "result": { "result": { "value": value } } }),
+            );
+            assert_eq!(
+                s.engine
+                    .page_window_drag_hit(s.tab, 1.0, "(() => 1)()\n")
+                    .block(),
+                Ok(movable)
+            );
+            let (_, asked, _) = last(&s.host);
+            assert_eq!(asked["method"], "Runtime.evaluate");
+            assert_eq!(asked["params"]["includeCommandLineAPI"], true);
+            let expression = asked["params"]["expression"].as_str().unwrap();
+            assert!(expression.trim_end().ends_with("((() => 1)())"));
+        }
     }
 
     #[test]

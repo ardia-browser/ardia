@@ -85,6 +85,7 @@ fi
 
 work="$(mktemp -d "${TMPDIR:-/tmp}/ac-release-work.XXXXXX")"
 bg_pids=()
+dmg_prepare_pid=""
 start_bg() {
   local log="$1"
   shift
@@ -113,6 +114,11 @@ cleanup_release() {
   for pid in "${bg_pids[@]+"${bg_pids[@]}"}"; do
     stop_bg_group "$pid"
   done
+  if [ -n "$dmg_prepare_pid" ]; then
+    [ ! -d "$dist/dmg-mnt" ] || hdiutil detach "$dist/dmg-mnt" -force >/dev/null 2>&1 || true
+    [ ! -d "$dist/dmg" ] || ardia_ls_forget "$dist/dmg" || true
+    rm -rf "$dist/dmg" "$dist/dmg-rw.dmg" "$dist/dmg-mnt" || true
+  fi
   rm -rf "$work"
 }
 trap cleanup_release EXIT
@@ -140,21 +146,21 @@ if [ "$phase" = sign ]; then
   [ -n "$port_sha" ] || die "--phase sign checks the GPUI build against the port commit it was built from: set GPUI_PORT_SHA to that commit (fetched into this checkout), which it reads as data and never runs"
 else
   gpui_tree="$(cd "${GPUI_TREE:-$root}" && pwd -P)"
-  [ -x "$gpui_tree/scripts/build/macos.sh" ] && [ -x "$gpui_tree/engine/engine-key.sh" ] && [ -f "$gpui_tree/engine/patches/build/env.sh" ] \
+  [ -x "$gpui_tree/scripts/platform/macos.sh" ] && [ -x "$gpui_tree/engine/engine-key.sh" ] && [ -f "$gpui_tree/engine/patches/build/env.sh" ] \
     || die "$gpui_tree holds no GPUI port: set GPUI_TREE to its checkout"
 fi
 if [ "$phase" != sign ]; then
   if [ -z "${ARDIACORE_FRAMEWORK:-}" ]; then
-    framework_src="$(ARDIA_STRICT_ENGINE=1 "$gpui_tree/scripts/build/macos.sh" --release --print-framework)" \
+    framework_src="$(ARDIA_STRICT_ENGINE=1 "$gpui_tree/scripts/platform/macos.sh" --release --print-framework)" \
       || die "couldn't fetch the prebuilt engine for the GPUI port's engine key (above)"
     export ARDIACORE_FRAMEWORK="$framework_src"
     ARDIACORE_FRAMEWORK_ENGINE="$("$gpui_tree/engine/engine-key.sh" --platform macos)"
     export ARDIACORE_FRAMEWORK_ENGINE
   fi
   [ -n "${ARDIACORE_FRAMEWORK_ENGINE:-}" ] || die "the GPUI app is built against a prebuilt engine: set ARDIACORE_FRAMEWORK_ENGINE with ARDIACORE_FRAMEWORK, or neither"
-  bundler_help="$("$gpui_tree/scripts/build/macos.sh" --help 2>&1 || true)"
+  bundler_help="$("$gpui_tree/scripts/platform/macos.sh" --help 2>&1 || true)"
   for flag in --release --brand --framework --out --skip-build --print-framework ${arch_suffix:+--arch}; do
-    grep -q -- "$flag" <<<"$bundler_help" || die "the port's scripts/build/macos.sh has no $flag: $gpui_tree isn't a port this release path can build"
+    grep -q -- "$flag" <<<"$bundler_help" || die "the port's scripts/platform/macos.sh has no $flag: $gpui_tree isn't a port this release path can build"
   done
 fi
 macos_engine_key() {
@@ -217,7 +223,7 @@ else
   die "no release notes: write apps/site/src/content/release-notes/$version.md first"
 fi
 
-release_inputs=(version.env crates third_party Cargo.toml Cargo.lock rust-toolchain.toml engine spec/data packaging/macos/dmg scripts/build scripts/lib scripts/release LICENSE LICENSE.Apache-2.0 NOTICE)
+release_inputs=(version.env crates third_party Cargo.toml Cargo.lock rust-toolchain.toml engine spec/data packaging/macos/dmg scripts/platform scripts/lib scripts/release LICENSE LICENSE.Apache-2.0 NOTICE)
 dirty="$(git -C "$root" status --porcelain -- "${release_inputs[@]}" "$notes")" || die "git status failed, so the release inputs can't be shown to be committed"
 if [ -n "$dirty" ]; then
   [ "$rc" = 1 ] || { echo "$dirty" >&2; die "uncommitted changes in the release inputs (above): ${release_inputs[*]} and the release notes"; }
@@ -256,7 +262,7 @@ if [ "$phase" != build ]; then
   fi
   read -r engine_release engine_built <<<"$(awk -v t="$engine_tree" '$1 == t { print $2, ($4 == "" ? $1 : $4); exit }' "$engine_table")"
   [ -n "$engine_release" ] \
-    || die "$engine_table lists no published engine for this engine key (${engine_tree:0:12}): publish it with scripts/publish-engine.sh, commit the table line, then release"
+    || die "$engine_table lists no published engine for this engine key (${engine_tree:0:12}): publish it with scripts/check/publish-engine.sh, commit the table line, then release"
   case "$engine_release" in engine-*) engine_tag="$engine_release" ;; *) engine_tag="v$engine_release" ;; esac
   [ -n "$engine_release" ] \
     && engine_source="$REPO_URL/releases/download/$engine_tag/$(mac_engine_asset "$engine_built" "$arch" -source)"
@@ -333,7 +339,9 @@ prefetch_pid=""
 prefetch_started="$SECONDS"
 prefetch_budget="${APPCAST_DELTA_FETCH_SECONDS:-180}"
 prefetch_min="${APPCAST_DELTA_FETCH_MIN_SECONDS:-30}"
-if [ "${APPCAST_DELTAS:-3}" != 0 ] && [ -s "$base_feed" ] \
+delta_count="${APPCAST_DELTAS:-$([ "$channel" = nightly ] && echo 1 || echo 3)}"
+verifier_pid=""
+if [ "$delta_count" != 0 ] && [ -s "$base_feed" ] \
   && [[ "$prefetch_budget" =~ ^[0-9]+$ ]] && [[ "$prefetch_min" =~ ^[0-9]+$ ]] \
   && [ "$((10#$prefetch_budget))" -gt 0 ] && [ "$((10#$prefetch_budget))" -ge "$((10#$prefetch_min))" ]; then
   mkdir -p "$prefetch_dir"
@@ -350,17 +358,26 @@ if [ "${APPCAST_DELTAS:-3}" != 0 ] && [ -s "$base_feed" ] \
       pids+=("$!")
     done <<<"$lines"
     for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid" || true; done
-  ' _ "$base_feed" "$version" "${APPCAST_DELTAS:-3}" "$prefetch_dir" "$root/scripts/release/appcast.py" "$((10#$prefetch_budget))"
+  ' _ "$base_feed" "$version" "$delta_count" "$prefetch_dir" "$root/scripts/release/appcast.py" "$((10#$prefetch_budget))"
   prefetch_pid="$bg_pid"
+  if [ -z "${APPCAST_ED25519:-}" ]; then
+    start_bg "$work/verifier.log" swiftc -O "$stages/ed25519.swift" -o "$work/ed25519"
+    verifier_pid="$bg_pid"
+  fi
 fi
+[ -n "$sparkle" ] || start_bg "$work/sparkle.log" "$stages/sparkle.sh"
 [ "$phase" = sign ] || "$stages/launch-check.sh" "$app"
+dmg_mode=--dmg-only
 if [ "$notarize" = 1 ]; then
   echo "==> Notarize app"
-  if [ "$sign_stage" = package ]; then
-    "$stages/notarize.sh" "$app" "$dist" --prepared
-  else
-    "$stages/notarize.sh" "$app" "$dist"
+  [ "$sign_stage" = package ] || ditto -c -k --keepParent "$app" "$dist/notarize.zip"
+  if [ "${RELEASE_SKIP_DMG:-0}" != 1 ]; then
+    dmg_mode=--dmg-finish
+    start_bg "$work/dmg-prepare.log" "$stages/package.sh" "$dist" "$version" "$identity" --dmg-prepare
+    dmg_prepare_pid="$bg_pid"
   fi
+  "$stages/notarize.sh" "$app" "$dist" --prepared
+  [ "$sign_stage" = package ] || rm "$dist/notarize.zip"
 fi
 if [ "$sign_stage" != package ]; then
   wait "$symbols_pid" || { cat "$symbols_log"; die "packing app symbols failed"; }
@@ -369,12 +386,16 @@ fi
 dmg_pid=""
 dmg_log="$work/dmg.log"
 if [ "${RELEASE_SKIP_DMG:-0}" != 1 ]; then
+  if [ "$dmg_mode" = --dmg-finish ]; then
+    wait "$dmg_prepare_pid" || { cat "$work/dmg-prepare.log" >&2; die "preparing $stem.dmg failed (above)"; }
+    cat "$work/dmg-prepare.log"
+  fi
   start_bg "$dmg_log" bash -euo pipefail -c '
-    "$1/package.sh" "$2" "$3" "$4" --dmg-only
+    "$1/package.sh" "$2" "$3" "$4" "$7"
     if [ "$5" = 1 ]; then
       "$1/notarize.sh" "$2/$6.dmg" "$2"
     fi
-  ' _ "$stages" "$dist" "$version" "$identity" "$notarize" "$stem"
+  ' _ "$stages" "$dist" "$version" "$identity" "$notarize" "$stem" "$dmg_mode"
   dmg_pid="$bg_pid"
 fi
 
@@ -392,6 +413,7 @@ gpui_commit="$(sed -n 's/^gpui port \([0-9a-f]\{40\}\)$/\1/p' "$dist/provenance.
 
 [ -n "$sparkle" ] || sparkle="$("$stages/sparkle.sh")/bin" || die "couldn't get Sparkle's tools (above)"
 if [ -n "$prefetch_pid" ]; then wait "$prefetch_pid" || true; fi
+if [ -n "$verifier_pid" ] && wait "$verifier_pid"; then export APPCAST_ED25519="$work/ed25519"; fi
 if [ -n "$prefetch_pid" ] && [[ "$prefetch_budget" =~ ^[0-9]+$ ]]; then
   prefetch_elapsed=$((SECONDS - prefetch_started))
   remaining_fetch=$((10#$prefetch_budget - prefetch_elapsed))

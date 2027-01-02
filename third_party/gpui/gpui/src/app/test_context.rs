@@ -142,6 +142,16 @@ impl TestAppContext {
         self.test_platform.platform_info.set(platform_info);
     }
 
+    #[allow(missing_docs)]
+    pub fn set_gpu(&mut self, specs: Option<crate::GpuSpecs>, failures: crate::GpuFrameFailures) {
+        *self.test_platform.gpu.borrow_mut() = (specs, Some(failures));
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_window_gpu(&mut self, specs: crate::GpuSpecs) {
+        *self.test_platform.window_gpu.borrow_mut() = Some(specs);
+    }
+
     /// Creates a new `TestAppContext`. Usually you can rely on `#[gpui::test]` to do this for you.
     pub fn build(dispatcher: TestDispatcher, fn_name: Option<&'static str>) -> Self {
         let arc_dispatcher = Arc::new(dispatcher.clone());
@@ -1041,6 +1051,19 @@ impl VisualTestContext {
         self.cx
             .test_window(self.window)
             .set_composites_liquid_glass(composites);
+        self.update(|window, _| window.refresh());
+    }
+
+    #[allow(missing_docs)]
+    pub fn withhold_layer_drawables(&mut self) {
+        self.cx.test_window(self.window).withhold_layer_drawables();
+    }
+
+    #[allow(missing_docs)]
+    pub fn set_supports_layer_motion(&mut self, supports: bool) {
+        self.cx
+            .test_window(self.window)
+            .set_supports_layer_motion(supports);
         self.update(|window, _| window.refresh());
     }
 

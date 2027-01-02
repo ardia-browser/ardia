@@ -27,7 +27,7 @@ mod word_replacement;
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock, Weak};
 
-use gpui::{AppContext, Entity, Pixels, Point, Window};
+use gpui::{AppContext, Entity, EntityInputHandler, Pixels, Point, Window};
 use state::bookmarks::BookmarkTree;
 use state::commands::{COMMANDS, Command};
 use state::history::History;
@@ -58,7 +58,8 @@ use crate::keybindings;
 use crate::primitives::text_input::{Edit, InputStyle, TextInput};
 
 pub use frame::Variant;
-pub use held_rows::{rows_wait, same_rows};
+use held_rows::row_identity;
+pub use held_rows::{row_id, rows_wait, same_rows, suggestion_id};
 use start_rows::{StartRows, open_tab_start};
 pub use view::command_panel;
 
@@ -165,7 +166,7 @@ pub enum PanelKey {
 pub enum PanelMsg {
     Key(PanelKey),
     Pick(usize),
-    Remove(usize),
+    Remove(String),
     Go,
     AddMenu(Option<Point<Pixels>>),
     SwitchTo(TabId),
@@ -729,6 +730,7 @@ impl CommandPanel {
             input.set_style(style, cx);
             input.set_placeholder(placeholder(None, incognito), cx);
             input.stands_for(&shown, text);
+            input.unmark_text(window, cx);
             input.set_text(shown, select_all, cx);
         });
         crate::primitives::text_input::focus_input(&self.input, window, cx);
@@ -760,6 +762,7 @@ impl CommandPanel {
             input.set_style(style, cx);
             input.set_placeholder(placeholder(None, incognito), cx);
             input.stands_for(&saved, &saved);
+            input.unmark_text(window, cx);
             input.set_text(saved, false, cx);
         });
         crate::primitives::text_input::focus_input(&self.input, window, cx);
@@ -1457,13 +1460,6 @@ impl CommandPanel {
         }
     }
 
-    pub fn remove_at(&self, index: usize) -> Outcome {
-        match labels::removable_url(self.result.items.get(index)) {
-            Some(url) => Outcome::Remove(url.to_owned()),
-            None => Outcome::Stay,
-        }
-    }
-
     pub fn after_removal(
         &mut self,
         state: &BrowserState,
@@ -1907,15 +1903,6 @@ pub fn extension_candidates(list: &crate::host_data::ExtensionList) -> Vec<Exten
         .collect()
 }
 
-fn row_identity(row: &Suggestion) -> String {
-    match row {
-        Suggestion::Page {
-            tab_id: Some(tab), ..
-        } => format!("tab:{}", tab.as_str()),
-        _ => row.key(),
-    }
-}
-
 pub fn held_key(items: &[Suggestion], selected: usize, typed: &str) -> Option<String> {
     let current = items.get(selected)?;
     (selected > 0 || typed.trim().is_empty()).then(|| row_identity(current))
@@ -1954,6 +1941,8 @@ pub fn other_open_tabs(state: &BrowserState, window: &WindowId) -> Vec<(TabId, S
 
 #[cfg(test)]
 mod tests {
+    mod lifetime;
+
     use super::*;
     use crate::platform::Platform;
     use state::omnibox::built_in_engines;

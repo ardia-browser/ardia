@@ -1,4 +1,5 @@
 use super::{Sheet, call, value};
+use crate::primitives::row_keys::row_keys;
 use crate::settings::data::{SavedPassword, SettingsCall, SettingsQuery};
 use crate::settings::{SettingsWindowView, data};
 use gpui::Context;
@@ -12,14 +13,26 @@ pub(super) fn unlocked(view: &SettingsWindowView, profile: &ProfileId) -> bool {
 }
 
 pub(crate) struct PasswordRow {
+    pub(super) key: String,
     pub(super) saved: SavedPassword,
     site_lower: String,
     username_lower: String,
 }
 
 impl PasswordRow {
-    pub(crate) fn new(saved: SavedPassword) -> Self {
+    pub(crate) fn list(saved: Vec<SavedPassword>) -> Vec<Self> {
+        let names: Vec<String> = saved.iter().map(password_name).collect();
+        let keys = row_keys(&names);
+        saved
+            .into_iter()
+            .zip(keys)
+            .map(|(saved, key)| PasswordRow::new(saved, key))
+            .collect()
+    }
+
+    fn new(saved: SavedPassword, key: String) -> Self {
         PasswordRow {
+            key,
             site_lower: format!("{}\n{}", saved.origin, data::host_label(&saved.origin))
                 .to_lowercase(),
             username_lower: saved.username.to_lowercase(),
@@ -34,7 +47,21 @@ impl PasswordRow {
     }
 }
 
-pub(super) fn passwords_list(view: &SettingsWindowView, profile: &ProfileId) -> Vec<SavedPassword> {
+pub(super) fn password_name(saved: &SavedPassword) -> String {
+    format!("{}\n{}", saved.origin, saved.username)
+}
+
+pub(super) fn password_named(
+    view: &SettingsWindowView,
+    profile: &ProfileId,
+    name: &str,
+) -> Option<SavedPassword> {
+    passwords_list(view, profile)
+        .into_iter()
+        .find(|saved| password_name(saved) == name)
+}
+
+fn passwords_list(view: &SettingsWindowView, profile: &ProfileId) -> Vec<SavedPassword> {
     value(view, SettingsQuery::Passwords(profile.clone()))
         .map(|v| data::passwords_of(&v))
         .unwrap_or_default()

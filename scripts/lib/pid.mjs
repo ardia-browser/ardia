@@ -14,6 +14,13 @@ const validPid = (pid) => Number.isSafeInteger(pid) && pid > 0 && pid <= 0x7ffff
 
 export const isAlive = (pid) => validPid(pid) && signalState(pid) !== "gone";
 
+export const hasEnded = (state) => /^[ZXx]/.test(state);
+
+export function statState(stat) {
+  const end = stat.lastIndexOf(") ");
+  return end === -1 ? "" : stat.slice(end + 2).split(" ", 1)[0];
+}
+
 const defaultProcDeps = {
   pid: () => process.pid,
   readdir: (path) => readdirSync(path),
@@ -56,6 +63,24 @@ function procUnavailable(deps) {
   return procHidesSome(deps) || !procMatchesPidNamespace(deps);
 }
 
+export function runningState(pid, deps) {
+  const gone = () => signalState(pid, deps?.signal) === "gone";
+  if (!validPid(pid) || gone()) return null;
+  const platform = deps?.platform ?? process.platform;
+  if (platform === "win32") return "running";
+  const { readFile, spawn } = resolveDeps(deps);
+  let state = "";
+  if (platform === "linux") {
+    try {
+      state = statState(readFile(`/proc/${pid}/stat`));
+    } catch {}
+  } else {
+    state = spawn("ps", ["-o", "stat=", "-p", String(pid)], { encoding: "utf8" }).stdout?.trim() ?? "";
+  }
+  if (!state) return gone() ? null : "unknown";
+  return hasEnded(state) ? null : state;
+}
+
 export function processTableHidden(deps) {
   const platform = deps?.platform ?? process.platform;
   if (platform !== "linux") return false;
@@ -84,7 +109,7 @@ function linuxProcessTable(deps) {
     const pgid = Number(fields[2]);
     const threads = Number(fields[17]);
     if (!Number.isSafeInteger(pgid) || !Number.isSafeInteger(threads)) return null;
-    table.push({ pgid, zombie: fields[0] === "Z" && threads <= 1 });
+    table.push({ pgid, zombie: hasEnded(fields[0]) && threads <= 1 });
   }
   return table;
 }
@@ -96,7 +121,7 @@ function psProcessTable(deps) {
   if (!output) return null;
   return output.split("\n").map((line) => {
     const [pgid, stat = ""] = line.trim().split(/\s+/);
-    return { pgid: Number(pgid), zombie: stat.startsWith("Z") };
+    return { pgid: Number(pgid), zombie: hasEnded(stat) };
   });
 }
 

@@ -74,13 +74,13 @@ impl RenderOnce for KeyboardSwitch {
 }
 
 pub(super) fn keyboard_switch(
-    id: gpui::ElementId,
+    focus_key: impl Into<SharedString>,
     button: ArtworkButton,
     enabled: bool,
     holds: Option<(String, usize)>,
 ) -> AnyElement {
     KeyboardSwitch {
-        id,
+        id: gpui::ElementId::Name(focus_key.into()),
         target: SwitchTarget::Artwork(Box::new(button)),
         enabled,
         holds,
@@ -186,7 +186,7 @@ pub(super) fn stack_opener(
     let run = switch_to(c, motion_key, profile, tab_id);
     let id = gpui::ElementId::from(SharedString::from(format!("{key}:opener")));
     let target = crate::primitives::controls::PushButton::surface(
-        id.clone(),
+        SharedString::from(format!("{key}:opener:{tab_id}")),
         format!("{count} more playing, switch to {title}"),
         move |_, window, cx| run(window, cx),
     )

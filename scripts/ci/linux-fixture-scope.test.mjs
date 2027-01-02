@@ -63,10 +63,10 @@ test("a change whose only fixture inputs are crate sources, suite test entries, 
 });
 
 test("a path the workflow leaves out can't widen a scoped change", () => {
-  const globs = ["scripts/build/linux/**", "!scripts/build/linux/**/*.test.mjs", "crates/ui/src/keybindings.rs"];
-  assert.deepEqual(["scripts/build/linux/a.sh", "scripts/build/linux/a.test.mjs", "scripts/build/linux/lib/b.test.mjs", "spec/a.md"].map((path) => triggered(globs, path)), [true, false, false, false]);
-  assert.deepEqual(scope(["crates/ui/src/keybindings.rs", "scripts/build/linux/a.test.mjs"], fake, globs), ["engine/linux/tests/test_keys.py"]);
-  assert.equal(scope(["crates/ui/src/keybindings.rs", "scripts/build/linux/a.sh"], fake, globs), null);
+  const globs = ["scripts/platform/linux/**", "!scripts/platform/linux/**/*.test.mjs", "crates/ui/src/keybindings.rs"];
+  assert.deepEqual(["scripts/platform/linux/a.sh", "scripts/platform/linux/a.test.mjs", "scripts/platform/linux/lib/b.test.mjs", "spec/a.md"].map((path) => triggered(globs, path)), [true, false, false, false]);
+  assert.deepEqual(scope(["crates/ui/src/keybindings.rs", "scripts/platform/linux/a.test.mjs"], fake, globs), ["engine/linux/tests/test_keys.py"]);
+  assert.equal(scope(["crates/ui/src/keybindings.rs", "scripts/platform/linux/a.sh"], fake, globs), null);
 });
 
 test("any other fixture input runs every Linux engine fixture", () => {

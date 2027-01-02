@@ -1,5 +1,6 @@
 use super::*;
 use state::actions::{Action, NewTab, Outcome};
+use state::model::TabPin;
 use state::persistence::session::{LoadOptions, SessionData};
 use state::windows::WindowKind;
 
@@ -231,4 +232,87 @@ fn enter_never_picks_a_capture_that_cannot_run(cx: &mut gpui::TestAppContext) {
         });
         assert_eq!(ran, captures, "on {url}");
     }
+}
+
+const AWAY: &str = "https://example.com/elsewhere";
+
+fn show_page(world: &mut World, tab: &TabId, url: &str) {
+    world.act(Action::UpdatePage {
+        tab: tab.clone(),
+        update: state::PageUpdate {
+            url: Some(url.into()),
+            ..Default::default()
+        },
+    });
+}
+
+#[gpui::test]
+fn replace_pinned_url_is_offered_only_on_a_pinned_tab_that_left_its_address(
+    cx: &mut gpui::TestAppContext,
+) {
+    let id = Command::ReplacePinnedUrl.id();
+    for pin in [None, Some(TabPin::Row), Some(TabPin::TILE)] {
+        let mut world = World::on(PAGE);
+        let window = world.window.clone();
+        let tab = world.state.active_tab(window.as_str()).unwrap().id.clone();
+        world.act(Action::SetPin {
+            tab: tab.clone(),
+            pin: pin.clone(),
+        });
+        let at_home = world.offered(&window, cx);
+        assert!(!at_home.iter().any(|row| row == id), "{pin:?} at home");
+
+        show_page(&mut world, &tab, AWAY);
+        let mut away = world.offered(&window, cx);
+        let listed = away.iter().any(|row| row == id);
+        assert_eq!(listed, pin.is_some(), "{pin:?} away");
+        away.retain(|row| row != id);
+        assert_eq!(away, at_home, "the other rows keep their order");
+
+        world.open_tab(&window, PAGE);
+        assert!(!world.offers(Command::ReplacePinnedUrl, cx), "another tab");
+    }
+}
+
+#[gpui::test]
+fn replace_pinned_url_is_not_offered_without_a_window(cx: &mut gpui::TestAppContext) {
+    let mut world = World::on(PAGE);
+    Arc::make_mut(&mut world.state.windows).clear();
+    Arc::make_mut(&mut world.state.focus_order).clear();
+    assert!(world.offers(Command::CopyUrl, cx));
+    assert!(!world.offers(Command::ReplacePinnedUrl, cx));
+}
+
+#[gpui::test]
+fn choosing_replace_pinned_url_in_the_bar_pins_the_current_page(cx: &mut gpui::TestAppContext) {
+    use crate::tests::support::Browser;
+
+    let browser = Browser::open(cx);
+    let tab = browser.new_tab(cx, PAGE);
+    browser.set_pin(cx, &tab, Some(TabPin::Row));
+    browser.activate_tab(cx, &tab);
+    browser.update_page(
+        cx,
+        &tab,
+        state::PageUpdate {
+            url: Some(AWAY.into()),
+            ..Default::default()
+        },
+    );
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "replace pinned url with current");
+    browser.settle_rows(cx);
+    browser.view(cx, |view| {
+        let chosen = view.panel().chosen();
+        assert!(
+            matches!(chosen, Some(Suggestion::Action { id, hint: None, .. }) if *id == Command::ReplacePinnedUrl.id()),
+            "{chosen:?}"
+        );
+    });
+    browser.keys(cx, "enter");
+    cx.run_until_parked();
+    let state = browser.state();
+    let pinned = state.tab(tab.as_str()).unwrap();
+    assert_eq!(pinned.pinned_url.as_deref(), Some(AWAY));
+    assert_eq!(pinned.url, AWAY);
 }

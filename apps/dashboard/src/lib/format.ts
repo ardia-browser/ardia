@@ -4,9 +4,10 @@ import { UTC, viewerZone, zoneLabel } from "./zone";
 const compact = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 const whole = new Intl.NumberFormat("en-US");
 
-export const formatCount = (n: number | null | undefined) => (n == null ? "–" : Math.abs(n) >= 10_000 ? compact.format(n) : whole.format(Math.round(n)));
+export const formatCount = (n: number | null | undefined) => (n == null ? "–" : Math.abs(Math.round(n)) >= 10_000 ? compact.format(n) : whole.format(Math.round(n)));
 export const formatExact = (n: number | null | undefined) => (n == null ? "–" : whole.format(n));
-export const formatCompact = (n: number) => (Math.abs(n) >= 1000 ? compact.format(n) : whole.format(Math.round(n * 10) / 10));
+export const formatCounted = (n: number, one: string, many = `${one}s`) => `${formatExact(n)} ${n === 1 ? one : many}`;
+export const formatCompact = (n: number) => (Math.abs(Math.round(n * 10) / 10) >= 1000 ? compact.format(n) : whole.format(Math.round(n * 10) / 10));
 
 export const formatPercent = (r: number | null | undefined, digits = 1) =>
   r == null ? "–" : `${(r * 100).toFixed(r * 100 >= 10 || digits === 0 ? (digits === 0 ? 0 : 1) : digits)}%`;
@@ -61,4 +62,28 @@ export function formatAgo(ms: number, now = Date.now()) {
   return `${Math.round(h / 24)} days ago`;
 }
 
-export const formatMs = (ms: number) => (ms >= 1000 ? `${(ms / 1000).toFixed(ms >= 10_000 ? 0 : 1)} s` : `${Math.round(ms)} ms`);
+export function formatMs(ms: number) {
+  const rounded = Math.round(ms);
+  if (rounded < 1000) return `${rounded} ms`;
+  const seconds = (ms / 1000).toFixed(1);
+  return `${Number(seconds) >= 10 ? Math.round(ms / 1000) : seconds} s`;
+}
+
+export function formatMegabytes(mb: number, digits = 1) {
+  const rounded = Math.round(mb);
+  return rounded >= 1024 ? `${(mb / 1024).toFixed(digits)} GB` : `${formatExact(rounded)} MB`;
+}
+
+export function formatBytes(bytes: number) {
+  const rounded = Math.round(bytes);
+  if (rounded < 1024) return `${rounded} B`;
+  const kilobytes = Math.round(bytes / 1024);
+  return kilobytes < 1024 ? `${kilobytes} KB` : `${(bytes / 1_048_576).toFixed(1)} MB`;
+}
+
+const inSixties = (n: number, unit: string, restUnit: string) => `${Math.floor(n / 60)} ${unit}${n % 60 ? ` ${n % 60} ${restUnit}` : ""}`;
+
+export function formatDuration(seconds: number) {
+  if (seconds < 60) return `${seconds} s`;
+  return seconds < 3600 ? inSixties(seconds, "min", "s") : inSixties(Math.round(seconds / 60), "h", "min");
+}

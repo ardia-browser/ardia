@@ -1,0 +1,24 @@
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -1094,11 +1094,20 @@
+   return web_contents;
+ }
+ 
++std::optional<gfx::Size> (*g_ardia_linux_app_window_size)(
++    const BrowserWindowInterface*) = nullptr;
++
+ std::optional<gfx::Rect> BrowserWebContentsDelegate::GetWindowBoundsInScreen() {
+   // Note that `GetBounds` here returns the screen coordinate bounds
+   // from the browser widget. This is not to be confused with
+   // `views::View::bounds()` which returns parent-relative bounds.
+-  return window_->GetBounds();
++  gfx::Rect bounds = window_->GetBounds();
++  if (g_ardia_linux_app_window_size) {
++    if (const auto size = g_ardia_linux_app_window_size(&browser_.get())) {
++      bounds.set_size(*size);
++    }
++  }
++  return bounds;
+ }
+ 
+ bool BrowserWebContentsDelegate::IsWebContentsCreationOverridden(

@@ -210,6 +210,7 @@ pub mod profiling;
 pub mod program_control;
 mod program_control_caller;
 pub mod prompts;
+mod quit_shortcut;
 mod quote_link;
 #[cfg(test)]
 mod race_lab;
@@ -273,6 +274,8 @@ pub mod telemetry_snapshot;
 mod test_fixtures;
 #[cfg(test)]
 mod test_folders;
+#[cfg(test)]
+mod test_programs;
 mod text_prompts;
 pub mod text_services;
 pub mod theme_preset_counts;

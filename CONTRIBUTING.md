@@ -165,7 +165,7 @@ You need a Mac on macOS 14 or later, Xcode 26+ and the Rust toolchain pinned in 
 installs it on the first build). Node 24 and pnpm 12 run the scripts.
 
 ```sh
-scripts/build/macos.sh --out build
+scripts/platform/macos.sh --out build
 open -g -n --env ARDIA_BACKGROUND=1 --env ARDIA_DATA_DIR=/tmp/ardia-dev build/Ardia.app
 ```
 

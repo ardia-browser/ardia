@@ -8,7 +8,7 @@ import type { Element, Page } from "../state/page.ts";
 import type { Ctx } from "./ctx.ts";
 import { scopeOf, WITHIN_FLAG } from "./find-act.ts";
 import { register } from "./index.ts";
-import { need, parse } from "./parse.ts";
+import { ANY_NUMBER, need, parse } from "./parse.ts";
 import { filledResult, resolve } from "./act.ts";
 import { fillProfileOtp, otpFields, splitDigits } from "../auth/vault.ts";
 import { markSecret } from "../state/secrets.ts";
@@ -142,7 +142,7 @@ async function cmdFillOtp(ctx: Ctx, argv: string[]): Promise<Result> {
 
 async function cmdEditCell(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--commit": "value", "--no-humanize": "bool", ...WITHIN_FLAG }, {}, (positionals) => positionals.length === 1);
-  need(args, 2, "edit-cell <cell> <value> [--commit enter|tab] [--within <container>]");
+  need(args, 2, "edit-cell <cell> <value> [--commit enter|tab] [--within <container>]", ANY_NUMBER);
   const commit = String(options["commit"] ?? "enter").toLowerCase();
   if (commit !== "enter" && commit !== "tab") throw new Usage("--commit takes enter or tab");
   const selector = args[0] as string;

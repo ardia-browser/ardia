@@ -607,6 +607,7 @@ fn move_with_clip(
             mv(&mut sprite.bounds);
             mask(&mut sprite.content_mask.bounds);
             translate_transformation(&mut sprite.transformation, delta);
+            sprite.animation = crate::scene::SpriteAnimationId::NONE;
         }
         Primitive::SubpixelSprite(sprite) => {
             mv(&mut sprite.bounds);
@@ -647,6 +648,19 @@ pub(crate) fn holds_effects(operations: &[PaintOperation]) -> bool {
 
 pub(crate) fn holds_composited_effects(operations: &[PaintOperation]) -> bool {
     operations.iter().any(is_effect)
+}
+
+pub(crate) fn holds_effects_beyond_slides(operations: &[PaintOperation]) -> bool {
+    let mut slides = Vec::new();
+    operations.iter().any(|operation| match operation {
+        PaintOperation::StartGroup(style) => {
+            slides.push(style.slide.is_some());
+            style.slide.is_none()
+        }
+        PaintOperation::EndGroup => !slides.pop().unwrap_or(false),
+        PaintOperation::Primitive(Primitive::Group(group)) => group.slide.is_none(),
+        other => is_effect(other),
+    })
 }
 
 fn is_effect(operation: &PaintOperation) -> bool {
@@ -847,6 +861,16 @@ mod tests {
         assert!(holds_effects(&[PaintOperation::Primitive(
             Primitive::MonochromeSprite(sprite(SpriteAnimationId(0))),
         )]));
+    }
+
+    #[test]
+    fn moving_a_monochrome_sprite_clears_its_animation_id() {
+        let mut moved = Primitive::MonochromeSprite(sprite(SpriteAnimationId(3)));
+        super::move_primitive(&mut moved, crate::Point::default());
+        let Primitive::MonochromeSprite(moved) = moved else {
+            unreachable!();
+        };
+        assert_eq!(moved.animation, SpriteAnimationId::NONE);
     }
 
     #[test]

@@ -92,7 +92,7 @@ test("an umbrella issue is no reason, whether it is listed or found by how many 
     "crates/demo/src/lib.rs": `#[cfg(windows)]\n${STUB}`,
     "spec/desktop-stubs/demo.lib.json": '{"source": "crates/demo/src/lib.rs", "stubs": {"share": "tracked:#5077"}}\n',
   };
-  const errors = (umbrellas) => inTree({ ...files, "scripts/umbrella-issues.json": umbrellas }, (root) => checkDesktopStubs(root).errors);
+  const errors = (umbrellas) => inTree({ ...files, "scripts/check/umbrella-issues.json": umbrellas }, (root) => checkDesktopStubs(root).errors);
   assert.deepEqual(errors("{}"), []);
   assert.match(errors('{"5077": "the port"}').join("\n"), /demo\.lib\.json share points at #5077, which covers the port/);
 

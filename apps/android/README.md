@@ -94,13 +94,28 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Password filling requires a compatible WebView, synced logins and device authentication.
 - Browse for Me and Pinch to Summarize can use a connected ChatGPT plan. Reader supports images, text
   sizes, typefaces and themes.
-- To enable Talk to Me, run `scripts/mobile/phonon/build-phonon-android --abi arm64-v8a --print-dir` from
+- To enable Talk to Me, run `scripts/platform/mobile/phonon/build-phonon-android --abi arm64-v8a --print-dir` from
   the repository root. Pass the printed directory as `-PardiaPhononDir=<directory>` and select the same
   ABI when building. The APK includes the engine and its third-party notices.
   Its choices live in the Rust settings. The old `talk_to_me` copies stay until a later launch finds them there,
   because settings are written in the background (#14446). Only turning it off removes that copy at once.
 - Usage sharing is optional. Only a release build with the store package can send reports. General
   settings lists the fields under What's Sent.
+
+## Reader images
+
+The lead image shows at most a 3:4 part from the middle of a picture, so `ReaderImages` decodes only that part of a
+taller one and samples by width alone. Sampling by height too would blur it. Android reads only baseline JPEG, plain
+lossy WebP and PNG that is not interlaced in pieces. Everything else is decoded whole (290 to 500 MB at 8000 x 8000)
+and is left out past 192 MB, as on the iPhone (#21130). Lossless WebP takes the same 4 bytes a pixel as the others here,
+unlike on the iPhone (#21183).
+
+## Right-to-left text
+
+Reader, page summaries and Browse for Me put text on the side its own letters start from, not the side of the phone's
+language: wrap it in `InReadingDirection` with that same text (#20055). The side with more letters wins, not the first
+letter, so a Hebrew line that starts with "iPhone" stays on the right. Non-letters such as digits and directional marks
+are skipped, and a tie goes right.
 
 ## Interface styles
 
@@ -130,6 +145,19 @@ after a call is over, because WebView doesn't report when a page stops capturing
 playing an audio or video element aloud, is also never unloaded for memory (#14406). Sound made only with Web Audio
 isn't heard (#13833).
 
+## The last tab
+
+With no tabs left, Start is the home screen, as on iPhone. Tabs gives way to it once it has nothing to show: no regular
+tab in any Space, and on the Incognito side no Incognito tab either. That holds for closing, archiving, turning Incognito
+off and leaving a search (#20109). Only Close All Tabs closes the Incognito tabs as well. When only
+Incognito tabs are open, holding + on Start offers Incognito Tabs, which opens them. Start's left button stays as it is.
+Reached this way, Start shows its icon and not the keyboard, also when Home Opens is New Tab.
+
+## History on the start page
+
+Recent History is off for a new install, and iPhone's start page has no such section. A profile that finished onboarding
+or visited a page before this default keeps it on. The first launch saves which one applies, and a saved choice is never changed (#20530).
+
 ## Pictures of tabs
 
 A tab's picture is a file in `files/pictures`. Pictures of Incognito tabs stay in memory (`PictureShelf`), and every
@@ -137,12 +165,35 @@ start deletes picture files that no open or archived tab owns.
 The tab switcher never shows an Incognito tab's picture: its card draws the Incognito eyes, as on iPhone (#19265). The
 picture is for opening the switcher and swiping between tabs.
 
+## Long screenshots
+
+The system screenshot's Capture more asks `PageFrame`, which answers with `PageScrollCapture` instead of WebView's own
+capture: that one drops fixed elements and takes Incognito tabs. An Incognito page, a covered page and a pinch-zoomed page
+aren't offered. During a tab switch the frame can hold one tab's page and another's view, so it also refuses a view that
+isn't its page's own. Fixed and sticky elements show only in the part that was on screen, as in Chrome: that part is drawn
+once, before they are hidden, because Android also asks for pieces that are only half on screen. The rest are hidden after
+each scroll, because many headers become fixed on the way down. The bottom bar isn't
+measured again until the capture ends, because hiding a page's own bar would resize the page halfway (#20510).
+
+While anything Incognito is shown, `PrivateScreen` leaves every open window out, for Reader, summaries, sheets and the
+list of a `<select>`. A page can open that list while the notification shade has the focus, and Android reports new windows
+only from 16 QPR2 on. Opening one takes a message on the main thread, so an idle handler checks once that thread is next
+idle, without a timer. Ardia's own sheets and menus take the rule as they are built. A list can only be offered in the few
+frames before that check.
+
 ## Retrying a download
 
 Retry opens the address in a background tab. `DownloadRetries` remembers which failed download the tab is for. Once the
 tab asks for the file it closes again and leaves the Archive, unless it showed a page before. The failed row goes when the
 retried download starts, not at the tap, so a declined retry can be tried again. iPhone does the same (`DownloadRetry.swift`),
 but keeps the last Incognito tab open: closing it ends Incognito, which deletes its downloads.
+
+## Sending a download once
+
+A download tries each of a site's addresses, but the site gets the request only once, since some links work a single time.
+`OneNetworkAttempt` stops a second send and sets `Retry-After: 1` on `408` and `503` replies so OkHttp never repeats them
+at once and loses the reply, while leaving other replies untouched. Once sending starts, `requestFailed` and
+`responseFailed` cancel the OkHttp call so a dropped request does not open a second connection (#20435).
 
 ## Finding a download's file
 

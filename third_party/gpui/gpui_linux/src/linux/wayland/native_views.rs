@@ -505,6 +505,21 @@ fn on_whole_pixels(
     }
 }
 
+pub(crate) fn lone_page_size(
+    bounds: Bounds<gpui::ScaledPixels>,
+    scale: f32,
+    window: Bounds<i32>,
+) -> Option<gpui::Size<i32>> {
+    let frame = PaintNativeView::logical_rect(bounds, scale)?;
+    let page = NativeViewFrame {
+        frame,
+        visible: frame,
+        scale,
+        radii: gpui::Corners::default(),
+    };
+    Some(on_whole_pixels(&[page], 0, Some(window), false).frame.size)
+}
+
 fn crop_where_uncovered(
     pages: &[NativeViewFrame],
     index: usize,
@@ -553,6 +568,19 @@ pub(crate) const RESIZE_WAIT_CAP: std::time::Duration = std::time::Duration::fro
 pub(crate) const NEXT_RESIZE_WAIT_CAP: std::time::Duration = std::time::Duration::from_millis(50);
 
 pub(crate) type PlacedPages = Vec<(NativeViewId, NativeViewFrame, Hsla)>;
+
+fn unseen_pages_beneath_the_others(placed: PlacedPages, unseen: &[NativeViewId]) -> PlacedPages {
+    let (mut pages, seen): (PlacedPages, PlacedPages) = placed
+        .into_iter()
+        .partition(|(id, _, _)| unseen.contains(id));
+    if let Some((_, _, backdrop)) = seen.first() {
+        for (_, _, background) in &mut pages {
+            *background = *backdrop;
+        }
+    }
+    pages.extend(seen);
+    pages
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ResizeWait {
@@ -820,6 +848,7 @@ impl WaylandNativeViews {
         self.settle_notices();
         let scale = self.scale.get();
         let mut placed = PlacedPages::new();
+        let mut unseen = Vec::new();
         {
             let Ok(views) = self.views.try_borrow() else {
                 return placed;
@@ -832,6 +861,9 @@ impl WaylandNativeViews {
                 }
                 if let Some(placement) = native_view_frame(native_view, scale) {
                     placed.push((native_view.id, placement, native_view.background));
+                    if native_view.opacity <= 0. {
+                        unseen.push(native_view.id);
+                    }
                 }
             }
         }
@@ -850,7 +882,7 @@ impl WaylandNativeViews {
             });
             *placement = NativeViewFrame { radii, ..cropped };
         }
-        placed
+        unseen_pages_beneath_the_others(placed, &unseen)
     }
 
     pub(crate) fn set_page_committed(&self, committed: PageCommitted) {
@@ -3603,6 +3635,59 @@ mod tests {
     }
 
     #[test]
+    fn a_page_at_no_opacity_waits_beneath_the_page_it_would_cover() {
+        let mut window = RecordedWindow::with_pages(2);
+        let [tab, popup] = [0, 1].map(|index| window.pages[index]);
+        let (red, green) = (gpui::red(), gpui::green());
+        let mut draw = |opacity: f32| {
+            let mut scene = Scene::default();
+            for (id, bounds, background, opacity) in [
+                (tab.0, bounds(0., 40., 1200., 800.), red, 1.),
+                (popup.0, bounds(1100., 52., 25., 25.), green, opacity),
+            ] {
+                let mut view = PaintNativeView::new(
+                    id,
+                    gpui::HitboxId::placeholder(),
+                    bounds,
+                    gpui::ContentMask { bounds },
+                    background,
+                );
+                view.opacity = opacity;
+                scene.insert_primitive(view);
+            }
+            scene.finish();
+            let placed = window.views.page_placements(&scene);
+            assert_eq!(
+                placed.len(),
+                2,
+                "both pages stay mapped so they keep drawing"
+            );
+            assert_eq!(placed[0].2, red, "the backdrop keeps the tab's color");
+            window.views.place_pages(placed);
+            let pages: Vec<u32> = window
+                .tree()
+                .stack
+                .into_iter()
+                .filter(|surface| [tab.1, popup.1].contains(surface))
+                .collect();
+            pages
+        };
+        for _ in 0..2 {
+            assert_eq!(
+                draw(0.),
+                [popup.1, tab.1],
+                "the tab covers a popup not shown yet"
+            );
+            assert_eq!(
+                draw(0.1),
+                [tab.1, popup.1],
+                "a popup that fades in is on top"
+            );
+            assert_eq!(draw(1.), [tab.1, popup.1]);
+        }
+    }
+
+    #[test]
     fn stationary_pointer_tracks_the_top_page_at_its_visible_origin() {
         use gpui::{NativeViewInputStep::*, px, size};
         let window = RecordedWindow::with_pages(3);
@@ -4379,6 +4464,31 @@ mod tests {
         for scale in [1., 2., 3., 0., -1., f32::NAN, f32::INFINITY] {
             assert_eq!(super::grown_to_whole_pixels(801, scale), 801, "{scale}");
         }
+    }
+
+    #[test]
+    fn a_hidden_page_gets_the_size_the_page_on_screen_gets() {
+        let mut grown = 0;
+        for scale in [1., 1.25, 4. / 3., 1.5, 1.75, 2.] {
+            for (right, window) in (600..640).flat_map(|right| [(right, 640), (right, 700)]) {
+                let (left, top, bottom) = (250.5, 50., 511.);
+                let area = bounds(
+                    left * scale,
+                    top * scale,
+                    (right as f32 - left) * scale,
+                    (bottom - top) * scale,
+                );
+                let window = rect(0, 0, window, 519);
+                let shown = native_view_frame((area, area), scale).unwrap();
+                let placed = super::on_whole_pixels(&[shown], 0, Some(window), false);
+                let hidden = super::lone_page_size(area, scale, window).unwrap();
+                assert_eq!(hidden, placed.frame.size, "{right} at scale {scale}");
+                grown += usize::from(hidden != shown.frame.size);
+            }
+        }
+        assert!(grown > 0, "no case needed a larger page");
+        let nowhere = bounds(f32::NAN, 0., 100., 100.);
+        assert_eq!(super::lone_page_size(nowhere, 1., rect(0, 0, 9, 9)), None);
     }
 
     #[test]

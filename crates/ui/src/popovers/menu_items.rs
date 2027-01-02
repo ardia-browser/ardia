@@ -3,6 +3,7 @@ mod profiles;
 use std::sync::Arc;
 
 use gpui::{Hsla, SharedString};
+use state::commands::Command;
 use state::groups::GroupColor;
 use state::live::{LiveCommand, LiveFolderKind};
 use state::model::{PageKind, TabLayout, TabPin};
@@ -851,12 +852,11 @@ fn customize(state: &BrowserState, tab: &Tab, housed: bool, unread: Vec<MenuEntr
     }
     names.extend(crate::sidebar::tile_letters::menu_items(state, tab));
     if housed {
-        let away = state::actions::left_home(tab);
         names.push(MenuEntry::Separator);
         names.push(
-            MenuItem::new("replacePin", "Replace Pinned URL with Current")
+            MenuItem::new("replacePin", Command::ReplacePinnedUrl.title(None))
                 .icon(Icon::Pin)
-                .enabled(away)
+                .enabled(state::actions::can_replace_pinned_url(state, tab))
                 .msg(store(Action::SetPinnedUrl {
                     tab: tab.id.clone(),
                     url: None,

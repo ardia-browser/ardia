@@ -1,0 +1,20 @@
+id: list-row-id-from-position
+valid:
+  - "fn row(s: &Suggestion) -> Stateful<Div> { suggestion::option(row_id(\"suggestion\", s), label, selected, look) }"
+  - "fn row(index: usize) -> Div { div().id(\"row\").debug_selector(move || format!(\"suggestion-{index}\")) }"
+  - "fn row(url: &str, p: &Palette) -> IconButton { IconButton::new(SharedString::from(format!(\"remove:{url}\")), Icon::XMark, p) }"
+  - "fn row(key: &str, index: usize, p: &Palette) -> MenuRow { MenuRow::raw(SharedString::from(format!(\"history-item:{key}\")), title, p).selector(format!(\"history-item-{index}\")) }"
+  - "fn item(index: usize) -> FittedItem { FittedItem { selector: Some(SharedString::from(format!(\"popup-item:{index}\"))), ..FittedItem::default() } }"
+  - "fn rows(c: &Chrome, s: &Suggestion) -> AnyElement { row(c, RowSpec { id: row_id(\"split-empty-item\", s), selector: SharedString::from(format!(\"split-empty-item-{i}\")) }) }"
+invalid:
+  - "fn row(index: usize) -> Stateful<Div> { suggestion::option((\"suggestion\", index), label, selected, look) }"
+  - "fn row(index: usize, p: &Palette) -> IconButton { IconButton::new((\"suggestion-remove\", index), Icon::XMark, p) }"
+  - "fn row(row: &RowData, p: &Palette) -> ListRow { list::ListRow::new((\"bookmark-row\", row.index), p) }"
+  - "fn row(at: usize) -> Stateful<Div> { div().id((\"history-row\", at)) }"
+  - "fn row(index: usize, p: &Palette) -> ListRow { ListRow::new(SharedString::from(format!(\"search-row:{index}\")), p) }"
+  - "fn rows(p: &Palette) -> AnyElement { row(format!(\"password:{index}\"), p).into_any_element() }"
+  - "fn rows(c: &Chrome) -> AnyElement { PanelRow::new(format!(\"device:{index}\"), name).render(c) }"
+  - "fn item(device: &str, i: usize) -> MenuItem { MenuItem::new(format!(\"synced:{}:{i}\", device), title) }"
+  - "fn item(index: usize) -> FittedItem { FittedItem { id: SharedString::from(format!(\"popup-item:{index}\")), ..FittedItem::default() } }"
+  - "fn chip(key: &str, index: usize) -> ArtworkButton { let id = ElementId::from(SharedString::from(format!(\"{key}:chip:{index}\"))); ArtworkButton::disc(id, label, 24., p) }"
+  - "fn tile(cx: &WidgetContext, at: usize) -> ActionTile { action_face(named(&cx.id, &format!(\"action-{at}\")), p, label) }"

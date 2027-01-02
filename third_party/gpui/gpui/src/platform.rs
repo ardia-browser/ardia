@@ -141,6 +141,7 @@ pub struct RendererHealth {
     pub gesture_mode: bool,
     pub pending_material_motion: bool,
     pub presents_with_transaction: bool,
+    pub transient_transaction: bool,
     pub uses_chrome_surfaces: bool,
     pub chrome_surfaces_bound: bool,
     pub observing_commit: bool,
@@ -663,6 +664,15 @@ pub trait Platform: 'static {
     }
     /// Registers a callback invoked when the reported power mode changes.
     fn on_power_mode_change(&self, _callback: Box<dyn FnMut()>) {}
+
+    #[allow(missing_docs)]
+    fn gpu_specs(&self) -> Option<GpuSpecs> {
+        None
+    }
+    #[allow(missing_docs)]
+    fn gpu_frame_failures(&self) -> Option<GpuFrameFailures> {
+        None
+    }
 
     /// Sets the application's process-wide identity and user-visible name.
     ///
@@ -1724,6 +1734,14 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn set_native_view_warp(&self, _id: crate::NativeViewId, _warp: Option<crate::NativeViewWarp>) {
     }
     #[allow(missing_docs)]
+    fn supports_layer_motion(&self) -> bool {
+        false
+    }
+    #[allow(missing_docs)]
+    fn moves_layer(&self, _key: u64, _motion: Option<&crate::LayerMotion>) -> bool {
+        false
+    }
+    #[allow(missing_docs)]
     fn set_foreign_window_shades(&self, _shades: &[crate::ForeignWindowShade]) {}
     #[allow(missing_docs)]
     fn wake_native_view_behind(
@@ -1893,11 +1911,10 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn shapes_native_window(&self) -> bool {
         false
     }
-    fn gpu_specs(&self) -> Option<GpuSpecs>;
-    #[allow(missing_docs)]
-    fn gpu_frame_failures(&self) -> Option<GpuFrameFailures> {
-        None
+    fn native_view_size(&self, bounds: Bounds<crate::ScaledPixels>) -> Option<Size<i32>> {
+        crate::PaintNativeView::logical_rect(bounds, self.scale_factor()).map(|bounds| bounds.size)
     }
+    fn gpu_specs(&self) -> Option<GpuSpecs>;
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);
 

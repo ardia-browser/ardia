@@ -179,8 +179,13 @@ impl Disk for Model {
 
 struct Files(tempfile::TempDir, DataDir, SignOut);
 
-fn version_in(path: &Path) -> Option<u32> {
+fn number_in(path: &Path) -> Option<u32> {
     fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
+fn version_in(path: &Path) -> Option<u32> {
+    let session: Value = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
+    session["name"].as_str()?.parse().ok()
 }
 
 impl Disk for Files {
@@ -221,7 +226,11 @@ impl Disk for Files {
     }
 
     fn save(&mut self, version: u32) {
-        fs::write(self.0.path().join(SESSION), version.to_string()).unwrap();
+        fs::write(
+            self.0.path().join(SESSION),
+            session_named(&version.to_string()),
+        )
+        .unwrap();
     }
 
     fn aside(&self) -> Vec<(String, u32)> {

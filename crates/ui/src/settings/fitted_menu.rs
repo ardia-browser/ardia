@@ -16,6 +16,7 @@ use crate::settings::SettingsWindowView;
 use crate::settings::panes::place_menu;
 
 mod menu_scroll;
+mod row_ids;
 pub(crate) use menu_scroll::MenuScroll;
 
 pub const MENU_MARGIN: f32 = theme::tokens::space::M;
@@ -35,6 +36,7 @@ pub fn fitted_menu_of(command: &str) -> Option<&str> {
 #[derive(Default)]
 pub struct FittedItem {
     pub id: SharedString,
+    pub selector: Option<SharedString>,
     pub label: SharedString,
     pub checked: bool,
     pub verbatim: bool,
@@ -74,12 +76,8 @@ impl SettingsWindowView {
                 self.menu_return = window.focused(cx);
             }
             window.focus(&self.menu_focus, cx);
-        } else if self.menu_focus.is_focused(window) {
-            let back = self
-                .menu_return
-                .take()
-                .unwrap_or_else(|| self.focus.clone());
-            window.focus(&back, cx);
+        } else {
+            self.return_menu_focus(window, cx);
         }
         cx.notify();
     }
@@ -121,6 +119,7 @@ pub fn fitted_menu(
         .iter_mut()
         .map(|item| std::mem::take(&mut item.msgs))
         .collect();
+    row_ids::name_by_action(&id, &mut items, &picks);
     render_surface(
         Surface {
             p,
@@ -239,6 +238,7 @@ fn render_surface(
                 MenuRow::new(item.id, item.label, &p)
             };
             let row = row
+                .when_some(item.selector, MenuRow::selector)
                 .when_some(item.icon, MenuRow::icon)
                 .check_column(item.swatch.is_some())
                 .trailing_check(
@@ -539,7 +539,8 @@ impl Popup {
         };
         if let Some(menu) = self.0.take() {
             if menu.focus.is_focused(window) {
-                if let Some(previous) = menu.previous {
+                let previous = menu.previous;
+                if let Some(previous) = previous.filter(|previous| previous.is_rendered(window)) {
                     window.focus(&previous, cx);
                 } else {
                     window.blur(cx);

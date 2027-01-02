@@ -5,7 +5,9 @@ import { dirname, join } from "node:path";
 import { compareVersions } from "../../apps/site/src/data/versions.ts";
 import { NO_BUILD_IDS, crashedVersion } from "./agent/release-baseline.mjs";
 import { publishedBuilds } from "./agent/release-health.mjs";
+import { perfReport } from "./perf-stats.mjs";
 import { github, readCache } from "./stats/github.mjs";
+import { changesSince, snapshot } from "./stats/last-check.mjs";
 import { RELEASE_VERSION } from "./stats/queries.mjs";
 import { parseSince } from "./stats/since.mjs";
 import { buildVersions } from "./symbols/build-versions.mjs";
@@ -14,7 +16,7 @@ import {
   APP_LIBS, APP_SOURCES, AUTO_EVENTS, DAILY_LIB, HISTORY_SOURCE, PRODUCTION_HOSTS, SITE_EVENTS, SITE_LIBS, SITE_SOURCES, classifyNoise, visitorOnSql,
 } from "../../apps/site/src/data/telemetry.ts";
 
-const USAGE = `usage: node scripts/dev/stats.mjs [--since <when>] [--json] [--no-save]
+const USAGE = `usage: node scripts/dev/stats.mjs [--since <when>] [--json] [--no-save] [--perf]
 
 Ardia's numbers in one report: users and installs, the site, phones, GitHub and errors, for a window
 ending now, plus what changed since the last run. Writes the visual as an SVG and prints its path.
@@ -22,7 +24,8 @@ ending now, plus what changed since the last run. Writes the visual as an SVG an
   --since <when>   start of the window (default 24h): 6h, 90m, 2d, 1w, "8:30pm IST", "20:30",
                    "21:00 UTC", "2026-10-14 15:00" (local time unless it ends in UTC or Z)
   --json           print the data as JSON instead of the report
-  --no-save        don't record this run as the last check`;
+  --no-save        don't record this run as the last check
+  --perf           speed, hangs, frames and memory by version instead, with what got worse (default 7d)`;
 
 const STATE = join(homedir(), ".local/state/ardia/stats-last.json");
 const SVG_DIR = "/tmp/ardia-stats";
@@ -30,14 +33,16 @@ const BUILD_IDS_MS = 20_000;
 const TZ = Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 const args = process.argv.slice(2);
-if (args.includes("-h") || args.includes("--help")) {
-  console.log(USAGE);
-  process.exit(0);
-}
 const flag = (name) => {
   const i = args.indexOf(name);
   return i === -1 ? undefined : args[i + 1];
 };
+const help = args.includes("-h") || args.includes("--help");
+if (help || args.includes("--perf")) {
+  const text = help ? USAGE : await perfReport({ since: flag("--since"), json: args.includes("--json") });
+  await new Promise((done) => process.stdout.write(`${text}\n`, done));
+  process.exit(0);
+}
 
 const now = Date.now();
 const since = parseSince(flag("--since"), now);
@@ -261,15 +266,7 @@ if (head) {
 }
 
 const previous = readCache(STATE);
-const current = {
-  at: now,
-  visitors: data.headline?.allTime,
-  downloadClickers: data.headline?.downloadsAll,
-  dmg: gitHub?.dmg,
-  zips: gitHub?.zips,
-  firstLaunches: data.copies?.firstLaunches,
-  stars: gitHub?.stars,
-};
+const current = snapshot({ now, headline: data.headline, copies: data.copies, gitHub });
 data.previous = previous;
 
 const n = (x) => (x ?? "?").toLocaleString("en-US");
@@ -286,7 +283,6 @@ const duration = (ms) => {
   return `${Math.round(m / 1440)} days`;
 };
 const list = (pairs) => pairs.map(([k, v]) => `${k} ${n(v)}`).join(", ");
-const delta = (a, b) => (a == null || b == null ? null : a - b);
 const signed = (x) => (x > 0 ? `+${n(x)}` : x < 0 ? `−${n(-x)}` : "±0");
 
 function trendLine(b) {
@@ -361,15 +357,7 @@ function report() {
     }
   }
   if (previous) {
-    const parts = [
-      ["visitors", delta(current.visitors, previous.visitors)],
-      ["download clickers", delta(current.downloadClickers, previous.downloadClickers)],
-      ["DMG downloads", delta(current.dmg, previous.dmg)],
-      ["update zips", delta(current.zips, previous.zips)],
-      ["first launches", delta(current.firstLaunches, previous.firstLaunches)],
-      ["stars", delta(current.stars, previous.stars)],
-    ].filter(([, d]) => d != null);
-    out.push("", `**Since the last check** (${whenLabel(previous.at)}, ${duration(now - previous.at)} ago): ${parts.map(([k, d]) => `${k} ${signed(d)}`).join(", ")}`);
+    out.push("", `**Since the last check** (${whenLabel(previous.at)}, ${duration(now - previous.at)} ago): ${changesSince(previous, current).map(([k, d]) => `${k} ${signed(d)}`).join(", ")}`);
   }
   if (problems.length) out.push("", `**Couldn't fetch:** ${problems.join("; ")}`);
   return out.join("\n");

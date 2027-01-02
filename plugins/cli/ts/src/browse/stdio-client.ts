@@ -6,8 +6,8 @@ import { redact, type Secrets } from "../redact.ts";
 import { cachedCaller } from "../caller.ts";
 import { type Call, shareable } from "../telemetry.ts";
 import type { Found } from "./args.ts";
-import { parse } from "./commands/parse.ts";
-import { MAX_RESPONSE, type OutgoingFrame } from "./exchange.ts";
+import { refuseCloseWords, scriptWords } from "./commands/parse.ts";
+import { MAX_RESPONSE, type FrameState, type OutgoingFrame } from "./exchange.ts";
 import { inlineCode, MAX_SCRIPT_SOURCE } from "./local.ts";
 import { opaqueSlot } from "./opaque.ts";
 import { agentEnv } from "./request.ts";
@@ -53,6 +53,11 @@ export function lostSlotResult(callerId: CallerId, command: string, code: string
     return { id: callerId, ok: false, exit: unknown.exit, code: unknown.code, error: unknown.text };
   }
   return { id: callerId, ok: false, exit: 1, code, error };
+}
+
+export function cutSlotResult(callerId: CallerId, command: string, state: FrameState): Record<string, unknown> {
+  if (state === "flushing" && mutatingCommand(command)) return lostSlotResult(callerId, command, "interrupted", "cancelled while the command was being sent");
+  return { id: callerId, ok: false, exit: 130, out: "", err: "cancelled\n", code: "interrupted" };
 }
 
 export function untakenSlotResult(callerId: CallerId, seconds: number): Record<string, unknown> {
@@ -336,6 +341,13 @@ export function unsupportedReason(argv: readonly string[], hasStdin: boolean): s
   const name = canonical(head);
   if (UNSUPPORTED_COMMANDS.has(head)) return `${head} is not supported in stdio mode`;
   if ((head === "close" || head === "quit" || head === "exit") && argv.slice(1).includes("--all")) return "close --all is not supported in stdio mode";
+  if (name === "close") {
+    try {
+      refuseCloseWords(argv.slice(1));
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+  }
   const positionals: string[] = [];
   for (let i = 1; i < argv.length; i += 1) {
     const arg = argv[i]!;
@@ -404,32 +416,11 @@ function readScriptFileBounded(rawPath: string, reqCwd: string): string {
   }
 }
 
+const SCRIPT_HELP_FLAGS = { "--help": "bool", "--help-all": "bool", "-h": "bool" } as const;
+
 function resolveStdioScriptStdin(args: string[], reqCwd: string): string {
-  const [options, positional] = parse(
-    args,
-    {
-      "--timeout": "value",
-      "--stdin": "bool",
-      "--repl": "bool",
-      "--persist": "bool",
-      "--reset": "bool",
-      "--file": "value",
-      "-f": "value",
-      "--eval": "value",
-      "-e": "value",
-      "-c": "value",
-      "--close": "bool",
-      "--keep": "multi",
-      "--ephemeral": "bool",
-      "--cleanup": "bool",
-      "--help": "bool",
-      "--help-all": "bool",
-      "-h": "bool",
-    },
-    { "-f": "--file", "-e": "--eval", "-c": "--eval", "--persist": "--repl", "--ephemeral": "--close", "--cleanup": "--close" },
-  );
+  const [options, positional] = scriptWords(args, SCRIPT_HELP_FLAGS);
   if (options["help"] || options["help_all"] || options["h"]) return "";
-  if (positional.length > 1) throw new Error("Usage: ardia repl [file.js | '<code>'] [--file path] [--eval code] [--timeout 90s] [--close] [--reset]");
   const evalCode = options["eval"] as string | undefined;
   const fileArg = options["file"] as string | undefined;
   const first = positional[0];
@@ -839,9 +830,9 @@ export async function runStdio(found: Found, secrets: Secrets, call: Call): Prom
         maybeDrainComplete();
         return;
       }
-      if (slot.frame !== null && slot.frame.state === "partial") {
+      if (slot.frame !== null && (slot.frame.state === "partial" || slot.frame.state === "flushing")) {
         releaseSlot(slot);
-        writer.writeLine({ id: slot.callerId, ok: false, exit: 130, out: "", err: "cancelled\n", code: "interrupted" });
+        writer.writeLine(cutSlotResult(slot.callerId, slot.command, slot.frame.state));
         cutLinks.get(slot.link)?.("a cancelled request was cut off mid-write, so its connection to the browse daemon was closed");
         checkInputBudget();
         maybeDrainComplete();
@@ -946,9 +937,10 @@ export async function runStdio(found: Found, secrets: Secrets, call: Call): Prom
     if (argv[0] === "script" && argv.slice(1).some((arg) => arg === "--repl" || arg === "--persist") && reqOptions["content_boundaries"] !== true) {
       reqOptions["compact_boundaries"] = true;
     }
-    if (argv[0] === "script" && reqStdin === null) {
+    if (argv[0] === "script") {
       try {
-        reqStdin = resolveStdioScriptStdin(argv.slice(1), reqCwd);
+        if (reqStdin === null) reqStdin = resolveStdioScriptStdin(argv.slice(1), reqCwd);
+        else scriptWords(argv.slice(1), SCRIPT_HELP_FLAGS);
       } catch (error) {
         emitUsageError(effectiveId, error instanceof Error ? error.message : String(error));
         return null;
@@ -1052,7 +1044,7 @@ export async function runStdio(found: Found, secrets: Secrets, call: Call): Prom
           return;
         }
         writer.writeLine(stalledSlotResult(slot.callerId, slot.command, seconds));
-        if (frame.state === "partial") {
+        if (frame.state === "partial" || frame.state === "flushing") {
           cutLinks.get(sentOn)?.("a timed-out request was cut off mid-write, so its connection to the browse daemon was closed");
           maybeDrainComplete();
           return;

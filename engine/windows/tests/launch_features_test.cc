@@ -156,6 +156,14 @@ void TestEachRustParserIsOnUnlessExplicitlyDisabled() {
          "Example,UseRustCborParser");
 }
 
+void TestEachOriginGetsItsOwnProcessUnlessExplicitlyDisabled() {
+  assert(Merged(kEnableFeatures, "Example", kOriginProcesses, kDisableFeatures,
+                "") == "Example,OriginKeyedProcessesByDefault");
+  assert(Merged(kEnableFeatures, "", kOriginProcesses, kDisableFeatures,
+                "OriginKeyedProcessesByDefault")
+             .empty());
+}
+
 }
 
 int main() {
@@ -167,6 +175,7 @@ int main() {
   TestFrozenTabMemoryPollRespectsExplicitEnableOverrides();
   TestCanvas2dDeferredFlushRespectsExplicitDisableOverrides();
   TestEachRustParserIsOnUnlessExplicitlyDisabled();
+  TestEachOriginGetsItsOwnProcessUnlessExplicitlyDisabled();
   std::cout << "launch_features_test passed\n";
   return 0;
 }

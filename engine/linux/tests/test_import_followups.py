@@ -250,6 +250,20 @@ class CookieAndAutofillTests(ImportFixture):
         self.assertEqual(autofill['addresses'][0], {'name': 'Ada Lovelace', 'organization': 'Engines Ltd', 'street': '12 Analytical St', 'city': 'London',
                                                     'postalCode': 'N1', 'country': 'GB', 'phone': '+44 20 0000', 'email': 'ada@example.com'})
 
+    def test_a_chromium_name_saved_in_parts_keeps_its_middle_name(self):
+        default = self.chrome_profile('Default')
+        db = sqlite3.connect(default / 'Web Data')
+        db.execute('CREATE TABLE addresses (guid VARCHAR PRIMARY KEY)')
+        db.execute('CREATE TABLE address_type_tokens (guid VARCHAR, type INTEGER, value VARCHAR)')
+        db.execute("INSERT INTO addresses VALUES ('a'), ('b'), ('c'), ('d')")
+        db.executemany('INSERT INTO address_type_tokens VALUES (?,?,?)', [
+            ('a', 5, 'Example'), ('a', 4, 'Jordan'), ('a', 3, 'Alex'), ('b', 3, 'Sam'), ('b', 4, ''), ('b', 5, 'Smith'),
+            ('c', 4, 'Robin'), ('c', 7, 'Lee Full'), ('d', 4, 'Kim')])
+        db.commit()
+        db.close()
+        addresses = self.read('chrome', 'Default', ['autofill'])['addresses']
+        self.assertEqual([a['name'] for a in addresses], ['Alex Jordan Example', 'Sam Smith', 'Lee Full', 'Kim'])
+
     def plain_cookies(self, default, values):
         network = default / 'Network'
         network.mkdir()

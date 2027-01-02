@@ -338,6 +338,24 @@ async fn a_setting_counts_as_saved_only_once_it_is_on_disk() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_imported_list_skips_a_bad_entry_and_text_that_is_no_list_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let settings = core.settings();
+    let key = SettingKey::BlockingExemptHosts;
+    settings
+        .import_text(key, r#"["a.example",""]"#.into())
+        .unwrap();
+    assert!(matches!(
+        settings.import_text(key, r#"["b.example","#.into()),
+        Err(CoreError::InvalidInput { .. })
+    ));
+    let readable = SettingValue::Text(r#"["a.example"]"#.into());
+    assert_eq!(settings.get(key), readable);
+    core.close().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_relative_or_parent_data_dir_is_refused() {
     let mut bad = config(Path::new("/tmp"), None);
     bad.data_dir = "relative/dir".into();

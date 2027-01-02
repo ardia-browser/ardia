@@ -1,9 +1,14 @@
 use std::borrow::Cow;
 mod app_route;
+mod authority;
 
 pub use app_route::{AppRoute, app_url_route};
+pub use authority::{
+    is_web_authority_scheme, split_authority, split_scheme_authority, trim_scheme_separators,
+};
 
 use crate::go_link::is_go_link;
+use crate::local_file::file_url_of_path;
 use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
 use std::collections::HashSet;
 use std::sync::OnceLock;
@@ -180,12 +185,6 @@ pub(crate) fn web_tail(url: &str) -> Option<&str> {
     strip_prefix_ci(url, "https://").or_else(|| strip_prefix_ci(url, "http://"))
 }
 
-pub(crate) fn split_authority(rest: &str) -> (&str, &str) {
-    rest.find(['/', '?', '#'])
-        .and_then(|at| rest.split_at_checked(at))
-        .unwrap_or((rest, ""))
-}
-
 pub(crate) fn web_origin(url: &str) -> Option<(&str, &str)> {
     let (_, tail) = split_authority(web_tail(url)?);
     url.split_at_checked(url.len() - tail.len())
@@ -323,8 +322,13 @@ fn spaced_address(input: &str) -> Option<Spaced> {
     if !input.contains(' ') || input.chars().any(|c| c.is_whitespace() && c != ' ') {
         return None;
     }
-    let end = input.find(['/', '?', '#'])?;
-    if end == 0 || input.get(..end)?.contains(' ') || input.get(end..)?.starts_with("/ ") {
+    let (head, tail) = split_authority(input);
+    if head.is_empty()
+        || tail.is_empty()
+        || head.contains(' ')
+        || tail.starts_with("/ ")
+        || tail.starts_with("\\ ")
+    {
         return None;
     }
     let host = match_host(input)?;
@@ -381,7 +385,9 @@ fn fixup(raw: &str) -> Option<String> {
         let rooted = input
             .strip_prefix('/')
             .and_then(|rest| rest.chars().next())
-            .is_some_and(|c| !c.is_whitespace() && c != '/');
+            .is_some_and(|c| {
+                c != '/' && (!c.is_whitespace() || matches!(c, '\u{a0}' | '\u{202f}'))
+            });
         if !schemed && !rooted {
             return None;
         }
@@ -407,13 +413,7 @@ fn fixup(raw: &str) -> Option<String> {
         }
     }
     if input.starts_with('/') && !input.starts_with("//") {
-        return Some(format!(
-            "file://{}",
-            input
-                .split(char::is_whitespace)
-                .collect::<Vec<_>>()
-                .join("%20")
-        ));
+        return file_url_of_path(input);
     }
     if !input.contains(['.', ':', '/', '?', '#', '[']) {
         return input
@@ -515,11 +515,11 @@ pub fn encode_uri_component(text: &str) -> String {
 
 pub fn search_url_for(template: &str, query: &str) -> String {
     let q = encode_uri_component(query.trim());
-    if template.contains("%s") {
+    crate::engines::declare_utf8(if template.contains("%s") {
         template.replace("%s", &q)
     } else {
         format!("{template}{q}")
-    }
+    })
 }
 
 fn is_hidden_char(c: char) -> bool {
@@ -686,20 +686,21 @@ pub fn site_origin(url: &str) -> Option<String> {
 }
 
 pub fn host_of(url: &str) -> String {
-    let Some(scheme) = scheme_of(url.trim()) else {
+    let trimmed = url.trim();
+    let Some(scheme) = scheme_of(trimmed) else {
         return String::new();
     };
-    let Some(rest) = url
-        .trim()
+    let Some(rest) = trimmed
         .strip_prefix(scheme)
         .and_then(|rest| rest.strip_prefix("://"))
     else {
         return String::new();
     };
-    let (authority, _) = split_authority(rest);
+    let (authority, _) = split_scheme_authority(scheme, rest);
     let authority = authority
         .rsplit_once('@')
         .map_or(authority, |(_, host)| host);
+    let authority = authority.split('\\').next().unwrap_or("");
     let host = if authority.starts_with('[') {
         authority.split_inclusive(']').next().unwrap_or(authority)
     } else {
@@ -728,17 +729,15 @@ pub fn url_for_display(url: &str) -> String {
         return app;
     }
     let rest = scheme_of(url)
-        .and_then(|scheme| url.strip_prefix(scheme))
-        .and_then(|tail| tail.strip_prefix("://"))
-        .map_or(url, |after| {
-            let (authority, _) = split_authority(after);
-            authority
-                .rfind('@')
-                .and_then(|at| after.get(at + 1..))
-                .unwrap_or(after)
-        });
+        .and_then(|scheme| {
+            let after = url.strip_prefix(scheme)?.strip_prefix("://")?;
+            let trimmed = trim_scheme_separators(scheme, after);
+            let at = split_scheme_authority(scheme, trimmed).0.rfind('@');
+            Some(at.and_then(|at| trimmed.get(at + 1..)).unwrap_or(trimmed))
+        })
+        .unwrap_or(url);
     let (host, tail) = rest
-        .find(['/', '?', '#', ':'])
+        .find(['/', '\\', '?', '#', ':'])
         .and_then(|at| rest.split_at_checked(at))
         .unwrap_or((rest, ""));
     let shown = format!("{}{tail}", display_host(host));
@@ -850,7 +849,7 @@ const SITE_TRACKERS: [(&[&str], &[&str], &[&str]); 11] = [
         &[],
     ),
     (&["open.spotify.com"], &["si", "nd", "context"], &[]),
-    (&["instagram.com"], &["igsh", "img_index"], &[]),
+    (&["instagram.com"], &["igsh"], &[]),
     (
         &["x.com", "twitter.com"],
         &["s", "t", "ref_src", "ref_url"],
@@ -1109,6 +1108,59 @@ mod tests {
     }
 
     #[test]
+    fn enter_preserves_literal_file_names_in_absolute_paths() {
+        for (path, url) in [
+            (
+                "/Users/me/Desktop/Screenshot 2026-12-26 at 5.14.22\u{202f}PM.png",
+                "file:///Users/me/Desktop/Screenshot%202026-12-26%20at%205.14.22%E2%80%AFPM.png",
+            ),
+            (
+                "/Users/me/C#/notes.html",
+                "file:///Users/me/C%23/notes.html",
+            ),
+            (
+                "/Users/me/What now?.pdf",
+                "file:///Users/me/What%20now%3F.pdf",
+            ),
+            ("/Users/me/100%25.pdf", "file:///Users/me/100%2525.pdf"),
+            (
+                "/Users/名前/文件。txt",
+                "file:///Users/%E5%90%8D%E5%89%8D/%E6%96%87%E4%BB%B6%E3%80%82txt",
+            ),
+            ("/\u{a0}report.pdf", "file:///%C2%A0report.pdf"),
+            ("/\u{202f}report#1.pdf", "file:///%E2%80%AFreport%231.pdf"),
+            ("/Users/me/", "file:///Users/me/"),
+            ("/", "file:///"),
+            ("/tmp/My File#1.pdf", "file:///tmp/My%20File%231.pdf"),
+            ("file:///tmp/a%23b.html#top", "file:///tmp/a%23b.html#top"),
+        ] {
+            assert_eq!(resolve_input(path, GOOGLE), url, "{path}");
+            assert_eq!(classify(path), InputKind::Url(url.to_owned()), "{path}");
+        }
+        for text in ["//example.com/path", "/ search terms", "/\nsearch terms"] {
+            assert_eq!(classify(text), InputKind::Search(text.to_owned()), "{text}");
+        }
+    }
+
+    #[test]
+    fn paste_and_go_keeps_file_names_and_the_existing_search_rules() {
+        assert_eq!(
+            classify_paste("/tmp/C#/100%25.pdf"),
+            Some(PasteAction::Go("file:///tmp/C%23/100%2525.pdf".to_owned()))
+        );
+        for text in [
+            "/tmp/My File.pdf",
+            "/tmp/My\u{2028}File.pdf",
+            "javascript:/tmp/My File.pdf",
+        ] {
+            assert!(
+                matches!(classify_paste(text), Some(PasteAction::Search(_))),
+                "{text}"
+            );
+        }
+    }
+
+    #[test]
     fn chromium_page_aliases_round_trip_for_navigation_and_display() {
         for tail in [
             "settings",
@@ -1196,11 +1248,11 @@ mod tests {
         assert_eq!(fixup_url("weather"), None);
         assert_eq!(
             resolve_input("rust lang", GOOGLE),
-            "https://www.google.com/search?q=rust%20lang"
+            "https://www.google.com/search?q=rust%20lang&ie=UTF-8"
         );
         assert_eq!(
             resolve_input("?github.com", GOOGLE),
-            "https://www.google.com/search?q=github.com"
+            "https://www.google.com/search?q=github.com&ie=UTF-8"
         );
         assert_eq!(resolve_input("?", GOOGLE), "");
         assert_eq!(resolve_input("   ", GOOGLE), "");
@@ -1272,7 +1324,7 @@ mod tests {
     fn search_templates_encode_like_encode_uri_component() {
         assert_eq!(
             search_url_for(GOOGLE, " a&b=c/ü "),
-            "https://www.google.com/search?q=a%26b%3Dc%2F%C3%BC"
+            "https://www.google.com/search?q=a%26b%3Dc%2F%C3%BC&ie=UTF-8"
         );
         assert_eq!(
             search_url_for("https://x.example/?q=", "it's (ok)!"),
@@ -1351,6 +1403,103 @@ mod tests {
     }
 
     #[test]
+    fn backslash_terminates_host_and_preserves_file_urls() {
+        for (url, host, shown, displayed) in [
+            (
+                "https://evil.com\\@trusted.com/login",
+                "evil.com",
+                "evil.com\\@trusted.com/login",
+                "evil.com\\@trusted.com/login",
+            ),
+            (
+                "https://evil.com\\@trusted.com",
+                "evil.com",
+                "evil.com\\@trusted.com",
+                "evil.com\\@trusted.com",
+            ),
+            (
+                "https://trusted.com\\path",
+                "trusted.com",
+                "trusted.com\\path",
+                "trusted.com\\path",
+            ),
+            (
+                "https://user:pw@evil.com\\@trusted.com/login",
+                "evil.com",
+                "evil.com\\@trusted.com/login",
+                "evil.com\\@trusted.com/login",
+            ),
+            (
+                "https://\\user:pw@www.example.com/a?b",
+                "example.com",
+                "example.com/a?b",
+                "example.com/a?b",
+            ),
+            (
+                "https:///www.example.com/",
+                "example.com",
+                "example.com/",
+                "example.com",
+            ),
+            (
+                "https://xn--mnchen-3ya.de\\path",
+                "xn--mnchen-3ya.de",
+                "münchen.de\\path",
+                "münchen.de\\path",
+            ),
+            (
+                "http://[::1]:3000\\a",
+                "[::1]",
+                "[::1]:3000\\a",
+                "[::1]:3000\\a",
+            ),
+            ("https://\\", "", "", ""),
+            ("https:///", "", "", ""),
+            (
+                "file:///Users/me/doc.pdf",
+                "",
+                "/Users/me/doc.pdf",
+                "/Users/me/doc.pdf",
+            ),
+            (
+                "file:///Users/me/a@b.pdf",
+                "",
+                "/Users/me/a@b.pdf",
+                "/Users/me/a@b.pdf",
+            ),
+        ] {
+            assert_eq!(host_of(url), host, "host_of({url})");
+            assert_eq!(url_for_display(url), shown, "url_for_display({url})");
+            assert_eq!(display_url(url), displayed, "display_url({url})");
+        }
+    }
+
+    #[test]
+    fn display_keeps_non_special_userinfo_and_stops_special_hosts_at_backslash() {
+        for (url, expected) in [
+            (
+                "sftp://DOMAIN\\alice:secret@server.example/x",
+                "server.example/x",
+            ),
+            (
+                "sftp://DOMAIN\\alice:secret@server.example\\x",
+                "server.example\\x",
+            ),
+            (
+                "https://evil.example\\@trusted.example/x",
+                "evil.example\\@trusted.example/x",
+            ),
+            (
+                "file://server\\@trusted.example/x",
+                "server\\@trusted.example/x",
+            ),
+        ] {
+            assert_eq!(url_for_display(url), expected, "url_for_display({url})");
+            assert_eq!(display_url(url), expected, "display_url({url})");
+        }
+    }
+
+    #[test]
     fn display_url_trims_only_a_final_path_slash() {
         for (url, expected) in [
             ("https://a.example/", "a.example"),
@@ -1410,6 +1559,65 @@ mod tests {
             Some(PasteAction::Search("two words".into()))
         );
         assert_eq!(classify_paste("   "), None);
+    }
+
+    #[test]
+    fn cleaned_links_keep_what_they_point_to_on_every_tracked_site() {
+        let cases = [
+            (
+                "https://www.youtube.com/watch?v=abc&list=PL1&index=2&t=42",
+                "si=share",
+            ),
+            ("https://open.spotify.com/episode/abc?t=90", "si=share"),
+            (
+                "https://www.instagram.com/p/example/?img_index=3",
+                "igsh=share",
+            ),
+            ("https://x.com/search?q=ardia&f=live", "s=20"),
+            ("https://www.threads.com/search?q=ardia", "xmt=share"),
+            ("https://www.tiktok.com/search?q=ardia", "_t=share"),
+            (
+                "https://www.linkedin.com/jobs/search/?currentJobId=7",
+                "trk=share",
+            ),
+            (
+                "https://www.reddit.com/r/a/comments/b/c/d/?context=3",
+                "share_id=share",
+            ),
+            ("https://medium.com/search?q=ardia", "source=share"),
+            (
+                "https://www.facebook.com/photo/?fbid=1&set=a.2",
+                "mibextid=share",
+            ),
+            ("https://www.amazon.com/s?k=desk&page=2", "qid=1"),
+        ];
+        for (hosts, ..) in SITE_TRACKERS {
+            assert!(
+                cases.iter().any(|(link, _)| {
+                    let host = host_of(link);
+                    hosts.contains(&host.strip_prefix("www.").unwrap_or(&host))
+                }),
+                "add a link whose parameters must survive for {hosts:?}"
+            );
+        }
+        for (link, tracker) in cases {
+            for shared in [
+                link.to_owned(),
+                format!("{link}&{tracker}&utm_source=chat"),
+                link.replacen('?', &format!("?{tracker}&"), 1),
+            ] {
+                assert_eq!(
+                    crate::copied_link::copied_links([("", shared.as_str())], false),
+                    link,
+                    "{shared}"
+                );
+                assert_eq!(
+                    classify_paste(&shared),
+                    Some(PasteAction::Go(link.into())),
+                    "{shared}"
+                );
+            }
+        }
     }
 
     #[test]
@@ -1620,6 +1828,17 @@ mod tests {
             email_domain_url(&format!("a@{longest}.com")),
             Some(format!("https://{longest}.com"))
         );
+    }
+
+    #[test]
+    fn host_of_never_returns_backslash_for_non_special_schemes() {
+        assert_eq!(host_of("ardia://a\\..\\..\\evil/x"), "a");
+        assert_eq!(
+            host_of("sftp://DOMAIN\\alice:secret@server.example\\x"),
+            "server.example"
+        );
+        assert_eq!(host_of("ardia://[::1]\\..\\evil/x"), "[::1]");
+        assert_eq!(host_of("custom://alice\\name:pw@host\\evil/x"), "host");
     }
 
     proptest! {

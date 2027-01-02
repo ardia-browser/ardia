@@ -25,6 +25,23 @@ impl WindowFlags {
 }
 
 impl<T: DesktopTransport> DesktopEngine<T> {
+    pub(super) fn set_page_area(
+        &self,
+        window: EngineWindowId,
+        command: &WindowCommand,
+        keep: &[EngineTabId],
+    ) -> EngineResult<()> {
+        let mut payload = super::ops::payload_of(command)?;
+        {
+            let state = self.shared.state.lock();
+            let keys = keep
+                .iter()
+                .filter_map(|tab| state.tabs.get(tab).map(|entry| entry.key.as_str()));
+            payload["keep"] = keys.collect();
+        }
+        self.window_op_payload(window, payload)
+    }
+
     pub(super) fn set_window_flag(
         &self,
         window: EngineWindowId,

@@ -18,21 +18,29 @@ class ClaimedKeys {
  public:
   static constexpr uint32_t kLiveForMs = 10000;
   static constexpr size_t kMostKept = 1024;
+  static constexpr uint32_t kSerialsBetweenKeyboards = 1;
 
-  void Claim(uint32_t time, uint32_t key) {
-    claims_.emplace_back(time, key);
-    std::erase_if(claims_, [time](const std::pair<uint32_t, uint32_t>& claim) {
-      return static_cast<uint32_t>(time - claim.first) > kLiveForMs &&
-             static_cast<uint32_t>(claim.first - time) > kLiveForMs;
+  void Claim(uint32_t time,
+             uint32_t key,
+             std::optional<uint32_t> serial = std::nullopt) {
+    claims_.push_back({time, key, serial});
+    std::erase_if(claims_, [time](const Claimed& claim) {
+      return static_cast<uint32_t>(time - claim.time) > kLiveForMs &&
+             static_cast<uint32_t>(claim.time - time) > kLiveForMs;
     });
     while (claims_.size() > kMostKept) {
       claims_.pop_front();
     }
   }
 
-  bool Take(uint32_t time, uint32_t key) {
+  bool Take(uint32_t time,
+            uint32_t key,
+            std::optional<uint32_t> serial = std::nullopt) {
     const auto found =
-        std::find(claims_.begin(), claims_.end(), std::make_pair(time, key));
+        std::find_if(claims_.begin(), claims_.end(), [&](const Claimed& claim) {
+          return claim.time == time && claim.key == key &&
+                 SameEvent(claim.serial, serial);
+        });
     if (found == claims_.end()) {
       return false;
     }
@@ -44,7 +52,22 @@ class ClaimedKeys {
   size_t size() const { return claims_.size(); }
 
  private:
-  std::deque<std::pair<uint32_t, uint32_t>> claims_;
+  struct Claimed {
+    uint32_t time;
+    uint32_t key;
+    std::optional<uint32_t> serial;
+  };
+
+  static bool SameEvent(std::optional<uint32_t> claimed,
+                        std::optional<uint32_t> pressed) {
+    return !claimed || !pressed ||
+           static_cast<uint32_t>(*claimed - *pressed) <=
+               kSerialsBetweenKeyboards ||
+           static_cast<uint32_t>(*pressed - *claimed) <=
+               kSerialsBetweenKeyboards;
+  }
+
+  std::deque<Claimed> claims_;
 };
 
 class WantedKeyboardPages {

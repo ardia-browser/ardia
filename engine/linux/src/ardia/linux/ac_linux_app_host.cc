@@ -3778,12 +3778,17 @@ class LinuxAppHost : public BrowserCollectionObserver,
     if (verb == "keyboard.claim") {
       const std::optional<double> time = args.FindDouble("time");
       const std::optional<double> key = args.FindDouble("key");
+      const std::optional<double> serial = args.FindDouble("serial");
       if (!IsRunningOnWayland() || !time || !key || *time < 0 ||
-          *time > 4294967295.0 || *key < 0 || *key > 4294967295.0) {
+          *time > 4294967295.0 || *key < 0 || *key > 4294967295.0 ||
+          (serial && (*serial < 0 || *serial > 4294967295.0))) {
         reply.SendError("bad arguments");
         return;
       }
-      ClaimWaylandKey(static_cast<uint32_t>(*time), static_cast<uint32_t>(*key));
+      ClaimWaylandKey(static_cast<uint32_t>(*time), static_cast<uint32_t>(*key),
+                      serial
+                          ? std::make_optional(static_cast<uint32_t>(*serial))
+                          : std::nullopt);
       reply.SendDict(OkDict());
       return;
     }

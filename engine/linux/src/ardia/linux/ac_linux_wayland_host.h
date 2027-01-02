@@ -79,7 +79,9 @@ void DetachWaylandNative(gfx::NativeWindow native);
 void HideWaylandPage(BrowserWindowInterface* browser, bool detach);
 void SetWaylandPageKeyboard(BrowserWindowInterface* browser, bool wanted);
 bool WaylandPageHasKeyboardFocus(BrowserWindowInterface* browser);
-void ClaimWaylandKey(uint32_t time, uint32_t key);
+void ClaimWaylandKey(uint32_t time,
+                     uint32_t key,
+                     std::optional<uint32_t> serial);
 void InstallWaylandHooks(const WaylandHooks& hooks);
 
 }

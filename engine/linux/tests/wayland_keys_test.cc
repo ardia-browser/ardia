@@ -31,6 +31,20 @@ void TestClaimedKeysAreTakenOnce() {
   assert(keys.size() == 0);
 }
 
+void TestAClaimIsTakenOnlyByItsOwnPress() {
+  ClaimedKeys keys;
+  keys.Claim(0, 1, 12);
+  assert(!keys.Take(0, 1, 10));
+  assert(!keys.Take(0, 1, 14));
+  assert(keys.Take(0, 1, 11));
+  keys.Claim(0, 1, 0);
+  assert(!keys.Take(0, 1, 0xFFFFFFFEu));
+  assert(keys.Take(0, 1, 0xFFFFFFFFu));
+  keys.Claim(0, 1);
+  assert(keys.Take(0, 1, 500));
+  assert(keys.size() == 0);
+}
+
 void TestLiveClaimsAreNeverEvictedByCount() {
   ClaimedKeys keys;
   for (uint32_t key = 0; key < 200; ++key) {
@@ -276,6 +290,7 @@ void TestPointerLockNoticesCoalescePerPageAndSerialize() {
 
 int main() {
   TestClaimedKeysAreTakenOnce();
+  TestAClaimIsTakenOnlyByItsOwnPress();
   TestLiveClaimsAreNeverEvictedByCount();
   TestStaleClaimsExpireAcrossTheClockWrap();
   TestTypingAfterTheChromeTakesTheKeyboardNeverReachesThePage();

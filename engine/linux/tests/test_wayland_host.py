@@ -3,7 +3,7 @@ import re
 import tempfile
 import unittest
 
-from support import compile_and_run, inline_body, ROOT, REPO, LINUX, DESKTOP
+from support import compile_and_run, inline_body, method, ROOT, REPO, LINUX, DESKTOP
 
 PATCH = REPO / 'engine/patches/chromium-linux-wayland-hosted-pages.patch'
 
@@ -48,6 +48,187 @@ def patched_function(patch_text, path, signature):
     return body[:body.index('\n}\n') + 2]
 
 
+def claimed_key_harness(patch_text, main):
+    host = 'ui/ozone/platform/wayland/host/'
+    keyboard = host + 'wayland_keyboard.cc'
+    patched = '\n'.join(line[1:] for line in file_sections(patch_text)[keyboard] if line[:1] in (' ', '+'))
+    helpers = patched[patched.index('enum class ArdiaHeldKind'):patched.index('bool IsModifierKey(')]
+    on_key = patched_function(patch_text, keyboard, '  static void (*const replay_held_events)()')
+    marker = '  // wl_surface might have been destroyed by this time.\n'
+    enter_at = patched.index(marker)
+    on_enter = patched[enter_at:patched.index('\n}\n', enter_at) + 2]
+    leave_at = patched.index(marker, enter_at + 1)
+    reset = '  self->delegate_->OnKeyboardModifiersChanged(0);\n'
+    on_leave = patched[leave_at:patched.index(reset, leave_at)] + reset + '}'
+    focus = '\n'.join(patched_function(patch_text, host + 'wayland_hosted_window.cc', signature) for signature in (
+        'WaylandHostedWindow* KeyboardTargetFor(',
+        'void SetHostKeyboardFocus(',
+        'void WaylandHostedWindow::OnForeignKeyboardFocus(',
+        'void WaylandHostedWindow::OnHostedKeyboardFocus(',
+        'void WaylandHostedWindow::SetHostedKeyboardFocus(',
+    ))
+    return r'''
+#include <algorithm>
+#include <cassert>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+#include <memory>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "ardia/linux/ac_linux_wayland_keys.h"
+
+enum : uint32_t { WL_KEYBOARD_KEY_STATE_RELEASED, WL_KEYBOARD_KEY_STATE_PRESSED };
+struct wl_keyboard;
+struct wl_surface {};
+template <class T> using raw_ptr = T*;
+namespace base {
+template <class T> struct WeakPtr {
+  WeakPtr() {}
+  WeakPtr(T* pointer_) : pointer(pointer_) {}
+  T* get() const { return pointer; }
+  T* pointer = nullptr;
+};
+template <class T> struct NoDestructor {
+  T value;
+  T& operator*() { return value; }
+};
+template <class T> struct AutoReset {
+  AutoReset(T* target_, T next) : target(target_), previous(*target_) { *target = next; }
+  ~AutoReset() { *target = previous; }
+  T* target;
+  T previous;
+};
+}
+
+struct WaylandHostedWindow;
+struct WaylandWindow {
+  WaylandHostedWindow* hosted = nullptr;
+  WaylandHostedWindow* AsWaylandHostedWindow() { return hosted; }
+  base::WeakPtr<WaylandWindow> AsWeakPtr() { return {this}; }
+};
+namespace wl {
+enum class SerialType { kKeyPress };
+}
+struct SerialTracker {
+  void UpdateSerial(wl::SerialType, uint32_t serial) { key_press = serial; }
+  uint32_t key_press = 0;
+};
+struct WaylandConnection {
+  WaylandWindow* keyboard_focus = nullptr;
+  std::vector<WaylandWindow*> windows;
+  SerialTracker tracker;
+  SerialTracker& serial_tracker() { return tracker; }
+  WaylandConnection* window_manager() { return this; }
+  const std::vector<WaylandWindow*>& GetAllWindows() { return windows; }
+  WaylandWindow* GetCurrentKeyboardFocusedWindow() { return keyboard_focus; }
+  WaylandWindow* GetCurrentTextInputFocusedWindow() { return nullptr; }
+  void SetKeyboardFocusedWindow(WaylandWindow* window) { keyboard_focus = window; }
+  void SetTextInputFocusedWindow(WaylandWindow*) {}
+};
+using WaylandWindowManager = WaylandConnection;
+namespace wl {
+WaylandWindow* RootWindowFromWlSurface(wl_surface*) { return nullptr; }
+}
+wl_surface* g_keyboard_host = nullptr;
+wl_surface* g_keyboard_entered_surface = nullptr;
+wl_surface* g_text_input_host = nullptr;
+void (*held_replay)() = nullptr;
+struct WaylandHostedWindow : WaylandWindow {
+  WaylandHostedWindow() { hosted = this; }
+  static void SetHeldEventReplay(void (*replay)()) { held_replay = replay; }
+  static void OnHostedKeyboardFocus(WaylandConnection*, WaylandHostedWindow*, wl_surface*, bool);
+  static void OnForeignKeyboardFocus(WaylandConnection*, wl_surface*, bool);
+  void SetHostedKeyboardFocus(bool wanted);
+  WaylandConnection* connection() { return connection_; }
+  wl_surface* host_surface() const { return host_surface_; }
+  bool wants_keyboard() const { return wants_keyboard_; }
+  WaylandConnection* connection_ = nullptr;
+  wl_surface* host_surface_ = nullptr;
+  bool wants_keyboard_ = false;
+  bool pending_activation_ = false;
+};
+
+bool shares_display = true;
+void* ArdiaWaylandDisplay() { return shares_display ? &shares_display : nullptr; }
+
+ardiacore::linux_app::ClaimedKeys claims;
+const struct {
+  explicit operator bool() const { return true; }
+  template <class... Serial>
+  bool operator()(uint32_t time, uint32_t key, Serial... serial) const {
+    return claims.Take(time, key, serial...);
+  }
+} g_ardia_wayland_hosted_key_claimed;
+
+template <class Claims>
+void AppClaims(Claims& app_claims, uint32_t code, uint32_t serial) {
+  if constexpr (requires { app_claims.Claim(0u, code, serial); }) {
+    app_claims.Claim(0u, code, serial);
+  } else {
+    app_claims.Claim(0u, code);
+  }
+}
+
+std::vector<uint32_t> page_serials;
+
+enum class KeyEventKind { kKey };
+struct WaylandKeyboard {
+  struct Delegate {
+    void OnKeyboardFocusChanged(WaylandWindow*, bool) {}
+    void OnKeyboardModifiersChanged(int) {}
+  };
+  struct Repeat {
+    void StopKeyRepeat() {}
+  };
+  static void OnEnter(void* data, wl_keyboard*, uint32_t serial,
+                      wl_surface* surface, void* keys);
+  static void OnLeave(void* data, wl_keyboard*, uint32_t serial,
+                      wl_surface* surface);
+  static void OnKey(void* data, wl_keyboard*, uint32_t serial, uint32_t time,
+                    uint32_t key, uint32_t state);
+  static void OnModifiers(void*, wl_keyboard*, uint32_t, uint32_t, uint32_t,
+                          uint32_t, uint32_t) {}
+  void ProcessKey(uint32_t serial, uint32_t, uint32_t key, uint32_t state, KeyEventKind) {
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+      connection_->serial_tracker().UpdateSerial(wl::SerialType::kKeyPress, serial);
+    }
+    if (!connection_->keyboard_focus) {
+      return;
+    }
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+      page_text += keymap[key];
+      page_serials.push_back(serial);
+      page_down.insert(key);
+    } else {
+      assert(page_down.erase(key) == 1);
+    }
+  }
+
+  WaylandConnection* connection_ = nullptr;
+  Delegate* delegate_ = nullptr;
+  Repeat auto_repeat_handler_;
+  std::map<uint32_t, char> keymap;
+  std::set<uint32_t> page_down;
+  std::string page_text;
+};
+''' + helpers + focus + r'''
+void WaylandKeyboard::OnEnter(void* data, wl_keyboard*, uint32_t serial,
+                              wl_surface* surface, void*) {
+''' + on_enter + r'''
+void WaylandKeyboard::OnLeave(void* data, wl_keyboard*, uint32_t serial,
+                              wl_surface* surface) {
+''' + on_leave + r'''
+void WaylandKeyboard::OnKey(void* data, wl_keyboard*, uint32_t serial,
+                            uint32_t time, uint32_t key, uint32_t state) {
+  auto* self = static_cast<WaylandKeyboard*>(data);
+''' + on_key + main
+
+
 class WaylandHostTests(unittest.TestCase):
     def test_the_page_compositor_never_draws_the_empty_hidden_widget_during_a_switch(self):
         source = (LINUX / 'ac_linux_app_host.cc').read_text()
@@ -72,11 +253,474 @@ class WaylandHostTests(unittest.TestCase):
         output = compile_and_run(self, 'wayland-keys', [ROOT / 'tests/wayland_keys_test.cc'])
         self.assertEqual(output, 'ok\n')
 
+    def test_a_claimed_key_is_used_up_by_its_own_press_and_never_swallows_a_later_page_key(self):
+        harness = claimed_key_harness(PATCH.read_text(), r'''
+struct Desktop {
+  Desktop() {
+    claims.Clear();
+    keyboard.connection_ = &connection;
+    keyboard.delegate_ = &delegate;
+  }
+  ~Desktop() { ArdiaForgetKeyboard(&keyboard); }
+
+  void FocusPage() { connection.keyboard_focus = &page; }
+
+  uint32_t Engine(uint32_t key, uint32_t state) {
+    WaylandKeyboard::OnKey(&keyboard, nullptr, ++serial, 0, key, state);
+    return serial;
+  }
+
+  void AfterAppDispatch() {
+    if (auto replay = std::exchange(held_replay, nullptr)) {
+      replay();
+    }
+  }
+
+  void VirtualKeyboard(const std::string& keys, bool app_takes, bool one_batch = false) {
+    std::map<char, uint32_t> codes;
+    for (char letter : keys) {
+      codes.emplace(letter, static_cast<uint32_t>(codes.size() + 1));
+      const uint32_t code = codes[letter];
+      keyboard.keymap[code] = letter;
+      const uint32_t press = Engine(code, WL_KEYBOARD_KEY_STATE_PRESSED);
+      if (app_takes) {
+        AppClaims(claims, code, press);
+      }
+      if (!one_batch) {
+        AfterAppDispatch();
+      }
+      Engine(code, WL_KEYBOARD_KEY_STATE_RELEASED);
+      if (!one_batch) {
+        AfterAppDispatch();
+      }
+    }
+    AfterAppDispatch();
+  }
+
+  void Report(const char* what) {
+    assert(keyboard.page_down.empty());
+    std::printf("%s:%s\n", what, keyboard.page_text.c_str());
+  }
+
+  WaylandConnection connection;
+  WaylandKeyboard::Delegate delegate;
+  WaylandKeyboard keyboard;
+  WaylandHostedWindow page;
+  uint32_t serial = 0;
+};
+
+int main() {
+  {
+    Desktop desktop;
+    desktop.VirtualKeyboard("hello", true);
+    desktop.FocusPage();
+    desktop.VirtualKeyboard("world", false);
+    desktop.Report("after typing in the command bar");
+  }
+  {
+    Desktop desktop;
+    desktop.FocusPage();
+    desktop.VirtualKeyboard("l", true);
+    desktop.VirtualKeyboard("ok", false);
+    desktop.Report("after a shortcut taken from the page");
+  }
+  {
+    Desktop desktop;
+    desktop.FocusPage();
+    desktop.VirtualKeyboard("Fab", true, true);
+    desktop.Report("keys taken as the keyboard leaves the page");
+  }
+  {
+    Desktop desktop;
+    desktop.Engine(1, WL_KEYBOARD_KEY_STATE_PRESSED);
+    desktop.Engine(1, WL_KEYBOARD_KEY_STATE_RELEASED);
+    ArdiaForgetKeyboard(&desktop.keyboard);
+    AppClaims(claims, 1, 1);
+    desktop.AfterAppDispatch();
+    desktop.FocusPage();
+    desktop.VirtualKeyboard("next", false);
+    desktop.Report("after the keyboard went away before the app took its key");
+  }
+  {
+    shares_display = false;
+    Desktop desktop;
+    WaylandWindow own_window;
+    desktop.Engine(1, WL_KEYBOARD_KEY_STATE_PRESSED);
+    desktop.Engine(1, WL_KEYBOARD_KEY_STATE_RELEASED);
+    desktop.connection.keyboard_focus = &own_window;
+    desktop.keyboard.keymap[1] = 'k';
+    desktop.Engine(1, WL_KEYBOARD_KEY_STATE_PRESSED);
+    desktop.Engine(1, WL_KEYBOARD_KEY_STATE_RELEASED);
+    desktop.Report("on an unshared display no key waits for the app");
+  }
+}
+''')
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp) / 'wayland_claimed_key_test.cc'
+            source.write_text(harness)
+            output = compile_and_run(self, 'wayland-claimed-key', [source, '-Wno-missing-field-initializers'])
+        self.assertEqual(output.splitlines(), [
+            'after typing in the command bar:world',
+            'after a shortcut taken from the page:ok',
+            'keys taken as the keyboard leaves the page:',
+            'after the keyboard went away before the app took its key:next',
+            'on an unshared display no key waits for the app:k',
+        ])
+
+    def test_chromium_has_a_key_press_serial_before_the_app_acts_on_the_key(self):
+        harness = claimed_key_harness(PATCH.read_text(), r'''
+int main() {
+  claims.Clear();
+  WaylandConnection connection;
+  WaylandKeyboard::Delegate delegate;
+  WaylandKeyboard keyboard;
+  keyboard.connection_ = &connection;
+  keyboard.delegate_ = &delegate;
+  WaylandKeyboard::OnKey(&keyboard, nullptr, 7, 0, 1, WL_KEYBOARD_KEY_STATE_PRESSED);
+  std::printf("before the app:%u\n", connection.tracker.key_press);
+  AppClaims(claims, 1, 7);
+  if (auto replay = std::exchange(held_replay, nullptr)) {
+    replay();
+  }
+  WaylandKeyboard::OnKey(&keyboard, nullptr, 8, 0, 1, WL_KEYBOARD_KEY_STATE_RELEASED);
+  if (auto replay = std::exchange(held_replay, nullptr)) {
+    replay();
+  }
+  std::printf("after its release:%u\n", connection.tracker.key_press);
+}
+''')
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp) / 'wayland_key_serial_test.cc'
+            source.write_text(harness)
+            output = compile_and_run(self, 'wayland-key-serial', [source, '-Wno-missing-field-initializers'])
+        self.assertEqual(output.splitlines(), ['before the app:7', 'after its release:7'])
+
+    def test_a_claim_is_never_spent_by_another_press_of_the_same_key(self):
+        harness = claimed_key_harness(PATCH.read_text(), r'''
+struct Page {
+  Page() {
+    claims.Clear();
+    page_serials.clear();
+    page.connection_ = &connection;
+    connection.keyboard_focus = &page;
+    keyboard.connection_ = &connection;
+    keyboard.delegate_ = &delegate;
+    keyboard.keymap[1] = 'l';
+  }
+  ~Page() { ArdiaForgetKeyboard(&keyboard); }
+
+  void Tap(uint32_t press, uint32_t release) {
+    WaylandKeyboard::OnKey(&keyboard, nullptr, press, 0, 1, WL_KEYBOARD_KEY_STATE_PRESSED);
+    WaylandKeyboard::OnKey(&keyboard, nullptr, release, 0, 1, WL_KEYBOARD_KEY_STATE_RELEASED);
+  }
+
+  void AfterAppDispatch() {
+    if (auto replay = std::exchange(held_replay, nullptr)) {
+      replay();
+    }
+  }
+
+  void Expect(uint32_t own_press, const char* what) {
+    assert(keyboard.page_down.empty());
+    if (page_serials == std::vector<uint32_t>{own_press}) {
+      return;
+    }
+    std::printf("the page lost its own key and got the one Ardia took, when %s\n", what);
+    std::exit(1);
+  }
+
+  WaylandConnection connection;
+  WaylandKeyboard::Delegate delegate;
+  WaylandKeyboard keyboard;
+  WaylandHostedWindow page;
+};
+
+int main() {
+  {
+    Page page;
+    page.Tap(10, 11);
+    page.Tap(12, 13);
+    AppClaims(claims, 1, 12);
+    page.AfterAppDispatch();
+    page.Expect(10, "both keyboards get the same serial");
+  }
+  {
+    Page page;
+    page.Tap(20, 22);
+    page.Tap(24, 26);
+    AppClaims(claims, 1, 25);
+    page.AfterAppDispatch();
+    page.Expect(20, "the engine's keyboard gets its serial first");
+  }
+  {
+    Page page;
+    page.Tap(31, 33);
+    page.Tap(35, 37);
+    AppClaims(claims, 1, 34);
+    page.AfterAppDispatch();
+    page.Expect(31, "the app's keyboard gets its serial first");
+  }
+  {
+    Page page;
+    page.Tap(40, 41);
+    AppClaims(claims, 1, 42);
+    page.AfterAppDispatch();
+    page.Tap(42, 43);
+    page.AfterAppDispatch();
+    page.Expect(40, "the app reads a press before the engine does");
+  }
+  std::printf("ok\n");
+}
+''')
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp) / 'wayland_claim_owner_test.cc'
+            source.write_text(harness)
+            output = compile_and_run(self, 'wayland-claim-owner', [source, '-Wno-missing-field-initializers'])
+        self.assertEqual(output, 'ok\n')
+
+    def test_every_order_of_keys_focus_moves_and_app_turns_leaves_no_claim_behind(self):
+        harness = claimed_key_harness(PATCH.read_text(), r'''
+enum Action { kAway, kPagesWindow, kPlainWindow, kKey, kShortcut, kGivePage, kTakePage, kDispatch, kKeyboardGone, kActions };
+constexpr int kDepth = 7;
+wl_surface pages_window;
+wl_surface plain_window;
+std::vector<int> trace;
+bool one_key_code = false;
+enum Serials { kSharedByBothKeyboards, kEngineFirst, kAppFirst };
+Serials serials = kSharedByBothKeyboards;
+
+void Fail(const char* what) {
+  std::printf("%s after ", what);
+  for (int action : trace) {
+    std::printf("%c", "xabksptdg"[action]);
+  }
+  std::printf("\n");
+  std::exit(1);
+}
+
+struct Press {
+  uint32_t code;
+  uint32_t engine_serial;
+  uint32_t app_serial;
+  bool expected_in_page;
+  bool held;
+  bool taken = false;
+};
+
+struct World {
+  World() {
+    claims.Clear();
+    ArdiaHeldEvents().clear();
+    ArdiaDroppedPresses().clear();
+    held_replay = nullptr;
+    g_keyboard_host = nullptr;
+    g_keyboard_entered_surface = nullptr;
+    page.connection_ = &connection;
+    page.host_surface_ = &pages_window;
+    connection.windows = {&page};
+    NewKeyboard();
+  }
+
+  void NewKeyboard() {
+    keyboard = std::make_unique<WaylandKeyboard>();
+    keyboard->connection_ = &connection;
+    keyboard->delegate_ = &delegate;
+  }
+
+  std::pair<uint32_t, uint32_t> Event() {
+    const uint32_t first = next_serial;
+    next_serial += serials == kSharedByBothKeyboards ? 1 : 2;
+    switch (serials) {
+      case kEngineFirst:
+        return {first, first + 1};
+      case kAppFirst:
+        return {first + 1, first};
+      default:
+        return {first, first};
+    }
+  }
+
+  static wl_surface* Surface(int window) {
+    return window == kPagesWindow ? &pages_window : &plain_window;
+  }
+
+  bool Apply(int action) {
+    switch (action) {
+      case kAway:
+      case kPagesWindow:
+      case kPlainWindow:
+        if (action == where) {
+          return false;
+        }
+        if (where != kAway) {
+          WaylandKeyboard::OnLeave(keyboard.get(), nullptr, 0, Surface(where));
+        }
+        if (action != kAway) {
+          WaylandKeyboard::OnEnter(keyboard.get(), nullptr, 0, Surface(action), nullptr);
+        }
+        where = action;
+        app.emplace_back(action, 0);
+        return true;
+      case kKey:
+      case kShortcut: {
+        if (where == kAway || (action == kShortcut && where != kPagesWindow)) {
+          return false;
+        }
+        const uint32_t code = one_key_code ? 1 : static_cast<uint32_t>(presses.size() + 1);
+        const bool for_page = where == kPagesWindow && page.wants_keyboard();
+        keyboard->keymap[code] = 'k';
+        const auto [engine_press, app_press] = Event();
+        WaylandKeyboard::OnKey(keyboard.get(), nullptr, engine_press, 0, code, WL_KEYBOARD_KEY_STATE_PRESSED);
+        WaylandKeyboard::OnKey(keyboard.get(), nullptr, Event().first, 0, code, WL_KEYBOARD_KEY_STATE_RELEASED);
+        presses.push_back({code, engine_press, app_press, for_page, ArdiaHolds(keyboard.get())});
+        app.emplace_back(action, presses.size() - 1);
+        return true;
+      }
+      case kGivePage:
+      case kTakePage:
+        if (page_requested == (action == kGivePage)) {
+          return false;
+        }
+        page_requested = action == kGivePage;
+        app.emplace_back(action, 0);
+        return true;
+      case kDispatch:
+        if (app.empty() && !held_replay) {
+          return false;
+        }
+        Dispatch();
+        return true;
+      default:
+        if (where == kAway) {
+          return false;
+        }
+        ArdiaForgetKeyboard(keyboard.get());
+        for (Press& press : presses) {
+          press.expected_in_page &= !press.held;
+        }
+        NewKeyboard();
+        where = kAway;
+        app.emplace_back(kAway, 0);
+        return true;
+    }
+  }
+
+  void Dispatch() {
+    bool moved = false;
+    std::vector<bool> requests;
+    for (const auto& [action, index] : app) {
+      if (action == kKey || action == kShortcut) {
+        if (app_window == kAway) {
+          continue;
+        }
+        const bool pages = app_window == kPagesWindow;
+        const bool taken = pages && app_page ? action == kShortcut || moved : pages || moved;
+        if (taken) {
+          AppClaims(claims, presses[index].code, presses[index].app_serial);
+          presses[index].taken = true;
+        }
+      } else if (action == kGivePage || action == kTakePage) {
+        app_page = action == kGivePage;
+        moved = true;
+        if (held_replay) {
+          requests.push_back(app_page);
+        } else {
+          page.SetHostedKeyboardFocus(app_page);
+        }
+      } else {
+        app_window = action;
+      }
+    }
+    app.clear();
+    if (auto replay = std::exchange(held_replay, nullptr)) {
+      replay();
+    }
+    for (bool wanted : requests) {
+      page.SetHostedKeyboardFocus(wanted);
+    }
+    for (Press& press : presses) {
+      press.held = false;
+    }
+    if (claims.size() != 0) {
+      Fail("a claimed key was left for a later press");
+    }
+  }
+
+  void Check() {
+    Dispatch();
+    if (!keyboard->page_down.empty()) {
+      Fail("a key stayed down in the page");
+    }
+    for (const Press& press : presses) {
+      const bool got = std::count(page_serials.begin(), page_serials.end(), press.engine_serial) != 0;
+      if (got != (press.expected_in_page && !press.taken)) {
+        Fail(got ? "the page got a key that was not for it" : "the page lost a key");
+      }
+    }
+  }
+
+  WaylandConnection connection;
+  WaylandKeyboard::Delegate delegate;
+  WaylandHostedWindow page;
+  std::unique_ptr<WaylandKeyboard> keyboard;
+  std::vector<std::pair<int, size_t>> app;
+  std::vector<Press> presses;
+  int where = kAway;
+  int app_window = kAway;
+  bool app_page = false;
+  bool page_requested = false;
+  uint32_t next_serial = 0xFFFFFFF8u;
+};
+
+void Explore() {
+  for (int action = 0; action < kActions; ++action) {
+    page_serials.clear();
+    World world;
+    for (int earlier : trace) {
+      world.Apply(earlier);
+    }
+    trace.push_back(action);
+    if (world.Apply(action)) {
+      if (trace.size() == kDepth) {
+        world.Check();
+      } else {
+        Explore();
+      }
+    }
+    trace.pop_back();
+  }
+}
+
+int main() {
+  Explore();
+  one_key_code = true;
+  for (Serials style : {kSharedByBothKeyboards, kEngineFirst, kAppFirst}) {
+    serials = style;
+    Explore();
+  }
+  std::printf("ok\n");
+}
+''')
+        with tempfile.TemporaryDirectory() as tmp:
+            source = pathlib.Path(tmp) / 'wayland_claimed_key_states_test.cc'
+            source.write_text(harness)
+            output = compile_and_run(self, 'wayland-claimed-key-states', [source, '-O1', '-Wno-missing-field-initializers'])
+        self.assertEqual(output, 'ok\n')
+
     def test_the_engine_answers_every_call_the_app_makes_on_wayland(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         for verb in ('keyboard.claim', 'wayland.watchPages', 'wayland.dragTab', 'wayland.cancelTabDrag',
                      'page.place', 'page.attached', 'keyboard.native'):
             self.assertIn(f'verb == "{verb}"', host, verb)
+
+    def test_the_engine_reads_every_value_the_app_sends_with_a_key_claim(self):
+        app = method((REPO / 'crates/app-host/src/host_loop.rs').read_text(), 'fn claim_native_key(')
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        start = host.index('verb == "keyboard.claim"')
+        engine = host[start:host.index('ClaimWaylandKey(', start)]
+        sent = re.findall(r'"(\w+)":', app)
+        self.assertTrue(sent)
+        self.assertEqual(sorted(re.findall(r'FindDouble\("(\w+)"\)', engine)), sorted(sent))
 
     def test_stationary_pointer_checks_the_host_before_a_press_or_scroll(self):
         patch = PATCH.with_name('chromium-linux-wayland-tab-drag.patch').read_text()

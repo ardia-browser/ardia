@@ -39,7 +39,9 @@ extern void (*g_ardia_wayland_hosted_page_committed)(void* page_surface,
 extern uint64_t (*g_ardia_wayland_pointer_target)(uint64_t, float*, float*);
 extern void (*g_ardia_wayland_hosted_pointer_lock)(void* page_surface,
                                                    bool locked);
-extern bool (*g_ardia_wayland_hosted_key_claimed)(uint32_t time, uint32_t key);
+extern bool (*g_ardia_wayland_hosted_key_claimed)(uint32_t time,
+                                                  uint32_t key,
+                                                  uint32_t serial);
 
 namespace ui {
 void* ArdiaWaylandDisplay();
@@ -117,8 +119,8 @@ void ResizeWithPageContent(BrowserWindowInterface* browser) {
   }
 }
 
-bool KeyClaimedByApp(uint32_t time, uint32_t key) {
-  return Claims().Take(time, key);
+bool KeyClaimedByApp(uint32_t time, uint32_t key, uint32_t serial) {
+  return Claims().Take(time, key, serial);
 }
 #endif
 
@@ -443,8 +445,10 @@ bool WaylandPageHasKeyboardFocus(BrowserWindowInterface* browser) {
 #endif
 }
 
-void ClaimWaylandKey(uint32_t time, uint32_t key) {
-  Claims().Claim(time, key);
+void ClaimWaylandKey(uint32_t time,
+                     uint32_t key,
+                     std::optional<uint32_t> serial) {
+  Claims().Claim(time, key, serial);
 }
 
 void InstallWaylandHooks(const WaylandHooks& hooks) {

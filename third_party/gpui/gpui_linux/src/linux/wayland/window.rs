@@ -1830,9 +1830,9 @@ impl WaylandWindowStatePtr {
         self.native_views.cancel_pending_activation();
     }
 
-    pub(crate) fn claim_native_key(&self, time: u32, key: u32) {
+    pub(crate) fn claim_native_key(&self, time: u32, key: u32, serial: u32) {
         if let Some(host) = self.native_views.host() {
-            host.claim_native_key(time, key);
+            host.claim_native_key(time, key, serial);
         }
     }
 

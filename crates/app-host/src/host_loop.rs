@@ -528,11 +528,11 @@ impl HostLoop for TableLoop {
         self.call_host("keyboard.native", &args.to_string(), window, ignore_reply);
     }
 
-    fn claim_native_key(&self, time: u32, key: u32) {
+    fn claim_native_key(&self, time: u32, key: u32, serial: u32) {
         if self.wayland_display.is_none() {
             return;
         }
-        let args = json!({ "time": time, "key": key });
+        let args = json!({ "time": time, "key": key, "serial": serial });
         self.call_host("keyboard.claim", &args.to_string(), 0, ignore_reply);
     }
 

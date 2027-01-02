@@ -21,8 +21,8 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
 +                                            bool locked) = nullptr;
  void (*g_ardia_wayland_hosted_page_committed)(void* page_surface,
                                                uint64_t seq) = nullptr;
- bool (*g_ardia_wayland_hosted_key_claimed)(uint32_t time, uint32_t key) =
-@@ -157,6 +159,7 @@ WaylandHostedWindow::WaylandHostedWindow(PlatformWindowDelegate* delegate,
+ bool (*g_ardia_wayland_hosted_key_claimed)(uint32_t time,
+@@ -158,6 +160,7 @@ WaylandHostedWindow::WaylandHostedWindow(PlatformWindowDelegate* delegate,
      : WaylandWindow(delegate, connection) {}
  
  WaylandHostedWindow::~WaylandHostedWindow() {
@@ -30,7 +30,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
    SetHostedKeyboardFocus(false);
    if (g_ardia_wayland_hosted_page_gone && root_surface()) {
      g_ardia_wayland_hosted_page_gone(root_surface()->surface());
-@@ -207,6 +210,7 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
+@@ -208,6 +211,7 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
                                         const gfx::Vector2d& offset_in_host) {
    const bool host_changed = host_surface_ != host_surface;
    if (host_changed) {
@@ -38,7 +38,7 @@ reattaches, or closes, and guards missing seat/pointer handles so touch or mouse
      SetHostedKeyboardFocus(false);
      HideChildPopups();
    }
-@@ -221,6 +225,7 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
+@@ -222,6 +226,7 @@ void WaylandHostedWindow::AttachToHost(wl_surface* host_surface,
  }
  
  void WaylandHostedWindow::DetachFromHost() {

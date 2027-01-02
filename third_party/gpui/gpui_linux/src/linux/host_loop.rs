@@ -52,7 +52,7 @@ pub trait HostLoop {
 
     fn set_native_keyboard(&self, _window: u64, _view: Option<u64>) {}
 
-    fn claim_native_key(&self, _time: u32, _key: u32) {}
+    fn claim_native_key(&self, _time: u32, _key: u32, _serial: u32) {}
 
     fn place_native_view(
         &self,

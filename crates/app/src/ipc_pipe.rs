@@ -962,7 +962,7 @@ pub(crate) mod tests {
         let path = dir.path().join(crate::control_protocol::SOCKET_NAME);
         let server = ControlServer::start(path, &app).unwrap();
         let answer_to = |line: &str| {
-            let mut client = Pipe::open(server.pipe()).unwrap();
+            let mut client = open_when_free(server.pipe());
             client.set_deadline(Instant::now() + PATIENT);
             client.write_all(line.as_bytes()).unwrap();
             let reading = std::thread::spawn(move || read_json_line(&mut BufReader::new(client)));
@@ -1089,7 +1089,7 @@ pub(crate) mod tests {
         let server =
             ControlServer::start(dir.path().join(crate::control_protocol::SOCKET_NAME), &app)
                 .unwrap();
-        let mut client = Pipe::open(server.pipe()).unwrap();
+        let mut client = open_when_free(server.pipe());
         let wait = Duration::from_secs(3);
         client.set_deadline(Instant::now() + wait);
         writeln!(
@@ -1160,7 +1160,7 @@ pub(crate) mod tests {
         let server =
             ControlServer::start(dir.path().join(crate::control_protocol::SOCKET_NAME), &app)
                 .unwrap();
-        let mut client = Pipe::open(server.pipe()).unwrap();
+        let mut client = open_when_free(server.pipe());
         let wait = Duration::from_secs(3);
         client.set_deadline(Instant::now() + wait);
         writeln!(
@@ -1258,8 +1258,24 @@ pub(crate) mod tests {
         }
     }
 
+    fn open_when_free(name: &str) -> Pipe {
+        let mut client = None;
+        eventually("the pipe stayed busy", || {
+            match Pipe::open(name) {
+                Ok(pipe) => client = Some(pipe),
+                Err(problem) => assert_eq!(
+                    problem.raw_os_error(),
+                    Some(ERROR_PIPE_BUSY as i32),
+                    "{problem}"
+                ),
+            }
+            client.is_some()
+        });
+        client.unwrap()
+    }
+
     fn listener_with_five_unread_events(server: &ControlServer, app: &AppCoordinator) -> Pipe {
-        let mut client = Pipe::open(server.pipe()).unwrap();
+        let mut client = open_when_free(server.pipe());
         client.set_deadline(Instant::now() + PATIENT);
         let ask =
             serde_json::json!({"id":1,"method":"subscribe","params":{"events":["app.activated"]}});
@@ -1299,12 +1315,7 @@ pub(crate) mod tests {
     }
 
     fn status_of(app: &AppCoordinator, name: &str) -> Value {
-        let mut client = None;
-        eventually("the name never served again", || {
-            client = Pipe::open(name).ok();
-            client.is_some()
-        });
-        let mut client = client.unwrap();
+        let mut client = open_when_free(name);
         client.set_deadline(Instant::now() + PATIENT);
         writeln!(client, "{}", serde_json::json!({"id":7,"method":"status"})).unwrap();
         let reading = std::thread::spawn(move || read_json_line(&mut BufReader::new(client)));
@@ -1504,7 +1515,7 @@ pub(crate) mod tests {
             ControlServer::start(dir.path().join(crate::control_protocol::SOCKET_NAME), &app)
                 .unwrap();
         assert_eq!(server.instances.len(), 1);
-        let client = Pipe::open(server.pipe()).unwrap();
+        let client = open_when_free(server.pipe());
         let user = identity::current_user().unwrap();
         assert!(identity::server_is(&client, &user, std::process::id()));
     }

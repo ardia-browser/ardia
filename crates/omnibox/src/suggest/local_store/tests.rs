@@ -41,6 +41,31 @@ fn replacing_the_history_keeps_a_changed_icon() {
 }
 
 #[test]
+fn only_a_typed_query_prepares_rows() {
+    let folder = tempfile::tempdir().unwrap();
+    let rows = [(0, 1, 0, 1_000), (2, 1, 0, 1_000)];
+    let pages = storable(rows.iter().map(seen));
+    let store = LocalStore::open(folder.path()).unwrap();
+    store.record_history(store.sync_ticket(), &pages).unwrap();
+    drop(store);
+
+    let store = LocalStore::open(folder.path()).unwrap();
+    let prepared = || {
+        let pages = store.pages.read();
+        pages
+            .values()
+            .filter(|row| row.shown.get().is_some())
+            .count()
+    };
+    for blank in ["", "  ", "https://www."] {
+        assert_eq!(store.query_instant(blank, 0, 9).len(), 2, "{blank:?}");
+        assert_eq!(prepared(), 0, "{blank:?}");
+    }
+    assert_eq!(store.query_instant("one", 0, 9), [seen(&rows[1])]);
+    assert_eq!(prepared(), 2);
+}
+
+#[test]
 fn nothing_is_stored_while_a_refused_delete_is_still_on_disk() {
     let folder = tempfile::tempdir().unwrap();
     let pages = storable([seen(&(0, 1, 0, 1_000))].into_iter());
@@ -353,6 +378,21 @@ fn step() -> impl Strategy<Value = Step> {
         2 => history().prop_map(Step::Answer),
         1 => Just(Step::Reopen),
     ]
+}
+
+proptest! {
+    #[test]
+    fn a_blank_query_scores_every_saved_page_the_same(
+        url in "https?://(www\\.)?([a-zé中]{1,8}|xn--fiqs8s)\\.[a-z]{2,4}(:80)?([/?#][ -~\\u{a0}\\u{2003}\\u{3000}é]{0,24})?",
+        title in ".{0,40}",
+    ) {
+        let page = LocalPage { url, title, visit_count: 1, ..LocalPage::default() };
+        if let Some(StorablePage(page)) = StorablePage::new(Browsing::Regular, &page) {
+            let blank = Query::new("");
+            let row = Candidate::new(&page.url, &page.title, None);
+            prop_assert_eq!(blank.score(&row), blank_score(&blank));
+        }
+    }
 }
 
 proptest! {

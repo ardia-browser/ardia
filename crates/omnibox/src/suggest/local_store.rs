@@ -10,6 +10,7 @@ use parking_lot::{Mutex, RwLock};
 use rusqlite::{Connection, ErrorCode, Params, Row, ToSql, Transaction, params};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::{cmp::Reverse, fs, io};
 
@@ -127,23 +128,33 @@ fn site_name(host: &str) -> Option<String> {
 
 struct Indexed {
     page: LocalPage,
-    shown: Candidate,
+    shown: OnceLock<Box<Candidate>>,
 }
 
 impl Indexed {
     fn new(page: LocalPage) -> Self {
-        let shown = Candidate::new(&page.url, &page.title, None);
+        let shown = OnceLock::new();
         Self { page, shown }
     }
 
-    fn scored(&self, query: &Query, now: Millis) -> Option<(Descending, &LocalPage)> {
-        let text = query.score(&self.shown);
+    fn scored(
+        &self,
+        query: &Query,
+        blank: Option<f64>,
+        now: Millis,
+    ) -> Option<(Descending, &LocalPage)> {
         let page = &self.page;
+        let prepare = || Box::new(Candidate::new(&page.url, &page.title, None));
+        let text = blank.unwrap_or_else(|| query.score(self.shown.get_or_init(prepare)));
         let opened = visit_weight(page.visit_count) + TYPED_WORTH * visit_weight(page.typed_count);
         let marked = f64::from(u8::from(page.is_bookmark)) * USED_AS_BOOKMARK;
         let used = UNUSED_PAGE + opened * recency(now, page.last_visit_ms) + marked;
         (text > 0.0).then(|| (Descending(page_score(text, used)), page))
     }
+}
+
+fn blank_score(query: &Query) -> f64 {
+    query.score(&Candidate::new("", "", None))
 }
 
 static STORES: AtomicU64 = AtomicU64::new(0);
@@ -186,9 +197,13 @@ impl LocalStore {
     pub fn query_instant(&self, typed: &str, now: Millis, limit: usize) -> Vec<LocalPage> {
         let lower = clamp_text(typed.trim(), LONGEST_QUERY).to_lowercase();
         let tail = strip_web_scheme(&lower).trim_start_matches("www.");
-        let query = Query::new(strip_trailing_path_slash(tail));
+        let asked = strip_trailing_path_slash(tail);
+        let query = Query::new(asked);
+        let blank = asked.is_empty().then(|| blank_score(&query));
         let pages = self.pages.read();
-        let scored = pages.values().filter_map(|row| row.scored(&query, now));
+        let scored = pages
+            .values()
+            .filter_map(|row| row.scored(&query, blank, now));
         let best = best_by_key(scored, limit, |(score, page)| {
             (*score, Reverse(page.last_visit_ms))
         });

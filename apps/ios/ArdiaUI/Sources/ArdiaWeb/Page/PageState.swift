@@ -22,7 +22,6 @@ public final class PageState {
   public internal(set) var isRetrying = false
   public internal(set) var isFullscreen = false
   public internal(set) var scrollDirection: ScrollDirection = .up
-  public internal(set) var tone: PageTone?
   public internal(set) var themeColor: RGB?
   public internal(set) var backgroundColor: RGB?
   public var nightShadeSurface: RGB?
@@ -76,7 +75,7 @@ public final class PageState {
   public var barTone: PageTone? {
     guard failure == nil else { return nil }
     if isNightShadeActive { return .dark }
-    return tone ?? backgroundColor.map { PageTone.of(red: $0.red, green: $0.green, blue: $0.blue) }
+    return (backgroundColor ?? themeColor).map { PageTone.of(red: $0.red, green: $0.green, blue: $0.blue) }
   }
 
   public var isZapping: Bool { zap != nil }

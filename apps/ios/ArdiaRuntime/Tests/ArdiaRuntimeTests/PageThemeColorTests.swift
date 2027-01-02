@@ -11,10 +11,8 @@ import UIKit
     for cleared in [nil, UIColor.clear, UIColor.red.withAlphaComponent(0.2)] {
       tab.themeChanged(.red)
       #expect(tab.state.themeColor == RGB(red: 1, green: 0, blue: 0))
-      #expect(tab.state.tone != nil)
       tab.themeChanged(cleared)
       #expect(tab.state.themeColor == nil)
-      #expect(tab.state.tone == nil)
     }
   }
 }

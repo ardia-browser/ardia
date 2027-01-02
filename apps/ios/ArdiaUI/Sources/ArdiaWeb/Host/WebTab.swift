@@ -1020,9 +1020,7 @@ public final class WebTab: NSObject {
   }
 
   func themeChanged(_ color: UIColor?) {
-    let rgb = color.flatMap(Self.rgb)
-    state.themeColor = rgb
-    state.tone = rgb.map { PageTone.of(red: $0.red, green: $0.green, blue: $0.blue) }
+    state.themeColor = color.flatMap(Self.rgb)
   }
 
   private func receiveMedia(_ message: WKScriptMessage) {

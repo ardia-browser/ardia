@@ -1092,6 +1092,7 @@ impl BrowserWindowView {
         let start_changed = self
             .panel
             .start_rows_changed(&self.state.settings, &next.settings);
+        let tabs_changed = !Arc::ptr_eq(&self.state.tabs, &next.tabs);
         let swipe_outlived = self.swipe.input_stale(&self.state, &next, &self.window_id);
         self.state = next;
         if swipe_outlived {
@@ -1101,6 +1102,9 @@ impl BrowserWindowView {
         self.applied_revision = self.applied_revision.max(revision);
         self.forget_viewport_focus_if_active_changed();
         if changed {
+            if tabs_changed {
+                crate::pages::bookmarks::sync_windows(&self.state);
+            }
             self.fresh_tab = self
                 .fresh_tab
                 .take()

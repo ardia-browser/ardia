@@ -1,6 +1,11 @@
 pub mod edits;
 pub mod model;
 pub mod open;
+mod view_memory;
+
+pub(crate) use view_memory::{forget_window, sync_windows};
+#[cfg(test)]
+pub(crate) use view_memory::{kept_for, remembers_tab};
 
 use crate::primitives::tokens::typography::TextRole;
 use std::cell::OnceCell;
@@ -22,7 +27,6 @@ use theme::tokens::{radius, space};
 use self::edits::RemovedBookmarks;
 use self::model::{Drop, SearchIndex, Selection, Target};
 use self::open::{OpenAll, OpenMode};
-use super::shell::search_field;
 use crate::bookmarks_bar::native::{self, RowTarget};
 use crate::bookmarks_bar::{BarCtx, popup};
 use crate::host::{UiHost, UtilityWindowKind};
@@ -64,6 +68,7 @@ pub struct Undo {
 pub struct BookmarksUi {
     pub folder: Option<BookmarkId>,
     pub query_seen: String,
+    pub url_query: String,
     pub selection: Selection,
     pub expanded: HashSet<BookmarkId>,
     pub seeded: bool,
@@ -128,13 +133,31 @@ fn item_key(id: &BookmarkId) -> SharedString {
 }
 
 impl BookmarksUi {
-    fn new(cx: &mut gpui::Context<Self>) -> Self {
+    fn from_remembered(
+        saved: Option<&view_memory::RememberedTab>,
+        url_query: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        let (folder, expanded, seeded, query_seen) = match saved {
+            Some(saved) => (
+                saved.folder.clone(),
+                saved.expanded.clone(),
+                saved.seeded,
+                if saved.url_query == url_query {
+                    saved.query.clone()
+                } else {
+                    url_query.to_owned()
+                },
+            ),
+            None => (None, HashSet::new(), false, url_query.to_owned()),
+        };
         BookmarksUi {
-            folder: None,
-            query_seen: String::new(),
+            folder,
+            query_seen,
+            url_query: url_query.to_owned(),
             selection: Selection::default(),
-            expanded: HashSet::new(),
-            seeded: false,
+            expanded,
+            seeded,
             menu: None,
             list_width: 0.0,
             drop: None,
@@ -365,6 +388,7 @@ impl PageCtx {
             self.ui.update(cx, |ui, cx| {
                 ui.set_folder(&tree, folder);
                 ui.query_seen.clear();
+                view_memory::remember_tab(&self.tab, &self.window, ui, "");
                 cx.notify();
             });
         }
@@ -658,41 +682,8 @@ impl RenderOnce for BookmarksPage {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let _icons = crate::primitives::favicon::readers::resume(window.current_view());
         let p = self.p;
-        let search = search_field(
-            format!("bookmarks-search:{}", self.tab),
-            "Search bookmarks",
-            &self.initial_query,
-            &p,
-            window,
-            cx,
-        );
-        let ui = window.use_keyed_state(
-            ElementId::Name(format!("bookmarks-ui:{}", self.tab).into()),
-            cx,
-            |_, cx| BookmarksUi::new(cx),
-        );
-        let query = search.read(cx).text().to_owned();
+        let (search, ui, query) = view_memory::mount_page(&self, window, cx);
         let tree = self.tree.clone();
-        if let Some(tree) = tree.as_deref() {
-            ui.update(cx, |ui, _| {
-                if !ui.seeded {
-                    ui.seeded = true;
-                    ui.expanded.insert(tree.bar());
-                    ui.expanded.insert(tree.other());
-                }
-                let exists = ui.folder.as_ref().is_some_and(|f| {
-                    matches!(tree.get(f.as_str()), Some(BookmarkNode::Folder { .. }))
-                });
-                if !exists {
-                    ui.folder = Some(tree.bar());
-                    ui.selection.clear();
-                }
-                if ui.query_seen != query {
-                    ui.query_seen = query.clone();
-                    ui.selection.clear();
-                }
-            });
-        }
         let ctx = PageCtx {
             ui: ui.clone(),
             search: search.clone(),
@@ -906,10 +897,17 @@ fn folder_tree(
                             &p,
                             move |_, cx| select.open_folder(picked.clone(), cx),
                             move |_, cx| {
+                                let query = toggle.search.read(cx).text().to_owned();
                                 toggle.ui.update(cx, |ui, cx| {
                                     if !ui.expanded.remove(&toggled) {
                                         ui.expanded.insert(toggled.clone());
                                     }
+                                    view_memory::remember_tab(
+                                        &toggle.tab,
+                                        &toggle.window,
+                                        ui,
+                                        &query,
+                                    );
                                     cx.notify();
                                 })
                             },

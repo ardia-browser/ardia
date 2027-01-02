@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { newestReleaseFirst } from "./versions.ts";
+import { compareVersions, newestReleaseFirst } from "./versions.ts";
 
 test("release notes sort by UTC publication date, then by numeric version", () => {
   const notes = [
@@ -29,4 +29,10 @@ test("the first two 0.2.50 nightlies use their UTC publication dates", () => {
 
   assert.equal(date("0.2.50-nightly.1"), "2026-11-30");
   assert.equal(date("0.2.50-nightly.2"), "2026-12-01");
+});
+
+test("compareVersions preserves hyphenated prerelease suffixes", () => {
+  assert.equal(compareVersions("1.0.0-alpha-1", "1.0.0-alpha-2"), -1);
+  assert.equal(compareVersions("1.0.0-rc-2", "1.0.0-rc-1"), 1);
+  assert.equal(compareVersions("1.0.0-beta.1-rc.2", "1.0.0-beta.1-rc.10"), -1);
 });

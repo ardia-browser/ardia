@@ -1,7 +1,9 @@
 import type { Release } from "./releaseNotes";
 
 const parseVersion = (version: string) => {
-  const [core = "", pre] = version.split("-", 2);
+  const dash = version.indexOf("-");
+  const core = dash === -1 ? version : version.slice(0, dash);
+  const pre = dash === -1 ? undefined : version.slice(dash + 1);
   const preParts = pre?.split(".") ?? [];
   return { core: core.split(".").map(Number), pre: preParts };
 };

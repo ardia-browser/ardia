@@ -18,7 +18,9 @@ import { pluginMode } from "../browse/route.ts";
 import { agentEnv, type Endpoint, endpointChoice, endpointKey, envSession, namespaceName, optionsFrom, Refused, rootOf, sessionKey, sessionName, sessionOwner, splitUrl } from "../browse/request.ts";
 import { autoSessionsOn, claimAutoSession } from "../browse/serve.ts";
 import { Call } from "../telemetry.ts";
-import { type ManageArgs, manageMain, MCP_MANAGE_HELP, parseManage } from "./install.ts";
+import { trustedLauncher } from "../computer/apps.ts";
+import { savedCommand } from "./command.ts";
+import { configPaths, type ManageArgs, manageMain, MCP_MANAGE_HELP, parseManage } from "./install.ts";
 import { type DisplayRef, MAX_DISPLAY_IMAGES, type ProfileSummary, type TabInfo } from "./tools.ts";
 import { checkSocket, deriveAutoSession, NoDaemon, openBrowseDir } from "../browse/session.ts";
 import { stripLoneSurrogates } from "../browse/untrusted.ts";
@@ -52,7 +54,7 @@ Runs a Model Context Protocol server on stdin/stdout (newline-delimited JSON-RPC
 that drives the Ardia browser through the browse daemon, with browser_profiles, browser_repl and browser_act
 (or browser_profiles and browser_read with --read-only).
 
-  ardia mcp install            (adds it to Claude Code, Codex and Cursor; see ardia mcp install --help)
+  ardia mcp install            (adds it to Claude Code, Codex, Cursor and Antigravity; see ardia mcp install --help)
 ${BY_HAND}
 --read-only restricts the server to read-only inspection tools (browser_profiles, browser_read).
 --socket PATH talks to an already running daemon socket instead of starting one.
@@ -920,7 +922,7 @@ export function mcpManageMain(parsed: ManageCall | { error: string }): number {
     stderr("ardia: mcp isn't available to plugins\n");
     return PLUGIN_REFUSED;
   }
-  return manageMain(parsed.manage, (text) => process.stdout.write(text));
+  return manageMain(parsed.manage, (text) => process.stdout.write(text), configPaths(), savedCommand, WINDOWS ? null : trustedLauncher());
 }
 
 export function lifecycleLog(event: "startup" | "shutdown", fields: Record<string, unknown>): string {

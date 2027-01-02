@@ -25,7 +25,7 @@ function scratch(): string {
 }
 
 function configs(root: string) {
-  return configPaths({ ARDIA_MCP_CLAUDE_CONFIG: join(root, "claude.json"), ARDIA_MCP_CODEX_CONFIG: join(root, "codex", "config.toml"), ARDIA_MCP_CURSOR_CONFIG: join(root, "cursor", "mcp.json") }, root);
+  return configPaths({ ARDIA_MCP_CLAUDE_CONFIG: join(root, "claude.json"), ARDIA_MCP_CODEX_CONFIG: join(root, "codex", "config.toml"), ARDIA_MCP_CURSOR_CONFIG: join(root, "cursor", "mcp.json"), ARDIA_MCP_ANTIGRAVITY_CONFIG: join(root, "antigravity", "mcp_config.json") }, root);
 }
 
 const install = (extra: Partial<ManageArgs> = {}): ManageArgs => ({ action: "install", clients: [...CLIENTS], dryRun: false, json: false, command: null, help: false, ...extra });
@@ -34,17 +34,17 @@ const installed = (self: string | null, onPath: string | null = null): Installed
 function savedCommands(root: string): (string | undefined)[] {
   const paths = configs(root);
   const json = (file: string) => (JSON.parse(readFileSync(file, "utf8")) as { mcpServers: { ardia: { command: string } } }).mcpServers.ardia.command;
-  return [json(paths.claude), tomlEntry(readFileSync(paths.codex, "utf8"))?.command, json(paths.cursor)];
+  return [json(paths.claude), tomlEntry(readFileSync(paths.codex, "utf8"))?.command, json(paths.cursor), json(paths.antigravity)];
 }
 
 test("on Windows every client gets the full path, also where a bare name was saved before", () => {
   const root = scratch();
   const paths = configs(root);
   manage(install(), paths, () => "ardia", false);
-  expect(savedCommands(root)).toEqual(["ardia", "ardia", "ardia"]);
+  expect(savedCommands(root)).toEqual(["ardia", "ardia", "ardia", "ardia"]);
   const outcomes = manage(install(), paths, (given) => savedCommand(given, true, installed(SELF)), true);
-  expect(outcomes.map((outcome) => outcome.change)).toEqual(["updated", "updated", "updated"]);
-  expect(savedCommands(root)).toEqual([SELF, SELF, SELF]);
+  expect(outcomes.map((outcome) => outcome.change)).toEqual(["updated", "updated", "updated", "updated"]);
+  expect(savedCommands(root)).toEqual([SELF, SELF, SELF, SELF]);
 });
 
 test("on Windows an install that can't find the command saves nothing", () => {
@@ -58,7 +58,7 @@ test("on Windows an install that can't find the command saves nothing", () => {
 test("macOS and Linux keep the name on PATH and any command given", () => {
   const root = scratch();
   manage(install(), configs(root), (given) => savedCommand(given, false), false);
-  expect(savedCommands(root)).toEqual(["ardia", "ardia", "ardia"]);
+  expect(savedCommands(root)).toEqual(["ardia", "ardia", "ardia", "ardia"]);
   expect(savedCommand("./ardia", false)).toBe("./ardia");
 });
 

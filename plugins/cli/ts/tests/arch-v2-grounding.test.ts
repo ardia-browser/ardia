@@ -332,6 +332,22 @@ describe("--within scoping", () => {
     expect(error.code).toBe("not_within");
   });
 
+  for (const selector of ['text="Save"', "xpath=//button", 'role=button[name="Save"]']) {
+    test(`${selector} is looked up inside the container`, async () => {
+      const ctx = withinCtx([10]);
+      const page = await ctx.state.page();
+      const queried: unknown[][] = [];
+      page.call = (async (source: string, args: unknown[]) => {
+        if (source === SCOPED_MATCH) return { subtype: "null" };
+        if (args.length === 2) queried.push(args);
+        return { objectId: "LIST" };
+      }) as unknown as Page["call"];
+      const [, element] = await resolveWithin(ctx, selector, "Alex Morgan");
+      expect(element.backendId).toBe(10);
+      expect(queried).toEqual([[selector, expect.objectContaining({ backendId: 10 })]]);
+    });
+  }
+
   test("CSS-looking values are tried as selectors first", () => {
     expect(CSS_SHAPED.test("#row-3")).toBe(true);
     expect(CSS_SHAPED.test("li.person")).toBe(true);

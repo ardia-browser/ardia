@@ -1546,21 +1546,24 @@ plain rule, and what a rule can't fix is kept as structured data for whoever fix
   press, hover and focus in the range, an `action`: `type`, a short generic `intent` (`click the "Find" button`,
   `enter {{query}} in the "Search" searchbox`), ranked `candidates` (`aria-label`, `placeholder`, `name`, test id,
   visible text, then CSS and XPath; a ref from a snapshot is stored as its role and name, never as `@eN`), a
-  `fingerprint` (`{role, name}`) and, for check and uncheck, `desired_state`. Typed text is a `{{param}}` as in a
+  `fingerprint` (`{role, name}`), for check and uncheck `desired_state`, and for a step run with `--within` its
+  container as `within` (CSS, or text shown in it, kept exactly as given; a step whose container is a ref, is over 200 characters, or holds
+  a secret, the typed value, a long address, `{{…}}` or a final `…` is left out, and the save says so). Typed text is a `{{param}}` as in a
   request flow; a typed secret becomes a param with `source: "secret"` and no example. open, scroll, wait, keyboard,
   back, forward, reload and frame steps keep their own command as `argv`. The file is `version: 2` with `kind`
   (`requests` when it also keeps a GET, `actions` when it doesn't, with `output: null`) and `writes` (whether a
   replay may change something: always `true` for now, since nothing proves a click is read-only). Without
   `--actions` a save is exactly the version 1 file above.
 - **Checks.** Loading a version 2 file also refuses an action of an unknown type or with other fields, a candidate
-  the guardrails below refuse, a `{{param}}` that isn't one of its params, a page step whose `argv` names another
+  the guardrails below refuse, a `{{param}}` that isn't one of its params, a `within` that breaks those rules or is on an action that takes none, a page step whose `argv` names another
   command (so no `eval` can hide in one), an `open` off the flow's hosts, and an action flow with no element action.
   A version 2 file without a `kind` reads as an unknown version.
 - **Running.** `flow run` replays an action flow, or a request flow with `--replay`; a flow with `writes` needs
   `--yes` (`flow_writes`) whenever a step does more than open, wait, scroll, hover, focus or switch frames, whatever
   the file's `writes` says. Each element step tries its candidates in rank order, each only when it matches exactly
   one element (`get count`, for every locator a command resolves itself, role selectors for press and submit
-  included; several is `ambiguous` and skipped), then, on a run confirmed with `--yes`, presses Escape once (a stray
+  included; several is `ambiguous` and skipped; a step with a `within` passes it to the command on every try, and the
+  command counts the matches inside that container instead), then, on a run confirmed with `--yes`, presses Escape once (a stray
   menu or popover) and tries them again, then finds the element by role and name (`find role <role> <action> --name
   <name> --exact`, so several matches never pick one). An answer of unknown outcome (`outcome_unknown`), a lost
   connection, a closed tab or a policy refusal stops at once and is never retried, the Escape press included. A step every tier misses stops the

@@ -44,6 +44,7 @@ describe("a flow never keeps a password typed into the page", () => {
     test(argv.join(" "), async () => {
       const { step, shown, saved, action } = await recorded([...argv]);
       expect(step.replay).toEqual([...replay]);
+      if (replay.includes("--within" as never)) expect(action?.["within"]).toBe("#login");
       expect(step.replay?.[step.typed?.index as number]).toBe(step.typed?.value as string);
       expect(shown).not.toContain("hunter2");
       expect(saved).not.toContain("hunter2");
@@ -62,6 +63,13 @@ describe("a flow never keeps a password typed into the page", () => {
   test("a ref with no name to find it by still hides text given as several words", async () => {
     const { step, shown, saved } = await recorded(["fill", "@e9", "hunter2", "demo"]);
     expect(step.replay).toBeNull();
+    expect(shown + saved).not.toContain("hunter2");
+  });
+
+  test("a container ref with no name hides text given to find as several words", async () => {
+    const { step, shown, saved, action } = await recorded(["find", "label", "Password", "fill", "hunter2", "demo", "--within", "@e9"]);
+    expect(step.replay?.[step.typed?.index as number]).toBe("hunter2 demo");
+    expect(action).toBeUndefined();
     expect(shown + saved).not.toContain("hunter2");
   });
 

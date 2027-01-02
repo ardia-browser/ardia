@@ -13,6 +13,7 @@ pub enum Locale {
     #[default]
     English,
     SimplifiedChinese,
+    Japanese,
 }
 
 impl Locale {
@@ -20,6 +21,7 @@ impl Locale {
         match self {
             Locale::English => "en",
             Locale::SimplifiedChinese => "zh-Hans",
+            Locale::Japanese => "ja",
         }
     }
 
@@ -27,6 +29,7 @@ impl Locale {
         match self {
             Locale::English => 0,
             Locale::SimplifiedChinese => 1,
+            Locale::Japanese => 2,
         }
     }
 }
@@ -40,6 +43,11 @@ static ZH_HANS_SOURCE: &str = include_str!("zh_hans.json");
 static ZH_HANS: LazyLock<HashMap<String, String>> =
     LazyLock::new(|| serde_json::from_str(ZH_HANS_SOURCE).unwrap_or_default());
 
+static JA_SOURCE: &str = include_str!("ja.json");
+
+static JA: LazyLock<HashMap<String, String>> =
+    LazyLock::new(|| serde_json::from_str(JA_SOURCE).unwrap_or_default());
+
 const TRADITIONAL_REGIONS: [&str; 3] = ["tw", "hk", "mo"];
 
 pub fn locale_for_tag(tag: &str) -> Locale {
@@ -51,8 +59,10 @@ pub fn locale_for_tag(tag: &str) -> Locale {
         .replace('_', "-")
         .to_ascii_lowercase();
     let mut parts = tag.split('-');
-    if parts.next() != Some("zh") {
-        return Locale::English;
+    match parts.next() {
+        Some("zh") => {}
+        Some("ja") => return Locale::Japanese,
+        _ => return Locale::English,
     }
     let rest: Vec<&str> = parts.collect();
     if rest.contains(&"hans") {
@@ -81,6 +91,7 @@ pub fn resolve(language: Language, system: impl FnOnce() -> Locale) -> Locale {
         Language::System => system(),
         Language::English => Locale::English,
         Language::SimplifiedChinese => Locale::SimplifiedChinese,
+        Language::Japanese => Locale::Japanese,
     }
 }
 
@@ -112,6 +123,7 @@ pub fn lookup(locale: Locale, english: &str) -> Option<&'static str> {
     match locale {
         Locale::English => None,
         Locale::SimplifiedChinese => ZH_HANS.get(english).map(String::as_str),
+        Locale::Japanese => JA.get(english).map(String::as_str),
     }
 }
 
@@ -178,7 +190,9 @@ pub fn both(english: &'static str) -> [&'static str; 2] {
 pub fn is_cjk(c: char) -> bool {
     matches!(
         c,
-        '\u{3400}'..='\u{4DBF}'
+        '\u{3040}'..='\u{30FF}'
+            | '\u{31F0}'..='\u{31FF}'
+            | '\u{3400}'..='\u{4DBF}'
             | '\u{4E00}'..='\u{9FFF}'
             | '\u{F900}'..='\u{FAFF}'
             | '\u{20000}'..='\u{2FA1F}'
@@ -191,6 +205,10 @@ pub fn entries(locale: Locale) -> Vec<(&'static str, &'static str)> {
         Locale::SimplifiedChinese => ZH_HANS
             .iter()
             .map(|(english, chinese)| (english.as_str(), chinese.as_str()))
+            .collect(),
+        Locale::Japanese => JA
+            .iter()
+            .map(|(english, japanese)| (english.as_str(), japanese.as_str()))
             .collect(),
     }
 }

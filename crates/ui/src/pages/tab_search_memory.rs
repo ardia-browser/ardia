@@ -107,14 +107,7 @@ pub(super) fn new_search_input<T: 'static>(
     cx: &mut Context<T>,
 ) -> Entity<TextInput> {
     let style = InputStyle::palette(p);
-    cx.new(|cx| {
-        let mut input = TextInput::new(placeholder, cx);
-        input.set_style(style, cx);
-        if !initial.is_empty() {
-            input.set_text(initial, false, cx);
-        }
-        input
-    })
+    cx.new(|cx| super::shell::search_input(placeholder, initial, style, cx))
 }
 
 pub(super) fn subscribe_history_search(

@@ -30,6 +30,7 @@ use crate::window::chrome::Chrome;
 
 pub const SCHEME: &str = "ardia://";
 pub const MAX_QUERY: usize = 512;
+pub(crate) const LIST_CONTEXT: &str = "PageList";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InternalPage {

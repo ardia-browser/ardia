@@ -33,6 +33,7 @@ use crate::primitives::controls::{
     ButtonKind, Checkbox, IconButton, MenuRow, PUSH_HEIGHT, PopUp, PushButton, popover, separator,
 };
 use crate::primitives::favicon::{render_favicon, resolve_history_favicon};
+use crate::primitives::focus_reveal;
 use crate::primitives::icons::Icon;
 use crate::primitives::list::{self, ListRowState, Row, group};
 use crate::primitives::sheets::{dialog_actions, dialog_title};
@@ -663,7 +664,7 @@ fn history_list(ctx: &Ctx, state: &HistoryUi, display: f32) -> AnyElement {
     let rows = virtual_list(state.list_key.clone(), &state.scroll)
         .sections(sections.clone())
         .small_list_rows(0)
-        .overscan(ROW_HEIGHT)
+        .overscan(DAY_HEADER + ROW_HEIGHT)
         .keep(state.cursor_key())
         .render(|index, _| match sections.place(index) {
             Some(Place::Header(day)) => day_header(day, layout.day_label(day), &ctx.p),
@@ -677,10 +678,11 @@ fn history_list(ctx: &Ctx, state: &HistoryUi, display: f32) -> AnyElement {
         .debug_selector(|| "history-list".into())
         .a11y(Role::List, "History")
         .a11y_set_size(sections.rows)
+        .key_context(super::LIST_CONTEXT)
         .track_focus(&state.list_focus)
         .size_full()
         .overflow_y_scroll()
-        .track_scroll(&state.scroll)
+        .map(|list| focus_reveal::follows_tab(list, &state.scroll, px(space::XS), px(space::XS)))
         .on_scroll(move |_, _, cx| {
             scrolled.update(cx, |ui, _| ui.last_scroll = Some(motion_clock::now()));
         })

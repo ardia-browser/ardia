@@ -37,9 +37,9 @@ use crate::primitives::controls::{IconButton, PushButton};
 use crate::primitives::cover_probe::CoverProbe;
 use crate::primitives::favicon::render_favicon;
 use crate::primitives::icons::Icon;
-use crate::primitives::list;
 use crate::primitives::text_input::TextInput;
 use crate::primitives::virtual_list::{self, VirtualItem, band, outside_band, virtual_list};
+use crate::primitives::{focus_reveal, list};
 use crate::window::chrome::Chrome;
 
 pub const MENU_WIDTH: f32 = 240.0;
@@ -862,7 +862,7 @@ fn folder_tree(
         .flex_none()
         .h_full()
         .overflow_y_scroll()
-        .track_scroll(&scroll)
+        .map(|tree| focus_reveal::follows_tab(tree, &scroll, px(space::XS), px(space::XS)))
         .py(px(space::XS))
         .child(
             virtual_list(key, &scroll)
@@ -1233,6 +1233,7 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
         .a11y(Role::ListBox, "Bookmarks")
         .a11y_set_size(count)
         .size_full()
+        .key_context(super::LIST_CONTEXT)
         .track_focus(&state.focus)
         .child(measure_width(&keys.ui))
         .on_key_down(move |event, _, cx| {
@@ -1254,7 +1255,7 @@ fn rows_view(ctx: &PageCtx, tree: &BookmarkTree, view: &ListView) -> AnyElement 
                 .id("bookmark-rows")
                 .size_full()
                 .overflow_y_scroll()
-                .track_scroll(&scroll)
+                .map(|rows| focus_reveal::follows_tab(rows, &scroll, px(space::S), px(space::S)))
                 .p(px(space::S))
                 .child(
                     virtual_list(key.clone(), &scroll)

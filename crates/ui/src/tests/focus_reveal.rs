@@ -1,10 +1,13 @@
 use std::sync::Arc;
 
 use gpui::{AnyWindowHandle, Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
+use state::platform::Platform;
 use state::windows::WindowKind;
 use theme::tokens::space;
 
-use super::support::{Browser, OpenWindow, click_selector, leak, open_settings};
+use super::support::{
+    Browser, OpenWindow, active_profile, chord_on, click_selector, leak, open_settings,
+};
 use crate::host_data::ImportBrowser;
 use crate::mock::MockUiHost;
 use crate::primitives::controls::FOCUS_RING_WIDTH;
@@ -226,4 +229,161 @@ fn tab_keeps_every_import_control_between_the_scroll_edges(cx: &mut TestAppConte
         saw_last,
         "Tab reached and revealed the last import checkbox"
     );
+}
+
+const LISTED: usize = 16;
+const MOST_STOPS: usize = 60;
+
+fn rows(control: &str) -> Vec<&'static str> {
+    (0..LISTED)
+        .map(|ix| leak(format!("{control}{ix}")))
+        .collect()
+}
+
+fn add_bookmarks(browser: &Browser) {
+    let profile = active_profile(browser);
+    for ix in 0..LISTED {
+        let (title, url) = (format!("Page {ix}"), format!("https://page-{ix}.example/"));
+        crate::pages::bookmarks::edits::add_url_to_bar(
+            browser.host.store(),
+            &profile,
+            &title,
+            &url,
+        )
+        .expect("the bookmark is added");
+    }
+}
+
+fn add_a_visit_a_day(browser: &Browser, cx: &mut TestAppContext) {
+    const DAY_MS: i64 = 86_400_000;
+    let now = state::store::now_ms();
+    let entries = (0..LISTED)
+        .map(|ix| {
+            let visited = now - ix as i64 * DAY_MS;
+            state::history::HistoryEntry {
+                url: format!("https://page-{ix}.example/"),
+                title: format!("Page {ix}"),
+                favicon: None,
+                visits: 1,
+                last_visit: visited,
+                visit_times: vec![visited],
+                earlier_visit: None,
+            }
+        })
+        .collect();
+    let profile = active_profile(browser);
+    browser.act(cx, state::Action::ReplaceHistory { profile, entries });
+}
+
+fn tab_walks_down_and_back_up(
+    cx: &mut TestAppContext,
+    browser: &Browser,
+    list: &'static str,
+    controls: &[&'static str],
+) {
+    let window: AnyWindowHandle = browser.handle.into();
+    let view = shown(cx, window, list).expect("the list is drawn");
+    let down = controls.iter().map(|control| ("tab", *control));
+    let up = controls.iter().rev().map(|control| ("shift-tab", *control));
+    for (key, control) in down.chain(up.skip(1)) {
+        let ring = (0..MOST_STOPS).find_map(|_| {
+            cx.simulate_keystrokes(window, key);
+            let ring = shown(cx, window, "focus-ring")?;
+            shown(cx, window, control)?
+                .contains(&ring.center())
+                .then_some(ring)
+        });
+        let ring = ring.unwrap_or_else(|| panic!("{key} never reached {control}"));
+        assert!(
+            ring.top() >= view.top() && ring.bottom() <= view.bottom(),
+            "{key} left {control} at {ring:?}, outside {view:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn tab_keeps_every_bookmark_button_in_view(cx: &mut TestAppContext) {
+    let browser = Browser::open_on(cx, Platform::Linux);
+    let window: AnyWindowHandle = browser.handle.into();
+    resize(cx, window, 900.0, SHORT);
+    add_bookmarks(&browser);
+    browser.new_tab(cx, "ardia://bookmarks");
+    browser.click(cx, "bookmark-row:Page 0");
+    cx.simulate_keystrokes(window, &chord_on(Platform::current(), "cmd-a"));
+    tab_walks_down_and_back_up(cx, &browser, "bookmarks-list", &rows("bookmark-more-"));
+}
+
+#[gpui::test]
+fn tab_keeps_every_history_checkbox_in_view_across_days(cx: &mut TestAppContext) {
+    let browser = Browser::open_on(cx, Platform::Linux);
+    resize(cx, browser.handle.into(), 900.0, SHORT);
+    add_a_visit_a_day(&browser, cx);
+    browser.new_tab(cx, "ardia://history");
+    let first = browser.drawn(cx, "history-link-0").center();
+    let mut visual = browser.visual(cx);
+    visual.simulate_mouse_move(first, None, gpui::Modifiers::none());
+    visual.run_until_parked();
+    browser.click(cx, "history-check-0");
+    tab_walks_down_and_back_up(cx, &browser, "history-list", &rows("history-check-"));
+}
+
+#[gpui::test]
+fn tab_keeps_every_download_button_in_view(cx: &mut TestAppContext) {
+    let browser = Browser::open_on(cx, Platform::Windows);
+    resize(cx, browser.handle.into(), 900.0, SHORT);
+    for ix in 0..LISTED {
+        browser.upsert_download(
+            cx,
+            state::downloads::Download {
+                id: state::DownloadId::new(ix.to_string()),
+                url: format!("https://files.example/{ix}.zip"),
+                filename: format!("{ix}.zip"),
+                path: String::new(),
+                state: state::downloads::DownloadState::Downloading,
+                failure_reason: None,
+                paused: false,
+                dangerous: None,
+                received: 40.0,
+                total: 100.0,
+                speed: 0.0,
+                mime_type: "application/zip".into(),
+                profile: None,
+                off_the_record: None,
+                staging: None,
+                start_time: Some((LISTED - ix) as f64),
+                file: None,
+                tab: None,
+                extra: Default::default(),
+            },
+        );
+    }
+    browser.new_tab(cx, "ardia://downloads");
+    tab_walks_down_and_back_up(cx, &browser, "downloads-list", &rows("download-more-"));
+}
+
+#[gpui::test]
+fn tab_leaves_a_page_search_field_only_where_tab_moves_through_the_window(cx: &mut TestAppContext) {
+    for platform in [Platform::Mac, Platform::Linux, Platform::Windows] {
+        for address in ["ardia://bookmarks", "ardia://history", "ardia://downloads"] {
+            let browser = Browser::open_on(cx, platform);
+            browser.new_tab(cx, address);
+            browser.click(cx, "page-search");
+            browser.typed(cx, "page");
+            let focused =
+                |cx: &mut TestAppContext| browser.update(cx, |_, window, cx| window.focused(cx));
+            let search = focused(cx).expect("the search field is focused");
+            browser.keys(cx, "tab");
+            let stayed = focused(cx) == Some(search);
+            assert_eq!(stayed, platform.is_mac(), "{platform:?} {address}");
+            if stayed {
+                browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+                browser.redraw(cx);
+                let tree = browser.update(cx, |_, window, _| window.a11y_tree_for_tests());
+                let tree = tree.expect("an accessibility tree");
+                let node = tree.nodes.iter().find(|(id, _)| *id == tree.focus);
+                let text = node.and_then(|(_, node)| node.value());
+                assert_eq!(text, Some("page"), "Tab typed into {address}'s search");
+            }
+        }
+    }
 }

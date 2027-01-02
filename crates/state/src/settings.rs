@@ -492,6 +492,7 @@ settings! {
     mouse_shortcuts: "mouseShortcuts" => IndexMap<String, Vec<String>> = IndexMap::new(), any, true;
     mouse_gestures: "mouseGestures" => bool = false, any, true;
     middle_click_autoscroll: "middleClickAutoscroll" => bool = false, any, true;
+    middle_click_closes_tabs: "middleClickClosesTabs" => bool = true, any, true;
     open_links_in_little_ardia: "openLinksInLittleArdia" => bool = true, any, false;
     open_links_in_apps: "openLinksInApps" => bool = true, any, true;
     little_ardia_opens_new_tab_links: "littleArdiaOpensNewTabLinks" => bool = true, any, true;
@@ -836,7 +837,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 167);
+        assert_eq!(SETTINGS.len(), 168);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

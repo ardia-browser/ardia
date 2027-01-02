@@ -824,6 +824,13 @@
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },
+    "middleClickClosesTabs": {
+      "macos": "implemented",
+      "windows": "implemented",
+      "linux": "implemented",
+      "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
+      "android": "desktop-only:desktop-pointer-and-keyboard-ux"
+    },
     "minimalismMode": {
       "macos": "implemented",
       "windows": "implemented",

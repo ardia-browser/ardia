@@ -1712,6 +1712,15 @@
   "synced": true
  },
  {
+  "key": "middleClickClosesTabs",
+  "schema": {
+   "type": "boolean"
+  },
+  "default": true,
+  "writable": true,
+  "synced": true
+ },
+ {
   "key": "openLinksInLittleArdia",
   "schema": {
    "type": "boolean"

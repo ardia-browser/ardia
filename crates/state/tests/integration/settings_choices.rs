@@ -51,7 +51,17 @@ fn the_three_new_settings_take_mains_defaults_values_and_sync_rules() {
     assert_eq!(odd.sleep_unused_tabs_after, SleepUnusedTabsAfter::FourHours);
     assert_eq!(odd.page_scroll_bars, PageScrollBars::Thin);
     assert!(odd.pinned_tabs_reopen_at_pinned_url);
-    assert_eq!(SETTINGS.len(), 167);
+    assert_eq!(SETTINGS.len(), 168);
+}
+
+#[test]
+fn middle_click_closes_tabs_is_on_synced_and_in_config_by_default() {
+    let defaults = Settings::default();
+    assert!(defaults.middle_click_closes_tabs);
+    let info = Settings::info("middleClickClosesTabs").expect("setting");
+    assert!(info.synced && info.config_file);
+    let odd = Settings::from_value(Some(&json!({"middleClickClosesTabs": "yes"})));
+    assert!(odd.middle_click_closes_tabs);
 }
 
 #[test]

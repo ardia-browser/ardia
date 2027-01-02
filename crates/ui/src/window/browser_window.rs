@@ -1599,7 +1599,8 @@ impl BrowserWindowView {
                 self.ui.middle_tab = Some(tab);
             }
             Msg::MiddleReleaseTab { tab, direct_close } => {
-                if self.ui.middle_tab.take().as_ref() == Some(&tab) {
+                let closes = self.state.settings.middle_click_closes_tabs;
+                if self.ui.middle_tab.take().as_ref() == Some(&tab) && closes {
                     if direct_close {
                         self.handle(Msg::CloseTab(tab), window, cx);
                     } else {

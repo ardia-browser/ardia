@@ -3,7 +3,7 @@ use std::time::Duration;
 use gpui::InputEvent;
 use gpui::{
     Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, NavigationDirection, Pixels, Point,
-    TestAppContext,
+    TestAppContext, VisualTestContext,
 };
 use state::model::TabLayout;
 use state::settings::SettingsPatch;
@@ -391,6 +391,118 @@ fn middle_click_closes_a_tab_only_when_released_on_the_same_tab(cx: &mut TestApp
     );
     assert!(browser.state().tabs.contains_key(&t1));
     assert!(browser.state().tabs.contains_key(&t3));
+}
+
+#[gpui::test]
+fn middle_click_closes_no_tab_when_the_setting_is_off(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let tile = browser.new_tab(cx, "https://tile.test/");
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: tile.clone(),
+            pin: Some(state::model::TabPin::TILE),
+        },
+    );
+    let row = browser.new_tab(cx, "https://row.test/");
+    browser.act(
+        cx,
+        Action::SetPin {
+            tab: row.clone(),
+            pin: Some(state::model::TabPin::Row),
+        },
+    );
+    let plain = browser.new_tab(cx, "https://plain.test/");
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("middleClickClosesTabs", false),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+    let loading = |tab: &state::TabId| {
+        browser
+            .state()
+            .tab(tab.as_str())
+            .is_some_and(|t| t.page.has_page())
+    };
+    let middle_click = |cx: &mut TestAppContext, selector: &'static str| {
+        let at = browser
+            .bounds(cx, selector)
+            .unwrap_or_else(|| panic!("{selector}"))
+            .center();
+        let mut visual = VisualTestContext::from_window(browser.handle.into(), cx);
+        visual.simulate_mouse_move(at, None, Modifiers::none());
+        visual.simulate_mouse_down(at, MouseButton::Middle, Modifiers::none());
+        visual.simulate_mouse_up(at, MouseButton::Middle, Modifiers::none());
+        visual.run_until_parked();
+        browser.redraw(cx);
+    };
+    let tile_key = Box::leak(format!("tile:{}", tile.as_str()).into_boxed_str());
+    middle_click(cx, tile_key);
+    assert!(
+        loading(&tile),
+        "a Top App tile stays loaded when the setting is off"
+    );
+    let row_key = Box::leak(format!("tab-row:{}", row.as_str()).into_boxed_str());
+    middle_click(cx, row_key);
+    assert!(
+        loading(&row),
+        "a pinned row stays loaded when the setting is off"
+    );
+    browser.act(
+        cx,
+        Action::CloseTabs {
+            tabs: vec![row.clone()],
+            last_closes_window: false,
+        },
+    );
+    browser.redraw(cx);
+    assert!(
+        !loading(&row) && browser.state().tabs.contains_key(&row),
+        "the pinned row stays in place once its page is closed"
+    );
+    middle_click(cx, row_key);
+    assert!(
+        browser.state().tabs.contains_key(&row),
+        "a closed pinned row stays in place when the setting is off"
+    );
+    let plain_key = Box::leak(format!("tab-row:{}", plain.as_str()).into_boxed_str());
+    middle_click(cx, plain_key);
+    assert!(
+        browser.state().tabs.contains_key(&plain),
+        "a list tab stays open when the setting is off"
+    );
+
+    browser.act(
+        cx,
+        Action::SetTabLayout {
+            window: Some(browser.window.clone()),
+            layout: TabLayout::Top,
+        },
+    );
+    browser.redraw(cx);
+    let strip_key = Box::leak(format!("strip-tab:{}", plain.as_str()).into_boxed_str());
+    middle_click(cx, strip_key);
+    assert!(
+        browser.state().tabs.contains_key(&plain),
+        "a top-strip tab stays open when the setting is off"
+    );
+
+    browser.act(
+        cx,
+        Action::UpdateSettings {
+            patch: SettingsPatch::new().set("middleClickClosesTabs", true),
+            from_sync: false,
+        },
+    );
+    browser.redraw(cx);
+    middle_click(cx, strip_key);
+    assert!(
+        !browser.state().tabs.contains_key(&plain),
+        "the setting on keeps middle-click closing tabs"
+    );
 }
 
 #[gpui::test]

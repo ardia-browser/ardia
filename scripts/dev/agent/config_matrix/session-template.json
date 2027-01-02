@@ -138,6 +138,7 @@
   "mouseButtonsSwitchProfiles": true,
   "shortcuts": {},
   "mouseShortcuts": {},
+  "middleClickClosesTabs": true,
   "openLinksInLittleArdia": true,
   "littleArdiaOpensNewTabLinks": true,
   "littleArdiaShortcutFromAnyApp": false,

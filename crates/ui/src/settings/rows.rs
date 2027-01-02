@@ -1142,6 +1142,9 @@ pub const ROWS: &[Row] = &[
     row("shortcuts.optShiftClickOpensInGroup", Shortcuts, "Clicks", "⌥⇧-click a tab to group it with the current tab", Toggle("optShiftClickOpensInGroup"))
         .says("Opens the tab in a group with the current tab.")
         .keys("option shift click split"),
+    row("shortcuts.middleClickClosesTabs", Shortcuts, "Clicks", "Middle-click closes tabs", Toggle("middleClickClosesTabs"))
+        .explains("Off, middle-clicking a tab or Top App no longer closes or unloads it. A Middle Click shortcut you bound still runs.")
+        .keys("middle click middle mouse button scroll wheel click close tab close tabs closing tabs accidentally close tabs stop middle click disable middle click"),
     row("shortcuts.mouseGestures", Shortcuts, "Clicks", "Mouse gestures", Toggle("mouseGestures"))
         .explains("Hold the right button and draw on a page: ← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← and ↑→ switch tabs. A right-click without drawing still opens the menu.")
         .keys("mouse gesture gestures right click drag right drag draw edge vivaldi opera"),
@@ -1666,6 +1669,21 @@ mod tests {
         );
         assert!(g.shown(&settings));
 
+        let middle = row("shortcuts.middleClickClosesTabs");
+        assert_eq!(
+            (middle.pane, middle.section, middle.title),
+            (Pane::Shortcuts, "Clicks", "Middle-click closes tabs")
+        );
+        assert_eq!(
+            (middle.control, middle.explained),
+            (Control::Toggle("middleClickClosesTabs"), true)
+        );
+        assert_eq!(
+            middle.description,
+            "Off, middle-clicking a tab or Top App no longer closes or unloads it. A Middle Click shortcut you bound still runs."
+        );
+        assert!(middle.shown(&settings));
+
         for (query, id) in [
             ("switching tabs", "tabs.ctrlTab"),
             ("switching tabs", "tabs.tabSwitcherView"),
@@ -1675,6 +1693,12 @@ mod tests {
             ("pinned", "tabs.pinnedTabsReopenAtPinnedUrl"),
             ("unused tabs", "advanced.sleepUnusedTabsAfter"),
             ("tidy sidebar divider", "tabs.tidyTabs"),
+            ("middle click", "shortcuts.middleClickClosesTabs"),
+            (
+                "stop middle click closing tabs",
+                "shortcuts.middleClickClosesTabs",
+            ),
+            ("middle mouse button", "shortcuts.middleClickClosesTabs"),
             ("mouse gestures", "shortcuts.mouseGestures"),
             ("mouse gesture", "shortcuts.mouseGestures"),
             ("right drag", "shortcuts.mouseGestures"),
@@ -1687,6 +1711,10 @@ mod tests {
         assert_eq!(
             top_hit("mouse gestures", &settings),
             Some("shortcuts.mouseGestures")
+        );
+        assert_eq!(
+            top_hit("middle click", &settings),
+            Some("shortcuts.middleClickClosesTabs")
         );
         assert_eq!(top_hit("frame", &settings), Some("appearance.pageFrame"));
         assert_eq!(top_hit("ublock", &settings), Some("general.blockAds"));

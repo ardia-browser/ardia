@@ -26,6 +26,11 @@ impl Deletions {
 
 impl Unchanged {
     #[must_use]
+    pub const fn seen(&self) -> u64 {
+        self.seen
+    }
+
+    #[must_use]
     pub fn holds(&self) -> bool {
         self.deletions.0.load(Ordering::SeqCst) == self.seen
     }

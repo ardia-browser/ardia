@@ -136,6 +136,15 @@
       "iphone": "shared",
       "android": "shared"
     },
+    "history-full-text-index": {
+      "title": "Opt-in encrypted local full-text history index & search",
+      "core": "browsing, storage",
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16713",
+      "android": "tracked:#16713"
+    },
     "incognito": {
       "title": "Incognito / Private browsing",
       "core": "mobile-store",
@@ -724,6 +733,34 @@
       "needs": [
         "op:tab.callPage"
       ]
+    },
+    "historyFullTextAllowRules": {
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16713",
+      "android": "tracked:#16713"
+    },
+    "historyFullTextBlockRules": {
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16713",
+      "android": "tracked:#16713"
+    },
+    "historyFullTextEnabled": {
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16713",
+      "android": "tracked:#16713"
+    },
+    "historyFullTextRetentionDays": {
+      "macos": "shared",
+      "windows": "shared",
+      "linux": "shared",
+      "iphone": "tracked:#16713",
+      "android": "tracked:#16713"
     },
     "interfaceScale": {
       "macos": "implemented",

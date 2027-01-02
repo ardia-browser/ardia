@@ -2788,6 +2788,7 @@ impl AppCoordinator {
 
     pub(crate) fn unbind_tab(&self, tab: &TabId) {
         crate::scroll_zoom::forget_tab(tab);
+        self.history_index.lock().forget_tab(tab);
         let closed = self.store().snapshot().tab(tab.as_str()).is_none();
         let (engine_tab, share_idle, left_profile) = {
             let mut bridge = self.bridge.lock();

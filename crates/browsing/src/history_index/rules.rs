@@ -129,8 +129,10 @@ fn glob_source(pattern: &str) -> Result<String, String> {
         return Err("A pattern can’t contain spaces.".to_owned());
     }
     let (scheme, rest) = match pattern.split_once("://") {
-        Some((scheme, rest)) => (scheme.to_ascii_lowercase(), rest),
-        None => ("*".to_owned(), pattern),
+        Some((scheme, rest)) if !scheme.contains(['/', '?', '#']) => {
+            (scheme.to_ascii_lowercase(), rest)
+        }
+        _ => ("*".to_owned(), pattern),
     };
     let schemes: &[(&str, u16)] = match scheme.as_str() {
         "*" => &[("http", 80), ("https", 443)],

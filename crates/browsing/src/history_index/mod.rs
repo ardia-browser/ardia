@@ -53,6 +53,16 @@ pub struct IndexStats {
     pub bytes: u64,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum IndexStatus {
+    #[default]
+    Off,
+    Opening,
+    Ready,
+    KeyUnavailable,
+    Unavailable,
+}
+
 #[must_use]
 pub const fn valid_retention_days(days: u32) -> bool {
     days >= MIN_RETENTION_DAYS && days <= MAX_RETENTION_DAYS

@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::SyncSender;
+use std::sync::mpsc::{Receiver, SyncSender};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -246,16 +246,25 @@ impl FullTextWorker {
     }
 
     pub fn flush(&self) {
+        if let Some(flushed) = self.start_flush() {
+            let _ = flushed.recv();
+        }
+    }
+
+    pub fn flush_by(&self, deadline: Instant) -> bool {
+        let left = deadline.saturating_duration_since(Instant::now());
+        self.start_flush()
+            .is_none_or(|flushed| flushed.recv_timeout(left).is_ok())
+    }
+
+    fn start_flush(&self) -> Option<Receiver<()>> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
-        let Some(mut inbox) = self.open_inbox() else {
-            return;
-        };
+        let mut inbox = self.open_inbox()?;
         let target = inbox.next_seq;
         inbox.unwritten.at = None;
         inbox.writes.push_back(Write::Flush(target, tx));
         self.shared.written.notify_one();
-        drop(inbox);
-        let _ = rx.recv();
+        Some(rx)
     }
 
     fn signal_stop(&self) {

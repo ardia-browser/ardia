@@ -544,10 +544,10 @@ impl AppCoordinator {
             });
         }
         let mut actions = Vec::new();
+        let mut engines = HashMap::new();
         {
             let now = self.clock_now();
             let mut bridge = self.bridge.lock();
-            let mut engines = HashMap::new();
             for profile in owners {
                 let engine = state.engine_profile(&profile);
                 let ranges = engines.entry(engine.clone()).or_insert_with(|| {
@@ -589,6 +589,9 @@ impl AppCoordinator {
         }
         if let Err(problem) = self.store.dispatch_batch(actions) {
             log::warn!("couldn't remove deleted history pages: {problem}");
+        }
+        for (engine, ranges) in engines {
+            self.purge_deleted_history_index(&state, engine, all, &ranges, &urls);
         }
     }
 }

@@ -227,6 +227,7 @@ fn persist_and_stop_by(
     let onboarding = during(Step::StateFiles, || {
         coordinator.onboarding_writes.flush_by(deadline)
     });
+    let page_text = during(Step::History, || coordinator.page_text_saved_by(deadline));
     let fenced = during(Step::CloseFolder, || {
         coordinator.store().close_files_by(deadline)
     });
@@ -239,15 +240,16 @@ fn persist_and_stop_by(
         .and(state_files)
         .and(returned_choices)
         .and(Settled::of(onboarding, true))
+        .and(page_text)
         .and(Settled::of(fenced, true))
         .and(blocker_rules);
     if !required.finished {
         log::warn!(
-            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, onboarding {onboarding}, folder closed {fenced}, blocker rules {blocker_rules:?})"
+            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, onboarding {onboarding}, page text {page_text:?}, folder closed {fenced}, blocker rules {blocker_rules:?})"
         );
     } else if !required.succeeded {
         log::warn!(
-            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, onboarding {onboarding}, blocker rules {blocker_rules:?})"
+            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, onboarding {onboarding}, page text {page_text:?}, blocker rules {blocker_rules:?})"
         );
         telemetry::counts::add(budget.failed_counter, 1);
     }

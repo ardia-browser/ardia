@@ -61,6 +61,10 @@ fn launch_stamped(doc: &Value, state: &state::state::BrowserState) -> Value {
             ("pipCaptionWeight", json!("medium")),
             ("pipCaptionPosition", json!("bottom")),
             ("pipCaptionLines", json!(2)),
+            ("historyFullTextEnabled", json!(false)),
+            ("historyFullTextRetentionDays", json!(30)),
+            ("historyFullTextAllowRules", json!([])),
+            ("historyFullTextBlockRules", json!([])),
         ] {
             settings.entry(key).or_insert(value);
         }

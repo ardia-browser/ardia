@@ -136,6 +136,21 @@ impl AppCoordinator {
     pub(crate) fn dispatch_to_store(&self, action: Action) -> Result<Outcome, ActionError> {
         self.forget_pages_deleted_by(&action);
         self.forget_closed_pages_deleted_by(&action);
+        match &action {
+            Action::MoveTabsToProfile { tabs, .. } | Action::DropTabsInProfile { tabs, .. } => {
+                self.stop_following_history_pages(tabs);
+            }
+            _ => {}
+        }
+        let deleted = self.page_text_deleted_by(&action);
+        let outcome = self.commit_while_held(action);
+        for purge in deleted {
+            drop(self.purge_history_index(purge));
+        }
+        outcome
+    }
+
+    fn commit_while_held(&self, action: Action) -> Result<Outcome, ActionError> {
         if !self.holds_windows() {
             return self.commit_action(action);
         }

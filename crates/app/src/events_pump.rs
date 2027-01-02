@@ -545,6 +545,7 @@ impl AppCoordinator {
             telemetry::counts::counting_under(token, || {
                 self.adjust_page_update(&tab, &mut update);
                 self.reconcile_home_page_update(&tab, &mut update);
+                let moved_page = update.url.is_some() || update.loading == Some(false);
                 let was_opening = self.store.read(|state| {
                     state
                         .tab(tab.as_str())
@@ -554,6 +555,9 @@ impl AppCoordinator {
                     tab: tab.clone(),
                     update,
                 });
+                if moved_page {
+                    self.follow_moved_history_page(&tab);
+                }
                 if was_opening
                     && let Some(engine_tab) = self.engine_tab(&tab)
                     && let Some(info) = self

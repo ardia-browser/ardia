@@ -20,6 +20,8 @@ required-features = ["bin"]
 dev-dylib = { workspace = true, optional = true }
 theme.workspace = true
 platform.workspace = true
+browsing.workspace = true
+storage.workspace = true
 state.workspace = true
 crypto = { workspace = true, features = ["rustcrypto", "ed25519"] }
 update-core = { workspace = true, features = ["rustcrypto"] }

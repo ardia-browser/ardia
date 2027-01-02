@@ -18,7 +18,11 @@ export function readCache(file) {
 
 const MAC_ASSETS = { dmg: /\.dmg$/, zip: /(?<!-symbols)\.zip$/, feed: /^appcast(?:-x86_64)?\.xml$/ };
 
-export const downloadsOf = (assets, kind) => assets.reduce((sum, a) => sum + (MAC_ASSETS[kind].test(a.name) ? a.downloads : 0), 0);
+export function downloadsOf(assets, kind) {
+  const pattern = MAC_ASSETS[kind];
+  if (!pattern) throw new Error(`unknown asset kind: ${kind}`);
+  return assets.reduce((sum, a) => sum + (pattern.test(a.name) ? a.downloads : 0), 0);
+}
 
 const APP_TAG = /^(?:nightly|v?\d+\.\d+\.\d+(?:-[\w.]+)?)$/;
 const PAGE_SIZE = 100;

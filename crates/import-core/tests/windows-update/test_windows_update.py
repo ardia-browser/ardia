@@ -1,10 +1,14 @@
 import base64
+import concurrent.futures
 import json
 import os
 import pathlib
+import platform
 import shutil
 import subprocess
+import sys
 import tempfile
+import threading
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -50,6 +54,12 @@ def verifier_binary():
     cargo = rust_tool('cargo')
     if cargo is None:
         unavailable('cargo is unavailable to build ardia-update-verify')
+    if sys.platform == 'linux' and platform.machine() in ('x86_64', 'amd64') and rust_tool('rustup') is not None:
+        built = subprocess.run(['bash', str(REPO / 'scripts/build/linux/update-verify.sh')], cwd=CORE,
+                               capture_output=True, text=True, timeout=900)
+        if built.returncode != 0:
+            raise AssertionError(built.stderr)
+        return pathlib.Path(built.stdout.strip())
     built = subprocess.run([cargo, 'build', '--locked', '--release', '--quiet', '-p', 'update-verify'], cwd=CORE,
                            capture_output=True, text=True, timeout=900)
     if built.returncode != 0:
@@ -161,35 +171,74 @@ class WindowsUpdateParityTests(unittest.TestCase):
         key = self.dir / 'hostile.pem'
         key.write_text(public_pem(signed['publicKey']))
         binary = self.verifier()
-        manifest = self.dir / 'hostile.json.body'
-        signature = self.dir / 'hostile.json.sig'
         self.assertEqual(len(encoded), len(forged))
         self.assertEqual(len(signed['signatures']), len(forged))
-        for (name, field, _), body, sig in zip(forged, encoded, signed['signatures']):
+        workers = min(8, os.cpu_count() or 4)
+        local = threading.local()
+        slots = iter(range(workers))
+        slots_lock = threading.Lock()
+
+        def thread_files():
+            pair = getattr(local, 'pair', None)
+            if pair is None:
+                with slots_lock:
+                    slot = next(slots)
+                pair = (self.dir / f'hostile-{slot}.json.body', self.dir / f'hostile-{slot}.json.sig')
+                local.pair = pair
+            return pair
+
+        def check_forged(item):
+            (name, field, _), body, sig = item
+            manifest, signature = thread_files()
             manifest.write_bytes(body)
             signature.write_bytes(bytes.fromhex(sig))
             line, status = verdict(binary, manifest, signature, key, PUBLISHED_UNDER, 'x64', 59)
             if field == 'url_suffix' and status == 0:
                 tokens = line.split(' ')
-                self.assertEqual(len(tokens), 6, f'{name} as {field}: {line}')
-                self.assertTrue(tokens[3].startswith(f'{PUBLISHED_UNDER}windows-alpha/'), f'{name}: {tokens[3]}')
-                self.assertTrue(tokens[3].endswith('.exe'), f'{name}: {tokens[3]}')
+                if len(tokens) != 6:
+                    return ('len', f'{name} as {field}: {line}', len(tokens), 6)
+                if not tokens[3].startswith(f'{PUBLISHED_UNDER}windows-alpha/'):
+                    return ('prefix', f'{name}: {tokens[3]}', tokens[3], f'{PUBLISHED_UNDER}windows-alpha/')
+                if not tokens[3].endswith('.exe'):
+                    return ('suffix', f'{name}: {tokens[3]}', tokens[3], '.exe')
                 suffix = tokens[3][len(f'{PUBLISHED_UNDER}windows-alpha/'):-4]
-                self.assertRegex(suffix, r'^[0-9A-Za-z][0-9A-Za-z._+-]*$', f'{name}: {tokens[3]}')
-            else:
-                self.assertEqual((line, status), ('failed manifest', 1), f'{name} as {field}')
+                return ('regex', f'{name}: {tokens[3]}', suffix, r'^[0-9A-Za-z][0-9A-Za-z._+-]*$')
+            if (line, status) != ('failed manifest', 1):
+                return ('eq', f'{name} as {field}', (line, status), ('failed manifest', 1))
+            return None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for failure in pool.map(check_forged, zip(forged, encoded, signed['signatures'])):
+                if failure is None:
+                    continue
+                kind, label, got, want = failure
+                if kind == 'regex':
+                    self.assertRegex(got, want, label)
+                elif kind == 'prefix':
+                    self.assertTrue(got.startswith(want), label)
+                elif kind == 'suffix':
+                    self.assertTrue(got.endswith(want), label)
+                else:
+                    self.assertEqual(got, want, label)
         good = self.files[WINDOWS.index(base_case)]
         self.assertEqual(verdict(binary, *good, PUBLISHED_UNDER, 'x64', 59)[1], 0)
-        for entry in hostile:
+        passable_entries = [entry for entry in hostile if passable(entry['value'])]
+
+        def check_args(entry):
             value = entry['value']
-            if not passable(value):
-                continue
-            self.assertEqual(verdict(binary, *good, value, 'x64', 59), ('failed manifest', 1),
-                             f'{entry["id"]} as --published-under')
-            self.assertEqual(verdict(binary, *good, PUBLISHED_UNDER, value, 59), ('failed usage', 2),
-                             f'{entry["id"]} as --cpu')
-            self.assertEqual(verdict(binary, *good, PUBLISHED_UNDER, 'x64', value), ('failed usage', 2),
-                             f'{entry["id"]} as --current-build')
+            for field, args, want in [('--published-under', (value, 'x64', 59), ('failed manifest', 1)),
+                                      ('--cpu', (PUBLISHED_UNDER, value, 59), ('failed usage', 2)),
+                                      ('--current-build', (PUBLISHED_UNDER, 'x64', value), ('failed usage', 2))]:
+                got = verdict(binary, *good, *args)
+                if got != want:
+                    return (f'{entry["id"]} as {field}', got, want)
+            return None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for failure in pool.map(check_args, passable_entries):
+                if failure is not None:
+                    label, got, want = failure
+                    self.assertEqual(got, want, label)
 
     def test_windows_vectors_cover_every_expected_outcome(self):
         outcomes = {c['outcome'].get('error', 'ok') for c in WINDOWS}

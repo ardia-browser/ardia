@@ -14,6 +14,7 @@ the source commits, tags and the base branch's history in this checkout (CI chec
 
 Usage: python3 engine/windows/prebuilt_test.py
 """
+import concurrent.futures
 import gc
 import json
 import os
@@ -21,6 +22,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import warnings
@@ -97,11 +99,38 @@ def committed_test_paths(rev):
     return git('rev-parse', '--verify', '--quiet', f'{rev}:{TEST_PATHS}').stdout.strip() or None
 
 
-def adding_commit(table, row):
+class _KeyCache:
+    def __init__(self):
+        self._lock = threading.Lock()
+        self._futures = {}
+
+    def get_or_compute(self, key, fn):
+        with self._lock:
+            future = self._futures.get(key)
+            if future is None:
+                future = concurrent.futures.Future()
+                self._futures[key] = future
+                owner = True
+            else:
+                owner = False
+        if owner:
+            try:
+                future.set_result(fn())
+            except BaseException as error:
+                future.set_exception(error)
+                raise
+        return future.result()
+
+
+def adding_commit_with_lines(table, row, head_lines):
     line = '\t'.join(row)
-    if line not in read('show', f'HEAD:{table}').splitlines():
+    if line not in head_lines:
         return None
     return read('log', '--follow', '-n1', '--format=%H', '-S', line, 'HEAD', '--', table).strip() or None
+
+
+def adding_commit(table, row):
+    return adding_commit_with_lines(table, row, read('show', f'HEAD:{table}').splitlines())
 
 
 def with_test_paths(commit, blob):
@@ -135,33 +164,63 @@ def carried_rows(text):
     return [tuple(fields) for fields in rows if len(fields) == 4]
 
 
-def carried_row_problems(table, platform, text, before_text, current_test_paths=None):
+def carried_row_problems(table, platform, text, before_text, current_test_paths=None, cache=None):
     before = set(carried_rows(before_text))
     current = checkout_test_paths(current_test_paths)
-    problems = []
-    for row in carried_rows(text):
-        if row in before:
-            continue
+    fresh = [row for row in carried_rows(text) if row not in before]
+    if not fresh:
+        return []
+    cache = cache if cache is not None else _KeyCache()
+    repo = os.path.realpath(build.REPO)
+    head_lines = cache.get_or_compute(
+        ('head_table_lines', repo, table),
+        lambda: frozenset(read('show', f'HEAD:{table}').splitlines()),
+    )
+
+    def check_row(row):
         key, tag, _, built = row
         where = f'{table}: the row for {key[:12]}'
         if tag != f'engine-{built[:12]}':
-            problems.append(f'{where} names {tag}, not engine-{built[:12]}, the release of its built key')
-            continue
-        source = git('rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}').stdout.strip()
+            return [f'{where} names {tag}, not engine-{built[:12]}, the release of its built key']
+        source = cache.get_or_compute(
+            ('tag_source', repo, tag),
+            lambda: git('rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}').stdout.strip(),
+        )
         if not source:
-            problems.append(f'{where}: the tag {tag} is not in this checkout: fetch tags (fetch-depth: 0)')
-            continue
-        built_from = engine_key(platform, source)
+            return [f'{where}: the tag {tag} is not in this checkout: fetch tags (fetch-depth: 0)']
+        built_from = cache.get_or_compute(
+            ('engine_key', repo, platform, source),
+            lambda: engine_key(platform, source),
+        )
         if built_from != built:
-            problems.append(f'{where}: {tag} names {source[:12]}, whose {platform} key is {built_from[:12]}, not its built key {built[:12]}')
-            continue
-        added = adding_commit(table, row)
+            return [f'{where}: {tag} names {source[:12]}, whose {platform} key is {built_from[:12]}, not its built key {built[:12]}']
+        added = cache.get_or_compute(
+            ('adding_commit', repo, table, row),
+            lambda: adding_commit_with_lines(table, row, head_lines),
+        )
         rules = f'the {TEST_PATHS} of {added[:12]}, which added the row' if added else f'this checkout\'s {TEST_PATHS}'
-        rekeyed = engine_key(platform, with_test_paths(source, committed_test_paths(added) if added else current))
+        blob = cache.get_or_compute(
+            ('committed_test_paths', repo, added),
+            lambda: committed_test_paths(added),
+        ) if added else current
+        tree = cache.get_or_compute(
+            ('with_test_paths', repo, source, blob),
+            lambda: with_test_paths(source, blob),
+        )
+        rekeyed = cache.get_or_compute(
+            ('engine_key', repo, platform, tree),
+            lambda: engine_key(platform, tree),
+        )
         if rekeyed != key:
-            problems.append(f'{where}: {source[:12]}, which {tag} was built from, keys to {rekeyed[:12]} with {rules}, '
-                            'so the row would serve an engine built from other sources')
-    return problems
+            return [f'{where}: {source[:12]}, which {tag} was built from, keys to {rekeyed[:12]} with {rules}, '
+                    'so the row would serve an engine built from other sources']
+        return []
+
+    if len(fresh) == 1:
+        return check_row(fresh[0])
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(fresh))) as pool:
+        grouped = list(pool.map(check_row, fresh))
+    return [problem for group in grouped for problem in group]
 
 
 def pushed_from():
@@ -219,6 +278,7 @@ class CarriedRowTest(unittest.TestCase):
         if git('cat-file', '-e', f'{CARRIED_BEFORE}^{{commit}}').returncode != 0:
             raise AssertionError(f'{CARRIED_BEFORE}, before which carried rows are not re-keyed, is not in this checkout: fetch its history (fetch-depth: 0)')
         fetch_old_tables([*TABLES, *OLD_TABLES.values()], CARRIED_BEFORE)
+        cls._cache = _KeyCache()
 
     def before(self, table):
         return table_at(CARRIED_BEFORE, OLD_TABLES[table])
@@ -227,7 +287,7 @@ class CarriedRowTest(unittest.TestCase):
         problems = []
         for table, platform in TABLES.items():
             with open(os.path.join(build.REPO, table)) as f:
-                problems += carried_row_problems(table, platform, f.read(), self.before(table))
+                problems += carried_row_problems(table, platform, f.read(), self.before(table), cache=self._cache)
         self.assertEqual(problems, [])
 
     def test_a_carried_row_that_maps_a_key_to_an_engine_of_other_sources_is_refused(self):
@@ -242,11 +302,11 @@ class CarriedRowTest(unittest.TestCase):
         older = [fields for fields in (line.split('\t') for line in before.splitlines() if line and not line.startswith('#'))
                  if len(fields) == 3 and fields[0] != built and fields[1].startswith('engine-')][-1]
         stale = '\t'.join((key, older[1], older[2], older[0]))
-        problems = carried_row_problems(table, 'macos', text.replace('\t'.join(fresh[0]), stale), before)
+        problems = carried_row_problems(table, 'macos', text.replace('\t'.join(fresh[0]), stale), before, cache=self._cache)
         self.assertEqual(len(problems), 1, problems)
         self.assertIn('keys to', problems[0])
         relabelled = '\t'.join((key, 'engine-000000000000', sha, built))
-        problems = carried_row_problems(table, 'macos', text.replace('\t'.join(fresh[0]), relabelled), before)
+        problems = carried_row_problems(table, 'macos', text.replace('\t'.join(fresh[0]), relabelled), before, cache=self._cache)
         self.assertEqual(problems, [f'{table}: the row for {key[:12]} names engine-000000000000, not {tag}, the release of its built key'])
 
     def test_a_committed_carried_row_keeps_the_test_paths_of_the_commit_that_added_it(self):
@@ -262,7 +322,7 @@ class CarriedRowTest(unittest.TestCase):
         source = git('rev-parse', '--verify', '--quiet', f'refs/tags/{tag}^{{commit}}').stdout.strip()
         self.assertNotEqual(engine_key('macos', with_test_paths(source, checkout_test_paths(later))), key,
                             'the later test path must move the key, or this test proves nothing')
-        self.assertEqual(carried_row_problems(table, 'macos', text, before, current_test_paths=later), [])
+        self.assertEqual(carried_row_problems(table, 'macos', text, before, current_test_paths=later, cache=self._cache), [])
 
 
 class OldTableTest(unittest.TestCase):

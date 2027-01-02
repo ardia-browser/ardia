@@ -73,9 +73,13 @@ class Scheduler:
     def pace(self, contender_id):
         return self.started_count[contender_id] / self.total[contender_id]
 
-    def pace_ok(self, item):
+    def pace_floor(self):
         waiting = {it["contender"]["id"] for it in self.pending}
-        floor = min(self.pace(c) for c in waiting)
+        return min(self.pace(c) for c in waiting)
+
+    def pace_ok(self, item, floor=None):
+        if floor is None:
+            floor = self.pace_floor()
         return self.pace(item["contender"]["id"]) <= floor + self.pace_slack
 
     def update_flags(self, used):
@@ -111,21 +115,32 @@ class Scheduler:
         starts = []
         grown = False
         while len(self.running) < self.max_lanes:
+            can_reuse = self.credits > 0 and not self.blocked
+            can_grow = not grown and self.growth_ok(now, used)
+            if not self.pending or (not can_reuse and not can_grow):
+                break
             busy_slots = self.slots_in_use()
             limit = self.min_round() + self.lead
+            floor = self.pace_floor()
+            lane_by_group = {}
             chosen = None
             for it in self.pending:
                 if it["round"] > limit or self.not_before.get(it["run_id"], 0) > now:
                     continue
-                if not self.pace_ok(it):
+                if not self.pace_ok(it, floor):
                     continue
-                lane, warm = self.lane_for(self.group_of(it))
+                group = self.group_of(it)
+                cached = lane_by_group.get(group)
+                if cached is None:
+                    cached = self.lane_for(group)
+                    lane_by_group[group] = cached
+                lane, warm = cached
                 if lane is None or (it["task"], self.port_offset(lane, it["task"])) in busy_slots:
                     continue
-                if warm and self.credits > 0 and not self.blocked:
+                if warm and can_reuse:
                     chosen = (it, lane, "reuse")
                     break
-                if not grown and self.growth_ok(now, used):
+                if can_grow:
                     chosen = (it, lane, "grow")
                     break
             if not chosen:

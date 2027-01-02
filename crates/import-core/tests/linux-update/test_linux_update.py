@@ -1,8 +1,10 @@
 import base64
+import concurrent.futures
 import importlib.util
 import json
 import os
 import pathlib
+import platform
 import re
 import shutil
 import struct
@@ -10,6 +12,7 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import threading
 import unittest
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -83,6 +86,12 @@ def verifier_binary():
     cargo = rust_tool('cargo')
     if cargo is None:
         unavailable('cargo is unavailable to build ardia-update-verify')
+    if sys.platform == 'linux' and platform.machine() in ('x86_64', 'amd64') and rust_tool('rustup') is not None:
+        built = subprocess.run(['bash', str(REPO / 'scripts/build/linux/update-verify.sh')], cwd=CORE,
+                               capture_output=True, text=True, timeout=900)
+        if built.returncode != 0:
+            raise AssertionError(built.stderr)
+        return pathlib.Path(built.stdout.strip())
     built = subprocess.run([cargo, 'build', '--locked', '--release', '--quiet', '-p', 'update-verify'], cwd=CORE,
                            capture_output=True, text=True, timeout=900)
     if built.returncode != 0:
@@ -292,25 +301,59 @@ class LinuxUpdateParityTests(unittest.TestCase):
         key = self.dir / 'hostile.pem'
         key.write_text(public_pem(signed['publicKey']))
         binary = self.verifier()
-        manifest = self.dir / 'hostile.txt'
-        signature = self.dir / 'hostile.sig'
-        for (name, field, _), body, sig in zip(forged, encoded, signed['signatures']):
+        workers = min(8, os.cpu_count() or 4)
+        local = threading.local()
+        slots = iter(range(workers))
+        slots_lock = threading.Lock()
+
+        def thread_files():
+            pair = getattr(local, 'pair', None)
+            if pair is None:
+                with slots_lock:
+                    slot = next(slots)
+                pair = (self.dir / f'hostile-{slot}.txt', self.dir / f'hostile-{slot}.sig')
+                local.pair = pair
+            return pair
+
+        def check_forged(item):
+            (name, field, _), body, sig = item
+            manifest, signature = thread_files()
             manifest.write_bytes(body)
             signature.write_bytes(bytes.fromhex(sig))
-            self.assertEqual(verdict(binary, manifest, signature, key, '0.2.48', '0.2.47', 'deb'),
-                             ('failed manifest', 1), f'{name} as the {field}')
+            got = verdict(binary, manifest, signature, key, '0.2.48', '0.2.47', 'deb')
+            if got != ('failed manifest', 1):
+                return (f'{name} as the {field}', got, ('failed manifest', 1))
+            return None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for failure in pool.map(check_forged, zip(forged, encoded, signed['signatures'])):
+                if failure is not None:
+                    label, got, want = failure
+                    self.assertEqual(got, want, label)
         good = self.files[MANIFESTS.index(base)]
         self.assertEqual(verdict(binary, *good, '0.2.48', '0.2.47', 'deb')[1], 0)
-        for entry in hostile:
+        passable_entries = [entry for entry in hostile if passable(entry['value'])]
+
+        def check_args(entry):
             value = entry['value']
-            if not passable(value):
-                continue
             for field, args, want in [('--version', (value, '0.2.47', 'deb'), ('failed manifest', 1)),
                                       ('--installed', ('0.2.48', value, 'deb'), ('failed kind', 1)),
                                       ('--kind', ('0.2.48', '0.2.47', value), ('failed usage', 2))]:
-                self.assertEqual(verdict(binary, *good, *args), want, f'{entry["id"]} as {field}')
+                got = verdict(binary, *good, *args)
+                if got != want:
+                    return (f'{entry["id"]} as {field}', got, want)
             result = subprocess.run([str(binary), 'version', value], capture_output=True, timeout=60)
-            self.assertEqual((result.stdout, result.returncode), (b'failed version\n', 1), entry['id'])
+            got = (result.stdout, result.returncode)
+            want = (b'failed version\n', 1)
+            if got != want:
+                return (entry['id'], got, want)
+            return None
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
+            for failure in pool.map(check_args, passable_entries):
+                if failure is not None:
+                    label, got, want = failure
+                    self.assertEqual(got, want, label)
 
     def test_openssl_pkeyutl_verifies_exactly_the_signatures_recorded_valid(self):
         openssl = openssl3()

@@ -294,7 +294,7 @@
       };
 
       const adopt = canvas => {
-        if (canvas.parentElement === frame) return;
+        if (canvas.parentElement !== document.body) return;
         frame.insertBefore(canvas, lights);
         placeLights(canvas);
         new MutationObserver(() => placeLights(canvas)).observe(canvas, {

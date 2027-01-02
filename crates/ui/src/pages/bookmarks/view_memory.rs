@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use gpui::{App, ElementId, Entity, Window};
+use gpui::{App, ElementId, Entity, EntityId, Window};
 use state::bookmarks::BookmarkNode;
 use state::{BookmarkId, TabId, WindowId};
 
@@ -8,9 +8,10 @@ use super::{BookmarksPage, BookmarksUi};
 use crate::pages::shell::search_field;
 use crate::primitives::text_input::TextInput;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct RememberedTab {
     pub(super) window: WindowId,
+    pub(super) writer: EntityId,
     pub(super) folder: Option<BookmarkId>,
     pub(super) expanded: HashSet<BookmarkId>,
     pub(super) seeded: bool,
@@ -23,26 +24,52 @@ thread_local! {
         std::cell::RefCell::new(HashMap::new());
 }
 
-fn remembered_tab(tab: &TabId) -> Option<RememberedTab> {
-    TAB_VIEW.with_borrow(|all| all.get(tab).cloned())
+fn with_remembered<R>(tab: &TabId, f: impl FnOnce(Option<&RememberedTab>) -> R) -> R {
+    TAB_VIEW.with_borrow(|all| f(all.get(tab)))
 }
 
-pub(super) fn remember_tab(tab: &TabId, window: &WindowId, ui: &BookmarksUi, query: &str) {
+fn take_stale_remembered(tab: &TabId, writer: EntityId) -> Option<RememberedTab> {
+    TAB_VIEW.with_borrow(|all| {
+        let saved = all.get(tab)?;
+        (saved.writer != writer).then(|| saved.clone())
+    })
+}
+
+pub(super) fn remember_tab(
+    tab: &TabId,
+    window: &WindowId,
+    writer: EntityId,
+    ui: &BookmarksUi,
+    query: &str,
+) {
     TAB_VIEW.with_borrow_mut(|all| {
-        if let Some(existing) = all.get_mut(tab)
-            && existing.window == *window
-            && existing.folder == ui.folder
-            && existing.seeded == ui.seeded
-            && existing.query == query
-            && existing.url_query == ui.url_query
-            && existing.expanded == ui.expanded
-        {
+        if let Some(existing) = all.get_mut(tab) {
+            if existing.window != *window {
+                existing.window = window.clone();
+            }
+            existing.writer = writer;
+            if existing.folder != ui.folder {
+                existing.folder = ui.folder.clone();
+            }
+            existing.seeded = ui.seeded;
+            if existing.query != query {
+                existing.query.clear();
+                existing.query.push_str(query);
+            }
+            if existing.url_query != ui.url_query {
+                existing.url_query.clear();
+                existing.url_query.push_str(&ui.url_query);
+            }
+            if existing.expanded != ui.expanded {
+                existing.expanded.clone_from(&ui.expanded);
+            }
             return;
         }
         all.insert(
             tab.clone(),
             RememberedTab {
                 window: window.clone(),
+                writer,
                 folder: ui.folder.clone(),
                 expanded: ui.expanded.clone(),
                 seeded: ui.seeded,
@@ -91,24 +118,49 @@ pub(super) fn mount_page(
     window: &mut Window,
     cx: &mut App,
 ) -> (Entity<TextInput>, Entity<BookmarksUi>, String) {
-    let saved = remembered_tab(&page.tab);
-    let initial_search = match &saved {
-        Some(saved) if saved.url_query == page.initial_query => saved.query.as_str(),
-        _ => page.initial_query.as_str(),
+    let mut created = false;
+    let ui = window.use_keyed_state(
+        ElementId::Name(format!("bookmarks-ui:{}", page.tab).into()),
+        cx,
+        |_, cx| {
+            created = true;
+            with_remembered(&page.tab, |saved| {
+                BookmarksUi::from_remembered(saved, &page.initial_query, cx)
+            })
+        },
+    );
+    let initial_search = if created {
+        ui.read(cx).query_seen.clone()
+    } else {
+        String::new()
     };
     let search = search_field(
         format!("bookmarks-search:{}", page.tab),
         "Search bookmarks",
-        initial_search,
+        &initial_search,
         &page.p,
         window,
         cx,
     );
-    let ui = window.use_keyed_state(
-        ElementId::Name(format!("bookmarks-ui:{}", page.tab).into()),
-        cx,
-        |_, cx| BookmarksUi::from_remembered(saved.as_ref(), &page.initial_query, cx),
-    );
+    if !created && let Some(saved) = take_stale_remembered(&page.tab, ui.entity_id()) {
+        let restored = if saved.url_query == page.initial_query {
+            saved.query
+        } else {
+            page.initial_query.clone()
+        };
+        ui.update(cx, |ui, _| {
+            ui.folder = saved.folder;
+            ui.expanded = saved.expanded;
+            ui.seeded = saved.seeded;
+            ui.url_query = page.initial_query.clone();
+            ui.query_seen = restored.clone();
+            ui.selection.clear();
+            ui.menu = None;
+        });
+        if search.read(cx).text() != restored.as_str() {
+            search.update(cx, |input, cx| input.set_text(restored, false, cx));
+        }
+    }
     if ui.read(cx).url_query != page.initial_query {
         let next_query = page.initial_query.clone();
         search.update(cx, |input, cx| {
@@ -149,6 +201,6 @@ pub(super) fn mount_page(
             }
         });
     }
-    remember_tab(&page.tab, &page.window, ui.read(cx), &query);
+    remember_tab(&page.tab, &page.window, ui.entity_id(), ui.read(cx), &query);
     (search, ui, query)
 }

@@ -661,3 +661,88 @@ fn multiple_bookmarks_tabs_and_window_moves_keep_independent_folders_and_clean_u
             .all(|(_, count)| count == 0)
     );
 }
+
+#[gpui::test]
+fn bookmarks_tab_returning_to_undrawn_window_reloads_latest_state(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    seed_nested(&browser);
+    let tab = browser.new_tab(cx, "ardia://bookmarks");
+    browser.redraw(cx);
+
+    click(&browser, cx, "bookmarks-folder:Work");
+    assert!(browser.bounds(cx, "bookmark-row:Projects").is_some());
+    assert!(browser.bounds(cx, "bookmark-row:Spec").is_none());
+
+    let second_id = browser
+        .host
+        .open_window(state::windows::WindowKind::Main, None)
+        .expect("a second window");
+    let second = Browser::show(cx, browser.host.clone(), second_id);
+
+    cx.set_loses_draws(browser.handle.into(), true);
+
+    second.act(
+        cx,
+        state::Action::MoveTab {
+            tab: tab.clone(),
+            window: second.window.clone(),
+            index: 0,
+        },
+    );
+    second.activate_tab(cx, &tab);
+    second.redraw(cx);
+    assert!(second.bounds(cx, "bookmark-row:Projects").is_some());
+
+    double_click(&second, cx, "bookmark-row:Projects");
+    double_click(&second, cx, "bookmark-row:Deep");
+    assert!(second.bounds(cx, "bookmark-row:Spec").is_some());
+
+    let bar_row = second.drawn(cx, "bookmarks-folder:Bookmarks Bar");
+    let chevron = gpui::point(
+        bar_row.left()
+            + crate::scale::px(
+                crate::primitives::tokens::spacing(theme::tokens::space::M)
+                    + crate::pages::bookmarks::model::TREE_CHEVRON_BOX / 2.0,
+            ),
+        bar_row.center().y,
+    );
+    click_point(&second, cx, chevron);
+    assert!(second.bounds(cx, "bookmarks-folder:Work").is_none());
+
+    second.click(cx, "page-search");
+    second.typed(cx, "Plan");
+    second.redraw(cx);
+    assert!(second.bounds(cx, "bookmark-row:Plan").is_some());
+    assert!(second.bounds(cx, "bookmark-row:Spec").is_none());
+
+    second.act(
+        cx,
+        state::Action::MoveTab {
+            tab: tab.clone(),
+            window: browser.window.clone(),
+            index: 0,
+        },
+    );
+    second.act(cx, state::Action::ActivateTab { tab: tab.clone() });
+    cx.set_loses_draws(browser.handle.into(), false);
+    browser.redraw(cx);
+
+    assert!(browser.bounds(cx, "bookmark-row:Plan").is_some());
+    assert!(browser.bounds(cx, "bookmark-row:Spec").is_none());
+    assert!(browser.bounds(cx, "bookmark-row:Projects").is_none());
+    assert!(browser.bounds(cx, "bookmarks-folder:Work").is_none());
+
+    browser.click(cx, "page-search");
+    browser.keys(cx, "cmd-a backspace");
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "bookmark-row:Spec").is_some());
+    assert!(browser.bounds(cx, "bookmark-row:Projects").is_none());
+    assert!(browser.bounds(cx, "bookmark-row:Alpha").is_none());
+
+    browser.click(cx, "page-search");
+    browser.typed(cx, "Alpha");
+    browser.redraw(cx);
+    browser.redraw(cx);
+    assert!(browser.bounds(cx, "bookmark-row:Alpha").is_some());
+    assert!(browser.bounds(cx, "bookmark-row:Spec").is_none());
+}

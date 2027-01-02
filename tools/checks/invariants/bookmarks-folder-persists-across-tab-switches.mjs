@@ -12,13 +12,18 @@ function bookmarksPagePersists(bookmarks, viewMemory) {
   const mountPage = functionBody(viewMemory, "mount_page") ?? "";
   const syncWindows = functionBody(viewMemory, "sync_windows") ?? "";
   const forgetWindow = functionBody(viewMemory, "forget_window") ?? "";
+  const keyedAt = mountPage.indexOf("use_keyed_state(");
+  const lazyAt = mountPage.indexOf("with_remembered(&page.tab");
   return (
     /\bview_memory::mount_page\s*\(/.test(render) &&
     !/\bBookmarksUi::new\s*\(/.test(bookmarks) &&
     /\bview_memory::remember_tab\s*\(/.test(openFolder) &&
     /\bview_memory::remember_tab\s*\(/.test(folderTree) &&
     !/\bvirtual_list::forget\s*\(/.test(bookmarks) &&
-    /\bremembered_tab\s*\(\s*&page\.tab\s*\)/.test(mountPage) &&
+    keyedAt >= 0 &&
+    lazyAt > keyedAt &&
+    !/\bremembered_tab\s*\(/.test(mountPage) &&
+    /\btake_stale_remembered\s*\(\s*&page\.tab\s*,\s*ui\.entity_id\(\)\s*\)/.test(mountPage) &&
     /\bBookmarksUi::from_remembered\s*\(/.test(mountPage) &&
     /\bremember_tab\s*\(/.test(mountPage) &&
     syncWindows.length > 0 &&
@@ -85,16 +90,44 @@ pub(super) fn mount_page(page: &BookmarksPage, window: &mut Window, cx: &mut App
 pub(crate) fn sync_windows() {}
 pub(crate) fn forget_window() {}
 `;
+  const eagerMemory = `
+pub(super) fn mount_page(page: &BookmarksPage, window: &mut Window, cx: &mut App) {
+    let saved = with_remembered(&page.tab, |s| s.cloned());
+    let ui = window.use_keyed_state("k", cx, |_, cx| BookmarksUi::from_remembered(saved.as_ref(), "", cx));
+    if let Some(saved) = take_stale_remembered(&page.tab, ui.entity_id()) {
+        let _ = saved;
+    }
+    remember_tab(&page.tab, &page.window, ui.entity_id(), ui.read(cx), &query);
+}
+pub(crate) fn sync_windows() {}
+pub(crate) fn forget_window() {}
+`;
+  const noStaleReloadMemory = `
+pub(super) fn mount_page(page: &BookmarksPage, window: &mut Window, cx: &mut App) {
+    let ui = window.use_keyed_state("k", cx, |_, cx| {
+        with_remembered(&page.tab, |saved| BookmarksUi::from_remembered(saved, "", cx))
+    });
+    remember_tab(&page.tab, &page.window, ui.entity_id(), ui.read(cx), &query);
+}
+pub(crate) fn sync_windows() {}
+pub(crate) fn forget_window() {}
+`;
   const fixedMemory = `
 pub(super) fn mount_page(page: &BookmarksPage, window: &mut Window, cx: &mut App) {
-    let saved = remembered_tab(&page.tab);
-    let ui = window.use_keyed_state("k", cx, |_, cx| BookmarksUi::from_remembered(saved.as_ref(), "", cx));
-    remember_tab(&page.tab, &page.window, ui.read(cx), &query);
+    let ui = window.use_keyed_state("k", cx, |_, cx| {
+        with_remembered(&page.tab, |saved| BookmarksUi::from_remembered(saved, "", cx))
+    });
+    if let Some(saved) = take_stale_remembered(&page.tab, ui.entity_id()) {
+        let _ = saved;
+    }
+    remember_tab(&page.tab, &page.window, ui.entity_id(), ui.read(cx), &query);
 }
 pub(crate) fn sync_windows() {}
 pub(crate) fn forget_window() {}
 `;
   assert.equal(bookmarksPagePersists(brokenPage, fixedMemory), false);
   assert.equal(bookmarksPagePersists(fixedPage, brokenMemory), false);
+  assert.equal(bookmarksPagePersists(fixedPage, eagerMemory), false);
+  assert.equal(bookmarksPagePersists(fixedPage, noStaleReloadMemory), false);
   assert.equal(bookmarksPagePersists(fixedPage, fixedMemory), true);
 });

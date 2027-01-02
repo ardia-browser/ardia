@@ -388,7 +388,7 @@ impl PageCtx {
             self.ui.update(cx, |ui, cx| {
                 ui.set_folder(&tree, folder);
                 ui.query_seen.clear();
-                view_memory::remember_tab(&self.tab, &self.window, ui, "");
+                view_memory::remember_tab(&self.tab, &self.window, cx.entity_id(), ui, "");
                 cx.notify();
             });
         }
@@ -905,6 +905,7 @@ fn folder_tree(
                                     view_memory::remember_tab(
                                         &toggle.tab,
                                         &toggle.window,
+                                        cx.entity_id(),
                                         ui,
                                         &query,
                                     );

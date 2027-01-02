@@ -5,9 +5,7 @@ import com.ardia.browser.BrowserUrl
 import com.ardia.browser.RememberedSitePermissions
 import com.ardia.browser.SiteOrigin
 import com.ardia.browser.SitePermission
-import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonPrimitive
+import com.ardia.browser.storedEntries
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -93,11 +91,8 @@ class SitePermissionStore(
     }
 
     private fun load(): List<Entry> {
-        val stored = preferences.getString(KEY, null)
-        if (stored.isNullOrBlank()) return emptyList()
         val seen = HashSet<String>()
-        return (runCatching { Json.parseToJsonElement(stored) }.getOrNull() as? JsonArray ?: listOf(JsonPrimitive(stored)))
-            .map { it.toString() }
+        return storedEntries(preferences.getString(KEY, null))
             .map { Entry(it, decode(it)) }
             .filter { it.grant == null || it.grant.permissions.isEmpty() || seen.add(it.grant.origin) }
     }

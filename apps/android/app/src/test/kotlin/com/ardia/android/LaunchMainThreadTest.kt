@@ -171,7 +171,7 @@ class LaunchMainThreadTest {
     @Test
     fun noPageCanOpenBeforeBlockingIsKnown() {
         val stored = host.getSharedPreferences("ardia-blocking", Context.MODE_PRIVATE)
-        stored.edit().putString("filters.custom", """[{"id":"mine","url":"https://example.com/list.txt","title":"Mine"}]""").commit()
+        stored.edit().putString("filters.custom", """[{"id":"custom-mine","url":"https://example.com/list.txt","title":"Mine"}]""").commit()
         assertEquals(1, waitsFor("ardia-blocking", AndroidBlocking::class.java).blocking.lists.state.value.customListCount)
     }
 

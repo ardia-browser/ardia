@@ -839,7 +839,7 @@ python3 scripts/build/linux/package.py \
   `~/.cache/ardia-appimage`. It carries no setuid helper and needs user namespaces. Where they're restricted
   (Ubuntu 24.04 and later) it refuses to start. Its `share/polkit-1/actions/dev.ardia.linux.policy` contains only
   the reauthentication action. The AppImage never installs it. On polkit 126 or later an administrator can
-  [install it under `/etc`](../../../apps/docs/docs/linux.mdx#use-polkit-for-appimage-password-prompts) when
+  [install it under `/etc`](../../../apps/docs/docs/linux.md#use-polkit-for-appimage-password-prompts) when
   the login-password fallback is unavailable.
 
 That makes a dev package. A release adds `--version <version>` and `--cli <ardia-cli-<version>-linux-x64.tar.gz>`, the
@@ -2243,7 +2243,9 @@ Linux reads calendars from Evolution Data Server, which GNOME Online Accounts, G
   adds a registry (`ardia_app_windows`) that `ac_desktop_extension_windows.cc`, shared with the Windows host, turns on
   at start.
   - Extensions see one window per Ardia window and engine profile. Its tabs are listed in sidebar order, pinned
-    first, and the active tab is the one on screen.
+    first, and the active tab is the one on screen. A window that shows only a New Tab is listed without tabs for the
+    profile it shows, so `windows.getCurrent()` still answers with its size. A call that defaults to the current window's active tab, such as
+    `tabs.update()` without an id, takes the profile's last focused window that has a web tab then.
   - The app sends each changed window's tabs, focus and state as `window.op` `extensionWindow` and calls
     `extensionWindowClosing` before a whole window closes, also when Ardia quits. The registry turns the differences into Chrome's tab and
     window events in Firefox's order.
@@ -3087,6 +3089,14 @@ Both are ports of the Mac's native code (`ArdiaWebView+Peek.mm`, `ArdiaWebView+T
   GPU info, left out when unknown; the display count and the largest scale factor from `display::Screen`; and
   `av1`, `vp9`, `hevc` and `h264` from the hardware decoder profiles the GPU process reports. Names are trimmed to
   256 bytes. Telemetry's hardware fields and Copy Diagnostics get real values.
+- **NVIDIA video decoding on native Wayland** (#18474). Chromium skips `nvidia-drm` before querying VA-API
+  profiles unless `VaapiOnNvidiaGPUs` is enabled. Ardia enables that probe when `/sys/module/nvidia/version`
+  reports 565.57.01 or newer and `NVD_BACKEND` is unset or `direct`, following the
+  [driver's Chrome guidance](https://github.com/elFarto/nvidia-vaapi-driver#chrome). Chromium still decides
+  which codecs the active GPU can decode. The X11 restart after a failed Wayland start drops the probe again
+  unless `--enable-features` asked for it. To compare with the upstream default, restart Ardia with
+  `--disable-features=VaapiOnNvidiaGPUs`. On hybrid systems check the GPU process's render node when comparing
+  playback with `vainfo`. The shell can use a different GPU.
 - **`tabs.reportCommits {on}`** turns on the Mac's commit stamps for one window's tabs, until its renderer goes
   away: each `navigation` event then carries `committedAt` (the time, in milliseconds, of the tab's last
   cross-document commit in the main frame, 0 before the first) and `httpStatus` when that document had a response

@@ -537,6 +537,7 @@ export async function recordInteractions(ctx: Ctx, argv: string[]): Promise<Resu
   const timeout = options["timeout"] ? flagSeconds("--timeout", options["timeout"] as string, { bare: "ms" }) : DEFAULT_TIMEOUT;
   const idle = options["idle"] ? flagSeconds("--idle", options["idle"] as string, { bare: "ms" }) : DEFAULT_IDLE;
   const state = ctx.state;
+  await state.connect();
   const page = options["here"] ? await state.page() : await state.page(await state.takeActive());
   const { events, startUrl, stoppedBy, transport } = await capture(ctx, page, Math.min(timeout, MAX_TIMEOUT), idle);
   const { flow, skipped } = recordedFlow(name, events, startUrl, (options["description"] as string | undefined) ?? null, cliVersion());
@@ -550,15 +551,21 @@ export async function recordInteractions(ctx: Ctx, argv: string[]): Promise<Resu
   for (const item of skipped.slice(0, 5)) lines.push(`  left out ${item.why}`);
   const usage = flow["params"].map((param: Json) => `--param ${param["name"]}=…`).join(" ");
   const data: Json = { flow, skipped, stoppedBy, transport };
+  let warning: string | null = null;
   if (options["save"]) {
     const root = state.dataRoot;
     if (root === null) throw new BrowseError("This session has no data folder for flows");
-    const path = save(root, flow);
+    const path = save(root, flow, true, (failure) => {
+      warning = failure.warning;
+    });
     data["path"] = path;
+    if (warning) data["warning"] = warning;
     flag("flow_recorded", true);
     lines.push(`✓ Saved flow ${name} for ${flow["site"]} (${path})`, `→ ardia browse flow run ${name}${usage ? ` ${usage}` : ""}${flow["writes"] ? " --yes" : ""}`);
   } else {
     lines.push("→ add --save <name> to keep it as a flow; the definition:", dumps(pyValue(flow), "indented", false, false, 1));
   }
-  return new Result(data, lines.join("\n"));
+  const result = new Result(data, lines.join("\n"));
+  result.notice = warning;
+  return result;
 }

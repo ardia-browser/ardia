@@ -19,6 +19,16 @@ pub(super) struct MockNavigations {
     requests: Vec<MockRequest>,
 }
 
+pub(super) fn history_entry(url: &str, active: bool) -> NavigationEntry {
+    NavigationEntry {
+        id: None,
+        url: url.to_owned(),
+        title: title_for(url),
+        last_committed: active,
+        current: active,
+    }
+}
+
 impl MockState {
     pub(super) fn note_request(&mut self, profile: EngineProfileId, url: &str) {
         if url.is_empty() {
@@ -115,12 +125,7 @@ impl MockBrowserEngine {
                 item.current = false;
                 item.last_committed = false;
             }
-            entry.history.push(NavigationEntry {
-                url: url.to_owned(),
-                title: title_for(url),
-                last_committed: true,
-                current: true,
-            });
+            entry.history.push(history_entry(url, true));
             entry.index = entry.history.len() - 1;
             entry.info.url = url.to_owned();
             entry.info.committed_url = url.to_owned();

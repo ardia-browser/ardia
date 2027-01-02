@@ -637,6 +637,9 @@ impl WindowsWindow {
         this.state.border_offset.update(hwnd)?;
         let placement =
             retrieve_window_placement(hwnd, display, params.bounds, &this.state.border_offset)?;
+        if params.icon.is_some() {
+            this.state.window_icon.show(hwnd, params.icon);
+        }
         if params.show {
             let mut placement = placement;
             if !params.focus {
@@ -652,9 +655,6 @@ impl WindowsWindow {
                 placement,
                 state: WindowOpenState::Windowed,
             }));
-        }
-        if params.icon.is_some() {
-            this.state.window_icon.show(hwnd, params.icon);
         }
 
         setup.finish();
@@ -682,6 +682,7 @@ impl Drop for WindowsWindow {
     fn drop(&mut self) {
         crate::fast::teardown::on_drop(&self.0.state.fast_teardown);
         crate::fast::teardown::clear_bounds_callbacks(&self.0.state.callbacks);
+        crate::fast::teardown::clear_frame_callbacks(&self.0.state);
         self.0.dialog_owner.close();
         self.0.native_views.detach_all(self.0.hwnd);
         self.0.foreign_shades.clear();

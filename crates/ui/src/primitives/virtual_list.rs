@@ -373,7 +373,6 @@ pub(crate) fn kept_for(window: &str) -> Vec<(&'static str, usize)> {
     ]
 }
 
-#[cfg(test)]
 pub(crate) fn holds(key: &str) -> bool {
     let key = SharedString::from(key.to_owned());
     LISTS.with(|lists| lists.borrow().contains_key(&key))

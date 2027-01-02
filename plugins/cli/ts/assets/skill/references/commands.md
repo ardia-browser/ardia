@@ -29,7 +29,7 @@ entry. Generated from that help and the command table by `bun src/skill-gen.ts -
 - **find**: `ardia browse find <role|text|label|placeholder|alt|title|testid|first|last|nth> <value> [action] [text] [--name n] [--exact|--partial]` · `action defaults to click (triggers side effects); pass text, hover, or is <state> to inspect without clicking`
 - **flow**: `ardia browse flow steps [--all]` · `ardia browse flow save <name> [--from n] [--to n] [--param k=v]... [--output s2r1] [--description text]` · `ardia browse flow run <name> [--param k=v]... [--fields a,b.c] [--where field=value]... [--limit n]` · `[--site s] [--timeout 60s]` · `ardia browse flow list [site] | show <name> [--site s] | rm <name> [--site s]`
 - **focus**: `ardia browse focus <sel>`
-- **form**: `ardia browse form [<sel>] [-s <sel>] [--all] [--scroll]`
+- **form**: `ardia browse form [<sel> | -s <sel>] [--all] [--scroll]`
 - **forward**: `ardia browse forward | back`
 - **frame**: `ardia browse frame <sel|@ref|name|url> | frame main`
 - **get**: `ardia browse get text|texts|html|value|values|title|url|count|box|boxes|styles <sel> | attr <sel> <name> | attrs <sel> <name>`

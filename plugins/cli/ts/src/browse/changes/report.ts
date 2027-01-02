@@ -240,10 +240,7 @@ export function networkLine(write: Write): string {
   return `${plainStr(write.method)} ${plainStr(write.url)} → ${outcome}`;
 }
 
-export function plural(role: string, count: number): string {
-  if (count === 1) return role;
-  return role + (role.endsWith("x") || role.endsWith("s") || role.endsWith("ch") ? "es" : "s");
-}
+export { plural } from "../snapshot/tree.ts";
 
 export function keptWhole(row: Row): boolean {
   return row.attrs.some((attr) => KEPT_STATES.has(attr) || attr.startsWith("checked=true") || attr === "checked=mixed");

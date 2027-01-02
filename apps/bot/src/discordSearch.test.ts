@@ -113,3 +113,85 @@ test("Discord search sends and returns only audience-safe channels, then recheck
   assert.deepEqual(await conversationAccess(), { includeHistory: true, publicQuestion: false });
   assert.equal(await sameChannel.canShare(), true);
 });
+
+function createPublicSearchMessage(
+  messages: Array<Array<{ id: string; content: string; channel_id: string }>>,
+  totalResults: number,
+  fetchActiveThreads: () => Promise<{ threads: Collection<string, GuildBasedChannel> }>,
+) {
+  const publicId = "123456789012345678";
+  const everyone = {};
+  const member = { id: "member" };
+  const channel = {
+    id: publicId,
+    isTextBased: () => true,
+    isVoiceBased: () => false,
+    isThread: () => false,
+    type: ChannelType.GuildText,
+    nsfw: false,
+    guild: { roles: { everyone } },
+    permissionsFor: () => new PermissionsBitField(history),
+    permissionOverwrites: { cache: new Collection() },
+  } as unknown as GuildBasedChannel;
+  const channels = new Collection([[publicId, channel]]);
+  return {
+    guild: {
+      id: "123456789012345681",
+      channels: {
+        cache: channels,
+        fetch: async (id?: string) => (id ? channels.get(id) : channels),
+        fetchActiveThreads,
+      },
+      roles: { fetch: async () => {} },
+      members: { fetch: async () => member, fetchMe: async () => member },
+    },
+    id: "123456789012345682",
+    channelId: publicId,
+    author: { id: "123456789012345683" },
+    channel,
+    client: {
+      rest: {
+        get: async () => ({ messages, total_results: totalResults }),
+      },
+    },
+  } as unknown as Message;
+}
+
+test("Discord search marks results incomplete when permitted hits exceed the 8-message cap", async () => {
+  const publicId = "123456789012345678";
+  const hit = (suffix: number) => ({
+    id: `12345678901234570${suffix}`,
+    content: `hit ${suffix}`,
+    channel_id: publicId,
+  });
+  const message = createPublicSearchMessage(
+    [[hit(1), hit(2)], [hit(3), hit(4)], [hit(5), hit(6)], [hit(7), hit(8)], [hit(9)]],
+    5,
+    async () => ({ threads: new Collection() }),
+  );
+  const { tools } = createDiscordSearchTools(message);
+  const result = await tools.search_discord.execute!({ query: "hit" }, { toolCallId: "test", messages: [] }) as {
+    matches: unknown[];
+    incomplete: boolean;
+  };
+  assert.equal(result.matches.length, 8);
+  assert.equal(result.incomplete, true);
+});
+
+test("Discord search marks server-wide results incomplete when fetching active threads fails", async () => {
+  const publicId = "123456789012345678";
+  const message = createPublicSearchMessage(
+    [[{ id: "123456789012345701", content: "hit 1", channel_id: publicId }]],
+    1,
+    async () => {
+      throw new Error("unavailable");
+    },
+  );
+  const { tools } = createDiscordSearchTools(message);
+  const result = await tools.search_discord.execute!({ query: "hit" }, { toolCallId: "test", messages: [] }) as {
+    matches: unknown[];
+    incomplete: boolean;
+  };
+  assert.equal(result.matches.length, 1);
+  assert.equal(result.incomplete, true);
+});

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use omnibox::suggest::{document_key, route_of};
 use rusqlite::{Connection, Row, Transaction, params};
 
 use crate::error::{StoreError, StoreResult};
@@ -21,7 +22,7 @@ fn visit_from_row(row: &Row<'_>) -> rusqlite::Result<Visit> {
     Ok(Visit {
         id: row.get(0)?,
         url: row.get(1)?,
-        title: row.get(2)?,
+        title: stored_title(&row.get::<_, String>(2)?),
         visited_ms: row.get(3)?,
         space_id: row.get(4)?,
         transition: Transition::from_key(&row.get::<_, String>(5)?),
@@ -45,7 +46,7 @@ pub fn insert_visit(tx: &Transaction<'_>, visit: &Visit) -> StoreResult<()> {
     .execute(params![
         visit.id,
         visit.url,
-        visit.title,
+        stored_title(&visit.title),
         visit.visited_ms,
         visit.space_id,
         visit.transition.key()
@@ -146,13 +147,29 @@ fn newest_first(a: &HistoryRow, b: &HistoryRow) -> std::cmp::Ordering {
 const NEWEST_TITLE: &str = "coalesce((SELECT t.title FROM visits t WHERE t.url = g.url AND t.title <> '' \
      ORDER BY t.visited_ms DESC, t.id DESC LIMIT 1), '')";
 
-fn history_row(row: &Row<'_>) -> rusqlite::Result<HistoryRow> {
-    Ok(HistoryRow {
-        url: row.get(0)?,
-        visits: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(u32::MAX),
-        last_visit_ms: row.get(2)?,
-        title: row.get(3)?,
-    })
+fn newest_clean_title(conn: &Connection, url: &str) -> StoreResult<String> {
+    let mut statement = conn.prepare_cached(
+        "SELECT title FROM visits WHERE url = ?1 AND title <> '' \
+         ORDER BY visited_ms DESC, id DESC",
+    )?;
+    let mut rows = statement.query(params![url])?;
+    while let Some(row) = rows.next()? {
+        let title = stored_title(text_at(row, 0)?);
+        if !title.is_empty() {
+            return Ok(title);
+        }
+    }
+    Ok(String::new())
+}
+
+fn top_rows(pages: HashMap<String, PageTally>, limit: usize) -> Vec<HistoryRow> {
+    let mut summary: Vec<HistoryRow> = pages.into_values().map(PageTally::into_row).collect();
+    if summary.len() > limit {
+        summary.select_nth_unstable_by(limit - 1, newest_first);
+        summary.truncate(limit);
+    }
+    summary.sort_unstable_by(newest_first);
+    summary
 }
 
 pub fn summary(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>> {
@@ -171,8 +188,25 @@ fn summary_by_seek(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>
           GROUP BY url ORDER BY last_ms DESC, url ASC LIMIT ?1) g \
          ORDER BY g.last_ms DESC, g.url ASC"
     ))?;
-    let rows = statement.query_map(params![limit], history_row)?;
-    Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    let mut rows = statement.query(params![limit])?;
+    let mut summary = Vec::new();
+    while let Some(row) = rows.next()? {
+        let url: String = row.get(0)?;
+        let raw_title = text_at(row, 3)?;
+        let title = stored_title(raw_title);
+        let title = if title.is_empty() && !raw_title.is_empty() {
+            newest_clean_title(conn, &url)?
+        } else {
+            title
+        };
+        summary.push(HistoryRow {
+            url,
+            visits: u32::try_from(row.get::<_, i64>(1)?).unwrap_or(u32::MAX),
+            last_visit_ms: row.get(2)?,
+            title,
+        });
+    }
+    Ok(summary)
 }
 
 fn summary_by_scan(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>> {
@@ -189,18 +223,9 @@ fn summary_by_scan(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>
             Some(tally) => tally,
             None => pages.entry(url.to_owned()).or_default(),
         };
-        tally.count(row.get(1)?, row.get(2)?, text_at(row, 3)?);
+        tally.count(url, row.get(1)?, row.get(2)?, text_at(row, 3)?);
     }
-    let mut summary: Vec<HistoryRow> = pages
-        .into_iter()
-        .map(|(url, tally)| tally.into_row(url))
-        .collect();
-    if summary.len() > limit {
-        summary.select_nth_unstable_by(limit - 1, newest_first);
-        summary.truncate(limit);
-    }
-    summary.sort_unstable_by(newest_first);
-    Ok(summary)
+    Ok(top_rows(pages, limit))
 }
 
 pub fn summary_of(conn: &Connection, url: &str) -> StoreResult<Option<HistoryRow>> {
@@ -209,9 +234,73 @@ pub fn summary_of(conn: &Connection, url: &str) -> StoreResult<Option<HistoryRow
     let mut rows = statement.query(params![url])?;
     let mut tally = PageTally::default();
     while let Some(row) = rows.next()? {
-        tally.count(row.get(0)?, row.get(1)?, text_at(row, 2)?);
+        tally.count(url, row.get(0)?, row.get(1)?, text_at(row, 2)?);
     }
-    Ok((tally.visits() > 0).then(|| tally.into_row(url.to_owned())))
+    Ok((tally.visits() > 0).then(|| tally.into_row()))
+}
+
+const SUMMARY_OF_DOCUMENT: &str = "SELECT url, visited_ms, id, title FROM visits \
+     WHERE url IN (?1, ?1 || '/') \
+        OR (url >= ?1 || '#' AND url < ?1 || '$') \
+        OR (url >= ?1 || '/#' AND url < ?1 || '/$')";
+
+const SUMMARY_OF_ROUTE: &str = "SELECT url, visited_ms, id, title FROM visits \
+     WHERE url IN (?1 || ?2, ?1 || '/' || ?2)";
+
+pub fn page_key_summary(conn: &Connection, limit: u32) -> StoreResult<Vec<HistoryRow>> {
+    let limit = usize::try_from(limit.min(SUMMARY_LIMIT)).unwrap_or(usize::MAX);
+    if limit == 0 {
+        return Ok(Vec::new());
+    }
+    let mut statement = conn.prepare_cached("SELECT url, visited_ms, id, title FROM visits")?;
+    let mut rows = statement.query([])?;
+    let mut pages: HashMap<String, PageTally> = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let url = text_at(row, 0)?;
+        let doc = document_key(url);
+        let route = route_of(url);
+        let tally = if route.is_empty() {
+            match pages.get_mut(doc) {
+                Some(tally) => tally,
+                None => pages.entry(doc.to_owned()).or_default(),
+            }
+        } else {
+            pages.entry(format!("{doc}{route}")).or_default()
+        };
+        tally.count(url, row.get(1)?, row.get(2)?, text_at(row, 3)?);
+    }
+    Ok(top_rows(pages, limit))
+}
+
+fn tally_matching(
+    rows: &mut rusqlite::Rows<'_>,
+    doc: &str,
+    route: &str,
+    tally: &mut PageTally,
+) -> StoreResult<()> {
+    while let Some(row) = rows.next()? {
+        let row_url = text_at(row, 0)?;
+        if document_key(row_url) == doc && route_of(row_url) == route {
+            tally.count(row_url, row.get(1)?, row.get(2)?, text_at(row, 3)?);
+        }
+    }
+    Ok(())
+}
+
+pub fn page_key_summary_of(conn: &Connection, url: &str) -> StoreResult<Option<HistoryRow>> {
+    let doc = document_key(url);
+    let route = route_of(url);
+    let mut tally = PageTally::default();
+    if route.is_empty() {
+        let mut statement = conn.prepare_cached(SUMMARY_OF_DOCUMENT)?;
+        let mut rows = statement.query(params![doc])?;
+        tally_matching(&mut rows, doc, route, &mut tally)?;
+    } else {
+        let mut statement = conn.prepare_cached(SUMMARY_OF_ROUTE)?;
+        let mut rows = statement.query(params![doc, route])?;
+        tally_matching(&mut rows, doc, route, &mut tally)?;
+    }
+    Ok((tally.visits() > 0).then(|| tally.into_row()))
 }
 
 pub fn page(
@@ -280,7 +369,10 @@ fn site_of(url: &str) -> String {
     if !keeps_url(url) {
         return String::new();
     }
-    let after_scheme = url.split_once("://").map_or("", |(_, rest)| rest);
+    let after_scheme = url
+        .split_once("://")
+        .map_or("", |(_, rest)| rest)
+        .trim_start_matches(['/', '\\']);
     let authority = after_scheme.split(['/', '?', '#', '\\']).next();
     let authority = authority.unwrap_or_default();
     let host = authority.rsplit('@').next().unwrap_or_default();

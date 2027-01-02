@@ -101,12 +101,14 @@ pub fn compact_phone(phone: &str) -> String {
     }
 }
 
-pub fn display_phone(phone: &str) -> String {
-    let mut digits: String = phone.chars().filter(char::is_ascii_digit).collect();
-    if digits.len() == 11 && digits.starts_with('1') {
-        digits.remove(0);
-    }
-    if digits.len() != 10 {
+fn display_phone(phone: &str, from: Option<&str>) -> String {
+    const NANP: &str = "AG AI AS BB BM BS CA DM DO GD GU JM KN KY LC MP MS PR SX TC TT US VC VG VI";
+    let all: String = phone.chars().filter(char::is_ascii_digit).collect();
+    let rest = all.strip_prefix('1').filter(|rest| rest.len() == 10);
+    let digits = rest.unwrap_or(&all);
+    let plus = phone.trim_start().starts_with('+');
+    let american = (plus && rest.is_some()) || (!plus && from.is_none_or(|c| NANP.contains(c)));
+    if digits.len() != 10 || !american || digits.starts_with(['0', '1']) {
         return phone.to_owned();
     }
     format!("+1 {}-{}-{}", &digits[..3], &digits[3..6], &digits[6..])
@@ -260,7 +262,7 @@ pub fn network_of(number: &str) -> &'static str {
         "amex"
     } else if prefix(4) == 6011 || prefix(2) == 65 || (644..=649).contains(&prefix(3)) {
         "discover"
-    } else if (300..=305).contains(&prefix(3)) || [36, 38, 39].contains(&prefix(2)) {
+    } else if matches!(prefix(3), 300..=305 | 309) || [36, 38, 39].contains(&prefix(2)) {
         "diners"
     } else if (3528..=3589).contains(&prefix(4)) {
         "jcb"
@@ -349,7 +351,7 @@ pub fn importable_address(
             && digits
                 .iter()
                 .enumerate()
-                .all(|(i, c)| c.is_ascii_digit() || (i == 5 && *c == '-'));
+                .all(|(i, c)| c.is_ascii_digit() || (digits.len() == 10 && i == 5 && *c == '-'));
         if !address.contains_key("state") || !(five || nine) {
             return None;
         }
@@ -401,11 +403,12 @@ pub fn same_value(key: &str, a: &str, b: &str) -> bool {
                     .filter(|c| c.is_alphanumeric())
                     .collect::<String>()
                     .to_lowercase()
-                    .chars()
-                    .take(5)
-                    .collect()
             };
-            clean(a) == clean(b)
+            let (a, b) = (clean(a), clean(b));
+            let zip = [&a, &b].iter().all(|code| {
+                matches!(code.len(), 5 | 9) && code.bytes().all(|c| c.is_ascii_digit())
+            });
+            a == b || (zip && a.len() != b.len() && a[..5] == b[..5])
         }
         _ => folded(a) == folded(b),
     }
@@ -462,13 +465,10 @@ pub fn summary(address: &Map<String, Value>, country: &dyn Fn(&str) -> String) -
     if !place.is_empty() {
         lines.push(place);
     }
-    if let Some(code) = get("country") {
-        lines.push(country(&code));
-    }
+    let from = get("country");
+    lines.extend(from.as_deref().map(country));
     lines.extend(get("email"));
-    if let Some(phone) = get("phone") {
-        lines.push(display_phone(&phone));
-    }
+    lines.extend(get("phone").map(|p| display_phone(&p, from.as_deref())));
     lines
 }
 
@@ -608,7 +608,7 @@ pub fn address_offer(
         match field {
             "address" => address_block(fields, &country),
             "phone" => get(fields, "phone")
-                .map(|p| display_phone(&p))
+                .map(|p| display_phone(&p, get(fields, "country").as_deref()))
                 .unwrap_or_default(),
             _ => get(fields, keys[0]).unwrap_or_default(),
         }
@@ -697,6 +697,51 @@ mod tests {
     }
 
     #[test]
+    fn every_card_range_ends_where_its_network_does() {
+        for (prefixes, network) in [
+            (&["4"][..], "visa"),
+            (&["51", "55", "2221", "2720"], "mastercard"),
+            (&["34", "37"], "amex"),
+            (&["6011", "644", "649", "65"], "discover"),
+            (&["300", "305", "309", "36", "38", "39"], "diners"),
+            (&["3528", "3589"], "jcb"),
+            (&["62"], "unionpay"),
+            (
+                &[
+                    "50", "56", "2220", "2721", "33", "6010", "6012", "643", "306", "308", "310",
+                    "3527", "3590", "61", "63",
+                ],
+                "card",
+            ),
+        ] {
+            for prefix in prefixes {
+                assert_eq!(network_of(&format!("{prefix:0<16}")), network, "{prefix}");
+            }
+        }
+    }
+
+    #[test]
+    fn only_american_phone_numbers_get_the_american_format() {
+        for (country, phone, shown) in [
+            ("DK", "+45 12 34 56 78", "+45 12 34 56 78"),
+            ("US", "+65 6123 4567", "+65 6123 4567"),
+            ("FR", "06 12 34 56 78", "06 12 34 56 78"),
+            ("MX", "55 2345 6789", "55 2345 6789"),
+            ("CN", "138 1234 5678", "138 1234 5678"),
+            ("MX", "+1 (555) 123-4567", "+1 555-123-4567"),
+            ("US", "1-555-123-4567", "+1 555-123-4567"),
+            ("CA", "555 123 4567", "+1 555-123-4567"),
+        ] {
+            let address = json!({ "country": country, "phone": phone });
+            let lines = summary(address.as_object().unwrap(), &str::to_owned);
+            assert_eq!(lines, [country, shown]);
+        }
+        let address = json!({ "phone": "5551234567" });
+        let lines = summary(address.as_object().unwrap(), &str::to_owned);
+        assert_eq!(lines, ["+1 555-123-4567"]);
+    }
+
+    #[test]
     fn addresses_validate_and_merge_like_the_old_app() {
         let region =
             |v: &str, _: &str| -> Option<String> { (v.len() == 2).then(|| v.to_uppercase()) };
@@ -717,7 +762,58 @@ mod tests {
         assert_eq!(fields["id"], "s1");
         assert!(same_state("NY", "New York"));
         assert!(same_value("phone", "+1 555 123 4567", "5551234567"));
-        assert_eq!(display_phone("5551234567"), "+1 555-123-4567");
+        assert_eq!(display_phone("5551234567", None), "+1 555-123-4567");
+    }
+
+    #[test]
+    fn postal_codes_differ_by_any_character_but_zip_plus_four_matches_its_zip() {
+        for (a, b) in [
+            ("K1A 0B1", "K1A 0B2"),
+            ("SW1A 1AA", "SW1A 1AB"),
+            ("100-0001", "100-0005"),
+            ("78701-1234", "78701-5678"),
+            ("78701", "78702-1234"),
+        ] {
+            assert!(!same_value("postalCode", a, b), "{a} {b}");
+        }
+        for (a, b) in [
+            ("K1A 0B1", "k1a0b1"),
+            ("78701", "78701-1234"),
+            ("78701-1234", "78701"),
+        ] {
+            assert!(same_value("postalCode", a, b), "{a} {b}");
+        }
+        let saved = vec![json!({
+            "id": "ca1",
+            "street": "100 Queen St",
+            "city": "Ottawa",
+            "postalCode": "K1A 0B1",
+            "country": "CA",
+        })];
+        let corrected = json!({
+            "street": "100 Queen St",
+            "city": "Ottawa",
+            "postalCode": "K1A 0B2",
+            "country": "CA",
+        });
+        let (kind, payload, _) = address_offer(&saved, corrected.as_object().unwrap()).unwrap();
+        assert_eq!(kind, "address");
+        assert_eq!(payload["title"], "Save address?");
+    }
+
+    #[test]
+    fn us_zip_codes_need_five_or_nine_digits() {
+        let region = |_: &str, _: &str| Some("US".to_owned());
+        let accepts = |zip: &str| {
+            let raw = json!({ "street": "1 Main St", "city": "Austin", "state": "TX", "postalCode": zip, "country": "US" });
+            importable_address(&raw, &region).is_some()
+        };
+        for good in ["78701", "787011234", "78701-1234"] {
+            assert!(accepts(good), "{good}");
+        }
+        for bad in ["78701-123", "78701-12345", "7870-11234", "78701-"] {
+            assert!(!accepts(bad), "{bad}");
+        }
     }
 
     #[test]

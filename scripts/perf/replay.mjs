@@ -3,9 +3,9 @@ import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 import { REPLAY_OBJECT, REPLAY_SESSION } from "../../apps/site/src/data/telemetry.ts";
 import { clickhouse, telemetryEnv } from "../dev/telemetry-env.mjs";
+import { collectEvents, reportHtml } from "./replay-report.mjs";
 
 const PLAYER_VERSION = "2.1.6";
 const PLAYER_FILES = { js: "dist/rrweb-player.umd.min.cjs", css: "dist/style.min.css" };
@@ -41,7 +41,7 @@ for (let d = new Date(start); d <= new Date(end.getTime() + 86400000); d = new D
   days.add(d.toISOString().slice(0, 10));
 }
 
-const chunks = [];
+const files = [];
 for (const day of days) {
   const res = await fetch(`${env.REPLAYS_URL}${day}/${session}/`, { headers: { ...auth, Accept: "application/json" } });
   if (res.status === 404) continue;
@@ -49,20 +49,22 @@ for (const day of days) {
   for (const entry of (await res.json()).Entries ?? []) {
     const name = entry.FullPath.split("/").pop();
     const match = REPLAY_OBJECT.exec(name);
-    if (!match) continue;
-    const file = await fetch(`${env.REPLAYS_URL}${day}/${session}/${name}`, { headers: auth });
-    if (!file.ok) throw new Error(`replays: ${file.status} for ${name}`);
-    const bytes = Buffer.from(await file.arrayBuffer());
-    const body = JSON.parse((match[2] ? gunzipSync(bytes) : bytes).toString("utf8"));
-    chunks.push({ seq: Number(match[1]), events: body.events ?? [] });
+    if (match) files.push({ seq: Number(match[1]), gzipped: Boolean(match[2]), name, url: `${env.REPLAYS_URL}${day}/${session}/${name}` });
   }
 }
-if (chunks.length === 0) {
+if (files.length === 0) {
   console.error(`No replay chunks for ${session} (looked in ${[...days].join(", ")}). Replays are kept 30 days.`);
   process.exit(1);
 }
-chunks.sort((a, b) => a.seq - b.seq);
-const events = chunks.flatMap((c) => c.events).sort((a, b) => a.timestamp - b.timestamp);
+files.sort((a, b) => a.seq - b.seq);
+
+const { events, loaded } = await collectEvents(files, async (file) => {
+  const res = await fetch(file.url, { headers: auth });
+  if (!res.ok) throw new Error(`replays: ${res.status} for ${file.name}`);
+  return res;
+});
+if (loaded === 0) throw new Error(`replays: ${files[0].name} is too large to load`);
+if (loaded < files.length) console.error(`This replay is too large to load whole: the report has the first ${loaded} of ${files.length} chunks.`);
 
 const cache = join(homedir(), ".cache/ardia/rrweb-player", PLAYER_VERSION);
 mkdirSync(cache, { recursive: true });
@@ -77,18 +79,7 @@ const asset = async (path) => {
 };
 const [js, css] = await Promise.all([asset(PLAYER_FILES.js), asset(PLAYER_FILES.css)]);
 
-const safe = (s) => s.replaceAll("</script", "<\\/script");
-const html = `<!doctype html><html><head><meta charset="utf-8"><title>Replay ${session}</title>
-<style>${css}</style><style>body{margin:0;padding:16px;background:#1b1a18;color:#eee;font:13px system-ui}p{margin:0 0 12px}</style></head>
-<body><p>Session ${session} · ${chunks.length} chunk(s) · ${events.length} events</p><div id="player"></div>
-<script>${safe(js)}</script>
-<script>
-const events = ${safe(JSON.stringify(events))};
-const width = Math.min(window.innerWidth - 32, 1280);
-const Player = rrwebPlayer.Player ?? rrwebPlayer.default ?? rrwebPlayer;
-new Player({ target: document.getElementById("player"), props: { events, width, height: Math.round(width * 0.6), autoPlay: false } });
-</script></body></html>`;
 const out = join(tmpdir(), `ardia-replay-${session}.html`);
-writeFileSync(out, html);
+writeFileSync(out, reportHtml({ session, chunks: loaded, events, js, css }));
 console.log(out);
 if (args.includes("--open")) execFileSync("open", [out]);

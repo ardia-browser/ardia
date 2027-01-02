@@ -53,9 +53,12 @@ struct DeckBottomBar: View {
 struct DeckSearchField: View {
   let deck: DeckModel
 
-  @State private var text = ""
   @FocusState private var focused: Bool
   @Environment(\.glassClarity) private var clarity
+
+  private var queryBinding: Binding<String> {
+    Binding(get: { deck.query }, set: { deck.setQuery($0) })
+  }
 
   var body: some View {
     HStack(spacing: Spacing.tight) {
@@ -64,16 +67,16 @@ struct DeckSearchField: View {
         .dynamicTypeSize(.large)
         .foregroundStyle(.primary)
         .accessibilityHidden(true)
-      TextField(DeckCopy.searchTabs, text: $text)
+      TextField(DeckCopy.searchTabs, text: queryBinding)
         .font(.callout)
         .textInputAutocapitalization(.never)
         .autocorrectionDisabled()
         .submitLabel(.search)
         .focused($focused)
         .onSubmit { focused = false }
-      if !text.isEmpty {
+      if !deck.query.isEmpty {
         Button {
-          text = ""
+          deck.setQuery("")
         } label: {
           Image(systemName: "xmark.circle.fill")
             .foregroundStyle(.primary)
@@ -85,11 +88,9 @@ struct DeckSearchField: View {
       }
     }
     .padding(.leading, Spacing.page)
-    .padding(.trailing, text.isEmpty ? Spacing.page : 2)
+    .padding(.trailing, deck.query.isEmpty ? Spacing.page : 2)
     .frame(maxWidth: .infinity, minHeight: BarInsets.control, maxHeight: BarInsets.control)
     .clarityGlass(clarity.glass.interactive(), clarity: clarity, in: .capsule)
-    .onChange(of: text) { _, query in deck.setQuery(query) }
-    .onChange(of: deck.side) { _, _ in text = "" }
   }
 }
 

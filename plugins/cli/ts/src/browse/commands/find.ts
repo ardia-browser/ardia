@@ -1,4 +1,5 @@
 import { sleep } from "../cdp/cancel.ts";
+import { plural } from "../changes/report.ts";
 import { BrowseError, ConnectionLost, OutcomeUnknown, Usage } from "../daemon-errors.ts";
 import { Result } from "../daemon/render.ts";
 import { flag } from "../metrics.ts";
@@ -226,7 +227,7 @@ async function byVisibleText(
   const more = named.length > MAX_CANDIDATES ? ` (and ${named.length - MAX_CANDIDATES} more)` : "";
   const lines = listed.map((item) => `  ${shown} "${shownName(item.name)}" [ref=${item.ref.slice(1)}]`).join("\n");
   throw new BrowseError(
-    `${named.length} ${shown}s show the text "${name}"${more} (no ${shown} is named that, so their visible text was matched), so nothing was clicked. Use one of their refs (or --nth <n>, from 0):\n${lines}`,
+    `${named.length} ${plural(shown, named.length)} show the text "${name}"${more} (no ${shown} is named that, so their visible text was matched), so nothing was clicked. Use one of their refs (or --nth <n>, from 0):\n${lines}`,
     { candidates: listed, matchedBy: "visible_text" },
     "ambiguous",
   );
@@ -267,7 +268,7 @@ export async function findRole(
         }
       }
     }
-    const hint = (altHint || "") + (close.length && name !== null ? `; the ${shown}s here are: ${close.map((text) => `"${shownName(text)}"`).join(", ")}` : "");
+    const hint = (altHint || "") + (close.length && name !== null ? `; the ${plural(shown, 2)} here are: ${close.map((text) => `"${shownName(text)}"`).join(", ")}` : "");
     const where = scope === null ? "on this page" : `inside --within "${scope.label}"`;
     return new RoleMiss(`No ${shown}${named} ${where}`, hint, { candidates: close }, ofRole, role, shown, name, frame);
   };
@@ -297,7 +298,7 @@ export async function findRole(
   const kind = how === "exact" ? "are named exactly" : "have names containing";
   const fix = how === "exact" ? "Use one of their refs (or --nth <n>, from 0)" : "Use a ref, or the full name (or --nth <n>, from 0)";
   const lines = listed.map((item) => `  ${shown} "${shownName(item.name)}" [ref=${item.ref.slice(1)}]`).join("\n");
-  throw new BrowseError(`${found.length} ${shown}s ${kind} "${name}"${more}, so nothing was clicked. ${fix}:\n${lines}`, { candidates: listed }, "ambiguous");
+  throw new BrowseError(`${found.length} ${plural(shown, found.length)} ${kind} "${name}"${more}, so nothing was clicked. ${fix}:\n${lines}`, { candidates: listed }, "ambiguous");
 }
 
 export const FIND_FLAGS = { "--name": "value", "--exact": "bool", "--partial": "bool", "--no-humanize": "bool", "--nth": "value", ...WITHIN_FLAG } as const;

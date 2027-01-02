@@ -20,6 +20,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "chrome/browser/ardia/ac_extension_sites_internal.h"
 #include "chrome/browser/ardia/ac_extension_summary.h"
+#include "chrome/browser/ardia/ac_extensions_reload.h"
 #include "chrome/browser/ardia/ac_scripts_policy.h"
 #include "chrome/browser/extensions/api/developer_private/extension_info_generator.h"
 #include "chrome/browser/extensions/extension_install_prompt.h"
@@ -57,14 +58,22 @@ using extensions::Extension;
 using extensions::ExtensionRegistry;
 
 const Extension* Find(Profile* profile, const std::string& id) {
-  return ExtensionRegistry::Get(profile)->GetExtensionById(
-      id, ExtensionRegistry::EVERYTHING);
+  if (!profile) {
+    return nullptr;
+  }
+  ExtensionRegistry* registry = ExtensionRegistry::Get(profile);
+  return registry
+             ? registry->GetExtensionById(id, ExtensionRegistry::EVERYTHING)
+             : nullptr;
 }
 
 const extensions::ManagementAPIDelegate* ManagementDelegate(Profile* profile) {
-  return extensions::ManagementAPI::GetFactoryInstance()
-      ->Get(profile)
-      ->GetDelegate();
+  if (!profile) {
+    return nullptr;
+  }
+  extensions::ManagementAPI* api =
+      extensions::ManagementAPI::GetFactoryInstance()->Get(profile);
+  return api ? api->GetDelegate() : nullptr;
 }
 
 base::DictValue Entry(const developer::ExtensionInfo& info) {
@@ -285,9 +294,14 @@ class ExtensionsState : public ProfileState {
 };
 
 bool UserMayModify(Profile* profile, const Extension* extension) {
-  return extensions::ExtensionSystem::Get(profile)
-      ->management_policy()
-      ->UserMayModifySettings(extension, nullptr);
+  if (!profile || !extension) {
+    return false;
+  }
+  extensions::ExtensionSystem* system =
+      extensions::ExtensionSystem::Get(profile);
+  extensions::ManagementPolicy* policy =
+      system ? system->management_policy() : nullptr;
+  return policy && policy->UserMayModifySettings(extension, nullptr);
 }
 
 void LiftPolicyBlockIfAllowed(Profile* profile, const std::string& id) {
@@ -398,21 +412,35 @@ AC_PROFILE_CALL(ac_extensions_set_enabled) {
   }
   extensions::ExtensionRegistry* registry =
       extensions::ExtensionRegistry::Get(profile);
-  const bool enabled = registry->enabled_extensions().Contains(id) ||
-                       registry->terminated_extensions().Contains(id);
-  if (enable == enabled) {
+  if (!registry) {
+    return call.TakeReply().Error("No such extension");
+  }
+  const bool enabled = registry->enabled_extensions().Contains(id);
+  const bool stopped = registry->terminated_extensions().Contains(id);
+  if (enable == enabled && !stopped) {
     return call.TakeReply().Ok();
   }
   if (!enable) {
-    ardia::ManagementDelegate(profile)->DisableExtension(
+    const extensions::ManagementAPIDelegate* delegate =
+        ardia::ManagementDelegate(profile);
+    if (!delegate) {
+      return call.TakeReply().Error("The extension can't be changed");
+    }
+    delegate->DisableExtension(
         profile, nullptr, id,
         extensions::disable_reason::DISABLE_USER_ACTION);
     return call.TakeReply().Ok();
   }
-  if (extensions::ExtensionSystem::Get(profile)
-          ->management_policy()
-          ->MustRemainDisabled(extension, nullptr)) {
+  extensions::ExtensionSystem* system =
+      extensions::ExtensionSystem::Get(profile);
+  extensions::ManagementPolicy* policy =
+      system ? system->management_policy() : nullptr;
+  if (!policy || policy->MustRemainDisabled(extension, nullptr)) {
     return call.TakeReply().Error("The extension can't be changed");
+  }
+  if (stopped) {
+    return ardia::ReloadExtension(profile, extension, base::FilePath(),
+                                  call.TakeReply());
   }
   ardia::StateFor<ardia::ExtensionsState>(profile).Enable(
       extension, call.TakeReply());

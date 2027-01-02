@@ -254,6 +254,11 @@ UI
   its data arrived and it isn't shown a second later. A step within the page never starts either: its new address ends
   the watch. A swipe or the page's own Back doesn't name its entry, so a second try needs an address that is in the
   history once. A lost page always has `isLoading` true.
+- `FullPageScreenshots` answers the system screenshot with the front page as a PDF and the part on screen, so the
+  editor offers Full Page. It answers nothing for an Incognito tab, or when the page is covered, scaled, or changed while
+  WebKit drew the PDF. A new layer that takes the page's place must make `frontPage` refuse. A bar, toast or banner at the
+  edge, such as the save password offer, needs no check of its own: the page is still on screen and the PDF never shows
+  them. The editor itself opens only on a real iPhone.
 - After a Stop during a redirect to another site, WebKit can drop the load without a callback and keep `isLoading` and
   `url` on it. `StoppedLoad` ends it on our side; read `WebTab.pageURL`, not `webView.url`, for the page on screen. The
   dropped load is also in WebKit's saved state, so the tab keeps its last save while that still holds the page on screen.
@@ -385,6 +390,13 @@ UI
   link menu has no Peek item. On Duo the card sits inside the page card (`PeekMetrics.duoMargin`) and Open as Tab
   grows to that card; a fold change keeps the Peek and lays it out again.
 
+- Reader (`ReaderView.swift`), page summaries (`SummaryStage.swift`, `PageSummarySnippet.swift`) and Browse for Me
+  (`ResearchView.swift`) wrap extracted page and query text in `InReadingDirection` (`ReadingDirection` in
+  `ArdiaDesign`) so each block starts on the side its own letters read from (#20427). Letter counts decide, non-letters
+  such as digits and directional marks are skipped, ties go right, and `.writingDirection(strategy: .layoutBased)`
+  keeps mixed paragraphs aligned to that base direction while `article.source`, reading time and `.code` keep
+  `.default`.
+
 Security (every external input is untrusted)
 - Every URL from typing, pasting, links, intents, widgets, extensions or sync goes through `validate_external_url`
   in `omnibox`. Typed or pasted `data:`, `blob:` and `file:` are blocked at the top level, and `javascript:`
@@ -408,6 +420,8 @@ Security (every external input is untrusted)
 - `ardiaMedia` and the password scripts run in isolated content worlds. Password fill is main frame only, https
   only, origin checked, fills on tap, and is off in private tabs.
 - Download names lose control, bidi and path characters and are length capped. https to http redirects are refused.
+- A `.pkpasses` bundle opens in Wallet on iOS 27 and later (#20104). PassKit's archive initializers start there; its older
+  one takes unpacked passes, so iOS 26 would need our own ZIP reader for page data. There a bundle opens in Quick Look.
 - Ids come from the system random source. Secrets are zeroized in Rust and never logged. The log bridge passes only
   static codes.
 - Copy Link from a private tab writes a local-only pasteboard item that expires after two minutes.

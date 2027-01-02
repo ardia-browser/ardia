@@ -14,9 +14,12 @@ struct PageSummarySnippet: View {
       HStack(spacing: Spacing.small) {
         Favicon(image: nil, pageURL: url?.absoluteString, isPrivate: false, size: FaviconSize.shareHeader)
         VStack(alignment: .leading, spacing: Spacing.scale[2]) {
-          Text(title)
-            .textRole(.label)
-            .lineLimit(2)
+          InReadingDirection(title) {
+            Text(title)
+              .textRole(.label)
+              .lineLimit(2)
+              .frame(maxWidth: .infinity, alignment: .leading)
+          }
           if let host = url.flatMap({ WebLink.host(of: $0.absoluteString) }) {
             Text(host)
               .textRole(.supporting)
@@ -25,14 +28,20 @@ struct PageSummarySnippet: View {
           }
         }
       }
-      VStack(alignment: .leading, spacing: Spacing.tight) {
-        ForEach(lines.enumerated(), id: \.offset) { _, line in
-          HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
-            Text(verbatim: "•")
-              .foregroundStyle(SemanticColor.supporting.scheme.style)
-              .accessibilityHidden(true)
-            Text(line)
-              .fixedSize(horizontal: false, vertical: true)
+      InReadingDirection(lines) {
+        VStack(alignment: .leading, spacing: Spacing.tight) {
+          ForEach(lines.enumerated(), id: \.offset) { _, line in
+            InReadingDirection(line) {
+              HStack(alignment: .firstTextBaseline, spacing: Spacing.tight) {
+                Text(verbatim: "•")
+                  .foregroundStyle(SemanticColor.supporting.scheme.style)
+                  .accessibilityHidden(true)
+                Text(line)
+                  .fixedSize(horizontal: false, vertical: true)
+                  .frame(maxWidth: .infinity, alignment: .leading)
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+            }
           }
         }
       }

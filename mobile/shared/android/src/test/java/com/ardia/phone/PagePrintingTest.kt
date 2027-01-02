@@ -13,6 +13,7 @@ import com.ardia.browser.PageRequest
 import com.ardia.browser.PageState
 import com.ardia.browser.PageTone
 import com.ardia.browser.ReadableContent
+import com.ardia.browser.VisitKind
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -38,7 +39,7 @@ class PagePrintingTest {
         override val find: StateFlow<FindResult?> = MutableStateFlow(null)
         override val fullscreen: StateFlow<FullscreenVideo?> = MutableStateFlow(null)
         override val events: SharedFlow<PageEvent> = MutableSharedFlow()
-        override fun load(url: String) = Unit
+        override fun load(url: String, kind: VisitKind) = Unit
         override fun reload() = Unit
         override fun stop() = Unit
         override fun goBack() = false

@@ -59,6 +59,7 @@ function merged(fallback: Value, given: Value): Value {
 function themeNew(args: Args, where: Places, io: Io): number {
   const name = args["name"] as string;
   files.checkThemeName(name);
+  if (name === "none") throw new ConfigError("none can't be a theme's name: ardia theme use none goes back to Ardia's own look");
   const target = where.theme(name);
   if (lexists(target)) throw new ConfigError(`${target} already exists`);
   const schema = files.findSchema(where, files.THEME_SCHEMA);
@@ -122,7 +123,7 @@ function existingTheme(where: Places, name: string): string {
   const path = where.theme(name);
   const legacy = where.legacy?.theme(name);
   if (!exists(path) && legacy !== undefined && isFile(legacy)) throw new ConfigError(`${name} is in ${where.legacy?.themes}. To use it: ${copyThemes(where, quoteShellWord(legacy))}`);
-  if (!exists(path)) throw new ConfigError(`no theme named ${name} in ${where.themes}${didYouMean(name, files.themeNames(where))} (ardia theme new ${name} makes one)`);
+  if (!exists(path)) throw new ConfigError(`no theme named ${name} in ${where.themes}${didYouMean(name, files.themeNames(where))}${name === "none" ? "" : ` (ardia theme new ${name} makes one)`}`);
   return path;
 }
 

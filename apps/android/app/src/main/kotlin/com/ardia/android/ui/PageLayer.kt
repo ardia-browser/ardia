@@ -67,6 +67,7 @@ import com.ardia.android.browse.Browser
 import com.ardia.android.browse.Surface
 import com.ardia.android.browse.selected
 import com.ardia.android.browse.parseTone
+import com.ardia.android.media.shownTabs
 import com.ardia.android.reading.PinchPageHost
 import com.ardia.android.theme.LocalBarLook
 import com.ardia.android.theme.MaterialType
@@ -95,7 +96,7 @@ import kotlin.math.abs
 import kotlin.math.roundToInt
 
 @Composable
-internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?, cover: RestoreCover) {
+internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlayerView, deckTransition: DeckTransitionController, trayColor: Color?, cover: RestoreCover, covered: Boolean) {
     val scheme = MaterialTheme.colorScheme
     val density = LocalDensity.current
     val snapshot by browser.snapshot.collectAsState()
@@ -179,8 +180,8 @@ internal fun BrowsingSurface(browser: Browser, page: Page?, miniPlayer: MiniPlay
                     scaleY = pose.scale
                 },
         ) {
-            PageLayer(browser, page)
             val preview = deckTransition.active
+            PageLayer(browser, page, uncovered = !covered && preview == null && cover == RestoreCover.Hidden && settling == null && !activeDrag)
             if (preview?.phase == DeckTransitionPhase.SettlingTab) {
                 TabSwipeCard(
                     browser, preview.tab, pictureRevision,
@@ -343,7 +344,7 @@ internal fun Modifier.blockPreviewTouches() = pointerInput(Unit) {
 }
 
 @Composable
-fun PageLayer(browser: Browser, page: Page?) {
+fun PageLayer(browser: Browser, page: Page?, uncovered: Boolean) {
     val selectedTheme by remember(browser) {
         browser.selectedTab.map { parseTone(it?.themeColor) }.distinctUntilChanged()
     }.collectAsState(initial = parseTone(browser.selectedTab.value?.themeColor))
@@ -362,7 +363,7 @@ fun PageLayer(browser: Browser, page: Page?) {
         Column(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars).background(tone?.let { Color(it) } ?: scheme.surface))
             Box(Modifier.fillMaxWidth().weight(1f)) {
-                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showDeck)
+                if (page != null) PinchPageHost(page, browser.reading, swipe, browser::showTabs, uncovered)
             }
         }
     }
@@ -467,7 +468,7 @@ internal fun BrowsingBar(
     val fullscreen = page?.fullscreen?.collectAsState()?.value
     val webView = page?.view?.collectAsState()?.value as? WebView
     val density by rememberUpdatedState(LocalDensity.current.density)
-    val line = remember(snapshot, tab.id) { if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate } }
+    val line = remember(snapshot, tab.id) { snapshot.shownTabs(tab.isPrivate) }
     val model = remember(
         state.url,
         tab.url,
@@ -567,7 +568,7 @@ internal fun BrowsingBar(
                             PageBar(
                                 model = model,
                                 recentTabs = recent,
-                                onTabs = browser::showDeck,
+                                onTabs = browser::showTabs,
                                 onPickTab = browser::showTab,
                                 onNewTab = { browser.newTabLike(tab) },
                                 onCloseTab = { browser.closeTab(tab.id) },

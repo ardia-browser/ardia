@@ -35,17 +35,18 @@ const DAY = 86_400_000;
 const QUANTUM = 5 * 60_000;
 
 export function windowFor(range: RangeKey, zone = UTC, at = Date.now()): Window {
-  const now = Math.ceil(at / QUANTUM) * QUANTUM;
+  const next = (Math.floor(at / QUANTUM) + 1) * QUANTUM;
+  const now = next - 1;
   const buckets: number[] = [];
   if (range === "24h") {
     const start = startOfHour(now, zone) - 23 * HOUR;
     for (let t = start; t <= now; t += HOUR) buckets.push(t);
-    return { range, step: "hour", start, end: now, prevStart: start - (now - start), buckets, zone };
+    return { range, step: "hour", start, end: now, prevStart: start - (next - start), buckets, zone };
   }
   const days = range === "7d" ? 7 : range === "30d" ? 30 : 90;
   const start = range === "all" ? startOfDay(DATA_START_MS, zone) : addDays(startOfDay(now, zone), -(days - 1), zone);
   for (let t = start; t <= now; t = addDays(t, 1, zone)) buckets.push(t);
-  return { range, step: "day", start, end: now, prevStart: range === "all" ? null : start - (now - start), buckets, zone };
+  return { range, step: "day", start, end: now, prevStart: range === "all" ? null : start - (next - start), buckets, zone };
 }
 
 export const stepMs = (step: Step) => (step === "hour" ? HOUR : DAY);

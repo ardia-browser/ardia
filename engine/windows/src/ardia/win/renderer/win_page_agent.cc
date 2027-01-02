@@ -122,14 +122,15 @@ class WinPageAgent : public content::RenderFrameObserver,
   static void PrepareSubframe(blink::WebLocalFrame* web_frame) {
     if (!web_frame) return;
     blink::WebFrame* top = web_frame->Top();
-    if (!top || !top->IsWebLocalFrame()) return;
+    if (!top) return;
     content::RenderFrame* rf = content::RenderFrame::FromWebFrame(web_frame);
     WinPageAgent* agent = rf ? WinPageAgent::For(rf) : nullptr;
     if (!agent || agent->IsInstalledForCurrentContext() || !agent->Scriptable()) {
       return;
     }
-    content::RenderFrame* top_rf =
-        content::RenderFrame::FromWebFrame(top->ToWebLocalFrame());
+    content::RenderFrame* top_rf = top->IsWebLocalFrame()
+        ? content::RenderFrame::FromWebFrame(top->ToWebLocalFrame())
+        : nullptr;
     WinPageAgent* top_agent = top_rf ? WinPageAgent::For(top_rf) : nullptr;
     std::string cfg = agent->pending_config_json_;
     if (cfg.empty() && top_agent) {

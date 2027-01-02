@@ -3,6 +3,7 @@ mod platform;
 use std::path::{Path, PathBuf, is_separator};
 
 pub type OnChange = Box<dyn Fn(Vec<String>) + Send + Sync>;
+pub type OnWrite = Box<dyn Fn(PathBuf) + Send + Sync>;
 
 pub fn resolved(path: &str) -> String {
     std::fs::canonicalize(path)

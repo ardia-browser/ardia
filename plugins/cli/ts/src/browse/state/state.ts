@@ -8,10 +8,10 @@ import { envelopeGone } from "../cdp/raw.ts";
 import { BrowseError, CdpError, ConnectionLost, Usage } from "../daemon-errors.ts";
 import { announce, type Caller, pairedSocket, sameCaller } from "../daemon/announce.ts";
 import { release as releaseClaims } from "../daemon/claims.ts";
-import { type Endpoint, unreachableMessage } from "../endpoint.ts";
+import { DEVTOOLS_ENDPOINT_METHOD, type Endpoint, unreachableMessage } from "../endpoint.ts";
 import { clock, flag, spent } from "../metrics.ts";
 import { wallSeconds } from "../tokens.ts";
-import { APP_TAB, appActiveTarget, appTabError, appTabMap, type AppTabMeta, appTabTarget } from "./apptabs.ts";
+import { APP_TAB, appActiveTarget, appTabError, appTabMap, type AppTabMeta, appTabTarget, controlSocket, releaseControlGrant } from "./apptabs.ts";
 import { detachedError, type Element, Page, quiet, WORLD_NAME } from "./page.ts";
 import * as pierce from "./pierce.ts";
 import { type Json, record } from "./records.ts";
@@ -201,10 +201,12 @@ async function gate<T>(work: (() => Promise<T>)[], width: number): Promise<T[]> 
 }
 
 export function processStart(pid: number): string {
-  if (process.platform === "darwin" && libcLoaded()) {
+  if (process.platform === "win32" || (process.platform === "darwin" && libcLoaded())) {
     try {
       return processBasicInfo(pid)?.started ?? "";
-    } catch {}
+    } catch {
+      if (process.platform === "win32") return "";
+    }
   }
   try {
     const found = spawnSync("ps", ["-o", "lstart=", "-p", String(pid)], { encoding: "utf8", timeout: 2000, env: { ...process.env, LC_ALL: "C" } });
@@ -346,6 +348,7 @@ export class State extends Refs implements temptabs.TempTabState {
   announced: Caller | null = null;
   private currentTarget: string | null = null;
   private discovering = false;
+  private readonly pairingTabs = new Map<string, AbortController>();
 
   constructor(
     readonly config: StateConfig,
@@ -431,7 +434,7 @@ export class State extends Refs implements temptabs.TempTabState {
     try {
       await browser.open();
     } catch (error) {
-      await shield(() => browser.close());
+      await shield(() => this.closeLink(browser, endpoint));
       throw error;
     } finally {
       await announcing;
@@ -450,7 +453,7 @@ export class State extends Refs implements temptabs.TempTabState {
         this.browser = null;
         for (const page of this.pages.values()) page.detach();
         this.sessions.clear();
-        await shield(() => browser.close());
+        await shield(() => this.closeLink(browser, endpoint));
       }
       throw error;
     } finally {
@@ -476,11 +479,21 @@ export class State extends Refs implements temptabs.TempTabState {
   }
 
   async disconnect(): Promise<void> {
+    this.stopAllPairing();
     const browser = this.browser;
     this.browser = null;
     for (const page of this.pages.values()) page.detach();
     this.sessions.clear();
-    if (browser !== null) await browser.close();
+    if (browser !== null) await this.closeLink(browser, this.endpoint);
+  }
+
+  private async closeLink(browser: Browser, endpoint: Endpoint | null): Promise<void> {
+    try {
+      await browser.close();
+    } finally {
+      const control = endpoint?.control;
+      if (typeof control === "string") releaseControlGrant(control, null, DEVTOOLS_ENDPOINT_METHOD);
+    }
   }
 
   async refreshTargets(timeout?: number): Promise<Json[]> {
@@ -532,6 +545,7 @@ export class State extends Refs implements temptabs.TempTabState {
   }
 
   forgetTarget(targetId: string): void {
+    this.stopPairing(targetId);
     this.usedAt.delete(targetId);
     const page = this.pages.get(targetId);
     const lost = this.asLost(targetId);
@@ -654,13 +668,34 @@ export class State extends Refs implements temptabs.TempTabState {
     return app !== undefined && this.recordedTabs()?.get(app)?.target === targetId;
   }
 
+  private stopPairing(targetId: string): void {
+    const stop = this.pairingTabs.get(targetId);
+    if (stop === undefined) return;
+    this.pairingTabs.delete(targetId);
+    stop.abort();
+  }
+
+  private stopAllPairing(): void {
+    for (const stop of this.pairingTabs.values()) stop.abort();
+    this.pairingTabs.clear();
+  }
+
   pairOpenedLater(targetId: string): void {
-    withSignal(null, () => {
+    if (controlSocket(this) === null) return;
+    this.stopPairing(targetId);
+    const stop = new AbortController();
+    this.pairingTabs.set(targetId, stop);
+    withSignal(stop.signal, () => {
       void (async () => {
-        for (let attempt = 0; attempt < PAIR_TRIES; attempt += 1) {
-          if (attempt > 0) await sleep(PAIR_WAIT);
-          if (!this.created.has(targetId) || this.endpoint === null || this.recorded(targetId)) return;
-          await appTabMap(this).catch(() => undefined);
+        try {
+          for (let attempt = 0; attempt < PAIR_TRIES; attempt += 1) {
+            if (stop.signal.aborted || !this.created.has(targetId) || this.endpoint === null || controlSocket(this) === null || this.recorded(targetId)) return;
+            await appTabMap(this).catch(() => undefined);
+            if (attempt + 1 >= PAIR_TRIES || stop.signal.aborted || !this.created.has(targetId) || this.endpoint === null || controlSocket(this) === null || this.recorded(targetId)) return;
+            await sleep(PAIR_WAIT, stop.signal, true);
+          }
+        } finally {
+          if (this.pairingTabs.get(targetId) === stop) this.pairingTabs.delete(targetId);
         }
       })().catch(() => {});
     });

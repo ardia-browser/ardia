@@ -26,10 +26,15 @@ the release selected by its official plugin pin.
 - **Windows** installs the same way as macOS and Linux, from the `windows-x64` or `windows-arm64` plugin folder (its
   manifest runs `bin/ardia.exe`; `fetch` refuses a Windows folder whose programs don't end in `.exe`, `.com`, `.cmd` or
   `.bat` or aren't in the archive). The app lists Command Line on Windows only once the pin has that folder, so it
-  ships in two steps: a release here has to carry `cli-plugin-<version>-windows-{x64,arm64}.tar.gz`
+  ships in two steps: `release-plugins.yml` publishes `cli-plugin-<version>-windows-{x64,arm64}.tar.gz`
   and `ardia-cli-<version>-windows-{x64,arm64}.tar.gz` (tag `cli-v<version>`), then `official-plugins.py pin cli
   <version>` here pins all four alongside the macOS and Linux ones. After a release pins them, every later
-  `pin cli` requires them.
+  `pin cli` requires them. The job names its CPU in `ARDIA_CLI_PLATFORM`, because Git Bash on the Arm64 runner reports
+  x64, and `cli-check-build.sh` checks both `.exe` files against it.
+  The Windows `ardia.exe` ships unsigned on purpose: SignPath has no production certificate yet and no artifact
+  configuration for the CLI, and test-signed files are never distributed (`scripts/build/windows/windows.md` › Windows
+  Authenticode signing, #7402). The pinned SHA-256 still protects the install. Once signing exists, sign before packing,
+  because the pin covers the packed bytes.
   Linking a program adds `%LOCALAPPDATA%\Ardia\bin` to the account PATH. Open a new terminal to pick up the change.
   Ardia removes its entry after the last program is unlinked and leaves existing entries alone. For native programs,
   the folder holds both a compatibility `.cmd` and an `.exe` that passes arguments directly to the current version.
@@ -40,8 +45,7 @@ the release selected by its official plugin pin.
 - **Two installers, on purpose.** `plugins/cli/install.sh` is the source: edit that one, and the next CLI release
   publishes it. `packaging/cli/install.sh` is the pinned release's copy, which `scripts/build/linux/package.py` puts in the
   Linux packages, and `scripts/release/official-plugins.py check` fails when it isn't. They differ from an edit until its
-  release is pinned: never copy the packaged one back over the source or publish it. The 0.11.0 copy deletes leases while it
-  prunes, which can remove a version in use (ardia-browser/plugins#410). Move both together with
+  release is pinned: never copy the packaged one back over the source or publish it. Move both together with
   `scripts/release/official-plugins.py pin --write-installer packaging/cli/install.sh cli <version>`.
 
 ## Installing it

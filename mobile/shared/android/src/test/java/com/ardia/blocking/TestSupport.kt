@@ -87,7 +87,8 @@ internal class FakeDownloader : FilterListDownloader {
     override suspend fun fetch(url: String, etag: String?, lastModified: String?, allowExpensive: Boolean): FetchResponse {
         calls.incrementAndGet()
         synchronized(requests) { requests += Request(url, etag, allowExpensive) }
-        if (!online || (expensive && !allowExpensive)) throw NetworkUnavailableException()
+        if (!online) throw NetworkUnavailableException()
+        if (expensive && !allowExpensive) throw ExpensiveNetworkException()
         val reply = synchronized(replies) { replies[url] } ?: throw java.net.UnknownHostException(url)
         val meanwhile = beforeReply
         beforeReply = null

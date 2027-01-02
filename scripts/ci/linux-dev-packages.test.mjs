@@ -63,6 +63,7 @@ test("linux-dev-packages composite action installs offline, propagates exit code
   assert.equal(install.if, "inputs.wait_dir == ''");
   assert.equal(install.env.ARDIA_APT_OFFLINE, "1");
   assert.equal(install.env.ARDIA_APT_EATMYDATA, "1");
+  assert.equal(install.env.ARDIA_APT_LISTS_MAX_DAYS, "7");
   assert.equal(
     install.env.ARDIA_APT_CACHE_READ_ONLY,
     "${{ inputs.save_cache != 'true' || steps.apt-cache.outputs.cache-hit == 'true' || github.event_name != 'push' || github.ref != 'refs/heads/main' }}",
@@ -78,12 +79,20 @@ test("linux-dev-packages composite action installs offline, propagates exit code
   mkdirSync(join(dir, "scripts/build/linux"), { recursive: true });
   writeFileSync(
     join(dir, "scripts/build/linux/apt-install.sh"),
-    '#!/usr/bin/env bash\necho "cache=$ARDIA_APT_CACHE pkgs=$*"\nif [ "${WRITE_MANIFEST:-0}" = 1 ]; then mkdir -p "$ARDIA_APT_CACHE"; echo "abc  a.deb" > "$ARDIA_APT_CACHE/manifest"; fi\nexit "${APT_RC:-0}"\n',
+    '#!/usr/bin/env bash\necho "cache=$ARDIA_APT_CACHE pkgs=$*"\nif [ "${WRITE_MANIFEST:-0}" = 1 ]; then mkdir -p "$ARDIA_APT_CACHE"; echo "abc  a.deb" > "$ARDIA_APT_CACHE/manifest"; fi\nif [ "${WRITE_PACKAGES:-0}" = 1 ]; then mkdir -p "$ARDIA_APT_CACHE"; printf "libxcb1-dev\\nxvfb\\n" > "$ARDIA_APT_CACHE/packages"; fi\nif [ -n "${WRITE_FETCHED:-}" ]; then mkdir -p "$ARDIA_APT_CACHE"; printf "%s\\n" "$WRITE_FETCHED" > "$ARDIA_APT_CACHE/lists-fetched"; fi\nexit "${APT_RC:-0}"\n',
     { mode: 0o755 },
   );
 
+  const cases = [
+    [0, "0", "0", "", "false"],
+    [0, "1", "1", "", "false"],
+    [0, "1", "1", "0", "false"],
+    [0, "1", "0", "1798860000", "false"],
+    [0, "1", "1", "1798860000", "true"],
+    [42, "1", "1", "1798860000", undefined],
+  ];
   for (const background of ["false", "true"]) {
-    for (const [rc, writeManifest, expectedSaveReady] of [[0, "0", "false"], [0, "1", "true"], [42, "1", undefined]]) {
+    for (const [rc, writeManifest, writePackages, writeFetched, expectedSaveReady] of cases) {
       const home = mkdtempSync(join(dir, "home-"));
       const temp = mkdtempSync(join(dir, "tmp-"));
       const output = join(temp, "output");
@@ -97,6 +106,8 @@ test("linux-dev-packages composite action installs offline, propagates exit code
         BACKGROUND: background,
         APT_RC: String(rc),
         WRITE_MANIFEST: writeManifest,
+        WRITE_PACKAGES: writePackages,
+        WRITE_FETCHED: writeFetched,
       };
       const run = (script, extra = {}) => spawnSync("bash", ["-c", script], {
         cwd: dir,

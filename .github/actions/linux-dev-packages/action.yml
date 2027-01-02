@@ -74,6 +74,7 @@ runs:
         BACKGROUND: ${{ inputs.background }}
         ARDIA_APT_OFFLINE: "1"
         ARDIA_APT_EATMYDATA: "1"
+        ARDIA_APT_LISTS_MAX_DAYS: "7"
         ARDIA_APT_CACHE_READ_ONLY: ${{ inputs.save_cache != 'true' || steps.apt-cache.outputs.cache-hit == 'true' || github.event_name != 'push' || github.ref != 'refs/heads/main' }}
         ARDIA_APT_REFRESH_CACHE: ${{ inputs.save_cache == 'true' && steps.apt-cache.outputs.cache-hit != 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       run: |
@@ -109,7 +110,8 @@ runs:
         if [ "$rc" != 0 ]; then
           exit "$rc"
         fi
-        if [ -s "$HOME/.cache/ardia-dev-apt/manifest" ]; then
+        fetched_at=$(cat "$HOME/.cache/ardia-dev-apt/lists-fetched" 2>/dev/null || true)
+        if [ -s "$HOME/.cache/ardia-dev-apt/manifest" ] && [ -s "$HOME/.cache/ardia-dev-apt/packages" ] && [[ "$fetched_at" =~ ^[1-9][0-9]{0,10}$ ]]; then
           echo "save_ready=true" >> "$GITHUB_OUTPUT"
         else
           echo "save_ready=false" >> "$GITHUB_OUTPUT"

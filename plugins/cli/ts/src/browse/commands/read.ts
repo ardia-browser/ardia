@@ -54,6 +54,10 @@ function boxText(value: number): string {
   return Number.isInteger(value) ? String(value) : String(value);
 }
 
+const GET_NO_ARG = new Set(["cdp-url", "title", "url"]);
+const GET_ONE_ARG = new Set(["count", "texts", "values", "boxes", "text", "html", "value", "box", "styles"]);
+const GET_TWO_ARGS = new Set(["attr", "attrs"]);
+
 export async function cmdGet(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, given] = parse(argv, SELECTOR_FLAG, SELECTOR_ALIAS);
   const args = withSelector(options, given, 1, given[0] === "attr" || given[0] === "attribute" || given[0] === "attrs" ? 1 : 0);
@@ -63,6 +67,12 @@ export async function cmdGet(ctx: Ctx, argv: string[]): Promise<Result> {
     flag("guessed_syntax", true);
   }
   const what = args[0] as string;
+  if (!GET_NO_ARG.has(what) && !GET_ONE_ARG.has(what) && !GET_TWO_ARGS.has(what)) {
+    throw new Usage(`Unknown get subcommand: ${what}`);
+  }
+  if (GET_NO_ARG.has(what) && args.length !== 1) throw new Usage(`Usage: ardia browse get ${what}`);
+  if (GET_ONE_ARG.has(what) && args.length !== 2) throw new Usage(`Usage: ardia browse get ${what} <selector>`);
+  if (GET_TWO_ARGS.has(what) && args.length !== 3) throw new Usage(`Usage: ardia browse get ${what} <selector> <name>`);
   if (what === "cdp-url") {
     await ctx.state.connect();
     const endpoint = ctx.state.endpoint;
@@ -83,14 +93,12 @@ export async function cmdGet(ctx: Ctx, argv: string[]): Promise<Result> {
     return new Result({ url: page.url }, page.url);
   }
   if (what === "count") {
-    need(args, 2, "get count <selector>");
     const frame = frameOrMain(ctx, page);
     let count = Number(await page.call("(s) => ardiaBrowse.queryAll(s).length", [args[1]], { frame, read: true }));
     if (count === 0) count = await pierce.countAll(page, frame, args[1] as string);
     return new Result({ count, selector: args[1] }, String(count));
   }
   if (what === "texts") {
-    need(args, 2, "get texts <selector>");
     const frame = frameOrMain(ctx, page);
     const raw = await page.call("(s) => ardiaBrowse.queryAll(s).slice(0, 1000).map((el) => (el.innerText != null ? el.innerText : el.textContent || '').trim())", [args[1]], { frame, read: true });
     let texts = Array.isArray(raw) ? raw.map((item) => String(item ?? "")) : [];
@@ -98,7 +106,6 @@ export async function cmdGet(ctx: Ctx, argv: string[]): Promise<Result> {
     return new Result({ texts, selector: args[1] }, texts.join("\n"), true);
   }
   if (what === "attrs") {
-    need(args, 3, "get attrs <selector> <name>");
     const sel = args[1] as string;
     const name = args[2] as string;
     let attrs: (string | null)[];
@@ -115,7 +122,6 @@ export async function cmdGet(ctx: Ctx, argv: string[]): Promise<Result> {
     return new Result({ attrs, attribute: name, selector: sel }, attrs.map((v) => v ?? "").join("\n"), true);
   }
   if (what === "values") {
-    need(args, 2, "get values <selector>");
     const sel = args[1] as string;
     let values: (string | null)[];
     if (parseRef(sel)) {
@@ -153,7 +159,6 @@ export async function cmdGet(ctx: Ctx, argv: string[]): Promise<Result> {
     return new Result({ values, selector: sel }, values.map((v) => v ?? "").join("\n"), true);
   }
   if (what === "boxes") {
-    need(args, 2, "get boxes <selector>");
     const sel = args[1] as string;
     let boxes: { x: number; y: number; width: number; height: number }[];
     if (parseRef(sel)) {
@@ -175,7 +180,6 @@ export async function cmdGet(ctx: Ctx, argv: string[]): Promise<Result> {
     }
     return new Result({ boxes, selector: sel }, boxes.map((b) => `${boxText(b.x)},${boxText(b.y)} ${boxText(b.width)}x${boxText(b.height)}`).join("\n"), true);
   }
-  need(args, 2, `get ${what} <selector>`);
   let element: Element;
   [page, element] = await resolve(ctx, args[1] as string);
   let origin = originOf(page, element.frame);
@@ -194,7 +198,6 @@ export async function cmdGet(ctx: Ctx, argv: string[]): Promise<Result> {
     return new Result({ value }, value === null || value === undefined ? "" : String(value), true);
   }
   if (what === "attr") {
-    need(args, 3, "get attr <selector> <name>");
     const value = await page.call("(el, n) => el.getAttribute(n)", [element, args[2]], { frame });
     return new Result({ attribute: args[2], value }, value === null || value === undefined ? "" : String(value), true);
   }
@@ -235,7 +238,7 @@ export async function elementIs(page: Page, element: Element, what: string): Pro
 
 export async function cmdIs(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  need(args, 2, "is visible|enabled|checked <selector>");
+  if (args.length !== 2) throw new Usage("Usage: ardia browse is visible|enabled|checked <selector>");
   const what = args[0] as string;
   checkedState(what, "is subcommand");
   const [page, element] = await resolve(ctx, args[1] as string);
@@ -252,6 +255,7 @@ function ms(value: unknown): string {
 
 export async function cmdVitals(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
+  if (args.length > 1) throw new Usage("Usage: ardia browse vitals [url]");
   const page = args.length ? await currentOrNew(ctx) : await ctx.state.page();
   if (args.length) {
     refuseOnBorrowed(ctx, page, "navigate");
@@ -292,12 +296,13 @@ export async function cmdDiff(ctx: Ctx, argv: string[]): Promise<Result> {
       { "-b": "--baseline", "-s": "--selector", "-c": "--compact", "-d": "--depth", "-i": "--interactive" },
     );
     if (extra.length > 0) throw new Usage(`diff snapshot takes the file to compare with as --baseline <file>, not ${extra.join(" ")}`);
+    const depth = intOption(options["depth"]);
     const before = options["baseline"] ? readTextFile(ctx.path(options["baseline"] as string)) : (ctx.state.lastSnapshot ?? "");
     const page = await ctx.state.page();
     const [after] = await take(ctx.state, page, {
       interactive: Boolean(options["interactive"]),
       compact: Boolean(options["compact"]),
-      depth: options["depth"] ? intArg(options["depth"] as string) : null,
+      depth,
       selector: (options["selector"] as string | undefined) ?? null,
     });
     return diffResult(before, after);
@@ -312,7 +317,7 @@ export async function cmdDiff(ctx: Ctx, argv: string[]): Promise<Result> {
       { "-s": "--selector", "-c": "--compact", "-d": "--depth" },
     );
     if (positional.length !== 2) throw new Usage("Usage: ardia browse diff url <url1> <url2>");
-    const depth = options["depth"] ? intArg(options["depth"] as string) : null;
+    const depth = intOption(options["depth"]);
     const page = await currentOrNew(ctx);
     refuseOnBorrowed(ctx, page, "navigate");
     const shots: Uint8Array[] = [];

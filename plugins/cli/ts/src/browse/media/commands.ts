@@ -646,6 +646,7 @@ export async function diffScreenshot(ctx: Ctx, argv: string[]): Promise<Result> 
     { "-b": "--baseline", "-o": "--output", "-t": "--threshold", "-s": "--selector" },
   );
   if (!options["baseline"] || extra.length > 0) throw new BrowseError("Usage: ardia browse diff screenshot --baseline <file> [--output <file>] [--threshold 0.1]");
+  const threshold = options["threshold"] !== undefined ? pyFloatArg(options["threshold"] as string) : 0.1;
   const baselineFile = ctx.path(options["baseline"] as string);
   let baseline: Uint8Array;
   try {
@@ -664,7 +665,7 @@ export async function diffScreenshot(ctx: Ctx, argv: string[]): Promise<Result> 
   }
   const current = await capturePng(page, Boolean(options["full"]), clip, "png", null, 1, true, true);
   const output = options["output"] ? ctx.path(options["output"] as string) : defaultPath(ctx, "png").replaceAll("screenshot-", "diff-");
-  const result = comparison(baseline, current, options["threshold"] ? pyFloatArg(options["threshold"] as string) : 0.1, output);
+  const result = comparison(baseline, current, threshold, output);
   return new Result(result, comparisonText(result));
 }
 

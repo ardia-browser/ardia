@@ -544,6 +544,11 @@ impl TestAppContext {
             .simulate_decorations_change(decorations);
     }
 
+    #[allow(missing_docs)]
+    pub fn simulate_window_display_change(&self, window: AnyWindowHandle, display: DisplayId) {
+        self.test_window(window).simulate_move_to_display(display);
+    }
+
     /// Simulates connecting a display.
     pub fn simulate_display_added(
         &self,

@@ -754,6 +754,9 @@ On Windows, `display` is the device name of the monitor with the largest overlap
 `\\.\DISPLAY1`). For a minimized window, Windows uses its position before minimization. If the host can't identify
 a monitor, `display` is `null` and the other geometry fields are still available.
 
+On Linux, `display` is GPUI's display ID as a decimal string, or `null` when the display is unknown.
+Wayland identifies the output. X11 identifies the X screen, which can span several monitors.
+
 `windows.setFullScreen` answers once the window got there, not when the change starts: it runs the menu's own command
 (`std:toggleFullScreen:`) if the window isn't already there, then watches the window's real state. It is `refused` for a
 hidden or minimized window, while a page is full screen in the window, and while an earlier `windows.setFullScreen` for

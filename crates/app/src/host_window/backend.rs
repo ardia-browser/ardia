@@ -70,8 +70,9 @@ fn watch<V: gpui::Render + 'static>(
     let app = Arc::downgrade(coordinator);
     let weak = app.clone();
     let id = id.clone();
-    let record = move |window: &gpui::Window| {
+    let record = move |window: &gpui::Window, cx: &gpui::App| {
         let Some(app) = weak.upgrade() else { return };
+        let display = window.display(cx).map(|d| u64::from(d.id()).to_string());
         let bounds = window.bounds();
         let frame = LogicalRect::new(
             bounds.origin.x.into(),
@@ -100,7 +101,7 @@ fn watch<V: gpui::Render + 'static>(
             WindowGeometry {
                 frame,
                 flags,
-                display: None,
+                display,
             },
         );
         drop(bridge);
@@ -108,13 +109,22 @@ fn watch<V: gpui::Render + 'static>(
             app.wake();
         }
     };
+    let connected = record.clone();
+    let displays = cx.observe_displays(move |event, cx| {
+        if matches!(
+            event,
+            gpui::DisplayEvent::Added(_) | gpui::DisplayEvent::Removed(_)
+        ) {
+            let _ = handle.update(cx, |_, window, cx| connected(window, cx));
+        }
+    });
     let _ = handle.update(cx, |_, window, cx| {
-        record(window);
+        record(window, cx);
         let resized = record.clone();
         let tells_size = cx.compositor_name() != ui::window::X11_COMPOSITOR;
         let waiting = Rc::new(Cell::new(false));
         cx.observe_window_bounds(window, move |_, window, cx| {
-            resized(window);
+            resized(window, cx);
             if !tells_size || waiting.replace(true) {
                 return;
             }
@@ -129,7 +139,11 @@ fn watch<V: gpui::Render + 'static>(
             .detach();
         })
         .detach();
-        cx.observe_window_visibility(window, move |_, _, window, _| record(window))
+        let moved = record.clone();
+        cx.observe_window_display(window, move |_, window, cx| moved(window, cx))
+            .detach();
+        cx.on_release(move |_, _| drop(displays)).detach();
+        cx.observe_window_visibility(window, move |_, _, window, cx| record(window, cx))
             .detach();
     });
 }

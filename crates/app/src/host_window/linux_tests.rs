@@ -3,6 +3,7 @@ use crate::host_window::{self, conformance::coordinator};
 #[gpui::test]
 fn linux_geometry_follows_gpui_bounds_and_visibility(cx: &mut gpui::TestAppContext) {
     let _threads = crate::test_fixtures::AppThreads::may_wake_windows(cx);
+    use serde_json::json;
     use ui::UiHost;
 
     let app = coordinator("hw-linux");
@@ -15,6 +16,14 @@ fn linux_geometry_follows_gpui_bounds_and_visibility(cx: &mut gpui::TestAppConte
         handle
     });
     assert!(host_window::is_visible(&app, &id));
+    let params = json!({ "window": id.as_str() });
+    let geometry = || app.answer_control("windows.geometry", &params).unwrap();
+    assert_eq!(geometry()["display"], "1");
+    let second = gpui::DisplayId::new(0);
+    cx.simulate_display_added(second, None);
+    assert_eq!(geometry()["display"], "1");
+    cx.simulate_window_display_change(handle, second);
+    assert_eq!(geometry()["display"], "0");
     cx.simulate_window_resize(handle, gpui::size(gpui::px(910.), gpui::px(641.)));
     let frame = host_window::geometry(&app, &id).unwrap().frame;
     assert_eq!((frame.width, frame.height), (910., 641.));
@@ -22,7 +31,13 @@ fn linux_geometry_follows_gpui_bounds_and_visibility(cx: &mut gpui::TestAppConte
     assert!(!host_window::is_visible(&app, &id));
     cx.simulate_window_visibility_change(handle, gpui::WindowVisibility::Visible);
     assert!(host_window::is_visible(&app, &id));
+    assert_eq!(geometry()["display"], "0");
+    cx.simulate_display_removed(second);
+    assert_eq!(geometry().get("display"), Some(&json!(null)));
+    cx.simulate_display_added(second, None);
+    assert_eq!(geometry()["display"], "0");
     app.unregister_gpui_bridge(&id);
+    cx.simulate_window_display_change(handle, gpui::DisplayId::new(1));
     assert!(host_window::geometry(&app, &id).is_none());
 }
 

@@ -420,6 +420,7 @@ fn split_rows_over_top_apps_full_split_limit_and_scrolled_selected_pill(cx: &mut
 
 #[gpui::test]
 fn a_group_header_scrolled_far_out_of_the_list_lets_its_hover_go(cx: &mut TestAppContext) {
+    let _clock = SteppedClock::start();
     let b = Side::open(cx);
     let [g1, g2] = b.tabs(cx, ["g1", "g2"]);
     let g = b.group(cx, &[&g1, &g2], "G");
@@ -453,9 +454,14 @@ fn a_group_header_scrolled_far_out_of_the_list_lets_its_hover_go(cx: &mut TestAp
     v.run_until_parked();
     assert!(hovered(cx));
     b.scroll(cx, header.center(), -1500., 4);
+    b.next_frames(cx, FRAME.as_millis() as u64);
     assert_eq!(b.bounds(cx, "group-header"), None);
     b.scroll(cx, header.center() + point(px(0.), px(200.)), 1500., 4);
-    assert!(b.bounds(cx, "group-header") == Some(header) && !hovered(cx));
+    b.next_frames(cx, FRAME.as_millis() as u64);
+    assert_eq!(b.bounds(cx, "group-header"), Some(header));
+    assert!(!hovered(cx));
+    b.next_frames(cx, crate::sidebar::SCROLL_SETTLE.as_millis() as u64);
+    assert!(!hovered(cx));
 }
 
 #[gpui::test]

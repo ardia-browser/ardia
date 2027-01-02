@@ -806,8 +806,11 @@ SLOT
     echo stopped >"$run/status"
     exit 0
   fi
-  trap - HUP PIPE INT TERM
+  ended=""
+  trap 'ended=1' PIPE INT TERM
   nohup bash "$run/job" >>"$run/out" 2>>"$run/err" </dev/null &
+  trap - HUP PIPE INT TERM
+  [ -z "$ended" ] || exit 143
   shown_out=0
   shown_err=0
   pump() {

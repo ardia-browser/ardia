@@ -138,6 +138,16 @@ case " $FAKE_SSH_CUT_STREAM " in
     fi
     ;;
 esac
+case " $FAKE_SSH_STOP_AT_LAUNCH " in
+  *" $target "*)
+    if [ "$*" = "bash -s" ]; then
+      script=$(cat)
+      launch='  nohup bash'
+      exec bash -c "\${script/"$launch"/  kill -TERM \\$\\$
+$launch}"
+    fi
+    ;;
+esac
 case " $FAKE_SSH_FINISH_LATE " in
   *" $target "*)
     if [ "$*" = "bash -s" ]; then
@@ -637,6 +647,21 @@ test("stopping a --host run stops the command on that Mac, even right as it star
     const slot = spawnSync(join(repo, "scripts/dev/agent", "locked"), ["cargo", "--wait", "0", "--", "true"], { env: env(), encoding: "utf8", timeout: 10_000 });
     assert.equal(slot.status, 0, `${label}: the cargo slot is free again: ${slot.stderr}`);
   }
+});
+
+test("a --host run whose connection ends just as it launches still runs and cleans up", { skip: !canLock && "needs lockf or flock" }, async () => {
+  const home = remoteMac("mini9");
+  const marker = join(scratch, "launched-anyway");
+  const result = spawnSync(runScript, ["--host", "mini9", "--", "touch", marker], { cwd: repo, env: env({ FAKE_SSH_STOP_AT_LAUNCH: "mini9" }), encoding: "utf8", timeout: 60_000 });
+  const clean = () => {
+    const left = remoteLeftovers(home);
+    return left.worktrees === 1 && left.refs === "";
+  };
+  for (let tries = 0; tries < 400 && !clean(); tries += 1) await new Promise((r) => setTimeout(r, 50));
+  const left = remoteLeftovers(home);
+  for (const run of left.runs.split("\n").filter(Boolean)) rmSync(join(home, ".cache", "ardia-agent-run", run), { recursive: true });
+  assert.equal(existsSync(marker), true, `the command ran: ${result.stderr}`);
+  assert.deepEqual({ worktrees: left.worktrees, refs: left.refs }, { worktrees: 1, refs: "" });
 });
 
 test("--host says so when the other Mac can't check the snapshot out", { skip: !canLock && "needs lockf or flock" }, () => {

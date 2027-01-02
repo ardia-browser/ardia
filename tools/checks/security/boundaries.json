@@ -431,6 +431,18 @@
       ]
     },
     {
+      "id": "windows-page-links:isolated-frame",
+      "detected": false,
+      "source": "frame",
+      "guard": "For a different renderer, only active live HTTP(S) documents in the primary frame tree with non-opaque origins on the same schemeful site can receive link settings. Fenced frames are excluded. Reports require transient activation in the sending frame. Peek and split still need a matching unspent native mouse-up for the tab. Only the main frame can request automatic other-site peeks or report themes and favicons.",
+      "checks": [
+        "engine/windows/src/ardia/win/page_links.cc#ScriptableDocument",
+        "engine/windows/src/ardia/win/page_links_session.cc#FrameCommitted",
+        "engine/windows/src/ardia/win/page_links_peek.cc#PeekLink",
+        "engine/windows/tests/isolated_links.test.mjs"
+      ]
+    },
+    {
       "id": "chromium-page-message:peekGone",
       "source": "frame",
       "guard": "Clears that frame's peek state only",

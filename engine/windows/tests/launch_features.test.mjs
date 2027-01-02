@@ -178,7 +178,7 @@ test("Linux and Windows defer subframe page-script worlds until trusted input", 
   assert.match(linuxChannel, /if \(LinuxAutoplayBlocked\(frame->GetOutermostMainFrame\(\)->GetLastCommittedURL\(\),/);
   const winAgent = read("../src/ardia/win/renderer/win_page_agent.cc");
   assert.match(winAgent, /blink::SetArdiaSubframeInputHook\(&WinPageAgent::PrepareSubframe\)/);
-  assert.match(winAgent, /if \(!top \|\| !top->IsWebLocalFrame\(\)\) return;/);
+  assert.match(winAgent, /if \(!top\) return;/);
   assert.match(winAgent, /if \(cfg\.empty\(\) && \(!top_agent \|\| top_agent->context_\.IsEmpty\(\)\)\) return;/);
   assert.match(winAgent, /ClearSubframePendingConfig\(\);/);
 });

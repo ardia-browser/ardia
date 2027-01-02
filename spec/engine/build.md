@@ -374,9 +374,14 @@ Every desktop launch parses passkey CBOR and chunked HTTP replies with Chromium'
 decoders (`RustyJpegFeature`, `RustyIcoFeature`) stay off on purpose: in 159 they draw truncated JPEGs differently and
 report the wrong size for a multi-size icon that loads slowly.
 
-Every desktop launch gives each origin its own process (`OriginKeyedProcessesByDefault`), where Chromium 159 shares one
-between a site's subdomains. A site opts out with `Origin-Agent-Cluster: ?0`. `StrictOriginIsolation` stays off on
-purpose: it ignores that header and breaks sites that share data through `document.domain`.
+Desktop launches enable Chromium's `OriginKeyedProcessesByDefault` so a site's subdomains normally run in separate
+processes. Sites using `document.domain` can opt out with `Origin-Agent-Cluster: ?0`. `StrictOriginIsolation` would
+ignore that header, so it stays off. To restore Chromium's default grouping for a launch, pass
+`--disable-features=OriginKeyedProcessesByDefault`.
+
+On Windows the browser sends link settings to isolated same-site frames when they commit. These frames cannot
+read the top frame's copy. They still wait for trusted input before installing the link handler, and the browser
+checks the sending frame's user activation as well as the tab's native mouse-up for Peek and split view.
 
 `LazyKeyedServiceInstantiation` defers services such as autofill until first use. The default and a bare enable
 keep all three extension parameters off so extension services still start with the profile. An explicit disable,

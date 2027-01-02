@@ -460,6 +460,7 @@ settings! {
     appearance: "appearance" => Appearance = Appearance::Auto, any, true;
     adaptive_dark_mode: "adaptiveDarkMode" => bool = false, any, true;
     adaptive_dark_mode_sites: "adaptiveDarkModeSites" => IndexMap<String, bool> = IndexMap::new(), any, true;
+    hdr_content: "hdrContent" => bool = true, any, true;
     page_scroll_bars: "pageScrollBars" => PageScrollBars = PageScrollBars::Thin, any, true;
     address_bar: "addressBar" => AddressBar = AddressBar::Toolbar, any, true;
     compact_toolbar: "compactToolbar" => bool = false, any, true;

@@ -146,6 +146,7 @@ pub const DESCRIBED: &[(&str, &str)] = &[
     ("appearance", "must be auto, light or dark"),
     ("adaptiveDarkMode", "must be true or false"),
     ("adaptiveDarkModeSites", "must be an object"),
+    ("hdrContent", "must be true or false"),
     ("pageScrollBars", "must be system or thin"),
     ("addressBar", "must be toolbar or sidebar"),
     ("compactToolbar", "must be true or false"),

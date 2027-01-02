@@ -128,6 +128,7 @@ impl AppCoordinator {
         self.sync_global_hotkey();
         self.apply_command_scroll_zoom(state.settings.command_scroll_zoom);
         self.apply_mouse_gestures(state.settings.mouse_gestures);
+        self.apply_hdr_content(state.settings.hdr_content);
         self.apply_middle_click_autoscroll(state.settings.middle_click_autoscroll);
     }
 }

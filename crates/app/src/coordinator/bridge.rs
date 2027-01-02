@@ -373,6 +373,7 @@ pub struct Bridge {
     pub offscreen: crate::control_ops::offscreen::Offscreen,
     pub(crate) relaunch: Option<crate::relaunch::RelaunchTarget>,
     pub(crate) gpu_access: crate::gpu_access::GpuAccess,
+    pub(crate) hdr_content_kept: Option<bool>,
     pub(crate) middle_click_autoscroll_kept: Option<bool>,
     pub(crate) windows_installer: Option<(u64, crate::windows_updates::Held)>,
     pub hidden: crate::hidden_windows::HiddenWindows,

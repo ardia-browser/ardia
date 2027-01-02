@@ -287,7 +287,9 @@ fn run(config: LaunchConfig, engine: Arc<MacEngine>, adopts: bool) -> anyhow::Re
         });
     }
     crate::launch_journey::mark_chromium();
-    let exit = engine.launch(&crate::middle_click_autoscroll::launch_options(&config));
+    let mut launch = crate::middle_click_autoscroll::launch_options(&config);
+    crate::hdr::apply_to(&config, &mut launch);
+    let exit = engine.launch(&launch);
     let outcome = std::mem::replace(&mut *acquired.borrow_mut(), Acquired::Waiting);
     let (coordinator, booted) = match outcome {
         Acquired::Owned(coordinator, booted) => (coordinator, booted),

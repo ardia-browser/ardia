@@ -108,6 +108,7 @@ pub const CONFIG_SETTING_KEYS: &[&str] = &[
     "appearance",
     "adaptiveDarkMode",
     "adaptiveDarkModeSites",
+    "hdrContent",
     "pageScrollBars",
     "addressBar",
     "compactToolbar",

@@ -7,6 +7,7 @@ import com.ardia.browser.SystemTrust
 import com.ardia.browser.reachesInternet
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.net.HttpURLConnection
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
@@ -20,7 +21,9 @@ class FetchResponse(
     val lastModified: String? = null,
 )
 
-class NetworkUnavailableException(message: String = "network unavailable") : IOException(message)
+open class NetworkUnavailableException(message: String = "network unavailable") : IOException(message)
+
+class ExpensiveNetworkException(message: String = "metered network") : NetworkUnavailableException(message)
 
 class ResponseTooLargeException : IOException("response too large")
 
@@ -49,14 +52,18 @@ class AndroidNetworkStatus(context: Context) : NetworkStatus {
         }
 }
 
-class HttpFilterListDownloader(
+class HttpFilterListDownloader internal constructor(
     private val network: NetworkStatus,
-    private val timeoutMillis: Int = 60_000,
+    private val timeoutMillis: Int,
+    private val openConnection: (URL) -> HttpURLConnection,
 ) : FilterListDownloader {
+    constructor(network: NetworkStatus, timeoutMillis: Int = 60_000) : this(network, timeoutMillis, SystemTrust::open)
+
     override suspend fun fetch(url: String, etag: String?, lastModified: String?, allowExpensive: Boolean): FetchResponse =
         withContext(Dispatchers.IO) {
-            if (!network.isOnline || (!allowExpensive && network.isExpensive)) throw NetworkUnavailableException()
-            val connection = SystemTrust.open(URL(url))
+            if (!network.isOnline) throw NetworkUnavailableException()
+            if (!allowExpensive && network.isExpensive) throw ExpensiveNetworkException()
+            val connection = openConnection(URL(url))
             try {
                 connection.connectTimeout = timeoutMillis
                 connection.readTimeout = timeoutMillis

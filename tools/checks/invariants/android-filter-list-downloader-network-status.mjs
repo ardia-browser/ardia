@@ -7,7 +7,7 @@ const bareDownloaderCalls = (source) => [...source.matchAll(/\bHttpFilterListDow
 const alwaysOnlineUses = (source) => [...source.matchAll(/\balwaysOnline\b/g)].map(([found]) => found);
 
 const downloaderDefaultNetwork = (source) =>
-  /\bclass\s+HttpFilterListDownloader\s*\([\s\S]*?\bnetwork\s*:\s*NetworkStatus\s*=/.test(source);
+  /\b(?:class\s+HttpFilterListDownloader(?:\s+internal\s+constructor)?|constructor)\s*\([^)]*\bnetwork\s*:\s*NetworkStatus\s*=/.test(source);
 
 test("Android filter-list downloaders always pass real NetworkStatus (#20899)", () => {
   assert.equal(bareDownloaderCalls("FilterLists(dir, store, HttpFilterListDownloader())").length, 1);
@@ -16,6 +16,10 @@ test("Android filter-list downloaders always pass real NetworkStatus (#20899)", 
   assert.equal(alwaysOnlineUses("HttpFilterListDownloader(AndroidNetworkStatus(app))").length, 0);
   assert.equal(
     downloaderDefaultNetwork("class HttpFilterListDownloader(\n    private val network: NetworkStatus = NetworkStatus.alwaysOnline,\n)"),
+    true,
+  );
+  assert.equal(
+    downloaderDefaultNetwork("constructor(network: NetworkStatus = NetworkStatus.alwaysOnline)"),
     true,
   );
   assert.equal(

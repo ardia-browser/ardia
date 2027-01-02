@@ -296,9 +296,15 @@ impl OnboardingWindowView {
             let flow_cx = view.context();
             view.flow.settle(&flow_cx);
         }
-        if !view.flow.redo && record.is_none() {
+        let saved_step = record.as_ref().and_then(|saved| saved.step.as_deref());
+        if saved_step != Some(view.flow.step.key()) {
             view.save_progress();
         }
+        let closing = cx.weak_entity();
+        window.on_window_should_close(cx, move |_, cx| {
+            let _ = closing.update(cx, |view, _| view.close_first_setup());
+            true
+        });
         let now = crate::sidebar::motion_clock::now();
         view.backdrop.aim(
             view.look.backdrop(crate::window::looks_active(window)),
@@ -428,13 +434,23 @@ impl OnboardingWindowView {
         if self.flow.redo {
             return;
         }
-        self.host.save_onboarding(OnboardingRecord {
-            completed: false,
+        self.host.save_onboarding(self.first_setup_record(false));
+    }
+
+    fn close_first_setup(&self) {
+        if !self.flow.redo && self.leaving.is_none() {
+            self.host.save_onboarding(self.first_setup_record(true));
+        }
+    }
+
+    fn first_setup_record(&self, completed: bool) -> OnboardingRecord {
+        OnboardingRecord {
+            completed,
             mode: self.flow.mode,
             step: Some(self.flow.step.key().to_owned()),
             source: self.flow.source.map(|s| s.key().to_owned()),
             preset: Some(self.flow.preset.key().to_owned()),
-        });
+        }
     }
 
     fn moved_from(&mut self, before: usize, cx: &FlowContext) {
@@ -781,13 +797,7 @@ impl OnboardingWindowView {
                 self.host
                     .set_sharing(true, telemetry::SharingSource::Onboarding, None);
             }
-            OnboardingRecord {
-                completed: true,
-                mode: self.flow.mode,
-                step: Some(self.flow.step.key().to_owned()),
-                source: self.flow.source.map(|s| s.key().to_owned()),
-                preset: Some(self.flow.preset.key().to_owned()),
-            }
+            self.first_setup_record(true)
         };
         self.host.save_onboarding(record);
         let now = crate::sidebar::motion_clock::now();

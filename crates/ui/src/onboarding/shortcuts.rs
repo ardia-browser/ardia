@@ -19,7 +19,10 @@ impl AppShortcuts for OnboardingWindowView {
             "onboarding:back" => self.back(window, cx),
             "onboarding:skip" => self.skip(false, window, cx),
             "onboarding:done" => self.finish(window, cx),
-            "std:closeWindow:" | "closeTab" => window.remove_window(),
+            "std:closeWindow:" | "closeTab" => {
+                self.close_first_setup();
+                window.remove_window();
+            }
             _ => return false,
         }
         true

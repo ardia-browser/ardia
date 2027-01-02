@@ -348,3 +348,54 @@ fn onboarding_keeps_mac_glyphs_on_the_mac(cx: &mut TestAppContext) {
         "{labels:?}"
     );
 }
+
+fn reopen_setup(
+    host: &std::sync::Arc<crate::mock::MockUiHost>,
+    cx: &mut TestAppContext,
+) -> gpui::WindowHandle<crate::onboarding::OnboardingWindowView> {
+    let shared: std::sync::Arc<dyn crate::UiHost> = host.clone();
+    let handle = cx
+        .update(|cx| crate::open_onboarding_picker(shared, false, cx))
+        .expect("setup opens")
+        .downcast()
+        .expect("an onboarding window");
+    cx.run_until_parked();
+    handle
+}
+
+#[gpui::test]
+fn closing_the_first_setup_finishes_it_and_quitting_does_not(cx: &mut TestAppContext) {
+    for close in ["titlebar", "std:closeWindow:", "closeTab", "quit"] {
+        let (host, handle) = onboarding_window(cx);
+        assert!(!host.onboarding_record().expect("progress").completed);
+        match close {
+            "titlebar" => {
+                assert!(gpui::VisualTestContext::from_window(handle.into(), cx).simulate_close());
+            }
+            "quit" => handle.with_view(cx, |_, window, _| window.remove_window()),
+            id => handle.with_view(cx, |view, window, cx| {
+                use crate::window::app_shortcuts::AppShortcuts as _;
+                assert!(view.run_own(id, window, cx));
+            }),
+        }
+        cx.run_until_parked();
+        let saved = host.onboarding_record().expect("a record");
+        assert_eq!(saved.completed, close != "quit", "{close}");
+    }
+}
+
+#[gpui::test]
+fn setup_moves_a_record_left_at_the_intro_to_the_step_it_shows(cx: &mut TestAppContext) {
+    for left_at in [None, Some("intro")] {
+        let (host, first) = onboarding_window(cx);
+        first.with_view(cx, |_, window, _| window.remove_window());
+        host.save_onboarding(crate::host::OnboardingRecord {
+            step: left_at.map(str::to_owned),
+            ..Default::default()
+        });
+        let _setup = reopen_setup(&host, cx);
+        let saved = host.onboarding_record().expect("a record");
+        assert_eq!(saved.step.as_deref(), Some("source"), "{left_at:?}");
+        assert!(!saved.completed);
+    }
+}

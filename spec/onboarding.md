@@ -27,6 +27,8 @@ even when the pointer moves over another choice.
 Quick setup asks for the browser, theme color, interface style when available, pins, system defaults
 and any available extras, then opens the welcome screen. Custom setup includes the detailed questions in the table.
 The setup control sits under the browser question. Switching modes keeps the selected browser and previous answers.
+Closing the first setup window counts as finishing it, so it doesn't open at the next launch. Settings › General ›
+Redo Setup… opens it again. Quitting Ardia partway through keeps the saved step, and the next launch resumes there.
 Scrolling forward, pressing Down or Page Down, or clicking the next question on the browser picker
 keeps a selected browser or skips an empty picker. Setup code entry and review require an explicit action.
 Review Each Step after applying a setup code opens Custom setup.

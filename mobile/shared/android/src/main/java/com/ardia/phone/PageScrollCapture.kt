@@ -106,7 +106,6 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
         var screen: Bitmap? = null
         val rendered by lazy { Rendered() }
         private var renders = false
-        var fixedHidden = false
         var cut = false
         var failed = false
         var tiles = 0
@@ -306,22 +305,19 @@ internal class PageScrollCapture(private val host: Host, private val idleLimitMi
 
     private suspend fun scrollTo(current: Session, area: Rect, pageHeight: Int): Int? {
         val page = current.page
-        val restyled = !current.fixedHidden
-        if (restyled) {
-            val changed = page.evaluate(PageScrollScripts.script(PageScrollScripts.HIDE_FIXED, current.key), SCRIPT_WAIT_MILLIS) ?: return quit(current, "the page didn't answer")
-            if (changed < 0) return quit(current, "the page changed")
-            current.fixedHidden = true
-        }
         val target = ScrollCapturePlan.scrollFor(current.start, area.top, area.bottom, current.viewport, pageHeight)
         val scale = page.scale
         val moves = page.scrollY != target
         val scriptLanded = page.evaluate(PageScrollScripts.script(PageScrollScripts.SCROLL, current.key, ScrollCapturePlan.cssPixels(target, scale)), SCRIPT_WAIT_MILLIS) ?: return quit(current, "the page didn't answer")
         if (scriptLanded < 0) return quit(current, "the page changed")
-        if (moves || restyled) page.awaitPaint()
+        if (moves) page.awaitPaint()
         if (!ScrollCapturePlan.landedWhereAsked(scriptLanded, scale, page.scrollY)) {
             page.awaitPaint()
             lab { "scroll settled late: the page said ${scriptLanded}css, the view ${page.scrollY}px" }
         }
+        val restyled = page.evaluate(PageScrollScripts.script(PageScrollScripts.HIDE_FIXED, current.key), SCRIPT_WAIT_MILLIS) ?: return quit(current, "the page didn't answer")
+        if (restyled < 0) return quit(current, "the page changed")
+        if (restyled > 0) page.awaitPaint()
         return page.scrollY
     }
 

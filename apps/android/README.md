@@ -163,13 +163,15 @@ The system screenshot's Capture more asks `PageFrame`, which answers with `PageS
 capture: that one drops fixed elements and takes Incognito tabs. An Incognito page, a covered page and a pinch-zoomed page
 aren't offered. During a tab switch the frame can hold one tab's page and another's view, so it also refuses a view that
 isn't its page's own. Fixed and sticky elements show only in the part that was on screen, as in Chrome: that part is drawn
-once, before they are hidden, because Android also asks for pieces that are only half on screen. The bottom bar isn't
+once, before they are hidden, because Android also asks for pieces that are only half on screen. The rest are hidden after
+each scroll, because many headers become fixed on the way down. The bottom bar isn't
 measured again until the capture ends, because hiding a page's own bar would resize the page halfway (#20510).
 
 While anything Incognito is shown, `PrivateScreen` leaves every open window out, for Reader, summaries, sheets and the
 list of a `<select>`. A page can open that list while the notification shade has the focus, and Android reports new windows
-only from 16 QPR2 on. Opening one takes a message on the main thread, so an idle handler checks right after it, without a
-timer.
+only from 16 QPR2 on. Opening one takes a message on the main thread, so an idle handler checks once that thread is next
+idle, without a timer. Ardia's own sheets and menus take the rule as they are built. A list can only be offered in the few
+frames before that check.
 
 ## Retrying a download
 

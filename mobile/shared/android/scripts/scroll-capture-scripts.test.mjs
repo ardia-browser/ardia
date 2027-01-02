@@ -5,71 +5,111 @@ import vm from "node:vm";
 
 const source = readFileSync(new URL("../src/main/java/com/ardia/phone/PageScrollScripts.kt", import.meta.url), "utf8");
 const raw = (name) => source.match(new RegExp(`const val ${name} = """(.*?)"""`))[1];
-const script = (name) => raw(name).replace("${PUT}", raw("PUT")).replaceAll("ARDIA_SCROLL_Y", "0");
+const script = (name) => raw(name).replace("${PUT}", raw("PUT")).replace("${BACK}", raw("BACK")).replaceAll("ARDIA_SCROLL_Y", "0");
+const parse = (text) => new Map((text ?? "").split(";").filter(Boolean).map((rule) => [rule.split(":")[0], rule.slice(rule.indexOf(":") + 1)]));
 
-function page(style, { attributeApplies = true } = {}) {
-  const measured = [];
-  let attribute = style;
-  let current = style ?? "";
-  const set = (value) => {
-    attribute = value;
-    if (attributeApplies || value === null) current = value ?? "";
+function element(attribute, position, attributeApplies) {
+  let rules = parse(attribute);
+  const text = () => [...rules].map(([name, value]) => `${name}:${value};`).join("");
+  const own = (change) => {
+    change();
+    self.attribute = text();
   };
-  const bar = {
-    getAttribute: () => attribute,
-    setAttribute: (_, value) => set(value),
-    removeAttribute: () => set(null),
+  const self = {
+    attribute,
+    position,
+    getAttribute: () => self.attribute,
+    setAttribute(_, value) {
+      self.attribute = value;
+      if (attributeApplies) rules = parse(value);
+    },
+    removeAttribute() {
+      self.attribute = null;
+      rules = new Map();
+    },
     style: {
-      setProperty: (name, value, priority) => (attribute = current = `${current}${name}:${value} !${priority};`),
+      setProperty: (name, value, priority) => own(() => rules.set(name, priority ? `${value} !${priority}` : value)),
+      removeProperty: (name) => own(() => rules.delete(name)),
+      getPropertyValue: (name) => (rules.get(name) ?? "").replace(" !important", ""),
+      getPropertyPriority: (name) => (rules.get(name)?.endsWith("!important") ? "important" : ""),
       get cssText() {
-        return current;
+        return text();
       },
       set cssText(value) {
-        attribute = current = value;
+        own(() => (rules = parse(value)));
       },
     },
   };
-  const root = { ...bar, scrollTop: 0, querySelectorAll: () => [bar] };
+  return self;
+}
+
+function page(attribute, { position = "fixed", attributeApplies = true } = {}) {
+  const measured = [];
+  const bar = element(attribute, position, attributeApplies);
+  const root = Object.assign(element(null, "static", attributeApplies), { scrollTop: 0, querySelectorAll: () => [bar] });
   const context = vm.createContext({
     document: { documentElement: root, scrollingElement: root },
-    getComputedStyle: () => ({
-      position: "fixed",
+    getComputedStyle: (of) => ({
+      position: of.position,
       get opacity() {
-        measured.push(current);
+        measured.push(of.style.cssText);
         return "1";
       },
     }),
   });
   context.window = context;
-  return { run: (name) => vm.runInContext(script(name), context), measured, style: () => current, attribute: () => attribute };
+  const run = (name) => vm.runInContext(script(name), context);
+  assert.equal(run("MARK"), 1);
+  return { run, measured, bar, root, hidden: () => bar.style.getPropertyValue("opacity") === "0" };
 }
 
-for (const style of [null, "transition:all .3s;"]) {
-  test(`an element hidden twice gets its own style back (${style})`, () => {
-    const { run, style: now, attribute } = page(style);
-    assert.equal(run("MARK"), 1);
-    run("HIDE_FIXED");
-    run("HIDE_FIXED");
-    assert.match(now(), /opacity:0/);
-    run("SHOW_FIXED");
-    assert.equal(now(), style ?? "");
-    assert.equal(attribute(), style);
+for (const attribute of [null, "top:0;", "opacity:0.5;transition-property:all;"]) {
+  test(`an element hidden in several pieces gets its own style back (${attribute})`, () => {
+    const { run, bar, hidden } = page(attribute);
+    assert.deepEqual([run("HIDE_FIXED"), run("HIDE_FIXED")], [1, 0]);
+    assert.ok(hidden());
+    assert.equal(run("SHOW_FIXED"), 1);
+    assert.equal(bar.attribute, attribute);
+    assert.equal(bar.style.cssText, attribute ?? "");
   });
 }
 
-test("a page whose policy ignores style attributes still gets its elements back", () => {
-  const { run, style: now } = page("top:0;", { attributeApplies: false });
-  run("MARK");
+test("a header that becomes fixed on the way down is hidden, and shown again where it is part of the page", () => {
+  const { run, bar, hidden } = page("top:0;", { position: "static" });
+  assert.equal(run("HIDE_FIXED"), 0);
+  bar.position = "fixed";
+  assert.equal(run("HIDE_FIXED"), 1);
+  assert.ok(hidden());
+  bar.position = "static";
+  assert.equal(run("HIDE_FIXED"), 1);
+  assert.equal(bar.attribute, "top:0;");
+  assert.equal(run("SHOW_FIXED"), 0);
+});
+
+test("what the page changes on a hidden element stays, and an element it shows again is hidden again", () => {
+  const { run, bar, hidden } = page(null);
   run("HIDE_FIXED");
-  run("SCROLL");
+  bar.style.cssText = "top:9px;";
+  assert.equal(run("HIDE_FIXED"), 1);
+  assert.ok(hidden());
   run("SHOW_FIXED");
-  assert.equal(now(), "top:0;");
+  assert.equal(bar.style.cssText, "top:9px;");
+});
+
+test("a page whose policy ignores style attributes gets its elements and its root back", () => {
+  const { run, bar, root } = page("top:0;", { attributeApplies: false });
+  root.style.cssText = "scroll-behavior:smooth;";
+  run("SCROLL");
+  assert.equal(root.style.cssText, "scroll-behavior:smooth;");
+  run("HIDE_FIXED");
+  run("SHOW_FIXED");
+  assert.equal(root.style.cssText, "scroll-behavior:smooth;");
+  assert.equal(bar.style.cssText, "top:0;");
 });
 
 test("an element that animates is shown at once, so the page's bottom bar is measured as it was", () => {
-  const { run, measured } = page("transition:all .3s;");
-  run("MARK");
+  const { run, measured } = page("transition-property:all;");
   run("HIDE_FIXED");
   run("SHOW_FIXED");
-  assert.deepEqual(measured, ["transition:all .3s;transition:none !important;"]);
+  assert.deepEqual(measured, ["transition-property:none !important;"]);
 });

@@ -38,6 +38,7 @@ class PageScrollCaptureTest {
         var lookHeld = false
         var onPaint: (() -> Unit)? = null
         var onMark: (() -> Unit)? = null
+        var onScroll: (() -> Unit)? = null
         var onDraw: (() -> Unit)? = null
         var onOwns: (() -> Unit)? = null
 
@@ -57,8 +58,8 @@ class PageScrollCaptureTest {
             script == PageScrollScripts.ZOOMED -> 0
             script.startsWith(body(PageScrollScripts.MARK)) -> if (marked) 0 else 1.also { marked = true; onMark?.invoke() }
             script.startsWith(body(PageScrollScripts.OWNS)) -> (if (marked) 1 else 0).also { onOwns?.invoke(); onOwns = null }
-            script.startsWith(body(PageScrollScripts.HIDE_FIXED)) -> if (marked) 1.also { fixedShown = false } else -1
-            script.startsWith(body(PageScrollScripts.SCROLL)) -> if (!marked) -1 else y(script)!!.toInt().also { scrollY = it }
+            script.startsWith(body(PageScrollScripts.HIDE_FIXED)) -> if (!marked) -1 else (if (fixedShown) 1 else 0).also { fixedShown = false }
+            script.startsWith(body(PageScrollScripts.SCROLL)) -> if (!marked) -1 else y(script)!!.toInt().also { scrollY = it; onScroll?.invoke() }
             script.startsWith(body(PageScrollScripts.SHOW_FIXED)) -> if (!marked) -1 else 1.also { restoring?.await(); fixedShown = true; y(script)?.toInt()?.let { to -> scrollY = to; restoredTo = to } }
             script.startsWith(body(PageScrollScripts.DROP)) -> if (marked) 1.also { marked = false } else 0
             else -> null
@@ -122,7 +123,7 @@ class PageScrollCaptureTest {
         page.onPaint = { page.reload() }
         assertTrue(capture.tile(1080, belowTile, surface).isEmpty)
         assertEquals(0, surface.presents)
-        assertEquals(2, page.draws)
+        assertEquals(1, page.draws)
     }
 
     @Test
@@ -211,6 +212,21 @@ class PageScrollCaptureTest {
             }
             assertEquals(area, captured)
             assertEquals("$area", (area.top until area.bottom).map { if (it in 0 until 2000) Color.RED else Color.BLUE }, rows)
+        }
+    }
+
+    @Test
+    @GraphicsMode(GraphicsMode.Mode.NATIVE)
+    fun anElementThatBecomesFixedAsThePageScrollsIsHiddenInEveryPieceBelow() = runBlocking {
+        val (capture, page) = opened()
+        page.onScroll = { page.fixedShown = true }
+        for (top in listOf(2000, 3000, 4000)) {
+            var rows = emptySet<Int>()
+            capture.tile(1080, Rect(0, top, 1080, top + 1000)) { shot, _ ->
+                rows = (0 until shot.height step 100).map { shot.getPixel(540, it) }.toSet()
+                HardwareRenderer.SYNC_OK
+            }
+            assertEquals("$top", setOf(Color.BLUE), rows)
         }
     }
 

@@ -320,12 +320,16 @@ async function plugin(root: string, args: string[]): Promise<Result> {
   if (action === "run") {
     const [parsed, positional] = parse(args.slice(1), { "--payload": "value" });
     if (positional.length < 2) throw new Usage("Usage: ardia browse plugin run <name> <type> [--payload json]");
-    const { JsonDecodeError, loadJson } = await import("../util/json-decode.ts");
+    const { JsonDecodeError, TooDeepToJudge, loadJson } = await import("../util/json-decode.ts");
     let payload: Value = new Map();
-    try {
-      if (parsed["payload"] !== undefined) payload = loadJson(parsed["payload"] as string);
-    } catch (error) {
-      throw error instanceof JsonDecodeError ? new Usage(`--payload isn't valid JSON (${error.message})`) : error;
+    if (parsed["payload"] !== undefined) {
+      try {
+        payload = loadJson(parsed["payload"] as string);
+      } catch (error) {
+        if (error instanceof JsonDecodeError) throw new Usage(`--payload isn't valid JSON (${error.message})`);
+        if (error instanceof TooDeepToJudge) throw new Usage("--payload isn't valid JSON (maximum recursion depth exceeded)");
+        throw error;
+      }
     }
     const shown = pluginRunResult(await runPlugin(root, positional[0] as string, positional[1] as string, payload));
     return new Result(shown.data, shown.text);

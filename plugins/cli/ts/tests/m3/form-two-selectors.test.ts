@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from "bun:test";
-import { cmdForm, cmdQuery } from "../../src/browse/commands/extract.ts";
+import { cmdForm, cmdQuery, type FieldSpec } from "../../src/browse/commands/extract.ts";
 import { UnknownFlag } from "../../src/browse/commands/parse.ts";
 import { Usage } from "../../src/browse/daemon-errors.ts";
 import { cleanup, rig } from "./capture-helpers.ts";
@@ -120,7 +120,7 @@ test("query refuses missing or extra positionals and -s/--selector before touchi
   expect(pageCalls).toBe(0);
   expect(browser.sent).toEqual([]);
 
-  const validCases: { argv: string[]; selector: string; fields: { key: string; selector: string | null; attribute: string | null }[]; limit: number }[] = [
+  const validCases: { argv: string[]; selector: string; fields: FieldSpec[]; limit: number }[] = [
     { argv: [".card"], selector: ".card", fields: [], limit: 50 },
     { argv: ["--", "-odd"], selector: "-odd", fields: [], limit: 50 },
     {

@@ -159,29 +159,86 @@ function targetRootIdent(node) {
   return cur && ts.isIdentifier(cur) ? cur.text : null;
 }
 
-function collectMutatedNames(body) {
+function collectMutatedNames(sf, body, limitPos) {
   const mutated = new Set();
+  const markTarget = (node) => {
+    const name = targetRootIdent(node);
+    if (name !== null) mutated.add(name);
+  };
   const visit = (node) => {
+    if (node.getStart(sf) >= limitPos) return;
+    if (ts.isFunctionLike(node) && node !== body.parent) return;
     if (ts.isBinaryExpression(node) && node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && node.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
-      const name = targetRootIdent(node.left);
-      if (name !== null) mutated.add(name);
+      markTarget(node.left);
     } else if ((ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) && (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken)) {
-      const name = targetRootIdent(node.operand);
-      if (name !== null) mutated.add(name);
+      markTarget(node.operand);
+    } else if (ts.isDeleteExpression(node)) {
+      markTarget(node.expression);
     } else if ((ts.isForInStatement(node) || ts.isForOfStatement(node)) && !ts.isVariableDeclarationList(node.initializer)) {
-      const name = targetRootIdent(node.initializer);
-      if (name !== null) mutated.add(name);
+      markTarget(node.initializer);
     } else if (ts.isCallExpression(node)) {
       const callee = unwrap(node.expression);
       if (callee && ts.isPropertyAccessExpression(callee) && MUTATING_ARRAY_METHODS.has(callee.name.text)) {
-        const name = targetRootIdent(callee.expression);
-        if (name !== null) mutated.add(name);
+        markTarget(callee.expression);
+      } else if (callee && ts.isElementAccessExpression(callee) && MUTATING_ARRAY_METHODS.has(strVal(callee.argumentExpression))) {
+        markTarget(callee.expression);
+      } else if (
+        callee &&
+        ts.isPropertyAccessExpression(callee) &&
+        node.arguments.length >= 1 &&
+        ((isIdent(callee.expression, "Object") && callee.name.text === "assign") ||
+          (isIdent(callee.expression, "Reflect") && (callee.name.text === "set" || callee.name.text === "deleteProperty")))
+      ) {
+        markTarget(node.arguments[0]);
       }
     }
     ts.forEachChild(node, visit);
   };
   ts.forEachChild(body, visit);
   return mutated;
+}
+
+function exprMayAlias(node, aliasSet, optionsName, checkSelectorOption) {
+  const expr = unwrap(node);
+  if (!expr) return false;
+  if (ts.isIdentifier(expr) && aliasSet.has(expr.text)) return true;
+  if (checkSelectorOption && isSelectorOptionAccess(expr, optionsName)) return true;
+  if (ts.isBinaryExpression(expr)) {
+    const op = expr.operatorToken.kind;
+    if (op === ts.SyntaxKind.QuestionQuestionToken || op === ts.SyntaxKind.BarBarToken || op === ts.SyntaxKind.AmpersandAmpersandToken) {
+      return exprMayAlias(expr.left, aliasSet, optionsName, checkSelectorOption) || exprMayAlias(expr.right, aliasSet, optionsName, checkSelectorOption);
+    }
+  }
+  if (ts.isConditionalExpression(expr)) {
+    return exprMayAlias(expr.whenTrue, aliasSet, optionsName, checkSelectorOption) || exprMayAlias(expr.whenFalse, aliasSet, optionsName, checkSelectorOption);
+  }
+  return false;
+}
+
+function collectAliasSets(sf, fn, limitPos, parsed) {
+  const argsAliases = new Set([parsed.argsName]);
+  const selectorAliases = new Set([parsed.optionsName]);
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (const stmt of fn.body.statements) {
+      if (stmt.getStart(sf) >= limitPos) break;
+      if (!ts.isVariableStatement(stmt)) continue;
+      for (const decl of stmt.declarationList.declarations) {
+        if (decl === parsed.parseDecl || !decl.initializer || !ts.isIdentifier(decl.name)) continue;
+        const name = decl.name.text;
+        if (!argsAliases.has(name) && exprMayAlias(decl.initializer, argsAliases, parsed.optionsName, false)) {
+          argsAliases.add(name);
+          changed = true;
+        }
+        if (!selectorAliases.has(name) && exprMayAlias(decl.initializer, selectorAliases, parsed.optionsName, true)) {
+          selectorAliases.add(name);
+          changed = true;
+        }
+      }
+    }
+  }
+  return { argsAliases, selectorAliases };
 }
 
 function collectConstBindings(sf, fn, limitPos, mutated, reserved, skipDecl) {
@@ -227,10 +284,10 @@ function evalExpr(node, ctx, state, seen = new Set()) {
     }
     return out;
   }
-  if (isSelectorOptionAccess(expr, ctx.optionsName)) return state.selList;
+  if (isSelectorOptionAccess(expr, ctx.optionsName)) return ctx.selectorMutated ? UNKNOWN : state.selList;
   if (ts.isIdentifier(expr)) {
     if (expr.text === "undefined") return undefined;
-    if (expr.text === ctx.argsName) return state.argList;
+    if (expr.text === ctx.argsName) return ctx.argsMutated ? UNKNOWN : state.argList;
     if (seen.has(expr.text) || !ctx.bindings.has(expr.text)) return UNKNOWN;
     const next = new Set(seen);
     next.add(expr.text);
@@ -347,7 +404,7 @@ function isNeedCall(stmt, argsName) {
   return numVal(call.arguments[1]);
 }
 
-function isRejected(sf, fn, parsed, mutated, workAt, state, allowNeed) {
+function isRejected(sf, fn, parsed, workAt, state, allowNeed) {
   const reserved = new Set([parsed.optionsName, parsed.argsName]);
   for (const stmt of fn.body.statements) {
     const stmtStart = stmt.getStart(sf);
@@ -355,11 +412,19 @@ function isRejected(sf, fn, parsed, mutated, workAt, state, allowNeed) {
     if (stmt.getEnd() > workAt) break;
     if (allowNeed) {
       const needed = isNeedCall(stmt, parsed.argsName);
-      if (needed !== null && state.argList.length < needed) return true;
+      if (needed !== null) {
+        const mutated = collectMutatedNames(sf, fn.body, stmtStart);
+        const { argsAliases } = collectAliasSets(sf, fn, stmtStart, parsed);
+        if (![...argsAliases].some((name) => mutated.has(name)) && state.argList.length < needed) return true;
+      }
     }
     if (!ts.isIfStatement(stmt) || stmt.elseStatement || !throwsUsage(stmt.thenStatement)) continue;
+    const mutated = collectMutatedNames(sf, fn.body, stmt.thenStatement.getStart(sf));
+    const { argsAliases, selectorAliases } = collectAliasSets(sf, fn, stmtStart, parsed);
+    const argsMutated = [...argsAliases].some((name) => mutated.has(name));
+    const selectorMutated = [...selectorAliases].some((name) => mutated.has(name));
     const bindings = collectConstBindings(sf, fn, stmtStart, mutated, reserved, parsed.parseDecl);
-    const ctx = { optionsName: parsed.optionsName, argsName: parsed.argsName, bindings };
+    const ctx = { optionsName: parsed.optionsName, argsName: parsed.argsName, bindings, argsMutated, selectorMutated };
     if (evalBool(stmt.expression, ctx, state) === true) return true;
   }
   return false;
@@ -387,7 +452,6 @@ function checkForm(sf, problems) {
     problems.push('cmdForm must parse "--selector" as "multi" with "-s" aliased to "--selector"');
     return;
   }
-  const mutated = collectMutatedNames(fn.body);
   const mustReject = [
     ["positional + -s", { selList: ["#b"], argList: ["#a"] }],
     ["empty -s + positional", { selList: [""], argList: ["#a"] }],
@@ -406,12 +470,12 @@ function checkForm(sf, problems) {
     ["positional --", { selList: undefined, argList: ["--"] }],
   ];
   for (const [label, state] of mustReject) {
-    if (!isRejected(sf, fn, parsed, mutated, workAt, state, false)) {
+    if (!isRejected(sf, fn, parsed, workAt, state, false)) {
       problems.push(`cmdForm must reject ${label} with Usage before work`);
     }
   }
   for (const [label, state] of mustAllow) {
-    if (isRejected(sf, fn, parsed, mutated, workAt, state, false)) {
+    if (isRejected(sf, fn, parsed, workAt, state, false)) {
       problems.push(`cmdForm must allow ${label}`);
     }
   }
@@ -439,16 +503,15 @@ function checkQuery(sf, problems) {
     problems.push("cmdQuery must not define --selector or -s");
     return;
   }
-  const mutated = collectMutatedNames(fn.body);
   for (const [label, state] of [
     ["missing selector", { selList: undefined, argList: [] }],
     ["two positionals", { selList: undefined, argList: [".a", ".b"] }],
   ]) {
-    if (!isRejected(sf, fn, parsed, mutated, workAt, state, true)) {
+    if (!isRejected(sf, fn, parsed, workAt, state, true)) {
       problems.push(`cmdQuery must reject ${label} with Usage before work`);
     }
   }
-  if (isRejected(sf, fn, parsed, mutated, workAt, { selList: undefined, argList: [".a"] }, true)) {
+  if (isRejected(sf, fn, parsed, workAt, { selList: undefined, argList: [".a"] }, true)) {
     problems.push("cmdQuery must allow a single positional selector");
   }
 }
@@ -465,58 +528,82 @@ function checkExtractSelectors(source) {
   return problems;
 }
 
+const FIXTURE = `
+export async function cmdForm(ctx: Ctx, argv: string[]): Promise<Result> {
+  const [options, args] = parse(argv, { "--selector": "multi", "--all": "bool" }, { "-s": "--selector" });
+  const selectors = (options["selector"] as string[] | undefined) ?? [];
+  if (selectors.length + args.length > 1) throw new Usage("usage");
+  if (selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("empty selector");
+  if (args.length === 1 && args[0] === "") throw new Usage("empty positional");
+  const scope = selectors[0] ?? args[0] ?? null;
+  const page = await ctx.state.page();
+  return scanForm(page, scope);
+}
+
+export async function cmdQuery(ctx: Ctx, argv: string[]): Promise<Result> {
+  const [options, args] = parse(argv, { "--fields": "multi", "--all": "bool" });
+  if (args.length !== 1) throw new Usage("usage");
+  const selector = args[0] as string;
+  const page = await ctx.state.page();
+  return page.call(selector, options);
+}
+
+register("form", cmdForm);
+register("query", cmdQuery);
+`;
+
 test("browse extract.ts handlers refuse conflicting, duplicate, and empty selectors before work (#20813)", () => {
   assert.deepEqual(checkExtractSelectors(read(EXTRACT_FILE)), []);
 });
 
 test("extract.ts selector invariant accepts equivalent forms and rejects weakened mutations", () => {
-  const source = read(EXTRACT_FILE);
-  const formParse = '  const [options, args] = parse(argv, { "--selector": "multi", "--all": "bool", "--scroll": "bool", "--no-scroll": "bool" }, { "-s": "--selector" });';
+  assert.deepEqual(checkExtractSelectors(FIXTURE), []);
+  const formParse = '  const [options, args] = parse(argv, { "--selector": "multi", "--all": "bool" }, { "-s": "--selector" });';
   const formSelectors = '  const selectors = (options["selector"] as string[] | undefined) ?? [];';
-  const formCount = '  if (selectors.length + args.length > 1) throw new Usage("Usage: ardia browse form [<selector> | -s <selector>] [--all] [--scroll]");';
-  const formEmptyFlag = '  if (selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("-s/--selector needs a selector");';
-  const formEmptyArg = '  if (args.length === 1 && args[0] === "") throw new Usage("Usage: ardia browse form [<selector> | -s <selector>] [--all] [--scroll]");';
+  const formCount = '  if (selectors.length + args.length > 1) throw new Usage("usage");';
+  const formEmptyFlag = '  if (selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("empty selector");';
+  const formEmptyArg = '  if (args.length === 1 && args[0] === "") throw new Usage("empty positional");';
   const formScope = "  const scope = selectors[0] ?? args[0] ?? null;";
   const formPage = "  const page = await ctx.state.page();";
-  const queryParse = '  const [options, args] = parse(argv, { "--fields": "multi", "--field": "multi", "--limit": "value", "--all": "bool" });';
-  const queryCount = '  if (args.length !== 1) throw new Usage("Usage: ardia browse query <selector> [--fields name=sel,price=.price,url=a@href] [--limit n] [--all]");';
-  const queryPage = "  const page = await ctx.state.page();\n  await page.refreshFrames();\n  const frame = frameOrMain(ctx, page);\n  let found: Record<string, unknown>;";
+  const queryParse = '  const [options, args] = parse(argv, { "--fields": "multi", "--all": "bool" });';
+  const queryCount = '  if (args.length !== 1) throw new Usage("usage");';
+  const queryPage = "  const selector = args[0] as string;\n  const page = await ctx.state.page();";
 
-  const equivalentOne = source
-    .replace(formCount, '  if (selectors.length > 1 || args.length > 1 || (selectors.length > 0 && args.length > 0)) throw new Usage("Usage: ardia browse form [<selector> | -s <selector>] [--all] [--scroll]");')
-    .replace(queryCount, '  need(args, 1, "query <selector>");\n  if (args.length > 1) throw new Usage("Usage: ardia browse query <selector>");');
-  assert.notEqual(equivalentOne, source);
+  const equivalentOne = FIXTURE
+    .replace(formCount, '  if (selectors.length > 1 || args.length > 1 || (selectors.length > 0 && args.length > 0)) throw new Usage("usage");')
+    .replace(queryCount, '  need(args, 1, "usage");\n  if (args.length > 1) throw new Usage("usage");');
+  assert.notEqual(equivalentOne, FIXTURE);
   assert.deepEqual(checkExtractSelectors(equivalentOne), []);
 
-  const equivalentTwo = source.replace(formCount, '  if (args.length + selectors.length >= 2) throw new Usage("Usage: ardia browse form [<selector> | -s <selector>] [--all] [--scroll]");');
-  assert.notEqual(equivalentTwo, source);
+  const equivalentTwo = FIXTURE.replace(formCount, '  if (args.length + selectors.length >= 2) throw new Usage("usage");');
+  assert.notEqual(equivalentTwo, FIXTURE);
   assert.deepEqual(checkExtractSelectors(equivalentTwo), []);
 
   const mutations = [
     [
       "origin/main cmdForm",
       `${formParse}\n${formSelectors}\n${formCount}\n${formEmptyFlag}\n${formEmptyArg}\n${formScope}`,
-      '  const [options, args] = parse(argv, { "--selector": "value", "--all": "bool", "--scroll": "bool", "--no-scroll": "bool" }, { "-s": "--selector" });\n  if (args.length > 1) throw new Usage("Usage: ardia browse form [<selector>] [-s <selector>] [--all] [--scroll]");\n  const scope = (options["selector"] as string | undefined) ?? args[0] ?? null;',
+      '  const [options, args] = parse(argv, { "--selector": "value", "--all": "bool" }, { "-s": "--selector" });\n  if (args.length > 1) throw new Usage("usage");\n  const scope = (options["selector"] as string | undefined) ?? args[0] ?? null;',
     ],
     [
       "PR 20831 cmdForm",
       `${formParse}\n${formSelectors}\n${formCount}\n${formEmptyFlag}\n${formEmptyArg}\n${formScope}`,
-      '  const [options, args] = parse(argv, { "--selector": "value", "--all": "bool", "--scroll": "bool", "--no-scroll": "bool" }, { "-s": "--selector" });\n  if (args.length > (options["selector"] === undefined ? 1 : 0)) throw new Usage("Usage: ardia browse form [<selector> | -s <selector>] [--all] [--scroll]");\n  const scope = (options["selector"] as string | undefined) ?? args[0] ?? null;',
+      '  const [options, args] = parse(argv, { "--selector": "value", "--all": "bool" }, { "-s": "--selector" });\n  if (args.length > (options["selector"] === undefined ? 1 : 0)) throw new Usage("usage");\n  const scope = (options["selector"] as string | undefined) ?? args[0] ?? null;',
     ],
     [
       "bare truthiness bug",
       `${formCount}\n${formEmptyFlag}`,
-      '  if (args.length > (selectors[0] ? 0 : 1) || selectors.length > 1) throw new Usage("Usage: ardia browse form [<selector> | -s <selector>] [--all] [--scroll]");\n  if (args.length === 0 && selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("-s/--selector needs a selector");',
+      '  if (args.length > (selectors[0] ? 0 : 1) || selectors.length > 1) throw new Usage("usage");\n  if (args.length === 0 && selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("empty selector");',
     ],
     [
       "logical-OR scope bug",
       `${formEmptyFlag}\n${formEmptyArg}\n${formScope}`,
-      '  const scope = selectors[0] || args[0] || null;\n  if (scope === "") throw new Usage("-s/--selector needs a selector");',
+      '  const scope = selectors[0] || args[0] || null;\n  if (scope === "") throw new Usage("empty selector");',
     ],
     [
       "gated refusal",
       formCount,
-      '  if (options["all"] && selectors.length + args.length > 1) throw new Usage("Usage: ardia browse form [<selector> | -s <selector>] [--all] [--scroll]");',
+      '  if (options["all"] && selectors.length + args.length > 1) throw new Usage("usage");',
     ],
     [
       "cmdForm guard after page",
@@ -541,7 +628,7 @@ test("extract.ts selector invariant accepts equivalent forms and rejects weakene
     [
       "over-broad -- guard rejecting positional --",
       `${formEmptyFlag}\n${formEmptyArg}\n${formScope}`,
-      `${formScope}\n  if (scope === "" || scope === "--") throw new Usage("-s/--selector needs a selector");`,
+      `${formScope}\n  if (scope === "" || scope === "--") throw new Usage("empty selector");`,
     ],
     [
       "guard throws Error instead of Usage",
@@ -559,14 +646,44 @@ test("extract.ts selector invariant accepts equivalent forms and rejects weakene
       '  let selectors = (options["selector"] as string[] | undefined) ?? [];\n  selectors = selectors.slice(0, 1);',
     ],
     [
+      "cmdForm mutates args.length before guards",
+      formSelectors,
+      `${formSelectors}\n  args.length = 0;`,
+    ],
+    [
+      "cmdForm mutates args[0] before guards",
+      formSelectors,
+      `${formSelectors}\n  args[0] = "#x";`,
+    ],
+    [
+      "cmdForm mutates selectors.pop() before guards",
+      formSelectors,
+      `${formSelectors}\n  selectors.pop();`,
+    ],
+    [
+      "cmdForm mutates options[selector] before guards",
+      formSelectors,
+      `  options["selector"] = [];\n${formSelectors}`,
+    ],
+    [
+      "cmdForm mutates optional options[selector]?.pop() before guards",
+      formSelectors,
+      `  (options["selector"] as string[] | undefined)?.pop();\n${formSelectors}`,
+    ],
+    [
+      "cmdForm mutates args via alias before guards",
+      formSelectors,
+      `${formSelectors}\n  const copy = args;\n  copy.splice(0);`,
+    ],
+    [
       "cmdQuery adds --selector",
       queryParse,
-      '  const [options, args] = parse(argv, { "--selector": "value", "--fields": "multi", "--field": "multi", "--limit": "value", "--all": "bool" });',
+      '  const [options, args] = parse(argv, { "--selector": "value", "--fields": "multi", "--all": "bool" });',
     ],
     [
       "cmdQuery reverted to need only",
       queryCount,
-      '  need(args, 1, "query <selector>");',
+      '  need(args, 1, "usage");',
     ],
     [
       "cmdQuery missing lower bound",
@@ -575,8 +692,13 @@ test("extract.ts selector invariant accepts equivalent forms and rejects weakene
     ],
     [
       "cmdQuery guard after page",
-      `${queryCount}\n  const selector = args[0] as string;\n  const given = [...((options["fields"] as string[] | undefined) ?? []), ...((options["field"] as string[] | undefined) ?? [])];\n  const fields = fieldSpecs(given);\n  if (fields.length > MAX_COLUMNS) throw new Usage(\`--fields takes up to \${MAX_COLUMNS} fields\`);\n  const limitText = options["limit"] as string | undefined;\n  if (limitText !== undefined && !/^[0-9]+$/u.test(limitText)) throw new Usage(\`--limit takes a number of rows, not \${limitText}\`);\n  const limit = Math.min(Math.max(limitText === undefined ? QUERY_LIMIT : Number(limitText), 1), QUERY_MAX);\n${queryPage}`,
-      `  const selector = args[0] as string;\n  const given = [...((options["fields"] as string[] | undefined) ?? []), ...((options["field"] as string[] | undefined) ?? [])];\n  const fields = fieldSpecs(given);\n  if (fields.length > MAX_COLUMNS) throw new Usage(\`--fields takes up to \${MAX_COLUMNS} fields\`);\n  const limitText = options["limit"] as string | undefined;\n  if (limitText !== undefined && !/^[0-9]+$/u.test(limitText)) throw new Usage(\`--limit takes a number of rows, not \${limitText}\`);\n  const limit = Math.min(Math.max(limitText === undefined ? QUERY_LIMIT : Number(limitText), 1), QUERY_MAX);\n${queryPage}\n${queryCount}`,
+      `${queryCount}\n${queryPage}`,
+      `${queryPage}\n${queryCount}`,
+    ],
+    [
+      "cmdQuery mutates args.length before guard",
+      queryCount,
+      `  args.length = 0;\n${queryCount}`,
     ],
     [
       "extra registered command",
@@ -586,9 +708,9 @@ test("extract.ts selector invariant accepts equivalent forms and rejects weakene
   ];
 
   for (const [label, target, replacement] of mutations) {
-    assert.ok(source.includes(target), `missing target for ${label}: ${target}`);
-    const mutated = source.replace(target, replacement);
-    assert.notEqual(mutated, source, label);
+    assert.ok(FIXTURE.includes(target), `missing target for ${label}: ${target}`);
+    const mutated = FIXTURE.replace(target, replacement);
+    assert.notEqual(mutated, FIXTURE, label);
     assert.ok(checkExtractSelectors(mutated).length > 0, `expected failure for ${label}`);
   }
 });

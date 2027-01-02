@@ -202,6 +202,8 @@ test("script refuses a file named beside --eval or --file, also when the source 
     expect((error as Usage).text).toBe(SCRIPT_USAGE);
   }
   expect(touched()).toBe(0);
+  expect(source(["-e", "1", "-f", "missing.js"])).toBe("1");
+  expect(source(["-f", "missing.js", "-e", "1"])).toBe("1");
   expect(source(["-e", "1 + 1", "--close"])).toBe("1 + 1");
   expect(source(["1 + 1"])).toBe("1 + 1");
 });

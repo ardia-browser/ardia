@@ -53,6 +53,37 @@ class AndroidPatchesTest(unittest.TestCase):
         for forbidden in ("testonly", "content_shell", "test_support", "test_trace_processor"):
             self.assertNotIn(forbidden, build_gn)
 
+    def test_cached_native_files_survive_a_fresh_checkout_and_detect_corruption(self):
+        script = Path(__file__).with_name("build.sh").read_text()
+        native = script[script.index('native="$RUNNER_TEMP/'):script.index('if ! python3 "$repo/engine/scripts/android/bundle.py"')]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            setup = """set -euo pipefail
+tree="$PWD"
+RUNNER_TEMP="$tree"
+GITHUB_OUTPUT="$tree/output"
+pin=revision
+cpu=x64
+mkdir -p chromium/src/out/Ardia
+cd chromium/src
+autoninja() {
+  for file in "${files[@]}"; do
+    mkdir -p "out/Ardia/$(dirname "$file")"
+    echo "$file" > "out/Ardia/$file"
+  done
+}
+"""
+            subprocess.run(["bash", "-c", setup + native], cwd=root, check=True)
+            (root / "chromium").rename(root / "cold")
+            hit = setup + "NATIVE_HIT=true\n" + native
+            subprocess.run(["bash", "-c", hit], cwd=root, check=True)
+            for file in (root / "cold").rglob("*"):
+                if file.is_file():
+                    restored = root / "chromium" / file.relative_to(root / "cold")
+                    self.assertEqual(restored.read_bytes(), file.read_bytes())
+            (root / "ardia-native/ArdiaChromiumJava.aar").write_bytes(b"corrupt")
+            self.assertNotEqual(subprocess.run(["bash", "-c", hit], cwd=root).returncode, 0)
+
     def test_depot_bootstrap_and_interpreter_run_before_sync(self):
         script = Path(__file__).with_name("build.sh").read_text()
         self.assertIn('gn check out/Ardia --root-target="//ardia/android:all" "//ardia/android:*"', script)

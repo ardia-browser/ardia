@@ -1,7 +1,6 @@
 package com.ardia.browser
 
 import com.ardia.blocking.PublicSuffixes
-import java.net.URLDecoder
 
 enum class ExternalApp {
     Phone,
@@ -60,7 +59,7 @@ object ExternalLinks {
         val target = BrowserUrl.host(url) ?: return false
         if (!BrowserUrl.isWeb(url) || target == currentHost) return false
         val name = BrowserUrl.path(url).substringAfterLast('/')
-        return (decode(name) ?: name).substringAfterLast('.', "").lowercase() !in fileEndings
+        return (BrowserUrl.percentDecoded(name) ?: name).substringAfterLast('.', "").lowercase() !in fileEndings
     }
 
     fun asksBeforeOpening(isMainFrame: Boolean, hasGesture: Boolean): Boolean = isMainFrame || hasGesture
@@ -74,7 +73,7 @@ object ExternalLinks {
             val equals = field.indexOf('=')
             if (equals <= 0) null else field.substring(0, equals) to field.substring(equals + 1)
         }.toMap()
-        val fallback = values["S.browser_fallback_url"]?.let { decode(it) }?.takeIf { BrowserUrl.isWeb(it) }
+        val fallback = values["S.browser_fallback_url"]?.let { BrowserUrl.percentDecoded(it) }?.takeIf { BrowserUrl.isWeb(it) }
         return IntentLink(values["scheme"]?.lowercase(), values["package"], fallback)
     }
 
@@ -90,6 +89,4 @@ object ExternalLinks {
         }
         return LinkRoute.External(app, link.fallbackUrl)
     }
-
-    private fun decode(value: String): String? = runCatching { URLDecoder.decode(value, Charsets.UTF_8.name()) }.getOrNull()
 }

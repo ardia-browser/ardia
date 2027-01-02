@@ -1,34 +1,22 @@
 # Kill switches
 
-**Remote back-out is not currently wired in the GPUI desktop app.** The legacy React Native desktop switch registry that fetched and applied `apps/site/public/switches.json` (`https://ardia.dev/switches.json`) was removed with that app (git history keeps it on `release/legacy-desktop`). No GPUI crate consumes `ArdiaShell.fetchKillSwitches` or `switches-cache.json`, and engine `SwitchOn` / `SwitchOverride` (`engine/core/src/ardia/core/ac_launch_switches.cc`, `engine/linux/src/ardia/core/ac_launch_switches_linux.cc`) reads only launch-time `--ardia-switches` / `ARDIA_SWITCHES` overrides, never the site file. Deploying `false` to `apps/site/public/switches.json` therefore does **not** disable a switch in the current desktop app until a GPUI consumer is implemented and wired up.
+**Remote back-out is not wired in GPUI.** The legacy React Native registry (`apps/site/public/switches.json` → `https://ardia.dev/switches.json`) was removed with that app (`release/legacy-desktop`). No GPUI crate reads `ArdiaShell.fetchKillSwitches` or `switches-cache.json`; engine `SwitchOn`/`SwitchOverride` (`engine/core/src/ardia/core/ac_launch_switches.h`, `ac_launch_switches.cc`, `engine/linux/src/ardia/core/ac_launch_switches_linux.cc`, `engine/windows/src/ardia/win/main.cc`) reads only launch-time `--ardia-switches` / `ARDIA_SWITCHES`. Setting `false` in `apps/site/public/switches.json` has **no effect** in GPUI until a consumer is wired.
 
 ## Rules
 
-When wiring a launch-time switch or reintroducing a remote kill-switch consumer:
+- **Bounded & expiring:** ≤9 live switches, each with `owner`, `about`, and `removeBy` date. Delete switch + fallback at `removeBy` (or extend with a reason in the commit).
+- **Safe defaults:** on by default; off restores prior behavior; test both paths.
+- **Reads:** synchronous, never trigger re-renders. `live` switches read on each use; others read once at launch.
 
-- **Bounded count and expiry:** keep at most 9 live switches, each with an `owner`, an `about` line and a `removeBy` date. Delete a switch and its old path once its `removeBy` date arrives, or move the date and say why in the commit.
-- Every switch is **on by default** and falls back to the behaviour from before the change when off, with tests covering both paths.
-- A switch is **`live`** when it is read at each use rather than cached in state, so a fetched value applies immediately; otherwise it is read once at launch and applies on the next launch.
-- Reads are synchronous and never trigger a re-render.
+## Launch overrides & experiments
 
-## The file and request (not yet consumed by GPUI)
+- **Overrides:** `ARDIA_SWITCHES="name=off,other=on"` (forwarded by `scripts/lib/launchEnv.mjs` and `scripts/perf/desktop/launch-env.mjs`). Test instances never fetch remote switches.
+- **Experiments:** off by default until enabled via `ARDIA_SWITCHES`; carry `owner` + `removeBy`; never listed in `switches.json`.
 
-`apps/site/public/switches.json` (served at `https://ardia.dev/switches.json`), the Linux host's `ArdiaShell.fetchKillSwitches` route (`engine/linux/src/ardia/linux/ac_linux_updates_policy.h`) and the disclosure in `crates/ui/src/settings/whats_sent.json` remain from the legacy registry design:
+## Legacy remote surface (unwired in GPUI)
 
-```json
-{ "version": 1, "switches": { "exampleSwitch": false } }
-```
-
-Only names the app knows and booleans count; anything else is ignored. Leaving a switch out means on. Editing `apps/site/public/switches.json` is a site deploy (`pnpm -C apps/site run deploy`: an owner-approved public action like any other), and will have no effect on GPUI builds until the app fetches and applies it (at most once per launch while automatic update checks are on, plain GET with no cookies, custom headers, query string or ID, 5 s timeout, 4 KB cap, cached in `switches-cache.json`).
-
-## For a bench or a test instance
-
-`ARDIA_SWITCHES="name=off,other=on"` overrides switches for a launch. Engine launch code reads `--ardia-switches` / `ARDIA_SWITCHES` (`engine/core/src/ardia/core/ac_launch_switches.h`, `engine/core/src/ardia/core/ac_launch_switches.cc`, `engine/linux/src/ardia/core/ac_launch_switches_linux.cc`, `engine/windows/src/ardia/win/main.cc`), and benchmark harnesses forward it via `scripts/lib/launchEnv.mjs` and `scripts/perf/desktop/launch-env.mjs`. Test instances never fetch remote switches.
-
-## Experiments
-
-An experiment under evaluation stays off by default until `ARDIA_SWITCHES` turns it on for a launch. Like switches, experiments carry an owner and `removeBy` date, and `apps/site/public/switches.json` never names them.
+`apps/site/public/switches.json`, `engine/linux/src/ardia/linux/ac_linux_updates_policy.h`, and `crates/ui/src/settings/whats_sent.json` remain from the legacy design (`{ "version": 1, "switches": { "exampleSwitch": false } }`; unknown keys / non-booleans ignored; omitted = on). Future consumer contract: ≤1 fetch/launch while auto-update checks are on, plain GET (no cookies/headers/query/ID), 5 s timeout, 4 KB cap, cached in `switches-cache.json`. Editing `switches.json` requires an owner-approved deploy (`pnpm -C apps/site run deploy`).
 
 ## Staged rollout
 
-Because remote switch back-out is unavailable in the current GPUI app, use staged rollouts (`scripts/release/release.sh <version> --phased <seconds>` and the `release` skill's staged rollout steps) to limit blast radius for risky releases.
+Limit blast radius with staged rollouts: `scripts/release/release.sh <version> --phased <seconds>` and the `release` skill's rollout steps.

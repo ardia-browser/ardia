@@ -349,6 +349,39 @@ fn a_kept_site_search_never_takes_the_place_of_one_just_saved() {
 }
 
 #[test]
+fn a_removed_search_stays_gone_after_a_restart_when_its_list_held_it_twice() {
+    let other = DOCS.replace("s1", "s9");
+    let unreadable = DOCS.replace("https:", "future:");
+    let stored = format!("[{DOCS},{WIKI},{DOCS},{other},{unreadable}]");
+    let left = [site_search(WIKI), site_search(&other)];
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_holding_site_searches(dir.path(), &stored);
+    assert_eq!(
+        store.custom_site_searches(),
+        [site_search(DOCS), site_search(WIKI)]
+    );
+    store
+        .update_custom_site_searches(|sites| sites.retain(|site| site.id != "s1"))
+        .unwrap();
+    assert_eq!(
+        stored_site_searches(&store, dir.path()),
+        format!("[{WIKI},{other},{unreadable}]")
+    );
+    drop(store);
+    assert_eq!(watched_store(dir.path()).0.custom_site_searches(), left);
+
+    let dir = tempfile::tempdir().unwrap();
+    let store = store_holding(dir.path(), SettingKey::CustomSearchEngines, &stored);
+    store
+        .update_custom_search_engines(|engines| engines.retain(|engine| engine.id != "s1"))
+        .unwrap();
+    store.flush().unwrap();
+    drop(store);
+    assert_eq!(watched_store(dir.path()).0.custom_search_engines(), left);
+}
+
+#[test]
 fn site_searches_that_are_not_a_list_or_are_too_long_are_never_overwritten() {
     let dir = tempfile::tempdir().unwrap();
     let broken = format!("[{DOCS},");
@@ -425,7 +458,7 @@ fn a_site_removed_from_a_list_over_the_limit_stays_gone_after_a_restart() {
     let sites: Vec<_> = (0..=10_000).map(|i| format!("s{i:05}.example")).collect();
     let text = |sites: &[String]| SettingValue::Text(serde_json::to_string(sites).unwrap());
     let mut stored = sites.clone();
-    stored.push(sites[0].clone());
+    stored.extend([sites[0].clone(), format!("WWW.{}", sites[0])]);
     let dir = tempfile::tempdir().unwrap();
     let store = store_holding(dir.path(), key, &serde_json::to_string(&stored).unwrap());
     assert_eq!(store.setting(key), text(&sites[..10_000]));

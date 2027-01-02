@@ -2,6 +2,8 @@ thread_local! {
     static FROM_MENU: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
+pub const FROM_CLI: &str = "cli/";
+
 pub(crate) fn from_menu() -> bool {
     FROM_MENU.with(std::cell::Cell::get)
 }

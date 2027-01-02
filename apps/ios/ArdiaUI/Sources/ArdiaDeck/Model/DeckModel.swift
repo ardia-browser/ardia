@@ -276,6 +276,12 @@ public final class DeckModel {
     spaceScroll = [:]
   }
 
+  var returningID: String? {
+    let tabs = app.tabs.tabs
+    guard app.tabs.selectedId == nil, tabs.allSatisfy(\.isPrivate) else { return app.tabs.selectedId }
+    return (tabs.first { $0.id == lastFocusedID } ?? tabs.last)?.id
+  }
+
   public func enter(focusing selectedID: String?) {
     query = ""
     startStackOrder()
@@ -858,6 +864,18 @@ public final class DeckModel {
     let outgoing = leavingPage(placement: to > from ? -1 : 1)
     selectSpace(space)
     if pageKey != outgoing.key { slide(from: outgoing) }
+  }
+
+  public func toggleIncognito(reduceMotion: Bool) {
+    app.haptics.play(.selection)
+    if side.isIncognito, app.tabs.tabs.allSatisfy(\.isPrivate) {
+      lastFocusedID = app.tabs.selectedId ?? lastFocusedID
+      guard app.selectTab(id: nil) else { return }
+      app.isIncognito = false
+      return
+    }
+    slideSide(reduceMotion: reduceMotion)
+    app.isIncognito = side.isIncognito
   }
 
   public func slideSide(reduceMotion: Bool) {

@@ -579,3 +579,25 @@ fn the_quit_shortcut_tells_the_host_whether_its_key_is_held(cx: &mut TestAppCont
         "Quit from a menu or the command bar stays the plain command, which asks with a dialog"
     );
 }
+
+#[gpui::test]
+fn a_command_from_ardia_runs_in_the_window_under_the_shared_folder_guard(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let a = browser.new_tab(cx, "https://a.example/");
+    browser.group_tabs(cx, vec![a.clone()], "Reading", false);
+    let members = || browser.state().group_of(a.as_str()).unwrap().tab_ids.len();
+    let hand_over = |cx: &mut TestAppContext, name: &str| {
+        let before = members();
+        browser.host.take_calls();
+        browser.set_popover(cx, Some(state::windows::Popover::Custom(name.into())));
+        cx.run_until_parked();
+        assert_eq!(members(), before + 1, "{name}");
+        browser
+            .host
+            .take_calls()
+            .contains(&HostCall::GuardedSharedFolders)
+    };
+    assert!(hand_over(cx, "command:cli/newTabInGroup"));
+    browser.activate_tab(cx, &a);
+    assert!(!hand_over(cx, "command:newTabInGroup"));
+}

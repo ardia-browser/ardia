@@ -105,22 +105,28 @@ async function storedKeys(port) {
 export async function waitForUboEngine({ port, dataDir, deadlineMs = 120_000, quietMs = 10_000, pollMs = 500, wait = sleep, log = () => {} }) {
   const start = Date.now();
   const end = start + deadlineMs;
-  let saved = false;
   let stored = null;
-  while (!saved && Date.now() < end) {
-    stored = (await storedKeys(port)) ?? stored;
-    saved = engineSaved(stored ?? undefined);
-    if (!saved) await wait(pollMs);
-  }
-  if (!saved) throw new Error(`uBlock Origin didn't save its compiled engine to both of its stores within ${deadlineMs / 1000} s (${JSON.stringify(stored)}); the template would start every run on a cold or fallback uBO cache`);
-  let signature = uboSignature(dataDir);
-  let still = Date.now();
-  while (Date.now() - still < quietMs || !uboSettled(dataDir)) {
-    if (Date.now() > end) throw new Error(`uBlock Origin's storage didn't settle within ${deadlineMs / 1000} s (log ${(uboLogBytes(dataDir) / 1048576).toFixed(1)} MB)`);
-    await wait(pollMs);
-    const now = uboSignature(dataDir);
-    if (now !== signature) (signature = now), (still = Date.now());
-  }
+  const inTime = () => {
+    if (Date.now() > end) throw new Error(`uBlock Origin didn't save its compiled engine to both of its stores within ${deadlineMs / 1000} s (${JSON.stringify(stored)}); the template would start every run on a cold or fallback uBO cache`);
+  };
+  const saved = async () => {
+    inTime();
+    const now = await storedKeys(port);
+    stored = now ?? stored;
+    inTime();
+    return engineSaved(now ?? undefined);
+  };
+  do {
+    while (!(await saved())) await wait(pollMs);
+    let signature = uboSignature(dataDir);
+    let still = Date.now();
+    while (Date.now() - still < quietMs || !uboSettled(dataDir)) {
+      if (Date.now() > end) throw new Error(`uBlock Origin's storage didn't settle within ${deadlineMs / 1000} s (log ${(uboLogBytes(dataDir) / 1048576).toFixed(1)} MB)`);
+      await wait(pollMs);
+      const now = uboSignature(dataDir);
+      if (now !== signature) (signature = now), (still = Date.now());
+    }
+  } while (!(await saved()));
   const secs = (Date.now() - start) / 1000;
   log(`uBO saved its compiled engine and its storage is settled (${Math.round(storeBytes(uboStoreDir(dataDir)) / 1048576)} MB store, ${Math.round(storeBytes(uboBlobDir(dataDir), true) / 1048576)} MB blobs, ${secs.toFixed(1)} s)`);
   return { secs, selfies: stored };

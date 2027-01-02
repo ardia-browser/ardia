@@ -1,0 +1,57 @@
+[
+  {
+    "stored": ["www.com", "www.www.com", "com"],
+    "off": ["com", "www.com", "WWW.com.", "www.www.com", "shop.www.com"],
+    "on": ["example.com", "www.example.com", "news.example.com", "wwww.com", "com.example"]
+  },
+  {
+    "stored": ["www.co.uk", "co.uk"],
+    "off": ["co.uk", "www.co.uk", "shop.www.co.uk"],
+    "on": ["example.co.uk", "www.example.co.uk", "uk", "www.uk"]
+  },
+  {
+    "stored": ["www.gov.uk", "gov.uk"],
+    "off": ["gov.uk", "www.gov.uk"],
+    "on": ["www.tax.service.gov.uk", "example.gov.uk"]
+  },
+  {
+    "stored": ["www.github.io"],
+    "off": ["github.io", "www.github.io"],
+    "on": ["someone.github.io"]
+  },
+  {
+    "stored": ["www.xn--55qx5d.cn"],
+    "off": ["www.xn--55qx5d.cn"],
+    "on": ["example.xn--55qx5d.cn"]
+  },
+  {
+    "stored": ["www.other.ck"],
+    "off": ["www.other.ck"],
+    "on": ["example.other.ck"]
+  },
+  {
+    "stored": ["www.sch.uk"],
+    "off": ["sch.uk", "www.sch.uk"],
+    "on": ["example.sch.uk", "www.school.example.sch.uk"]
+  },
+  {
+    "stored": ["www.city.kawasaki.jp"],
+    "off": ["city.kawasaki.jp", "www.city.kawasaki.jp", "school.city.kawasaki.jp"],
+    "on": ["example.kawasaki.jp"]
+  },
+  {
+    "stored": ["www.localhost", "localhost"],
+    "off": ["localhost", "www.localhost"],
+    "on": ["app.localhost", "example.com"]
+  },
+  {
+    "stored": ["example.com", "www.example.com", "www.www.example.com"],
+    "off": ["example.com", "www.example.com", "www.www.example.com", "news.example.com", "a.www.example.com"],
+    "on": ["com", "www.com", "example.org", "notexample.com"]
+  },
+  {
+    "stored": ["www.example.co.uk"],
+    "off": ["example.co.uk", "news.example.co.uk"],
+    "on": ["co.uk", "other.co.uk"]
+  }
+]

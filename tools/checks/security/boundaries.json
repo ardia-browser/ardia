@@ -1302,9 +1302,10 @@
     {
       "id": "import:chromium-bookmarks-rust",
       "source": "import",
-      "guard": "Rust Chromium bookmarks parser behind import-core and libardia_import: a Bookmarks file over 64 MiB is refused before it is read, RFC JSON only with at most 200 nested containers, 64 folder levels and 250,000 nodes; titles and URLs reach the tree verbatim and scheme policy stays with import:bookmarks; the shared hostile list runs through the Rust crate",
+      "guard": "Rust Chromium bookmarks parser behind import-core and libardia_import: a Bookmarks file over 64 MiB is refused before it is read, RFC JSON only with at most 200 nested containers, 64 folder levels and 250,000 nodes, counting only those the tree keeps; titles and URLs reach the tree verbatim and scheme policy stays with import:bookmarks; the shared hostile list runs through the Rust crate",
       "checks": [
         "crates/import-core/src/chromium_bookmarks.rs",
+        "crates/import-core/tests/chromium_bookmarks.rs#fn a_node_budget_the_size_of_the_tree_imports_all_of_every_shared_vector",
         "crates/import-core/tests/input_boundaries.rs#fn damaged_bookmark_exports_preserve_import_contracts",
         "crates/import-core/tests/import-bookmarks/test_import_bookmarks.py"
       ],
@@ -1378,10 +1379,11 @@
     {
       "id": "update:windows-manifest",
       "source": "update",
-      "guard": "windows-update.json and its 64-byte windows-update.json.sig are checked only by ardia-update-verify (update-core) against the pinned windows-update.pem: anything unsigned, tampered, malformed, oversized or outside the allowed HTTPS prefix is refused; the shared hostile list runs through the verifier binary",
+      "guard": "windows-update.json and its 64-byte windows-update.json.sig are checked only by ardia-update-verify (update-core) against the pinned windows-update.pem: anything unsigned, tampered, malformed, oversized or outside the allowed HTTPS prefix is refused, and so is a prefix whose host has an empty label, a label over 63 bytes or one that starts or ends with a hyphen; the shared hostile list runs through the verifier binary",
       "checks": [
         "crates/update-verify/src/main.rs#fn verify_windows(",
         "crates/update-core/src/windows.rs#pub fn verify_windows_update",
+        "crates/update-core/src/windows.rs#fn windows_published_under_rejects_empty_and_hyphen_bounded_labels",
         "crates/import-core/tests/windows-update/test_windows_update.py#test_no_hostile_string_passes_the_windows_verifier"
       ],
       "detected": false
@@ -2296,6 +2298,20 @@
       "detected": false
     },
     {
+      "id": "phone-page:intentLink",
+      "source": "frame",
+      "guard": "An intent: link on Android opens an app only after the person accepts the prompt, and a navigation inside a frame can ask only after a tap. ExternalLinks.parseIntent reads the scheme, package and S.browser_fallback_url. It undoes only percent escapes in the fallback, keeps + as Android's Intent.parseUri does, and drops a fallback with a broken escape or one that isn't http(s). A frame's intent link without a usable fallback is blocked. ExternalLauncher.intentFor adds the BROWSABLE category and clears the component and selector before the launch. The fallback loads only when no app could be started. iPhone has no intent: links.",
+      "checks": [
+        "mobile/shared/android/src/main/java/com/ardia/browser/ExternalLinks.kt#fun parseIntent",
+        "mobile/shared/android/src/main/java/com/ardia/browser/BrowserUrl.kt#fun percentDecoded",
+        "mobile/shared/android/src/main/java/com/ardia/browser/PageCapture.kt#intent.selector = null",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalLinksTest.kt#intentFallbacksKeepAPlusSign",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalLinksTest.kt#intentFallbacksThatAreNotWebAddressesAreDropped",
+        "mobile/shared/android/src/test/java/com/ardia/browser/ExternalLinksTest.kt#framesAskOnlyAfterATap"
+      ],
+      "detected": false
+    },
+    {
       "id": "phone-video-assistant:fullscreen",
       "source": "main-world",
       "guard": "The page media script selects an attached fullscreen video before audible media, including muted, silent, short and paused video. WebKit fullscreen events keep only a weak element reference. Native frame selection also prioritizes fullscreen video; commands go only to that frame, and Android carries its playback identity as well. The button shares the media script's page world so its fixed player flags are visible on iPhone; these are page-owned presentation hints, never permissions. Removed and hidden button targets are released. Assistant usage comes only from native fullscreen interactions and maps three fixed actions to consent-gated daily counts, with private or unknown-privacy pages excluded and no media identity, positions or adjustment values",
@@ -3174,6 +3190,21 @@
         "crates/app/src/control_protocol.rs#pub fn fitted_reply",
         "crates/app/tests/integration/socket_methods.rs#a_parallel_batch_runs_eight_commands_at_once_and_answers_in_request_order",
         "crates/app/tests/integration/socket_methods.rs#a_too_long_line_is_refused_only_after_the_replies_already_in_flight"
+      ],
+      "detected": false
+    },
+    {
+      "id": "unix-control-socket:refusedPeer",
+      "source": "other-app",
+      "guard": "On the Unix control socket (crates/app/src/ipc/unix, macOS and Linux) a program of this user that is refused, or that sent a line that is too long or has no end, gets one error line: a fixed sentence, which for a paused tool also names the program that ran it (prompt_text, cut to SHOWN_NAME_LIMIT). Ardia then shuts down its sending side, so nothing else can reach that program, and reads what it still sends into a 4 KiB buffer that is never parsed, kept or logged, until the program leaves, Ardia stops listening or 1 s passes. At most MAX_LEAVING (32) such programs are waited for at once, each outside the MAX_CONNECTIONS limit; more are closed at once. A peer of another user, or one Ardia can't identify, is closed without a line.",
+      "checks": [
+        "crates/app/src/ipc/unix/turned_away.rs#pub(super) fn wait_until_left(",
+        "crates/app/src/ipc/unix/turned_away.rs#MAX_LEAVING",
+        "crates/app/src/control_doorbell/refusal.rs#pub fn refusal_line(",
+        "crates/app/src/ipc/unix/tests.rs#a_program_that_isnt_let_in_can_send_its_request_and_read_why",
+        "crates/app/src/ipc/unix/tests.rs#a_program_still_sending_a_request_that_is_too_long_can_read_why",
+        "crates/app/src/ipc/unix/tests.rs#waiting_for_a_turned_away_program_ends_when_it_leaves_ardia_closes_or_time_runs_out",
+        "crates/app/src/ipc/unix/tests.rs#only_so_many_turned_away_programs_are_waited_for_at_once"
       ],
       "detected": false
     },
@@ -4669,16 +4700,18 @@
     {
       "id": "cloud-vault:server-envelopes",
       "source": "sync",
-      "guard": "Everything the Cloud Vault plugin reads from its server is treated as hostile: the server address must be https (http only on loopback), key settings must be pbkdf2-sha256 with 600000 to 10000000 iterations and a 16 to 64 byte salt, and the wrapped vault key and every item are AES-256-GCM envelopes whose associated data binds the user, item id, version, kind and schema, so a swapped, edited or cross-user envelope fails to open and is set aside as damaged without breaking the rest of the vault, and an item whose version is older than one this device already saw is refused as a rollback. A deletion counts only when its sealed tombstone opens under the vault key and its marker agrees with the deleted flag, 409 conflict and missing entries count only for ids in the batch the device sent, a missing item never erases the device's trusted copy, and the sync cursor only ever advances to the highest revision the device actually applied, whatever the server's nextRevision claims, and a page that sets hasMore without advancing it ends the pull",
+      "guard": "Everything the Cloud Vault plugin reads from its server is treated as hostile: the server address must be https (http only on loopback), key settings must be pbkdf2-sha256 with 600000 to 10000000 iterations and a 16 to 64 byte salt, and the wrapped vault key and every item are AES-256-GCM envelopes whose associated data binds the user, item id, version, kind and schema, so a swapped, edited or cross-user envelope fails to open and is set aside as damaged without breaking the rest of the vault, an item whose decrypted bytes are not valid UTF-8 is refused the same way instead of opening with altered text, an edit that conflicts with a copy that fails to open stays queued without holding back the other edits, and an item whose version is older than one this device already saw is refused as a rollback. A deletion counts only when its sealed tombstone opens under the vault key and its marker agrees with the deleted flag, 409 conflict and missing entries count only for ids in the batch the device sent, a missing item never erases the device's trusted copy, and the sync cursor only ever advances to the highest revision the device actually applied, whatever the server's nextRevision claims, and a page that sets hasMore without advancing it ends the pull",
       "checks": [
         "plugins/cloud-vault/src/api.ts#export function checkedServer(",
         "plugins/cloud-vault/src/crypto.ts#export function validKdf(",
         "plugins/cloud-vault/src/crypto.ts#export async function openItem(",
+        "plugins/cloud-vault/src/bytes.ts#throw new Error(\"not UTF-8\")",
         "plugins/cloud-vault/src/vault.ts#checkRollback(",
         "plugins/cloud-vault/src/vault.ts#this.damaged.add(",
         "plugins/cloud-vault/src/vault.ts#the server changed whether an item is deleted",
         "plugins/cloud-vault/src/pages.ts#export function checkedPage(",
-        "plugins/cloud-vault/src/sync.ts#sent.has(remote.id)"
+        "plugins/cloud-vault/src/sync.ts#sent.has(remote.id)",
+        "plugins/cloud-vault/src/sync.ts#held.has(change.id)"
       ],
       "detected": false
     },
@@ -4753,11 +4786,13 @@
     {
       "id": "mobile-core:entryLists",
       "source": "phone-legacy",
-      "guard": "Imported lists of sites with blocking off, chosen filter lists and dark page choices must be a JSON array or object of at most 4 MiB. Only clean entries of the right type become active, at most 10,000 sites, 1,000 filter lists and 4,096 dark page choices. Entries that fail this stay stored as raw JSON and never reach the apps, except that a copy of an active entry is dropped.",
+      "guard": "Imported lists of sites with blocking off, chosen filter lists and dark page choices must be a JSON array or object of at most 4 MiB. Only clean entries of the right type become active, at most 10,000 sites, 1,000 filter lists and 4,096 dark page choices. Entries that fail this stay stored as raw JSON and never reach the apps, except that a copy of an active entry, or another spelling of an active site (host_key, checked against the table both phone apps use), is dropped.",
       "checks": [
         "crates/browsing/src/settings/kept_entries.rs#pub(super) fn read(",
         "crates/browsing/src/settings/kept_entries.rs#pub(super) fn load(",
         "crates/browsing/src/settings/tests.rs#fn removing_entries_drops_every_copy_and_nothing_else_from_any_short_list(",
+        "crates/browsing/src/settings/tests.rs#fn two_hosts_are_one_site_exactly_when_the_phones_say_so(",
+        "crates/browsing/src/settings/tests.rs#fn no_spelling_of_a_removed_site_comes_back_from_past_the_limit(",
         "crates/browsing/src/settings/mod.rs#pub fn can_import(",
         "crates/browsing/src/settings/tests.rs#fn hosts_and_dark_pages_past_the_limit_stay_stored(",
         "crates/mobile-store/tests/integration/sites.rs#fn an_unreadable_host_or_filter_id_hides_only_itself_and_survives_every_save("
@@ -4767,9 +4802,12 @@
     {
       "id": "mobile-core:customSiteSearches",
       "source": "phone-legacy",
-      "guard": "Imported site searches must fit a 256 KiB array. Only the first 100 readable searches with distinct IDs and shortcuts and valid HTTP(S) templates can become active. Configured engines keep their shortcuts. Editing the list preserves unreadable entries.",
+      "guard": "Imported site searches must fit a 256 KiB array. Only the first 100 readable searches with distinct IDs and shortcuts and valid HTTP(S) templates can become active. Configured engines keep their shortcuts. Editing the list preserves unreadable entries, and removing a search removes every readable copy with its ID.",
       "checks": [
         "crates/browsing/src/settings/site_searches.rs#pub fn read(",
+        "crates/browsing/src/settings/site_searches.rs#pub fn saving(",
+        "crates/browsing/src/settings/tests.rs#fn removing_site_searches_drops_every_copy_and_nothing_else_from_any_short_list(",
+        "crates/mobile-store/tests/integration/sites.rs#fn a_removed_search_stays_gone_after_a_restart_when_its_list_held_it_twice(",
         "crates/omnibox/src/site_search.rs#pub fn readable_site_searches",
         "crates/mobile-store/tests/integration/sites.rs#fn an_unreadable_site_search_hides_only_itself_and_survives_every_save(",
         "crates/mobile/src/browsing_tests.rs#fn recovered_site_searches_leave_configured_engine_shortcuts_alone("

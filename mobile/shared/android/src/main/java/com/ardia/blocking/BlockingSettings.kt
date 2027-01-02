@@ -28,16 +28,18 @@ internal class SettingsSnapshot(
     val privateExempt: LongHashSet,
     val privateNotExempt: LongHashSet,
 ) {
-    fun isExempt(suffixHashes: LongArray, count: Int, isPrivate: Boolean): Boolean {
+    fun isExempt(context: RequestContext, isPrivate: Boolean): Boolean {
         val checksOverrides = isPrivate && (privateExempt.size > 0 || privateNotExempt.size > 0)
         if (exemptHosts.size == 0 && !checksOverrides) return false
-        for (index in 0 until count) {
-            val hash = suffixHashes[index]
-            if (checksOverrides) {
-                if (privateExempt.contains(hash)) return true
-                if (privateNotExempt.contains(hash)) return false
+        for (index in 0 until context.pageSuffixCount) {
+            val hash = context.pageSuffixHashes[index]
+            val exempt = when {
+                checksOverrides && privateExempt.contains(hash) -> true
+                checksOverrides && privateNotExempt.contains(hash) -> false
+                exemptHosts.contains(hash) -> true
+                else -> continue
             }
-            if (exemptHosts.contains(hash)) return true
+            if (context.pageIsPartOf(index)) return exempt
         }
         return false
     }
@@ -51,7 +53,7 @@ class BlockingSettings(private val store: BlockingStore) {
             blocksAds = store.boolean(KEY_ADS) ?: true,
             blocksTrackers = store.boolean(KEY_TRACKERS) ?: true,
             hidesCookieBanners = store.boolean(KEY_COOKIES) ?: true,
-            exemptHosts = store.strings(KEY_EXEMPT)?.toSet() ?: emptySet(),
+            exemptHosts = store.strings(KEY_EXEMPT)?.let(::sites) ?: emptySet(),
         ),
     )
 
@@ -89,19 +91,10 @@ class BlockingSettings(private val store: BlockingStore) {
     }
 
     fun isExempt(host: String?, isPrivate: Boolean = false): Boolean {
-        val normalized = host?.let(::normalize) ?: return false
-        if (normalized.isEmpty()) return false
-        val exempt = exemptHosts
-        val overrides = synchronized(lock) { if (isPrivate) HashMap(privateExemptions) else emptyMap() }
-        if (exempt.isEmpty() && overrides.isEmpty()) return false
-        var candidate = normalized
-        while (true) {
-            overrides[candidate]?.let { return it }
-            if (candidate in exempt) return true
-            val dot = candidate.indexOf('.')
-            if (dot < 0) return false
-            candidate = candidate.substring(dot + 1)
-        }
+        val site = host?.let(::normalize) ?: return false
+        val context = RequestContext.current()
+        context.loadHost(site)
+        return snapshot.isExempt(context, isPrivate)
     }
 
     fun setExempt(host: String, exempt: Boolean, isPrivate: Boolean = false) {
@@ -168,9 +161,12 @@ class BlockingSettings(private val store: BlockingStore) {
         internal const val OWNER_BIT = 8
 
         fun normalize(host: String): String {
-            val lower = host.lowercase().trim('.', ' ')
-            return if (lower.startsWith("www.")) lower.substring(4) else lower
+            var site = host.lowercase().trim('.', ' ')
+            while (site.startsWith("www.") && site[4] !in ". ") site = site.substring(4)
+            return site
         }
+
+        fun sites(hosts: Iterable<String>): Set<String> = hosts.map(::normalize).filter { it.isNotEmpty() }.toSet()
     }
 }
 

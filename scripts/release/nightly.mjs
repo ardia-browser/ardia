@@ -176,18 +176,23 @@ async function survey(io, wanted, issue, checked) {
 
   async function notesAhead() {
     const notes = local("git", "show", `${main}:${NOTES}/${version}.md`);
-    const subjects = local("git", "log", "-r", "--full-history", "--diff-merges=first-parent", "--diff-filter=d", "--no-patch", "--format=%s", main, "--", `${NOTES}/${version}.md`);
+    const commits = local("git", "log", "-r", "--full-history", "--diff-merges=first-parent", "--diff-filter=d", "--no-patch", "--format=%H %s", main, "--", `${NOTES}/${version}.md`);
+    const writers = new Set();
+    for (const [, sha, merged, squashed] of commits.matchAll(/^(\w+) (?:Merge pull request #(\d+) from |.*\(#(\d+)\)$)?/gm)) {
+      const from = await github(`${API}/commits/${sha}/pulls`, ".[] | select(.merged_at != null) | .number");
+      for (const number of from.length ? from : [merged ?? squashed]) if (number) writers.add(Number(number));
+    }
     let written = "";
-    for (const [, merged, squashed] of subjects.matchAll(/^Merge pull request #(\d+) from |\(#(\d+)\)$/gm)) {
-      const [{ body }] = await github(`${API}/pulls/${merged ?? squashed}`, "{body}");
-      written += `${(body ?? "").split("<!--")[0].replace(/^closes #\d+.*$/gim, "")}\n`;
+    for (const number of writers) {
+      const [pull] = await github(`${API}/pulls/${number}`, "{body}", { missing: true });
+      written += `${(pull?.body ?? "").split("<!--")[0].replace(/^closes #\d+.*$/gim, "")}\n`;
     }
     const named = [...new Set([...written.matchAll(/#(\d+)\b/g), ...notes.matchAll(/\/pull\/(\d+)\b/g)].map((match) => match[1]))];
-    const onMain = `\n${local("git", "log", "--format=%s", main)}`;
+    const onMain = `\n${local("git", "log", "--format=%H%n%s", main)}`;
     const missing = [];
     for (const number of named.filter((candidate) => ![`(#${candidate})`, `\nMerge pull request #${candidate} from `].some((subject) => onMain.includes(subject)))) {
-      const [item] = await github(`${API}/issues/${number}`, "{title, state, pull: (.pull_request != null), merged: (.pull_request.merged_at != null)}", { missing: true });
-      if (item?.pull && (item.state === "open" || item.merged)) missing.push(`#${number} (${item.title})`);
+      const [pull] = await github(`${API}/pulls/${number}`, "{title, state, merged: (.merged_at != null), commit: .merge_commit_sha}", { missing: true });
+      if (pull?.merged ? !onMain.includes(`\n${pull.commit}\n`) : pull?.state === "open") missing.push(`#${number} (${pull.title})`);
     }
     if (missing.length) return end("notes", "blocked", `they describe work that isn't on main: ${missing.join(", ")}. Merge it, or take it out of the notes`);
     const people = (name) => handles(local("git", "show", `${main}:.github/${name}.td`));

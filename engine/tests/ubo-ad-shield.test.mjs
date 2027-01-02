@@ -12,7 +12,7 @@ import { OfflineError, patchedUblock, pinnedUblock } from "../../scripts/lib/ubl
 import { dumpDom, dumpEnd, QUIET_CHROME_FLAGS } from "./headless-dom.mjs";
 
 const UBO_SCRIPT = new URL("../../crates/app/resources/ubo.sh", import.meta.url);
-const UBO_PATCH = "59";
+const UBO_PATCH = "60";
 const BAIT_CLASSES = ["advert-sidebar", "adrectangle"];
 const BAIT_STYLE = "display:block;position:absolute;left:-9999px;top:-9999px;width:300px;height:250px;visibility:visible";
 

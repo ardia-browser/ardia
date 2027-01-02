@@ -45,8 +45,9 @@ function problems({ release, ...platforms }) {
     for (const [id, { steps }] of Object.entries(jobs))
       for (const step of steps.filter(isCheckout)) check(step.with?.ref === "${{ inputs.ref }}", `${name}/${id} checks out inputs.ref`);
   }
-  const { "generalized-tests": picks, "windows-signpath": signpath, ...jobs } = release.jobs;
+  const { "generalized-tests": picks, "signpath-source": signpathPicks, "windows-signpath": signpath, ...jobs } = release.jobs;
   check(signpath.if.includes("inputs.commit == ''"), "SignPath, which builds main, refuses commit");
+  check(signpathPicks.if === signpath.if && signpathPicks.outputs.source_sha === "${{ steps.source.outputs.source_sha }}", "signpath-source outputs the commit SignPath signs");
   check(picks.outputs.source_sha === "${{ steps.source.outputs.source_sha }}", "generalized-tests outputs the picked commit");
   const at = (match) => picks.steps.findIndex(match);
   const [checkout, source, moved] = [at(isCheckout), at(({ id }) => id === "source"), at(({ run }) => run?.startsWith("git checkout --force --detach"))];

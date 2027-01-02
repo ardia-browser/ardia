@@ -50,6 +50,7 @@ mod extension_shortcut_keys;
 mod extension_side_panel_focus;
 mod extension_side_panel_resize;
 mod favicon_contrast;
+mod field_appearance;
 mod file_drop;
 mod focus_reveal;
 mod folder_member_fade;

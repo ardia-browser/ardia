@@ -163,6 +163,7 @@ fn take_off_screen(
     let Some(engine) = c.engine() else {
         return Err(refused(NO_PAGE));
     };
+    super::shared_folders::FolderGuard::new(c).check_tab(&c.store().snapshot(), tab.as_str())?;
     if !c.may_close_hidden() {
         return Err(failed(STOPPED));
     }

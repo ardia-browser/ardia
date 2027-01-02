@@ -34,8 +34,6 @@ assemble() (
   cp "$output/androidTest/debug/app-debug-androidTest.apk" "$results/$variant-test.apk"
 )
 
-assemble webview :stageChromiumAsm
-python3 "$repo/engine/scripts/android/verify_remapper.py" "$work/webview/root/chromium-asm"
 cd "$tree"
 (
   if [[ ! -d "$tree/depot_tools/.git" ]]; then
@@ -54,27 +52,46 @@ solutions = [{'managed': False, 'name': 'src',
 target_os = ['android']
 target_cpu = ['$cpu']
 GCLIENT
-  if [[ -d src/.git && "$(git -C src rev-parse HEAD 2>/dev/null || true)" == "$pin" ]]; then
-    git -C src reset --hard -q "$pin"
-    git -C src clean -fdq -e out -e .gclient
-  else
-    gclient sync --no-history --nohooks -j 16
-  fi
+  gclient sync --no-history --nohooks --reset --force -j 16
   cd src
   [[ "$(git rev-parse HEAD)" == "$pin" ]] || { echo "Expected Chromium $pin" >&2; exit 1; }
-  if [[ ! -f "$tree/.deps-$pin" ]]; then
-    build/install-build-deps.py --android --no-prompt
-    gclient runhooks
-    touch "$tree/.deps-$pin"
-  fi
+  build/install-build-deps.py --android --no-prompt
+  gclient runhooks
   python3 "$repo/engine/scripts/android/prepare.py" "$PWD"
   gn_flags=$(python3 "$repo/engine/scripts/android/prepare.py" --gn-args "$cpu")
   PYTHONPATH="$repo/scripts/dev/agent/python-worker-cap${PYTHONPATH:+:$PYTHONPATH}" \
     gn gen out/Ardia --root-target="//ardia/android:all" --args="$gn_flags"
   gn check out/Ardia --root-target="//ardia/android:all" "//ardia/android:*"
-  autoninja -j "$(nproc)" -C out/Ardia ardia/android:ardia_chromium_apk ardia/android:ardia_chromium_aar
-)
+) &
+prepare=$!
+trap 'wait' EXIT
+assemble webview :stageChromiumAsm
+python3 "$repo/engine/scripts/android/verify_remapper.py" "$work/webview/root/chromium-asm"
+wait "$prepare"
+trap - EXIT
 cd "$tree/chromium/src"
+native="$RUNNER_TEMP/ardia-native"
+files=(apks/ArdiaChromium.apk ArdiaChromiumJava.aar obj/ardia/android/ardia_chromium_apk.javac.jar
+  gen/ardia/android/ardia_chromium_manifest/AndroidManifest.xml)
+if [[ ${NATIVE_HIT:-} == true ]]; then
+  echo "Reusing Chromium $pin for $cpu"
+  (
+    cd "$native"
+    sha256sum "${files[@]}" | cmp - SHA256SUMS
+    cp --parents "${files[@]}" "$tree/chromium/src/out/Ardia/"
+  )
+else
+  (
+    export PATH="$tree/depot_tools:$tree/depot_tools/.cipd_bin:$PATH" DEPOT_TOOLS_UPDATE=0
+    autoninja -j "$(nproc)" -C out/Ardia ardia/android:ardia_chromium_apk ardia/android:ardia_chromium_aar
+    if [[ -n ${GITHUB_OUTPUT:-} ]]; then
+      mkdir -p "$native"
+      cd out/Ardia
+      cp --parents "${files[@]}" "$native/"
+      sha256sum "${files[@]}" > "$native/SHA256SUMS"
+    fi
+  )
+fi
 if ! python3 "$repo/engine/scripts/android/bundle.py" "$PWD/out/Ardia" "$abi" "$results/engine" "$work/webview/root/chromium-asm"; then
   tar -cf "$results/packaging-inputs.tar" chrome/VERSION out/Ardia/apks/ArdiaChromium.apk \
     out/Ardia/ArdiaChromiumJava.aar out/Ardia/obj/ardia/android/*.javac.jar \
@@ -84,11 +101,9 @@ fi
 assemble chromium "-PardiaChromium=$results/engine"
 python3 "$repo/engine/scripts/android/check_apk.py" "$results/webview.apk" "$results/chromium.apk" "$abi"
 if [[ "$cpu" == x64 ]]; then
-  PATH="$tree/depot_tools:$PATH" tools/android/avd/avd.py start --avd-config tools/android/avd/proto/android_34_google_apis_x64.textpb
-  adb="$ANDROID_HOME/platform-tools/adb"
-  "$adb" install "$results/chromium.apk"
-  "$adb" install "$results/chromium-test.apk"
-  "$adb" shell am instrument -w com.ardia.browser.chromium.preview.test/com.ardia.android.ChromiumSmoke | tee "$results/smoke.log"
-  "$adb" exec-out screencap -p > "$results/chromium-smoke.png" || true
-  grep -q 'ARDIA_CHROMIUM_TAB_PASS' "$results/smoke.log"
+  if [[ ${2:-} == --defer-smoke ]]; then
+    echo "tree=$tree" >> "${GITHUB_OUTPUT:?}"
+  else
+    "$repo/engine/scripts/android/smoke.sh" "$tree"
+  fi
 fi

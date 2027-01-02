@@ -40,6 +40,10 @@ errors, iOS 26 minimum, iPhone only.
     An alert or a confirmation dialog goes in `.asks { $0.alert(…) }`. It hangs the dialog on a clear view without the
     Space's tint, which iOS would use for the buttons' text (1.0 to 1 in dark mode over a light page, #17731).
   - `ArdiaShell`: `AppModel`, routes, the root view, toasts, link intake and the `CoreServices` protocol.
+    `Resources/public_suffix_list.dat` is a byte-for-byte copy of Android's, so update both together. `SiteBlockers` asks
+    it before a stored site covers subdomains: an entry named `com` or `co.uk` stands only for itself and its `www.` (#21292).
+    When either phone can't read the whole list, it logs that and every stored site covers only itself, so blocking stays
+    on (#21314). A new list needs its number of rules in `PublicSuffixes.ruleCount` and Android's `RULE_COUNT`.
   - `ArdiaSystem`: App Group paths, outbox, share sheet views, widgets data, Spotlight, quick actions and debug screens.
   - `ArdiaIntegration`: the intent router, app link signer, Spotlight tab indexer and quick actions wiring.
   - `ArdiaWeb`: `WebTab` (one WKWebView per tab), navigation policy, page scripts, downloads, passwords, reader,
@@ -311,7 +315,9 @@ UI
   good, but the stack shows it only until Tabs opens again (#20528).
 - With no tabs left, Start is the home screen: closing the last tab, by any route, leaves Tabs for it, and a relaunch
   doesn't reopen an empty Tabs. Start opens search by itself only when Ardia starts with no tabs, so closing the last
-  one shows the icon and not the keyboard (#3235).
+  one shows the icon and not the keyboard (#3235). Turning Incognito off in Tabs with no regular tab in any Space goes
+  to Start too. The Incognito tabs stay open but none stays selected, because shortcuts, Siri and the Duo rail act on
+  the selected tab (#20108).
 - The front card of a stack sits right of the centre on purpose, to leave room for the pile on its left. A card on its
   own is centred over the bar. Place the current deck's cards with `DeckModel.placed(_:)`, which glides between the two.
   A preview of another space goes by its own card count, and a card or page on its way out keeps the value it left with.
@@ -332,6 +338,9 @@ UI
   The shade fades to zero at both ends. Below Standard, `Glass.regular` gets a frost veil. Above Standard,
   `Glass.clear` gets a veil that thins to nothing at Clear. Use `clarityGlass` or `materializedGlass` in
   `ArdiaDesign` for app glass. Reduce Transparency disables the slider and drops both shade and veil.
+- Match Bar to Page picks light or dark bar icons from `theme-color`, then the page's background. When the two disagree,
+  `PageSurfaceScript` reads what the page paints, and that wins: a shop can declare a black `theme-color` over a white page, where
+  white icons disappear on Clear glass. A page that paints nothing itself, or a gradient, keeps its `theme-color` (#21335).
 - Search never offers what is on the clipboard and never reads it, so no paste banner appears from search.
 - Settings search finds single settings as well as pages. `SettingsItem` (`ArdiaSettings/Model`) declares each one
   once: its page, title, tile, search keywords and when it is shown. Pages draw them with `SettingToggle`,

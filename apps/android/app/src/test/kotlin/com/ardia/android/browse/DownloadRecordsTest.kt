@@ -153,6 +153,26 @@ class DownloadRecordsTest {
     }
 
     @Test
+    fun aRetryOfAFileInsideItsAddressSavesItUnderItsNameWithoutATab() {
+        val files = listOf("chart.png" to "data:image/png;base64,AAAA", "sales.csv" to "DATA:text/plain,a%2Cb")
+        for ((name, address) in files) {
+            removed.clear()
+            val failed = DownloadRecord(name, address, name, null, null, 0L, DownloadState.FAILED, "Network", 1L, 2L)
+            val retry = DownloadRetries.withoutATab(failed)!!
+            runBlocking(main) {
+                assertTrue(center.ask(retry))
+                assertTrue(center.confirm(retry))
+            }
+            waitUntil { states(name).size == 2 }
+            assertEquals(listOf(DownloadState.RUNNING, DownloadState.FINISHED), states(name))
+            assertEquals(3L, saved.last { it.fileName == name }.receivedBytes)
+            assertEquals(listOf(name), removed.map { it.first })
+        }
+        val linked = DownloadRecord("web", "https://files.example/a.png", "a.png", null, null, 0L, DownloadState.FAILED, null, 1L, 2L)
+        assertEquals(null, DownloadRetries.withoutATab(linked))
+    }
+
+    @Test
     fun aRetryThatCouldNotReplaceTheFailedRowAtFirstDoesSoWithItsNextSave() {
         for (name in listOf("save.bin", "removal.bin")) {
             removed.clear()

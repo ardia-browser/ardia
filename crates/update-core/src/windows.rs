@@ -73,8 +73,15 @@ fn has_valid_path_segments(path: &str) -> bool {
     path.split('/').all(|segment| segment != ".")
 }
 
-fn is_valid_host_byte(byte: u8) -> bool {
-    byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-')
+fn is_valid_host(host: &str) -> bool {
+    host.split('.').all(|label| {
+        (1..=63).contains(&label.len())
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+    })
 }
 
 fn contains_ascii_nightly(version: &str) -> bool {
@@ -129,11 +136,7 @@ pub fn is_valid_windows_published_under(prefix: &str) -> bool {
     let Some((host, _)) = split_authority(authority) else {
         return false;
     };
-    if host.is_empty()
-        || host.starts_with('.')
-        || host.ends_with('.')
-        || !host.bytes().all(is_valid_host_byte)
-    {
+    if !is_valid_host(host) {
         return false;
     }
     if is_http {
@@ -522,6 +525,34 @@ mod tests {
                 Ok(version),
                 "{version}"
             );
+        }
+    }
+
+    #[test]
+    fn windows_published_under_rejects_empty_and_hyphen_bounded_labels() {
+        let accepts = |host: &str| is_valid_windows_published_under(&format!("https://{host}/"));
+        let alphabet = ["a", "0", "-", ".", "_"];
+        let mut hosts = vec![String::new()];
+        let mut accepted = 0;
+        for _ in 0..=6 {
+            for host in &hosts {
+                let edges = format!(".{host}.");
+                let valid = !["..", ".-", "-.", "_"]
+                    .iter()
+                    .any(|broken| edges.contains(broken));
+                assert_eq!(accepts(host), valid, "{host:?}");
+                accepted += usize::from(valid);
+            }
+            hosts = hosts
+                .iter()
+                .flat_map(|host| alphabet.map(|next| format!("{host}{next}")))
+                .collect();
+        }
+        assert!(accepted > 0);
+        for (length, valid) in [(62, true), (63, true), (64, false)] {
+            let label = "a".repeat(length);
+            assert_eq!(accepts(&label), valid, "{length}");
+            assert_eq!(accepts(&format!("x.{label}.com")), valid, "{length}");
         }
     }
 }

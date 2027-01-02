@@ -94,6 +94,20 @@ impl AppCoordinator {
     ) -> Result<Value, ControlError> {
         let _span = profile::span(profile::Span::ControlHandler);
         self.control_takes(connection, method, params)?;
+        let answer = || self.answer_admitted(connection, method, params, activation);
+        if crate::launch_open::opens_launch_links(method) {
+            return answer();
+        }
+        crate::control_ops::shared_folders::guarding(answer)
+    }
+
+    fn answer_admitted(
+        &self,
+        connection: u64,
+        method: &str,
+        params: &Value,
+        activation: engine::LinkActivation,
+    ) -> Result<Value, ControlError> {
         match method {
             "hello" => {
                 let version = crate::cli::current_app_version();
@@ -352,6 +366,8 @@ impl AppCoordinator {
             }
             "close_tab" => {
                 let tab = self.control_tab(params)?;
+                crate::control_ops::shared_folders::FolderGuard::new(self)
+                    .check_tab(&self.store().snapshot(), tab.as_str())?;
                 self.dispatch_action(Action::CloseTabs {
                     tabs: vec![tab.clone()],
                     last_closes_window: false,

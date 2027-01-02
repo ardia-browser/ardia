@@ -1,14 +1,20 @@
 package com.ardia.blocking
 
+import android.util.Log
+import java.io.EOFException
+import java.io.FileNotFoundException
+import java.io.InputStream
+import java.io.InputStreamReader
 import java.net.IDN
 
 internal class PublicSuffixes private constructor(
     private val rules: LongHashSet,
     private val wildcards: LongHashSet,
     private val exceptions: LongHashSet,
+    private val isRead: Boolean = true,
 ) {
     fun registrableStart(chars: CharArray, start: Int, end: Int, labels: IntArray): Int {
-        if (isAddress(chars, start, end)) return start
+        if (!isRead || isAddress(chars, start, end)) return start
         var count = 0
         labels[count++] = start
         for (index in start until end) {
@@ -41,6 +47,10 @@ internal class PublicSuffixes private constructor(
         return labels[suffixLabel - 1]
     }
 
+    fun isSuffix(hashes: LongArray, index: Int, count: Int): Boolean =
+        !isRead || index == count - 1 || rules.contains(hashes[index]) || wildcards.contains(hashes[index]) ||
+            (wildcards.contains(hashes[index + 1]) && !exceptions.contains(hashes[index]))
+
     fun registrableDomain(host: String): String {
         val chars = host.lowercase().toCharArray()
         val start = registrableStart(chars, 0, chars.size, IntArray(RequestContext.MAX_LABELS))
@@ -57,17 +67,33 @@ internal class PublicSuffixes private constructor(
     }
 
     companion object {
-        val shared: PublicSuffixes by lazy { load() }
+        const val RULE_COUNT = 10_419
+        private const val TAG = "ArdiaBlocking"
+        private const val LIST = "/com/ardia/blocking/public_suffix_list.dat"
 
-        private fun load(): PublicSuffixes {
+        val shared: PublicSuffixes by lazy {
+            read(PublicSuffixes::class.java.getResourceAsStream(LIST)) { error ->
+                Log.e(TAG, "the public suffix list can't be read, so a site covers only itself", error)
+            }
+        }
+
+        fun read(list: InputStream?, onFailure: (Exception) -> Unit): PublicSuffixes = try {
+            parse(list ?: throw FileNotFoundException(LIST))
+        } catch (error: Exception) {
+            onFailure(error)
+            PublicSuffixes(LongHashSet(0), LongHashSet(0), LongHashSet(0), isRead = false)
+        }
+
+        private fun parse(list: InputStream): PublicSuffixes {
             val rules = LongHashSet(16384)
             val wildcards = LongHashSet(512)
             val exceptions = LongHashSet(32)
-            val stream = PublicSuffixes::class.java.getResourceAsStream("/com/ardia/blocking/public_suffix_list.dat")
-            stream?.bufferedReader(Charsets.UTF_8)?.useLines { lines ->
+            var count = 0
+            InputStreamReader(list, Charsets.UTF_8.newDecoder()).buffered().useLines { lines ->
                 for (raw in lines) {
                     val line = raw.trim()
                     if (line.isEmpty() || line.startsWith("//")) continue
+                    count++
                     when {
                         line.startsWith("!") -> exceptions.add(HostHash.of(ascii(line.substring(1))))
                         line.startsWith("*.") -> wildcards.add(HostHash.of(ascii(line.substring(2))))
@@ -75,6 +101,7 @@ internal class PublicSuffixes private constructor(
                     }
                 }
             }
+            if (count != RULE_COUNT) throw EOFException("$count of $RULE_COUNT rules")
             return PublicSuffixes(rules, wildcards, exceptions)
         }
 

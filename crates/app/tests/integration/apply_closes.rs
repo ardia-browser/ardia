@@ -297,20 +297,30 @@ fn pinned_group_stays_while_closing_tabs(op: &str, folders_ready: bool) {
         pump_until(&h.app, |app| ui_bridge::shared_folders(app).is_some());
     }
     asks_before_leaving(&h, &tab);
-    let closing = apply_before_pump(
-        &h,
-        json!([{"op": "tab.close", "tabs": [tab.as_str(), plain.as_str()]}]),
-    );
-    assert_eq!(ok(&closing)[tab.as_str()], "asking", "{closing}");
+    if folders_ready {
+        let closing = apply_before_pump(
+            &h,
+            json!([{"op": "tab.close", "tabs": [tab.as_str(), plain.as_str()]}]),
+        );
+        assert_eq!(ok(&closing)[tab.as_str()], "asking", "{closing}");
+    } else {
+        h.app
+            .dispatch_action(Action::CloseTabs {
+                tabs: vec![tab.clone(), plain.clone()],
+                last_closes_window: false,
+            })
+            .unwrap();
+    }
     assert_eq!(ui_bridge::shared_folders(&h.app).is_some(), folders_ready);
     let answer = apply_before_pump(&h, json!([{"op": op, "group": group.as_str()}]));
     assert_eq!(answer["ok"], false, "{answer}");
-    assert!(
-        answer["error"]["message"]
-            .as_str()
-            .is_some_and(|m| m.contains("is still there")),
-        "{answer}"
-    );
+    let message = answer["error"]["message"].as_str().unwrap();
+    if folders_ready {
+        assert!(message.contains("is still there"), "{answer}");
+    } else {
+        assert_eq!(answer["error"]["code"], "refused", "{answer}");
+        assert!(message.contains("try again"), "{answer}");
+    }
     leaves(&h, &tab, true);
     pump_until(&h.app, |app| ui_bridge::shared_folders(app).is_some());
     let state = h.state();

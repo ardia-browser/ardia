@@ -44,7 +44,7 @@ mod tests {
         "extensions.rs with_load_health::BOOKS",
         "extensions/staging/mod.rs STAGED_THIS_RUN",
         "import.rs FOLDER_SAVES",
-        "ipc/unix/connection.rs serve::CONNECTIONS",
+        "ipc/unix/connection.rs next_id::CONNECTIONS",
         "ipc/unix/folder.rs bind_privately::STAGED",
         "launch_journey.rs JOURNEY",
         "library_actions.rs DOWNLOAD_FLOWS",

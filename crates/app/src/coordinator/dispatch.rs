@@ -29,6 +29,10 @@ impl AppCoordinator {
 
     pub(crate) fn dispatch_quietly(&self, action: Action) -> Option<Outcome> {
         let name = action_name(&action);
+        if let Err(problem) = self.refuse_shared_change(&action) {
+            log::debug!("{name} changed nothing: {problem}");
+            return None;
+        }
         self.show_held_windows_focused_by(&action);
         let closing = self.pages_closed_by(&action);
         let intent = match &action {
@@ -94,6 +98,7 @@ impl AppCoordinator {
             _ => ActionKind::Other,
         };
         note(EventKind::Action, kind as u16, 0);
+        self.refuse_shared_change(&action)?;
         self.note_close_request(&action);
         self.show_held_windows_focused_by(&action);
         match &action {

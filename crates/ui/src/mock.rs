@@ -78,6 +78,7 @@ pub fn zoom_after(current: f64, direction: i32) -> f64 {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum HostCall {
+    GuardedSharedFolders,
     HapticAlignment,
     ExtensionShortcut(TabId, gpui::NativeKey),
     RaiseWindow(WindowId),
@@ -1274,6 +1275,11 @@ impl UiHost for MockUiHost {
 
     fn live_command(&self, command: state::live::LiveCommand) {
         self.record(HostCall::Live(command));
+    }
+
+    fn guarding_shared_folders(&self, run: &mut dyn FnMut()) {
+        self.record(HostCall::GuardedSharedFolders);
+        run();
     }
 
     fn haptic_alignment(&self) {

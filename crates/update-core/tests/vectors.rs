@@ -685,6 +685,17 @@ fn win_case(
     }
 }
 
+fn win_case_under(
+    name: &'static str,
+    prefix: &'static str,
+    want: Result<(), UpdateError>,
+) -> WindowsCase {
+    let url = format!("{prefix}Ardia-Setup-x64-60.exe");
+    let installer = (url.as_str(), &*windows_digest("x64", 60), 10);
+    let manifest = windows_manifest_json("0.2.48", 60, Some(installer), None);
+    win_case(name, manifest, want).published_under(prefix)
+}
+
 impl WindowsCase {
     fn signing(mut self, signing: Signing) -> Self {
         self.signing = signing;
@@ -1004,6 +1015,14 @@ fn windows_cases() -> Vec<WindowsCase> {
             Err(E::Manifest),
         )
         .published_under("http://example.com/feed/"),
+        win_case_under("publishedUnder host with an inner hyphen", "https://my-host.example.com/feed/", Ok(())),
+        win_case_under("publishedUnder host with a 63-byte label", "https://a23456789-123456789-123456789-123456789-123456789-123456789-123.example.com/feed/", Ok(())),
+        win_case_under("publishedUnder host with a 64-byte label", "https://a23456789-123456789-123456789-123456789-123456789-123456789-1234.example.com/feed/", Err(E::Manifest)),
+        win_case_under("publishedUnder host with an empty label", "https://example..com/feed/", Err(E::Manifest)),
+        win_case_under("publishedUnder host starting with a hyphen", "https://-example.com/feed/", Err(E::Manifest)),
+        win_case_under("publishedUnder host ending with a hyphen", "https://example.com-/feed/", Err(E::Manifest)),
+        win_case_under("publishedUnder label ending with a hyphen", "https://example-.com/feed/", Err(E::Manifest)),
+        win_case_under("publishedUnder label starting with a hyphen", "https://a.-b.com:8443/feed/", Err(E::Manifest)),
         win_case("65537 bytes", oversized.clone(), Err(E::TooLarge)).differs("helper", error("manifest")),
         win_case("65537 bytes with a bad signature", oversized, Err(E::TooLarge))
             .signing(Signing::Flipped)

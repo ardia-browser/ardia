@@ -1296,6 +1296,19 @@ impl UiHost for AppCoordinator {
         self.tab_switch_ticket_for(window_id, tab_id)
     }
 
+    fn guarding_shared_folders(&self, run: &mut dyn FnMut()) {
+        let ran = crate::control_ops::shared_folders::guarding(|| {
+            run();
+            Ok::<_, crate::ipc::ControlError>(())
+        });
+        if let Err(refusal) = ran {
+            log::info!(
+                "a command from ardia stopped in its window: {}",
+                refusal.message
+            );
+        }
+    }
+
     fn finish_pin_switch(&self, window_id: &WindowId) {
         AppCoordinator::finish_pin_switch(self, window_id);
     }

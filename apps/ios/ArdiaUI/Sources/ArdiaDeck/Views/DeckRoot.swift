@@ -162,9 +162,7 @@ public struct DeckRoot: View {
   }
 
   private func toggleSide() {
-    withAnimation(reduceMotion ? Motion.fade : nil) { controller.deck.slideSide(reduceMotion: reduceMotion) }
-    app.haptics.play(.selection)
-    app.isIncognito = controller.deck.side.isIncognito
+    withAnimation(reduceMotion ? Motion.fade : nil) { controller.deck.toggleIncognito(reduceMotion: reduceMotion) }
   }
 
   private func newTab(_ incognito: Bool) {

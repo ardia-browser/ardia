@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 
 use super::{OpResult, Runner};
 use crate::control_ops::Op;
+use crate::control_ops::shared_folders::guarding;
 use crate::coordinator::AppCoordinator;
 
 struct Applied {
@@ -101,7 +102,7 @@ impl AppCoordinator {
                 );
                 break;
             }
-            match runner.run_op(op) {
+            match guarding(|| runner.run_op(op)) {
                 Ok(result) => runner.ran(result),
                 Err(problem) => {
                     let mut detail = json!({

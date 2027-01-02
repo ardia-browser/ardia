@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { read, trackedFiles } from "../../../scripts/lib/gpui-source.mjs";
+import { read, readCode, trackedFiles } from "../../../scripts/lib/gpui-source.mjs";
 import { requirePackage } from "../../../scripts/lib/packages.cjs";
 
 const ts = requirePackage("typescript");
@@ -57,4 +57,56 @@ test("a percent-decoder shared with URL paths keeps plus signs", () => {
   assert.ok(sources.includes(`${VAULT}totp.ts`));
   const candidates = sources.filter((path) => /\breplace(?:All)?\(/.test(read(path)) && /decodeURI/.test(read(path)) || path.startsWith(VAULT));
   assert.deepEqual(candidates.flatMap((path) => plusFolds(path, read(path))), []);
+});
+
+const ANDROID = "mobile/shared/android/src/main/java/com/ardia";
+const PHONE_DECODERS = [
+  "apps/android/app/src/main/kotlin/com/ardia/android/browse/PageTranslation.kt#queryItems",
+  "apps/android/app/src/main/kotlin/com/ardia/android/browse/PageTranslation.kt#queryItems",
+  "apps/ios/ArdiaUI/Sources/ArdiaShell/Core/SearchHistoryQuery.swift#decode",
+  `${ANDROID}/browser/BrowserUrl.kt#percentDecoded`,
+  `${ANDROID}/chatgpt/ChatGPTAuth.kt#decoded`,
+  `${ANDROID}/phone/PageTranslation.kt#decoded`,
+  `${ANDROID}/research/ResearchSearch.kt#queryValue`,
+];
+const PHONE_FOLD =
+  /^import java\.net\.(?:\*|URLDecoder as \w+)|(?<!^import java\.net\.)\bURLDecoder\b|\.(?:replace(?:All)?|replacingOccurrences|replacing)\(\s*(?:of:\s*)?(?:Regex\()?["'](?:(?:\\\\)?\+|\[\+\])["'](?:\.toRegex\(\)|\))?,\s*(?:with:\s*)?["'](?: |%20)["']/gm;
+const ENCODED = /URLEncoder\.encode\((?:[^()]|\([^()]*\))*\)\s*$/;
+
+function phoneFolds(path, source) {
+  return [...source.matchAll(PHONE_FOLD)]
+    .filter(({ index }) => !ENCODED.test(source.slice(0, index)))
+    .map(({ index }) => `${path}#${[...source.slice(0, index).matchAll(/\bfunc?\s+(?:<[^>]*>\s*)?(?:[\w<>?]+\.)*(\w+)/g)].at(-1)?.[1] ?? ""}`);
+}
+
+test("the phone plus check catches a decoder that eats plus signs", () => {
+  const owners = (source) => phoneFolds("A.kt", source);
+  assert.deepEqual(owners('import java.net.URLDecoder\nfun link(value: String) = URLDecoder.decode(value, "UTF-8")'), ["A.kt#link"]);
+  assert.deepEqual(owners('fun link(value: String) = java.net.URLDecoder.decode(value, "UTF-8")'), ["A.kt#link"]);
+  assert.deepEqual(owners("import java.net.URLDecoder as Decoder"), ["A.kt#"]);
+  assert.deepEqual(owners("import java.net.*"), ["A.kt#"]);
+  assert.deepEqual(owners("fun link(value: String) = Uri.decode(value.replace('+', ' '))"), ["A.kt#link"]);
+  for (const fold of ['replaceAll("\\\\+", " ")', 'replaceAll("[+]", "%20")', 'replace(Regex("\\\\+"), " ")', 'replace("\\\\+".toRegex(), " ")']) {
+    assert.deepEqual(owners(`fun link(value: String) = Uri.decode(value.${fold})`), ["A.kt#link"], fold);
+  }
+  assert.deepEqual(owners("fun link(value: String) = URLDecoder.decode(value)\nval extra = URLDecoder.decode(raw)"), ["A.kt#link", "A.kt#link"]);
+  assert.deepEqual(owners("fun link() = 1\nfun <T> T.other(value: String) = URLDecoder.decode(value)"), ["A.kt#other"]);
+  assert.deepEqual(owners('func link(_ text: String) { text.replacingOccurrences(of: "+", with: " ") }'), ["A.kt#link"]);
+  assert.deepEqual(owners('func link(_ text: String) { text.replacing("+", with: " ") }'), ["A.kt#link"]);
+  assert.deepEqual(owners('fun encoded(value: String) = URLEncoder.encode(value, "UTF-8").replace("+", "%20")'), []);
+  assert.deepEqual(owners('fun encoded(value: String) = URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")'), []);
+  assert.deepEqual(owners('fun encoded(value: String) = URLEncoder.encode(\n  value,\n  "UTF-8",\n)\n  .replace("+", "%20")'), []);
+  assert.deepEqual(owners('fun link(a: String, b: String) = URLEncoder.encode(a, "UTF-8") + Uri.decode(b.trim().replace("+", " "))'), ["A.kt#link"]);
+  assert.deepEqual(owners('fun link(a: String, b: String) = URLEncoder.encode(a, "UTF-8") + b.trim().replace("+", "%20")'), ["A.kt#link"]);
+  assert.deepEqual(owners("fun link(value: String) = BrowserUrl.percentDecoded(value)"), []);
+});
+
+test("phone code turns + into a space only in query strings", () => {
+  const sources = trackedFiles().filter((path) => /^(?:apps|mobile)\/.*\.(?:kt|java|swift)$/.test(path) && !/\/(?:test|androidTest|Tests)\//.test(path));
+  for (const suffix of [".kt", ".swift"]) assert.ok(sources.some((path) => path.endsWith(suffix)));
+  assert.deepEqual(
+    sources.flatMap((path) => phoneFolds(path, readCode(path))).sort(),
+    [...PHONE_DECODERS].sort(),
+    "decode with BrowserUrl.percentDecoded or removingPercentEncoding, or list a function that reads a query string",
+  );
 });

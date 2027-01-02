@@ -152,7 +152,7 @@ pub fn memory_saver_request(settings: &Settings) -> Value {
             MemorySaverMode::Balanced => "balanced",
             MemorySaverMode::Maximum => "maximum",
         },
-        "sites": settings.keep_active_sites,
+        "sites": crate::busy_tabs::engine_rules(&settings.keep_active_sites),
     })
 }
 

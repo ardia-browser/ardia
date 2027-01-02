@@ -137,6 +137,7 @@
     "chromium-linux-pip-in-window.patch": {"class": "permanent-core", "area": "picture-in-picture", "why": "In-window player; its surface moves to the shell in phase 4"},
     "chromium-linux-pip-placement.patch": {"class": "permanent-core", "area": "picture-in-picture", "why": "Placement of the video window; moves to the shell with it"},
     "chromium-linux-private-links.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Private links open in Ardia's private window"},
+    "chromium-linux-process-singleton-kill.patch": {"class": "upstream-candidate", "upstream": "chromium", "why": "A lost singleton connection kills only the process the launch talked to"},
     "chromium-linux-settings-overrides.patch": {"class": "permanent-core", "area": "extensions", "why": "Extension search providers on Linux"},
     "chromium-linux-shell-above-input.patch": {"class": "retire-phase-4", "group": "browser-view", "why": "Aura event targeting between the app's view and page views", "gate": "The shell receives all pointer input"},
     "chromium-linux-thin-scroll-bars.patch": {"class": "permanent-core", "area": "ui-seam", "why": "Thin scroll bars setting"},

@@ -1,5 +1,10 @@
 package com.ardia.blocking
 
+import java.io.File
+import java.io.IOException
+import java.io.InputStream
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -24,6 +29,110 @@ class BlockingSettingsTest {
         assertEquals(reloaded.state.value.blocksTrackers, false)
         reloaded.setExempt("example.com", false)
         assertFalse(BlockingSettings(store).isExempt("news.example.com"))
+    }
+
+    private fun sharedTable(name: String): String =
+        File(System.getProperty("ardia.phonePackage"), "../../crates/browsing/tests/vectors/$name.json").readText()
+
+    private fun JSONObject.hosts(key: String) = getJSONArray(key).let { list -> List(list.length(), list::getString) }
+
+    @Test
+    fun blockingIsOffOnlyForTheSiteItWasTurnedOffOn() {
+        val rows = JSONArray(sharedTable("site-coverage"))
+        assertTrue(rows.length() > 8)
+        for (row in List(rows.length(), rows::getJSONObject)) for (stored in row.hosts("stored")) for (isPrivate in listOf(false, true)) {
+            val store = InMemoryBlockingStore()
+            if (!isPrivate) store.setStrings(BlockingSettings.KEY_EXEMPT, listOf(stored))
+            val settings = BlockingSettings(store)
+            if (isPrivate) settings.setExempt(stored, exempt = true, isPrivate = true)
+            fun check(host: String, exempt: Boolean) {
+                val page = RequestContext().apply { loadHost(host) }
+                assertEquals("$stored $host", exempt, settings.isExempt(host, isPrivate))
+                assertEquals("$stored $host as a page", exempt, settings.snapshot.isExempt(page, isPrivate))
+            }
+            row.hosts("off").forEach { check(it, exempt = true) }
+            row.hosts("on").forEach { check(it, exempt = false) }
+            settings.setExempt(row.hosts("off").first(), exempt = false, isPrivate)
+            row.hosts("off").forEach { check(it, exempt = false) }
+        }
+    }
+
+    @Test
+    fun aSiteCoversOnlyItselfWhenThePublicSuffixListCannotBeRead() {
+        val broken = object : InputStream() {
+            override fun read(): Int = throw IOException("unreadable")
+        }
+        val lists = mapOf(
+            "missing" to null,
+            "broken" to broken,
+            "empty" to "".byteInputStream(),
+            "cut" to "com\nexample.com\n".byteInputStream(),
+            "garbled" to ("com\n".repeat(PublicSuffixes.RULE_COUNT - 1).toByteArray() + 0xFF.toByte()).inputStream(),
+        )
+        val rows = JSONArray(sharedTable("site-coverage"))
+        for ((name, list) in lists) {
+            val failures = mutableListOf<Exception>()
+            val unread = PublicSuffixes.read(list, failures::add)
+            assertEquals(name, 1, failures.size)
+            fun blocks(host: String, stored: String): Boolean {
+                val settings = BlockingSettings(InMemoryBlockingStore()).apply { setExempt(stored, true) }
+                return !settings.snapshot.isExempt(RequestContext { unread }.apply { loadHost(host) }, isPrivate = false)
+            }
+            for (row in List(rows.length(), rows::getJSONObject)) for (stored in row.hosts("stored")) {
+                assertFalse("$name $stored", blocks(BlockingSettings.normalize(stored), stored))
+                for (host in row.hosts("on")) assertTrue("$name $stored $host", blocks(host, stored))
+            }
+            assertFalse(name, blocks("www.example.com", "example.com"))
+            assertTrue(name, blocks("news.example.com", "example.com"))
+            fun party(request: String, page: String) = RequestContext { unread }.apply {
+                loadRequest("https://$request/x.js")
+                loadPage("https://$page/", isMainFrame = false)
+            }.thirdParty()
+            assertEquals(name, Party.THIRD, party("a.co.uk", "b.co.uk"))
+            assertEquals(name, Party.FIRST, party("a.co.uk", "a.co.uk"))
+        }
+    }
+
+    @Test
+    fun aSiteCoversItsSubdomainsHoweverManyLabelsTheyHave() {
+        val settings = BlockingSettings(InMemoryBlockingStore()).apply { setExempt("example.com", true) }
+        for (labels in 1..121) {
+            assertTrue("$labels labels", settings.isExempt("a.".repeat(labels) + "example.com"))
+            assertFalse("$labels labels", settings.isExempt("a.".repeat(labels) + "example.org"))
+        }
+    }
+
+    @Test
+    fun hostsNameSitesAsTheSharedCoreDoes() {
+        val spellings = JSONObject(sharedTable("site-spellings"))
+        val sites = spellings.keys().asSequence().associateWith(spellings::getString).filterValues { it.isNotEmpty() }
+        assertTrue(sites.size > 10)
+        for ((host, site) in sites) assertEquals(host, site, BlockingSettings.normalize(host))
+    }
+
+    @Test
+    fun aSiteStoredUnderAnotherSpellingIsExemptAndCanBeBlockedAgain() {
+        for (stored in listOf("www.example.com", "WWW.www.Example.com.")) {
+            val store = InMemoryBlockingStore().apply { setStrings(BlockingSettings.KEY_EXEMPT, listOf(stored, "b.example")) }
+            val settings = BlockingSettings(store)
+            assertEquals(setOf("example.com", "b.example"), settings.exemptHosts)
+            assertTrue(stored, settings.isExempt("example.com"))
+            settings.setExempt(stored, false)
+            assertFalse(stored, settings.isExempt("example.com"))
+            assertEquals(listOf("b.example"), store.strings(BlockingSettings.KEY_EXEMPT))
+        }
+    }
+
+    @Test
+    fun savingAndLoadingNeverTurnsAHostIntoAnotherSite() {
+        var hosts = listOf("")
+        repeat(7) {
+            hosts = hosts.flatMap { host -> listOf("www", "a", ".", " ").map { host + it } }
+            for (host in hosts) BlockingSettings.normalize(host).let { assertEquals(host, it, BlockingSettings.normalize(it)) }
+        }
+        val store = InMemoryBlockingStore().apply { setStrings(BlockingSettings.KEY_EXEMPT, listOf("www..example.com", "b.example")) }
+        BlockingSettings(store).setExempt("b.example", false)
+        assertFalse(BlockingSettings(store).isExempt("example.com"))
     }
 
     @Test

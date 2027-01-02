@@ -192,6 +192,9 @@ Retry opens the address in a background tab. `DownloadRetries` remembers which f
 tab asks for the file it closes again and leaves the Archive, unless it showed a page before. The failed row goes when the
 retried download starts, not at the tap, so a declined retry can be tried again. iPhone does the same (`DownloadRetry.swift`),
 but keeps the last Incognito tab open: closing it ends Incognito, which deletes its downloads.
+A `blob:` address only opens in the page that made it, so Retry says to download the file again from its page. A `data:`
+address holds the file itself, so Retry asks at once and opens no tab: a tab would show an image or text instead of
+downloading it.
 
 ## Sending a download once
 

@@ -828,6 +828,8 @@ impl BrowserWindowView {
             self.rename_input
                 .update(cx, |input, cx| input.set_style(style, cx));
         }
+        crate::sidebar::search_tabs::restyle(self.window_id.as_str(), &self.look.p, cx);
+        self.restyle_split_empty(cx);
     }
 
     fn find_style(&self) -> InputStyle {
@@ -1166,11 +1168,21 @@ impl BrowserWindowView {
         if let Some(Popover::Custom(name)) = &browser.chrome.popover
             && let Some(command) = name.strip_prefix("command:").map(str::to_owned)
         {
-            self.host.dispatch(Action::SetPopover {
+            let host = self.host.clone();
+            host.dispatch(Action::SetPopover {
                 window: self.window_id.clone(),
                 popover: None,
             });
-            crate::window::commands::running_from_menu(|| self.run_command(&command, window, cx));
+            let asked_by_cli = command.strip_prefix(crate::window::commands::FROM_CLI);
+            let mut run = |command: &str| {
+                crate::window::commands::running_from_menu(|| {
+                    self.run_command(command, window, cx)
+                });
+            };
+            match asked_by_cli {
+                Some(command) => host.guarding_shared_folders(&mut || run(command)),
+                None => run(&command),
+            }
             return;
         }
         let now = crate::sidebar::motion_clock::now();

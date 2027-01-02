@@ -167,7 +167,8 @@ fn shared_folders_run_and_can_be_removed_without_the_sync_engine() {
         mac.app.store.clone(),
         mac.app.weak(),
     );
-    crate::sync_engine::ui_bridge::start_shared_folders(&mac.app, folders);
+    mac.app.bridge.lock().shared_folders = Some(folders.clone());
+    crate::sync_engine::ui_bridge::start_shared_folders(&mac.app, &folders);
     assert!(mac.bound());
     let _ = mac.app.dispatch_action(Action::DeleteGroup {
         group: mac.group.clone(),
@@ -315,3 +316,6 @@ fn the_ardia_command_refuses_to_replace_the_link_of_a_shared_tab() {
     );
     mac.app.begin_shutdown();
 }
+
+mod command_tests;
+mod startup_tests;

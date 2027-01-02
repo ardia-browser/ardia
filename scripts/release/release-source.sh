@@ -39,6 +39,13 @@ if [ "$source_sha" != "$GITHUB_SHA" ]; then
   changed=$(git diff --name-only "$source_sha" "$GITHUB_SHA" -- "${workflows[@]}" | paste -sd ' ' -)
   [ -z "$changed" ] || echo "::warning::this run uses $GITHUB_SHA's version of workflows that changed since $source_sha: $changed"
 fi
+if [ -z "$from_run" ]; then
+  needed=$(engine/engine-key.sh --platform win "$source_sha") || fail "can't compute the Windows engine key of $source_sha"
+  pinned=$(git show "$source_sha:engine/windows/prebuilt.json" | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["key"])') \
+    || fail "can't read the Windows engine key engine/windows/prebuilt.json pins at $source_sha"
+  [ "$pinned" = "$needed" ] \
+    || fail "$source_sha pins the Windows engine $pinned, but its source needs $needed. Wait for Engine CI's engine-tables PR, then release a commit that has it"
+fi
 echo "source_sha=$source_sha" >> "$out"
 [ -z "${GITHUB_STEP_SUMMARY:-}" ] || echo "- Release commit: $source_sha" >> "$GITHUB_STEP_SUMMARY"
 echo "Releasing $source_sha"

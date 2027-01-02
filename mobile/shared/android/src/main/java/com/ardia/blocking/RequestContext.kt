@@ -1,6 +1,6 @@
 package com.ardia.blocking
 
-internal class RequestContext {
+internal class RequestContext(private val publicSuffixes: () -> PublicSuffixes = { PublicSuffixes.shared }) {
     var raw = CharArray(1024)
     var lower = CharArray(1024)
     var length = 0
@@ -16,6 +16,7 @@ internal class RequestContext {
     var pageHostEnd = 0
     var pageKnown = false
     val pageSuffixHashes = LongArray(MAX_LABELS)
+    private val pageSuffixStarts = IntArray(MAX_LABELS)
     var pageSuffixCount = 0
 
     var tokens = LongArray(128)
@@ -85,7 +86,7 @@ internal class RequestContext {
                 pageHostEnd = end
             }
         }
-        pageSuffixCount = if (pageKnown) suffixes(pageChars, pageHostStart, pageHostEnd, pageSuffixHashes, null) else 0
+        pageSuffixCount = if (pageKnown) suffixes(pageChars, pageHostStart, pageHostEnd, pageSuffixHashes, pageSuffixStarts) else 0
     }
 
     fun loadHost(host: String) {
@@ -101,7 +102,14 @@ internal class RequestContext {
         pageHostEnd = count
         while (pageHostEnd > 0 && buffer[pageHostEnd - 1] == '.') pageHostEnd--
         pageKnown = pageHostEnd > 0
-        pageSuffixCount = if (pageKnown) suffixes(buffer, 0, pageHostEnd, pageSuffixHashes, null) else 0
+        pageSuffixCount = if (pageKnown) suffixes(buffer, 0, pageHostEnd, pageSuffixHashes, pageSuffixStarts) else 0
+    }
+
+    fun pageIsPartOf(index: Int): Boolean {
+        if (index == 0) return true
+        val before = pageSuffixStarts[index - 1]
+        val afterWww = pageSuffixStarts[index] - before == 4 && (before..before + 2).all { pageChars[it] == 'w' }
+        return afterWww || !publicSuffixes().isSuffix(pageSuffixHashes, index, pageSuffixCount)
     }
 
     fun thirdParty(): Int {
@@ -109,9 +117,9 @@ internal class RequestContext {
         party = if (!pageKnown) {
             PARTY_UNKNOWN
         } else {
-            val suffixes = PublicSuffixes.shared
-            val requestSite = suffixes.registrableStart(lower, hostStart, hostEnd, labels)
-            val pageSite = suffixes.registrableStart(pageChars, pageHostStart, pageHostEnd, labels)
+            val sites = publicSuffixes()
+            val requestSite = sites.registrableStart(lower, hostStart, hostEnd, labels)
+            val pageSite = sites.registrableStart(pageChars, pageHostStart, pageHostEnd, labels)
             if (sameRegion(lower, requestSite, hostEnd, pageChars, pageSite, pageHostEnd)) Party.FIRST else Party.THIRD
         }
         return party
@@ -203,12 +211,12 @@ internal class RequestContext {
         return true
     }
 
-    private fun suffixes(chars: CharArray, start: Int, end: Int, hashes: LongArray, starts: IntArray?): Int {
+    private fun suffixes(chars: CharArray, start: Int, end: Int, hashes: LongArray, starts: IntArray): Int {
         var count = 0
         var from = start
         while (from < end && count < MAX_LABELS) {
             hashes[count] = HostHash.of(chars, from, end)
-            starts?.set(count, from)
+            starts[count] = from
             count++
             var next = from
             while (next < end && chars[next] != '.') next++
@@ -270,7 +278,7 @@ internal class RequestContext {
     }
 
     companion object {
-        const val MAX_LABELS = 64
+        const val MAX_LABELS = 128
         const val GLOB_STEPS_PER_REQUEST = 2_000_000
         const val PARTY_UNKNOWN = -1
         private const val PARTY_UNCOMPUTED = -2

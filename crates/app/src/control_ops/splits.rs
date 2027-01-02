@@ -7,6 +7,7 @@ use state::{SplitId, TabId};
 
 use super::kit::{ANY_WINDOW, bad, didnt, expect, no_window, now, shown, tab_of, window_of};
 use super::schema;
+use super::shared_folders::FolderGuard;
 use super::table::{SocketMethod, method};
 use crate::control_methods::eligible_kind;
 use crate::coordinator::AppCoordinator;
@@ -105,6 +106,9 @@ fn create(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlError> 
     {
         return Err(bad(format!("Tab {tab} is already in split {split}.")));
     }
+    let folders = FolderGuard::new(c);
+    ids.iter()
+        .try_for_each(|t| folders.check_tab(&s, t.as_str()))?;
     let orientation = match p.get("orientation").and_then(Value::as_str) {
         Some("vertical") => Orientation::Vertical,
         _ => Orientation::Horizontal,

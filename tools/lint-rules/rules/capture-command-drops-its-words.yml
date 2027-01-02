@@ -1,0 +1,32 @@
+id: capture-command-drops-its-words
+language: TypeScript
+severity: error
+message: "This command parses its words and drops them, so a typo such as `errors clear` runs as if the word weren't there."
+note: "Bind the words too, const [options, args] = parse(...), and throw Usage for any the command doesn't take before it looks up the page."
+files:
+  - plugins/cli/ts/src/browse/capture/**/*.ts
+rule:
+  pattern: parse($$$ARGS)
+  any:
+    - inside:
+        kind: expression_statement
+    - inside:
+        pattern: $CALL[0]
+    - inside:
+        kind: variable_declarator
+        has:
+          field: name
+          kind: array_pattern
+          not:
+            has:
+              not:
+                regex: '^[,\]]$'
+              follows:
+                regex: '^,$'
+                follows:
+                  any:
+                    - regex: '^\[$'
+                    - not:
+                        regex: '^,$'
+                      follows:
+                        regex: '^\[$'

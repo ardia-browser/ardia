@@ -6,9 +6,9 @@ use crate::omnibox::engines::is_extension_engine_id;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct SettingsMeta {
-    #[serde(default, deserialize_with = "crate::json::lenient")]
+    #[serde(default, deserialize_with = "keys")]
     pub chosen: Vec<String>,
-    #[serde(default, deserialize_with = "crate::json::lenient")]
+    #[serde(default, deserialize_with = "keys")]
     pub inferred: Vec<String>,
     #[serde(
         rename = "chosenAt",
@@ -21,7 +21,7 @@ pub struct SettingsMeta {
     #[serde(
         rename = "choiceRevisions",
         default,
-        deserialize_with = "crate::json::lenient",
+        deserialize_with = "revisions",
         skip_serializing_if = "IndexMap::is_empty"
     )]
     choice_revisions: IndexMap<String, u64>,
@@ -32,6 +32,24 @@ pub struct SettingsMeta {
         skip_serializing_if = "Option::is_none"
     )]
     pub engine_before_extension: Option<String>,
+    #[serde(flatten)]
+    extra: crate::json::Fields,
+}
+
+fn keys<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<String>, D::Error> {
+    let value = Value::deserialize(deserializer)?;
+    Ok(crate::json::strings(Some(&value)))
+}
+
+fn revisions<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<IndexMap<String, u64>, D::Error> {
+    Ok(Value::deserialize(deserializer)?
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, revision)| Some((key.clone(), revision.as_u64()?)))
+        .collect())
 }
 
 fn chosen_at<'de, D: serde::Deserializer<'de>>(
@@ -75,23 +93,9 @@ impl SettingsMeta {
     }
 
     pub fn from_value(value: Option<&Value>) -> Self {
-        let fields = value.and_then(Value::as_object);
-        SettingsMeta {
-            chosen: crate::json::strings(fields.and_then(|f| f.get("chosen"))),
-            inferred: crate::json::strings(fields.and_then(|f| f.get("inferred"))),
-            chosen_at: stamps(fields.and_then(|f| f.get("chosenAt"))),
-            choice_revisions: fields
-                .and_then(|f| f.get("choiceRevisions"))
-                .and_then(Value::as_object)
-                .into_iter()
-                .flatten()
-                .filter_map(|(key, revision)| Some((key.clone(), revision.as_u64()?)))
-                .collect(),
-            engine_before_extension: fields
-                .and_then(|f| f.get("engineBeforeExtension"))
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        }
+        value
+            .and_then(|value| Self::deserialize(value).ok())
+            .unwrap_or_default()
     }
 
     pub fn stamp_chosen<'a>(&mut self, keys: impl IntoIterator<Item = &'a String>, now: f64) {

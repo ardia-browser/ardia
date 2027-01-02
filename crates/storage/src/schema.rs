@@ -71,8 +71,7 @@ pub fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-pub fn migrate(conn: &mut Connection) -> Result<i64> {
-    conn.execute_batch("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")?;
+fn supported_version(conn: &Connection) -> Result<i64> {
     let found: i64 = conn
         .query_row("SELECT MAX(version) FROM schema_version", [], |row| {
             row.get::<_, Option<i64>>(0)
@@ -86,6 +85,12 @@ pub fn migrate(conn: &mut Connection) -> Result<i64> {
             supported: SCHEMA_VERSION,
         });
     }
+    Ok(found)
+}
+
+pub fn migrate(conn: &mut Connection) -> Result<i64> {
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")?;
+    let found = supported_version(conn)?;
     let start = usize::try_from(found).unwrap_or(0);
     if start >= MIGRATIONS.len() {
         return Ok(found);
@@ -121,6 +126,9 @@ pub fn initialized(conn: &Connection) -> Result<()> {
         .prepare("SELECT name FROM sqlite_schema WHERE type = 'table'")?
         .query_map([], |row| row.get(0))?
         .collect::<std::result::Result<_, _>>()?;
+    if names.iter().any(|name| name == "schema_version") {
+        supported_version(conn)?;
+    }
     let missing: Vec<&str> = REQUIRED_TABLES
         .iter()
         .copied()

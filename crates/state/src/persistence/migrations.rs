@@ -311,6 +311,15 @@ fn strings_of(value: Option<&Value>) -> Option<Vec<String>> {
     })
 }
 
+fn set_choice_lists(doc: &mut Map<String, Value>, chosen: Vec<String>, inferred: Vec<String>) {
+    let meta = doc.entry("settingsMeta").or_insert_with(|| json!({}));
+    if !meta.is_object() {
+        *meta = json!({});
+    }
+    meta["chosen"] = json!(chosen);
+    meta["inferred"] = json!(inferred);
+}
+
 fn settings_meta(doc: &mut Map<String, Value>) {
     let Some(settings) = settings_mut(doc) else {
         return;
@@ -367,8 +376,11 @@ fn settings_meta(doc: &mut Map<String, Value>) {
     let legacy: Option<Vec<String>> = chosen.is_none().then(|| settings.keys().cloned().collect());
     settings.shift_remove("chosen");
     settings.shift_remove("inferred");
-    let meta = json!({"chosen": legacy.clone().unwrap_or_else(|| chosen.unwrap_or_default()), "inferred": legacy.unwrap_or_else(|| inferred.unwrap_or_default())});
-    doc.insert("settingsMeta".into(), meta);
+    let (chosen, inferred) = match legacy {
+        Some(keys) => (keys.clone(), keys),
+        None => (chosen.unwrap_or_default(), inferred.unwrap_or_default()),
+    };
+    set_choice_lists(doc, chosen, inferred);
 }
 
 fn profile_containers(doc: &mut Map<String, Value>) {
@@ -423,10 +435,7 @@ fn without_untouched_setting(doc: &mut Map<String, Value>, key: &str, old: Value
         settings.shift_remove(key);
     }
     let without = |keys: Vec<String>| keys.into_iter().filter(|k| k != key).collect::<Vec<_>>();
-    doc.insert(
-        "settingsMeta".into(),
-        json!({"chosen": without(meta.chosen), "inferred": without(meta.inferred)}),
-    );
+    set_choice_lists(doc, without(meta.chosen), without(meta.inferred));
 }
 
 pub fn migrate_session(doc: &mut Map<String, Value>, from: u64) -> bool {

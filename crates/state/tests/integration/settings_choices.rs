@@ -1,6 +1,7 @@
 use crate::common::{World, reloaded};
 use serde_json::{Value, json};
 use state::actions::Action;
+use state::persistence::migrations::{OLDEST_SESSION_VERSION, SESSION_VERSION, migrate_session};
 use state::persistence::session::{LoadOptions, session_from_doc};
 use state::settings::{
     PageScrollBars, SETTINGS, Settings, SettingsMeta, SettingsPatch, SleepUnusedTabsAfter,
@@ -12,6 +13,73 @@ fn loaded_from(session: Value, now: i64) -> BrowserState {
         panic!("session is not an object");
     };
     BrowserState::from_session(session_from_doc(doc, LoadOptions::default()).0, now)
+}
+
+#[test]
+fn migrations_keep_metadata_outside_the_choice_lists() {
+    for version in OLDEST_SESSION_VERSION..=SESSION_VERSION {
+        for explicit in [false, true] {
+            let mut doc = json!({
+                "version": version,
+                "settings": {"littleArdiaOpensNewTabLinks": false, "showUnreadCounts": true},
+                "settingsMeta": {
+                    "chosenAt": {"pageFrame": 123},
+                    "choiceRevisions": {"pageFrame": 2},
+                    "engineBeforeExtension": "example",
+                    "future": {"nested": [null, "雪"]}
+                }
+            });
+            let before = doc["settingsMeta"].clone();
+            let field = if version <= 7 {
+                "settings"
+            } else {
+                "settingsMeta"
+            };
+            doc[field]["chosen"] = if explicit {
+                json!(["showUnreadCounts", "littleArdiaOpensNewTabLinks"])
+            } else {
+                json!([])
+            };
+            assert!(migrate_session(doc.as_object_mut().unwrap(), version));
+            for (step, key) in [(9, "littleArdiaOpensNewTabLinks"), (10, "showUnreadCounts")] {
+                assert_eq!(
+                    doc["settings"].get(key).is_some(),
+                    explicit || version > step
+                );
+            }
+            for (key, value) in before.as_object().unwrap() {
+                assert_eq!(
+                    doc["settingsMeta"].get(key),
+                    Some(value),
+                    "v{version} {key}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn unknown_settings_and_metadata_survive_session_saves() {
+    for value in [Value::Null, json!({}), json!([]), json!({"雪": ["  ", 1]})] {
+        let mut doc = json!({
+            "settings": {"future": value},
+            "settingsMeta": {
+                "chosen": ["pageFrame", null], "inferred": null,
+                "choiceRevisions": {"pageFrame": 2, "invalid": -1},
+                "future": value
+            }
+        });
+        for _ in 0..2 {
+            let state = loaded_from(doc, 1);
+            assert!(state.settings_meta.chosen_here("pageFrame"));
+            assert_eq!(state.settings_meta.choice_revision("pageFrame"), 2);
+            doc = serde_json::from_str(&state.session_json()).unwrap();
+            assert_eq!(doc, state.to_session_value());
+            for key in ["settings", "settingsMeta"] {
+                assert_eq!(doc[key].get("future"), Some(&value), "{key}");
+            }
+        }
+    }
 }
 
 #[test]

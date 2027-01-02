@@ -56,6 +56,53 @@ fn migration_imports_the_real_fixture_and_keeps_a_verified_backup() {
 }
 
 #[test]
+fn imported_rows_and_unknown_settings_survive_a_database_reopen() {
+    for title in ["", " \t ", "  東京 🦀 e\u{301}  "] {
+        for url in ["", "  https://例え.test/雪?q=☃  "] {
+            let rows = json!([
+                {"id": "same", "title": title, "url": url, "future": null},
+                {"id": "same", "title": "", "url": url},
+                {"title": title},
+                {"id": "\u{1}2", "url": url}
+            ]);
+            let keyed = json!({"a": rows[0], "b": rows[1], "c": rows[2]});
+            for tabs in [rows, keyed] {
+                let doc = object(json!({
+                    "version": 3, "tabs": tabs, "groups": [],
+                    "settings": {"future": {"nested": [null, title]}},
+                    "settingsMeta": {"future": [false, {}]}
+                }));
+                let dir = tempfile::tempdir().expect("tempdir");
+                write_legacy(dir.path(), &doc);
+                assert_eq!(loaded(dir.path()).0, doc);
+                assert_eq!(loaded(dir.path()), (doc, Source::Database));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_newer_schema_is_never_replaced_with_legacy_json() {
+    for change in ["", "ALTER TABLE tabs RENAME TO pages", "DELETE FROM writer"] {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let database = dir.path().join(DATABASE);
+        drop(Store::open(&database).expect("create"));
+        let newer = storage::SCHEMA_VERSION + 1;
+        let conn = rusqlite::Connection::open(&database).expect("open");
+        conn.execute("UPDATE schema_version SET version = ?1", [newer])
+            .expect("version");
+        conn.execute_batch(change).expect("change schema");
+        drop(conn);
+        write_legacy(dir.path(), &object(json!({"version": 11, "tabs": []})));
+        assert!(
+            matches!(open_session_store(dir.path()), Err(StorageError::NewerSchema { found, .. }) if found == newer),
+            "{change}"
+        );
+        assert!(!dir.path().join("session.db.corrupt-1").exists());
+    }
+}
+
+#[test]
 fn interrupting_every_migration_step_recovers_the_whole_session() {
     let doc = session(&Shape {
         windows: 2,

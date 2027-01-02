@@ -28,6 +28,7 @@ fn renderer(health: gpui::RendererHealth) -> Renderer {
             pending_material_motion: health.pending_material_motion,
             presents_with_transaction: health.presents_with_transaction,
         },
+        transient_transaction: health.transient_transaction,
         handoff: Handoff {
             uses_chrome_surfaces: health.uses_chrome_surfaces,
             chrome_surfaces_bound: health.chrome_surfaces_bound,

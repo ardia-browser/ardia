@@ -76,7 +76,7 @@ extension SettingsServices {
     guard !key.isEmpty else { return false }
     let remaining = trustedHosts.filter { SiteStore.normalize($0) != key }
     if remaining != trustedHosts, !setTrustedHosts(remaining) { return false }
-    updateSite(key) { $0 = SiteEntry() }
+    deleteSite(key)
     if sitePermissions.contains(where: { SiteStore.normalize($0.host) == key }) {
       return await run(.revoke(host: key, kind: nil))
     }

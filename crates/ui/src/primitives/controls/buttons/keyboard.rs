@@ -44,4 +44,5 @@ pub(crate) fn focus_ring(accent: Hsla, corner: f32, link: bool) -> Div {
         .rounded(px(corner + outset))
         .border(px(FOCUS_RING_WIDTH))
         .border_color(accent.opacity(FOCUS_RING_ALPHA))
+        .child(crate::primitives::focus_reveal::probe())
 }

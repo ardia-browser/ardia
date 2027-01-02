@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.parseTone
+import com.ardia.android.media.shownTabs
 import com.ardia.browser.PageState
 import com.ardia.design.Corners
 import com.ardia.mobile.Tab
@@ -354,13 +355,12 @@ fun DeckTransitionPageBar(browser: Browser, tab: Tab, modifier: Modifier) {
     val page by browser.shownPage.collectAsState()
     val matchingPage = page?.takeIf { it.id == tab.id }
     val state = matchingPage?.state?.collectAsState()?.value ?: PageState(url = tab.url, title = tab.title)
-    val line = if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate }
-    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, line.size)
+    val model = barModel(browser, state, tab.url, tab.faviconUrl, tab.isPrivate, snapshot.shownTabs(tab.isPrivate).size)
     PageBarTheme {
         PageBar(
             model = model,
             recentTabs = emptyList(),
-            onTabs = browser::showDeck,
+            onTabs = browser::showTabs,
             onPickTab = browser::showTab,
             onNewTab = { browser.newTabLike(tab) },
             onCloseTab = { browser.closeTab(tab.id) },

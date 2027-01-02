@@ -244,6 +244,7 @@ export class DarklineClient {
         }
         this.processId = started.id;
         this.framer = new LineFramer();
+        this.stderr = "";
         this.state = "ready";
         const early = this.early;
         this.early = [];

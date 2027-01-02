@@ -1,0 +1,67 @@
+id: shell-option-needs-value
+language: bash
+severity: error
+message: "this option reads its value without first stopping when the value is missing, so a trailing flag dies on an unbound $2 instead of a usage error"
+note: "Start the arm with `[ $# -ge 2 ] || fail \"$1 needs a value\"` (or `|| usage`, `|| exit 64`), before any $2 or `shift 2` and with no `shift` in between. fail and usage must end in `exit`."
+files:
+  - plugins/cli/**/*.sh
+utils:
+  option-arm:
+    kind: case_item
+    has:
+      field: value
+      regex: "^[\"']?-"
+  second-argument:
+    any:
+      - kind: simple_expansion
+        regex: "^\\$2$"
+      - kind: expansion
+        regex: "^\\$\\{#?2(?:[^0-9]|$)"
+      - kind: command
+        regex: "^shift\\s+2$"
+  shifts:
+    any:
+      - kind: command
+        regex: "^shift\\b"
+      - has:
+          stopBy: end
+          kind: command
+          regex: "^shift\\b"
+  stops-without-value:
+    kind: list
+    regex: "^\\[ \"?\\$#\"? -ge 2 \\]\\s*\\|\\|\\s*(?:fail|usage|exit)(?:\\s|$)"
+    has:
+      nthChild:
+        position: 1
+        reverse: true
+      kind: command
+      regex: "^(?:fail|usage|exit)(?:\\s|$)"
+  after-stop:
+    follows:
+      matches: stops-without-value
+      stopBy:
+        matches: shifts
+rule:
+  any:
+    - all:
+        - matches: second-argument
+        - inside:
+            stopBy: end
+            matches: option-arm
+        - not:
+            any:
+              - matches: after-stop
+              - inside:
+                  stopBy:
+                    matches: option-arm
+                  matches: after-stop
+    - kind: function_definition
+      has:
+        field: name
+        regex: "^(?:fail|usage)$"
+      not:
+        has:
+          field: body
+          has:
+            kind: command
+            regex: "^exit(?:\\s|$)"

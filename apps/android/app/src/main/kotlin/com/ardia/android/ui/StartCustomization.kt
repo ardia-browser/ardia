@@ -72,7 +72,7 @@ enum class HomeBehavior(val wire: String, val label: String) {
 data class StartPreferences(
     val readingList: Boolean = true,
     val bookmarks: Boolean = true,
-    val history: Boolean = true,
+    val history: Boolean = false,
     val home: HomeBehavior = HomeBehavior.StartPage,
     val backdrop: String? = null,
 ) {
@@ -90,7 +90,7 @@ data class StartPreferences(
         fun read(preferences: SharedPreferences): StartPreferences = StartPreferences(
             readingList = preferences.getBoolean(READING_LIST, true),
             bookmarks = preferences.getBoolean(BOOKMARKS, true),
-            history = preferences.getBoolean(HISTORY, true),
+            history = preferences.getBoolean(HISTORY, false),
             home = HomeBehavior.of(preferences.getString(HOME, null)),
             backdrop = preferences.getString(BACKDROP, null)?.takeIf { key -> ProfileLook.Preset.entries.any { it.key == key } },
         )
@@ -100,6 +100,12 @@ data class StartPreferences(
 class StartPreferencesStore(private val preferences: SharedPreferences) {
     private val state = MutableStateFlow(StartPreferences.read(preferences))
     val current: StateFlow<StartPreferences> = state.asStateFlow()
+
+    fun settleHistory(existingProfile: Boolean) {
+        if (preferences.contains(StartPreferences.HISTORY)) return
+        preferences.edit().putBoolean(StartPreferences.HISTORY, existingProfile).apply()
+        state.value = state.value.copy(history = existingProfile)
+    }
 
     fun update(change: (StartPreferences) -> StartPreferences) {
         val next = change(state.value)
@@ -156,7 +162,7 @@ fun rememberStartPreferences(): StartPreferencesStore {
 @Composable
 fun StartHomeEffect(browser: Browser, preferences: StartPreferences, active: Boolean) {
     LaunchedEffect(Unit) {
-        if (active && preferences.home == HomeBehavior.NewTab) browser.newTab()
+        if (browser.startMayOpenSearch() && active && preferences.home == HomeBehavior.NewTab) browser.newTab()
     }
 }
 

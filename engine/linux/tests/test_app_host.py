@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import platform
@@ -179,6 +180,7 @@ class LinuxAppHostTests(unittest.TestCase):
                 'uint64_t LinuxPageChannel::PlainClick() const',
                 'bool LinuxPageChannel::TakePlainClick(uint64_t click)',
                 'void LinuxPageChannel::Greet(content::RenderFrameHost& frame)',
+                'void LinuxPageChannel::DidFinishNavigation(content::NavigationHandle* handle)',
                 'void LinuxPageChannel::PushOptions()',
                 'void LinuxPageChannel::Post(const std::string& kind, const std::string& json)',
                 'void LinuxPageChannel::Accept(content::RenderFrameHost& frame, LinuxPageMessage message)',
@@ -235,7 +237,8 @@ class LinuxAppHostTests(unittest.TestCase):
                 env={**os.environ, 'UBSAN_OPTIONS': 'halt_on_error=1'},
             )
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-            self.assertEqual(result.stdout, 'ok\n')
+            clicks = json.loads((REPO / 'crates/app/tests/fixtures/peek-clicks.json').read_text())
+            self.assertEqual([json.loads(line) for line in result.stdout.splitlines()], clicks)
 
     def test_a_tab_a_page_opens_is_offered_with_the_click_behind_it(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
@@ -1168,7 +1171,8 @@ LinuxPageOptions& Options() { static base::NoDestructor<LinuxPageOptions> o; ret
 LinuxLinkGestureGate& Gate() { static LinuxLinkGestureGate g; return g; }
 bool Scriptable(content::RenderFrameHost* f) { const GURL& u = f->GetLastCommittedURL(); return u.SchemeIsHTTPOrHTTPS() || u.SchemeIsFile(); }
 std::string Json(const base::Value& v) { std::string j; base::JSONWriter::Write(v, &j); return j; }
-bool LinuxAutoplayBlocked(const GURL&, Profile*) { return false; }
+bool block_autoplay = false;
+bool LinuxAutoplayBlocked(const GURL&, Profile*) { return block_autoplay; }
 void FollowLinuxAutoplay(content::WebContents*, base::RepeatingClosure) {}
 class LinuxPageChannel;
 std::set<LinuxPageChannel*>& Channels() { static base::NoDestructor<std::set<LinuxPageChannel*>> c; return *c; }
@@ -1188,6 +1192,7 @@ class LinuxPageChannel : public content::WebContentsObserver {
   void LetGo();
   void PushOptions();
   void RefreshPageConfig() {}
+  void DidFinishNavigation(content::NavigationHandle* handle) override;
   void Post(const std::string& kind, const std::string& json);
   uint64_t PlainClick() const;
   static bool TakePlainClick(uint64_t click);
@@ -1310,12 +1315,12 @@ __HOST_METHODS__
 
 PEEK_LIFECYCLE_TESTS = r'''
 using namespace ardiacore;
-static void ClickRelease(content::WebContents& tab, int flags) {
+static void ClickRelease(content::WebContents& tab, int flags, LinuxLinkPoint point = {42, 84}) {
   auto* ch = LinuxPageChannel::FromWebContents(&tab);
   assert(ch);
   g_now += 1.0;
   Gate().NotePress(ch->surface());
-  Gate().NoteRelease(ch->surface(), flags, g_now, LinuxLinkPoint{42, 84});
+  Gate().NoteRelease(ch->surface(), flags, g_now, point);
 }
 static void SendMsg(content::WebContents& tab, const std::string& kind, const std::string& json) {
   auto* ch = LinuxPageChannel::FromWebContents(&tab);
@@ -1336,6 +1341,67 @@ static void ResetGlobals() {
   HostShownMap().clear();
   ConfigureLinuxPageLinks(base::DictValue().Set("peek", "shift").Set("split", "altShift"));
   g_now = 10.0;
+}
+static void TestShiftClicksFromOnePage() {
+  ResetGlobals();
+  Profile profile;
+  LinuxAppHost host;
+  Browser browser(&profile);
+  content::WebContents source(&profile);
+  ConfigureLinuxPageLinks(base::DictValue().Set("peek", "off"));
+  host.RegisterTab(&browser, &source, "source", true);
+  assert(LastCall(source.frame, "peekConfig").find("\"modifier\":\"off\"") != std::string::npos);
+  host.ConfigurePageLinks(base::DictValue().Set("peek", "shift"));
+  assert(LastCall(source.frame, "peekConfig").find("\"modifier\":\"shift\"") != std::string::npos);
+  auto click = [&](const char* url, LinuxLinkPoint point) {
+    ClickRelease(source, kLinuxLinkShift, point);
+    SendMsg(source, "peek", Json(base::Value(base::DictValue().Set("url", url).Set("key", "shift"))));
+    assert(host.sent_events.size() == 1);
+    auto& event = host.sent_events.front();
+    assert(event.key == "source" && event.name == "openWindow");
+    std::puts(Json(base::Value(std::move(event.data))).c_str());
+    host.sent_events.clear();
+  };
+  click("https://example.com/", {120, 70});
+  click("https://example.org/", {900, 640});
+  LinuxPageChannel::Instances().clear();
+}
+static void TestLinkKeysBeforeFirstSubframeInput() {
+  ResetGlobals();
+  Profile profile; LinuxAppHost host; Browser browser(&profile);
+  content::WebContents tab(&profile);
+  host.RegisterTab(&browser, &tab, "parent", true);
+  auto* channel = LinuxPageChannel::FromWebContents(&tab);
+  content::RenderFrameHost child;
+  child.main = false;
+  child.outermost = &tab.frame;
+  child.url = GURL("https://widget.example.com/embed");
+  content::NavigationHandle nav;
+  nav.frame = &child;
+  for (int bits = 0; bits < 256; ++bits) {
+    auto flag = [bits](int bit) { return (bits & (1 << bit)) != 0; };
+    nav.committed = flag(0);
+    nav.same = flag(1);
+    nav.primary = flag(2);
+    child.page.primary = flag(3);
+    child.live = flag(4);
+    child.active = flag(5);
+    child.process = flag(6) ? 2 : tab.frame.process;
+    block_autoplay = flag(7);
+    child.calls.clear();
+    channel->DidFinishNavigation(&nav);
+    const bool eligible = nav.committed && !nav.same && !nav.primary && child.page.primary && child.live && child.active;
+    const auto keys = LastCall(child, "peekConfig");
+    assert(!keys.empty() == (eligible && (flag(6) || block_autoplay)));
+    assert(!LastCall(child, "config").empty() == (eligible && block_autoplay));
+    if (!keys.empty()) {
+      assert(keys.find("\"modifier\":\"shift\"") != std::string::npos);
+      assert(keys.find("\"split\":\"altShift\"") != std::string::npos);
+      assert(keys.find("\"otherSites\":false") != std::string::npos);
+    }
+  }
+  block_autoplay = false;
+  LinuxPageChannel::Instances().clear();
 }
 static void TestAttachConfigAndOptionalHooks() {
   ResetGlobals();
@@ -1710,15 +1776,16 @@ static void TestAnOpenedTabWaitsBrieflyForThePagesNote() {
   LinuxPageChannel::Instances().clear();
 }
 int main() {
+  TestShiftClicksFromOnePage();
   TestLinksToOtherSitesPeekOnlyFromTheListedPages();
   TestAnOpenedTabSaysWhichClickOpenedIt();
   TestAnOpenedTabWaitsBrieflyForThePagesNote();
   TestAttachConfigAndOptionalHooks();
+  TestLinkKeysBeforeFirstSubframeInput();
   TestReplaceTabContentsAcrossHookSwap();
   TestRemoveMoveDetachReattachAndTeardown();
   TestAPageInAnAppWindowHasNoPeekKeysEvenBackFromTheCache();
   TestDeterministicLifecycleSweep();
-  std::puts("ok");
   return 0;
 }
 '''

@@ -38,7 +38,7 @@ use xkbcommon::xkb::{self as xkbc, STATE_LAYOUT_EFFECTIVE};
 
 use super::{
     ButtonOrScroll, ScrollDirection, X11Display, X11WindowStatePtr, XcbAtoms, XimCallbackEvent,
-    XimHandler, button_or_scroll_from_event_detail, check_reply,
+    XimComposition, XimHandler, button_or_scroll_from_event_detail, check_reply,
     clipboard::{self, Clipboard},
     drop_target::{Request, Requests, Settled, Wait, Xdnd},
     get_reply, get_valuator_axis_index, handle_connection_error, modifiers_from_state,
@@ -48,7 +48,9 @@ use super::{
 
 use crate::fast::click_count::ClickCount;
 use crate::linux::external_drop::{self, DROP_TEXT_TYPES};
-use crate::linux::{LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info};
+use crate::linux::{
+    ImeInput, LinuxCommon, LinuxKeyboardLayout, X11Window, modifiers_from_xinput_info,
+};
 use crate::linux::{
     capslock_from_xkb,
     compose::Compose,
@@ -228,7 +230,7 @@ pub struct X11ClientState {
 
     compose: Compose,
     pub(crate) pre_edit_text: Option<String>,
-    pub(crate) composing: bool,
+    pub(crate) xim_composition: XimComposition,
     pub(crate) pre_key_char_down: Option<Keystroke>,
     pointer_icons: PointerIcons,
     pointer_icons_loading: Option<calloop::channel::Channel<anyhow::Result<pointer_icons::Loaded>>>,
@@ -336,7 +338,7 @@ impl X11ClientStatePtr {
             return;
         };
         let mut state = client.0.borrow_mut();
-        if state.composing || state.ximc.is_none() {
+        if state.xim_composition.is_composing() || state.ximc.is_none() {
             return;
         }
 
@@ -628,7 +630,7 @@ impl X11Connection {
                 compose: Compose::load(),
                 pre_edit_text: None,
                 pre_key_char_down: None,
-                composing: false,
+                xim_composition: XimComposition::default(),
 
                 pointer_icons: PointerIcons::Loading,
                 pointer_icons_loading,
@@ -830,6 +832,14 @@ impl X11Client {
             }
         }));
         Ok(())
+    }
+
+    pub(crate) fn trim_memory(&self) {
+        if let Ok(state) = self.0.try_borrow() {
+            for window in state.windows.values() {
+                window.trim_memory();
+            }
+        }
     }
 
     pub(crate) fn has_windows(&self) -> bool {
@@ -1074,7 +1084,7 @@ impl X11Client {
 
     pub fn reset_ime(&self) {
         let mut state = self.0.borrow_mut();
-        state.composing = false;
+        state.xim_composition.reset();
         if let Some(mut ximc) = state.ximc.take() {
             if let Some(xim_handler) = state.xim_handler.as_ref() {
                 ximc.reset_ic(xim_handler.im_id, xim_handler.ic_id).ok();
@@ -1350,9 +1360,18 @@ impl X11Client {
             Event::ClientMessage(event) => {
                 let window = self.get_window(event.window)?;
                 let [atom, arg1, arg2, arg3, arg4] = event.data.as_data32();
-                let delete_window_atom = self.0.borrow().atoms.WM_DELETE_WINDOW;
+                let atoms = self.0.borrow().atoms;
+                if event.type_ == atoms.WM_PROTOCOLS
+                    && event.format == 32
+                    && atom == atoms.WM_TAKE_FOCUS
+                {
+                    if event.window == window.x_window && window.state.borrow().takes_focus {
+                        window.native_views.take_focus(arg1);
+                    }
+                    return Some(());
+                }
 
-                if atom == delete_window_atom {
+                if atom == atoms.WM_DELETE_WINDOW {
                     if window.should_close() {
                         // window "x" button clicked by user
                         // Rest of the close logic is handled in drop_window()
@@ -1569,7 +1588,7 @@ impl X11Client {
                 state.restore_cursor_after_hide();
                 drop(state);
                 self.reset_ime();
-                window.handle_ime_delete();
+                window.handle_ime(ImeInput::DeleteText);
             }
             Event::XkbNewKeyboardNotify(_) | Event::XkbMapNotify(_) => {
                 let mut state = self.0.borrow_mut();
@@ -1663,17 +1682,17 @@ impl X11Client {
                                 let pre_edit =
                                     state.pre_edit_text.clone().unwrap_or(String::default());
                                 drop(state);
-                                window.handle_ime_preedit(pre_edit);
+                                window.handle_ime(ImeInput::Preedit(pre_edit));
                                 state = self.0.borrow_mut();
                             }
                             xkbc::Status::Cancelled => {
                                 let pre_edit = state.pre_edit_text.take();
                                 drop(state);
                                 if let Some(pre_edit) = pre_edit {
-                                    window.handle_ime_commit(pre_edit);
+                                    window.handle_ime(ImeInput::InsertText(pre_edit));
                                 }
                                 if let Some(current_key) = keystroke_underlying_dead_key(keysym) {
-                                    window.handle_ime_preedit(current_key);
+                                    window.handle_ime(ImeInput::Preedit(current_key));
                                 }
                                 state = self.0.borrow_mut();
                                 compose_state.feed(keysym);
@@ -1748,17 +1767,24 @@ impl X11Client {
                     state.scale_factor,
                 );
 
-                if state.composing && state.ximc.is_some() {
+                if state.xim_composition.is_composing() && state.ximc.is_some() {
+                    let pressed_composing_window = state
+                        .xim_handler
+                        .as_ref()
+                        .is_some_and(|handler| handler.window == window.x_window);
+                    if pressed_composing_window {
+                        state.xim_composition.keep_on_press(event.time);
+                    }
                     drop(state);
                     self.reset_ime();
-                    window.handle_ime_unmark();
+                    window.handle_ime(ImeInput::UnmarkText);
                     state = self.0.borrow_mut();
                 } else if let Some(text) = state.pre_edit_text.take() {
                     if let Some(compose_state) = state.compose.loaded() {
                         compose_state.reset();
                     }
                     drop(state);
-                    window.handle_ime_commit(text);
+                    window.handle_ime(ImeInput::InsertText(text));
                     state = self.0.borrow_mut();
                 }
                 match button_or_scroll_from_event_detail(event.detail) {
@@ -2070,6 +2096,9 @@ impl X11Client {
     fn handle_xim_callback_event(&self, event: XimCallbackEvent) {
         match event {
             XimCallbackEvent::XimXEvent(event) => {
+                if let Event::KeyPress(key) = &event {
+                    self.0.borrow_mut().xim_composition.key_returned(key.time);
+                }
                 self.handle_event(event);
             }
             XimCallbackEvent::XimCommitEvent(window, text) => {
@@ -2120,10 +2149,10 @@ impl X11Client {
             log::error!("bug: Failed to get window for XIM commit");
             return None;
         };
-        let mut state = self.0.borrow_mut();
-        state.composing = false;
-        drop(state);
-        window.handle_ime_commit(text);
+        let input = self.0.borrow_mut().xim_composition.commit(text);
+        if let Some(input) = input {
+            window.handle_ime(input);
+        }
         Some(())
     }
 
@@ -2135,9 +2164,9 @@ impl X11Client {
 
         let mut state = self.0.borrow_mut();
         let (mut ximc, xim_handler) = state.take_xim()?;
-        state.composing = !text.is_empty();
+        let input = state.xim_composition.preedit(text);
         drop(state);
-        window.handle_ime_preedit(text);
+        window.handle_ime(input);
 
         if let Some(scaled_area) = window.get_ime_area() {
             let ic_attributes = ximc
@@ -2544,26 +2573,30 @@ impl X11Client {
         Some(handles)
     }
 
-    fn focused_window(&self) -> Option<X11WindowStatePtr> {
-        let focused = self.0.borrow().keyboard_focused_window?;
-        self.get_window(focused)
-    }
-
-    pub(crate) fn window_identifier(
-        &self,
-    ) -> impl Future<Output = Option<WindowIdentifier>> + Send + 'static {
-        let owner = self.focused_window().map(|window| window.x_window as u64);
-        std::future::ready(owner.map(WindowIdentifier::from_xid))
-    }
-
     pub(crate) fn open_picker(
         &self,
-    ) -> Result<
-        Option<crate::linux::open_pickers::OpenPicker>,
-        crate::linux::open_pickers::PickerIsOpen,
-    > {
-        let window = self.focused_window();
-        window.map(|window| window.pickers.open()).transpose()
+        parent: Option<AnyWindowHandle>,
+    ) -> Result<crate::linux::open_pickers::Picker, crate::linux::open_pickers::PickerIsOpen> {
+        let window = match parent {
+            Some(parent) => self
+                .0
+                .borrow()
+                .windows
+                .values()
+                .find(|window| window.handle() == parent)
+                .map(|entry| entry.window.clone()),
+            None => self
+                .0
+                .borrow()
+                .keyboard_focused_window
+                .and_then(|id| self.get_window(id)),
+        };
+        let picker = window
+            .as_ref()
+            .map(|window| window.pickers.open())
+            .transpose()?;
+        let identifier = window.map(|window| WindowIdentifier::from_xid(window.x_window as u64));
+        Ok((Box::pin(std::future::ready(identifier)), picker))
     }
 }
 

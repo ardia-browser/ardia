@@ -105,6 +105,7 @@ pub fn drain_profile_writers_by(
     coordinator.hold_for_quit();
     let (done, finished) = std::sync::mpsc::sync_channel(1);
     let writer = coordinator.clone();
+    let app_icon = crate::app_icon_choice::unfinished_saves();
     let blocker_rules = crate::webkit::content_rules::unfinished_saves();
     let carried = crate::counted::carried();
     let scope = crate::control_scope::ControlScope::current();
@@ -112,7 +113,9 @@ pub fn drain_profile_writers_by(
         .name("ardia-drain".into())
         .spawn(move || {
             let _counting = carried.enter();
-            scope.run(|| persist_and_stop_by(&writer, budget, deadline, blocker_rules, &done));
+            scope.run(|| {
+                persist_and_stop_by(&writer, budget, deadline, app_icon, blocker_rules, &done)
+            });
         });
     let drained = spawned.is_ok()
         && finished
@@ -181,6 +184,7 @@ fn persist_and_stop_by(
     coordinator: &Arc<AppCoordinator>,
     budget: DrainBudget,
     deadline: std::time::Instant,
+    app_icon_saved_by: impl FnOnce(std::time::Instant) -> state::settled::Settled,
     blocker_rules_saved_by: impl FnOnce(std::time::Instant) -> state::settled::Settled,
     done: &std::sync::mpsc::SyncSender<bool>,
 ) {
@@ -205,7 +209,7 @@ fn persist_and_stop_by(
     let history = during(Step::History, || {
         crate::webkit::page::history_saved_by(deadline)
     });
-    let app_icon = during(Step::AppIcon, || crate::app_icon_choice::saved_by(deadline));
+    let app_icon = during(Step::AppIcon, || app_icon_saved_by(deadline));
     let stored = if store_saving {
         stored_rx.recv_timeout(left()).unwrap_or(Settled::RUNNING)
     } else {
@@ -220,6 +224,9 @@ fn persist_and_stop_by(
     let returned_choices = during(Step::SyncChoices, || {
         crate::sync_engine::ui_bridge::save_returned_choices_by(coordinator, deadline)
     });
+    let onboarding = during(Step::StateFiles, || {
+        coordinator.onboarding_writes.flush_by(deadline)
+    });
     let fenced = during(Step::CloseFolder, || {
         coordinator.store().close_files_by(deadline)
     });
@@ -231,15 +238,16 @@ fn persist_and_stop_by(
         .and(link_senders)
         .and(state_files)
         .and(returned_choices)
+        .and(Settled::of(onboarding, true))
         .and(Settled::of(fenced, true))
         .and(blocker_rules);
     if !required.finished {
         log::warn!(
-            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, folder closed {fenced}, blocker rules {blocker_rules:?})"
+            "a profile write was still running at the deadline (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, onboarding {onboarding}, folder closed {fenced}, blocker rules {blocker_rules:?})"
         );
     } else if !required.succeeded {
         log::warn!(
-            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, blocker rules {blocker_rules:?})"
+            "a profile write finished but failed (sync and shared folders {services:?}, WebKit history {history:?}, app icon {app_icon:?}, session {stored:?}, link senders {link_senders:?}, state files {state_files:?}, sync choices tried again {returned_choices:?}, onboarding {onboarding}, blocker rules {blocker_rules:?})"
         );
         telemetry::counts::add(budget.failed_counter, 1);
     }
@@ -289,5 +297,80 @@ pub fn end_if_undrained(drained: bool, end: impl FnOnce(i32)) {
     if !drained {
         crate::logging::flush();
         end(DRAIN_TIMEOUT_EXIT);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc::{RecvTimeoutError, sync_channel};
+    use std::time::{Duration, Instant};
+
+    use super::*;
+
+    fn test_app(dir: &std::path::Path, label: &str) -> Arc<AppCoordinator> {
+        let engine: Arc<dyn engine::BrowserEngine> = Arc::new(engine::MockBrowserEngine::started());
+        let store = Arc::new(state::BrowserStore::in_memory(
+            state::BrowserState::default(),
+            state::ids::IdGen::with_launch(label),
+        ));
+        AppCoordinator::new(
+            store,
+            engine,
+            crate::CoordinatorConfig {
+                data_dir: Some(dir.to_path_buf()),
+                ..crate::CoordinatorConfig::default()
+            },
+        )
+    }
+
+    #[test]
+    fn persist_and_stop_waits_for_onboarding_writes_and_fails_on_timeout() {
+        let wait = Duration::from_secs(5);
+        let dir = tempfile::tempdir().expect("dir");
+        let app = test_app(dir.path(), "drain-onboarding-wait");
+        let (reached, resume) = state::persistence::pause_next_rename_in(dir.path());
+        app.onboarding_writes
+            .mark_dismissed(dir.path().to_path_buf());
+        reached.recv_timeout(wait).expect("rename paused");
+        let (done, finished) = sync_channel(1);
+        let draining = Arc::clone(&app);
+        let handle = std::thread::spawn(move || {
+            persist_and_stop_by(
+                &draining,
+                QUIT_DRAIN,
+                Instant::now() + wait,
+                |_| state::settled::Settled::DONE,
+                |_| state::settled::Settled::DONE,
+                &done,
+            );
+        });
+        assert_eq!(
+            finished.recv_timeout(Duration::from_millis(150)),
+            Err(RecvTimeoutError::Timeout)
+        );
+        resume.send(()).expect("resume rename");
+        assert_eq!(finished.recv_timeout(wait), Ok(true));
+        handle.join().expect("drain thread");
+        let saved = crate::onboarding_doc::read(dir.path()).expect("saved onboarding");
+        assert!(saved.completed);
+
+        let dir2 = tempfile::tempdir().expect("dir2");
+        let app2 = test_app(dir2.path(), "drain-onboarding-timeout");
+        let (reached2, resume2) = state::persistence::pause_next_rename_in(dir2.path());
+        app2.onboarding_writes
+            .mark_dismissed(dir2.path().to_path_buf());
+        reached2.recv_timeout(wait).expect("rename paused");
+        let (done2, finished2) = sync_channel(1);
+        persist_and_stop_by(
+            &app2,
+            QUIT_DRAIN,
+            Instant::now() + Duration::from_millis(100),
+            |_| state::settled::Settled::DONE,
+            |_| state::settled::Settled::DONE,
+            &done2,
+        );
+        assert_eq!(finished2.try_recv(), Ok(false));
+        resume2.send(()).expect("resume rename");
+        assert!(app2.onboarding_writes.flush_by(Instant::now() + wait));
     }
 }

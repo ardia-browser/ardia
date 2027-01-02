@@ -106,11 +106,19 @@ impl CalendarHub {
             let dismissed: BTreeSet<String> = live.dismissed_alerts.iter().cloned().collect();
             let joined = self.joined_alerts(&view, lead, &dismissed, now);
             if !joined.is_empty() {
-                self.live.update(true, |s| {
-                    for occurrence in &joined {
-                        s.dismiss_alert(occurrence);
-                    }
-                });
+                self.live.update_if(
+                    true,
+                    |s| {
+                        joined
+                            .iter()
+                            .any(|o| !s.dismissed_alerts.iter().any(|d| d == o))
+                    },
+                    |s| {
+                        for occurrence in &joined {
+                            s.dismiss_alert(occurrence);
+                        }
+                    },
+                );
                 for _ in &joined {
                     telemetry::counts::count("meeting_alerts_dismissed_in_call");
                 }
@@ -178,7 +186,11 @@ impl CalendarHub {
     }
 
     pub fn dismiss(&self, occurrence: &str) {
-        self.live.update(true, |s| s.dismiss_alert(occurrence));
+        self.live.update_if(
+            true,
+            |s| !s.dismissed_alerts.iter().any(|o| o == occurrence),
+            |s| s.dismiss_alert(occurrence),
+        );
         {
             let _delivery = self.alert_delivery.lock();
             self.notifier.remove(&[format!("meeting:{occurrence}")]);

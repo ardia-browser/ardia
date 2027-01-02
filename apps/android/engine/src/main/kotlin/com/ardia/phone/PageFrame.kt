@@ -3,11 +3,16 @@ package com.ardia.phone
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.graphics.Rect
+import android.os.Build
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
+import android.webkit.WebView
 import android.widget.FrameLayout
+import com.ardia.browser.BrowserUrl
 import com.ardia.browser.Page
+import com.ardia.browser.PageCapture
 import com.ardia.browser.WebViewPage
 import com.ardia.logins.LoginFillChip
 import com.ardia.logins.LoginSavePrompt
@@ -31,7 +36,23 @@ class PageFrame(context: Context) : FrameLayout(context) {
         gestures = PageGestures(this, host)
         gestures.install()
         addView(fillChip.view, fillChip.layoutParams())
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            scrollCaptureHint = View.SCROLL_CAPTURE_HINT_INCLUDE or View.SCROLL_CAPTURE_HINT_EXCLUDE_DESCENDANTS
+            setScrollCaptureCallback(
+                PageScrollCallback(
+                    PageScrollCapture(
+                        object : PageScrollCapture.Host {
+                            override fun capturablePage(): CapturePage? = this@PageFrame.capturablePage()
+
+                            override fun scrollBounds(): Rect = captureBounds()
+                        },
+                    ),
+                ),
+            )
+        }
     }
+
+    var uncovered = true
 
     var page: Page?
         get() = gestures.page
@@ -77,6 +98,22 @@ class PageFrame(context: Context) : FrameLayout(context) {
         stopWatchingLogins()
         gestures.detach()
         host.removeAllViews()
+    }
+
+    private fun capturablePage(): CapturePage? {
+        val opened = page ?: return null
+        val state = opened.state.value
+        if (!uncovered || opened.isPrivate || state.failure != null || !BrowserUrl.isWeb(state.url)) return null
+        val web = opened.view.value as? WebView ?: return null
+        if (web.parent !== host || !PageCapture.isVisible(web)) return null
+        return WebViewCapturePage(web) { held -> (opened as? WebViewPage)?.lookHeld = held }
+    }
+
+    private fun captureBounds(): Rect {
+        val visible = Rect()
+        if (!getLocalVisibleRect(visible)) return Rect()
+        val bounds = Rect(host.left, host.top, host.right, host.bottom)
+        return if (bounds.intersect(visible)) bounds else Rect()
     }
 
     private fun watchLogins() {

@@ -1,14 +1,13 @@
 import "rrweb-player/dist/style.css";
 import Player from "rrweb-player";
 import { forwardRef, useEffect, useImperativeHandle, useRef } from "react";
+import type { ReplayEvent } from "../../../site/src/data/telemetry.ts";
 
 export type ReplayPlayerHandle = { seek: (timestamp: number) => void };
 
-type RecordedEvent = { timestamp: number; type: number };
-
 const CONTROLLER_HEIGHT = 80;
 
-const ReplayPlayer = forwardRef<ReplayPlayerHandle, { events: RecordedEvent[] }>(function ReplayPlayer({ events }, ref) {
+const ReplayPlayer = forwardRef<ReplayPlayerHandle, { events: ReplayEvent[] }>(function ReplayPlayer({ events }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const player = useRef<Player | null>(null);
   const firstTimestamp = events[0]?.timestamp ?? 0;

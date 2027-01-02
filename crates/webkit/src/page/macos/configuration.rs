@@ -1,4 +1,11 @@
+use std::rc::Rc;
+
 use super::*;
+use crate::page::store_exit::StoreExit;
+
+thread_local! {
+    static STORE_EXIT: Rc<StoreExit> = Rc::default();
+}
 
 mod removal;
 pub use removal::*;
@@ -15,8 +22,19 @@ pub(super) fn stored_zoom(profile: &str, host: &str) -> f64 {
     stored_override(profile, host).unwrap_or_else(default_zoom)
 }
 
+impl Page {
+    pub(super) fn committed_zoom_host(&self) -> Option<String> {
+        self.delegate
+            .ivars()
+            .committed_origin
+            .borrow()
+            .as_deref()
+            .map(host_of)
+    }
+}
+
 pub(super) fn store_zoom(profile: &str, host: &str, zoom: f64) {
-    if host.is_empty() {
+    if host.is_empty() || !zoom.is_finite() || zoom <= 0.0 {
         return;
     }
     ZOOMS.with(|z| {
@@ -26,6 +44,17 @@ pub(super) fn store_zoom(profile: &str, host: &str, zoom: f64) {
             z.remove(&key);
         } else {
             z.insert(key, zoom);
+        }
+    });
+    PAGES.with_borrow(|pages| {
+        for page in pages.values() {
+            if page.delegate.ivars().profile.borrow().as_str() == profile
+                && page.committed_zoom_host().as_deref() == Some(host)
+                && (unsafe { page.web.pageZoom() } - zoom).abs() > 0.001
+            {
+                unsafe { page.web.setPageZoom(zoom) };
+                page.delegate.emit(WebKitEvent::Zoom(zoom));
+            }
         }
     });
 }
@@ -367,7 +396,54 @@ pub fn clear_browsing_data(
 }
 
 pub fn store_for(profile: &str, private: bool) -> Option<Retained<WKWebsiteDataStore>> {
+    if pump_closed() {
+        return None;
+    }
     MainThreadMarker::new().map(|mtm| data_store(mtm, profile, private))
+}
+
+#[cfg(any(test, feature = "test-hooks"))]
+pub fn pending_store_replies_for_test() -> usize {
+    STORE_EXIT.with(|exit| exit.pending())
+}
+
+pub fn prepare_for_exit(ready: impl FnOnce() + 'static) {
+    if MainThreadMarker::new().is_none() {
+        stop_main_pump();
+        ready();
+        return;
+    }
+    let exit = STORE_EXIT.with(Rc::clone);
+    if !exit.begin(ready) {
+        return;
+    }
+    stop_main_pump();
+    crate::site_data::native::close_all();
+    crate::downloads::release_resume_hosts();
+    drop(PRIVATE.take());
+    let stores = STORES.take();
+    exit.wait_for(stores.len());
+    for store in stores.into_values() {
+        let supported: bool = unsafe {
+            msg_send![&*store, respondsToSelector: sel!(_setCompletionHandlerForRemovalFromNetworkProcess:)]
+        };
+        if !supported {
+            continue;
+        }
+        let finished = exit.clone().reply();
+        let carried = crate::counted::carried();
+        let reply = RcBlock::new(move |error: *mut NSError| {
+            let _counting = carried.enter();
+            if !error.is_null() {
+                log::warn!("WebKit could not confirm the store closed at quit");
+            }
+            finished();
+        });
+        unsafe {
+            let _: () =
+                msg_send![&*store, _setCompletionHandlerForRemovalFromNetworkProcess: &*reply];
+        }
+    }
 }
 
 pub fn set_host_zoom(profile: &str, host: &str, zoom: f64) {

@@ -1,9 +1,10 @@
-use super::OnChange;
 use super::paths::{
     ITEM_XATTR_MOD, ROOT_CHANGED, Root, hit_paths, hits, path_is_below, reported_paths,
+    root_matches,
 };
 use super::start_later::{Start, try_until_settled};
 use super::streams::WatchMode;
+use super::{OnChange, OnWrite};
 use notify::event::{AccessKind, AccessMode, ModifyKind};
 use notify::{EventKind, RecursiveMode, Watcher};
 use parking_lot::Mutex;
@@ -27,6 +28,23 @@ struct State {
     gaps: usize,
     roots: Vec<Root>,
     backoff: backoff::Backoff,
+}
+
+impl Root {
+    fn as_watched(&self, path: &std::path::Path) -> Option<PathBuf> {
+        let below = path.strip_prefix(&self.real).ok()?;
+        if below.as_os_str().is_empty() {
+            return Some(self.watched.clone());
+        }
+        Some(self.watched.join(below))
+    }
+
+    fn appeared_since(&self, previous: &Root) -> bool {
+        previous.stream != previous.real
+            && (self.stream == self.real
+                || (self.mode == WatchMode::Names
+                    && std::fs::symlink_metadata(&self.watched).is_ok()))
+    }
 }
 
 impl State {
@@ -69,6 +87,7 @@ struct Shared {
     deliveries: Mutex<Option<Deliveries>>,
     delivery_alive: std::sync::atomic::AtomicBool,
     report_changed_paths: bool,
+    on_write: Option<OnWrite>,
     seen_content: Mutex<content::SeenContent>,
     clock: crate::clock::Clock,
     #[cfg(test)]
@@ -225,6 +244,18 @@ fn noticed(shared: &Shared, event: notify::Result<notify::Event>) {
         })
         .collect();
     let roots = shared.roots.lock();
+    let written: Vec<PathBuf> = match (&shared.on_write, event.kind) {
+        (Some(_), EventKind::Modify(ModifyKind::Data(_))) => changed
+            .iter()
+            .flat_map(|(path, flags)| {
+                roots
+                    .iter()
+                    .filter(move |root| root_matches(root, path, *flags))
+                    .filter_map(move |root| root.as_watched(path))
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     let hit = if shared.report_changed_paths {
         hit_paths(&roots, &changed)
     } else {
@@ -245,6 +276,11 @@ fn noticed(shared: &Shared, event: notify::Result<notify::Event>) {
     drop(roots);
     if hit.is_empty() && !refresh {
         return;
+    }
+    if let Some(on_write) = &shared.on_write {
+        for path in written {
+            on_write(path);
+        }
     }
     deliver(
         shared,
@@ -331,12 +367,14 @@ fn deliver_each(
 fn recursive_mode(mode: WatchMode) -> RecursiveMode {
     match mode {
         WatchMode::Recursive => RecursiveMode::Recursive,
-        WatchMode::NonRecursive => RecursiveMode::NonRecursive,
+        WatchMode::Entries | WatchMode::Names => RecursiveMode::NonRecursive,
     }
 }
 
 impl FolderWatcher {
     pub(crate) const WATCHES_ONE_FOLDER_ALONE: bool = true;
+    #[cfg(test)]
+    pub(crate) const NAMES_WRITES: bool = platform::NAMES_WRITES;
 
     pub fn with_latency(_latency: std::time::Duration, on_change: OnChange) -> FolderWatcher {
         Self::build(false, on_change)
@@ -346,12 +384,23 @@ impl FolderWatcher {
         Self::build(true, on_change)
     }
 
+    pub fn with_writes(
+        _latency: std::time::Duration,
+        on_write: OnWrite,
+        on_change: OnChange,
+    ) -> FolderWatcher {
+        Self::started(Self::not_started(false, Some(on_write), on_change))
+    }
+
     pub fn new(on_change: OnChange) -> FolderWatcher {
         Self::build(false, on_change)
     }
 
     fn build(report_changed_paths: bool, on_change: OnChange) -> FolderWatcher {
-        let watcher = Self::not_started(report_changed_paths, on_change);
+        Self::started(Self::not_started(report_changed_paths, None, on_change))
+    }
+
+    fn started(watcher: FolderWatcher) -> FolderWatcher {
         if let Err(problem) = start_delivering(&watcher.shared) {
             log::warn!("[watch] folder changes are delivered once a thread can start: {problem}");
             let shared = Arc::downgrade(&watcher.shared);
@@ -360,7 +409,11 @@ impl FolderWatcher {
         watcher
     }
 
-    fn not_started(report_changed_paths: bool, on_change: OnChange) -> FolderWatcher {
+    fn not_started(
+        report_changed_paths: bool,
+        on_write: Option<OnWrite>,
+        on_change: OnChange,
+    ) -> FolderWatcher {
         let shared = Arc::new(Shared {
             on_change: Mutex::new(Some(on_change)),
             #[cfg(test)]
@@ -369,6 +422,7 @@ impl FolderWatcher {
             deliveries: Mutex::new(None),
             delivery_alive: std::sync::atomic::AtomicBool::new(false),
             report_changed_paths,
+            on_write,
             seen_content: Mutex::new(content::SeenContent::default()),
             clock: crate::clock::Clock::default(),
             #[cfg(test)]
@@ -409,13 +463,9 @@ impl FolderWatcher {
         let previous = Self::set_roots(shared, &mut state, next, reopen || rebuild);
         let appeared = previous
             .into_iter()
-            .filter(|root| {
-                rebuild
-                    || rescanned(root)
-                    || (root.stream != root.real
-                        && std::fs::symlink_metadata(&root.watched).is_ok())
-            })
-            .map(|root| root.watched)
+            .zip(&state.roots)
+            .filter(|(old, new)| rebuild || rescanned(old) || new.appeared_since(old))
+            .map(|(root, _)| root.watched)
             .collect();
         (appeared, missed || rebuild)
     }
@@ -443,7 +493,7 @@ impl FolderWatcher {
         let start = || platform::Folders::new(noticing.clone(), notify::Config::default());
         let mut primary = plan
             .iter()
-            .any(|watch| watch.mode == WatchMode::Recursive)
+            .any(|watch| watch.mode != WatchMode::Names)
             .then(start);
         let (relay, plan) = platform::Ancestors::watch(plan, noticing.clone());
         state.ancestors = relay;
@@ -485,8 +535,8 @@ impl FolderWatcher {
     ) -> Vec<Root> {
         let same = next
             .iter()
-            .map(|r| (&r.real, &r.stream))
-            .eq(state.roots.iter().map(|r| (&r.real, &r.stream)));
+            .map(|r| (&r.real, &r.stream, r.mode))
+            .eq(state.roots.iter().map(|r| (&r.real, &r.stream, r.mode)));
         let missing = same && !state.covered();
         *shared.roots.lock() = next.clone();
         let previous = std::mem::replace(&mut state.roots, next);
@@ -513,6 +563,10 @@ impl FolderWatcher {
 
     pub fn watch(&self, paths: Vec<String>) {
         self.watch_paths(paths.into_iter().map(PathBuf::from).collect());
+    }
+
+    pub(crate) fn watch_entries(&self, path: String) {
+        self.watch_roots(vec![Root::entries(path)]);
     }
 
     pub(crate) fn watch_with_names(&self, paths: Vec<String>, names: Vec<PathBuf>) {

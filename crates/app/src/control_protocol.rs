@@ -429,7 +429,7 @@ pub const CATALOG: &[MethodSpec] = &[
         mutates: true,
         description: "Open a new window for a launch, private when asked, with up to 64 links or search text in its tabs.",
         params: crate::launch_open::window_params_schema,
-        result: "Without more, { opened, links }. Instance handoffs with more, including more: false, return { accepted, continuation? }.",
+        result: "Without more, { opened, links }. Instance handoffs with more, including more: false, return { accepted, continuation? } or { accepted, stopped: profile_changed | window_closed }.",
     },
     MethodSpec {
         name: OPEN_QUEUED,

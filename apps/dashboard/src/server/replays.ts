@@ -1,4 +1,5 @@
 import { createGunzip } from "node:zlib";
+import { REPLAY_READ_LIMITS, replayEvents, type ReplayEvent } from "../../../site/src/data/telemetry.ts";
 import { windowFor, type RangeKey } from "../lib/range";
 import { num, query, str } from "./clickhouse";
 import { serverEnv } from "./env";
@@ -96,11 +97,7 @@ const TIMELINE_EVENTS = ["$pageview", "$autocapture", "$rageclick", "$dead_click
 const SESSION_CACHE = { freshMs: 60_000, keepMs: 5 * 60_000 };
 const FETCH_TIMEOUT_MS = 10_000;
 const DEADLINE_MS = 30_000;
-const MAX_CHUNK_COMPRESSED = 4 * 1024 * 1024;
-const MAX_CHUNK_DECOMPRESSED = 32 * 1024 * 1024;
 const CHUNKS_AT_ONCE = 6;
-const MAX_SESSION_BYTES = 150 * 1024 * 1024;
-const MAX_SESSION_EVENTS = 400_000;
 
 class TooLarge extends Error {}
 
@@ -147,6 +144,14 @@ function gunzipCapped(input: Buffer, cap: number): Promise<Buffer> {
   });
 }
 
+function recordedEvents(seq: number, body: Buffer) {
+  try {
+    return replayEvents(body.toString("utf8"));
+  } catch {
+    throw new Error(`Replay storage: chunk ${seq} is not a valid recording`);
+  }
+}
+
 export async function loadChunks(sessionId: string, days: string[], signal: AbortSignal) {
   const base = replaysBase();
   const headers = replayHeaders();
@@ -173,28 +178,27 @@ export async function loadChunks(sessionId: string, days: string[], signal: Abor
   }
 
   const ordered = [...files].sort((a, b) => a[0] - b[0]);
-  const events: { timestamp: number }[] = [];
+  const events: ReplayEvent[] = [];
   let bytes = 0;
   let stoppedAt: number | null = null;
   const loadChunk = async ([seq, file]: (typeof ordered)[number], stop: AbortSignal) => {
     const res = await get(`${base}${file.day}/${sessionId}/${file.name}`, undefined, stop);
     if (!res.ok) throw new Error(`Replay storage: ${res.status} for chunk ${seq}`);
     try {
-      const raw = await readCapped(res, MAX_CHUNK_COMPRESSED);
-      if (!file.gz && raw.length > MAX_CHUNK_DECOMPRESSED) throw new TooLarge();
-      return { seq, body: file.gz ? await gunzipCapped(raw, MAX_CHUNK_DECOMPRESSED) : raw };
+      const raw = await readCapped(res, REPLAY_READ_LIMITS.stored);
+      return { seq, body: file.gz ? await gunzipCapped(raw, REPLAY_READ_LIMITS.chunk) : raw };
     } catch (error) {
       if (error instanceof TooLarge) return { seq, body: null };
       throw error;
     }
   };
   for await (const { seq, body } of loadInOrder(ordered, CHUNKS_AT_ONCE, loadChunk)) {
-    if (!body || bytes + body.length > MAX_SESSION_BYTES) {
+    if (!body || bytes + body.length > REPLAY_READ_LIMITS.session) {
       stoppedAt = seq;
       break;
     }
-    const chunk = (JSON.parse(body.toString("utf8")) as { events?: { timestamp: number }[] }).events ?? [];
-    if (events.length + chunk.length > MAX_SESSION_EVENTS) {
+    const chunk = recordedEvents(seq, body);
+    if (events.length + chunk.length > REPLAY_READ_LIMITS.events) {
       stoppedAt = seq;
       break;
     }

@@ -15,6 +15,8 @@ use crate::coordinator::AppCoordinator;
 use crate::menu_bridge::{focused_window, recently_closed_groups_in};
 
 mod keys;
+mod share_anchor;
+pub(crate) use share_anchor::share_anchor;
 #[cfg(test)]
 mod tests;
 pub use keys::{
@@ -24,12 +26,13 @@ pub use keys::{
 
 pub(crate) fn share_url(app: &AppCoordinator, tab: &TabId, url: &str) -> Result<(), String> {
     use engine::macos::dialogs::{ShareItem, share};
+    let window = app.window_of(tab).ok_or("the tab has no window")?;
     let anchor = app
-        .window_of(tab)
-        .and_then(|window| app.engine_window(&window))
+        .engine_window(&window)
         .and_then(|window| app.engine()?.window_host_view(window).ok())
         .ok_or("the tab has no window")?;
-    let rect = engine::Rect::new(0.0, 0.0, 1.0, 1.0);
+    let button = ui::window::hover_hold::share_button_bounds(window.as_str(), tab);
+    let rect = share_anchor(&anchor, button).ok_or("the share view is unavailable")?;
     share(&[ShareItem::Url(url.to_owned())], &anchor, rect).map_err(|problem| problem.to_string())
 }
 
@@ -203,6 +206,7 @@ pub fn menu_context(
         } else {
             SharedBookmarks::default()
         },
+        held_bookmarks: None,
         bookmarks_hidden: !state.settings.show_bookmarks,
         show_onboarding: cfg!(debug_assertions),
         video_tour: state::commands::offers_video_tour(),
@@ -236,8 +240,20 @@ pub struct Greying {
 
 impl Greying {
     pub fn installed(&mut self, bar: &MenuBar) {
-        self.places = bar.command_places();
-        self.sent = vec![None; self.places.len()];
+        let places = bar.command_places();
+        self.sent = places
+            .iter()
+            .map(|place| {
+                place.held?;
+                let before = self.places.iter().position(|old| old == place)?;
+                self.sent[before]
+            })
+            .collect();
+        self.places = places;
+    }
+
+    pub fn forget(&mut self) {
+        self.sent.fill(None);
     }
 
     pub fn compare(&mut self, available: &dyn Fn(&str, Option<&str>) -> bool) {

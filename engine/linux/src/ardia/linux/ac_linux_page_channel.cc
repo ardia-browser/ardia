@@ -569,6 +569,8 @@ void LinuxPageChannel::DidFinishNavigation(content::NavigationHandle* handle) {
   if (LinuxAutoplayBlocked(frame->GetOutermostMainFrame()->GetLastCommittedURL(),
                            frame->GetBrowserContext())) {
     Greet(*frame);
+  } else if (frame->GetProcess() != frame->GetOutermostMainFrame()->GetProcess()) {
+    Call(frame, "peekConfig", Json(base::Value(Options().PeekConfig())));
   }
 }
 

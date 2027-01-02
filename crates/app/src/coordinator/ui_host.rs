@@ -175,14 +175,12 @@ impl UiHost for AppCoordinator {
         self.replace_note_of(tab)
     }
 
+    fn toasts_shown(&self, window: &WindowId, toasts: &[u64]) {
+        self.note_quit_hint_shown(window, toasts);
+    }
+
     fn run_app_command(&self, window: WindowId, command: &str) {
-        let target = Some(window).filter(|w| {
-            w.as_str() != ui::little_search::WINDOW_ID
-                && !ui::window::app_shortcuts::is_utility_window(w.as_str())
-        });
-        if let Err(problem) = self.run_command_at(command, None, target, None) {
-            log::debug!("{command} didn't run: {problem}");
-        }
+        self.run_window_command(window, command);
     }
 
     fn open_in_little_ardia(&self, url: String) {
@@ -1140,7 +1138,7 @@ impl UiHost for AppCoordinator {
 
     fn save_onboarding(&self, record: ui::OnboardingRecord) {
         if let Some(dir) = self.config.data_dir.clone() {
-            std::thread::spawn(move || crate::onboarding_doc::write(&dir, &record));
+            self.onboarding_writes.write(dir, record);
         }
     }
 
@@ -1405,7 +1403,7 @@ impl UiHost for AppCoordinator {
 
     fn register_gpui_window(&self, window_id: WindowId, handle: AnyWindowHandle) {
         crate::telemetry_events::mark_first_window();
-        self.post(|c| c.release_approval_notices());
+        self.post(|c| c.release_window_notices());
         {
             let mut bridge = self.bridge.lock();
             bridge.gpui_requested.remove(&window_id);

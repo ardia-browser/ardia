@@ -1006,7 +1006,7 @@ pub(super) unsafe fn attach(
             }
         } else {
             container.addSubview(&view);
-            fit_render_widget_layers(&view);
+            fit_page_layers(&view);
         }
         if !defer_mount {
             mount_container(&container, gpui_view, &placeholders, held_elsewhere);
@@ -1302,6 +1302,7 @@ pub(super) struct Layout {
     effects: EffectLayout,
     composited: CompositedLayout,
     surfaces: ShownSurfaces,
+    pub(super) slides: Vec<super::composited_groups::GlassSlide>,
     reuse_surfaces: bool,
     has_groups: bool,
     scale_factor: f64,
@@ -1710,6 +1711,7 @@ pub(super) fn plan_layout(
         reuse_surfaces,
         has_groups,
         surfaces: ShownSurfaces::default(),
+        slides: Vec::new(),
         scale_factor,
         gpui_frame,
         deferred_gesture: None,
@@ -1950,6 +1952,14 @@ fn apply_frame_layout(window_state: &Rc<Mutex<MacWindowState>>, mut layout: Layo
             Vec::new()
         }
     };
+    if let Some(glass) = &mut window_state.lock().liquid_glass {
+        let slides = layout.slides.iter();
+        glass.follow(
+            &slides
+                .map(|slide| composited.glass_motion(slide))
+                .collect::<Vec<_>>(),
+        );
+    }
     let composited_changed =
         composited_before.is_some_and(|before| composited.placed_keys() != before);
     window_state.lock().composited_groups = composited;
@@ -2472,6 +2482,10 @@ pub(super) fn install_full_size_sublayer_fit(layer: &AnyObject) -> bool {
     }
     fit_full_size_sublayers(layer);
     true
+}
+
+pub fn fit_page_layers(page: &NSView) {
+    fit_render_widget_layers(page);
 }
 
 fn fit_render_widget_layers(root: &NSView) -> smallvec::SmallVec<[Retained<AnyObject>; 2]> {

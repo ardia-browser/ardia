@@ -78,6 +78,29 @@ class WaylandHostTests(unittest.TestCase):
                      'page.place', 'page.attached', 'keyboard.native'):
             self.assertIn(f'verb == "{verb}"', host, verb)
 
+    def test_stationary_pointer_checks_the_host_before_a_press_or_scroll(self):
+        patch = PATCH.with_name('chromium-linux-wayland-tab-drag.patch').read_text()
+        source = 'ui/ozone/platform/wayland/host/wayland_pointer.cc'
+        code = '\n'.join(line[1:] for line in file_sections(patch)[source] if line[:1] in (' ', '+'))
+        self.assertRegex(code, r'if \(type == EventType::kMousePressed\) \{\s*self->RefreshHostedPointer\(\);')
+        self.assertRegex(code, r'self->RefreshHostedPointer\(\);\s*self->axis_source_received_ = true;')
+        self.assertRegex(code, r'if \(!axis_source_received_\) \{\s*RefreshHostedPointer\(\);\s*\}\s*delegate_->OnPointerAxisEvent')
+        device = added_lines(patch, 'ui/ozone/platform/wayland/host/wayland_data_device.cc')
+        self.assertIn('pointer->RoutedPress(origin_window, serial)', device)
+        self.assertIn('origin = pointer->entered_surface();', device)
+        self.assertRegex(code, r'self->RefreshHostedPointer\(\);\s*self->press_serial_ = serial;')
+        self.assertEqual(code.count('self->press_serial_.reset();'), 2)
+        method = '\n'.join(patched_function(patch, source, signature) for signature in (
+            'bool WaylandPointer::HasPressedButton()',
+            'bool WaylandPointer::RoutedPress(',
+            'void WaylandPointer::RefreshHostedPointer()',
+        ))
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, 'pointer_target.inc').write_text(method)
+            output = compile_and_run(self, 'wayland-pointer', [ROOT / 'tests/fixtures/wayland_pointer_target.cc'],
+                                     extra_includes=[directory])
+        self.assertEqual(output, 'ok\n')
+
     def test_internal_tab_drags_use_the_shared_device_and_keep_selection_separate(self):
         patch = PATCH.with_name('chromium-linux-wayland-tab-drag.patch').read_text()
         host = 'ui/ozone/platform/wayland/host/'
@@ -123,6 +146,20 @@ class WaylandHostTests(unittest.TestCase):
                                      extra_includes=[directory])
         self.assertEqual(output, 'ok\n')
 
+    def test_a_visible_page_redraws_when_its_wayland_host_changes(self):
+        text = PATCH.read_text()
+        host = 'ui/ozone/platform/wayland/host/'
+        with tempfile.TemporaryDirectory() as directory:
+            for name, method in [('attach', 'AttachToHost'), ('detach', 'DetachFromHost')]:
+                body = patched_function(text, host + 'wayland_hosted_window.cc', f'void WaylandHostedWindow::{method}(')
+                pathlib.Path(directory, f'{name}.inc').write_text(body)
+            reparent = patched_function(text, host + 'wayland_frame_manager.cc',
+                                        'void WaylandFrameManager::OnSubsurfaceReparented(')
+            pathlib.Path(directory, 'reparent.inc').write_text(reparent)
+            output = compile_and_run(self, 'wayland-page-reattach', [ROOT / 'tests/fixtures/wayland_page_reattach.cc'],
+                                     extra_includes=[directory])
+        self.assertEqual(output, 'ok\n')
+
     def test_a_page_is_shown_inactive_only_after_it_is_attached_and_sized(self):
         source = (LINUX / 'ac_linux_wayland_host.cc').read_text()
         body = source[source.index('bool ShowWaylandPageInParent('):]
@@ -154,6 +191,16 @@ class WaylandHostTests(unittest.TestCase):
             platform[shared:],
             r'if \(shares_display\) \{\s*connection_->event_source\(\)->StartProcessingEvents\(\);\s*\}',
         )
+
+    def test_a_fatal_display_error_stops_polling_and_requests_shutdown_once(self):
+        text = PATCH.read_text()
+        watcher = 'ui/events/platform/wayland/wayland_event_watcher.cc'
+        method = patched_function(text, watcher, 'void WaylandEventWatcher::WlDisplayCheckForErrors()')
+        with tempfile.TemporaryDirectory() as directory:
+            pathlib.Path(directory, 'display_error.inc').write_text(method)
+            output = compile_and_run(self, 'wayland-display-error', [ROOT / 'tests/fixtures/wayland_display_error.cc'],
+                                     extra_includes=[directory])
+        self.assertEqual(output, 'ok\n')
 
     def test_the_polling_thread_never_waits_on_a_ui_thread_that_is_stopping_it(self):
         watcher = added_lines(PATCH.read_text(), 'ui/events/platform/wayland/wayland_event_watcher.cc')

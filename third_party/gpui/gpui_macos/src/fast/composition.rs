@@ -114,6 +114,10 @@ impl MacComposition {
         (moved && self.pointer_capture.owner().is_none()).then(|| self.native_views.clone())
     }
 
+    pub(crate) fn presents_with_transaction(&self) -> bool {
+        self.presents_with_transaction
+    }
+
     pub(crate) fn new(renderer_context: renderer::Context) -> Self {
         Self {
             base_surface: None,

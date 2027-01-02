@@ -84,7 +84,10 @@ Desktop persistence lives in `crates/state` (with schema-versioned JSON document
   branching on shape.
 - **Session safety and backups**: a damaged, empty, unreadable or partly dropped `session.json` or `downloads.json` is
   never overwritten until its raw bytes have been copied aside (`<name>-unreadable-<ms>-<n>.json`) and synced to disk.
-  Writes wait until that copy lands; recovery, also from a missing `session.json` (#15861), falls back to immutable numbered backups (`session-backup-<n>.json` daily,
+  Writes wait until that copy lands. A document saved through `documents.rs` keeps the new copy and up to 2 older ones.
+  Downloads and the bookmarks cache share a 64 MiB limit for loading, checking the previous version and saving.
+  A larger save leaves the previous file in place and returns the same skipped-write result as a newer version.
+  Recovery, also from a missing `session.json` (#15861), falls back to immutable numbered backups (`session-backup-<n>.json` daily,
   `session-premigration-<n>.json` before migrations from source versions below `WRITTEN_SESSION_VERSION` (11), per
   `crates/state/src/persistence/session.rs`), keeping the 7 newest daily backups and 3 newest pre-migration
   snapshots without pruning during recovery.
@@ -130,6 +133,11 @@ Desktop persistence lives in `crates/state` (with schema-versioned JSON document
 - **Shell scripts that run on a Mac** get bash 3.2. There, replacing or cutting text of any length with `${text//a/b}`,
   `${text#./}` or `${text%%;*}` takes far longer as the text grows: 109 seconds for a 13,656 character command (#18750). Use
   `tr` or `awk` for text without a known small size. Matching it with `=~` or `==` is fast.
+- **Node code starts `pwsh` through `scripts/lib/pwsh.mjs`** (`pwshOutput`, `runPwsh`, `spawnPwsh`), which
+  `tools/checks/invariants/tests-start-pwsh-through-the-helper.mjs` checks. Every `pwsh` of a user reads and rewrites one
+  startup profile without a lock, and off Windows a start that reads a torn one crashes (#20370, dotnet/runtime#121977).
+  The helper sets `DOTNET_MultiCoreJitMinNumCpus=FFFF`, which turns that profile off for the process and its children.
+  A cache folder for each call would still be shared by the children. Drop the setting once PowerShell ships a .NET with the fix.
 
 ## Names
 

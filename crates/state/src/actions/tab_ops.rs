@@ -1258,5 +1258,6 @@ fn only_page_details_changed(before: &Tab, after: &Tab) -> bool {
 fn only_progress_changed(before: &Tab, after: &Tab) -> bool {
     let mut settled = after.clone();
     settled.live.progress = before.live.progress;
+    settled.live.blocked_requests = before.live.blocked_requests;
     settled == *before
 }

@@ -6063,7 +6063,7 @@ impl BrowserWindowView {
         };
         let strip_view = tab_strip::strip_band(&layout, strip_cover).and_then(|spec| {
             self.strip_pane.set_live(sweeping);
-            let view = self.strip_pane.place(&chrome, &spec, cx);
+            let view = self.strip_pane.place(&sidebar_chrome, &spec, cx);
             if root_replaced {
                 root_portal.push((SlotId::TabStripRoot.as_str().into(), view));
                 None

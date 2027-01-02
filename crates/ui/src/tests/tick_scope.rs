@@ -550,6 +550,26 @@ fn detail_tick(i: usize) -> PageUpdate {
 }
 
 #[gpui::test]
+fn the_top_strip_is_redrawn_for_a_title_and_not_for_progress_or_blocked_ads(
+    cx: &mut TestAppContext,
+) {
+    let browser = super::support::top_strip(cx);
+    let blocked = PageUpdate {
+        blocked_requests: Some(3),
+        ..PageUpdate::default()
+    };
+    let drawn = [progress(1), blocked, detail_tick(0)].map(|update| {
+        let strip = |cx: &mut TestAppContext| {
+            browser.update(cx, |view, _, cx| view.pane_render_counts(cx)[2].0)
+        };
+        let before = strip(cx);
+        browser.update_page(cx, &browser.active(), update);
+        strip(cx) - before
+    });
+    assert_eq!(drawn, [0, 0, 1]);
+}
+
+#[gpui::test]
 fn a_background_tab_changing_rebuilds_only_its_own_row(cx: &mut TestAppContext) {
     let two = two_windows(cx);
     let tab = two.first_tabs[1].clone();

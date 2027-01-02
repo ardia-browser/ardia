@@ -259,6 +259,18 @@ fn site_controls_show_live_settings_and_expand(cx: &mut TestAppContext) {
             .iter()
             .any(|call| matches!(call, HostCall::RefreshSitePanel(known) if *known == tab))
     );
+    browser.update(cx, |_, window, _| window.activate_a11y_for_tests());
+    browser.redraw(cx);
+    let panes = |cx: &mut TestAppContext| browser.update(cx, |v, _, cx| v.pane_render_counts(cx));
+    let before = panes(cx)[0];
+    let update = state::actions::PageUpdate {
+        blocked_requests: Some(3),
+        ..Default::default()
+    };
+    browser.update_page(cx, &tab, update);
+    let tree = browser.update(cx, |_, window, _| window.a11y_tree_for_tests());
+    assert!(format!("{tree:?}").contains("3 blocked on this page"));
+    assert_eq!(panes(cx)[0], before, "a blocked ad redrew the sidebar");
     browser.click(cx, "site-blocker");
     assert!(answers(&browser).contains(&SiteAnswer::SetBlocking(false)));
     let more = browser.pick_from_menu(cx, "site-more", None);

@@ -664,7 +664,7 @@ ardia browse batch [--bail] [--parallel] [--out <file>] ["cmd args" | '["cmd","a
 Run JavaScript from an argument, a file or standard input. The script runs outside the page. Use `page.evaluate` for DOM access. See [multi-step examples](./browse.md#multi-step-tasks) or run `ardia guide script`.
 
 ```text
-ardia browse script [file.js | '<code>'] [-e '<code>'] [-f file.js] [--repl] [--close] [--keep <label|tabId|all>] [--reset] [--timeout 90s] [--out <file>]
+ardia browse script [file.js | '<code>' | -e '<code>' | -f file.js] [--repl] [--close] [--keep <label|tabId|all>] [--reset] [--timeout 90s] [--out <file>]
 ```
 
 | Argument or option | Description |
@@ -706,7 +706,7 @@ The `opts` argument is optional. Each tab handle stays attached to its own page.
 Alias for [ardia repl](#ardia-repl). Uses the same session as `ardia browse script --repl`.
 
 ```text
-ardia browse repl [file.js | '<code>'] [-e '<code>'] [-f file.js] [--close] [--keep <label|tabId|all>] [--reset] [--timeout 90s] [--out <file>]
+ardia browse repl [file.js | '<code>' | -e '<code>' | -f file.js] [--close] [--keep <label|tabId|all>] [--reset] [--timeout 90s] [--out <file>]
 ```
 
 ### ardia browse flow
@@ -1150,7 +1150,7 @@ ardia browse plugin add <npm-name[@version] | owner/repo[#ref]> [--name n] [--ca
 Keep variables and tab handles between JavaScript calls. Large outputs are available as `$out1`, `$out2` and so on. See [script options and helpers](#ardia-browse-script) or run `ardia guide repl`.
 
 ```text
-ardia repl [file.js | '<code>'] [-e '<code>'] [-f file.js] [--close] [--keep <label|tabId|all>] [--reset] [--timeout 90s] [--out <file>]
+ardia repl [file.js | '<code>' | -e '<code>' | -f file.js] [--close] [--keep <label|tabId|all>] [--reset] [--timeout 90s] [--out <file>]
 ```
 
 ## ardia guide

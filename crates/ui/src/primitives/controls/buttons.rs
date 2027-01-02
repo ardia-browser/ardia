@@ -1532,7 +1532,7 @@ impl PushButton {
     }
 }
 
-pub(super) fn badge_corner(side: f32) -> f32 {
+pub(crate) fn badge_corner(side: f32) -> f32 {
     radius::badge().min(capsule(side))
 }
 

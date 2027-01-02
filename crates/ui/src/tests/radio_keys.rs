@@ -30,7 +30,7 @@ fn ring(v: &mut VisualTestContext) -> Option<Bounds<Pixels>> {
     v.update(|window, _| window.debug_bounds("focus-ring"))
 }
 
-fn on_option(v: &mut VisualTestContext, option: &str) -> bool {
+pub(super) fn on_option(v: &mut VisualTestContext, option: &str) -> bool {
     let Some(ring) = ring(v) else {
         return false;
     };
@@ -42,7 +42,7 @@ fn on_option(v: &mut VisualTestContext, option: &str) -> bool {
         .all(|gap| (gap - px(crate::primitives::controls::FOCUS_RING_WIDTH)).abs() < px(0.75))
 }
 
-fn tab_to(v: &mut VisualTestContext, keys: &str, option: &str) {
+pub(super) fn tab_to(v: &mut VisualTestContext, keys: &str, option: &str) {
     for _ in 0..TAB_LIMIT {
         v.simulate_keystrokes(keys);
         if on_option(v, option) {

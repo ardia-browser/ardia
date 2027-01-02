@@ -1,6 +1,7 @@
 pub mod engine_offer;
 mod quiet;
 mod request;
+mod select_row;
 mod selection;
 mod shortcuts;
 mod shortfall;
@@ -12,6 +13,7 @@ pub use engine_offer::{OfferedEngine, offered_engine};
 pub use quiet::{QuietPart, quiet_note};
 use request::take_preferred_source;
 pub use request::{PreferredSource, drop_untaken_request, request_source};
+use select_row::select_row;
 pub use shortfall::{CANCELLED, Shortfall, shortfall};
 
 use crate::primitives::tokens::typography::TextRole;
@@ -1036,58 +1038,6 @@ pub fn space_subtitle(
     .flatten()
     .collect::<Vec<_>>()
     .join(" · ")
-}
-
-fn select_row(
-    view: &ImportWindowView,
-    key: String,
-    on: bool,
-    leading: gpui::AnyElement,
-    title: String,
-    subtitle: Option<String>,
-    toggle: Msg,
-) -> gpui::AnyElement {
-    let p = view.look.p;
-    let selector = key.clone();
-    crate::primitives::controls::Checkbox::list_row(
-        SharedString::from(key.clone()),
-        title.clone(),
-        on,
-    )
-    .debug_selector(move || selector)
-    .items_center()
-    .gap(px(space::L))
-    .on_click(view.emit.click(toggle))
-    .child({
-        let boxed = format!("{key}-box");
-        div().debug_selector(move || boxed).child(Checkbox::new(
-            SharedString::from(format!("{key}-box")),
-            on,
-            "",
-            &p,
-        ))
-    })
-    .child(leading)
-    .child(
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .text_size(px(TypeSize::Body.points()))
-                    .child(SharedString::from(title)),
-            )
-            .when_some(subtitle, |this, subtitle| {
-                this.child(
-                    div()
-                        .text_size(px(TypeSize::Caption.points()))
-                        .text_color(p.text_secondary)
-                        .child(SharedString::from(subtitle)),
-                )
-            }),
-    )
-    .into_any_element()
 }
 
 fn space_icon(space: &crate::host_data::ImportSpace, p: &crate::look::Palette) -> gpui::AnyElement {

@@ -387,10 +387,14 @@ impl AppCoordinator {
             BridgeCommand::App(Command::ReturnToPinnedUrl) => {
                 act(Action::ReturnToPinnedUrl { tab: need_tab()? })
             }
-            BridgeCommand::App(Command::ReplacePinnedUrl) => act(Action::SetPinnedUrl {
-                tab: need_tab()?,
-                url: None,
-            }),
+            BridgeCommand::App(Command::ReplacePinnedUrl) => {
+                let tab = need_tab()?;
+                state
+                    .tab(tab.as_str())
+                    .filter(|t| state::actions::can_replace_pinned_url(&state, t))
+                    .ok_or("the tab isn't away from a pinned address")?;
+                act(Action::SetPinnedUrl { tab, url: None })
+            }
             BridgeCommand::App(cmd @ (Command::MoveTabDown | Command::MoveTabUp)) => {
                 let window = need_window()?;
                 let tab = need_tab()?;

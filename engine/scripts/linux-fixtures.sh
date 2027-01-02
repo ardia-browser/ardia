@@ -64,7 +64,7 @@ weights = {
     "ardiacore-linux-test_utility_close-UtilityCloseTests-test_request_targets_renderer_but_ack_and_reject_cannot_cross_windows": 43,
     "ardiacore-linux-test_utility_close-UtilityCloseTests-test_private_window_close_requests_only_come_from_the_window_or_its_opener": 20,
     "ardiacore-linux-test_documents": 36,
-    "ardiacore-linux-test_sync": 38,
+    "ardiacore-linux-test_sync": 20,
     "ardiacore-linux-test_dialogs": 14,
     "ardiacore-linux-test_media_policy": 15,
     "chromium-ardia-test_cli_track_c-CliTrackCTests-test_mojo_snapshot_and_hit_probe_parity_and_fallback": 28,
@@ -106,6 +106,12 @@ weights = {
     "ardiacore-linux-test_document_validation": 8,
     "ardiacore-linux-test_page_commands": 14,
     "chromium-ardia-test_linux_port": 1,
+    "chromium-ardia-test_ipc_frame": 21,
+    "chromium-ardia-test_cleared_tab_histories": 15,
+    "chromium-ardia-test_native_hosts": 8,
+    "patches-build-test_closed_tabs_file_forgets": 20,
+    "patches-build-test_restored_form_state": 12,
+    "ardiacore-desktop-test_tabs_in_app_windows-TabsInAppWindowsTests": 11,
     "ardiacore-desktop-test_desktop_layer-WebUIProcessPolicyTests": 6,
     "ardiacore-desktop-test_desktop_layer-DesktopProfileOpsTests": 10,
 }
@@ -127,6 +133,7 @@ split_methods = shared_builds | imports | {
     "chromium-ardia-test_cli_media_lean",
     "chromium-ardia-test_cli_agentic_track_b",
     "chromium-ardia-test_cli_fastpaths",
+    "chromium-ardia-test_ipc_frame",
 }
 
 def targets(kind, name, path):

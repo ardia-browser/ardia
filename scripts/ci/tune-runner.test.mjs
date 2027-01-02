@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import "../lib/scratch-git.mjs";
 import { requirePackage } from "../lib/packages.cjs";
 import { STUCK } from "../lib/stuck.mjs";
 
@@ -199,15 +200,25 @@ test("tune-runner composite action resolves the script from github.workspace so 
 
 test("Linux setup joins apt after Node setup and propagates package failures before sandbox and workspace steps", (t) => {
   const { steps } = YAML.parse(readFileSync(join(REPO, ".github/actions/linux-setup/action.yml"), "utf8")).runs;
+  const aptKey = steps.find((step) => step.id === "apt");
   const start = steps.findIndex((step) => step.id === "packages");
   const wait = steps.findIndex((step) => step.name === "Wait for Ubuntu packages");
+  const workspace = steps.findIndex((step) => step.name === "Workspace");
+  const save = steps.findIndex((step) => step.name === "Save Ubuntu package cache");
   const overlap = steps.slice(start + 1, wait);
   assert.deepEqual(overlap.map((step) => step.uses.split("@")[0]), ["pnpm/action-setup", "actions/setup-node"]);
   assert.ok(overlap.every((step) => step.if === "inputs.install_node == 'true'"));
   assert.ok(wait < steps.findIndex((step) => step.name === "Sandbox"));
-  assert.ok(wait < steps.findIndex((step) => step.name === "Workspace"));
+  assert.ok(wait < workspace);
+  assert.ok(save > workspace);
+  assert.match(aptKey.run, /\$\{CACHE_KEY:\+-\$GITHUB_JOB-\$CACHE_KEY\}/);
   assert.equal(steps[start].env.ARDIA_APT_EATMYDATA, "1");
   assert.match(steps[start].env.ARDIA_APT_CACHE_READ_ONLY, /steps\.apt-cache\.outputs\.cache-hit == 'true' \|\| github\.event_name == 'pull_request'/);
+  assert.match(steps[start].env.ARDIA_APT_CACHE_READ_ONLY, /github\.ref != 'refs\/heads\/main'/);
+  assert.match(steps[save].uses, /^actions\/cache\/save@/);
+  assert.equal(steps[save].with.path, "~/.cache/ardia-apt");
+  assert.equal(steps[save].with.key, "${{ steps.apt.outputs.prefix }}${{ steps.apt.outputs.week }}");
+  assert.equal(steps[save].if, "inputs.cache-key == '' && github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && steps.apt-cache.outputs.cache-hit != 'true'");
   const dir = mkdtempSync(join(tmpdir(), "linux-setup-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(join(dir, "scripts/platform/linux"), { recursive: true });

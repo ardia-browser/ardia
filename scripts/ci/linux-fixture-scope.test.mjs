@@ -398,14 +398,26 @@ test("all five Linux fixture shards partition the full task list and preserve un
   assert.ok(shards.at(-1).some((row) => row.endsWith(" test_live")));
   assert.ok(!shards.slice(0, -1).flat().some((row) => / test_(sync|live)(\.|$)/.test(row)));
   assert.ok(shards[0].some((row) => row.startsWith("node ardiacore-linux-bootstrap ")));
-  for (const prefix of ["test_import.ReaderTests.", "test_utility_close.", "test_cli_track_c.", "test_documents."]) {
+  for (const prefix of ["test_import.ReaderTests.", "test_utility_close.", "test_cli_track_c.", "test_documents.", "test_ipc_frame."]) {
     assert.ok(shards.filter((rows) => rows.some((row) => row.includes(` ${prefix}`))).length > 1, prefix);
+  }
+  const indexOf = (marker) => full.findIndex((row) => row.includes(marker));
+  const defaultPos = indexOf(" test_adaptive_dark.py");
+  assert.notEqual(defaultPos, -1);
+  for (const marker of [
+    " test_closed_tabs_file_forgets.py",
+    " test_cleared_tab_histories.py",
+    " test_restored_form_state.py",
+    " test_tabs_in_app_windows.TabsInAppWindowsTests",
+  ]) {
+    const pos = indexOf(marker);
+    assert.ok(pos !== -1 && pos < defaultPos, `${marker} at ${pos} should run before default-weight tasks at ${defaultPos}`);
   }
   for (const [dir, modules, depth] of [
     ["engine/linux/tests", ["test_import", "test_import_followups", "test_import_zen", "test_documents", "test_utility_close", "test_sync", "test_page_state", "test_page_host_join", "test_document_close", "test_hand_off"], 3],
     ["engine/patches/build/tests", ["test_linux_engine"], 2],
     ["engine/desktop/tests", ["test_shared_ops"], 3],
-    ["engine/chromium/src/chrome/browser/ardia/tests", ["test_cli_media_lean", "test_cli_fastpaths", "test_cli_agentic_track_b", "test_cli_track_c"], 3],
+    ["engine/chromium/src/chrome/browser/ardia/tests", ["test_cli_media_lean", "test_cli_fastpaths", "test_cli_agentic_track_b", "test_cli_track_c", "test_ipc_frame"], 3],
   ]) {
     const targets = full.map((row) => row.split(" ")[2]).filter((target) => modules.includes(target.split(".")[0]));
     assert.ok(targets.every((target) => target.split(".").length === depth && !target.endsWith(".py")));

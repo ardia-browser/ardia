@@ -16,7 +16,11 @@ LAYOUTS = ['one', 'same-names', 'form-and-field', 'locked-and-off', 'late-elemen
 
 
 class RestoredFormStateTests(unittest.TestCase):
+    _walk_cache = {}
+
     def walk(self, patched):
+        if patched in type(self)._walk_cache:
+            return type(self)._walk_cache[patched]
         with tempfile.TemporaryDirectory(prefix='ardia-restored-form-state-') as directory:
             root = Path(directory)
             shutil.copytree(FIXTURE, root, dirs_exist_ok=True)
@@ -37,6 +41,7 @@ class RestoredFormStateTests(unittest.TestCase):
             self.assertEqual(built.returncode, 0, built.stderr[:4000])
             ran = subprocess.run([str(root / 'walk')], capture_output=True, text=True, timeout=300)
             self.assertEqual(ran.returncode, 0, ran.stderr)
+        type(self)._walk_cache[patched] = ran.stdout
         return ran.stdout
 
     @unittest.skipUnless(COMPILER and shutil.which('git'), 'requires a C++ compiler and git')

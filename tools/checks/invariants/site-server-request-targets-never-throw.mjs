@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { files, read } from "../../../scripts/lib/gpui-source.mjs";
 
 const SERVER = "apps/site/server";
-const throwingParse = /\bnew\s+(?:globalThis\.)?URL\((?:[^);]|\([^()]*\))*?\b(?:req|request)\b\??\.(?:url|originalUrl)\b/g;
+const throwingParse = /\bnew\s+(?:globalThis\.)?URL\s*\((?:[^);]|\([^()]*\))*?\b(?:req|request)\b\??\.(?:url|originalUrl)\b/g;
 const found = (code) => [...code.matchAll(throwingParse)].map(([call]) => call);
 
 test("the site server never parses a request target with a constructor that throws", () => {
@@ -16,6 +16,8 @@ test("the site server never parses a request target with a constructor that thro
 test("the request target rule sees each way to write the throwing call and allows URL.parse", () => {
   for (const code of [
     'new URL(req.url, "http://feedback").pathname',
+    'new URL (req.url, "http://feedback").pathname',
+    'new URL\n(req.url, "http://feedback").pathname',
     'new URL(request.url)',
     'new URL(\n  req.url ?? "/",\n  base,\n)',
     'new URL(String(req.url), base)',

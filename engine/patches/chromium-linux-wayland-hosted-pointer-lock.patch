@@ -18,6 +18,9 @@ at once in place of wl_pointer.motion, and the host lock follows on the first po
 the host lock has pulled the pointer onto host_surface, WaylandPointer keeps the owning page as the focused window, so
 relative motion and buttons still reach it. Sway and KWin lock only through host_surface and keep the pointer where it
 is, so they get both locks at once, held button or not.
+Relative motion moves Chromium's pointer location far outside the page, and it stayed there after an unlock until the next
+wl_pointer.motion, so a press before that missed the page on every compositor. A press or scroll after an unlock first goes
+back to the location the compositor last gave.
 --- a/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 +++ b/ui/ozone/platform/wayland/host/wayland_hosted_window.cc
 @@ -37,6 +37,8 @@
@@ -71,15 +74,16 @@ is, so they get both locks at once, held button or not.
  
  uint64_t (*g_ardia_wayland_pointer_target)(uint64_t, float*, float*) = nullptr;
  
-@@ -75,6 +77,7 @@ bool WaylandPointer::RoutedPress(const WaylandWindow& origin,
+@@ -75,6 +77,8 @@ bool WaylandPointer::RoutedPress(const WaylandWindow& origin,
  }
  
  void WaylandPointer::RefreshHostedPointer() {
 +  RefreshPageLockedOnHost(false);
++  RestoreUnlockedLocation();
    if (!entered_page_ || !g_ardia_wayland_pointer_target ||
        connection_->IsDragInProgress() || HasPressedButton()) {
      return;
-@@ -132,6 +135,42 @@ void WaylandPointer::RefreshHostedPointer() {
+@@ -132,6 +136,55 @@ void WaylandPointer::RefreshHostedPointer() {
    }
  }
  
@@ -119,10 +123,31 @@ is, so they get both locks at once, held button or not.
 +                                   wl::EventDispatchPolicy::kImmediate);
 +}
 +
++void WaylandPointer::RestoreUnlockedLocation() {
++  auto* constraints = connection_->zwp_pointer_constraints();
++  if ((!entered_page_ && !on_locked_host_) ||
++      (constraints && constraints->has_owner())) {
++    return;
++  }
++  const gfx::PointF location = entered_location_ + page_offset_;
++  if (delegate_->GetPointerLocation() != location) {
++    delegate_->OnPointerMotionEvent(location, EventTimeForNow(),
++                                    wl::EventDispatchPolicy::kImmediate, true);
++  }
++}
++
  WaylandPointer::~WaylandPointer() {
    // If a cursor already exists, we need to reset it first before
    // destroying the pointer to prevent dangling references.
-@@ -198,6 +237,13 @@ void WaylandPointer::OnLeave(void* data,
+@@ -190,6 +243,7 @@ void WaylandPointer::OnLeave(void* data,
+   self->entered_surface_ = nullptr;
+   self->entered_page_.reset();
+   self->press_serial_.reset();
++  self->entered_location_ += self->page_offset_;
+   self->page_offset_ = {};
+   self->routed_page_.reset();
+ 
+@@ -198,6 +252,13 @@ void WaylandPointer::OnLeave(void* data,
                        window ? window->GetBoundsInDIP().ToString() : "null");
  
    self->connection_->serial_tracker().ResetSerial(wl::SerialType::kMouseEnter);
@@ -136,7 +161,7 @@ is, so they get both locks at once, held button or not.
    self->delegate_->OnPointerFocusChanged(nullptr,
                                           self->delegate_->GetPointerLocation(),
                                           timestamp, GetEventDispatchPolicy());
-@@ -215,6 +261,12 @@ void WaylandPointer::OnMotion(void* data,
+@@ -215,6 +276,12 @@ void WaylandPointer::OnMotion(void* data,
  
    self->entered_location_ =
        gfx::PointF(wl_fixed_to_double(surface_x), wl_fixed_to_double(surface_y));
@@ -149,7 +174,7 @@ is, so they get both locks at once, held button or not.
    if (self->routed_page_.get() != self->entered_page_.get()) {
      self->RefreshHostedPointer();
    }
-@@ -303,6 +355,9 @@ void WaylandPointer::OnFrame(void* data, wl_pointer* pointer) {
+@@ -303,6 +370,9 @@ void WaylandPointer::OnFrame(void* data, wl_pointer* pointer) {
    // next frame will set it when necessary.
    self->axis_source_received_ = false;
    self->delegate_->OnPointerFrameEvent();
@@ -178,13 +203,14 @@ is, so they get both locks at once, held button or not.
  
   private:
    // wl_pointer_listener callbacks:
-@@ -107,14 +110,15 @@ class WaylandPointer {
+@@ -107,14 +110,16 @@ class WaylandPointer {
                                        uint32_t axis,
                                        uint32_t direction);
  
 -  bool HasPressedButton() const;
    void RefreshHostedPointer();
 +  void RefreshPageLockedOnHost(bool moved);
++  void RestoreUnlockedLocation();
  
    std::optional<uint32_t> press_serial_;
    base::WeakPtr<WaylandWindow> entered_page_;
@@ -500,7 +526,7 @@ is, so they get both locks at once, held button or not.
  
  // Wraps the zwp_pointer_constraints_v1 object.
  class WaylandZwpPointerConstraints
-@@ -33,8 +39,14 @@ class WaylandZwpPointerConstraints
+@@ -33,8 +39,15 @@ class WaylandZwpPointerConstraints
        delete;
    ~WaylandZwpPointerConstraints();
  
@@ -512,11 +538,12 @@ is, so they get both locks at once, held button or not.
 +
 +  void OnPointerFrame(wl_surface* entered);
 +  bool relative_motion_only() const { return relative_motion_only_; }
++  bool has_owner() const { return locked_owner_; }
 +  bool host_locked() const { return !!host_locked_pointer_; }
  
   private:
    // zwp_locked_pointer_v1_listener callbacks:
-@@ -43,8 +55,18 @@ class WaylandZwpPointerConstraints
+@@ -43,8 +56,18 @@ class WaylandZwpPointerConstraints
    static void OnUnlocked(void* data,
                           struct zwp_locked_pointer_v1* locked_pointer);
  

@@ -76,11 +76,10 @@ def pointer_lock_model(files):
     restores = 'WaylandPointer::RefreshPageLockedOnHost(' in functions(files, POINTER, 'WaylandPointer::')
     return {
         'pointer_lock.inc': '\n'.join([
-            f'#define RESTORES_FOCUS {int(restores)}',
             functions(files, CONSTRAINTS + 'cc', 'LockMovesPointerFocus'),
             functions(files, CONSTRAINTS + 'cc', 'WaylandZwpPointerConstraints::'),
-            functions(files, POINTER, 'WaylandPointer::(?:FocusPageLockedOnHost|RefreshPageLockedOnHost)')
-            if restores else 'void WaylandPointer::RefreshPageLockedOnHost(bool) {}',
+            functions(files, POINTER, 'WaylandPointer::(?:FocusPageLockedOnHost|RefreshPageLockedOnHost|RestoreUnlockedLocation)')
+            if restores else 'void WaylandPointer::RefreshPageLockedOnHost(bool) {}\nvoid WaylandPointer::RestoreUnlockedLocation() {}',
         ]),
         'pointer_leave.inc': between(
             files, POINTER, '  if (std::exchange(self->on_locked_host_, false)) {', 'GetEventDispatchPolicy());\n',

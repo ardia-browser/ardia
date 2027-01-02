@@ -76,7 +76,12 @@ struct WeakPtr {
 }
 
 namespace gfx {
-struct PointF {};
+struct Vector2dF {};
+struct PointF {
+  bool drifted = false;
+  bool operator==(const PointF&) const = default;
+  PointF operator+(Vector2dF) const { return *this; }
+};
 }
 
 using EventFlags = int;
@@ -111,6 +116,8 @@ struct EventSource {
   int page_buttons = 0;
   int page_moves = 0;
   bool relative = false;
+  bool missed = false;
+  gfx::PointF location;
   std::deque<std::pair<std::function<void()>, std::function<void()>>> frames;
 
   void Deliver(std::function<void()> event, std::function<void()> done, wl::EventDispatchPolicy policy) {
@@ -122,10 +129,14 @@ struct EventSource {
     if (done) done();
   }
   WaylandWindow* GetCurrentPointerFocusedWindow() { return focused; }
-  gfx::PointF GetPointerLocation() const { return {}; }
+  gfx::PointF GetPointerLocation() const { return location; }
   bool IsPointerButtonPressed(EventFlags mask) const { return flags & mask; }
-  void OnPointerFocusChanged(WaylandWindow* window, gfx::PointF, int, wl::EventDispatchPolicy policy) {
-    if (window) focused = window;
+  void OnPointerMotionEvent(gfx::PointF at, int, wl::EventDispatchPolicy, bool) { location = at; }
+  void OnPointerFocusChanged(WaylandWindow* window, gfx::PointF at, int, wl::EventDispatchPolicy policy) {
+    if (window) {
+      focused = window;
+      location = at;
+    }
     Deliver([] {}, window ? std::function<void()>() : [this] { focused = nullptr; }, policy);
   }
   void OnPointerFrameEvent() {
@@ -140,6 +151,7 @@ struct EventSource {
   void Button(int button, bool pressed, wl::EventDispatchPolicy policy) {
     if (!pressed && !(flags & button)) return;
     flags = pressed ? flags | button : flags & ~button;
+    missed = missed || (pressed && focused && location.drifted && !relative);
     Deliver([=, this] { page_buttons = pressed ? page_buttons | button : page_buttons & ~button; }, {}, policy);
   }
   void Motion(wl::EventDispatchPolicy policy) { Deliver([this] { ++page_moves; }, {}, policy); }
@@ -165,6 +177,7 @@ struct WaylandZwpPointerConstraints {
   void UnlockOwner(WaylandSurface* owner);
   void OnPointerFrame(wl_surface* entered);
   bool relative_motion_only() const { return relative_motion_only_; }
+  bool has_owner() const { return locked_owner_; }
   bool host_locked() const { return !!host_locked_pointer_; }
   void Listen(zwp_locked_pointer_v1* locked_pointer);
   void LockHost(wl_surface* host_surface);
@@ -179,6 +192,9 @@ struct WaylandPointer {
   wl_pointer own;
   wl_surface* entered_surface_ = nullptr;
   bool on_locked_host_ = false;
+  base::WeakPtr<WaylandWindow> entered_page_;
+  gfx::PointF entered_location_;
+  gfx::Vector2dF page_offset_;
   WaylandConnection* connection_ = nullptr;
   EventSource* delegate_ = nullptr;
   wl::EventDispatchPolicy policy = wl::EventDispatchPolicy::kImmediate;
@@ -188,6 +204,7 @@ struct WaylandPointer {
   bool HasPressedButton() const { return delegate_->IsPointerButtonPressed(31); }
   void FocusPageLockedOnHost(WaylandHostedWindow& page);
   void RefreshPageLockedOnHost(bool moved);
+  void RestoreUnlockedLocation();
   wl::EventDispatchPolicy GetEventDispatchPolicy() const { return policy; }
 
   void OnEnter(wl_surface* surface, WaylandWindow* window);
@@ -218,21 +235,27 @@ void (*g_ardia_wayland_hosted_pointer_lock)(void*, bool) = [](void*, bool locked
 
 void WaylandPointer::OnEnter(wl_surface* surface, WaylandWindow* window) {
   entered_surface_ = surface;
+  if (window) entered_page_ = window->AsWeakPtr();
   if (window) delegate_->OnPointerFocusChanged(window, {}, 0, policy);
 }
 void WaylandPointer::OnLeave() {
   auto* self = this;
   [[maybe_unused]] const int timestamp = 0;
   entered_surface_ = nullptr;
+  entered_page_.reset();
 #include "pointer_leave.inc"
 }
 void WaylandPointer::OnMotion() {
   [[maybe_unused]] auto* self = this;
 #include "pointer_motion.inc"
+  delegate_->location = {};
   delegate_->Motion(policy);
 }
 void WaylandPointer::OnButton(int button, bool pressed) {
-  if (pressed && RESTORES_FOCUS) RefreshPageLockedOnHost(false);
+  if (pressed) {
+    RefreshPageLockedOnHost(false);
+    RestoreUnlockedLocation();
+  }
   delegate_->Button(button, pressed, policy);
 }
 void WaylandPointer::OnFrame() {
@@ -337,7 +360,12 @@ struct World {
       if (!down) expected &= ~button;
     } else if (operation == kMove) {
       if (!focus || !page->host) return false;
-      if (source.relative) g_events.push_back([&source] { source.Motion(wl::EventDispatchPolicy::kImmediate); });
+      if (source.relative) {
+        g_events.push_back([&source] {
+          source.location.drifted = true;
+          source.Motion(wl::EventDispatchPolicy::kImmediate);
+        });
+      }
       if (!active) {
         if (!pressed) Focus(Page());
         Send([](auto& p) { p.OnMotion(); });
@@ -379,6 +407,7 @@ struct World {
     const bool held = client.pointer_.HasPressedButton();
     Check(!page->host || client.source.page_buttons == expected, "the page sees the buttons that are down");
     Check(g_host_told == (owns ? 1 : 0), "the app is told of a lock and its end once");
+    Check(!client.source.missed, "a press lands where the cursor is");
     if (!owns) Check(g_locks.empty() && !client.source.relative && !active, "nothing stays locked after the page lets go");
     if (owns && focus && !(held && kind == kHyprlandHostFocus)) Check(active, "the compositor holds the pointer");
     if (owns && focus) Check(client.source.relative, "a page with the lock gets relative motion");
@@ -391,7 +420,8 @@ struct World {
                       !!c.locked_pointer_, !!c.host_locked_pointer_, c.host_lock_deferred_, c.relative_motion_only_,
                       connection.source.relative, connection.source.flags, connection.source.page_buttons,
                       !!connection.source.focused, connection.pointer_.on_locked_host_,
-                      slot(connection.pointer_.entered_surface_), connection.source.frames.size());
+                      slot(connection.pointer_.entered_surface_), connection.source.frames.size(),
+                      connection.source.location.drifted);
   }
   const char* broken = nullptr;
 };

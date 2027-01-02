@@ -35,11 +35,27 @@ object SendToDevice {
         return SystemSnapshots.receivers(view, profileFor(view, tab, spaces))
     }
 
-    fun send(browser: Browser, sync: AndroidSync, scope: CoroutineScope, tab: Tab, url: String, title: String, device: ViewDevice) {
+    fun accepts(view: SyncView?, profileId: String?, deviceId: String): Boolean =
+        view != null && profileId != null && SystemSnapshots.receivers(view, profileId).any { it.id == deviceId }
+
+    fun send(
+        browser: Browser,
+        sync: AndroidSync,
+        scope: CoroutineScope,
+        tab: Tab,
+        url: String,
+        title: String,
+        device: ViewDevice,
+        profileId: String? = null,
+    ) {
         val view = sync.state.value.view ?: return
-        val profile = profileFor(view, tab, browser.store.snapshot.value.spaces) ?: return
-        val window = NativeTelemetry.window()
+        val profile = profileId ?: profileFor(view, tab, browser.store.snapshot.value.spaces) ?: return
         val name = device.name.ifBlank { if (device.kind == DeviceKind.MAC) "Mac" else "Phone" }
+        if (!accepts(view, profile, device.id)) {
+            browser.notice("Couldn’t Send to $name")
+            return
+        }
+        val window = NativeTelemetry.window()
         scope.launch {
             val sent = sync.send(url, title.ifBlank { url }, device.id, profile)
             if (!sent) {
@@ -52,7 +68,7 @@ object SendToDevice {
     }
 }
 
-data class SendTargets(val app: ArdiaRustApp, val sync: AndroidSync, val devices: List<ViewDevice>)
+data class SendTargets(val app: ArdiaRustApp, val sync: AndroidSync, val profileId: String, val devices: List<ViewDevice>)
 
 @Composable
 fun rememberSendToDeviceTargets(browser: Browser, tab: Tab, url: String): SendTargets? {
@@ -61,15 +77,17 @@ fun rememberSendToDeviceTargets(browser: Browser, tab: Tab, url: String): SendTa
     val sync = app.sync.collectAsState().value ?: return null
     val state by sync.state.collectAsState()
     val snapshot by browser.store.snapshot.collectAsState()
-    val view = state.view?.takeIf { state.isEnabled }
-    val devices = SendToDevice.targets(view, tab, url, snapshot.spaces)
+    val view = state.view?.takeIf { state.isEnabled } ?: return null
+    if (tab.isPrivate || !BrowserUrl.isWeb(url) || !IncomingLinks.fits(url)) return null
+    val profileId = SendToDevice.profileFor(view, tab, snapshot.spaces) ?: return null
+    val devices = SystemSnapshots.receivers(view, profileId)
     if (devices.isEmpty()) return null
-    return SendTargets(app, sync, devices)
+    return SendTargets(app, sync, profileId, devices)
 }
 
 fun MenuGroupScope.sendToDeviceRows(browser: Browser, tab: Tab, url: String, title: String, targets: SendTargets?, dismiss: (() -> Unit) -> Unit) {
     if (targets == null) return
-    val send = { device: ViewDevice -> dismiss { SendToDevice.send(browser, targets.sync, targets.app.scope, tab, url, title, device) } }
+    val send = { device: ViewDevice -> dismiss { SendToDevice.send(browser, targets.sync, targets.app.scope, tab, url, title, device, targets.profileId) } }
     if (targets.devices.size == 1) {
         item { MenuRow(ArdiaSymbols.paperplaneFill, "Send to ${targets.devices[0].name}") { send(targets.devices[0]) } }
         return

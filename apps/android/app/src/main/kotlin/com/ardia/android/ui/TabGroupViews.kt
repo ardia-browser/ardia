@@ -35,9 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.ardia.android.browse.Browser
 import com.ardia.android.browse.TabGroupLayout
 import com.ardia.android.browse.TabGroupWords
-import com.ardia.android.browse.addToTabGroup
 import com.ardia.android.browse.createTabGroup
-import com.ardia.android.browse.removeFromTabGroups
 import com.ardia.android.browse.renameTabGroup
 import com.ardia.android.browse.setTabGroupCollapsed
 import com.ardia.android.browse.ungroupTabGroup
@@ -106,25 +104,6 @@ internal fun GroupNameDialog(browser: Browser, naming: GroupNaming, incognito: B
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text(TabGroupWords.cancel) } },
     )
-}
-
-@Composable
-internal fun TabGroupMenu(expanded: Boolean, onDismiss: () -> Unit, browser: Browser, tab: Tab, groups: List<TabGroup>, onNewGroup: (Tab) -> Unit) {
-    val current = groups.firstOrNull { tab.id in it.tabIds }
-    ExpressiveMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        menuItem(text = { Text(TabGroupWords.newGroupMenu) }, leadingIcon = { Symbol(ArdiaSymbols.plus) }, onClick = { onDismiss(); onNewGroup(tab) })
-        groups.filter { it.id != current?.id }.forEach { group ->
-            menuItem(
-                text = { Text(TabGroupWords.addTo(group.name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                leadingIcon = { Symbol(ArdiaSymbols.squareStack) },
-                onClick = { onDismiss(); browser.addToTabGroup(group.id, listOf(tab.id)) },
-            )
-        }
-        if (current != null) {
-            nextGroup()
-            menuItem(text = { Text(TabGroupWords.removeFromGroup) }, leadingIcon = { Symbol(ArdiaSymbols.minus) }, onClick = { onDismiss(); browser.removeFromTabGroups(listOf(tab.id)) })
-        }
-    }
 }
 
 @Composable

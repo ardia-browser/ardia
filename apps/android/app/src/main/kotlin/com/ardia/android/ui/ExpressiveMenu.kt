@@ -10,6 +10,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenuGroup
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.DropdownMenuPopup
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MenuDefaults
 import androidx.compose.material3.MenuItemShapes
 import androidx.compose.material3.SelectableDropdownMenuItem
@@ -30,13 +31,33 @@ internal class MenuItems {
         text: @Composable () -> Unit,
         onClick: () -> Unit,
         leadingIcon: @Composable (() -> Unit)? = null,
+        trailingIcon: @Composable (() -> Unit)? = null,
         enabled: Boolean = true,
         selected: Boolean? = null,
+        destructive: Boolean = false,
     ) {
         if (groups.isEmpty()) nextGroup()
         groups.last().add { shapes ->
+            val scheme = MaterialTheme.colorScheme
             if (selected == null) {
-                DropdownMenuItem(onClick = onClick, text = text, shape = shapes.shape, leadingIcon = leadingIcon, enabled = enabled)
+                val colors = if (destructive) {
+                    MenuDefaults.itemColors(
+                        textColor = scheme.error,
+                        leadingIconColor = scheme.error,
+                        trailingIconColor = scheme.error,
+                    )
+                } else {
+                    MenuDefaults.itemColors()
+                }
+                DropdownMenuItem(
+                    onClick = onClick,
+                    text = text,
+                    shape = shapes.shape,
+                    leadingIcon = leadingIcon,
+                    trailingContent = trailingIcon,
+                    colors = colors,
+                    enabled = enabled,
+                )
             } else {
                 SelectableDropdownMenuItem(
                     selected = selected,

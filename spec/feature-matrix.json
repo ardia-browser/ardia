@@ -1983,7 +1983,7 @@
       "windows": "shared",
       "linux": "shared",
       "iphone": "shared",
-      "android": "tracked:#13532",
+      "android": "shared",
       "mobileAction": "MoveToSpace"
     },
     "moveTabToWindow": {

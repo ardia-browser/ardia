@@ -859,6 +859,52 @@ mod tests {
     }
 
     #[test]
+    fn shortcut_labels_keep_multi_char_capitals_and_preserve_standard_keys() {
+        let cases = [
+            ("⌘ß", "⌘ß", "Ctrl+ß", "Ctrl+ß"),
+            ("⇧⌘ß", "⇧⌘ß", "Ctrl+Shift+ß", "Ctrl+Shift+ß"),
+            ("⌃ß", "⌃ß", "Win+ß", "Super+ß"),
+            ("⌘\u{fb00}", "⌘\u{fb00}", "Ctrl+\u{fb00}", "Ctrl+\u{fb00}"),
+            ("⌘\u{fb01}", "⌘\u{fb01}", "Ctrl+\u{fb01}", "Ctrl+\u{fb01}"),
+            ("⌘\u{fb03}", "⌘\u{fb03}", "Ctrl+\u{fb03}", "Ctrl+\u{fb03}"),
+            ("⌘a", "⌘A", "Ctrl+A", "Ctrl+A"),
+            ("⌘ä", "⌘Ä", "Ctrl+Ä", "Ctrl+Ä"),
+            ("⌘ö", "⌘Ö", "Ctrl+Ö", "Ctrl+Ö"),
+            ("⌘ü", "⌘Ü", "Ctrl+Ü", "Ctrl+Ü"),
+            ("⌘+", "⌘+", "Ctrl+Plus", "Ctrl+Plus"),
+            ("⌘=", "⌘=", "Ctrl+=", "Ctrl+="),
+            ("⌘,", "⌘,", "Ctrl+,", "Ctrl+,"),
+            ("⌘§", "⌘§", "Ctrl+§", "Ctrl+§"),
+            ("⌘↑", "⌘↑", "Ctrl+Up", "Ctrl+Up"),
+            ("⌘↩", "⌘↩", "Ctrl+Enter", "Ctrl+Enter"),
+            ("⌥Space", "⌥Space", "Alt+Space", "Alt+Space"),
+            ("⇧⌘⌦", "⇧⌘⌦", "Ctrl+Shift+Del", "Ctrl+Shift+Del"),
+            ("F12", "F12", "F12", "F12"),
+        ];
+        for (input, mac, windows, linux) in cases {
+            let shortcut = glyph(input);
+            assert_eq!(shortcut.format(Platform::Mac), mac, "{input} on Mac");
+            assert_eq!(
+                shortcut.format(Platform::Windows),
+                windows,
+                "{input} on Windows"
+            );
+            assert_eq!(shortcut.format(Platform::Linux), linux, "{input} on Linux");
+        }
+        for input in ["⌘ß", "⌘\u{fb00}", "⌘\u{fb01}"] {
+            let shortcut = glyph(input);
+            for platform in [Platform::Mac, Platform::Windows, Platform::Linux] {
+                let label = shortcut.format(platform);
+                assert_eq!(
+                    Shortcut::parse_search(&label, platform),
+                    Some(shortcut),
+                    "{label} round-trip on {platform:?}"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn combo_words_map_primary_keys_per_platform() {
         assert_eq!(
             Shortcut::parse_combo("cmd+shift+n", Platform::Mac),

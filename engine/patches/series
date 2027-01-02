@@ -139,6 +139,7 @@ chromium chromium-apple-passwords-host-skipped.patch mac
 chromium chromium-extension-renderer-relaunch.patch mac
 chromium chromium-extension-tab-move-closing-window.patch
 chromium chromium-extension-window-asked-bounds.patch mac
+chromium chromium-extension-session-restore-window.patch mac
 chromium chromium-extension-app-windows.patch linux,win
 chromium chromium-webstore-icon-optional.patch
 chromium chromium-enterprise-context-info.patch

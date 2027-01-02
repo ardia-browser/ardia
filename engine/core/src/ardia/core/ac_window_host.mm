@@ -171,6 +171,11 @@ void ActivateExclusively(WindowHost* target, Browser* browser) {
   state->DidBecomeActive();
 }
 
+bool LacksPrivateTab(Browser* browser) {
+  return browser->GetProfile()->IsOffTheRecord() &&
+         browser->GetTabStripModel()->empty();
+}
+
 base::WeakPtr<WindowHost>& LastUsersWindow() {
   static base::NoDestructor<base::WeakPtr<WindowHost>> host;
   return *host;
@@ -197,8 +202,7 @@ bool WindowHost::IsUsersWindow() {
 }
 
 void WindowHost::NoteHostActivated(Browser* browser) {
-  if (!IsActiveBrowser(browser) ||
-      !browser->GetTabStripModel()->GetActiveWebContents() || !IsUsersWindow()) {
+  if (!IsActiveBrowser(browser) || LacksPrivateTab(browser) || !IsUsersWindow()) {
     return;
   }
   if (GlobalBrowserCollection::GetInstance()->GetLastActiveBrowser() == browser &&
@@ -242,7 +246,7 @@ void WindowHost::OnWidgetActivationChanged(views::Widget* widget, bool active) {
   }
   Browser* browser =
       !internal_ && active_profile_ ? ExistingBrowserFor(active_profile()) : nullptr;
-  if (!browser || browser->GetTabStripModel()->empty()) {
+  if (!browser || LacksPrivateTab(browser)) {
     return;
   }
   if (active) {
@@ -323,25 +327,56 @@ Browser* WindowHost::BrowserFor(Profile* profile) {
   Browser* browser = static_cast<Browser*>(CreateBrowserWindow(std::move(params)));
   window->AttachBrowser(browser);
   AddBrowser(browser);
-  if (!profile->IsOffTheRecord()) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostNonNestableTask(
-        FROM_HERE, base::BindOnce(
-                       [](base::WeakPtr<BrowserWindowInterface> browser) {
-                         if (browser && !IsClosing(browser.get()) &&
-                             browser->GetTabStripModel()->empty()) {
-                           browser->GetWindow()->Close();
-                         }
-                       },
-                       browser->GetWeakPtr()));
-  }
+  CloseSoonIfLeftEmpty(browser);
   return browser;
+}
+
+void WindowHost::CloseSoonIfLeftEmpty(Browser* browser) {
+  if (!browser || browser->GetProfile()->IsOffTheRecord()) {
+    return;
+  }
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostNonNestableTask(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::WeakPtr<WindowHost> host,
+             base::WeakPtr<BrowserWindowInterface> browser) {
+            if (browser && !IsClosing(browser.get()) &&
+                browser->GetTabStripModel()->empty() &&
+                !(host && host->KeepsEmpty(browser.get()))) {
+              browser->GetWindow()->Close();
+            }
+          },
+          GetWeakPtr(), browser->GetWeakPtr()));
+}
+
+void WindowHost::HostShownProfileSoon() {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostNonNestableTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<WindowHost> host) {
+                       if (host && !host->internal()) {
+                         if (Browser* browser =
+                                 host->BrowserFor(host->active_profile())) {
+                           host->NoteHostActivated(browser);
+                         }
+                       }
+                     },
+                     GetWeakPtr()));
 }
 
 BrowserWindow* WindowHost::HostChromeBrowser(Browser* browser) {
   Profile* profile = browser->GetProfile();
+  Browser* empty = ExistingBrowserFor(profile);
   if (ACBrowserWindow::IsOurs(browser) || close_state_ != CloseState::kOpen ||
-      widget_close_allowed_ || ExistingBrowserFor(profile)) {
+      widget_close_allowed_ ||
+      (empty && (profile->IsOffTheRecord() || IsClosing(empty) ||
+                 !empty->GetTabStripModel()->empty()))) {
     return nullptr;
+  }
+  if (empty) {
+    close_cancelled_.erase(empty);
+    empty->GetTabStripModel()->RemoveObserver(this);
+    browsers_.erase(profile);
+    CloseSoonIfLeftEmpty(empty);
   }
   auto* window = new ACBrowserWindow(GetWeakPtr());
   window->AttachBrowser(browser);
@@ -383,18 +418,23 @@ void WindowHost::SetActiveProfile(Profile* profile) {
   VideoUpscalingInputsChanged();
   if (old_browser) {
     BrowserActiveStateManager::From(old_browser)->DidBecomeInactive();
+    CloseSoonIfLeftEmpty(old_browser);
   }
   Browser* browser = profile && profile->IsOffTheRecord()
                          ? BrowserFor(profile)
                          : ExistingBrowserFor(profile);
   if (browser) {
     NoteHostActivated(browser);
+  } else {
+    HostShownProfileSoon();
   }
 }
 
 void WindowHost::set_internal(bool internal) {
   internal_ = internal;
   HoldActiveProfile();
+  CloseSoonIfLeftEmpty(ExistingBrowserFor(active_profile()));
+  HostShownProfileSoon();
 }
 
 namespace {
@@ -470,6 +510,11 @@ void WindowHost::ReleaseAllProfileKeepAlives() {
     host->active_profile_keep_alive_.reset();
   }
   const auto released = std::exchange(StartingKeepAlives(), {});
+}
+
+bool WindowHost::KeepsEmpty(const BrowserWindowInterface* browser) const {
+  Profile* profile = active_profile();
+  return profile && !internal_ && ExistingBrowserFor(profile) == browser;
 }
 
 bool WindowHost::IsActiveBrowser(const Browser* browser) const {

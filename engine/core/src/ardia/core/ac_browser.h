@@ -110,6 +110,7 @@ class WindowHost : public TabStripModelObserver,
   void RequestActivation(Browser* browser);
   void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
   bool IsActiveBrowser(const Browser* browser) const;
+  bool KeepsEmpty(const BrowserWindowInterface* browser) const;
   void set_internal(bool internal);
   bool HoldsProfileKeepAlive(const Profile* profile) const;
   bool internal() const { return internal_; }
@@ -174,6 +175,8 @@ class WindowHost : public TabStripModelObserver,
   void CloseWidget();
   void FinishWidgetClose(bool immediate);
   void HoldActiveProfile();
+  void HostShownProfileSoon();
+  void CloseSoonIfLeftEmpty(Browser* browser);
   int DownloadsCancelledByClose() const;
 
   __weak ArdiaCoreWindow* owner_;

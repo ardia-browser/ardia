@@ -150,6 +150,7 @@ void WindowHost::CancelClose() {
     UnloadController::From(browser)->ResetBeforeUnloadForShutdown();
   }
   NotifyCloseCancelled();
+  HostShownProfileSoon();
 }
 
 void WindowHost::NotifyCloseCancelled() {
@@ -311,6 +312,7 @@ void WindowHost::BrowserWindowDestroyed(ACBrowserWindow* window) {
                                   close_attempt_));
   } else if (close_state_ == CloseState::kOpen) {
     NotifyCanTakeTabs();
+    HostShownProfileSoon();
   }
 }
 
@@ -354,6 +356,7 @@ void WindowHost::QuitCancelled() {
     }
   }
   NotifyCloseCancelled();
+  HostShownProfileSoon();
 }
 
 }

@@ -1,0 +1,23 @@
+chrome.sessions.restore takes the profile's oldest window and needs it to have an active tab. On the Mac a window that
+shows only a New Tab has none (#20236), so a newer window with a page is taken first.
+--- a/chrome/browser/extensions/api/sessions/sessions_api.cc
++++ b/chrome/browser/extensions/api/sessions/sessions_api.cc
+@@ -234,12 +234,16 @@
+ // found.
+ BrowserWindowInterface* FindBrowserWindowInterfaceWithProfile(
+     Profile* profile) {
++  BrowserWindowInterface* without_tab = nullptr;
+   for (BrowserWindowInterface* bwi : GetAllBrowserWindowInterfaces()) {
+     if (bwi->GetProfile() == profile) {
+-      return bwi;
++      if (GetActiveWebContents(bwi)) {
++        return bwi;
++      }
++      without_tab = bwi;
+     }
+   }
+-  return nullptr;
++  return without_tab;
+ }
+ 
+ #if BUILDFLAG(IS_ANDROID)

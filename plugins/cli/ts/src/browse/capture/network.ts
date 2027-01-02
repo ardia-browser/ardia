@@ -104,7 +104,8 @@ function filterRequestRows(rows: Json[], options: Record<string, unknown>): Json
 const CDP_ONLY_TYPES = new Set(["xhr", "stylesheet", "websocket", "eventsource"]);
 
 async function networkRequests(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options] = parse(argv, { "--clear": "bool", "--filter": "value", "--type": "value", "--method": "value", "--status": "value", "--reload": "bool" });
+  const [options, args] = parse(argv, { "--clear": "bool", "--filter": "value", "--type": "value", "--method": "value", "--status": "value", "--reload": "bool" });
+  if (args.length > 0) throw new Usage("Usage: ardia browse network requests [--reload] [--filter p] [--type t] [--method m] [--status 2xx] [--clear]");
   const page = await ctx.state.page();
   const requestedTypes = typeList(options["type"]);
   const needsCdpType = requestedTypes.some((type) => CDP_ONLY_TYPES.has(type));
@@ -238,6 +239,7 @@ async function waitForFinished(entry: Json, timeout = BODY_FINISH_WAIT): Promise
 async function networkRequest(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
   need(args, 1, "network request <requestId>");
+  if (args.length > 1) throw new Usage("Usage: ardia browse network request <requestId>");
   const page = await ctx.state.page();
   const id = args[0] as string;
   const entry = page.network.requests.get(id);
@@ -349,6 +351,7 @@ async function harEntry(page: Page, requestId: string, entry: Json, mode: string
 async function networkHar(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--content": "value" });
   need(args, 1, "network har start|stop [path]");
+  if (args.length > (args[0] === "stop" ? 2 : 1)) throw new Usage("Usage: ardia browse network har start [--content text|all|none] | har stop [path]");
   const page = await ctx.state.page();
   const capture = captureOf(ctx.state);
   if (args[0] === "start") {
@@ -393,6 +396,7 @@ async function networkHar(ctx: Ctx, argv: string[]): Promise<Result> {
 async function networkRoute(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--abort": "bool", "--body": "value", "--resource-type": "value", "--status": "value", "--content-type": "value" });
   need(args, 1, "network route <url> [--abort | --body <json>] [--resource-type <csv>]");
+  if (args.length > 1) throw new Usage("Usage: ardia browse network route <url> [--abort | --body <json>] [--resource-type <csv>]");
   const status = options["status"] !== undefined ? intArg(options["status"] as string) : 200;
   if (status < 100 || status > 599) throw new Usage("--status takes an HTTP status code from 100 to 599");
   const page = await ctx.state.page();
@@ -539,6 +543,7 @@ export async function handlePaused(ctx: Ctx, page: Page, params: Json): Promise<
 
 async function networkUnroute(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
+  if (args.length > 1) throw new Usage("Usage: ardia browse network unroute [url]");
   const capture = captureOf(ctx.state);
   const pattern = args[0];
   if (pattern !== undefined) capture.routes = capture.routes.filter((route) => route.pattern !== pattern);

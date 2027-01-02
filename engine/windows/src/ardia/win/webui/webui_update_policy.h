@@ -196,13 +196,22 @@ constexpr bool ValidPublishedUnder(std::string_view prefix) {
       return false;
     }
   }
-  if (host.empty() || host.front() == '.' || host.back() == '.') {
-    return false;
-  }
-  for (const char c : host) {
-    if (!IsAsciiAlnum(c) && c != '.' && c != '-') {
+  std::string_view remaining = host;
+  while (true) {
+    const size_t dot = remaining.find('.');
+    const std::string_view label = remaining.substr(0, dot);
+    if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') {
       return false;
     }
+    for (const char c : label) {
+      if (!IsAsciiAlnum(c) && c != '-') {
+        return false;
+      }
+    }
+    if (dot == std::string_view::npos) {
+      break;
+    }
+    remaining.remove_prefix(dot + 1);
   }
   return !http || Lists(kLocalHttpHosts, host);
 }

@@ -1,6 +1,8 @@
 package com.ardia.blocking
 
 import java.io.File
+import java.io.IOException
+import java.io.InputStream
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -32,9 +34,10 @@ class BlockingSettingsTest {
     private fun sharedTable(name: String): String =
         File(System.getProperty("ardia.phonePackage"), "../../crates/browsing/tests/vectors/$name.json").readText()
 
+    private fun JSONObject.hosts(key: String) = getJSONArray(key).let { list -> List(list.length(), list::getString) }
+
     @Test
     fun blockingIsOffOnlyForTheSiteItWasTurnedOffOn() {
-        fun JSONObject.hosts(key: String) = getJSONArray(key).let { list -> List(list.length(), list::getString) }
         val rows = JSONArray(sharedTable("site-coverage"))
         assertTrue(rows.length() > 8)
         for (row in List(rows.length(), rows::getJSONObject)) for (stored in row.hosts("stored")) for (isPrivate in listOf(false, true)) {
@@ -51,6 +54,42 @@ class BlockingSettingsTest {
             row.hosts("on").forEach { check(it, exempt = false) }
             settings.setExempt(row.hosts("off").first(), exempt = false, isPrivate)
             row.hosts("off").forEach { check(it, exempt = false) }
+        }
+    }
+
+    @Test
+    fun aSiteCoversOnlyItselfWhenThePublicSuffixListCannotBeRead() {
+        val broken = object : InputStream() {
+            override fun read(): Int = throw IOException("unreadable")
+        }
+        val lists = mapOf(
+            "missing" to null,
+            "broken" to broken,
+            "empty" to "".byteInputStream(),
+            "cut" to "com\nexample.com\n".byteInputStream(),
+            "garbled" to ("com\n".repeat(PublicSuffixes.RULE_COUNT - 1).toByteArray() + 0xFF.toByte()).inputStream(),
+        )
+        val rows = JSONArray(sharedTable("site-coverage"))
+        for ((name, list) in lists) {
+            val failures = mutableListOf<Exception>()
+            val unread = PublicSuffixes.read(list, failures::add)
+            assertEquals(name, 1, failures.size)
+            fun blocks(host: String, stored: String): Boolean {
+                val settings = BlockingSettings(InMemoryBlockingStore()).apply { setExempt(stored, true) }
+                return !settings.snapshot.isExempt(RequestContext { unread }.apply { loadHost(host) }, isPrivate = false)
+            }
+            for (row in List(rows.length(), rows::getJSONObject)) for (stored in row.hosts("stored")) {
+                assertFalse("$name $stored", blocks(BlockingSettings.normalize(stored), stored))
+                for (host in row.hosts("on")) assertTrue("$name $stored $host", blocks(host, stored))
+            }
+            assertFalse(name, blocks("www.example.com", "example.com"))
+            assertTrue(name, blocks("news.example.com", "example.com"))
+            fun party(request: String, page: String) = RequestContext { unread }.apply {
+                loadRequest("https://$request/x.js")
+                loadPage("https://$page/", isMainFrame = false)
+            }.thirdParty()
+            assertEquals(name, Party.THIRD, party("a.co.uk", "b.co.uk"))
+            assertEquals(name, Party.FIRST, party("a.co.uk", "a.co.uk"))
         }
     }
 

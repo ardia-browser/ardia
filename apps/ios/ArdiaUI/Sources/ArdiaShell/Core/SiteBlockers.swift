@@ -5,6 +5,10 @@ nonisolated public struct SiteBlockers {
   public let inherited: Bool
 
   public init(host: String, trustedHosts: [String]) {
+    self.init(host: host, trustedHosts: trustedHosts, suffixes: .shared)
+  }
+
+  init(host: String, trustedHosts: [String], suffixes: @autoclosure () -> PublicSuffixes) {
     let key = SiteStore.normalize(host)
     var direct = false
     var inherited = false
@@ -12,7 +16,7 @@ nonisolated public struct SiteBlockers {
       let parent = SiteStore.normalize(trusted)
       guard !parent.isEmpty else { continue }
       if key == parent { direct = true }
-      if key.hasSuffix("." + parent), !PublicSuffixes.contains(parent) || key.hasSuffix(".www." + parent) {
+      if key.hasSuffix("." + parent), !suffixes().contains(parent) || key.hasSuffix(".www." + parent) {
         inherited = true
         break
       }

@@ -180,6 +180,35 @@ struct SiteStoreTests {
     }
   }
 
+  @Test func aSiteCoversOnlyItselfWhenThePublicSuffixListCannotBeRead() throws {
+    let folder = FileManager.default.temporaryDirectory.appending(path: "suffixes-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: folder) }
+    let contents = ["empty": Data(), "cut": Data("com\nexample.com\n".utf8), "garbled": Data([0x63, 0x6f, 0x6d, 0x0a, 0xff])]
+    for (name, data) in contents { try data.write(to: folder.appending(path: name)) }
+    let rows: [[String: [String]]] = try sharedTable("site-coverage")
+    let lists: [URL?] = [nil] + (contents.keys + ["missing"]).map { folder.appending(path: $0) }
+    for list in lists {
+      var failures = 0
+      let unread = PublicSuffixes(list: list) { _ in failures += 1 }
+      #expect(failures == 1, "\(list?.lastPathComponent ?? "nil")")
+      func blocks(_ host: String, _ stored: String) -> Bool { SiteBlockers(host: host, trustedHosts: [stored], suffixes: unread).enabled }
+      for row in rows {
+        for stored in try #require(row["stored"]) {
+          #expect(!blocks(stored, stored), "\(stored)")
+          for host in try #require(row["on"]) { #expect(blocks(host, stored), "\(stored) \(host)") }
+        }
+      }
+      #expect(!blocks("www.example.com", "example.com"))
+      #expect(blocks("news.example.com", "example.com"))
+    }
+  }
+
+  @Test func theBundledPublicSuffixListIsReadWhole() {
+    #expect(PublicSuffixes.shared.contains("co.uk"))
+    #expect(!PublicSuffixes.shared.contains("example.com"))
+  }
+
   @Test func namesSitesAsTheSharedCoreDoes() throws {
     let spellings: [String: String] = try sharedTable("site-spellings")
     #expect(spellings.count > 15)

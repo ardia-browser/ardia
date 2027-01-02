@@ -250,11 +250,11 @@ pub fn tabs_to_sleep(awake: &[TabSleepFacts], now: Millis, rules: &SleepRules) -
 }
 
 pub fn unused_after_ms(settings: &Settings) -> Option<Millis> {
-    let hours = settings
+    let minutes = settings
         .sleep_unused_tabs_after
-        .hours()
+        .minutes()
         .filter(|_| settings.memory_saver)?;
-    Some(hours as Millis * 60 * MINUTE_MS)
+    Some(minutes as Millis * MINUTE_MS)
 }
 
 pub fn unused_tabs_to_sleep(awake: &[TabSleepFacts], now: Millis, after_ms: Millis) -> SleepPlan {
@@ -2642,6 +2642,9 @@ pub(crate) mod tests {
         };
         let waits: Vec<Option<Millis>> = [
             After::Never,
+            After::FifteenMinutes,
+            After::ThirtyMinutes,
+            After::FortyFiveMinutes,
             After::OneHour,
             After::FourHours,
             After::TwelveHours,
@@ -2653,6 +2656,9 @@ pub(crate) mod tests {
             waits,
             vec![
                 None,
+                Some(15 * MINUTE_MS),
+                Some(30 * MINUTE_MS),
+                Some(45 * MINUTE_MS),
                 Some(60 * MINUTE_MS),
                 Some(240 * MINUTE_MS),
                 Some(720 * MINUTE_MS),

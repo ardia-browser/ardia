@@ -14,7 +14,7 @@ use crate::fast::rounded_clip::{ClipOperation, Shape};
 use crate::{
     AtlasTextureId, AtlasTextureKind, AtlasTile, ContentMask, LayerContent, LayerFrame, LayerKey,
     PolychromeSprite, Rgba, ScaledPixels, Scene, TileId, bounds_tree::BoundsTree,
-    scene::PaintOperation,
+    decode_layer_tile, scene::PaintOperation,
 };
 
 const CLIP_TEXTURE_BASE: u32 = 0xF100_0000;
@@ -59,23 +59,26 @@ pub(crate) fn compile(scene: &mut Scene) {
     let layer_count = scene.layers.frames.len();
     let stack = &mut trees.stack;
     let shapes = &mut trees.shapes;
-    let plain_layers = !has_effects && popups.operations.is_empty() && source_animations.is_empty();
+    let shortcuts = !replays_every_operation();
     let mut next = 0;
     while let Some(operation) = operations.get(next) {
         let index = next;
         next += 1;
-        if plain_layers && matches!(operation, PaintOperation::StartLayer(_)) {
+        if !popups.operations.is_empty() {
+            scene.fast_popups.forced = Some(popups.operations.band_at(index));
+        }
+        if matches!(operation, PaintOperation::StartLayer(_)) {
+            let records = !stack.is_empty();
             let target = current(scene, stack);
-            if target.fast_top_level()
+            if shortcuts
+                && target.fast_top_level()
+                && replays_flat(&operations, index, &popups, &source_animations)
                 && let Some(len) =
-                    crate::fast::scene::replay_flat_layer(target, &operations[index..])
+                    crate::fast::scene::replay_flat_layer_as(target, &operations[index..], records)
             {
                 next = index + len;
                 continue;
             }
-        }
-        if !popups.operations.is_empty() {
-            scene.fast_popups.forced = Some(popups.operations.band_at(index));
         }
         match operation {
             PaintOperation::FastRoundedClip(ClipOperation::Begin(shape)) => {
@@ -87,16 +90,12 @@ pub(crate) fn compile(scene: &mut Scene) {
                     });
                 shapes.push((*shape, skip));
                 if !skip {
-                    let mut content = trees
-                        .pool
-                        .pop()
-                        .unwrap_or_else(|| LayerContent::from(Scene::default()));
-                    let child = content.scene_mut().expect("private clip");
-                    child
-                        .layers
-                        .frames
-                        .extend_from_slice(&scene.layers.frames[..layer_count]);
-                    stack.push(content);
+                    stack.push(
+                        trees
+                            .pool
+                            .pop()
+                            .unwrap_or_else(|| LayerContent::from(Scene::default())),
+                    );
                 }
             }
             PaintOperation::FastRoundedClip(ClipOperation::End) => {
@@ -124,6 +123,7 @@ pub(crate) fn compile(scene: &mut Scene) {
                 if !has_drawable && !has_hoisted {
                     continue;
                 }
+                carry_composited_layers(child, &scene.layers.frames[..layer_count]);
                 let parent = current(scene, stack);
                 parent.glass_surface_paints += surface_paints;
                 if !has_drawable {
@@ -286,7 +286,13 @@ pub(crate) fn compile(scene: &mut Scene) {
             }
             PaintOperation::Primitive(crate::Primitive::Group(_)) => {}
             PaintOperation::Primitive(primitive) => {
-                current(scene, stack).insert_primitive(primitive.clone())
+                let discards_operations = shortcuts && stack.is_empty() && scene.fast_top_level();
+                let target = current(scene, stack);
+                let kept = target.paint_operations.len();
+                target.insert_primitive(primitive.clone());
+                if discards_operations {
+                    target.paint_operations.truncate(kept);
+                }
             }
             PaintOperation::StartLayer(bounds) => current(scene, stack).push_layer(*bounds),
             PaintOperation::EndLayer => current(scene, stack).pop_layer(),
@@ -349,6 +355,56 @@ pub(crate) fn compile(scene: &mut Scene) {
         scene.fast_rounded_clip.native_batches = Some(Box::new(NativeBatches { direct, indices }));
     }
     scene.fast_rounded_clip.compiled = true;
+}
+
+fn replays_every_operation() -> bool {
+    #[cfg(test)]
+    return tests::REPLAYS_EVERY_OPERATION.get();
+    #[cfg(not(test))]
+    false
+}
+
+fn replays_flat(
+    operations: &[PaintOperation],
+    start: usize,
+    popups: &crate::fast::beyond_window::bands::ScenePopups,
+    animations: &[crate::SpriteAnimation],
+) -> bool {
+    if popups.operations.is_empty() && animations.is_empty() {
+        return true;
+    }
+    let Some(len) = operations[start..]
+        .iter()
+        .position(|operation| matches!(operation, PaintOperation::EndLayer))
+    else {
+        return false;
+    };
+    let bands = &popups.operations;
+    bands.band_at(start) == bands.band_at(start + len)
+        && !operations[start..start + len].iter().any(|operation| {
+            matches!(
+                operation,
+                PaintOperation::Primitive(crate::Primitive::MonochromeSprite(sprite))
+                    if animations.get(sprite.animation.0 as usize).is_some()
+            )
+        })
+}
+
+fn carry_composited_layers(child: &mut Scene, layers: &[LayerFrame]) {
+    if layers.is_empty() {
+        return;
+    }
+    let frames = &mut child.layers.frames;
+    for sprite in &child.polychrome_sprites {
+        let Some((key, _)) = decode_layer_tile(sprite.tile.texture_id, sprite.tile.tile_id) else {
+            continue;
+        };
+        if !frames.iter().any(|frame| frame.key == key)
+            && let Some(layer) = layers.iter().find(|layer| layer.key == key)
+        {
+            frames.push(layer.clone());
+        }
+    }
 }
 
 fn current<'a>(root: &'a mut Scene, stack: &'a mut [LayerContent]) -> &'a mut Scene {
@@ -607,9 +663,14 @@ fn geometry(shape: Shape, content: LayerContent) -> LayerFrame {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Bounds, Corners, Quad, fast::rounded_clip::record, point, size};
+
+    thread_local! {
+        pub(crate) static REPLAYS_EVERY_OPERATION: std::cell::Cell<bool> =
+            const { std::cell::Cell::new(false) };
+    }
 
     fn draw_clip(scene: &mut Scene, x: f32) {
         let bounds = Bounds {

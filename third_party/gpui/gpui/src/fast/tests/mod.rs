@@ -27,6 +27,8 @@ mod oracle;
 mod pointer;
 mod retained;
 mod retained_bench;
+mod rounded_clip_bench;
+mod rounded_clip_compile;
 mod scene_order;
 mod scroll_to_bottom;
 mod splice;

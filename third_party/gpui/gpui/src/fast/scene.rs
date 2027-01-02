@@ -901,7 +901,22 @@ pub(crate) fn replay_flat_layer(
     scene: &mut Scene,
     operations: &[crate::scene::PaintOperation],
 ) -> Option<usize> {
+    replay_flat_layer_as(scene, operations, true)
+}
+
+pub(crate) fn replay_flat_layer_as(
+    scene: &mut Scene,
+    operations: &[crate::scene::PaintOperation],
+    records: bool,
+) -> Option<usize> {
     use crate::scene::{PaintOperation, Primitive};
+    let push = |scene: &mut Scene, primitive: &Primitive, order| {
+        if records {
+            scene.fast_push_painted(primitive, order);
+        } else {
+            scene.push_primitive(primitive.clone(), order);
+        }
+    };
     if scene.fast_purpose == ScenePurpose::RowRecording {
         return None;
     }
@@ -932,19 +947,23 @@ pub(crate) fn replay_flat_layer(
             let second_bounds = second.map(Primitive::clipped_bounds);
             if !first_bounds.is_empty() && !second_bounds.is_some_and(|bounds| bounds.is_empty()) {
                 let bounds = second_bounds.map_or(first_bounds, |other| first_bounds.join(&other));
-                scene
-                    .paint_operations
-                    .push(PaintOperation::StartLayer(*layer_bounds));
+                if records {
+                    scene
+                        .paint_operations
+                        .push(PaintOperation::StartLayer(*layer_bounds));
+                }
                 let order = crate::fast::beyond_window::bands::order(
                     scene,
                     bounds,
                     scene.paint_operations.len(),
                 );
-                scene.fast_push_painted(first, order);
+                push(scene, first, order);
                 if let Some(second) = second {
-                    scene.fast_push_painted(second, order);
+                    push(scene, second, order);
                 }
-                scene.paint_operations.push(PaintOperation::EndLayer);
+                if records {
+                    scene.paint_operations.push(PaintOperation::EndLayer);
+                }
                 return Some(3 + usize::from(second.is_some()));
             }
         }
@@ -982,9 +1001,11 @@ pub(crate) fn replay_flat_layer(
         }
     }
     let end = end?;
-    scene
-        .paint_operations
-        .push(PaintOperation::StartLayer(*layer_bounds));
+    if records {
+        scene
+            .paint_operations
+            .push(PaintOperation::StartLayer(*layer_bounds));
+    }
     if let Some(union) = union {
         let index = scene.paint_operations.len();
         let order = crate::fast::beyond_window::bands::order(scene, union, index);
@@ -992,11 +1013,13 @@ pub(crate) fn replay_flat_layer(
             if let PaintOperation::Primitive(primitive) = operation
                 && !clipped_away.contains(&index)
             {
-                scene.fast_push_painted(primitive, order);
+                push(scene, primitive, order);
             }
         }
     }
-    scene.paint_operations.push(PaintOperation::EndLayer);
+    if records {
+        scene.paint_operations.push(PaintOperation::EndLayer);
+    }
     Some(end + 1)
 }
 

@@ -111,6 +111,70 @@ mod tests {
     }
 
     #[test]
+    fn switching_profiles_during_a_save_keeps_both_snapshots_consistent() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let (store, _) = BrowserStore::open(data.clone(), LoadOptions::default()).unwrap();
+        store.hold_saves();
+        let window = store
+            .dispatch(Action::OpenWindow {
+                kind: WindowKind::Main,
+                profile: None,
+                url: Some("https://first.test/".into()),
+                frame: None,
+            })
+            .unwrap()
+            .window
+            .unwrap();
+        let first = store.snapshot().windows[&window].profile_id.clone();
+        let second = store
+            .dispatch(Action::CreateProfile {
+                name: "Work".into(),
+                color: None,
+                icon: None,
+            })
+            .unwrap()
+            .profile
+            .unwrap();
+        let (reached, resume) = fence_tests::pause_next_daily_backup_in(dir.path());
+        store.flush_soon();
+        store.release_saves();
+        reached.recv_timeout(WAIT).unwrap();
+        store
+            .dispatch(Action::SwitchProfile {
+                window: window.clone(),
+                profile: second.clone(),
+            })
+            .unwrap();
+        let heard = watch(&store);
+        resume.send(()).unwrap();
+        assert_eq!(heard.recv_timeout(WAIT), Ok(true));
+        drop(store);
+
+        let read = || session::load(&data, LoadOptions::default(), now_ms(), |d| (d, 0));
+        let saved = read();
+        assert_eq!(saved.report.source, session::SessionSource::Primary);
+        assert_eq!(saved.value.windows[&window].profile_id, second);
+        data.write_atomic(session::SESSION, b"{").unwrap();
+        let backup = read();
+        assert!(matches!(
+            backup.report.source,
+            session::SessionSource::Backup { .. }
+        ));
+        assert_eq!(backup.value.windows[&window].profile_id, first);
+        for snapshot in [saved, backup] {
+            let tab = snapshot
+                .value
+                .tabs
+                .values()
+                .find(|t| t.url == "https://first.test/")
+                .unwrap();
+            assert_eq!(tab.profile_id, first);
+            assert_eq!(tab.window_id, window);
+        }
+    }
+
+    #[test]
     fn a_failed_save_is_heard_and_the_waiter_stays_until_one_works() {
         let dir = tempfile::tempdir().unwrap();
         let (store, _) =

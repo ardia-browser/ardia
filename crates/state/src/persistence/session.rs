@@ -448,8 +448,11 @@ fn backup_stamp(dir: &DataDir, name: &str) -> Option<Millis> {
     stamp.backup_at.as_ref().and_then(crate::json::as_millis)
 }
 
-fn recent_backup_age(dir: &DataDir, prefix: &str, now: Millis) -> Option<Millis> {
-    let recent = |at: Millis| (now - at).abs() < BACKUP_EVERY_MS;
+fn recent_backup(at: Millis, now: Millis) -> bool {
+    now.abs_diff(at) < BACKUP_EVERY_MS as u64
+}
+
+fn recent_backup_at(dir: &DataDir, prefix: &str, now: Millis) -> Option<Millis> {
     let mut candidates: Vec<(Millis, u64, String, bool)> = dir
         .list(prefix)
         .into_iter()
@@ -459,7 +462,7 @@ fn recent_backup_age(dir: &DataDir, prefix: &str, now: Millis) -> Option<Millis>
                 Some(at) => (at, false),
                 None => (backup_session(dir, &name)?.1, true),
             };
-            recent(at).then_some((at, seq, name, read_in_full))
+            recent_backup(at, now).then_some((at, seq, name, read_in_full))
         })
         .collect();
     candidates.sort_by_key(|(at, seq, _, _)| std::cmp::Reverse((*at, *seq)));
@@ -467,11 +470,11 @@ fn recent_backup_age(dir: &DataDir, prefix: &str, now: Millis) -> Option<Millis>
         .into_iter()
         .find_map(|(at, _, name, read_in_full)| {
             if read_in_full {
-                return Some((now - at).abs());
+                return Some(at);
             }
             backup_session(dir, &name)
-                .map(|(_, at)| (now - at).abs())
-                .filter(|age| *age < BACKUP_EVERY_MS)
+                .map(|(_, at)| at)
+                .filter(|at| recent_backup(*at, now))
         })
 }
 
@@ -695,7 +698,7 @@ pub struct SessionFiles {
     keep_recovery_aside: bool,
     recovering: bool,
     premigration: Option<String>,
-    next_daily_check: Millis,
+    daily_backup_at: Option<Millis>,
     written: crate::persistence::written::Written,
     unlisted: unlisted::Unlisted,
 }
@@ -712,7 +715,7 @@ impl SessionFiles {
             keep_recovery_aside: false,
             recovering: false,
             premigration: None,
-            next_daily_check: 0,
+            daily_backup_at: None,
             written: Default::default(),
             unlisted: Default::default(),
         }
@@ -849,20 +852,22 @@ impl SessionFiles {
     }
 
     pub fn write_daily_backup(&mut self, json: &str, now: Millis) -> Result<(), PersistError> {
-        if self.target_unusable {
+        if self.target_unusable
+            || self.target != SESSION
+            || self
+                .daily_backup_at
+                .is_some_and(|at| recent_backup(at, now))
+        {
             return Ok(());
         }
-        if self.target == SESSION && now >= self.next_daily_check {
-            if let Some(age) = recent_backup_age(&self.dir, DAILY_BACKUP, now) {
-                self.next_daily_check = now + BACKUP_EVERY_MS - age;
-                self.recovering = false;
-                return Ok(());
-            }
+        if let Some(at) = recent_backup_at(&self.dir, DAILY_BACKUP, now) {
+            self.daily_backup_at = Some(at);
+        } else {
             let name = self.create_backup(DAILY_BACKUP, now, json)?;
             self.prune(DAILY_BACKUP, DAILY_BACKUPS_KEPT, &name, now);
-            self.recovering = false;
-            self.next_daily_check = now + BACKUP_EVERY_MS;
+            self.daily_backup_at = Some(now);
         }
+        self.recovering = false;
         Ok(())
     }
 
@@ -1235,6 +1240,62 @@ mod tests {
             2,
             "the backup is due a day after the last one, not a day after the restart"
         );
+    }
+
+    #[test]
+    fn daily_backups_follow_the_clock_with_or_without_a_restart() {
+        let day = BACKUP_EVERY_MS;
+        let first = whole(&["https://first.test/"]).to_string();
+        let next = whole(&["https://next.test/"]).to_string();
+        let mut empty = whole(&[]);
+        empty["windows"][0]["activeTabIds"] = json!({});
+        let empty = empty.to_string();
+        for restart in [false, true] {
+            for offset in [-2 * day, -day - 1, -day, -day + 1, 0, day - 1, day, 2 * day] {
+                let folder = tempfile::tempdir().unwrap();
+                let dir = DataDir::new(folder.path());
+                let mut files = SessionFiles::new(dir.clone(), SESSION.to_owned());
+                files.save(&first, NOW).unwrap();
+                let now = NOW + offset;
+                let reopen = |options| load(&dir, options, now, |data| (data, 0));
+                if restart {
+                    files = reopen(LoadOptions::default()).files;
+                }
+                files.save(&next, now).unwrap();
+                files.save(&empty, now).unwrap();
+                files.save(&empty, now).unwrap();
+                let case = format!("restart {restart}, offset {offset}");
+                let saved = reopen(LoadOptions::default());
+                assert_eq!(saved.report.source, SessionSource::Primary, "{case}");
+                assert!(saved.value.tabs.is_empty(), "{case}");
+                let due = offset.abs() >= day;
+                assert_eq!(dir.list(DAILY_BACKUP).len(), 1 + usize::from(due), "{case}");
+
+                dir.write_atomic(SESSION, &empty.as_bytes()[..empty.len() / 2])
+                    .unwrap();
+                let recovered = reopen(LoadOptions::default());
+                assert!(
+                    matches!(recovered.report.source, SessionSource::Backup { .. }),
+                    "{case}"
+                );
+                assert_eq!(
+                    recovered.value.tabs[&TabId::new("t1")].url,
+                    if due && offset != -day {
+                        "https://next.test/"
+                    } else {
+                        "https://first.test/"
+                    },
+                    "{case}"
+                );
+                dir.remove(SESSION).unwrap();
+                let guarded = reopen(LoadOptions {
+                    guard_took_session: true,
+                    ..LoadOptions::default()
+                });
+                assert_eq!(guarded.report.source, SessionSource::Fresh, "{case}");
+                assert!(guarded.value.tabs.is_empty(), "{case}");
+            }
+        }
     }
 
     #[test]
@@ -1681,7 +1742,7 @@ mod tests {
                 1,
                 "a backup from an hour ago is today's, however its stamp is written"
             );
-            assert_eq!(files.next_daily_check, NOW + BACKUP_EVERY_MS - hour);
+            assert_eq!(files.daily_backup_at, Some(NOW - hour));
         }
     }
 

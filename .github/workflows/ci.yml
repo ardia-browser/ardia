@@ -199,6 +199,22 @@ jobs:
           overwrite: true
           compression-level: 0
           retention-days: 3
+      - id: runtime_apt
+        name: Mount the Linux runtime package disk
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: useblacksmith/stickydisk@61dac6a8aa5927f7d3343d9dbdc8153787d08a1c
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          key: linux-runtime-apt-ubuntu-2404-x64-v1
+          path: ${{ runner.temp }}/desktop-apt
+          commit: 'true'
+      - name: Save installed runtime packages for Agent check
+        if: steps.runtime_apt.outcome == 'success'
+        run: |
+          rm -rf "$RUNNER_TEMP/desktop-apt/runtime"
+          mkdir "$RUNNER_TEMP/desktop-apt/runtime"
+          find "$RUNNER_TEMP/apt" -maxdepth 1 -type f -name '*.deb' -exec cp -p {} "$RUNNER_TEMP/desktop-apt/runtime/" \;
       - uses: ./.github/actions/rust-cache-save
         if: github.event_name == 'push'
         with:

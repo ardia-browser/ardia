@@ -71,6 +71,20 @@ if (( ${#cached[@]} )) && install_cached --skip-same-version && installed "${lib
   printf '%s\n' "$want" > "$archives/.packages"
   exit 0
 fi
+if [[ -d "${ARDIA_APT_SEED:-}" && ! -L "$ARDIA_APT_SEED" ]] &&
+   plan=$(apt-get "${options[@]}" --print-uris -o Acquire::ForceHash=SHA256 -qq install -y --no-install-recommends "${libraries[@]}"); then
+  while read -r _ name size hash; do
+    [[ "$name" == *.deb && "$name" != */* && "$size" =~ ^[0-9]+$ && "$hash" =~ ^SHA256:[0-9a-f]{64}$ ]] || continue
+    source_deb="$ARDIA_APT_SEED/$name"
+    [[ -f "$source_deb" && ! -L "$source_deb" ]] || continue
+    if head -c "$size" "$source_deb" > "$archives/partial/seed" && digest=$(sha256sum < "$archives/partial/seed") &&
+       [[ "${digest%% *}" == "${hash#SHA256:}" ]]; then
+      mv "$archives/partial/seed" "$archives/$name"
+    else
+      rm -f "$archives/partial/seed"
+    fi
+  done <<< "$plan"
+fi
 if ! sudo apt-get "${options[@]}" install -y -qq --no-install-recommends --download-only "${libraries[@]}"; then
   sources=()
   if [ -r /etc/apt/sources.list.d/ubuntu.sources ]; then

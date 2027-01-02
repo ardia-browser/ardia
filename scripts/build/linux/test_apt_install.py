@@ -1,3 +1,4 @@
+import hashlib
 import os
 from pathlib import Path
 import shutil
@@ -62,6 +63,44 @@ esac
         result = subprocess.run(["bash", str(self.script), *packages], env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, status, result.stdout + result.stderr)
         return self.log.read_text()
+
+    def test_agent_apt_seed_only_reuses_archives_matching_the_runners_plan(self):
+        seed = self.root / "seed"
+        seed.mkdir()
+        (seed / "extra.deb").write_bytes(b"extra")
+        (seed / "link.deb").symlink_to(seed / "tool.deb")
+        digest = hashlib.sha256(b"valid").hexdigest()
+        apt = self.root / "apt-get"
+        apt.write_text(f'''#!/bin/sh
+case " $* " in *" --print-uris "*" Acquire::ForceHash=SHA256 "*) ;; *) exit 1 ;; esac
+for name in tool link; do echo "'https://example.org/file' $name.deb 5 SHA256:{digest}"; done
+exit "$PLAN_STATUS"
+''')
+        apt.chmod(0o755)
+        (self.root / "dpkg-query").write_text('#!/bin/sh\n[ -f "$CALLS" ] && echo "installed arm64"\n')
+        (self.root / "sudo").write_text('''#!/bin/sh
+case " $* " in
+  *" --download-only "*)
+    for file in "$DEBS"/*.deb; do
+      if [ -f "$file" ]; then basename "$file"; fi
+    done > "$CALLS"
+    printf downloaded > "$DEBS/missing.deb" ;;
+esac
+''')
+        for status in (0, 1):
+            for content in (b"valid", b"wrong", None):
+                with self.subTest(status=status, content=content):
+                    debs = self.root / "debs"
+                    shutil.rmtree(debs, ignore_errors=True)
+                    self.log.unlink(missing_ok=True)
+                    (seed / "tool.deb").unlink(missing_ok=True)
+                    if content:
+                        (seed / "tool.deb").write_bytes(content)
+                    env = dict(os.environ, PATH=f"{self.root}:{os.environ['PATH']}", CALLS=str(self.log),
+                               DEBS=str(debs), ARDIA_APT_SEED=str(seed), PLAN_STATUS=str(status))
+                    result = subprocess.run(["bash", str(DEV_PACKAGES), "--runtime", str(debs)], env=env, capture_output=True, text=True)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(self.log.read_text(), "tool.deb\n" if status == 0 and content == b"valid" else "")
 
     def test_ci_install_options_survive_missing_eatmydata_and_mirror_fallback(self):
         cold = self.install("tool", ARDIA_APT_EATMYDATA="1")

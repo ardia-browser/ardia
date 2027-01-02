@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 runtime=0
+print_packages=0
 archives=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --runtime) runtime=1; shift ;;
-    -*) echo "usage: linux-dev-packages.sh [--runtime] <archives-dir>" >&2; exit 64 ;;
+    --print-packages) print_packages=1; shift ;;
+    -*) echo "usage: linux-dev-packages.sh [--runtime] [--print-packages | <archives-dir>]" >&2; exit 64 ;;
     *)
       if [ -n "$archives" ]; then
-        echo "usage: linux-dev-packages.sh [--runtime] <archives-dir>" >&2
+        echo "usage: linux-dev-packages.sh [--runtime] [--print-packages | <archives-dir>]" >&2
         exit 64
       fi
       archives=$1
@@ -16,8 +18,11 @@ while [ $# -gt 0 ]; do
       ;;
   esac
 done
-[ -n "$archives" ] || { echo "usage: linux-dev-packages.sh [--runtime] <archives-dir>" >&2; exit 64; }
-mkdir -p "$archives/partial"
+if [ "$print_packages" = 1 ]; then
+  [ -z "$archives" ] || { echo "usage: linux-dev-packages.sh [--runtime] [--print-packages | <archives-dir>]" >&2; exit 64; }
+else
+  [ -n "$archives" ] || { echo "usage: linux-dev-packages.sh [--runtime] [--print-packages | <archives-dir>]" >&2; exit 64; }
+fi
 libraries=(libxcb1-dev libx11-dev libx11-xcb-dev libxkbcommon-dev libxkbcommon-x11-dev
   libwayland-dev libfontconfig-dev libfreetype-dev libasound2t64 libasound2-dev libssl-dev mold pkg-config)
 if [ "${NEED_MOLD:-1}" = 0 ]; then
@@ -30,6 +35,11 @@ fi
 if [ "$runtime" = 1 ]; then
   libraries+=(xvfb xauth libvulkan1 mesa-vulkan-drivers dbus gnome-keyring lld bubblewrap)
 fi
+if [ "$print_packages" = 1 ]; then
+  printf '%s\n' "${libraries[@]}"
+  exit 0
+fi
+mkdir -p "$archives/partial"
 options=(-o Acquire::Retries=1 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20
   -o Acquire::Languages=none -o Acquire::PDiffs=false
   -o Acquire::IndexTargets::deb::DEP-11::DefaultEnabled=false

@@ -1065,6 +1065,15 @@ impl PlatformWindow for WindowsWindow {
         let background_appearance = crate::fast::backdrop::drawn_appearance(background_appearance);
         self.state.background_appearance.set(background_appearance);
         let hwnd = self.0.hwnd;
+        crate::fast::active_frame::follow_owned_windows(
+            hwnd,
+            matches!(
+                background_appearance,
+                WindowBackgroundAppearance::MicaBackdrop
+                    | WindowBackgroundAppearance::MicaAltBackdrop
+                    | WindowBackgroundAppearance::LiquidGlass
+            ),
+        );
 
         // using Dwm APIs for Mica and MicaAlt backdrops.
         // others follow the set_window_composition_attribute approach
@@ -1082,17 +1091,32 @@ impl PlatformWindow for WindowsWindow {
             }
             WindowBackgroundAppearance::MicaBackdrop => {
                 // DWMSBT_MAINWINDOW => MicaBase
-                dwm_set_window_composition_attribute(hwnd, 2);
+                if !dwm_set_window_composition_attribute(hwnd, 2) {
+                    self.set_background_appearance(WindowBackgroundAppearance::Opaque);
+                }
             }
             WindowBackgroundAppearance::MicaAltBackdrop => {
                 // DWMSBT_TABBEDWINDOW => MicaAlt
-                dwm_set_window_composition_attribute(hwnd, 4);
+                if !dwm_set_window_composition_attribute(hwnd, 4) {
+                    self.set_background_appearance(WindowBackgroundAppearance::Opaque);
+                }
             }
             WindowBackgroundAppearance::LiquidGlass => {
                 if !dwm_set_window_composition_attribute(hwnd, 2) {
                     set_window_composition_attribute(hwnd, Some((0, 0, 0, 0)), 4);
                 }
             }
+        }
+    }
+
+    fn set_backdrop_layer(&self, spec: Option<BackdropLayerSpec>) {
+        let hwnd = self.0.hwnd;
+        if crate::window_frame::choose_own_look(hwnd, spec.map(|spec| spec.appearance)) {
+            configure_dwm_dark_mode(
+                hwnd,
+                self.state.appearance.get(),
+                crate::window_frame::windows_build(),
+            );
         }
     }
 

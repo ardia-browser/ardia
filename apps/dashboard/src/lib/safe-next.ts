@@ -3,7 +3,7 @@ export function safeNext(value: unknown): string {
   const origin = typeof window === "undefined" ? "http://localhost" : window.location.origin;
   try {
     const url = new URL(value, origin);
-    if (url.origin !== origin) return "/";
+    if (url.origin !== origin || url.pathname.startsWith("//")) return "/";
     return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return "/";

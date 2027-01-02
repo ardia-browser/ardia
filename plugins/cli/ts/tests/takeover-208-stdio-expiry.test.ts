@@ -67,7 +67,7 @@ async function until(check: () => boolean, ms: number, what: string): Promise<vo
   }
 }
 
-async function mockDaemon(session: string, build: string, mode: "silent" | "answer"): Promise<Mock> {
+async function mockDaemon(session: string, build: string, mode: "silent" | "answer" | "held"): Promise<Mock> {
   const dir = tempDir("ardia-t208-");
   const browse = path.join(dir, "Browse");
   fs.mkdirSync(browse, { mode: 0o700 });
@@ -88,8 +88,9 @@ async function mockDaemon(session: string, build: string, mode: "silent" | "answ
     let buf = "";
     socket.on("data", (chunk) => {
       const piece = chunk.toString("utf8");
+      if (mode === "held" && text === "") socket.pause();
       text += piece;
-      if (mode !== "answer") return;
+      if (mode === "silent") return;
       buf += piece;
       for (let nl = buf.indexOf("\n"); nl >= 0; nl = buf.indexOf("\n")) {
         const line = buf.slice(0, nl);
@@ -118,9 +119,11 @@ async function mockDaemon(session: string, build: string, mode: "silent" | "answ
   };
 }
 
+type Step = string | ((out: () => string) => Promise<void>);
+
 type Run = { code: number; results: Map<string, Record<string, unknown>>; lines: Record<string, unknown>[] };
 
-async function stdio(exe: string, dir: string, session: string, build: string, lines: (string | number)[], env: Record<string, string> = {}): Promise<Run> {
+async function stdio(exe: string, dir: string, session: string, build: string, lines: Step[], env: Record<string, string> = {}): Promise<Run> {
   const proc = Bun.spawn([exe, "browse", "--session", session, "stdio"], {
     env: { ...process.env, ARDIA_DATA_DIR: dir, ARDIA_BROWSE_BUILD: build, ...env },
     stdin: "pipe",
@@ -132,15 +135,20 @@ async function stdio(exe: string, dir: string, session: string, build: string, l
       proc.kill("SIGKILL");
     } catch {}
   });
+  let stdout = "";
+  const read = (async () => {
+    const decoder = new TextDecoder();
+    for await (const piece of proc.stdout) stdout += decoder.decode(piece, { stream: true });
+  })();
   for (const line of lines) {
-    if (typeof line === "number") {
+    if (typeof line === "function") {
       await proc.stdin.flush();
-      await Bun.sleep(line);
+      await line(() => stdout);
     } else proc.stdin.write(`${line}\n`);
   }
   await proc.stdin.flush();
   await proc.stdin.end();
-  const [code, stdout] = await Promise.all([proc.exited, new Response(proc.stdout).text()]);
+  const [code] = await Promise.all([proc.exited, read]);
   const results = new Map<string, Record<string, unknown>>();
   const parsedLines: Record<string, unknown>[] = [];
   for (const raw of stdout.split("\n")) {
@@ -178,19 +186,22 @@ describe("a stdio request that expires or is cancelled before its bytes leave is
     });
 
     test(`${label}: cancelling a request whose bytes are still queued answers at once and never sends it`, async () => {
-      const mock = await mockDaemon("can", "t208-can", "silent");
-      const running = stdio(
-        exe,
-        mock.dir,
-        "can",
-        "t208-can",
-        [JSON.stringify({ id: "big", argv: ["get", "title"], stdin: BIG }), JSON.stringify({ id: "m", argv: ["click", "#buy"] }), 200, JSON.stringify({ cancel: "m" })],
-        { ARDIA_TEST_STDIO_DEADLINE_MS: "3000" },
-      );
-      await Bun.sleep(600);
-      mock.resume();
-      const run = await running;
+      const mock = await mockDaemon("can", "t208-can", "held");
+      const run = await stdio(exe, mock.dir, "can", "t208-can", [
+        JSON.stringify({ id: "big", argv: ["get", "title"], stdin: BIG }),
+        JSON.stringify({ id: "m", argv: ["click", "#buy"] }),
+        "{not json",
+        (out) => until(() => out().includes("invalid JSON line on stdin") && mock.raw() !== "", 15_000, "the client to queue the click behind a half-written request"),
+        JSON.stringify({ cancel: "m" }),
+        async (out) => {
+          await until(() => out().includes('"id":"m"'), 10_000, "the cancelled answer while the daemon isn't reading");
+          expect(mock.raw().length).toBeLessThan(BIG.length);
+          mock.resume();
+        },
+      ]);
+      await until(() => mock.closed() >= mock.connections(), 15_000, "the daemon to read everything the client wrote");
       expect(run.results.get("m")).toMatchObject({ ok: false, exit: 130, code: "interrupted" });
+      expect(run.results.get("big")).toMatchObject({ ok: true });
       expect(mock.raw().length).toBeGreaterThan(BIG.length);
       expect(mock.raw().includes("click")).toBe(false);
     });

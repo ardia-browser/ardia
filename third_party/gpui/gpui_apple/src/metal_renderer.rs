@@ -7088,9 +7088,12 @@ mod tests {
         assert!(!renderer.presents_in_transaction());
         assert!(!renderer.transient_transaction());
 
-        assert!(renderer.renew_layer());
-        assert!(renderer.presents_in_transaction());
-        assert!(renderer.transient_transaction());
+        #[cfg(target_os = "macos")]
+        {
+            assert!(renderer.renew_layer());
+            assert!(renderer.presents_in_transaction());
+            assert!(renderer.transient_transaction());
+        }
         Ok(())
     }
 

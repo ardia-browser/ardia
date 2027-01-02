@@ -232,6 +232,32 @@ mod tests {
             self.draw_scene(true, has_chrome, false, false, true);
         }
 
+        fn begin_commit_frame(&mut self) {
+            if self.in_gesture || self.in_commit_frame {
+                return;
+            }
+            self.in_commit_frame = true;
+            self.presents_with_transaction = true;
+            self.stop_display_link();
+        }
+
+        fn end_commit_frame(&mut self) {
+            if !self.in_commit_frame {
+                return;
+            }
+            self.in_commit_frame = false;
+            self.clear_idle_transaction();
+        }
+
+        fn set_fast_composition_transaction(&mut self, enabled: bool) {
+            self.fast_composition_transaction = enabled;
+            if enabled {
+                self.presents_with_transaction = true;
+            } else {
+                self.clear_idle_transaction();
+            }
+        }
+
         fn commit_frame(
             &mut self,
             parked: bool,
@@ -246,7 +272,7 @@ mod tests {
                 }
                 self.clear_idle_transaction();
             }
-            if self.in_gesture || !has_callback {
+            if self.in_gesture || self.in_commit_frame || !has_callback {
                 return;
             }
             self.in_commit_frame = true;
@@ -288,6 +314,12 @@ mod tests {
 
         fn settle_to_idle(mut self) -> Self {
             self.live_resize = false;
+            if self.in_commit_frame {
+                self.end_commit_frame();
+            }
+            if self.fast_composition_transaction {
+                self.set_fast_composition_transaction(false);
+            }
             if self.deferred_present_pending {
                 self.present_ready(false);
             }
@@ -315,6 +347,8 @@ mod tests {
     fn exhaustive_transaction_state_machine_never_sticks_on_idle() {
         let mut visited = HashSet::new();
         let mut queue = VecDeque::new();
+        let mut saw_present_ready_in_commit_frame = false;
+        let mut saw_present_ready_in_fast_composition = false;
         let start = WindowTxState::initial();
         visited.insert(start);
         queue.push_back(start);
@@ -357,6 +391,39 @@ mod tests {
             for exit_during_layout in [false, true] {
                 let mut next = state;
                 next.present_ready(exit_during_layout);
+                if state.deferred_present_pending {
+                    let only_commit = state.in_commit_frame
+                        && !state.fast_composition_transaction
+                        && !state.in_gesture
+                        && !state.pending_material_motion;
+                    if only_commit {
+                        assert!(next.presents_with_transaction, "{next:?}");
+                        saw_present_ready_in_commit_frame = true;
+                    }
+                    let only_fast_composition = state.fast_composition_transaction
+                        && !state.in_commit_frame
+                        && !state.in_gesture
+                        && !state.pending_material_motion;
+                    if only_fast_composition {
+                        assert!(next.presents_with_transaction, "{next:?}");
+                        saw_present_ready_in_fast_composition = true;
+                    }
+                }
+                next_states.push(next);
+            }
+            {
+                let mut next = state;
+                next.begin_commit_frame();
+                next_states.push(next);
+            }
+            {
+                let mut next = state;
+                next.end_commit_frame();
+                next_states.push(next);
+            }
+            for enabled in [false, true] {
+                let mut next = state;
+                next.set_fast_composition_transaction(enabled);
                 next_states.push(next);
             }
             {
@@ -423,6 +490,88 @@ mod tests {
         }
 
         assert!(visited.len() > 40, "explored {} states", visited.len());
+        assert!(saw_present_ready_in_commit_frame);
+        assert!(saw_present_ready_in_fast_composition);
+    }
+
+    #[test]
+    fn wants_raw_transaction_present_matches_full_truth_table() {
+        let cases = [
+            ((false, false, false, false), false),
+            ((false, false, false, true), true),
+            ((false, false, true, false), true),
+            ((false, false, true, true), true),
+            ((false, true, false, false), true),
+            ((false, true, false, true), true),
+            ((false, true, true, false), true),
+            ((false, true, true, true), true),
+            ((true, false, false, false), true),
+            ((true, false, false, true), true),
+            ((true, false, true, false), true),
+            ((true, false, true, true), true),
+            ((true, true, false, false), true),
+            ((true, true, false, true), true),
+            ((true, true, true, false), true),
+            ((true, true, true, true), true),
+        ];
+        for (
+            (in_gesture, pending_material_motion, in_commit_frame, fast_composition_transaction),
+            expected,
+        ) in cases
+        {
+            assert_eq!(
+                wants_raw_transaction_present(
+                    in_gesture,
+                    pending_material_motion,
+                    in_commit_frame,
+                    fast_composition_transaction,
+                ),
+                expected,
+                "in_gesture={in_gesture} pending_material_motion={pending_material_motion} in_commit_frame={in_commit_frame} fast_composition_transaction={fast_composition_transaction}",
+            );
+        }
+    }
+
+    #[test]
+    fn present_ready_preserves_transaction_while_in_commit_frame() {
+        for exit_during_layout in [false, true] {
+            let mut state = WindowTxState::initial();
+            state.begin_commit_frame();
+            state.draw_scene(true, true, false, false, true);
+            assert!(state.in_commit_frame);
+            assert!(!state.in_gesture);
+            assert!(!state.pending_material_motion);
+            assert!(!state.fast_composition_transaction);
+            assert!(state.deferred_present_pending);
+            state.present_ready(exit_during_layout);
+            assert!(!state.deferred_present_pending);
+            assert!(state.presents_with_transaction);
+            state.end_commit_frame();
+            assert!(!state.in_commit_frame);
+            assert!(!state.presents_with_transaction);
+            assert!(!state.transient_transaction());
+        }
+    }
+
+    #[test]
+    fn present_ready_preserves_transaction_while_fast_composition_is_active() {
+        for exit_during_layout in [false, true] {
+            let mut state = WindowTxState::initial();
+            state.set_fast_composition_transaction(true);
+            state.draw_scene(true, true, false, false, true);
+            assert!(state.fast_composition_transaction);
+            assert!(!state.in_gesture);
+            assert!(!state.pending_material_motion);
+            assert!(!state.in_commit_frame);
+            assert!(state.deferred_present_pending);
+            state.present_ready(exit_during_layout);
+            assert!(!state.deferred_present_pending);
+            assert!(state.presents_with_transaction);
+            state.set_fast_composition_transaction(false);
+            assert!(!state.fast_composition_transaction);
+            assert!(!state.presents_with_transaction);
+            assert!(!state.transient_transaction());
+        }
     }
 
     #[test]

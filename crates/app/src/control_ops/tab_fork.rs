@@ -92,6 +92,10 @@ fn close_quietly(c: &AppCoordinator, tabs: Vec<TabId>) -> Result<(), String> {
     if !removes_only(c, &tabs) {
         return Err(CLOSES_MORE.to_owned());
     }
+    let folders = super::shared_folders::FolderGuard::new(c);
+    tabs.iter()
+        .try_for_each(|tab| folders.check_tab(&c.store().snapshot(), tab.as_str()))
+        .map_err(|problem| format!("closing it failed: {}", problem.message))?;
     {
         let mut guard = c.bridge.lock();
         let bridge = &mut *guard;
@@ -101,12 +105,9 @@ fn close_quietly(c: &AppCoordinator, tabs: Vec<TabId>) -> Result<(), String> {
                 .map(|page| (page, LeaveState::Confirmed)),
         );
     }
-    super::shared_folders::guarding(|| {
-        crate::close_warnings::without_warnings(|| c.dispatch_action(Action::ForgetTabs { tabs }))
-            .map(drop)
-            .map_err(|problem| failed(problem.to_string()))
-    })
-    .map_err(|problem| format!("closing it failed: {}", problem.message))
+    crate::close_warnings::without_warnings(|| c.dispatch_action(Action::ForgetTabs { tabs }))
+        .map(drop)
+        .map_err(|problem| format!("closing it failed: {problem}"))
 }
 
 fn clone_tab(c: &AppCoordinator, connection: u64, params: &Value) -> Result<Value, ControlError> {

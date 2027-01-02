@@ -54,4 +54,5 @@ test("no command handler writes the store past the shared folder check (#21287)"
   const late = handlers.filter((path) => /\/control_ops\/\w+\.rs$/.test(path) && /\bLater\(\w+\)/.test(production(read(path))) && /\bdispatch_(?:action|quietly)\(/.test(production(read(path))));
   assert.deepEqual(late.map((path) => path.match(/(\w+)\.rs$/)[1]).sort(), LATE_WRITERS, "a handler that answers later writes outside guarding: call FolderGuard first if it can change a folder, then list it here");
   assert.match(functionBody(production(read(`${app}/control_ops/offscreen.rs`)), "take_off_screen"), /\.check_tab\([\s\S]*Action::ForgetTabs/);
+  assert.match(functionBody(production(read(`${app}/control_ops/tab_fork.rs`)), "close_quietly"), /\.check_tab\([\s\S]*leave_states[\s\S]*Action::ForgetTabs/, "a refused close leaves the page's unsaved-changes question in place");
 });

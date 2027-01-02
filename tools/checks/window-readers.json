@@ -15,6 +15,7 @@
     "crates/app/src/control_ops/menus.rs": ["refuse_private", "run_window_item"],
     "crates/app/src/control_ops/peek.rs": ["list"],
     "crates/app/src/control_ops/settings.rs": ["window_layouts"],
+    "crates/app/src/control_ops/shared_folders.rs": ["changed_by"],
     "crates/app/src/control_ops/spaces.rs": ["space_row", "tab_groups"],
     "crates/app/src/control_ops/sync.rs": ["status"],
     "crates/app/src/control_ops/tab_fork.rs": ["removes_only"],

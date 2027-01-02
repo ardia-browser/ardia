@@ -238,11 +238,14 @@ fn a_clone_kept_in_a_shared_folder_outlives_the_session_that_made_it() {
                 .dispatch_action(Action::AddToGroup { group, tabs })
                 .unwrap();
         }
-        mac.pump();
+        show(&mac, &tab);
+        let page = mac.app.engine_tab(&tab).expect("a live clone");
         let before = folder(&mac);
         let closed = mac
             .app
             .answer_control("tabs.closeClone", &json!({ "tab": tab }));
+        let agreed = mac.app.bridge.lock().leave_states.contains_key(&page);
+        assert!(!kept || !agreed, "the page no longer asks before it closes");
         mac.pump();
         assert_eq!(folder(&mac), before);
         closed

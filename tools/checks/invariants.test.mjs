@@ -4772,6 +4772,8 @@ test("Wayland external links forward the launch token to the routed surface", ()
   assert.match(fn(`${app}/shell/downloads.rs`, "come_forward_to_ask"), /crate::little_space::retarget_or_cancel\(None\);\s*return Self::activate_app\(cx\);[^]*?crate::little_space::retarget_or_cancel\(None\);\s*Self::focus_window\(window, None, cx\);/);
   assert.match(fn(`${app}/shell/utility.rs`, "retarget_or_cancel_space_switch"), /crate::little_space::retarget_or_cancel\(Self::native_for_space_switch\(handle, cx\)\)/);
   assert.match(fn(`${app}/little_space/macos.rs`, "retarget_or_cancel"), /resolve_outcome\(SwitchOutcome::Cancel \{ survivors \}\)/);
+  assert.match(fn(`${app}/little_space/macos.rs`, "install_observers"), /"NSWindowDidBecomeKeyNotification"[^]*?&\*become_key/);
+  assert.match(fn(`${app}/little_space/macos.rs`, "handle_window_became_key"), /on_window_became_key\(generation, key\)/);
   assert.match(request, /pending_focus\.take\(\)\.filter\(\|\(id, _\)\| id == &window\)[^]*?token\.or_else\(\|\| pending\.and_then\(\|\(_, token\)\| token\)\)[^]*?pending_focus = Some\(\(window, token\)\)/);
   assert.match(fn(`${app}/shell/utility.rs`, "deferred_space_switch"), /foreground_link_pending\(front\)[^]*?DeferredSpaceSwitch::BeforeLink[^]*?DeferredSpaceSwitch::JoinWinner/);
   assert.match(fn(`${app}/little_space/macos.rs`, "switch_to_space"), /defer_into_active\(little_key, expected\)[^]*?if enrolled \|\| expected.is_some\(\) \{\s*return enrolled;[^]*?start_space_switch/);

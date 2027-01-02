@@ -201,6 +201,12 @@ fn handle_user_departed(generation: u64) {
     }
 }
 
+fn handle_window_became_key(generation: u64, key: usize) {
+    if let Some(outcome) = with(|host| host.machine.on_window_became_key(generation, key)) {
+        resolve_outcome(outcome);
+    }
+}
+
 fn advance_switch(generation: u64, timed_out: bool) {
     let Some(key) = with(|host| host.machine.destination(generation)).flatten() else {
         return;
@@ -235,6 +241,12 @@ fn install_observers(generation: u64) {
         let window: *mut AnyObject = unsafe { msg_send![note.as_ref(), object] };
         handle_window_closed(window as usize);
     });
+    let become_key = RcBlock::new(move |note: NonNull<AnyObject>| {
+        let window: *mut AnyObject = unsafe { msg_send![note.as_ref(), object] };
+        if !window.is_null() {
+            handle_window_became_key(generation, window as usize);
+        }
+    });
     let resign = RcBlock::new(move |_| handle_user_departed(generation));
     let current_app: Option<Retained<AnyObject>> =
         unsafe { msg_send![class!(NSRunningApplication), currentApplication] };
@@ -259,6 +271,13 @@ fn install_observers(generation: u64) {
         None,
         Queue::Posting,
         &*close,
+    );
+    observe(
+        Center::App,
+        "NSWindowDidBecomeKeyNotification",
+        None,
+        Queue::Posting,
+        &*become_key,
     );
     observe(
         Center::App,

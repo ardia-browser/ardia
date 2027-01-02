@@ -188,6 +188,19 @@ impl<T: Copy + Eq> SpaceSwitchMachine<T> {
         }
     }
 
+    pub fn on_window_became_key(&mut self, generation: u64, window: T) -> SwitchOutcome<T> {
+        let Some(destination) = self.destination(generation) else {
+            return SwitchOutcome::Ignore;
+        };
+        if window == destination {
+            return SwitchOutcome::Ignore;
+        }
+        match self.retarget_focus(Some(window)) {
+            Ok(()) => SwitchOutcome::Ignore,
+            Err(survivors) => SwitchOutcome::Cancel { survivors },
+        }
+    }
+
     fn cancel(&mut self) -> SwitchOutcome<T> {
         SwitchOutcome::Cancel {
             survivors: self.drain(),
@@ -487,6 +500,58 @@ mod tests {
     }
 
     #[test]
+    fn native_key_change_ignores_destination_retargets_enrolled_and_cancels_for_other_windows() {
+        let mut machine = SpaceSwitchMachine::default();
+        let g1 = machine.begin(10, 100);
+        assert!(machine.defer_into_active(20, None));
+        assert_eq!(machine.on_window_became_key(g1, 100), SwitchOutcome::Ignore);
+        assert_eq!(machine.on_window_became_key(g1, 20), SwitchOutcome::Ignore);
+        assert_eq!(
+            machine.on_space_changed(g1, true),
+            SwitchOutcome::Complete {
+                winner: 20,
+                deferred: vec![10],
+            }
+        );
+
+        for retry_started in [false, true] {
+            let mut machine = SpaceSwitchMachine::default();
+            let stale = machine.begin(10, 100);
+            let current = machine.begin(20, 100);
+            if retry_started {
+                assert!(matches!(
+                    machine.on_timeout(current, true, false),
+                    SwitchOutcome::Retry { .. }
+                ));
+            }
+            assert_eq!(
+                machine.on_window_became_key(stale, 50),
+                SwitchOutcome::Ignore
+            );
+            assert_eq!(
+                machine.on_window_became_key(current, 100),
+                SwitchOutcome::Ignore
+            );
+            assert_eq!(
+                machine.on_window_became_key(current, 50),
+                SwitchOutcome::Cancel {
+                    survivors: vec![10, 20]
+                }
+            );
+            assert_eq!(
+                machine.on_space_changed(current, true),
+                SwitchOutcome::Ignore
+            );
+            assert_eq!(
+                machine.on_timeout(current, true, true),
+                SwitchOutcome::Ignore
+            );
+            assert!(!machine.pending_for(10));
+            assert!(!machine.pending_for(20));
+        }
+    }
+
+    #[test]
     fn exhaustive_state_space_never_focuses_closed_or_departed_or_strands_windows() {
         #[derive(Clone, Copy)]
         enum Step {
@@ -498,6 +563,7 @@ mod tests {
             Defer(usize),
             Focus(usize),
             ForegroundOpen,
+            NativeKey(usize),
             Timeout(bool, bool),
         }
 
@@ -515,6 +581,9 @@ mod tests {
             Step::Focus(1),
             Step::Focus(99),
             Step::ForegroundOpen,
+            Step::NativeKey(1),
+            Step::NativeKey(50),
+            Step::NativeKey(99),
             Step::Timeout(false, false),
             Step::Timeout(true, false),
             Step::Timeout(true, true),
@@ -609,6 +678,30 @@ mod tests {
                             next.on_timeout(current_gen, true, true),
                             SwitchOutcome::Ignore
                         );
+                    }
+                    Step::NativeKey(w) => {
+                        let was_active = next.active.is_some();
+                        let was_enrolled = next.pending_for(w);
+                        let out = next.on_window_became_key(current_gen, w);
+                        if !was_active || w == 99 {
+                            assert_eq!(out, SwitchOutcome::Ignore);
+                        } else if was_enrolled {
+                            assert_eq!(out, SwitchOutcome::Ignore);
+                            assert_eq!(next.windows.last(), Some(&w));
+                        } else {
+                            let SwitchOutcome::Cancel { survivors } = out else {
+                                panic!("other native key window must cancel pending switch");
+                            };
+                            assert!(survivors.iter().all(|&other| !next_closed[other]));
+                            assert_eq!(
+                                next.on_space_changed(current_gen, true),
+                                SwitchOutcome::Ignore
+                            );
+                            assert_eq!(
+                                next.on_timeout(current_gen, true, true),
+                                SwitchOutcome::Ignore
+                            );
+                        }
                     }
                     Step::Timeout(active, on_active) => {
                         let out = next.on_timeout(current_gen, active, on_active);

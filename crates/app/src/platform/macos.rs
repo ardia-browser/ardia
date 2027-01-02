@@ -139,6 +139,8 @@ pub(crate) mod linux_hosts;
 pub(crate) mod linux_login;
 #[path = "../little_handoff/macos.rs"]
 pub(crate) mod little_handoff;
+#[path = "../little_space/macos.rs"]
+pub(crate) mod little_space;
 #[path = "../main_thread/macos.rs"]
 pub mod main_thread;
 #[path = "../meadow/macos.rs"]

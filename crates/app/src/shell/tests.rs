@@ -1969,6 +1969,50 @@ fn an_ended_system_quit_leaves_no_question_behind(cx: &mut gpui::TestAppContext)
     }
 }
 
+#[test]
+fn open_presentation_switches_space_regardless_of_pending_focus_order() {
+    use crate::window_present::{OpenPresentation, open_presentation};
+
+    for has_pending_focus in [false, true] {
+        for present_if_unfocused in [false, true] {
+            for defer in [false, true] {
+                assert_eq!(
+                    open_presentation(false, true, defer, has_pending_focus, present_if_unfocused),
+                    OpenPresentation::SwitchSpace
+                );
+            }
+        }
+    }
+    assert_eq!(
+        open_presentation(true, true, true, true, true),
+        OpenPresentation::DeferSpaceSwitch
+    );
+    assert_eq!(
+        open_presentation(true, true, false, true, true),
+        OpenPresentation::Present
+    );
+    assert_eq!(
+        open_presentation(true, true, false, true, false),
+        OpenPresentation::None
+    );
+    assert_eq!(
+        open_presentation(true, true, false, false, true),
+        OpenPresentation::Present
+    );
+    assert_eq!(
+        open_presentation(false, false, false, true, true),
+        OpenPresentation::FocusPending
+    );
+    assert_eq!(
+        open_presentation(false, false, false, false, true),
+        OpenPresentation::Present
+    );
+    assert_eq!(
+        open_presentation(false, false, false, false, false),
+        OpenPresentation::None
+    );
+}
+
 fn setup_shell_with_data_dir(
     dir: &std::path::Path,
     label: &str,

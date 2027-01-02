@@ -871,6 +871,7 @@
   "keepActiveSites": [],
   "language": "system",
   "launchActions": [],
+  "littleArdiaOpensInArdiaSpace": false,
   "littleArdiaOpensNewTabLinks": true,
   "littleArdiaShortcutFromAnyApp": false,
   "littleArdiaStaysOnTop": true,

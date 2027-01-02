@@ -129,6 +129,7 @@ pub mod linux_page_keys;
 mod little_ardia_prompts_tests;
 mod little_downloads;
 pub mod little_handoff;
+pub mod little_space;
 pub mod live;
 pub mod load_focus;
 pub mod logging;

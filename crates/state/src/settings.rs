@@ -497,6 +497,7 @@ settings! {
     little_ardia_opens_new_tab_links: "littleArdiaOpensNewTabLinks" => bool = true, any, true;
     little_ardia_shortcut_from_any_app: "littleArdiaShortcutFromAnyApp" => bool = false, any, false;
     little_ardia_stays_on_top: "littleArdiaStaysOnTop" => bool = true, any, false;
+    little_ardia_opens_in_ardia_space: "littleArdiaOpensInArdiaSpace" => bool = false, any, false;
     little_ardia_size: "littleArdiaSize" => [f64; 2] = [900.0, 640.0], little_size, false;
     engine_mode: "engineMode" => EngineMode = EngineMode::Automatic, any, false;
     page_engine: "pageEngine" => PageEngine = PageEngine::Chromium, any, false;
@@ -517,50 +518,11 @@ mod edits;
 mod launch_and_quit;
 mod lookup;
 mod meta;
+mod patch;
 pub use edits::SettingsEdits;
 pub use launch_and_quit::{OnLaunch, QuitShortcut};
 pub use meta::SettingsMeta;
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct SettingsPatch(pub Vec<(String, Value)>);
-
-impl SettingsPatch {
-    pub fn reset_pip_captions() -> Self {
-        let defaults = Settings::default();
-        Self::new()
-            .set("pipCaptionSize", defaults.pip_caption_size)
-            .set("pipCaptionOpacity", defaults.pip_caption_opacity)
-            .set("pipCaptionWeight", defaults.pip_caption_weight)
-            .set("pipCaptionPosition", defaults.pip_caption_position)
-            .set("pipCaptionLines", defaults.pip_caption_lines)
-    }
-
-    pub fn new() -> Self {
-        SettingsPatch(Vec::new())
-    }
-
-    pub fn set(mut self, key: &str, value: impl Serialize) -> Self {
-        self.0.retain(|(k, _)| k != key);
-        self.0.push((key.to_owned(), to_json(&value)));
-        self
-    }
-
-    pub fn keys(&self) -> impl Iterator<Item = &str> {
-        self.0.iter().map(|(k, _)| k.as_str())
-    }
-
-    pub fn contains(&self, key: &str) -> bool {
-        self.0.iter().any(|(k, _)| k == key)
-    }
-
-    pub fn get(&self, key: &str) -> Option<&Value> {
-        self.0.iter().find(|(k, _)| k == key).map(|(_, v)| v)
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.0.is_empty()
-    }
-}
+pub use patch::SettingsPatch;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AppliedPatch {
@@ -836,7 +798,7 @@ mod tests {
         keys.dedup();
         assert_eq!(keys.len(), SETTINGS.len());
         assert_eq!(Settings::from_value(Some(&Value::Object(fields))), defaults);
-        assert_eq!(SETTINGS.len(), 167);
+        assert_eq!(SETTINGS.len(), 168);
         assert_eq!(SETTINGS.iter().filter(|s| !s.config_file).count(), 19);
     }
 

@@ -97,30 +97,56 @@ unsafe fn place_small(
     window: *mut AnyObject,
     size: [f64; 2],
     pointer: Option<[f64; 2]>,
+    target_window: Option<NativeWindowHandle>,
 ) -> Option<[f64; 2]> {
     unsafe {
-        let mouse = pointer.map_or_else(mouse_location, |[x, y]| NSPoint::new(x, y));
-        let active: bool = msg_send![app(), isActive];
-        let key_screen: *mut AnyObject = if pointer.is_none() && active {
-            let key: *mut AnyObject = msg_send![app(), keyWindow];
-            if key.is_null() {
-                std::ptr::null_mut()
+        let target_screen: *mut AnyObject = target_window
+            .filter(|handle| crate::acted_full_screen::plausible_object(*handle))
+            .map_or(std::ptr::null_mut(), |handle| {
+                let target = handle.0.cast::<AnyObject>();
+                let screen: *mut AnyObject = msg_send![target, screen];
+                if !screen.is_null() {
+                    return screen;
+                }
+                let target_frame: NSRect = msg_send![target, frame];
+                let mid = NSPoint::new(
+                    target_frame.origin.x + target_frame.size.width / 2.0,
+                    target_frame.origin.y + target_frame.size.height / 2.0,
+                );
+                screens()
+                    .into_iter()
+                    .find(|candidate| {
+                        let f: NSRect = msg_send![*candidate, frame];
+                        contains(f, mid)
+                    })
+                    .unwrap_or(std::ptr::null_mut())
+            });
+        let screen = if !target_screen.is_null() {
+            target_screen
+        } else {
+            let mouse = pointer.map_or_else(mouse_location, |[x, y]| NSPoint::new(x, y));
+            let active: bool = msg_send![app(), isActive];
+            let key_screen: *mut AnyObject = if pointer.is_none() && active {
+                let key: *mut AnyObject = msg_send![app(), keyWindow];
+                if key.is_null() {
+                    std::ptr::null_mut()
+                } else {
+                    msg_send![key, screen]
+                }
             } else {
-                msg_send![key, screen]
+                std::ptr::null_mut()
+            };
+            if key_screen.is_null() {
+                screens()
+                    .into_iter()
+                    .find(|screen| {
+                        let f: NSRect = msg_send![*screen, frame];
+                        contains(f, mouse)
+                    })
+                    .unwrap_or_else(|| main_screen())
+            } else {
+                key_screen
             }
-        } else {
-            std::ptr::null_mut()
-        };
-        let screen = if key_screen.is_null() {
-            screens()
-                .into_iter()
-                .find(|screen| {
-                    let f: NSRect = msg_send![*screen, frame];
-                    contains(f, mouse)
-                })
-                .unwrap_or_else(|| main_screen())
-        } else {
-            key_screen
         };
         if screen.is_null() {
             let _: () = msg_send![window, center];
@@ -263,7 +289,12 @@ pub fn place(handle: NativeWindowHandle, placement: &Placement<'_>) -> Option<[f
     let small = placement.kind == WindowKind::LittleArdia;
     let fit = unsafe {
         if small && placement.frame.is_none() {
-            place_small(window, placement.little_size, placement.pointer)
+            place_small(
+                window,
+                placement.little_size,
+                placement.pointer,
+                placement.target_window,
+            )
         } else {
             place_main(window, placement.frame, placement.display);
             if placement.first_opening {

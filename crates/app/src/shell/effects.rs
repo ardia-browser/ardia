@@ -2,12 +2,70 @@ use futures::future::{Either, select};
 use gpui::ClipboardItem;
 use ui::UiHost as _;
 
+use crate::window_present::OpenPresentation;
+
 use super::{
     App, DownloadsChoice, DownloadsQuestion, Shell, ShellBackend, ShellEffect, ShellMode,
     UtilityWindowKind,
 };
 
 impl Shell {
+    pub(super) fn finish_browser_presentation(
+        &mut self,
+        window: &state::WindowId,
+        handle: gpui::AnyWindowHandle,
+        background: bool,
+        present_if_unfocused: bool,
+        opening: Option<&crate::little_handoff::Opening>,
+        cx: &mut App,
+    ) {
+        let pending = self.pending_focus.take_if(|(id, _)| id == window);
+        let state = self.coordinator.shown_state();
+        let switches_space = opening
+            .is_some_and(|o| o.switches_space(state.settings.little_ardia_opens_in_ardia_space));
+        if !background && !switches_space {
+            crate::little_space::retarget_or_cancel(None);
+        }
+        let deferred = if background && switches_space && !self.coordinator.config().background {
+            state
+                .focus_order
+                .first()
+                .filter(|front| *front != window)
+                .and_then(|front| self.deferred_space_switch(front, cx))
+        } else {
+            None
+        };
+        let target = opening.and_then(|opening| opening.space_target.as_ref());
+        match crate::window_present::open_presentation(
+            background,
+            switches_space,
+            deferred.is_some(),
+            pending.is_some(),
+            present_if_unfocused,
+        ) {
+            OpenPresentation::SwitchSpace => {
+                let token = pending.and_then(|(_, token)| token);
+                if !self.switch_to_window_space(window, target, handle, None, cx) {
+                    crate::little_space::retarget_or_cancel(None);
+                    Self::focus_window(handle, token.as_deref(), cx);
+                }
+            }
+            OpenPresentation::DeferSpaceSwitch => {
+                if !self.switch_to_window_space(window, target, handle, deferred, cx)
+                    && present_if_unfocused
+                {
+                    self.present(window, handle, opening, cx);
+                }
+            }
+            OpenPresentation::FocusPending => {
+                let token = pending.and_then(|(_, token)| token);
+                Self::focus_window(handle, token.as_deref(), cx);
+            }
+            OpenPresentation::Present => self.present(window, handle, opening, cx),
+            OpenPresentation::None => {}
+        }
+    }
+
     fn request_focus(&mut self, window: state::WindowId, token: Option<String>, cx: &mut App) {
         let pending = self.pending_focus.take().filter(|(id, _)| id == &window);
         let token = token.or_else(|| pending.and_then(|(_, token)| token));
@@ -15,7 +73,7 @@ impl Shell {
         if let Some(handle) = self.coordinator.gpui_window(&window) {
             if background {
                 let _ = handle.update(cx, |_, window, _| Self::restore_minimized(window));
-            } else {
+            } else if !Self::retarget_or_cancel_space_switch(handle, cx) {
                 Self::focus_window(handle, token.as_deref(), cx);
             }
         } else if !background
@@ -34,13 +92,7 @@ impl Shell {
                 self.open_browser_window(window, kind, host, cx)
             }
             ShellEffect::CloseWindow { window } => {
-                if self
-                    .pending_focus
-                    .as_ref()
-                    .is_some_and(|(id, _)| id == &window)
-                {
-                    self.pending_focus = None;
-                }
+                self.pending_focus.take_if(|(id, _)| id == &window);
                 if let Some(handle) = self.coordinator.gpui_window(&window) {
                     let _ = handle.update(cx, |_, window, _| window.remove_window());
                 }
@@ -62,6 +114,7 @@ impl Shell {
             ShellEffect::ActivateNotification { window, token } => {
                 if !self.coordinator.config().background
                     && let Some(handle) = self.coordinator.gpui_window(&window)
+                    && !Self::retarget_or_cancel_space_switch(handle, cx)
                 {
                     let _ = handle.update(cx, |_, window, _| {
                         window.activate_window_with_token(token.as_deref());

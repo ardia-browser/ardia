@@ -1428,7 +1428,16 @@ impl UiHost for AppCoordinator {
                 .engine_window(&window_id)
                 .and_then(|engine_window| self.hosted_native_window(engine_window))
         {
-            crate::acted_full_screen::join_full_screen_spaces(native.handle());
+            crate::acted_full_screen::join_full_screen_spaces(
+                native.handle(),
+                crate::little_handoff::little_space_behavior(
+                    &window_id,
+                    self.store()
+                        .snapshot()
+                        .settings
+                        .little_ardia_opens_in_ardia_space,
+                ),
+            );
         }
     }
 

@@ -916,6 +916,7 @@ pub const ROWS: &[Row] = &[
         .says("Go back to the previously active tab, or to the tab above or below (to the left or right across the top).")
         .keys("close tab closing closing tab closing a tab tab closing tab close after closing after close close behavior close behaviour cmd w next tab previous tab tab above tab to the left tab below tab to the right neighbour neighbor adjacent adjacent tab last used previously active focus select activate mru arc chrome firefox"),
     little_ardia::OPEN_LINKS,
+    little_ardia::SWITCH_TO_SPACE,
     row("tabs.appLinksFirst", Tabs, "Links", "Put external links first when they open as tabs", Toggle("appLinksFirst"))
         .says("They go to the top, just below your pinned tabs.")
         .keys("external links other apps default browser top first left position"),
@@ -1893,6 +1894,24 @@ mod tests {
             assert_eq!(r.shown_in(&settings, &system), offered);
             assert_eq!(found_by_title(r, &settings, &system), offered);
         }
+    }
+
+    #[test]
+    fn switch_to_little_ardia_space_is_offered_only_on_mac() {
+        use state::platform::{Platform, PlatformCapabilities, PlatformProfile};
+
+        assert!(PlatformCapabilities::for_os(Platform::Mac).switches_to_little_ardia_space());
+        assert!(!PlatformCapabilities::for_os(Platform::Windows).switches_to_little_ardia_space());
+        assert!(!PlatformCapabilities::for_os(Platform::Linux).switches_to_little_ardia_space());
+
+        let settings = Settings::default();
+        let r = row("tabs.littleArdiaOpensInArdiaSpace");
+        let offered = PlatformProfile::current()
+            .capabilities
+            .switches_to_little_ardia_space();
+        let system = mac_system();
+        assert_eq!(r.shown_in(&settings, &system), offered);
+        assert_eq!(found_by_title(r, &settings, &system), offered);
     }
 
     #[test]

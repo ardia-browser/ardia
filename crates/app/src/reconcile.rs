@@ -506,6 +506,11 @@ impl AppCoordinator {
                                 display: window.display.as_deref(),
                                 little_size: state.settings.little_ardia_size,
                                 pointer: crate::little_handoff::link_pointer(&window.id),
+                                target_window: crate::little_handoff::placement_target(
+                                    self,
+                                    &window.id,
+                                    state.settings.little_ardia_opens_in_ardia_space,
+                                ),
                                 first_opening: self.opens_for_the_first_time(&window.id),
                             },
                         )

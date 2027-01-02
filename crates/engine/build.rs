@@ -140,6 +140,7 @@ fn build_bridge(manifest: &Path, repo: &Path) {
         "dialog_keys.h",
         "keyboard_holder.h",
         "link_event.h",
+        "skylight_front.h",
         "tab_adopt.h",
     ] {
         println!("cargo:rerun-if-changed=src/macos/{file}");

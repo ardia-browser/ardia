@@ -78,6 +78,11 @@ test("a file that excludes an OS at its top is not built there", () => {
   assert.deepEqual(shared('target_os = "macos"'), []);
 });
 
+test("qualified enum None stubs count alongside bare Option None", () => {
+  const lib = '#[cfg(not(target_os = "macos"))]\npub fn target() -> Target {\n    crate::target::Target::None\n}\n';
+  assert.deepEqual(found({ "crates/demo/src/lib.rs": lib }), ["lib.rs target"]);
+});
+
 test("cfg conditions are read per OS, and an unknown flag settles nothing", () => {
   const on = (condition) => ["macos", "linux", "windows"].map((os) => cfgHolds(condition, os));
   assert.deepEqual(on("not(any(windows, target_os = \"macos\"))"), [false, true, false]);

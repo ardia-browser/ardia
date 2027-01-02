@@ -158,6 +158,10 @@ impl PlatformCapabilities {
         self.0.is_mac()
     }
 
+    pub const fn switches_to_little_ardia_space(self) -> bool {
+        self.0.is_mac()
+    }
+
     pub const fn save_dialog_picks_its_first_folder(self) -> bool {
         matches!(self.0, Platform::Windows)
     }

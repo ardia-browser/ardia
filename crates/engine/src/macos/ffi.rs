@@ -224,6 +224,7 @@ unsafe extern "C" {
     pub fn ardia_bridge_style_browser_window(window: *mut c_void) -> Status;
     pub fn ardia_bridge_prepare_little_link_window(window: *mut c_void);
     pub fn ardia_bridge_bring_little_window_here(window: *mut c_void);
+    pub fn ardia_bridge_bring_window_forward(window: *mut c_void) -> bool;
     pub fn ardia_bridge_show_in_front_with_keyboard(window: *mut c_void);
     pub fn ardia_bridge_give_keyboard(window: *mut c_void);
     pub fn ardia_bridge_close_foreign_window(window: *mut c_void) -> bool;

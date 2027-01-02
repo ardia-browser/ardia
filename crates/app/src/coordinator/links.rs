@@ -460,21 +460,31 @@ impl AppCoordinator {
                 }
             }
             LinkPlan::NewWindow { kind, profile } => {
-                let outcome =
-                    self.dispatch_quietly(if origin.activation == LinkActivation::Background {
-                        Action::OpenBackgroundWindow {
-                            kind,
-                            profile: profile.clone(),
-                            url,
-                        }
-                    } else {
-                        Action::OpenWindow {
-                            kind,
-                            profile: Some(profile.clone()),
-                            url: Some(url),
-                            frame: None,
-                        }
-                    });
+                let background_link = origin.activation == LinkActivation::Background
+                    || (origin.activation == LinkActivation::Behind
+                        && kind == WindowKind::LittleArdia
+                        && state::platform::PlatformProfile::current()
+                            .capabilities
+                            .switches_to_little_ardia_space()
+                        && self
+                            .store
+                            .snapshot()
+                            .settings
+                            .little_ardia_opens_in_ardia_space);
+                let outcome = self.dispatch_quietly(if background_link {
+                    Action::OpenBackgroundWindow {
+                        kind,
+                        profile: profile.clone(),
+                        url,
+                    }
+                } else {
+                    Action::OpenWindow {
+                        kind,
+                        profile: Some(profile.clone()),
+                        url: Some(url),
+                        frame: None,
+                    }
+                });
                 if let Some(outcome) = outcome {
                     if kind == WindowKind::Main
                         && let Some(window) = outcome.window.as_ref()
@@ -505,6 +515,7 @@ impl AppCoordinator {
                                 &window,
                                 origin.return_to,
                                 origin.pointer,
+                                background_link,
                             );
                         }
                         self.focus_link_window(window, origin.activation, true);

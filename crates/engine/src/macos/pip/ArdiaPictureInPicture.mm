@@ -1,5 +1,6 @@
 #import "ArdiaPictureInPictureInternal.h"
 #import "../keyboard_holder.h"
+#import "../skylight_front.h"
 #import "ACPiPHost.h"
 #import "ACPiPHost.h"
 #import "ACPiPHost.h"
@@ -320,17 +321,9 @@ void ActivateWithOnlyPictureInPicture(ArdiaPiPController *controller, BOOL move)
   WatchActiveOnlyForPictureInPicture();
   gActiveOnlyForPictureInPicture = YES;
   MarkBackToTabActivation();
-  typedef CGError (*BringsOneWindowForward)(ProcessSerialNumber *, uint32_t, uint32_t);
-  static const auto bringForward = (BringsOneWindowForward)dlsym(RTLD_DEFAULT, "_SLPSSetFrontProcessWithOptions");
-  static const uint32_t kUserGenerated = 0x200;
-  ProcessSerialNumber process;
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Wdeprecated-declarations"
-  const BOOL known = GetCurrentProcess(&process) == noErr;
-#pragma clang diagnostic pop
-  const CGError brought = bringForward && known ? bringForward(&process, (uint32_t)window.windowNumber, kUserGenerated) : kCGErrorCannotComplete;
+  const CGError brought = ardia_skylight::BringWindowForward(window);
   if (brought != kCGErrorSuccess) {
-    NoteGesture(@"activation refused: bring forward found=%d process=%d error=%d", bringForward != nullptr, known, brought);
+    NoteGesture(@"activation refused: error=%d", brought);
     ConsumeBackToTabActivation();
     return EndActiveOnlyForPictureInPicture(@"activation refused");
   }

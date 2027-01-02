@@ -142,6 +142,7 @@
   "littleArdiaOpensNewTabLinks": true,
   "littleArdiaShortcutFromAnyApp": false,
   "littleArdiaStaysOnTop": true,
+  "littleArdiaOpensInArdiaSpace": false,
   "littleArdiaSize": [
    900,
    640

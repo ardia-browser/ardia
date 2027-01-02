@@ -53,6 +53,7 @@ export const NOT_APPLICABLE_REASONS = new Map([
   ["macos-draws-its-own-window-buttons", ["macos"]],
   ["metalfx-is-an-apple-framework", ["windows", "linux"]],
   ["no-share-dialog-every-linux-desktop-supports", ["linux"]],
+  ["spaces-exist-only-on-macos", ["windows", "linux"]],
   ["webkit-engine-is-macos-only", ["windows", "linux"]],
 ]);
 

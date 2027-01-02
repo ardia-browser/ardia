@@ -6,8 +6,8 @@ Optional local verification reference (CI tests every PR). Start from a failing 
 
 | Change | Proof |
 | --- | --- |
-| Click, drag, focus, shortcut, menu, gesture | `cua-driver` under `node scripts/dev/lock.mjs pointer --wait 300 -- <script>`, or socket `input` (`ARDIA_TEST_INPUT=1`). |
-| Static chrome (sidebar, toolbar, command bar, NTP, Settings) | `node scripts/dev/preview.mjs goldens check` ([Reference images](#reference-images)) + before/after video. |
+| Click, drag, focus, shortcut, menu, gesture | `cua-driver` under `scripts/dev/agent/locked pointer --wait 300 -- <script>`, or socket `input` (`ARDIA_TEST_INPUT=1`). |
+| Static chrome (sidebar, toolbar, command bar, NTP, Settings) | `scripts/dev/ui-goldens.mjs check` ([Reference images](#reference-images)) + before/after video. |
 | Layout, hover, popover, polish | Before/after video (`scripts/dev/agent/film-flow`) + zoomed stills. |
 | Animation, flicker, swipe, transition | Max-FPS capture + `ffmpeg` spike crops ([Frame Analysis](#frame-analysis)). |
 | Liquid Glass | WindowServer/SCK capture of key windows over an identical backdrop ([Filming](#filming-liquid-glass-and-locked-screen-captures)). |
@@ -31,31 +31,31 @@ Direct binary: `<app>/Contents/MacOS/ardia --background --data-dir ~/scratch/dat
 
 - **`ARDIA_BACKGROUND=1` is mandatory** (`open -g` alone steals focus): runs `BackgroundOnly`, parks windows at layer `-1000000`; `lsappinfo front` must never show your PID.
 - **Keep Cast off**: `--args --disable-features=MediaRouter` avoids macOS local-network prompts (auto-added by `scripts/lib/instance.mjs`, `scripts/dev/agent/film-flow`, test lab unless `cast: true` / `ARDIA_TEST=mediaRouteProvider`). Check TCC prompts: `log show --last 30m --style compact --predicate 'subsystem == "com.apple.TCC" AND eventMessage CONTAINS "AUTHREQ_PROMPTING"'` (ignore startup `"showing the prompt for com.ardia.browser"`).
-- **Hidden-mode limits**: cannot activate, take key focus, show onboarding, or show native `NSMenu`/`NSAlert`/open-save panels (`InstallModals()` in `crates/engine/src/macos/bridge.mm`). Film those visibly under `node scripts/dev/lock.mjs pointer` on an unlocked test Mac (onboarding: persistent `cua-driver mcp` `start_recording`, allow 7–11 s launch, crop to window).
+- **Hidden-mode limits**: cannot activate, take key focus, show onboarding, or show native `NSMenu`/`NSAlert`/open-save panels (`InstallModals()` in `crates/engine/src/macos/bridge.mm`). Film those visibly under `scripts/dev/agent/locked pointer` on an unlocked test Mac (onboarding: persistent `cua-driver mcp` `start_recording`, allow 7–11 s launch, crop to window).
 - **macOS 27 `BackgroundOnly` hide**: `bridge.mm` answers with `unhideWithoutActivation`; check `NSApp.isHidden` if a hidden window never appears onscreen.
 - **Short private `ARDIA_DATA_DIR` under `~`**: `ArdiaControl.sock` fails silently past 100 B (`~82` B max); world-writable parents (`/tmp`) are refused.
 - **Never touch user data**: never touch live profiles, keychain, sync folders, general pasteboard, `~/Downloads`, `~/Documents`, `~/Desktop`, permission dialogs, or global shortcuts. On copied profiles, delete `Chromium/Singleton*` and `Chromium/ardia-profile-owner` and disable sync first.
-- **Old/WebUI Linux (`<= 0.2.50`, `lib/ardia/ui`)**: ignores `ARDIA_DATA_DIR`; run under `env -i` with scratch `HOME`/`XDG_*` + `--user-data-dir=<scratch>` (`scripts/platform/linux/smoke/index.mjs`, `scripts/platform/linux/drm-check.mjs`, `scripts/platform/linux/smoke/webui.mjs` via `scripts/platform/linux/smoke/lib.mjs`).
-- **LaunchServices cleanup**: call `ardia_ls_forget <path>` (`scripts/lib/launchservices.sh`) or `forgetApps` (`scripts/lib/app.mjs`) right before deleting any scratch `.app` (and in `EXIT` traps); clean strays via `scripts/lib/launchservices.sh sweep [--dry-run]`. URL/Finder handler tests need unique bundle ID + `LSEnvironment` + `lsregister -f`.
+- **Old/WebUI Linux (`<= 0.2.50`, `lib/ardia/ui`)**: ignores `ARDIA_DATA_DIR`; run under `env -i` with scratch `HOME`/`XDG_*` + `--user-data-dir=<scratch>` (`scripts/platform/linux/smoke.mjs`, `scripts/platform/linux/drm-check.mjs`, `scripts/platform/linux/smoke-webui.mjs`).
+- **LaunchServices cleanup**: call `ardia_ls_forget <path>` (`scripts/lib/launchservices.sh`) or `forgetApps` (`scripts/lib/launchservices.mjs`) right before deleting any scratch `.app` (and in `EXIT` traps); clean strays via `scripts/lib/launchservices.sh sweep [--dry-run]`. URL/Finder handler tests need unique bundle ID + `LSEnvironment` + `lsregister -f`.
 - **Camera/mic**: ad-hoc sign without device entitlements; pass `--use-fake-device-for-media-stream` on visible copies (default in hidden copies).
 
 ## Driving a Hidden GPUI Build
 
 - **Control socket & `input`**: `<data dir>/ArdiaControl.sock` takes NDJSON (`{"method":"methods"}`); background refuses `eval_command` (use dedicated methods or seed `session.json`). With `ARDIA_TEST_INPUT=1`, `input` takes window points from top-left (`move|leave|click|down|up|drag|scroll|key|text`); `"native":true` posts AppKit events on macOS (including right-button gestures; seed `cliControl: true` for `status`), refused on Linux/Windows. Wait for settled bounds (`steady` in `tools/checks/ux-invariants.mjs`) after row moves.
 - **Clipboard**: macOS `ARDIA_BACKGROUND=1` reads external pasteboard as empty — seed via in-app Copy (⌘⇧C). Linux/Windows UI uses an isolated clipboard (`App::isolate_clipboard`; Linux pages too with `ArdiaShell.privateClipboard`, else isolate Xvfb/Wayland/VM).
-- **Packaged feature smoke**: `node scripts/dev/verify-packaged-features.mjs --app <path> --out <dir>` checks Content Blocking, uBlock Origin, Updates, Sync copy, and `chrome://extensions` (refuses `/Applications/Ardia.app`). Signed macOS uses `--check-client` (`scripts/dev/verify-packaged-features-client.c` — never approve `node` or weaken `control_peer.rs`); Windows uses `New-GpuiTestCopy` (`scripts/platform/windows/lib.ps1`). `KNOWN_GAPS` XFAILs only matching symptoms; XPASS fails.
+- **Packaged feature smoke**: `node scripts/dev/verify-packaged-features.mjs --app <path> --out <dir>` checks Content Blocking, uBlock Origin, Updates, Sync copy, and `chrome://extensions` (refuses `/Applications/Ardia.app`). Signed macOS uses `--check-client` (`scripts/dev/verify-packaged-features-client.c` — never approve `node` or weaken `control_peer.rs`); Windows uses `New-GpuiTestCopy` (`scripts/platform/windows/layout.ps1`). `KNOWN_GAPS` XFAILs only matching symptoms; XPASS fails.
 - **Context menus & CDP**: `ARDIA_TEST=contextMenu` + CDP `Input.dispatchMouseEvent` writes `<data>/context-menu.json` and consumes `.pick` (`<label>\t0\n`). `ARDIA_REMOTE_DEBUGGING_PORT` works on scratch dirs only.
 
 ## Real Input with `cua-driver` and Shared Locks
 
-- Gate real input/recording on `node scripts/dev/lock.mjs pointer --wait 300 -- <script>` (cross-machine leases use host fs/PIDs). Verify unlocked screen and target window before every step; abort on first miss.
+- Gate real input/recording on `scripts/dev/agent/locked pointer --wait 300 -- <script>` (cross-machine leases use host fs/PIDs). Verify unlocked screen and target window before every step; abort on first miss.
 - **CI**: `macos-26` is unlocked (Blacksmith Macs are locked). Japanese IME on `macos-26` needs a self-activating helper (`TISEnableInputSource`/`TISSelectInputSource`) on first launch (#18443). Linux X11 needs a WM (`scripts/platform/linux/apt-install.sh xvfb openbox xdotool`).
 - **`cua-driver` caveats**: layer `-1000000` rejects keyboard/`bring_to_front`; desktop `move_cursor` skips `mouseMoved`; pass `"max_image_dimension": 0` (or match `session` + `capture_id`) and verify via `move_cursor` + `get_cursor_position`; `type_text` needs `x,y`; video needs persistent `cua-driver mcp`.
 - **System Accessibility Preferences**: toggle real macOS System Settings (`Accessibility-Settings.extension?Motion` / `?Display`, `activates = false`) via background `AXPress`, verify `NSWorkspace.accessibilityDisplayOptionsDidChangeNotification` from an independent observer, restore afterward, never publish full Settings captures.
 
 ## Filming, Liquid Glass, and Locked-Screen Captures
 
-- **Recorder & `ARDIA_FRAME_TAP`**: `scripts/dev/agent/film-flow --scenario <name> --before <app> --after <app> --out <mp4>` (`--list`) drives hidden macOS (`ARDIA_FRAME_TAP`) or Linux (Xvfb) into a 60 fps side-by-side MP4 (build macOS via `scripts/platform/macos/build.sh --release [--runtime-shaders]`). Film in a light/colored theme (never pitch-black unless dark-only bug); Homebrew `ffmpeg` lacks `drawtext` (overlay PNG labels). `ARDIA_FRAME_TAP` captures GPUI layer only (pages/glass appear mid-grey) — verify encoder stderr, frame count, and decoded frames + PTS (trace rows aren't 1:1 with encoded frames).
+- **Recorder & `ARDIA_FRAME_TAP`**: `scripts/dev/agent/film-flow --scenario <name> --before <app> --after <app> --out <mp4>` (`--list`) drives hidden macOS (`ARDIA_FRAME_TAP`) or Linux (Xvfb) into a 60 fps side-by-side MP4 (build macOS via `scripts/platform/macos.sh --release [--runtime-shaders]`). Film in a light/colored theme (never pitch-black unless dark-only bug); Homebrew `ffmpeg` lacks `drawtext` (overlay PNG labels). `ARDIA_FRAME_TAP` captures GPUI layer only (pages/glass appear mid-grey) — verify encoder stderr, frame count, and decoded frames + PTS (trace rows aren't 1:1 with encoded frames).
 - **Liquid Glass & locked screen**: capture **key** windows over an identical backdrop (`order(.below, relativeTo:)`, `max_image_dimension: 0`) via WindowServer/SCK, plus non-key surfaces like PiP (`_hasActiveAppearance`; find via `CGWindowListCopyWindowInfo`, layer > 0). SCK: `_ = NSApplication.shared` first, one recorder at a time under `caffeinate -d -u -t 900` + deadline, `desktopIndependentWindow:` only. On locked screens, wrap `screencapture` in `timeout 20` or use `ARDIA_SHOTS=<dir> cargo test -p ui --test shots` + socket state.
 - **Platform filming & engine A/B**:
   - Linux: stage engine swaps via `python3 scripts/platform/linux/package.py --out <engine> --app-lib <lib> --stage-only <dir>` (`chrome` -> `ardia`); install runner deps with `scripts/platform/linux/apt-install.sh`.
@@ -64,7 +64,7 @@ Direct binary: `<app>/Contents/MacOS/ardia --background --data-dir ~/scratch/dat
 
 ## Reference Images
 
-`crates/ui/tests/shots/golden.rs` renders sidebar, toolbar, command bar, NTP, and Settings into `tests/shots/goldens/<os>` (macOS/Linux only; no Windows, OS glass/blur, pages, or motion). Run `node scripts/dev/preview.mjs goldens check`, `node scripts/dev/preview.mjs goldens update --only <name>`, or `node scripts/dev/preview.mjs goldens accept <ci-artifact-dir>`, inspect `target/ui-goldens/index.html` before updating, and never loosen the 8 px / 0.2% threshold. CI fails idle harnesses (`DID_NOTHING` in `scripts/ci/test-runner.py`; only `framework_load` is in `IDLE_HARNESSES`).
+`crates/ui/tests/shots/golden.rs` renders sidebar, toolbar, command bar, NTP, and Settings into `tests/shots/goldens/<os>` (macOS/Linux only; no Windows, OS glass/blur, pages, or motion). Run `scripts/dev/ui-goldens.mjs check`, `scripts/dev/ui-goldens.mjs update --only <name>`, or `scripts/dev/ui-goldens.mjs accept <ci-artifact-dir>`, inspect `target/ui-goldens/index.html` before updating, and never loosen the 8 px / 0.2% threshold. CI fails idle harnesses (`DID_NOTHING` in `scripts/ci/test-runner.py`; only `framework_load` is in `IDLE_HARNESSES`).
 
 ## Frame Analysis
 

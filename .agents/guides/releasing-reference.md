@@ -51,7 +51,7 @@ GPL-3.0 §6(d): every binary ships with its source while hosted (`release-notes.
 
 ## Local build, publish, and smoke checks
 
-- **Build:** `scripts/release/release.sh <version>` (`--rc` candidate; `--phase build|sign|codesign|package|dmg`) runs `scripts/release/preflight.mjs`, `scripts/platform/macos/build.sh --release`, `export-sign.sh`, `verify.sh`, `launch-check.sh`, `notarize.sh`, `package.sh`, `notes.sh`, `appcast.sh`.
+- **Build:** `scripts/release/release.sh <version>` (`--rc` candidate; `--phase build|sign|codesign|package|dmg`) runs `scripts/release/preflight.mjs`, `scripts/platform/macos.sh --release`, `export-sign.sh`, `verify.sh`, `launch-check.sh`, `notarize.sh`, `package.sh`, `notes.sh`, `appcast.sh`.
 - **Invariants:** `release.sh` stops if a release input (`version.env`, `crates`, `third_party`, `Cargo.toml`, `Cargo.lock`, `rust-toolchain.toml`, `engine`, `spec/data`, `packaging/macos/dmg`, `scripts/platform`, `scripts/lib`, `scripts/release`, `LICENSE`, `LICENSE.Apache-2.0` or `NOTICE`) or the version's release notes have uncommitted changes; `ARDIA_BUILD` (≥15000) above macOS + live Windows feeds; Chromium ≥ newest shipped release (`RELEASE_ENGINE_FLOOR` overrides offline); `official-plugins.json` pin matches build; inside-out hardened-runtime signing (`allow-jit` on renderer helpers only — GPU helpers get it only if `ARDIA_PRUNE_SWIFTSHADER=off`); post-launch `codesign` immutability check; auto-selects `Ardia-ICloudPasskeys.entitlements` when profile grants `com.apple.developer.web-browser.public-key-credential`.
 - **Pruning (`engine/scripts/prune-bundle.sh`):** strips non-declared locales, SwiftShader/Vulkan, first-run resources, unused uBO locales, RN `@3x`, Hermes local symbols (`ARDIA_PRUNE=off` or per-step `ARDIA_PRUNE_*` / `ARDIA_STRIP_HERMES`). Prebuilt engine archives stay unpruned.
 - **Mandatory manual smoke check** (no workflow runs it; `publish` and `scripts/release/nightly.mjs` don't enforce it):
@@ -69,7 +69,7 @@ gh workflow run release.yml -R ardia-browser/ardia --ref main -f version=<versio
 
 ## Linux package
 
-`scripts/platform/linux/release.sh <version> --engine exact` pins `engine/prebuilt/linux-x64.tsv` / `linux-arm64.tsv` (`packaging/cli/install.sh`, `scripts/release/official-plugins.py`). Ships `.tar.xz`, `ardia-cli-<v>-linux-x64.tar.gz`, `.deb`, `.AppImage`, `.rpm` (+ signed repodata on stable via `LINUX_RPM_GPG_PRIVATE_KEY`), `.flatpak` (`scripts/platform/linux/formats.py flathub --version <v> --sha256 <sha> --out <dir>`), `ardia-bin-<v>.src.tar.gz`. Container-failing formats are omitted. Stable pushes `ardia-bin` to AUR when `AUR_SSH_PRIVATE_KEY` is set (manual: `packaging/linux/arch/publish-aur.sh`; nightlies never go to AUR). See `scripts/platform/linux/README.md`.
+`scripts/platform/linux/release.sh <version> --engine exact` pins `engine/prebuilt/linux-x64.tsv` / `linux-arm64.tsv` (`packaging/cli/install.sh`, `scripts/release/official-plugins.py`). Ships `.tar.xz`, `ardia-cli-<v>-linux-x64.tar.gz`, `.deb`, `.AppImage`, `.rpm` (+ signed repodata on stable via `LINUX_RPM_GPG_PRIVATE_KEY`), `.flatpak` (`scripts/platform/linux/linux_formats.py flathub --version <v> --sha256 <sha> --out <dir>`), `ardia-bin-<v>.src.tar.gz`. Container-failing formats are omitted. Stable pushes `ardia-bin` to AUR when `AUR_SSH_PRIVATE_KEY` is set (manual: `packaging/linux/arch/publish-aur.sh`; nightlies never go to AUR). See `scripts/platform/linux/linux-ci.md`.
 
 ## CI releases
 
@@ -122,14 +122,14 @@ Controlled by `APPCAST_DELTAS` (CI var `0`; unset = 1 nightly / 3 stable). Stabl
 
 Engine CI (`.github/workflows/engine.yml`, `.agents/guides/engine.md`) builds all 6 targets, publishes `engine-<key:12>` / `windows-engine-<key:12>` with source + symbols, and opens an `engine-tables/*` PR updating `engine/prebuilt/*.tsv` and `engine/windows/prebuilt.json` (`engine/engine-key.sh --platform macos|linux|win`). Merge before releasing. Manual macOS publish: `scripts/check/publish-engine.sh`.
 
-- **Symbol gate:** `scripts/lib/engine-symbols-published.sh` verifies `ArdiaCore-<key:12>-symbols.tar.xz` (>100k symbols, `symbol_level=0`) + `-uuids.txt` before table updates and release builds. App dSYMs pack via `scripts/lib/pack-symbols.sh --app` (`scripts/dev/symbols.test.mjs`).
-- **Local symbolication:** `node scripts/dev/symbolicate-frames.mjs crash <UUID> 0x<offset>` (`atos -offset`, not `-l 0x0`, since `Ardia`'s `__TEXT` starts at `0x100000000`). See `.agents/guides/symbolication.md`.
+- **Symbol gate:** `scripts/lib/engine-symbols-published.sh` verifies `ArdiaCore-<key:12>-symbols.tar.xz` (>100k symbols, `symbol_level=0`) + `-uuids.txt` before table updates and release builds. App dSYMs pack via `scripts/lib/pack-symbols.sh --app` (`scripts/dev/symbolicate-crash.test.mjs`).
+- **Local symbolication:** `scripts/dev/symbolicate-crash.sh <UUID> 0x<offset>` (`atos -offset`, not `-l 0x0`, since `Ardia`'s `__TEXT` starts at `0x100000000`). See `.agents/guides/symbolication.md`.
 - **Backfilling an older engine's symbols** (local `AC_CHROMIUM_BUILD` matching published UUID):
 
 ```sh
 key=<tree:12> dir="dist/engine-$key-backfill" release_out="${AC_CHROMIUM_BUILD:?}/chromium_git/chromium/src/out/Release_GN_arm64"
 mkdir -p "$dir/dsyms"
-node scripts/dev/lock.mjs chromium -- bash -c 'cp -cR "$1/Chromium Framework.framework" "$2/" && cp -cR "$1"/*.dSYM "$2/dsyms/"' copy "$release_out" "$dir"
+scripts/dev/agent/locked chromium -- bash -c 'cp -cR "$1/Chromium Framework.framework" "$2/" && cp -cR "$1"/*.dSYM "$2/dsyms/"' copy "$release_out" "$dir"
 scripts/lib/pack-symbols.sh "$dir/Chromium Framework.framework" "$dir/dsyms" "$dir/ArdiaCore-$key-symbols.tar.xz" "$dir/ArdiaCore-$key-uuids.txt"
 gh release upload "engine-$key" -R ardia-browser/ardia --clobber "$dir/ArdiaCore-$key-symbols.tar.xz" "$dir/ArdiaCore-$key-uuids.txt"
 ```

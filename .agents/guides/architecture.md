@@ -14,7 +14,7 @@ Built on Chromium (`Chromium Framework.framework`: Chromium + Helium + Ardia pat
   - `engine-ipc`: out-of-process framing, `SurfaceHandle`, `EngineEpoch`, `Supervisor`, non-blocking `EngineClient` (`engine-ipc-client-blocking`), `EnginePool` (`spec/engine/out-of-process-architecture.md`, `spec/engine/engine-pool.md`; `ARDIA_ENGINE_OUT_OF_PROCESS=1`).
 - **ArdiaCore (`engine/`)**: Chromium owns the process (`BrowserCrApplication`); GPUI runs in its loop. Chrome services in `engine/chromium` (`ac_*`), window/tab layer in `engine/core`. Never script `chrome://`.
 - **Shared, mobile, web & CLI**: `spec/data`, `crates/sync-core`, `crates/mobile` -> `apps/ios` (`apps/ios/AGENTS.md`), `apps/android` (`apps/android/README.md`, `mobile/shared`); `apps/site`, `apps/docs`, `apps/dashboard`, `apps/videos`, `infra/`, `extras/`, `plugins/cli` (`spec/data/official-plugins.json`).
-- **Patched npm deps**: `patches/` (`pnpm-workspace.yaml`); `pnpm patch <pkg>@<ver> --edit-dir <scratch>` + `node scripts/dev/lock.mjs pod -- pnpm patch-commit <scratch>`.
+- **Patched npm deps**: `patches/` (`pnpm-workspace.yaml`); `pnpm patch <pkg>@<ver> --edit-dir <scratch>` + `scripts/dev/agent/locked pod -- pnpm patch-commit <scratch>`.
 
 ## ArdiaCore Code Map
 

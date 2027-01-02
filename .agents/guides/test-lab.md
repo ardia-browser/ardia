@@ -16,7 +16,7 @@ scripts/dev/test-lab/run-macos.sh --app apps/browser/build/Ardia.app
 ```
 
 - Runs a hidden instance (`ARDIA_BACKGROUND=1`, `ARDIA_TEST_INPUT=1`, fresh 0700 `--data` under `~` with `cliControl: true`) checking `hello`, `status` (real engine), `new_tab`/`list_tabs`, `P_TRANSLATED` (x86_64), never frontmost (`lsappinfo front`), and clean `quit`. Refuses existing/symlink/outside-home `--data` and `/Applications` or `/System` (case-insensitive); claim-token guards cleanup.
-- **Signed doorbell**: Developer ID builds prompt on socket control (auto-denied in background), so the check runs an ad-hoc copy (`prepareApp(..., { adhoc: true, entitlements: INJECTION_ENTITLEMENTS })` in `scripts/lib/app.mjs` — `disable-library-validation` loads Team-signed ArdiaCore); `--as-signed` tests directly. Runs `scripts/release/launch-check.sh` on the pristine copy (`--no-launch-check` skips).
+- **Signed doorbell**: Developer ID builds prompt on socket control (auto-denied in background), so the check runs an ad-hoc copy (`prepareApp(..., { adhoc: true, entitlements: INJECTION_ENTITLEMENTS })` in `scripts/lib/app-copy.mjs` — `disable-library-validation` loads Team-signed ArdiaCore); `--as-signed` tests directly. Runs `scripts/release/launch-check.sh` on the pristine copy (`--no-launch-check` skips).
 - **Rosetta 2**: owner runs `softwareupdate --install-rosetta --agree-to-license` once; missing Rosetta reports `status: skip`. Releases ship arm64 only.
 - **Page clicks**: hidden windows aren't key (`unverified: ["page-click"]`); verify in a visible copy (`.agents/guides/verification.md`).
 - **Virtual Mac ~1,000-launch leak**: launches leak `AppleVideoToolboxParavirtualizationUserClient`, hitting 10 s watchdog quits. Check `ioreg -l -w0 | grep -c 'class AppleVideoToolboxParavirtualizationUserClient'`; reboot VM.
@@ -31,7 +31,7 @@ scripts/dev/test-lab/run-linux.sh --host <host> --release v0.2.51-nightly.3 --re
 scripts/dev/test-lab/run-linux.sh --host <host> --package Ardia-<v>-linux-x64.tar.xz --modes wayland
 ```
 
-Runs `scripts/platform/linux/smoke/index.mjs` on Xvfb (`--no-xvfb`) and headless sway (`--wayland`).
+Runs `scripts/platform/linux/smoke.mjs` on Xvfb (`--no-xvfb`) and headless sway (`--wayland`).
 
 - **Rosetta crashes**: check logs for `true_path_length_self underflowed|is_rosetta_process`; retry or test arm64.
 - **Wayland right-click**: Rosetta/sway sidebar right-click can fail; cross-check CI's x64 Wayland smoke first.
@@ -57,5 +57,5 @@ Uses `virtio-win.iso` (SHA-256) + `scripts/dev/test-lab/win11/lab-firstlogon.ps1
 
 ## Safety
 
-- Build Macs may gate VMs via `~/.config/ardia/build-gate` (exit 75); use `node scripts/dev/lock.mjs` for locks.
+- Build Macs may gate VMs via `~/.config/ardia/build-gate` (exit 75); use `scripts/dev/agent/locked` for locks.
 - Never touch `/Applications`, live profiles, or keychain; kill only recorded PIDs (`qemu`/`swtpm`), never by name.

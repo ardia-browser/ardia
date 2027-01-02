@@ -38,7 +38,7 @@ Traces calls from main-thread entries (`render*`, `open_*window*`, `&mut App/Win
 ## 2. Clippy & Strict Mode
 
 - `Cargo.toml` `[workspace.lints]` denies Clippy `perf` + `redundant_clone`, `needless_collect`, `large_enum_variant`, `inefficient_to_string`, `unnecessary_to_owned`, `manual_memcpy`, `large_stack_arrays`, `let_underscore_future` (`[lints] workspace = true` in `crates/`; use `#[expect(lint, reason = "..")]`).
-- `scripts/check/run.sh clippy` runs `-D warnings` (`ardia-update-verify` needs its own host); without Xcode's `metal`, `scripts/lib/shell.sh` adds `--features <dep>/runtime_shaders` ([desktop.md](desktop.md)).
+- `scripts/check/run.sh clippy` runs `-D warnings` (`ardia-update-verify` needs its own host); without Xcode's `metal`, `scripts/lib/runtime-shaders.sh` adds `--features <dep>/runtime_shaders` ([desktop.md](desktop.md)).
 - **Strict mode (debug builds)**: see [Strict mode](../../scripts/perf/README.md#gpui-strict-mode-debug-builds).
 
 ## 3. Scale Gate

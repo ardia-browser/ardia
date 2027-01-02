@@ -10,7 +10,7 @@
 
 ## Launch overrides & experiments
 
-- **Overrides:** `ARDIA_SWITCHES="name=off,other=on"` (forwarded by `scripts/lib/app.mjs` and `scripts/perf/desktop/launch-env.mjs`). Test instances never fetch remote switches.
+- **Overrides:** `ARDIA_SWITCHES="name=off,other=on"` (forwarded by `scripts/lib/launchEnv.mjs` and `scripts/perf/desktop/launch-env.mjs`). Test instances never fetch remote switches.
 - **Experiments:** off by default until enabled via `ARDIA_SWITCHES`; carry `owner` + `removeBy`; never listed in `switches.json`.
 
 ## Legacy remote surface (unwired in GPUI)

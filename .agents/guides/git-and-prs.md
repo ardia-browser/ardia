@@ -5,7 +5,7 @@
 - **Use a git worktree** (`git worktree add <dir> -b <branch> origin/main`). In the shared root checkout, never run `checkout`, `switch`, `restore`, `stash`, `reset --hard`, or `clean`.
 - **Never shallow-fetch** (`--depth`, `--deepen`, `--shallow-*`) in any worktree — all worktrees share one history.
 - **Branch & push**: `git checkout --no-track -B <branch> origin/main`; `git push -u origin HEAD:<branch>`. Never `git reset --hard` over uncommitted edits or pipe `git push` through `tail`/`head` (retry once on transient `remote rejected`). No attribution lines.
-- **Node deps**: root Node checks load npm packages via `requirePackage` (`scripts/lib/packages.cjs`, `scripts/lib/entry-guards.test.mjs`). Install under `node scripts/dev/lock.mjs pod -- pnpm install`.
+- **Node deps**: root Node checks load npm packages via `requirePackage` (`scripts/lib/packages.cjs`, `scripts/lib/entry-guards.test.mjs`). Install under `scripts/dev/agent/locked pod -- pnpm install`.
 - **Stage only own hunks**: never `git apply --unidiff-zero` or `git commit -m ... -- <paths>` in a shared checkout; verify `git diff --cached --stat` and run bare `git commit -m ...` (for shared files: `git hash-object -w` + `git update-index --cacheinfo 100644,<blob>,<path>`).
 - **Cargo & stacked PRs**: put `CARGO_TARGET_DIR` under `target/<name>`. Focused cargo tests add `-p test-features` (plus `--features test-features/harnesses` on Windows; `tools/checks/invariants/focused-builds-share-outside-crates.mjs`). For stacked PRs: `git config branch.<branch>.ardiaBase <base-branch>`; retarget (`gh pr edit <n> --base main`) *before* force-pushing after the base squash-merges (`gh pr close` + `reopen` if missed).
 
@@ -14,12 +14,12 @@
 1. Worktree (`git worktree add <dir> -b <branch> origin/main`).
 2. Targeted checks (`scripts/check/run.sh --touched fmt lint clippy test`, `node tools/checks/conventions/conventions.test.mjs`), fail-on-revert check, and bug-class guard (ast-grep, invariant/contract test, Kani).
 3. Push and open the PR (`Closes #N`) so CI and CodeRabbit start now.
-4. In parallel, build before/after (`scripts/platform/macos/build.sh --release`), record 60 fps (`scripts/dev/agent/film-flow`), and attach via `gh pr edit --attach`.
+4. In parallel, build before/after (`scripts/platform/macos.sh --release`), record 60 fps (`scripts/dev/agent/film-flow`), and attach via `gh pr edit --attach`.
 5. Resolve CI/review findings, then land. Never serialize filming before pushing.
 
 ## Locks and Background Jobs
 
-- **Advisory locks**: `node scripts/dev/lock.mjs <name> [--wait SECS] -- <command>` (`chromium`, `perflab`, `pod`, `xcodebuild`, `pointer`). Benches take and renew `perflab` across calls through `scripts/dev/agent/locked`; `lock.mjs perflab` waits for those takes.
+- **Advisory locks**: `scripts/dev/agent/locked <name> [--wait SECS] -- <command>` (`chromium`, `perflab`, `pod`, `xcodebuild`, `pointer`). Benches take and renew `perflab` across calls through `scripts/dev/agent/locked`.
 - **Cargo/rustup lookup**: scripts invoking `cargo`/`rustc`/`rustup` source `scripts/lib/cargo-path.sh` and call `ardia_cargo_on_path <tools>` (plus `ardia_use_rustup_toolchain "$root"` after `rustup target add`; checked by `scripts/lib/cargo-path.test.mjs` and `scripts/ci/workflow-paths.test.mjs`).
 - **CI pace & hygiene**: keep combined Rust pushes under ~30/hr, <=2 open PRs per lead waiting on CI, 1 push per review round; macOS runners cap at 5 concurrent org-wide ([CI runners](ci-runners.md)). Use deadline loops, detach remote jobs (`nohup ... > log 2>&1 < /dev/null &`), stop stuck jobs by task ID before replacing, never edit the tree in a lock-queued job, and kill only own PIDs.
 
@@ -36,9 +36,23 @@ Each one is in `scripts/dev/agent/` and explains itself with `--help`.
 | `locked`, `deadline` | Hold a shared lock across calls; stop a command and all its helpers at a time limit |
 | `ci-status` | Read PR, run and job state from one shared cache, with `--wait` |
 | `ci-lane`, `start-workflow` | Hold CI for a release; start a workflow by hand once no release holds it |
-| `pick-host` | Find the least loaded build Mac |
+| `pick-host`, `fetch-ci` | Find the least loaded build Mac; put a CI app or engine on it |
+| `land`, `gh-app-token` | Label a PR, watch the board without API calls (`--watch`, `--board`); use the agents' own GitHub App |
+| `await`, `cpu-cap` | Wait for a process with a limit; cap what agents' work takes of a Mac |
 | `build-folders`, `git-upkeep` | Free disk from old build folders; repack a shared clone once |
 | `guard-launch --enable` | Turn on the local guards against pushes to `main`, wiped edits and kills by name |
+
+Checks to run by hand, when a change touches what they cover:
+
+| Check | It shows |
+| --- | --- |
+| `node scripts/dev/agent/kill-while-deleting.mjs --app <app>` | A profile deletion cut short by a crash finishes cleanly. Also run it before every stable release |
+| `node scripts/check/password-save-check.mjs <app>`, `password-edit-check.mjs` | Saving a login is offered, and an edited password is the one a form gets |
+| `node scripts/check/page-stretch-check.mjs <app>`, `page-window-drag-check.mjs` | A page springs back after a quick second touch; dragging a page header moves the window |
+| `scripts/dev/agent/config-matrix` | UI changes across layouts and modes |
+| `scripts/dev/agent/trackpad`, `python3 scripts/dev/agent/real_input.py` | Scrolls, clicks and keys sent like a person's, without taking the pointer or on a CI runner |
+| `scripts/platform/linux/a11y_tree.py` | What the running Linux app tells assistive technology |
+| `scripts/platform/check-fast.sh`, `scripts/check/cross.sh linux` | Quick pattern and clippy checks; `cfg` code for another system |
 
 ## Issues, Vouching, PR Media, and Landing
 

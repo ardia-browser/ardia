@@ -33,6 +33,7 @@
 #include "ardia/desktop/ac_desktop_extension_windows.h"
 #include "ardia/desktop/ac_desktop_host_core.h"
 #include "ardia/desktop/ac_desktop_link_to_copy.h"
+#include "ardia/desktop/ac_desktop_page_keys.h"
 #include "ardia/desktop/ac_desktop_swipe_back.h"
 #include "ardia/desktop/ac_desktop_ruleset_hold.h"
 #include "ardia/desktop/ac_desktop_profile_ops.h"
@@ -530,6 +531,8 @@ class AppReply {
 class PageShortcutHandler : public ui::EventHandler {
  public:
   void OnKeyEvent(ui::KeyEvent* event) override;
+  void OnMouseEvent(ui::MouseEvent* event) override;
+  void OnTouchEvent(ui::TouchEvent* event) override;
 };
 
 class LinuxAppHost : public BrowserCollectionObserver,
@@ -1407,6 +1410,29 @@ class LinuxAppHost : public BrowserCollectionObserver,
     const std::optional<base::Value> answer =
         base::JSONReader::Read(*answer_json, base::JSON_PARSE_RFC);
     return answer && answer->is_bool() && answer->GetBool();
+  }
+
+  void NotePagePress(ui::Event* event) {
+    auto* target = static_cast<aura::Window*>(event->target());
+    if (!target || hosted_.empty() || !TheLifecycle().OnUiThread() ||
+        !TheLifecycle().CanDeliverCallback()) {
+      return;
+    }
+    for (const auto& [browser, hosted] : hosted_) {
+      content::WebContents* contents = FindTab(hosted.shown);
+      gfx::NativeView page = contents ? contents->GetNativeView() : nullptr;
+      if (!page || !page->Contains(target)) {
+        continue;
+      }
+      if (AppTabObserver* observer = AppTabObserver::FromWebContents(contents)) {
+        base::DictValue press;
+        if (event->IsKeyEvent()) {
+          press.Set("key", true);
+        }
+        observer->Send("pagePress", std::move(press));
+      }
+      return;
+    }
   }
 
   void OfferPageShortcut(ui::KeyEvent* event) {
@@ -4133,6 +4159,26 @@ class LinuxDeletionHost : public ardia::ProfileDeletionHost {
 
 void PageShortcutHandler::OnKeyEvent(ui::KeyEvent* event) {
   TheHost().OfferPageShortcut(event);
+  if (event->type() == ui::EventType::kKeyPressed &&
+      !event->stopped_propagation() &&
+      ardia::desktop_keys::KeyPressesPage(
+          {.key_code = static_cast<int>(event->key_code()),
+           .repeat = event->is_repeat(),
+           .character = event->is_char()})) {
+    TheHost().NotePagePress(event);
+  }
+}
+
+void PageShortcutHandler::OnMouseEvent(ui::MouseEvent* event) {
+  if (event->type() == ui::EventType::kMousePressed) {
+    TheHost().NotePagePress(event);
+  }
+}
+
+void PageShortcutHandler::OnTouchEvent(ui::TouchEvent* event) {
+  if (event->type() == ui::EventType::kTouchPressed) {
+    TheHost().NotePagePress(event);
+  }
 }
 
 

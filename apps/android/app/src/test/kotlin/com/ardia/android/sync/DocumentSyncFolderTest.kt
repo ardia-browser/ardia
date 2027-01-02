@@ -42,14 +42,7 @@ class DocumentSyncFolderTest {
     }
 
     private fun folder(authority: String, cloud: UploadingFolder.Cloud, timeoutMs: Long = DocumentSyncFolder.DEFAULT_TIMEOUT_MS): DocumentSyncFolder {
-        val info = ProviderInfo().apply {
-            this.authority = authority
-            exported = true
-            grantUriPermissions = true
-            readPermission = android.Manifest.permission.MANAGE_DOCUMENTS
-            writePermission = android.Manifest.permission.MANAGE_DOCUMENTS
-        }
-        Robolectric.buildContentProvider(UploadingFolder::class.java).create(info).get().cloud = cloud
+        UploadingFolder.open(authority, cloud)
         val tree = DocumentsContract.buildTreeDocumentUri(authority, UploadingFolder.ROOT).toString()
         return DocumentSyncFolder(RuntimeEnvironment.getApplication().contentResolver, SyncFolderPlace(tree, null, "Sync"), timeoutMs, pause = {})
     }
@@ -63,18 +56,6 @@ class DocumentSyncFolderTest {
                 continue
             }
         }
-    }
-
-    private fun awaitWorkers() {
-        val until = System.nanoTime() + 10_000_000_000
-        while (System.nanoTime() < until) {
-            val busy = Thread.getAllStackTraces().any { (thread, stack) ->
-                thread.name == "ardia-sync-folder" && stack.any { it.className.startsWith("com.ardia.android.sync.") }
-            }
-            if (!busy) return
-            Thread.sleep(2)
-        }
-        throw AssertionError("a worker never finished")
     }
 
     private fun cloud(notedAfter: Int, uploadedAfter: Int, sizes: Boolean = true) =
@@ -334,6 +315,18 @@ class DocumentSyncFolderTest {
     }
 }
 
+internal fun awaitWorkers() {
+    val until = System.nanoTime() + 10_000_000_000
+    while (System.nanoTime() < until) {
+        val busy = Thread.getAllStackTraces().any { (thread, stack) ->
+            thread.name == "ardia-sync-folder" && stack.any { it.className.startsWith("com.ardia.android.sync.") }
+        }
+        if (!busy) return
+        Thread.sleep(2)
+    }
+    throw AssertionError("a worker never finished")
+}
+
 class UploadingFolder : DocumentsProvider() {
     lateinit var cloud: Cloud
 
@@ -351,6 +344,7 @@ class UploadingFolder : DocumentsProvider() {
         var removals = 0
         var creating: () -> Unit = {}
         var keepsRemoved = false
+        var removing: (String) -> Unit = {}
         var removedDuringUpload = false
         var onCall: (Int) -> Unit = {}
         val calls = AtomicInteger()
@@ -541,10 +535,22 @@ class UploadingFolder : DocumentsProvider() {
 
     override fun deleteDocument(documentId: String) {
         cloud.call()
+        cloud.removing(documentId)
         if (!cloud.keepsRemoved) cloud.delete(documentId)
     }
 
     companion object {
         const val ROOT = "account/1"
+
+        fun open(authority: String, cloud: Cloud) {
+            val info = ProviderInfo().apply {
+                this.authority = authority
+                exported = true
+                grantUriPermissions = true
+                readPermission = android.Manifest.permission.MANAGE_DOCUMENTS
+                writePermission = android.Manifest.permission.MANAGE_DOCUMENTS
+            }
+            Robolectric.buildContentProvider(UploadingFolder::class.java).create(info).get().cloud = cloud
+        }
     }
 }

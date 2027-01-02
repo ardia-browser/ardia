@@ -106,6 +106,7 @@ class AndroidSync(
     private val directory = File(app.noBackupFilesDir, "sync")
     private val stateDirectory = File(directory, "state")
     private val ledgerFile = File(directory, "inbox.json")
+    private val leftovers = Leftovers(File(directory, "leftovers.json"))
     private val pairingStore = SyncPairingStore(directory)
     private val vault = SyncKeyVault(File(directory, "keys"))
     private val drive = DriveAuthorization.forApp(app)
@@ -994,7 +995,7 @@ class AndroidSync(
     }
 
     private fun transport(location: SyncLocation, keys: SyncKeys?): SyncTransport = when (location) {
-        is SyncLocation.Folder -> DocumentSyncFolder(resolver, location.place)
+        is SyncLocation.Folder -> DocumentSyncFolder(resolver, location.place, leftovers = leftovers)
         is SyncLocation.Drive -> DriveSyncFolder(drive.client(location.account), keys) { drive.hasAccess(location.account) }
     }
 
@@ -1084,6 +1085,7 @@ class AndroidSync(
         val stored = pairingStore.load()
         if (stored == SyncPairingRead.Unavailable || stored.pairing?.treeUri == treeUri) return
         if (SyncStopping.load(directory)?.pending?.treeUri == treeUri) return
+        leftovers.leave(treeUri)
         if (previousApp().holdsFolder(treeUri)) return
         try {
             resolver.releasePersistableUriPermission(Uri.parse(treeUri), READ_AND_WRITE)

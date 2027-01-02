@@ -26,6 +26,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
 class DocumentSyncFolder(
@@ -34,6 +35,7 @@ class DocumentSyncFolder(
     private val timeoutMs: Long = DEFAULT_TIMEOUT_MS,
     private val now: () -> Long = System::currentTimeMillis,
     private val pause: (Long) -> Unit = Thread::sleep,
+    private val leftovers: Leftovers = Leftovers(null),
 ) : SyncTransport {
     private val treeUri: Uri = Uri.parse(place.treeUri)
     private val treeRootId: String = DocumentsContract.getTreeDocumentId(treeUri)
@@ -47,6 +49,10 @@ class DocumentSyncFolder(
 
     @Volatile
     private var lostAccess = false
+
+    init {
+        leftovers.use(place.treeUri)
+    }
 
     override val accessLost: Boolean get() = lostAccess
 
@@ -91,7 +97,7 @@ class DocumentSyncFolder(
         val wanted = nameOf(path)
         val parent = directoryId(parentPath) ?: throw FileNotFoundException(parentPath)
         val existing = children(parentPath, parent)[wanted]
-        if (existing?.directory == true) throw AlreadyThere()
+        if (existing?.directory == true || leftovers.of(place.treeUri, parent).any { it.name == wanted }) throw AlreadyThere()
         if (!storesAtOnce) {
             if (existing != null) throw AlreadyThere()
             writeInPlace(parent, parentPath, wanted, bytes)
@@ -113,7 +119,7 @@ class DocumentSyncFolder(
                 }
             }
         } finally {
-            if (placed == null) discard(document(staging.id))
+            if (placed == null) discard(parent, staging.id, staging.name)
             listings.remove(parentPath)
         }
         val landed = placed
@@ -128,7 +134,7 @@ class DocumentSyncFolder(
             proven = true
         } finally {
             if (!proven) {
-                discard(document(landed.id))
+                discard(parent, landed.id, landed.name)
                 listings.remove(parentPath)
             }
         }
@@ -163,7 +169,7 @@ class DocumentSyncFolder(
     private fun writeInPlace(parent: String, parentPath: String, wanted: String, bytes: ByteArray) {
         val target = children(parentPath, parent)[wanted] ?: createListed(parent, parentPath, wanted, directory = false)
         if (target.name != wanted || target.directory) {
-            discard(document(target.id))
+            discard(parent, target.id, target.name)
             listings.remove(parentPath)
             throw IOException("the folder named the file differently")
         }
@@ -176,7 +182,7 @@ class DocumentSyncFolder(
             handover.set(Handover.Writing)
             throw broken
         } finally {
-            if (handover.compareAndSet(Handover.Writing, Handover.Discarded)) discard(document(target.id))
+            if (handover.compareAndSet(Handover.Writing, Handover.Discarded)) discard(parent, target.id, target.name)
             listings.remove(parentPath)
         }
     }
@@ -258,8 +264,10 @@ class DocumentSyncFolder(
             while (items == null) items = listOnce(uri, signal, deadline)
             items
         }
+        val unfinished = tidy(id, listed)
         val byName = LinkedHashMap<String, Item>()
         for (item in listed) {
+            if (item.id in unfinished) continue
             if (isStaging(item.name)) {
                 if (item.modifiedMs != null && now() - item.modifiedMs > STALE_STAGING_MS) runCatching { deleteDocument(item.id) }
                 continue
@@ -312,14 +320,15 @@ class DocumentSyncFolder(
             return timed { signal ->
                 val made = inThisFolder(DocumentsContract.createDocument(resolver, document(parent), mime, name) ?: throw IOException("the folder refused a new item"))
                 if (!handed.compareAndSet(null, made)) {
-                    if (!directory) DocumentsContract.deleteDocument(resolver, made)
+                    val gone = directory || runCatching { DocumentsContract.deleteDocument(resolver, made) }.getOrDefault(false)
+                    if (!gone) remember(parent, DocumentsContract.getDocumentId(made), name)
                     throw Stopped()
                 }
                 query(made, signal) ?: throw IOException("the folder lost a new item")
             }
         } catch (failed: IOException) {
             val made = handed.getAndSet(Uri.EMPTY)
-            if (made != null && !directory) discard(made)
+            if (made != null && !directory) discard(parent, DocumentsContract.getDocumentId(made), name)
             throw failed
         }
     }
@@ -331,10 +340,50 @@ class DocumentSyncFolder(
         return uri
     }
 
-    private fun discard(uri: Uri) {
-        val removal = workers.submit(Callable { DocumentsContract.deleteDocument(resolver, uri) })
+    private fun discard(parent: String, id: String, name: String) {
+        if (!erase(id)) remember(parent, id, name)
+    }
+
+    private fun remember(parent: String, id: String, name: String) {
+        if (!isStaging(name)) leftovers.add(Leftovers.Entry(place.treeUri, parent, id, name))
+    }
+
+    private fun tidy(parent: String, listed: List<Item>): Set<String> {
+        val left = leftovers.of(place.treeUri, parent)
+        if (left.isEmpty()) return emptySet()
+        val (present, gone) = left.partition { entry -> listed.any { it.id == entry.id && it.name == entry.name && !it.directory } }
+        if (listed.size < MOST_ENTRIES) leftovers.forget(gone)
+        val began = now()
+        if (leftovers.mayRemove(place.treeUri, parent, began)) {
+            for (entry in present) {
+                if (cancelled) break
+                val erased = now() - began < CLEANUP_TIMEOUT_MS && erase(entry.id)
+                if (erased) {
+                    leftovers.forget(listOf(entry))
+                } else {
+                    leftovers.tryLast(entry)
+                    leftovers.waitToRemove(place.treeUri, parent, now())
+                    break
+                }
+            }
+        }
+        return present.mapTo(HashSet()) { it.id }
+    }
+
+    private fun erase(id: String): Boolean {
+        if (removals.incrementAndGet() > MOST_REMOVALS) {
+            removals.decrementAndGet()
+            return false
+        }
+        val removal = workers.submit(Callable {
+            try {
+                DocumentsContract.deleteDocument(resolver, document(id))
+            } finally {
+                removals.decrementAndGet()
+            }
+        })
         try {
-            removal.get(minOf(timeoutMs, CLEANUP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
+            return removal.get(minOf(timeoutMs, CLEANUP_TIMEOUT_MS), TimeUnit.MILLISECONDS)
         } catch (failed: ExecutionException) {
             Log.w(TAG, "sync.folder.discard ${failed.cause?.javaClass?.simpleName.orEmpty()}")
         } catch (late: TimeoutException) {
@@ -342,6 +391,7 @@ class DocumentSyncFolder(
         } catch (interrupted: InterruptedException) {
             Thread.currentThread().interrupt()
         }
+        return false
     }
 
     private fun rename(id: String, name: String): Item = timed { signal ->
@@ -512,6 +562,8 @@ class DocumentSyncFolder(
         const val DEFAULT_TIMEOUT_MS = 20_000L
         private const val UNFINISHED = "unfinished"
         private const val CLEANUP_TIMEOUT_MS = 5_000L
+        private const val MOST_REMOVALS = 4
+        private val removals = AtomicInteger()
         const val STAGING_SUFFIX = ".ardia-partial"
         const val SEALED_MIME = "application/octet-stream"
         private const val STALE_STAGING_MS = 15L * 60_000

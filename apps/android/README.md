@@ -86,6 +86,9 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Once the bytes are handed to such an app, the file stays, also when sync stops or can't confirm it in time: the app
   finishes the upload. Removing it during the upload makes Nextcloud drop the uploads queued behind it, which leaves
   those files empty. Only a file that comes back with other contents is removed.
+- If removing an unfinished file fails, `sync/leftovers.json` remembers it. Sync doesn't list it and tries again once a
+  minute, but only while its document ID, name and folder all match, because apps can use an ID again (#18554). It holds
+  at most 64 files, forgets a folder's files when sync leaves that folder, and is deleted once it's empty.
 - Only a sync key that is gone or damaged asks people to set up sync again. A key or `pairing.json` that is there but
   can't be read is tried again each minute, with Connect still on screen in case the pairing never can be.
   Connecting anyway still retires the old device: its id is taken from the name of its sync key file.

@@ -28,6 +28,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "chrome/browser/ardia/ac_engine.h"
+#include "chrome/browser/ardia/ac_https_only_mode.h"
 #include "chrome/browser/ardia/ac_private_profile.h"
 #include "chrome/browser/ardia/ac_profile_deletion.h"
 #include "chrome/browser/browser_process.h"
@@ -497,7 +498,8 @@ void SetPreloadPagesPref(Profile* profile, bool preload) {
 
 bool IsKnownDesktopProfileFlag(std::string_view flag) {
   return flag == "passwordsOffered" || flag == "addressesAutofilled" ||
-         flag == "cardsAutofilled" || flag == "preloadPages";
+         flag == "cardsAutofilled" || flag == "preloadPages" ||
+         flag == "httpsOnly";
 }
 
 bool ApplyDesktopProfileFlag(Profile* profile,
@@ -518,6 +520,10 @@ bool ApplyDesktopProfileFlag(Profile* profile,
   }
   if (flag == "preloadPages") {
     SetPreloadPagesPref(profile, on);
+    return true;
+  }
+  if (flag == "httpsOnly") {
+    ardia::SetHttpsOnlyMode(profile, on);
     return true;
   }
   return false;
@@ -546,6 +552,7 @@ base::DictValue DesktopProfileInfoDict(Profile* profile,
   result.Set("cardsAutofilled",
              BoolPref(live, autofill::prefs::kAutofillCreditCardEnabled));
   result.Set("preloadPages", PreloadPagesPref(live));
+  result.Set("httpsOnly", ardia::HttpsOnlyMode(live));
   return result;
 }
 

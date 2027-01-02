@@ -149,7 +149,7 @@ impl AppCoordinator {
             passwords_offered: info.passwords_offered,
             addresses_autofilled: info.addresses_autofilled,
             cards_autofilled: info.cards_autofilled,
-            preload_pages: info.preload_pages,
+            page_loads: info.page_loads,
         })
     }
 
@@ -167,6 +167,7 @@ impl AppCoordinator {
             ui::ProfileFlagKind::AddressesAutofilled => engine::ProfileFlag::AddressesAutofilled,
             ui::ProfileFlagKind::CardsAutofilled => engine::ProfileFlag::CardsAutofilled,
             ui::ProfileFlagKind::PreloadPages => engine::ProfileFlag::PreloadPages,
+            ui::ProfileFlagKind::HttpsOnly => engine::ProfileFlag::HttpsOnly,
         };
         let preload = flag == engine::ProfileFlag::PreloadPages;
         match engine.set_profile_flag(id, flag, on) {
@@ -269,7 +270,9 @@ pub fn autofill_toggle_kept(
         engine::ProfileFlag::PasswordsOffered => ("passwords", info.passwords_offered),
         engine::ProfileFlag::AddressesAutofilled => ("addresses", info.addresses_autofilled),
         engine::ProfileFlag::CardsAutofilled => ("cards", info.cards_autofilled),
-        engine::ProfileFlag::PreloadPages => return None,
+        engine::ProfileFlag::PreloadPages | engine::ProfileFlag::HttpsOnly => {
+            return None;
+        }
     };
     (now != asked).then_some(toggle)
 }
@@ -311,6 +314,7 @@ mod tests {
             Some("cards")
         );
         assert_eq!(autofill_toggle_kept(PreloadPages, true, &info), None);
+        assert_eq!(autofill_toggle_kept(HttpsOnly, true, &info), None);
     }
 
     #[test]

@@ -2371,6 +2371,8 @@ class DesktopProfileOpsTests(unittest.TestCase):
         source = (DESKTOP / 'ac_desktop_profile_ops.cc').read_text()
         helpers = source[source.index('bool BoolPref('):source.index('constexpr base::TimeDelta kIconFetchTimeout')]
         icon_helpers = source[source.index('base::DictValue NoIconDict('):source.index('class DesktopIconFetch')]
+        https_only = (REPO / 'engine/chromium/src/chrome/browser/ardia/ac_https_only_mode.h').read_text()
+        https_only = https_only[https_only.index('namespace ardia {'):https_only.rindex('#endif')]
         dispatch = source[source.index('void DispatchDesktopProfileOp('):source.index('  if (op == "clearBrowsingData"')]
         program = r"""
 #include <algorithm>
@@ -2506,6 +2508,8 @@ constexpr char kCredentialsEnableService[] = "credentials_enable_service";
 
 namespace prefs {
 constexpr char kDownloadBubblePartialViewEnabled[] = "download_bubble.partial_view_enabled";
+constexpr char kHttpsOnlyModeEnabled[] = "https_only_mode_enabled";
+constexpr char kHttpsFirstBalancedMode[] = "https_first_balanced_mode_enabled";
 }
 
 namespace autofill::prefs {
@@ -2517,16 +2521,33 @@ class PrefService {
  public:
   struct Preference {
     base::Value value;
+    base::Value initial;
+    bool chosen = false;
     const base::Value* GetValue() const { return &value; }
   };
-  void RegisterBool(std::string name, bool value) { prefs_[std::move(name)] = Preference{base::Value(value)}; }
+  void RegisterBool(std::string name, bool value) {
+    prefs_[std::move(name)] = Preference{base::Value(value), base::Value(value)};
+  }
+  bool HasPrefPath(const char* name) const { return FindPreference(name)->chosen; }
+  void ClearPref(const char* name) {
+    Preference& preference = prefs_.at(name);
+    preference.value = preference.initial;
+    preference.chosen = false;
+  }
   const Preference* FindPreference(const char* name) const {
     auto it = prefs_.find(name);
     return it == prefs_.end() ? nullptr : &it->second;
   }
+  bool GetBoolean(const char* name) const {
+    const Preference* preference = FindPreference(name);
+    assert(preference);
+    return preference->GetValue()->GetBool();
+  }
   void SetBoolean(const char* name, bool value) {
     auto it = prefs_.find(name);
-    if (it != prefs_.end()) it->second.value = base::Value(value);
+    if (it == prefs_.end()) return;
+    it->second.value = base::Value(value);
+    it->second.chosen = true;
   }
   int preload_state = 0;
  private:
@@ -2582,6 +2603,7 @@ struct SpareRenderProcessHostManager {
 };
 }
 
+""" + https_only + r"""
 namespace network::SimpleURLLoader {
 constexpr size_t kMaxBoundedStringDownloadSize = 1024 * 1024;
 }
@@ -2760,6 +2782,8 @@ int main() {
   regular.prefs.RegisterBool(password_manager::prefs::kCredentialsEnableService, true);
   regular.prefs.RegisterBool(autofill::prefs::kAutofillProfileEnabled, true);
   regular.prefs.RegisterBool(autofill::prefs::kAutofillCreditCardEnabled, false);
+  regular.prefs.RegisterBool(prefs::kHttpsOnlyModeEnabled, false);
+  regular.prefs.RegisterBool(prefs::kHttpsFirstBalancedMode, false);
   manager.loaded[regular.path] = &regular;
 
   auto run = [](const base::DictValue& args) {
@@ -2778,7 +2802,7 @@ int main() {
     req.Set("op", "info");
     req.Set("profile", "");
     const base::DictValue info = run(req);
-    assert(info.size() == 8);
+    assert(info.size() == 9);
     assert(*info.FindString("name") == "Default");
     assert(*info.FindString("path") == "/data/Default");
     assert(info.FindBool("offTheRecord") == false);
@@ -2787,13 +2811,15 @@ int main() {
     assert(info.FindBool("addressesAutofilled") == true);
     assert(info.FindBool("cardsAutofilled") == false);
     assert(info.FindBool("preloadPages") == false);
+    assert(info.FindBool("httpsOnly") == false);
   }
 
   for (const auto& [flag, expect_on] : std::vector<std::pair<const char*, bool>>{
            {"passwordsOffered", false},
            {"addressesAutofilled", false},
            {"cardsAutofilled", true},
-           {"preloadPages", true}}) {
+           {"preloadPages", true},
+           {"httpsOnly", true}}) {
     base::DictValue set_req;
     set_req.Set("op", "setFlag");
     set_req.Set("profile", "");
@@ -2811,6 +2837,20 @@ int main() {
     assert(info.FindBool("addressesAutofilled") == false);
     assert(info.FindBool("cardsAutofilled") == true);
     assert(info.FindBool("preloadPages") == true);
+    assert(info.FindBool("httpsOnly") == true);
+  }
+
+  {
+    regular.prefs.SetBoolean(prefs::kHttpsFirstBalancedMode, false);
+    base::DictValue off;
+    off.Set("op", "setFlag");
+    off.Set("profile", "");
+    off.Set("flag", "httpsOnly");
+    off.Set("on", false);
+    assert(run(off).FindBool("ok") == true);
+    assert(!ardia::HttpsOnlyMode(&regular));
+    assert(!regular.prefs.HasPrefPath(prefs::kHttpsOnlyModeEnabled));
+    assert(!regular.prefs.HasPrefPath(prefs::kHttpsFirstBalancedMode));
   }
 
   {
@@ -2851,6 +2891,7 @@ int main() {
     otr.path = base::FilePath("/data/Default");
     otr.off_the_record = true;
     otr.prefs.RegisterBool(password_manager::prefs::kCredentialsEnableService, true);
+    otr.prefs.RegisterBool(prefs::kHttpsOnlyModeEnabled, false);
     regular.otr = &otr;
     const base::DictValue live_otr = run(req);
     assert(live_otr.FindBool("offTheRecord") == true);

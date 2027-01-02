@@ -124,6 +124,7 @@ ac_external_apps_desktop.cc
 ac_favicon_touch_throttle.h
 ac_favicons.cc
 ac_history.cc
+ac_https_only_mode.h
 ac_ipc_frame.cc
 ac_ipc_frame.h
 ac_ipc_host.cc

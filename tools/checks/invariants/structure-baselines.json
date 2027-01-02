@@ -311,7 +311,7 @@
     "productionLines": 1736
   },
   "crates/engine/src/mock.rs": {
-    "productionLines": 2462,
+    "productionLines": 2457,
     "structBools": {
       "MockState": 19
     }
@@ -322,9 +322,9 @@
     }
   },
   "crates/engine/src/types.rs": {
-    "productionLines": 948,
+    "productionLines": 941,
     "structBools": {
-      "ProfileInfo": 6,
+      "ProfileInfo": 5,
       "TabInfo": 13,
       "WindowInfo": 4
     }
@@ -586,12 +586,11 @@
     "productionLines": 949
   },
   "crates/ui/src/host.rs": {
-    "productionLines": 1596,
+    "productionLines": 1581,
     "structBools": {
       "NativeMenuItem": 4,
       "OnboardingSystem": 4,
       "PluginDetail": 10,
-      "ProfileFlags": 4,
       "UpdaterState": 5
     }
   },

@@ -745,6 +745,9 @@ pub const ROWS: &[Row] = &[
     row("profiles.preloadPages", Profiles, "This profile", "Preload pages", Control::Custom(C::ProfileFlag(Flag::PreloadPages)))
         .explains("Links open faster, but pages you may never visit are fetched too.")
         .keys("preload prerender preconnect prefetch speed faster"),
+    row("profiles.httpsOnly", Profiles, "This profile", "Warn before every insecure site", Control::Custom(C::ProfileFlag(Flag::HttpsOnly)))
+        .explains("For Chromium pages. Also asks before devices on your network, unusual ports and HTTP sites you visit often.")
+        .keys("https only first strict http secure connection insecure not secure encryption encrypted always use secure connections"),
     row("profiles.siteSettings", Profiles, "This profile", "Site settings", Link(Act::Command(crate::settings::subpages::OPEN_SITES)))
         .says("Permissions, autoplay, notifications and zoom.")
         .keys("camera microphone location popups cookies javascript clear site data website settings site permissions autoplay notifications zoom levels permissions"),

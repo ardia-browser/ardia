@@ -2542,6 +2542,11 @@ impl UiHost for MockUiHost {
         self.recorded.lock().settings_values.get(query).cloned()
     }
 
+    fn set_profile_flag(&self, profile: ProfileId, flag: crate::host::ProfileFlagKind, on: bool) {
+        let flags = &mut self.recorded.lock().profile_flags;
+        flags.entry(profile).or_default().set(flag, on);
+    }
+
     fn profile_flags(&self, profile: &ProfileId) -> Option<crate::host::ProfileFlags> {
         self.recorded.lock().profile_flags.get(profile).copied()
     }

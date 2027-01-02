@@ -18,6 +18,7 @@
 #include "base/supports_user_data.h"
 #include "base/task/single_thread_task_runner.h"
 #include "chrome/browser/ardia/ac_container_partitions.h"
+#include "chrome/browser/ardia/ac_https_only_mode.h"
 #include "chrome/browser/extensions/component_loader.h"
 #include "chrome/browser/preloading/preloading_prefs.h"
 #include "chrome/browser/profiles/profile.h"
@@ -233,6 +234,14 @@ bool IsProfileDeleting(const Profile* profile) {
 
 - (void)setCardsAutofilled:(BOOL)autofilled {
   SetBoolPref(_profile.get(), autofill::prefs::kAutofillCreditCardEnabled, autofilled);
+}
+
+- (BOOL)httpsOnly {
+  return ardia::HttpsOnlyMode(_profile.get());
+}
+
+- (void)setHttpsOnly:(BOOL)only {
+  ardia::SetHttpsOnlyMode(_profile.get(), only);
 }
 
 - (BOOL)preloadPages {

@@ -872,7 +872,10 @@ fn render(scene: Scene, cx: &mut TestAppContext) -> Vec<Node> {
         S::Tabs => scenes::pane(cx, Pane::Tabs, |_| {}),
         S::Appearance => scenes::pane(cx, Pane::Appearance, |_| {}),
         S::Profiles => {
-            let (_, handle) = scenes::settings_window(cx, |_| {});
+            let (_, handle) = scenes::settings_window(cx, |host| {
+                let profile = super::support::default_profile(host);
+                host.set_profile_flags(profile, crate::host::ProfileFlags::default());
+            });
             let window = handle.into();
             gpui::VisualTestContext::from_window(window, cx)
                 .simulate_resize(gpui::size(gpui::px(900.), gpui::px(1000.)));

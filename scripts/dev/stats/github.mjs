@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { downloadsOf } from "../../../apps/dashboard/src/lib/release-downloads.ts";
 import { REPO } from "../../lib/repo.mjs";
 
 const TRAFFIC_CACHE = join(homedir(), ".cache/ardia/github-traffic.json");
@@ -14,13 +15,6 @@ export function readCache(file) {
   } catch {
     return null;
   }
-}
-
-const MAC_ASSETS = { dmg: /\.dmg$/, zip: /(?<!-symbols)\.zip$/, feed: /^appcast(?:-x86_64)?\.xml$/ };
-
-export function downloadsOf(assets, kind) {
-  if (!Object.hasOwn(MAC_ASSETS, kind)) throw new Error(`unknown asset kind: ${kind}`);
-  return assets.reduce((sum, a) => sum + (MAC_ASSETS[kind].test(a.name) ? a.downloads : 0), 0);
 }
 
 const APP_TAG = /^(?:nightly|v?\d+\.\d+\.\d+(?:-[\w.]+)?)$/;

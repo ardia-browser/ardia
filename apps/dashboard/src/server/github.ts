@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { downloadsOf, type Asset } from "../lib/release-downloads.ts";
 import { isReleaseVersion } from "../lib/versions.ts";
 import { isDev, serverEnv } from "./env.ts";
 import { APP_VERSION } from "./fix-status.ts";
@@ -23,7 +24,7 @@ export type Release = {
   zip: number;
   appcast: number;
   total: number;
-  assets: { name: string; downloads: number }[];
+  assets: Asset[];
 };
 
 export type GitHubData = {
@@ -106,8 +107,6 @@ async function load(): Promise<GitHubData> {
   } catch {
     starDays = null;
   }
-  const count = (assets: RawRelease["assets"], test: (name: string) => boolean) =>
-    assets.filter((a) => test(a.name)).reduce((s, a) => s + a.download_count, 0);
   return {
     fetchedAt: Date.now(),
     stars: r.stargazers_count,
@@ -118,8 +117,9 @@ async function load(): Promise<GitHubData> {
     releases: releases.body
       .filter((rel) => !rel.draft)
       .map((rel) => {
-        const dmg = count(rel.assets, (n) => n.endsWith(".dmg"));
-        const zip = count(rel.assets, (n) => n.endsWith(".zip"));
+        const assets = rel.assets.map((a) => ({ name: a.name, downloads: a.download_count })).sort((a, b) => b.downloads - a.downloads);
+        const dmg = downloadsOf(assets, "dmg");
+        const zip = downloadsOf(assets, "zip");
         return {
           tag: rel.tag_name,
           version: rel.tag_name.replace(/^v/, ""),
@@ -129,9 +129,9 @@ async function load(): Promise<GitHubData> {
           url: rel.html_url,
           dmg,
           zip,
-          appcast: count(rel.assets, (n) => n === "appcast.xml"),
+          appcast: downloadsOf(assets, "feed"),
           total: dmg + zip,
-          assets: rel.assets.map((a) => ({ name: a.name, downloads: a.download_count })).sort((a, b) => b.downloads - a.downloads),
+          assets,
         };
       }),
     starDays,

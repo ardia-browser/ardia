@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { downloadsOf } from "../../../apps/dashboard/src/lib/release-downloads.ts";
 import { testFolder } from "../../lib/test-folder.mjs";
 
 const home = testFolder("ardia-stats-");
 process.env.HOME = home;
 process.env.USERPROFILE = home;
 process.env.GH_TOKEN = "test";
-const { downloadsOf, github, releaseDownloads } = await import("./github.mjs");
+const { github, releaseDownloads } = await import("./github.mjs");
 
 const ENGINES = Array.from({ length: 250 }, (_, i) => `engine-${i}`);
 const TAGS = [...ENGINES, "v0.2.54-nightly.1", "v0.2.53", "android-v0.1.0", "nightly", "v0.2.52"];

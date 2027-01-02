@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
-import { downloadsOf, releaseDownloads } from "../../scripts/dev/stats/github.mjs";
+import { downloadsOf } from "../../apps/dashboard/src/lib/release-downloads.ts";
+import { releaseDownloads } from "../../scripts/dev/stats/github.mjs";
 import { RELEASE_VERSION } from "../../scripts/dev/stats/queries.mjs";
 import { clickhouse, hasTelemetryEnv } from "../../scripts/dev/telemetry-env.mjs";
 

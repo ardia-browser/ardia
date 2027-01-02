@@ -385,6 +385,13 @@ UI
   link menu has no Peek item. On Duo the card sits inside the page card (`PeekMetrics.duoMargin`) and Open as Tab
   grows to that card; a fold change keeps the Peek and lays it out again.
 
+- Reader (`ReaderView.swift`), page summaries (`SummaryStage.swift`, `PageSummarySnippet.swift`) and Browse for Me
+  (`ResearchView.swift`) wrap extracted page and query text in `InReadingDirection` (`ReadingDirection` in
+  `ArdiaDesign`) so each block starts on the side its own letters read from (#20427). Letter counts decide, non-letters
+  such as digits and directional marks are skipped, ties go right, and `.writingDirection(strategy: .layoutBased)`
+  keeps mixed paragraphs aligned to that base direction while `article.source`, reading time and `.code` keep
+  `.default`.
+
 Security (every external input is untrusted)
 - Every URL from typing, pasting, links, intents, widgets, extensions or sync goes through `validate_external_url`
   in `omnibox`. Typed or pasted `data:`, `blob:` and `file:` are blocked at the top level, and `javascript:`

@@ -126,8 +126,11 @@ impl LittleArdiaWindowView {
             .update(cx, |input, cx| input.reset_text(draft, cx));
     }
 
-    fn find_style(&self) -> InputStyle {
-        InputStyle::command(&self.look, FieldSurface::PopoverField, find_font())
+    pub(super) fn style_find_fields(&self, cx: &mut Context<Self>) {
+        let style = InputStyle::command(&self.look, FieldSurface::PopoverField, find_font());
+        for field in [&self.find.input, &self.find.replace] {
+            field.update(cx, |input, cx| input.set_style(style, cx));
+        }
     }
 
     fn active_find(&self) -> Option<(TabId, FindState)> {
@@ -207,14 +210,10 @@ impl LittleArdiaWindowView {
                     });
                 }
                 self.sync(Topics::ALL, window, cx);
-                let style = self.find_style();
+                self.style_find_fields(cx);
                 self.find
-                    .replace
-                    .update(cx, |input, cx| input.set_style(style, cx));
-                self.find.input.update(cx, |input, cx| {
-                    input.set_style(style, cx);
-                    input.set_text(query, true, cx);
-                });
+                    .input
+                    .update(cx, |input, cx| input.set_text(query, true, cx));
                 crate::window::keyboard_claim::focus_field(
                     &self.find.input,
                     &self.host,

@@ -82,6 +82,7 @@ mod list_perf;
 mod little_ardia_corner;
 mod little_ardia_counts;
 mod little_ardia_display;
+mod little_ardia_find_theme;
 mod little_ardia_page_focus;
 mod little_ardia_prompts;
 mod little_ardia_toasts;

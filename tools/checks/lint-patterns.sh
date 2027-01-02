@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Usage: tools/checks/lint-patterns.sh [--test] [--update-ratchet] [paths...]
-# Runs the ast-grep rules in tools/lint-rules over crates/ and our engine code, plus the gpui_rules ones over third_party/gpui, and exits 1 on any error.
+# Runs the ast-grep rules in tools/lint-rules over crates/, plugins/cli/ and our engine code, plus the gpui_rules ones over third_party/gpui, and exits 1 on any error.
 # Warnings are printed and counted but do not fail. Findings listed in tools/lint-rules/pending.txt ("<rule> <path> <reason>")
 # are reported as pending, for code another change is replacing. Statics and consts listed in tools/lint-rules/allow.txt
 # ("<rule> <path>::<NAME> <reason>") are accepted; NAME is the static or const a finding sits on, else its enclosing fn.
@@ -47,7 +47,7 @@ traits_out=""
 trap 'rm -f "$scan_out" ${gpui_out:+"$gpui_out"} ${traits_out:+"$traits_out"}' EXIT
 traits_status=0
 if [ "$scope" = full ]; then
-  paths+=(engine/chromium/src engine/core/src engine/desktop/src engine/linux/src engine/windows/src)
+  paths+=(plugins/cli engine/chromium/src engine/core/src engine/desktop/src engine/linux/src engine/windows/src)
   gpui_out="$(mktemp "${TMPDIR:-/tmp}/lint-patterns-gpui.XXXXXX")"
   traits_out="$(mktemp "${TMPDIR:-/tmp}/lint-patterns-traits.XXXXXX")"
   ast-grep scan -c .config/sgconfig.yml --json=stream "${paths[@]}" >"$scan_out" 2>/dev/null &

@@ -1,6 +1,6 @@
 use super::*;
 use crate::actions::Action;
-use crate::ids::{ProfileId, WindowId};
+use crate::ids::{ProfileId, TabId, WindowId};
 use crate::persistence::DataDir;
 use crate::persistence::session::LoadOptions;
 use crate::store::BrowserStore;
@@ -310,4 +310,48 @@ fn boost_save_refuses_to_overwrite_newer_version_and_reports_failure() {
     );
     let raw: Value = serde_json::from_slice(&dir.read(DOCUMENT, 4096).unwrap().unwrap()).unwrap();
     assert_eq!(raw["version"], VERSION + 1);
+}
+
+#[test]
+fn boosts_are_offered_on_web_pages_outside_incognito_in_the_chromium_engine() {
+    let state = BrowserState::default();
+    let default = ProfileId::default_profile();
+    let mut tab = Tab::new(
+        TabId::new("t1"),
+        WindowId::new("w1"),
+        default.clone(),
+        "https://meridian.press/essays",
+        0,
+    );
+    tab.engine = Some(PageEngine::Chromium);
+    assert!(offered(&state, &tab));
+    for url in ["ardia://settings", "chrome://extensions"] {
+        tab.url = url.into();
+        assert!(!offered(&state, &tab));
+    }
+    tab.url = "https://meridian.press/essays".into();
+    tab.profile_id = ProfileId::incognito(&WindowId::new("w1"), &default);
+    assert!(!offered(&state, &tab));
+}
+
+#[test]
+fn a_stored_theme_keeps_only_the_stops_the_editor_allows() {
+    let mut theme = sample_theme();
+    let stop = theme.look.stops[0].clone();
+    theme.look.stops = vec![stop; 5_000];
+    let clean = SiteBoost {
+        theme: Some(theme),
+        ..SiteBoost::default()
+    }
+    .sanitized();
+    assert!(clean.theme.unwrap().look.stops.len() <= theme::profile_theme::MAX_THEME_STOPS);
+}
+
+#[test]
+fn selectors_keep_characters_css_does_not_count_as_space() {
+    assert_eq!(sanitize_selector(" \t.promo\n").as_deref(), Some(".promo"));
+    assert_eq!(
+        sanitize_selector("\u{a0}.promo").as_deref(),
+        Some("\u{a0}.promo")
+    );
 }

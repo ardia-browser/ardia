@@ -85,3 +85,15 @@ fn parse_zap_and_js_replies_reject_hostile_selectors_and_strip_controls() {
     );
     assert_eq!(parse_js_reply(None), "No reply from page");
 }
+
+#[test]
+fn new_zaps_never_reuse_the_id_of_a_saved_one_after_a_restart() {
+    let mut saved = SiteBoost::default();
+    for id in ["zap-1", "zap-2"] {
+        saved.push_zap(id.into(), "Promo".into(), vec![format!(".{id}")]);
+    }
+    let mut book = BoostBook::default();
+    let id = book.next_group_id(&saved.zapped);
+    assert!(saved.push_zap(id, "Card".into(), vec![".card".into()]));
+    assert_eq!(saved.zapped.len(), 3);
+}

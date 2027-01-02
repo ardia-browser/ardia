@@ -3,10 +3,12 @@ use std::time::Duration;
 
 use engine::EngineTabId;
 use serde_json::{Value, json};
-use state::boosts::{BoostEdit, SiteBoost, canonical_origin, sanitize_label, sanitize_selector};
+use state::boosts::{
+    BoostEdit, SiteBoost, ZappedGroup, canonical_origin, sanitize_label, sanitize_selector,
+};
 use state::{Action, TabId};
 use theme::profile_theme::ThemeMode;
-use ui::host::{BoostCommand, BoostSessionView};
+use ui::host::boost::{BoostCommand, BoostSessionView};
 use ui::host_data::HostTopics;
 
 use crate::coordinator::AppCoordinator;
@@ -94,9 +96,18 @@ impl BoostBook {
         self.tabs.values().any(|s| s.applied)
     }
 
-    fn next_group_id(&mut self) -> String {
-        self.next_zap_id = self.next_zap_id.wrapping_add(1);
-        format!("zap-{}", self.next_zap_id)
+    fn next_group_id(&mut self, taken: &[ZappedGroup]) -> String {
+        loop {
+            self.next_zap_id = self.next_zap_id.wrapping_add(1);
+            let id = format!("zap-{}", self.next_zap_id);
+            if taken.iter().all(|group| group.id != id) {
+                return id;
+            }
+        }
+    }
+
+    fn end_zap(&mut self, tab: &TabId) {
+        self.tabs.entry(tab.clone()).or_default().zap_active = false;
     }
 }
 
@@ -266,7 +277,7 @@ impl AppCoordinator {
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
         };
-        if listed.profile_id.is_incognito() || canonical_origin(&listed.url).is_none() {
+        if !state::boosts::offered(&state, listed) {
             return;
         }
         let engine_profile = state.engine_profile(&listed.profile_id);
@@ -299,7 +310,7 @@ impl AppCoordinator {
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
         };
-        if listed.profile_id.is_incognito() || canonical_origin(&listed.url).is_none() {
+        if !state::boosts::offered(&state, listed) {
             return;
         }
         let keys = self.bridge.lock().boosts.keys();
@@ -328,9 +339,11 @@ impl AppCoordinator {
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
         };
-        if listed.profile_id.is_incognito() || canonical_origin(&listed.url).is_none() {
+        let Some(origin) =
+            canonical_origin(&listed.url).filter(|_| state::boosts::offered(&state, listed))
+        else {
             return;
-        }
+        };
         let level = intensity.clamp(1, 4);
         let generation = {
             let mut bridge = self.bridge.lock();
@@ -341,11 +354,13 @@ impl AppCoordinator {
             entry.zap_gen
         };
         self.signal.emit(HostTopics::PAGE);
-        self.pump_boost_zap(tab.clone(), generation, level);
+        self.pump_boost_zap(tab.clone(), origin, generation, level);
     }
 
-    fn pump_boost_zap(&self, tab: TabId, generation: u64, level: u8) {
+    fn pump_boost_zap(&self, tab: TabId, origin: String, generation: u64, level: u8) {
         let Some(engine_tab) = self.engine_tab(&tab) else {
+            self.bridge.lock().boosts.end_zap(&tab);
+            self.signal.emit(HostTopics::PAGE);
             return;
         };
         let keys = self.bridge.lock().boosts.keys();
@@ -370,8 +385,8 @@ impl AppCoordinator {
             let next_level = current.map_or(level, |(_, _, l)| l);
             match answer.as_ref().and_then(parse_zap_reply) {
                 Some(ZapReply::Zapped { selectors, label }) => {
-                    me.record_boost_zap(&tab, selectors, label);
-                    me.pump_boost_zap(tab, generation, next_level);
+                    me.record_boost_zap(&tab, &origin, selectors, label);
+                    me.pump_boost_zap(tab, origin, generation, next_level);
                 }
                 Some(ZapReply::Intensity(next)) => {
                     me.bridge
@@ -382,32 +397,32 @@ impl AppCoordinator {
                         .or_default()
                         .zap_intensity = next;
                     me.signal.emit(HostTopics::PAGE);
-                    me.pump_boost_zap(tab, generation, next);
+                    me.pump_boost_zap(tab, origin, generation, next);
                 }
                 Some(ZapReply::Undo) => {
-                    me.undo_boost_zap(&tab);
-                    me.pump_boost_zap(tab, generation, next_level);
+                    me.undo_boost_zap(&tab, &origin);
+                    me.pump_boost_zap(tab, origin, generation, next_level);
                 }
                 Some(ZapReply::Done) | None => {
-                    me.bridge
-                        .lock()
-                        .boosts
-                        .tabs
-                        .entry(tab)
-                        .or_default()
-                        .zap_active = false;
+                    me.bridge.lock().boosts.end_zap(&tab);
                     me.signal.emit(HostTopics::PAGE);
                 }
             }
         });
     }
 
-    fn record_boost_zap(&self, tab: &TabId, selectors: Vec<String>, label: String) {
+    fn record_boost_zap(
+        &self,
+        tab: &TabId,
+        zapped_on: &str,
+        selectors: Vec<String>,
+        label: String,
+    ) {
         let state = self.store().snapshot();
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
         };
-        let Some(origin) = canonical_origin(&listed.url) else {
+        let Some(origin) = canonical_origin(&listed.url).filter(|now| now == zapped_on) else {
             return;
         };
         let mut boost = state
@@ -415,7 +430,7 @@ impl AppCoordinator {
             .get(&state.engine_profile(&listed.profile_id), &origin)
             .cloned()
             .unwrap_or_default();
-        let id = self.bridge.lock().boosts.next_group_id();
+        let id = self.bridge.lock().boosts.next_group_id(&boost.zapped);
         if boost.push_zap(id, label, selectors) {
             telemetry::counts::count("boost_zapped");
             self.dispatch_quietly(Action::Boost(BoostEdit {
@@ -426,12 +441,12 @@ impl AppCoordinator {
         }
     }
 
-    fn undo_boost_zap(&self, tab: &TabId) {
+    fn undo_boost_zap(&self, tab: &TabId, zapped_on: &str) {
         let state = self.store().snapshot();
         let Some(listed) = state.tab(tab.as_str()) else {
             return;
         };
-        let Some(origin) = canonical_origin(&listed.url) else {
+        let Some(origin) = canonical_origin(&listed.url).filter(|now| now == zapped_on) else {
             return;
         };
         let Some(mut boost) = state

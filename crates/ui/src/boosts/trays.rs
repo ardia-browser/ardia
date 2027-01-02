@@ -6,7 +6,7 @@ use theme::profile_theme::LookSource;
 use theme::tokens::{icon_button, radius, space};
 use theme::{ProfileColor, ThemeMode};
 
-use crate::host::BoostSessionView;
+use crate::host::boost::BoostSessionView;
 use crate::msg::Msg;
 use crate::primitives::controls::{
     ButtonKind, IconButton, PillButton, PushButton, Segmented, Slider, Toggle, ToggleLook,

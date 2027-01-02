@@ -120,9 +120,9 @@ impl AppCoordinator {
                 let reader = self.reader_status_of(&t.id);
                 reader.active || reader.available
             }),
-            "boostThisSite" | "toggleBoost" => tab.is_some_and(|t| {
-                !t.profile_id.is_incognito() && state::boosts::canonical_origin(&t.url).is_some()
-            }),
+            "boostThisSite" | "toggleBoost" => {
+                tab.is_some_and(|t| state::boosts::offered(state, t))
+            }
             "closeTabGroup" => tab.is_some_and(|t| state.group_of(t.id.as_str()).is_some()),
             "switchProfile" => arg.is_some_and(|profile| state.profile(profile).is_some()),
             "nextProfile" | "previousProfile" => state.profile_order.len() > 1,

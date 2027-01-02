@@ -239,7 +239,7 @@ pub enum HostCall {
     Trash(String),
     OpenWhenDone(String),
     ToggleReader(TabId),
-    Boost(crate::host::BoostCommand),
+    Boost(crate::host::boost::BoostCommand),
     PageEngine(PageEngineCommand),
     PageCommand {
         tab: TabId,

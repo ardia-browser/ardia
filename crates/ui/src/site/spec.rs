@@ -241,7 +241,7 @@ fn rows(c: &Chrome, ui: &SiteUi, tab: &Tab, data: &SitePanel) -> Vec<RowSpec> {
             ))])),
         });
     }
-    if crate::boosts::can_boost_tab(tab) {
+    if state::boosts::offered(c.state, tab) {
         let engine_profile = c.state.engine_profile(&tab.profile_id);
         let boost = c.state.boosts.get(&engine_profile, url);
         let active = boost.is_some_and(|b| b.enabled && b.has_changes());

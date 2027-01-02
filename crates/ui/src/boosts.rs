@@ -2,10 +2,10 @@ mod dock;
 mod trays;
 
 use gpui::{AnyElement, App, AppContext, Context, Entity, Window};
-use state::TabId;
 use state::boosts::{
     BoostCase, BoostFont, MAX_SIZE_PCT, MIN_SIZE_PCT, SiteBoost, canonical_origin,
 };
+use state::{ProfileId, TabId};
 use theme::{ProfileColor, ProfileTheme, ThemeMode, ThemeTexture};
 
 use crate::primitives::text_input::TextInput;
@@ -35,7 +35,7 @@ pub struct BoostUiState {
     pub(crate) code_tab: BoostCodeTab,
     pub(crate) selected_stop: usize,
     pub(crate) code_input: Entity<TextInput>,
-    pub(crate) synced_key: Option<(String, BoostCodeTab)>,
+    pub(crate) synced_key: Option<(ProfileId, String, BoostCodeTab)>,
 }
 
 impl BoostUiState {
@@ -119,10 +119,6 @@ pub(crate) fn snippet_for(tab: BoostCodeTab, index: usize) -> Option<(&'static s
     }
 }
 
-pub(crate) fn can_boost_tab(tab: &state::tabs::Tab) -> bool {
-    !tab.profile_id.is_incognito() && canonical_origin(&tab.url).is_some()
-}
-
 pub(crate) struct BoostRender<'a> {
     pub(crate) chrome: &'a Chrome<'a>,
     pub(crate) ui: &'a BoostUiState,
@@ -130,7 +126,7 @@ pub(crate) struct BoostRender<'a> {
     pub(crate) engine_profile: &'a str,
     pub(crate) origin: &'a str,
     pub(crate) boost: &'a SiteBoost,
-    pub(crate) session: &'a crate::host::BoostSessionView,
+    pub(crate) session: &'a crate::host::boost::BoostSessionView,
     pub(crate) page: Rect,
 }
 
@@ -142,7 +138,7 @@ pub(crate) fn render_overlay(
     _window: &mut Window,
     _cx: &mut App,
 ) -> Option<AnyElement> {
-    if !ui.is_open_for(&tab.id) || !can_boost_tab(tab) {
+    if !ui.is_open_for(&tab.id) || !state::boosts::offered(chrome.state, tab) {
         return None;
     }
     let origin = canonical_origin(&tab.url)?;

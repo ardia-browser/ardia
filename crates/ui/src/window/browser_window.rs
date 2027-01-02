@@ -912,6 +912,7 @@ impl BrowserWindowView {
     }
 
     fn on_host_data(&mut self, topics: HostTopics, window: &mut Window, cx: &mut Context<Self>) {
+        self.settle_boosts(cx);
         if self.drop_menu_without_target() {
             cx.notify();
         }
@@ -1104,6 +1105,7 @@ impl BrowserWindowView {
         let tabs_changed = !Arc::ptr_eq(&self.state.tabs, &next.tabs);
         let swipe_outlived = self.swipe.input_stale(&self.state, &next, &self.window_id);
         self.state = next;
+        self.settle_boosts(cx);
         if swipe_outlived {
             self.abandon_swipe(cx);
         }

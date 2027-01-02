@@ -4,7 +4,7 @@ use state::platform::PlatformProfile;
 use state::shortcuts::Shortcut;
 use theme::tokens::{capsule, icon_button, opacity, space};
 
-use crate::host::BoostSessionView;
+use crate::host::boost::BoostSessionView;
 use crate::look::Palette;
 use crate::msg::Msg;
 use crate::primitives::controls::{

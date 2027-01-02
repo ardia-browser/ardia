@@ -1127,7 +1127,7 @@ impl UiHost for AppCoordinator {
         self.reader_status_of(tab_id)
     }
 
-    fn boost_session(&self, tab_id: &TabId) -> ui::host::BoostSessionView {
+    fn boost_session(&self, tab_id: &TabId) -> ui::host::boost::BoostSessionView {
         self.boost_session_of(tab_id)
     }
 
@@ -1136,7 +1136,11 @@ impl UiHost for AppCoordinator {
     }
 
     fn note_system_dark(&self, dark: bool) {
+        let changed = self.system_dark() != dark;
         self.note_reader_system_dark(dark);
+        if changed && self.bridge.lock().boosts.has_applied_tabs() {
+            self.sync_all_open_boosts();
+        }
         self.theme_stale();
     }
 

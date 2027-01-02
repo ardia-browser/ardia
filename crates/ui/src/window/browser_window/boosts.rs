@@ -4,16 +4,19 @@ use state::boosts::{BoostEdit, SiteBoost, canonical_origin};
 use theme::ThemeMode;
 
 use crate::boosts::{
-    BoostCodeTab, BoostMsg, BoostTray, active_theme_or_default, can_boost_tab, clamp_zap_intensity,
+    BoostCodeTab, BoostMsg, BoostTray, active_theme_or_default, clamp_zap_intensity,
     render_overlay, snippet_for, step_size_pct,
 };
-use crate::host::{BoostCommand, HostCommand};
+use crate::host::HostCommand;
+use crate::host::boost::BoostCommand;
 use crate::keybindings;
 use crate::primitives::text_input::{self, InputEvent, TextInput};
 use crate::window::chrome::Chrome;
 use crate::window::layout::Rect;
 
 use super::BrowserWindowView;
+
+type BoostTarget = (state::tabs::Tab, String, SiteBoost);
 
 fn typing(window: &Window) -> bool {
     window
@@ -59,6 +62,11 @@ impl BrowserWindowView {
         let Some((tab, origin, mut boost)) = self.active_boost_target() else {
             return;
         };
+        let shown = (tab.profile_id.clone(), origin.clone(), self.boosts.code_tab);
+        if self.boosts.synced_key.as_ref() != Some(&shown) {
+            self.sync_code_editor(&tab.profile_id, &origin, &boost, true, cx);
+            return;
+        }
         let text = self.boosts.code_input.read(cx).text().to_owned();
         match self.boosts.code_tab {
             BoostCodeTab::Css => {
@@ -81,7 +89,7 @@ impl BrowserWindowView {
         let Some(tab) = self.state.active_tab(self.window_id.as_str()).cloned() else {
             return;
         };
-        if !can_boost_tab(&tab) {
+        if !state::boosts::offered(&self.state, &tab) {
             return;
         }
         if self.boosts.is_open_for(&tab.id) {
@@ -92,7 +100,11 @@ impl BrowserWindowView {
     }
 
     pub(crate) fn boost_toggle_command(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((tab, origin, mut boost)) = self.active_boost_target() else {
+        let Some((tab, origin, mut boost)) = self
+            .state
+            .active_tab(self.window_id.as_str())
+            .and_then(|tab| self.boost_target(tab))
+        else {
             return;
         };
         if !boost.has_changes() {
@@ -104,23 +116,20 @@ impl BrowserWindowView {
     }
 
     pub(super) fn boost_escape(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let Some(tab) = self.boosts.open_tab.clone() else {
-            return false;
-        };
-        if self.boosts.tray != BoostTray::None {
-            self.boost_msg(BoostMsg::SetTray(BoostTray::None), window, cx);
-            return true;
-        }
-        if self
+        let shown = self
             .state
             .active_tab(self.window_id.as_str())
-            .map(|t| &t.id)
-            == Some(&tab)
-        {
-            self.boost_msg(BoostMsg::Close, window, cx);
-            return true;
+            .is_some_and(|tab| self.boosts.is_open_for(&tab.id));
+        if !shown {
+            return false;
         }
-        false
+        let msg = if self.boosts.tray == BoostTray::None {
+            BoostMsg::Close
+        } else {
+            BoostMsg::SetTray(BoostTray::None)
+        };
+        self.boost_msg(msg, window, cx);
+        true
     }
 
     pub(super) fn boost_takes_key(
@@ -148,16 +157,17 @@ impl BrowserWindowView {
             .is_some_and(|(_, _, boost)| !boost.zapped.is_empty())
     }
 
-    fn active_boost_target(&self) -> Option<(state::tabs::Tab, String, SiteBoost)> {
-        let tab = self
-            .boosts
+    fn active_boost_target(&self) -> Option<BoostTarget> {
+        self.boosts
             .open_tab
             .as_ref()
             .and_then(|id| self.state.tab(id.as_str()))
-            .or_else(|| self.state.active_tab(self.window_id.as_str()))?
-            .as_ref()
-            .clone();
-        if !can_boost_tab(&tab) {
+            .or_else(|| self.state.active_tab(self.window_id.as_str()))
+            .and_then(|tab| self.boost_target(tab))
+    }
+
+    fn boost_target(&self, tab: &state::tabs::Tab) -> Option<BoostTarget> {
+        if !state::boosts::offered(&self.state, tab) {
             return None;
         }
         let origin = canonical_origin(&tab.url)?;
@@ -168,7 +178,25 @@ impl BrowserWindowView {
             .get(&engine_profile, &origin)
             .cloned()
             .unwrap_or_default();
-        Some((tab, origin, boost))
+        Some((tab.clone(), origin, boost))
+    }
+
+    pub(super) fn settle_boosts(&mut self, cx: &mut Context<Self>) {
+        let Some(tab) = self.boosts.open_tab.as_ref() else {
+            return;
+        };
+        match self.boosts.tray {
+            BoostTray::Zap if !self.host.boost_session(tab).zap_active => {
+                self.boosts.tray = BoostTray::None;
+                cx.notify();
+            }
+            BoostTray::Code => {
+                if let Some((tab, origin, boost)) = self.active_boost_target() {
+                    self.sync_code_editor(&tab.profile_id, &origin, &boost, false, cx);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn save_boost(
@@ -193,12 +221,13 @@ impl BrowserWindowView {
 
     fn sync_code_editor(
         &mut self,
+        profile: &state::ProfileId,
         origin: &str,
         boost: &SiteBoost,
         force: bool,
         cx: &mut Context<Self>,
     ) {
-        let key = (origin.to_owned(), self.boosts.code_tab);
+        let key = (profile.clone(), origin.to_owned(), self.boosts.code_tab);
         if !force && self.boosts.synced_key.as_ref() == Some(&key) {
             return;
         }
@@ -223,7 +252,7 @@ impl BrowserWindowView {
                         .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(prev)));
                 }
                 if let Some(tab) = self.state.tab(tab_id.as_str()).cloned()
-                    && can_boost_tab(&tab)
+                    && state::boosts::offered(&self.state, &tab)
                 {
                     self.boosts.open_tab = Some(tab_id);
                     self.boosts.tray = BoostTray::Theme;
@@ -265,7 +294,7 @@ impl BrowserWindowView {
                     }));
                 }
                 if tray == BoostTray::Code {
-                    self.sync_code_editor(&origin, &boost, true, cx);
+                    self.sync_code_editor(&tab.profile_id, &origin, &boost, true, cx);
                 }
                 cx.notify();
             }
@@ -404,8 +433,8 @@ impl BrowserWindowView {
             }
             BoostMsg::SetCodeTab(code_tab) => {
                 self.boosts.code_tab = code_tab;
-                if let Some((_, origin, boost)) = self.active_boost_target() {
-                    self.sync_code_editor(&origin, &boost, true, cx);
+                if let Some((tab, origin, boost)) = self.active_boost_target() {
+                    self.sync_code_editor(&tab.profile_id, &origin, &boost, true, cx);
                 }
                 cx.notify();
             }
@@ -427,7 +456,7 @@ impl BrowserWindowView {
                         target.push('\n');
                     }
                     target.push_str(code);
-                    self.sync_code_editor(&origin, &boost, true, cx);
+                    self.sync_code_editor(&tab.profile_id, &origin, &boost, true, cx);
                     self.save_boost(tab.profile_id, origin, boost, window, cx);
                 }
             }
@@ -449,7 +478,7 @@ impl BrowserWindowView {
                         .send(HostCommand::Boost(BoostCommand::ClearGhostPreview(tab.id)));
                     self.dispatch(
                         Action::Boost(BoostEdit {
-                            profile: tab.profile_id,
+                            profile: tab.profile_id.clone(),
                             origin: origin.clone(),
                             boost: None,
                         }),
@@ -458,7 +487,13 @@ impl BrowserWindowView {
                     );
                     self.boosts.synced_key = None;
                     if self.boosts.tray == BoostTray::Code {
-                        self.sync_code_editor(&origin, &SiteBoost::default(), true, cx);
+                        self.sync_code_editor(
+                            &tab.profile_id,
+                            &origin,
+                            &SiteBoost::default(),
+                            true,
+                            cx,
+                        );
                     }
                     cx.notify();
                 }

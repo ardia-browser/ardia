@@ -5,9 +5,12 @@ use std::collections::HashSet;
 use theme::ProfileTheme;
 use url::Url;
 
+use crate::engines::page_engine_of;
 use crate::ids::ProfileId;
 use crate::json::Fields;
-use crate::model::Millis;
+use crate::model::{Millis, PageEngine};
+use crate::state::BrowserState;
+use crate::tabs::Tab;
 
 pub const DOCUMENT: &str = "boosts.json";
 pub const VERSION: u64 = 1;
@@ -194,6 +197,12 @@ pub fn canonical_origin(raw: &str) -> Option<String> {
     valid.then_some(origin)
 }
 
+pub fn offered(state: &BrowserState, tab: &Tab) -> bool {
+    !tab.profile_id.is_incognito()
+        && canonical_origin(&tab.url).is_some()
+        && page_engine_of(state, tab) == PageEngine::Chromium
+}
+
 pub fn is_safe_selector_bytes(bytes: &[u8]) -> bool {
     if bytes.is_empty() || bytes.len() > MAX_SELECTOR_BYTES {
         return false;
@@ -212,7 +221,7 @@ pub fn is_safe_selector_bytes(bytes: &[u8]) -> bool {
 }
 
 pub fn sanitize_selector(raw: &str) -> Option<String> {
-    let trimmed = raw.trim();
+    let trimmed = raw.trim_matches([' ', '\t', '\n', '\u{c}', '\r']);
     let ok = is_safe_selector_bytes(trimmed.as_bytes()) && !trimmed.chars().any(char::is_control);
     ok.then(|| trimmed.to_owned())
 }
@@ -261,6 +270,9 @@ fn sanitize_group(group: ZappedGroup) -> Option<ZappedGroup> {
 impl SiteBoost {
     pub fn sanitized(mut self) -> Self {
         self.size_pct = clamp_size_pct(self.size_pct);
+        self.theme = self
+            .theme
+            .and_then(|theme| ProfileTheme::sanitize(&theme.to_value()));
         self.css = sanitize_code(&self.css);
         self.js = sanitize_code(&self.js);
         let mut seen = HashSet::new();

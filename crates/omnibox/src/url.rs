@@ -849,7 +849,7 @@ const SITE_TRACKERS: [(&[&str], &[&str], &[&str]); 11] = [
         &[],
     ),
     (&["open.spotify.com"], &["si", "nd", "context"], &[]),
-    (&["instagram.com"], &["igsh", "img_index"], &[]),
+    (&["instagram.com"], &["igsh"], &[]),
     (
         &["x.com", "twitter.com"],
         &["s", "t", "ref_src", "ref_url"],
@@ -1559,6 +1559,65 @@ mod tests {
             Some(PasteAction::Search("two words".into()))
         );
         assert_eq!(classify_paste("   "), None);
+    }
+
+    #[test]
+    fn cleaned_links_keep_what_they_point_to_on_every_tracked_site() {
+        let cases = [
+            (
+                "https://www.youtube.com/watch?v=abc&list=PL1&index=2&t=42",
+                "si=share",
+            ),
+            ("https://open.spotify.com/episode/abc?t=90", "si=share"),
+            (
+                "https://www.instagram.com/p/example/?img_index=3",
+                "igsh=share",
+            ),
+            ("https://x.com/search?q=ardia&f=live", "s=20"),
+            ("https://www.threads.com/search?q=ardia", "xmt=share"),
+            ("https://www.tiktok.com/search?q=ardia", "_t=share"),
+            (
+                "https://www.linkedin.com/jobs/search/?currentJobId=7",
+                "trk=share",
+            ),
+            (
+                "https://www.reddit.com/r/a/comments/b/c/d/?context=3",
+                "share_id=share",
+            ),
+            ("https://medium.com/search?q=ardia", "source=share"),
+            (
+                "https://www.facebook.com/photo/?fbid=1&set=a.2",
+                "mibextid=share",
+            ),
+            ("https://www.amazon.com/s?k=desk&page=2", "qid=1"),
+        ];
+        for (hosts, ..) in SITE_TRACKERS {
+            assert!(
+                cases.iter().any(|(link, _)| {
+                    let host = host_of(link);
+                    hosts.contains(&host.strip_prefix("www.").unwrap_or(&host))
+                }),
+                "add a link whose parameters must survive for {hosts:?}"
+            );
+        }
+        for (link, tracker) in cases {
+            for shared in [
+                link.to_owned(),
+                format!("{link}&{tracker}&utm_source=chat"),
+                link.replacen('?', &format!("?{tracker}&"), 1),
+            ] {
+                assert_eq!(
+                    crate::copied_link::copied_links([("", shared.as_str())], false),
+                    link,
+                    "{shared}"
+                );
+                assert_eq!(
+                    classify_paste(&shared),
+                    Some(PasteAction::Go(link.into())),
+                    "{shared}"
+                );
+            }
+        }
     }
 
     #[test]

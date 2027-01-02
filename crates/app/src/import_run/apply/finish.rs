@@ -1,5 +1,11 @@
 use super::*;
 
+pub(super) enum DoneCount {
+    None,
+    Add,
+    Max(std::rc::Rc<std::cell::Cell<usize>>),
+}
+
 const PROFILE_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
 const PROFILE_POLL: std::time::Duration = std::time::Duration::from_millis(40);
 
@@ -133,7 +139,17 @@ impl AppCoordinator {
                         coordinator.show_imported(&job.profile, kind);
                     }
                     let tally = tallies.entry(kind).or_default();
-                    tally.done += landed;
+                    match &job.count_done {
+                        DoneCount::None => {}
+                        DoneCount::Add => tally.done += landed,
+                        DoneCount::Max(high) => {
+                            let prev = high.get();
+                            if landed > prev {
+                                high.set(landed);
+                                tally.done += landed - prev;
+                            }
+                        }
+                    }
                     tally.problems.extend(problems);
                 }
             }

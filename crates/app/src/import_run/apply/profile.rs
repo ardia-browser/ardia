@@ -26,6 +26,7 @@ pub(super) fn favicons_later(
     let profile = profile.clone();
     later.push(Later {
         kind: None,
+        count_done: finish::DoneCount::None,
         profile: profile.clone(),
         bookmarks: false,
         work: Box::new(move |coordinator| {
@@ -40,11 +41,16 @@ impl AppCoordinator {
         &self,
         plan: &ImportPlan,
         cancel: &Arc<AtomicBool>,
-        destination: ProfileId,
+        homes: DataHomes,
         profile: ReadProfile,
         favicons: &[ImportedFavicon],
         batch: &mut ImportBatch,
     ) {
+        let DataHomes {
+            destination,
+            heads,
+            containers,
+        } = homes;
         let ImportBatch {
             tallies,
             sidebar_problems,
@@ -68,14 +74,17 @@ impl AppCoordinator {
             ));
         }
         favicons_later(later, &destination, favicons, data_urls);
-        let mut defer = |kind: &'static str, bookmarks: bool, work: Work| {
-            later.push(Later {
-                kind: Some(kind),
-                profile: destination.clone(),
-                bookmarks,
-                work,
-            });
-        };
+        let mut elsewhere: Vec<Later> = Vec::new();
+        let mut defer =
+            |kind: &'static str, bookmarks: bool, count_done: finish::DoneCount, work: Work| {
+                later.push(Later {
+                    kind: Some(kind),
+                    count_done,
+                    profile: destination.clone(),
+                    bookmarks,
+                    work,
+                });
+            };
         if let Some(tree) = profile.bookmarks {
             tallies.entry("bookmarks").or_default();
             match tree {
@@ -84,6 +93,7 @@ impl AppCoordinator {
                     defer(
                         "bookmarks",
                         true,
+                        finish::DoneCount::Add,
                         Box::new(move |coordinator| {
                             coordinator
                                 .merge_import(&into, &label, &tree)
@@ -107,6 +117,7 @@ impl AppCoordinator {
                     defer(
                         "history",
                         false,
+                        finish::DoneCount::Add,
                         Box::new(move |coordinator| {
                             coordinator.import_history(&into, entries, &stop)
                         }),
@@ -119,14 +130,41 @@ impl AppCoordinator {
             tallies.entry("passwords").or_default();
             match passwords {
                 Ok(found) => {
-                    let (into, stop) = (destination.clone(), Arc::clone(cancel));
-                    defer(
-                        "passwords",
-                        false,
-                        Box::new(move |coordinator| {
-                            coordinator.import_passwords(&into, found, &stop)
-                        }),
-                    );
+                    if !found.is_empty() {
+                        let state = self.store.snapshot();
+                        let reported = std::rc::Rc::new(std::cell::Cell::new(false));
+                        let counted = std::rc::Rc::new(std::cell::Cell::new(0));
+                        let mut stores = HashSet::from([state.engine_profile(&destination)]);
+                        for home in &heads {
+                            if !stores.insert(state.engine_profile(home)) {
+                                continue;
+                            }
+                            let (into, stop, copy, told) = (
+                                home.clone(),
+                                Arc::clone(cancel),
+                                found.clone(),
+                                std::rc::Rc::clone(&reported),
+                            );
+                            elsewhere.push(Later {
+                                kind: Some("passwords"),
+                                count_done: finish::DoneCount::Max(std::rc::Rc::clone(&counted)),
+                                profile: home.clone(),
+                                bookmarks: false,
+                                work: Box::new(move |coordinator| {
+                                    coordinator.import_passwords(&into, copy, &stop, told)
+                                }),
+                            });
+                        }
+                        let (into, stop) = (destination.clone(), Arc::clone(cancel));
+                        defer(
+                            "passwords",
+                            false,
+                            finish::DoneCount::Max(counted),
+                            Box::new(move |coordinator| {
+                                coordinator.import_passwords(&into, found, &stop, reported)
+                            }),
+                        );
+                    }
                 }
                 Err(problem) => tallies
                     .entry("passwords")
@@ -139,17 +177,41 @@ impl AppCoordinator {
             tallies.entry("cookies").or_default();
             match cookies {
                 Ok(found) => {
-                    let (into, stop) = (destination.clone(), Arc::clone(cancel));
-                    defer(
-                        "cookies",
-                        false,
-                        Box::new(move |coordinator| {
-                            coordinator.import_cookies(&into, found, &stop)
-                        }),
-                    );
+                    if !found.is_empty() {
+                        let (into, stop) = (destination.clone(), Arc::clone(cancel));
+                        defer(
+                            "cookies",
+                            false,
+                            finish::DoneCount::Add,
+                            Box::new(move |coordinator| {
+                                coordinator.import_cookies(&into, found, &stop)
+                            }),
+                        );
+                    }
                 }
                 Err(problem) => tallies.entry("cookies").or_default().problems.push(problem),
             }
+        }
+        for (container, found) in profile.container_cookies {
+            if found.is_empty() {
+                continue;
+            }
+            let Some(home) = containers.get(&container) else {
+                tallies
+                    .entry("cookies")
+                    .or_default()
+                    .problems
+                    .push(format!("{}: {NOT_OPEN}", plural(found.len(), "cookie")));
+                continue;
+            };
+            let (into, stop) = (home.clone(), Arc::clone(cancel));
+            elsewhere.push(Later {
+                kind: Some("cookies"),
+                count_done: finish::DoneCount::Add,
+                profile: home.clone(),
+                bookmarks: false,
+                work: Box::new(move |coordinator| coordinator.import_cookies(&into, found, &stop)),
+            });
         }
         for (kind, found) in [
             (
@@ -172,6 +234,7 @@ impl AppCoordinator {
                     defer(
                         kind,
                         false,
+                        finish::DoneCount::Add,
                         Box::new(move |coordinator| {
                             coordinator.import_autofill(&into, addresses, cards, &stop, counted)
                         }),
@@ -180,6 +243,7 @@ impl AppCoordinator {
                 Err(problem) => tallies.entry(kind).or_default().problems.push(problem),
             }
         }
+        later.append(&mut elsewhere);
         if let Some(tabs) = profile.tabs {
             tallies.entry("tabs").or_default();
             match tabs {

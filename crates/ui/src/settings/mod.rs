@@ -1,5 +1,6 @@
 pub mod add_extension;
 pub mod automations;
+mod close_command;
 mod confirmations;
 pub mod containers;
 pub mod data;
@@ -1828,12 +1829,7 @@ impl SettingsWindowView {
                         other.ends_with(":true"),
                     ));
             }
-            "std:closeWindow:" | "closeWindow" | "closeTab" => {
-                if !self.query.trim().is_empty() {
-                    telemetry::counts::count("settings_searches_closed");
-                }
-                window.remove_window()
-            }
+            "std:closeWindow:" | "closeWindow" | "closeTab" => self.close_by_command(id, window),
             "settings:makeDefaultBrowser" => {
                 self.host.make_default_browser();
                 self.refresh_system(cx);

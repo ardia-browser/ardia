@@ -17,7 +17,7 @@ use state::shortcuts::{
 use crate::primitives::text_input;
 
 mod contexts;
-use contexts::{contexts_for, predicates};
+use contexts::{contexts_for, contexts_on, predicates};
 
 #[derive(Clone, PartialEq, Eq, Debug, gpui::Action)]
 #[action(namespace = ardia_ui, no_json)]
@@ -554,7 +554,7 @@ fn command_bindings_on(
         if handled_by_platform_on(platform, &source.id) {
             continue;
         }
-        for name in contexts_for(&source.id) {
+        for name in contexts_on(platform, &source.id) {
             let Some((_, predicate)) = predicates.iter().find(|(known, _)| known == name) else {
                 continue;
             };
@@ -1045,6 +1045,25 @@ mod tests {
             Some(glyph("⌘+").format(Platform::current())),
             "German + has its own key while = is Shift and 0, so Zoom In shows ⌘+"
         );
+    }
+
+    #[gpui::test]
+    fn close_tab_reaches_settings_where_no_menu_brings_it(cx: &mut gpui::TestAppContext) {
+        let settings = [
+            gpui::KeyContext::parse(&format!("{APP_CONTEXT} {SETTINGS_CONTEXT}"))
+                .expect("the Settings context"),
+        ];
+        for (platform, keys, expected) in [
+            (Platform::Linux, "ctrl-w", Some("closeTab")),
+            (Platform::Windows, "ctrl-w", Some("closeTab")),
+            (Platform::Mac, "cmd-w", None),
+            (Platform::Linux, "ctrl-shift-k", None),
+        ] {
+            cx.update(|cx| bind_for(platform, cx));
+            let keystroke = gpui::Keystroke::parse(keys).expect("keys");
+            let command = cx.read(|cx| reserved_command_for(&keystroke, &settings, cx));
+            assert_eq!(command.as_deref(), expected, "{platform:?} {keys}");
+        }
     }
 
     #[test]

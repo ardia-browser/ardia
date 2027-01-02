@@ -1,0 +1,30 @@
+id: field-styled-only-when-made
+language: rust
+severity: error
+message: "a text field styled where it's made keeps those colors after the theme or appearance changes, so its cursor can vanish"
+note: "Make the field plain and call set_style with the current palette where its owner draws it or follows a new look (pages::shell::search_field, BrowserWindowView::sync_input_styles). History, Downloads and the bookmark dialogs kept a white cursor on a white field (#16150). text_prompt.rs is fixed by #15040 and setup_screen.rs by #14827: drop each from ignores once it lands."
+files:
+  - crates/ui/src/**
+ignores:
+  - crates/**/tests/**
+  - crates/**/tests.rs
+  - crates/**/*_tests.rs
+  - crates/ui/src/alert/text_prompt.rs
+  - crates/ui/src/onboarding/setup_screen.rs
+rule:
+  all:
+    - pattern: $FIELD.set_style($$$)
+    - inside:
+        kind: expression_statement
+        follows:
+          stopBy: end
+          kind: let_declaration
+          all:
+            - has:
+                field: pattern
+                pattern: $FIELD
+            - has:
+                field: value
+                regex: ^(\w+::)*TextInput::\w+\(
+    - not:
+        matches: in-test-code

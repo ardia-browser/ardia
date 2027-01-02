@@ -99,6 +99,7 @@ public protocol TabGrouping: AnyObject, Observable {
 
 nonisolated public enum TabGroupCopy {
   public static let tidyTabs = String(localized: "Tidy Tabs")
+  public static let tabGroups = String(localized: "Tab Groups")
   public static let newGroup = String(localized: "New Group…")
   public static let newGroupTitle = String(localized: "New Group")
   public static let addToGroup = String(localized: "Add to Group")

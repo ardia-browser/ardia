@@ -16,7 +16,7 @@ import urllib.parse
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-LINUX_SCRIPTS = ROOT / "scripts/build/linux"
+LINUX_SCRIPTS = ROOT / "scripts/platform/linux"
 sys.path.insert(0, str(LINUX_SCRIPTS))
 PIN = ROOT / "spec/data/official-plugins.json"
 HISTORY = ROOT / "spec/data/official-plugins-history.json"
@@ -374,7 +374,7 @@ def linux_runtime_files():
     try:
         import runtime_files
     except ImportError as error:
-        fail(f"checking a Linux artifact's ELF page sizes needs {LINUX_SCRIPTS}/runtime_files.py, which this checkout lacks ({error}): add scripts/build/linux to its sparse checkout")
+        fail(f"checking a Linux artifact's ELF page sizes needs {LINUX_SCRIPTS}/runtime_files.py, which this checkout lacks ({error}): add scripts/platform/linux to its sparse checkout")
     return runtime_files
 
 

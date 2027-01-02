@@ -51,7 +51,7 @@ import urllib.request
 import zipfile
 import zlib
 
-sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/build/linux"))
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[3] / "scripts/platform/linux"))
 from interruptible import Pool as worker_pool, completed, result as result_of, run
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))

@@ -356,6 +356,7 @@ struct Recorded {
     toasts_shown: Vec<(WindowId, u64)>,
     editing_pages: HashMap<TabId, Option<bool>>,
     page_slots: Vec<(TabId, engine::PageSlot)>,
+    page_area: Option<(engine::Rect, [i32; 2])>,
     page_holes: Vec<(TabId, engine::PageHole)>,
     mounted_viewports: HashMap<WindowId, Vec<TabId>>,
     page_presses: std::collections::HashSet<WindowId>,
@@ -2010,6 +2011,10 @@ impl UiHost for MockUiHost {
         let mut recorded = self.recorded.lock();
         recorded.page_slots = frames;
         recorded.page_holes = holes;
+    }
+
+    fn page_area(&self, _: WindowId, area: engine::Rect, dips: [i32; 2]) {
+        self.recorded.lock().page_area = Some((area, dips));
     }
 
     fn devtools_layout(&self, tab_id: TabId, _size: [f32; 2]) -> Option<engine::DevToolsLayout> {

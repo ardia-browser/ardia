@@ -51,7 +51,7 @@ class BlockingSettings(private val store: BlockingStore) {
             blocksAds = store.boolean(KEY_ADS) ?: true,
             blocksTrackers = store.boolean(KEY_TRACKERS) ?: true,
             hidesCookieBanners = store.boolean(KEY_COOKIES) ?: true,
-            exemptHosts = store.strings(KEY_EXEMPT)?.toSet() ?: emptySet(),
+            exemptHosts = store.strings(KEY_EXEMPT)?.let(::sites) ?: emptySet(),
         ),
     )
 
@@ -168,9 +168,12 @@ class BlockingSettings(private val store: BlockingStore) {
         internal const val OWNER_BIT = 8
 
         fun normalize(host: String): String {
-            val lower = host.lowercase().trim('.', ' ')
-            return if (lower.startsWith("www.")) lower.substring(4) else lower
+            var site = host.lowercase().trim('.', ' ')
+            while (site.startsWith("www.") && site[4] !in ". ") site = site.substring(4)
+            return site
         }
+
+        fun sites(hosts: Iterable<String>): Set<String> = hosts.map(::normalize).filter { it.isNotEmpty() }.toSet()
     }
 }
 

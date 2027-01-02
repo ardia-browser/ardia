@@ -1,0 +1,12 @@
+diff --git a/content/browser/renderer_host/render_widget_host_impl.cc b/content/browser/renderer_host/render_widget_host_impl.cc
+--- a/content/browser/renderer_host/render_widget_host_impl.cc
++++ b/content/browser/renderer_host/render_widget_host_impl.cc
+@@ -1366,7 +1366,7 @@ bool RenderWidgetHostImpl::SynchronizeVisualProperties(
+   UpdateFullscreenGrantCount();
+ 
+   // Throttle to one update at a time.
+-  if (visual_properties_ack_pending_) {
++  if (visual_properties_ack_pending_ && !is_hidden_) {
+     return false;
+   }
+ 

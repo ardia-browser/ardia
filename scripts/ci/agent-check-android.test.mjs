@@ -34,12 +34,12 @@ const run = (script, args, cwd, env) =>
 test("only a command that reaches the Android build asks for the core, also through other scripts", bash, (t) => {
   const cwd = folder(t, {
     "lab/outer.sh": "bash lab/inner.sh\n",
-    "lab/inner.sh": "scripts/mobile/build-android-core.sh --abi arm64-v8a\n",
+    "lab/inner.sh": "scripts/platform/mobile/build-android-core.sh --abi arm64-v8a\n",
     "lab/loop.sh": "bash lab/loop.sh\n",
     "lab/plain.sh": "node --test a.test.mjs\n",
   });
   for (const [command, wanted] of [
-    ["scripts/mobile/build-android-core.sh --host", true],
+    ["scripts/platform/mobile/build-android-core.sh --host", true],
     ["bash -c 'cd apps/android && ./gradlew test'", true],
     ["python3 -I scripts/dev/film-android --on-runner --api 35", true],
     ["bash lab/outer.sh", true],
@@ -61,7 +61,7 @@ test("only a command that reaches the Android build asks for the core, also thro
 test("a restored core stays only when the build script finds it current, and never on the word of ARDIA_MOBILE_PREBUILT", bash, (t) => {
   const checker = (status) => `#!/bin/bash\n[ -z "\${ARDIA_MOBILE_PREBUILT:-}" ] || exit 0\necho "$*" > asked\nexit ${status}\n`;
   for (const [status, kept] of [[0, true], [1, false]]) {
-    const cwd = folder(t, { "scripts/mobile/build-android-core.sh": checker(status), [`${CORE}/stamps/kotlin`]: "x", env: "" });
+    const cwd = folder(t, { "scripts/platform/mobile/build-android-core.sh": checker(status), [`${CORE}/stamps/kotlin`]: "x", env: "" });
     const result = run(SCRIPT, ["verify"], cwd, { GITHUB_ENV: join(cwd, "env"), ARDIA_MOBILE_PREBUILT: "1" });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(readFileSync(join(cwd, "asked"), "utf8"), "--check --abi arm64-v8a,x86_64 --host\n");
@@ -98,7 +98,7 @@ test("main's copy comes only from a push run of ci.yml", bash, (t) => {
 test("the release's key covers every file the shared one hashes, and agent runs restore the core but never save it", () => {
   const listed = (job) => /git ls-tree HEAD -- (.*) \| git hash-object --stdin/.exec(steps("release-mobile.yml", job).find(({ id }) => id === "core-sources").run)[1].split(" ").sort();
   const shared = [.../ANDROID_CORE_FILES = \(([\s\S]*?)\n\)/.exec(read("scripts/ci/mobile-lock-hash.py"))[1].matchAll(/"([^"]+)"/g)].map(([, file]) => file);
-  assert.ok(shared.includes("scripts/mobile/build-android-core.sh"));
+  assert.ok(shared.includes("scripts/platform/mobile/build-android-core.sh"));
   assert.deepEqual(listed("android"), [...shared, "Cargo.toml", "crates"].sort(), "a commit from before --android-sources hashes the same files and all of crates/");
   const spelled = readdirSync(join(REPO, ".github/workflows")).filter((file) => read(`.github/workflows/${file}`).includes("mobile-core-android-prebuilt-arm64-"));
   assert.deepEqual(spelled, ["release-mobile.yml"], "the others take it from .github/actions/android-core");

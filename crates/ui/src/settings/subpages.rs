@@ -49,7 +49,7 @@ pub use extensions::{extensions_header, extensions_of, installed_extensions_list
 use install_sheet::install_sheet;
 use menu_popup::{MenuItem, menu_popup};
 pub(crate) use passwords::PasswordRow;
-use passwords::{passwords_list, reveal_password, unlocked};
+use passwords::{password_name, password_named, reveal_password, unlocked};
 use search_pages::{
     SEARCH_FIELD_NAMES, brand_swatch, other_engines_page, run_engine, run_site_search,
     site_search_page,
@@ -368,12 +368,9 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
         view.host.as_ref(),
         SettingsQuery::Passwords(profile.clone()),
         |value| {
-            value.as_ref().map(|v| {
-                data::passwords_of(v)
-                    .into_iter()
-                    .map(PasswordRow::new)
-                    .collect()
-            })
+            value
+                .as_ref()
+                .map(|v| PasswordRow::list(data::passwords_of(v)))
         },
     );
     let query = view.sub.query.clone();
@@ -394,17 +391,16 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
             .passwords_shown
             .get((Same(list.clone()), query.clone()), |(list, query)| {
                 let wanted = query.trim().to_lowercase();
-                let indices = list
-                    .0
+                let rows = list.0.as_deref().unwrap_or_default();
+                let indices = rows
                     .iter()
-                    .flatten()
                     .enumerate()
                     .filter(|(_, saved)| saved.matches(&wanted))
                     .map(|(index, _)| index)
                     .collect();
                 Listed::new(
                     indices,
-                    |index| format!("password:{index}"),
+                    |index: &usize| format!("password:{}", rows[*index].key),
                     |_| DESCRIBED_ROW_ESTIMATE,
                 )
             });
@@ -439,17 +435,17 @@ fn passwords_page(view: &SettingsWindowView, profile: &ProfileId) -> AnyElement 
             &shown,
             |ix| {
                 let index = shown.rows[ix];
-                let saved = &saved_rows[index].saved;
+                let PasswordRow { key, saved, .. } = &saved_rows[index];
                 let username = if saved.username.is_empty() {
                     "(no username)".to_owned()
                 } else {
                     saved.username.clone()
                 };
                 let emit = view.emit.clone();
-                let open = format!("{COMMAND}password:{index}");
+                let open = format!("{COMMAND}password:{}", password_name(saved));
                 tagged(
                     format!("password:{index}"),
-                    row(format!("password:{index}"), &p)
+                    row(format!("password:{key}"), &p)
                         .icon(site_icon(view, profile, &saved.origin, 16.))
                         .title_line(data::host_label(&saved.origin))
                         .description(username)

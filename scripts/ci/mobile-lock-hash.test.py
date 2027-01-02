@@ -275,11 +275,11 @@ console.log(JSON.stringify(dirs.filter(dir => plan(['crates/' + dir + '/src/lib.
         self.assertIn("mobile-ux", local_crates)
         mobile_core = (REPO / ".github/workflows/_mobile.yml").read_text(encoding="utf-8")
         release = (REPO / ".github/workflows/release-mobile.yml").read_text(encoding="utf-8")
-        self.assertIn("scripts/mobile/build-core.sh --force --sim-only --profile mobile-ci", mobile_core)
+        self.assertIn("scripts/platform/mobile/build-core.sh --force --sim-only --profile mobile-ci", mobile_core)
         self.assertIn("uses: ./.github/actions/android-core", mobile_core)
         self.assertIn("lock_hash: ${{ steps.mobile-lock.outputs.hash }}", mobile_core)
         android_core = (REPO / ".github/actions/android-core/action.yml").read_text(encoding="utf-8")
-        build_core = (REPO / "scripts/mobile/build-core.sh").read_text(encoding="utf-8")
+        build_core = (REPO / "scripts/platform/mobile/build-core.sh").read_text(encoding="utf-8")
         self.assertIn("scripts/ci/mobile-lock-hash.py\" --android-sources", android_core)
         self.assertIn("mobile-ci-v2-${{ inputs.lock_hash }}-${{ steps.sources.outputs.hash }}\n", android_core)
         self.assertNotIn("hashFiles", android_core)
@@ -370,7 +370,7 @@ console.log(JSON.stringify(dirs.filter(dir => plan(['crates/' + dir + '/src/lib.
         self.assertLessEqual(outside, set(MODULE.IOS_CORE_FILES))
 
     def test_ios_sources_are_the_files_build_core_hashes(self):
-        build_core = (REPO / "scripts/mobile/build-core.sh").read_text(encoding="utf-8")
+        build_core = (REPO / "scripts/platform/mobile/build-core.sh").read_text(encoding="utf-8")
         listed = re.search(r"git ls-files -s -- ([\s\S]*?)\n    git diff", build_core)[1]
         names = {name for name in re.findall(r"[\w./-]+", listed) if "/" in name or "." in name}
         names = {name for name in names if not name.startswith("crates/")} | {"spec/data/tlds.ts", "spec/data/bangList.json"}

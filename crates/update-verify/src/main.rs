@@ -594,9 +594,9 @@ fn main() -> ExitCode {
 mod tests {
     use super::*;
 
-    const RELEASE_PEM: &str = include_str!("../../../scripts/linux/linux-update.pem");
+    const RELEASE_PEM: &str = include_str!("../../../scripts/platform/linux/linux-update.pem");
     const WINDOWS_RELEASE_PEM: &str =
-        include_str!("../../../scripts/build/windows/windows-update.pem");
+        include_str!("../../../scripts/platform/windows/windows-update.pem");
 
     #[test]
     fn the_release_pem_is_the_core_release_key() {

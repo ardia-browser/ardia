@@ -280,7 +280,7 @@ class WindowsScreen:
 
 class X11Screen:
     def __init__(self):
-        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'build/linux'))
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parents[2] / 'platform/linux'))
         import x11_click
         self.x11 = x11_click
         if not output('xdotool', 'getmouselocation'):

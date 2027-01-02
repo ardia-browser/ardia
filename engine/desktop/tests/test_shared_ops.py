@@ -674,6 +674,8 @@ class ListValue {
   void Append(DictValue v);
   size_t size() const;
   const Value& operator[](size_t i) const;
+  auto begin() const { return items_.begin(); }
+  auto end() const { return items_.end(); }
   std::vector<Value> items_;
 };
 class DictValue {
@@ -2330,12 +2332,15 @@ class DesktopTabObserver {
 #define ARDIA_DESKTOP_AC_DESKTOP_HOST_CORE_H_
 #include <map>
 #include <string>
+#include "ardia/desktop/ac_desktop_page_area.h"
 #include "base/auto_reset.h"
 #include "chrome/browser/ui/browser.h"
 #include "content/public/browser/web_contents.h"
 namespace ardia::desktop {
 class DesktopHostCore {
  public:
+  DesktopPageAreas& page_areas() { return page_areas_; }
+  DesktopPageAreas page_areas_;
   static Browser* BrowserOf(content::WebContents* wc) {
     auto it = Browsers().find(wc);
     return it == Browsers().end() ? nullptr : it->second;
@@ -2546,6 +2551,46 @@ void TestWindowOps() {
     return raw;
   });
   hooks.is_shutting_down = base::BindRepeating([&]() { return shutting_down; });
+
+  {
+    std::vector<uint64_t> sized;
+    DesktopPageKeys sized_only = OnlyPage("not asked yet");
+    hooks.size_hidden_pages = base::BindRepeating([&](uint64_t window, const DesktopPageKeys& only) {
+      assert(core.page_areas().Of(window));
+      sized.push_back(window);
+      sized_only = only;
+    });
+    base::ListValue keep;
+    keep.Append("pane");
+    base::DictValue args;
+    args.Set("width", 1401.0);
+    args.Set("height", 941.0);
+    args.Set("widthDip", 1121.0);
+    args.Set("heightDip", 753.0);
+    args.Set("keep", std::move(keep));
+    window_open = false;
+    auto closed = DispatchDesktopWindowOp("setPageArea", args, 10, hooks);
+    assert(closed && closed->GetDict().FindString("error"));
+    assert(!core.page_areas().Of(10) && sized.empty());
+    window_open = true;
+    auto taken = DispatchDesktopWindowOp("setPageArea", args, 10, hooks);
+    assert(taken && !taken->GetDict().FindString("error"));
+    assert(core.page_areas().ForHiddenPage(10, "a")->width_px == 1401);
+    assert(core.page_areas().ForHiddenPage(10, "a")->height_px == 941);
+    assert(core.page_areas().ForHiddenPage(10, "a")->width_dip == 1121);
+    assert(core.page_areas().ForHiddenPage(10, "a")->height_dip == 753);
+    assert(!core.page_areas().ForHiddenPage(10, "pane"));
+    assert(sized == std::vector<uint64_t>{10} && !sized_only);
+    DispatchDesktopWindowOp("setPageArea", args, 10, hooks);
+    assert(sized.size() == 1);
+    args.Set("keep", base::ListValue());
+    DispatchDesktopWindowOp("setPageArea", args, 10, hooks);
+    assert(sized.size() == 2 && sized_only == OnlyPage("pane"));
+    args.Set("width", 0.0);
+    auto empty = DispatchDesktopWindowOp("setPageArea", args, 10, hooks);
+    assert(empty && empty->GetDict().FindString("error"));
+    assert(core.page_areas().Of(10)->width_px == 1401 && sized.size() == 2);
+  }
 
   {
     base::DictValue args;

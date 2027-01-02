@@ -70,7 +70,7 @@ pub enum SplitEmptyMsg {
     HoverTab(TabId),
     HoverItem(String),
     PickTab(TabId),
-    PickItem(usize),
+    PickItem(Suggestion),
 }
 
 pub struct SplitEmptyPane {
@@ -215,11 +215,23 @@ pub fn shows_split_empty(state: &BrowserState, tab: &Tab) -> bool {
 }
 
 impl BrowserWindowView {
-    pub(crate) fn sync_split_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chrome_style = InputStyle {
+    fn split_empty_style(&self) -> InputStyle {
+        InputStyle {
             font_size: crate::primitives::tokens::type_size::title(),
             ..InputStyle::themed(&self.look, FieldSurface::Field)
-        };
+        }
+    }
+
+    pub(crate) fn restyle_split_empty(&self, cx: &mut Context<Self>) {
+        let style = self.split_empty_style();
+        for pane in self.split_empty.panes.values() {
+            pane.panel
+                .input
+                .update(cx, |input, cx| input.set_style(style, cx));
+        }
+    }
+
+    pub(crate) fn sync_split_empty(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = std::sync::Arc::clone(&self.state);
         let wanted: Vec<TabId> = self
             .active_tab()
@@ -247,7 +259,7 @@ impl BrowserWindowView {
                         text: "",
                         new_tab: None,
                         placement: CommandBarPlacementState::Field,
-                        style: chrome_style,
+                        style: self.split_empty_style(),
                     },
                     window,
                     cx,
@@ -518,18 +530,8 @@ impl BrowserWindowView {
                 self.host
                     .dispatch(Action::ReplaceSplitPane { pane: tab, tab: id });
             }
-            SplitEmptyMsg::PickItem(index) => {
-                let state = std::sync::Arc::clone(&self.state);
-                let pick = self.split_empty.panes.get(&tab).and_then(|pane| {
-                    let pane_ids = state
-                        .split_of(tab.as_str())
-                        .map(|s| s.tab_ids())
-                        .unwrap_or_default();
-                    ranked(&pane.panel.result.items, &pane_ids, &pane.typed())
-                        .get(index)
-                        .cloned()
-                });
-                if let Some(pick) = pick {
+            SplitEmptyMsg::PickItem(pick) => {
+                if self.split_empty.panes.contains_key(&tab) {
                     self.split_empty_choose(&tab, pick, window, cx);
                 }
             }
@@ -544,6 +546,7 @@ pub struct SplitEmptyView<'a> {
 
 struct RowSpec {
     id: SharedString,
+    selector: SharedString,
     leading: AnyElement,
     label: String,
     detail: Option<String>,
@@ -555,6 +558,7 @@ struct RowSpec {
 fn row(c: &Chrome, spec: RowSpec) -> AnyElement {
     let RowSpec {
         id,
+        selector,
         leading,
         label,
         detail,
@@ -563,15 +567,15 @@ fn row(c: &Chrome, spec: RowSpec) -> AnyElement {
         press,
     } = spec;
     let hover_emit = c.emit.clone();
-    let title_id = id.clone();
+    let title_selector = selector.clone();
     suggestion::button(
-        id.clone(),
+        id,
         suggestion::spoken(&label, detail.as_deref()),
         highlighted,
         c.look,
         c.emit.click(press),
     )
-    .debug_selector(move || id.to_string())
+    .debug_selector(move || selector.to_string())
     .mx(px(space::S))
     .on_hover(move |hovered, window, cx| {
         if *hovered {
@@ -582,7 +586,7 @@ fn row(c: &Chrome, spec: RowSpec) -> AnyElement {
     .child(leading)
     .child(
         suggestion::title(c.p, label, detail, None)
-            .debug_selector(move || format!("{title_id}-title")),
+            .debug_selector(move || format!("{title_selector}-title")),
     )
     .into_any_element()
 }
@@ -676,13 +680,14 @@ pub fn split_empty_state(
                 row(
                     c,
                     RowSpec {
-                        id: SharedString::from(format!("split-empty-item-{i}")),
+                        id: crate::omnibox::row_id("split-empty-item", s),
+                        selector: SharedString::from(format!("split-empty-item-{i}")),
                         leading: crate::omnibox::view::suggestion_icon(c, s, p.text_secondary),
                         label,
                         detail,
                         highlighted: i == picked,
                         hover: msg(SplitEmptyMsg::HoverItem(s.key())),
-                        press: msg(SplitEmptyMsg::PickItem(i)),
+                        press: msg(SplitEmptyMsg::PickItem(s.clone())),
                     },
                 )
             })
@@ -698,6 +703,7 @@ pub fn split_empty_state(
                     c,
                     RowSpec {
                         id: SharedString::from(format!("split-empty-tab-{}", t.id)),
+                        selector: SharedString::from(format!("split-empty-tab-{}", t.id)),
                         leading: render_favicon(&c.favicon(t), suggestion::ROW_ICON_BOX, p),
                         label,
                         detail,

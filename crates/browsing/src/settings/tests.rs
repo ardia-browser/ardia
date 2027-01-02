@@ -3,8 +3,9 @@ use std::collections::{BTreeMap, HashSet};
 use crate::archive::AutoArchiveInterval;
 
 use super::{
-    LONGEST_SITE_SEARCHES, SettingError, SettingKey, SettingValue, Settings, clamp_number,
-    engine_id, format_number, keyboard_heights, language_code, stored_search_engines,
+    EntryList, Kind, LONGEST_SITE_SEARCHES, SettingError, SettingKey, SettingValue, Settings,
+    clamp_number, engine_id, format_number, host_key, keyboard_heights, language_code,
+    stored_search_engines,
 };
 
 #[test]
@@ -304,6 +305,175 @@ fn hosts_and_dark_pages_past_the_limit_stay_stored() {
     for chosen in [&sites[1..=most], &sites[1..most]] {
         let saved = settings.set(key, &SettingValue::Text(choices(chosen)));
         assert_eq!(saved, Ok(Some(choices(chosen))));
+    }
+}
+
+#[test]
+fn a_removed_entry_stays_gone_when_a_copy_was_stored_past_the_limit() {
+    let mut checked = 0;
+    for key in SettingKey::ALL {
+        let Kind::Entries(EntryList::Texts { most, .. }) = key.kind() else {
+            continue;
+        };
+        checked += 1;
+        let entries: Vec<_> = (0..=most).map(|i| format!("s{i:05}")).collect();
+        let list = |entries: &[String]| serde_json::to_string(entries).unwrap();
+        let shown = list(&entries[..most]);
+        let (removed, hidden) = (&entries[0], &entries[most]);
+        let stored = format!(
+            r#"{},null,"{removed}","{hidden}","{removed}"]"#,
+            &shown[..shown.len() - 1]
+        );
+        let mut settings = Settings::from_pairs([(key.key(), &stored)]);
+        assert_eq!(settings.get(*key), SettingValue::Text(shown));
+
+        let fewer = list(&entries[1..most]);
+        let saved = settings
+            .set(*key, &SettingValue::Text(fewer.clone()))
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            saved,
+            format!(r#"{},null,"{hidden}"]"#, &fewer[..fewer.len() - 1])
+        );
+        assert_eq!(
+            Settings::from_pairs([(key.key(), &saved)]).get(*key),
+            SettingValue::Text(list(&entries[1..]))
+        );
+
+        let mut repeated = entries[..most].to_vec();
+        repeated.push(removed.clone());
+        assert_eq!(key.parse(&list(&repeated)), None);
+    }
+    assert_eq!(checked, 2);
+}
+
+fn site_spellings() -> BTreeMap<String, String> {
+    serde_json::from_str(include_str!("../../tests/vectors/site-spellings.json")).unwrap()
+}
+
+#[test]
+fn two_hosts_are_one_site_exactly_when_the_phones_say_so() {
+    for (host, site) in site_spellings() {
+        let key = if site.is_empty() { &host } else { &site };
+        assert_eq!(host_key(&host).as_ref(), Some(key), "{host:?}");
+    }
+    for unreadable in ["", "www.example.com\n", &"a".repeat(254)] {
+        assert_eq!(host_key(unreadable), None, "{unreadable:?}");
+    }
+}
+
+#[test]
+fn no_spelling_of_a_removed_site_comes_back_from_past_the_limit() {
+    let key = SettingKey::BlockingExemptHosts;
+    let others: Vec<_> = (0..9_999).map(|i| format!("s{i:05}.example")).collect();
+    let sites = site_spellings();
+    let site = |host: &String| match &sites[host] {
+        site if site.is_empty() => host.clone(),
+        site => site.clone(),
+    };
+    let spellings: Vec<String> = sites.keys().cloned().collect();
+    let stored = |shown: &[String], kept: &[String]| {
+        let list = |hosts: &[String]| {
+            let text = serde_json::to_string(hosts).unwrap();
+            text[1..text.len() - 1].to_owned()
+        };
+        let (shown, kept) = (list(shown), list(kept));
+        format!(r#"[{shown},null,"www.example.com\n",{kept}]"#)
+    };
+    let without = SettingValue::Text(serde_json::to_string(&others).unwrap());
+    for removed in &spellings {
+        let with = [others.as_slice(), std::slice::from_ref(removed)].concat();
+        let different = |host: &&String| site(host) != site(removed);
+        let left: Vec<_> = spellings.iter().filter(different).cloned().collect();
+
+        let mut settings = Settings::from_pairs([(key.key(), &stored(&with, &spellings))]);
+        let with = SettingValue::Text(serde_json::to_string(&with).unwrap());
+        assert_eq!(settings.get(key), with);
+        let saved = settings.set(key, &without).unwrap();
+        assert_eq!(saved, Some(stored(&others, &left)), "{removed:?}");
+    }
+}
+
+#[test]
+fn turning_a_site_on_and_off_drops_its_spellings_past_the_limit() {
+    let key = SettingKey::BlockingExemptHosts;
+    let mut hosts: Vec<_> = (0..10_000).map(|i| format!("s{i:05}.example")).collect();
+    let text = |hosts: &[String]| serde_json::to_string(hosts).unwrap();
+    let kept = ["www.example.com", "later.example"].map(str::to_owned);
+    let all = [hosts.as_slice(), &kept].concat();
+    let mut settings = Settings::from_pairs([(key.key(), text(&all))]);
+    hosts[0] = "Example.com".into();
+    for chosen in [&hosts[..], &hosts[1..]] {
+        let saved = settings.set(key, &SettingValue::Text(text(chosen)));
+        let expected = [chosen, &kept[1..]].concat();
+        assert_eq!(saved, Ok(Some(text(&expected))));
+    }
+}
+
+#[test]
+fn filter_lists_whose_ids_differ_only_in_case_or_www_are_different() {
+    let key = SettingKey::FilterSelection;
+    let mut ids: Vec<_> = (0..1_000).map(|i| format!("f{i:04}")).collect();
+    ids[0] = "easylist".into();
+    let text = |ids: &[String]| serde_json::to_string(ids).unwrap();
+    let kept = ["EasyList", "www.easylist"].map(str::to_owned);
+    let all = [ids.as_slice(), &kept].concat();
+    let mut settings = Settings::from_pairs([(key.key(), text(&all))]);
+    let saved = settings.set(key, &SettingValue::Text(text(&ids[1..])));
+    assert_eq!(saved, Ok(Some(text(&all[1..]))));
+}
+
+#[test]
+fn removing_entries_drops_every_copy_and_nothing_else_from_any_short_list() {
+    let list = EntryList::Texts {
+        most: 2,
+        key: |text| (!text.is_empty()).then(|| text.to_lowercase()),
+    };
+    let choices = [Some("a"), Some("A"), Some("b"), Some("c"), Some(""), None];
+    for length in 0..=5 {
+        for mut code in 0..choices.len().pow(length) {
+            let stored: Vec<_> = (0..length)
+                .map(|_| {
+                    let choice = choices[code % choices.len()];
+                    code /= choices.len();
+                    choice
+                })
+                .collect();
+            let raw = serde_json::to_string(&stored).unwrap();
+            let (readable, kept) = list.load(&raw).unwrap();
+            let readable: Vec<Option<&str>> = serde_json::from_str(&readable).unwrap();
+            let holds = |entries: &[Option<&str>], site: &str| {
+                let mut texts = entries.iter().flatten();
+                texts.any(|text| text.eq_ignore_ascii_case(site))
+            };
+            let one = |site| vec![Some(site)];
+            for removed in [vec![], one("a"), one("b"), one("c"), readable.clone()] {
+                if removed.iter().flatten().any(|site| !holds(&readable, site)) {
+                    continue;
+                }
+                let mut left = readable.clone();
+                left.retain(|entry| !holds(&removed, entry.unwrap()));
+                let chosen = serde_json::to_string(&left).unwrap();
+                let saved = kept.clone().join_to(&chosen).unwrap();
+                let saved: Vec<Option<&str>> = serde_json::from_str(&saved).unwrap();
+                let unreadable = |entries: &[Option<&str>]| -> Vec<bool> {
+                    entries
+                        .iter()
+                        .filter(|entry| entry.is_none_or(str::is_empty))
+                        .map(Option::is_none)
+                        .collect()
+                };
+                assert_eq!(unreadable(&saved), unreadable(&stored), "{raw} {removed:?}");
+                for site in ["a", "b", "c"] {
+                    assert_eq!(
+                        holds(&saved, site),
+                        holds(&stored, site) && !holds(&removed, site),
+                        "{site} in {raw} without {removed:?}"
+                    );
+                }
+            }
+        }
     }
 }
 

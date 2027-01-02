@@ -11,9 +11,9 @@ const { package: packaging, sign, test: verify } = workflows["_os-linux"].jobs;
 const { run } = verify.steps.find(({ name }) => name === "Verify packages, install and smoke test");
 const bash = { skip: process.platform === "win32" && "drives bash scripts" };
 const CHECKS = {
-  deb: "scripts/build/linux/deb-install-test.sh",
-  rpm: "scripts/build/linux/rpm-install-test.sh",
-  flatpak: "scripts/build/linux/flatpak-install-test.sh",
+  deb: "scripts/platform/linux/deb-install-test.sh",
+  rpm: "scripts/platform/linux/rpm-install-test.sh",
+  flatpak: "scripts/platform/linux/flatpak-install-test.sh",
   appimage: "scripts/ci/desktop.sh",
 };
 
@@ -25,7 +25,7 @@ function verifyRelease(t, broken = {}) {
     writeFileSync(join(dir, path), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
   };
   script("bin/timeout", 'echo "$1 $2 $3" >>"$RUNNER_TEMP/limits"\nshift 3\nexec "$@"');
-  script("scripts/build/linux/release-assets.sh", `echo "$*" >"$RUNNER_TEMP/assets.ran"\n${broken.assets ?? ""}`);
+  script("scripts/platform/linux/release-assets.sh", `echo "$*" >"$RUNNER_TEMP/assets.ran"\n${broken.assets ?? ""}`);
   for (const [name, path] of Object.entries(CHECKS)) script(path, `echo "$*" >"$RUNNER_TEMP/${name}.ran"\necho "${name} says hello"\n${broken[name] ?? ""}`);
   const count = `wait() {
   [ -e "$RUNNER_TEMP/launched" ] || echo "\${#pids[@]}" >"$RUNNER_TEMP/launched"
@@ -98,7 +98,7 @@ test("the release check installs what the RPM test needs to sign on the host", (
 });
 
 test("the Flatpak encoder can use every processor of the largest packaging runner", () => {
-  const source = readFileSync(new URL("../build/linux/flatpak-xz.c", import.meta.url), "utf8");
+  const source = readFileSync(new URL("../platform/linux/flatpak-xz.c", import.meta.url), "utf8");
   const [, cap] = source.match(/cpus > (\d+) \? \1 : cpus/);
   const processors = [...packaging["runs-on"].matchAll(/blacksmith-(\d+)vcpu/g)].map(([, count]) => Number(count));
   assert.equal(processors.length, 2);

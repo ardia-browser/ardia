@@ -207,6 +207,7 @@ pub struct TabSort {
     pub order: Vec<String>,
     pub was: Vec<String>,
     pub stored: Vec<String>,
+    pub homes: Vec<String>,
     pub tabs: u32,
 }
 

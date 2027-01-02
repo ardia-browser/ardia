@@ -54,3 +54,4 @@ nonisolated func mobileMarkdownLink(title: String, url: String) -> String {
 nonisolated func mobileCleanLinkTitle(_ title: String, url: String) -> String {
   cleanLinkTitle(title: title, url: url)
 }
+typealias MobileTabSortKey = TabSortKey

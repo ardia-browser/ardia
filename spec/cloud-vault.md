@@ -142,7 +142,7 @@ Every item row on the server is `(user_id, item_id, kind, version, revision, del
   state: one that fails to open never replaces the saved copy and never counts as a delete, so a pending edit is
   re-sealed on top of it and pushed (repairing the server), and the panel reports how many replies it refused.
   On a conflict between authenticated copies the newer `updatedAt` (from inside the ciphertext, never the
-  server's column) wins; a losing local edit is dropped and the panel says so; a winning one is re-sealed on top
+  server's column) wins; a losing local edit is dropped and the panel says so, even when the sync then fails; a winning one is re-sealed on top
   of the server's version and pushed again (3 attempts). An edit always beats a tombstone, whose time the server
   could forge. When the server reports an item `missing`, a pending edit is uploaded as a copy under a fresh id
   at version 1 (reusing the old id would restart its version, which every device that saw a higher one rejects
@@ -154,7 +154,10 @@ Every item row on the server is `(user_id, item_id, kind, version, revision, del
   create can never resurrect a deleted login. Recording a fill (`lastUsedAt`) keeps the item's `updatedAt`, so using a login on one device
   never outranks a real edit made on another. An envelope older than the version this device has already seen
   raises `RollbackError`; one with no trusted local copy is set aside as damaged while the rest of the vault
-  keeps working.
+  keeps working. An item whose decrypted bytes aren't valid UTF-8 is treated the same way: the text is never repaired with
+  replacement characters, because a changed password could then be filled, or saved over the good copy. When a
+  `409` holds a copy this device can't open, its own edit stays queued, every other edit still uploads, and the sync
+  then reports that it didn't finish.
 - **Durable before visible**: every change to local state (saves, deletes, each pulled page with its cursor,
   each sync reply, conflict recovery, the vault key record) is built on a copy, sealed, and written to plugin
   storage first; only after `storage.set` succeeds does it replace the in-memory state and the decrypted view.

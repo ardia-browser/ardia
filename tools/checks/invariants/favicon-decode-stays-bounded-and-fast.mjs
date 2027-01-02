@@ -7,6 +7,9 @@ const WEB_IMAGE = `${ui}/primitives/web_image.rs`;
 const WEB_IMAGE_MACOS = `${ui}/primitives/web_image/macos.rs`;
 const IPHONE_WEB_IMAGE = "apps/ios/ArdiaUI/Sources/ArdiaDesign/Components/WebImage.swift";
 const IPHONE_TAB_PICTURES = "apps/ios/ArdiaUI/Sources/ArdiaDesign/Snapshots/TabThumbnails.swift";
+const ANDROID_READER_IMAGES = "apps/android/app/src/main/kotlin/com/ardia/android/reading/ReaderImages.kt";
+const ANDROID_TAB_PICTURES = "apps/android/app/src/main/kotlin/com/ardia/android/browse/TabPictures.kt";
+const ANDROID_FAVICONS = "mobile/shared/android/src/main/java/com/ardia/design/FaviconPixels.kt";
 const IPHONE_SHARE_ICON = "apps/ios/Extensions/Share/SharePreviewIcon.swift";
 
 function checkFaviconDecodePath(source) {
@@ -104,8 +107,28 @@ function checkFaviconDecodePath(source) {
   );
   assert.match(
     iphone,
-    /fitsInExtension\(type,\s*properties\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s+shrink\([^)]*mostDrawn:\s*mostDrawnPixelsInExtension\)/,
+    /max\(width,\s*height\)\s*<=\s*largestSide,\s*fitsInApp\(data,\s*type,\s*properties,\s*pixels:\s*width\s*\*\s*height\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s*\(index,\s*max\(width,\s*height\),\s*isDecodedAlone\(/,
+    "ImageIO decodes some formats whole, so the iPhone must check their decoded size and take large ones one at a time",
+  );
+  assert.match(
+    iphone,
+    /fitsInExtension\(data,\s*type,\s*properties\)\s*else\s*\{\s*return\s+nil\s*\}\s*return\s+shrink\([^)]*mostDrawn:\s*mostDrawnPixelsInExtension\)/,
     "the Share extension has little memory, so its preview must check the decoded size first and use the lower pixel limit",
+  );
+  assert.match(
+    iphone,
+    /if\s+isAnimated\(properties\)\s*\{\s*return\s+type\s*==\s*\.webP\s*\?\s*16\s*:\s*8\s*\}[^}]*?guard\s+type\s*==\s*\.png\s*\|\|\s*\(type\s*==\s*\.webP\s*&&\s*isLossyWebP\(file\)\),\s*!hasAlpha,[^}]*\{\s*return\s+8\s*\}/,
+    "ImageIO decodes an animated WebP at 16 bytes a pixel and a lossless one at 8, which it reports like a lossy one, so only a file known to be lossy may count as 4",
+  );
+  assert.match(
+    iphone,
+    /"VP8 "\.utf8\)\s*\{\s*return\s+true\s*\}[\s\S]*?"VP8L"\.utf8\)\s*\{\s*return\s+false\s*\}[\s\S]*?\}\s*return\s+false\s*\}/,
+    "a WebP must count as lossless unless its first picture is lossy",
+  );
+  assert.match(
+    iphone,
+    /kCGImagePropertyPNGInterlaceType\]\s+as\?\s+Int\s*==\s*0\s*&&\s*!isAnimated\(properties\)/,
+    "ImageIO decodes an animated PNG whole, so it must not count as read in pieces",
   );
   assert.doesNotMatch(
     iphone,
@@ -135,6 +158,36 @@ function checkFaviconDecodePath(source) {
       .sort(),
     [IPHONE_WEB_IMAGE, IPHONE_TAB_PICTURES],
     "iPhone code must shrink pictures with WebImage.shrink; only tab pictures, which are opaque, may use ImageIO directly",
+  );
+
+  const android = source(ANDROID_READER_IMAGES);
+  assert.match(
+    android,
+    /\|\|\s*!fits\(bytes,\s*bounds\)\)\s*return@runCatching\s+null/,
+    "Android decodes some formats whole, so Reader must check the decoded size first",
+  );
+  assert.match(
+    android,
+    /"image\/webp"\s*->\s*bytes\.getOrNull\(WEBP_KIND_AT\)\?\.toInt\(\)\s*==\s*' '\.code\s/,
+    "Android reads only plain lossy WebP in pieces, so lossless, transparent and animated ones must keep the decoded size limit",
+  );
+  assert.match(
+    android,
+    /if\s*\(shown\.height\(\)\s*==\s*height\)[^\n]*\n\s*val\s+part\s*=\s*runCatching\s*\{\s*region\(bytes,\s*shown,\s*options\)/,
+    "a tall lead image shows only its middle, so Android must decode only that part",
+  );
+  assert.match(
+    android,
+    /while\s*\(pixels\(width,\s*height,\s*options\.inSampleSize\)\s*>\s*mostShownPixels\(widest\)\)\s*options\.inSampleSize\s*\*=\s*2/,
+    "a tall picture that can't be read in part must be sampled to what the screen shows",
+  );
+  assert.deepEqual(
+    ["apps/android/app/src/main", "apps/android/engine/src/main", "mobile/shared/android/src/main"]
+      .flatMap((folder) => allFiles(folder, (path) => /\.(?:kt|java)$/.test(path)))
+      .filter((path) => /\bBitmapFactory\.decode(?:ByteArray|Stream)\b|\bBitmapRegionDecoder\.newInstance\b|\bImageDecoder\.decode/.test(source(path)))
+      .sort(),
+    [ANDROID_TAB_PICTURES, ANDROID_READER_IMAGES, ANDROID_FAVICONS],
+    "Android code must decode web pictures with ReaderImages or FaviconPixels, which limit the decoded size",
   );
 
   const floatLanczos = rust("crates").filter((path) => {
@@ -213,6 +266,31 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
     ],
     [
       IPHONE_WEB_IMAGE,
+      "fitsInApp(data, type, properties, pixels: width * height)",
+      "width * height <= mostPixels",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "isDecodedAlone(type, properties, pixels: width * height))",
+      "false)",
+    ],
+    [
+      ANDROID_READER_IMAGES,
+      " || !fits(bytes, bounds)",
+      "",
+    ],
+    [
+      ANDROID_READER_IMAGES,
+      "region(bytes, shown, options)",
+      "null",
+    ],
+    [
+      ANDROID_READER_IMAGES,
+      "        while (pixels(width, height, options.inSampleSize) > mostShownPixels(widest)) options.inSampleSize *= 2\n",
+      "",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
       "context.interpolationQuality = .medium",
       "",
     ],
@@ -223,8 +301,33 @@ test("favicon decode stays bounded to target size and avoids Rgba32FImage + Lanc
     ],
     [
       IPHONE_WEB_IMAGE,
-      "      fitsInExtension(type, properties)\n",
+      "      fitsInExtension(data, type, properties)\n",
       "      true\n",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "(type == .webP && isLossyWebP(file))",
+      "type == .webP",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "if name.elementsEqual(\"VP8L\".utf8) { return false }",
+      "if name.elementsEqual(\"VP8L\".utf8) { return true }",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      "    if isAnimated(properties) { return type == .webP ? 16 : 8 }\n",
+      "",
+    ],
+    [
+      IPHONE_WEB_IMAGE,
+      " && !isAnimated(properties)",
+      "",
+    ],
+    [
+      ANDROID_READER_IMAGES,
+      "bytes.getOrNull(WEBP_KIND_AT)?.toInt() == ' '.code",
+      "true",
     ],
     [
       IPHONE_WEB_IMAGE,

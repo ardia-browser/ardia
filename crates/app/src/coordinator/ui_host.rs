@@ -296,6 +296,10 @@ impl UiHost for AppCoordinator {
         self.mark_dirty();
     }
 
+    fn page_area(&self, window: WindowId, area: engine::Rect, dips: [i32; 2]) {
+        self.measure_page_area(window, area, dips);
+    }
+
     fn set_mounted_viewports(&self, window: WindowId, mut tabs: Vec<TabId>) {
         if self.is_shutting_down() {
             return;

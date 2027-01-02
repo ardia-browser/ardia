@@ -31,6 +31,7 @@ pub(super) struct HelperStamp {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct SourceFingerprint {
+    pub(super) cryptex_manifests: BTreeMap<String, Option<FileStamp>>,
     system_dir: Option<FileStamp>,
     pub(super) system_manifests: BTreeMap<String, Option<FileStamp>>,
     pub(super) known_helpers: Vec<HelperStamp>,
@@ -48,6 +49,7 @@ pub(crate) struct TargetFingerprint {
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 struct LaunchFingerprint {
+    cryptex_manifests: BTreeMap<String, Option<FileStamp>>,
     system_dir: Option<FileStamp>,
     system_manifests: BTreeMap<String, Option<FileStamp>>,
     known_helpers: Vec<HelperStamp>,
@@ -62,6 +64,7 @@ struct LaunchFingerprint {
 impl LaunchFingerprint {
     fn from_parts(source: SourceFingerprint, target: TargetFingerprint) -> Self {
         Self {
+            cryptex_manifests: source.cryptex_manifests,
             system_dir: source.system_dir,
             system_manifests: source.system_manifests,
             known_helpers: source.known_helpers,
@@ -151,6 +154,7 @@ fn places_digest(places: &Places) -> String {
         hasher.update(bytes);
     };
     hasher.update(STAMP_VERSION.to_le_bytes());
+    push_bytes(&mut hasher, places.cryptex_dir.as_os_str().as_bytes());
     push_bytes(&mut hasher, places.system_dir.as_os_str().as_bytes());
     hasher.update((places.known.len() as u64).to_le_bytes());
     for host in &places.known {
@@ -178,6 +182,14 @@ pub(super) fn capture_source_fingerprint(
     watched: &BTreeSet<String>,
     referenced_helper_paths: &[String],
 ) -> SourceFingerprint {
+    let cryptex_manifests = places
+        .system_registered
+        .iter()
+        .map(|name| {
+            let stat = stat_followed(&manifest_path(&places.cryptex_dir, name));
+            (name.clone(), stat)
+        })
+        .collect();
     let system_dir = stat_followed(&places.system_dir);
     let system_manifests = if system_dir.is_some() {
         watched
@@ -205,6 +217,7 @@ pub(super) fn capture_source_fingerprint(
         .map(|path| helper_stamp(path))
         .collect();
     SourceFingerprint {
+        cryptex_manifests,
         system_dir,
         system_manifests,
         known_helpers,

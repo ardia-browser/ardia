@@ -828,6 +828,8 @@ impl BrowserWindowView {
             self.rename_input
                 .update(cx, |input, cx| input.set_style(style, cx));
         }
+        crate::sidebar::search_tabs::restyle(self.window_id.as_str(), &self.look.p, cx);
+        self.restyle_split_empty(cx);
     }
 
     fn find_style(&self) -> InputStyle {
@@ -5420,15 +5422,16 @@ impl BrowserWindowView {
         let active_id = state
             .active_tab(self.window_id.as_str())
             .map(|tab| tab.id.clone());
-        if layout.caption_corner.is_some()
-            && active_id
-                .as_ref()
-                .is_none_or(|id| state.split_of(id.as_str()).is_none())
+        let mut alone = layout;
+        alone.reserve_caption_row(
+            state.settings.compact_toolbar,
+            state.settings.show_sidebar_button,
+        );
+        if active_id
+            .as_ref()
+            .is_none_or(|id| state.split_of(id.as_str()).is_none())
         {
-            layout.reserve_caption_row(
-                state.settings.compact_toolbar,
-                state.settings.show_sidebar_button,
-            );
+            layout = alone;
         }
         let full_toolbar_row = layout.toolbar;
         let toolbar_height = crate::content::auto_hide::toolbar_height(
@@ -6156,6 +6159,14 @@ impl BrowserWindowView {
             .children(sidebar_view)
             .children(embedded)
             .children(strip_under)
+            .when_some(
+                page_slots.as_ref().filter(|_| stock_shown && !page_full),
+                |div, slots| {
+                    let bars =
+                        alone.toolbar + crate::bookmarks_bar::room_in_any_tab(&state, &browser);
+                    div.child(slots.measure_area(layout.card, bars))
+                },
+            )
             .when(stock_shown, |this| {
                 let under = this
                     .children(docked_resize.map(&resize_handle))

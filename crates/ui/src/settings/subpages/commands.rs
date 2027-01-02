@@ -1,7 +1,7 @@
 use super::{
     CARD_FIELD_NAMES, COMMAND, Detail, REVOKE_FAILED, Sheet, address_rows, allow_subdomains,
     ask_delete, call, change_fields, close_sheet, confirm_then, extensions_of, field_text, fire,
-    name_fields, next_site_sheet, open_detail, open_sheet, passwords_list, profile_of, reveal_card,
+    name_fields, next_site_sheet, open_detail, open_sheet, password_named, profile_of, reveal_card,
     reveal_password, run_engine, run_site_search, save_sheet, search_engine, site_change_reason,
     unlocked, value,
 };
@@ -339,12 +339,8 @@ fn run_parameterised(
     window: &mut Window,
     cx: &mut Context<SettingsWindowView>,
 ) {
-    if let Some(index) = rest.strip_prefix("password:") {
-        let Some(saved) = index
-            .parse::<usize>()
-            .ok()
-            .and_then(|index| passwords_list(view, &profile).get(index).cloned())
-        else {
+    if let Some(name) = rest.strip_prefix("password:") {
+        let Some(saved) = password_named(view, &profile, name) else {
             return;
         };
         view.sub.fields.clear();

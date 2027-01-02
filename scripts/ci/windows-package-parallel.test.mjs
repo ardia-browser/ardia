@@ -12,7 +12,7 @@ import { workflows } from "./workflows.mjs";
 const { package: packaging, sign } = workflows["_os-windows"].jobs;
 const fetchStep = packaging.steps.find(({ run }) => run?.includes("fetch-engine.ps1"));
 const packageStep = packaging.steps.find(({ name }) => name === "Assemble and create installers");
-const RUNNER = "scripts/build/windows/side-by-side.ps1";
+const RUNNER = "scripts/platform/windows/side-by-side.ps1";
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const pwsh = { skip: noPwsh };
 
@@ -52,7 +52,7 @@ function runStep(t, step, broken = {}) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), text);
   };
-  for (const [name, body] of Object.entries({ ...STUBS, ...broken })) write(`scripts/build/windows/${name}.ps1`, body);
+  for (const [name, body] of Object.entries({ ...STUBS, ...broken })) write(`scripts/platform/windows/${name}.ps1`, body);
   for (const path of [RUNNER, "scripts/ci/windows-script.ps1"]) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     copyFileSync(join(root, path), join(dir, path));
@@ -127,7 +127,7 @@ test("a script that only sets an exit code still fails the step", pwsh, (t) => {
 });
 
 test("two missing Inno Setups are installed one after the other", pwsh, (t) => {
-  const source = readFileSync(join(root, "scripts/build/windows/make-installer.ps1"), "utf8").replaceAll("\r\n", "\n");
+  const source = readFileSync(join(root, "scripts/platform/windows/make-installer.ps1"), "utf8").replaceAll("\r\n", "\n");
   const install = source.match(/^function Install-Compiler[\s\S]*?^\}$/m)[0];
   const { status, output } = runStep(t, packageStep, {
     assemble: "",

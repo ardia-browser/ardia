@@ -796,6 +796,8 @@ impl Tx<'_> {
     }
 
     pub(super) fn clear_recently_closed(&mut self, window: Option<&WindowId>) -> usize {
+        let forgotten = crate::closed::tabs_closed_before_clear(self.s, window, self.now);
+        self.out.changes.forgotten_tabs.extend(forgotten);
         let gone = crate::closed::recently_closed_to_clear(self.s, window);
         let mut keys = crate::closed::history_keys_to_clear(self.s, window);
         let rows = self.s.closed.left_histories.iter();

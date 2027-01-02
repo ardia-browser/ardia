@@ -155,7 +155,7 @@ test("every Chromium --dump-dom test uses dumpDom and dumpEnd from headless-dom.
   const tests = execFileSync("git", ["ls-files", "*.test.mjs", "*.test.cjs", "*.test.js", "*.test.ts"], { cwd: root, encoding: "utf8" })
     .split("\n")
     .filter(Boolean);
-  assert.ok(tests.includes("scripts/find-replace-page.test.mjs"));
+  assert.ok(tests.includes("scripts/check/page-scripts/find-replace-page.test.mjs"));
   const offenders = tests.flatMap((path) => directChromiumDumpDom(read(path)).map((issue) => `${path}:${issue}`));
   assert.deepEqual(offenders, [], "route every Chromium --dump-dom test through dumpDom + dumpEnd in engine/tests/headless-dom.mjs");
 });

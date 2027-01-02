@@ -276,3 +276,82 @@ fn standard_folders_of_both_files_are_read_before_operas_own() {
         assert_eq!(roles(4, local, account), ["toolbar", "speedDial"]);
     }
 }
+
+#[test]
+fn folders_left_out_of_the_tree_use_none_of_the_node_budget() {
+    let link = |name: &str| json!({"type":"url","name":name,"url":format!("https://{name}/")});
+    let folder = |children: Value| json!({"type":"folder","children":children});
+    let computer = json!({"type":"folder","meta_info":{"speed_dial_root_folder_guid":"1"},"children":[folder(json!([]))]});
+    let other = folder(json!([link("kept")]));
+    let bar = |children: Value| json!({"roots":{"bookmark_bar":folder(children),"other":other}});
+    let none = json!({"roots":{}});
+    for (case, local, account, kept) in [
+        ("an empty root", bar(json!([])), &none, 2),
+        (
+            "a root without children",
+            json!({"roots":{"bookmark_bar":{"type":"folder"},"other":other}}),
+            &none,
+            2,
+        ),
+        (
+            "a root with nothing usable",
+            bar(json!([7, {"type":"url"}])),
+            &none,
+            2,
+        ),
+        (
+            "a root with only Opera's empty computer folder",
+            bar(json!([computer])),
+            &none,
+            2,
+        ),
+        (
+            "Opera's empty computer folder",
+            bar(json!([computer, link("first")])),
+            &none,
+            4,
+        ),
+        (
+            "a root both files have",
+            bar(json!([link("first")])),
+            &bar(json!([link("second")])),
+            6,
+        ),
+    ] {
+        let [local, account] = [&local, account].map(Value::to_string);
+        let read = |max_nodes: usize| {
+            let limits = Limits {
+                max_nodes,
+                ..Limits::default()
+            };
+            let [local, account] =
+                [&local, &account].map(|text| ProfileFile::Bytes(text.as_bytes()));
+            tree(&chromium_bookmarks_with(local, account, &limits).unwrap())
+        };
+        let whole = read(MAX_NODES);
+        assert_eq!(support::node_count(&whole), kept, "{case}");
+        for max_nodes in 0..kept {
+            assert!(
+                support::node_count(&read(max_nodes)) <= max_nodes,
+                "{case}: {max_nodes}"
+            );
+        }
+        assert_eq!(read(kept), whole, "{case}");
+    }
+}
+
+#[test]
+fn a_node_budget_the_size_of_the_tree_imports_all_of_every_shared_vector() {
+    for case in support::cases() {
+        let [local, account] = support::files(&case);
+        let Ok(whole) = chromium_bookmarks(file(&local), file(&account)) else {
+            continue;
+        };
+        let limits = Limits {
+            max_nodes: support::node_count(&tree(&whole)),
+            ..Limits::default()
+        };
+        let exact = chromium_bookmarks_with(file(&local), file(&account), &limits).unwrap();
+        assert!(exact == whole, "{}", case["name"]);
+    }
+}

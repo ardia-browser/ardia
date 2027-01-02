@@ -13,7 +13,7 @@ The XCFramework and the generated Swift are build products and are not committed
 package:
 
 ```sh
-scripts/mobile/build-core.sh
+scripts/platform/mobile/build-core.sh
 ```
 
 The script hashes its inputs and skips the build when nothing changed (`--force` rebuilds). It builds

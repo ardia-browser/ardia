@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use serde_json::Value;
-use state::omnibox::engines::{SearchEngine, built_in_engines, validate_engine};
+use state::omnibox::engines::{SearchEngine, built_in_engines, validate_custom_engine};
 use state::omnibox::url::host_of;
 
 use crate::sqlite::Snapshot;
@@ -203,9 +203,9 @@ pub fn match_engine(
     };
     let candidates = [keyword, host];
     let valid = |listed: &[SearchEngine]| {
-        candidates
-            .iter()
-            .find(|candidate| validate_engine(&name, candidate, &url, listed, None).is_ok())
+        candidates.iter().find(|candidate| {
+            validate_custom_engine(&name, candidate, &url, "", &[], listed, None).is_ok()
+        })
     };
     let keyword = valid(engines).or_else(|| valid(&[]))?.clone();
     Some(EngineMatch::Custom { name, keyword, url })
@@ -363,6 +363,19 @@ mod tests {
             prepopulate_id: None,
         };
         assert_eq!(match_engine(&odd, &engines), None);
+    }
+
+    #[test]
+    fn a_shortcut_with_a_bang_mark_comes_over_as_the_host() {
+        let banged = ImportedSearchEngine {
+            keyword: "docs!".into(),
+            ..docs()
+        };
+        let Some(EngineMatch::Custom { keyword, .. }) = match_engine(&banged, &built_in_engines())
+        else {
+            panic!("the engine should come over");
+        };
+        assert_eq!(keyword, "docs.ardia.example");
     }
 
     #[test]

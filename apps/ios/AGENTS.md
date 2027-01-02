@@ -75,7 +75,7 @@ Rust and packaging
 - `crates/omnibox`: omnibox ranking and the single URL and input safety gate. `state` re-exports it.
 - `crates/content-rules`: compiles filter lists into WKContentRuleList chunks.
 - `crates/uniffi-bindgen`: the bindgen binary, built from the same pinned UniFFI.
-- `scripts/mobile/build-core.sh`: builds the xcframework (`aarch64-apple-ios` and `aarch64-apple-ios-sim`, cargo
+- `scripts/platform/mobile/build-core.sh`: builds the xcframework (`aarch64-apple-ios` and `aarch64-apple-ios-sim`, cargo
   profile `mobile`) and generates the Swift. It hashes its inputs and skips the build when nothing changed.
   `--force` rebuilds, `--device-only` skips the simulator slice, and `--check` builds nothing and fails when the
   framework is stale.
@@ -89,7 +89,7 @@ Rust and packaging
 Run these from the repo root. Keep `CARGO_TARGET_DIR`, `TMPDIR` and `-derivedDataPath` somewhere you own.
 
 ```sh
-scripts/mobile/build-core.sh
+scripts/platform/mobile/build-core.sh
 xcodebuild build -project apps/ios/Ardia.xcodeproj -scheme Ardia \
   -destination 'generic/platform=iOS Simulator' ARCHS=arm64 -derivedDataPath <dd>
 cd apps/ios/ArdiaUI && swift test
@@ -307,10 +307,13 @@ UI
 - Stack puts the tab you used last on top, and bar swipes follow the same order, ignoring tab groups (`stack_order` in
   the shared core). `DeckModel` reads that order each time Tabs opens and keeps it until the next time, so picking a tab
   never reshuffles the cards on screen (#12910). Closing the current tab there makes the card under it current. Grid,
-  keyboard tab switching and the Duo sidebar use the fixed tab order (#13307).
+  keyboard tab switching and the Duo sidebar use the fixed tab order (#13307). Sort Tabs changes that fixed order for
+  good, but the stack shows it only until Tabs opens again (#20528).
 - With no tabs left, Start is the home screen: closing the last tab, by any route, leaves Tabs for it, and a relaunch
   doesn't reopen an empty Tabs. Start opens search by itself only when Ardia starts with no tabs, so closing the last
-  one shows the icon and not the keyboard (#3235).
+  one shows the icon and not the keyboard (#3235). Turning Incognito off in Tabs with no regular tab in any Space goes
+  to Start too. The Incognito tabs stay open but none stays selected, because shortcuts, Siri and the Duo rail act on
+  the selected tab (#20108).
 - The front card of a stack sits right of the centre on purpose, to leave room for the pile on its left. A card on its
   own is centred over the bar. Place the current deck's cards with `DeckModel.placed(_:)`, which glides between the two.
   A preview of another space goes by its own card count, and a card or page on its way out keeps the value it left with.
@@ -420,13 +423,17 @@ Security (every external input is untrusted)
   caps sizes. `FaviconLoaderTests` fails on `URLSession.shared`, `AsyncImage` or a new file that opens a `URLSession`.
 - ImageIO darkens soft edges when it shrinks an image with alpha, also through `kCGImageSourceSubsampleFactor`. Shrink
   pictures with `WebImage.shrink`, which draws those into a premultiplied bitmap. Above 4096 x 4096 pixels it still
-  subsamples first, and leaves what 8x can't bring under that to ImageIO. `WebImage.decode` takes transparent images
-  above 1024 x 1024 one at a time, because a Reader page loads all its images at once (#21051).
+  subsamples first, and leaves what 8x can't bring under that to ImageIO. `WebImage.decode` takes images
+  above 1024 x 1024 that are transparent or decoded whole one at a time, because a Reader page loads all its images at
+  once (#21051). It leaves out those that decode whole past 192 MB, which still admits a 6000 x 4000 photo in any format
+  unless it is an animated WebP (#21130, #21183).
 - An extension shrinks pictures only with `WebImage.extensionThumbnail`. iOS ends a Share extension at roughly 120 MB,
-  and ImageIO reads only some files in pieces: JPEG, tiled HEIC, and PNG that is not indexed, interlaced or below 8
-  bits. It decodes the rest whole at up to 8 bytes a pixel, so a 75 KB indexed PNG of 8000 px takes 250 MB. Those get
-  no preview above 64 MB decoded (#21103). `public.heif` counts as whole because it can hold AV1. Progressive JPEG is
+  and ImageIO reads only some files in pieces: JPEG, tiled HEIC, and PNG that is not animated, indexed, interlaced or
+  below 8 bits. It decodes the rest whole, so a 75 KB indexed PNG of 8000 px takes 250 MB. Those get no preview above
+  64 MB decoded (#21103). `public.heif` counts as whole because it can hold AV1. Progressive JPEG is
   read in pieces too (35 MB at 16,000 px). Never encode a shared `UIImage` to PNG first: a half-float one takes 350 MB.
+  ImageIO takes 4 bytes a pixel for a lossy WebP, 8 for a lossless one and 16 for an animated one, and reports lossy and
+  lossless alike, so `WebImage.isLossyWebP` looks for the `VP8 ` chunk in the file (#21183).
 - Pasted and fetched sizes are capped. Research fetches check the resolved IP.
 - `ardiaMedia` and the password scripts run in isolated content worlds. Password fill is main frame only, https
   only, origin checked, fills on tap, and is off in private tabs.

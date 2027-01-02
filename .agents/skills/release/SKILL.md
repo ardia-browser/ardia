@@ -96,7 +96,7 @@ For each fix:
 - Never run Sparkle's `generate_keys`, `sign_update` or `generate_appcast` locally without `--ed-key-file` pointing at
   a throwaway key: without it they use, or create, the signing key in the login keychain.
 
-**The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › The GPUI app as the Mac app): dispatch the
+**The Mac app is the GPUI app** (`.agents/guides/releasing-reference.md` › Legacy migrations and rollback): dispatch the
 loop above, or a stable, with `version` and `dry_run`; `gpui_ref` defaults to the dispatched commit, whose checks must
 be green. CI builds `crates/app` as `com.ardia.browser`, refuses an engine older than the newest release's
 Chromium, signs and notarizes it, and its `macos-smoke`, `macos-smoke-rn` and `gpui-update-smoke` jobs (`macos-smoke.sh` against the newest published build
@@ -179,9 +179,9 @@ never updates itself, so its code is only as fresh as the last release that move
 update themselves from the network, as uBO's do everywhere):
 
 ```bash
-scripts/build/update-ubo.sh     # "uBO <x> is the latest release", or "uBO <old> -> <new> (sha256 …)"
+scripts/platform/update-ubo.sh     # "uBO <x> is the latest release", or "uBO <old> -> <new> (sha256 …)"
 git add crates/app/resources/ubo.sh && git commit -m "Content blocker: uBlock Origin <new>"   # only if it moved
-scripts/build/update-ubol.sh    # WebKit pages: uBlock Origin Lite's Safari rulesets, converted to WebKit content rules
+scripts/platform/update-ubol.sh    # WebKit pages: uBlock Origin Lite's Safari rulesets, converted to WebKit content rules
 git add crates/app/resources/ubol-webkit.sh && git commit -m "WebKit content blocker: uBlock Origin Lite <new>"   # only if it moved
 ```
 
@@ -238,7 +238,7 @@ When `engine/` changed since the last published engine, wait for Engine CI (`.gi
 `main` to build and publish all six targets (`mac-arm64`, `mac-x64`, `linux-x64`, `linux-arm64`, `win-x64`,
 `win-arm64`) and merge its `engine-tables/*` PR (`engine/prebuilt/*.tsv` and
 `engine/windows/prebuilt.json`) before cutting the release, or CI has nothing to link. (Manual local fallback
-only if building from `AC_CHROMIUM_BUILD`: `scripts/publish-engine.sh`.)
+only if building from `AC_CHROMIUM_BUILD`: `scripts/check/publish-engine.sh`.)
 
 `ARDIA_BUILD` in `version.env` is the build number Sparkle and installed Windows apps compare — it must go up every release, nightlies included
 (release.sh refuses one that isn't above every build in the published appcast and both live Windows feeds; read the current value with `grep ARDIA_BUILD version.env`). release.sh refuses to run
@@ -378,7 +378,7 @@ node scripts/perf/desktop/xbench.mjs clean --out $X/out --apps $X/apps --browser
 
 ## 5. Publish
 
-Both channels publish with `publish.sh` (`.agents/guides/releasing-reference.md` › Cutting a release, step 4). From CI, after the smoke test
+Both channels publish with `publish.sh` (`.agents/guides/releasing-reference.md` › Local build, publish, and smoke checks). From CI, after the smoke test
 and, for a stable, the perf gate passed, promote the dry run that passed them ("Promoting a dry run" below).
 Around a build started by hand, run `scripts/dev/agent/ci-lane release --minutes 60 --reason "<version>"`, then `scripts/dev/agent/ci-lane normal`:
 
@@ -511,7 +511,7 @@ writes `/Applications/Ardia.app`): `brew audit --cask --online ardia-browser/tap
 
 ### 5d. Linux package
 
-The Release workflow builds it in its `linux` job (`scripts/build/linux/release.sh <version> --engine exact`, smoke gate
+The Release workflow builds it in its `linux` job (`scripts/platform/linux/release.sh <version> --engine exact`, smoke gate
 included, then the `.deb` installed and purged on Debian 13 and Ubuntu 24.04, the `.rpm` installed, upgraded and
 removed on Fedora 43, AlmaLinux 9 and openSUSE Tumbleweed, and the Flatpak installed and run on Ubuntu 24.04 and Fedora 43), and
 `publish.sh` attaches `Ardia-<version>-linux-x64.tar.xz`, `.deb`, `.rpm`, `.AppImage` and `.flatpak`,
@@ -520,7 +520,7 @@ command, renamed for this version) and their `.sha256` files to the release, nig
 Flatpak that fails its install test (or, for the `.rpm`, its build or smoke gate, and for the Flatpak, its build) is dropped (`deb dropped`, `rpm dropped`,
 `flatpak dropped` in `provenance.txt`) and the rest still ships. The `linux-rpm-sign` job signs the `.rpm` with the
 `LINUX_RPM_GPG_PRIVATE_KEY` secret and builds its dnf and zypper repository (`packaging/linux/rpm/sign-release.sh`); when
-it fails, `publish` drops the `.rpm` rather than ship it unsigned, and `scripts/build/linux/release-assets.sh` refuses an `.rpm` whose
+it fails, `publish` drops the `.rpm` rather than ship it unsigned, and `scripts/platform/linux/release-assets.sh` refuses an `.rpm` whose
 sha256 isn't the one on its `rpm signed` provenance line, or a `repomd.xml` and `.asc` that aren't the pair on its `rpm repo` line. A stable also carries the repository metadata (`ardia-rpm-repodata-*`, what
 `https://ardia.dev/rpm/stable/` redirects to), or the previous stable's when it has no signed `.rpm` (`packaging/linux/rpm/previous-repodata.sh`; if carrying the previous metadata fails, `publish.sh` warns and still publishes without it, so check the log and upload it with `--clobber` if needed). That needs the Linux engine for the release commit's engine
 key (`engine/engine-key.sh --platform linux`) published in ardia-browser/ardia. Without it the `linux` job fails, the Mac release
@@ -535,16 +535,16 @@ Linux engines (`linux-x64` and `linux-arm64`) are built and published on Blacksm
 the tables on `main`, so older commits find them.
 
 To add Linux to a release that shipped without it: wait for Engine CI to publish the engine and merge its table PR,
-then on a Linux machine at the release commit run `scripts/build/linux/release.sh <version>` and the `gh release upload` line
+then on a Linux machine at the release commit run `scripts/platform/linux/release.sh <version>` (a commit from before #20440 has it in the `build` folder, not `platform`) and the `gh release upload` line
 it prints, then for a stable `packaging/linux/arch/publish-aur.sh <version> --package <tarball>`. `--engine nearest` or
-`--allow-dirty` make test builds, never releases (`scripts/build/linux/linux-ci.md` › Linux releases).
+`--allow-dirty` make test builds, never releases (`scripts/platform/linux/linux-ci.md` › Linux releases).
 
 ### 5e. Windows installers and update feed
 
 Dispatched with `windows=true`, the Release workflow's `windows` job builds both installers and `windows-sign` writes
 and signs `windows-update.json` (version, build from `Ardia.build.json`, and per CPU the installer's release URL,
 SHA-256 and size) with the `LINUX_UPDATE_ED_PRIVATE_KEY` secret (the Windows and Linux feeds share one pinned key,
-`scripts/build/windows/windows-update.pem`), checks it against both installers with `ardia-update-verify`, and wraps both in
+`scripts/platform/windows/windows-update.pem`), checks it against both installers with `ardia-update-verify`, and wraps both in
 one envelope, `windows-update.feed` ("ardia-windows-update 1" and a newline, the 64-byte signature, the manifest), so a
 feed and its signature can never drift apart. `publish.sh` puts it on the latest stable release, where installed GPUI
 Windows apps read it (`releases/latest/download/windows-update-<channel>.feed`, `crates/app/src/windows_updates.rs`):
@@ -564,7 +564,7 @@ lock (`publish-lock.sh`) so no publish moves the feeds meanwhile:
 ```bash
 gh run download <run id> -R ardia-browser/ardia -p 'windows-release-*' -D /tmp/win-artifacts
 mkdir -p /tmp/win && cp /tmp/win-artifacts/windows-release-*/* /tmp/win/
-node scripts/build/windows/sign-update.mjs --release-dir /tmp/win --version <version> --key <pem> --verify-bin target/release/ardia-update-verify
+node scripts/platform/windows/sign-update.mjs --release-dir /tmp/win --version <version> --key <pem> --verify-bin target/release/ardia-update-verify
 scripts/release/restore-windows-feeds.sh <version> /tmp/win/windows-update.feed
 ```
 

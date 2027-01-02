@@ -36,6 +36,7 @@ enum CheckSlot {
 #[derive(IntoElement)]
 pub struct MenuRow {
     id: ElementId,
+    selector: Option<SharedString>,
     glyph: Option<MenuIcon>,
     tooltip: Option<SharedString>,
     middle_down: Option<MiddleDown>,
@@ -83,6 +84,7 @@ impl MenuRow {
     pub fn raw(id: impl Into<ElementId>, title: impl Into<SharedString>, p: &Palette) -> Self {
         MenuRow {
             id: id.into(),
+            selector: None,
             glyph: None,
             tooltip: None,
             middle_down: None,
@@ -102,6 +104,11 @@ impl MenuRow {
             p: *p,
             on_click: None,
         }
+    }
+
+    pub fn selector(mut self, selector: impl Into<SharedString>) -> Self {
+        self.selector = Some(selector.into());
+        self
     }
 
     pub fn icon_element(mut self, element: impl IntoElement) -> Self {
@@ -234,7 +241,9 @@ impl RenderOnce for MenuRow {
         } else {
             p.text
         };
-        let selector = SharedString::from(self.id.to_string());
+        let selector = self
+            .selector
+            .unwrap_or_else(|| SharedString::from(self.id.to_string()));
         let title_selector = selector.clone();
         let swatch_selector = selector.clone();
         let check_selector = selector.clone();

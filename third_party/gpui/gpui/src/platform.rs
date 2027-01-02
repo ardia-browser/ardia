@@ -1911,6 +1911,9 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     fn shapes_native_window(&self) -> bool {
         false
     }
+    fn native_view_size(&self, bounds: Bounds<crate::ScaledPixels>) -> Option<Size<i32>> {
+        crate::PaintNativeView::logical_rect(bounds, self.scale_factor()).map(|bounds| bounds.size)
+    }
     fn gpu_specs(&self) -> Option<GpuSpecs>;
 
     fn update_ime_position(&self, _bounds: Bounds<Pixels>);

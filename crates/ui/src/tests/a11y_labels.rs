@@ -15,6 +15,8 @@ use crate::settings::SettingsWindowView;
 use crate::settings::rows::Pane;
 use crate::{UiHost, bind_global_keybindings};
 
+mod row_ids;
+
 #[derive(Clone, Debug)]
 struct Spoken {
     node: NodeId,

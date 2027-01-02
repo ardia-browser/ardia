@@ -6,6 +6,7 @@ Shared address bar logic for the desktop app and the phones: URL parsing and saf
 
 - `count_words` counts repeats of the first 8 different words only and keeps later words one by one. That is on purpose: a page or command must match every word to score, so few still match after 8, and counting every word with a map made long texts without repeats 30% slower (#19341).
 - The calculator (`calc.rs`) computes with exact fractions (`calc/number.rs`) and falls back to `f64` for roots, trigonometry, logarithms, constants and values too big for an `i128` fraction. An exact result shows every integer digit below 10^21. An `f64` result is rounded to 12 digits, or 9 for a conversion, so `pi * 10^14` ends in zeros on purpose: the digits after that aren't known (#17496). `min` and `max` compare a whole `f64` below 10^38 by its exact value, and any other `f64` by its shortest decimal, not its binary value: `sqrt(0.09)` is 0.3, but its `f64` is slightly less and would lose to 0.299999999999999995 (#21097).
+- A new search engine shortcut must pass `is_bang_trigger`, so it can't contain `!`. A saved one may keep its `!`, and a phone that takes over the computer's engine keeps it too: dropping the `!` could take over another bang (#21260).
 
 ## Local read cache
 

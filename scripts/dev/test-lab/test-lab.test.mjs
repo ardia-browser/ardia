@@ -247,7 +247,7 @@ test("run-linux.sh syncs the smoke scripts to the lab host and forwards the rele
   assert.equal(res.status, 0, res.stderr);
   const runs = readdirSync(join(ssh.home, "test-lab/runs"));
   assert.equal(runs.length, 1);
-  const smoke = join(ssh.home, "test-lab/runs", runs[0], "repo/scripts/build/linux/smoke.mjs");
+  const smoke = join(ssh.home, "test-lab/runs", runs[0], "repo/scripts/platform/linux/smoke.mjs");
   const help = spawnSync(process.execPath, [smoke, "--help"], { encoding: "utf8" });
   assert.equal(help.status, 0, help.stderr);
   const args = ssh.forwarded();

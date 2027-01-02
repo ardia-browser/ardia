@@ -3296,23 +3296,7 @@ impl PlatformWindow for WaylandWindow {
         }
         let mut state = self.borrow_mut();
         let state = &mut *state;
-        let window_area = inset_by_tiling(
-            state.bounds.map_origin(|_| px(0.0)),
-            state.inset(),
-            state.tiling,
-        );
-        let round = state.client_corner_radii;
-        let square_area = native_window_area(window_area, round);
-        let shape =
-            self.0
-                .native_views
-                .rounds_page_corners()
-                .then(|| super::native_views::WindowShape {
-                    area: native_window_area(window_area, Corners::default()),
-                    square_area,
-                    radii: round.map(|radius| f32::from(*radius)),
-                });
-        let window_area = shape.map_or(square_area, |shape| shape.area);
+        let (window_area, shape) = page_window(state, self.0.native_views.rounds_page_corners());
         let Some(renderer) = &mut state.renderer else {
             return false;
         };
@@ -3662,6 +3646,12 @@ impl PlatformWindow for WaylandWindow {
 
     fn shapes_native_window(&self) -> bool {
         self.0.native_views.rounds_page_corners()
+    }
+
+    fn native_view_size(&self, bounds: Bounds<gpui::ScaledPixels>) -> Option<Size<i32>> {
+        let state = self.borrow();
+        let (window, _) = page_window(&state, self.0.native_views.rounds_page_corners());
+        super::native_views::lone_page_size(bounds, state.scale, window)
     }
 
     fn update_ime_position(&self, bounds: Bounds<Pixels>) {
@@ -4412,6 +4402,25 @@ fn compute_outer_size(
 
         new_size
     })
+}
+
+fn page_window(
+    state: &WaylandWindowState,
+    rounds_page_corners: bool,
+) -> (Bounds<i32>, Option<super::native_views::WindowShape>) {
+    let window_area = inset_by_tiling(
+        state.bounds.map_origin(|_| px(0.0)),
+        state.inset(),
+        state.tiling,
+    );
+    let round = state.client_corner_radii;
+    let square_area = native_window_area(window_area, round);
+    let shape = rounds_page_corners.then(|| super::native_views::WindowShape {
+        area: native_window_area(window_area, Corners::default()),
+        square_area,
+        radii: round.map(|radius| f32::from(*radius)),
+    });
+    (shape.map_or(square_area, |shape| shape.area), shape)
 }
 
 fn native_window_area(window_area: Bounds<Pixels>, radii: Corners<Pixels>) -> Bounds<i32> {

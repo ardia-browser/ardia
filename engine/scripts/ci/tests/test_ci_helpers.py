@@ -2299,11 +2299,11 @@ echo sha > "$PACKAGE_DIR/SHA256SUMS"
 class MacPublisherCpuTest(Scratch):
     def test_the_cpu_is_checked_before_anything_is_packed(self):
         repo = CI.parents[2]
-        bad = subprocess.run([str(repo / "scripts/publish-engine.sh"), "--cpu", "riscv64", "--dry-run", "--out", self.tmp / "o"],
+        bad = subprocess.run([str(repo / "scripts/check/publish-engine.sh"), "--cpu", "riscv64", "--dry-run", "--out", self.tmp / "o"],
                              capture_output=True, text=True)
         self.assertNotEqual(bad.returncode, 0)
         self.assertIn("--cpu takes arm64 or x64", bad.stderr)
-        missing = subprocess.run([str(repo / "scripts/publish-engine.sh"), "--cpu", "x64", "--dry-run", "--out", self.tmp / "o",
+        missing = subprocess.run([str(repo / "scripts/check/publish-engine.sh"), "--cpu", "x64", "--dry-run", "--out", self.tmp / "o",
                                   self.tmp / "none.framework"], capture_output=True, text=True)
         self.assertIn(f"no Chromium Framework at {self.tmp / 'none.framework'}", missing.stderr)
         self.assertFalse((self.tmp / "o").exists())
@@ -2313,7 +2313,7 @@ class MacPublisherCpuTest(Scratch):
         self.assertIn("--cpu takes arm64 or x64", symbols.stderr)
 
     def test_xz_preset_for_publish_dry_run_and_override(self):
-        source = (CI.parents[2] / "scripts/publish-engine.sh").read_text()
+        source = (CI.parents[2] / "scripts/check/publish-engine.sh").read_text()
         options = source[source.index("die() {"):source.index('case "$cpu" in')]
         pack = next(line for line in source.splitlines() if " | xz " in line)
         script = options + 'tar() { :; }\nxz() { echo "$*"; }\n' + pack
@@ -2410,7 +2410,7 @@ esac
 
     def test_every_engine_publisher_tags_its_build_commit_and_checks_a_tag_it_did_not_create(self):
         repo = CI.parents[2]
-        mac = (repo / "scripts/publish-engine.sh").read_text()
+        mac = (repo / "scripts/check/publish-engine.sh").read_text()
         self.assertIn('gh release create "$tag" -R "$REPO" --prerelease --latest=false --target "$commit"', mac)
         self.assertIn('engine_tag_has_key "$root" "$REPO" "$tag" macos "$tree"', mac)
         self.assertLess(mac.index("engine_tag_has_key"), mac.index("gh release upload"))
@@ -2418,7 +2418,7 @@ esac
         self.assertIn('engine_tag_has_key "$repo" "$gh_repo" "$1" "$plat" "$2"', ci)
         self.assertLess(ci.index('tag_has_key "$tag" "$key"'), ci.index('echo "row-$platform='))
         self.assertEqual(ci.count("gh release create"), ci.count("--target \"$(git -C \"$repo\" rev-parse HEAD)\""))
-        linux = (repo / "scripts/build/linux/publish_engine.py").read_text()
+        linux = (repo / "scripts/platform/linux/publish_engine.py").read_text()
         self.assertIn("'--target', source_commit", linux)
         self.assertLess(linux.index("check_tag(repo, tag, key, source_commit)"), linux.index("gh('release', 'upload'"))
 
@@ -2713,7 +2713,7 @@ exit 99
         self.assertIn("Darwin) HOMEBREW_NO_AUTO_UPDATE=1 brew install -q age ;;", source)
 
     def test_publish_engine_skips_origin_fetch_and_unshallow_on_dry_run(self):
-        source = (CI.parents[2] / "scripts/publish-engine.sh").read_text()
+        source = (CI.parents[2] / "scripts/check/publish-engine.sh").read_text()
         block = source[source.index('if [ "$dry" = 0 ]; then'):source.index('existing="$(')]
         self.assertIn('git -C "$root" fetch -q origin main', block)
         self.assertIn('git -C "$root" fetch -q --unshallow origin main', block)

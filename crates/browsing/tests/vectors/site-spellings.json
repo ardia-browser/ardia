@@ -1,0 +1,22 @@
+{
+  "example.com": "example.com",
+  "www.example.com": "example.com",
+  "EXAMPLE.COM": "example.com",
+  "WWW.Example.Com": "example.com",
+  "www.www.example.com": "example.com",
+  "example.com.": "example.com",
+  ".example.com": "example.com",
+  " www.Example.com. ": "example.com",
+  "News.Example.com": "news.example.com",
+  "www.news.example.com": "news.example.com",
+  "www.www2.example.com": "www2.example.com",
+  "example.com:8080": "example.com:8080",
+  "WWW.example.com:8080": "example.com:8080",
+  "xn--bcher-kva.example": "xn--bcher-kva.example",
+  "www.XN--BCHER-KVA.example": "xn--bcher-kva.example",
+  "www.BÜCHER.example": "bücher.example",
+  "example.com/path": "",
+  "www.example.com/": "",
+  "https://example.com": "",
+  "example .com": ""
+}

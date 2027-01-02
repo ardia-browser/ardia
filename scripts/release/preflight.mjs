@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { releaseNote } from "../lib/release-note.mjs";
 import { REPO } from "../lib/repo.mjs";
-import { DEFAULT_PUBLIC_KEY } from "../build/windows/sign-update.mjs";
+import { DEFAULT_PUBLIC_KEY } from "../platform/windows/sign-update.mjs";
 import { checkWindowsFeed } from "./windows-feed-check.mjs";
 
 const USAGE = `usage: scripts/release/preflight.mjs <version> [--mode release|dry-run|candidate] [--feed <url|path|none>]

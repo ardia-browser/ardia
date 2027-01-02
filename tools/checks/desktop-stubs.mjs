@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { basename, dirname, join, relative, resolve } from "node:path";
 
 export const STUBS_DIR = "spec/desktop-stubs";
-export const UMBRELLA_FILE = "scripts/umbrella-issues.json";
+export const UMBRELLA_FILE = "scripts/check/umbrella-issues.json";
 const MODULES_PER_ISSUE = 6;
 const DESKTOP = ["macos", "linux", "windows"];
 const FALLBACK = ["linux", "windows"];

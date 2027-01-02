@@ -1,6 +1,8 @@
 package com.ardia.blocking
 
 import java.io.File
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -287,6 +289,86 @@ class FilterListsTest {
             assertEquals(1, relaunched.lastBuildStats.reused)
             val rebuilt = FilterEngine.build(relaunched.compiled.value!!.sources)
             assertTrue(rebuilt.blocks("https://000491b06a.org/x", "https://a.test/"))
+        }
+    }
+
+    @Test
+    fun launchCountsTheRulesOfListsWhoseFirstBuildNeverFinished() = runBlocking {
+        Fixture(FilterListCatalog("test", listOf(Fixture.entry("good"), Fixture.entry("spare", off = true)))).use { fixture ->
+            fixture.downloader.serve("https://lists.test/good.txt", "||ads.example^\n##.ad\n##+js(nope)", etag = "\"v1\"")
+            val first = fixture.lists()
+            first.updateNow()
+            val finished = fixture.record()
+            assertEquals(2, finished.lists.getValue("good").ruleCount)
+            for (cached in listOf(true, false)) {
+                val interrupted = finished.copy(
+                    lists = finished.lists.mapValues { it.value.copy(ruleCount = 0, skipped = 0) },
+                    builtAt = null,
+                    signature = null,
+                )
+                first.recordFile.writeText(blockingJson.encodeToString(FilterBuildRecord.serializer(), interrupted))
+                if (!cached) assertTrue(first.compiledFile("good").delete())
+
+                val relaunched = fixture.lists()
+                assertEquals(0, relaunched.list("good")!!.ruleCount)
+                relaunched.loadCompiled()
+                assertEquals(if (cached) 1 else 0, relaunched.lastBuildStats.reused)
+                assertEquals(2, relaunched.list("good")!!.ruleCount)
+                assertEquals(1, relaunched.list("good")!!.skippedCount)
+                assertEquals(2, relaunched.state.value.enabledRuleCount)
+                assertEquals(interrupted.copy(lists = finished.lists), fixture.record())
+            }
+        }
+    }
+
+    @Test
+    fun launchLeavesARecordThatIsAlreadyRightUntouched() = runBlocking {
+        Fixture(FilterListCatalog("test", listOf(Fixture.entry("good")))).use { fixture ->
+            fixture.downloader.serve("https://lists.test/good.txt", "||ads.example^")
+            fixture.lists().updateNow()
+            val relaunched = fixture.lists()
+            assertTrue(relaunched.recordFile.delete())
+            relaunched.loadCompiled()
+            assertEquals(1, relaunched.list("good")!!.ruleCount)
+            assertFalse(relaunched.recordFile.exists())
+        }
+    }
+
+    @Test
+    fun aListRemovedWhileItCompilesIsNotCountedAgain() = runBlocking {
+        for (launching in listOf(true, false)) Fixture(FilterListCatalog("test", listOf(Fixture.entry("other")))).use { fixture ->
+            val url = "https://lists.test/own.txt"
+            fixture.downloader.serve(url, "||old.example^")
+            val id = fixture.lists().addCustomList(url).id
+            val queueHeld = CountDownLatch(1)
+            val compiled = CountDownLatch(1)
+            val store = object : BlockingStore by fixture.store {
+                override fun setStrings(key: String, value: List<String>) {
+                    queueHeld.countDown()
+                    compiled.await(30, TimeUnit.SECONDS)
+                    fixture.store.setStrings(key, value)
+                }
+            }
+            val worker = InterruptedWorker()
+            val lists = fixture.lists(store, worker)
+            val changes = mutableListOf<Job>()
+            var held = false
+            worker.aroundNext { compile ->
+                try {
+                    changes += lists.setEnabled("other", false)
+                    held = queueHeld.await(30, TimeUnit.SECONDS)
+                    changes += lists.removeList(id)
+                } finally {
+                    compile.run()
+                    compiled.countDown()
+                }
+            }
+            fixture.downloader.serve(url, "||new.example^")
+            if (launching) lists.loadCompiled() else lists.updateNow()
+            changes.forEach { it.join() }
+            assertTrue("the removal waited for the compile", held)
+            assertNull(lists.list(id))
+            assertFalse(id in fixture.record().lists)
         }
     }
 

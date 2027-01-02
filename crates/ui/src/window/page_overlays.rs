@@ -191,7 +191,7 @@ pub enum PaneOverlayMsg {
         anchor: Option<Rect>,
     },
     PickHistory {
-        index: usize,
+        item: HistoryItem,
         mode: OpenMode,
     },
     ShowFullHistory,
@@ -967,23 +967,26 @@ impl PaneOverlays {
                     });
                 }
             }
-            PaneOverlayMsg::PickHistory { index, mode } => {
-                let menu = self.history.clone()?;
-                let item = menu.items.get(index)?;
+            PaneOverlayMsg::PickHistory { item, mode } => {
+                let menu = self.history.as_ref()?;
+                if !menu.items.contains(&item) {
+                    return None;
+                }
+                let tab = menu.tab.clone();
                 telemetry::counts::count("history_menu_picks");
                 if matches!(mode, OpenMode::Current | OpenMode::Split) || item.url.is_empty() {
                     self.history = None;
                     match item.offset {
-                        -1 => host.send(HostCommand::GoBack(menu.tab.clone())),
-                        1 => host.send(HostCommand::GoForward(menu.tab.clone())),
+                        -1 => host.send(HostCommand::GoBack(tab)),
+                        1 => host.send(HostCommand::GoForward(tab)),
                         0 => {}
-                        offset => host.send(HostCommand::GoToOffset(menu.tab.clone(), offset)),
+                        offset => host.send(HostCommand::GoToOffset(tab, offset)),
                     }
                 } else {
                     if mode != OpenMode::Background {
                         self.history = None;
                     }
-                    open_url(host, window, &menu.tab, &item.url, mode);
+                    open_url(host, window, &tab, &item.url, mode);
                 }
             }
             PaneOverlayMsg::ShowFullHistory => {
@@ -1891,18 +1894,21 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
         );
         let emit = c.emit.clone();
         let middle = c.emit.clone();
+        let picked = item.clone();
+        let opened = item.clone();
         crate::primitives::controls::MenuRow::raw(
-            SharedString::from(format!("history-item-{index}")),
+            SharedString::from(format!("history-item:{}:{}", item.offset, item.url)),
             item.title.clone(),
             &p,
         )
+        .selector(format!("history-item-{index}"))
         .icon_element(render_favicon(&favicon, 16.0, &p))
         .tooltip((!item.url.is_empty()).then(|| SharedString::from(readable_url(&item.url))))
         .on_click(move |event, window, cx| {
             cx.stop_propagation();
             emit.send(
                 Msg::PaneOverlay(PaneOverlayMsg::PickHistory {
-                    index,
+                    item: picked.clone(),
                     mode: history_open_mode(event),
                 }),
                 window,
@@ -1914,7 +1920,7 @@ fn history_popover(c: &Chrome, menu: &HistoryMenu, fits: usize, left: f32, top: 
             let modifiers = event.modifiers;
             middle.send(
                 Msg::PaneOverlay(PaneOverlayMsg::PickHistory {
-                    index,
+                    item: opened.clone(),
                     mode: open_mode_for(
                         crate::keybindings::primary_held(&modifiers),
                         modifiers.shift,

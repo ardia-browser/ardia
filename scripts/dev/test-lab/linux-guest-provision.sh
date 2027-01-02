@@ -5,7 +5,7 @@ usage="usage: linux-guest-provision.sh [--node-major N]
   Runs inside an Ubuntu 24.04 arm64 test VM (Tart, Rosetta share mounted at /media/rosetta) as a sudoer. Registers
   Rosetta for x86_64 ELF binaries, adds amd64 multiarch, and installs X11 (Xvfb, XFCE, xdotool, scrot, ffmpeg,
   mesa-utils), native Wayland (sway, wl-clipboard, grim, wtype, seatd), the amd64 Chromium/GPUI runtime libraries an
-  x64 Ardia package needs, and Node from nodejs.org (checksum-verified) so scripts/build/linux/smoke.mjs runs natively.
+  x64 Ardia package needs, and Node from nodejs.org (checksum-verified) so scripts/platform/linux/smoke.mjs runs natively.
   Safe to rerun; prints a JSON readiness summary on its last line."
 node_major=24
 while [ "$#" -gt 0 ]; do

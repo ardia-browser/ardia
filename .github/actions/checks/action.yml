@@ -28,7 +28,7 @@ runs:
     - shell: bash
       name: Check Rust formatting
       if: inputs.rust == 'true'
-      run: GPUI_CHECKS_HERE=1 scripts/check.sh fmt
+      run: GPUI_CHECKS_HERE=1 scripts/check/check.sh fmt
     - shell: bash
       name: Security boundaries
       run: node --test tools/checks/security/boundaries.test.mjs
@@ -207,10 +207,10 @@ runs:
         python3 -IB engine/patches/build/tests/test_patch_docs.py
         '
         launch build-scripts bash -ec '
-        python3 scripts/build/linux/linux_formats_test.py
+        python3 scripts/platform/linux/linux_formats_test.py
         python3 scripts/ci/metal-inputs.test.py
         python3 scripts/ci/mobile-lock-hash.test.py
-        python3 scripts/mobile/phonon/phonon-notices.test.py
+        python3 scripts/platform/mobile/phonon/phonon-notices.test.py
         python3 crates/import-core/tests/test_check_exports.py
         c++ -std=c++20 -Wall -Werror engine/tests/prerender-posts.test.cc -o "$RUNNER_TEMP/prerender-posts"
         "$RUNNER_TEMP/prerender-posts"
@@ -231,9 +231,9 @@ runs:
         scripts/ci/linux-dev-packages.sh --runtime "$RUNNER_TEMP/apt"
         cargo clippy --locked --workspace --exclude 'gpui*' --no-deps --all-targets -- -D warnings
         scripts/ci/core-smoke.sh
-        timeout --verbose -k 30s 40m xvfb-run -a scripts/build/linux/keyring-session cargo test --locked --workspace --exclude ui
-        timeout --verbose -k 30s 15m xvfb-run -a scripts/build/linux/keyring-session cargo test --locked -p ui --lib --test integration --test scale
-        FONTCONFIG_FILE="${{ github.workspace }}/third_party/gpui/gpui_linux/src/linux/test-fonts.conf" timeout --verbose -k 30s 15m xvfb-run -a scripts/build/linux/keyring-session cargo test --locked -p ui --test shots
+        timeout --verbose -k 30s 40m xvfb-run -a scripts/platform/linux/keyring-session cargo test --locked --workspace --exclude ui
+        timeout --verbose -k 30s 15m xvfb-run -a scripts/platform/linux/keyring-session cargo test --locked -p ui --lib --test integration --test scale
+        FONTCONFIG_FILE="${{ github.workspace }}/third_party/gpui/gpui_linux/src/linux/test-fonts.conf" timeout --verbose -k 30s 15m xvfb-run -a scripts/platform/linux/keyring-session cargo test --locked -p ui --test shots
     - name: Upload UI golden diffs on failure
       if: failure() && inputs.rust == 'true'
       uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9

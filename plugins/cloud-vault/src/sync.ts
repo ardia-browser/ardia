@@ -7,6 +7,7 @@ import { LockedError, checkRollback } from "./vault.ts";
 import type { LocalState, Pending, Txn, Vault } from "./vault.ts";
 
 export const MAX_PUSH_ATTEMPTS = 3;
+const KEPT_CHANGING = "the vault kept changing on another device; try syncing again";
 export const PULL_PAGE = 200;
 export const MAX_BATCH_CHANGES = 100;
 export const MAX_BATCH_BYTES = 1_536 * 1024;
@@ -66,6 +67,10 @@ export async function resolve(vault: Vault, txn: Txn, pending: Pending, remote: 
   return { id: pending.id, kept: "remote" };
 }
 
+function decided(txn: Txn, resolutions: Resolution[], resolution: Resolution): void {
+  txn.after.push(() => resolutions.push(resolution));
+}
+
 function flag(vault: Vault, txn: Txn, id: string): void {
   const pending = txn.state.pending[id];
   txn.after.push(() => {
@@ -107,9 +112,9 @@ export async function apply(vault: Vault, txn: Txn, envelopes: unknown[], resolu
       if (pending.version === envelope.version && pending.data === envelope.data && pending.deleted === envelope.deleted) {
         delete txn.state.pending[envelope.id];
       } else if (pending.deleted && pending.baseVersion === 0) {
-        resolutions.push(await rebase(vault, txn, pending, envelope));
+        decided(txn, resolutions, await rebase(vault, txn, pending, envelope));
       } else if (behind(pending, envelope)) {
-        resolutions.push(await resolve(vault, txn, pending, envelope, checked.payload));
+        decided(txn, resolutions, await resolve(vault, txn, pending, envelope, checked.payload));
       }
     }
     txn.state.envelopes[envelope.id] = envelope;
@@ -179,12 +184,13 @@ async function showTrusted(vault: Vault, txn: Txn, id: string): Promise<void> {
   });
 }
 
-async function settle(vault: Vault, txn: Txn, error: ConflictError, sent: Set<string>, resolutions: Resolution[]): Promise<void> {
+async function settle(vault: Vault, txn: Txn, error: ConflictError, sent: Set<string>, resolutions: Resolution[]): Promise<string[]> {
+  const refused: string[] = [];
   for (const id of error.missing) {
     const pending = sent.has(id) ? txn.state.pending[id] : undefined;
     if (!pending) continue;
     if (pending.deleted) delete txn.state.pending[id];
-    else resolutions.push(await fork(vault, txn, pending));
+    else decided(txn, resolutions, await fork(vault, txn, pending));
     await showTrusted(vault, txn, id);
   }
   const conflicts: Envelope[] = [];
@@ -192,10 +198,11 @@ async function settle(vault: Vault, txn: Txn, error: ConflictError, sent: Set<st
     if (!wellFormed(remote) || !sent.has(remote.id)) continue;
     if (!(await check(vault, remote)).ok) {
       flag(vault, txn, remote.id);
+      if (txn.state.pending[remote.id]) refused.push(remote.id);
       continue;
     }
     const pending = txn.state.pending[remote.id];
-    if (pending && !remote.deleted && remote.kind !== pending.kind) resolutions.push(await fork(vault, txn, pending));
+    if (pending && !remote.deleted && remote.kind !== pending.kind) decided(txn, resolutions, await fork(vault, txn, pending));
     conflicts.push(remote);
   }
   await apply(vault, txn, conflicts, resolutions);
@@ -203,6 +210,7 @@ async function settle(vault: Vault, txn: Txn, error: ConflictError, sent: Set<st
     const known = sent.has(stale.id) ? txn.state.envelopes[stale.id] : undefined;
     if (known && known.version === stale.version) await apply(vault, txn, [known], resolutions);
   }
+  return refused;
 }
 
 function landed(state: LocalState, change: Change): boolean {
@@ -214,10 +222,14 @@ export async function push(vault: Vault, api: VaultApi, resolutions: Resolution[
   if (!vault.unlocked) return 0;
   let pushed = 0;
   let failures = 0;
+  const queued = new Set(Object.keys(vault.state.pending));
+  const held = new Set<string>();
   const rounds = (batches(changesOf(vault.state)).length + 1) * MAX_PUSH_ATTEMPTS;
   for (let round = 0; ; round++) {
-    const [batch] = batches(changesOf(vault.state));
-    if (!batch) return pushed;
+    const changes = changesOf(vault.state);
+    if (changes.length === 0) return pushed;
+    const [batch] = batches(changes.filter((change) => !held.has(change.id)));
+    if (!batch) throw new Error(KEPT_CHANGING);
     const sent = new Set(batch.map((change) => change.id));
     const since = vault.state.cursor;
     try {
@@ -235,16 +247,17 @@ export async function push(vault: Vault, api: VaultApi, resolutions: Resolution[
       failures = count ? 0 : failures + 1;
     } catch (error) {
       if (!(error instanceof ConflictError)) throw error;
-      failures++;
-      await vault.transact((txn) => settle(vault, txn, error, sent, resolutions));
+      const refused = await vault.transact((txn) => settle(vault, txn, error, sent, resolutions));
+      const fresh = refused.filter((id) => queued.has(id));
+      for (const id of fresh) held.add(id);
+      failures = fresh.length ? 0 : failures + 1;
       if (error.truncated) await pull(vault, api, resolutions);
     }
-    if (failures >= MAX_PUSH_ATTEMPTS || round >= rounds) throw new Error("the vault kept changing on another device; try syncing again");
+    if (failures >= MAX_PUSH_ATTEMPTS || round >= rounds + held.size) throw new Error(KEPT_CHANGING);
   }
 }
 
-export async function syncNow(vault: Vault, api: VaultApi): Promise<SyncReport> {
-  const resolutions: Resolution[] = [];
+export async function syncNow(vault: Vault, api: VaultApi, resolutions: Resolution[] = []): Promise<SyncReport> {
   const before = vault.rejections;
   const pulled = await pull(vault, api, resolutions);
   const pushed = await push(vault, api, resolutions);

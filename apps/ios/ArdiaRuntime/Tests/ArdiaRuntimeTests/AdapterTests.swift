@@ -378,6 +378,46 @@ struct AdapterTests {
     await runtime.close()
   }
 
+  @Test("Sort Tabs orders the shown tabs by site, in the stack and in tab order, and Undo puts both back", arguments: [DeckLayoutMode.stack, .grid])
+  func sortTabsAndUndo(layout: DeckLayoutMode) async throws {
+    let scratch = try Scratch()
+    defer { scratch.remove() }
+    let (runtime, _) = await scratch.openRuntime()
+    let model = AppModel(core: runtime)
+    let deck = DeckModel(source: LiveDeckSource(runtime: runtime, model: model, tabsInUse: { [] }), app: model)
+    deck.layout = layout
+    for (at, site) in ["zulu", "alpha", "mike"].enumerated() {
+      let request = OpenRequest(
+        url: "https://\(site).example/", title: nil, origin: .typed, isPrivate: false, after: nil, selecting: true, spaceId: nil, received: nil, pinnedKey: nil)
+      _ = try runtime.applyMobile(.open(request: request), nowMs: Int64(at))
+    }
+    model.refreshTabs()
+    deck.enter(focusing: nil)
+    deck.refresh()
+    let shown = { deck.tabs.map(\.host) }
+    let stored = { runtime.tabsSnapshot().tabs.map(\.url) }
+    let before = (shown(), stored())
+    deck.sort(by: .site)
+    #expect(shown() == ["alpha.example", "mike.example", "zulu.example"])
+    #expect(stored() == shown().map { "https://\($0)/" })
+    let toast = try #require(model.toasts.current)
+    #expect(toast.title == TabSortCopy.sorted(3))
+    toast.action?.perform()
+    #expect(shown() == before.0)
+    #expect(stored() == before.1)
+    deck.sort(by: .site)
+    let late = try #require(model.toasts.current)
+    let zulu = try #require(deck.tabs.last?.id)
+    _ = try runtime.applyMobile(.select(id: zulu), nowMs: 10)
+    model.refreshTabs()
+    deck.enter(focusing: zulu)
+    deck.refresh()
+    late.action?.perform()
+    #expect(shown() == (layout == .stack ? ["alpha.example", "mike.example", "zulu.example"] : before.0))
+    #expect(stored() == before.1)
+    await runtime.close()
+  }
+
   @Test("Inactive tabs archive only after someone picks an interval, and a tab in use stays open")
   func archiveInactiveTabsNeedsAChosenInterval() async throws {
     let scratch = try Scratch()

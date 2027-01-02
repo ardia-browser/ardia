@@ -100,7 +100,7 @@ test("the packaged feature checks wait for a busy app within the same limit", as
 
 test("no script asks a starting Ardia for hello only once", () => {
   const root = join(dirname(fileURLToPath(import.meta.url)), "..");
-  const waits = new Set(["perf/desktop/driver.mjs", "lib/control-start.mjs", "build/linux/reauth-check.mjs", "build/linux/smoke.mjs", "dev/verify-packaged-features.mjs", "dev/film-windows.ps1", "build/windows/peek-clicks.ps1", "build/windows/smoke.ps1"]);
+  const waits = new Set(["perf/desktop/driver.mjs", "lib/control-start.mjs", "platform/linux/reauth-check.mjs", "platform/linux/smoke.mjs", "dev/verify-packaged-features.mjs", "dev/film-windows.ps1", "platform/windows/peek-clicks.ps1", "platform/windows/smoke.ps1"]);
   const asking = readdirSync(root, { recursive: true })
     .filter((path) => /\.(?:mjs|ps1)$/.test(path) && !/\.test\.mjs$|fixtures/.test(path))
     .filter((path) => /"hello",? *(?:@?\{)/.test(readFileSync(join(root, path), "utf8")))
@@ -131,6 +131,6 @@ test("every Windows script waits for the first frame before it opens a tab", () 
 });
 
 test("the Windows first-frame wait bounds every query and rejects late frames", { skip: noPwsh }, () => {
-  const script = fileURLToPath(new URL("../build/windows/first-frame.test.ps1", import.meta.url));
+  const script = fileURLToPath(new URL("../platform/windows/first-frame.test.ps1", import.meta.url));
   pwshOutput(["-NoProfile", "-File", script], { timeout: 15_000 });
 });

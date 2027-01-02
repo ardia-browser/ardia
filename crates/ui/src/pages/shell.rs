@@ -21,24 +21,23 @@ pub fn search_field(
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<TextInput> {
-    let style = InputStyle::palette(p);
     let initial = initial.to_owned();
-    window.use_keyed_state(ElementId::Name(key.into()), cx, move |_, cx| {
-        search_input(placeholder, initial, style, cx)
-    })
+    let field = window.use_keyed_state(ElementId::Name(key.into()), cx, move |_, cx| {
+        search_input(placeholder, initial, cx)
+    });
+    field.update(cx, |input, cx| input.set_style(InputStyle::palette(p), cx));
+    field
 }
 
 pub(super) fn search_input(
     placeholder: &'static str,
     initial: String,
-    style: InputStyle,
     cx: &mut Context<TextInput>,
 ) -> TextInput {
     let mut input = TextInput::new(placeholder, cx);
     if crate::sidebar::app_menu::shown_on(crate::platform::current(cx)) {
         input = input.tab_to_next();
     }
-    input.set_style(style, cx);
     if !initial.is_empty() {
         input.set_text(initial, false, cx);
     }

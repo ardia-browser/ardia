@@ -52,8 +52,8 @@ test("Windows Clippy runs in its own job beside the native tests", () => {
 
 test("the Windows checks run every command the serial job ran", () => {
   const run = (name) => check.steps.find((step) => step.name === name).run.trimEnd();
-  assert.equal(run("Test Authenticode verification"), "scripts/build/windows/verify-authenticode.test.ps1");
-  assert.equal(run("Test update verifier builds"), "scripts/build/windows/update-verify.test.ps1");
+  assert.equal(run("Test Authenticode verification"), "scripts/platform/windows/verify-authenticode.test.ps1");
+  assert.equal(run("Test update verifier builds"), "scripts/platform/windows/update-verify.test.ps1");
   assert.match(run("Windows engine inputs"), /native_hosts_test\.cc -o [\s\S]*\n& "\$env:RUNNER_TEMP\/native_hosts_test\.exe"$/);
   assert.match(run("Native tests"), /test-runner\.py windows "\$REPORT" [\s\S]*\n.*test-runner\.py verify-windows "\$REPORT"$/);
   assert.match(run("Compare focused builds with the workspace build"), /^cargo fetch --locked --target x86_64-pc-windows-msvc\nnode --test --test-name-pattern='focused build with test-features' scripts\/dev\/agent\/warm-main\.test\.mjs$/);

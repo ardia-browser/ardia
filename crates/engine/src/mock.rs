@@ -1612,7 +1612,8 @@ impl BrowserEngine for MockBrowserEngine {
                 WindowCommand::SetAutomation { on } => state.window(window)?.info.automation = *on,
                 WindowCommand::ExtensionWindow { .. }
                 | WindowCommand::ExtensionWindowClosing
-                | WindowCommand::ExtensionRequestFailed { .. } => {}
+                | WindowCommand::ExtensionRequestFailed { .. }
+                | WindowCommand::SetPageArea { .. } => {}
                 WindowCommand::Close if state.held_window_closes.contains(&window) => {}
                 WindowCommand::Close => {
                     let tabs = state.window(window)?.tabs.clone();

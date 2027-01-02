@@ -569,7 +569,7 @@ impl IconPickerView {
                     let active = i == at;
                     let title = section.title.unwrap_or_default();
                     crate::primitives::controls::IconButton::new(
-                        SharedString::from(format!("icon-jump:{i}")),
+                        SharedString::from(format!("icon-jump:{title}")),
                         crate::primitives::icons::Icon::HalfCircle,
                         &p,
                     )

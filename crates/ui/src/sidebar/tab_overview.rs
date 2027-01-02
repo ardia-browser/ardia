@@ -1,8 +1,8 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui::{
-    AnyElement, Context, Entity, MouseButton, ParentElement, SharedString, Styled, Window, div,
-    prelude::*,
+    AnyElement, App, Context, Entity, MouseButton, ParentElement, SharedString, Styled, Window,
+    div, prelude::*,
 };
 use state::settings::TabSwitcherView;
 use state::splits::MAX_SPLIT_PANES;
@@ -11,6 +11,7 @@ use state::{BrowserState, TabId};
 
 use super::tab_switcher::{MAX_ASKED_CARDS, SHOT_ASPECT, SwitcherColors};
 use super::{search_tabs, tab_switcher};
+use crate::look::Palette;
 use crate::msg::Msg;
 use crate::primitives::a11y::{Accessible, InSet, Role};
 use crate::primitives::icons::{Icon, icon};
@@ -99,6 +100,13 @@ pub fn close(window: &str) {
     }
 }
 
+pub(super) fn restyle(window: &str, p: &Palette, cx: &mut App) {
+    if let Some(input) = with(window, |open| open.input.clone()) {
+        let style = search_tabs::field_style(p);
+        input.update(cx, |input, cx| input.set_style(style, cx));
+    }
+}
+
 fn list_key(window: &str) -> String {
     format!("tab-overview:{window}")
 }
@@ -135,7 +143,9 @@ pub fn toggle(view: &BrowserWindowView, window: &mut Window, cx: &mut Context<Br
     if was_open {
         return;
     }
-    let input = search_tabs::field(view.look.p, cx);
+    let style = search_tabs::field_style(&view.look.p);
+    let input = cx.new(|cx| TextInput::new("Search Tabs", cx));
+    input.update(cx, |input, cx| input.set_style(style, cx));
     let events_key = key.clone();
     cx.subscribe_in(
         &input,

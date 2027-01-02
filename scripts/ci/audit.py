@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/build/linux"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts/platform/linux"))
 import interruptible  # noqa: E402
 
 REPO = "ardia-browser/ardia"

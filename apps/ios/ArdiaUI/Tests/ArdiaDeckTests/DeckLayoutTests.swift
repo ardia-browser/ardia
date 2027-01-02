@@ -232,6 +232,7 @@ struct DeckLayoutTests {
     #expect(DeckOrder.merge(shown: ["x", "a"], live: ["a"]) == ["a"])
     #expect(DeckOrder.moving("c", before: "a", in: ["a", "b", "c"]) == ["c", "a", "b"])
     #expect(DeckOrder.moving("a", before: nil, in: ["a", "b", "c"]) == ["b", "c", "a"])
+    #expect(DeckOrder.arranging(["d", "gone", "a"], in: ["a", "b", "c", "d"]) == ["d", "b", "c", "a"])
   }
 
   @Test(arguments: [

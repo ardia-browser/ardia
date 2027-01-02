@@ -396,7 +396,7 @@ fn relocking_closes_the_password_sheet_and_forgets_the_password(cx: &mut TestApp
 fn a_password_that_arrives_after_relocking_is_dropped(cx: &mut TestAppContext) {
     let (host, handle, profile) = open_unlocked_password_sheet(cx);
     host.reply_to_settings("RevealPassword", json!({"password": "hunter2"}));
-    let command = SharedString::from("settings:sub:password:0");
+    let command = SharedString::from("settings:sub:password:https://github.com\nada");
     handle.with_view(cx, |view, window, cx| {
         view.handle(Msg::Command(command), window, cx)
     });
@@ -434,7 +434,7 @@ fn a_reveal_for_one_profile_never_fills_another_profiles_sheet(cx: &mut TestAppC
         "RevealPassword",
         json!({"password": "first-profile-secret"}),
     );
-    let command = SharedString::from("settings:sub:password:0");
+    let command = SharedString::from("settings:sub:password:https://github.com\nada");
     handle.with_view(cx, |view, window, cx| {
         view.handle(Msg::Command(command), window, cx);
         let saved = match &view.sub.sheet {
@@ -464,7 +464,7 @@ fn a_reveal_for_one_profile_never_fills_another_profiles_sheet(cx: &mut TestAppC
 fn a_reveal_for_a_closed_sheet_never_fills_the_reopened_one(cx: &mut TestAppContext) {
     let (host, handle, _) = open_unlocked_password_sheet(cx);
     host.reply_to_settings("RevealPassword", json!({"password": "stale"}));
-    let command = SharedString::from("settings:sub:password:0");
+    let command = SharedString::from("settings:sub:password:https://github.com\nada");
     handle.with_view(cx, |view, window, cx| {
         view.handle(Msg::Command(command), window, cx);
         let reopened = view.sub.sheet.clone();
@@ -1117,7 +1117,7 @@ fn a_save_still_counts_after_the_card_number_was_shown(cx: &mut TestAppContext) 
 fn a_deleted_password_closes_its_editor_after_edit_was_pressed(cx: &mut TestAppContext) {
     let (host, handle, _) = open_unlocked_password_sheet(cx);
     host.reply_to_settings("RevealPassword", json!({"password": "made-up"}));
-    send(cx, handle, "settings:sub:password:0");
+    send(cx, handle, "settings:sub:password:https://github.com\nada");
     host.set_confirm_answer(true);
     host.hold_settings();
     send(cx, handle, "settings:sub:pwDelete");
@@ -1248,7 +1248,7 @@ fn a_late_password_answer_never_touches_another_editor(cx: &mut TestAppContext) 
         for _ in 0..2 {
             host.reply_to_settings("RevealPassword", json!({"password": "made-up"}));
         }
-        send(cx, handle, "settings:sub:password:0");
+        send(cx, handle, "settings:sub:password:https://github.com\nada");
         send(cx, handle, "settings:sub:pwEdit");
         host.hold_settings();
         send(cx, handle, "settings:sub:sheetSave");
@@ -1271,7 +1271,11 @@ fn a_late_password_answer_never_touches_another_editor(cx: &mut TestAppContext) 
         );
         send(cx, handle, "settings:sub:sheetClose");
         assert!(handle.read_view(cx, |view, _| view.sub.sheet.is_none()));
-        send(cx, handle, "settings:sub:password:1");
+        send(
+            cx,
+            handle,
+            "settings:sub:password:https://example.com\ngrace",
+        );
         host.answer_held_settings(1, Ok(json!({"password": "made-up"})));
         cx.run_until_parked();
         send(cx, handle, "settings:sub:pwEdit");

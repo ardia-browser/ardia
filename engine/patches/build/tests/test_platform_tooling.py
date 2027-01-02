@@ -33,8 +33,8 @@ chromium_pin = module('chromium_pin', BUILD / 'chromium-pin.py')
 ARDIA_THEME = REPO / 'engine/chromium/src/chrome/app/theme'
 LINUX_LOGOS = {f'chrome/app/theme/chromium/linux/product_logo_{size}.png': ARDIA_THEME / f'chromium/product_logo_{size}.png' for size in (24, 48, 64, 128, 256)}
 LINUX_LOGOS.update({f'chrome/app/theme/default_100_percent/chromium/linux/product_logo_{size}.png': ARDIA_THEME / f'default_100_percent/chromium/product_logo_{size}.png' for size in (16, 32)})
-packaging = module('packaging', REPO / 'scripts/build/linux/package.py')
-elf_fixture = module('elf_fixture', REPO / 'scripts/build/linux/elf_fixture.py')
+packaging = module('packaging', REPO / 'scripts/platform/linux/package.py')
+elf_fixture = module('elf_fixture', REPO / 'scripts/platform/linux/elf_fixture.py')
 formats = packaging.linux_formats
 
 
@@ -728,7 +728,7 @@ class PackagingTests(unittest.TestCase):
                                         capture_output=True, text=True, timeout=60)
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 policy = destdir / 'usr/share/polkit-1/actions/dev.ardia.linux.policy'
-                source_policy = (REPO / 'scripts/build/linux/dev.ardia.linux.policy').read_text()
+                source_policy = (REPO / 'scripts/platform/linux/dev.ardia.linux.policy').read_text()
                 self.assertIn('>/usr/lib/ardia/ardia-update<', source_policy)
                 if prefix == '/usr':
                     self.assertEqual(policy.read_text(), source_policy)
@@ -790,7 +790,7 @@ class PackagingTests(unittest.TestCase):
             self.assertEqual([line for line in owners if not line.startswith('0:0 ')], [])
 
     def test_package_ships_an_apparmor_profile_that_lets_the_sandbox_create_user_namespaces(self):
-        profile = REPO / 'scripts/build/linux/ardia.apparmor'
+        profile = REPO / 'scripts/platform/linux/ardia.apparmor'
         with tempfile.TemporaryDirectory() as scratch:
             _, package_root = self.fake_package(pathlib.Path(scratch))
             self.assertEqual((package_root / 'share/apparmor.d/ardia').read_text(), profile.read_text())
@@ -827,7 +827,7 @@ class PackagingTests(unittest.TestCase):
             archive, package_root = self.fake_package(pathlib.Path(scratch), sandbox=True)
             self.assertTrue((package_root / 'lib/ardia/chrome-sandbox').is_file())
             self.assertFalse((package_root / 'lib/ardia/chrome_sandbox').exists())
-            self.assertEqual((package_root / 'lib/ardia/ardia-launch').read_bytes(), (REPO / 'scripts/build/linux/ardia-launch').read_bytes())
+            self.assertEqual((package_root / 'lib/ardia/ardia-launch').read_bytes(), (REPO / 'scripts/platform/linux/ardia-launch').read_bytes())
             self.assertIn('exec "$ardia_bin_dir/../lib/ardia/ardia-launch" "$@"', (package_root / 'bin/ardia').read_text())
             with tarfile.open(archive) as packed:
                 self.assertEqual(packed.getmember('ardia/lib/ardia/chrome-sandbox').mode & 0o7777, 0o755)
@@ -835,7 +835,7 @@ class PackagingTests(unittest.TestCase):
     def launcher_run(self, root, env, extra=()):
         runtime = root / 'lib/ardia'
         runtime.mkdir(parents=True)
-        shutil.copyfile(REPO / 'scripts/build/linux/ardia-launch', runtime / 'ardia-launch')
+        shutil.copyfile(REPO / 'scripts/platform/linux/ardia-launch', runtime / 'ardia-launch')
         (runtime / 'ardia-launch').chmod(0o755)
         (runtime / 'ardia').write_text(env.get('browser', '#!/usr/bin/env bash\nprintf "%s\\n" "$@"\n'))
         (runtime / 'ardia').chmod(0o755)

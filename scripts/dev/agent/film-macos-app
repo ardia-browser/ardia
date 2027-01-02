@@ -43,7 +43,7 @@ your film script there, and changing it doesn't build the app again. Only runs o
 
 HERE = pathlib.Path(__file__).resolve().parent
 SHARED = HERE / "film-linux-app"
-BUILD = ("scripts/build/macos.sh", "--brand", "dev")
+BUILD = ("--brand", "dev")
 BUILD_ENV = {
     "CARGO_INCREMENTAL": "1",
     "CARGO_PROFILE_DEV_DEBUG": "0",
@@ -151,7 +151,7 @@ def unpack_engine(run, out):
 
 def build(tree, target, env):
     out = pathlib.Path(os.environ["RUNNER_TEMP"]) / "film-macos-app-build"
-    film.output(*BUILD, "--out", out, cwd=tree, env={**env, **BUILD_ENV, **(ENGINE_OF_RUN or engine(tree)), "CARGO_TARGET_DIR": str(target)})
+    film.output(film.script(tree, "scripts/platform/macos.sh", "scripts/build/macos.sh"), *BUILD, "--out", out, cwd=tree, env={**env, **BUILD_ENV, **(ENGINE_OF_RUN or engine(tree)), "CARGO_TARGET_DIR": str(target)})
     return out / BUNDLE
 
 

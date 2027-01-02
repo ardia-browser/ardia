@@ -10,7 +10,7 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 cd "$2"
 manifest="Ardia-$version-linux-update.txt"
 tarball="Ardia-$version-linux-x64.tar.xz"
-openssl pkeyutl -verify -pubin -inkey "$here/../../../scripts/linux/linux-update.pem" -rawin -in "$manifest" -sigfile "$manifest.sig"
+openssl pkeyutl -verify -pubin -inkey "$here/../../../scripts/platform/linux/linux-update.pem" -rawin -in "$manifest" -sigfile "$manifest.sig"
 [[ $(head -n 2 "$manifest") == $'ardia-linux-update 1\nversion '"$version" ]] || die "unexpected manifest version"
 digest=$(sha256sum < "$tarball")
 sha256=${digest%% *}

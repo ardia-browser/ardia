@@ -2,7 +2,7 @@ use mobile_store::TakenEngine;
 use mobile_store::ids::new_id;
 use mobile_sync::companion::view::ViewSearch;
 use omnibox::engines::{
-    CustomSearchEngine, LEGACY_CUSTOM_KEYWORD, SearchEngine, all_engines, validate_custom_engine,
+    CustomSearchEngine, LEGACY_CUSTOM_KEYWORD, SearchEngine, all_engines, validate_engine,
 };
 use omnibox::site_search::{CustomSiteSearch, same_shortcut};
 
@@ -45,8 +45,7 @@ fn engine_of(
         return Some(TakenEngine::Known(same.id.clone()));
     }
     let shortcut = free_shortcut(shortcut.trim(), sites, &engines);
-    let mut engine =
-        validate_custom_engine(name, &shortcut, url, "", sites, &engines, None).ok()?;
+    let mut engine = validate_engine(name, &shortcut, url, &engines, None).ok()?;
     engine.id = new_id();
     Some(TakenEngine::Added(engine))
 }

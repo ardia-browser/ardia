@@ -106,6 +106,6 @@ test("PowerShell reads a process's path once, since it turns null when the proce
     "Get-Process\nGet-PeFiles $root | Where-Object { $_.Path -and (Test-Path -LiteralPath $_.Path) }",
   ]) assert.deepEqual(readTwice("a.ps1", line), [], line);
   const files = execFileSync("git", ["ls-files", "-z", "--", "*.ps1", "*.psm1", "scripts/*.mjs", "scripts/*.py", "scripts/*.sh", ".github/*.yml", "crates/*.rs", "third_party/gpui/*.rs"], { cwd: root, encoding: "utf8", maxBuffer: 1 << 26 }).split("\0").filter((path) => path && path !== OWN_FILE);
-  for (const path of ["scripts/build/windows/installer-check.ps1", "scripts/build/windows/keep-in-front.ps1", "scripts/dev/agent/film-flow-windows.mjs"]) assert.ok(files.includes(path), path);
+  for (const path of ["scripts/platform/windows/installer-check.ps1", "scripts/platform/windows/keep-in-front.ps1", "scripts/dev/agent/film-flow-windows.mjs"]) assert.ok(files.includes(path), path);
   assert.deepEqual(files.flatMap((path) => readTwice(path, read(path))), [], "read it once: { $p = $_.Path; $p -and $p.StartsWith(...) }");
 });

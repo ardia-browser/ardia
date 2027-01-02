@@ -2,7 +2,7 @@
 set -uo pipefail
 
 usage="usage: linux-guest-smoke.sh --package FILE --smoke DIR --out DIR [--expected-version V] [--modes x11,wayland] [--timeout-seconds N] [--require-ubo]
-  Runs inside the Linux test VM. --smoke is a copy of the repo's scripts/build/linux. For x11 it starts its own Xvfb, runs
+  Runs inside the Linux test VM. --smoke is a copy of the repo's scripts/platform/linux. For x11 it starts its own Xvfb, runs
   smoke.mjs on it with --no-xvfb while scrot grabs the screen, and keeps the grab with the most of the smoke page's
   magenta as x11-page.png; for wayland it runs smoke.mjs --wayland on a headless sway (grim writes wayland-*.png).
   Writes <out>/<mode>/results.json per mode and <out>/summary.json, and exits non-zero when any mode failed."

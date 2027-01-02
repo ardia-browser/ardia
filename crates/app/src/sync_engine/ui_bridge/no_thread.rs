@@ -143,6 +143,26 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_list_that_failed_to_load_is_tried_again_by_a_later_pump() {
+        use crate::control_ops::shared_folders::FolderGuard;
+        let _scope = crate::control_scope::ControlScope::isolated();
+        let data = tempfile::tempdir().unwrap();
+        let app = app(data.path(), 2);
+        app.set_waker(|| {});
+        app.start();
+        engine(&app);
+        assert!(!app.bridge.lock().sync_init.building(), "no thread started");
+        assert!(matches!(FolderGuard::new(&app), FolderGuard::Loading));
+        let until = Instant::now() + GIVE_UP;
+        while !matches!(FolderGuard::new(&app), FolderGuard::Ready(_)) {
+            assert!(Instant::now() < until, "the folders never load");
+            app.pump();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        shutdown_by(&app, Instant::now() + GIVE_UP);
+    }
+
+    #[test]
     fn a_choice_that_never_gets_a_thread_is_saved_by_the_quit() {
         let _scope = crate::control_scope::ControlScope::isolated();
         let data = tempfile::tempdir().unwrap();
@@ -282,8 +302,21 @@ mod tests {
             )
         }
 
+        fn guards_shared_folders(&self, steps: &[Step]) {
+            use crate::control_ops::shared_folders::FolderGuard;
+            let runs = running(&self.app).is_some();
+            let guarded = match FolderGuard::new(&self.app) {
+                FolderGuard::Ready(_) => runs,
+                FolderGuard::Loading => !runs,
+                FolderGuard::Unavailable => false,
+            };
+            assert!(guarded, "a shared folder passes for a local one: {steps:?}");
+        }
+
         fn quit_keeps(self, stopped: bool, steps: &[Step]) {
+            self.guards_shared_folders(steps);
             assert!(shutdown_by(&self.app, Instant::now() + GIVE_UP).succeeded);
+            self.guards_shared_folders(steps);
             let (doc, problem) = crate::sync_engine::commits::head_or_legacy_doc(self.data.path());
             assert_eq!(problem, None, "{steps:?}");
             assert_eq!(doc.enabled, !stopped, "{steps:?}");

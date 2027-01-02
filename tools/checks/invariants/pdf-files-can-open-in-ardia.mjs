@@ -7,7 +7,7 @@ test("every desktop system can offer Ardia as the app for PDF files (#18296)", (
   const documents = /<key>CFBundleDocumentTypes<\/key>\s*<array>([\s\S]*?)<key>CFBundleExecutable<\/key>/.exec(plist)?.[1];
   assert.match(documents ?? "", /<string>com\.adobe\.pdf<\/string>/, "macOS: Info.plist");
 
-  const mimeTypes = /MimeType=([^\\\n]*)/.exec(read("scripts/build/linux/linux_formats.py"))?.[1].split(";");
+  const mimeTypes = /MimeType=([^\\\n]*)/.exec(read("scripts/platform/linux/linux_formats.py"))?.[1].split(";");
   assert.ok(mimeTypes?.includes("application/pdf"), "Linux: the desktop entry");
 
   const installer = read("packaging/windows/installer/Ardia.iss");
@@ -16,7 +16,7 @@ test("every desktop system can offer Ardia as the app for PDF files (#18296)", (
   const openWith = listed(/Software\\Classes\\(\.\w+)\\OpenWithProgids"; ValueType: string; ValueName: "(\w+)"/g);
   assert.ok(offered.includes(".pdf ArdiaPDF"), "Windows: Default apps");
   assert.deepEqual(openWith, offered, "Windows: Open with lists the same types as Default apps");
-  const checked = [...read("scripts/build/windows/installer-check.ps1").matchAll(/"(\.\w+)" = "(\w+)"/g)].map(([, type, progId]) => `${type} ${progId}`).sort();
+  const checked = [...read("scripts/platform/windows/installer-check.ps1").matchAll(/"(\.\w+)" = "(\w+)"/g)].map(([, type, progId]) => `${type} ${progId}`).sort();
   assert.deepEqual(checked, offered, "installer-check.ps1 checks every type the installer registers");
 
   const [opens] = JSON.parse(read(`${app}/system_probe/windows_browser_registration.json`));

@@ -377,14 +377,14 @@ fn install(coordinator: &AppCoordinator, engine: Arc<SyncEngine>, shared: Arc<Sh
     }));
     let held = {
         let mut bridge = coordinator.bridge.lock();
-        bridge.sync_engine = Some(engine.clone());
+        (bridge.sync_engine, bridge.shared_folders) = (Some(engine.clone()), Some(shared.clone()));
         std::mem::take(&mut bridge.sync_init.choices)
     };
     for choice in held {
         apply_choice(&engine, choice);
     }
     super::recovery_kit::remove_temporary_kits_in_background();
-    start_shared_folders(coordinator, shared);
+    start_shared_folders(coordinator, &shared);
     engine.start_loop();
     coordinator.signal.emit(HostTopics::SYNC);
     answer_waiters(coordinator, Some(engine));

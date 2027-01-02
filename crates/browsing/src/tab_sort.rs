@@ -100,7 +100,8 @@ pub struct SortTab<'a> {
     pub id: &'a str,
     pub url: &'a str,
     pub title: &'a str,
-    pub position: f64,
+    pub space: &'a str,
+    pub position: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -109,7 +110,22 @@ pub struct TabSort {
     pub order: Vec<String>,
     pub was: Vec<String>,
     pub stored: Vec<String>,
+    pub homes: Vec<String>,
     pub tabs: u32,
+}
+
+fn groups_by_tab(groups: &[TabGroup]) -> HashMap<&str, &str> {
+    let mut group_of = HashMap::new();
+    for group in groups {
+        for id in &group.tab_ids {
+            group_of.entry(id.as_str()).or_insert(group.id.as_str());
+        }
+    }
+    group_of
+}
+
+fn home_of(tab: &SortTab<'_>, group_of: &HashMap<&str, &str>) -> String {
+    format!("{}/{}", tab.space, group_of.get(tab.id).unwrap_or(&""))
 }
 
 fn label_of(tab: &SortTab<'_>) -> SortLabel {
@@ -126,12 +142,12 @@ fn label_of(tab: &SortTab<'_>) -> SortLabel {
 
 fn arranged<'a>(
     tabs: &[SortTab<'a>],
-    group_of: &HashMap<&str, usize>,
+    group_of: &HashMap<&str, &str>,
     key: TabSortKey,
 ) -> Option<Vec<&'a str>> {
     let mut labels: Vec<Option<SortLabel>> = Vec::new();
     let mut entries: Vec<Vec<&'a str>> = Vec::new();
-    let mut placed: HashMap<usize, usize> = HashMap::new();
+    let mut placed: HashMap<&str, usize> = HashMap::new();
     for tab in tabs {
         let group = group_of.get(tab.id);
         if let Some(entry) = group
@@ -157,18 +173,14 @@ fn arranged<'a>(
 
 #[must_use]
 pub fn plan_sort(shown: &[SortTab<'_>], groups: &[TabGroup], key: TabSortKey) -> Option<TabSort> {
-    let mut group_of: HashMap<&str, usize> = HashMap::new();
-    for (at, group) in groups.iter().enumerate() {
-        for id in &group.tab_ids {
-            group_of.entry(id).or_insert(at);
-        }
-    }
+    let group_of = groups_by_tab(groups);
     let mut stored = shown.to_vec();
-    stored.sort_by(|a, z| a.position.total_cmp(&z.position));
+    stored.sort_by_key(|tab| tab.position);
     let sorted = [shown, &stored].map(|tabs| arranged(tabs, &group_of, key));
     if sorted.iter().all(Option::is_none) {
         return None;
     }
+    let homes = stored.iter().map(|tab| home_of(tab, &group_of)).collect();
     let ids = |tabs: &[SortTab<'_>]| tabs.iter().map(|tab| tab.id.to_owned()).collect();
     let [shown, was]: [Vec<String>; 2] = [ids(shown), ids(&stored)];
     let [order, stored] =
@@ -182,13 +194,29 @@ pub fn plan_sort(shown: &[SortTab<'_>], groups: &[TabGroup], key: TabSortKey) ->
         stored: stored.unwrap_or_else(|| was.clone()),
         shown,
         was,
+        homes,
         tabs,
     })
 }
 
 #[must_use]
-pub fn undo_order(sort: &TabSort, live: &[String]) -> Option<Vec<String>> {
-    let slots = undo_slots(live, &sort.was, &sort.stored)?;
+pub fn undo_order(
+    sort: &TabSort,
+    live: &[SortTab<'_>],
+    groups: &[TabGroup],
+) -> Option<Vec<String>> {
+    let group_of = groups_by_tab(groups);
+    let ids = sort.was.iter().map(String::as_str);
+    let homes: HashMap<&str, &String> = ids.zip(&sort.homes).collect();
+    let stayed = |tab: &SortTab<'_>| {
+        let was = homes.get(tab.id);
+        was.is_none_or(|was| **was == home_of(tab, &group_of))
+    };
+    if !live.iter().all(stayed) {
+        return None;
+    }
+    let live: Vec<String> = live.iter().map(|tab| tab.id.to_owned()).collect();
+    let slots = undo_slots(&live, &sort.was, &sort.stored)?;
     let ours: HashSet<&String> = sort.was.iter().collect();
     Some(
         slots
@@ -204,11 +232,12 @@ pub fn undo_order(sort: &TabSort, live: &[String]) -> Option<Vec<String>> {
 mod tests {
     use super::*;
 
-    fn tab<'a>(id: &'a str, url: &'a str, title: &'a str, position: f64) -> SortTab<'a> {
+    fn tab<'a>(id: &'a str, url: &'a str, title: &'a str, position: usize) -> SortTab<'a> {
         SortTab {
             id,
             url,
             title,
+            space: "",
             position,
         }
     }
@@ -256,11 +285,11 @@ mod tests {
     #[test]
     fn a_plan_keeps_groups_whole_and_remembers_the_stored_order() {
         let shown = [
-            tab("d", "https://d.test/", "Delta", 5.0),
-            tab("g1", "https://z.test/", "Zed", 1.0),
-            tab("c", "https://c.test/", "", 2.0),
-            tab("g2", "https://y.test/", "Yes", 3.0),
-            tab("a", "https://www.a.test/", "alpha", 4.0),
+            tab("d", "https://d.test/", "Delta", 5),
+            tab("g1", "https://z.test/", "Zed", 1),
+            tab("c", "https://c.test/", "", 2),
+            tab("g2", "https://y.test/", "Yes", 3),
+            tab("a", "https://www.a.test/", "alpha", 4),
         ];
         let groups = [TabGroup {
             id: "g".to_owned(),
@@ -275,12 +304,18 @@ mod tests {
         assert_eq!(sort.was, ["g1", "c", "g2", "a", "d"]);
         assert_eq!(sort.stored, ["g1", "g2", "a", "c", "d"]);
         assert_eq!(sort.tabs, 3);
-        let live = ["new", "g1", "g2", "a", "d"].map(str::to_owned);
-        assert_eq!(undo_order(&sort, &live), None);
-        let live = ["new", "g1", "g2", "a", "c", "d"].map(str::to_owned);
-        assert_eq!(undo_order(&sort, &live), Some(sort.was.clone()));
-        let moved = ["d", "a", "g1", "g2", "c"].map(str::to_owned);
-        assert_eq!(undo_order(&sort, &moved), None);
+        let undo = |ids: &[&str], groups: &[TabGroup]| {
+            let live: Vec<SortTab<'_>> = ids.iter().map(|id| tab(id, "", "", 0)).collect();
+            undo_order(&sort, &live, groups)
+        };
+        let live = ["new", "g1", "g2", "a", "c", "d"];
+        assert_eq!(undo(&live, &groups), Some(sort.was.clone()));
+        assert_eq!(undo(&["new", "g1", "g2", "a", "d"], &groups), None);
+        assert_eq!(undo(&["d", "a", "g1", "g2", "c"], &groups), None);
+        let mut regrouped = groups.clone();
+        regrouped[0].tab_ids.push("c".to_owned());
+        assert_eq!(undo(&live, &regrouped), None);
+        assert_eq!(undo(&live, &[]), None);
         let recent: Vec<SortTab<'_>> = shown.iter().rev().copied().collect();
         let stack = plan_sort(&recent, &groups, TabSortKey::Title).expect("a plan");
         assert_eq!(stack.order, stack.shown);
@@ -291,14 +326,14 @@ mod tests {
     #[test]
     fn a_sorted_stack_still_sorts_when_the_stored_order_does_not_match() {
         let mut stack = [
-            tab("a", "https://a.test/", "Alpha", 1.0),
-            tab("b", "https://b.test/", "Bravo", 0.0),
+            tab("a", "https://a.test/", "Alpha", 1),
+            tab("b", "https://b.test/", "Bravo", 0),
         ];
         let sort = plan_sort(&stack, &[], TabSortKey::Title).expect("a plan");
         assert_eq!(sort.order, ["a", "b"]);
         assert_eq!(sort.stored, ["a", "b"]);
         assert_eq!(sort.was, ["b", "a"]);
-        stack[1].position = 2.0;
+        stack[1].position = 2;
         assert_eq!(plan_sort(&stack, &[], TabSortKey::Title), None);
     }
 }

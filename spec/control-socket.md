@@ -378,7 +378,7 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
 - **Shared folders** (`shared_folders.rs`). `sharedFolders.list` reads the sidebar's folders backed by a folder on
   disk, with each one's path, file URL (null when the path has none), groups, link count and sync state; nothing over
   the socket writes to a shared folder yet (see Next). A group bound to a shared folder syncs to disk whenever its links
-  change, so the socket leaves those groups alone. Each method that could change one asks first (`shared_group_of`) and
+  change, so the socket leaves those groups alone. Each method that could change one asks first (`FolderGuard`) and
   answers `refused` ("shared folder groups change only from the sidebar", or a message that says what to do instead):
   - `apply`: every op that touches the group's tree, and a move, pin, close or regroup that would empty it (`run_op`,
     `refuse_kept_open` and `guard_emptied` in `control_apply.rs`);
@@ -390,6 +390,12 @@ Each area is its own file in `control_ops`: `pins.rs`, `favicons.rs`, `shared_fo
   - `profiles.delete` of a profile that has a shared folder (`control_ops/profiles.rs`);
   - `airTraffic.addRule`, `updateRule` and `setFallback` for a group in a shared folder's tree
     (`control_ops/air_traffic.rs`).
+
+  Until sync has loaded the list of shared folders, any pinned folder could be one, so the same writes to a pinned
+  folder answer `refused` and ask the caller to try again. The write is never queued. A quit that begins before the
+  list loads keeps refusing. In an `apply` batch, the operations before the refused one still count. Profile deletion
+  and Air Traffic also check the pinned groups saved for a profile with no open window. If a profile gains a shared
+  folder while its deletion question is open, confirming answers `refused` and cancelling answers `{"deleted": false}`.
 
   There is no check after the fact: a new method that can change a group's links needs its own refusal here. Deleting
   the group itself, from anywhere, still asks the person first (`guard_shared_removal` in `shared_folders/actions.rs`).

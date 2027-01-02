@@ -34,6 +34,11 @@ The preview builds with `-PardiaChromium=<engine directory>` and one matching
 The app ID is `com.ardia.browser.chromium.preview`. The Gradle selector disables release
 variants and refuses upgrade targets. Normal builds use the system provider.
 
+The preview links V8's startup snapshot into the native library so the renderer cannot
+load an incompatible snapshot from Android's shared asset search path. Its APK version
+matches the bundled Chromium revision because Chromium on Android derives its User-Agent
+from the package version.
+
 Web tabs (including private tabs via an isolated off-the-record `ArdiaBrowserContext`) each hold a
 Chromium `WebContents`. Switching tabs moves the shared rendering surface between them.
 `ArdiaBrowserMainParts` and `ArdiaTabManager` pre-warm a spare renderer process via

@@ -271,8 +271,8 @@ test("Linux CI runs every engine fixture beside the build, and its test job keep
   assert.ok(!kept.some((line) => line.includes("linux-fixtures.sh")));
   for (const line of [
     "readelf -h bins/libardia_app_host.so",
-    'node --test "scripts/build/linux/*.test.mjs"',
-    'python3 -m unittest discover -s scripts/build/linux -p "test_*.py"',
+    'node --test "scripts/platform/linux/*.test.mjs"',
+    'python3 -m unittest discover -s scripts/platform/linux -p "test_*.py"',
     'scripts/ci/desktop.sh linux-smoke --app "$RUNNER_TEMP/ardia" --out "$RUNNER_TEMP/smoke" --require-ubo',
   ]) assert.ok(kept.includes(line), line);
 });

@@ -100,8 +100,8 @@ test("publish bundles the engine source, tags and updates main from a checkout w
     return git(seed, "rev-parse", "HEAD");
   };
   git(seed, "init", "-q", "-b", "main");
-  mkdirSync(join(seed, "scripts/build/windows"), { recursive: true });
-  copyFileSync(fileURLToPath(new URL("../build/windows/engine-source.sh", import.meta.url)), join(seed, "scripts/build/windows/engine-source.sh"));
+  mkdirSync(join(seed, "scripts/platform/windows"), { recursive: true });
+  copyFileSync(fileURLToPath(new URL("../platform/windows/engine-source.sh", import.meta.url)), join(seed, "scripts/platform/windows/engine-source.sh"));
   const engine = save({ "engine/windows/helium-pins.ini": "[chromium]\nversion = 1.0\n[helium-chromium]\ntag = 2.0\n[helium-windows]\ntag = 3.0\n" });
   const released = save({
     "engine/windows/prebuilt.json": JSON.stringify({ source: engine }),

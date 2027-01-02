@@ -976,7 +976,7 @@ test("CI always gates the change plan and other workflows gate forks before buil
       const { jobs } = requirePackage("yaml").parse(text);
       assert.equal(jobs.gate["runs-on"], "ubuntu-24.04");
       for (const step of jobs.gate.steps.slice(2)) {
-        const event = step.run === "node scripts/parity-open-issues.mjs" ? " && github.event_name == 'pull_request'" : "";
+        const event = step.run === "node scripts/check/parity-open-issues.mjs" ? " && github.event_name == 'pull_request'" : "";
         assert.equal(step.if, "steps.vouch.outputs.run == 'true'" + event);
       }
       for (const [id, job] of Object.entries(jobs)) if (id !== "gate") assert.match(job.if, /^needs.gate.outputs.run == 'true'/);

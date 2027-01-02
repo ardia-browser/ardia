@@ -11,7 +11,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url));
 const inputs = [
   "version.env", "crates/app/src/main.rs", "crates/ui/src/lib.rs", "crates/app/resources/release/Ardia.entitlements", "third_party/gpui/gpui/src/lib.rs",
   "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "engine/patches/build/env.sh", "spec/data/official-plugins.json", "packaging/macos/dmg/DS_Store",
-  "scripts/build/ubo/seed.mjs", "scripts/lib/release-note.mjs", "scripts/release/verify.sh", "LICENSE", "LICENSE.Apache-2.0", "NOTICE",
+  "scripts/platform/ubo/seed.mjs", "scripts/lib/release-note.mjs", "scripts/release/verify.sh", "LICENSE", "LICENSE.Apache-2.0", "NOTICE",
   "apps/site/src/content/release-notes/0.2.52.md",
 ];
 
@@ -31,7 +31,7 @@ function checkout() {
     copyFileSync(join(root, path), join(dir, path));
   }
   write("scripts/release/engine-checks.sh", "chromium_version_of() { echo 150.0.0.0; }\nport_chromium_matches() { :; }\n");
-  write("scripts/build/macos.sh", "#!/bin/sh\necho --release --brand --framework --out --skip-build --print-framework --arch\n", 0o755);
+  write("scripts/platform/macos.sh", "#!/bin/sh\necho --release --brand --framework --out --skip-build --print-framework --arch\n", 0o755);
   write("engine/engine-key.sh", "#!/bin/sh\necho abc\n", 0o755);
   write("bin/node", '#!/bin/sh\nwhile [ $# -gt 0 ]; do if [ "$1" = --values-out ]; then echo release_build=150 > "$2"; fi; shift; done\n', 0o755);
   git("init", "-q");

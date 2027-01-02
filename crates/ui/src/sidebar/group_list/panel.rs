@@ -148,11 +148,7 @@ impl GroupPanel {
         let (p, _glass) = look;
         let (window_key, key) = card;
         cx.new(|cx| {
-            let input = cx.new(|cx| {
-                let mut input = TextInput::new(SEARCH_PLACEHOLDER, cx);
-                input.set_style(search_style(&p), cx);
-                input
-            });
+            let input = cx.new(|cx| TextInput::new(SEARCH_PLACEHOLDER, cx));
             let events = cx.subscribe_in(
                 &input,
                 window,
@@ -204,8 +200,6 @@ impl GroupPanel {
         self.all = rows;
         self.favicons = favicons;
         self.p = p;
-        self.input
-            .update(cx, |input, cx| input.set_style(search_style(&p), cx));
         self.selected = self.selected.min(self.shown().len().saturating_sub(1));
         self.scroll.scroll_to_item(self.selected);
         cx.notify();
@@ -409,6 +403,8 @@ impl Render for GroupPanel {
         self.follow_card(window, cx);
         self.favicons.refresh_pending();
         let p = self.p;
+        self.input
+            .update(cx, |input, cx| input.set_style(search_style(&p), cx));
         let rows = self.shown();
         let current = self.selected.min(rows.len().saturating_sub(1));
         let live_height = window.bounds().size.height;

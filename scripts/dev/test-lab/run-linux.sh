@@ -5,7 +5,7 @@ set -euo pipefail
 usage="usage: run-linux.sh [--host HOST] (--release TAG | --package FILE) [--modes x11,wayland] [--out DIR]
                     [--expected-version V] [--timeout-seconds N] [--require-ubo] [--provision]
   Smoke-tests a Linux GPUI x64 package (.tar.xz, .deb, .AppImage, .rpm) in the Tart Ubuntu VM on a lab Mac: syncs this
-  checkout's scripts/dev/test-lab and scripts/build/linux and the package there, boots the VM, runs scripts/build/linux/smoke.mjs
+  checkout's scripts/dev/test-lab and scripts/platform/linux and the package there, boots the VM, runs scripts/platform/linux/smoke.mjs
   on X11 (Xvfb) and native Wayland (headless sway) in the guest, and pulls back results.json, smoke.md, logs and
   screenshots (x11/x11-page.png, wayland/wayland-*.png).
   --host HOST        ssh alias of the lab Mac (default ARDIA_LAB_HOST, or this Mac when unset or 'local')
@@ -62,7 +62,7 @@ if [ "$host" != local ]; then
   remote="$lab_remote_root/runs/$run_id"
   note "syncing scripts to $host:$remote"
   remote_sh "$host" 'cd ~ && mkdir -p "$1/repo" "$1/out"' "$remote"
-  tar -C "$repo_root" -cf - scripts/dev/test-lab scripts/build/linux scripts/build/ubo/seed.mjs scripts/dev/verify-packaged-features.mjs scripts/dev/verify-packaged-features-client.c scripts/lib | remote_sh "$host" 'cd ~ && tar -C "$1/repo" -xf -' "$remote"
+  tar -C "$repo_root" -cf - scripts/dev/test-lab scripts/platform/linux scripts/platform/ubo/seed.mjs scripts/dev/verify-packaged-features.mjs scripts/dev/verify-packaged-features-client.c scripts/lib | remote_sh "$host" 'cd ~ && tar -C "$1/repo" -xf -' "$remote"
   if [ -n "$package" ]; then
     note "copying $(basename "$package") to $host"
     remote_sh "$host" 'cd ~ && cat >"$1"' "$remote/package.$package_kind" <"$package"
@@ -98,9 +98,9 @@ note "copying $(basename "$package") and the smoke scripts into the guest"
 "$vm" ssh "mkdir -p /tmp/ardia-lab && mkdir -m 700 $quoted_guest && mkdir $quoted_guest/smoke $quoted_guest/out"
 trap '"$vm" ssh "rm -rf $quoted_guest" >/dev/null 2>&1 || true' EXIT
 "$vm" put "$package" "$guest_package"
-tar -C "$repo_root" -cf - scripts/build/linux scripts/build/ubo/seed.mjs scripts/dev/verify-packaged-features.mjs scripts/dev/verify-packaged-features-client.c scripts/lib | "$vm" ssh "tar -C $quoted_guest/smoke -xf -"
+tar -C "$repo_root" -cf - scripts/platform/linux scripts/platform/ubo/seed.mjs scripts/dev/verify-packaged-features.mjs scripts/dev/verify-packaged-features-client.c scripts/lib | "$vm" ssh "tar -C $quoted_guest/smoke -xf -"
 "$vm" put "$test_lab_dir/linux-guest-smoke.sh" "$guest/linux-guest-smoke.sh"
-guest_args=(--package "$guest_package" --smoke "$guest/smoke/scripts/build/linux" --out "$guest/out" --modes "$modes" --timeout-seconds "$timeout")
+guest_args=(--package "$guest_package" --smoke "$guest/smoke/scripts/platform/linux" --out "$guest/out" --modes "$modes" --timeout-seconds "$timeout")
 [ -z "$expected" ] || guest_args+=(--expected-version "$expected")
 [ "$require_ubo" = 0 ] || guest_args+=(--require-ubo)
 status=0

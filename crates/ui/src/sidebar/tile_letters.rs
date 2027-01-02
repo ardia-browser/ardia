@@ -240,6 +240,20 @@ impl LettersView {
         cx.notify();
     }
 
+    fn follow_palette(&mut self, p: Palette, cx: &mut Context<Self>) {
+        let style = InputStyle {
+            caret: p.text,
+            selection: p.row_selected,
+            ..InputStyle::palette(&p)
+        };
+        self.input
+            .update(cx, |input, cx| input.set_style(style, cx));
+        if self.p != p {
+            self.p = p;
+            cx.notify();
+        }
+    }
+
     fn close(&self, window: &mut Window) {
         open(&self.window_key, None);
         window.refresh();
@@ -372,14 +386,6 @@ impl RenderOnce for LettersSlot {
                 let input = cx.new(|cx| {
                     let placeholder = letters_placeholder(&site_letter, picked_icon);
                     let mut input = TextInput::new(placeholder, cx);
-                    input.set_style(
-                        InputStyle {
-                            caret: p.text,
-                            selection: p.row_selected,
-                            ..InputStyle::palette(&p)
-                        },
-                        cx,
-                    );
                     input.set_text(own, true, cx);
                     input
                 });
@@ -408,7 +414,10 @@ impl RenderOnce for LettersSlot {
                 }
             }
         });
-        view.update(cx, |view, cx| view.follow_icon(picked_icon, cx));
+        view.update(cx, |view, cx| {
+            view.follow_icon(picked_icon, cx);
+            view.follow_palette(p, cx);
+        });
         let room = (
             crate::scale::points(window.viewport_size().width),
             crate::scale::points(window.viewport_size().height),

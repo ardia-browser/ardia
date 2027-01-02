@@ -11,6 +11,10 @@ class StackOrder {
     private var visit: Any? = null
     private var shown = emptyList<String>()
 
+    fun show(tabIds: List<String>) {
+        shown = tabIds
+    }
+
     fun arrange(visit: Any, tabs: List<Tab>, groups: List<TabGroup>): List<Tab> {
         if (visit != this.visit) shown = tabs.map { it.id }
         this.visit = visit

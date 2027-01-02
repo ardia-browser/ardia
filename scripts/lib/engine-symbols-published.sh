@@ -4,7 +4,7 @@
 # architecture's UUID of the framework's Chromium Framework binary, and that file in the archive is a dSYM with the
 # same UUID and the build's full symbol table (over 100,000 function names, text symbols only; the stripped framework
 # has a few thousand).
-# scripts/publish-engine.sh runs it after its upload and the Release workflow before it builds, so neither an engine
+# scripts/check/publish-engine.sh runs it after its upload and the Release workflow before it builds, so neither an engine
 # nor an app ships with crashes nobody can symbolicate.
 #
 #   scripts/lib/engine-symbols-published.sh [--cpu arm64|x64] <engine-<key:12>> <Chromium Framework.framework>
@@ -38,7 +38,7 @@ listing="$(gh release view "$tag" -R "$REPO" --json assets --jq '.assets[] | [.n
 asset_size() { awk -F '\t' -v n="$1" '$1 == n { print $2; exit }' <<<"$listing"; }
 for name in "$symbols" "$uuids"; do
   size="$(asset_size "$name")"
-  [ -n "$size" ] || die "$tag has no $name, so crashes in its engine can't be symbolicated: publish it with scripts/publish-engine.sh (.agents/guides/releasing-reference.md backfills one)"
+  [ -n "$size" ] || die "$tag has no $name, so crashes in its engine can't be symbolicated: publish it with scripts/check/publish-engine.sh (.agents/guides/releasing-reference.md backfills one)"
   [ "$size" -gt 0 ] || die "$tag's $name is empty"
 done
 

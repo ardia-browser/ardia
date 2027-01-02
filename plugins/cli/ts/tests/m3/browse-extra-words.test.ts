@@ -9,6 +9,7 @@ import { SCRIPT_USAGE } from "../../src/browse/commands/parse.ts";
 import { Usage } from "../../src/browse/daemon-errors.ts";
 import { parseConfig } from "../../src/browse/daemon/config.ts";
 import { Daemon } from "../../src/browse/daemon/server.ts";
+import { commandHelp } from "../../src/browse/help.ts";
 import { runLocal, scriptSource } from "../../src/browse/local.ts";
 import { closeFd, takeLock } from "../../src/browse/paths.ts";
 import { cmdScript } from "../../src/browse/script/script.ts";
@@ -32,7 +33,7 @@ type Form = { words: readonly [string, ...string[]]; flags?: readonly string[]; 
 
 const FORMS: readonly Form[] = [
   { words: ["open", "a.test"], flags: ["--label", "work"], usage: "open [url]" },
-  { words: ["click", "#a"], flags: ["--position", "1,2"], usage: "click <selector> [--position x,y] [--new-tab]" },
+  { words: ["click", "#a"], flags: ["--position", "1,2"], usage: "click <selector> [--position x,y | [--new-tab] [--touch]]" },
   { words: ["dblclick", "#a"], flags: ["--position", "1,2"], usage: "dblclick <selector> [--position x,y]" },
   { words: ["hover", "#a"], flags: ["--within", "#row"], usage: "hover <selector> [--position x,y]" },
   { words: ["focus", "#a"], flags: ["--within", "#row"], usage: "focus <selector>" },
@@ -163,6 +164,77 @@ test("the longest documented form of each command gets past the word count", asy
   }
 });
 
+type Offer = { calls: string[][]; clashes: string[][] };
+
+function offers(usage: string): Offer {
+  const tokens = usage.match(/"[^"]*"|'[^']*'|[[\]()]|[^\s[\]()]+/gu) ?? [];
+  const sequence = (): Offer => {
+    let found: Offer = { calls: [[]], clashes: [] };
+    while (tokens.length > 0 && !["|", "]", ")", "..."].includes(tokens[0] as string)) {
+      const token = tokens.shift() as string;
+      const item = token === "[" || token === "(" ? choice() : { calls: [[token]], clashes: [] };
+      if (token === "[") item.calls.unshift([]);
+      found = {
+        calls: found.calls.flatMap((before) => item.calls.map((after) => [...before, ...after])),
+        clashes: [
+          ...found.clashes.map((clash) => [...clash, ...(item.calls[0] as string[])]),
+          ...item.clashes.map((clash) => [...(found.calls[0] as string[]), ...clash]),
+        ],
+      };
+    }
+    return found;
+  };
+  const choice = (): Offer => {
+    const options = [sequence()];
+    while (tokens[0] === "|") {
+      tokens.shift();
+      options.push(sequence());
+    }
+    const repeats = tokens[0] === "...";
+    if (repeats) tokens.shift();
+    tokens.shift();
+    const filled = options.map((option) => option.calls.filter((call) => call.length > 0));
+    const mixed = filled.flatMap((calls, at) => calls.flatMap((call) => filled.slice(at + 1).flat().map((other) => [...call, ...other])));
+    return {
+      calls: [...options.flatMap((option) => option.calls), ...(repeats ? mixed : [])],
+      clashes: [...options.flatMap((option) => option.clashes), ...(repeats ? [] : mixed)],
+    };
+  };
+  return choice();
+}
+
+const SAMPLES: Readonly<Record<string, string>> = {
+  "<sel>": "#a",
+  "<js>": "1",
+  "<value...>": "x",
+  "n,...": "1",
+  "x,y": "1,1",
+  "left|right|middle": "left",
+  '"cmd args"': "get url",
+  '\'["cmd","arg"]\'': '["get","url"]',
+};
+
+test.each(["addinitscript", "batch", "click", "select"])("browse %s usage offers what the command takes and separates what it refuses", async (name) => {
+  const { ctx } = guarded();
+  const samples: Readonly<Record<string, string>> = { ...SAMPLES, "<file>": `${scratchDir()}/out.txt` };
+  const run = (words: readonly string[]) => {
+    const given = words.map((word) => samples[word] ?? word);
+    expect(given.filter((word) => /[<>|]/u.test(word)), "placeholders without a sample").toEqual([]);
+    const [, ...argv] = splitGlobals([name, ...given]).rest;
+    return Promise.resolve().then(() => handlerOf(name)?.(new Ctx(ctx.state, {}, ctx.cwd, {}, "get url", name), argv)).catch((thrown: unknown) => thrown);
+  };
+  const { calls, clashes } = offers((commandHelp(name).split("\n")[0] as string).slice(`ardia browse ${name} `.length));
+  expect(clashes.length).toBeGreaterThan(0);
+  for (const words of calls) expect(await run(words), words.join(" ")).not.toBeInstanceOf(Usage);
+  for (const words of clashes) expect(await run(words), words.join(" ")).toBeInstanceOf(Usage);
+});
+
+test.each(["addinitscript", "click", "select"])("browse %s names the same alternatives in its usage error as in its help", async (name) => {
+  const error = await refusal(guarded().ctx, name, []);
+  expect(error).toContain(" | ");
+  expect(`Usage: ${commandHelp(name)}`).toStartWith(error.replace("<selector>", "<sel>"));
+});
+
 test("auth and plugin refuse a word too many in the client", async () => {
   const root = scratchDir();
   for (const [command, words, usage] of [
@@ -202,6 +274,8 @@ test("script refuses a file named beside --eval or --file, also when the source 
     expect((error as Usage).text).toBe(SCRIPT_USAGE);
   }
   expect(touched()).toBe(0);
+  expect(source(["-e", "1", "-f", "missing.js"])).toBe("1");
+  expect(source(["-f", "missing.js", "-e", "1"])).toBe("1");
   expect(source(["-e", "1 + 1", "--close"])).toBe("1 + 1");
   expect(source(["1 + 1"])).toBe("1 + 1");
 });

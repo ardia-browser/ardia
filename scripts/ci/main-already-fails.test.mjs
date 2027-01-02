@@ -62,7 +62,7 @@ test("a change to the file a finding is about is seen in the way each listed rul
   const samples = {
     "scripts/ci/select-root-tests.test.mjs": ["scripts/lib/new.mjs", "scripts/lib/new.mjs leaves scripts/lib/new.test.mjs out of the scoped run"],
     "scripts/lib/cargo-path.test.mjs": ["scripts/new.sh", 'scripts/new.sh: PATH="$HOME/.cargo/bin:$PATH"'],
-    "scripts/lib/control-start.test.mjs": ["scripts/build/linux/new.mjs", "build/linux/new.mjs"],
+    "scripts/lib/control-start.test.mjs": ["scripts/platform/linux/new.mjs", "platform/linux/new.mjs"],
     "scripts/lib/entry-guards.test.mjs": ["scripts/new.mjs", "scripts/new.mjs:unresolved: 3: if (script === self) {"],
     "scripts/lib/packages.test.mjs": ["scripts/ci/kani.test.mjs", "scripts/ci/kani.test.mjs: yaml"],
     "tools/checks/lint-pipefail-readers.test.mjs": [".github/workflows/linux.yml", ".github/workflows/linux.yml:12: head under pipefail: head -1"],

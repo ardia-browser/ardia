@@ -94,13 +94,21 @@ These count migration outcomes and retries, so they do not measure unique phones
 - Password filling requires a compatible WebView, synced logins and device authentication.
 - Browse for Me and Pinch to Summarize can use a connected ChatGPT plan. Reader supports images, text
   sizes, typefaces and themes.
-- To enable Talk to Me, run `scripts/mobile/phonon/build-phonon-android --abi arm64-v8a --print-dir` from
+- To enable Talk to Me, run `scripts/platform/mobile/phonon/build-phonon-android --abi arm64-v8a --print-dir` from
   the repository root. Pass the printed directory as `-PardiaPhononDir=<directory>` and select the same
   ABI when building. The APK includes the engine and its third-party notices.
   Its choices live in the Rust settings. The old `talk_to_me` copies stay until a later launch finds them there,
   because settings are written in the background (#14446). Only turning it off removes that copy at once.
 - Usage sharing is optional. Only a release build with the store package can send reports. General
   settings lists the fields under What's Sent.
+
+## Reader images
+
+The lead image shows at most a 3:4 part from the middle of a picture, so `ReaderImages` decodes only that part of a
+taller one and samples by width alone. Sampling by height too would blur it. Android reads only baseline JPEG, plain
+lossy WebP and PNG that is not interlaced in pieces. Everything else is decoded whole (290 to 500 MB at 8000 x 8000)
+and is left out past 192 MB, as on the iPhone (#21130). Lossless WebP takes the same 4 bytes a pixel as the others here,
+unlike on the iPhone (#21183).
 
 ## Right-to-left text
 
@@ -136,6 +144,11 @@ A page counts as using the camera or microphone from the moment it is allowed to
 after a call is over, because WebView doesn't report when a page stops capturing (`PagesInUse`, #13855). Such a page, or one
 playing an audio or video element aloud, is also never unloaded for memory (#14406). Sound made only with Web Audio
 isn't heard (#13833).
+
+## Sorting tabs
+
+Sort Tabs saves the new order, which the grid keeps. The stacked view orders tabs by last use, so there a sort shows only
+until Tabs opens again (#20528).
 
 ## The last tab
 

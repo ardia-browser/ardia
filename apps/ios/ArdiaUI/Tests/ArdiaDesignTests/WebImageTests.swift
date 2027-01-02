@@ -222,6 +222,74 @@ import UniformTypeIdentifiers
     return try #require(context.makeImage())
   }
 
+  nonisolated static func webP(_ chunks: [(name: String, body: Data)]) -> Data {
+    let bytes = { (count: Int) in withUnsafeBytes(of: UInt32(count).littleEndian) { Data($0) } }
+    let body = chunks.reduce(Data("WEBP".utf8)) { $0 + Data($1.name.utf8) + bytes($1.body.count) + $1.body + Data(count: $1.body.count % 2) }
+    return Data("RIFF".utf8) + bytes(body.count) + body
+  }
+
+  static func losslessWebP(_ side: Int, isAnimated: Bool = false) throws -> Data {
+    let sides = UInt32(side - 1) | UInt32(side - 1) << 14
+    let flat = try #require(Data(base64Encoded: "B9CZqnek/4GI6H8A"))
+    let picture = Data([0x2F]) + withUnsafeBytes(of: sides.littleEndian) { Data($0) } + flat
+    let padding = (name: "JUNK", body: Data(count: 4096))
+    guard isAnimated else { return webP([("VP8L", picture), padding]) }
+    let canvas = (0..<2).reduce(Data()) { all, _ in all + withUnsafeBytes(of: UInt32(side - 1).littleEndian) { Data($0.prefix(3)) } }
+    let frame = Data(count: 6) + canvas + Data([100, 0, 0, 0]) + webP([("VP8L", picture)]).dropFirst(12)
+    return webP([("VP8X", Data([2, 0, 0, 0]) + canvas), ("ANIM", Data(count: 6)), ("ANMF", frame), ("ANMF", frame), padding])
+  }
+
+  static let lossyWebP = "7ck/K4QBHMDxn+mxXK6sejpuUF6AzsBAnrpFl8FZlUVhkDJcyiabshAG5RVQRuN1lEsmcuVPVmwMysN7uPXznb71ma1m2d16RH16sjZXq5Sa/397XTjuGYliFCdWRg+qp+Whk1JvbBV2llZfNhbSTvIc0X+fXD6M9W2eraU/i2/jX1etxvve7vfj8ODnxczU0/LRNsYYY4wxxhhjjDHGGGOMMcYYY4wxxhhjjDHGGGOMMcYYY4wxxhhjjDHGGGOMMcYYY4wxxhhjjDHGGGOMMcYYY4wxxhjjrng+4jc/rOf5azsrn9/keWegUUnbycd+SJLUfX8="
+
+  static func animatedPNG(_ side: Int) throws -> Data {
+    let data = NSMutableData()
+    let destination = try #require(CGImageDestinationCreateWithData(data, UTType.png.identifier as CFString, 2, nil))
+    let delay = [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: 0.1]] as CFDictionary
+    for _ in 0..<2 { CGImageDestinationAddImage(destination, try flat(side, side, indexed: false), delay) }
+    #expect(CGImageDestinationFinalize(destination))
+    return data as Data
+  }
+
+  static func readableSide(_ data: Data) throws -> Int? {
+    let source = try #require(CGImageSourceCreateWithData(data as CFData, nil))
+    return (CGImageSourceCopyPropertiesAtIndex(source, 0, nil) as? [CFString: Any])?[kCGImagePropertyPixelWidth] as? Int
+  }
+
+  @Test func losslessAndAnimatedFilesAreCountedAtTheirFullSizeInTheShareExtension() throws {
+    for (most, file) in [
+      (2896, { try Self.losslessWebP($0) }), (2048, { try Self.losslessWebP($0, isAnimated: true) }), (2896, Self.animatedPNG),
+    ] as [(Int, (Int) throws -> Data)] {
+      let (kept, refused) = (try file(most), try file(most + 1))
+      #expect(WebImage.extensionThumbnail(kept, maxSide: 120)?.width == 120)
+      #expect(try Self.readableSide(refused) == most + 1)
+      #expect(WebImage.extensionThumbnail(refused, maxSide: 120) == nil)
+    }
+    #expect(WebImage.extensionThumbnail(try Self.fixture(Self.lossyWebP), maxSide: 120)?.width == 120)
+  }
+
+  @Test func losslessAndAnimatedFilesAreCountedAtTheirFullSizeInReader() async throws {
+    for (side, file) in [
+      (5017, try Self.losslessWebP(5017)), (3548, try Self.losslessWebP(3548, isAnimated: true)), (5017, try Self.animatedPNG(5017)),
+    ] {
+      #expect(try Self.readableSide(file) == side)
+      #expect(await WebImage.decode(file, shownSide: 120, largestSide: WebImage.largestPictureSide) == nil)
+    }
+    #expect(try await Self.shrunk(Self.losslessWebP(4096), to: 120).width == 120)
+  }
+
+  @Test func onlyAFileWhoseFirstPictureIsLossyCountsAsLossy() {
+    let file = { (names: [String]) in Self.webP(names.map { ($0, Data(count: 3)) }) }
+    #expect(WebImage.isLossyWebP(file(["VP8 "])))
+    #expect(WebImage.isLossyWebP(file(["VP8X", "ICCP", "VP8 ", "VP8L"])))
+    #expect(!WebImage.isLossyWebP(file(["JUNK", "VP8L", "VP8 "])))
+    #expect(!WebImage.isLossyWebP(file(["VP8X", "ANMF"])))
+    #expect(WebImage.isLossyWebP((Data(count: 5) + file(["JUNK", "VP8 "])).dropFirst(5)))
+    let whole = file(["VP8X", "VP8 "])
+    for count in 0..<32 { #expect(!WebImage.isLossyWebP(whole.prefix(count))) }
+    let endless = Data("RIFF0000WEBPJUNK".utf8) + Data(repeating: 0xFF, count: 4) + Data("VP8 0000".utf8)
+    #expect(!WebImage.isLossyWebP(endless))
+  }
+
   nonisolated struct Source: Sendable, CustomTestStringConvertible {
     var name: String
     var type: UTType
@@ -233,14 +301,19 @@ import UniformTypeIdentifiers
     var isGray = false
     var interlace = 0
     var tile: Int?
+    var isAnimated = false
+    var chunks = ["VP8 "]
 
     var testDescription: String { "\(name), \(side) px" }
+    var file: Data { WebImageTests.webP(chunks.map { ($0, Data()) }) }
     var properties: [CFString: Any] {
       var all: [CFString: Any] = [
         kCGImagePropertyPixelWidth: side, kCGImagePropertyPixelHeight: side, kCGImagePropertyDepth: depth, kCGImagePropertyHasAlpha: hasAlpha,
-        kCGImagePropertyIsIndexed: isIndexed, kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGInterlaceType: interlace],
+        kCGImagePropertyIsIndexed: isIndexed,
+        kCGImagePropertyPNGDictionary: [kCGImagePropertyPNGInterlaceType: interlace].merging(isAnimated ? [kCGImagePropertyAPNGDelayTime: 0] : [:]) { $1 },
         kCGImagePropertyColorModel: isGray ? kCGImagePropertyColorModelGray : kCGImagePropertyColorModelRGB,
       ]
+      if isAnimated, type == .webP { all[kCGImagePropertyWebPDictionary] = [kCGImagePropertyWebPDelayTime: 0.1] }
       if let tile { all[kCGImagePropertyTIFFDictionary] = [kCGImagePropertyTIFFTileWidth: tile, kCGImagePropertyTIFFTileLength: tile] }
       return all
     }
@@ -264,7 +337,16 @@ import UniformTypeIdentifiers
     Source(name: "one-piece HEIC", type: .heic, side: 4096, fits: false, tile: 4096),
     Source(name: "HEIC without a tile size", type: .heic, side: 4096, fits: false),
     Source(name: "HEIF, which can hold AV1", type: .heif, side: 8000, fits: false),
-    Source(name: "opaque WebP", type: .webP, side: 4096, fits: true),
+    Source(name: "animated PNG", type: .png, side: 2896, fits: true, isAnimated: true),
+    Source(name: "animated PNG", type: .png, side: 2897, fits: false, isAnimated: true),
+    Source(name: "lossy WebP", type: .webP, side: 4096, fits: true),
+    Source(name: "lossy WebP with a color profile", type: .webP, side: 4096, fits: true, chunks: ["VP8X", "ICCP", "VP8 "]),
+    Source(name: "lossless WebP", type: .webP, side: 2896, fits: true, chunks: ["VP8L"]),
+    Source(name: "lossless WebP", type: .webP, side: 2897, fits: false, chunks: ["VP8L"]),
+    Source(name: "lossless WebP with a color profile", type: .webP, side: 2897, fits: false, chunks: ["VP8X", "ICCP", "VP8L"]),
+    Source(name: "WebP of an unknown kind", type: .webP, side: 2897, fits: false, chunks: ["VP8X"]),
+    Source(name: "animated WebP", type: .webP, side: 2048, fits: true, isAnimated: true),
+    Source(name: "animated WebP", type: .webP, side: 2049, fits: false, isAnimated: true),
     Source(name: "transparent WebP", type: .webP, side: 4096, fits: false, hasAlpha: true),
     Source(name: "GIF", type: .gif, side: 2896, fits: true),
     Source(name: "GIF", type: .gif, side: 4096, fits: false),
@@ -273,6 +355,66 @@ import UniformTypeIdentifiers
   ]
 
   @Test(arguments: sources) func theShareMemoryLimitFollowsHowAFormatIsRead(source: Source) {
-    #expect(WebImage.fitsInExtension(source.type, source.properties) == source.fits)
+    #expect(WebImage.fitsInExtension(source.file, source.type, source.properties) == source.fits)
+  }
+
+  nonisolated static let appSources = [
+    Source(name: "JPEG", type: .jpeg, side: 8000, fits: true),
+    Source(name: "JPEG past the pixel limit", type: .jpeg, side: 8001, fits: false),
+    Source(name: "PNG", type: .png, side: 8000, fits: true),
+    Source(name: "transparent PNG", type: .png, side: 8000, fits: true, hasAlpha: true),
+    Source(name: "indexed PNG", type: .png, side: 7094, fits: true, isIndexed: true),
+    Source(name: "indexed PNG", type: .png, side: 7095, fits: false, isIndexed: true),
+    Source(name: "interlaced PNG", type: .png, side: 8000, fits: false, interlace: 1),
+    Source(name: "tiled HEIC", type: .heic, side: 8000, fits: true, tile: 512),
+    Source(name: "one-piece HEIC", type: .heic, side: 8000, fits: false, tile: 8000),
+    Source(name: "HEIF, which can hold AV1", type: .heif, side: 8000, fits: false),
+    Source(name: "animated PNG", type: .png, side: 5016, fits: true, isAnimated: true),
+    Source(name: "animated PNG", type: .png, side: 5017, fits: false, isAnimated: true),
+    Source(name: "lossy WebP", type: .webP, side: 7094, fits: true),
+    Source(name: "lossy WebP", type: .webP, side: 7095, fits: false),
+    Source(name: "lossless WebP", type: .webP, side: 5016, fits: true, chunks: ["VP8L"]),
+    Source(name: "lossless WebP", type: .webP, side: 5017, fits: false, chunks: ["VP8L"]),
+    Source(name: "animated WebP", type: .webP, side: 3547, fits: true, isAnimated: true),
+    Source(name: "animated WebP", type: .webP, side: 3548, fits: false, isAnimated: true),
+    Source(name: "transparent WebP", type: .webP, side: 5016, fits: true, hasAlpha: true),
+    Source(name: "transparent WebP", type: .webP, side: 5017, fits: false, hasAlpha: true),
+    Source(name: "GIF", type: .gif, side: 5016, fits: true),
+    Source(name: "GIF", type: .gif, side: 5017, fits: false),
+  ]
+
+  @Test(arguments: appSources) func theReaderMemoryLimitFollowsHowAFormatIsRead(source: Source) {
+    #expect(WebImage.fitsInApp(source.file, source.type, source.properties, pixels: source.side * source.side) == source.fits)
+  }
+
+  @Test func onlyLargeImagesDecodedWholeOrDrawnWaitTheirTurn() {
+    let waits = { (source: Source) in WebImage.isDecodedAlone(source.type, source.properties, pixels: source.side * source.side) }
+    #expect(waits(Source(name: "GIF", type: .gif, side: 1025, fits: true)))
+    #expect(waits(Source(name: "lossy WebP", type: .webP, side: 1025, fits: true)))
+    #expect(waits(Source(name: "animated PNG", type: .png, side: 1025, fits: true, isAnimated: true)))
+    #expect(waits(Source(name: "indexed PNG", type: .png, side: 1025, fits: true, isIndexed: true)))
+    #expect(waits(Source(name: "transparent PNG", type: .png, side: 1025, fits: true, hasAlpha: true)))
+    #expect(!waits(Source(name: "GIF", type: .gif, side: 1024, fits: true)))
+    #expect(!waits(Source(name: "JPEG", type: .jpeg, side: 8000, fits: true)))
+    #expect(!waits(Source(name: "PNG", type: .png, side: 8000, fits: true)))
+  }
+
+  @Test func aReaderImageThatDecodesPastTheMemoryLimitIsLeftOut() async throws {
+    for data in [
+      try Self.encodedFlat(8000, 8000, as: .png, indexed: true),
+      try Self.encodedFlat(8000, 8000, as: .png, interlaced: true),
+      try Self.encodedFlat(8000, 8000, as: .gif),
+    ] { #expect(await WebImage.decode(data, shownSide: 120, largestSide: WebImage.largestPictureSide) == nil) }
+  }
+
+  @Test func fullSizePhotosStayInReaderWhateverTheirFormat() async throws {
+    for data in [
+      try Self.encodedFlat(6000, 4000, as: .gif),
+      try Self.encodedFlat(6000, 4000, as: .png, indexed: true),
+      try Self.encodedFlat(9000, 6000, as: .jpeg),
+    ] {
+      let image = try await Self.shrunk(data, to: 120)
+      #expect(image.width == 120 && image.height == 80)
+    }
   }
 }

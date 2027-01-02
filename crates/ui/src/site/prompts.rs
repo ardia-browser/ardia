@@ -209,11 +209,11 @@ pub fn password_prompt(
             None,
             choices
                 .iter()
-                .enumerate()
-                .map(|(index, name)| {
+                .zip(crate::primitives::row_keys::row_keys(choices))
+                .map(|(name, choice)| {
                     let selected = *name == username;
                     PanelRow::new(
-                        format!("password-choice:{index}"),
+                        format!("password-choice:{choice}"),
                         if name.is_empty() {
                             "No username".to_owned()
                         } else {
@@ -855,10 +855,10 @@ pub fn device_chooser(
     let p = c.p;
     let key = format!("device:{}", chooser.id);
     ui.note_visible(&key);
-    let selected = ui.device_selected(chooser.id);
+    let selected = ui.device_selected(chooser);
     let scanning = chooser.both_buttons_enabled;
     let blocked = chooser.adapter_off || chooser.unauthorized;
-    let valid = scanning || selected.is_some_and(|i| i < chooser.options.len());
+    let valid = scanning || selected.is_some();
     let choose = |index: Option<usize>| -> Vec<Msg> {
         if scanning {
             return vec![answer(
@@ -902,11 +902,10 @@ pub fn device_chooser(
     } else if scanning {
         Vec::new()
     } else {
-        let rows: Vec<AnyElement> = chooser
-            .options
-            .iter()
-            .enumerate()
-            .map(|(index, option)| {
+        let rows: Vec<AnyElement> = (0..)
+            .zip(&chooser.options)
+            .zip(chooser.option_keys())
+            .map(|((index, option), device)| {
                 let is_selected = selected == Some(index);
                 let detail = if option.connected {
                     Some("Connected")
@@ -915,13 +914,13 @@ pub fn device_chooser(
                 } else {
                     None
                 };
-                let mut row = PanelRow::new(format!("device:{index}"), option.name.clone())
+                let mut row = PanelRow::new(format!("device:{device}"), option.name.clone())
                     .selected(is_selected)
                     .on_click(parts::emit_click(
                         c,
                         vec![Msg::Site(SiteMsg::SelectDevice {
                             chooser: chooser.id,
-                            index,
+                            device,
                         })],
                     ))
                     .on_double_click(guarded(c, &key, choose(Some(index))));

@@ -8,6 +8,7 @@ use state::link_routing::{route_group_name, route_groups};
 
 use super::kit::{bad, didnt, failed, no_window, now, refused, shown};
 use super::schema;
+use super::shared_folders::FolderGuard;
 use super::table::{SocketMethod, method};
 use crate::coordinator::AppCoordinator;
 use crate::ipc::ControlError;
@@ -97,22 +98,6 @@ fn usable_now(s: &BrowserState, profile: &Value, key: &str) -> bool {
         route_groups(s, &state::ProfileId::new(p))
             .iter()
             .any(|g| g.key == key)
-    })
-}
-
-fn key_in_shared_folder(c: &AppCoordinator, s: &BrowserState, profile: &Value, key: &str) -> bool {
-    let Some(folders) = crate::sync_engine::ui_bridge::shared_folders(c) else {
-        return false;
-    };
-    let Some(profile) = profile.as_str() else {
-        return false;
-    };
-    s.groups.values().any(|g| {
-        g.profile_id.as_str() == profile
-            && g.pin_key() == key
-            && state::groups::root(&s.groups, g.id.as_str()).is_some_and(|root| {
-                crate::shared_folders::shared_group_of(s, &folders, &root).is_some()
-            })
     })
 }
 
@@ -206,19 +191,19 @@ fn draft_of(
     if enabled
         && let (Some(key), Some(profile)) = (
             target.get("groupKey").and_then(Value::as_str),
-            target.get("profileId"),
+            target.get("profileId").and_then(Value::as_str),
         )
-        && key_in_shared_folder(c, s, profile, key)
+        && let Some(folders) = FolderGuard::for_route(c, s, &state::ProfileId::new(profile), key)
     {
         let tail = if turning_off_ok {
             " The rule can still be turned off."
         } else {
             ""
         };
-        return Err(refused(format!(
+        return Err(refused(folders.message(format!(
             "Group {key} is a shared folder; {}, so links from other apps can't be sent into it from here.{tail}",
             crate::control_apply::SHARED_GROUPS_SIDEBAR_ONLY
-        )));
+        ))));
     }
     let mut out = Map::new();
     out.insert("enabled".into(), json!(enabled));
@@ -410,14 +395,14 @@ fn set_fallback(c: &AppCoordinator, _: u64, p: &Value) -> Result<Value, ControlE
     if let Some(t) = &target
         && let (Some(key), Some(profile)) = (
             t.get("groupKey").and_then(Value::as_str),
-            t.get("profileId"),
+            t.get("profileId").and_then(Value::as_str),
         )
-        && key_in_shared_folder(c, &s, profile, key)
+        && let Some(folders) = FolderGuard::for_route(c, &s, &state::ProfileId::new(profile), key)
     {
-        return Err(refused(format!(
+        return Err(refused(folders.message(format!(
             "Group {key} is a shared folder; {}, so links from other apps can't be sent into it from here.",
             crate::control_apply::SHARED_GROUPS_SIDEBAR_ONLY
-        )));
+        ))));
     }
     let mut doc = config_value(&s);
     doc["fallback"] = target.map_or(Value::Null, Value::Object);

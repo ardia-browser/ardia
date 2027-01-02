@@ -285,6 +285,7 @@ pub trait UiHost: crate::primitives::favicon::SiteIcons + Send + Sync + 'static 
         _holes: Vec<(TabId, engine::PageHole)>,
     ) {
     }
+    fn page_area(&self, _window: WindowId, _area: engine::Rect, _dips: [i32; 2]) {}
     fn devtools_layout(&self, _tab_id: TabId, _size: [f32; 2]) -> Option<engine::DevToolsLayout> {
         None
     }

@@ -1,0 +1,108 @@
+id: byte-copy-from-field-reference
+language: rust
+severity: error
+message: "this copy starts from a pointer to one field, which may only read that field, whatever follows it in memory"
+note: "Start from the whole struct: ptr::from_ref(value).cast::<u8>().add(offset_of!(Type, field)). To copy only the field, write its value instead (#15943)."
+files:
+  - crates/**/*.rs
+  - third_party/gpui/**/*.rs
+rule:
+  kind: call_expression
+  not:
+    has:
+      field: arguments
+      regex: '[(,]\s*1\s*,?\s*\)$'
+  any:
+    - all:
+        - has:
+            field: function
+            regex: '(^|::|\.)\s*copy(_from)?(_nonoverlapping)?(::\s*<[^()]*>)?$'
+        - has:
+            field: arguments
+            has:
+              nthChild: 1
+              matches: field-pointer
+    - any:
+        - has:
+            field: function
+            regex: '(^|::|\.)\s*copy(_from)?_nonoverlapping(::\s*<[^()]*>)?$'
+        - all:
+            - has:
+                field: function
+                regex: '(^|::)copy(::\s*<[^()]*>)?$'
+            - has:
+                field: arguments
+                has:
+                  nthChild: 3
+      has:
+        field: arguments
+        has:
+          nthChild: 1
+          matches: field-reference
+    - has:
+        field: function
+        kind: field_expression
+        all:
+          - has:
+              field: field
+              regex: '^copy_to(_nonoverlapping)?$'
+          - has:
+              field: value
+              matches: field-pointer
+utils:
+  field-reference:
+    any:
+      - kind: reference_expression
+        has:
+          field: value
+          kind: field_expression
+        not:
+          regex: '^&raw\s+(const|mut)\s+\(\*'
+      - kind: parenthesized_expression
+        has:
+          matches: field-reference
+  raw-field-pointer:
+    any:
+      - all:
+          - matches: field-reference
+          - regex: '^&raw\s+(const|mut)\s'
+      - kind: macro_invocation
+        regex: '^(\w+::)*addr_of(_mut)?!\s*\(\s*\w+(\.\w+)+\s*\)$'
+  field-pointer:
+    any:
+      - matches: raw-field-pointer
+      - kind: parenthesized_expression
+        has:
+          matches: field-pointer
+      - kind: type_cast_expression
+        has:
+          field: value
+          any:
+            - matches: field-reference
+            - matches: field-pointer
+      - kind: call_expression
+        all:
+          - has:
+              field: function
+              regex: '(^|::)from_(ref|mut)(::\s*<[^()]*>)?$'
+          - has:
+              field: arguments
+              has:
+                matches: field-reference
+      - kind: call_expression
+        has:
+          field: function
+          any:
+            - kind: field_expression
+              all: &method
+                - has:
+                    field: field
+                    regex: '^(cast|cast_const|cast_mut|add|byte_add)$'
+                - has:
+                    field: value
+                    matches: field-pointer
+            - kind: generic_function
+              has:
+                field: function
+                kind: field_expression
+                all: *method

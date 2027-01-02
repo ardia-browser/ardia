@@ -34,7 +34,7 @@ pub(in crate::platform::messaging) fn warm_launch_probe(
     if stamp.version != STAMP_VERSION || stamp.places_digest != places_digest(places) {
         return None;
     }
-    let max_refs = watched_host_names(places).len();
+    let max_refs = watched_host_names(places).len() + places.system_registered.len();
     if stamp.fingerprint.referenced_helpers.len() > max_refs {
         return None;
     }

@@ -3,10 +3,9 @@ use std::sync::Arc;
 use crate::coordinator::AppCoordinator;
 use crate::shared_folders::SharedFolders;
 
-pub(crate) fn start_shared_folders(coordinator: &AppCoordinator, shared: Arc<SharedFolders>) {
-    coordinator.bridge.lock().shared_folders = Some(shared.clone());
+pub(crate) fn start_shared_folders(coordinator: &AppCoordinator, shared: &Arc<SharedFolders>) {
     shared.start();
-    watch_store_for_folders(coordinator, &shared);
+    watch_store_for_folders(coordinator, shared);
 }
 
 fn watch_store_for_folders(coordinator: &AppCoordinator, shared: &Arc<SharedFolders>) {

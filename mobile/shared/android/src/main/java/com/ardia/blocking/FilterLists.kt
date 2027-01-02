@@ -538,16 +538,9 @@ class FilterLists(
         val previousFingerprints = HashMap(loadedFingerprints)
         val meta = captureSourceMeta(ids)
         val output = withContext(workDispatcher) { compile(ids, mine, previous, previousFingerprints, meta) }
-        var counts = record.lists
-        replaceLoaded(ids, output)
-        for ((id, list) in output.lists) {
-            val entry = counts[id] ?: FilterListRecord()
-            counts = counts + (id to entry.copy(ruleCount = list.convertedLines, skipped = list.skippedLines))
-        }
-        myFiltersResult = output.mine?.let { MyFiltersResult(it.convertedLines, it.skippedLines) } ?: MyFiltersResult(0, 0, output.mineTooLarge)
         val complete = output.failed.isEmpty() && output.tooLarge.isEmpty() && !output.mineTooLarge
-        record = record.copy(lists = counts, signature = if (complete) signature else null, builtAt = clock())
-        saveRecord()
+        replaceLoaded(ids, output) { it.copy(signature = if (complete) signature else null, builtAt = clock()) }
+        myFiltersResult = output.mine?.let { MyFiltersResult(it.convertedLines, it.skippedLines) } ?: MyFiltersResult(0, 0, output.mineTooLarge)
         for (id in ids) {
             states.remove(id)
             if (id in output.tooLarge) {
@@ -568,7 +561,7 @@ class FilterLists(
         publish()
     }
 
-    private fun replaceLoaded(ids: List<String>, output: CompileOutput) {
+    private fun replaceLoaded(ids: List<String>, output: CompileOutput, finish: (FilterBuildRecord) -> FilterBuildRecord = { it }) {
         val included = output.lists.map { it.first }.toSet()
         for (id in ids) {
             if (id !in included) {
@@ -578,6 +571,13 @@ class FilterLists(
         }
         output.lists.forEach { (id, list) -> loaded[id] = list }
         output.fingerprints.forEach { (id, fingerprint) -> loadedFingerprints[id] = fingerprint }
+        val counted = output.lists.filter { (id) -> sourceUrls(id).isNotEmpty() }.associate { (id, list) ->
+            id to (record.lists[id] ?: FilterListRecord()).copy(ruleCount = list.convertedLines, skipped = list.skippedLines)
+        }
+        val updated = finish(record.copy(lists = record.lists + counted))
+        if (updated == record) return
+        record = updated
+        saveRecord()
     }
 
     private fun publishCompiled(ids: List<String>, mine: ParsedFilterList?, ownerHash: String? = null) {

@@ -1,11 +1,11 @@
 import { existsSync, realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { root, staleOutputs } from "../../scripts/build/generate-design-tokens.mjs";
+import { root, staleOutputs } from "../../scripts/platform/generate-design-tokens.mjs";
 
 export function check(directory = root) {
   const stale = staleOutputs(directory).map(([path]) => path);
   if (stale.length) {
-    throw new Error(`Run node scripts/build/generate-design-tokens.mjs to update\n${stale.join("\n")}`);
+    throw new Error(`Run node scripts/platform/generate-design-tokens.mjs to update\n${stale.join("\n")}`);
   }
 }
 

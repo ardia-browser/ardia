@@ -5,16 +5,16 @@ import { pathToFileURL } from "node:url";
 export function plan(files, { full = false, draft = false, main = false } = {}) {
   const touches = (pattern) => files.some((path) => pattern.test(path));
   const mobilePath = /^(apps\/(ios|android)\/|mobile\/|crates\/(mobile(?:-ux)?|uniffi-bindgen|import-ffi)\/)/;
-  const shared = full || touches(/^(Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.cargo\/|\.config\/|\.github\/(actions\/|workflows\/(ci|release)\.yml)|scripts\/(build|ci|lib|release)\/|packaging\/cli\/|third_party\/|spec\/data\/|official-plugins\.json$|version\.env$)/);
+  const shared = full || touches(/^(Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.cargo\/|\.config\/|\.github\/(actions\/|workflows\/(ci|release)\.yml)|scripts\/(ci|lib|platform(?!\/mobile\/)|release)\/|packaging\/cli\/|third_party\/|spec\/data\/|official-plugins\.json$|version\.env$)/);
   const cli = full || touches(/^(plugins\/cli\/|scripts\/release\/cli-|\.github\/(actions\/cli\/|workflows\/release-plugins\.yml)|crates\/app\/src\/(control_|ipc[._/]|coordinator\/control_socket\.rs$|plugins\/folders\/shared_table\.json$))/);
   const desktop = shared || files.some((file) => !mobilePath.test(file) && !file.startsWith("plugins/cli/") && /^(crates|plugins|engine)\//.test(file) && !/^engine\/(ios|linux|windows|prebuilt)\//.test(file));
   const ready = full || !draft;
   const affected = (os) => ready && (desktop || touches(new RegExp(`^(packaging/${os}/|engine/(${os}/|prebuilt/${os}[-.])|\\.github/workflows/_os-${os}\\.yml$)`)));
-  const both = full || touches(/^(mobile\/|scripts\/mobile\/|\.github\/workflows\/_mobile\.yml$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|spec\/data\/(bangList\.json|tlds\.ts)$|crates\/(mobile[^/]*|uniffi-bindgen|import-ffi|import-core|engine-ffi|omnibox|browsing|content-rules|crypto|flight-recorder|sync-core|sync-merge|sync-protocol|theme)\/)/);
+  const both = full || touches(/^(mobile\/|scripts\/platform\/mobile\/|\.github\/workflows\/_mobile\.yml$|Cargo\.(toml|lock)$|rust-toolchain\.toml$|spec\/data\/(bangList\.json|tlds\.ts)$|crates\/(mobile[^/]*|uniffi-bindgen|import-ffi|import-core|engine-ffi|omnibox|browsing|content-rules|crypto|flight-recorder|sync-core|sync-merge|sync-protocol|theme)\/)/);
   const ios = both || touches(/^apps\/ios\//);
   const android = both || touches(/^apps\/android\//);
   return {
-    macos: affected("macos") || (ready && touches(/^(scripts\/(?:dev|perf)\/|scripts\/native-popover\.test\.mjs$|tools\/checks\/(?:invariants|ux-invariants))/)),
+    macos: affected("macos") || (ready && touches(/^(scripts\/(?:dev|perf)\/|scripts\/check\/page-scripts\/native-popover|tools\/checks\/(?:invariants|ux-invariants))/)),
     linux: affected("linux") || (ready && touches(/^packaging\/nix\//)),
     windows: affected("windows"),
     parity: touches(/^(spec\/(feature-matrix\.json$|desktop-stubs\/)|engine\/desktop-unsupported-ops\.json$)/),

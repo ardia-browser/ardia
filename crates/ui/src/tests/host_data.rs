@@ -1038,7 +1038,7 @@ fn a_recent_device_tab_opens_through_the_checked_sync_action(cx: &mut TestAppCon
     let mut visual = browser.visual(cx);
     visual.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::none());
     visual.run_until_parked();
-    browser.click(cx, "menu-synced:D:0");
+    browser.click(cx, "menu-synced:D:1/1:file:///etc/hosts");
     let asked: Vec<_> = browser
         .host
         .sync_actions()
@@ -1097,7 +1097,9 @@ fn a_recent_device_tab_asks_for_the_profile_its_menu_showed(cx: &mut TestAppCont
         .find_map(|entry| match entry {
             MenuEntry::Submenu(sub) if sub.key == "synced" => {
                 sub.children.iter().find_map(|c| match c {
-                    MenuEntry::Item(item) if item.key == "synced:D:0" => {
+                    MenuEntry::Item(item)
+                        if item.key == "synced:D:1/1:https://example.com/synced" =>
+                    {
                         item.msgs.iter().find_map(|msg| match msg {
                             Msg::Command(command) => Some(command.to_string()),
                             _ => None,

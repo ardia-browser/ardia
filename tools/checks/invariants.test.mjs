@@ -4924,7 +4924,7 @@ test("every titled GPUI window advertises the app id its Linux package installs 
 
 test("the window classes match the packaged desktop entries and the Chromium host's classes", () => {
   const classes = matches(read(`${ui}/window/mod.rs`), /WindowClass::\w+ => "([^"]+)"/g).sort();
-  const formats = read("scripts/build/linux/linux_formats.py");
+  const formats = read("scripts/platform/linux/linux_formats.py");
   const packaged = [
     ...matches(block(formats, /^MAIN_DESKTOP_ENTRY = ([\s\S]*?)\nWINDOW_CLASSES/m, "MAIN_DESKTOP_ENTRY"), /StartupWMClass=([\w-]+)\\n/g),
     ...matches(block(formats, /^WINDOW_CLASSES = \{(.*)\}$/m, "WINDOW_CLASSES"), /'([\w-]+)':/g),
@@ -4935,7 +4935,7 @@ test("the window classes match the packaged desktop entries and the Chromium hos
 });
 
 test("Import looks in every Firefox and Zen folder that Ardia's Flatpak may read, and in no other (#16832)", () => {
-  const granted = matches(block(read("scripts/build/linux/linux_formats.py"), /^FLATPAK_IMPORT_FOLDERS = \(([\s\S]*?)^\)/m, "FLATPAK_IMPORT_FOLDERS"), /'([^']+)'/g);
+  const granted = matches(block(read("scripts/platform/linux/linux_formats.py"), /^FLATPAK_IMPORT_FOLDERS = \(([\s\S]*?)^\)/m, "FLATPAK_IMPORT_FOLDERS"), /'([^']+)'/g);
   const folders = matches(read(`${app}/import/browsers.rs`), /"((?:\.|snap\/)[^"]*(?:firefox|zen|opera))"/g);
   const grants = folders.map((folder) => folder.startsWith(".config/") ? folder.replace(".config/", "xdg-config/") : `~/${folder}`);
   assert.deepEqual(grants.sort(), granted.filter((folder) => /(?:firefox|zen|opera)$/.test(folder)).sort(), "add a folder to browsers.rs and to FLATPAK_IMPORT_FOLDERS together: Import finds nothing in one that only one of them has");
@@ -6096,7 +6096,7 @@ test("folder_watch only attaches RecursiveMode::Recursive through streams::watch
 });
 
 test("Linux ardia-launch agrees with the Rust plugin store and legacy CLI install paths", () => {
-  const launcher = read("scripts/build/linux/ardia-launch");
+  const launcher = read("scripts/platform/linux/ardia-launch");
   const v3Programs = production(read(`${app}/plugins/v3/programs.rs`));
   const programs = production(read(`${app}/plugins/programs.rs`));
   const linuxCli = production(read(`${app}/cli/platform.rs`));

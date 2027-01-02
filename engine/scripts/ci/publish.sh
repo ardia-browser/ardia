@@ -4,13 +4,13 @@
 #
 #   publish.sh --platform mac-arm64|mac-x64|linux-x64|linux-arm64|win-x64|win-arm64 --root <tree root> --dest <dir>
 #
-#   mac-arm64    scripts/publish-engine.sh: the engine-<key:12> prerelease, its symbols and source, and the
+#   mac-arm64    scripts/check/publish-engine.sh: the engine-<key:12> prerelease, its symbols and source, and the
 #                macos-arm64.tsv row
-#   mac-x64      scripts/publish-engine.sh --cpu x64: the same prerelease's ArdiaCore-<key:12>-mac-x64.* assets and the
+#   mac-x64      scripts/check/publish-engine.sh --cpu x64: the same prerelease's ArdiaCore-<key:12>-mac-x64.* assets and the
 #                macos-x64.tsv row
-#   linux-x64    scripts/build/linux/publish-engine.sh --upload: the same prerelease's Linux assets and the
+#   linux-x64    scripts/platform/linux/publish-engine.sh --upload: the same prerelease's Linux assets and the
 #                linux-x64.tsv row
-#   linux-arm64  scripts/build/linux/publish-engine.sh --upload --cpu arm64: its ArdiaCore-<key:12>-linux-arm64.* assets and
+#   linux-arm64  scripts/platform/linux/publish-engine.sh --upload --cpu arm64: its ArdiaCore-<key:12>-linux-arm64.* assets and
 #                the linux-arm64.tsv row
 #   win-x64    the windows-engine-<key:12> prerelease with ardia-chromium-win-x64.zip and its SHA-256
 #   win-arm64  the same prerelease's ardia-chromium-win-arm64.zip; commit-tables.sh pins prebuilt.json once both are
@@ -161,12 +161,12 @@ published_row "$key" "$tag" "$asset" "${companions[@]}" || true
 case "$platform" in
   mac-arm64 | mac-x64)
     before=$(wc -l <"$table")
-    "$repo/scripts/publish-engine.sh" --keep-assets --cpu "$cpu" --out "$dest/publish" "$CHROMIUM_SRC/out/Release_GN_$cpu/Chromium Framework.framework" >&2
+    "$repo/scripts/check/publish-engine.sh" --keep-assets --cpu "$cpu" --out "$dest/publish" "$CHROMIUM_SRC/out/Release_GN_$cpu/Chromium Framework.framework" >&2
     row=$(tail -n +"$((before + 1))" "$table" | awk 'NR == 1')
     git -C "$repo" checkout -- "$table"
     ;;
   linux-x64 | linux-arm64)
-    "$repo/scripts/build/linux/publish-engine.sh" --out "$CHROMIUM_SRC/out/Release_GN_linux_$cpu" --source "$repo" \
+    "$repo/scripts/platform/linux/publish-engine.sh" --out "$CHROMIUM_SRC/out/Release_GN_linux_$cpu" --source "$repo" \
       --cpu "$cpu" --dest "$dest/publish" --repo "$gh_repo" --upload >"$dest/publish.log"
     row=$(tail -1 "$dest/publish.log")
     git -C "$repo" checkout -- "$table"

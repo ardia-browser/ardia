@@ -384,7 +384,7 @@ test("the toolchain cache restores before rustup starts, and only a push to main
 
 const RAW_RUSTUP = /\brustup\s+(?:toolchain\s+install|component\s+add|target\s+add|install|update)\b|rustup-init|sh\.rustup\.rs/;
 
-const CI_BUILD_SCRIPTS = ["scripts/mobile/build-core.sh", "scripts/mobile/phonon/build-phonon-android"];
+const CI_BUILD_SCRIPTS = ["scripts/platform/mobile/build-core.sh", "scripts/platform/mobile/phonon/build-phonon-android"];
 
 export function rawRustupInstalls(root) {
   const files = [
@@ -433,14 +433,14 @@ test("the checker catches each way a workflow can download Rust without retries"
     writeFileSync(join(dir, ".github/workflows/ci.yml"), `jobs:\n  build:\n    steps:\n${[...raw, ...retried].map((line) => `      - run: ${line}`).join("\n")}\n`);
     writeFileSync(join(dir, ".github/actions/setup/action.yml"), "runs:\n  steps:\n    - run: rustup target add wasm32-unknown-unknown\n");
     writeFileSync(join(dir, ".github/actions/setup/install.sh"), "with_retries rustup component add clippy\ncurl https://sh.rustup.rs | sh\n");
-    mkdirSync(join(dir, "scripts/mobile"), { recursive: true });
-    writeFileSync(join(dir, "scripts/mobile/build-core.sh"), 'rustup target add "${missing[@]}"\n');
+    mkdirSync(join(dir, "scripts/platform/mobile"), { recursive: true });
+    writeFileSync(join(dir, "scripts/platform/mobile/build-core.sh"), 'rustup target add "${missing[@]}"\n');
     const found = rawRustupInstalls(dir);
     assert.deepEqual(found.map((hit) => hit.split(":").slice(0, 2).join(":")), [
       ...raw.map((_, index) => `.github/workflows/ci.yml:${index + 4}`),
       ".github/actions/setup/action.yml:3",
       ".github/actions/setup/install.sh:2",
-      "scripts/mobile/build-core.sh:1",
+      "scripts/platform/mobile/build-core.sh:1",
     ]);
   } finally {
     rmSync(dir, { recursive: true, force: true });
@@ -448,7 +448,7 @@ test("the checker catches each way a workflow can download Rust without retries"
 });
 
 test("Phonon's Android build falls back to rustup when the helper script is absent", () => {
-  const phonon = readFileSync(join(REPO, "scripts/mobile/phonon/build-phonon-android"), "utf8");
+  const phonon = readFileSync(join(REPO, "scripts/platform/mobile/phonon/build-phonon-android"), "utf8");
   assert.match(phonon, /^\[ -x "\$retriedRustup" \] \|\| retriedRustup=rustup$/m, "an older tools archive without the helper still builds");
 });
 

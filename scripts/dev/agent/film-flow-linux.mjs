@@ -10,7 +10,7 @@ const PAINTED_RANGE = 24;
 const STILL_GRABS = 3;
 const LAUNCHER = "bin/ardia";
 const GPUI_APP = "lib/ardia/libardia_app.so";
-const X11_WINDOWS = fileURLToPath(new URL("../../build/linux/x11_windows.py", import.meta.url));
+const X11_WINDOWS = fileURLToPath(new URL("../../platform/linux/x11_windows.py", import.meta.url));
 const USER_NAMESPACES = "/proc/sys/kernel/apparmor_restrict_unprivileged_userns";
 
 export const isLinuxPackage = (path) => path.endsWith(".tar.xz") || existsSync(join(path, LAUNCHER));

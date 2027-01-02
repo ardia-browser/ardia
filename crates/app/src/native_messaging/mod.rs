@@ -11,8 +11,8 @@ pub use crate::native_messaging_probe::{Probe, launch_props};
 pub use crate::platform::native_messaging::*;
 use stamp::{TargetFingerprint, observe_target};
 pub use system::{
-    CHROME_SYSTEM_DIR, KnownHost, Places, SYSTEM_REGISTERED, built_in_manifest, known_hosts,
-    sync_hosts,
+    CHROME_SYSTEM_DIR, KnownHost, MACOS_CRYPTEX_DIR, Places, SYSTEM_REGISTERED, built_in_manifest,
+    known_hosts, sync_hosts,
 };
 
 pub const HOSTS_DIR: &str = "NativeMessagingHosts";

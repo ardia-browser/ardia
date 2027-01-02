@@ -59,7 +59,9 @@ fn boost_payload_disables_empty_or_off_boosts_and_serializes_active_ones() {
         css: ".banner { display: none; }".into(),
         ..SiteBoost::default()
     };
-    active.push_zap("z1".into(), "Promo".into(), vec![".promo".into()]);
+    active
+        .push_zap("z1".into(), "Promo".into(), vec![".promo".into()])
+        .unwrap();
     let payload = boost_payload(Some(&active), true);
     assert_eq!(payload["enabled"], json!(true));
     assert_eq!(payload["uiDark"], json!(true));
@@ -115,11 +117,17 @@ fn parse_zap_and_js_replies_reject_hostile_selectors_and_strip_controls() {
 fn new_zaps_never_reuse_the_id_of_a_saved_one_after_a_restart() {
     let mut saved = SiteBoost::default();
     for id in ["zap-1", "zap-2"] {
-        saved.push_zap(id.into(), "Promo".into(), vec![format!(".{id}")]);
+        saved
+            .push_zap(id.into(), "Promo".into(), vec![format!(".{id}")])
+            .unwrap();
     }
     let mut book = BoostBook::default();
     let id = book.next_group_id(&saved.zapped);
-    assert!(saved.push_zap(id, "Card".into(), vec![".card".into()]));
+    assert!(
+        saved
+            .push_zap(id, "Card".into(), vec![".card".into()])
+            .unwrap()
+    );
     assert_eq!(saved.zapped.len(), 3);
 }
 

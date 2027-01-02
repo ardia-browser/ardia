@@ -108,19 +108,31 @@ fn site_boost_zap_undo_restore_and_bounds_hold() {
     boost = boost.sanitized();
     assert_eq!(boost.size_pct, MIN_SIZE_PCT);
 
-    assert!(!boost.push_zap("z1".into(), "Bad".into(), vec!["a{b}".into()]));
-    assert!(boost.push_zap(
-        "z1".into(),
-        "Promo banner".into(),
-        vec![".promo-banner".into(), ".promo-banner".into()]
-    ));
+    assert!(
+        !boost
+            .push_zap("z1".into(), "Bad".into(), vec!["a{b}".into()])
+            .unwrap()
+    );
+    assert!(
+        boost
+            .push_zap(
+                "z1".into(),
+                "Promo banner".into(),
+                vec![".promo-banner".into(), ".promo-banner".into()]
+            )
+            .unwrap()
+    );
     assert_eq!(boost.zapped.len(), 1);
     assert_eq!(boost.zapped[0].selectors, vec![".promo-banner"]);
-    assert!(boost.push_zap(
-        "z2".into(),
-        "Sponsored cards".into(),
-        vec![".ad-slot".into(), ".newsletter-card".into()]
-    ));
+    assert!(
+        boost
+            .push_zap(
+                "z2".into(),
+                "Sponsored cards".into(),
+                vec![".ad-slot".into(), ".newsletter-card".into()]
+            )
+            .unwrap()
+    );
     assert_eq!(boost.zapped_count(), 3);
     assert_eq!(boost.zapped[0].id, "z2");
 
@@ -154,11 +166,15 @@ fn boost_store_persists_per_profile_and_skips_incognito_and_internal_origins() {
         updated_at: 0,
         ..SiteBoost::default()
     };
-    assert!(boost.push_zap(
-        "z-1".into(),
-        "Promo banner".into(),
-        vec![".promo-banner".into()]
-    ));
+    assert!(
+        boost
+            .push_zap(
+                "z-1".into(),
+                "Promo banner".into(),
+                vec![".promo-banner".into()]
+            )
+            .unwrap()
+    );
 
     store
         .dispatch(Action::Boost(BoostEdit {
@@ -423,4 +439,24 @@ fn a_full_profile_refuses_another_site_and_keeps_every_saved_one() {
     assert_eq!(store.of("").unwrap().len(), MAX_ORIGINS_PER_PROFILE);
     assert!(store.get("", &site(0)).is_some());
     assert_eq!(store.upsert("", &site(0), boost("c{}")), Ok(true));
+}
+
+#[test]
+fn a_site_full_of_hidden_items_refuses_another_and_keeps_every_one() {
+    let mut boost = SiteBoost::default();
+    let zap = |boost: &mut SiteBoost, n: usize| {
+        boost.push_zap(
+            format!("zap-{n}"),
+            "Card".into(),
+            vec![format!(".card-{n}")],
+        )
+    };
+    for n in 0..MAX_ZAPPED_GROUPS {
+        assert_eq!(zap(&mut boost, n), Ok(true));
+    }
+    let full = boost.clone();
+    assert_eq!(zap(&mut boost, 1_000), Err(BoostRejected::TooManyZaps));
+    assert_eq!(boost, full);
+    boost.restore_zap("zap-0");
+    assert_eq!(zap(&mut boost, 1_000), Ok(true));
 }

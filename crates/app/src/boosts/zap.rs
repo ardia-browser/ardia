@@ -1,7 +1,7 @@
 use std::time::Duration;
 
 use serde_json::{Value, json};
-use state::boosts::{BoostEdit, SiteBoost, canonical_origin, offered};
+use state::boosts::{BoostEdit, BoostRejected, SiteBoost, canonical_origin, offered};
 use state::platform::{PlatformProfile, PrimaryModifier};
 use state::{Action, TabId};
 use ui::host_data::HostTopics;
@@ -110,7 +110,11 @@ impl AppCoordinator {
         }
     }
 
-    fn edit_zapped_boost(&self, session: &Session, edit: impl FnOnce(&mut SiteBoost) -> bool) {
+    fn edit_zapped_boost(
+        &self,
+        session: &Session,
+        edit: impl FnOnce(&mut SiteBoost) -> Result<bool, BoostRejected>,
+    ) {
         let state = self.store().snapshot();
         let Some(listed) = state
             .tab(session.tab.as_str())
@@ -123,34 +127,38 @@ impl AppCoordinator {
             .get(&state.engine_profile(&listed.profile_id), &session.origin)
             .cloned()
             .unwrap_or_default();
-        if !edit(&mut boost) {
-            return;
-        }
-        let saved = self.dispatch_action(Action::Boost(BoostEdit {
-            profile: listed.profile_id.clone(),
-            origin: session.origin.clone(),
-            boost: Some(boost),
-        }));
-        if let Err(problem) = saved {
+        let saved = match edit(&mut boost) {
+            Ok(false) => return,
+            Ok(true) => self
+                .dispatch_action(Action::Boost(BoostEdit {
+                    profile: listed.profile_id.clone(),
+                    origin: session.origin.clone(),
+                    boost: Some(boost),
+                }))
+                .map(|_| ())
+                .map_err(|problem| problem.to_string()),
+            Err(refused) => Err(refused.message().to_owned()),
+        };
+        if let Err(why) = saved {
             self.show_stored_boost(&session.tab);
-            self.say_boost_refused(listed.window_id.clone(), problem.to_string());
+            self.say_boost_refused(listed.window_id.clone(), why);
         }
     }
 
     fn record_boost_zap(&self, session: &Session, selectors: Vec<String>, label: String) {
         self.edit_zapped_boost(session, |boost| {
             let id = self.bridge.lock().boosts.next_group_id(&boost.zapped);
-            let added = boost.push_zap(id, label, selectors);
+            let added = boost.push_zap(id, label, selectors)?;
             if added {
                 boost.enabled = true;
                 telemetry::counts::count("boost_zapped");
             }
-            added
+            Ok(added)
         });
     }
 
     fn undo_boost_zap(&self, session: &Session) {
-        self.edit_zapped_boost(session, |boost| boost.undo_zap().is_some());
+        self.edit_zapped_boost(session, |boost| Ok(boost.undo_zap().is_some()));
     }
 
     pub(super) fn set_boost_zap_intensity(&self, tab: &TabId, intensity: u8) {

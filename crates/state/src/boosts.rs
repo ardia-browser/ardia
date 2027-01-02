@@ -316,18 +316,25 @@ impl SiteBoost {
         self.zapped.iter().map(|g| g.selectors.len()).sum()
     }
 
-    pub fn push_zap(&mut self, id: String, label: String, selectors: Vec<String>) -> bool {
+    pub fn push_zap(
+        &mut self,
+        id: String,
+        label: String,
+        selectors: Vec<String>,
+    ) -> Result<bool, BoostRejected> {
         let Some(group) = sanitize_group(ZappedGroup {
             id,
             label,
             selectors,
         }) else {
-            return false;
+            return Ok(false);
         };
         self.zapped.retain(|existing| existing.id != group.id);
+        if self.zapped.len() >= MAX_ZAPPED_GROUPS {
+            return Err(BoostRejected::TooManyZaps);
+        }
         self.zapped.insert(0, group);
-        self.zapped.truncate(MAX_ZAPPED_GROUPS);
-        true
+        Ok(true)
     }
 
     pub fn undo_zap(&mut self) -> Option<ZappedGroup> {
@@ -361,12 +368,16 @@ fn entry_payload_bytes(origin: &str, boost: &SiteBoost) -> usize {
 pub enum BoostRejected {
     TooLarge,
     TooManySites,
+    TooManyZaps,
 }
 
 impl BoostRejected {
     pub const fn message(self) -> &'static str {
         match self {
             Self::TooLarge => "This Boost is too large to save",
+            Self::TooManyZaps => {
+                "This site has no room for another hidden item. Restore one first."
+            }
             Self::TooManySites => "This profile has no room for another Boost. Reset one first.",
         }
     }

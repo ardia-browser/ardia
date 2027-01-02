@@ -141,11 +141,13 @@ fn every_hidden_item_has_a_chip(cx: &mut TestAppContext) {
         view.boost_open_command(window, cx);
         let (tab, origin, mut boost) = view.active_boost_target().unwrap();
         for n in 0..9 {
-            boost.push_zap(
-                format!("zap-{n}"),
-                format!("Card {n}"),
-                vec![format!(".c{n}")],
-            );
+            boost
+                .push_zap(
+                    format!("zap-{n}"),
+                    format!("Card {n}"),
+                    vec![format!(".c{n}")],
+                )
+                .unwrap();
         }
         view.save_boost(tab.profile_id, origin, boost, window, cx);
         view.boosts.tray = BoostTray::Zap;

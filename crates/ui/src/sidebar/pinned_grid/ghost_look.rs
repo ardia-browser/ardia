@@ -24,7 +24,7 @@ pub(super) fn tile_art(c: &Chrome, tab: &Tab, width: f32, joined: bool) -> TileA
         width,
     );
     let letters = crate::sidebar::tile_letters::letters_drawn(c.state, tab).filter(|_| style.quiet);
-    let asleep = tab.page.is_asleep();
+    let asleep = state::pin_share::is_page_asleep(c.state, tab);
     let dimmed = row_look::row_marks(c.state, tab).icon_dimmed();
     let custom_icon = tab.custom_icon.is_some();
     let id = tab.id.clone();

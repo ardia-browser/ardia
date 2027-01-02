@@ -456,7 +456,7 @@ fn a_full_tile_row_grows_a_new_row_for_the_dropped_tab(cx: &mut TestAppContext) 
 }
 
 #[gpui::test]
-fn the_pressed_row_becomes_active_and_stays_active_as_a_tile(cx: &mut TestAppContext) {
+fn dragging_a_row_into_the_tiles_keeps_the_current_tab(cx: &mut TestAppContext) {
     let browser = Browser::open(cx);
     let pinned = docked(&browser, cx, &["https://one.test/"]);
     let tab = browser.new_tab(cx, "https://row.test/");
@@ -473,8 +473,8 @@ fn the_pressed_row_becomes_active_and_stays_active_as_a_tile(cx: &mut TestAppCon
     assert_eq!(tiles(&browser), vec![pinned[0].clone(), tab.clone()]);
     assert_eq!(
         browser.active(),
-        tab,
-        "a plain press switches to the row, as the old app does"
+        active,
+        "dragging a row keeps the current tab, so only a click selects"
     );
     browser.activate_tab(cx, &active);
     browser.settle_rows(cx);

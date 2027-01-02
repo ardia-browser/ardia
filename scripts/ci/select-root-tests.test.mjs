@@ -215,7 +215,7 @@ test("a pull request that changes a root test or one of its checks runs this con
     return full || globs.includes(CONTRACT_TEST);
   };
   assert.deepEqual([...rootTests(), ...checks, "tools/checks/invariants/new.mjs"].filter((file) => !picks(file)), []);
-  assert.ok(!picks("scripts/check/run.sh") && !picks("crates/ui/src/lib.rs"));
+  assert.ok(!picks("scripts/check/check.sh") && !picks("crates/ui/src/lib.rs"));
 });
 
 function scannedFiles(source, tracked) {
@@ -489,7 +489,7 @@ test("a check in its own file counts for the test that runs it", () => {
   }
   assert.ok(named.has("scripts/lib/gpui-source.mjs") && !named.has("lib/gpui-source.mjs"), "a path in a check is relative to the check's own folder");
   assert.match(readFileSync("scripts/ci/select-root-tests.mjs", "utf8"), /macSkipLeftOut\(file, testSource\(file\), reason\)/);
-  assert.equal(testSource("scripts/check/run.test.mjs"), readFileSync("scripts/check/run.test.mjs", "utf8"));
+  assert.equal(testSource("scripts/check/check.test.mjs"), readFileSync("scripts/check/check.test.mjs", "utf8"));
 });
 
 test("--run adds the root tests that name a changed path and only those", (t) => {

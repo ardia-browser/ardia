@@ -28,7 +28,7 @@ runs:
     - shell: bash
       name: Check Rust formatting
       if: inputs.rust == 'true'
-      run: GPUI_CHECKS_HERE=1 scripts/check/run.sh fmt
+      run: GPUI_CHECKS_HERE=1 scripts/check/check.sh fmt
     - shell: bash
       name: Security boundaries
       run: node --test tools/checks/security/boundaries.test.mjs

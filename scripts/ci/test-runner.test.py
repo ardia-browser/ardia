@@ -2962,7 +2962,7 @@ class RunnerTest(unittest.TestCase):
         started = run.call_args.args[0]
         self.assertEqual(started[:4], ["xvfb-run", "-n", "99", "-s"])
         self.assertIn("-noreset", started[4].split())
-        local = re.findall(r'xvfb-run .*?-s "([^"]*)"', (Path(__file__).resolve().parents[2] / "scripts/check/run.sh").read_text())
+        local = re.findall(r'xvfb-run .*?-s "([^"]*)"', (Path(__file__).resolve().parents[2] / "scripts/check/check.sh").read_text())
         self.assertEqual(len(local), 3)
         for server in local:
             self.assertIn("-noreset", server.split())

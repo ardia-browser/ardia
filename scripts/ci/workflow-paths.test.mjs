@@ -62,7 +62,7 @@ test("every desktop and mobile caller grants the permissions of every called job
 
 test("only Rust lanes format, and every lane uses the scoped lint runners", () => {
   const { steps } = readYaml("../actions/checks/action.yml").runs;
-  const format = steps.find((step) => step.run === "GPUI_CHECKS_HERE=1 scripts/check/run.sh fmt");
+  const format = steps.find((step) => step.run === "GPUI_CHECKS_HERE=1 scripts/check/check.sh fmt");
   assert.equal(format.if, "inputs.rust == 'true'");
   for (const command of ["tools/checks/lint-patterns.sh --test", "node tools/checks/lint-render-reach.mjs"]) {
     assert.equal(steps.find((step) => step.run?.split("\n").includes(command)).if, undefined);
@@ -144,7 +144,7 @@ test("CI splits the root and Linux Rust tests over runners without leaving any o
   assert.equal(linting.if, undefined);
   assert.equal(lint.if, build.if, "pull requests and pushes both lint beside the build");
   assert.equal(lint.needs, "gate");
-  for (const command of ["GPUI_CHECKS_HERE=1 scripts/check/run.sh fmt", "cargo clippy --locked --workspace --exclude 'gpui*' --no-deps --all-targets -- -D warnings", "scripts/ci/core-smoke.sh"]) {
+  for (const command of ["GPUI_CHECKS_HERE=1 scripts/check/check.sh fmt", "cargo clippy --locked --workspace --exclude 'gpui*' --no-deps --all-targets -- -D warnings", "scripts/ci/core-smoke.sh"]) {
     assert.ok(linting.run.split("\n").includes(command), command);
     assert.equal(step(build, command), undefined, "the test shards wait for the build job, so it never lints");
   }
@@ -703,7 +703,7 @@ const OLD_FOLDER = /(?:scripts|\$PSScriptRoot["']? *,? *["']?\.\.|\.\.)[\\/]+(?:
 
 test("no file names a script by the folder it had before scripts/platform and scripts/check", () => {
   for (const wrong of ["scripts/build/linux/smoke.mjs", '"scripts\\build\\ubo\\seed.mjs"', '$PSScriptRoot "..\\build\\windows\\layout.ps1"', "scripts/mobile/build-core.sh", "scripts/check.sh", "../build/windows/x.pem"]) assert.match(wrong, OLD_FOLDER);
-  for (const fine of ["scripts/platform/linux/smoke.mjs", "scripts/check/run.sh", "plugins/cli/scripts/build.sh", "scripts/platform/linux/publish-engine.sh"]) assert.doesNotMatch(fine, OLD_FOLDER);
+  for (const fine of ["scripts/platform/linux/smoke.mjs", "scripts/check/check.sh", "plugins/cli/scripts/build.sh", "scripts/platform/linux/publish-engine.sh"]) assert.doesNotMatch(fine, OLD_FOLDER);
   const found = spawnSync("git", ["grep", "-nIE", "(scripts|\\.\\.)[\\\\/]+(build|mobile|linux|check\\.sh|publish-engine|engine-source)", "--", ".", ":!CHANGELOG*", ":!third_party", ":!apps/site/src/content/release-notes", ":!scripts/ci/workflow-paths.test.mjs", ":!scripts/dev/agent/film-*", ":!tools/checks/lint-pipefail-readers.test.mjs"], { cwd: path(""), encoding: "utf8", maxBuffer: 1 << 26 });
   assert.ok(found.status === 0 || found.status === 1, found.stderr);
   assert.deepEqual(found.stdout.split("\n").filter((line) => OLD_FOLDER.test(line)).map((line) => line.slice(0, 200)), []);

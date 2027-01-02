@@ -41,7 +41,7 @@ mkdirSync(join(repo, "crates", "ui", "src"), { recursive: true });
 mkdirSync(bin);
 mkdirSync(locks);
 for (const name of ["run", "deadline", "locked", "ci-status", "ci-log-digest.mjs", "warm-main", "warm-main-lib.mjs", "build-folders", "build-folders-lib.mjs", "reclaim-lib.mjs", "disk-guard.mjs", "free-space.mjs"]) copyFileSync(join(here, name), join(repo, "scripts/dev/agent", name));
-copyFileSync(join(here, "../../check/run.sh"), join(repo, "scripts/check/run.sh"));
+copyFileSync(join(here, "../../check/check.sh"), join(repo, "scripts/check/check.sh"));
 writeFileSync(join(repo, "scripts/dev/agent", "pick-host"), `#!/bin/bash\necho "$PICK_HOSTS" >> "${pickLog}"\necho "\${FAKE_PICK:-localhost}"\n`);
 chmodSync(join(repo, "scripts/dev/agent", "pick-host"), 0o755);
 mkdirSync(join(repo, "scripts", "lib"), { recursive: true });
@@ -187,7 +187,7 @@ test("on battery the command goes to CI: a snapshot of the working tree is pushe
   symlinkSync("/dev/zero", join(repo, "endless"));
   symlinkSync("big.bin", join(repo, "to-big"));
   const head = git("rev-parse", "HEAD");
-  const result = spawnSync(runScript, ["--as", "tester", "--", "scripts/check/run.sh", "--touched", "fmt", "clippy", "test"], {
+  const result = spawnSync(runScript, ["--as", "tester", "--", "scripts/check/check.sh", "--touched", "fmt", "clippy", "test"], {
     cwd: repo,
     env: env({ FAKE_POWER: "Battery Power", FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success" }),
     encoding: "utf8",
@@ -198,7 +198,7 @@ test("on battery the command goes to CI: a snapshot of the working tree is pushe
   assert.match(result.stderr, /left out of the snapshot: \.env/);
   const dispatch = readFileSync(ghLog, "utf8").split("\n").find((line) => line.includes("dispatches"));
   assert.match(dispatch, /-f ref=main/);
-  assert.match(dispatch, /inputs\[command\]=scripts\/check\/run\.sh --crates ui fmt clippy test/);
+  assert.match(dispatch, /inputs\[command\]=scripts\/check\/check\.sh --crates ui fmt clippy test/);
   const sha = dispatch.match(/inputs\[sha\]=([0-9a-f]{40})/)[1];
   assert.notEqual(sha, head, "the uncommitted edit is in the snapshot");
   assert.match(execFileSync("git", ["-C", repo, "show", `${sha}:crates/ui/src/lib.rs`], { encoding: "utf8" }), /edited/);
@@ -531,7 +531,7 @@ test("--host runs the working tree's snapshot on that Mac over SSH, streams its 
 
 test("--fail-on-revert runs both halves on another Mac with --host, and leaves nothing there", { skip: !canLock && "needs lockf or flock" }, () => {
   const home = remoteMac("mini9");
-  const [check, fixed] = [join(repo, "scripts/dev/agent", "revert-check"), join(repo, "scripts/check/run.sh")];
+  const [check, fixed] = [join(repo, "scripts/dev/agent", "revert-check"), join(repo, "scripts/check/check.sh")];
   const before = readFileSync(fixed);
   copyFileSync(join(here, "revert-check"), check);
   writeFileSync(fixed, `${before}THE_FIX=1\n`);
@@ -540,9 +540,9 @@ test("--fail-on-revert runs both halves on another Mac with --host, and leaves n
     git("add", "scripts/dev/agent/revert-check");
     git("commit", "-q", "-m", "check", "scripts/dev/agent/revert-check");
     git("push", "-q", "origin", "HEAD:main");
-    const good = proven("grep -q THE_FIX scripts/check/run.s?");
+    const good = proven("grep -q THE_FIX scripts/check/check.s?");
     assert.equal(good.status, 0, good.stderr);
-    assert.match(good.stdout, /0\t1\tscripts\/check\/run\.sh\n[\s\S]*fail-on-revert: PROVEN/);
+    assert.match(good.stdout, /0\t1\tscripts\/check\/check\.sh\n[\s\S]*fail-on-revert: PROVEN/);
     const useless = proven("true");
     assert.equal(useless.status, 1, useless.stderr);
     assert.match(useless.stdout, /NOT PROVEN: the command still passes without the fix/);
@@ -871,7 +871,7 @@ test("a Linux run never goes to another Mac, and the guards' opt-in doesn't keep
   assert.equal(logTail(pickLog, pickBefore), "");
   assert.equal(logTail(sshLog, sshBefore), "");
   const ghBefore = logSize(ghLog);
-  const checks = spawnSync(runScript, ["--", "scripts/check/run.sh", "--crates", "ui", "fmt", "clippy"], {
+  const checks = spawnSync(runScript, ["--", "scripts/check/check.sh", "--crates", "ui", "fmt", "clippy"], {
     cwd: repo,
     env: env({ FAKE_POWER: "Battery Power", FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success", AC_RUN_HOSTS: "mini9", FAKE_PICK: "mini9", FAKE_SSH_DOWN: "mini9", ARDIA_AGENT_GUARDS: "1" }),
     encoding: "utf8",
@@ -953,7 +953,7 @@ const onMac = process.platform === "darwin";
 
 test("--local keeps a check.sh run in its slot here when the disk is short, never pushing agent-check or asking CI or another Mac", { skip: (!canLock && "needs lockf or flock") || (!onMac && "check.sh hands itself to scripts/dev/agent/run only on a Mac") }, () => {
   for (const extra of [lowDisk, { ...lowDisk, FAKE_POWER: "Battery Power" }]) {
-    const { result, cargo, pushes, gh, ssh, picked } = nestedChecksRun(["--check", "--local", "--", "scripts/check/run.sh", "--crates", "ui", "fmt"], extra);
+    const { result, cargo, pushes, gh, ssh, picked } = nestedChecksRun(["--check", "--local", "--", "scripts/check/check.sh", "--crates", "ui", "fmt"], extra);
     assert.equal(result.status, 0, result.stderr);
     assert.match(cargo, /^slot=cargo-check-1 here=1 fmt --check /m, "fmt ran once, inside the check slot run --local took");
     assert.equal(cargo.trim().split("\n").length, 1);
@@ -966,7 +966,7 @@ test("--local keeps a check.sh run in its slot here when the disk is short, neve
 });
 
 test("--local keeps a check.sh run here even when GPUI_CHECKS_CI asks for CI", { skip: !canLock && "needs lockf or flock" }, () => {
-  const { result, cargo, pushes, gh } = nestedChecksRun(["--check", "--local", "--", "scripts/check/run.sh", "--crates", "ui", "fmt"], { ...lowDisk, GPUI_CHECKS_CI: "1" });
+  const { result, cargo, pushes, gh } = nestedChecksRun(["--check", "--local", "--", "scripts/check/check.sh", "--crates", "ui", "fmt"], { ...lowDisk, GPUI_CHECKS_CI: "1" });
   assert.equal(result.status, 0, result.stderr);
   assert.match(cargo, /^slot=cargo-check-1 here=1 fmt --check /m);
   assert.doesNotMatch(result.stderr, /sending it to CI/);
@@ -975,7 +975,7 @@ test("--local keeps a check.sh run here even when GPUI_CHECKS_CI asks for CI", {
 });
 
 test("waiting here because gh isn't signed in keeps the check.sh run here instead of handing it to scripts/dev/agent/run again", { skip: (!canLock && "needs lockf or flock") || (!onMac && "check.sh hands itself to scripts/dev/agent/run only on a Mac") }, () => {
-  const { result, cargo, pushes, ssh } = nestedChecksRun(["--check", "--", "scripts/check/run.sh", "--crates", "ui", "fmt"], { ...lowDisk, FAKE_GH_SIGNED_IN: "", AC_RUN_HOSTS: "" });
+  const { result, cargo, pushes, ssh } = nestedChecksRun(["--check", "--", "scripts/check/check.sh", "--crates", "ui", "fmt"], { ...lowDisk, FAKE_GH_SIGNED_IN: "", AC_RUN_HOSTS: "" });
   assert.equal(result.status, 0, result.stderr);
   assert.match(cargo, /^slot=cargo-check-1 here=1 fmt --check /m);
   assert.equal(result.stderr.match(/waiting for a slot here instead/g)?.length, 1, result.stderr);
@@ -984,7 +984,7 @@ test("waiting here because gh isn't signed in keeps the check.sh run here instea
 });
 
 test("without --local a check.sh run on a short disk still goes to CI", { skip: !canLock && "needs lockf or flock" }, () => {
-  const { result, cargo, pushes, gh } = nestedChecksRun(["--check", "--", "scripts/check/run.sh", "--crates", "ui", "fmt"], { ...lowDisk, AC_RUN_HOSTS: "" });
+  const { result, cargo, pushes, gh } = nestedChecksRun(["--check", "--", "scripts/check/check.sh", "--crates", "ui", "fmt"], { ...lowDisk, AC_RUN_HOSTS: "" });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /GB free beside the checkout; sending it to CI/);
   assert.match(gh, /dispatches/);
@@ -993,7 +993,7 @@ test("without --local a check.sh run on a short disk still goes to CI", { skip: 
 });
 
 test("without --local GPUI_CHECKS_CI still sends a check.sh run that found a free slot here to CI", { skip: !canLock && "needs lockf or flock" }, () => {
-  const { result, cargo, pushes, gh } = nestedChecksRun(["--check", "--", "scripts/check/run.sh", "--crates", "ui", "fmt"], { GPUI_CHECKS_CI: "1", AC_RUN_HOSTS: "" });
+  const { result, cargo, pushes, gh } = nestedChecksRun(["--check", "--", "scripts/check/check.sh", "--crates", "ui", "fmt"], { GPUI_CHECKS_CI: "1", AC_RUN_HOSTS: "" });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stderr, /--ci; sending it to CI/);
   assert.match(gh, /dispatches/);
@@ -1117,7 +1117,7 @@ test("empty, multiline, whitespace, or flag-like --crates values are rejected by
     ["--crates", "--bogus", "fmt", "clippy", "test"],
     ["--crates=--bogus", "fmt", "clippy", "test"],
   ]) {
-    const direct = spawnSync(join(repo, "scripts/check/run.sh"), args, {
+    const direct = spawnSync(join(repo, "scripts/check/check.sh"), args, {
       cwd: repo,
       env: env({ GPUI_CHECKS_HERE: "1" }),
       encoding: "utf8",
@@ -1127,7 +1127,7 @@ test("empty, multiline, whitespace, or flag-like --crates values are rejected by
     assert.match(direct.stderr, /check: (--crates|invalid crate name)/, JSON.stringify(args));
 
     const ghBefore = existsSync(ghLog) ? readFileSync(ghLog, "utf8").length : 0;
-    const viaRun = spawnSync(runScript, ["--ci", "--", "scripts/check/run.sh", ...args], {
+    const viaRun = spawnSync(runScript, ["--ci", "--", "scripts/check/check.sh", ...args], {
       cwd: repo,
       env: env({ FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success" }),
       encoding: "utf8",
@@ -1141,7 +1141,7 @@ test("empty, multiline, whitespace, or flag-like --crates values are rejected by
 
 test("--touched CI fallback fails loudly on invalid --print-touched output or failing git status", { skip: !canLock && "needs lockf or flock" }, () => {
   writeFileSync(join(repo, "crates", "ui", "src", "lib.rs"), "pub fn ui() {}\npub fn touched_guard() {}\n");
-  const realChecks = readFileSync(join(repo, "scripts/check/run.sh"));
+  const realChecks = readFileSync(join(repo, "scripts/check/check.sh"));
   try {
     for (const [label, body, expected] of [
       ["exits non-zero", "#!/bin/bash\nexit 65\n", /couldn't resolve --touched crates/],
@@ -1152,10 +1152,10 @@ test("--touched CI fallback fails loudly on invalid --print-touched output or fa
       ["prints flag token", "#!/bin/bash\nprintf -- '--bogus\\n'\n", /invalid crate list: '--bogus'/],
       ["prints none with dirty crates", "#!/bin/bash\necho none\n", /returned 'none' while crates\/ has local changes/],
     ]) {
-      writeFileSync(join(repo, "scripts/check/run.sh"), body);
-      chmodSync(join(repo, "scripts/check/run.sh"), 0o755);
+      writeFileSync(join(repo, "scripts/check/check.sh"), body);
+      chmodSync(join(repo, "scripts/check/check.sh"), 0o755);
       const ghBefore = existsSync(ghLog) ? readFileSync(ghLog, "utf8").length : 0;
-      const result = spawnSync(runScript, ["--ci", "--", "scripts/check/run.sh", "--touched", "fmt", "clippy", "test"], {
+      const result = spawnSync(runScript, ["--ci", "--", "scripts/check/check.sh", "--touched", "fmt", "clippy", "test"], {
         cwd: repo,
         env: env({ FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success" }),
         encoding: "utf8",
@@ -1166,8 +1166,8 @@ test("--touched CI fallback fails loudly on invalid --print-touched output or fa
       assert.equal((existsSync(ghLog) ? readFileSync(ghLog, "utf8").slice(ghBefore) : "").includes("dispatches"), false, `${label} must not dispatch CI`);
     }
 
-    writeFileSync(join(repo, "scripts/check/run.sh"), "#!/bin/bash\necho none\n");
-    chmodSync(join(repo, "scripts/check/run.sh"), 0o755);
+    writeFileSync(join(repo, "scripts/check/check.sh"), "#!/bin/bash\necho none\n");
+    chmodSync(join(repo, "scripts/check/check.sh"), 0o755);
     const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
     const wrapBin = mkdtempSync(join(scratch, "git-status-fail-"));
     writeFileSync(
@@ -1182,7 +1182,7 @@ exec "${realGit}" "$@"
     );
     chmodSync(join(wrapBin, "git"), 0o755);
     const ghBefore = existsSync(ghLog) ? readFileSync(ghLog, "utf8").length : 0;
-    const statusFail = spawnSync(runScript, ["--ci", "--", "scripts/check/run.sh", "--touched", "fmt", "clippy", "test"], {
+    const statusFail = spawnSync(runScript, ["--ci", "--", "scripts/check/check.sh", "--touched", "fmt", "clippy", "test"], {
       cwd: repo,
       env: env({ PATH: `${wrapBin}:${bin}:${process.env.PATH}`, FAKE_GH_SIGNED_IN: "1", FAKE_GH_CONCLUSION: "success" }),
       encoding: "utf8",
@@ -1192,8 +1192,8 @@ exec "${realGit}" "$@"
     assert.match(statusFail.stderr, /couldn't check crates\/ status to verify --touched result 'none'/);
     assert.equal((existsSync(ghLog) ? readFileSync(ghLog, "utf8").slice(ghBefore) : "").includes("dispatches"), false);
   } finally {
-    writeFileSync(join(repo, "scripts/check/run.sh"), realChecks);
-    chmodSync(join(repo, "scripts/check/run.sh"), 0o755);
+    writeFileSync(join(repo, "scripts/check/check.sh"), realChecks);
+    chmodSync(join(repo, "scripts/check/check.sh"), 0o755);
   }
 });
 
@@ -1284,7 +1284,7 @@ function runnerPicker(t) {
     "lab/probe.sh": "sw_vers -productVersion\n",
     "lab/outer.sh": ". ./probe.sh\nbash lab/outer.sh\n",
     "lab/disk.sh": "curl -fsSLO https://example.invalid/Ardia-1.dmg\n",
-    "lab/bundle-wrap.sh": "scripts/check/run.sh --crates state\n",
+    "lab/bundle-wrap.sh": "scripts/check/check.sh --crates state\n",
     "scripts/ci/xcode-cache-build.sh": "xcodebuild -version\n",
     "lab/matrix": "#!/usr/bin/env bash\ncargo test\n",
     "lab/reader": "#!/usr/bin/env python3\nprint('cargo test')\n",
@@ -1315,8 +1315,8 @@ test("--ci without --runner picks ubuntu for portable commands and says what it 
     ["true"],
     ["cargo", "test", "-p", "state", "--lib", "reopen"],
     ["cargo", "test", "-p", "app", "--lib", "opened_tabs"],
-    ["scripts/check/run.sh", "--crates", "ui,app", "fmt", "lint", "clippy", "test"],
-    ["bash", "-c", "scripts/check/run.sh --crates app clippy; cargo test -p app --lib metallic"],
+    ["scripts/check/check.sh", "--crates", "ui,app", "fmt", "lint", "clippy", "test"],
+    ["bash", "-c", "scripts/check/check.sh --crates app clippy; cargo test -p app --lib metallic"],
     ["node", "--test", "scripts/ci/signing.test.mjs"],
     ["python3", "-IB", "scripts/ci/test-runner.test.py"],
     ["tools/checks/lint-patterns.sh", "--test"],
@@ -1343,14 +1343,14 @@ test("--ci without --runner keeps a Mac for commands that need one and names the
     [/names gpui_apple/, "cargo", "test", "-p", "gpui_apple"],
     [/names gpui_macos/, "cargo", "test", "-p", "gpui_macos"],
     [/names macos_harnesses/, "cargo", "test", "-p", "app", "--test", "macos_harnesses"],
-    [/names webkit/, "scripts/check/run.sh", "--crates", "app,webkit", "clippy"],
+    [/names webkit/, "scripts/check/check.sh", "--crates", "app,webkit", "clippy"],
     [/names hotpatch/, "cargo", "test", "-p", "hotpatch"],
     [/names macos/i, "cargo", "test", "-p", "app", "--lib", "child_cpu::macos"],
     [/names metal/, "cargo", "test", "-p", "gpui", "metal"],
     [/names open/, "bash", "-c", "open -g -n x"],
     [/names \.app/, "ls", "target/Ardia.app"],
-    [/builds the app bundle/, "scripts/check/run.sh", "--crates", "ui", "bundle"],
-    [/builds the app bundle/, "scripts/check/run.sh", "--crates", "ui"],
+    [/builds the app bundle/, "scripts/check/check.sh", "--crates", "ui", "bundle"],
+    [/builds the app bundle/, "scripts/check/check.sh", "--crates", "ui"],
     [/lab\/ios\.sh uses xcodebuild/, "bash", "lab/ios.sh"],
     [/lab\/probe\.sh uses sw_vers/, "lab/probe.sh", "2"],
     [/lab\/probe\.sh uses sw_vers/, "bash", "lab/outer.sh"],
@@ -1359,6 +1359,7 @@ test("--ci without --runner keeps a Mac for commands that need one and names the
     [/an encoded script this can't read/, "bash", "-c", "echo aGk= | base64 -d | bash"],
     [/lab\/app\.sh uses \.app\/Contents/, "bash", "-c", "./lab/app.sh; true"],
     [/lab\/bundle-wrap\.sh runs check\.sh bundle/, "bash", "lab/bundle-wrap.sh"],
+    [/check\.sh builds the app bundle/, "bash", "-c", "cd scripts/check && ./check.sh bundle"],
     [/scripts\/ci\/xcode-cache-build\.sh uses xcodebuild/, "scripts/ci/xcode-cache-build.sh"],
   ]) {
     const { stderr, runner } = pick(["--ci", "--", ...command]);
@@ -1394,7 +1395,7 @@ test("a Rust or film command on a Mac without a Rust cache is sent with a warnin
   const rust = [
     ["cargo", "cargo", "test", "-p", "state"],
     ["cargo", "bash", "-c", "true && ~/.cargo/bin/cargo build"],
-    ["check/run.sh", "scripts/check/run.sh", "--crates", "ui", "clippy"],
+    ["check.sh", "scripts/check/check.sh", "--crates", "ui", "clippy"],
     ["macos.sh", "bash", "-c", "scripts/platform/macos.sh --out target/a"],
     ["film-flow", "scripts/dev/agent/film-flow", "--list"],
     ["film-macos-app", "scripts/dev/agent/film-macos-app", "after", "--out", "target/after"],
@@ -1432,7 +1433,7 @@ test("testing gpui_windows without gpui_platform on Windows is sent with a warni
     ["cargo", "test", "--no-run", "-p", "gpui_windows"],
     ["cargo", "test", "-p", "ui", "gpui_windows"],
     ["cargo", "clippy", "-p", "gpui_windows"],
-    ["scripts/check/run.sh", "--crates", "gpui_windows", "test"],
+    ["scripts/check/check.sh", "--crates", "gpui_windows", "test"],
   ];
   for (const command of fine) assert.doesNotMatch(pick(["--ci", "--runner", "windows", "--", ...command]).stderr, /warning/, command.join(" "));
   assert.doesNotMatch(pick(["--ci", "--runner", "ubuntu", "--", ...alone[0].slice(1)]).stderr, /warning/);
@@ -1448,7 +1449,7 @@ test("a command of 100,000 characters is read to its end and sent, on every rout
   };
   assert.match(sent(["--ci"], "bash lab/probe.sh").stderr, /runner macos, because lab\/probe\.sh uses sw_vers/);
   assert.equal(sent(["--ci"], "true").runner, "ubuntu");
-  assert.match(sent(["--ci"], "scripts/check/run.sh --crates state").stderr, /runner macos, because check\.sh builds the app bundle/);
+  assert.match(sent(["--ci"], "scripts/check/check.sh --crates state").stderr, /runner macos, because check\.sh builds the app bundle/);
   assert.match(sent(["--ci", "--runner", "macos-26"], "lab/matrix").stderr, /warning: macos-26 has no Rust build cache, so what cargo compiles/);
   assert.match(sent(["--ci", "--runner", "windows"], "cargo test -p gpui_windows").stderr, /warning: tests of gpui_windows alone/);
 });
@@ -1500,7 +1501,7 @@ test("--help names every runner", () => {
   assert.match(result.stdout, /windows-latest \(x64\) or windows-11-arm \(Arm64\)/);
   assert.match(result.stdout, /Without --runner it picks Ubuntu, unless the command/);
   assert.match(result.stdout, /--artifact target\/captures -- bash -c/);
-  assert.match(result.stdout, /GPUI_ATTACHED_CAPTURE_DIR="\$\(cygpath -w "\$PWD\/target\/captures"\)" scripts\/check\/run\.sh attached/);
+  assert.match(result.stdout, /GPUI_ATTACHED_CAPTURE_DIR="\$\(cygpath -w "\$PWD\/target\/captures"\)" scripts\/check\/check\.sh attached/);
 });
 
 const workflowText = readFileSync(join(here, "..", "..", "..", ".github", "workflows", "agent-check.yml"), "utf8").split("\n  cleanup:")[0];
@@ -1872,6 +1873,6 @@ test("the original agent and check paths resolve touched crates before dispatch"
   });
   assert.equal(result.status, 0, result.stderr);
   const dispatch = logTail(ghLog, before).split("\n").find((line) => line.includes("dispatches"));
-  assert.match(dispatch, /workflows\/agent-check\.yml\/dispatches .*inputs\[command\]=scripts\/check\/run\.sh --crates \S+ fmt/);
+  assert.match(dispatch, /workflows\/agent-check\.yml\/dispatches .*inputs\[command\]=scripts\/check\/check\.sh --crates \S+ fmt/);
   assert.doesNotMatch(dispatch, /inputs\[task\]/);
 });

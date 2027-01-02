@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # The GPUI crates checks, exactly as .github/workflows/gpui.yml runs them. Run it before pushing port changes.
 #
-#   scripts/check/run.sh [options] [fmt|lint|check|clippy|test|bundle|attached|dialogs|apphost]...   the steps (default: fmt lint clippy test bundle)
+#   scripts/check/check.sh [options] [fmt|lint|check|clippy|test|bundle|attached|dialogs|apphost]...   the steps (default: fmt lint clippy test bundle)
 #
 #   --touched        test only the crates changed since origin/main (all of them when Cargo.toml, Cargo.lock or gpui changed),
 #                    or since the stacked base `git config branch.<branch>.ardiaBase <base>` names
@@ -12,7 +12,7 @@
 # when bundle is a step), else the Agent check workflow on CI. With
 # GPUI_CHECKS_OUT set it stays local. GPUI_CHECKS_CI=1 sends it straight to CI (a test that fails only because of this
 # Mac, such as FSEvents under load). GPUI_CHECKS_HERE=1 runs it in this shell without a slot; scripts/dev/agent/run --local
-# sets it, so `scripts/dev/agent/run --local -- scripts/check/run.sh` checks in the slot --local took.
+# sets it, so `scripts/dev/agent/run --local -- scripts/check/check.sh` checks in the slot --local took.
 #
 # lint starts with the file and struct size rule of tools/checks/invariants.test.mjs, which takes seconds; in CI only the
 # Agent check runs it here, since a pull request's own checks run that whole file.
@@ -178,7 +178,7 @@ if [ -z "${GPUI_CHECKS_HERE:-}${CI:-}" ] && { [ "$(uname -s)" = Darwin ] || [ -n
       where=()
       [ -n "${GPUI_CHECKS_CI:-}" ] && where=(--ci)
       [ -n "${GPUI_CHECKS_OUT:-}" ] && where=(--local)
-      GPUI_CHECKS_HERE=1 exec "$repo/scripts/dev/agent/run" ${lane[@]+"${lane[@]}"} ${where[@]+"${where[@]}"} -- "$repo/scripts/check/run.sh" "$@"
+      GPUI_CHECKS_HERE=1 exec "$repo/scripts/dev/agent/run" ${lane[@]+"${lane[@]}"} ${where[@]+"${where[@]}"} -- "$repo/scripts/check/check.sh" "$@"
       ;;
   esac
 fi

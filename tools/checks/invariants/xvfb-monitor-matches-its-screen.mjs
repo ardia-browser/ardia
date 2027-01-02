@@ -10,7 +10,7 @@ const screens = (text) => [...text.matchAll(/-screen["', ]+\d+["', ]+(\d+x\d+)x\
 
 test("Xvfb gets a monitor as large as its screen, since 26.1 gives any other screen a 1280x1024 one (#18540)", () => {
   const launchers = execFileSync("git", ["grep", "-lE", "[Xx]vfb", "--", "scripts", ".github"], { cwd: root, encoding: "utf8" }).trim().split("\n");
-  assert.ok(launchers.includes("scripts/dev/agent/film-flow-linux.mjs") && launchers.includes("scripts/check/run.sh"));
+  assert.ok(launchers.includes("scripts/dev/agent/film-flow-linux.mjs") && launchers.includes("scripts/check/check.sh"));
   const wrong = launchers.filter((path) => !NO_WINDOW_IS_PLACED.includes(path) && !path.startsWith("tools/checks/invariants/")).flatMap((path) => screens(read(path)).map((size) => `${path} ${size}`));
   assert.deepEqual(wrong, [], "add -crtcs 1@WxH when Xvfb knows it, as film-flow-linux.mjs does");
   const film = read("scripts/dev/agent/film-flow-linux.mjs");

@@ -28,7 +28,7 @@
 //             main.app.sha with the commit it was built from. On a Mac without the Metal compiler (`xcrun -sdk macosx
 //             metal` fails; GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it, as in scripts/lib/runtime-shaders.sh) cargo builds
 //             add --features <dep>/runtime_shaders and the release build --runtime-shaders, exactly as
-//             scripts/check/run.sh does there, and .warm-main.json records runtimeShaders. cargo is looked up on PATH,
+//             scripts/check/check.sh does there, and .warm-main.json records runtimeShaders. cargo is looked up on PATH,
 //             in ~/.cargo/bin and in Homebrew's keg-only rustup (scripts/lib/cargo-path.sh). It first removes
 //             staging folders (.<profile>.building-<pid>, .app-<pid>, <profile>.old-<pid>-*) that dead syncs left in
 //             ARDIA_WARM_ROOT, then skips with exit 0 before checking out or staging anything while the snapshots'

@@ -28,7 +28,7 @@ function fixture(t) {
   }
   cpSync(join(here, "..", "..", "lib"), join(repo, "scripts", "lib"), { recursive: true, filter: (path) => !path.endsWith(".test.mjs") });
   mkdirSync(join(repo, "scripts/check"), { recursive: true });
-  copyFileSync(join(here, "../../check/run.sh"), join(repo, "scripts/check/run.sh"));
+  copyFileSync(join(here, "../../check/check.sh"), join(repo, "scripts/check/check.sh"));
   writeFileSync(join(repo, "Cargo.toml"), "[workspace]\n");
   for (const crate of ["ui", "state"]) {
     mkdirSync(join(repo, "crates", crate), { recursive: true });

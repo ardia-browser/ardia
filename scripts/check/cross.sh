@@ -4,7 +4,7 @@
 #   scripts/check/cross.sh linux|windows [check|clippy] [cargo arguments]...
 #
 # check (the default) runs cargo check --workspace --all-targets; clippy runs the GPUI crates clippy step of
-# scripts/check/run.sh. Extra arguments go to cargo. CARGO_TARGET_DIR is honoured.
+# scripts/check/check.sh. Extra arguments go to cargo. CARGO_TARGET_DIR is honoured.
 # Needs: rustup's llvm-tools component, cargo-xwin (Windows), zig and cargo-zigbuild (Linux).
 # Tests still run only in CI (.github/workflows/gpui.yml), on real Linux and Windows runners.
 set -euo pipefail

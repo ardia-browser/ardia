@@ -467,7 +467,7 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
         for flag in ("run_linux_portable", "run_linux_os", "run_macos", "run_macos_bundle", "run_windows_tests"):
             self.assertFalse(pushed_clippy[flag], flag)
 
-        for path in ("scripts/check/run.sh", "scripts/lib/runtime-shaders.sh"):
+        for path in ("scripts/check/check.sh", "scripts/lib/runtime-shaders.sh"):
             pr_checks = planner.plan(packages, [path])
             self.assertFalse(pr_checks["full"], path)
             self.assertTrue(pr_checks["run_lint"] and pr_checks["run_linux_clippy"] and pr_checks["run_macos_lint"], path)
@@ -488,7 +488,7 @@ console.log(JSON.stringify(process.argv.slice(2).map(path => plan([path])[proces
                          "run_windows_lint", "run_windows_tests"):
                 self.assertFalse(land_checks[flag], (path, flag))
 
-        mixed_checks = planner.plan(packages, ["scripts/check/run.sh", "crates/state/src/lib.rs"])
+        mixed_checks = planner.plan(packages, ["scripts/check/check.sh", "crates/state/src/lib.rs"])
         self.assertFalse(mixed_checks["full"])
         self.assertTrue(
             mixed_checks["run_lint"] and mixed_checks["run_linux_clippy"]

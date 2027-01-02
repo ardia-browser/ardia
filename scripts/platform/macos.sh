@@ -55,7 +55,7 @@ Options:
                        without the Metal compiler; on by itself outside CI when `xcrun -sdk macosx metal`
                        fails, unless the build is strict (see --strict-engine), so a shipped build never
                        compiles its shaders at launch (GPUI_CHECKS_RUNTIME_SHADERS=1|0 forces it, as in
-                       scripts/check/run.sh)
+                       scripts/check/check.sh)
   --require-ubo-seed   Fail unless the bundled uBlock Origin carries a precompiled filter seed the loader in
                        js/start.js takes (scripts/platform/ubo/seed.mjs --check), so a new profile's first page
                        never waits for every default list to compile; ARDIA_REQUIRE_UBO_SEED=1 does the

@@ -535,7 +535,7 @@ Linux engines (`linux-x64` and `linux-arm64`) are built and published on Blacksm
 the tables on `main`, so older commits find them.
 
 To add Linux to a release that shipped without it: wait for Engine CI to publish the engine and merge its table PR,
-then on a Linux machine at the release commit run `scripts/platform/linux/release.sh <version>` and the `gh release upload` line
+then on a Linux machine at the release commit run `scripts/platform/linux/release.sh <version>` (a commit from before #20440 has it in the `build` folder, not `platform`) and the `gh release upload` line
 it prints, then for a stable `packaging/linux/arch/publish-aur.sh <version> --package <tarball>`. `--engine nearest` or
 `--allow-dirty` make test builds, never releases (`scripts/platform/linux/linux-ci.md` › Linux releases).
 

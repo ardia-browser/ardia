@@ -41,9 +41,9 @@
 #                    Testing gpui_windows without gpui_platform gets a warning, since that test program can't start.
 #                    Use windows-latest for what needs the desktop, such as film-flow. Windows clippy and tests, then
 #                    attached-window captures:
-#                    scripts/dev/agent/run --runner windows -- scripts/check/run.sh --touched clippy test
+#                    scripts/dev/agent/run --runner windows -- scripts/check/check.sh --touched clippy test
 #                    scripts/dev/agent/run --runner windows-latest --artifact target/captures -- bash -c \
-#                      'GPUI_ATTACHED_CAPTURE_DIR="$(cygpath -w "$PWD/target/captures")" scripts/check/run.sh attached'
+#                      'GPUI_ATTACHED_CAPTURE_DIR="$(cygpath -w "$PWD/target/captures")" scripts/check/check.sh attached'
 #   --host HOST      run it on that Mac over SSH (mini2, mini), with no GitHub calls or Actions minutes: the snapshot is
 #                    pushed straight to refs/agent-check/<nonce> in HOST:~/ardia (AC_RUN_REMOTE_REPO), checked out in a
 #                    scratch worktree under ~/.cache/ardia-agent-run, and run there detached (nohup) under
@@ -325,8 +325,8 @@ validate_crates_list() {
 }
 
 [[ "$1" == "$top/"* ]] && set -- "${1#"$top/"}" "${@:2}"
-[[ "${1#./}" == scripts/gpui-checks.sh ]] && set -- scripts/check/run.sh "${@:2}"
-if [[ "$1" == check/run.sh || "$1" == */check/run.sh ]]; then
+[[ "${1#./}" == scripts/gpui-checks.sh ]] && set -- scripts/check/check.sh "${@:2}"
+if [[ "$(basename "$1")" == check.sh ]]; then
   args=()
   skip_next=0
   for ((i = 1; i <= $#; i++)); do
@@ -337,15 +337,15 @@ if [[ "$1" == check/run.sh || "$1" == */check/run.sh ]]; then
     fi
     if [[ "$arg" == --touched ]]; then
       touched_status=0
-      touched_raw=$(GPUI_CHECKS_HERE=1 "$top/scripts/check/run.sh" --print-touched; rc=$?; printf x; exit "$rc") || touched_status=$?
+      touched_raw=$(GPUI_CHECKS_HERE=1 "$top/scripts/check/check.sh" --print-touched; rc=$?; printf x; exit "$rc") || touched_status=$?
       if ((touched_status != 0)); then
-        say "couldn't resolve --touched crates via scripts/check/run.sh --print-touched"
+        say "couldn't resolve --touched crates via scripts/check/check.sh --print-touched"
         exit 1
       fi
       touched="${touched_raw%x}"
       touched="${touched%$'\n'}"
       if ! validate_crates_list "$touched"; then
-        say "scripts/check/run.sh --print-touched returned an invalid crate list: '$touched'"
+        say "scripts/check/check.sh --print-touched returned an invalid crate list: '$touched'"
         exit 1
       fi
       if [[ "$touched" == none ]]; then
@@ -354,7 +354,7 @@ if [[ "$1" == check/run.sh || "$1" == */check/run.sh ]]; then
           exit 1
         fi
         if [[ -n "$dirty_crates" ]]; then
-          say "scripts/check/run.sh --print-touched returned 'none' while crates/ has local changes"
+          say "scripts/check/check.sh --print-touched returned 'none' while crates/ has local changes"
           exit 1
         fi
       fi
@@ -362,12 +362,12 @@ if [[ "$1" == check/run.sh || "$1" == */check/run.sh ]]; then
     elif [[ "$arg" == --crates ]]; then
       next_i=$((i + 1))
       if ((next_i > $#)); then
-        say "scripts/check/run.sh --crates needs a crate list"
+        say "scripts/check/check.sh --crates needs a crate list"
         exit 64
       fi
       next_val="${!next_i}"
       if ! validate_crates_list "$next_val"; then
-        say "scripts/check/run.sh --crates has an invalid crate list: '$next_val'"
+        say "scripts/check/check.sh --crates has an invalid crate list: '$next_val'"
         exit 64
       fi
       args+=(--crates "$next_val")
@@ -375,7 +375,7 @@ if [[ "$1" == check/run.sh || "$1" == */check/run.sh ]]; then
     elif [[ "$arg" == --crates=* ]]; then
       next_val="${arg#--crates=}"
       if ! validate_crates_list "$next_val"; then
-        say "scripts/check/run.sh --crates has an invalid crate list: '$next_val'"
+        say "scripts/check/check.sh --crates has an invalid crate list: '$next_val'"
         exit 64
       fi
       args+=("$arg")
@@ -402,7 +402,7 @@ gpui_checks_bundles() {
       esac
     done
     if ((steps == 0)); then return 0; fi
-  done < <(LC_ALL=C awk '{ while (at = index($0, "check/run.sh")) { $0 = substr($0, at + length("check/run.sh")); part = $0; sub(/[;&|].*/, "", part); print part } }' <<<"$1")
+  done < <(LC_ALL=C awk '{ while (at = index($0, "check.sh")) { $0 = substr($0, at + length("check.sh")); part = $0; sub(/[;&|].*/, "", part); print part } }' <<<"$1")
   return 1
 }
 
@@ -427,7 +427,7 @@ why_a_mac() {
     word=${queue[$i]}
     [[ "$word" != ./* ]] || word=${word:2}
     i=$((i + 1))
-    case "$word" in *check/run.sh | scripts/ci/*.py | scripts/ci/*.mjs | scripts/ci/*.cjs | scripts/ci/core-smoke.sh | scripts/ci/free-disk.sh | tools/checks/lint-* | scripts/parity-* | *.test.*) continue ;; esac
+    case "$word" in *check.sh | scripts/ci/*.py | scripts/ci/*.mjs | scripts/ci/*.cjs | scripts/ci/core-smoke.sh | scripts/ci/free-disk.sh | tools/checks/lint-* | scripts/parity-* | *.test.*) continue ;; esac
     [[ "$seen" != *" $word "* && -f "$word" && $(wc -c <"$word") -lt 262144 ]] && LC_ALL=C grep -Iq . "$word" || continue
     seen="$seen$word "
     part=$(<"$word")
@@ -451,7 +451,7 @@ fi
 
 names_a_rust_build() {
   local text="$*" word first shell='^#!.*[/ ](ba|z)?sh( |$)'
-  local builds='(^|[^A-Za-z0-9_.-])(cargo|rustc|check/run\.sh|macos\.sh|build[a-z-]*\.sh|build-xcframework\.sh|film-flow|film-macos-app)([^A-Za-z0-9_.-]|$)'
+  local builds='(^|[^A-Za-z0-9_.-])(cargo|rustc|check\.sh|macos\.sh|build[a-z-]*\.sh|build-xcframework\.sh|film-flow|film-macos-app)([^A-Za-z0-9_.-]|$)'
   set -f
   if [[ "$text" =~ $builds ]]; then echo "${BASH_REMATCH[2]}"; return; fi
   for word in $(words_of "$text"); do
@@ -595,7 +595,7 @@ add_repeat() {
   add_to_snapshot "$made" || { rm -rf "$made"; say "couldn't prepare the runs; nothing was sent"; exit 1; }
   rm -rf "$made"
 }
-[[ -z "$proof" || "$command_line" != *check/run.sh* ]] || { say "$proof can't tell a failing test from code that doesn't build inside check.sh; give it the cargo test command itself"; exit 64; }
+[[ -z "$proof" || "$command_line" != *check.sh* ]] || { say "$proof can't tell a failing test from code that doesn't build inside check.sh; give it the cargo test command itself"; exit 64; }
 case $proof in
   --fail-on-revert) add_revert_check ;;
   --mutants) add_mutants ;;

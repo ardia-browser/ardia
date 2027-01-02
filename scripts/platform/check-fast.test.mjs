@@ -190,7 +190,7 @@ test("a failed cargo metadata fails clippy instead of building without the featu
 });
 
 test("check.sh and check-fast.sh share one copy of the probe", () => {
-  for (const script of ["check/run.sh", "platform/check-fast.sh"]) {
+  for (const script of ["check/check.sh", "platform/check-fast.sh"]) {
     const source = readFileSync(join(repo, "scripts", script), "utf8");
     assert.match(source, /^\. "\$\w+\/scripts\/lib\/runtime-shaders\.sh"$/m, script);
     assert.doesNotMatch(source, /xcrun -sdk "|runtime_shaders_needed\(\) \{|set_shader_flags\(\) \{|has_runtime_shaders/, script);

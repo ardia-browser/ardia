@@ -22,12 +22,12 @@ mkdirSync(bin, { recursive: true });
 mkdirSync(join(tree, "scripts", "ci"), { recursive: true });
 mkdirSync(join(tree, "crates", "app"), { recursive: true });
 copyFileSync(join(repo, "scripts", "ci", "test-runner.py"), join(tree, "scripts", "ci", "test-runner.py"));
-copyFileSync(join(repo, "scripts/check/run.sh"), join(tree, "scripts/check/run.sh"));
+copyFileSync(join(repo, "scripts/check/check.sh"), join(tree, "scripts/check/check.sh"));
 copyFileSync(join(repo, "scripts", "lib", "current-copy.sh"), join(tree, "scripts", "lib", "current-copy.sh"));
 copyFileSync(join(repo, "scripts", "lib", "runtime-shaders.sh"), join(tree, "scripts", "lib", "runtime-shaders.sh"));
 copyFileSync(join(repo, "scripts", "lib", "rust-format.sh"), join(tree, "scripts", "lib", "rust-format.sh"));
 copyFileSync(join(repo, "scripts/dev/agent", "deadline"), join(tree, "scripts/dev/agent", "deadline"));
-chmodSync(join(tree, "scripts/check/run.sh"), 0o755);
+chmodSync(join(tree, "scripts/check/check.sh"), 0o755);
 chmodSync(join(tree, "scripts/dev/agent", "deadline"), 0o755);
 execFileSync("git", ["init", "-q", tree]);
 
@@ -103,7 +103,7 @@ function run(args, { os = "Darwin", metal = false, env = {}, at = tree } = {}) {
   const tests = metadata.packages.filter((pkg) => crates.includes(pkg.name)).flatMap((pkg) => pkg.targets)
     .filter((target) => target.kind.includes("test") && target.name !== "focused_attached_windows" && (target.name !== "attached_linux" || os === "Linux"));
   writeFileSync(build, tests.map((target) => JSON.stringify({ target, executable: join(bin, target.name) })).join("\n"));
-  const result = spawnSync(join(at, "scripts/check/run.sh"), args, {
+  const result = spawnSync(join(at, "scripts/check/check.sh"), args, {
     cwd: at,
     encoding: "utf8",
     env: {
@@ -408,7 +408,7 @@ test("every flag the real workspace gets is one Cargo accepts, and it turns runt
   for (const crate of ["app", "app-host", "ui", "import-readers", "fs", "platform", "sync", "webkit", "state", "theme", "shell", "gpui", "gpui_macos", "gpui_platform", "gpui_apple"]) {
     const log = join(root, `real-${crate}.log`);
     writeFileSync(log, "");
-    const result = spawnSync(join(tree, "scripts/check/run.sh"), ["--crates", crate, "clippy"], {
+    const result = spawnSync(join(tree, "scripts/check/check.sh"), ["--crates", crate, "clippy"], {
       cwd: tree,
       encoding: "utf8",
       env: { ...hostEnv(), PATH: `${realBin}:${bin}:${process.env.PATH}`, GPUI_CHECKS_HERE: "1", GPUI_CHECKS_RUNTIME_SHADERS: "1", FAKE_LOG: log },
@@ -428,7 +428,7 @@ test("every flag the real workspace gets is one Cargo accepts, and it turns runt
 
 
 test("lint starts with the size rule for agents, leaves it to the pull request's own checks in CI, and names a test that exists", () => {
-  const name = /^structure_rule="\^(.+)\$"$/m.exec(readFileSync(join(repo, "scripts/check/run.sh"), "utf8"))[1];
+  const name = /^structure_rule="\^(.+)\$"$/m.exec(readFileSync(join(repo, "scripts/check/check.sh"), "utf8"))[1];
   assert.ok(readFileSync(join(repo, "tools/checks/invariants.test.mjs"), "utf8").includes(`\ntest("${name}", `), "a pattern that matches no test passes without checking anything");
   assert.match(readFileSync(join(repo, "tools/checks/invariants.test.mjs"), "utf8"), /const crateRustPaths = [^;]*existsSync\(join\(root, path\)\)[^;]*;/, "lint runs before a commit, when a deleted file can still be in the index");
   const files = {

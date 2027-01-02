@@ -50,7 +50,7 @@ function rustFixture() {
   const base = join(root, `repo-${++fixtures}`);
   const tree = join(base, "tree");
   const origin = join(base, "origin.git");
-  for (const path of ["check/run.sh", "lib/current-copy.sh", "lib/runtime-shaders.sh", "lib/rust-format.sh", "dev/agent/deadline"]) {
+  for (const path of ["check/check.sh", "lib/current-copy.sh", "lib/runtime-shaders.sh", "lib/rust-format.sh", "dev/agent/deadline"]) {
     mkdirSync(dirname(join(tree, "scripts", path)), { recursive: true });
     copyFileSync(join(scripts, path), join(tree, "scripts", path));
   }
@@ -72,7 +72,7 @@ function rustFixture() {
 function checks(directory, args, { log } = {}) {
   const extra = { PATH: `${fakeBin}:${process.env.PATH}`, GPUI_CHECKS_HERE: "1" };
   if (log) extra.FAKE_CARGO_LOG = log;
-  return spawnSync(join(directory, "scripts/check/run.sh"), args, { cwd: directory, encoding: "utf8", env: quietEnv(extra) });
+  return spawnSync(join(directory, "scripts/check/check.sh"), args, { cwd: directory, encoding: "utf8", env: quietEnv(extra) });
 }
 
 function scopeOf(directory) {
@@ -87,7 +87,7 @@ function fixtureWithNewerChecksOnMain() {
   const old = join(base, "old");
   rustGit(tree, "worktree", "add", "-q", "-b", "old-branch", old, "origin/main");
   rustGit(tree, "switch", "-q", "main");
-  appendFileSync(join(tree, "scripts/check/run.sh"), ":\n");
+  appendFileSync(join(tree, "scripts/check/check.sh"), ":\n");
   rustGit(tree, "commit", "-q", "-am", "newer check");
   rustGit(tree, "push", "-q", "origin", "main");
   rustGit(tree, "switch", "-q", "topic");
@@ -181,7 +181,7 @@ if [ "$2" = "$(cat "$LANE/lane" 2>/dev/null)" ]; then echo go > "$LANE/gap"; rea
   };
   const started = () => (existsSync(join(lane, "pids")) ? readFileSync(join(lane, "pids"), "utf8").split("\n").filter(Boolean).map(Number) : []);
   try {
-    const result = spawnSync("bash", ["-c", 'echo $$ > "$LANE/main.pid"; exec "$0" --crates ui test', join(tree, "scripts/check/run.sh")], { cwd: tree, encoding: "utf8", env, timeout: 60000, killSignal: "SIGKILL" });
+    const result = spawnSync("bash", ["-c", 'echo $$ > "$LANE/main.pid"; exec "$0" --crates ui test', join(tree, "scripts/check/check.sh")], { cwd: tree, encoding: "utf8", env, timeout: 60000, killSignal: "SIGKILL" });
     assert.equal(result.status, 143, result.stderr);
     assert.deepEqual(started().filter(alive), [], "a selection the lane started while it was being stopped is still running");
   } finally {
@@ -205,10 +205,10 @@ test("a manifest change among thousands of crate changes still tests every crate
 test("an old copy refuses to run by itself, outside CI", () => {
   const { tree, old } = fixtureWithNewerChecksOnMain();
   const run = (directory, extra = {}) =>
-    spawnSync(join(directory, "scripts/check/run.sh"), ["--print-touched"], { cwd: directory, encoding: "utf8", env: quietEnv(extra) });
+    spawnSync(join(directory, "scripts/check/check.sh"), ["--print-touched"], { cwd: directory, encoding: "utf8", env: quietEnv(extra) });
   const refused = run(old);
   assert.equal(refused.status, 65);
-  assert.match(refused.stderr, /scripts\/check\/run\.sh: this is an old copy; origin\/main has a newer one/);
+  assert.match(refused.stderr, /scripts\/check\/check\.sh: this is an old copy; origin\/main has a newer one/);
   assert.equal(run(old, { CI: "true" }).status, 0);
   assert.equal(run(tree).status, 0);
 });
@@ -235,7 +235,7 @@ test("an old copy still refuses when SDKROOT or DEVELOPER_DIR names a missing pa
     ].join("\n"),
   );
   chmodSync(join(guardBin, "git"), 0o755);
-  const refused = spawnSync(join(old, "scripts/check/run.sh"), ["--print-touched"], {
+  const refused = spawnSync(join(old, "scripts/check/check.sh"), ["--print-touched"], {
     cwd: old,
     encoding: "utf8",
     env: quietEnv({
@@ -247,7 +247,7 @@ test("an old copy still refuses when SDKROOT or DEVELOPER_DIR names a missing pa
   });
   assert.equal(existsSync(leaked), false, "git must never receive SDKROOT, DEVELOPER_DIR, or TOOLCHAINS");
   assert.equal(refused.status, 65, refused.stderr);
-  assert.match(refused.stderr, /scripts\/check\/run\.sh: this is an old copy; origin\/main has a newer one/);
+  assert.match(refused.stderr, /scripts\/check\/check\.sh: this is an old copy; origin\/main has a newer one/);
 });
 
 test("an old copy is still recognised when a merge took another branch's version of the script", () => {
@@ -255,19 +255,19 @@ test("an old copy is still recognised when a merge took another branch's version
   const { base, tree } = fixture;
   const initial = rustGit(tree, "rev-parse", "HEAD");
   rustGit(tree, "switch", "-q", "main");
-  appendFileSync(join(tree, "scripts/check/run.sh"), ":\n");
+  appendFileSync(join(tree, "scripts/check/check.sh"), ":\n");
   rustGit(tree, "commit", "-q", "-am", "version B on main");
   const onB = join(base, "on-b");
   rustGit(tree, "worktree", "add", "-q", "--detach", onB, "HEAD");
   rustGit(tree, "switch", "-q", "-c", "side", initial);
-  appendFileSync(join(tree, "scripts/check/run.sh"), "true\n");
+  appendFileSync(join(tree, "scripts/check/check.sh"), "true\n");
   rustGit(tree, "commit", "-q", "-am", "version C on a side branch");
   rustGit(tree, "switch", "-q", "main");
   gitResult(tree, ["merge", "-q", "--no-edit", "side"]);
-  rustGit(tree, "checkout", "side", "--", "scripts/check/run.sh");
+  rustGit(tree, "checkout", "side", "--", "scripts/check/check.sh");
   rustGit(tree, "commit", "-q", "-am", "merge side, keeping C");
   rustGit(tree, "push", "-q", "origin", "main");
-  const refused = spawnSync(join(onB, "scripts/check/run.sh"), ["--print-touched"], { cwd: onB, encoding: "utf8", env: quietEnv() });
+  const refused = spawnSync(join(onB, "scripts/check/check.sh"), ["--print-touched"], { cwd: onB, encoding: "utf8", env: quietEnv() });
   assert.equal(refused.status, 65, refused.stderr);
 });
 
@@ -276,26 +276,26 @@ test("an old copy is recognised when its version only ever existed as a merge re
   const { base, tree } = fixture;
   const initial = rustGit(tree, "rev-parse", "HEAD");
   rustGit(tree, "switch", "-q", "main");
-  appendFileSync(join(tree, "scripts/check/run.sh"), ":\n");
+  appendFileSync(join(tree, "scripts/check/check.sh"), ":\n");
   rustGit(tree, "commit", "-q", "-am", "version B on main");
   rustGit(tree, "switch", "-q", "-c", "side", initial);
-  appendFileSync(join(tree, "scripts/check/run.sh"), "true\n");
+  appendFileSync(join(tree, "scripts/check/check.sh"), "true\n");
   rustGit(tree, "commit", "-q", "-am", "version C on a side branch");
   rustGit(tree, "switch", "-q", "main");
   gitResult(tree, ["merge", "-q", "--no-edit", "side"]);
-  appendFileSync(join(tree, "scripts/check/run.sh"), "true\n");
-  writeFileSync(join(tree, "scripts/check/run.sh"), readFileSync(join(tree, "scripts/check/run.sh"), "utf8").replace(/^(<<<<<<<|=======|>>>>>>>).*\n/gm, ""));
+  appendFileSync(join(tree, "scripts/check/check.sh"), "true\n");
+  writeFileSync(join(tree, "scripts/check/check.sh"), readFileSync(join(tree, "scripts/check/check.sh"), "utf8").replace(/^(<<<<<<<|=======|>>>>>>>).*\n/gm, ""));
   rustGit(tree, "commit", "-q", "-am", "merge side with a resolution of its own");
   const onResolution = join(base, "on-resolution");
   rustGit(tree, "worktree", "add", "-q", "--detach", onResolution, "HEAD");
   rustGit(tree, "switch", "-q", "-c", "replacement", initial);
-  appendFileSync(join(tree, "scripts/check/run.sh"), "false || true\n");
+  appendFileSync(join(tree, "scripts/check/check.sh"), "false || true\n");
   rustGit(tree, "commit", "-q", "-am", "version F on another branch");
   rustGit(tree, "switch", "-q", "main");
   gitResult(tree, ["merge", "-q", "--no-edit", "replacement"]);
-  rustGit(tree, "checkout", "replacement", "--", "scripts/check/run.sh");
+  rustGit(tree, "checkout", "replacement", "--", "scripts/check/check.sh");
   rustGit(tree, "commit", "-q", "-am", "merge the replacement, keeping F");
   rustGit(tree, "push", "-q", "origin", "main");
-  const refused = spawnSync(join(onResolution, "scripts/check/run.sh"), ["--print-touched"], { cwd: onResolution, encoding: "utf8", env: quietEnv() });
+  const refused = spawnSync(join(onResolution, "scripts/check/check.sh"), ["--print-touched"], { cwd: onResolution, encoding: "utf8", env: quietEnv() });
   assert.equal(refused.status, 65, refused.stderr);
 });

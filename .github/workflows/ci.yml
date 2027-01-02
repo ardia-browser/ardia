@@ -298,7 +298,7 @@ jobs:
         run: scripts/ci/linux-dev-packages.sh --runtime "$RUNNER_TEMP/apt"
       - name: Rust formatting, Clippy and library smoke tests
         run: |
-          GPUI_CHECKS_HERE=1 scripts/check/run.sh fmt
+          GPUI_CHECKS_HERE=1 scripts/check/check.sh fmt
           cargo clippy --locked --workspace --exclude 'gpui*' --no-deps --all-targets -- -D warnings
           scripts/ci/core-smoke.sh
       - uses: ./.github/actions/rust-cache-save

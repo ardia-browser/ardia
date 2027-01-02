@@ -23,7 +23,7 @@ LINT_ONLY = (
 )
 CLIPPY_ONLY = ("clippy.toml",)
 CHECKS_SCRIPTS = (
-    "scripts/check/run.sh", "scripts/lib/runtime-shaders.sh",
+    "scripts/check/check.sh", "scripts/lib/runtime-shaders.sh",
     "scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh", "scripts/dev/agent/deadline",
 )
 MAC_BUNDLE_ONLY = ("scripts/release/premain-dylibs.mjs",)
@@ -40,7 +40,7 @@ GPUI_INPUTS = (
     "engine/chromium/*.icns", "engine/chromium/resources/*", "engine/chromium/*/resources/*",
     "engine/patches/build/chromium-originals/resources/*", "engine/patches/build/chromium-originals/*/resources/*",
     ".github/actions/rust-env/*", ".github/actions/rust-cache-save/*",
-    ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", "scripts/check/run.sh",
+    ".github/actions/tune-runner/*", "scripts/ci/tune-runner.sh", "scripts/check/check.sh",
     "scripts/lib/runtime-shaders.sh", "scripts/lib/cargo-path.sh", "scripts/lib/current-copy.sh", "scripts/lib/rust-format.sh",
     "scripts/lib/releases.sh", "tools/checks/lint-patterns.sh", "tools/checks/lint-render-reach.mjs",
     ".config/sgconfig.yml", "tools/lint-rules/*", "scripts/dev/agent/deadline",
@@ -114,7 +114,7 @@ READ_ON_EVERY_PLATFORM = (
 MAC_BUNDLE = (
     "Cargo.toml", "Cargo.lock", "rust-toolchain.toml", "*/Cargo.toml",
     "*/build.rs", "build.rs",
-    "scripts/platform/macos.sh", "scripts/check/run.sh", "scripts/lib/runtime-shaders.sh",
+    "scripts/platform/macos.sh", "scripts/check/check.sh", "scripts/lib/runtime-shaders.sh",
     "scripts/ci/metal-toolchain.sh", "scripts/ci/xcode-cache-build.sh", "scripts/lib/releases.sh", "scripts/lib/cargo-path.sh",
     "scripts/release/premain-dylibs.mjs",
     "crates/*/resources/*", "third_party/*/resources/*", "crates/*/icons/*",

@@ -208,7 +208,7 @@
         ".github/workflows/pr-gate.yml": "PR land, vouch and CLA gates",
         ".github/workflows/engine.yml": "engine builds",
         ".github/land/gate.cjs": "Land gate",
-        "scripts/check/run.sh": "Rust checks",
+        "scripts/check/check.sh": "Rust checks",
         "scripts/ci/select-root-tests.mjs": "picks the tests a PR needs",
         "scripts/dev/agent/run": "runs a check here, on another Mac or on CI",
         "scripts/dev/agent/ci-status": "shared CI status cache",

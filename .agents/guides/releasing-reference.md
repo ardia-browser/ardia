@@ -391,7 +391,7 @@ The script refuses what `release.sh` refuses: a missing notes file or one whose 
 (`engine/engine-key.sh --platform linux`), published by Engine CI in `ardia-browser/ardia` and pinned in
 `engine/prebuilt/linux-x64.tsv` (`linux-arm64.tsv` for arm64). Without one the `linux`
 job fails and the macOS release ships alone; wait for Engine CI on `main` to publish the engine and merge its
-`engine-tables/*` PR (or, to add Linux after the fact, run `scripts/platform/linux/release.sh <version>` on a Linux machine at
+`engine-tables/*` PR (or, to add Linux after the fact, run `scripts/platform/linux/release.sh <version>` (a commit from before #20440 has it in the `build` folder, not `platform`) on a Linux machine at
 the release commit and the `gh release upload` command it prints). A nightly and a stable go the same way.
 See [linux-ci.md](../../scripts/platform/linux/linux-ci.md) › Linux releases.
 

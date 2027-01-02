@@ -59,7 +59,7 @@ const HEAVY_SECONDS = {
   "scripts/platform/linux/crash-report-test.test.mjs": 75,
   "scripts/platform/linux/smoke-wayland-input.test.mjs": 44,
   "scripts/platform/linux/smoke-wayland.test.mjs": 41,
-  "scripts/check/run.test.mjs": 37,
+  "scripts/check/check.test.mjs": 37,
   "scripts/dev/agent/kill-while-deleting.test.mjs": 29,
   "scripts/release/appcast.test.mjs": 26,
   "scripts/release/publish.test.mjs": 26,
@@ -136,7 +136,7 @@ const TEST_PARTS = {
   "scripts/perf/desktop/rival-stop.test.mjs": 6,
   "scripts/dev/agent/run.test.mjs": 6,
   "scripts/ci/workflow-paths.test.mjs": 3,
-  "scripts/check/run.test.mjs": 2,
+  "scripts/check/check.test.mjs": 2,
   "scripts/platform/linux/crash-report-test.test.mjs": 3,
   "scripts/platform/linux/smoke-wayland-input.test.mjs": 2,
   "scripts/platform/linux/smoke-wayland.test.mjs": 2,
@@ -326,7 +326,7 @@ export function selectGlobs({ eventName, fullCi, allGlobs, changedFiles, textOf 
     if ((GPUI_CORE_PATTERN.test(file) && !file.startsWith("crates/app/assets/offline-game")) || GPUI_MANIFEST_FILES.has(file)) {
       selected.add("tools/checks/invariants.test.mjs");
       selected.add("tools/checks/ux-invariants.test.mjs");
-      selected.add("scripts/check/run.test.mjs");
+      selected.add("scripts/check/check.test.mjs");
       selected.add("scripts/ci/workflow-embeds.test.mjs");
       if (GPUI_MANIFEST_FILES.has(file) || WORKFLOW_PATHS_CRATE_TRIGGER.test(file)) {
         selected.add("scripts/ci/workflow-paths.test.mjs");

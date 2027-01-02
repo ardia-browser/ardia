@@ -8,7 +8,7 @@ first build. Each area also runs on its own:
 
 | Area | Command | What runs |
 | --- | --- | --- |
-| `crates/` (GPUI desktop) | `scripts/check/run.sh --touched fmt lint clippy test` | Formatting, pattern lint, Clippy and Rust tests for touched crates (`.agents/guides/desktop-checks.md`) |
+| `crates/` (GPUI desktop) | `scripts/check/check.sh --touched fmt lint clippy test` | Formatting, pattern lint, Clippy and Rust tests for touched crates (`.agents/guides/desktop-checks.md`) |
 | Conventions & invariants | `node tools/checks/conventions/conventions.test.mjs` and `node --test tools/checks/invariants.test.mjs` | Repo-wide conventions, dead agent-doc path check, dated skips and GPUI/Rust static invariants (`.github/workflows/ci.yml`). A new GPUI check goes in its own file in `tools/checks/invariants/`; the command above finds it, and `scripts/lib/gpui-source.mjs` has the shared helpers |
 | Verus proofs (PDD Kit) | `pdd-kit tool verus trust --crate crates/sync-merge` | Verifies each crate with `[package.metadata.verus]`, its SPOTs and refuted twins, and requires a justified trust account (`.agents/guides/formal-verification.md`, `.github/workflows/verify-formal.yml`) |
 | `spec/data` | `pnpm run test:portable:packages` | Shared data and Android release tests |
@@ -230,7 +230,7 @@ failed or were not run. Simulator Face ID and Keychain checks do not prove hardw
 
 ## The Mac app (GPUI)
 
-The Mac app's tests are written in Rust. `scripts/check/run.sh` runs the Rust checks locally, and
+The Mac app's tests are written in Rust. `scripts/check/check.sh` runs the Rust checks locally, and
 `scripts/platform/check-fast.sh` runs the quick subset (`.agents/guides/desktop-checks.md`). View tests render
 without a window (`ARDIA_SHOTS=<dir> cargo test -p ui --test shots`; on Linux add `--features gpui_platform/x11` and
 `FONTCONFIG_FILE=third_party/gpui/gpui_linux/src/linux/test-fonts.conf`, or no text is drawn), the configuration matrix runs every layout
@@ -416,7 +416,7 @@ prints each row with its tests.
 ## GPUI CI
 
 CI runs these checks on every PR, so running them locally before pushing is optional. When you have the
-toolchain, `scripts/check/run.sh --touched fmt lint clippy test` runs them for your Rust changes. Pass
+toolchain, `scripts/check/check.sh --touched fmt lint clippy test` runs them for your Rust changes. Pass
 `--crates all` for the complete local suite.
 
 `ci.yml` replaced `gpui.yml`. This section still uses some of the old job names, which stand for these jobs now:

@@ -177,6 +177,25 @@ pub fn with<R>(window: &WindowId, f: impl FnOnce(&mut StripMotion) -> R) -> R {
     MOTION.with(|m| f(m.borrow_mut().entry(window.clone()).or_default()))
 }
 
+pub fn note_tabs_elsewhere(window: &WindowId, tabs: &TabMap, changed: &[TabId]) {
+    MOTION.with_borrow_mut(|all| {
+        let Some(motion) = all.get_mut(window) else {
+            return;
+        };
+        for id in changed {
+            match (tabs.get(id), motion.tabs.contains_key(id)) {
+                (Some(tab), false) => {
+                    std::sync::Arc::make_mut(&mut motion.tabs).insert(id.clone(), tab.clone());
+                }
+                (None, true) => {
+                    std::sync::Arc::make_mut(&mut motion.tabs).shift_remove(id);
+                }
+                _ => {}
+            }
+        }
+    });
+}
+
 pub fn forget(window: &WindowId) {
     MOTION.with(|m| m.borrow_mut().remove(window));
 }

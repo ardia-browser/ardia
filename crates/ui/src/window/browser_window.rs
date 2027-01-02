@@ -147,6 +147,7 @@ pub struct SidebarResizeDrag;
 struct OverlayState {
     occludes_page: bool,
     keyboard_overlay_open: bool,
+    drew_drag: bool,
 }
 
 pub struct BrowserWindowView {
@@ -996,6 +997,10 @@ impl BrowserWindowView {
             telemetry::counts::count("window_ticks_skipped_for_other_windows");
             self.state = change.state;
             self.applied_revision = change.revision;
+            return;
+        }
+        if self.only_other_windows_changed(&change) {
+            self.keep_undrawn(change);
             return;
         }
         let quiet = change.progress_only && change.only_tab_details();
@@ -5310,7 +5315,8 @@ impl Render for BrowserWindowView {
         self.count_root_render();
         self.thumbnail_visible.set(false);
         crate::sidebar::drag::note_frame();
-        if !cx.has_active_drag() {
+        self.overlay_state.drew_drag = cx.has_active_drag();
+        if !self.overlay_state.drew_drag {
             crate::sidebar::drag::outside_drag_ended(&self.window_id);
             crate::content::toolbar_extensions::forget_drag(&self.window_id);
         }

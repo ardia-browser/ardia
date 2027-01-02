@@ -3,10 +3,11 @@ use std::time::Instant;
 
 use gpui::{AppContext as _, Context, Entity, Window};
 use state::windows::CommandBarPlacementState;
-use state::{BrowserState, ProfileId, TabId, Topics};
+use state::{BrowserState, ProfileId, TabId, Topics, WindowId};
 
 use super::BrowserWindowView;
 use crate::report::sheet::ReportSheetView;
+use crate::store_link::StoreChange;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum StoreDraw {
@@ -87,6 +88,54 @@ impl BrowserWindowView {
         self.card_pane.keep_for_command(&self.state, next);
         self.strip_pane.keep_for_command(&self.state, next);
         StoreDraw::CommandOverlay
+    }
+
+    pub(super) fn only_other_windows_changed(&self, change: &StoreChange) -> bool {
+        let (own, next) = (self.window_id.as_str(), &change.state);
+        let peeks = |state: &BrowserState, id: &WindowId| {
+            state
+                .window(id.as_str())
+                .is_some_and(|w| w.chrome.peek.is_some())
+        };
+        !change.windows.is_empty()
+            && (Topics::TABS | Topics::LIVE | Topics::WINDOWS | Topics::CHROME)
+                .contains(change.topics)
+            && !next.settings.share_tabs_across_windows
+            && self
+                .state
+                .same_apart_from_library_tabs_windows_and_deselected(next)
+            && self
+                .state
+                .window(own)
+                .zip(next.window(own))
+                .is_some_and(|(was, now)| Arc::ptr_eq(was, now) && now.chrome.popover.is_none())
+            && !self.overlay_state.occludes_page
+            && !self.panel.is_open()
+            && !self.overlay_state.drew_drag
+            && next
+                .active_tab(own)
+                .is_none_or(|tab| self.host.display_request(&tab.id).is_none())
+            && !change
+                .windows
+                .iter()
+                .any(|id| peeks(&self.state, id) || peeks(next, id))
+            && !self.shows_any(next, &change.tabs)
+    }
+
+    pub(super) fn keep_undrawn(&mut self, change: StoreChange) {
+        telemetry::counts::count("window_ticks_skipped_for_other_windows");
+        crate::sidebar::strip_motion::note_tabs_elsewhere(
+            &self.window_id,
+            &change.state.tabs,
+            &change.tabs,
+        );
+        if self.layout.is_some_and(|l| l.sidebar.or(l.peek).is_some()) {
+            self.host
+                .sidebar_player_tab(&self.window_id, &self.shown_profile);
+        }
+        self.sidebar_state = None;
+        self.state = change.state;
+        self.applied_revision = change.revision;
     }
 
     fn only_command_changed(&self, next: &BrowserState) -> bool {

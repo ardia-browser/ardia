@@ -136,7 +136,7 @@ fn a_tab_left_paused_gets_no_player(cx: &mut TestAppContext) {
     assert!(browser.bounds(cx, "sidebar-player").is_none());
 }
 
-fn ready(state: &str, controllable: bool) -> NowPlaying {
+pub(super) fn ready(state: &str, controllable: bool) -> NowPlaying {
     NowPlaying::sanitized(&serde_json::json!({
         "title": "Preloaded clip",
         "playbackState": state,
@@ -215,7 +215,7 @@ fn only_pinned_tabs_with_media_controls_get_the_mini_player(cx: &mut TestAppCont
     }));
 }
 
-fn display_request() -> crate::media::share::DisplayRequest {
+pub(super) fn display_request() -> crate::media::share::DisplayRequest {
     crate::media::share::DisplayRequest {
         id: "req-1".into(),
         origin: "https://meet.example".into(),

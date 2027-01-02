@@ -701,6 +701,44 @@ fn a_redraw_after_a_skipped_change_still_leaves_the_next_tick_to_rebuild_rows(
     );
 }
 
+#[gpui::test]
+fn a_change_in_another_window_redraws_only_a_window_that_shows_it(cx: &mut TestAppContext) {
+    let two = two_windows(cx);
+    let (first, host, shown) = (&two.first, &two.first.host, &two.second_tab);
+    let other = two.second.downcast::<crate::BrowserWindowView>().unwrap();
+    let id = first.state().tabs[shown].window_id.clone();
+    let song = first.new_tab(cx, "");
+    host.set_now_playing(&song, Some(super::media::ready("playing", true)), 1.0);
+    first.set_tab_layout(cx, state::model::TabLayout::Top);
+    first.activate_tab(cx, &two.first_tabs[0]);
+    host.set_now_playing(&song, Some(super::media::ready("paused", true)), 2.0);
+    let (window, profile) = (first.window.clone(), first.profile());
+    assert_eq!(host.sidebar_player_tab(&window, &profile), Some(song));
+    super::support::setting(first, cx, "tabLayout", "top");
+    let undrawn = |cx: &mut TestAppContext| {
+        first.run(cx, "nextTab");
+        let known = crate::sidebar::strip_motion::with(&id, |m| m.tabs.len());
+        assert_eq!(known, first.state().tabs.len());
+        matches!(other.read_with(cx, |v, _| v.sidebar_drawn()), Ok(None))
+    };
+    let (previous, tab) = (first.new_tab(cx, ""), first.new_tab(cx, ""));
+    first.act(cx, Action::CancelFreshTab { tab, previous });
+    assert!(undrawn(cx));
+    let (mut held, (position, paths)) = (first.visual(cx), Default::default());
+    held.simulate_event(gpui::FileDropEvent::Entered { position, paths });
+    title(first, shown, "Renamed here");
+    assert!(!undrawn(cx));
+    held.simulate_event(gpui::FileDropEvent::Exited);
+    assert!(!undrawn(cx));
+    host.dispatch(Action::FocusWindow { window });
+    assert!(!undrawn(cx));
+    let _ = other.update(cx, |v, w, cx| crate::sidebar::search_tabs::open(v, w, cx));
+    assert!(!undrawn(cx));
+    crate::sidebar::search_tabs::close(id.as_str());
+    host.set_display_request(shown, super::media::display_request());
+    assert!(!undrawn(cx));
+}
+
 #[test]
 fn the_page_details_comparison_lets_cleared_history_go() {
     use std::sync::Arc;

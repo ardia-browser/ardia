@@ -64,6 +64,7 @@ impl RestMark {
         }
         favicons.hash(&mut hasher);
         selection.hash(&mut hasher);
+        crate::sidebar::clean_up_upsell::declined().hash(&mut hasher);
         Self {
             look: hasher.finish(),
             settings: Arc::downgrade(settings),

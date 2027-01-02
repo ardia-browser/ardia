@@ -2244,7 +2244,7 @@
     "usage_counts.window_pages_shown_this_turn": "Tab switches whose new page the window drew in the same run-loop turn, instead of waiting for its next display frame",
     "usage_counts.window_progress_ticks_drawn_quietly": "Page loading progress updates that redrew only the page area and not the sidebar",
     "usage_counts.window_store_batches_already_applied": "Batches of store changes a window dropped because it had already drawn a newer state",
-    "usage_counts.window_ticks_skipped_for_other_windows": "Store changes a window skipped redrawing for because they only touched tabs in other windows",
+    "usage_counts.window_ticks_skipped_for_other_windows": "Store changes a window skipped redrawing for because they only touched other windows or their tabs",
     "usage_counts.windows_page_shortcuts_taken": "Times a browser shortcut pressed while a Windows page had the keyboard ran Ardia's command instead of going to the page",
     "usage_counts.windows_page_unhandled_shortcuts_taken": "Times Ardia ran a shortcut that a focused Windows page left unhandled",
     "usage_counts.windows_update_check_failures": "Windows update checks that failed: the signed feed was unreachable, answered an error status, or its manifest or signature was refused",

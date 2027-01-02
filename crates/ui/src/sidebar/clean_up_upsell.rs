@@ -30,9 +30,13 @@ pub fn shown_count(candidates: usize, wanted: bool, declined: bool) -> Option<us
     (wanted && !declined && candidates >= UPSELL_MIN).then_some(candidates)
 }
 
-fn decline(window: &mut gpui::Window) {
+pub(super) fn declined() -> bool {
+    DECLINED.with(Cell::get)
+}
+
+fn decline(cx: &mut gpui::App) {
     DECLINED.with(|d| d.set(true));
-    window.refresh();
+    cx.refresh_windows();
 }
 
 fn send_all(emit: &Emit, msgs: Vec<Msg>, window: &mut gpui::Window, cx: &mut gpui::App) {
@@ -180,7 +184,7 @@ fn cached_candidates(c: &Chrome, window_key: &str, now: i64) -> Vec<state::TabId
 pub fn upsell(c: &Chrome) -> Option<AnyElement> {
     let now = state::store::now_ms();
     let window_key = c.window.id.as_str();
-    let (wanted, declined) = (upsell_wanted(c.state), DECLINED.with(Cell::get));
+    let (wanted, declined) = (upsell_wanted(c.state), declined());
     let candidates = if wanted && !declined {
         cached_candidates(c, window_key, now).len()
     } else {
@@ -244,9 +248,9 @@ pub fn upsell(c: &Chrome) -> Option<AnyElement> {
                         div().my(px(-space::XS)).mr(px(-space::XS)).child(
                             CloseButton::new("clean-up-not-now", c.p)
                                 .tooltip("Not Now")
-                                .on_click(|_, window, _| {
+                                .on_click(|_, _, cx| {
                                     telemetry::counts::count("clean_up_suggestion_not_now");
-                                    decline(window)
+                                    decline(cx)
                                 }),
                         ),
                     ),
@@ -270,7 +274,7 @@ pub fn upsell(c: &Chrome) -> Option<AnyElement> {
                             .on_click(move |_, window, cx| {
                                 telemetry::counts::count("clean_up_suggestion_once");
                                 now_emit.send(Msg::CleanUpTabs, window, cx);
-                                decline(window);
+                                decline(cx);
                             }),
                     )
                     .child(

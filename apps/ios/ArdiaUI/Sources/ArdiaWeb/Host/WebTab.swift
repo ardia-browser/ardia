@@ -46,6 +46,7 @@ public final class WebTab: NSObject {
   private let mediaProxy = ScriptMessageProxy()
   let loginProxy = ScriptMessageProxy()
   let zapProxy = ScriptMessageProxy()
+  private let edgeColorProxy = ScriptMessageProxy()
   var zapTask: Task<Void, Never>?
   var zapWrites: Task<Void, Never>?
   var zapEdits = 0
@@ -99,6 +100,10 @@ public final class WebTab: NSObject {
         self?.lostStep.triesAgain()
         self?.requested($0.go(to: item), to: item)
       }
+    }
+    edgeColorProxy.receive = { [weak self] message in
+      guard let self, message.frameInfo.isMainFrame, message.webView === self.webView else { return }
+      self.paintEdges(EdgeColorScript.color(message.body))
     }
     if !isPrivate, !isPeek { restoreState(from: session.sessions) }
   }
@@ -637,6 +642,10 @@ public final class WebTab: NSObject {
     apply(wanted, to: webView, previousTop: previousTop)
   }
 
+  private func paintEdges(_ layer: RGB?) {
+    webView?.underPageBackgroundColor = EdgeColorScript.shown(layer: layer, nightShade: state.nightShadeSurface).map(Self.color)
+  }
+
   func safeAreaChanged() {
     guard let webView else { return }
     apply(insets, to: webView, previousTop: insets.top)
@@ -720,6 +729,9 @@ public final class WebTab: NSObject {
     controller.addUserScript(WKUserScript(source: PageScripts.mediaReporter, injectionTime: .atDocumentEnd, forMainFrameOnly: false, in: world))
     controller.add(mediaProxy, contentWorld: world, name: PageScripts.mediaHandler)
     controller.add(zapProxy, contentWorld: .world(name: ElementZapScript.worldName), name: ElementZapScript.handler)
+    let edges = WKContentWorld.world(name: EdgeColorScript.worldName)
+    controller.addUserScript(WKUserScript(source: EdgeColorScript.source, injectionTime: .atDocumentEnd, forMainFrameOnly: true, in: edges))
+    controller.add(edgeColorProxy, contentWorld: edges, name: EdgeColorScript.handler)
     if !isPrivate {
       let passwords = WKContentWorld.world(name: PasswordScripts.worldName)
       controller.addUserScript(
@@ -778,6 +790,7 @@ public final class WebTab: NSObject {
     view.scrollView.delegate = nil
     view.configuration.userContentController.removeScriptMessageHandler(forName: PageScripts.mediaHandler, contentWorld: .world(name: PageScripts.mediaWorldName))
     view.configuration.userContentController.removeScriptMessageHandler(forName: ElementZapScript.handler, contentWorld: .world(name: ElementZapScript.worldName))
+    view.configuration.userContentController.removeScriptMessageHandler(forName: EdgeColorScript.handler, contentWorld: .world(name: EdgeColorScript.worldName))
     zapTask?.cancel()
     if state.zap != nil { state.zap = nil }
     if !isPrivate {
@@ -1310,6 +1323,7 @@ extension WebTab: WKNavigationDelegate {
       PageFrameTrace.start(in: webView, detectorsSkipped: webView.configuration.dataDetectorTypes.isEmpty)
     }
     #endif
+    paintEdges(nil)
     resetMedia()
     state.cancelRequests()
     pageChangedForFeatures()

@@ -877,6 +877,8 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
             element: live_item_row(x, item, true),
             height: sidebar::row_height(),
             kept: false,
+            joins: 0.0,
+            row: None,
         })
         .collect();
     let open_height = sidebar::row_gap()
@@ -907,6 +909,7 @@ fn stack_block(x: &Ctx, id: &str, repo: &str, items: &[Item]) -> (AnyElement, f3
             fold_sides: (0.0, 0.0),
             pad_bottom: Some(0.0),
             pad_y: 0.0,
+            branches: None,
         }
         .into_any_element(),
         height,
@@ -1152,6 +1155,8 @@ pub fn live_folder_block(
             element,
             height,
             kept,
+            joins: 0.0,
+            row: None,
         });
     };
     if rows.is_empty() {
@@ -1222,6 +1227,7 @@ pub fn live_folder_block(
         fold_sides: (BOX_PAD, BOX_PAD),
         pad_bottom: Some(PAD),
         pad_y: sidebar::GROUP_BORDER,
+        branches: None,
     };
     FolderBlock {
         slot: format!("{window}:{}", folder.profile_id),

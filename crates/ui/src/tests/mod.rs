@@ -95,6 +95,7 @@ mod menu_focus_return;
 mod menu_target_gone;
 mod menus;
 mod mini_player_controls;
+mod minimal_groups;
 mod minimal_new_tab;
 mod minimal_top_tabs;
 mod motion_check;

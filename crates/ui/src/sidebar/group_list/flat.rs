@@ -4,6 +4,7 @@ pub(crate) struct FlatFold {
     items: Vec<Item>,
     frames: Vec<Frame>,
     resizing: bool,
+    sides: (f32, f32),
 }
 
 pub(super) struct Frame {
@@ -11,6 +12,9 @@ pub(super) struct Frame {
     id: GroupId,
     level: usize,
     surface: (Hsla, Hsla, bool),
+    sides: (f32, f32),
+    branches: Option<branches::Branches>,
+    joins: Vec<f32>,
     collapsed: bool,
     kept: Vec<usize>,
     gap: f32,
@@ -18,7 +22,47 @@ pub(super) struct Frame {
 }
 
 impl Frame {
-    pub(super) fn background(self, window: &str, tops: &[f32], open: f32) -> Option<AnyElement> {
+    pub(super) fn drawn(
+        self,
+        window: &str,
+        members: &[FoldMember],
+        shares: &[f32],
+        tops: &[f32],
+        open: f32,
+    ) -> impl Iterator<Item = AnyElement> {
+        let lines = self.branches.and_then(|branches| {
+            let range = self.range.clone();
+            let left = self.sides.0 * (1.0 + self.level as f32 * open);
+            let child = branches.nested(
+                left,
+                &tops[range.start..=range.end],
+                &members[range.clone()],
+                &self.joins,
+                &shares[range],
+                open,
+            )?;
+            let (window, group) = (window.to_owned(), self.id.clone());
+            let pushed = Pushed {
+                window,
+                group,
+                child,
+            };
+            Some(pushed.into_any_element())
+        });
+        self.background(window, tops, open).into_iter().chain(lines)
+    }
+
+    fn join(&mut self, items: &[Item], open: f32) {
+        let depth = (self.level + 1) as f32;
+        let joins = |item: &Item| {
+            let shown = if item.member.kept { open } else { 1.0 };
+            let near = (1.0 - (item.depth - depth).abs()).max(0.0);
+            near * item.member.joins * item.visibility * shown
+        };
+        self.joins = items[self.range.clone()].iter().map(joins).collect();
+    }
+
+    fn background(self, window: &str, tops: &[f32], open: f32) -> Option<AnyElement> {
         let open = open * self.opacity;
         let top = tops[self.range.start];
         let height = tops[self.range.end] - top - sidebar::row_gap();
@@ -33,8 +77,8 @@ impl Frame {
                 group: self.id,
                 child: group_box(fill, stroke, if tinted { open } else { 0.0 })
                     .top(px(top))
-                    .left(px(MEMBER_SIDES.0 * indent))
-                    .right(px(MEMBER_SIDES.1 * indent))
+                    .left(px(self.sides.0 * indent))
+                    .right(px(self.sides.1 * indent))
                     .h(px(height))
                     .into_any_element(),
             }
@@ -68,6 +112,7 @@ impl FlatFold {
             frames: Vec::new(),
             resizing: !group.collapsed
                 || FOLD_DEFICITS.with_borrow(|folds| folds.contains_key(&group.id)),
+            sides: branches::member_sides(c),
         };
         fold.collect(c, children, rows, depth, &mut Vec::new(), moving);
         Some(fold)
@@ -104,6 +149,8 @@ impl FlatFold {
                         ),
                         height: sidebar::row_height(),
                         kept: rows.keeps(child),
+                        joins: 1.0,
+                        row: Some(branches::row_of(child)),
                     },
                     depth: level as f32,
                     visibility: 1.,
@@ -128,6 +175,8 @@ impl FlatFold {
                         .into_any_element(),
                     height: head - sidebar::row_gap(),
                     kept: false,
+                    joins: 1.0,
+                    row: Some(branches::row_of(child)),
                 },
                 depth: level as f32,
                 visibility: 1.,
@@ -145,6 +194,8 @@ impl FlatFold {
                     element: div().into_any_element(),
                     height: padding - sidebar::row_gap(),
                     kept: false,
+                    joins: 0.0,
+                    row: None,
                 },
                 depth: level as f32,
                 visibility: 1.,
@@ -157,7 +208,10 @@ impl FlatFold {
                 kept,
                 gap,
                 opacity: 1.,
-                surface: group_surface(group.color, (c.p.group_box, c.p.group_stroke)),
+                surface: branches::surface(c, group),
+                sides: self.sides,
+                branches: branches::of(c, group),
+                joins: Vec::new(),
             });
         }
     }
@@ -203,28 +257,33 @@ impl FlatFold {
         if open > 0.0 {
             self.apply_inner_folds(ui);
         }
+        for frame in &mut self.frames {
+            frame.join(&self.items, open);
+        }
+        let sides = self.sides;
         let members = self
             .items
             .into_iter()
-            .map(|item| item.into_member(open))
+            .map(|item| item.into_member(open, sides))
             .collect();
         (members, self.frames)
     }
 }
 
 impl Item {
-    fn into_member(self, open: f32) -> FoldMember {
+    fn into_member(self, open: f32, sides: (f32, f32)) -> FoldMember {
         let mut member = self.member;
         let inset = self.depth * open;
         if inset <= 0.0 {
             return member;
         }
+        member.joins *= 1.0 - open * self.depth.min(1.0);
         let gap = sidebar::row_gap();
         member.height = (member.height + gap) * self.visibility - gap;
         member.element = div()
             .opacity(self.visibility)
-            .pl(px(MEMBER_SIDES.0 * inset))
-            .pr(px(MEMBER_SIDES.1 * inset))
+            .pl(px(sides.0 * inset))
+            .pr(px(sides.1 * inset))
             .when(!member.kept, |row| {
                 let clip = ((member.height + gap) * open - gap).max(0.0);
                 row.h(px(clip)).overflow_hidden()

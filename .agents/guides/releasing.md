@@ -1,43 +1,36 @@
 # Releasing and Post-Release Checks
 
-Never cut or publish a nightly or stable release unless explicitly requested. Scheduled and background jobs open a PR and stop there for review.
+Never cut or publish a release unless explicitly requested; scheduled/background jobs open a PR and stop. Low-level machinery, feed recovery, deltas, and engine symbols: `.agents/guides/releasing-reference.md`.
 
-## Two Channels: Nightly and Stable
+## Channels
 
-One app serves both channels (Settings > General picks the channel; nightly users also receive stable updates). On the Mac that app is the GPUI app (`crates/app`) for nightly and, from `0.2.51`, stable alike.
-
-- **Nightly (`<ver>-nightly.<n>`)**: fast iteration. Reproduce, fix, verify, run adjacent tests, and run the quick 7-row perf gate against the previous nightly (`scripts/release/nightly-gate.sh`, ~15 min alongside notarization; a FAIL holds publish unless overridden). Publishes as a GitHub prerelease and never reaches stable users.
-- **Stable**: full release verification (~1.5 h): CI's GPUI smoke and update tests against the newest published *stable* (`macos-smoke.sh`: appcast item on the stable channel, Sparkle update, delta or whole zip, data carry-over), then the GPUI stable perf gate against the previous *stable* release (`scripts/perf/desktop/stable-gate.sh`, never against a nightly). The first GPUI stable, `0.2.51`, updates React Native `0.2.50` users: its carry-over is React Native to GPUI and its gate's control needs that release's own bench bundle (`--control-bundle`).
-- **Desktop release branches**: the Release workflow on `main` packages GPUI on macOS for both channels; a React Native rollback release (and its smoke test, ratchet and perf gate) is cut from `release/legacy-desktop`.
+One GPUI app (`crates/app`) serves both macOS channels (Settings > General picks channel; nightly also gets stable).
+- **Nightly (`<ver>-nightly.<n>`)**: prerelease; 7-row perf gate vs previous nightly (`scripts/release/publish.sh nightly-gate`, ~15 min alongside notarization; FAIL holds publish unless overridden).
+- **Stable**: `scripts/release/verify.sh smoke` vs newest published stable, then `scripts/perf/desktop/stable-gate.sh` vs previous stable (never vs nightly).
+- **Rollback**: React Native rollback releases cut from `release/legacy-desktop`.
 
 ## Release Flow
 
 Follow `.agents/skills/release/SKILL.md`:
-
-1. Write release notes (style guide in the release-notes folder).
-2. Bump `version.env`, record the pinned plugins for `v<version>` in `spec/data/official-plugins-history.json`, then commit and push all three files.
-3. Dispatch `.github/workflows/release.yml` with `dry_run=true` to build (`scripts/release/release.sh`), sign, and notarize a release candidate.
-   `main` doesn't have to stand still for it: `commit=<40-character SHA>` builds that commit instead of `main`'s newest one ([Releasing an older commit](#releasing-an-older-commit)).
-4. Check CI's `macos-smoke`, `macos-smoke-rn` and `gpui-update-smoke` jobs on that candidate (`macos-smoke.sh`), and for a stable run `scripts/perf/desktop/stable-gate.sh` on it.
-   Before a stable, also run `node scripts/release/quick-profiles.mjs <candidate Ardia.app> <0.2.52 Ardia.app>` by hand on a Mac with Apple silicon (about 3 minutes). It opens and closes new profiles quickly, which left every page blank in 0.2.52 (#13090). 0.2.52 is the control: if it doesn't hang, a clean candidate proves nothing. Release only on `PASSED`.
-5. **Publish the gated commit**: dispatch `release.yml` on `main` with `dry_run=false` and `from_run=<dry-run id>`. It ships that dry run's files and tags the commit they were built from, whatever has merged since. The workflow only runs on `main`, so a `release/<version>` branch can't dispatch it.
-6. Keep the perf-gate Mac clear of concurrent builds: the `perflab` lock blocks other timings, not cargo/xcodebuild runs. Check and log `sysctl -n vm.loadavg` every 30 s into the gate output dir so noisy runs are caught.
-7. Point the site at the new version (`scripts/release/site-version.mjs <version>`).
+1. Write `apps/site/src/content/release-notes/<version>.md` (`apps/site/src/content/release-notes/README.md`).
+2. Bump `version.env`, update `spec/data/official-plugins-history.json`, commit, and push.
+3. Dispatch `.github/workflows/release.yml` with `dry_run=true` (`scripts/release/macos-build.sh`; optional `commit=<40-char SHA>` — [Releasing an older commit](#releasing-an-older-commit)).
+4. Run `scripts/release/verify.sh smoke` on `macos-arm64`. For stable:
+   - Run `scripts/perf/desktop/stable-gate.sh` (no concurrent cargo/xcodebuild — `perflab` only blocks timings; log `sysctl -n vm.loadavg` every 30 s).
+   - Run `node scripts/release/preflight.mjs quick-profiles <candidate Ardia.app> <0.2.52 Ardia.app>` on Apple Silicon (~3 min; 0.2.52 control must hang; ship only on `PASSED`).
+5. Publish from `main`: dispatch `release.yml` with `dry_run=false` and `from_run=<dry-run id>`.
+6. Update site links (`scripts/release/site.mjs <version>`).
 
 ### Releasing an older commit
 
-`scripts/release/release-source.sh` picks the commit at the start of `generalized-tests`, and every later job checks out its `source_sha`:
+`scripts/release/publish.sh source` resolves `source_sha` for all downstream jobs:
+- `commit` must be a full lowercase SHA on `main` with green CI; incompatible with `from_run` or `windows_signpath`. Dry runs save `release-source-<sha>` (`scripts/release/publish.sh promote`).
+- **Skew trap:** `release.yml`/`_os-*.yml` load from dispatched `main`, while scripts and `.github/actions` come from `source_sha` (missing files fail; changed files only warn).
+- `publish` edits site data in a separate `main` worktree (hooks off); if `main` added `release.json` fields after `source_sha`, run `node scripts/release/site.mjs --published` on `main` and open a PR.
+- New jobs need `ref: ${{ inputs.ref }}` in `_os-*.yml` and `source_sha` in `release.yml` (`tools/checks/invariants/release-builds-one-commit.mjs`).
 
-- `commit` must be a full lowercase SHA already on `main`, with green CI of its own, and can't be combined with `from_run` or `windows_signpath`.
-- The dry run records it as the artifact `release-source-<sha>`. `promote-source.sh` reads that, because GitHub lists the run under the commit it was dispatched on. A dry run without the artifact was built from the dispatched commit.
-- GitHub loads `release.yml` and `_os-*.yml` from the dispatched `main`, while scripts and `.github/actions` come from the release commit. The run stops when the newer workflows call a file that commit doesn't have, and warns when they only differ. Read the warning: a script that exists but takes other arguments isn't caught until it runs.
-- `publish` never runs code from a newer `main`. The release commit's `site-version.mjs` edits the data files in a separate worktree of `main`, with Git hooks off, and only that data is pushed. A field that `main` added to `release.json` after the release commit keeps its old value: run `node scripts/release/site-version.mjs --published` on `main` and open a PR with the result.
-- A new job in `_os-*.yml` needs `ref: ${{ inputs.ref }}` on its checkout, and one in `release.yml` needs `source_sha` (`tools/checks/invariants/release-builds-one-commit.mjs`).
+## Deploys, Perf, and Symbols
 
-## Site Deploys, Perf Regressions, and Rollback Controls
-
-- **Site deploys via CI**: `.github/workflows/deploy.yml` auto-deploys `ardia.dev`, `/docs`, dashboard, and telemetry on pushes to `main` touching their paths (~3–4 min). Check `gh run list --workflow Deploy -L 3` and curl the live page rather than deploying locally. Only fall back to `pnpm -C apps/site run deploy` if a release needs the site live while CI is backed up.
-- **Release lags when dev doesn't**: before hunting code regressions, diff build settings and packaging first (Cargo profile, LTO, opt level, debug assertions, signing, entitlements, bundled assets). Re-profile at real user scale (~400 tabs/profile, interleaved against control under the `perflab` lock) whenever lag is reported.
-- **Symbolication & kill switches**: crash/freeze frame symbolication requires published engine symbols (uploaded automatically by Engine CI via `scripts/check/publish-engine.sh`, `.github/workflows/maintenance.yml`). App frames need the app's own symbols too: macOS releases ship `Ardia-<v>-symbols.tar.xz` (dSYMs), Linux `Ardia-<v>-linux-<cpu>-symbols.tar.xz` (`.build-id` layout), and Windows `Ardia-<v>-windows-<cpu>-symbols.zip` (`ardia_app_host.pdb` and `ardia_update_verify.pdb` in symstore layout from `scripts/platform/windows/app-symbols.mjs`, both gated by its `check` at build time; extract it and add the folder with `.sympath+` in WinDbg/cdb). Emergency kill switches (`ARDIA_SWITCHES`, `platform/killSwitches.ts`) can disable risky paths without shipping a new binary.
-
-Use `scripts/release/version-order.swift` with the Sparkle SDK to check that successive releases sort in ascending order before publishing a feed.
+- **Site deploys**: `.github/workflows/deploy.yml` auto-deploys `ardia.dev`, `/docs`, dashboard, and telemetry on `main` pushes (~3–4 min; verify via `gh run list --workflow Deploy -L 3` + `curl`; local `pnpm -C apps/site run deploy` only if CI is backed up).
+- **Release lags when dev doesn't**: diff Cargo profile, LTO, opt level, debug assertions, signing, entitlements, and bundled assets first; re-profile at ~400 tabs/profile interleaved under `perflab`.
+- **Symbols & switches**: Engine CI publishes symbols (`scripts/check/publish-engine.sh`, `.github/workflows/maintenance.yml`, `.agents/guides/symbolication.md`). App symbols: macOS `Ardia-<v>-symbols.tar.xz`, Linux `Ardia-<v>-linux-<cpu>-symbols.tar.xz`, Windows `Ardia-<v>-windows-<cpu>-symbols.zip` (`scripts/platform/windows/app-symbols.mjs`; extract + `.sympath+` in WinDbg/cdb). Switches: `ARDIA_SWITCHES` (`.agents/guides/kill-switches.md`).

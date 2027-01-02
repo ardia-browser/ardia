@@ -98,7 +98,7 @@ impl SuggestionIndex {
                 );
             }
         }
-        let mut merged_history_urls: HashSet<&'a str> = HashSet::new();
+        let mut merged_history_urls: HashSet<Arc<str>> = HashSet::new();
         let mut add = |index: &mut Self, h: PageRow<'a>, merge_visits: bool| {
             let row = SavedRow::of(&h);
             let key = row.key();
@@ -107,11 +107,24 @@ impl SuggestionIndex {
                 if merge_visits
                     && let Some(c) = index.pages.get_mut(at)
                     && c.url.as_ref() != h.url
-                    && merged_history_urls.insert(h.url)
+                    && merged_history_urls.insert(row.url.clone())
                 {
-                    c.visits = c.visits.saturating_add(h.visits);
-                    c.visit_score = log_visits(c.visits);
-                    c.last_visit = c.last_visit.max(h.last_visit);
+                    let visits = c.visits.saturating_add(h.visits);
+                    let last_visit = c.last_visit.max(h.last_visit);
+                    if !plain_fragment(&c.url).is_empty() && plain_fragment(h.url).is_empty() {
+                        merged_history_urls.insert(c.url.clone());
+                        let mut upgraded = Candidate::from_saved(&row, last_visit, key);
+                        upgraded.visits = visits;
+                        upgraded.visit_score = log_visits(visits);
+                        if let Some(mark) = marked.get(&upgraded.key) {
+                            upgraded.merge_mark(mark, &slash);
+                        }
+                        *c = upgraded;
+                    } else {
+                        c.visits = visits;
+                        c.visit_score = log_visits(visits);
+                        c.last_visit = last_visit;
+                    }
                     index.filters.set(at, c, false);
                 }
             } else {

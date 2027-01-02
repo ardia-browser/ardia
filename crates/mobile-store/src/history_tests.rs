@@ -78,10 +78,9 @@ fn deleting_a_bookmark_finds_its_children_through_an_index() {
 }
 
 fn expected(conn: &Connection, limit: usize) -> Vec<HistoryRow> {
-    let mut by_key: BTreeMap<String, HistoryRow> = BTreeMap::new();
+    let mut by_url: BTreeMap<String, HistoryRow> = BTreeMap::new();
     for visit in newest(conn, u32::MAX).unwrap() {
-        let key = page_key(&visit.url);
-        let row = by_key.entry(key).or_insert(HistoryRow {
+        let row = by_url.entry(visit.url.clone()).or_insert(HistoryRow {
             url: visit.url.clone(),
             title: String::new(),
             visits: 0,
@@ -92,7 +91,41 @@ fn expected(conn: &Connection, limit: usize) -> Vec<HistoryRow> {
             row.title.clone_from(&visit.title);
         }
     }
-    let mut rows: Vec<HistoryRow> = by_key.into_values().collect();
+    let mut rows: Vec<HistoryRow> = by_url.into_values().collect();
+    rows.sort_by(|a, b| {
+        b.last_visit_ms
+            .cmp(&a.last_visit_ms)
+            .then_with(|| a.url.cmp(&b.url))
+    });
+    rows.truncate(limit);
+    rows
+}
+
+fn expected_by_page_key(conn: &Connection, limit: usize) -> Vec<HistoryRow> {
+    let mut by_key: BTreeMap<String, (HistoryRow, bool)> = BTreeMap::new();
+    for visit in newest(conn, u32::MAX).unwrap() {
+        let key = page_key(&visit.url);
+        let non_anchor =
+            !visit.url.contains('#') || !omnibox::suggest::route_of(&visit.url).is_empty();
+        let (row, has_plain) = by_key.entry(key).or_insert((
+            HistoryRow {
+                url: visit.url.clone(),
+                title: String::new(),
+                visits: 0,
+                last_visit_ms: visit.visited_ms,
+            },
+            non_anchor,
+        ));
+        row.visits += 1;
+        if non_anchor && !*has_plain {
+            row.url.clone_from(&visit.url);
+            *has_plain = true;
+        }
+        if row.title.is_empty() {
+            row.title.clone_from(&visit.title);
+        }
+    }
+    let mut rows: Vec<HistoryRow> = by_key.into_values().map(|(row, _)| row).collect();
     rows.sort_by(|a, b| {
         b.last_visit_ms
             .cmp(&a.last_visit_ms)
@@ -177,20 +210,39 @@ proptest! {
 
     #[test]
     fn the_sql_summary_matches_a_walk_over_every_visit(
+        visits in prop::collection::vec((0u8..24, any::<bool>(), 0i64..40), 0..120),
+        limit in 0u32..30,
+    ) {
+        let conn = store_of(&visits);
+        let all = expected(&conn, usize::MAX);
+        prop_assert_eq!(summary(&conn, limit).unwrap(), expected(&conn, limit as usize));
+        prop_assert_eq!(summary_by_scan(&conn, limit).unwrap(), expected(&conn, limit as usize));
+        prop_assert_eq!(summary_by_seek(&conn, limit).unwrap(), expected(&conn, limit as usize));
+        for row in &all {
+            prop_assert_eq!(summary_of(&conn, &row.url).unwrap(), Some(row.clone()));
+        }
+        prop_assert_eq!(summary_of(&conn, "https://missing.example/").unwrap(), None);
+    }
+
+    #[test]
+    fn the_page_key_summary_matches_a_walk_over_every_visit(
         visits in prop::collection::vec((0usize..VARIANT_URLS.len(), any::<bool>(), 0i64..40), 0..120),
         limit in 0u32..20,
     ) {
         let conn = store_of_variants(&visits);
-        let all = expected(&conn, usize::MAX);
-        prop_assert_eq!(summary(&conn, limit).unwrap(), expected(&conn, limit as usize));
+        let all = expected_by_page_key(&conn, usize::MAX);
+        prop_assert_eq!(
+            page_key_summary(&conn, limit).unwrap(),
+            expected_by_page_key(&conn, limit as usize)
+        );
         for url in VARIANT_URLS {
             let want = all
                 .iter()
                 .find(|row| page_key(&row.url) == page_key(url))
                 .cloned();
-            prop_assert_eq!(summary_of(&conn, url).unwrap(), want);
+            prop_assert_eq!(page_key_summary_of(&conn, url).unwrap(), want);
         }
-        prop_assert_eq!(summary_of(&conn, "https://missing.example/").unwrap(), None);
+        prop_assert_eq!(page_key_summary_of(&conn, "https://missing.example/").unwrap(), None);
     }
 }
 
@@ -238,7 +290,7 @@ fn summary_merges_anchors_and_trailing_slashes_while_keeping_spa_routes_separate
         visit_at(5, "https://a.example/page#!/settings", "Settings", 18),
         visit_at(6, "https://a.example/page/#!/settings", "", 30),
     ]);
-    let rows = summary(&conn, 10).unwrap();
+    let rows = page_key_summary(&conn, 10).unwrap();
     assert_eq!(
         rows,
         vec![
@@ -263,21 +315,68 @@ fn summary_merges_anchors_and_trailing_slashes_while_keeping_spa_routes_separate
         ]
     );
     assert_eq!(
-        summary_of(&conn, "https://a.example/page").unwrap(),
+        page_key_summary_of(&conn, "https://a.example/page").unwrap(),
         Some(rows[2].clone())
     );
     assert_eq!(
-        summary_of(&conn, "https://a.example/page#other").unwrap(),
+        page_key_summary_of(&conn, "https://a.example/page#other").unwrap(),
         Some(rows[2].clone())
     );
     assert_eq!(
-        summary_of(&conn, "https://a.example/page#/inbox").unwrap(),
+        page_key_summary_of(&conn, "https://a.example/page#/inbox").unwrap(),
         Some(rows[1].clone())
     );
     assert_eq!(
-        summary_of(&conn, "https://a.example/page#!/settings").unwrap(),
+        page_key_summary_of(&conn, "https://a.example/page#!/settings").unwrap(),
         Some(rows[0].clone())
     );
+}
+
+#[test]
+fn summary_preserves_fragment_variants_for_exact_url_deletion() {
+    let one = "https://www.google.com/search?q=secret#one";
+    let two = "https://www.google.com/search?q=secret#two";
+    let mut conn = store_with(&[
+        visit_at(1, one, "secret", 10),
+        visit_at(2, two, "secret", 20),
+    ]);
+    let mut urls = Vec::new();
+    for rows in every_summary(&conn, 10) {
+        let found: Vec<&str> = rows.iter().map(|row| row.url.as_str()).collect();
+        assert_eq!(found, vec![two, one]);
+        urls = rows.into_iter().map(|row| row.url).collect();
+    }
+    let tx = conn.transaction().unwrap();
+    let (removed, _) = delete_urls(&tx, &urls, None).unwrap();
+    tx.commit().unwrap();
+    assert_eq!(removed, 2);
+    assert_eq!(summary(&conn, 10).unwrap(), Vec::<HistoryRow>::new());
+    assert_eq!(
+        page_key_summary(&conn, 10).unwrap(),
+        Vec::<HistoryRow>::new()
+    );
+}
+
+#[test]
+fn page_key_summary_prefers_newest_non_anchor_url_when_anchor_is_newest() {
+    let plain = "https://a.example/alpha";
+    let anchored = "https://a.example/alpha#overview";
+    let conn = store_with(&[
+        visit_at(1, plain, "Alpha", 10),
+        visit_at(2, anchored, "Alpha Overview", 20),
+    ]);
+    let want = HistoryRow {
+        url: plain.to_owned(),
+        title: "Alpha Overview".to_owned(),
+        visits: 2,
+        last_visit_ms: 20,
+    };
+    assert_eq!(page_key_summary(&conn, 10).unwrap(), vec![want.clone()]);
+    assert_eq!(
+        page_key_summary_of(&conn, plain).unwrap(),
+        Some(want.clone())
+    );
+    assert_eq!(page_key_summary_of(&conn, anchored).unwrap(), Some(want));
 }
 
 #[test]
@@ -300,14 +399,17 @@ fn summary_skips_pure_bidi_title_on_newer_variant_and_keeps_summed_visits() {
         visits: 2,
         last_visit_ms: 20,
     };
-    assert_eq!(summary(&conn, 10).unwrap(), vec![expected_row.clone()]);
+    assert_eq!(
+        page_key_summary(&conn, 10).unwrap(),
+        vec![expected_row.clone()]
+    );
     for query in [
         "https://invoice.example/page",
         "https://invoice.example/page/",
         "https://invoice.example/page#section",
     ] {
         assert_eq!(
-            summary_of(&conn, query).unwrap(),
+            page_key_summary_of(&conn, query).unwrap(),
             Some(expected_row.clone()),
             "{query}"
         );
@@ -336,6 +438,14 @@ fn store_with(visits: &[Visit]) -> Connection {
     conn
 }
 
+fn every_summary(conn: &Connection, limit: u32) -> [Vec<HistoryRow>; 3] {
+    [
+        summary(conn, limit).unwrap(),
+        summary_by_scan(conn, limit.min(SUMMARY_LIMIT)).unwrap(),
+        summary_by_seek(conn, limit.min(SUMMARY_LIMIT)).unwrap(),
+    ]
+}
+
 #[test]
 fn an_empty_newest_title_falls_back_to_the_newest_non_empty_one() {
     let url = "https://a.example/";
@@ -350,7 +460,9 @@ fn an_empty_newest_title_falls_back_to_the_newest_non_empty_one() {
         visits: 3,
         last_visit_ms: 30,
     };
-    assert_eq!(summary(&conn, 10).unwrap(), vec![row.clone()]);
+    for rows in every_summary(&conn, 10) {
+        assert_eq!(rows, vec![row.clone()]);
+    }
     assert_eq!(summary_of(&conn, url).unwrap(), Some(row));
 }
 
@@ -362,9 +474,10 @@ fn equal_visit_times_take_the_title_of_the_highest_id() {
         visit_at(4, url, "Lower id", 50),
         visit_at(7, url, "Older", 40),
     ]);
-    let rows = summary(&conn, 10).unwrap();
-    assert_eq!(rows[0].title, "Highest id");
-    assert_eq!(rows[0].visits, 3);
+    for rows in every_summary(&conn, 10) {
+        assert_eq!(rows[0].title, "Highest id");
+        assert_eq!(rows[0].visits, 3);
+    }
     assert_eq!(summary_of(&conn, url).unwrap().unwrap().title, "Highest id");
 }
 
@@ -372,10 +485,11 @@ fn equal_visit_times_take_the_title_of_the_highest_id() {
 fn pages_without_any_title_report_an_empty_title() {
     let url = "https://untitled.example/";
     let conn = store_with(&[visit_at(1, url, "", 5), visit_at(2, url, "", 6)]);
-    let rows = summary(&conn, 10).unwrap();
-    assert_eq!(rows[0].title, "");
-    assert_eq!(rows[0].visits, 2);
-    assert_eq!(rows[0].last_visit_ms, 6);
+    for rows in every_summary(&conn, 10) {
+        assert_eq!(rows[0].title, "");
+        assert_eq!(rows[0].visits, 2);
+        assert_eq!(rows[0].last_visit_ms, 6);
+    }
     assert_eq!(summary_of(&conn, url).unwrap().unwrap().title, "");
 }
 
@@ -394,13 +508,26 @@ fn equal_last_visits_order_by_url_and_limits_clamp_to_the_summary_limit() {
         .collect();
     let conn = store_with(&visits);
     let all = expected(&conn, usize::MAX);
-    for limit in [0, 1, 2, 3, 400, 1024, 1025, SUMMARY_LIMIT] {
+    for limit in [
+        0,
+        1,
+        2,
+        3,
+        400,
+        MOST_SEEKED_SUMMARY,
+        MOST_SEEKED_SUMMARY + 1,
+        SUMMARY_LIMIT,
+    ] {
         let wanted = all[..usize::try_from(limit).unwrap()].to_vec();
-        assert_eq!(summary(&conn, limit).unwrap(), wanted);
+        for rows in every_summary(&conn, limit) {
+            assert_eq!(rows, wanted);
+        }
     }
     let clamped = all[..usize::try_from(SUMMARY_LIMIT).unwrap()].to_vec();
     for limit in [SUMMARY_LIMIT + 1, u32::MAX] {
-        assert_eq!(summary(&conn, limit).unwrap(), clamped);
+        for rows in every_summary(&conn, limit) {
+            assert_eq!(rows, clamped);
+        }
     }
 }
 
@@ -452,8 +579,8 @@ fn mobile_history_strips_bidi_overrides_on_write_and_legacy_read() {
     assert_eq!(by_id(&conn, 100).unwrap().unwrap().title, "Invoice 1234");
     assert_eq!(newest(&conn, 1).unwrap()[0].title, "Invoice 1234");
     assert_eq!(page(&conn, None, &[], 1).unwrap()[0].title, "Invoice 1234");
-    assert_eq!(summary(&conn, 1).unwrap()[0].title, "Invoice 1234");
-    assert_eq!(summary(&conn, 10).unwrap()[0].title, "Invoice 1234");
+    assert_eq!(summary_by_seek(&conn, 1).unwrap()[0].title, "Invoice 1234");
+    assert_eq!(summary_by_scan(&conn, 10).unwrap()[0].title, "Invoice 1234");
     assert_eq!(
         summary_of(&conn, "https://legacy.example/")
             .unwrap()
@@ -500,7 +627,10 @@ fn small_and_large_summaries_skip_pure_bidi_legacy_titles() {
     let wanted = vec![invoice_row.clone(), only_bidi_row.clone()];
 
     assert_eq!(summary(&conn, 10).unwrap(), wanted);
-    assert_eq!(summary(&conn, SUMMARY_LIMIT).unwrap(), wanted);
+    assert_eq!(summary(&conn, MOST_SEEKED_SUMMARY + 1).unwrap(), wanted);
+    for rows in every_summary(&conn, 10) {
+        assert_eq!(rows, wanted);
+    }
     assert_eq!(summary_of(&conn, url).unwrap(), Some(invoice_row));
     assert_eq!(
         summary_of(&conn, only_bidi_url).unwrap(),

@@ -376,7 +376,7 @@ fn page_row(row: &HistoryRow) -> PageRow<'_> {
 }
 
 pub(crate) fn build_index(inner: &Inner) -> CoreResult<IncrementalIndex> {
-    let history = inner.store.history_summary(INDEXED_HISTORY)?;
+    let history = inner.store.history_page_key_summary(INDEXED_HISTORY)?;
     let marks = inner.store.bookmark_urls(INDEXED_BOOKMARKS)?;
     Ok(IncrementalIndex::build(
         history.iter().map(page_row),
@@ -403,7 +403,7 @@ fn patched<'a>(inner: &'a Inner, urls: &[String]) -> CoreResult<IndexSlot<'a>> {
     let rows = urls
         .iter()
         .filter(|url| seen_keys.insert(page_key(url)))
-        .map(|url| Ok((url.as_str(), inner.store.history_summary_of(url)?)))
+        .map(|url| Ok((url.as_str(), inner.store.history_page_key_summary_of(url)?)))
         .collect::<CoreResult<Vec<_>>>()?;
     let limit = usize::try_from(INDEXED_HISTORY).unwrap_or(usize::MAX);
     let mut slot = inner.omnibox.index.write();

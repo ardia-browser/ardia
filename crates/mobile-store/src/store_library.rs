@@ -174,6 +174,19 @@ impl Store {
         self.db.read(|conn| history::summary_of(conn, url))
     }
 
+    pub fn history_page_key_summary(&self, limit: u32) -> StoreResult<Vec<history::HistoryRow>> {
+        self.db.writer().flush()?;
+        self.db.read(|conn| history::page_key_summary(conn, limit))
+    }
+
+    pub fn history_page_key_summary_of(
+        &self,
+        url: &str,
+    ) -> StoreResult<Option<history::HistoryRow>> {
+        self.db.writer().flush()?;
+        self.db.read(|conn| history::page_key_summary_of(conn, url))
+    }
+
     pub fn delete_history_urls(
         &self,
         urls: Vec<String>,

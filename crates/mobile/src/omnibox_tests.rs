@@ -611,3 +611,80 @@ async fn spa_routes_stay_distinct_and_cross_key_amend_matches_rebuild() {
 
     core.close().await.unwrap();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn anchor_newest_still_completes_plain_url_while_summary_keeps_exact_variants() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(config(dir.path(), None)).await.unwrap();
+    let history = core.history();
+    let omnibox = core.omnibox();
+    omnibox.configure(google()).unwrap();
+
+    record_visits(&history, "https://example.com/alpha", "Alpha", 1_000, 100).await;
+    record_visits(
+        &history,
+        "https://example.com/alpine/team",
+        "Alpine Team",
+        2_000,
+        3,
+    )
+    .await;
+    refresh_index(&core.inner).unwrap();
+
+    record_visits(
+        &history,
+        "https://example.com/alpha#overview",
+        "Alpha Overview",
+        3_000,
+        1,
+    )
+    .await;
+    refresh_index(&core.inner).unwrap();
+
+    let after_patch = omnibox
+        .suggest("example.com/al".to_owned(), typed(8), None)
+        .await
+        .unwrap();
+    assert_eq!(after_patch.completion, "pha", "{:?}", after_patch.items);
+    assert_eq!(
+        page_urls_in(&after_patch).first().copied(),
+        Some("https://example.com/alpha")
+    );
+    assert!(
+        core.inner
+            .omnibox
+            .index_is(&build_index(&core.inner).unwrap())
+    );
+
+    core.inner.omnibox.rebuild();
+    refresh_index(&core.inner).unwrap();
+    let after_rebuild = omnibox
+        .suggest("example.com/al".to_owned(), typed(8), None)
+        .await
+        .unwrap();
+    assert_eq!(after_rebuild.completion, "pha", "{:?}", after_rebuild.items);
+    assert_eq!(
+        page_urls_in(&after_rebuild).first().copied(),
+        Some("https://example.com/alpha")
+    );
+
+    let one = "https://www.google.com/search?q=secret#one";
+    let two = "https://www.google.com/search?q=secret#two";
+    record_visits(&history, one, "secret", 4_000, 1).await;
+    record_visits(&history, two, "secret", 5_000, 1).await;
+    let listed = history.summary(20, None).await.unwrap();
+    let secret_urls: Vec<String> = listed
+        .into_iter()
+        .filter(|row| row.url.contains("q=secret"))
+        .map(|row| row.url)
+        .collect();
+    assert_eq!(secret_urls, vec![two.to_owned(), one.to_owned()]);
+    history
+        .delete_urls(secret_urls, crate::core::HistoryScope::Everywhere)
+        .await
+        .unwrap();
+    let remaining = history.summary(20, None).await.unwrap();
+    assert!(!remaining.iter().any(|row| row.url.contains("q=secret")));
+
+    core.close().await.unwrap();
+}

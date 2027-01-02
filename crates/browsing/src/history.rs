@@ -1,4 +1,5 @@
 use omnibox::safety::{LONGEST_URL, clamp_text, clean_title};
+use omnibox::suggest::route_of;
 
 use crate::url::is_syncable_url;
 
@@ -110,6 +111,8 @@ pub struct PageTally {
     last_visit_ms: i64,
     url: String,
     url_at: Option<(i64, i64)>,
+    plain_url: String,
+    plain_url_at: Option<(i64, i64)>,
     title: String,
     titled_at: Option<(i64, i64)>,
 }
@@ -126,6 +129,13 @@ impl PageTally {
             self.url.clear();
             self.url.push_str(url);
         }
+        if (!url.contains('#') || !route_of(url).is_empty())
+            && self.plain_url_at.is_none_or(|prev| at > prev)
+        {
+            self.plain_url_at = Some(at);
+            self.plain_url.clear();
+            self.plain_url.push_str(url);
+        }
         let title = stored_title(title);
         if !title.is_empty() && self.titled_at.is_none_or(|prev| at > prev) {
             self.titled_at = Some(at);
@@ -140,8 +150,13 @@ impl PageTally {
 
     #[must_use]
     pub fn into_row(self) -> HistoryRow {
+        let url = if self.plain_url_at.is_some() {
+            self.plain_url
+        } else {
+            self.url
+        };
         HistoryRow {
-            url: self.url,
+            url,
             title: self.title,
             visits: self.visits,
             last_visit_ms: self.last_visit_ms,
@@ -391,6 +406,36 @@ mod tests {
                 title: "Mid Newer Id".to_owned(),
                 visits: 5,
                 last_visit_ms: 300,
+            }
+        );
+    }
+
+    #[test]
+    fn page_tally_prefers_newest_non_anchor_url_and_keeps_spa_routes() {
+        let mut mixed = PageTally::default();
+        mixed.count("https://example.com/alpha", 100, 1, "Alpha");
+        mixed.count("https://example.com/alpha/", 200, 2, "");
+        mixed.count("https://example.com/alpha#overview", 300, 3, "Overview");
+        assert_eq!(
+            mixed.into_row(),
+            HistoryRow {
+                url: "https://example.com/alpha/".to_owned(),
+                title: "Overview".to_owned(),
+                visits: 3,
+                last_visit_ms: 300,
+            }
+        );
+
+        let mut spa = PageTally::default();
+        spa.count("https://example.com/alpha#/inbox", 100, 1, "Inbox");
+        spa.count("https://example.com/alpha/#/inbox", 200, 2, "");
+        assert_eq!(
+            spa.into_row(),
+            HistoryRow {
+                url: "https://example.com/alpha/#/inbox".to_owned(),
+                title: "Inbox".to_owned(),
+                visits: 2,
+                last_visit_ms: 200,
             }
         );
     }

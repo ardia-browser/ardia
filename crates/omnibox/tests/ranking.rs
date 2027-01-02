@@ -343,4 +343,20 @@ fn anchor_and_trailing_slash_variants_sum_visits_while_spa_routes_stay_separate(
         "{:?}",
         duplicate_result.items
     );
+
+    let anchor_newest = [
+        page("https://example.com/alpha#overview", "Alpha Overview", 1, 0),
+        page("https://example.com/alpine/team", "Alpine Team", 3, 1),
+        page("https://example.com/alpha", "Alpha", 100, 2),
+    ];
+    let anchor_newest_result = answer("example.com/al", &anchor_newest, true);
+    assert_eq!(
+        anchor_newest_result.completion, "pha",
+        "{:?}",
+        anchor_newest_result.items
+    );
+    assert_eq!(
+        anchor_newest_result.items.first().and_then(Suggestion::url),
+        Some("https://example.com/alpha")
+    );
 }

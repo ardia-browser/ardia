@@ -1,4 +1,6 @@
-use super::{Candidate, Millis, PageRow, SavedRow, SuggestionIndex, log_visits, page_key};
+use super::{
+    Candidate, Millis, PageRow, SavedRow, SuggestionIndex, log_visits, page_key, plain_fragment,
+};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
@@ -110,6 +112,28 @@ impl IncrementalIndex {
             return None;
         };
         (found == key).then(|| self.history.get(url)).flatten()
+    }
+
+    fn preferred_for_key(&self, key: &Arc<str>) -> Option<&HistoryEntry> {
+        let mut first = None;
+        for (found, rank) in self.by_key.range((key.clone(), Rank::Start)..) {
+            if found != key {
+                break;
+            }
+            let Rank::Visit(_, url) = rank else {
+                continue;
+            };
+            let Some(entry) = self.history.get(url) else {
+                continue;
+            };
+            if plain_fragment(&entry.row.url).is_empty() {
+                return Some(entry);
+            }
+            if first.is_none() {
+                first = Some(entry);
+            }
+        }
+        first
     }
 
     fn key_visits(&self, key: &Arc<str>) -> u32 {
@@ -242,16 +266,17 @@ impl IncrementalIndex {
         })
     }
 
-    fn history_candidate(&self, entry: &HistoryEntry) -> Candidate {
-        let mut c = Candidate::from_saved(&entry.row, entry.last_visit, entry.key.clone());
-        c.visits = self.key_visits(&entry.key);
+    fn history_candidate(&self, first: &HistoryEntry) -> Candidate {
+        let chosen = self.preferred_for_key(&first.key).unwrap_or(first);
+        let mut c = Candidate::from_saved(&chosen.row, first.last_visit, chosen.key.clone());
+        c.visits = self.key_visits(&chosen.key);
         c.visit_score = log_visits(c.visits);
         if let Some(mark) = self
             .mark_of
-            .get(&entry.key)
+            .get(&chosen.key)
             .and_then(|&(_, at)| self.marks.get(at))
         {
-            c.merge_mark(mark, &entry.slash);
+            c.merge_mark(mark, &chosen.slash);
         }
         c
     }
@@ -438,6 +463,7 @@ mod tests {
     fn page_key_summary<'a>(saved: &Saved, target_url: &str) -> Option<PageRow<'a>> {
         let target = page_key(target_url);
         let mut best_url: Option<(&'static str, Millis)> = None;
+        let mut best_plain_url: Option<(&'static str, Millis)> = None;
         let mut best_title: Option<(&'static str, Millis, &'static str)> = None;
         let mut visits = 0u32;
         for (&url, &(title, count, last_visit)) in saved {
@@ -450,6 +476,13 @@ mod tests {
             }) {
                 best_url = Some((url, last_visit));
             }
+            if plain_fragment(url).is_empty()
+                && best_plain_url.is_none_or(|(prev_url, prev_ms)| {
+                    last_visit > prev_ms || (last_visit == prev_ms && url < prev_url)
+                })
+            {
+                best_plain_url = Some((url, last_visit));
+            }
             if !title.is_empty()
                 && best_title.is_none_or(|(_, prev_ms, prev_url)| {
                     last_visit > prev_ms || (last_visit == prev_ms && url < prev_url)
@@ -458,7 +491,8 @@ mod tests {
                 best_title = Some((title, last_visit, url));
             }
         }
-        let (url, last_visit) = best_url?;
+        let (_, last_visit) = best_url?;
+        let (url, _) = best_plain_url.or(best_url)?;
         Some(PageRow {
             url,
             title: best_title.map_or("", |(title, _, _)| title),

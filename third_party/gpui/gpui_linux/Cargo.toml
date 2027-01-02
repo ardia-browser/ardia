@@ -39,7 +39,6 @@ x11 = [
     "x11rb",
     "xkbcommon/x11",
     "xim",
-    "filedescriptor",
     "open",
     "scap?/x11",
 ]

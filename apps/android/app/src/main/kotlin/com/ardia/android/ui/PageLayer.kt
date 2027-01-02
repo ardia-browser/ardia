@@ -67,6 +67,7 @@ import com.ardia.android.browse.Browser
 import com.ardia.android.browse.Surface
 import com.ardia.android.browse.selected
 import com.ardia.android.browse.parseTone
+import com.ardia.android.media.shownTabs
 import com.ardia.android.reading.PinchPageHost
 import com.ardia.android.theme.LocalBarLook
 import com.ardia.android.theme.MaterialType
@@ -467,7 +468,7 @@ internal fun BrowsingBar(
     val fullscreen = page?.fullscreen?.collectAsState()?.value
     val webView = page?.view?.collectAsState()?.value as? WebView
     val density by rememberUpdatedState(LocalDensity.current.density)
-    val line = remember(snapshot, tab.id) { if (tab.isPrivate) snapshot.privates else snapshot.open.filter { !it.isPrivate } }
+    val line = remember(snapshot, tab.id) { snapshot.shownTabs(tab.isPrivate) }
     val model = remember(
         state.url,
         tab.url,

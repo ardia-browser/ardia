@@ -12,14 +12,14 @@ import { LOCAL_FLOW } from "../local.ts";
 import { pyValue, Result } from "../daemon/render.ts";
 import * as flowurl from "../flowurl.ts";
 import { count, flag } from "../metrics.ts";
-import { closeFd, entryInfo, listNames, O_CREAT, O_TRUNC, O_WRONLY, openPrivate, openPrivateFile, PathError, readPrivateJson, writeAllFd } from "../paths.ts";
+import { closeFd, entryInfo, listNames, O_CREAT, O_TRUNC, O_WRONLY, openPrivate, openPrivateFile, PathError, readPrivateJson, unlinkQuietly, writeAllFd } from "../paths.ts";
 import { renameAt, unlinkAt } from "../../libc.ts";
 import * as shaping from "../shape.ts";
 import type { State } from "../state/state.ts";
 import { run } from "./flowrun.ts";
 import { baseDomain, type FlowRequest, type Log, logOf, materialize, type Step, type Typed } from "./flowlog.ts";
 import { type Action, actionFromReplay, actionProblem, isElementAction } from "./actions.ts";
-import { applyPatch, applyProposals, loadEpisodes, parsePatch, proposals, writeEpisodes } from "./episodes.ts";
+import { applyPatch, applyProposals, episodesFile, loadEpisodes, parsePatch, proposals, writeEpisodes } from "./episodes.ts";
 import { fixtureDir, fixtureFiles, writeFixture } from "./fixture.ts";
 import { selectorOf } from "./locators.ts";
 import { codePoints, compareText } from "../../util/codepoints.ts";
@@ -679,9 +679,10 @@ function openSite(root: string, site: string, create: boolean): number | null {
   }
 }
 
-export function save(root: string, flow: Json): string {
+export function save(root: string, flow: Json, clearEpisodes = false): string {
+  const valid = checkName(flow["name"]);
   const folder = openSite(root, flow["site"], true) as number;
-  const name = `${checkName(flow["name"])}.json`;
+  const name = `${valid}.json`;
   const data = Buffer.from(dumps(pyValue(flow), "indented", false, false, 1), "utf8");
   if (data.length > MAX_FLOW) {
     closeFd(folder);
@@ -692,14 +693,41 @@ export function save(root: string, flow: Json): string {
     );
   }
   const temp = `.${name}.${process.pid}.tmp`;
+  const sidecar = episodesFile(valid);
+  const staged = `.${sidecar}.${process.pid}.rm.tmp`;
+  let stagedEpisodes = false;
   try {
     const fd = openPrivateFile(temp, folder, O_WRONLY | O_CREAT | O_TRUNC);
     try {
-      writeAllFd(fd, data);
-    } finally {
-      closeFd(fd);
+      try {
+        writeAllFd(fd, data);
+      } finally {
+        closeFd(fd);
+      }
+      if (clearEpisodes) {
+        try {
+          if ((entryInfo(folder, sidecar).mode & 0o170000) === 0o040000) {
+            throw new BrowseError(`Can't remove recorded runs ${sidecar} for ${flow["site"]}: it's a folder`);
+          }
+          renameAt(folder, sidecar, staged);
+          stagedEpisodes = true;
+        } catch (error) {
+          if (codeOf(error) !== "ENOENT") throw error;
+        }
+      }
+      renameAt(folder, temp, name);
+    } catch (error) {
+      if (stagedEpisodes) {
+        try {
+          renameAt(folder, staged, sidecar);
+        } catch {}
+      }
+      try {
+        unlinkAt(folder, temp);
+      } catch {}
+      throw error;
     }
-    renameAt(folder, temp, name);
+    if (stagedEpisodes) unlinkQuietly(staged, folder);
   } finally {
     closeFd(folder);
   }
@@ -781,11 +809,13 @@ export function listing(root: string, site: string | null = null): Json[] {
 }
 
 export function remove(root: string, site: string, name: string): boolean {
+  const valid = checkName(name);
   const folder = openSite(root, site, false);
   if (folder === null) return false;
   try {
+    unlinkQuietly(episodesFile(valid), folder);
     try {
-      unlinkAt(folder, `${checkName(name)}.json`);
+      unlinkAt(folder, `${valid}.json`);
     } catch (error) {
       if (codeOf(error) === "ENOENT") return false;
       throw error;
@@ -868,8 +898,12 @@ function showText(flow: Json): string {
 export function runLocal(root: string, args: string[], pageUrl: string | null = null): Result {
   const action = args[0] ?? "list";
   if (action === "list") {
-    const [, positional] = parse(args.slice(1), SITE_FLAGS);
-    const site = positional.length > 0 ? checkSite(siteOf(positional[0] as string) || (positional[0] as string)) : null;
+    const [options, positional] = parse(args.slice(1), SITE_FLAGS);
+    if (positional.length > 1 || (positional.length > 0 && options["site"] !== undefined)) {
+      throw new Usage("Usage: ardia browse flow list [site] | --site <site>");
+    }
+    const given = positional[0] ?? (options["site"] as string | undefined);
+    const site = given === undefined ? null : checkSite(siteOf(given) || given);
     const rows = listing(root, site);
     return new Result({ flows: rows }, listingText(rows), true);
   }
@@ -1139,7 +1173,7 @@ export async function cmdFlow(ctx: Ctx, argv: string[]): Promise<Result> {
       Boolean(options["actions"]),
     );
     validate(flow);
-    const path = save(root, flow);
+    const path = save(root, flow, true);
     let fixture: string[] = [];
     if (options["fixture"]) fixture = saveFixture(ctx, options["fixture"] as string, flow, steps, log.knownSecrets());
     log.savedThrough = Math.max(log.savedThrough, (steps.at(-1) as Step).seq);

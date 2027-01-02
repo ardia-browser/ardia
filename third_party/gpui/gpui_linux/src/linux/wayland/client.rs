@@ -6033,7 +6033,9 @@ mod tests {
     }
 
     impl crate::linux::wayland::clipboard::ReceiveData for FakeDataOffer {
-        fn receive_data(&self, _: String, _: BorrowedFd<'_>) {}
+        fn receive_data(&self, _: String, _: BorrowedFd<'_>) -> bool {
+            true
+        }
     }
 
     fn drag_state() -> DragState<FakeDataOffer, &'static str> {

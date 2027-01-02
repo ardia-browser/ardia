@@ -11,6 +11,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "ui/gfx/geometry/size.h"
+#include "chrome/browser/ardia/ac_auto_pip.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_window_manager.h"
 #include "components/performance_manager/public/graph/page_node.h"
@@ -287,8 +288,15 @@ void LinuxPageMedia::RequestPictureInPicture(const base::ListValue& args, bool a
   pending_picture_in_picture_ = std::move(done);
   picture_in_picture_timer_.Start(FROM_HERE, kPictureInPictureWait,
       base::BindOnce(&LinuxPageMedia::FinishPictureInPicture, weak_factory_.GetWeakPtr()));
-  if (route == LinuxPictureInPictureRoute::kMediaSession) return session->EnterPictureInPicture();
-  if (!content::ArdiaLinuxRequestPictureInPicture(contents, *player)) FinishPictureInPicture();
+  if (route == LinuxPictureInPictureRoute::kMediaSession) {
+    ardia::NotePictureInPictureRequest(contents);
+    return session->EnterPictureInPicture();
+  }
+  if (content::ArdiaLinuxRequestPictureInPicture(contents, *player)) {
+    ardia::NotePictureInPictureRequest(contents);
+  } else {
+    FinishPictureInPicture();
+  }
 }
 
 void LinuxPageMedia::TitleWasSet(content::NavigationEntry*) {

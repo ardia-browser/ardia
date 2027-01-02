@@ -15,12 +15,16 @@ import { need, parse } from "./parse.ts";
 import { noteManagedThrottle } from "../changes/throttle.ts";
 import { LEAN_UNSUPPORTED, setInstantMotion, setLeanMode } from "./setup.ts";
 import { parseFloatText, parseIntText } from "../../util/numbers.ts";
+import { splitCsv } from "../../util/space.ts";
 
 export const OFFSCREEN_TIMEOUT = 10.0;
 export const NEEDS_HIDDEN_TAB =
   "`set viewport` works on a tab this session opened that has never been shown: Ardia takes it off-screen first, so " +
   "an emulated page is never on screen";
 export const OPEN_ONE = "Open one with `ardia browse open <url>` (without --show) and set its viewport there";
+const COLOR_SCHEMES = ["dark", "light", "no-preference"];
+const MEDIA_WORDS = [...COLOR_SCHEMES, "reduced-motion"];
+const SWITCH_WORDS = ["on", "off", "true", "false", "1", "0"];
 export const SET_USAGE = "set viewport|device|geo|offline|headers|credentials|media ...";
 
 type Device = [number, number, number, boolean, string | null];
@@ -49,6 +53,7 @@ async function overridden(page: Page, method: string, params: Record<string, unk
 
 function viewport(args: string[]): { width: number; height: number; deviceScaleFactor: number; mobile: boolean } {
   need(args, 3, "set viewport <w> <h> [scale] | reset");
+  if (args.length > 4) throw new Usage("Usage: ardia browse set viewport <w> <h> [scale] | reset");
   const width = Number(parseIntText(args[1] as string));
   const height = Number(parseIntText(args[2] as string));
   const deviceScaleFactor = args.length > 3 ? parseFloatText(args[3] as string) : 1;
@@ -60,6 +65,7 @@ function viewport(args: string[]): { width: number; height: number; deviceScaleF
 
 function coordinates(args: string[]): { latitude: number; longitude: number } {
   need(args, 3, "set geo <lat> <lng>");
+  if (args.length > 3) throw new Usage("Usage: ardia browse set geo <lat> <lng>");
   const latitude = parseFloatText(args[1] as string);
   const longitude = parseFloatText(args[2] as string);
   if (!(Math.abs(latitude) <= 90 && Math.abs(longitude) <= 180)) throw new Usage("set geo takes latitude from -90 to 90 and longitude from -180 to 180", null, "bad_value");
@@ -114,7 +120,8 @@ function originOf(page: Page): string | null {
 
 async function setPermission(ctx: Ctx, page: Page, args: string[]): Promise<Result> {
   need(args, 2, "set permission geolocation|notifications|camera|microphone|clipboard [more …]");
-  const names = args.slice(1).flatMap((part) => part.split(",")).filter((part) => part);
+  const names = args.slice(1).flatMap((part) => splitCsv(part));
+  need(names, 1, "set permission geolocation|notifications|camera|microphone|clipboard [more …]");
   const unknown = names.filter((name) => !Object.hasOwn(PERMISSIONS, name));
   if (unknown.length > 0) throw new Usage(`Unknown permission: ${unknown.join(", ")} (${Object.keys(PERMISSIONS).join(", ")})`);
   const origin = originOf(page);
@@ -128,7 +135,7 @@ async function setPermission(ctx: Ctx, page: Page, args: string[]): Promise<Resu
 
 async function setCredentials(ctx: Ctx, argv: string[]): Promise<Result> {
   const named = argv[0] as string;
-  if (argv.length < 3) throw new Usage(`Usage: ardia browse set ${named} <user> <pass>`);
+  if (argv.length !== 3) throw new Usage(`Usage: ardia browse set ${named} <user> <pass>`);
   const username = argv[1] as string;
   const password = argv[2] as string;
   const page = await ctx.state.page();
@@ -142,6 +149,31 @@ async function setCredentials(ctx: Ctx, argv: string[]): Promise<Result> {
   return new Result({ username });
 }
 
+function switchedOn(args: string[]): boolean {
+  const raw = (args[1] ?? "on").toLowerCase();
+  if (args.length > 2 || !SWITCH_WORDS.includes(raw)) throw new Usage(`set ${args[0]} on|off`);
+  return raw === "on" || raw === "true" || raw === "1";
+}
+
+function mediaFeatures(args: string[]): Record<string, string>[] {
+  const words = args.slice(1);
+  const unknown = words.find((word) => !MEDIA_WORDS.includes(word));
+  if (unknown !== undefined) throw new Usage(`set media takes ${MEDIA_WORDS.join(", ")}, not ${unknown}`);
+  const schemes = words.filter((value) => COLOR_SCHEMES.includes(value));
+  if (schemes.length > 1) throw new Usage(`set media takes one of ${COLOR_SCHEMES.join(", ")}, not ${schemes.join(" and ")}`);
+  const features: Record<string, string>[] = [];
+  const scheme = schemes[0];
+  if (scheme) features.push({ name: "prefers-color-scheme", value: scheme });
+  if (words.includes("reduced-motion")) features.push({ name: "prefers-reduced-motion", value: "reduce" });
+  return features;
+}
+
+function motionInstant(args: string[]): boolean {
+  const raw = (args[1] ?? "instant").toLowerCase();
+  if (args.length > 2 || (raw !== "instant" && raw !== "normal")) throw new Usage("set motion instant|normal");
+  return raw === "instant";
+}
+
 export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
   if (argv[0] === "credentials" || argv[0] === "auth") return setCredentials(ctx, argv);
   const [, args] = parse(argv);
@@ -151,6 +183,10 @@ export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
   const size = setting === "viewport" && !reset ? viewport(args) : null;
   const location = setting === "geo" ? coordinates(args) : null;
   const headers = setting === "headers" ? headerValues(args) : null;
+  const offline = setting === "offline" ? switchedOn(args) : null;
+  const userFeatures = setting === "media" ? mediaFeatures(args) : null;
+  const lean = setting === "lean" ? switchedOn(args) : null;
+  const motion = setting === "motion" ? motionInstant(args) : null;
   const page = await ctx.state.page();
   refuseOnBorrowed(ctx, page, `change the ${setting} of`);
   try {
@@ -186,7 +222,7 @@ export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
       const [width, height, scale, mobile, agent] = device;
       await overridden(page, "Emulation.setTouchEmulationEnabled", { enabled: mobile });
       await overridden(page, "Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: scale, mobile });
-      if (agent) await overridden(page, "Emulation.setUserAgentOverride", { userAgent: agent });
+      await overridden(page, "Emulation.setUserAgentOverride", { userAgent: agent ?? "" });
       ctx.state.leases.add("emulation");
       return new Result({ device: wanted, width, height });
     }
@@ -196,8 +232,7 @@ export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
       ctx.state.leases.add("emulation");
       return new Result({ latitude, longitude });
     }
-    if (setting === "offline") {
-      const offline = ["on", "true", "1"].includes((args[1] ?? "on").toLowerCase());
+    if (offline !== null) {
       await page.enableNetwork();
       await overridden(page, "Network.emulateNetworkConditions", { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
       ctx.state.leases.add("emulation");
@@ -210,11 +245,7 @@ export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
       const names = Object.keys(headers);
       return new Result({ headers: names.sort() });
     }
-    if (setting === "media") {
-      const userFeatures: Record<string, string>[] = [];
-      const scheme = args.slice(1).find((value) => ["dark", "light", "no-preference"].includes(value));
-      if (scheme) userFeatures.push({ name: "prefers-color-scheme", value: scheme });
-      if (args.slice(1).includes("reduced-motion")) userFeatures.push({ name: "prefers-reduced-motion", value: "reduce" });
+    if (userFeatures !== null) {
       const effective = page.overrides.has("Animation.setPlaybackRate")
         ? [...userFeatures.filter((item) => item["name"] !== "prefers-reduced-motion"), { name: "prefers-reduced-motion", value: "reduce" }]
         : userFeatures;
@@ -223,28 +254,20 @@ export async function cmdSet(ctx: Ctx, argv: string[]): Promise<Result> {
       ctx.state.leases.add("emulation");
       return new Result({ features: effective });
     }
-    if (setting === "lean") {
-      if (args.length > 2) throw new Usage("set lean on|off");
-      const raw = (args[1] ?? "on").toLowerCase();
-      if (!["on", "off", "true", "false", "1", "0"].includes(raw)) throw new Usage("set lean on|off");
-      const enabled = raw === "on" || raw === "true" || raw === "1";
-      const { mode, active } = await setLeanMode(ctx.state, page, enabled, true);
-      if (enabled && mode === "unsupported") throw new BrowseError(`Lean mode isn't on: ${LEAN_UNSUPPORTED}; update Ardia for its engine filter`, null, "lean_unsupported");
-      const text = enabled ? "✓ Lean mode on (images, fonts and media blocked)" : active ? "✓ This session's lean lease released (another session still keeps lean mode on)" : "✓ Lean mode off";
+    if (lean !== null) {
+      const { mode, active } = await setLeanMode(ctx.state, page, lean, true);
+      if (lean && mode === "unsupported") throw new BrowseError(`Lean mode isn't on: ${LEAN_UNSUPPORTED}; update Ardia for its engine filter`, null, "lean_unsupported");
+      const text = lean ? "✓ Lean mode on (images, fonts and media blocked)" : active ? "✓ This session's lean lease released (another session still keeps lean mode on)" : "✓ Lean mode off";
       const payload: Record<string, unknown> = { lean: active, mode };
-      if (!enabled && active) payload["heldByOtherSession"] = true;
+      if (!lean && active) payload["heldByOtherSession"] = true;
       return new Result(payload, text);
     }
-    if (setting === "motion") {
-      if (args.length > 2) throw new Usage("set motion instant|normal");
-      const raw = (args[1] ?? "instant").toLowerCase();
-      if (raw !== "instant" && raw !== "normal") throw new Usage("set motion instant|normal");
-      const enabled = raw === "instant";
-      const { active } = await setInstantMotion(ctx.state, page, enabled);
-      if (!enabled && active) {
+    if (motion !== null) {
+      const { active } = await setInstantMotion(ctx.state, page, motion);
+      if (!motion && active) {
         return new Result({ motion: "instant", heldByOtherSession: true }, "✓ This session's instant motion released (another session still keeps it on)");
       }
-      return new Result({ motion: enabled ? "instant" : "normal" }, enabled ? "✓ Instant motion on (animations collapsed)" : "✓ Motion restored to normal");
+      return new Result({ motion: motion ? "instant" : "normal" }, motion ? "✓ Instant motion on (animations collapsed)" : "✓ Motion restored to normal");
     }
     if (setting === "permission" || setting === "permissions") return await setPermission(ctx, page, args);
   } catch (error) {

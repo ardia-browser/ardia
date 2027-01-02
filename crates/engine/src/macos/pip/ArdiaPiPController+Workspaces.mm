@@ -59,6 +59,7 @@ NSWindowCollectionBehavior LittleWindowBehavior(NSWindow *window, NSWindowCollec
 __weak NSWindow *gPopupOpener;
 __weak NSWindow *gOpeningPopup;
 uint64_t gPopupGeneration;
+const char kLevelBeforeFloating = 0;
 
 BOOL FollowsToActiveSpace(NSWindow *opener) {
   return MarkedToJoinFullScreenSpaces(opener) && (opener.collectionBehavior & NSWindowCollectionBehaviorMoveToActiveSpace);
@@ -103,6 +104,30 @@ void FollowLittleWindow(Class windowClass) {
       }
       ((void (*)(id, SEL, NSWindowCollectionBehavior))original)(window, @selector(setCollectionBehavior:), behavior);
       if (opening) FloatWithOpener(window, gPopupOpener);
+    };
+  });
+}
+
+void SetLevelBeforeFloating(NSWindow *window, NSNumber *level) {
+  objc_setAssociatedObject(window, &kLevelBeforeFloating, level, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+void FloatWhileAttached(Class windowClass) {
+  ardia_runtime::ReplaceMethod(windowClass, @selector(addChildWindow:ordered:), ^id(IMP original) {
+    return ^(NSWindow *parent, NSWindow *child, NSWindowOrderingMode place) {
+      ((void (*)(id, SEL, NSWindow *, NSWindowOrderingMode))original)(parent, @selector(addChildWindow:ordered:), child, place);
+      if (parent.level < NSFloatingWindowLevel || child.level >= parent.level || ![child isKindOfClass:windowClass]) return;
+      if (!objc_getAssociatedObject(child, &kLevelBeforeFloating)) SetLevelBeforeFloating(child, @(child.level));
+      child.level = parent.level;
+    };
+  });
+  ardia_runtime::ReplaceMethod(windowClass, @selector(removeChildWindow:), ^id(IMP original) {
+    return ^(NSWindow *parent, NSWindow *child) {
+      ((void (*)(id, SEL, NSWindow *))original)(parent, @selector(removeChildWindow:), child);
+      NSNumber *level = objc_getAssociatedObject(child, &kLevelBeforeFloating);
+      if (!level || child.parentWindow) return;
+      SetLevelBeforeFloating(child, nil);
+      child.level = level.integerValue;
     };
   });
 }
@@ -199,7 +224,9 @@ void ardia_host::ChromeAppWindowFrom(NSWindow *opener) {
 @implementation ArdiaPiPController (Workspaces)
 
 + (void)installWorkspaceHooks {
-  FollowLittleWindow(NSClassFromString(@"NativeWidgetMacNSWindow"));
+  Class chrome = NSClassFromString(@"NativeWidgetMacNSWindow");
+  FollowLittleWindow(chrome);
+  FloatWhileAttached(chrome);
   Class frameless = NSClassFromString(@"NativeWidgetMacFramelessNSWindow");
   if (!frameless) return;
   AnswerSystemFloatingSubrole(frameless);

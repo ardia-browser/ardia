@@ -439,7 +439,7 @@ a Windows build needs.
 | `chromium-closed-tabs-file-forgets.patch` | applies | OS-neutral | Shared; the file of closed tabs keeps no older copy after history is removed or cleared |
 | `chromium-hosted-browsers-no-session-service.patch` | applies | OS-neutral | Shared; for ArdiaCore's windows and hooks, inert until a Windows ArdiaCore uses them |
 | `chromium-favicon-peek-without-recovery.patch` | applies | OS-neutral | Shared; the shared layer's `ac_favicons.cc` (compiled on Windows) calls the function it adds |
-| `chromium-auto-pip-global-switch.patch` | applies | OS-neutral | Shared; nothing more |
+| `chromium-auto-pip-global-switch.patch` | applies | OS-neutral | The Windows app reads the same site block before requesting PiP. The shared window manager also checks hidden page requests. |
 | `chromium-linux-auto-pip.patch` | applies (`linux,win`) | OS-neutral | `g_ardia_linux_tab_shown`, `-auto_pip_requested`: null hooks in the auto picture-in-picture helpers; the feature switches it adds in `BasicStartupComplete` stay `IS_LINUX`, so Windows keeps Chrome's own |
 | `chromium-linux-pip-placement.patch` | applies (`linux,win`) | OS-neutral | `PrepareArdiaPictureInPicture` stays `IS_LINUX` (the Linux layer defines it), so Windows compiles stock |
 | `chromium-linux-page-status.patch` | applies (`linux,win`) | OS-neutral | Null hooks for the status URL, hang dialogs and drag end in `BrowserWebContentsDelegate`; inert until the desktop host sets them |
@@ -560,6 +560,7 @@ a Windows build needs.
 | `chromium-restored-form-state-until-restored.patch` | applies | OS-neutral | Shared; a tab reopened and closed again keeps its form values, and a ticked checkbox or chosen radio button survives closing the tab, on Windows as on macOS and Linux |
 | `chromium-webrtc-audio-extension-renumber.patch` | applies | OS-neutral | Shared; a call that gives an audio header extension a new number no longer crashes the page |
 | `chromium-back-to-opener-deferred-activation.patch` | applies | OS-neutral | Shared; `back_to_opener::TabCloseObserver::WebContentsDestroyed` runs the same `TabStripModel` teardown path on Windows (`DesktopHostCore::DeleteClosedTab` -> `DetachAndDeleteWebContentsAt`), so opener activation is deferred there too (#20226) |
+| `chromium-web-request-auth-headers.patch` | applies | OS-neutral | Shared; Windows uses the same Chromium webRequest response-header helpers for authentication challenges without response headers (#20229) |
 
 The plan (`series_win.py`) applies the shared patches marked "applies" in series order, followed by the
 [Windows-only patches](#windows-only-patches) in `series-win`. `test_patch_docs.py` fails when a

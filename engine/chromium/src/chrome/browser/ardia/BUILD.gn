@@ -5,6 +5,8 @@ assert(is_mac || is_linux)
 ardia_sources = [
   "ac_adaptive_dark.cc",
   "ac_adaptive_dark_policy.h",
+  "ac_auto_pip.cc",
+  "ac_auto_pip.h",
   "ac_autofill.cc",
   "ac_autofill_edit.cc",
   "ac_autofill_import.cc",
@@ -120,6 +122,7 @@ ardia_sources = [
   "ac_extensions_install_crx.cc",
   "ac_extensions_load_health.cc",
   "ac_extensions_reload.cc",
+  "ac_extensions_reload.h",
   "ac_extensions_sync.cc",
   "ac_extensions_sync_apply.cc",
   "ac_extensions_sync_approval.cc",
@@ -222,6 +225,7 @@ if (is_linux) {
     "pip/ac_pip_hyprland.cc",
     "pip/ac_pip_hyprland.h",
     "pip/ac_pip_linux.cc",
+    "pip/ac_pip_wayland_linux.cc",
   ]
 
   action("engine_dispatch_registry") {

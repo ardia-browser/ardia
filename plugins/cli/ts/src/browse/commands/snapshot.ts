@@ -35,7 +35,7 @@ const FLAGS = {
   "--interactive": "bool",
   "--compact": "bool",
   "--depth": "value",
-  "--selector": "value",
+  "--selector": "multi",
   "--urls": "bool",
   "--cursor": "bool",
   "--diff": "bool",
@@ -462,10 +462,13 @@ function pairedOutput(shown: string, built: PairedBuilt): string {
 }
 
 async function snapshotFind(ctx: Ctx, argv: string[]): Promise<Result> {
-  const [options, args] = parse(argv, { "--all": "bool", "--no-modal-scope": "bool", "--interactive": "bool", "--selector": "value" }, { "-i": "--interactive", "-s": "--selector" });
+  const [options, args] = parse(argv, { "--all": "bool", "--no-modal-scope": "bool", "--interactive": "bool", "--selector": "multi" }, { "-i": "--interactive", "-s": "--selector" });
+  const selectors = (options["selector"] as string[] | undefined) ?? [];
+  if (selectors.length > 1) throw new Usage("Usage: ardia browse snapshot find <query> [-i] [-s <sel>] [--all]");
+  if (selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("-s/--selector needs a selector");
   need(args, 1, "snapshot find <query> [-i] [-s sel] [--all]");
   const query = args.join(" ");
-  const selector = (options["selector"] as string | undefined) ?? null;
+  const selector = selectors[0] ?? null;
   const page = await ctx.state.page();
   await page.refreshFrames();
   const limit = limitOf(ctx);
@@ -508,7 +511,15 @@ async function snapshotFind(ctx: Ctx, argv: string[]): Promise<Result> {
 export async function cmdSnapshot(ctx: Ctx, argv: string[]): Promise<Result> {
   if (argv[0] === "find") return snapshotFind(ctx, argv.slice(1));
   const [options, args] = parse(argv, { ...FLAGS }, ALIASES);
-  const selector = (options["selector"] as string | undefined) || (args[0] ?? null);
+  const selectors = (options["selector"] as string[] | undefined) ?? [];
+  if (selectors.length + args.length > 1) {
+    throw new Usage("Usage: ardia browse snapshot [<selector> | -s <selector>] [-i] [-c] [-d <n>] [-u] [--diff | --diff-new] [--all] [--cached] [--fold] [--with-screenshot <png>]");
+  }
+  if (selectors.length === 1 && (selectors[0] === "" || selectors[0] === "--")) throw new Usage("-s/--selector needs a selector");
+  if (args.length === 1 && args[0] === "") {
+    throw new Usage("Usage: ardia browse snapshot [<selector> | -s <selector>] [-i] [-c] [-d <n>] [-u] [--diff | --diff-new] [--all] [--cached] [--fold] [--with-screenshot <png>]");
+  }
+  const selector = selectors[0] ?? args[0] ?? null;
   const depth = intOption(options["depth"]);
   if (options["diff"] && (selector || depth !== null)) throw new Usage("snapshot --diff compares the whole page, so it takes no -s or -d");
   if (options["diff_new"] && (selector || depth !== null)) throw new Usage("snapshot --diff-new compares the whole page, so it takes no -s or -d");

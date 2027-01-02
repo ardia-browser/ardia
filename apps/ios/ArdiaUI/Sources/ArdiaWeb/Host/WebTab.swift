@@ -42,6 +42,7 @@ public final class WebTab: NSObject {
   private var refusedSite: UntrustedSite?
   private var committedGeneration = 0
   private var startedGeneration = 0
+  var loads: [Int] { [startedGeneration, committedGeneration] }
   private let mediaProxy = ScriptMessageProxy()
   let loginProxy = ScriptMessageProxy()
   let zapProxy = ScriptMessageProxy()

@@ -15,7 +15,7 @@ import { Ctx, wantsShow } from "./ctx.ts";
 import { whileInFront } from "../state/front.ts";
 import { TimedOut, within } from "../changes/observe.ts";
 import { register } from "./index.ts";
-import { need, normalizeUrl, parse } from "./parse.ts";
+import { normalizeUrl, parse } from "./parse.ts";
 import { openingTab } from "./opening.ts";
 import { leanOffNotice, pageModes } from "./setup.ts";
 
@@ -141,9 +141,11 @@ export async function copyTarget(
         if (!quiet(error)) throw error;
       });
     }
-    const seen = await appTabMap(state, Math.min(WINDOWS_TIMEOUT * 2, left()), (rows) => {
-      const row = rows.find((one) => one.id === clone);
-      loading = !preserved && row !== undefined && typeof row["targetId"] !== "string" && !isErrorPageUrl(row["url"]);
+    const seen = await appTabMap(state, Math.min(WINDOWS_TIMEOUT * 2, left()), {
+      listed(rows) {
+        const row = rows.find((one) => one.id === clone);
+        loading = !preserved && row !== undefined && typeof row["targetId"] !== "string" && !isErrorPageUrl(row["url"]);
+      },
     }).catch((error: unknown) => {
       if (error instanceof Cancelled) throw error;
       return new Map<string, string>();
@@ -306,13 +308,25 @@ export async function cmdTab(ctx: Ctx, argv: string[]): Promise<Result> {
   if (action !== "clone" && CLONE_ONLY.some((key) => options[key] !== undefined)) {
     throw new Usage("--tab, --foreground and --fresh only apply to `tab clone`");
   }
+  if (args.length > (["new", "close", "focus"].includes(action) ? 2 : 1)) {
+    throw new Usage("Usage: ardia browse tab [list] | new [url] | clone [--tab <tab>] | active | focus [tab] | close [tab] | <tab>");
+  }
   const state = ctx.state;
   await state.connect();
   if (action === "list") {
     await state.refreshTargets();
-    const all = state.describeTabs(await appTabMap(state));
+    let warning: string | null = null;
+    const apps = await appTabMap(state, undefined, {
+      onTimeout() {
+        warning = "Ardia's window list timed out. Tab details may be incomplete.";
+      },
+    });
+    const all = state.describeTabs(apps);
     const tabs = profile === null ? all : await tabsInProfile(state, all, profile);
-    return new Result({ tabs }, tabs.map((tab) => tabLine(tab, state.session)).join("\n") || "No tabs");
+    const empty = warning ? "No matching tabs in the partial results" : "No tabs";
+    const result = new Result(warning ? { tabs, warning } : { tabs }, tabs.map((tab) => tabLine(tab, state.session)).join("\n") || empty);
+    result.notice = warning;
+    return result;
   }
   if (action === "new") {
     const label = (options["label"] as string | undefined) ?? null;
@@ -434,7 +448,7 @@ export async function focusTabCmd(ctx: Ctx, which: string | undefined): Promise<
 
 export async function cmdWindow(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  if (args.length === 0 || args[0] !== "new") throw new Usage("Usage: ardia browse window new [url]");
+  if (args.length === 0 || args.length > 2 || args[0] !== "new") throw new Usage("Usage: ardia browse window new [url]");
   const page = await openingTab(ctx.state, { activate: true }, (created) => newTab(ctx, args[1] ?? null, null, true, false, created));
   return new Result({ tabId: ctx.state.tabId(page.targetId), url: page.url }, page.url || "about:blank");
 }
@@ -467,7 +481,7 @@ function pyRound(value: number): number {
 
 export async function cmdFrame(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
-  need(args, 1, "frame <selector|@ref|name|url|main>");
+  if (args.length !== 1) throw new Usage("Usage: ardia browse frame <selector|@ref|name|url|main>");
   const state = ctx.state;
   let page = await state.page();
   await page.refreshFrames();
@@ -531,7 +545,9 @@ function noDialogShowing(error: unknown): boolean {
 export async function cmdDialog(ctx: Ctx, argv: string[]): Promise<Result> {
   const [, args] = parse(argv);
   const action = args[0] ?? "status";
-  if (action !== "status" && action !== "accept" && action !== "dismiss") throw new Usage("Usage: ardia browse dialog accept [text] | dismiss | status");
+  if ((action !== "status" && action !== "accept" && action !== "dismiss") || (action !== "accept" && args.length > 1)) {
+    throw new Usage("Usage: ardia browse dialog accept [text] | dismiss | status");
+  }
   const page = await ctx.state.page(null, true);
   const dialog = page.dialog;
   if (action === "status") {

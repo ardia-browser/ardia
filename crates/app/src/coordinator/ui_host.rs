@@ -1138,7 +1138,7 @@ impl UiHost for AppCoordinator {
 
     fn save_onboarding(&self, record: ui::OnboardingRecord) {
         if let Some(dir) = self.config.data_dir.clone() {
-            std::thread::spawn(move || crate::onboarding_doc::write(&dir, &record));
+            self.onboarding_writes.write(dir, record);
         }
     }
 

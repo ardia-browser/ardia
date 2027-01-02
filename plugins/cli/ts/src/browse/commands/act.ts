@@ -319,7 +319,7 @@ async function cmdFill(ctx: Ctx, argv: string[]): Promise<Result> {
     const best = uniqueMatch(text, found) ? text : (found[0] as Item).text;
     result = withText(
       result,
-      `${result.text}\n→ ${found.length} suggestion${found.length !== 1 ? "s" : ""} showing, none picked. ` + `To pick one: ardia browse select ${selector} ${quoteShellWord(best)}`,
+      `${result.text}\n→ ${found.length} suggestion${found.length !== 1 ? "s" : ""} showing, none picked. ` + `To pick one: ardia browse select ${quoteShellWord(selector)} ${quoteShellWord(best)}`,
       { suggestions: found.map((item) => item.text) },
     );
   }
@@ -910,7 +910,7 @@ async function cmdMouse(ctx: Ctx, argv: string[]): Promise<Result> {
     return new Result({ moved: true });
   }
   if (action === "down" || action === "up") {
-    const button = mouseButton(args.length > 1 ? args[1] : null);
+    const button = mouseButton((options["button"] as string | undefined) ?? args[1]);
     const run = action === "down" ? () => mouse.down(button) : () => mouse.up(button);
     const [x, y] = mouse.position;
     const over = await overFrame(page, x, y);

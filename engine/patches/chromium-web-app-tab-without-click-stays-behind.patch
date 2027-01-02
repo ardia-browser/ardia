@@ -1,6 +1,6 @@
 --- a/chrome/browser/ui/navigator/browser_navigator.cc
 +++ b/chrome/browser/ui/navigator/browser_navigator.cc
-@@ -1120,6 +1120,14 @@
+@@ -1122,6 +1122,14 @@
        params->user_gesture == false) {
      params->window_action = NavigateParams::WindowAction::kShowWindowInactive;
    }

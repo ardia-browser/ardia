@@ -1,6 +1,6 @@
 import { dumps, type Value } from "../../json.ts";
 import { codeOf } from "../../paths.ts";
-import { renameAt } from "../../libc.ts";
+import { renameAt, unlinkAt } from "../../libc.ts";
 import { plainParams } from "../cdp/params.ts";
 import { BrowseError, Usage } from "../daemon-errors.ts";
 import { pyValue } from "../daemon/render.ts";
@@ -62,11 +62,18 @@ export function writeEpisodes(root: string, site: string, name: string, episodes
   try {
     const fd = openPrivateFile(temp, dir, O_WRONLY | O_CREAT | O_TRUNC);
     try {
-      writeAllFd(fd, data);
-    } finally {
-      closeFd(fd);
+      try {
+        writeAllFd(fd, data);
+      } finally {
+        closeFd(fd);
+      }
+      renameAt(dir, temp, file);
+    } catch (error) {
+      try {
+        unlinkAt(dir, temp);
+      } catch {}
+      throw error;
     }
-    renameAt(dir, temp, file);
   } finally {
     closeFd(dir);
   }

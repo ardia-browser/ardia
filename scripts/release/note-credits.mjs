@@ -10,9 +10,13 @@ For each "Thanks, [@handle](<PR>)" it checks who wrote that PR: whose PR it cont
 Exits 0 when they are thanked, 1 when someone is missing, 64 for a wrong command.`;
 const AT_ONCE = 8;
 const TOOLS = /\[bot\]$|^(?:claude|codex|copilot|cursoragent|web-flow)$/i;
-const CREDIT = new RegExp(`\\[@([\\w-]+)\\]\\(https://github\\.com/${REPO}/pull/(\\d+)\\)`, "g");
-const TAKEN_OVER = /\b(?:continu(?:es|ation|ing)|carr(?:y|ies|ied)|tak(?:es?|en|ing) over|takeover)\b[^\n]{0,90}?(?:#|\/pull\/)(\d+)\b/gi;
-const NAMED = /(?:#|\/pull\/)(\d+)\b/g;
+const REPO_PATTERN = REPO.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const LOCAL_REF = `(?:(?:${REPO_PATTERN}|PR)?#|https://github\\.com/${REPO_PATTERN}/pull/)(\\d+)\\b`;
+const REF = `(?<![\\w./-])${LOCAL_REF}`;
+const CREDIT = new RegExp(`\\[@([\\w-]+)\\]\\(https://github\\.com/${REPO_PATTERN}/pull/(\\d+)\\)`, "g");
+const TAKEN_OVER = new RegExp(`(?<!\\b(?:cannot|not|never|without|no\\s+longer)\\s+(?:to\\s+)?)(?<!n['’]t\\s+(?:to\\s+)?)\\b(?:continu(?:es|ation|ing)|carr(?:y|ies|ied)|tak(?:es?|en|ing) over|takeover|supersed(?:es?|ing))\\b(?:(?!\\n|[.!?](?:\\s|$)).){0,90}?${REF}`, "gi");
+const NEXT_REF = new RegExp(`^(?:[ \\t]*,[ \\t]*(?:and[ \\t]+)?|[ \\t]+and[ \\t]+|[ \\t]*[&/][ \\t]*)(?:PR[ \\t]+)?${LOCAL_REF}`, "i");
+const NAMED = new RegExp(REF, "gi");
 const NOREPLY = /^co-authored-by:.*<(?:\d+\+)?([\w-]+)@users\.noreply\.github\.com>/gim;
 
 export const PULL_FIELDS = "{login: .user.login, title, body}";
@@ -22,18 +26,33 @@ export const handles = (list) => list.split("\n").map((line) => line.trim().toLo
 const same = (a, b) => a.toLowerCase() === b.toLowerCase();
 const creditsIn = (text) => [...text.matchAll(CREDIT)].map(([, login, number]) => ({ login, number }));
 
+function takenOverRefs(text) {
+  const refs = [];
+  const matcher = new RegExp(TAKEN_OVER);
+  for (let match; (match = matcher.exec(text)); ) {
+    refs.push(match[1]);
+    let at = matcher.lastIndex;
+    for (let next; (next = NEXT_REF.exec(text.slice(at))); ) {
+      refs.push(next[1]);
+      at += next[0].length;
+    }
+    matcher.lastIndex = at;
+  }
+  return refs;
+}
+
 async function writersOf(number, { pull, commits, team, owner }) {
   const merged = await pull(number);
   if (!merged) return [];
   const text = `${merged.title}\n${merged.body ?? ""}`;
-  const links = [number, ...[...text.matchAll(NAMED)].map((match) => match[1])];
+  const continued = takenOverRefs(text);
+  const links = [...new Set([number, ...[...text.matchAll(NAMED)].map((match) => match[1]), ...continued])];
   const writers = new Map();
   const add = (login, why) => {
     if (!login || TOOLS.test(login) || writers.has(login.toLowerCase())) return;
     writers.set(login.toLowerCase(), { login, why, links });
   };
   if (!team.includes(merged.login.toLowerCase())) add(merged.login, "someone else opened it");
-  const continued = [...text.matchAll(TAKEN_OVER)].map((match) => match[1]);
   for (const from of new Set(continued.filter((candidate) => candidate !== number))) {
     const original = await pull(from);
     if (original && !same(original.login, merged.login) && !owner.includes(original.login.toLowerCase())) add(original.login, `it continues #${from}`);

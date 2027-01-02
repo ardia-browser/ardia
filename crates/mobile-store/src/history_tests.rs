@@ -246,3 +246,110 @@ fn equal_last_visits_order_by_url_and_limits_clamp_to_the_summary_limit() {
         }
     }
 }
+
+#[test]
+fn site_of_trims_leading_backslash_and_slash_separators() {
+    assert_eq!(site_of("https://\\user@example.com/x"), "example.com");
+}
+
+#[test]
+fn mobile_history_strips_bidi_overrides_on_write_and_legacy_read() {
+    let url = "https://invoice.example/";
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::schema::migrate(&mut conn).unwrap();
+    let tx = conn.transaction().unwrap();
+    let recorded = record(
+        &tx,
+        &VisitInput {
+            url: url.to_owned(),
+            title: "Invoice \u{202e}1234".to_owned(),
+            transition: Transition::Typed,
+            space_id: None,
+            visited_ms: 10,
+            is_private: false,
+        },
+    )
+    .unwrap()
+    .unwrap();
+    assert_eq!(recorded.title, "Invoice 1234");
+    update_visit(&tx, recorded.id, None, Some("Order \u{2067}56")).unwrap();
+    assert_eq!(by_id(&tx, recorded.id).unwrap().unwrap().title, "Order 56");
+    amend(&tx, recorded.id, None, Some("Receipt \u{202e}78")).unwrap();
+    insert_visit(
+        &tx,
+        &visit_at(99, "https://inserted.example/", "Bill \u{202e}90", 20),
+    )
+    .unwrap();
+    tx.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![100, "https://legacy.example/", "Invoice \u{202e}1234", 30],
+    )
+    .unwrap();
+    tx.commit().unwrap();
+
+    assert_eq!(
+        by_id(&conn, recorded.id).unwrap().unwrap().title,
+        "Receipt 78"
+    );
+    assert_eq!(by_id(&conn, 99).unwrap().unwrap().title, "Bill 90");
+    assert_eq!(by_id(&conn, 100).unwrap().unwrap().title, "Invoice 1234");
+    assert_eq!(newest(&conn, 1).unwrap()[0].title, "Invoice 1234");
+    assert_eq!(page(&conn, None, &[], 1).unwrap()[0].title, "Invoice 1234");
+    assert_eq!(summary_by_seek(&conn, 1).unwrap()[0].title, "Invoice 1234");
+    assert_eq!(summary_by_scan(&conn, 10).unwrap()[0].title, "Invoice 1234");
+    assert_eq!(
+        summary_of(&conn, "https://legacy.example/")
+            .unwrap()
+            .unwrap()
+            .title,
+        "Invoice 1234"
+    );
+}
+
+#[test]
+fn small_and_large_summaries_skip_pure_bidi_legacy_titles() {
+    let url = "https://invoice.example/";
+    let only_bidi_url = "https://only-bidi.example/";
+    let mut conn = Connection::open_in_memory().unwrap();
+    crate::schema::migrate(&mut conn).unwrap();
+    conn.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![1, url, "Invoice", 10],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![2, url, "\u{202e}\u{2066}", 20],
+    )
+    .unwrap();
+    conn.execute(
+        "INSERT INTO visits (id, url, title, visited_ms, space_id, transition) VALUES (?1, ?2, ?3, ?4, NULL, 'link')",
+        params![3, only_bidi_url, "\u{202e}\u{2066}", 15],
+    )
+    .unwrap();
+
+    let invoice_row = HistoryRow {
+        url: url.to_owned(),
+        title: "Invoice".to_owned(),
+        visits: 2,
+        last_visit_ms: 20,
+    };
+    let only_bidi_row = HistoryRow {
+        url: only_bidi_url.to_owned(),
+        title: String::new(),
+        visits: 1,
+        last_visit_ms: 15,
+    };
+    let wanted = vec![invoice_row.clone(), only_bidi_row.clone()];
+
+    assert_eq!(summary(&conn, 10).unwrap(), wanted);
+    assert_eq!(summary(&conn, MOST_SEEKED_SUMMARY + 1).unwrap(), wanted);
+    for rows in every_summary(&conn, 10) {
+        assert_eq!(rows, wanted);
+    }
+    assert_eq!(summary_of(&conn, url).unwrap(), Some(invoice_row));
+    assert_eq!(
+        summary_of(&conn, only_bidi_url).unwrap(),
+        Some(only_bidi_row)
+    );
+}

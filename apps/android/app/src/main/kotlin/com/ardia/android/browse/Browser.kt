@@ -590,6 +590,10 @@ class Browser(
     }
 
     fun retryDownload(failed: DownloadRecord) {
+        if (!DownloadRetries.canOpen(failed.sourceUrl)) {
+            notice("Ardia can’t retry this one. Download it again from its page.")
+            return
+        }
         if (retries.tabFor(failed.id)?.let { engine.loadBehind(it, failed.sourceUrl) } == true) return
         openTab(failed.sourceUrl, TabOrigin.TYPED, isPrivate = false, select = false)?.let { retries.opened(it, failed.id) }
     }

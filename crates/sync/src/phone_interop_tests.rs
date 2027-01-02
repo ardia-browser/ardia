@@ -1104,7 +1104,8 @@ fn the_phone_sees_sleeping_mac_tabs_after_awake_ones_without_asleep_pinned_folde
     use state::actions::{NewTab, PageUpdate};
 
     let (folder, mac) = paired_mac();
-    let mut phone = Phone::pair(&mac, folder.path(), PHONE);
+    let id = mobile_sync::keys::new_device_id().unwrap();
+    let mut phone = Phone::pair(&mac, folder.path(), &id);
     let profile_id = ProfileId::default_profile();
     let window = mac.store.snapshot().window_order[0].clone();
     let add = |url: &str| {

@@ -165,7 +165,7 @@ pub enum PanelKey {
 pub enum PanelMsg {
     Key(PanelKey),
     Pick(usize),
-    Remove(usize),
+    Remove(String),
     Go,
     AddMenu(Option<Point<Pixels>>),
     SwitchTo(TabId),
@@ -1459,10 +1459,16 @@ impl CommandPanel {
         }
     }
 
-    pub fn remove_at(&self, index: usize) -> Outcome {
-        match labels::removable_url(self.result.items.get(index)) {
-            Some(url) => Outcome::Remove(url.to_owned()),
-            None => Outcome::Stay,
+    pub fn remove_url(&self, url: &str) -> Outcome {
+        if self
+            .result
+            .items
+            .iter()
+            .any(|item| labels::removable_url(Some(item)) == Some(url))
+        {
+            Outcome::Remove(url.to_owned())
+        } else {
+            Outcome::Stay
         }
     }
 

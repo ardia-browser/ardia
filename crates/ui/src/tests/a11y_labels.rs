@@ -1360,3 +1360,49 @@ fn component_gallery_navigation_disables_only_the_arrow_at_the_boundary(cx: &mut
     }
     assert_eq!(browser.active(), tab);
 }
+
+#[gpui::test]
+fn a_stale_remove_from_history_button_id_does_not_remove_another_entry(cx: &mut TestAppContext) {
+    let browser = Browser::open(cx);
+    let profile = super::support::profile_of(&browser);
+    for (slug, title) in [
+        ("alpha", "Seen alpha"),
+        ("bravo", "Seen bravo"),
+        ("charlie", "Seen charlie"),
+        ("delta", "Seen delta"),
+    ] {
+        browser.act(
+            cx,
+            Action::RecordVisit {
+                profile: profile.clone(),
+                url: format!("https://{slug}.example/"),
+                title: title.into(),
+                favicon: None,
+            },
+        );
+    }
+    let has_url = |url: &str| {
+        browser
+            .state()
+            .history_of(&profile)
+            .is_some_and(|history| history.entries().any(|entry| entry.url == url))
+    };
+    let window: AnyWindowHandle = browser.handle.into();
+    browser.keys(cx, "cmd-l");
+    browser.typed(cx, "seen");
+    let before = spoken(cx, window);
+    let delta_remove = find(&before, Role::Button, "Remove from History").node;
+
+    browser.typed(cx, " charlie");
+    let after = spoken(cx, window);
+    let charlie_remove = find(&after, Role::Button, "Remove from History").node;
+    assert_ne!(delta_remove, charlie_remove);
+
+    press(cx, window, delta_remove);
+    assert!(has_url("https://charlie.example/"));
+    assert!(has_url("https://delta.example/"));
+
+    press(cx, window, charlie_remove);
+    assert!(!has_url("https://charlie.example/"));
+    assert!(has_url("https://delta.example/"));
+}

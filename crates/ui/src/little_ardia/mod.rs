@@ -708,7 +708,7 @@ impl LittleArdiaWindowView {
                 Outcome::Stay
             }
             PanelMsg::Key(PanelKey::RemoveSelected) => self.panel.remove_selected(),
-            PanelMsg::Remove(index) => self.panel.remove_at(index),
+            PanelMsg::Remove(url) => self.panel.remove_url(&url),
             PanelMsg::RowsHovered(over) => {
                 self.panel.rows_hovered(over, cx);
                 Outcome::Stay

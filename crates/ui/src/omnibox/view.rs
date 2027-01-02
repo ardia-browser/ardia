@@ -443,11 +443,18 @@ fn suggestion_row(
     live: bool,
 ) -> Stateful<Div> {
     let hint = trailing.or_else(|| row_hint(s));
-    let removable = live && removable_url(Some(s)).is_some();
+    let key = s.key();
+    let row_id = if live {
+        SharedString::from(format!("suggestion:{key}"))
+    } else {
+        SharedString::from(format!("suggestion-out:{index}:{key}"))
+    };
+    let remove_url = live
+        .then(|| removable_url(Some(s)).map(str::to_owned))
+        .flatten();
     let group = SharedString::from(format!("suggestion-row-{index}"));
     let pick = c.emit.clone();
     let remove = c.emit.clone();
-    let remove_shown = removable;
     let (title, detail) = suggestion_labels(s);
     let spoken = suggestion::spoken(&title, detail.as_deref());
     let parsed_hint = hint.map(|hint| {
@@ -464,53 +471,51 @@ fn suggestion_row(
         Some((label, false)) => format!("{spoken} \u{2014} {label}"),
         None => spoken,
     };
-    suggestion::option(
-        ("suggestion", index),
-        crate::i18n::shared(spoken.into()),
-        selected,
-        c.look,
-    )
-    .debug_selector(move || format!("suggestion-{index}"))
-    .group(group.clone())
-    .when(live, |this| {
-        this.on_click(move |_, window, cx| pick.send(Msg::Panel(PanelMsg::Pick(index)), window, cx))
-    })
-    .child(
-        div()
-            .flex_none()
-            .debug_selector(move || format!("suggestion-icon-{index}"))
-            .child(suggestion_icon(c, s, c.p.text_secondary)),
-    )
-    .child(
-        suggestion::title(c.p, title, detail, None)
-            .debug_selector(move || format!("suggestion-title-{index}")),
-    )
-    .child(div().flex_1())
-    .when_some(parsed_hint, |this, (label, has_tab)| {
-        this.child(
-            suggestion::hint(c.p, label, has_tab)
-                .debug_selector(move || format!("suggestion-hint-{index}")),
-        )
-    })
-    .when(remove_shown, |this| {
-        this.child(
+    suggestion::option(row_id, crate::i18n::shared(spoken.into()), selected, c.look)
+        .debug_selector(move || format!("suggestion-{index}"))
+        .group(group.clone())
+        .when(live, |this| {
+            this.on_click(move |_, window, cx| {
+                pick.send(Msg::Panel(PanelMsg::Pick(index)), window, cx)
+            })
+        })
+        .child(
             div()
-                .debug_selector(move || format!("suggestion-remove-{index}"))
                 .flex_none()
-                .when(!selected, |this| {
-                    this.opacity(0.)
-                        .group_hover(group.clone(), |style| style.opacity(1.))
-                })
-                .child(
-                    IconButton::new(("suggestion-remove", index), Icon::XMark, c.p)
-                        .size(icon_button::S)
-                        .tooltip("Remove from History", c.p)
-                        .on_click(move |_, window, cx| {
-                            remove.send(Msg::Panel(PanelMsg::Remove(index)), window, cx);
-                        }),
-                ),
+                .debug_selector(move || format!("suggestion-icon-{index}"))
+                .child(suggestion_icon(c, s, c.p.text_secondary)),
         )
-    })
+        .child(
+            suggestion::title(c.p, title, detail, None)
+                .debug_selector(move || format!("suggestion-title-{index}")),
+        )
+        .child(div().flex_1())
+        .when_some(parsed_hint, |this, (label, has_tab)| {
+            this.child(
+                suggestion::hint(c.p, label, has_tab)
+                    .debug_selector(move || format!("suggestion-hint-{index}")),
+            )
+        })
+        .when_some(remove_url, |this, url| {
+            let remove_id = SharedString::from(format!("suggestion-remove:{url}"));
+            this.child(
+                div()
+                    .debug_selector(move || format!("suggestion-remove-{index}"))
+                    .flex_none()
+                    .when(!selected, |this| {
+                        this.opacity(0.)
+                            .group_hover(group.clone(), |style| style.opacity(1.))
+                    })
+                    .child(
+                        IconButton::new(remove_id, Icon::XMark, c.p)
+                            .size(icon_button::S)
+                            .tooltip("Remove from History", c.p)
+                            .on_click(move |_, window, cx| {
+                                remove.send(Msg::Panel(PanelMsg::Remove(url.clone())), window, cx);
+                            }),
+                    ),
+            )
+        })
 }
 
 pub fn list_below(variant: Variant) -> f32 {

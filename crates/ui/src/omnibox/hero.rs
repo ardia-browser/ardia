@@ -263,7 +263,7 @@ impl BrowserWindowView {
                 self.panel
                     .choose(Some(index), Disposition::Current, &engine, cx)
             }
-            PanelMsg::Remove(index) => self.panel.remove_at(index),
+            PanelMsg::Remove(url) => self.panel.remove_url(&url),
             PanelMsg::RowsHovered(over) => {
                 self.panel.rows_hovered(over, cx);
                 Outcome::Stay

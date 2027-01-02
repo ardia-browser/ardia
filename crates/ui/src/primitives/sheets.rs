@@ -29,17 +29,21 @@ pub fn window_scroll_body(
     body: impl IntoElement,
 ) -> gpui::Div {
     let strip = needs_own_drag_strip(window);
-    let viewport = div()
-        .id(id)
-        .debug_selector(move || id.into())
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .track_scroll(scroll)
-        .px(px(inset))
-        .pt(px(if strip { space::S } else { space::XL }))
-        .pb(px(space::XXL))
-        .child(body);
+    let viewport = super::focus_reveal::follows_tab(
+        div()
+            .id(id)
+            .debug_selector(move || id.into())
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll(),
+        scroll,
+        px(space::XL),
+        px(space::XL),
+    )
+    .px(px(inset))
+    .pt(px(if strip { space::S } else { space::XL }))
+    .pb(px(space::XXL))
+    .child(body);
     div()
         .flex_1()
         .min_h_0()

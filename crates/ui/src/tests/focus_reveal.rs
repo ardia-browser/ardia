@@ -1,12 +1,19 @@
+use std::sync::Arc;
+
 use gpui::{AnyWindowHandle, Bounds, Pixels, TestAppContext, VisualTestContext, px, size};
+use state::windows::WindowKind;
+use theme::tokens::space;
 
 use super::support::{Browser, OpenWindow, click_selector, leak, open_settings};
+use crate::host_data::ImportBrowser;
+use crate::mock::MockUiHost;
 use crate::primitives::controls::FOCUS_RING_WIDTH;
 use crate::report::state::ReportView;
 use crate::settings::TITLEBAR;
 use crate::settings::panes::PANE_BOTTOM;
 use crate::settings::rows::Pane;
 use crate::sidebar::motion_clock;
+use crate::{UiHost, bind_global_keybindings, open_import_window};
 
 const SHORT: f32 = 420.0;
 
@@ -137,4 +144,86 @@ fn a_reopened_sheet_starts_at_its_top_with_the_focused_field_in_view(cx: &mut Te
     browser.redraw(cx);
     assert_eq!(shown(cx, window, "focus-ring"), Some(first));
     motion_clock::run_freely();
+}
+
+#[gpui::test]
+fn tab_keeps_every_import_control_between_the_scroll_edges(cx: &mut TestAppContext) {
+    cx.update(bind_global_keybindings);
+    let host = MockUiHost::fresh();
+    host.open_window(WindowKind::Main, Some("https://example.com"))
+        .expect("a main window");
+    let kinds = [
+        "bookmarks",
+        "history",
+        "passwords",
+        "cookies",
+        "autofill",
+        "tabs",
+        "favorites",
+        "linkRules",
+        "archive",
+        "extensions",
+    ]
+    .map(str::to_owned)
+    .to_vec();
+    let browsers = ["chrome", "arc", "zen", "brave", "firefox"].map(|id| ImportBrowser {
+        id: id.into(),
+        name: id.to_uppercase(),
+        kinds: kinds.clone(),
+        ..Default::default()
+    });
+    host.set_import_browsers(Some(browsers.to_vec()));
+    let shared: Arc<dyn UiHost> = host;
+    let window: AnyWindowHandle = cx
+        .update(|cx| open_import_window(shared, cx))
+        .expect("import opens");
+    resize(cx, window, 640.0, 360.0);
+    let start_view = shown(cx, window, "import-body").expect("the import body is drawn");
+    let start_first = shown(cx, window, "import-source:chrome").expect("first source is drawn");
+    let start_last = shown(cx, window, "import-data:extensions").expect("last kind is drawn");
+    assert!(
+        start_last.bottom() > start_view.bottom(),
+        "the last import checkbox starts below the viewport so Tab must scroll to reveal it"
+    );
+    let edge = px(space::XL);
+    let mut scrolled = false;
+    let mut saw_last = false;
+    for key in ["tab", "shift-tab"] {
+        for press in 0..24 {
+            cx.simulate_keystrokes(window, key);
+            let view = shown(cx, window, "import-body").expect("the import body is drawn");
+            let ring = shown(cx, window, "focus-ring").expect("the focused control draws its ring");
+            let control = ring.dilate(px(-FOCUS_RING_WIDTH));
+            let in_footer = ["import-file", "import-cancel", "import-start"]
+                .into_iter()
+                .filter_map(|id| shown(cx, window, id))
+                .any(|button| {
+                    (control.top() - button.top()).abs() < px(1.0)
+                        && (control.left() - button.left()).abs() < px(1.0)
+                });
+            if !in_footer {
+                assert!(
+                    ring.top() >= view.top() + edge - px(1.0)
+                        && ring.bottom() <= view.bottom() - edge + px(1.0),
+                    "{key} {press} left {ring:?} outside {view:?} (edge {edge:?})"
+                );
+                if let Some(last) = shown(cx, window, "import-data:extensions")
+                    && (control.top() - last.top()).abs() < px(2.0)
+                    && (control.left() - last.left()).abs() < px(2.0)
+                {
+                    saw_last = true;
+                }
+            }
+            if let Some(first) = shown(cx, window, "import-source:chrome")
+                && (first.top() - start_first.top()).abs() > px(1.0)
+            {
+                scrolled = true;
+            }
+        }
+    }
+    assert!(scrolled, "Tab scrolled the import body");
+    assert!(
+        saw_last,
+        "Tab reached and revealed the last import checkbox"
+    );
 }

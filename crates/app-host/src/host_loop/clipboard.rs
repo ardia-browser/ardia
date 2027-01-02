@@ -15,6 +15,10 @@ pub(super) fn concealed_clipboard_write_args(text: &str) -> String {
     json!({ "op": "writeConcealedClipboardText", "text": text }).to_string()
 }
 
+pub(super) fn concealed_clipboard_file_args(uri: &str) -> String {
+    json!({ "op": "writeConcealedClipboardFile", "uri": uri }).to_string()
+}
+
 pub(super) fn write(table: &TableLoop, args: &str, copied: Copied) -> bool {
     let id = REGISTRY.with_borrow_mut(|registry| {
         let id = registry.mint();

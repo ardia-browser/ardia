@@ -742,7 +742,7 @@ pub trait Platform: 'static {
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
     fn write_to_clipboard(&self, item: ClipboardItem) -> bool;
-    fn write_concealed_to_clipboard(&self, _text: String, copied: Box<dyn FnOnce(bool)>) {
+    fn write_concealed_to_clipboard(&self, _concealed: Concealed, copied: Box<dyn FnOnce(bool)>) {
         copied(false)
     }
 
@@ -3860,6 +3860,25 @@ pub enum ClipboardEntry {
     Image(Image),
     /// A file entry
     ExternalPaths(crate::ExternalPaths),
+}
+
+#[allow(missing_docs)]
+pub enum Concealed {
+    Text(String),
+    File(PathBuf),
+}
+
+impl From<Concealed> for ClipboardItem {
+    fn from(concealed: Concealed) -> Self {
+        match concealed {
+            Concealed::Text(text) => Self::new_string(text),
+            Concealed::File(path) => Self {
+                entries: vec![ClipboardEntry::ExternalPaths(crate::ExternalPaths(
+                    [path].into_iter().collect(),
+                ))],
+            },
+        }
+    }
 }
 
 impl ClipboardItem {

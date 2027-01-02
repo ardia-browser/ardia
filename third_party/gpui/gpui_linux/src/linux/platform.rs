@@ -36,11 +36,11 @@ use crate::linux::{
     select_backend,
 };
 use gpui::{
-    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, CursorStyle,
-    ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu, PathPromptOptions,
-    Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, PlatformTextSystem,
-    PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState, WindowAppearance,
-    WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
+    Action, ActivityGuard, AnyWindowHandle, BackgroundExecutor, ClipboardItem, Concealed,
+    CursorStyle, ForegroundExecutor, GraphicalEnvironment, Keymap, Menu, MenuItem, OwnedMenu,
+    PathPromptOptions, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper,
+    PlatformTextSystem, PlatformWindow, PowerMode, Result, RunnableVariant, Task, ThermalState,
+    WindowAppearance, WindowButtonLayout, WindowParams, WindowingModes, WindowingRequest,
 };
 #[cfg(any(feature = "wayland", feature = "x11"))]
 use gpui::{Pixels, Point, px};
@@ -1606,10 +1606,10 @@ impl Platform for LinuxPlatform {
         self.connection.borrow().write_to_clipboard(item)
     }
 
-    fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+    fn write_concealed_to_clipboard(&self, concealed: Concealed, copied: Box<dyn FnOnce(bool)>) {
         self.connection
             .borrow()
-            .write_concealed_to_clipboard(text, copied)
+            .write_concealed_to_clipboard(concealed, copied)
     }
 
     fn write_to_clipboard_with_result(&self, item: ClipboardItem, done: Box<dyn FnOnce(bool)>) {

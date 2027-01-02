@@ -6,7 +6,7 @@ use crate::fs_modes::UnixMode as _;
 #[cfg_attr(windows, path = "files/windows.rs")]
 mod platform;
 
-pub(super) use platform::still_running;
+pub(super) use platform::{root_of_this_user, roots_left_by_this_user, still_running};
 
 pub struct TempKit(Option<PathBuf>);
 

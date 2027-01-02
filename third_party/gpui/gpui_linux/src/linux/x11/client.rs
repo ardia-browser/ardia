@@ -5,7 +5,7 @@ use calloop::{
     generic::{FdWrapper, Generic},
 };
 use collections::HashMap;
-use gpui::{Capslock, GraphicalEnvironment};
+use gpui::{Capslock, Concealed, GraphicalEnvironment};
 use gpui_util::ResultExt as _;
 use log::Level;
 use std::{
@@ -2480,18 +2480,20 @@ impl X11Client {
         written
     }
 
-    pub(crate) fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+    pub(crate) fn write_concealed_to_clipboard(
+        &self,
+        concealed: Concealed,
+        copied: Box<dyn FnOnce(bool)>,
+    ) {
         let mut state = self.0.borrow_mut();
         let succeeded = state
             .clipboard
-            .set_concealed(text.clone())
+            .set_concealed(&concealed)
             .context("X11: Failed to write a concealed copy to clipboard (clipboard)")
             .log_with_level(log::Level::Debug)
             .is_some();
         if succeeded {
-            state
-                .clipboard_item
-                .replace(gpui::ClipboardItem::new_string(text));
+            state.clipboard_item.replace(concealed.into());
         }
         drop(state);
         copied(succeeded);

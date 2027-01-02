@@ -53,10 +53,7 @@ pub fn kit_menu_items() -> Vec<NativeMenuItem> {
 
 pub fn kit_menu_items_on(platform: Platform) -> Vec<NativeMenuItem> {
     let offers = PlatformCapabilities::for_os(platform);
-    let mut items = Vec::new();
-    if offers.copies_recovery_kit() {
-        items.push(NativeMenuItem::new("kitCopy", "Copy", "doc.on.doc"));
-    }
+    let mut items = vec![NativeMenuItem::new("kitCopy", "Copy", "doc.on.doc")];
     if offers.shares_recovery_kit() {
         items.push(NativeMenuItem::new(
             "kitShare",
@@ -64,9 +61,7 @@ pub fn kit_menu_items_on(platform: Platform) -> Vec<NativeMenuItem> {
             "square.and.arrow.up",
         ));
     }
-    if !items.is_empty() {
-        items.push(NativeMenuItem::separator());
-    }
+    items.push(NativeMenuItem::separator());
     items.push(NativeMenuItem::new(
         "kitText",
         "Save as Text…",

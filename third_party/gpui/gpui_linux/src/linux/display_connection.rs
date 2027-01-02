@@ -1,8 +1,9 @@
 use std::{path::PathBuf, rc::Rc};
 
 use gpui::{
-    AnyWindowHandle, ClipboardItem, CursorStyle, DisplayId, GraphicalEnvironment, Pixels,
-    PlatformDisplay, PlatformKeyboardLayout, PlatformWindow, Point, WindowParams, WindowingModes,
+    AnyWindowHandle, ClipboardItem, Concealed, CursorStyle, DisplayId, GraphicalEnvironment,
+    Pixels, PlatformDisplay, PlatformKeyboardLayout, PlatformWindow, Point, WindowParams,
+    WindowingModes,
 };
 
 #[cfg(feature = "wayland")]
@@ -190,8 +191,12 @@ impl DisplayConnection {
         dispatch!(self, connection => connection.write_to_clipboard(item), headless => false)
     }
 
-    pub(crate) fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
-        dispatch!(self, connection => connection.write_concealed_to_clipboard(text, copied), headless => copied(false))
+    pub(crate) fn write_concealed_to_clipboard(
+        &self,
+        concealed: Concealed,
+        copied: Box<dyn FnOnce(bool)>,
+    ) {
+        dispatch!(self, connection => connection.write_concealed_to_clipboard(concealed, copied), headless => copied(false))
     }
 
     pub(crate) fn read_from_primary(&self) -> Option<ClipboardItem> {

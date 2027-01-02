@@ -5,9 +5,11 @@ use super::{
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 
+use parking_lot::Mutex;
 use zeroize::Zeroizing;
 
 use crate::platform::shell_backend as native;
+use crate::sync_engine::recovery_kit::TempKit;
 #[cfg(windows)]
 #[path = "windows.rs"]
 mod windows;
@@ -23,15 +25,20 @@ pub enum PlatformEffect {
     CopyConcealed(ConcealedCopy),
 }
 
+enum ConcealedContents {
+    Text(Zeroizing<String>),
+    File(Mutex<TempKit>),
+}
+
 #[derive(Clone)]
 pub struct ConcealedCopy {
-    text: Arc<Zeroizing<String>>,
+    contents: Arc<ConcealedContents>,
     copied: crate::counted::Counted<SyncSender<bool>>,
 }
 
 impl PartialEq for ConcealedCopy {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.text, &other.text)
+        Arc::ptr_eq(&self.contents, &other.contents)
     }
 }
 
@@ -43,10 +50,21 @@ impl std::fmt::Debug for ConcealedCopy {
 
 impl PlatformEffect {
     pub fn copy_concealed(text: &str) -> (Self, Receiver<bool>) {
+        Self::conceal(ConcealedContents::Text(Zeroizing::new(text.to_owned())))
+    }
+
+    pub fn copy_concealed_file(kit: TempKit) -> (Self, Receiver<bool>) {
+        Self::conceal(ConcealedContents::File(Mutex::new(kit)))
+    }
+
+    fn conceal(contents: ConcealedContents) -> (Self, Receiver<bool>) {
         let (copied, answer) = sync_channel(1);
         let copied = crate::counted::Counted::new(copied);
-        let text = Arc::new(Zeroizing::new(text.to_owned()));
-        (Self::CopyConcealed(ConcealedCopy { text, copied }), answer)
+        let contents = Arc::new(contents);
+        (
+            Self::CopyConcealed(ConcealedCopy { contents, copied }),
+            answer,
+        )
     }
 
     pub(crate) fn apply(self, shell: &mut Shell, cx: &mut App) {
@@ -54,12 +72,22 @@ impl PlatformEffect {
             Self::ChooseSyncFolder { id, prompt } => shell.choose_sync_folder(id, prompt, cx),
             Self::ApplyAppIcon => shell.apply_app_icon(cx),
             Self::UpdateNotice(notice, carried) => shell.show_update_notice(notice, carried, cx),
-            Self::CopyConcealed(ConcealedCopy { text, copied }) => {
+            Self::CopyConcealed(ConcealedCopy { contents, copied }) => {
                 if !shell.coordinator.hidden_instance() {
+                    let concealed = match &*contents {
+                        ConcealedContents::Text(text) => gpui::Concealed::Text(text.to_string()),
+                        ConcealedContents::File(kit) => match kit.lock().path() {
+                            Some(path) => gpui::Concealed::File(path.to_owned()),
+                            None => return,
+                        },
+                    };
                     let answer = move |succeeded| {
+                        if succeeded && let ConcealedContents::File(kit) = &*contents {
+                            kit.lock().keep();
+                        }
                         let _ = copied.get().try_send(succeeded);
                     };
-                    cx.write_concealed_to_clipboard(text.to_string(), Box::new(answer));
+                    cx.write_concealed_to_clipboard(concealed, Box::new(answer));
                 }
             }
         }

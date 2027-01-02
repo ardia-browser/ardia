@@ -46,8 +46,11 @@ use x11rb::{
     wrapper::ConnectionExt as _,
 };
 
-use crate::linux::platform::clipboard_image;
-use gpui::{ClipboardEntry, ClipboardItem, Image, ImageFormat, hash};
+use crate::linux::{
+    external_drop::{GNOME_COPIED_FILES, URI_LIST, file_uri},
+    platform::clipboard_image,
+};
+use gpui::{ClipboardEntry, ClipboardItem, Concealed, Image, ImageFormat, hash};
 use strum::IntoEnumIterator;
 
 type Result<T, E = Error> = std::result::Result<T, E>;
@@ -78,7 +81,8 @@ x11rb::atom_manager! {
         TEXT_MIME_UNKNOWN: b"text/plain",
 
         // HTML: b"text/html",
-        // URI_LIST: b"text/uri-list",
+        URI_LIST: URI_LIST.as_bytes(),
+        GNOME_COPIED_FILES: GNOME_COPIED_FILES.as_bytes(),
 
         PNG__MIME: ImageFormat::mime_type(ImageFormat::Png ).as_bytes(),
         JPEG_MIME: ImageFormat::mime_type(ImageFormat::Jpeg).as_bytes(),
@@ -1032,10 +1036,9 @@ impl Clipboard {
         Ok(item)
     }
 
-    pub(crate) fn set_concealed(&self, text: String) -> Result<()> {
-        let atoms = &self.inner.atoms;
+    pub(crate) fn set_concealed(&self, concealed: &Concealed) -> Result<()> {
         self.inner.write(
-            concealed_data(text, atoms.UTF8_STRING, atoms.PASSWORD_HINT_TARGET),
+            concealed_data(concealed, &self.inner.atoms)?,
             ClipboardKind::Clipboard,
             WaitConfig::None,
         )
@@ -1356,17 +1359,23 @@ fn clipboard_data(
     Ok(data)
 }
 
-fn concealed_data(text: String, text_format: Atom, hint_format: Atom) -> Vec<ClipboardData> {
-    vec![
-        ClipboardData {
-            bytes: b"secret".to_vec(),
-            format: hint_format,
-        },
-        ClipboardData {
-            bytes: text.into_bytes(),
-            format: text_format,
-        },
-    ]
+fn concealed_data(concealed: &Concealed, atoms: &Atoms) -> Result<Vec<ClipboardData>> {
+    let mut offers = vec![(atoms.PASSWORD_HINT_TARGET, "secret".to_owned())];
+    match concealed {
+        Concealed::Text(text) => offers.push((atoms.UTF8_STRING, text.clone())),
+        Concealed::File(path) => {
+            let uri = file_uri(path).ok_or(Error::ConversionFailure)?;
+            offers.push((atoms.GNOME_COPIED_FILES, format!("copy\n{uri}")));
+            offers.push((atoms.URI_LIST, format!("{uri}\r\n")));
+        }
+    }
+    Ok(offers
+        .into_iter()
+        .map(|(format, value)| ClipboardData {
+            bytes: value.into_bytes(),
+            format,
+        })
+        .collect())
 }
 
 fn handover_is_complete(
@@ -1391,7 +1400,7 @@ mod tests {
         Clipboard, ClipboardData, ClipboardKind, Error, Inner, ManagerHandoverState, WaitConfig,
         XContext, clipboard_data, handover_is_complete, serve_requests,
     };
-    use gpui::{ClipboardItem, Image, ImageFormat};
+    use gpui::{ClipboardItem, Concealed, Image, ImageFormat};
     use x11rb::{
         NONE,
         connection::{Connection, RequestConnection},
@@ -1509,7 +1518,9 @@ mod tests {
             let targets = || Inner::parse_formats(&read(owner.atoms.TARGETS).unwrap().bytes);
             assert_eq!(owner.atom_name(hint), "x-kde-passwordManagerHint");
 
-            clipboard.set_concealed("abandon art".into()).unwrap();
+            clipboard
+                .set_concealed(&Concealed::Text("abandon art".into()))
+                .unwrap();
             owner.server.conn.sync().unwrap();
             assert!(targets().contains(&hint));
             assert_eq!(read(hint).unwrap().bytes, b"secret");
@@ -1528,6 +1539,42 @@ mod tests {
     }
 
     #[test]
+    fn another_app_reads_a_concealed_file_in_the_formats_file_managers_paste() {
+        with_display(|clipboard, reader| {
+            let owner = &clipboard.inner;
+            let read = |format| owner.read_single(reader, ClipboardKind::Clipboard, format);
+            let kit = Concealed::File("/tmp/a kit/Recovery Kit é.pdf".into());
+            clipboard.set_concealed(&kit).unwrap();
+            owner.server.conn.sync().unwrap();
+            let uri = "file:///tmp/a%20kit/Recovery%20Kit%20%C3%A9.pdf";
+            for (format, name, bytes) in [
+                (
+                    owner.atoms.PASSWORD_HINT_TARGET,
+                    "x-kde-passwordManagerHint",
+                    "secret".to_owned(),
+                ),
+                (
+                    owner.atoms.GNOME_COPIED_FILES,
+                    "x-special/gnome-copied-files",
+                    format!("copy\n{uri}"),
+                ),
+                (owner.atoms.URI_LIST, "text/uri-list", format!("{uri}\r\n")),
+            ] {
+                assert_eq!(owner.atom_name(format), name);
+                assert_eq!(read(format).unwrap().bytes, bytes.as_bytes(), "{name}");
+            }
+            assert!(matches!(
+                read(owner.atoms.UTF8_STRING),
+                Err(Error::ContentNotAvailable)
+            ));
+
+            let nowhere = Concealed::File("no/folder.pdf".into());
+            assert!(clipboard.set_concealed(&nowhere).is_err());
+            assert!(read(owner.atoms.URI_LIST).is_ok(), "nothing was replaced");
+        });
+    }
+
+    #[test]
     fn a_handover_waits_until_the_clipboard_manager_itself_read_the_hint() {
         with_display(|clipboard, bystander| {
             let owner = &clipboard.inner;
@@ -1541,7 +1588,9 @@ mod tests {
                 )
                 .unwrap();
             manager.conn.sync().unwrap();
-            clipboard.set_concealed("abandon art".into()).unwrap();
+            clipboard
+                .set_concealed(&Concealed::Text("abandon art".into()))
+                .unwrap();
             owner.ask_clipboard_manager_to_request_our_data().unwrap();
             let read = |reader, format| {
                 owner

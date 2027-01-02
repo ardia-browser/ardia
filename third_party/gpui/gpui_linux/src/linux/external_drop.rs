@@ -1,6 +1,9 @@
 #[cfg(feature = "wayland")]
 use std::time::Duration;
-use std::{collections::VecDeque, path::PathBuf};
+use std::{
+    collections::VecDeque,
+    path::{Path, PathBuf},
+};
 
 use gpui::{ExternalItems, ExternalPaths, FileDropEvent, Pixels, Point};
 use http_client::Url;
@@ -8,6 +11,7 @@ use http_client::Url;
 pub(crate) const URI_LIST: &str = "text/uri-list";
 pub(crate) const MOZ_URL: &str = "text/x-moz-url";
 pub(crate) const LINK_TYPES: [&str; 2] = [URI_LIST, MOZ_URL];
+pub(crate) const GNOME_COPIED_FILES: &str = "x-special/gnome-copied-files";
 pub(crate) const TEXT_MIME_TYPES: [&str; 3] =
     ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"];
 pub(crate) const DROP_TEXT_TYPES: [&str; 5] = [
@@ -17,6 +21,10 @@ pub(crate) const DROP_TEXT_TYPES: [&str; 5] = [
     "TEXT",
     "STRING",
 ];
+
+pub(crate) fn file_uri(path: &Path) -> Option<String> {
+    Url::from_file_path(path).ok().map(String::from)
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum DroppedPayload {

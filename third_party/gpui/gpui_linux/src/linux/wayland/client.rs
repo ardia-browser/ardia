@@ -91,7 +91,7 @@ use super::{
 
 use crate::fast::click_count::ClickCount;
 use crate::fast::held_pointer::{Enter, Entered, HeldPointer};
-use crate::linux::external_drop::{DroppedPayload, TEXT_MIME_TYPES, URI_LIST};
+use crate::linux::external_drop::{DroppedPayload, TEXT_MIME_TYPES, URI_LIST, file_uri};
 use crate::linux::{
     ImeInput, LinuxCommon, LinuxKeyboardLayout, PIPE_READ_TIMEOUT, SCROLL_LINES, capslock_from_xkb,
     compose::Compose,
@@ -109,7 +109,7 @@ use crate::linux::{
     xdg_desktop_portal::{Event as XDPEvent, XDPEventSource},
 };
 use gpui::{
-    AnyWindowHandle, Bounds, Capslock, CursorStyle, DevicePixels, ExternalDragPayload,
+    AnyWindowHandle, Bounds, Capslock, Concealed, CursorStyle, DevicePixels, ExternalDragPayload,
     FileDragPaths, FileDropEvent, ForegroundExecutor, GraphicalEnvironment, KeyDownEvent,
     KeyUpEvent, Keystroke, Modifiers, ModifiersChangedEvent, MouseButton, MouseDownEvent,
     MouseExitEvent, MouseMoveEvent, MouseUpEvent, NativeViewPointerEvent, NavigationDirection,
@@ -3036,11 +3036,21 @@ impl WaylandConnection {
         focused
     }
 
-    pub(crate) fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+    pub(crate) fn write_concealed_to_clipboard(
+        &self,
+        concealed: Concealed,
+        copied: Box<dyn FnOnce(bool)>,
+    ) {
         let host = self.0.borrow().host.as_ref().map(|host| host.host.clone());
-        match host {
-            Some(host) => host.write_concealed_clipboard_text(text, copied),
-            None => copied(false),
+        let Some(host) = host else {
+            return copied(false);
+        };
+        match concealed {
+            Concealed::Text(text) => host.write_concealed_clipboard_text(text, copied),
+            Concealed::File(path) => match file_uri(&path) {
+                Some(uri) => host.write_concealed_clipboard_file(uri, copied),
+                None => copied(false),
+            },
         }
     }
 

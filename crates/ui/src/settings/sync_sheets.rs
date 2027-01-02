@@ -2470,8 +2470,9 @@ mod tests {
                 .collect()
         };
         assert_eq!(ids(Platform::Mac), ["kitCopy", "kitShare", "-", "kitText"]);
-        assert_eq!(ids(Platform::Windows), ["kitCopy", "-", "kitText"]);
-        assert_eq!(ids(Platform::Linux), ["kitText"]);
+        for platform in [Platform::Windows, Platform::Linux] {
+            assert_eq!(ids(platform), ["kitCopy", "-", "kitText"]);
+        }
     }
 
     #[test]

@@ -7,7 +7,7 @@ mod files;
 use crate::platform::recovery_kit as platform;
 
 pub use files::TempKit;
-use files::{still_running, write_private_atomic};
+use files::{root_of_this_user, roots_left_by_this_user, still_running, write_private_atomic};
 pub use platform::{created_date, pdf, preview_png, qr_png};
 
 pub const PDF_NAME: &str = "Ardia Recovery Kit.pdf";
@@ -53,6 +53,10 @@ pub fn text(words: &[String], date: &str, device: &str) -> String {
 }
 
 fn temporary_root() -> PathBuf {
+    root_of_this_user(shared_root())
+}
+
+fn shared_root() -> PathBuf {
     std::env::temp_dir().join(TEMPORARY_FOLDER)
 }
 
@@ -64,7 +68,10 @@ static KIT_WRITTEN: Mutex<bool> = Mutex::new(false);
 
 pub fn remove_temporary_kits() -> u64 {
     let written = KIT_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    remove_kits_in(&temporary_root(), std::process::id(), *written)
+    roots_left_by_this_user(&shared_root())
+        .iter()
+        .map(|root| remove_kits_in(root, std::process::id(), *written))
+        .sum()
 }
 
 fn remove_kits_in(root: &std::path::Path, mine: u32, written: bool) -> u64 {
@@ -113,9 +120,16 @@ pub fn remove_temporary_kits_in_background() {
 pub fn write_temporary_kit(pdf: &[u8]) -> std::io::Result<PathBuf> {
     let mut written = KIT_WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
     *written = true;
+    let root = temporary_root();
+    std::fs::create_dir_all(&root)?;
+    if !roots_left_by_this_user(&shared_root()).contains(&root) {
+        return Err(std::io::ErrorKind::PermissionDenied.into());
+    }
     let dir = temporary_folder();
     std::fs::create_dir_all(&dir)?;
     crate::fs_modes::set_mode(&dir, 0o700)?;
+    let dir = dir.join(uuid::Uuid::new_v4().to_string());
+    std::fs::create_dir(&dir)?;
     let path = dir.join(PDF_NAME);
     write_private_atomic(&dir, &path, "", pdf)?;
     Ok(path)
@@ -199,6 +213,19 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_copy_leaves_the_kit_an_earlier_copy_points_to() {
+        let _kit = KIT_OF_THIS_PROCESS
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let copied = write_temporary_kit(b"%PDF-1.4 copied").expect("the kit is written");
+        let failed = write_temporary_kit(b"%PDF-1.4 failed").expect("the kit is written");
+        drop(TempKit::new(failed.clone()));
+        assert!(!failed.exists(), "a kit nobody was given goes");
+        assert_eq!(std::fs::read(&copied).unwrap(), b"%PDF-1.4 copied");
+        let _ = std::fs::remove_file(&copied);
+    }
+
+    #[test]
     #[cfg(unix)]
     fn startup_cleanup_keeps_kits_another_running_copy_made_and_removes_a_closed_ones() {
         let mut running = std::process::Command::new("/bin/sleep")
@@ -256,7 +283,10 @@ mod tests {
             let kit = std::fs::metadata(&path).expect("the kit is there");
             assert_eq!(mode_of(&kit) & 0o777, 0o600, "only its owner reads it");
         }
-        assert_eq!(path.parent(), Some(temporary_folder().as_path()));
+        assert_eq!(
+            path.parent().and_then(|own| own.parent()),
+            Some(temporary_folder().as_path())
+        );
         assert_eq!(
             temporary_folder().file_name().and_then(|n| n.to_str()),
             Some(std::process::id().to_string().as_str())

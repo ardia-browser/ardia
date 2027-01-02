@@ -1,3 +1,11 @@
+pub fn root_of_this_user(shared: std::path::PathBuf) -> std::path::PathBuf {
+    shared
+}
+
+pub fn roots_left_by_this_user(shared: &std::path::Path) -> Vec<std::path::PathBuf> {
+    vec![shared.to_owned()]
+}
+
 pub fn still_running(pid: u32) -> bool {
     use windows_sys::Win32::Foundation::{
         CloseHandle, ERROR_ACCESS_DENIED, GetLastError, STILL_ACTIVE,

@@ -178,10 +178,6 @@ impl PlatformCapabilities {
         self.0.is_mac()
     }
 
-    pub const fn copies_recovery_kit(self) -> bool {
-        matches!(self.0, Platform::Mac | Platform::Windows)
-    }
-
     pub const fn shares_recovery_kit(self) -> bool {
         self.0.is_mac()
     }
@@ -361,7 +357,6 @@ mod tests {
         assert!(mac.capabilities.bundle_id_marks_a_release());
         assert!(!mac.capabilities.launch_carries_an_activation_token());
         assert!(mac.capabilities.mac_text_field_keys());
-        assert!(mac.capabilities.copies_recovery_kit());
         assert!(mac.capabilities.shares_recovery_kit());
         assert!(mac.capabilities.native_glass_switches());
         assert!(mac.capabilities.renames_hidden_groups_in_a_sheet());
@@ -419,7 +414,6 @@ mod tests {
         assert!(!windows.capabilities.bundle_id_marks_a_release());
         assert!(!windows.capabilities.launch_carries_an_activation_token());
         assert!(!windows.capabilities.mac_text_field_keys());
-        assert!(windows.capabilities.copies_recovery_kit());
         assert!(!windows.capabilities.shares_recovery_kit());
         assert!(!windows.capabilities.native_glass_switches());
         assert!(!windows.capabilities.renames_hidden_groups_in_a_sheet());
@@ -478,7 +472,6 @@ mod tests {
         assert!(!linux.capabilities.bundle_id_marks_a_release());
         assert!(linux.capabilities.launch_carries_an_activation_token());
         assert!(!linux.capabilities.mac_text_field_keys());
-        assert!(!linux.capabilities.copies_recovery_kit());
         assert!(!linux.capabilities.shares_recovery_kit());
         assert!(!linux.capabilities.native_glass_switches());
         assert!(!linux.capabilities.renames_hidden_groups_in_a_sheet());

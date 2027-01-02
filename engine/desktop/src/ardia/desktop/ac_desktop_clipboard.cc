@@ -15,6 +15,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/clipboard/clipboard.h"
+#include "ui/base/clipboard/clipboard_format_type.h"
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "ui/base/data_transfer_policy/data_transfer_endpoint.h"
 #include "ui/gfx/codec/png_codec.h"
@@ -73,6 +74,24 @@ void PostWrite(const base::DictValue& args,
                      confidential, std::move(reply)));
 }
 
+void WriteFileOutsideTheCaller(std::string uri, DesktopClipboardReply reply) {
+  if (!ui::Clipboard::GetForCurrentThread()) {
+    std::move(reply).Run(base::Value(ErrorDict("no clipboard")));
+    return;
+  }
+  const std::string copied_files = "copy\n" + uri;
+  {
+    ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+    writer.WriteRawDataForTest(
+        ui::ClipboardFormatType::CustomPlatformType(
+            "x-special/gnome-copied-files"),
+        std::vector<uint8_t>(copied_files.begin(), copied_files.end()));
+    writer.WriteFilenames(std::move(uri));
+    writer.MarkAsConfidential();
+  }
+  std::move(reply).Run(base::Value(OkDict()));
+}
+
 void WriteImageOutsideTheCaller(std::vector<uint8_t> png,
                                 std::u16string text,
                                 DesktopClipboardReply reply) {
@@ -115,6 +134,18 @@ void WriteDesktopClipboardText(const base::DictValue& args,
 void WriteConcealedDesktopClipboardText(const base::DictValue& args,
                                         DesktopClipboardReply reply) {
   PostWrite(args, true, std::move(reply));
+}
+
+void WriteConcealedDesktopClipboardFile(const base::DictValue& args,
+                                        DesktopClipboardReply reply) {
+  const std::string* uri = args.FindString("uri");
+  if (!uri || !uri->starts_with("file:///")) {
+    std::move(reply).Run(base::Value(ErrorDict("no file")));
+    return;
+  }
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE,
+      base::BindOnce(&WriteFileOutsideTheCaller, *uri, std::move(reply)));
 }
 
 void WriteDesktopClipboardImage(const base::DictValue& args,

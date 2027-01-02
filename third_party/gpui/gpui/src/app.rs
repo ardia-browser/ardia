@@ -46,14 +46,14 @@ use crate::subscription::SingleSubscriberSet;
 use crate::{
     Action, ActionBuildError, ActionRegistry, ActivationPolicy, ActivityGuard, Any, AnyView,
     AnyWindowHandle, AppContext, AppLifecyclePhase, Arena, ArenaBox, Asset, AssetSource,
-    BackgroundExecutor, Bounds, ClipboardItem, ClipboardReadError, CursorStyle, DispatchPhase,
-    DisplayChanges, DisplayEvent, DisplayId, EventEmitter, ExternalDragPayload, FocusHandle,
-    FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, KeyDownEvent, Keymap, Keystroke,
-    LayoutId, Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions, Pixels, Platform,
-    PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point, PowerMode, Priority,
-    PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render, RenderImage,
-    RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString, SubscriberSet,
-    Subscription, SvgRenderer, SystemNotification, SystemNotificationResponse, Task,
+    BackgroundExecutor, Bounds, ClipboardItem, ClipboardReadError, Concealed, CursorStyle,
+    DispatchPhase, DisplayChanges, DisplayEvent, DisplayId, EventEmitter, ExternalDragPayload,
+    FocusHandle, FocusMap, ForegroundExecutor, Global, KeyBinding, KeyContext, KeyDownEvent,
+    Keymap, Keystroke, LayoutId, Menu, MenuItem, MissingGlyph, OwnedMenu, PathPromptOptions,
+    Pixels, Platform, PlatformDisplay, PlatformKeyboardLayout, PlatformKeyboardMapper, Point,
+    PowerMode, Priority, PromptBuilder, PromptButton, PromptHandle, PromptLevel, Render,
+    RenderImage, RenderablePromptHandle, Reservation, ScreenCaptureSource, SharedString,
+    SubscriberSet, Subscription, SvgRenderer, SystemNotification, SystemNotificationResponse, Task,
     TextRenderingMode, TextSystem, ThermalState, Window, WindowAppearance, WindowBounds,
     WindowButtonLayout, WindowHandle, WindowId, WindowInvalidator, WindowingRequest,
     colors::{Colors, GlobalColors},
@@ -2417,13 +2417,19 @@ impl App {
     }
 
     #[allow(missing_docs)]
-    pub fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
+    pub fn write_concealed_to_clipboard(
+        &self,
+        concealed: Concealed,
+        copied: Box<dyn FnOnce(bool)>,
+    ) {
         match &self.private_clipboard {
             Some(private) => {
-                private.copy(ClipboardItem::new_string(text));
+                private.copy(concealed.into());
                 copied(true)
             }
-            None => self.platform.write_concealed_to_clipboard(text, copied),
+            None => self
+                .platform
+                .write_concealed_to_clipboard(concealed, copied),
         }
     }
 
@@ -4830,7 +4836,7 @@ mod test {
         let conceal = |text: &str, cx: &crate::App| {
             let (copied, answer) = std::sync::mpsc::channel();
             cx.write_concealed_to_clipboard(
-                text.into(),
+                crate::Concealed::Text(text.into()),
                 Box::new(move |succeeded| copied.send(succeeded).unwrap()),
             );
             answer.try_recv() == Ok(true)

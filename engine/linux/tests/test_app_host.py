@@ -748,6 +748,21 @@ Log("stop_fn_(now)", 'x', 1'000);
         self.assertIn('writer.WriteText(std::move(text));\n    if (confidential) {\n      writer.MarkAsConfidential();\n    }', scope)
         self.assertNotIn('LOG(', shared)
 
+    def test_the_shell_offers_a_concealed_file_in_both_file_formats_and_marks_it_confidential(self):
+        host = (LINUX / 'ac_linux_app_host.cc').read_text()
+        ops = host[host.index('void DispatchEngineOp('):host.index('void CloseBrowsersOfProfile(')]
+        self.assertIn('if (op == "writeConcealedClipboardFile") {\n      ardia::desktop::WriteConcealedDesktopClipboardFile(', ops)
+        shared = (DESKTOP_SOURCE / 'ardia/desktop/ac_desktop_clipboard.cc').read_text()
+        posted = shared[shared.index('void WriteConcealedDesktopClipboardFile('):].split('\n}', 1)[0]
+        self.assertIn('!uri->starts_with("file:///")', posted)
+        self.assertIn('BindOnce(&WriteFileOutsideTheCaller, *uri, std::move(reply))', posted)
+        write = shared[shared.index('void WriteFileOutsideTheCaller('):].split('\n}', 1)[0]
+        self.assertIn('copied_files = "copy\\n" + uri;', write)
+        opened = write.index('ui::ScopedClipboardWriter writer(')
+        scope = write[opened:write.index('\n  }\n', opened)]
+        for call in ('"x-special/gnome-copied-files"', 'writer.WriteFilenames(std::move(uri));', 'writer.MarkAsConfidential();'):
+            self.assertIn(call, scope)
+
     def test_wayland_copies_one_png_and_its_text_in_one_posted_write(self):
         host = (LINUX / 'ac_linux_app_host.cc').read_text()
         shared = (DESKTOP_SOURCE / 'ardia/desktop/ac_desktop_clipboard.cc').read_text()

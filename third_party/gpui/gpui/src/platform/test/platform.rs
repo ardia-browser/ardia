@@ -1,7 +1,7 @@
 use crate::{
     ActivityGuard, AnyWindowHandle, AppLifecyclePhase, BackgroundExecutor, ClipboardItem,
-    CursorStyle, DevicePixels, DummyKeyboardMapper, ForegroundExecutor, Keymap, OwnedMenu,
-    Platform, PlatformDisplay, PlatformHeadlessRenderer, PlatformKeyboardLayout,
+    Concealed, CursorStyle, DevicePixels, DummyKeyboardMapper, ForegroundExecutor, Keymap,
+    OwnedMenu, Platform, PlatformDisplay, PlatformHeadlessRenderer, PlatformKeyboardLayout,
     PlatformKeyboardMapper, PlatformTextSystem, PromptButton, ScreenCaptureFrame,
     ScreenCaptureSource, ScreenCaptureStream, SharedString, SourceMetadata, SystemNotification,
     SystemNotificationResponse, Task, TestDisplay, TestWindow, ThermalState, WindowAppearance,
@@ -884,8 +884,8 @@ impl Platform for TestPlatform {
         }
     }
 
-    fn write_concealed_to_clipboard(&self, text: String, copied: Box<dyn FnOnce(bool)>) {
-        copied(self.write_to_clipboard(ClipboardItem::new_string(text)))
+    fn write_concealed_to_clipboard(&self, concealed: Concealed, copied: Box<dyn FnOnce(bool)>) {
+        copied(self.write_to_clipboard(concealed.into()))
     }
 
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]

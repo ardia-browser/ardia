@@ -76,6 +76,7 @@ Check size/FPS with `ffprobe`, extract spike frames (`ffmpeg -v error -i rec.mov
 
 ## Performance, Memory & Boundaries
 
+- **Page scroll**: whatever a page script does on `scroll`, `wheel` or in a frame callback runs on every frame of every page. Keep it behind the setting that needs it, and never read layout or computed style per frame. Measure a live heavy page with `node scripts/perf/desktop/scroll-frames.mjs --out <dir> --arm base=<app> --arm fix=<app> --url <name>=<url> --cases <name> --rounds 2`; `--cpu-throttle 4` shows what a slower Mac sees.
 - **Scan**: `scripts/dev/agent/scan-recording.sh <recording> <out dir>` writes the native size and frame rate to `probe.txt` and the per-frame brightness difference to `d.txt`; open zoomed crops at its spikes.
 - **Renderer memory (`scripts/perf/desktop/xbench.mjs`)**: report renderer count + footprint across distinct sites with separate `--out`/browser names. Never ship renderer-sharing defaults (`--process-per-site`, `--renderer-process-limit`, `ProcessPerSiteUpToMainFrameThreshold` — `alert()`/`beforeunload` freezes sibling tabs; `crates/engine/src/launch/tests/renderer.rs`).
 - **Scale & matrix**: check ~400 tabs/profile across multiple profiles on AC power (Battery Saver vs `--energy-saver-fps-limit=30`) and all layouts/modes (vertical/horizontal, docked/floating, minimalism, light/dark, nested groups).

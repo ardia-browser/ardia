@@ -21,7 +21,7 @@ GitHub releases of `ardia-browser/ardia` (`v<version>`) ship on **stable** (`0.2
 
 - **Separate build and feed:** separate build (`ARDIA_ARCH=x86_64`, `engine/prebuilt/macos-x64.tsv`), separate feed `appcast-x86_64.xml` (`https://ardia.dev/appcast-x86_64.xml`; Sparkle 2.9.6 cannot filter arm64 vs x64 in one feed), and `https://ardia.dev/nightly-intel`.
   - Apple Silicon stable carries over `appcast-x86_64.xml`; Intel publish refuses auto-fallback to an older stable (`PUBLISH_FEED_FROM=<tag>` or `PUBLISH_NEW_FEED=1` required).
-  - Restore lost `appcast-x86_64.xml`: download from newest stable carrying a valid one, validate with `node scripts/release/feed-check.mjs appcast-x86_64.xml <version>`, and `--clobber` upload to latest stable (never use pre-merge `macos-x64` artifact). `feed-check.mjs` does not see missing releases: compare the copy with the published Intel releases and merge any missing signed items first, since the next Intel publish merges onto it and does not bring them back. If no copy of an item is left, restore the feed without it and publish a newer Intel release.
+  - Restore lost `appcast-x86_64.xml`: download from newest stable carrying a valid one, validate with `node scripts/release/feed-check.mjs appcast-x86_64.xml <version>`, and `--clobber` upload to latest stable (never use pre-merge `macos-x64` artifact). `feed-check.mjs` does not see missing releases: compare the copy with the published Intel releases and merge any missing signed items first, since the next Intel publish merges onto it and does not bring them back. If no copy of an item is left, restore the feed without it and publish a newer Intel release on the same channel: a nightly never reaches Stable users.
 - **Switching off Nightly:** `crates/app/src/updater/staging.rs` answers Skip to Sparkle (never delete Sparkle's cache); quit waits ≤8 s off main thread. Verify with `scripts/release/channel-test.sh <Ardia.app>`.
 
 ## Every platform
@@ -102,7 +102,7 @@ If `publish.sh` stops on missing/broken `appcast.xml` on latest stable:
    ```bash
    python3 -I scripts/release/appcast.py merge /tmp/feed/appcast.xml <feed-with-item> <missing-version> /tmp/feed/appcast.xml
    ```
-   If no copy of an item is left, leave that release out and publish a newer one.
+   If no copy of an item is left, leave that release out and publish a newer one on the same channel.
 4. Re-diff and upload as `appcast.xml`:
    ```bash
    gh release upload "$(gh release view -R ardia-browser/ardia --json tagName -q .tagName)" -R ardia-browser/ardia --clobber /tmp/feed/appcast.xml

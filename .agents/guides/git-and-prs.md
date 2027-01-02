@@ -23,6 +23,14 @@
 - **Cargo/rustup lookup**: scripts invoking `cargo`/`rustc`/`rustup` source `scripts/lib/cargo-path.sh` and call `ardia_cargo_on_path <tools>` (plus `ardia_use_rustup_toolchain "$root"` after `rustup target add`; checked by `scripts/lib/cargo-path.test.mjs` and `scripts/ci/workflow-paths.test.mjs`).
 - **CI pace & hygiene**: keep combined Rust pushes under ~30/hr, <=2 open PRs per lead waiting on CI, 1 push per review round; macOS runners cap at 5 concurrent org-wide ([CI runners](ci-runners.md)). Use deadline loops, detach remote jobs (`nohup ... > log 2>&1 < /dev/null &`), stop stuck jobs by task ID before replacing, never edit the tree in a lock-queued job, and kill only own PIDs.
 
+## Opt-In Local Guards
+
+For a Mac that runs many agents; off unless a clone turns them on with `scripts/dev/agent/guard-launch --enable` (`--disable` turns them off). CI judges everything else.
+
+- `guard-git` stops a push that updates `main` from anything but a local `main`, blocks `stash`, `checkout`, `switch`, `restore`, `reset --hard` and `clean` in the main checkout, and blocks shallow fetches. `guard-kill` blocks `pkill`, `killall` and kills by pattern.
+- All but the push check need a `PreToolUse` `Bash` hook that runs `scripts/dev/agent/guard-launch guard-git` (and `guard-kill`) in your harness. They read the command as text, so they catch mistakes, not intent.
+- The guard never overwrites your own `pre-push` hook or works around `core.hooksPath`: it prints the line to add.
+
 ## Agent Tools
 
 Each one is in `scripts/dev/agent/` and explains itself with `--help`.
@@ -49,7 +57,7 @@ Checks to run by hand, when a change touches what they cover:
 | Check | It shows |
 | --- | --- |
 | `node scripts/dev/agent/kill-while-deleting.mjs --app <app>` | A profile deletion cut short by a crash finishes cleanly. Also run it before every stable release |
-| `node scripts/check/password-save-check.mjs <app>`, `node scripts/check/password-edit-check.mjs <app>` | Saving a login is offered, and an edited password is the one a form gets. Run the first when `chromium-password-bubble-hook.patch` or its Chromium base changes. On macOS the second runs only in a GitHub-hosted job, on an app signed ad hoc: `scripts/dev/agent/run --ci --runner macos-26 -- …` |
+| `node scripts/check/password-save-check.mjs <app>`, `node scripts/check/password-edit-check.mjs <app>` | Saving a login is offered, and an edited password is the one a form gets. Run the first when `chromium-password-bubble-hook.patch` or its Chromium base changes. On macOS the second runs only in a GitHub-hosted job, on an app signed ad hoc. `run --ci --runner macos-26 --download RUN_ID/NAME -- …` brings a CI-built app there (`target/` is not sent); unpack and sign it in the command |
 | `node scripts/check/page-stretch-check.mjs <app>`, `node scripts/check/page-window-drag-check.mjs <app>` | A page springs back after a quick second touch; a press on a page header would start a window drag. It never drags: prove that with real mouse input in a visible, active copy |
 | `scripts/dev/agent/config-matrix` | UI changes across layouts and modes |
 | `scripts/dev/agent/trackpad`, `python3 scripts/dev/agent/real_input.py` | Scrolls, clicks and keys sent like a person's, without taking the pointer or on a CI runner |

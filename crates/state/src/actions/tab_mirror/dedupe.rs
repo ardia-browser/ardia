@@ -8,9 +8,14 @@ type Lists = HashSet<(ProfileId, WindowId)>;
 pub(super) struct Deduplicated {
     changed: Lists,
     received: Lists,
+    dropped: Vec<Arc<Tab>>,
 }
 
 impl Deduplicated {
+    pub(super) fn take_dropped(&mut self) -> Vec<Arc<Tab>> {
+        std::mem::take(&mut self.dropped)
+    }
+
     pub(super) fn changed(&self, profile: &ProfileId, window: &WindowId) -> bool {
         self.changed.contains(&(profile.clone(), window.clone()))
     }
@@ -182,7 +187,8 @@ impl Tx<'_> {
                 }
                 out.changed.insert(list);
                 let spec = union(std::slice::from_ref(&x), false);
-                self.conform_list(id, profile, &spec, Leaving::KeepPages, None);
+                let dropped = self.conform_list(id, profile, &spec, Leaving::KeepPages, None);
+                out.dropped.extend(dropped);
             }
         }
         out

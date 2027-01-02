@@ -262,6 +262,10 @@ fn choices(s: &BrowserState, key: &str) -> Vec<Action> {
         let pin = (!copy.is_pinned()).then_some(TabPin::TILE);
         let tab = id.clone();
         actions.push(Action::SetPin { tab, pin });
+        actions.push(Action::CloseTabs {
+            tabs: vec![id.clone()],
+            last_closes_window: false,
+        });
     }
     if let Some(entry) = s.closed.windows.last() {
         actions.push(Action::RestoreClosed {
@@ -272,11 +276,36 @@ fn choices(s: &BrowserState, key: &str) -> Vec<Action> {
     actions
 }
 
+fn check_moves(s: &BrowserState, key: &str, now: i64, trace: &[Action]) {
+    for from in s.window_order.iter() {
+        for to in s.window_order.iter().filter(|w| *w != from) {
+            let copies = copies(s, from, key);
+            let tabs: Vec<TabId> = copies.iter().take(1).map(|t| t.id.clone()).collect();
+            if tabs.is_empty() {
+                continue;
+            }
+            let action = Action::MoveTabs {
+                tabs,
+                window: to.clone(),
+                before: None,
+            };
+            let mut next = s.clone();
+            let ids = IdGen::with_launch("move");
+            next.apply(action.clone(), now, &ids)
+                .unwrap_or_else(|e| panic!("{trace:?}, {action:?}: {e}"));
+            check_invariants(&next);
+            let lost = lost_for_good(s, &action, &next, now);
+            assert!(lost.is_empty(), "{lost:?} lost by {trace:?}, {action:?}");
+        }
+    }
+}
+
 fn walk(s: &BrowserState, key: &str, trace: &mut Vec<Action>) -> usize {
     check_invariants(s);
     if trace.len() == 6 {
         return 0;
     }
+    check_moves(s, key, T0 + 100_000 + trace.len() as i64 * 1000, trace);
     let mut on_their_own_page = 0;
     for action in choices(s, key) {
         let mut next = s.clone();

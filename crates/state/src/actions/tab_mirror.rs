@@ -486,12 +486,12 @@ impl Tx<'_> {
         spec: &Section,
         leaving: Leaving,
         source: Option<&WindowId>,
-    ) {
+    ) -> Vec<Arc<Tab>> {
         if leaving == Leaving::Close {
             self.keep_leaving_pages(window, profile, spec, source);
         }
         let Some(w) = self.s.windows.get(window).cloned() else {
-            return;
+            return Vec::new();
         };
         let cur = list_section(self.s, &w, profile);
         let mine: Vec<Arc<Tab>> = cur.items.iter().map(|i| Arc::clone(&i.tab)).collect();
@@ -588,11 +588,12 @@ impl Tx<'_> {
                 }
             }
         }
-        let gone: Vec<TabId> = out
-            .iter()
+        let dropped: Vec<Arc<Tab>> = out
+            .into_iter()
             .filter(|t| !demoted.contains(&t.id))
-            .map(|t| t.id.clone())
+            .cloned()
             .collect();
+        let gone: Vec<TabId> = dropped.iter().map(|t| t.id.clone()).collect();
         for id in &demoted {
             let key = kept_by_key
                 .contains_key(id.as_str())
@@ -640,6 +641,7 @@ impl Tx<'_> {
             self.remove_tabs(&gone, false);
             self.reorder_window(window);
         }
+        dropped
     }
 
     fn link_list_copies(&mut self, by_profile: &IndexMap<ProfileId, Vec<WindowId>>) {
@@ -712,7 +714,8 @@ impl Tx<'_> {
         }
         let groups_by_profile = by_profile(self.s);
         self.give_each_page_its_own_key(prev, &groups_by_profile);
-        let deduplicated = self.dedupe_lists(prev, &groups_by_profile);
+        let mut deduplicated = self.dedupe_lists(prev, &groups_by_profile);
+        let mut dropped = deduplicated.take_dropped();
         for (profile, ids) in &groups_by_profile {
             if ids.len() < 2 {
                 continue;
@@ -800,13 +803,13 @@ impl Tx<'_> {
                 {
                     continue;
                 }
-                self.conform_list(id, profile, &spec, leaving, source_window.as_ref());
+                let source = source_window.as_ref();
+                dropped.extend(self.conform_list(id, profile, &spec, leaving, source));
             }
-            let listed = sections.iter().flat_map(|(_, section)| &section.items);
-            self.record_listed_pages_replaced_by_pins(profile, listed.map(|item| &item.tab));
         }
         let latest = by_profile(self.s);
         self.link_list_copies(&latest);
+        self.record_pages_dropped_from_lists(prev, &dropped);
         self.join_folders_to_their_pins();
     }
 

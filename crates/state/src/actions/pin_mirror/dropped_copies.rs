@@ -217,34 +217,42 @@ impl Tx<'_> {
         self.record_pages(&lost, true);
     }
 
-    pub(in crate::actions) fn record_listed_pages_replaced_by_pins<'a>(
+    pub(in crate::actions) fn record_pages_dropped_from_lists(
         &mut self,
-        profile: &ProfileId,
-        listed: impl Iterator<Item = &'a Arc<Tab>>,
+        prev: &BrowserState,
+        dropped: &[Arc<Tab>],
     ) {
-        let mut dropped: Vec<_> = listed
-            .filter(|t| !self.s.tabs.contains_key(&t.id) && holds_address(t))
-            .collect();
-        if dropped.is_empty() {
+        let is_picture = |t: &Tab| crate::pin_share::holder_of_page(Some(t)).is_some();
+        let pages = dropped
+            .iter()
+            .filter(|t| holds_address(t) && !is_picture(t));
+        let mut pages: Vec<_> = pages.collect();
+        if pages.is_empty() {
             return;
         }
-        dropped.sort_by_key(|t| std::cmp::Reverse((owns_native_page(t), t.last_active_at)));
-        let keys: HashSet<_> = dropped.iter().map(|t| t.pin_key()).collect();
-        let mut pinned = HashSet::new();
-        let mut open = HashSet::new();
-        for t in self.s.tabs.values() {
-            if t.profile_id != *profile || !keys.contains(t.pin_key()) {
-                continue;
-            }
-            if self.s.in_pinned_container(t.id.as_str()) {
-                pinned.insert(t.pin_key());
-            }
-            open.insert((t.pin_key(), address_form(&t.url)));
+        pages.sort_by_key(|t| std::cmp::Reverse((owns_native_page(t), t.last_active_at)));
+        let ids: HashSet<_> = dropped.iter().map(|t| &t.id).collect();
+        let families: HashSet<_> = pages.iter().map(|t| (&t.profile_id, t.pin_key())).collect();
+        let in_family = |t: &&Arc<Tab>| families.contains(&(&t.profile_id, t.pin_key()));
+        let forgotten = self.out.changes.forgotten_tabs.iter();
+        let forgotten: HashSet<_> = forgotten
+            .filter_map(|id| prev.tabs.get(id))
+            .map(|t| (&t.profile_id, t.pin_key()))
+            .collect();
+        let mut known = HashSet::new();
+        for t in self.s.tabs.values().filter(in_family) {
+            known.insert((&t.profile_id, t.pin_key(), address_form(&t.url)));
         }
-        let lost: Vec<_> = dropped
+        let left = prev.tabs.values().filter(in_family);
+        for was in left.filter(|t| !ids.contains(&t.id)) {
+            let now = self.s.tabs.get(&was.id).unwrap_or(was);
+            known.insert((&was.profile_id, was.pin_key(), address_form(&now.url)));
+        }
+        let lost: Vec<_> = pages
             .into_iter()
-            .filter(|t| pinned.contains(t.pin_key()) && !is_listed(self.s, t, self.now))
-            .filter(|t| open.insert((t.pin_key(), address_form(&t.url))))
+            .filter(|t| !forgotten.contains(&(&t.profile_id, t.pin_key())))
+            .filter(|t| !is_listed(self.s, t, self.now))
+            .filter(|t| known.insert((&t.profile_id, t.pin_key(), address_form(&t.url))))
             .cloned()
             .collect();
         self.record_pages(&lost, false);

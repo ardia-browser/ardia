@@ -18,6 +18,7 @@ mod whole_closes;
 pub(crate) use whole_closes::settle_closed_tabs;
 
 pub use cleared::ClearedTabs;
+pub(crate) use clearing::tabs_closed_before_clear;
 pub use clearing::{RECENTLY_CLOSED_SHOWN, history_keys_to_clear, recently_closed_to_clear};
 pub use forgotten::{Removed, forget_deleted_pages, forget_removed_pages};
 pub use history_keys::{HistoryKeys, drop_history_keys_in_use};

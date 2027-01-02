@@ -4867,11 +4867,14 @@
       "id": "phone-intents:parameters",
       "source": "phone-other-app",
       "detected": false,
-      "guard": "App Intent parameters from Siri and Shortcuts: OpenURLInArdiaIntent refuses a non http(s) URL, SearchWithArdiaIntent's query is trimmed and then cut to 2,048 UTF-16 units with control characters flattened by linkRules. On Android, MainActivity handles ACTION_WEB_SEARCH and ACTION_PROCESS_TEXT directly without a length limit after removing the uncompiled legacy PhoneSystemLinks.kt copy",
+      "guard": "App Intent parameters from Siri and Shortcuts: OpenURLInArdiaIntent refuses a non http(s) URL, SearchWithArdiaIntent's query is trimmed and then cut to 2,048 UTF-16 units with control characters flattened by linkRules. On Android, MainActivity reads ACTION_WEB_SEARCH and ACTION_PROCESS_TEXT extras without a length limit in MainActivity itself and passes them to Browser.submit, where store.omnibox.classify and store.omnibox.resolve clamp the query to 2,048 UTF-16 units (LONGEST_QUERY) via clamp_text",
       "checks": [
         "apps/ios/ArdiaUI/Sources/ArdiaSystem/Intents/IntentInput.swift#public static func webURL",
         "apps/ios/ArdiaUI/Sources/ArdiaSystem/Intents/IntentInput.swift#public static func searchQuery",
-        "apps/android/app/src/main/kotlin/com/ardia/android/MainActivity.kt#private fun handle(intent: Intent)"
+        "apps/android/app/src/main/kotlin/com/ardia/android/MainActivity.kt#private fun handle(intent: Intent)",
+        "apps/android/app/src/main/kotlin/com/ardia/android/browse/Browser.kt#fun submit(text: String)",
+        "crates/mobile/src/omnibox.rs#clamp_text(&text, LONGEST_QUERY)",
+        "crates/omnibox/src/safety.rs#pub const LONGEST_QUERY: usize = 2048;"
       ]
     },
     {

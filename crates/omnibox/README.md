@@ -5,6 +5,7 @@ Shared address bar logic for the desktop app and the phones: URL parsing and saf
 ## Suggestions
 
 - `count_words` counts repeats of the first 8 different words only and keeps later words one by one. That is on purpose: a page or command must match every word to score, so few still match after 8, and counting every word with a map made long texts without repeats 30% slower (#19341).
+- After a `/`, a bookmarked page with no visits of its own completes when its `?query` or `#/` addresses give its segment the most visits. A bookmark with nothing visited under it never does, and only a web page stands in for its segment, so a bookmarklet that reads like the address can't (#19252).
 
 ## Local read cache
 

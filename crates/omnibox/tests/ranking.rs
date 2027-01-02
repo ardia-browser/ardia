@@ -185,6 +185,85 @@ fn more_visits_or_a_later_visit_never_lower_a_page() {
 }
 
 #[test]
+fn a_bookmarked_leaf_never_visited_plain_completes_to_its_bookmark() {
+    let row = |url, visits| PageRow {
+        url,
+        title: "Page",
+        favicon: None,
+        visits,
+        last_visit: if visits == 0 { 0 } else { NOW - DAY },
+    };
+    let query = row("https://example.com/alpha?view=1", 100);
+    let route = row("https://example.com/alpha#/inbox", 100);
+    let team = row("https://example.com/alpine/team", 3);
+    let bare = "https://example.com/alpha";
+    let slashed = "https://example.com/alpha/";
+    let engines = built_in_engines();
+    let options = SuggestOptions::new(&engines[0], NOW);
+    for (history, mark, completion, opened) in [
+        (vec![query, team], Some(bare), "pha", Some(bare)),
+        (vec![query, team], Some(slashed), "pha/", Some(slashed)),
+        (vec![query], Some(bare), "pha", Some(bare)),
+        (vec![route, team], Some(bare), "pha", Some(bare)),
+        (vec![team], Some(bare), "pine/", None),
+        (vec![query, team], None, "pine/", None),
+    ] {
+        let marks = mark.map(|url| row(url, 0));
+        let full = SuggestionIndex::build(history.clone(), marks);
+        let phone = IncrementalIndex::build(history, marks);
+        for index in [&full, &phone.ranking] {
+            let result = build_suggestions("example.com/al", index, &[], &options);
+            assert_eq!(result.completion, completion, "{mark:?}");
+            if opened.is_some() {
+                assert_eq!(result.items.first().and_then(Suggestion::url), opened);
+            }
+        }
+    }
+}
+
+#[test]
+fn a_bookmarklet_that_reads_like_a_web_address_never_completes_it() {
+    let row = |url, visits| PageRow {
+        url,
+        title: "Page",
+        favicon: None,
+        visits,
+        last_visit: if visits == 0 { 0 } else { NOW - DAY },
+    };
+    let query = row("https://example.com/alpha?view=1", 100);
+    let inbox = row("https://example.com/alpha/inbox", 100);
+    let team = row("https://example.com/alpine/team", 3);
+    let script = "javascript://%0Aalert(1)%2F%2F@example.com/alpha";
+    let bare = "https://example.com/alpha";
+    let engines = built_in_engines();
+    let options = SuggestOptions::new(&engines[0], NOW);
+    for (history, marks, completion, opened) in [
+        (
+            vec![query, team],
+            vec![script],
+            "pine/",
+            "https://example.com/alpine/",
+        ),
+        (vec![query, team], vec![script, bare], "pha", bare),
+        (
+            vec![inbox, team],
+            vec![script],
+            "pha/",
+            "https://example.com/alpha/",
+        ),
+    ] {
+        let marks = marks.iter().map(|url| row(url, 0));
+        let full = SuggestionIndex::build(history.clone(), marks.clone());
+        let phone = IncrementalIndex::build(history, marks);
+        for index in [&full, &phone.ranking] {
+            let result = build_suggestions("example.com/al", index, &[], &options);
+            assert_eq!(result.completion, completion, "{opened}");
+            assert_eq!(result.items.first().and_then(Suggestion::url), Some(opened));
+        }
+    }
+}
+
+#[test]
 fn redirect_visits_keep_tied_suggestions_in_the_same_order_as_a_fresh_index() {
     use omnibox::typed_redirects::{RedirectVisit, TypedRedirect, TypedRedirects};
 

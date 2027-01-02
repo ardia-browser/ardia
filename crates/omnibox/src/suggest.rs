@@ -834,6 +834,7 @@ fn suggest(
                     });
                     if completable
                         && cut.is_none()
+                        && c.origin.is_some()
                         && segment
                             .folder
                             .is_none_or(|r| ranked.page_key() < r.page_key())
@@ -907,7 +908,7 @@ fn suggest(
     let mut segment_folder: Option<&Candidate> = None;
     if let Some((_, picked)) = segments
         .into_iter()
-        .filter(|(_, segment)| segment.pick.is_some())
+        .filter(|(_, s)| s.pick.is_some() || (s.visits > 0 && s.folder.is_some()))
         .max_by(|(a, sa), (b, sb)| {
             sa.visits
                 .cmp(&sb.visits)
@@ -917,7 +918,7 @@ fn suggest(
     {
         segment_cut = picked.pick_cut;
         segment_folder = picked.folder.map(|r| r.c);
-        inline = picked.pick;
+        inline = picked.pick.or(picked.folder);
     }
     let ranked = pages.finish();
     let tab_rows = leading.finish();

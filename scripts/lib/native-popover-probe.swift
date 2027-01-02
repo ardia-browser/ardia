@@ -118,6 +118,26 @@ struct NativePopoverProbe {
     precondition(actions == ["copy", "tool", "camera", "more"])
   }
 
+  static func checkRevealHover(_ reveal: FlatButton, row: DownloadRow) {
+    func opacity(after seconds: TimeInterval) -> Float {
+      RunLoop.main.run(until: Date(timeIntervalSinceNow: seconds))
+      let layer = reveal.layer!
+      return (layer.presentation() ?? layer).opacity
+    }
+    row.hovering = true
+    let rising = opacity(after: 0.03)
+    precondition(rising < 1, "the button must still fade in: \(rising)")
+    precondition(opacity(after: 0.5) == 1)
+    row.hovering = false
+    let left = opacity(after: 0.03)
+    precondition(left == 0, "the button must go as soon as the pointer leaves: \(left)")
+    for hovering in [true, false, true, false] {
+      row.hovering = hovering
+      _ = opacity(after: 0.02)
+    }
+    precondition(opacity(after: 0) == 0 && opacity(after: 0.5) == 0, "a quick pass must leave nothing behind")
+  }
+
   static func checkDownloadGestures(_ window: NSWindow) {
     let json = #"""
       {"items":[{"id":"1","name":"report.pdf","status":"1 KB","path":"/report.pdf",
@@ -165,6 +185,7 @@ struct NativePopoverProbe {
     send(.rightMouseUp)
     let reveal = find(FlatButton.self, in: row)!
     checkButtonInsets(reveal, row: row, style: panel.style)
+    checkRevealHover(reveal, row: row)
     reveal.alphaValue = 1
     let center = reveal.convert(NSPoint(x: reveal.bounds.midX, y: reveal.bounds.midY), to: row.superview)
     precondition(row.hitTest(center) === reveal)

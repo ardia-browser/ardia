@@ -51,11 +51,17 @@ pub(super) fn page(c: &Chrome, position: f32) -> Option<AnyElement> {
         empty_state(Icon::ArrowDownCircle, "No downloads yet", None, c.p).into_any_element()
     } else {
         let key = SharedString::from(format!("library-downloads:{}", c.window.id));
-        downloads::rows(c, key, &shown, downloads::FileDrag::LeavesSidebarAlone)
-            .flex_1()
-            .min_h_0()
-            .restrict_scroll_to_axis()
-            .into_any_element()
+        downloads::rows(
+            c,
+            key,
+            &shown,
+            downloads::FileDrag::LeavesSidebarAlone,
+            crate::primitives::hover_fill::HoverCut::Never,
+        )
+        .flex_1()
+        .min_h_0()
+        .restrict_scroll_to_axis()
+        .into_any_element()
     };
     Some(
         div()

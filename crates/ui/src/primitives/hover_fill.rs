@@ -175,6 +175,34 @@ impl ScaleSpring {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum HoverCut {
+    #[default]
+    Never,
+    Out,
+    Both,
+}
+
+impl HoverCut {
+    pub fn or_both(self, instant: bool) -> Self {
+        if instant { HoverCut::Both } else { self }
+    }
+
+    pub fn cuts(self, shown: bool) -> bool {
+        match self {
+            HoverCut::Never => false,
+            HoverCut::Out => !shown,
+            HoverCut::Both => true,
+        }
+    }
+}
+
+impl From<bool> for HoverCut {
+    fn from(instant: bool) -> Self {
+        HoverCut::Never.or_both(instant)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Interaction {
     pub hovered: bool,
@@ -352,7 +380,7 @@ pub fn resolve_interaction(
     state: &Entity<PressState>,
     press_scale: Option<f32>,
     shown: impl FnOnce(bool, bool) -> bool,
-    instant: bool,
+    cut: impl Into<HoverCut>,
     window: &mut Window,
     cx: &mut App,
 ) -> Interaction {
@@ -368,7 +396,7 @@ pub fn resolve_interaction(
             .bounds
             .is_some_and(|bounds| bounds.contains(&window.mouse_position()));
     let shown = shown(prior.hovered() || reconcile, prior.pressed());
-    let instant = instant || quiet;
+    let instant = cut.into().cuts(shown) || quiet;
     if prior.reconciled_epoch == epoch
         && prior.motion == motion
         && prior.press_scale == press_scale
@@ -481,6 +509,25 @@ mod tests {
                 .fill,
             0.0
         );
+    }
+
+    #[test]
+    fn a_cut_hover_out_still_fades_in() {
+        assert!(!HoverCut::Out.cuts(true) && HoverCut::Out.cuts(false));
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let mut state = PressState::default();
+        let mut at = |shown: bool, ms_in: u64| {
+            state.resolve(shown, HoverCut::Out.cuts(shown), start + ms(ms_in))
+        };
+        at(false, 0);
+        at(true, 0);
+        let rising = at(true, 25);
+        assert!(rising.fill > 0.0 && rising.fill < 1.0 && rising.moving);
+        let left = at(false, 30);
+        assert_eq!((left.fill, left.moving), (0.0, false));
+        assert_eq!(at(true, 31).fill, 0.0);
+        assert_eq!(at(true, 81).fill, 1.0);
     }
 
     #[test]

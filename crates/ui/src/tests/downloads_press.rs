@@ -788,3 +788,79 @@ fn the_downloads_arrow_stays_on_its_button_in_a_narrow_window_beside_the_corner_
         "a 520 px window at 150% with the compact toolbar",
     );
 }
+
+fn row_highlight(browser: &Browser, cx: &mut TestAppContext, selector: &'static str) -> f32 {
+    browser.redraw(cx);
+    let row = browser.bounds(cx, selector).expect("the row is drawn");
+    browser.update(cx, |_, window, _| {
+        let scale = window.scale_factor();
+        let near = |drawn: gpui::ScaledPixels, wanted: gpui::Pixels| {
+            (drawn.0 / scale - f32::from(wanted)).abs() < 1.
+        };
+        window
+            .painted_quads()
+            .iter()
+            .filter(|quad| {
+                let (at, size) = (quad.bounds.origin, quad.bounds.size);
+                near(at.x, row.origin.x)
+                    && near(at.y, row.origin.y)
+                    && near(size.width, row.size.width)
+                    && near(size.height, row.size.height)
+            })
+            .filter_map(|quad| quad.background.as_solid())
+            .map(|color| color.a)
+            .fold(0., f32::max)
+    })
+}
+
+#[gpui::test]
+fn a_downloads_panel_row_drops_its_highlight_as_soon_as_the_pointer_leaves(
+    cx: &mut TestAppContext,
+) {
+    let _clock = SteppedClock::start();
+    let browser = Browser::open(cx);
+    open_downloads_as_a_download_does(&browser, cx);
+    let mut second = browser.state().downloads.items()[0].clone();
+    second.id = state::DownloadId::new("image-2");
+    browser.upsert_download(cx, second);
+    crate::sidebar::motion_clock::advance(std::time::Duration::from_millis(400));
+    browser.redraw(cx);
+    let point_at = |cx: &mut TestAppContext, selector: &'static str| {
+        let at = browser.bounds(cx, selector).expect("drawn").center();
+        super::support::hover(&mut browser.visual(cx), at);
+    };
+    let (first, second, all) = (
+        "download-row-image-1",
+        "download-row-image-2",
+        "downloads-view-all",
+    );
+    let fade_in = crate::primitives::tokens::hover_fade::show();
+    assert_eq!(row_highlight(&browser, cx, first), 0.);
+    point_at(cx, first);
+    row_highlight(&browser, cx, first);
+    crate::sidebar::motion_clock::advance(fade_in);
+    let lit = row_highlight(&browser, cx, first);
+    assert!(lit > 0., "the row under the pointer is lit");
+    for (left, entered) in [
+        (first, second),
+        (second, first),
+        (first, all),
+        (all, second),
+    ] {
+        point_at(cx, entered);
+        assert_eq!(
+            row_highlight(&browser, cx, left),
+            0.,
+            "{left} clears at once"
+        );
+        crate::sidebar::motion_clock::advance(fade_in / 2);
+        let rising = row_highlight(&browser, cx, entered);
+        assert!(
+            rising > 0. && rising < lit,
+            "{entered} still fades in: {rising} of {lit}"
+        );
+        assert_eq!(row_highlight(&browser, cx, left), 0., "{left} stays clear");
+        crate::sidebar::motion_clock::advance(fade_in);
+        assert!((row_highlight(&browser, cx, entered) - lit).abs() < 0.001);
+    }
+}

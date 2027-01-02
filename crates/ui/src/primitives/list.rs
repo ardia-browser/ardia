@@ -14,6 +14,7 @@ use theme::layout::panel;
 use crate::look::Palette;
 use crate::primitives::a11y::{Accessible, Role};
 use crate::primitives::controls::{ClickHandler, hover_fill_tween};
+use crate::primitives::hover_fill::HoverCut;
 use crate::primitives::icons::{Icon, icon};
 use crate::primitives::tokens::{
     THICK_HAIRLINE, Tween, empty_state as empty, line_height, radius, space, spacing, type_size,
@@ -154,6 +155,7 @@ pub struct ListRow {
     children: SmallVec<[AnyElement; 4]>,
     with_state: Option<StateChild>,
     hover_accessory: Option<AnyElement>,
+    hover_cut: HoverCut,
 }
 
 impl ListRow {
@@ -202,6 +204,7 @@ impl ListRow {
             children: SmallVec::new(),
             with_state: None,
             hover_accessory: None,
+            hover_cut: HoverCut::Never,
         }
     }
 
@@ -227,6 +230,11 @@ impl ListRow {
 
     pub fn hover_accessory(mut self, accessory: impl IntoElement) -> Self {
         self.hover_accessory = Some(accessory.into_any_element());
+        self
+    }
+
+    pub fn hover_cut(mut self, cut: HoverCut) -> Self {
+        self.hover_cut = cut;
         self
     }
 
@@ -376,9 +384,10 @@ impl RenderOnce for ListRow {
         let dropping = self.dropping;
         let state = window.use_keyed_state(self.id.clone(), cx, |_, _| HoverMotion::new());
         let (row_state, opacity, running) = state.update(cx, |motion, _| {
+            let shown = motion.hovered && interactive && !selected && !dropping;
             motion.sync(
-                motion.hovered && interactive && !selected && !dropping,
-                selected || dropping,
+                shown,
+                selected || dropping || self.hover_cut.cuts(shown),
                 now,
             );
             (

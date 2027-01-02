@@ -62,11 +62,18 @@ class BlockingSettingsTest {
         val broken = object : InputStream() {
             override fun read(): Int = throw IOException("unreadable")
         }
+        val whole = PublicSuffixes::class.java.getResourceAsStream("/com/ardia/blocking/public_suffix_list.dat")!!
+            .bufferedReader(Charsets.UTF_8).use { it.readText() }
+        val withoutNewline = whole.trimEnd('\r', '\n')
+        val cutLastRule = withoutNewline.dropLast(1)
+        assertEquals(PublicSuffixes.RULE_COUNT, cutLastRule.lineSequence().map(String::trim).count { it.isNotEmpty() && !it.startsWith("//") })
         val lists = mapOf(
             "missing" to null,
             "broken" to broken,
             "empty" to "".byteInputStream(),
             "cut" to "com\nexample.com\n".byteInputStream(),
+            "no-trailing-newline" to withoutNewline.byteInputStream(),
+            "cut-last-rule" to cutLastRule.byteInputStream(),
             "garbled" to ("com\n".repeat(PublicSuffixes.RULE_COUNT - 1).toByteArray() + 0xFF.toByte()).inputStream(),
         )
         val rows = JSONArray(sharedTable("site-coverage"))

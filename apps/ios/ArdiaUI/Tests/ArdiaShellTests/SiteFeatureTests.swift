@@ -184,7 +184,18 @@ struct SiteStoreTests {
     let folder = FileManager.default.temporaryDirectory.appending(path: "suffixes-\(UUID().uuidString)")
     try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
     defer { try? FileManager.default.removeItem(at: folder) }
-    let contents = ["empty": Data(), "cut": Data("com\nexample.com\n".utf8), "garbled": Data([0x63, 0x6f, 0x6d, 0x0a, 0xff])]
+    let whole = try String(contentsOf: try #require(PublicSuffixes.bundledList), encoding: .utf8)
+    var withoutNewline = whole
+    while withoutNewline.last?.isNewline == true { withoutNewline.removeLast() }
+    let cutLastRule = String(withoutNewline.dropLast())
+    #expect(cutLastRule.split(whereSeparator: \.isNewline).filter { !$0.hasPrefix("//") }.count == PublicSuffixes.ruleCount)
+    let contents = [
+      "empty": Data(),
+      "cut": Data("com\nexample.com\n".utf8),
+      "no-trailing-newline": Data(withoutNewline.utf8),
+      "cut-last-rule": Data(cutLastRule.utf8),
+      "garbled": Data([0x63, 0x6f, 0x6d, 0x0a, 0xff]),
+    ]
     for (name, data) in contents { try data.write(to: folder.appending(path: name)) }
     let rows: [[String: [String]]] = try sharedTable("site-coverage")
     let lists: [URL?] = [nil] + (contents.keys + ["missing"]).map { folder.appending(path: $0) }

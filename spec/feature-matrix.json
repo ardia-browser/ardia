@@ -820,7 +820,7 @@
     "middleClickAutoscroll": {
       "macos": "implemented",
       "windows": "not-applicable:chromium-always-autoscrolls-on-windows",
-      "linux": "tracked:#13146",
+      "linux": "implemented",
       "iphone": "desktop-only:desktop-pointer-and-keyboard-ux",
       "android": "desktop-only:desktop-pointer-and-keyboard-ux"
     },

@@ -133,9 +133,9 @@ and `themes/*.json` from there (`crates/app/src/earlier_config.rs`, #19043):
 - `mouseGestures` (`false`) turns on Edge-style mouse gestures on the Mac: hold the right button over a page and draw
   (← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← Previous Tab, ↑→ Next Tab). A
   right-click that doesn't draw still opens the page's menu, on release.
-- `middleClickAutoscroll` (`false`) turns on Chromium's middle-click autoscroll on the Mac, as Chrome has on Windows
-  and Linux: press the middle button on a page, then move the pointer to scroll. The engine reads it only at launch,
-  so a change takes effect after Ardia quits and reopens.
+- `middleClickAutoscroll` (`false`) turns on Chromium's middle-click autoscroll on macOS and Linux: press the middle
+  button on a page, then move the pointer to scroll. On Linux it replaces middle-click paste in pages. The engine
+  reads it only at launch, so a change takes effect after Ardia quits and reopens.
 - On macOS, `openLinksInApps` (`true`, synced) is Settings › Tabs › Links › Open links in installed apps.
   Ardia opens links in an installed app when the origin and profile match, just like Open in App. This applies
   to links from other apps when Ardia is the default browser and plain mouse clicks on `_blank` links that

@@ -61,6 +61,7 @@ FIXTURE = r'''
 #include <string_view>
 #include <utility>
 #include <vector>
+#include "import_base.h"
 #define LOG(level) std::cerr
 namespace base {
 class FilePath {
@@ -235,29 +236,7 @@ class Environment {
     return value ? std::optional<std::string>(value) : std::nullopt;
   }
 };
-class DictValue;
-class ListValue {};
-class Value {
- public:
-  Value() = default;
-  explicit Value(bool value) : boolean(value), none(false) {}
-  explicit Value(const std::string& value) : text(value), none(false) {}
-  explicit Value(DictValue&& value);
-  explicit Value(ListValue&&) : none(false) {}
-  std::shared_ptr<DictValue> dict;
-  std::string text;
-  bool boolean = false;
-  bool none = true;
-};
-class DictValue {
- public:
-  template <typename T> void Set(std::string_view key, T&& value) {
-    values.insert_or_assign(std::string(key), Value(std::forward<T>(value)));
-  }
-  const Value& At(std::string_view key) const { return values.at(std::string(key)); }
-  std::map<std::string, Value> values;
-};
-inline Value::Value(DictValue&& value) : dict(std::make_shared<DictValue>(std::move(value))), none(false) {}
+
 }
 namespace switches {
 inline constexpr char kUserDataDir[] = "user-data-dir";
@@ -356,12 +335,14 @@ int main(int argc, char** argv) {
   assert(ardiacore::SwitchOn(unregistered_switch));
   assert(!ardiacore::SwitchOverride(unregistered_experiment).value_or(false));
   auto config = ardiacore::LinuxLaunchConfig(base::FilePath(argv[2]), base::FilePath(argv[3]));
-  assert(config.values.size() == 9);
-  assert(config.At("dataDirectory").text == argv[2]);
-  assert(config.At("configDirectory").text == std::string(argv[3]) + "/config");
-  assert(!config.At("testInstance").boolean);
-  assert(config.At("test").dict->values.empty());
-  assert(!config.At("switches").dict->At("newTabPrewarm").boolean);
+  assert(config.size() == 9);
+  assert(std::string_view(argv[2]).empty()
+             ? config.Find("dataDirectory")->is_none()
+             : *config.FindString("dataDirectory") == argv[2]);
+  assert(*config.FindString("configDirectory") == std::string(argv[3]) + "/config");
+  assert(config.FindBool("testInstance") == false);
+  assert(config.FindDict("test")->empty());
+  assert(config.FindDict("switches")->FindBool("newTabPrewarm") == false);
   const std::string desktop_defaults = "," + std::string(ardia::desktop_launch::kDisabledFeatures) +
                                        "," + std::string(ardia::desktop_memory::kDisabledFeatures);
   if (scenario == "defaults") {
@@ -372,8 +353,8 @@ int main(int argc, char** argv) {
     assert(command->GetSwitchValueASCII("disk-cache-size") == "536870912");
     assert(command->SwitchCount("disk-cache-size") == 1);
     assert(!ardiacore::BackgroundInstance());
-    assert(!config.At("isolated").boolean);
-    assert(config.At("instance").dict->values.empty());
+    assert(config.FindBool("isolated") == false);
+    assert(config.FindDict("instance")->empty());
   } else if (scenario == "frozen-memory-poll") {
     const char* expected_disabled = std::getenv("FIXTURE_DISABLED_FEATURES");
     const char* expected_enabled = std::getenv("FIXTURE_ENABLED_FEATURES");
@@ -391,7 +372,7 @@ int main(int argc, char** argv) {
     assert(!ardiacore::TestFlag("mediaRouteProvider"));
   } else if (scenario == "test-authority") {
     assert(ardiacore::BackgroundInstance());
-    assert(!config.At("isolated").boolean);
+    assert(config.FindBool("isolated") == false);
   } else if (scenario == "background") {
     assert(ardiacore::BackgroundInstance());
     assert(ardiacore::LinuxPrivateClipboard());
@@ -403,15 +384,15 @@ int main(int argc, char** argv) {
     assert(!ardiacore::LinuxPrivateClipboard());
   } else if (scenario == "environment") {
     assert(ardiacore::BackgroundInstance());
-    assert(config.At("background").boolean);
-    assert(config.At("instance").dict->At("downloadsDir").text == "/tmp/downloads");
-    assert(config.At("instance").dict->values.size() == 1);
+    assert(config.FindBool("background") == true);
+    assert(*config.FindDict("instance")->FindString("downloadsDir") == "/tmp/downloads");
+    assert(config.FindDict("instance")->size() == 1);
     assert(ardiacore::SwitchOverride(example_experiment).value_or(false));
-    assert(config.At("isolated").boolean);
+    assert(config.FindBool("isolated") == true);
   } else if (scenario == "hyprland") {
     assert(ardiacore::InstanceValue("hyprland-runtime-dir") == "/run/user/1000");
     assert(ardiacore::InstanceValue("hyprland-instance") == "abc_123");
-    assert(config.At("instance").dict->values.empty());
+    assert(config.FindDict("instance")->empty());
   } else if (scenario == "hyprland-cli") {
     assert(ardiacore::InstanceValue("hyprland-runtime-dir") == "/tmp/cli-runtime");
     assert(ardiacore::InstanceValue("hyprland-instance") == "cli_instance");
@@ -422,8 +403,8 @@ int main(int argc, char** argv) {
     assert(!ardiacore::SwitchOverride(example_experiment).value_or(false));
     assert(!ardiacore::SwitchOverride("malformed"));
     assert(ardiacore::InstanceValue("downloads-dir") == "/tmp/cli");
-    assert(config.At("instance").dict->At("downloadsDir").text == "/tmp/cli");
-    assert(!config.At("isolated").boolean);
+    assert(*config.FindDict("instance")->FindString("downloadsDir") == "/tmp/cli");
+    assert(config.FindBool("isolated") == false);
   } else if (scenario == "approval") {
     assert(command->GetSwitchValueASCII("disable-features") ==
            "DevToolsAcceptDebuggingConnections:x,DevToolsAcceptDebuggingConnections,"
@@ -477,14 +458,14 @@ int main(int argc, char** argv) {
     assert(!command->HasSwitch("disk-cache-size"));
     assert(!ardiacore::BackgroundInstance());
     assert(!ardiacore::SwitchOverride(example_experiment).value_or(false));
-    assert(config.At("instance").dict->values.empty());
+    assert(config.FindDict("instance")->empty());
   } else if (scenario == "empty-cli") {
     assert(!ardiacore::SwitchOverride(example_experiment).value_or(false));
-    assert(config.At("instance").dict->values.empty());
+    assert(config.FindDict("instance")->empty());
   } else if (scenario == "commas") {
     assert(ardiacore::InstanceValue("downloads-dir") == "/tmp/N05 downloads,review,part=two,, last");
-    assert(config.At("instance").dict->At("downloadsDir").text == "/tmp/N05 downloads,review,part=two,, last");
-    assert(config.At("instance").dict->values.size() == 1);
+    assert(*config.FindDict("instance")->FindString("downloadsDir") == "/tmp/N05 downloads,review,part=two,, last");
+    assert(config.FindDict("instance")->size() == 1);
   } else if (scenario == "package") {
     const char* expected = std::getenv("FIXTURE_VERSION");
     const char* directory = std::getenv("FIXTURE_PACKAGE_DIR");
@@ -526,8 +507,8 @@ int main(int argc, char** argv) {
     assert(!ardiacore::WellFormedLinuxVersion("0.2/44\n"));
     assert(!ardiacore::WellFormedLinuxVersion(std::string(65, '1')));
   } else if (scenario == "null-directory") {
-    assert(config.At("dataDirectory").none);
-    assert(!config.At("isolated").boolean);
+    assert(config.Find("dataDirectory")->is_none());
+    assert(config.FindBool("isolated") == false);
   } else if (scenario == "app-library-data-dir") {
     assert(ardiacore::LinuxAppLibraryMode());
     assert(command->HasSwitch("no-startup-window"));
@@ -645,18 +626,19 @@ class LaunchSwitchTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory(prefix='ardia-launch-test-')
         cls.root = pathlib.Path(cls.temp.name)
-        for header in ('base/base_paths.h', 'base/no_destructor.h', 'base/path_service.h', 'base/command_line.h', 'base/environment.h', 'base/files/file_path.h', 'base/files/file_util.h', 'base/logging.h', 'base/strings/string_number_conversions.h', 'base/strings/string_split.h', 'base/strings/string_util.h', 'base/values.h', 'chrome/common/chrome_switches.h', 'content/public/common/content_switches.h'):
+        for header in ('base/json/json_reader.h', 'base/base_paths.h', 'base/no_destructor.h', 'base/path_service.h', 'base/command_line.h', 'base/environment.h', 'base/files/file_path.h', 'base/files/file_util.h', 'base/logging.h', 'base/strings/string_number_conversions.h', 'base/strings/string_split.h', 'base/strings/string_util.h', 'base/values.h', 'chrome/common/chrome_switches.h', 'content/public/common/content_switches.h'):
             path = cls.root / header
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text('#include "fixture.h"\n')
         (cls.root / 'fixture.h').write_text(FIXTURE)
+        shutil.copyfile(SOURCE.parent / 'tests/fixtures/import_base.h', cls.root / 'import_base.h')
         channel = cls.root / 'chrome/browser/ardia/ac_ipc_channel.h'
         channel.parent.mkdir(parents=True, exist_ok=True)
         channel.write_text('#pragma once\nnamespace ardia::ipc {\ninline int holds = 0;\ninline void HoldShellSocket() { ++holds; }\n}\n')
         harness = cls.root / 'harness.cc'
         harness.write_text(HARNESS)
         cls.binary = cls.root / 'launch-test'
-        result = subprocess.run([shutil.which('clang++') or 'c++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(cls.root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(SHARED), str(SOURCE / 'ardia/core/ac_launch_switches_linux.cc'), str(harness), '-o', str(cls.binary)], capture_output=True, text=True, timeout=30)
+        result = subprocess.run([shutil.which('clang++') or 'c++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(cls.root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(SHARED), str(SOURCE / 'ardia/core/ac_launch_switches_linux.cc'), str(SOURCE / 'ardia/linux/ac_linux_config_core.cc'), str(harness), '-o', str(cls.binary)], capture_output=True, text=True, timeout=30)
         if result.returncode:
             cls.temp.cleanup()
             raise AssertionError(result.stdout + result.stderr)
@@ -675,6 +657,73 @@ class LaunchSwitchTests(unittest.TestCase):
         result = subprocess.run([str(self.binary), scenario, str(self.root) if directory is None else directory, str(self.user), *args], env=env, capture_output=True, text=True, timeout=10)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return result
+
+    def test_middle_click_autoscroll_reads_the_app_choice_before_engine_start(self):
+        with tempfile.TemporaryDirectory(dir=self.root) as directory:
+            root = pathlib.Path(directory)
+            bundle = root / 'bundle'
+            bundle.mkdir()
+            (bundle / 'libardia_app.so').touch()
+            home = root / 'home'
+            app = home / '.local/share/ardia-gpui'
+            app.mkdir(parents=True)
+            config = root / 'xdg/ardia'
+            config.mkdir(parents=True)
+            scratch = root / 'scratch'
+            (scratch / 'config').mkdir(parents=True)
+            env = {'HOME': str(home), 'XDG_CONFIG_HOME': str(config.parent),
+                   'XDG_DATA_HOME': str(app.parent), 'FIXTURE_EXE_DIR': str(bundle)}
+            feature = 'HeliumMiddleClickAutoscroll'
+            def features(*args, **extra):
+                lines = self.run_case('memory', *args, environment={**env, **extra}).stdout.splitlines()
+                enabled = [f for line in lines if line.startswith('--enable-features=')
+                           for f in line.split('=', 1)[1].split(',')]
+                return enabled
+            marker = app / 'middle-click-autoscroll'
+            self.assertNotIn(feature, features())
+            marker.touch()
+            self.assertIn(feature, features())
+            self.assertNotIn(feature, features('--disable-features=' + feature))
+            self.assertEqual(features('--enable-features=Example,' + feature).count(feature), 1)
+            self.assertNotIn(feature, features('--data-dir=' + str(scratch)))
+            (scratch / 'middle-click-autoscroll').touch()
+            self.assertIn(feature, features('--data-dir=' + str(scratch)))
+            self.assertNotIn(feature, features('--headless'))
+            file = config / 'config.json'
+            file.write_text('{"settings":{"middleClickAutoscroll":false}}')
+            self.assertNotIn(feature, features())
+            file.write_text('{"settings":{"middleClickAutoscroll":true}}')
+            marker.unlink()
+            self.assertIn(feature, features())
+            self.assertNotIn(feature, features('--type=renderer'))
+            self.assertNotIn(feature, features('--ardia-shell=webui'))
+            self.assertIn(feature, features('--data-dir=' + str(app)))
+            alias = root / 'installed-alias'
+            alias.symlink_to(app, target_is_directory=True)
+            self.assertIn(feature, features('--data-dir=' + str(alias)))
+            home_config = home / '.config/ardia'
+            home_config.mkdir(parents=True)
+            (home_config / 'config.json').write_text('{"settings":{"middleClickAutoscroll":true}}')
+            self.assertIn(feature, features(XDG_CONFIG_HOME='relative'))
+            (scratch / 'config/config.json').write_text('{"settings":{"middleClickAutoscroll":false}}')
+            self.assertNotIn(feature, features(ARDIA_DATA_DIR=str(scratch)))
+            self.assertNotIn(feature, features('--data-dir=' + str(scratch), ARDIA_DATA_DIR=str(app)))
+            file.write_text('{"settings":{"middleClickAutoscroll":"true"}}')
+            self.assertNotIn(feature, features())
+            marker.touch()
+            self.assertIn(feature, features())
+            file.write_text('not json')
+            self.assertIn(feature, features())
+            file.unlink()
+            os.mkfifo(file)
+            self.assertIn(feature, features())
+            file.unlink()
+            file.write_text(' ' * (1 << 20) + '{"settings":{"middleClickAutoscroll":false}}')
+            self.assertIn(feature, features())
+            file.unlink()
+            marker.unlink()
+            marker.mkdir()
+            self.assertNotIn(feature, features())
 
     def test_production_defaults_and_disabled_prewarm(self):
         self.run_case('defaults')
@@ -1248,7 +1297,7 @@ fn main() {
                           .replace('WAYLAND_SWITCHES', '\n'.join(re.findall(r'^constexpr char k\w*Wayland\w*Switch\[\] = .*$', app_host, re.MULTILINE)))
                           .replace('PREPARE_X11_RELAUNCH', method(app_host, '  static bool PrepareX11Relaunch() {')))
         binary = self.root / 'restart-test'
-        compiled = subprocess.run([shutil.which('clang++') or 'c++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(self.root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(SHARED), str(SOURCE / 'ardia/core/ac_launch_switches_linux.cc'), str(source), '-o', str(binary)], capture_output=True, text=True, timeout=120)
+        compiled = subprocess.run([shutil.which('clang++') or 'c++', '-std=c++20', '-Wall', '-Wextra', '-Werror', '-I', str(self.root), '-I', str(SOURCE), '-I', str(DESKTOP_SOURCE), '-I', str(SHARED), str(SOURCE / 'ardia/core/ac_launch_switches_linux.cc'), str(SOURCE / 'ardia/linux/ac_linux_config_core.cc'), str(source), '-o', str(binary)], capture_output=True, text=True, timeout=120)
         self.assertEqual(compiled.returncode, 0, compiled.stderr)
         bundle = self.root / 'restart-bundle'
         bundle.mkdir()

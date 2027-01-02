@@ -14,6 +14,7 @@
 #include "ardia/desktop/ac_desktop_memory_policy.h"
 #include "ardia/linux/ac_linux_app_launch_policy.h"
 #include "ardia/linux/ac_linux_cast_core.h"
+#include "ardia/linux/ac_linux_config_core.h"
 #include "ardia/linux/ac_linux_core_dump_policy.h"
 #include "ardia/linux/ac_linux_hand_off_launch.h"
 #include "ardia/linux/ac_linux_launch_config.h"
@@ -22,6 +23,7 @@
 #include "base/command_line.h"
 #include "base/environment.h"
 #include "base/files/file_util.h"
+#include "base/json/json_reader.h"
 #include "base/logging.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
@@ -47,6 +49,7 @@ constexpr char kV8HighPriorityFeatures[] =
     "V8ConcurrentMarkingHighPriorityThreads";
 constexpr char kRenderingFeatures[] =
     "Canvas2dDeferredFlush,VizBufferQueueDiscardOnVisibilityChange";
+constexpr char kMiddleClickAutoscrollFeature[] = "HeliumMiddleClickAutoscroll";
 constexpr char kRustParserFeatures[] =
     "UseRustCborParser,UseRustCborWriter,HttpChunkedDecoderInRust";
 constexpr char kOriginProcessesFeature[] = "OriginKeyedProcessesByDefault";
@@ -203,6 +206,45 @@ std::vector<std::string> AbsoluteDirectories(std::string_view list) {
     }
   }
   return directories;
+}
+
+bool SameDataDirectory(const std::string& a, const std::string& b) {
+  if (a == b) {
+    return true;
+  }
+  struct stat first = {}, second = {};
+  return stat(a.c_str(), &first) == 0 && stat(b.c_str(), &second) == 0 &&
+         first.st_dev == second.st_dev && first.st_ino == second.st_ino;
+}
+
+bool MiddleClickAutoscrollChosen(const std::string& data_dir,
+                                 base::Environment& environment) {
+  namespace config = ardia::linux_config;
+  const auto installed = linux_app::ResolveAppDataDir(
+      "", "", environment.GetVar("XDG_DATA_HOME").value_or(""),
+      environment.GetVar("HOME").value_or(""));
+  std::string folder = Below(data_dir, "config");
+  if (installed && SameDataDirectory(data_dir, *installed)) {
+    if (const auto config_home =
+            AbsoluteVariable(environment, "XDG_CONFIG_HOME")) {
+      folder = Below(*config_home, "ardia");
+    } else if (const auto home = AbsoluteVariable(environment, "HOME")) {
+      folder = Below(*home, ".config/ardia");
+    }
+  }
+  const auto read = config::Read(folder, config::kConfigFile);
+  if (read.status == config::ReadStatus::kOk) {
+    const auto parsed =
+        base::JSONReader::ReadDict(read.text, base::JSON_PARSE_RFC);
+    if (const auto* settings = parsed ? parsed->FindDict("settings") : nullptr) {
+      if (const auto choice = settings->FindBool("middleClickAutoscroll")) {
+        return *choice;
+      }
+    }
+  }
+  struct stat marker = {};
+  return stat(Below(data_dir, "middle-click-autoscroll").c_str(), &marker) == 0 &&
+         S_ISREG(marker.st_mode);
 }
 
 void ReadDesktopEnvironment(base::Environment& environment) {
@@ -665,6 +707,11 @@ void InitializeLinuxLaunchConfig() {
               linux_app::ChromiumUserDataDirFor(*data_dir));
         }
         SetLinuxHandOffLaunch(*data_dir, launch_argv);
+        if (MiddleClickAutoscrollChosen(*data_dir, *environment)) {
+          MergeLinuxFeaturesUnlessListed(command, kEnableFeaturesSwitch,
+                                         kMiddleClickAutoscrollFeature,
+                                         kDisableFeaturesSwitch);
+        }
       }
       if (command->HasSwitch(kBackgroundSwitch)) {
         command->AppendSwitch("mute-audio");

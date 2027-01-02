@@ -379,8 +379,8 @@ impl Row {
 }
 
 use super::platform_rows::{
-    ADDRESS_BAR_ACTION, APP_LINKS, AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK, PIP_CAPTIONS,
-    VIDEO_UPSCALING,
+    ADDRESS_BAR_ACTION, APP_LINKS, AUTO_UPDATE_EXPLAINS, MIDDLE_CLICK, MIDDLE_CLICK_EXPLAINS,
+    PIP_CAPTIONS, VIDEO_UPSCALING,
 };
 pub use super::platform_rows::{
     APP_ICON_PLACES, AUTO_UPDATE_TITLE, DesktopCapabilities, keys_for, shown_keys,
@@ -1146,7 +1146,7 @@ pub const ROWS: &[Row] = &[
         .explains("Hold the right button and draw on a page: ← Back, → Forward, ↑↓ Reload, ↓→ Close Tab, ←↑ Reopen Closed Tab, →↑ New Tab, ↑← and ↑→ switch tabs. A right-click without drawing still opens the menu.")
         .keys("mouse gesture gestures right click drag right drag draw edge vivaldi opera"),
     row("shortcuts.middleClickAutoscroll", Shortcuts, "Clicks", "Middle-click autoscroll", Toggle("middleClickAutoscroll"))
-        .explains("Press the middle button on a page, then move the pointer to scroll. Click to stop. Takes effect after you quit and reopen Ardia.")
+        .explains(MIDDLE_CLICK_EXPLAINS)
         .keys("autoscroll auto scroll middle click middle button wheel click scroll pan panning windows linux firefox")
         .when(MIDDLE_CLICK, ""),
     row("advanced.commandScrollZoom", Advanced, "Browsing", "Zoom pages with ⌘-scroll", Toggle("commandScrollZoom"))
@@ -1760,7 +1760,7 @@ mod tests {
     }
 
     #[test]
-    fn middle_click_autoscroll_sits_under_clicks_and_is_found_only_on_macos() {
+    fn middle_click_autoscroll_sits_under_clicks_and_is_found_on_macos_and_linux() {
         let r = row("shortcuts.middleClickAutoscroll");
         assert_eq!(
             (r.pane, r.section, r.title),
@@ -1780,7 +1780,18 @@ mod tests {
             place("shortcuts.mouseGestures").map(|at| at + 1)
         );
         let settings = Settings::default();
-        let offered = state::platform::Platform::current().is_mac();
+        let offered = matches!(
+            state::platform::Platform::current(),
+            state::platform::Platform::Mac | state::platform::Platform::Linux
+        );
+        assert_eq!(
+            r.description
+                .contains("On Linux this replaces middle-click paste in pages."),
+            matches!(
+                state::platform::Platform::current(),
+                state::platform::Platform::Linux
+            )
+        );
         for system in [mac_system(), linux_system(), windows_system()] {
             assert_eq!(r.available_in(&system), offered);
             assert_eq!(r.shown_in(&settings, &system), offered);

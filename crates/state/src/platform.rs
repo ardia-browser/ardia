@@ -151,7 +151,7 @@ impl PlatformCapabilities {
     }
 
     pub const fn offers_middle_click_autoscroll(self) -> bool {
-        self.0.is_mac()
+        matches!(self.0, Platform::Mac | Platform::Linux)
     }
 
     pub const fn opens_links_in_installed_apps(self) -> bool {
@@ -471,7 +471,7 @@ mod tests {
         assert!(!linux.capabilities.notifier_knows_app_activity());
         assert!(!linux.capabilities.mac_key_codes());
         assert!(linux.capabilities.file_stamps_show_every_change());
-        assert!(!linux.capabilities.offers_middle_click_autoscroll());
+        assert!(linux.capabilities.offers_middle_click_autoscroll());
         assert!(!linux.capabilities.opens_links_in_installed_apps());
         assert!(!linux.capabilities.save_dialog_picks_its_first_folder());
         assert!(!linux.capabilities.engine_uses_windows_profile_layout());

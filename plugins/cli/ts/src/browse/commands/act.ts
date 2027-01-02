@@ -172,7 +172,7 @@ async function cmdClick(ctx: Ctx, argv: string[]): Promise<Result> {
     SELECTOR_ALIAS,
   );
   const args = withSelector(options, given, 0, 0);
-  need(args, 1, "click <selector> [--position x,y] [--new-tab]", 1);
+  need(args, 1, "click <selector> [--position x,y | [--new-tab] [--touch]]", 1);
   const selector = args[0] as string;
   const position = parsePosition(options["position"]);
   if (position !== null && (options["new_tab"] || options["touch"])) {
@@ -740,7 +740,7 @@ async function requireOptionsAt(page: Page, element: Element, selector: string, 
 async function cmdSelect(ctx: Ctx, argv: string[]): Promise<Result> {
   const [options, args] = parse(argv, { "--no-humanize": "bool", "--index": "value", ...WITHIN_FLAG });
   const indexes = optionIndexes(options["index"]);
-  need(args, indexes.length > 0 ? 1 : 2, "select <selector> <value...> [--index n,...]");
+  need(args, indexes.length > 0 ? 1 : 2, "select <selector> (<value...> | --index n,...)");
   if (indexes.length > 0 && args.length > 1) throw new Usage("select takes option values or --index, not both");
   const [page, element] = await resolve(ctx, args[0] as string, false, withinOf(options));
   if (indexes.length === 0) return selectIn(ctx, page, element, args[0] as string, args.slice(1), humanizing(ctx, options));
